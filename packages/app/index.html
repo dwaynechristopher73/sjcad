@@ -3,54 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SJ Cad — Milestone 0 Viewport</title>
+    <title>SJ Cad — Parametric 3D CAD Workbench</title>
     <link
       rel="icon"
       type="image/svg+xml"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23181c22'/%3E%3Cpath d='M16 5l10 5.5v11L16 27 6 21.5v-11L16 5z' fill='%234ea1ff' stroke='%23d8ecff' stroke-width='1.5'/%3E%3C/svg%3E"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2313171e'/%3E%3Cpath d='M16 5l10 5.5v11L16 27 6 21.5v-11L16 5z' fill='%234ea1ff' stroke='%23d8ecff' stroke-width='1.5'/%3E%3C/svg%3E"
     />
   </head>
   <body>
-    <main id="app">
-      <canvas id="viewport-canvas" data-testid="viewport-canvas"></canvas>
-      <aside class="hud" aria-label="Part telemetry">
-        <div class="hud-header">
-          <h1 class="hud-title">SJ Cad</h1>
-          <span
-            class="status-badge"
-            data-testid="status-badge"
-            data-status="loading"
-          >loading</span>
-        </div>
-        <div class="hud-row">
-          <span class="hud-label">Box</span>
-          <span class="hud-value" data-testid="box-dimensions">—</span>
-        </div>
-        <div class="hud-row">
-          <span class="hud-label">Volume</span>
-          <span class="hud-value" data-testid="box-volume">—</span>
-        </div>
-        <div class="hud-row">
-          <span class="hud-label">Mesh</span>
-          <span class="hud-value" data-testid="mesh-stats">—</span>
-        </div>
-        <div class="hud-row">
-          <span class="hud-label">WebGL</span>
-          <span class="hud-value" data-testid="webgl-status">initializing</span>
-        </div>
-        <div class="hud-actions">
-          <button
-            type="button"
-            class="hud-button"
-            data-testid="export-step-btn"
-            disabled
-          >
-            Verify STEP Export (Worker)
-          </button>
-          <span class="hud-step-status" data-testid="step-status"></span>
-        </div>
-      </aside>
-    </main>
+    <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

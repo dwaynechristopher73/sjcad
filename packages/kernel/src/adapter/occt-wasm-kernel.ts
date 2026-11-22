@@ -1,13 +1,18 @@
 import { OcctKernel, type InitOptions, type ShapeHandle } from 'occt-wasm';
 import {
   validateBoxParams,
+  validateCylinderParams,
+  validateSphereParams,
   type BoundingBox,
   type BoxParams,
   type BRepKernel,
+  type CylinderParams,
   type ShapeId,
+  type SphereParams,
   type StepExportOptions,
   type TessellatedMesh,
   type TessellationOptions,
+  type Vec3,
 } from '../port/brep-kernel.js';
 
 /** Initialization options for the OCCT WebAssembly kernel adapter. */
@@ -41,13 +46,61 @@ class OcctWasmBRepKernel implements BRepKernel {
     return handle;
   }
 
-  createBox(params: BoxParams): ShapeId {
-    this.#assertActive();
-    validateBoxParams(params);
-    const nativeHandle = this.#occt.makeBox(params.width, params.height, params.depth);
+  #registerHandle(nativeHandle: ShapeHandle): ShapeId {
     const shapeId = `shape-${String(this.#nextId++)}` as ShapeId;
     this.#handles.set(shapeId, nativeHandle);
     return shapeId;
+  }
+
+  #applyOrigin(rawHandle: ShapeHandle, origin: Vec3 | undefined): ShapeHandle {
+    if (origin === undefined || (origin[0] === 0 && origin[1] === 0 && origin[2] === 0)) {
+      return rawHandle;
+    }
+    try {
+      const translated = this.#occt.translate(rawHandle, origin[0], origin[1], origin[2]);
+      this.#occt.release(rawHandle);
+      return translated;
+    } catch (error: unknown) {
+      this.#occt.release(rawHandle);
+      throw error;
+    }
+  }
+
+  createBox(params: BoxParams): ShapeId {
+    this.#assertActive();
+    validateBoxParams(params);
+    const rawHandle = this.#occt.makeBox(params.width, params.depth, params.height);
+    const positionedHandle = this.#applyOrigin(rawHandle, params.origin);
+    return this.#registerHandle(positionedHandle);
+  }
+
+  createCylinder(params: CylinderParams): ShapeId {
+    this.#assertActive();
+    validateCylinderParams(params);
+    const rawHandle = this.#occt.makeCylinder(params.radius, params.height);
+    const positionedHandle = this.#applyOrigin(rawHandle, params.origin);
+    return this.#registerHandle(positionedHandle);
+  }
+
+  createSphere(params: SphereParams): ShapeId {
+    this.#assertActive();
+    validateSphereParams(params);
+    const rawHandle = this.#occt.makeSphere(params.radius);
+    const positionedHandle = this.#applyOrigin(rawHandle, params.origin);
+    return this.#registerHandle(positionedHandle);
+  }
+
+  makeCompound(shapeIds: readonly ShapeId[]): ShapeId {
+    this.#assertActive();
+    if (shapeIds.length === 0) {
+      throw new RangeError('makeCompound requires at least one shape handle');
+    }
+    const nativeHandles: ShapeHandle[] = [];
+    for (const shapeId of shapeIds) {
+      nativeHandles.push(this.#resolveHandle(shapeId));
+    }
+    const compoundHandle = this.#occt.makeCompound(nativeHandles);
+    return this.#registerHandle(compoundHandle);
   }
 
   getVolume(shapeId: ShapeId): number {
@@ -110,6 +163,10 @@ class OcctWasmBRepKernel implements BRepKernel {
     }
     this.#handles.delete(shapeId);
     this.#occt.release(handle);
+  }
+
+  getActiveShapeCount(): number {
+    return this.#handles.size;
   }
 
   dispose(): void {

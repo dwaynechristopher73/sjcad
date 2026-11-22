@@ -5,14 +5,28 @@ export type ShapeId = string & {
   readonly [ShapeIdBrand]: never;
 };
 
-/** Immutable 3D Cartesian coordinate or vector in millimeters. */
+/** Immutable 3D Cartesian coordinate or vector in millimeters (Z-up right-handed). */
 export type Vec3 = readonly [number, number, number];
 
-/** Parametric dimensions for an axis-aligned box spanning [0, width] x [0, height] x [0, depth]. */
+/** Parametric dimensions for an axis-aligned box spanning [ox, ox+width] x [oy, oy+depth] x [oz, oz+height]. */
 export interface BoxParams {
   readonly width: number;
-  readonly height: number;
   readonly depth: number;
+  readonly height: number;
+  readonly origin?: Vec3 | undefined;
+}
+
+/** Parametric dimensions for a cylinder aligned with +Z, base centered at origin. */
+export interface CylinderParams {
+  readonly radius: number;
+  readonly height: number;
+  readonly origin?: Vec3 | undefined;
+}
+
+/** Parametric dimensions for a sphere centered at origin. */
+export interface SphereParams {
+  readonly radius: number;
+  readonly origin?: Vec3 | undefined;
 }
 
 /** Exact axis-aligned bounding box of a B-Rep shape. */
@@ -47,23 +61,59 @@ export interface StepExportOptions {
 /** Headless B-Rep geometry kernel port owned by SJ Cad. */
 export interface BRepKernel {
   createBox(params: BoxParams): ShapeId;
+  createCylinder(params: CylinderParams): ShapeId;
+  createSphere(params: SphereParams): ShapeId;
+  makeCompound(shapeIds: readonly ShapeId[]): ShapeId;
   getVolume(shapeId: ShapeId): number;
   getBoundingBox(shapeId: ShapeId): BoundingBox;
   tessellate(shapeId: ShapeId, options?: TessellationOptions): TessellatedMesh;
   exportStep(shapeId: ShapeId, options?: StepExportOptions): string;
   releaseShape(shapeId: ShapeId): void;
+  getActiveShapeCount(): number;
   dispose(): void;
 }
 
-function assertPositiveFinite(name: string, value: number): void {
+function assertPositiveFinite(primitive: string, name: string, value: number): void {
   if (!Number.isFinite(value) || value <= 0) {
-    throw new RangeError(`Box parameter "${name}" must be a positive finite number, received ${String(value)}`);
+    throw new RangeError(
+      `${primitive} parameter "${name}" must be a positive finite number, received ${String(value)}`,
+    );
+  }
+}
+
+/** Validate a 3D coordinate tuple for finite numeric components. */
+export function validateVec3(name: string, value: Vec3): void {
+  const [x, y, z] = value;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+    throw new RangeError(
+      `Vector parameter "${name}" must contain finite numbers, received [${String(x)}, ${String(y)}, ${String(z)}]`,
+    );
   }
 }
 
 /** Validate parametric box dimensions before sending them to the B-Rep kernel. */
 export function validateBoxParams(params: BoxParams): void {
-  assertPositiveFinite('width', params.width);
-  assertPositiveFinite('height', params.height);
-  assertPositiveFinite('depth', params.depth);
+  assertPositiveFinite('Box', 'width', params.width);
+  assertPositiveFinite('Box', 'depth', params.depth);
+  assertPositiveFinite('Box', 'height', params.height);
+  if (params.origin !== undefined) {
+    validateVec3('origin', params.origin);
+  }
+}
+
+/** Validate parametric cylinder dimensions before sending them to the B-Rep kernel. */
+export function validateCylinderParams(params: CylinderParams): void {
+  assertPositiveFinite('Cylinder', 'radius', params.radius);
+  assertPositiveFinite('Cylinder', 'height', params.height);
+  if (params.origin !== undefined) {
+    validateVec3('origin', params.origin);
+  }
+}
+
+/** Validate parametric sphere dimensions before sending them to the B-Rep kernel. */
+export function validateSphereParams(params: SphereParams): void {
+  assertPositiveFinite('Sphere', 'radius', params.radius);
+  if (params.origin !== undefined) {
+    validateVec3('origin', params.origin);
+  }
 }

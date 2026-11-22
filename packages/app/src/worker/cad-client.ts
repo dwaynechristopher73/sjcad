@@ -1,6 +1,8 @@
 import type {
-  BoxParams,
+  DocumentCommand,
   DocumentEvaluation,
+  FeatureId,
+  FeatureInput,
   StepSchema,
 } from '@sjcad/kernel';
 import type {
@@ -12,6 +14,11 @@ import type {
 interface PendingRequest {
   readonly resolve: (response: WorkerSuccessResponse) => void;
   readonly reject: (error: Error) => void;
+}
+
+export interface ClientStepExportOptions {
+  readonly featureId?: FeatureId | undefined;
+  readonly schema?: StepSchema | undefined;
 }
 
 /** Main-thread RPC bridge for the off-thread B-Rep Web Worker. */
@@ -66,11 +73,15 @@ export class CadWorkerClient {
     });
   }
 
-  async init(initialBox: BoxParams): Promise<DocumentEvaluation> {
+  async init(
+    initialFeatures: readonly FeatureInput[] = [],
+    documentName?: string,
+  ): Promise<DocumentEvaluation> {
     const response = await this.#send({
       id: this.#nextId++,
       type: 'INIT',
-      initialBox,
+      initialFeatures,
+      ...(documentName !== undefined ? { documentName } : {}),
     });
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
@@ -78,11 +89,11 @@ export class CadWorkerClient {
     return response.evaluation;
   }
 
-  async setBoxParams(params: BoxParams): Promise<DocumentEvaluation> {
+  async execute(command: DocumentCommand): Promise<DocumentEvaluation> {
     const response = await this.#send({
       id: this.#nextId++,
-      type: 'SET_BOX_PARAMS',
-      params,
+      type: 'EXECUTE',
+      command,
     });
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
@@ -112,11 +123,12 @@ export class CadWorkerClient {
     return response.evaluation;
   }
 
-  async exportStep(schema?: StepSchema): Promise<string> {
+  async exportStep(options?: ClientStepExportOptions): Promise<string> {
     const response = await this.#send({
       id: this.#nextId++,
       type: 'EXPORT_STEP',
-      ...(schema !== undefined ? { schema } : {}),
+      ...(options?.featureId !== undefined ? { featureId: options.featureId } : {}),
+      ...(options?.schema !== undefined ? { schema: options.schema } : {}),
     });
     if (response.type !== 'STEP_EXPORTED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);

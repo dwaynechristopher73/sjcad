@@ -1,6 +1,8 @@
 import type {
-  BoxParams,
+  DocumentCommand,
   DocumentEvaluation,
+  FeatureId,
+  FeatureInput,
   StepSchema,
 } from '@sjcad/kernel';
 
@@ -8,12 +10,13 @@ export type WorkerRequest =
   | {
       readonly id: number;
       readonly type: 'INIT';
-      readonly initialBox: BoxParams;
+      readonly initialFeatures?: readonly FeatureInput[] | undefined;
+      readonly documentName?: string | undefined;
     }
   | {
       readonly id: number;
-      readonly type: 'SET_BOX_PARAMS';
-      readonly params: BoxParams;
+      readonly type: 'EXECUTE';
+      readonly command: DocumentCommand;
     }
   | {
       readonly id: number;
@@ -26,6 +29,7 @@ export type WorkerRequest =
   | {
       readonly id: number;
       readonly type: 'EXPORT_STEP';
+      readonly featureId?: FeatureId | undefined;
       readonly schema?: StepSchema | undefined;
     }
   | {

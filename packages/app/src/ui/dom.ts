@@ -1,0 +1,166 @@
+export interface ElementOptions {
+  readonly className?: string | undefined;
+  readonly text?: string | undefined;
+  readonly title?: string | undefined;
+  readonly testId?: string | undefined;
+  readonly attrs?: Readonly<Record<string, string>> | undefined;
+  readonly dataset?: Readonly<Record<string, string>> | undefined;
+}
+
+export function createEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  options?: ElementOptions,
+  ...children: readonly (Node | string | null | undefined)[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (options?.className !== undefined) {
+    node.className = options.className;
+  }
+  if (options?.text !== undefined) {
+    node.textContent = options.text;
+  }
+  if (options?.title !== undefined) {
+    node.title = options.title;
+  }
+  if (options?.testId !== undefined) {
+    node.dataset['testid'] = options.testId;
+  }
+  if (options?.attrs !== undefined) {
+    for (const [key, value] of Object.entries(options.attrs)) {
+      node.setAttribute(key, value);
+    }
+  }
+  if (options?.dataset !== undefined) {
+    for (const [key, value] of Object.entries(options.dataset)) {
+      node.dataset[key] = value;
+    }
+  }
+  for (const child of children) {
+    if (child === null || child === undefined) {
+      continue;
+    }
+    node.append(child);
+  }
+  return node;
+}
+
+export type IconName =
+  | 'box'
+  | 'cylinder'
+  | 'sphere'
+  | 'eye'
+  | 'eye-off'
+  | 'edit'
+  | 'trash'
+  | 'undo'
+  | 'redo'
+  | 'export'
+  | 'plane'
+  | 'fit'
+  | 'shaded'
+  | 'wireframe'
+  | 'check'
+  | 'close'
+  | 'sketch'
+  | 'inspect'
+  | 'part';
+
+const ICON_PATHS: Record<IconName, readonly string[]> = {
+  box: [
+    'M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z',
+    'M12 12l8-4.5M12 12v9M12 12L4 7.5',
+  ],
+  cylinder: [
+    'M5 7c0-1.66 3.13-3 7-3s7 1.34 7 3-3.13 3-7 3-7-1.34-7-3z',
+    'M5 7v10c0 1.66 3.13 3 7 3s7-1.34 7-3V7',
+  ],
+  sphere: [
+    'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
+    'M3.5 12c2.5 2 14.5 2 17 0',
+    'M12 3c2.8 2.4 2.8 15.6 0 18',
+  ],
+  eye: [
+    'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z',
+    'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  ],
+  'eye-off': [
+    'M3 3l18 18',
+    'M10.6 6.2A9.9 9.9 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 4.1',
+    'M6.6 6.7C4 8.4 2 12 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.2-.9',
+  ],
+  edit: [
+    'M4 20h4l10.5-10.5a2 2 0 0 0-2.8-2.8L5.2 17.2 4 20z',
+    'M13.5 6.5l4 4',
+  ],
+  trash: [
+    'M4 7h16',
+    'M10 4h4',
+    'M6 7l1 13h10l1-13',
+    'M10 11v6M14 11v6',
+  ],
+  undo: [
+    'M9 7L4 12l5 5',
+    'M4 12h11a5 5 0 1 1 0 10h-2',
+  ],
+  redo: [
+    'M15 7l5 5-5 5',
+    'M20 12H9a5 5 0 1 0 0 10h2',
+  ],
+  export: [
+    'M12 3v12',
+    'M8 11l4 4 4-4',
+    'M4 17v3h16v-3',
+  ],
+  plane: [
+    'M4 8l8-4 8 4-8 4-8-4z',
+    'M4 16l8 4 8-4',
+  ],
+  fit: [
+    'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+    'M9 9h6v6H9z',
+  ],
+  shaded: [
+    'M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z',
+    'M12 12v9M12 12l8-4.5',
+  ],
+  wireframe: [
+    'M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z',
+    'M12 3v18M4 7.5l16 9M20 7.5l-16 9',
+  ],
+  check: ['M5 13l4 4L19 7'],
+  close: ['M6 6l12 12M18 6L6 18'],
+  sketch: [
+    'M4 19h16',
+    'M6 15l5-10 7 4-5 10',
+  ],
+  inspect: [
+    'M4 16L16 4l4 4L8 20H4v-4z',
+    'M12 8l2 2M9 11l2 2',
+  ],
+  part: [
+    'M12 2l9 5v10l-9 5-9-5V7l9-5z',
+    'M12 12l9-5M12 12v10M12 12L3 7',
+  ],
+};
+
+export function createIcon(name: IconName, size = 16): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.8');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('cad-icon');
+
+  for (const d of ICON_PATHS[name]) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}

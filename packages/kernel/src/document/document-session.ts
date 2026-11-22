@@ -1,73 +1,157 @@
-import {
-  validateBoxParams,
-  type BoundingBox,
-  type BoxParams,
-  type BRepKernel,
-  type ShapeId,
-  type StepExportOptions,
-  type TessellatedMesh,
-  type TessellationOptions,
+import type {
+  BoundingBox,
+  BRepKernel,
+  ShapeId,
+  StepExportOptions,
+  TessellationOptions,
 } from '../port/brep-kernel.js';
+import {
+  cloneBoundingBox,
+  cloneDocumentState,
+  cloneFeatureNode,
+  defaultFeatureName,
+  getFeatureSignature,
+  mergeBoundingBoxes,
+  normalizeBoxParams,
+  normalizeCylinderParams,
+  normalizeSphereParams,
+  type DocumentCommand,
+  type DocumentEvaluation,
+  type DocumentState,
+  type DocumentStepExportOptions,
+  type EvaluatedFeature,
+  type FeatureId,
+  type FeatureInput,
+  type FeatureNode,
+  type FeatureUpdatePatch,
+} from './feature-schema.js';
 
-/** Immutable parametric document state for Milestone 0. */
-export interface DocumentState {
-  readonly box: BoxParams;
+/** Configuration options for creating a DocumentSession. */
+export interface DocumentSessionOptions {
+  readonly documentName?: string | undefined;
+  readonly tessellationOptions?: TessellationOptions | undefined;
 }
 
-/** Serializable command union for deterministic document mutations. */
-export type DocumentCommand = {
-  readonly type: 'SET_BOX_PARAMS';
-  readonly params: BoxParams;
-};
-
-/** Evaluated B-Rep and tessellation snapshot returned to callers and Workers. */
-export interface DocumentEvaluation {
-  readonly state: DocumentState;
+interface CachedBody {
+  readonly signature: string;
+  readonly shapeId: ShapeId;
   readonly volume: number;
   readonly boundingBox: BoundingBox;
-  readonly mesh: TessellatedMesh;
-  readonly vertexCount: number;
-  readonly triangleCount: number;
-  readonly canUndo: boolean;
-  readonly canRedo: boolean;
 }
 
-function cloneBoxParams(params: BoxParams): BoxParams {
-  return {
-    width: params.width,
-    height: params.height,
-    depth: params.depth,
-  };
+function buildFeatureNode(
+  input: FeatureInput,
+  id: FeatureId,
+  fallbackName: string,
+): FeatureNode {
+  const trimmedName = input.name?.trim();
+  const name = trimmedName !== undefined && trimmedName.length > 0 ? trimmedName : fallbackName;
+  const visible = input.visible ?? true;
+
+  switch (input.kind) {
+    case 'box':
+      return {
+        id,
+        name,
+        kind: 'box',
+        params: normalizeBoxParams(input.params),
+        visible,
+      };
+    case 'cylinder':
+      return {
+        id,
+        name,
+        kind: 'cylinder',
+        params: normalizeCylinderParams(input.params),
+        visible,
+      };
+    case 'sphere':
+      return {
+        id,
+        name,
+        kind: 'sphere',
+        params: normalizeSphereParams(input.params),
+        visible,
+      };
+  }
 }
 
-function cloneState(state: DocumentState): DocumentState {
-  return {
-    box: cloneBoxParams(state.box),
-  };
+function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): FeatureNode {
+  if (existing.kind !== patch.kind) {
+    throw new Error(
+      `Cannot update feature "${existing.id}" of kind "${existing.kind}" with patch kind "${patch.kind}"`,
+    );
+  }
+  const trimmedName = patch.name?.trim();
+  const name = trimmedName !== undefined && trimmedName.length > 0 ? trimmedName : existing.name;
+
+  switch (patch.kind) {
+    case 'box':
+      return {
+        id: existing.id,
+        name,
+        kind: 'box',
+        params: normalizeBoxParams(patch.params),
+        visible: existing.visible,
+      };
+    case 'cylinder':
+      return {
+        id: existing.id,
+        name,
+        kind: 'cylinder',
+        params: normalizeCylinderParams(patch.params),
+        visible: existing.visible,
+      };
+    case 'sphere':
+      return {
+        id: existing.id,
+        name,
+        kind: 'sphere',
+        params: normalizeSphereParams(patch.params),
+        visible: existing.visible,
+      };
+  }
 }
 
 /**
- * Deterministic document command processor with undo/redo history and
- * automatic lifecycle management of active B-Rep shape handles.
+ * Deterministic multi-primitive document command processor with undo/redo history
+ * and automatic lifecycle management of cached B-Rep shape handles.
  */
 export class DocumentSession {
   readonly #kernel: BRepKernel;
   readonly #tessellationOptions: TessellationOptions | undefined;
-  #state: DocumentState;
-  #activeShapeId: ShapeId | null = null;
+  readonly #bodyCache = new Map<FeatureId, CachedBody>();
   readonly #undoStack: DocumentState[] = [];
   readonly #redoStack: DocumentState[] = [];
+  #state: DocumentState;
   #disposed = false;
 
   constructor(
     kernel: BRepKernel,
-    initialBox: BoxParams,
-    tessellationOptions?: TessellationOptions,
+    initialFeatures: readonly FeatureInput[] = [],
+    options?: DocumentSessionOptions,
   ) {
-    validateBoxParams(initialBox);
     this.#kernel = kernel;
-    this.#tessellationOptions = tessellationOptions;
-    this.#state = { box: cloneBoxParams(initialBox) };
+    this.#tessellationOptions = options?.tessellationOptions;
+
+    const documentName = options?.documentName?.trim();
+    let nextFeatureSequence = 1;
+    const nextKindSequence = { box: 1, cylinder: 1, sphere: 1 };
+    const features: FeatureNode[] = [];
+
+    for (const input of initialFeatures) {
+      const id = `feat-${String(nextFeatureSequence++)}`;
+      const kindIndex = nextKindSequence[input.kind]++;
+      const node = buildFeatureNode(input, id, defaultFeatureName(input.kind, kindIndex));
+      features.push(node);
+    }
+
+    this.#state = {
+      name: documentName !== undefined && documentName.length > 0 ? documentName : 'Part1',
+      features,
+      nextFeatureSequence,
+      nextKindSequence,
+    };
   }
 
   #assertActive(): void {
@@ -76,50 +160,274 @@ export class DocumentSession {
     }
   }
 
-  #releaseActiveShape(): void {
-    if (this.#activeShapeId !== null) {
-      this.#kernel.releaseShape(this.#activeShapeId);
-      this.#activeShapeId = null;
+  #createShapeForNode(node: FeatureNode): ShapeId {
+    switch (node.kind) {
+      case 'box':
+        return this.#kernel.createBox(node.params);
+      case 'cylinder':
+        return this.#kernel.createCylinder(node.params);
+      case 'sphere':
+        return this.#kernel.createSphere(node.params);
     }
   }
 
-  #rebuild(): DocumentEvaluation {
-    this.#releaseActiveShape();
-    const shapeId = this.#kernel.createBox(this.#state.box);
-    this.#activeShapeId = shapeId;
+  #syncCache(): void {
+    const activeIds = new Set<FeatureId>();
+    for (const feature of this.#state.features) {
+      activeIds.add(feature.id);
+    }
 
-    const volume = this.#kernel.getVolume(shapeId);
-    const boundingBox = this.#kernel.getBoundingBox(shapeId);
-    const mesh = this.#kernel.tessellate(shapeId, this.#tessellationOptions);
+    // Release handles for features removed by delete/undo/redo.
+    for (const [featureId, cached] of this.#bodyCache.entries()) {
+      if (!activeIds.has(featureId)) {
+        this.#kernel.releaseShape(cached.shapeId);
+        this.#bodyCache.delete(featureId);
+      }
+    }
+
+    // Build or update handles for new/modified features.
+    for (const feature of this.#state.features) {
+      const signature = getFeatureSignature(feature);
+      const existing = this.#bodyCache.get(feature.id);
+      if (existing !== undefined && existing.signature === signature) {
+        continue;
+      }
+
+      if (existing !== undefined) {
+        this.#kernel.releaseShape(existing.shapeId);
+        this.#bodyCache.delete(feature.id);
+      }
+
+      const shapeId = this.#createShapeForNode(feature);
+      try {
+        const volume = this.#kernel.getVolume(shapeId);
+        const boundingBox = this.#kernel.getBoundingBox(shapeId);
+        this.#bodyCache.set(feature.id, {
+          signature,
+          shapeId,
+          volume,
+          boundingBox,
+        });
+      } catch (error: unknown) {
+        this.#kernel.releaseShape(shapeId);
+        throw error;
+      }
+    }
+  }
+
+  #releaseAllCachedShapes(): void {
+    for (const cached of this.#bodyCache.values()) {
+      this.#kernel.releaseShape(cached.shapeId);
+    }
+    this.#bodyCache.clear();
+  }
+
+  #buildEvaluation(lastAddedFeatureId: FeatureId | null): DocumentEvaluation {
+    this.#syncCache();
+
+    const evaluatedFeatures: EvaluatedFeature[] = [];
+    const visibleBoundingBoxes: BoundingBox[] = [];
+    let visibleFeatureCount = 0;
+    let totalVisibleVolume = 0;
+    let totalVertexCount = 0;
+    let totalTriangleCount = 0;
+
+    for (const feature of this.#state.features) {
+      const cached = this.#bodyCache.get(feature.id);
+      if (cached === undefined) {
+        throw new Error(`Internal error: missing cached B-Rep body for feature "${feature.id}"`);
+      }
+
+      const mesh = feature.visible
+        ? this.#kernel.tessellate(cached.shapeId, this.#tessellationOptions)
+        : null;
+      const vertexCount = mesh?.vertexCount ?? 0;
+      const triangleCount = mesh?.triangleCount ?? 0;
+
+      if (feature.visible) {
+        visibleFeatureCount += 1;
+        totalVisibleVolume += cached.volume;
+        totalVertexCount += vertexCount;
+        totalTriangleCount += triangleCount;
+        visibleBoundingBoxes.push(cached.boundingBox);
+      }
+
+      const cloned = cloneFeatureNode(feature);
+      const bbox = cloneBoundingBox(cached.boundingBox);
+      switch (cloned.kind) {
+        case 'box':
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'box',
+            params: cloned.params,
+            visible: cloned.visible,
+            volume: cached.volume,
+            boundingBox: bbox,
+            mesh,
+            vertexCount,
+            triangleCount,
+          });
+          break;
+        case 'cylinder':
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'cylinder',
+            params: cloned.params,
+            visible: cloned.visible,
+            volume: cached.volume,
+            boundingBox: bbox,
+            mesh,
+            vertexCount,
+            triangleCount,
+          });
+          break;
+        case 'sphere':
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'sphere',
+            params: cloned.params,
+            visible: cloned.visible,
+            volume: cached.volume,
+            boundingBox: bbox,
+            mesh,
+            vertexCount,
+            triangleCount,
+          });
+          break;
+      }
+    }
 
     return {
-      state: cloneState(this.#state),
-      volume,
-      boundingBox,
-      mesh,
-      vertexCount: mesh.vertexCount,
-      triangleCount: mesh.triangleCount,
+      state: cloneDocumentState(this.#state),
+      features: evaluatedFeatures,
+      featureCount: evaluatedFeatures.length,
+      visibleFeatureCount,
+      totalVisibleVolume,
+      boundingBox: mergeBoundingBoxes(visibleBoundingBoxes),
+      totalVertexCount,
+      totalTriangleCount,
       canUndo: this.#undoStack.length > 0,
       canRedo: this.#redoStack.length > 0,
+      lastAddedFeatureId,
     };
   }
 
   /** Build (or rebuild) the current document state and return geometry + mesh metrics. */
   evaluate(): DocumentEvaluation {
     this.#assertActive();
-    return this.#rebuild();
+    return this.#buildEvaluation(null);
   }
 
   /** Apply a serializable document command, pushing the previous state onto the undo stack. */
   execute(command: DocumentCommand): DocumentEvaluation {
     this.#assertActive();
+
     switch (command.type) {
-      case 'SET_BOX_PARAMS': {
-        validateBoxParams(command.params);
-        this.#undoStack.push(cloneState(this.#state));
+      case 'ADD_FEATURE': {
+        const nextFeatureSequence = this.#state.nextFeatureSequence;
+        const explicitId = command.id?.trim();
+        const id =
+          explicitId !== undefined && explicitId.length > 0
+            ? explicitId
+            : `feat-${String(nextFeatureSequence)}`;
+
+        if (this.#state.features.some((f) => f.id === id)) {
+          throw new Error(`Duplicate feature id: "${id}"`);
+        }
+
+        const kind = command.feature.kind;
+        const kindIndex = this.#state.nextKindSequence[kind];
+        const newNode = buildFeatureNode(command.feature, id, defaultFeatureName(kind, kindIndex));
+
+        const nextKindSequence = {
+          box: this.#state.nextKindSequence.box + (kind === 'box' ? 1 : 0),
+          cylinder: this.#state.nextKindSequence.cylinder + (kind === 'cylinder' ? 1 : 0),
+          sphere: this.#state.nextKindSequence.sphere + (kind === 'sphere' ? 1 : 0),
+        };
+
+        this.#undoStack.push(cloneDocumentState(this.#state));
         this.#redoStack.length = 0;
-        this.#state = { box: cloneBoxParams(command.params) };
-        return this.#rebuild();
+        this.#state = {
+          name: this.#state.name,
+          features: [...this.#state.features.map(cloneFeatureNode), newNode],
+          nextFeatureSequence:
+            explicitId !== undefined && explicitId.length > 0
+              ? nextFeatureSequence
+              : nextFeatureSequence + 1,
+          nextKindSequence,
+        };
+        return this.#buildEvaluation(id);
+      }
+
+      case 'UPDATE_FEATURE': {
+        const index = this.#state.features.findIndex((f) => f.id === command.featureId);
+        if (index === -1) {
+          throw new Error(`Unknown feature id: "${command.featureId}"`);
+        }
+        const existing = this.#state.features[index]!;
+        const updatedNode = applyFeaturePatch(existing, command.patch);
+
+        this.#undoStack.push(cloneDocumentState(this.#state));
+        this.#redoStack.length = 0;
+        const nextFeatures = this.#state.features.map((feature, i) =>
+          i === index ? updatedNode : cloneFeatureNode(feature),
+        );
+        this.#state = {
+          name: this.#state.name,
+          features: nextFeatures,
+          nextFeatureSequence: this.#state.nextFeatureSequence,
+          nextKindSequence: { ...this.#state.nextKindSequence },
+        };
+        return this.#buildEvaluation(null);
+      }
+
+      case 'DELETE_FEATURE': {
+        const index = this.#state.features.findIndex((f) => f.id === command.featureId);
+        if (index === -1) {
+          throw new Error(`Unknown feature id: "${command.featureId}"`);
+        }
+
+        this.#undoStack.push(cloneDocumentState(this.#state));
+        this.#redoStack.length = 0;
+        const nextFeatures = this.#state.features
+          .filter((feature) => feature.id !== command.featureId)
+          .map(cloneFeatureNode);
+        this.#state = {
+          name: this.#state.name,
+          features: nextFeatures,
+          nextFeatureSequence: this.#state.nextFeatureSequence,
+          nextKindSequence: { ...this.#state.nextKindSequence },
+        };
+        return this.#buildEvaluation(null);
+      }
+
+      case 'TOGGLE_FEATURE_VISIBILITY': {
+        const index = this.#state.features.findIndex((f) => f.id === command.featureId);
+        if (index === -1) {
+          throw new Error(`Unknown feature id: "${command.featureId}"`);
+        }
+        const existing = this.#state.features[index]!;
+        const targetVisible = command.visible ?? !existing.visible;
+
+        this.#undoStack.push(cloneDocumentState(this.#state));
+        this.#redoStack.length = 0;
+        const nextFeatures = this.#state.features.map((feature, i) => {
+          const cloned = cloneFeatureNode(feature);
+          if (i !== index) {
+            return cloned;
+          }
+          return { ...cloned, visible: targetVisible };
+        });
+        this.#state = {
+          name: this.#state.name,
+          features: nextFeatures,
+          nextFeatureSequence: this.#state.nextFeatureSequence,
+          nextKindSequence: { ...this.#state.nextKindSequence },
+        };
+        return this.#buildEvaluation(null);
       }
     }
   }
@@ -129,11 +437,11 @@ export class DocumentSession {
     this.#assertActive();
     const previous = this.#undoStack.pop();
     if (previous === undefined) {
-      return this.#rebuild();
+      return this.#buildEvaluation(null);
     }
-    this.#redoStack.push(cloneState(this.#state));
-    this.#state = cloneState(previous);
-    return this.#rebuild();
+    this.#redoStack.push(cloneDocumentState(this.#state));
+    this.#state = cloneDocumentState(previous);
+    return this.#buildEvaluation(null);
   }
 
   /** Re-apply the most recently undone document command deterministically. */
@@ -141,29 +449,67 @@ export class DocumentSession {
     this.#assertActive();
     const next = this.#redoStack.pop();
     if (next === undefined) {
-      return this.#rebuild();
+      return this.#buildEvaluation(null);
     }
-    this.#undoStack.push(cloneState(this.#state));
-    this.#state = cloneState(next);
-    return this.#rebuild();
+    this.#undoStack.push(cloneDocumentState(this.#state));
+    this.#state = cloneDocumentState(next);
+    return this.#buildEvaluation(null);
   }
 
-  /** Export the currently active exact B-Rep solid as an ISO-10303-21 STEP string. */
-  exportStep(options?: StepExportOptions): string {
+  /**
+   * Export either a specific feature solid (when `featureId` is provided)
+   * or all currently visible solid features (single solid or temporary compound)
+   * as an ISO-10303-21 STEP string.
+   */
+  exportStep(options?: DocumentStepExportOptions): string {
     this.#assertActive();
-    if (this.#activeShapeId === null) {
-      this.#activeShapeId = this.#kernel.createBox(this.#state.box);
+    this.#syncCache();
+
+    const stepOptions: StepExportOptions | undefined =
+      options?.schema !== undefined ? { schema: options.schema } : undefined;
+
+    if (options?.featureId !== undefined) {
+      const cached = this.#bodyCache.get(options.featureId);
+      if (cached === undefined) {
+        throw new Error(`Unknown feature id for STEP export: "${options.featureId}"`);
+      }
+      return this.#kernel.exportStep(cached.shapeId, stepOptions);
     }
-    return this.#kernel.exportStep(this.#activeShapeId, options);
+
+    const visibleShapeIds: ShapeId[] = [];
+    for (const feature of this.#state.features) {
+      if (!feature.visible) {
+        continue;
+      }
+      const cached = this.#bodyCache.get(feature.id);
+      if (cached !== undefined) {
+        visibleShapeIds.push(cached.shapeId);
+      }
+    }
+
+    if (visibleShapeIds.length === 0) {
+      throw new Error('No visible solid features to export');
+    }
+
+    if (visibleShapeIds.length === 1) {
+      return this.#kernel.exportStep(visibleShapeIds[0]!, stepOptions);
+    }
+
+    const compoundId = this.#kernel.makeCompound(visibleShapeIds);
+    try {
+      return this.#kernel.exportStep(compoundId, stepOptions);
+    } finally {
+      this.#kernel.releaseShape(compoundId);
+    }
   }
 
-  /** Release active shape handles. Pass `disposeKernel: true` to also dispose the underlying kernel. */
+  /** Release all cached shape handles. Pass `disposeKernel: true` to also dispose the underlying kernel. */
   dispose(disposeKernel = false): void {
     if (this.#disposed) {
       return;
     }
     this.#disposed = true;
-    this.#releaseActiveShape();
+    this.#releaseAllCachedShapes();
     this.#undoStack.length = 0;
     this.#redoStack.length = 0;
     if (disposeKernel) {

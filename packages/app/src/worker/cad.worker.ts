@@ -3,6 +3,7 @@ import {
   DocumentSession,
   type BRepKernel,
   type DocumentEvaluation,
+  type DocumentStepExportOptions,
 } from '@sjcad/kernel';
 import type { WorkerRequest, WorkerResponse } from './protocol.js';
 
@@ -20,15 +21,22 @@ function requireSession(): DocumentSession {
 }
 
 function collectMeshTransferables(evaluation: DocumentEvaluation): Transferable[] {
+  const seen = new Set<ArrayBuffer>();
   const transferables: Transferable[] = [];
-  const buffers = [
-    evaluation.mesh.positions.buffer,
-    evaluation.mesh.normals.buffer,
-    evaluation.mesh.indices.buffer,
-  ];
-  for (const buffer of buffers) {
-    if (buffer instanceof ArrayBuffer) {
-      transferables.push(buffer);
+  for (const feature of evaluation.features) {
+    if (feature.mesh === null) {
+      continue;
+    }
+    const buffers = [
+      feature.mesh.positions.buffer,
+      feature.mesh.normals.buffer,
+      feature.mesh.indices.buffer,
+    ];
+    for (const buffer of buffers) {
+      if (buffer instanceof ArrayBuffer && !seen.has(buffer)) {
+        seen.add(buffer);
+        transferables.push(buffer);
+      }
     }
   }
   return transferables;
@@ -55,17 +63,16 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         if (kernel === null) {
           kernel = await createOcctWasmKernel();
         }
-        session = new DocumentSession(kernel, request.initialBox);
+        session = new DocumentSession(kernel, request.initialFeatures ?? [], {
+          ...(request.documentName !== undefined ? { documentName: request.documentName } : {}),
+        });
         const evaluation = session.evaluate();
         postEvaluated(request.id, evaluation);
         return;
       }
 
-      case 'SET_BOX_PARAMS': {
-        const evaluation = requireSession().execute({
-          type: 'SET_BOX_PARAMS',
-          params: request.params,
-        });
+      case 'EXECUTE': {
+        const evaluation = requireSession().execute(request.command);
         postEvaluated(request.id, evaluation);
         return;
       }
@@ -83,9 +90,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
 
       case 'EXPORT_STEP': {
-        const stepText = requireSession().exportStep(
-          request.schema !== undefined ? { schema: request.schema } : undefined,
-        );
+        const exportOptions: DocumentStepExportOptions = {
+          ...(request.featureId !== undefined ? { featureId: request.featureId } : {}),
+          ...(request.schema !== undefined ? { schema: request.schema } : {}),
+        };
+        const stepText = requireSession().exportStep(exportOptions);
         const response: WorkerResponse = {
           id: request.id,
           ok: true,
