@@ -1,9 +1,10 @@
 # SJ Cad — Current State
 
-- **Active Milestone:** Milestone 2 — Ready to start (Milestone 1 Complete)
-- **Status:** Milestone 1 Complete & Verified — Ready for Milestone 2 (2D Parametric Sketcher)
+- **Active Milestone:** Phase 0 — Upfront Cross-Domain Research Sprint (R1–R4) -> Milestone 2 (2D Parametric Sketcher)
+- **Status:** Milestone 1 Complete & Verified | Autonomous Multi-Session Workflow, North Star Charter, Master Roadmap, Prompt Suite & GitHub CI Locked
 - **Last Green Commit:** `4318b88` (`feat(m1): hybrid workbench UI, Z-up viewport, and multi-primitive feature tree`)
 - **Test Counts:** Vitest: 11 passed (3 files) | Playwright: 2 passed (2 files) | Typecheck: 5/5 tsconfigs green
+- **Active Next Session Prompt:** `docs/prompts/active-session.md` (Phase 0 Cross-Domain Research Sprint R1–R4)
 
 ## Completed in Milestone 1
 1. **Architecture Decision Record Locked:**
@@ -21,9 +22,11 @@
      - Top-right interactive live-synced 3D CSS ViewCube gizmo with one-click `Top` / `Front` / `Right` / `Iso` snap buttons, bottom floating viewport controls, and Fusion 360-style bottom Parametric Timeline bar.
    - Verified in Playwright (`2 passed` across `viewport.spec.ts` and `workbench.spec.ts` against `vite build && vite preview`): full hybrid UI shell, Origin plane & display mode toggles, ViewCube snaps & Orbit/Zoom, creating Box/Cylinder/Sphere via PropertyManager, Edit & Cancel, visibility toggling, deletion, toolbar & keyboard (`Ctrl+Z` / `Ctrl+Y`) undo/redo, live `INSPECT` telemetry, in-browser Worker STEP export, and **0 console errors, 0 page errors, and 0 WebGL errors**.
 
-## Milestone 2 Readiness (2D Parametric Sketcher)
+## Autonomous Planning & Phase 0 Readiness (Locked via ADR 004)
+- **Immutable North Star & Roadmap:** `docs/architecture/NORTH-STAR.md` and `docs/roadmap/MASTER-ROADMAP.md` lock canonical IEEE-754 `mm` with domain precision profiles (`horology`, `machining`, `leather`), Rhino-style surfacing/leathercraft, horology movements, industrial machinery assemblies, and Tier 1 + Tier 2 manufacturing handoffs (LightBurn/RDWorks laser, knife/pen plotters, STEP AP214/AP242, multi-axis CNC).
+- **Zero-Compaction Autonomous Loop:** Enforced via `.agents/rules/03-context-budget-handoff.md` (40–65% context target, 70% hard handoff ceiling, durable reports in `docs/handoffs/sessions/`), upgraded `@researcher`/`@planner`/`@verifier` agents, `.agents/rules/02-interactive-questions.md` (multiple-choice + `(Recommended)` best option + custom response), and GitHub Actions CI (`.github/workflows/ci.yml`).
 - **Verified Foundation:** `npm run verify` runs `typecheck` (5/5 tsconfigs), `test:unit` (11 Vitest tests), `build` (Vite production bundle), and `test:e2e` (2 Playwright E2E suites) with zero skipped tests or weakened tolerances.
 - **Architectural Seams Ready for M2:**
   - The Ribbon already reserves the `SKETCH [M2]` tab and the FeatureManager Design Tree already models selectable/toggleable `Front (XZ)`, `Top (XY)`, and `Right (YZ)` Origin planes aligned to Z-up OCCT coordinates.
-  - `DocumentSession` and `FeatureNode` discriminated unions are ready to extend with `SketchFeature` + `ExtrudeFeature` nodes while preserving deterministic undo/redo and handle caching.
-- **Next Suggested Milestone 2 Chunk:** Delegate to `@researcher` to evaluate headless TypeScript/WASM 2D geometric constraint solvers (e.g., `solvespace` WASM vs. custom Dogleg/Levenberg-Marquardt solver in `packages/kernel`), log `docs/decisions/004-sketch-solver.md`, and plan 2D sketch plane activation, entities (lines/arcs/circles/rectangles), geometric & dimensional constraints, and closed-profile B-Rep extrusion.
+  - `DocumentSession` and `FeatureNode` discriminated unions are ready to extend with `PrecisionProfile`, `SketchFeature`, and `ExtrudeFeature` nodes while preserving deterministic undo/redo and handle caching.
+- **Immediate Next Step:** Launch a fresh Gemini session using `docs/prompts/active-session.md` to run Phase 0 Research (`R1`–`R4` in `docs/research/`) and hand off to `@planner` (`docs/prompts/02-planner-master.md`) to lock ADR 005 (`005-sketch-solver.md`) and generate Milestone 2 Slice `M2.1`.
