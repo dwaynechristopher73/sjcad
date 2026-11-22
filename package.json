@@ -1,0 +1,25 @@
+{
+  "name": "sjcad",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspace=@sjcad/kernel && npm run typecheck --workspace=@sjcad/app",
+    "test:unit": "npm run test --workspace=@sjcad/kernel",
+    "test:e2e": "npm run test:e2e --workspace=@sjcad/app",
+    "test": "npm run test:unit && npm run test:e2e",
+    "build": "npm run build --workspace=@sjcad/app",
+    "dev": "npm run dev --workspace=@sjcad/app",
+    "verify": "npm run typecheck && npm run test:unit && npm run build && npm run test:e2e"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.0"
+  }
+}
