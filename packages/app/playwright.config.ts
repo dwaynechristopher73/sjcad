@@ -18,7 +18,44 @@ function resolveChromiumExecutable(): string | undefined {
   return undefined;
 }
 
+function parseHeadedFlag(raw: string | undefined): boolean {
+  if (raw === undefined) {
+    return false;
+  }
+  const normalized = raw.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true';
+}
+
+function parseSlowMoMs(raw: string | undefined, headed: boolean): number | undefined {
+  if (!headed) {
+    return undefined;
+  }
+  if (raw === undefined || raw.trim().length === 0) {
+    return 250;
+  }
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return 250;
+  }
+  const parsed = Number.parseInt(trimmed, 10);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 250;
+}
+
 const chromiumExecutablePath = resolveChromiumExecutable();
+const isHeaded = parseHeadedFlag(process.env['SJCAD_PW_HEADED']);
+const slowMoMs = parseSlowMoMs(process.env['SJCAD_PW_SLOWMO'], isHeaded);
+
+const baseLaunchArgs = [
+  '--use-gl=angle',
+  '--use-angle=swiftshader',
+  '--enable-webgl',
+  '--enable-unsafe-swiftshader',
+  '--ignore-gpu-blocklist',
+];
+
+const launchArgs = isHeaded
+  ? [...baseLaunchArgs, '--ozone-platform-hint=auto']
+  : baseLaunchArgs;
 
 export default defineConfig({
   testDir: './e2e',
@@ -29,7 +66,7 @@ export default defineConfig({
   reporter: 'list',
   use: {
     baseURL: 'http://127.0.0.1:4173',
-    headless: true,
+    headless: !isHeaded,
     viewport: { width: 1280, height: 720 },
   },
   projects: [
@@ -39,18 +76,13 @@ export default defineConfig({
         browserName: 'chromium',
         launchOptions: {
           ...(chromiumExecutablePath !== undefined ? { executablePath: chromiumExecutablePath } : {}),
+          ...(slowMoMs !== undefined ? { slowMo: slowMoMs } : {}),
           env: {
             ...process.env,
             XDG_CONFIG_HOME: join(tmpdir(), 'sjcad-playwright-config'),
             XDG_CACHE_HOME: join(tmpdir(), 'sjcad-playwright-cache'),
           },
-          args: [
-            '--use-gl=angle',
-            '--use-angle=swiftshader',
-            '--enable-webgl',
-            '--enable-unsafe-swiftshader',
-            '--ignore-gpu-blocklist',
-          ],
+          args: launchArgs,
         },
       },
     },

@@ -16,6 +16,7 @@ Read these files first before inspecting or editing any code:
 
 - **Active Slice ID:** `<M2.1>`
 - **Target Git Branch:** `feat/<milestone>-<slice>` (create from current green `main` / `master`)
+- **Slice Classification:** `<kernel-only | UI-touching>` (governs ADR 009 Layer 2 applicability)
 - **Active Precision Profile(s) Tested:** `<horology | machining | leather>`
 
 ## Goal
@@ -45,12 +46,16 @@ Based on the repository context, ADRs, and research specs above, implement `<CON
 ## Execution & Verification Protocol
 1. Create/switch to branch `feat/<milestone>-<slice>`.
 2. Implement cleanly in vertical increments, running targeted `npm run typecheck` and `npm run test:unit` as you go.
-3. Run the full gate: `npm run verify` (`typecheck`, `test:unit`, `build`, `test:e2e`).
-4. Invoke `@verifier` to independently audit `git diff` against `01-sjcad-invariants.md` and `NORTH-STAR.md` and verify `npm run verify` results.
-5. Commit verified changes on `feat/<milestone>-<slice>`, update `docs/handoffs/CURRENT-STATE.md` if slice is complete, and write `docs/handoffs/sessions/<YYYY-MM-DD>-<slice>.md` using `docs/handoffs/SESSION-REPORT-TEMPLATE.md`.
+3. **Layer 1 (Mandatory Headless Gate):** Run `npm run verify` (`typecheck`, `test:unit`, `build`, headless `test:e2e`) and confirm 100% pass with zero weakened tolerances, zero skipped tests, and zero console/page/WebGL errors.
+4. **Layer 2 (Live Visual Browser Playtest — UI-Touching Slices Only):**
+   - If `Slice Classification` is `UI-touching`: start `npm run preview --workspace=@sjcad/app` as a background daemon (`http://127.0.0.1:4173`), invoke Antigravity's built-in `browser` subagent (`/browser`) to click through key interactive flows and verify 3D viewport rendering, 0 console/page/WebGL errors, and host-verified `BROWSER_HOST_FACTS` screenshot evidence, then stop the preview daemon cleanly.
+   - If `Slice Classification` is `kernel-only`: explicitly record `Layer 2 Live Browser Playtest: N/A (kernel-only slice)`.
+5. **Layer 3 (GitHub Actions CI Preflight / PR Gate):** Run `command -v gh && gh auth status` before invoking any `gh` commands (`gh workflow run`, `gh run watch`, `gh pr create`). If `gh` is missing, unauthenticated, or network access is unavailable, record `Layer 3 GitHub Actions CI: BLOCKED — <exact host reason>` honestly without fabricating CI results.
+6. Invoke `@verifier` to independently audit `git diff` against ADR 009, `01-sjcad-invariants.md`, and `NORTH-STAR.md` and certify Layer 1–3 evidence.
+7. Commit verified changes on `feat/<milestone>-<slice>`, update `docs/handoffs/CURRENT-STATE.md` if slice is complete, and write `docs/handoffs/sessions/<YYYY-MM-DD>-<slice>.md` using `docs/handoffs/SESSION-REPORT-TEMPLATE.md`.
 
 ## Definition of Done (Binary Pass/Fail Checks)
-- **Check 1 (Contract & Accuracy):** `npm run verify` passes 100% (all tsconfigs, Vitest, Vite build, Playwright) with exact slice tolerances verified and `getActiveShapeCount() === 0`.
-- **Check 2 (Boundary & History Guard):** `@verifier` confirms zero DOM/Three.js imports in `packages/kernel`, deterministic undo/redo for every new command, and zero modifications outside slice scope.
-- **Check 3 (Handoff & Honesty Guard):** Session completes below 70% context with zero compaction, writes `docs/handoffs/sessions/<YYYY-MM-DD>-<slice>.md`, and explicitly documents any edge cases or unresolved limitations instead of hiding them.
+- **Check 1 (Layer 1 Contract & Accuracy):** `npm run verify` passes 100% headless (all tsconfigs, Vitest, Vite production build, Playwright E2E) with exact slice tolerances verified and `getActiveShapeCount() === 0`.
+- **Check 2 (Layer 2 & Boundary Guard):** On UI-touching slices, host-verified `browser` subagent playtest passes with 0 console/page/WebGL errors and screenshot evidence (or explicit `N/A (kernel-only slice)` on kernel-only slices); `@verifier` confirms zero DOM/Three.js imports in `packages/kernel`, deterministic undo/redo for every new command, and zero modifications outside slice scope.
+- **Check 3 (Layer 3 Honesty & Handoff Guard):** Session completes below 70% context with zero compaction, writes `docs/handoffs/sessions/<YYYY-MM-DD>-<slice>.md`, records real Layer 3 GitHub CI status (or honest `BLOCKED` host preflight reason), and explicitly documents any edge cases or unresolved limitations instead of hiding them.
 ```

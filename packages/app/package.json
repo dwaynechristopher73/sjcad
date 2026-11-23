@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:watch": "SJCAD_PW_HEADED=1 SJCAD_PW_SLOWMO=${SJCAD_PW_SLOWMO:-250} playwright test",
+    "test:e2e:ui": "playwright test --ui"
   },
   "dependencies": {
     "@sjcad/kernel": "*",
