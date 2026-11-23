@@ -1,27 +1,52 @@
-import type {
-  DisplayUnit,
-  FeatureId,
-  PrecisionProfileId,
-  SketchArcEntity,
-  SketchCircleEntity,
-  SketchConstraint,
-  SketchConstraintId,
-  SketchData,
-  SketchEntity,
-  SketchEntityId,
-  SketchLineEntity,
-  SketchPlaneFrame,
-  SketchPlaneRef,
-  SketchPointEntity,
-  SketchPointId,
-  SketchProfileRegion,
-  SketchSolveResult,
-  Vec2,
+import {
+  toCanonicalMm,
+  type DisplayUnit,
+  type FeatureId,
+  type PrecisionProfileId,
+  type SketchArcEntity,
+  type SketchCircleEntity,
+  type SketchConstraint,
+  type SketchConstraintId,
+  type SketchData,
+  type SketchEntity,
+  type SketchEntityId,
+  type SketchLineEntity,
+  type SketchPlaneFrame,
+  type SketchPlaneRef,
+  type SketchPointEntity,
+  type SketchPointId,
+  type SketchProfileRegion,
+  type SketchSolveResult,
+  type Vec2,
 } from '@sjcad/kernel';
 import type { CadWorkerClient, SketchSolvePreviewResult } from '../worker/cad-client.js';
 import { resolveSketchSnap, type SnapResult } from './sketch-snapping.js';
 
-export type SketchToolId = 'select' | 'line' | 'rectangle' | 'circle' | 'arc' | 'point';
+export type SketchToolId = 'select' | 'line' | 'rectangle' | 'circle' | 'arc' | 'point' | 'dimension';
+
+export type DimensionalConstraint = Extract<
+  SketchConstraint,
+  {
+    readonly kind:
+      | 'distance'
+      | 'horizontalDistance'
+      | 'verticalDistance'
+      | 'radius'
+      | 'diameter'
+      | 'angle';
+  }
+>;
+
+export function isDimensionalConstraint(c: SketchConstraint): c is DimensionalConstraint {
+  return (
+    c.kind === 'distance' ||
+    c.kind === 'horizontalDistance' ||
+    c.kind === 'verticalDistance' ||
+    c.kind === 'radius' ||
+    c.kind === 'diameter' ||
+    c.kind === 'angle'
+  );
+}
 
 export type GeometricConstraintKind =
   | 'coincident'
@@ -72,6 +97,8 @@ export interface SketchSessionSnapshot {
   readonly snap: SnapResult;
   readonly cursorCoords: Vec2 | null;
   readonly isDragging: boolean;
+  readonly editingDimensionId: SketchConstraintId | null;
+  readonly dimensionPickHint: string | null;
 }
 
 interface HistoryEntry {
@@ -120,6 +147,14 @@ type ToolStrokeState =
       readonly end: Vec2;
       readonly createdStart: boolean;
       readonly createdEnd: boolean;
+    }
+  | {
+      readonly kind: 'dim-point';
+      readonly pointAId: SketchPointId;
+    }
+  | {
+      readonly kind: 'dim-line';
+      readonly lineAId: SketchEntityId;
     };
 
 const EMPTY_SNAP: SnapResult = { x: 0, y: 0, kind: 'none', label: '' };
@@ -256,6 +291,7 @@ export class SketchSessionController {
 
   #stroke: ToolStrokeState = { kind: 'idle' };
   #drag: PendingDragState | null = null;
+  #editingDimensionId: SketchConstraintId | null = null;
   #snap: SnapResult = EMPTY_SNAP;
   #cursorCoords: Vec2 | null = null;
 
@@ -298,6 +334,8 @@ export class SketchSessionController {
     const target: Vec2 = [this.#snap.x, this.#snap.y];
     switch (this.#stroke.kind) {
       case 'idle':
+      case 'dim-point':
+      case 'dim-line':
         return null;
       case 'line-chain':
         return { kind: 'line', start: this.#stroke.currentPos, end: target };
@@ -397,6 +435,8 @@ export class SketchSessionController {
       y: snap.y,
       construction,
     };
+    // Prevent any in-flight async solve from the previous gesture from overwriting this newly created point.
+    this.#commitGeneration += 1;
     this.#entities.push(pt);
     this.#applySnapConstraintsForPoint(id, snap);
     return { pointId: id, created: true, pos: [snap.x, snap.y] };
@@ -446,6 +486,19 @@ export class SketchSessionController {
     }
   }
 
+  #computeDimensionPickHint(): string | null {
+    if (this.#activeTool !== 'dimension') {
+      return null;
+    }
+    if (this.#stroke.kind === 'dim-point') {
+      return 'Click second point or line to measure distance';
+    }
+    if (this.#stroke.kind === 'dim-line') {
+      return 'Click second line to measure angle';
+    }
+    return 'Click line (length), circle/arc (radius), 2 points (distance), or Shift+2 lines (angle)';
+  }
+
   getSnapshot(): SketchSessionSnapshot {
     return {
       active: this.#active,
@@ -466,6 +519,8 @@ export class SketchSessionController {
       snap: this.#snap,
       cursorCoords: this.#cursorCoords,
       isDragging: this.#drag !== null,
+      editingDimensionId: this.#editingDimensionId,
+      dimensionPickHint: this.#computeDimensionPickHint(),
     };
   }
 
@@ -502,6 +557,7 @@ export class SketchSessionController {
     this.#redoStack = [];
     this.#stroke = { kind: 'idle' };
     this.#drag = null;
+    this.#editingDimensionId = null;
     this.#snap = EMPTY_SNAP;
     this.#cursorCoords = null;
     this.#nextEntitySeq = 1;
@@ -538,6 +594,7 @@ export class SketchSessionController {
     this.#redoStack = [];
     this.#stroke = { kind: 'idle' };
     this.#drag = null;
+    this.#editingDimensionId = null;
     this.#snap = EMPTY_SNAP;
     this.#cursorCoords = null;
     this.#nextEntitySeq = extractMaxNumericSuffix(this.#entities.map((e) => e.id)) + 1;
@@ -561,6 +618,7 @@ export class SketchSessionController {
     this.#redoStack = [];
     this.#stroke = { kind: 'idle' };
     this.#drag = null;
+    this.#editingDimensionId = null;
     this.#snap = EMPTY_SNAP;
     this.#cursorCoords = null;
     this.#solveGeneration += 1;
@@ -584,21 +642,112 @@ export class SketchSessionController {
       return;
     }
     this.#cancelInProgressStroke();
+    this.#editingDimensionId = null;
     this.#activeTool = tool;
+    if (tool === 'dimension' && this.#selectedEntityIds.size > 0) {
+      this.#tryCreateDimensionFromSelection();
+    }
     this.#emit();
+  }
+
+  beginEditDimension(constraintId: SketchConstraintId): void {
+    if (!this.#active) {
+      return;
+    }
+    const found = this.#constraints.find((c) => c.id === constraintId);
+    if (found === undefined || !isDimensionalConstraint(found)) {
+      return;
+    }
+    this.#cancelInProgressStroke();
+    this.#editingDimensionId = constraintId;
+    this.#selectedEntityIds = new Set();
+    this.#selectedConstraintIds = new Set([constraintId]);
+    this.#emit();
+  }
+
+  cancelEditDimension(): void {
+    if (!this.#active || this.#editingDimensionId === null) {
+      return;
+    }
+    this.#editingDimensionId = null;
+    this.#emit();
+  }
+
+  commitDimensionValue(constraintId: SketchConstraintId, rawDisplayValue: number): boolean {
+    if (!this.#active || !Number.isFinite(rawDisplayValue)) {
+      return false;
+    }
+    const idx = this.#constraints.findIndex((c) => c.id === constraintId);
+    if (idx < 0) {
+      return false;
+    }
+    const target = this.#constraints[idx]!;
+    if (!isDimensionalConstraint(target)) {
+      return false;
+    }
+
+    let updated: DimensionalConstraint;
+    if (target.kind === 'angle') {
+      if (rawDisplayValue <= 0 || rawDisplayValue >= 180) {
+        return false;
+      }
+      updated = { ...target, valueRad: (rawDisplayValue * Math.PI) / 180 };
+    } else {
+      const canonicalMm = toCanonicalMm(rawDisplayValue, this.#displayUnit);
+      const allowSigned =
+        (target.kind === 'horizontalDistance' || target.kind === 'verticalDistance') &&
+        target.signed === true;
+      if (!allowSigned && canonicalMm <= 1e-6) {
+        return false;
+      }
+      updated = { ...target, value: canonicalMm };
+    }
+
+    this.#pushUndo();
+    const next = this.#constraints.slice();
+    next[idx] = updated;
+    this.#constraints = next;
+    this.#editingDimensionId = null;
+    this.#emit();
+    this.#requestSolve(true);
+    return true;
+  }
+
+  toggleDimensionDriving(constraintId: SketchConstraintId): boolean {
+    if (!this.#active) {
+      return false;
+    }
+    const idx = this.#constraints.findIndex((c) => c.id === constraintId);
+    if (idx < 0) {
+      return false;
+    }
+    const target = this.#constraints[idx]!;
+    if (!isDimensionalConstraint(target)) {
+      return false;
+    }
+    this.#pushUndo();
+    const next = this.#constraints.slice();
+    next[idx] = { ...target, driving: !target.driving };
+    this.#constraints = next;
+    this.#emit();
+    this.#requestSolve(true);
+    return true;
   }
 
   #cancelInProgressStroke(): void {
     if (this.#stroke.kind === 'circle-center' && this.#stroke.createdCenter) {
       // Undo orphan center point created on first click
+      this.#commitGeneration += 1;
       this.#removeEntitiesById(new Set([this.#stroke.centerPointId]));
     } else if (this.#stroke.kind === 'arc-start' && this.#stroke.createdStart) {
+      this.#commitGeneration += 1;
       this.#removeEntitiesById(new Set([this.#stroke.startPointId]));
     } else if (this.#stroke.kind === 'arc-end') {
       const toRemove = new Set<SketchEntityId>();
       if (this.#stroke.createdStart) toRemove.add(this.#stroke.startPointId);
       if (this.#stroke.createdEnd) toRemove.add(this.#stroke.endPointId);
       if (toRemove.size > 0) {
+        this.#commitGeneration += 1;
         this.#removeEntitiesById(toRemove);
       }
     }
@@ -629,6 +778,12 @@ export class SketchSessionController {
     }
     this.#entities = this.#entities.filter((e) => !allRemoved.has(e.id));
     this.#constraints = this.#constraints.filter((c) => !constraintReferencesAny(c, allRemoved));
+    if (
+      this.#editingDimensionId !== null &&
+      !this.#constraints.some((c) => c.id === this.#editingDimensionId)
+    ) {
+      this.#editingDimensionId = null;
+    }
     for (const id of allRemoved) {
       this.#selectedEntityIds.delete(id);
     }
@@ -636,6 +791,11 @@ export class SketchSessionController {
 
   handleEscape(): void {
     if (!this.#active) {
+      return;
+    }
+    if (this.#editingDimensionId !== null) {
+      this.#editingDimensionId = null;
+      this.#emit();
       return;
     }
     if (this.#drag !== null) {
@@ -699,6 +859,9 @@ export class SketchSessionController {
     }
     this.#pushUndo();
     if (this.#selectedConstraintIds.size > 0) {
+      if (this.#editingDimensionId !== null && this.#selectedConstraintIds.has(this.#editingDimensionId)) {
+        this.#editingDimensionId = null;
+      }
       this.#constraints = this.#constraints.filter((c) => !this.#selectedConstraintIds.has(c.id));
       this.#selectedConstraintIds = new Set();
     }
@@ -715,6 +878,7 @@ export class SketchSessionController {
     }
     this.#cancelInProgressStroke();
     this.#drag = null;
+    this.#editingDimensionId = null;
     const prev = this.#undoStack.pop()!;
     this.#redoStack.push(cloneHistoryEntry(this.#entities, this.#constraints));
     this.#entities = prev.entities.map(cloneEntity);
@@ -731,6 +895,7 @@ export class SketchSessionController {
     }
     this.#cancelInProgressStroke();
     this.#drag = null;
+    this.#editingDimensionId = null;
     const next = this.#redoStack.pop()!;
     this.#undoStack.push(cloneHistoryEntry(this.#entities, this.#constraints));
     this.#entities = next.entities.map(cloneEntity);
@@ -999,6 +1164,11 @@ export class SketchSessionController {
 
     if (this.#activeTool === 'select') {
       this.#handleSelectPointerDown(modifiers.shiftKey, hit);
+      return;
+    }
+
+    if (this.#activeTool === 'dimension') {
+      this.#handleDimensionPointerDown(modifiers.shiftKey, hit);
       return;
     }
 
@@ -1378,5 +1548,310 @@ export class SketchSessionController {
       });
     }
     this.#emit();
+  }
+
+  #tryCreateDimensionFromSelection(): void {
+    const selected = this.#entities.filter((e) => this.#selectedEntityIds.has(e.id));
+    const points = selected.filter((e): e is SketchPointEntity => e.kind === 'point');
+    const lines = selected.filter((e): e is SketchLineEntity => e.kind === 'line');
+    const circlesOrArcs = selected.filter(
+      (e): e is SketchCircleEntity | SketchArcEntity => e.kind === 'circle' || e.kind === 'arc',
+    );
+
+    if (lines.length === 2 && points.length === 0 && circlesOrArcs.length === 0) {
+      this.#createOrEditAngleDimension(lines[0]!, lines[1]!);
+    } else if (points.length === 2 && lines.length === 0 && circlesOrArcs.length === 0) {
+      this.#createOrEditPointDistanceDimension(points[0]!.id, points[1]!.id);
+    } else if (points.length === 1 && lines.length === 1 && circlesOrArcs.length === 0) {
+      this.#createOrEditPointToLineDistanceDimension(points[0]!.id, lines[0]!);
+    } else if (lines.length === 1 && points.length === 0 && circlesOrArcs.length === 0) {
+      this.#createOrEditLineLengthDimension(lines[0]!);
+    } else if (circlesOrArcs.length === 1 && lines.length === 0 && points.length === 0) {
+      this.#createOrEditRadiusDimension(circlesOrArcs[0]!);
+    }
+  }
+
+  #handleDimensionPointerDown(
+    shiftKey: boolean,
+    hit: {
+      readonly pointId: SketchPointId | null;
+      readonly entityId: SketchEntityId | null;
+      readonly constraintId: SketchConstraintId | null;
+    },
+  ): void {
+    if (hit.constraintId !== null) {
+      const existing = this.#constraints.find((c) => c.id === hit.constraintId);
+      if (existing !== undefined && isDimensionalConstraint(existing)) {
+        this.beginEditDimension(existing.id);
+        return;
+      }
+    }
+
+    if (this.#stroke.kind === 'dim-point') {
+      const pointAId = this.#stroke.pointAId;
+      if (hit.pointId !== null && hit.pointId !== pointAId) {
+        this.#stroke = { kind: 'idle' };
+        this.#createOrEditPointDistanceDimension(pointAId, hit.pointId);
+        return;
+      }
+      if (hit.entityId !== null) {
+        const entity = this.#entities.find((e) => e.id === hit.entityId);
+        if (entity?.kind === 'line') {
+          this.#stroke = { kind: 'idle' };
+          this.#createOrEditPointToLineDistanceDimension(pointAId, entity);
+          return;
+        }
+      }
+      this.#stroke = { kind: 'idle' };
+      this.#emit();
+      return;
+    }
+
+    if (this.#stroke.kind === 'dim-line') {
+      const lineAId = this.#stroke.lineAId;
+      if (hit.entityId !== null && hit.entityId !== lineAId) {
+        const lineA = this.#entities.find((e): e is SketchLineEntity => e.id === lineAId && e.kind === 'line');
+        const lineB = this.#entities.find((e): e is SketchLineEntity => e.id === hit.entityId && e.kind === 'line');
+        if (lineA !== undefined && lineB !== undefined) {
+          this.#stroke = { kind: 'idle' };
+          this.#createOrEditAngleDimension(lineA, lineB);
+          return;
+        }
+      }
+      this.#stroke = { kind: 'idle' };
+      this.#emit();
+      return;
+    }
+
+    if (hit.pointId !== null) {
+      this.#editingDimensionId = null;
+      this.#stroke = { kind: 'dim-point', pointAId: hit.pointId };
+      this.#selectedEntityIds = new Set([hit.pointId]);
+      this.#selectedConstraintIds = new Set();
+      this.#emit();
+      return;
+    }
+
+    if (hit.entityId !== null) {
+      const entity = this.#entities.find((e) => e.id === hit.entityId);
+      if (entity === undefined) {
+        return;
+      }
+      if (entity.kind === 'line') {
+        if (shiftKey) {
+          this.#editingDimensionId = null;
+          this.#stroke = { kind: 'dim-line', lineAId: entity.id };
+          this.#selectedEntityIds = new Set([entity.id]);
+          this.#selectedConstraintIds = new Set();
+          this.#emit();
+          return;
+        }
+        this.#createOrEditLineLengthDimension(entity);
+        return;
+      }
+      if (entity.kind === 'circle' || entity.kind === 'arc') {
+        this.#createOrEditRadiusDimension(entity);
+        return;
+      }
+    }
+
+    // Clicked empty canvas: close active dimension popover if open
+    if (this.#editingDimensionId !== null) {
+      this.#editingDimensionId = null;
+      this.#emit();
+    }
+  }
+
+  #createOrEditLineLengthDimension(line: SketchLineEntity): void {
+    const existing = this.#constraints.find(
+      (c) =>
+        (c.kind === 'distance' &&
+          c.targetKind === 'point' &&
+          ((c.pointAId === line.startPointId && c.targetId === line.endPointId) ||
+            (c.pointAId === line.endPointId && c.targetId === line.startPointId))) ||
+        ((c.kind === 'horizontalDistance' || c.kind === 'verticalDistance') &&
+          ((c.pointAId === line.startPointId && c.pointBId === line.endPointId) ||
+            (c.pointAId === line.endPointId && c.pointBId === line.startPointId))),
+    );
+    if (existing !== undefined) {
+      this.beginEditDimension(existing.id);
+      return;
+    }
+    const pA = this.#findPoint(line.startPointId);
+    const pB = this.#findPoint(line.endPointId);
+    if (pA === undefined || pB === undefined) {
+      return;
+    }
+    const value = Math.max(Math.hypot(pB.x - pA.x, pB.y - pA.y), 1e-3);
+    const id = this.#allocConstraintId('c-dim');
+    this.#pushUndo();
+    this.#constraints.push({
+      id,
+      kind: 'distance',
+      pointAId: line.startPointId,
+      targetKind: 'point',
+      targetId: line.endPointId,
+      value,
+      driving: true,
+    });
+    this.#editingDimensionId = id;
+    this.#selectedEntityIds = new Set();
+    this.#selectedConstraintIds = new Set([id]);
+    this.#emit();
+    this.#requestSolve(true);
+  }
+
+  #createOrEditPointDistanceDimension(pointAId: SketchPointId, pointBId: SketchPointId): void {
+    const existing = this.#constraints.find(
+      (c) =>
+        c.kind === 'distance' &&
+        c.targetKind === 'point' &&
+        ((c.pointAId === pointAId && c.targetId === pointBId) ||
+          (c.pointAId === pointBId && c.targetId === pointAId)),
+    );
+    if (existing !== undefined) {
+      this.beginEditDimension(existing.id);
+      return;
+    }
+    const pA = this.#findPoint(pointAId);
+    const pB = this.#findPoint(pointBId);
+    if (pA === undefined || pB === undefined) {
+      return;
+    }
+    const value = Math.max(Math.hypot(pB.x - pA.x, pB.y - pA.y), 1e-3);
+    const id = this.#allocConstraintId('c-dim');
+    this.#pushUndo();
+    this.#constraints.push({
+      id,
+      kind: 'distance',
+      pointAId,
+      targetKind: 'point',
+      targetId: pointBId,
+      value,
+      driving: true,
+    });
+    this.#editingDimensionId = id;
+    this.#selectedEntityIds = new Set();
+    this.#selectedConstraintIds = new Set([id]);
+    this.#emit();
+    this.#requestSolve(true);
+  }
+
+  #createOrEditPointToLineDistanceDimension(
+    pointId: SketchPointId,
+    line: SketchLineEntity,
+  ): void {
+    const existing = this.#constraints.find(
+      (c) =>
+        c.kind === 'distance' &&
+        c.targetKind === 'line' &&
+        c.pointAId === pointId &&
+        c.targetId === line.id,
+    );
+    if (existing !== undefined) {
+      this.beginEditDimension(existing.id);
+      return;
+    }
+    const pt = this.#findPoint(pointId);
+    const a = this.#findPoint(line.startPointId);
+    const b = this.#findPoint(line.endPointId);
+    if (pt === undefined || a === undefined || b === undefined) {
+      return;
+    }
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    const perpDist = len > 1e-9 ? Math.abs((pt.x - a.x) * dy - (pt.y - a.y) * dx) / len : 1;
+    const value = Math.max(perpDist, 1e-3);
+    const id = this.#allocConstraintId('c-dim');
+    this.#pushUndo();
+    this.#constraints.push({
+      id,
+      kind: 'distance',
+      pointAId: pointId,
+      targetKind: 'line',
+      targetId: line.id,
+      value,
+      driving: true,
+    });
+    this.#editingDimensionId = id;
+    this.#selectedEntityIds = new Set();
+    this.#selectedConstraintIds = new Set([id]);
+    this.#emit();
+    this.#requestSolve(true);
+  }
+
+  #createOrEditRadiusDimension(entity: SketchCircleEntity | SketchArcEntity): void {
+    const existing = this.#constraints.find(
+      (c) => (c.kind === 'radius' || c.kind === 'diameter') && c.entityId === entity.id,
+    );
+    if (existing !== undefined) {
+      this.beginEditDimension(existing.id);
+      return;
+    }
+    const value = Math.max(entity.radius, 1e-3);
+    const id = this.#allocConstraintId('c-rad');
+    this.#pushUndo();
+    this.#constraints.push({
+      id,
+      kind: 'radius',
+      entityId: entity.id,
+      value,
+      driving: true,
+    });
+    this.#editingDimensionId = id;
+    this.#selectedEntityIds = new Set();
+    this.#selectedConstraintIds = new Set([id]);
+    this.#emit();
+    this.#requestSolve(true);
+  }
+
+  #createOrEditAngleDimension(lineA: SketchLineEntity, lineB: SketchLineEntity): void {
+    const existing = this.#constraints.find(
+      (c) =>
+        c.kind === 'angle' &&
+        ((c.lineAId === lineA.id && c.lineBId === lineB.id) ||
+          (c.lineAId === lineB.id && c.lineBId === lineA.id)),
+    );
+    if (existing !== undefined) {
+      this.beginEditDimension(existing.id);
+      return;
+    }
+    const a1 = this.#findPoint(lineA.startPointId);
+    const a2 = this.#findPoint(lineA.endPointId);
+    const b1 = this.#findPoint(lineB.startPointId);
+    const b2 = this.#findPoint(lineB.endPointId);
+    if (a1 === undefined || a2 === undefined || b1 === undefined || b2 === undefined) {
+      return;
+    }
+    const ux = a2.x - a1.x;
+    const uy = a2.y - a1.y;
+    const vx = b2.x - b1.x;
+    const vy = b2.y - b1.y;
+    const uLen = Math.hypot(ux, uy);
+    const vLen = Math.hypot(vx, vy);
+    let valueRad = Math.PI / 2;
+    if (uLen > 1e-9 && vLen > 1e-9) {
+      const cos = Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (uLen * vLen)));
+      valueRad = Math.acos(cos);
+      if (valueRad < 1e-3 || valueRad > Math.PI - 1e-3) {
+        valueRad = Math.PI / 2;
+      }
+    }
+    const id = this.#allocConstraintId('c-ang');
+    this.#pushUndo();
+    this.#constraints.push({
+      id,
+      kind: 'angle',
+      lineAId: lineA.id,
+      lineBId: lineB.id,
+      valueRad,
+      driving: true,
+    });
+    this.#editingDimensionId = id;
+    this.#selectedEntityIds = new Set();
+    this.#selectedConstraintIds = new Set([id]);
+    this.#emit();
+    this.#requestSolve(true);
   }
 }

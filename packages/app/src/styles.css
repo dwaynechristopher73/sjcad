@@ -928,6 +928,9 @@ select:focus-visible {
   bottom: 14px;
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100% - 16px);
+  overflow-x: auto;
+  scrollbar-width: thin;
   padding: 6px 10px;
   border-radius: 9px;
   background: rgba(18, 23, 31, 0.88);
@@ -943,6 +946,7 @@ select:focus-visible {
 
 .vp-btn {
   appearance: none;
+  flex-shrink: 0;
   height: 28px;
   padding: 0 10px;
   border-radius: 6px;
@@ -964,6 +968,7 @@ select:focus-visible {
 
 .vp-segmented {
   display: inline-flex;
+  flex-shrink: 0;
   border-radius: 6px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
@@ -986,6 +991,7 @@ select:focus-visible {
 
 .vp-stats {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 12px;
   padding-left: 8px;
@@ -1301,11 +1307,13 @@ select:focus-visible {
   stroke: transparent;
   stroke-width: 12;
   stroke-linecap: round;
+  pointer-events: stroke;
   cursor: pointer;
 }
 
 .sketch-point-hit {
   fill: transparent;
+  pointer-events: fill;
   cursor: pointer;
 }
 
@@ -1467,4 +1475,215 @@ select:focus-visible {
 .sketch-pick-banner-cancel:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
+}
+
+/* ==================== INLINE SKETCH DIMENSIONS (M2.3b) ==================== */
+.sketch-dim-leader-line {
+  stroke-width: 1.25;
+  pointer-events: none;
+}
+
+.sketch-dim-ext-line {
+  stroke: rgba(148, 163, 184, 0.55);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+
+.sketch-dimension-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 8;
+  overflow: hidden;
+}
+
+.sketch-dimension-layer[hidden] {
+  display: none;
+}
+
+.sketch-dim-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  appearance: none;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  background: rgba(15, 20, 29, 0.92);
+  color: #e2f1ff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+.sketch-dim-label:hover {
+  border-color: #facc15;
+  background: rgba(24, 32, 46, 0.96);
+}
+
+.sketch-dim-label[data-state='driven'] {
+  border-color: rgba(148, 163, 184, 0.45);
+  color: #94a3b8;
+}
+
+.sketch-dim-label[data-state='redundant'] {
+  border-color: rgba(251, 191, 36, 0.75);
+  color: #fde68a;
+}
+
+.sketch-dim-label[data-state='conflicting'] {
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #fecaca;
+}
+
+.sketch-dim-label[data-selected='true'] {
+  border-color: #facc15;
+  box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.28);
+}
+
+.sketch-dim-popover {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid rgba(56, 189, 248, 0.7);
+  background: rgba(16, 22, 32, 0.96);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55);
+  z-index: 15;
+}
+
+.sketch-dim-popover[hidden] {
+  display: none;
+}
+
+.sketch-dim-input {
+  width: 78px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: #0d1118;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sketch-dim-input[data-invalid='true'] {
+  border-color: #f87171;
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.25);
+}
+
+.sketch-dim-unit {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.sketch-dim-mode-btn,
+.sketch-dim-ok-btn {
+  appearance: none;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.sketch-dim-mode-btn[data-driving='true'] {
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+}
+
+.sketch-dim-ok-btn {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(16, 185, 129, 0.22);
+  color: #a7f3d0;
+}
+
+.sketch-dim-ok-btn:hover {
+  background: rgba(16, 185, 129, 0.34);
+}
+
+/* ==================== EXTRUDE & REVOLVE PROPERTYMANAGER (M2.3b) ==================== */
+.pm-select {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: #11151d;
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.pm-profile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pm-profile-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed var(--border-subtle);
+}
+
+.pm-profile-chip {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: #11151d;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.pm-profile-chip:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.pm-profile-chip[data-selected='true'] {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  color: #fef3c7;
+}
+
+.pm-profile-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.pm-profile-chip[data-selected='true'] .pm-profile-meta {
+  color: #fde68a;
+}
+
+.pm-subhint {
+  font-size: 10px;
+  color: var(--text-muted);
 }

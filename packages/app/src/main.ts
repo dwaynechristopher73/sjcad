@@ -10,6 +10,7 @@ import {
   type PrimitiveKind,
   type SketchPlaneFrame,
   type SketchPlaneRef,
+  type SketchProfileId,
   type StepSchema,
 } from '@sjcad/kernel';
 import { CadViewport, type DisplayMode, type SketchBounds2D } from './viewport/viewport.js';
@@ -31,10 +32,13 @@ import { PropertyManagerPanel } from './ui/property-manager.js';
 import { RibbonBar } from './ui/ribbon.js';
 import {
   computeDefaultDraft,
+  computeDefaultExtrudeDraft,
+  computeDefaultRevolveDraft,
   createDraftFromFeature,
+  listSketchFeatures,
   reconcileSelectedFeature,
   validateDraft,
-  type PrimitiveDraft,
+  type FeatureDraft,
   type RibbonTab,
   type StepExportScope,
   type WorkbenchState,
@@ -113,15 +117,66 @@ const sketchSession = new SketchSessionController(workerClient, (snapshot: Sketc
   ribbon.render(state);
 });
 
-function updatePreviewForDraft(draft: PrimitiveDraft | null): void {
+function toggleDraftProfileFromViewport(profileId: SketchProfileId): void {
+  if (state.leftPanel.kind !== 'property-manager') {
+    return;
+  }
+  const draft = state.leftPanel.draft;
+  if (draft.kind !== 'extrude' && draft.kind !== 'revolve') {
+    return;
+  }
+  const sketches = listSketchFeatures(state.evaluation, state.leftPanel.featureId);
+  const sketch = sketches.find((s) => s.id === draft.sketchFeatureId);
+  const allIds = sketch?.profiles.map((p) => p.id) ?? [];
+
+  let nextIds: SketchProfileId[];
+  if (draft.profileIds.length === 0) {
+    nextIds = [profileId];
+  } else if (draft.profileIds.includes(profileId)) {
+    nextIds = draft.profileIds.filter((id) => id !== profileId);
+  } else {
+    nextIds = [...draft.profileIds, profileId];
+    if (allIds.length > 0 && nextIds.length === allIds.length) {
+      nextIds = [];
+    }
+  }
+  const nextDraft: FeatureDraft = { ...draft, profileIds: nextIds };
+  updatePreviewForDraft(nextDraft, state.leftPanel.featureId);
+  setState((prev) => ({
+    ...prev,
+    leftPanel:
+      prev.leftPanel.kind === 'property-manager'
+        ? { ...prev.leftPanel, draft: nextDraft, error: null }
+        : prev.leftPanel,
+  }));
+}
+
+function updatePreviewForDraft(
+  draft: FeatureDraft | null,
+  editingFeatureId: FeatureId | null = null,
+): void {
   if (viewport === null) {
     return;
   }
   if (draft === null) {
     viewport.setPreviewPrimitive(null);
+    viewport.setProfilePickConfig(null);
     return;
   }
-  const result = validateDraft(draft);
+  if (draft.kind === 'extrude' || draft.kind === 'revolve') {
+    viewport.setProfilePickConfig(
+      draft.sketchFeatureId.length > 0
+        ? {
+            sketchFeatureId: draft.sketchFeatureId,
+            selectedProfileIds: new Set(draft.profileIds),
+            onToggleProfile: (profileId) => toggleDraftProfileFromViewport(profileId),
+          }
+        : null,
+    );
+  } else {
+    viewport.setProfilePickConfig(null);
+  }
+  const result = validateDraft(draft, state.evaluation, state.displayUnit, editingFeatureId);
   viewport.setPreviewPrimitive(result.ok ? result.preview : null);
 }
 
@@ -139,7 +194,7 @@ function openCreatePropertyManager(kind: PrimitiveKind): void {
   }
   const draft = computeDefaultDraft(kind, state.evaluation);
   const sessionKey = `create-${kind}-${String(pmSessionCounter++)}`;
-  updatePreviewForDraft(draft);
+  updatePreviewForDraft(draft, null);
   setState((prev) => ({
     ...prev,
     leftPanel: {
@@ -153,21 +208,97 @@ function openCreatePropertyManager(kind: PrimitiveKind): void {
   }));
 }
 
+function openCreateExtrudePropertyManager(): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode !== 'inactive') {
+    return;
+  }
+  const draft = computeDefaultExtrudeDraft(
+    state.evaluation,
+    state.selectedFeatureId,
+    state.displayUnit,
+  );
+  const sessionKey = `create-extrude-${String(pmSessionCounter++)}`;
+  updatePreviewForDraft(draft, null);
+  setState((prev) => ({
+    ...prev,
+    activeTab: 'solid',
+    leftPanel: {
+      kind: 'property-manager',
+      mode: 'create',
+      sessionKey,
+      featureId: null,
+      draft,
+      error: null,
+    },
+  }));
+}
+
+function openCreateRevolvePropertyManager(): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode !== 'inactive') {
+    return;
+  }
+  const draft = computeDefaultRevolveDraft(state.evaluation, state.selectedFeatureId);
+  const sessionKey = `create-revolve-${String(pmSessionCounter++)}`;
+  updatePreviewForDraft(draft, null);
+  setState((prev) => ({
+    ...prev,
+    activeTab: 'solid',
+    leftPanel: {
+      kind: 'property-manager',
+      mode: 'create',
+      sessionKey,
+      featureId: null,
+      draft,
+      error: null,
+    },
+  }));
+}
+
 function computeSketchBounds2D(
-  entities: readonly { readonly kind: string; readonly x?: number; readonly y?: number }[],
+  entities: readonly {
+    readonly id?: string;
+    readonly kind: string;
+    readonly x?: number;
+    readonly y?: number;
+    readonly centerPointId?: string;
+    readonly radius?: number;
+  }[],
 ): SketchBounds2D | null {
   let minX = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   let found = false;
+
+  const include = (x: number, y: number): void => {
+    found = true;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
+
+  const points = new Map<string, readonly [number, number]>();
   for (const e of entities) {
     if (e.kind === 'point' && e.x !== undefined && e.y !== undefined) {
-      found = true;
-      if (e.x < minX) minX = e.x;
-      if (e.x > maxX) maxX = e.x;
-      if (e.y < minY) minY = e.y;
-      if (e.y > maxY) maxY = e.y;
+      include(e.x, e.y);
+      if (e.id !== undefined) {
+        points.set(e.id, [e.x, e.y]);
+      }
+    }
+  }
+  for (const e of entities) {
+    if (
+      (e.kind === 'circle' || e.kind === 'arc') &&
+      e.centerPointId !== undefined &&
+      e.radius !== undefined &&
+      e.radius > 0
+    ) {
+      const ctr = points.get(e.centerPointId);
+      if (ctr !== undefined) {
+        include(ctr[0] - e.radius, ctr[1] - e.radius);
+        include(ctr[0] + e.radius, ctr[1] + e.radius);
+      }
     }
   }
   return found ? { minX, maxX, minY, maxY } : null;
@@ -234,6 +365,7 @@ async function handleFinishSketch(): Promise<void> {
   const editingFeatureId = sketchSession.getSnapshot().editingFeatureId;
   const sketchData = await sketchSession.getFinalSketchData();
   sketchSession.closeSession();
+  viewport.setEditingSketchFeatureId(null);
   viewport.exitSketchView();
 
   setState((prev) => ({
@@ -279,6 +411,7 @@ function handleCancelSketch(): void {
     return;
   }
   sketchSession.closeSession();
+  viewport.setEditingSketchFeatureId(null);
   viewport.exitSketchView();
   setState((prev) => ({
     ...prev,
@@ -301,6 +434,7 @@ function openEditPropertyManager(featureId: FeatureId): void {
     }
     const profile = activePrecisionProfile();
     const bounds = computeSketchBounds2D(feature.solveResult.entities);
+    viewport.setEditingSketchFeatureId(feature.id);
     viewport.enterSketchView(feature.frame, profile, bounds);
     state = {
       ...state,
@@ -321,12 +455,12 @@ function openEditPropertyManager(featureId: FeatureId): void {
     renderAll();
     return;
   }
-  const draft = createDraftFromFeature(feature);
+  const draft = createDraftFromFeature(feature, state.displayUnit);
   if (draft === null) {
     return;
   }
   const sessionKey = `edit-${feature.id}-${String(pmSessionCounter++)}`;
-  updatePreviewForDraft(draft);
+  updatePreviewForDraft(draft, feature.id);
   setState((prev) => ({
     ...prev,
     selectedFeatureId: feature.id,
@@ -413,7 +547,12 @@ function handleConfirmPropertyManager(): void {
     return;
   }
   const panel = state.leftPanel;
-  const validation = validateDraft(panel.draft);
+  const validation = validateDraft(
+    panel.draft,
+    state.evaluation,
+    state.displayUnit,
+    panel.featureId,
+  );
   if (!validation.ok) {
     setState((prev) => ({
       ...prev,
@@ -576,6 +715,8 @@ function handleChangeDisplayUnit(unit: DisplayUnit): void {
 const ribbon = new RibbonBar({
   onSelectTab: (tab: RibbonTab) => setState((prev) => ({ ...prev, activeTab: tab })),
   onStartCreate: (kind: PrimitiveKind) => openCreatePropertyManager(kind),
+  onStartCreateExtrude: () => openCreateExtrudePropertyManager(),
+  onStartCreateRevolve: () => openCreateRevolvePropertyManager(),
   onUndo: () => handleUndoAction(),
   onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
@@ -613,7 +754,9 @@ const featureTree = new FeatureTreePanel({
 
 const propertyManager = new PropertyManagerPanel({
   onDraftChange: (draft) => {
-    updatePreviewForDraft(draft);
+    const editingId =
+      state.leftPanel.kind === 'property-manager' ? state.leftPanel.featureId : null;
+    updatePreviewForDraft(draft, editingId);
     setState((prev) => ({
       ...prev,
       leftPanel:
@@ -687,8 +830,9 @@ appRoot.append(ribbon.element, sidebar, viewportStage, timeline.element);
 // Initialize Three.js Viewport after canvas is mounted in layout
 viewport = new CadViewport(canvas);
 sketchOverlay = new SketchOverlayLayer(viewport, sketchSession);
-// Mount SVG directly above canvas (below ViewCube and ViewportControls in DOM stacking)
+// Mount SVG & sibling dimension layer directly above canvas (below ViewCube and ViewportControls in DOM stacking)
 canvas.insertAdjacentElement('afterend', sketchOverlay.svgElement);
+sketchOverlay.svgElement.insertAdjacentElement('afterend', sketchOverlay.dimensionLayerElement);
 viewportStage.append(sketchOverlay.dofBadgeElement, sketchOverlay.cursorReadoutElement);
 
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
@@ -705,7 +849,7 @@ function renderAll(): void {
   featureTree.element.hidden = showingPm;
   propertyManager.element.hidden = !showingPm;
   if (showingPm) {
-    propertyManager.render(state.leftPanel, state.busy);
+    propertyManager.render(state.leftPanel, state.busy, state.evaluation, state.displayUnit);
   } else {
     featureTree.render(state);
   }
@@ -784,6 +928,9 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
         break;
       case 'p':
         sketchSession.setTool('point');
+        break;
+      case 'd':
+        sketchSession.setTool('dimension');
         break;
       case 'x':
         sketchSession.toggleConstruction();

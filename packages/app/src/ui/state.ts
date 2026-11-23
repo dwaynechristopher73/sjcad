@@ -1,15 +1,26 @@
 import {
   formatLength,
   fromCanonicalMm,
+  toCanonicalMm,
+  type BooleanOperationKind,
   type BoundingBox,
   type DisplayUnit,
   type DocumentEvaluation,
   type EvaluatedFeature,
+  type ExtrudeExtent,
+  type ExtrudeFeatureParams,
   type FeatureId,
   type FeatureInput,
   type FeatureUpdatePatch,
   type PrimitiveKind,
+  type RevolveAxis,
+  type RevolveFeatureParams,
+  type SketchEntityId,
+  type SketchLineEntity,
+  type SketchPointEntity,
+  type SketchProfileId,
   type StepSchema,
+  type Vec2,
   type Vec3,
 } from '@sjcad/kernel';
 import type { SketchSessionSnapshot } from '../sketch/sketch-session.js';
@@ -53,6 +64,34 @@ export interface SphereDraft {
 
 export type PrimitiveDraft = BoxDraft | CylinderDraft | SphereDraft;
 
+export type RevolveAxisChoice = `line:${SketchEntityId}` | 'axis:sketch-y' | 'axis:sketch-x';
+
+export interface ExtrudeDraft {
+  readonly kind: 'extrude';
+  readonly name: string;
+  readonly sketchFeatureId: FeatureId;
+  readonly profileIds: readonly SketchProfileId[];
+  readonly operation: BooleanOperationKind;
+  readonly extentKind: 'blind' | 'symmetric' | 'through';
+  readonly direction: 'normal' | 'reverse' | 'both';
+  readonly distance: string;
+  readonly targetFeatureIds: readonly FeatureId[];
+}
+
+export interface RevolveDraft {
+  readonly kind: 'revolve';
+  readonly name: string;
+  readonly sketchFeatureId: FeatureId;
+  readonly profileIds: readonly SketchProfileId[];
+  readonly axisChoice: RevolveAxisChoice;
+  readonly angleDeg: string;
+  readonly direction: 'positive' | 'negative' | 'symmetric';
+  readonly operation: BooleanOperationKind;
+  readonly targetFeatureIds: readonly FeatureId[];
+}
+
+export type FeatureDraft = PrimitiveDraft | ExtrudeDraft | RevolveDraft;
+
 export type LeftPanelMode =
   | { readonly kind: 'tree' }
   | {
@@ -60,7 +99,7 @@ export type LeftPanelMode =
       readonly mode: 'create' | 'edit';
       readonly sessionKey: string;
       readonly featureId: FeatureId | null;
-      readonly draft: PrimitiveDraft;
+      readonly draft: FeatureDraft;
       readonly error: string | null;
     };
 
@@ -162,7 +201,321 @@ function parseFinite(label: string, raw: string): number | string {
   return value;
 }
 
-export function validateDraft(draft: PrimitiveDraft): DraftValidationResult {
+export type EvaluatedSketchFeature = Extract<EvaluatedFeature, { readonly kind: 'sketch' }>;
+
+export function listSketchFeatures(
+  evaluation: DocumentEvaluation | null,
+  beforeFeatureId: FeatureId | null = null,
+): readonly EvaluatedSketchFeature[] {
+  if (evaluation === null) {
+    return [];
+  }
+  const result: EvaluatedSketchFeature[] = [];
+  for (const f of evaluation.features) {
+    if (beforeFeatureId !== null && f.id === beforeFeatureId) {
+      break;
+    }
+    if (f.kind === 'sketch') {
+      result.push(f);
+    }
+  }
+  return result;
+}
+
+export function listUpstreamSolidFeatures(
+  evaluation: DocumentEvaluation | null,
+  beforeFeatureId: FeatureId | null = null,
+): readonly EvaluatedFeature[] {
+  if (evaluation === null) {
+    return [];
+  }
+  const result: EvaluatedFeature[] = [];
+  for (const f of evaluation.features) {
+    if (beforeFeatureId !== null && f.id === beforeFeatureId) {
+      break;
+    }
+    if (f.kind !== 'sketch') {
+      result.push(f);
+    }
+  }
+  return result;
+}
+
+export function listSketchAxisChoices(sketch: EvaluatedSketchFeature | undefined): readonly {
+  readonly value: RevolveAxisChoice;
+  readonly label: string;
+}[] {
+  const choices: { readonly value: RevolveAxisChoice; readonly label: string }[] = [];
+  if (sketch !== undefined) {
+    const constructionLines: SketchLineEntity[] = [];
+    const regularLines: SketchLineEntity[] = [];
+    for (const e of sketch.solveResult.entities) {
+      if (e.kind === 'line') {
+        if (e.construction) {
+          constructionLines.push(e);
+        } else {
+          regularLines.push(e);
+        }
+      }
+    }
+    for (const line of constructionLines) {
+      choices.push({ value: `line:${line.id}`, label: `Centerline (${line.id})` });
+    }
+    for (const line of regularLines) {
+      choices.push({ value: `line:${line.id}`, label: `Sketch Line (${line.id})` });
+    }
+  }
+  choices.push(
+    { value: 'axis:sketch-y', label: 'Sketch Y Axis (vertical)' },
+    { value: 'axis:sketch-x', label: 'Sketch X Axis (horizontal)' },
+  );
+  return choices;
+}
+
+function resolveRevolveAxisInfo(
+  sketch: EvaluatedSketchFeature,
+  choice: RevolveAxisChoice,
+): { readonly axis: RevolveAxis; readonly origin2D: Vec2; readonly dir2D: Vec2 } | string {
+  if (choice === 'axis:sketch-y') {
+    return {
+      axis: { kind: 'explicit2D', point: [0, 0], direction: [0, 1] },
+      origin2D: [0, 0],
+      dir2D: [0, 1],
+    };
+  }
+  if (choice === 'axis:sketch-x') {
+    return {
+      axis: { kind: 'explicit2D', point: [0, 0], direction: [1, 0] },
+      origin2D: [0, 0],
+      dir2D: [1, 0],
+    };
+  }
+  const entityId = choice.slice('line:'.length);
+  const line = sketch.solveResult.entities.find(
+    (e): e is SketchLineEntity => e.id === entityId && e.kind === 'line',
+  );
+  if (line === undefined) {
+    return `Selected revolve axis "${entityId}" was not found in sketch`;
+  }
+  const pA = sketch.solveResult.entities.find(
+    (e): e is SketchPointEntity => e.id === line.startPointId && e.kind === 'point',
+  );
+  const pB = sketch.solveResult.entities.find(
+    (e): e is SketchPointEntity => e.id === line.endPointId && e.kind === 'point',
+  );
+  if (pA === undefined || pB === undefined) {
+    return `Revolve axis "${entityId}" has missing endpoints`;
+  }
+  const dx = pB.x - pA.x;
+  const dy = pB.y - pA.y;
+  if (Math.hypot(dx, dy) < 1e-6) {
+    return `Revolve axis "${entityId}" has zero length`;
+  }
+  return {
+    axis: { kind: 'sketchLine', entityId },
+    origin2D: [pA.x, pA.y],
+    dir2D: [dx, dy],
+  };
+}
+
+export function defaultTargetIdsForSketch(
+  sketch: EvaluatedSketchFeature | undefined,
+  evaluation: DocumentEvaluation | null,
+  beforeFeatureId: FeatureId | null = null,
+): readonly FeatureId[] {
+  const upstreamSolids = listUpstreamSolidFeatures(evaluation, beforeFeatureId);
+  const plane = sketch?.params.plane;
+  if (
+    plane?.kind === 'planarFace' &&
+    upstreamSolids.some((s) => s.id === plane.sourceFeatureId)
+  ) {
+    return [plane.sourceFeatureId];
+  }
+  const visibleSolid = [...upstreamSolids].reverse().find((s) => s.visible);
+  if (visibleSolid !== undefined) {
+    return [visibleSolid.id];
+  }
+  const fallback = upstreamSolids[upstreamSolids.length - 1];
+  return fallback !== undefined ? [fallback.id] : [];
+}
+
+function formatEditableLength(mm: number, unit: DisplayUnit): string {
+  const decimals = unit === 'um' ? 1 : 3;
+  return String(Number(fromCanonicalMm(mm, unit).toFixed(decimals)));
+}
+
+export function validateDraft(
+  draft: FeatureDraft,
+  evaluation: DocumentEvaluation | null = null,
+  displayUnit: DisplayUnit = 'mm',
+  editingFeatureId: FeatureId | null = null,
+): DraftValidationResult {
+  const trimmedName = draft.name.trim();
+  const optionalName = trimmedName.length > 0 ? { name: trimmedName } : {};
+
+  if (draft.kind === 'extrude') {
+    const sketches = listSketchFeatures(evaluation, editingFeatureId);
+    const sketch = sketches.find((s) => s.id === draft.sketchFeatureId);
+    if (sketch === undefined) {
+      return { ok: false, error: 'Create or select a sketch with a closed profile first' };
+    }
+    if (sketch.profiles.length === 0) {
+      return { ok: false, error: `Sketch "${sketch.name}" has no closed profiles to extrude` };
+    }
+    const selectedProfiles =
+      draft.profileIds.length > 0
+        ? sketch.profiles.filter((p) => draft.profileIds.includes(p.id))
+        : sketch.profiles;
+    if (selectedProfiles.length === 0) {
+      return { ok: false, error: 'Select at least one closed profile' };
+    }
+
+    let extent: ExtrudeExtent;
+    let previewDistance: number;
+    let previewDirection: 'normal' | 'reverse' | 'symmetric' | 'both';
+
+    if (draft.extentKind === 'through') {
+      extent = { kind: 'through', direction: draft.direction };
+      const bbox = evaluation?.boundingBox;
+      const diag =
+        bbox !== null && bbox !== undefined
+          ? Math.hypot(
+              bbox.max[0] - bbox.min[0],
+              bbox.max[1] - bbox.min[1],
+              bbox.max[2] - bbox.min[2],
+            )
+          : 40;
+      previewDistance = Math.max(diag * 1.1, 10);
+      previewDirection = draft.direction;
+    } else {
+      const rawDist = parsePositive('Depth', draft.distance);
+      if (typeof rawDist === 'string') {
+        return { ok: false, error: rawDist };
+      }
+      const distanceMm = toCanonicalMm(rawDist, displayUnit);
+      if (draft.extentKind === 'symmetric') {
+        extent = { kind: 'symmetric', distance: distanceMm };
+        previewDistance = distanceMm;
+        previewDirection = 'symmetric';
+      } else {
+        const dir = draft.direction === 'reverse' ? 'reverse' : 'normal';
+        extent = { kind: 'blind', distance: distanceMm, direction: dir };
+        previewDistance = distanceMm;
+        previewDirection = dir;
+      }
+    }
+
+    const needsTargets = draft.operation !== 'new' || draft.extentKind === 'through';
+    const upstreamSolids = listUpstreamSolidFeatures(evaluation, editingFeatureId);
+    const validTargets = draft.targetFeatureIds.filter((id) =>
+      upstreamSolids.some((s) => s.id === id),
+    );
+    const resolvedTargets =
+      validTargets.length > 0
+        ? validTargets
+        : defaultTargetIdsForSketch(sketch, evaluation, editingFeatureId);
+
+    if (needsTargets && resolvedTargets.length === 0) {
+      return {
+        ok: false,
+        error: 'No target solid body available for boolean or through-all operation',
+      };
+    }
+
+    const params: ExtrudeFeatureParams = {
+      sketchFeatureId: sketch.id,
+      ...(draft.profileIds.length > 0 ? { profileIds: selectedProfiles.map((p) => p.id) } : {}),
+      extent,
+      operation: draft.operation,
+      ...(needsTargets ? { targetFeatureIds: resolvedTargets } : {}),
+    };
+
+    return {
+      ok: true,
+      input: { kind: 'extrude', ...optionalName, params },
+      patch: { kind: 'extrude', ...optionalName, params },
+      preview: {
+        kind: 'extrude',
+        frame: sketch.frame,
+        profiles: selectedProfiles,
+        distance: previewDistance,
+        direction: previewDirection,
+        operation: draft.operation,
+      },
+    };
+  }
+
+  if (draft.kind === 'revolve') {
+    const sketches = listSketchFeatures(evaluation, editingFeatureId);
+    const sketch = sketches.find((s) => s.id === draft.sketchFeatureId);
+    if (sketch === undefined) {
+      return { ok: false, error: 'Create or select a sketch with a closed profile first' };
+    }
+    if (sketch.profiles.length === 0) {
+      return { ok: false, error: `Sketch "${sketch.name}" has no closed profiles to revolve` };
+    }
+    const selectedProfiles =
+      draft.profileIds.length > 0
+        ? sketch.profiles.filter((p) => draft.profileIds.includes(p.id))
+        : sketch.profiles;
+    if (selectedProfiles.length === 0) {
+      return { ok: false, error: 'Select at least one closed profile' };
+    }
+
+    const angleDeg = parsePositive('Angle', draft.angleDeg);
+    if (typeof angleDeg === 'string') {
+      return { ok: false, error: angleDeg };
+    }
+    if (angleDeg > 360) {
+      return { ok: false, error: 'Angle must be at most 360°' };
+    }
+    const angleRad = (angleDeg * Math.PI) / 180;
+
+    const axisInfo = resolveRevolveAxisInfo(sketch, draft.axisChoice);
+    if (typeof axisInfo === 'string') {
+      return { ok: false, error: axisInfo };
+    }
+
+    const needsTargets = draft.operation !== 'new';
+    const upstreamSolids = listUpstreamSolidFeatures(evaluation, editingFeatureId);
+    const validTargets = draft.targetFeatureIds.filter((id) =>
+      upstreamSolids.some((s) => s.id === id),
+    );
+    const resolvedTargets =
+      validTargets.length > 0
+        ? validTargets
+        : defaultTargetIdsForSketch(sketch, evaluation, editingFeatureId);
+    if (needsTargets && resolvedTargets.length === 0) {
+      return { ok: false, error: 'No target solid body available for boolean revolve operation' };
+    }
+
+    const params: RevolveFeatureParams = {
+      sketchFeatureId: sketch.id,
+      ...(draft.profileIds.length > 0 ? { profileIds: selectedProfiles.map((p) => p.id) } : {}),
+      axis: axisInfo.axis,
+      angleRad,
+      direction: draft.direction,
+      operation: draft.operation,
+      ...(needsTargets ? { targetFeatureIds: resolvedTargets } : {}),
+    };
+
+    return {
+      ok: true,
+      input: { kind: 'revolve', ...optionalName, params },
+      patch: { kind: 'revolve', ...optionalName, params },
+      preview: {
+        kind: 'revolve',
+        frame: sketch.frame,
+        profiles: selectedProfiles,
+        axisOrigin2D: axisInfo.origin2D,
+        axisDir2D: axisInfo.dir2D,
+        angleRad,
+        direction: draft.direction,
+        operation: draft.operation,
+      },
+    };
+  }
+
   const ox = parseFinite('Origin X', draft.originX);
   if (typeof ox === 'string') return { ok: false, error: ox };
   const oy = parseFinite('Origin Y', draft.originY);
@@ -171,8 +524,6 @@ export function validateDraft(draft: PrimitiveDraft): DraftValidationResult {
   if (typeof oz === 'string') return { ok: false, error: oz };
 
   const origin: Vec3 = [ox, oy, oz];
-  const trimmedName = draft.name.trim();
-  const optionalName = trimmedName.length > 0 ? { name: trimmedName } : {};
 
   switch (draft.kind) {
     case 'box': {
@@ -217,6 +568,57 @@ export function validateDraft(draft: PrimitiveDraft): DraftValidationResult {
       };
     }
   }
+}
+
+export function computeDefaultExtrudeDraft(
+  evaluation: DocumentEvaluation | null,
+  selectedFeatureId: FeatureId | null,
+  displayUnit: DisplayUnit,
+): ExtrudeDraft {
+  const nextIndex = evaluation?.state.nextKindSequence.extrude ?? 1;
+  const sketches = listSketchFeatures(evaluation);
+  const selectedSketch = sketches.find((s) => s.id === selectedFeatureId);
+  const latestWithProfile = [...sketches].reverse().find((s) => s.profiles.length > 0);
+  const chosen = selectedSketch ?? latestWithProfile ?? sketches[sketches.length - 1];
+  const targets = defaultTargetIdsForSketch(chosen, evaluation);
+
+  return {
+    kind: 'extrude',
+    name: `Extrude ${String(nextIndex)}`,
+    sketchFeatureId: chosen?.id ?? '',
+    profileIds: [],
+    operation: 'new',
+    extentKind: 'blind',
+    direction: 'normal',
+    distance: formatEditableLength(10, displayUnit),
+    targetFeatureIds: targets,
+  };
+}
+
+export function computeDefaultRevolveDraft(
+  evaluation: DocumentEvaluation | null,
+  selectedFeatureId: FeatureId | null,
+): RevolveDraft {
+  const nextIndex = evaluation?.state.nextKindSequence.revolve ?? 1;
+  const sketches = listSketchFeatures(evaluation);
+  const selectedSketch = sketches.find((s) => s.id === selectedFeatureId);
+  const latestWithProfile = [...sketches].reverse().find((s) => s.profiles.length > 0);
+  const chosen = selectedSketch ?? latestWithProfile ?? sketches[sketches.length - 1];
+  const choices = listSketchAxisChoices(chosen);
+  const defaultAxis = choices[0]?.value ?? 'axis:sketch-y';
+  const targets = defaultTargetIdsForSketch(chosen, evaluation);
+
+  return {
+    kind: 'revolve',
+    name: `Revolve ${String(nextIndex)}`,
+    sketchFeatureId: chosen?.id ?? '',
+    profileIds: [],
+    axisChoice: defaultAxis,
+    angleDeg: '360',
+    direction: 'positive',
+    operation: 'new',
+    targetFeatureIds: targets,
+  };
 }
 
 export function computeDefaultDraft(
@@ -268,7 +670,10 @@ export function computeDefaultDraft(
   }
 }
 
-export function createDraftFromFeature(feature: EvaluatedFeature): PrimitiveDraft | null {
+export function createDraftFromFeature(
+  feature: EvaluatedFeature,
+  displayUnit: DisplayUnit = 'mm',
+): FeatureDraft | null {
   switch (feature.kind) {
     case 'box':
       return {
@@ -300,9 +705,44 @@ export function createDraftFromFeature(feature: EvaluatedFeature): PrimitiveDraf
         originY: String(feature.params.origin[1]),
         originZ: String(feature.params.origin[2]),
       };
+    case 'extrude': {
+      const ext = feature.params.extent;
+      return {
+        kind: 'extrude',
+        name: feature.name,
+        sketchFeatureId: feature.params.sketchFeatureId,
+        profileIds: feature.params.profileIds ?? [],
+        operation: feature.params.operation,
+        extentKind: ext.kind,
+        direction: ext.kind === 'symmetric' ? 'normal' : ext.direction,
+        distance:
+          ext.kind === 'through'
+            ? formatEditableLength(10, displayUnit)
+            : formatEditableLength(ext.distance, displayUnit),
+        targetFeatureIds: feature.params.targetFeatureIds ?? [],
+      };
+    }
+    case 'revolve': {
+      let axisChoice: RevolveAxisChoice = 'axis:sketch-y';
+      if (feature.params.axis.kind === 'sketchLine') {
+        axisChoice = `line:${feature.params.axis.entityId}`;
+      } else if (Math.abs(feature.params.axis.direction[0]) > Math.abs(feature.params.axis.direction[1])) {
+        axisChoice = 'axis:sketch-x';
+      }
+      const deg = (feature.params.angleRad * 180) / Math.PI;
+      return {
+        kind: 'revolve',
+        name: feature.name,
+        sketchFeatureId: feature.params.sketchFeatureId,
+        profileIds: feature.params.profileIds ?? [],
+        axisChoice,
+        angleDeg: String(Number(deg.toFixed(2))),
+        direction: feature.params.direction,
+        operation: feature.params.operation,
+        targetFeatureIds: feature.params.targetFeatureIds ?? [],
+      };
+    }
     case 'sketch':
-    case 'extrude':
-    case 'revolve':
       return null;
   }
 }
