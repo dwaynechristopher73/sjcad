@@ -7,11 +7,13 @@ export {
   type BoxParams,
   type BRepKernel,
   type CylinderParams,
+  type PlanarFaceInfo,
   type ShapeId,
   type SphereParams,
   type StepExportOptions,
   type StepSchema,
   type TessellatedMesh,
+  type TessellatedMeshWithFaces,
   type TessellationOptions,
   type Vec3,
 } from './port/brep-kernel.js';
@@ -30,15 +32,22 @@ export {
   mergeBoundingBoxes,
   normalizeBoxParams,
   normalizeCylinderParams,
+  normalizeExtrudeParams,
   normalizeOrigin,
+  normalizeRevolveParams,
+  normalizeSketchParams,
   normalizeSphereParams,
+  type BooleanOperationKind,
   type DocumentCommand,
   type DocumentEvaluation,
   type DocumentState,
   type DocumentStepExportOptions,
   type EvaluatedFeature,
+  type ExtrudeExtent,
+  type ExtrudeFeatureParams,
   type FeatureId,
   type FeatureInput,
+  type FeatureKind,
   type FeatureNode,
   type FeatureUpdatePatch,
   type KindSequenceCounters,
@@ -47,6 +56,9 @@ export {
   type NormalizedPrimitiveParams,
   type NormalizedSphereParams,
   type PrimitiveKind,
+  type RevolveAxis,
+  type RevolveFeatureParams,
+  type SketchFeatureParams,
 } from './document/feature-schema.js';
 
 export {
@@ -89,6 +101,14 @@ export {
   type TangentMode,
   type Vec2,
 } from './sketch/sketch-schema.js';
+
+export {
+  extractSketchProfiles,
+  type SketchProfileId,
+  type SketchProfileLoop,
+  type SketchProfileRegion,
+  type SketchProfileSegment,
+} from './sketch/profile-extractor.js';
 
 export {
   type SketchDragTarget,

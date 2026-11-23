@@ -62,6 +62,8 @@ export type IconName =
   | 'check'
   | 'close'
   | 'sketch'
+  | 'extrude'
+  | 'revolve'
   | 'inspect'
   | 'part';
 
@@ -132,6 +134,15 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   sketch: [
     'M4 19h16',
     'M6 15l5-10 7 4-5 10',
+  ],
+  extrude: [
+    'M5 17l7 4 7-4V9l-7-4-7 4v8z',
+    'M12 5v8M9 8l3-3 3 3',
+  ],
+  revolve: [
+    'M12 3v18',
+    'M16 7a6 6 0 1 1-8 0',
+    'M14 5l2 2-2 2',
   ],
   inspect: [
     'M4 16L16 4l4 4L8 20H4v-4z',

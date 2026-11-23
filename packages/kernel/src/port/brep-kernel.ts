@@ -1,3 +1,6 @@
+import type { PlanarFaceSelector, SketchPlaneFrame } from '../sketch/sketch-schema.js';
+import type { SketchProfileRegion } from '../sketch/profile-extractor.js';
+
 declare const ShapeIdBrand: unique symbol;
 
 /** Opaque, kernel-owned identifier for an active B-Rep shape handle. */
@@ -50,6 +53,25 @@ export interface TessellatedMesh {
   readonly triangleCount: number;
 }
 
+/** Triangle mesh with normalized per-face triangle ranges for viewport face picking. */
+export interface TessellatedMeshWithFaces extends TessellatedMesh {
+  /**
+   * Normalized [triStart, triCount, faceIndex] triples where triStart/triCount
+   * are 0-based triangle counts (index buffer offset = triStart * 3) and
+   * faceIndex is the canonical 0-based TopExp::MapShapes("face") index.
+   */
+  readonly faceGroups: Int32Array;
+  readonly faceCount: number;
+}
+
+/** Planar B-Rep face metadata with outward-oriented right-handed sketch frame. */
+export interface PlanarFaceInfo {
+  readonly faceIndex: number;
+  readonly frame: SketchPlaneFrame;
+  readonly area: number;
+  readonly faceHash: number;
+}
+
 /** Supported ISO-10303-21 STEP application protocols. */
 export type StepSchema = 'AP203' | 'AP214' | 'AP242';
 
@@ -64,9 +86,48 @@ export interface BRepKernel {
   createCylinder(params: CylinderParams): ShapeId;
   createSphere(params: SphereParams): ShapeId;
   makeCompound(shapeIds: readonly ShapeId[]): ShapeId;
+  createPlanarFaceFromProfile(
+    frame: SketchPlaneFrame,
+    region: SketchProfileRegion,
+    toleranceMm: number,
+  ): ShapeId;
+  extrudeShape(shapeId: ShapeId, vector: Vec3): ShapeId;
+  revolveShape(
+    shapeId: ShapeId,
+    axisPoint: Vec3,
+    axisDirection: Vec3,
+    angleRad: number,
+  ): ShapeId;
+  translateShape(shapeId: ShapeId, offset: Vec3): ShapeId;
+  rotateShape(
+    shapeId: ShapeId,
+    axisPoint: Vec3,
+    axisDirection: Vec3,
+    angleRad: number,
+  ): ShapeId;
+  booleanFuse(
+    baseId: ShapeId,
+    toolIds: readonly ShapeId[],
+    fuzzyToleranceMm: number,
+  ): ShapeId;
+  booleanCut(
+    baseId: ShapeId,
+    toolIds: readonly ShapeId[],
+    fuzzyToleranceMm: number,
+  ): ShapeId;
+  booleanIntersect(
+    baseId: ShapeId,
+    toolIds: readonly ShapeId[],
+    fuzzyToleranceMm: number,
+  ): ShapeId;
   getVolume(shapeId: ShapeId): number;
+  getSurfaceArea(shapeId: ShapeId): number;
+  isValidShape(shapeId: ShapeId): boolean;
   getBoundingBox(shapeId: ShapeId): BoundingBox;
+  getPlanarFaces(shapeId: ShapeId): readonly PlanarFaceInfo[];
+  resolvePlanarFaceFrame(shapeId: ShapeId, selector: PlanarFaceSelector): SketchPlaneFrame;
   tessellate(shapeId: ShapeId, options?: TessellationOptions): TessellatedMesh;
+  tessellateWithFaces(shapeId: ShapeId, options?: TessellationOptions): TessellatedMeshWithFaces;
   exportStep(shapeId: ShapeId, options?: StepExportOptions): string;
   releaseShape(shapeId: ShapeId): void;
   getActiveShapeCount(): number;

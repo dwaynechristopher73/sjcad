@@ -221,7 +221,7 @@ export function computeDefaultDraft(
   }
 }
 
-export function createDraftFromFeature(feature: EvaluatedFeature): PrimitiveDraft {
+export function createDraftFromFeature(feature: EvaluatedFeature): PrimitiveDraft | null {
   switch (feature.kind) {
     case 'box':
       return {
@@ -253,6 +253,10 @@ export function createDraftFromFeature(feature: EvaluatedFeature): PrimitiveDraf
         originY: String(feature.params.origin[1]),
         originZ: String(feature.params.origin[2]),
       };
+    case 'sketch':
+    case 'extrude':
+    case 'revolve':
+      return null;
   }
 }
 
@@ -264,6 +268,22 @@ export function formatFeatureSummary(feature: EvaluatedFeature): string {
       return `R${String(feature.params.radius)} × H${String(feature.params.height)} mm`;
     case 'sphere':
       return `R${String(feature.params.radius)} mm`;
+    case 'sketch': {
+      const planeLabel =
+        feature.params.plane.kind === 'origin' ? feature.params.plane.plane : 'Face';
+      return `${planeLabel} (${String(feature.profiles.length)} profiles, ${String(feature.solveResult.dof)} DOF)`;
+    }
+    case 'extrude': {
+      const extentLabel =
+        feature.params.extent.kind === 'through'
+          ? `Through (${feature.params.extent.direction})`
+          : `${String(feature.params.extent.distance)} mm (${feature.params.extent.kind})`;
+      return `${feature.params.operation} · ${extentLabel}`;
+    }
+    case 'revolve': {
+      const deg = Math.round((feature.params.angleRad * 180) / Math.PI);
+      return `${feature.params.operation} · ${String(deg)}° (${feature.params.direction})`;
+    }
   }
 }
 
