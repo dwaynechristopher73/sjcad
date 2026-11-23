@@ -1,7 +1,7 @@
-# Active Next Session Prompt — Milestone 2 Slice M2.2: DCEL Closed-Loop Profiles & Verified `occt-wasm` Extrude / Revolve / Booleans
+# Active Next Session Prompt — Milestone 2 Slice M2.3a: Interactive 2D Sketcher Workbench UI
 
-> **Status:** ACTIVE NOW (running on top of landed `M2.1` `be858e8`, `infra/live-qa-and-ci` `1315abe`/`c7ef2aa`, and Research Spec `R5` `d86ddf6`).
-> **Goal:** Implement headless DCEL closed-loop & inner-hole profile extraction (`profile-extractor.ts`), verified `occt-wasm` Wire/Face/Extrude/Revolve/Boolean/PlanarFace/`tessellateWithFaces` methods (including `R5` §1.1 `faceGroups` `faceHash -> faceIndex` normalization), and `DocumentSession` dependency evaluation + boolean consumption in `packages/kernel` (plus 3 minimal compile-time exhaustiveness shims in `packages/app`), verified against analytical horology & machining solid volumes with zero leaked WASM handles.
+> **Status:** ACTIVE NEXT (base: `main` `4087943` + ADR `010`; `M2.2` PR #1 merged with Layer 3 CI run `45142687537` green).
+> **Goal:** Deliver SJ Cad's interactive 2D parametric Sketcher workbench in `packages/app` (plus minimal 2-file `faceGroups` evaluation plumbing in `packages/kernel`), featuring Precision Profile & Display Unit switching, zero-copy `faceGroups` planar-face & origin-plane picking, orthographic normal-to-sketch camera alignment, a pooled zero-allocation HTML/SVG 2D sketch overlay with drawing/constraint tools and closed-profile highlighting, 60 FPS latest-wins Worker drag-to-solve with atomic undo/redo, and full ADR `009` Layer 1 + Layer 2 live visual browser verification.
 
 ---
 
@@ -10,133 +10,142 @@
 ```markdown
 ## Context
 You are executing a bounded, autonomous Gemini coding session for **SJ Cad**.
-Read these files first before inspecting or editing any code:
+Read these repository files in order before inspecting or editing any code:
 1. `docs/architecture/NORTH-STAR.md`
 2. `docs/handoffs/CURRENT-STATE.md`
-3. Relevant ADRs: `docs/decisions/005-sketch-solver.md`, `docs/decisions/009-live-browser-and-ci-verification.md` (and `001`, `003`)
-4. Relevant Research Specs:
-   - `docs/research/R1-sketch-solver-and-brep.md` (Sections 3.5–3.7, 4.3–4.4, 5.1, and 6)
-   - `docs/research/R5-sketcher-ui-and-m3-brep-topology.md` (Section 1.1: `occt.meshShape` `faceGroups` `faceHash -> faceIndex` normalization catch)
-5. Prior Handoff Reports: `docs/handoffs/sessions/2026-11-22-m2-1.md`, `docs/handoffs/sessions/2026-11-22-infra-live-qa-and-ci.md`
+3. Relevant ADRs: `docs/decisions/010-sketcher-ui-and-m3-topology.md`, `docs/decisions/009-live-browser-and-ci-verification.md`, `docs/decisions/005-sketch-solver.md`, `docs/decisions/003-workbench-ui.md`
+4. Relevant Research Spec: `docs/research/R5-sketcher-ui-and-m3-brep-topology.md` (Part 1, Sections 1.1–1.6)
+5. Prior Handoff Report: `docs/handoffs/sessions/2026-11-22-m2-2.md`
 6. Rules: `.agents/rules/01-sjcad-invariants.md`, `02-interactive-questions.md`, `03-context-budget-handoff.md`
-7. Existing files to inspect before editing:
-   - `packages/kernel/src/index.ts`
+7. Existing source files to inspect before editing:
    - `packages/kernel/src/port/brep-kernel.ts`
-   - `packages/kernel/src/adapter/occt-wasm-kernel.ts`
-   - `packages/kernel/src/document/feature-schema.ts`
    - `packages/kernel/src/document/document-session.ts`
+   - `packages/kernel/src/precision/precision-profile.ts`
    - `packages/kernel/src/sketch/sketch-schema.ts`
-   - `packages/kernel/src/sketch/solver/sketch-solver.ts`
-   - `packages/app/src/ui/dom.ts`, `packages/app/src/ui/state.ts`, `packages/app/src/main.ts`
+   - `packages/app/src/worker/protocol.ts`, `cad.worker.ts`, `cad-client.ts`
+   - `packages/app/src/viewport/viewport.ts`, `reference-geometry.ts`, `camera-views.ts`
+   - `packages/app/src/ui/ribbon.ts`, `state.ts`, `dom.ts`, `viewport-controls.ts`, `feature-tree.ts`
+   - `packages/app/src/main.ts`, `styles.css`
+   - `packages/app/e2e/viewport.spec.ts`, `workbench.spec.ts`
 
-- **Active Slice ID:** `M2.2`
-- **Target Git Branch:** `feat/m2-2-profiles-and-extrude-revolve` (branch from current verified HEAD containing `M2.1`, `infra/live-qa-and-ci`, and `R5`)
-- **Slice Classification:** Kernel-Primary + Minimal `packages/app` Type-Exhaustiveness Shims (Layer 1 mandatory headless `npm run verify`; Layer 2 `N/A — no new UI workflows, verified by existing Playwright E2E`; Layer 3 `gh` preflight)
-- **Active Precision Profiles Tested:** `horology` (`1e-4 mm` B-Rep / `1e-5 mm` boolean fuzzy & wire healing / `1e-5 mm` loop weld / `1e-6 mm` solver), `machining` (`1e-3 mm` / `1e-4 mm` / `1e-5 mm`), `leather` (`5e-2 mm` / `1e-3 mm` / `5e-3 mm` / `1e-4 mm`)
+- **Active Slice ID:** `M2.3a`
+- **Target Git Branch:** `feat/m2-3a-sketcher-workbench-ui` (create from current verified `main`)
+- **Slice Classification:** `UI-touching` (ADR 009 Layer 1 headless `npm run verify` + **mandatory Layer 2 Live Browser Visual QA via `browser` subagent** + Layer 3 `gh` preflight)
+- **Active Precision Profiles & Display Units Tested:** `horology` (`1e-4 / 1e-6 mm`), `machining` (`1e-3 / 1e-5 mm`, default), `leather` (`5e-2 / 1e-4 mm`); Display Units `mm` (default), `um` (`µm`), `in`
 
 ## Goal
-Based on the repository context, ADR 005, ADR 009, R1, and R5 §1.1 above, implement **Milestone 2 Slice M2.2 (Closed Profile Detection & Sketch-to-BRep Extrude / Revolve / Booleans)** cleanly in `packages/kernel` with deterministic undo/redo, upstream dependency invalidation, multi-body boolean consumption, zero WASM handle leaks (`getActiveShapeCount() === 0`), and minimal compile-time exhaustiveness shims in `packages/app` so `npm run verify` passes 100% with zero regressions.
+Based on the repository context, ADR 010, ADR 009, ADR 005, and R5 Part 1 above, implement **Milestone 2 Slice M2.3a (Interactive 2D Sketcher Workbench UI)** end-to-end with strict headless kernel separation, zero-copy `faceGroups` transfer, crisp zoom-invariant SVG sketching, 60 FPS latest-wins Worker drag-to-solve, deterministic sketch-local and document-level undo/redo, and zero console/page/WebGL errors.
 
 ## Exact Scope & File Plan
-### 1. `packages/kernel` (100% Headless — Zero DOM / Three.js)
-1. **Create `packages/kernel/src/sketch/profile-extractor.ts`:**
-   - Export `SketchProfileId`, `SketchProfileSegment` (`line` | `arc` with exact angular-bisector `mid: Vec2`, `startAngle`, signed `sweepAngle` in `(-2π, 2π)` | `circle`), `SketchProfileLoop`, `SketchProfileRegion`, and `extractSketchProfiles(entities: readonly SketchEntity[], toleranceMm: number): readonly SketchProfileRegion[]`.
-   - Implement exact DCEL half-edge extraction (R1 §4.3):
-     - Discard `construction === true`, `point` entities, and degenerate segments (`length <= toleranceMm`).
-     - Compute exact pairwise intersections (Line–Line, Line–Arc/Circle, Arc/Circle–Arc/Circle) plus endpoint-on-interior splits within `toleranceMm`; split curves into elementary non-crossing segments; deduplicate overlapping segments; weld vertices within `toleranceMm`.
-     - Preserve unintersected full `circle` entities directly as single-segment closed loops.
-     - Prune dangling edges incident to degree-`<2` vertices iteratively.
-     - Sort outgoing half-edges CCW at each vertex by lexicographic `(tangentAngle, signedCurvature)` where `κ = +1/R` (CCW arc), `0` (line), `-1/R` (CW arc); walk minimal bounded cycles (`next(h) = prevCCW(twin(h))`).
-     - Compute exact Green's-theorem analytical signed area (`A_line` + `A_arc` exact formula from R1 §4.3); keep CCW bounded cycles (`signedArea > toleranceMm^2`).
-     - Build the containment forest via AABB reject + exact analytical ray-vs-line/arc crossing parity; assign deterministic `SketchProfileId`s; emit even-depth outer CCW loops paired with their direct children reversed to strictly CW `holeLoops` (`net area = outerLoop.signedArea + sum(holeLoops.signedArea) > 0`).
-2. **Extend `packages/kernel/src/port/brep-kernel.ts` & `packages/kernel/src/adapter/occt-wasm-kernel.ts`:**
-   - Export `PlanarFaceInfo`, `TessellatedMeshWithFaces` (with normalized `faceGroups: Int32Array` storing `[triStart, triCount, faceIndex]` triples where `faceIndex` is the canonical 0-based `TopExp::MapShapes('face')` index per R5 §1.1), and extend `BRepKernel` with:
-     - `createPlanarFaceFromProfile(frame: SketchPlaneFrame, region: SketchProfileRegion, toleranceMm: number): ShapeId`
-     - `extrudeShape(shapeId: ShapeId, vector: Vec3): ShapeId`
-     - `revolveShape(shapeId: ShapeId, axisPoint: Vec3, axisDirection: Vec3, angleRad: number): ShapeId`
-     - `translateShape(shapeId: ShapeId, offset: Vec3): ShapeId`
-     - `rotateShape(shapeId: ShapeId, axisPoint: Vec3, axisDirection: Vec3, angleRad: number): ShapeId`
-     - `booleanFuse(baseId: ShapeId, toolIds: readonly ShapeId[], fuzzyToleranceMm: number): ShapeId`
-     - `booleanCut(baseId: ShapeId, toolIds: readonly ShapeId[], fuzzyToleranceMm: number): ShapeId`
-     - `booleanIntersect(baseId: ShapeId, toolIds: readonly ShapeId[], fuzzyToleranceMm: number): ShapeId`
-     - `getSurfaceArea(shapeId: ShapeId): number`
-     - `isValidShape(shapeId: ShapeId): boolean`
-     - `getPlanarFaces(shapeId: ShapeId): readonly PlanarFaceInfo[]`
-     - `resolvePlanarFaceFrame(shapeId: ShapeId, selector: PlanarFaceSelector): SketchPlaneFrame`
-     - `tessellateWithFaces(shapeId: ShapeId, options?: TessellationOptions): TessellatedMeshWithFaces`
-   - Enforce all ADR 005 §4 + R5 §1.1 `occt-wasm` adapter rules:
-     1. Keep `Vec3 <-> { x, y, z }` conversions private inside `occt-wasm-kernel.ts`.
-     2. In `getPlanarFaces` / `resolvePlanarFaceFrame`, always inspect `occt.shapeOrientation(face)` and negate `surfaceData(face).normal` when `'reversed'`. Re-match planar faces using `faceIndex` first, falling back to geometric `(normalHint, centroidHint)` match when topology shifts.
-     3. Build circular arcs using `occt.makeArcEdge(start3D, mid3D, end3D)` (never `makeCircleArc`), splitting arcs with `|sweepAngle| > 1.5 * Math.PI` into two equal sub-arcs.
-     4. Build planar faces via `makeWire` -> `healWire(..., toleranceMm)` -> `makeFace` -> `addHolesInFace`. **Verify and lock the exact `addHolesInFace` hole-wire winding expectation in the very first `sketch-brep.test.ts` test** (`isValidShape === true` and `|getSurfaceArea(face) - region.area| <= toleranceMm * perimeter`), flipping with `occt.reverseShape` if OCCT requires it and locking that convention permanently.
-     5. In `tessellateWithFaces`, note R5 §1.1's verified catch: raw `occt.meshShape()` emits `[triStart, triCount, faceHash]` (not `faceIndex`). Copy typed arrays into standalone `ArrayBuffer`s and normalize the 3rd element of each triple to canonical 0-based `TopExp::MapShapes('face')` `faceIndex` (matching `PlanarFaceSelector.faceIndex`), verifying `faceGroups` ordering in `sketch-brep.test.ts`.
-     6. Route booleans through `occt.booleanOp(op, [base], tools, { fuzzyValue: fuzzyToleranceMm, simplifyAngularTolerance: 1e-4 })`.
-     7. Track every intermediate `ShapeHandle` in a `try/finally` block and release all intermediates so `getActiveShapeCount() === 0` after teardown.
-3. **Extend `packages/kernel/src/document/feature-schema.ts` & `packages/kernel/src/document/document-session.ts`:**
-   - Export `BooleanOperationKind = 'new' | 'join' | 'cut' | 'intersect'`, `ExtrudeExtent` (`blind` | `symmetric` | `through`), `RevolveAxis`, `SketchFeatureParams`, `ExtrudeFeatureParams`, `RevolveFeatureParams`, `FeatureKind = 'box' | 'cylinder' | 'sphere' | 'sketch' | 'extrude' | 'revolve'` (keeping `PrimitiveKind = 'box' | 'cylinder' | 'sphere'` intact for M1 UI compatibility).
-   - Extend `KindSequenceCounters`, `FeatureNode`, `FeatureInput`, `FeatureUpdatePatch`, and `EvaluatedFeature` with `'sketch'`, `'extrude'`, and `'revolve'`:
-     - Evaluated `'sketch'` feature exposes `frame: SketchPlaneFrame`, `solveResult: SketchSolveResult`, `profiles: readonly SketchProfileRegion[]`, `mesh: null`, `volume: 0`, `vertexCount: 0`, `triangleCount: 0`, `boundingBox: null`.
-   - Update `DocumentSession` evaluation pipeline:
-     - Evaluate features sequentially in tree order using `createDoglegSketchSolver()` + `extractSketchProfiles(solved.entities, profile.loopWeldToleranceMm)`.
-     - Propagate upstream signatures (`precisionProfile` + resolved plane frame + upstream sketch/target signatures) into `#bodyCache` so editing an upstream box/sketch deterministically invalidates and rebuilds downstream sketches/extrudes/revolves and releases stale handles.
-     - Implement `Extrude` (`blind`, `symmetric`, `through` with target AABB projection + safety pad `max(1.0, 0.05 * span)`) and `Revolve` (`positive`, `negative`, `symmetric` via `rotateShape` by `-0.5 * angleRad` then `revolveShape`).
-     - Implement multi-body consumption for `join` / `cut` / `intersect`: consumed target solid features remain in the feature tree for deterministic edit/undo replay, while their superseded pre-boolean bodies are excluded from active rendered `mesh`es, `totalVisibleVolume`, combined `boundingBox`, and `exportStep()` (unless exported explicitly by `featureId`).
-     - Keep `ADD_FEATURE`, `UPDATE_FEATURE`, `DELETE_FEATURE`, `TOGGLE_FEATURE_VISIBILITY`, `SET_PRECISION_PROFILE`, `undo()`, `redo()`, and `dispose()` 100% deterministic with `getActiveShapeCount() === 0` after `dispose()`.
-4. **Update `packages/kernel/src/index.ts`:**
-   - Re-export all new profile extraction, B-Rep kernel, and sketch/extrude/revolve document contracts cleanly (`.js` ESM extensions, `verbatimModuleSyntax`).
 
-### 2. `packages/app` (Minimal Compile-Time Compatibility Shims Only — No New UI)
-- **`packages/app/src/ui/dom.ts`:** Add `'extrude'` and `'revolve'` SVG icon entries to `IconName` and `ICON_PATHS` (`'sketch'` already exists).
-- **`packages/app/src/ui/state.ts`:** Update `createDraftFromFeature(feature: EvaluatedFeature): PrimitiveDraft | null` to return `null` for `'sketch' | 'extrude' | 'revolve'`, and add clean summary strings for `'sketch'`, `'extrude'`, and `'revolve'` in `formatFeatureSummary(feature)`.
-- **`packages/app/src/main.ts`:** Guard `openEditPropertyManager` with `if (draft === null) { return; }`.
+### 1. `packages/kernel` (Minimal Headless Plumbing — Zero DOM / Three.js)
+1. **`packages/kernel/src/port/brep-kernel.ts`:**
+   - Add optional `readonly faceGroups?: Int32Array | undefined` and `readonly faceCount?: number | undefined` to `TessellatedMesh` (so `TessellatedMeshWithFaces extends TessellatedMesh` narrows them cleanly to required with zero breaking changes).
+2. **`packages/kernel/src/document/document-session.ts`:**
+   - Update `#buildEvaluation()` to call `this.#kernel.tessellateWithFaces(cached.shapeId, tessellationOptions)` for active visible solids so every `DocumentEvaluation` solid mesh carries canonical normalized `[triStart, triCount, faceIndex]` triples without double tessellation.
+   - Keep `packages/kernel` 100% headless (`boundaries.test.ts` and `getActiveShapeCount() === 0` green).
 
-### 3. Verification Suites (`packages/kernel/tests/`)
-1. **`packages/kernel/tests/sketch-profiles.test.ts`:**
-   - T-junction split rectangle -> exact `2` regions, exact sum of areas (`< 1e-9 mm²`).
-   - Construction diagonal inside rectangle -> ignored, exact `1` region.
-   - Bolt plate (`40 × 30 mm` rect + 2 inner circles `r = 3 mm`) -> exact `1` region with `2` CW holes, exact net area `1200 - 18π` (`< 1e-9 mm²`).
-   - Concentric rings (`R = 20`, `r = 10`, inner island `r = 4`) -> exact `2` even-depth regions (`depth 0` annulus with 1 CW hole + `depth 2` inner disk), strict CCW outer (`signedArea > 0`) / CW hole (`signedArea < 0`).
-   - Tangent stadium slot (2 parallel lines + 2 tangent arcs) -> exact `1` closed region, analytical area `200 + 25π` (`< 1e-9 mm²`).
-2. **`packages/kernel/tests/sketch-brep.test.ts`:**
-   - **First test (winding lock):** Planar face with hole via `createPlanarFaceFromProfile` -> assert `isValidShape === true` and `|getSurfaceArea(face) - region.area| < 1e-4 mm²`.
-   - **Horology Watch Mainplate (`horology` profile):** `R = 15 mm` circle + 3 jewel holes (`r = 0.5, 0.4, 0.6 mm`), Blind Extrude `1.2 mm` on `XY` -> exact volume `1.2 * π * (225 - 0.25 - 0.16 - 0.36) = 845.327185... mm³` (`< 1e-4 mm³`), `isValidShape === true`.
-   - **Machining Tangent Stadium Slot (`machining` profile):** Two `20 mm` parallel lines + two `R = 5 mm` tangent arcs, Symmetric Extrude `10 mm` on `XZ` plane -> exact volume `(200 + 25π) * 10 = 2785.398163... mm³` (`< 1e-3 mm³`), exact Y bounds `[-5, +5]` (`< 1e-4 mm`).
-   - **Sketch-on-Planar-Face + Through Cut + Join + `tessellateWithFaces`:** `40 × 30 × 20 mm` box + sketch on top face (`z = 20`, resolved via `PlanarFaceSelector` with outward `shapeOrientation` check) `r = 5 mm` circle -> `Extrude(cut, through)` -> exact volume `24000 - 500π = 22429.203673... mm³` (`< 1e-3 mm³`); verify `tessellateWithFaces` returns valid monotonic `[triStart, triCount, faceIndex]` triples matching `getPlanarFaces` indices; plus a `join` boss test confirming consumed target suppression.
-   - **Revolve (`360°` & `180°` + `symmetric`):** `10 × 8 mm` rect at `u ∈ [10, 20]` around `+Z` -> exact `2400π` and `1200π` (`< 1e-3 mm³`).
-   - **Parametric Edit + Undo/Redo + STEP AP214/AP242 + Handle Leak Check:** Edit sketch dimension via `UPDATE_FEATURE` -> verify extruded volume updates -> `undo()` / `redo()` -> export STEP (`AP214` and `AP242`) -> `dispose()` -> assert `kernel.getActiveShapeCount() === 0`.
-3. **Existing Tests:** All 26 existing Vitest tests (including `boundaries.test.ts`) and 2 existing Playwright E2E tests must pass with zero modifications to existing tolerances.
+### 2. `packages/app` — Worker Protocol & 60 FPS Coalescing Bridge
+1. **`packages/app/src/worker/protocol.ts`:**
+   - Import `PlanarFaceInfo`, `PrecisionProfileId`, `SketchConstraint`, `SketchDragTarget`, `SketchEntity`, `SketchProfileRegion`, and `SketchSolveResult` directly from `@sjcad/kernel` (do not duplicate `PlanarFaceInfo`; `PlanarFaceInfo.frame.origin` is the exact OCCT surface CoM used for `PlanarFaceSelector.centroidHint`).
+   - Add optional `precisionProfile?: PrecisionProfileId | undefined` to `INIT`.
+   - Add requests `INSPECT_PLANAR_FACES` (`{ featureId }`) and `SOLVE_SKETCH_PREVIEW` (`{ entities, constraints, precisionProfile, dragTarget?, extractProfiles? }`), plus success responses `PLANAR_FACES_INSPECTED` (`{ featureId, faces: readonly PlanarFaceInfo[] }`) and `SKETCH_SOLVED` (`{ solveResult, profiles: readonly SketchProfileRegion[] | null, durationMs }`).
+2. **`packages/app/src/worker/cad.worker.ts`:**
+   - Forward `request.precisionProfile` into `new DocumentSession(...)` on `INIT`.
+   - Extend `collectMeshTransferables(evaluation)` to include `feature.mesh.faceGroups.buffer` when defined (zero-copy `Transferable`).
+   - Handle `INSPECT_PLANAR_FACES` via `requireSession().getFeaturePlanarFaces(request.featureId)`.
+   - Handle `SOLVE_SKETCH_PREVIEW` directly on the fast path (without chaining onto the OCCT `operationQueue`, since it is pure-TS and stateless): resolve `const profile = getPrecisionProfile(request.precisionProfile)`, invoke `createDoglegSketchSolver().solve(request.entities, request.constraints, { profile, ...(request.dragTarget !== undefined ? { dragTarget: request.dragTarget } : {}) })` (respecting `SketchSolveOptions.profile: PrecisionProfile` and `exactOptionalPropertyTypes: true`), and optionally run `extractSketchProfiles(solveResult.entities, profile.loopWeldToleranceMm)` when `request.extractProfiles` is true.
+3. **`packages/app/src/worker/cad-client.ts`:**
+   - Allow `init(initialFeatures?, documentName?, precisionProfile?)` to optionally forward `precisionProfile` in the `INIT` request.
+   - Add `inspectPlanarFaces(featureId: FeatureId): Promise<readonly PlanarFaceInfo[]>`.
+   - Add `solveSketchPreview(payload): Promise<SketchSolvePreviewResult | null>` backed by a dedicated **single-slot latest-wins coalescer** (at most 1 in-flight + 1 queued latest request; any superseded queued slot resolves cleanly to `null` with zero unhandled rejections).
+
+### 3. `packages/app` — Dual-Camera Viewport & Planar Face / Origin Plane Picking
+1. **`packages/app/src/viewport/reference-geometry.ts`:**
+   - Tag each origin plane mesh with `userData['originPlaneId'] = id` (`'front' | 'top' | 'right'`) and expose `getOriginPlaneMeshes(): readonly THREE.Mesh[]` plus a temporary pick-mode visibility helper so Origin planes are clickable in Plane/Face Pick Mode.
+   - Lock the explicit mapping between viewport `OriginPlaneId` and `@sjcad/kernel`'s `OriginPlaneId`: `'top' -> 'XY'`, `'front' -> 'XZ'`, `'right' -> 'YZ'`.
+2. **`packages/app/src/viewport/viewport.ts`:**
+   - Store `readonly faceGroups: Int32Array | null` on `BodyRenderGroup` and export `lookupFaceGroup(faceGroups: Int32Array, hitTriangleIndex: number)` ($O(\log F)$ binary search on monotonic `[triStart, triCount, faceIndex]`).
+   - Implement Plane/Face Pick Mode (`setPlanePickMode(active, callbacks)`): raycast visible solid meshes and Origin planes on hover/click, resolve planar faces against lazily cached `INSPECT_PLANAR_FACES` metadata, render hover feedback with a single pooled polygon-offset `THREE.Mesh` (`#38bdf8`, `opacity: 0.30`, `polygonOffsetFactor: -2, polygonOffsetUnits: -2`), suppress highlight on non-planar faces, and emit exact `SketchPlaneRef` (`origin` or `planarFace` using `info.faceIndex`, `info.frame.normal`, `info.frame.origin`).
+   - Add dedicated `#orthoCamera: THREE.OrthographicCamera` and dedicated `#sketchControls: OrbitControls` (`enableRotate = false`, `enablePan = true`, `enableZoom = true`, `screenSpacePanning = true`, `mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN }`) alongside the existing perspective `#camera` (or renamed `#perspectiveCamera`) / `#controls`, tracking `#activeCamera`.
+   - Implement `enterSketchView(frame: SketchPlaneFrame, profileId: PrecisionProfileId)` (save 3D camera pose, disable `#controls`, align `#orthoCamera` along `+frame.normal` with `camera.up = frame.yAxis`, profile-calibrated initial `baseHalfH` `10 / 50 / 150 mm`, negative `near`), `alignNormalToSketch()`, `exitSketchView()` (restore exact 3D perspective pose & re-enable `#controls`), and projection helpers (`projectSketchToScreen(u, v)`, `screenToSketch(clientX, clientY)`, `getMmPerPx()`), notifying listeners on sketch camera pan/zoom/resize so the SVG overlay tracks seamlessly and `ViewCube` stays synced.
+
+### 4. `packages/app` — Pooled SVG 2D Sketch Overlay, Tools & Workbench UI
+1. **Create `packages/app/src/sketch/sketch-snapping.ts`:**
+   - Implement priority-ordered screen-space-radius snapping (`mmPerPx`-scaled): (1) Origin `(0, 0)` `10 px`, (2) Existing point `10 px`, (3) Line midpoint `8 px`, (4) On-curve line/circle/arc `8 px`, (5) H/V/Perpendicular/Tangent alignment `±3.5°`, (6) Adaptive 1–2–5 grid in active `DisplayUnit` `6 px` (suppressed while `Alt` held).
+2. **Create `packages/app/src/sketch/sketch-session.ts`:**
+   - Manage active sketch authoring state: `planeRef`, `frame`, `editingFeatureId` (`null` for new sketch, or existing sketch ID), `entities`, `constraints`, `solveResult`, `profiles`, `activeTool` (`'select' | 'line' | 'rectangle' | 'circle' | 'arc' | 'point'`), `constructionMode`, `selectedEntityIds`, `selectedConstraintIds`, and a **local sketch-level undo/redo stack** (`canUndo`, `canRedo`, `undo()`, `redo()`).
+   - Implement interactive drawing tools:
+     - `select`: click select, Shift multi-select, drag points via `solveSketchPreview` at 60 FPS with `preDragEntities` snapshot on `pointerdown` and **1 atomic sketch-history push + `extractProfiles: true` on `pointerup`**.
+     - `line`: chained polyline segments with auto-point reuse and auto `horizontal` / `vertical` / `perpendicular` / `tangent` inference; `Esc` or closing loop ends chain.
+     - `rectangle`: 2-corner rectangle emitting 4 shared points + 4 lines + 2 `horizontal` + 2 `vertical` constraints (matching `createRectangleSketchPrimitives` topology).
+     - `circle`: center -> circumference point.
+     - `arc`: 3-point arc (start -> end -> through-point computing exact center, radius, and `ccw`).
+     - `point`: standalone sketch point.
+   - Support `construction` toggle (`X`), Delete/Backspace cascading constraint cleanup, and applying core geometric constraints (`coincident`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `tangent`, `equal`, `concentric`, `midpoint`, `fix`) from current selection, running `solveSketchPreview(..., extractProfiles: true)` after each edit.
+3. **Create `packages/app/src/sketch/sketch-overlay.ts`:**
+   - Mount pooled `<svg class="sketch-overlay-svg" data-testid="sketch-overlay">` inside `.viewport-stage` above the WebGL canvas (`pointer-events` active only while sketching; pass-through when inactive).
+   - Pool SVG elements in `Map<string, SVGElement>` keyed by ID—mutate attributes/classes/datasets in place with **zero per-frame DOM node recreation** during drag/pan/zoom.
+   - Render adaptive 1–2–5 grid + sketch origin crosshair, closed-profile translucent `<path fill-rule="evenodd" data-testid="sketch-profile-<id>">` fills, entity strokes with transparent `12 px` hit halos, exact SVG arc `sweep-flag` derived from projected `(xAxis, yAxis)` 2D screen determinant, constraint glyphs (`H`, `V`, `⊥`, `∥`, `T`, `=`, `◎`, `M`, `F`, `●`), snap cursor badge (`data-testid="sketch-snap-indicator"`), and DOF color coding (`#38bdf8` under-constrained, `#34d399` fully constrained, `#f87171` conflicting, `#fbbf24` redundant, `#94a3b8` dashed construction, `#facc15` selection halo).
+   - Mount live DOF status badge (`data-testid="sketch-dof-badge"` with `data-status`, `data-dof`, `data-entity-count`, `data-constraint-count`, `data-profile-count`).
+   - Attach strictly read-only `window.__sjcadSketchProject = (xMm, yMm) => ...` while a sketch is active and clean it up on exit.
+4. **Update `packages/app/src/ui/state.ts`, `dom.ts`, `ribbon.ts`, `viewport-controls.ts`, `feature-tree.ts`, `main.ts`, `styles.css`:**
+   - Add `displayUnit: DisplayUnit` (default `'mm'`) and `sketchMode` (`'inactive' | 'picking-plane' | 'editing'`) to `WorkbenchState`, and expand `RibbonTab` to `'solid' | 'sketch' | 'inspect' | 'export'`.
+   - Add **Precision Profile** (`data-testid="precision-profile-select"`) and **Display Unit** (`data-testid="display-unit-select"`) selectors to the top workbench bar. Changing profile dispatches `{ type: 'SET_PRECISION_PROFILE', profile }`; changing display unit updates UI length/volume/bbox/grid formatting (`formatLength` / `fromCanonicalMm`) without mutating kernel `mm` storage. Keep startup defaults `'machining'` and `'mm'` so all M1 readouts (`24000.00 mm³`) remain intact.
+   - Unlock `ribbon-tab-sketch` (remove `disabled` & `M2` pill) and build `ribbon-panel-sketch`: `sketch-new-btn`, `sketch-finish-btn`, `sketch-cancel-btn`, `sketch-normal-to-btn`, tool buttons (`sketch-tool-select`, `sketch-tool-line`, `sketch-tool-rectangle`, `sketch-tool-circle`, `sketch-tool-arc`, `sketch-tool-point`, `sketch-toggle-construction`), and geometric constraint buttons (`sketch-constraint-coincident`, `sketch-constraint-horizontal`, `sketch-constraint-vertical`, `sketch-constraint-parallel`, `sketch-constraint-perpendicular`, `sketch-constraint-tangent`, `sketch-constraint-equal`, `sketch-constraint-concentric`, `sketch-constraint-midpoint`, `sketch-constraint-fix`).
+   - Wire **"Finish Sketch"** to dispatch ONE atomic `ADD_FEATURE` / `UPDATE_FEATURE` (`kind: 'sketch'`) command and exit back to 3D perspective view; wire **"Cancel Sketch"** to discard edits cleanly with zero document mutations; wire double-click/Edit on a `'sketch'` node in `FeatureTreePanel` to re-enter Sketch Mode on that sketch.
+   - Route `Ctrl+Z` / `Ctrl+Y` to sketch-local undo/redo while in Sketch Mode, and to document `workerClient.undo()` / `redo()` when outside Sketch Mode.
+
+### 5. Verification Tests
+- **Vitest (`packages/kernel/tests/`):** Confirm all 38 existing tests pass, plus add/extend assertions verifying `DocumentSession.evaluate()` returns normalized monotonic `faceGroups` (`[triStart, triCount, faceIndex]`) on visible solids with `getActiveShapeCount() === 0`.
+- **Playwright (`packages/app/e2e/`):**
+  1. Update `packages/app/e2e/viewport.spec.ts` lines 79–82 only: change `ribbon-tab-sketch` assertion from `toBeDisabled()` / `M2` to `toBeEnabled()`. Leave every other M1 assertion in `viewport.spec.ts` and `workbench.spec.ts` untouched.
+  2. Create `packages/app/e2e/sketcher.spec.ts` covering:
+     - Precision profile switching (`machining -> horology -> leather` + document undo back to `machining`) and display unit switching (`mm -> um -> in -> mm`) verifying canonical volume/geometry stability and formatted UI readouts.
+     - Entering `SKETCH` -> clicking `New Sketch` -> picking an Origin plane (`Top / XY`) -> verifying orthographic normal-to-sketch alignment (`viewcube-orientation` `data-preset="top"`) and active `sketch-overlay`.
+     - Drawing a closed Rectangle via real `page.mouse` clicks using `window.__sjcadSketchProject`, verifying 4 lines, H/V constraints, `sketch-profile-*` closed-profile fill appearing, and `sketch-dof-badge` updating.
+     - Drawing a Circle, toggling Construction mode, applying a geometric constraint (`fix` / `equal` / `horizontal`), and dragging a point via real `page.mouse.down/move/up` verifying live coordinate update, sketch-local `Ctrl+Z` undoing the entire drag in one step, and `Ctrl+Y` redoing it.
+     - Clicking `Finish Sketch` -> verifying 3D perspective camera restore, `Sketch 1` added to Feature Tree & Timeline, document-level `Ctrl+Z` / `Ctrl+Y`, and starting a second sketch by clicking a planar face on `Box 1` via `faceGroups` picking.
+     - Asserting `webgl-status` is `OK (0)`, `consoleErrors === []`, and `pageErrors === []`.
 
 ## Non-Goals (Anti-Scope-Drift)
-- Do not build the interactive 2D Sketcher canvas UI, ribbon sketch tools, face-picking mouse interaction, or Extrude/Revolve PropertyManagers in `packages/app` (reserved for **M2.3a** and **M2.3b**).
-- Do not add `fillet`, `chamfer`, `shell`, `loft`, or `sweep` (reserved for **M3.1**).
-- Do not add external npm runtime dependencies.
-- Do not weaken numeric tolerances, skip tests, or refactor unrelated M0/M1/M2.1 modules.
+- Do not implement inline dimension input popovers (`sketch-dim-label-*` / `sketch-dim-input` / `sketch-tool-dimension` driving-dimension popover editing) — reserved for **M2.3b**.
+- Do not build Extrude or Revolve PropertyManagers or ghost previews in the UI — reserved for **M2.3b**.
+- Do not build the full end-to-end watch-plate / stadium-slot UI Extrude -> Edit Dimension -> STEP golden E2E — reserved for **M2.3b**.
+- Do not add external npm runtime dependencies, weaken numeric tolerances, skip tests, or refactor unrelated M0/M1/M2.1/M2.2 modules.
 
 ## Zero-Compaction Context Budget Rule
 - Target completing this slice within **45–65% context**.
-- **Hard ceiling: 70% context.** Never trigger or rely on context compaction.
-- If approaching ~70% context before full completion: stop adding code immediately, ensure the branch builds cleanly (or commit WIP clearly labeled `wip(m2.2): checkpoint`), write a complete handoff report to `docs/handoffs/sessions/<YYYY-MM-DD>-m2-2.md`, and stop cleanly.
+- Hard ceiling: **70% context**. Never rely on context compaction.
+- If approaching ~70% context before full completion: stop adding code immediately, ensure the branch compiles cleanly (or commit WIP labeled `wip(m2.3a): checkpoint`), write a complete handoff report to `docs/handoffs/sessions/<YYYY-MM-DD>-m2-3a.md` using `docs/handoffs/SESSION-REPORT-TEMPLATE.md`, and exit cleanly for `@planner`.
 
 ## Execution & Verification Protocol
-1. Create/switch to branch `feat/m2-2-profiles-and-extrude-revolve` from current verified HEAD.
-2. Implement cleanly in vertical increments: `profile-extractor.ts` + `sketch-profiles.test.ts` -> `brep-kernel.ts` / `occt-wasm-kernel.ts` + winding lock & `tessellateWithFaces` test -> `feature-schema.ts` / `document-session.ts` + 3 `packages/app` shims -> full `sketch-brep.test.ts`.
-3. **Layer 1 Gate:** Run `npm run verify` (`typecheck` 5/5 tsconfigs, Vitest, Vite production build, headless Playwright E2E) and confirm 100% pass with zero skipped tests and `getActiveShapeCount() === 0`.
-4. **Layer 2 Note:** Record `Layer 2 Live Browser Playtest: N/A (kernel-primary slice with compile-time compatibility shims only; M1 workbench verified via Playwright E2E)` in the handoff report.
-5. **Layer 3 Preflight:** Run `command -v gh && gh auth status` and record exact CI readiness honestly.
-6. Invoke `@verifier` (or spawn a read-only `verifier` helper if running inside a swarm) to independently audit `git diff` against `01-sjcad-invariants.md`, `NORTH-STAR.md`, `ADR 005`, and `ADR 009`.
-7. Commit verified changes on `feat/m2-2-profiles-and-extrude-revolve`, update `docs/handoffs/CURRENT-STATE.md`, and write `docs/handoffs/sessions/<YYYY-MM-DD>-m2-2.md`.
+1. Create/switch to branch `feat/m2-3a-sketcher-workbench-ui` from current verified `main`.
+2. Build in clean vertical increments, running `npm run typecheck` and `npm run test:unit` after each increment:
+   - Increment A: `packages/kernel` `faceGroups` evaluation plumbing + Worker RPC (`protocol.ts`, `cad.worker.ts`, `cad-client.ts`) + Precision Profile & Display Unit switcher.
+   - Increment B: `CadViewport` planar-face/origin-plane picking + dual-camera orthographic normal-to-sketch view.
+   - Increment C: `packages/app/src/sketch/` (`sketch-snapping.ts`, `sketch-session.ts`, `sketch-overlay.ts`) + `SKETCH` ribbon tab + `main.ts` integration + `styles.css`.
+   - Increment D: `viewport.spec.ts` update + `sketcher.spec.ts` E2E suite.
+3. **Layer 1 (Mandatory Headless Gate):** Run `npm run verify` (`typecheck` 5/5 tsconfigs, Vitest, Vite production build, headless Playwright E2E) and confirm 100% pass with 0 skipped tests, `getActiveShapeCount() === 0`, and 0 console/page/WebGL errors.
+4. **Layer 2 (Mandatory Live Visual Browser Playtest — UI-Touching Slice per ADR 009):**
+   - Start `npm run preview --workspace=@sjcad/app` as a background daemon (`http://127.0.0.1:4173`).
+   - Invoke Antigravity's built-in `browser` subagent (`/browser`) to click through: Precision Profile & Display Unit switcher -> `SKETCH` -> `New Sketch` -> hover/pick planar face on `Box 1` -> verify normal-to-sketch orthographic snap & crisp SVG grid -> draw a Rectangle + Circle -> drag a corner point -> verify closed-profile highlight & live DOF badge -> `Finish Sketch` -> verify 3D camera restore & Feature Tree entry, capturing host-verified `BROWSER_HOST_FACTS` screenshot evidence and 0 console/page/WebGL errors.
+   - Stop the preview daemon cleanly afterward.
+5. **Layer 3 (GitHub Actions CI Preflight):** Run `command -v gh && gh auth status` and record exact CI readiness honestly (do not push to remote unless explicitly requested).
+6. Invoke `@verifier` (or spawn a read-only `verifier` helper) to independently audit `git diff`, headless kernel isolation, SVG pooling, coalescer behavior, undo/redo atomicity, and Layer 1–3 evidence against `NORTH-STAR.md`, `01-sjcad-invariants.md`, ADR 009, and ADR 010.
+7. Commit verified changes on `feat/m2-3a-sketcher-workbench-ui`, update `docs/handoffs/CURRENT-STATE.md`, and write `docs/handoffs/sessions/<YYYY-MM-DD>-m2-3a.md`.
 
 ## Definition of Done (Binary Pass/Fail Checks)
-- **Check 1 (Contract & Analytical Precision):** `npm run verify` passes 100% (`5/5` tsconfigs, all Vitest suites including `sketch-profiles.test.ts` `< 1e-9 mm²` and `sketch-brep.test.ts` horology `< 1e-4 mm³` / machining `< 1e-3 mm³`, Vite build, Playwright E2E) with zero skipped tests and `getActiveShapeCount() === 0`.
-- **Check 2 (Boundary & History Guard):** `@verifier` confirms zero DOM/Three.js imports in `packages/kernel`, locked `addHolesInFace` winding + `shapeOrientation` normal correction + normalized `faceGroups` `[triStart, triCount, faceIndex]` in `occt-wasm-kernel.ts`, deterministic undo/redo across sketch edit -> extrude/revolve/boolean replay, and `packages/app` edits strictly limited to `dom.ts`, `state.ts`, and `main.ts`.
-- **Check 3 (Handoff & Honesty Guard):** Session finishes below 70% context with zero compaction, writes `docs/handoffs/sessions/<YYYY-MM-DD>-m2-2.md`, and explicitly documents the verified `occt.addHolesInFace` winding convention, `meshShape` `faceGroups` ordering observation, any OCCT edge cases observed, and honest Layer 2/3 status.
+- **Check 1 (Layer 1 Contract & Precision):** `npm run verify` passes 100% headless (`5/5` tsconfigs, all Vitest suites including `faceGroups` evaluation check and `getActiveShapeCount() === 0`, Vite production build, and Playwright `viewport.spec.ts`, `workbench.spec.ts`, and new `sketcher.spec.ts` with 0 console/page/WebGL errors and 0 skipped tests).
+- **Check 2 (Layer 2 Visual QA & Architectural Boundary Guard):** Mandatory ADR 009 Layer 2 live `browser` subagent playtest passes with host-verified screenshot evidence of planar-face picking, orthographic normal-to-sketch SVG overlay, drag-to-solve, and 3D restore; `@verifier` confirms zero DOM/Three.js imports in `packages/kernel`, pooled zero-allocation SVG rendering, single-slot latest-wins Worker coalescing, atomic sketch-local + document undo/redo, and zero M2.3b spillover (no inline dimension popovers or Extrude/Revolve PropertyManagers).
+- **Check 3 (Layer 3 Honesty & Handoff Guard):** Session completes below 70% context with zero compaction, writes `docs/handoffs/sessions/<YYYY-MM-DD>-m2-3a.md`, records real Layer 3 `gh` preflight / CI status honestly without fabrication, and explicitly documents any UI/camera/picking edge cases observed.
 ```
 
 ---
 
 ## Strategic Alignment Brief (Planner Calibration)
 - **What Changed & Why:**
-  - Promoted `M2.2` directly onto the freshly landed `infra/live-qa-and-ci` (`1315abe`/`c7ef2aa`) + `R5` (`d86ddf6`) base.
-  - Folded `R5` §1.1's verified `occt.meshShape()` catch (`faceGroups` emits `[triStart, triCount, faceHash]`, requiring normalization to canonical 0-based `TopExp::MapShapes('face')` `faceIndex`) directly into `M2.2`'s `tessellateWithFaces` contract so `M2.3a` planar-face picking lands cleanly with zero adapter rework.
-  - Kept the 3 minimal `packages/app` compile-time exhaustiveness shims (`dom.ts`, `state.ts`, `main.ts`) explicit and bounded.
-- **3 Binary Pass/Fail Verification Checks:** Embedded directly in `Definition of Done` above (Contract & Analytical Precision, Boundary & History Guard, Handoff & Honesty Guard).
+  - Grounded every file path and TypeScript seam in the real post-`M2.2` codebase (`cad.worker.ts` / `cad-client.ts` / `protocol.ts`, reusing `@sjcad/kernel`'s `PlanarFaceInfo` directly instead of duplicating a divergent type, explicitly mapping viewport `OriginPlaneId` `'top'|'front'|'right'` to kernel `'XY'|'XZ'|'YZ'`, and surfacing the exact `viewport.spec.ts:79-82` update needed when unlocking `ribbon-tab-sketch`).
+  - Included the minimal 2-file `packages/kernel` plumbing (`TessellatedMesh.faceGroups?` + `DocumentSession.#buildEvaluation()` calling `tessellateWithFaces`) so planar-face picking works over zero-copy Worker buffers without double tessellation.
+  - Fenced off inline dimension popovers, Extrude/Revolve PropertyManagers, and watch-plate/slot UI golden E2E strictly into `M2.3b` so `M2.3a` completes comfortably inside the 45–65% context budget with mandatory ADR `009` Layer 2 live visual browser verification.
+- **3 Binary Pass/Fail Verification Checks:** Embedded directly in `Definition of Done` above (Layer 1 Contract & Precision, Layer 2 Visual QA & Architectural Boundary Guard, Layer 3 Honesty & Handoff Guard).

@@ -15,8 +15,8 @@
   - Opt-in headed/slowMo Playwright (`SJCAD_PW_HEADED`, `SJCAD_PW_SLOWMO`, Wayland-safe `--ozone-platform-hint=auto`) + `test:e2e:watch` / `test:e2e:ui` scripts; headless `npm run verify` unchanged.
   - `workflow_dispatch:` added to `.github/workflows/ci.yml`; 3-layer QA gate embedded in `.agents/agents/verifier.md`, `03-builder-session-template.md`, `SESSION-REPORT-TEMPLATE.md`, and `docs/handoffs/LIVE-TESTING-GUIDE.md`.
   - Verified Layer 1 (`npm run verify` PASS), Layer 2 (live visible-cursor `browser` subagent playtest PASS on `http://127.0.0.1:4173`), Layer 3 (`gh` CLI authenticated & READY).
-- **Research Deep Dive `R5` (`d86ddf6`, `docs/research/R5-sketcher-ui-and-m3-brep-topology.md`) — COMPLETED:**
-  - Verified `occt.meshShape` `faceGroups` (`faceHash` -> `faceIndex`), `M2.3a`/`M2.3b` Sketcher SVG overlay + orthographic normal-to-sketch camera + latest-wins 60 FPS Worker drag protocol, `M3.1` `occt-wasm@5.18.1` `EvolutionData.*Indexed` persistent naming & solid modeling traps, and `M3.2` `clipper2-ts` (`1e6` cross-product overflow bound) — ready for ADR `010` before `M2.3a`.
+- **Research Deep Dive `R5` (`d86ddf6`, `docs/research/R5-sketcher-ui-and-m3-brep-topology.md`) -> ADR `010` (`010-sketcher-ui-and-m3-topology.md`) — COMPLETED & LOCKED:**
+  - Verified `occt.meshShape` `faceGroups` (`indexStart/3` + `faceHash` -> canonical 0-based `faceIndex`), `M2.3a`/`M2.3b` Sketcher SVG overlay + orthographic normal-to-sketch camera + latest-wins 60 FPS Worker drag protocol, `M3.1` `occt-wasm@5.18.1` `EvolutionData.*Indexed` persistent naming & solid modeling traps, and `M3.2` `clipper2-ts` (`1e6` centroid-shifted scaling & `94.9 mm` cross-product overflow bound) — locked in ADR `010`.
 
 ---
 
@@ -24,22 +24,22 @@
 1. **M2.1 — Precision Profiles & Headless Sketch/Solver Core (`packages/kernel`) — COMPLETED (`be858e8` / `d0137e3`):**
    - Document `PrecisionProfile` (`horology`, `machining`, `leather`) + UI display unit conversion (`mm`, `µm`, `in`), deterministic `SET_PRECISION_PROFILE` undo/redo, and profile-keyed B-Rep cache signatures.
    - Sketch entity model (`point`, `line`, `circle`, 5-DOF `arc`, rectangle macro) + all 18 geometric/dimensional constraints + pure-TS Hybrid Powell Dogleg / LM solver with SVD/QR diagnostics verified to `<= 1e-6 mm` (`horology`) and `< 1e-7` analytical Jacobian accuracy.
-2. **M2.2 — Closed Profile Detection & Extrude / Revolve Features (`packages/kernel` + minimal `packages/app` union shims) — ACTIVE NOW (`feat/m2-2-profiles-and-extrude-revolve`):**
-   - Automatic DCEL half-edge closed-loop & inner-hole profile detection (`profile-extractor.ts`) from solved 2D sketches.
-   - Verified `occt-wasm` Wire -> Face -> `addHolesInFace` -> `Extrude` (`new`/`join`/`cut`/`intersect`; `blind`/`symmetric`/`through`), `Revolve`, and normalized `tessellateWithFaces` (`[triStart, triCount, faceIndex]`) integrated into `DocumentSession` with upstream dependency invalidation, multi-body boolean consumption, deterministic undo/redo, and zero handle leaks.
-   - Minimal compile-time exhaustiveness shims in `packages/app` (`dom.ts`, `state.ts`, `main.ts`) so `npm run verify` stays 100% green before M2.3a UI lands.
-3. **M2.3a — Sketcher Workbench Foundation, Plane/Face Picking & Interactive 2D Canvas (`packages/app`):**
-   - Grounded in `R5` §1 (+ ADR `010`): Worker protocol expansion (`faceGroups` zero-copy transfer, `SOLVE_SKETCH_PREVIEW` latest-wins 60 FPS coalescer, `INSPECT_PLANAR_FACES`, precision profile & display unit switching `mm` / `µm` / `in`).
-   - Activate `SKETCH` ribbon tab, Origin plane + `faceGroups` planar B-Rep face picking, dedicated `OrthographicCamera` normal-to-sketch snap (`camera.up = frame.yAxis`), pooled HTML/SVG 2D screen-space overlay, live grid/snapping, drawing tools (Line, Rectangle, Circle, Arc), constraint glyphs, live DOF status badge, blue/green/red entity coloring, and drag-to-solve.
-   - Verified via Layer 1 (`npm run verify`) + Layer 2 (`browser` subagent live visual playtest).
+2. **M2.2 — Closed Profile Detection & Extrude / Revolve Features (`packages/kernel` + minimal `packages/app` union shims) — COMPLETED (`0163672` / `c712d39`):**
+   - Automatic DCEL half-edge closed-loop & inner-hole profile detection (`profile-extractor.ts`) from solved 2D sketches (`< 1e-9 mm²`).
+   - Verified `occt-wasm` Wire -> Face -> `addHolesInFace` (CW hole winding locked) -> `Extrude` (`new`/`join`/`cut`/`intersect`; `blind`/`symmetric`/`through`), `Revolve`, and normalized `tessellateWithFaces` (`[triStart, triCount, faceIndex]`) integrated into `DocumentSession` with upstream dependency invalidation, multi-body boolean consumption, deterministic undo/redo, and zero handle leaks (`getActiveShapeCount() === 0`).
+   - Minimal compile-time exhaustiveness shims in `packages/app` (`dom.ts`, `state.ts`, `main.ts`) keeping `npm run verify` 100% green (`38` Vitest + `2` Playwright).
+3. **M2.3a — Interactive 2D Sketcher Workbench UI (`packages/app` + minimal `faceGroups` evaluation plumbing) — ACTIVE NEXT (`feat/m2-3a-sketcher-workbench-ui`):**
+   - Grounded in `R5` §1 & ADR `010`: Precision Profile (`horology` / `machining` / `leather` via `SET_PRECISION_PROFILE`) & Display Unit (`mm` / `µm` / `in`) switcher; Worker protocol expansion (`faceGroups` zero-copy transfer via `tessellateWithFaces`, `INSPECT_PLANAR_FACES`, `SOLVE_SKETCH_PREVIEW` latest-wins 60 FPS coalescer).
+   - Unlock `SKETCH` ribbon tab, Origin plane (`top`/`front`/`right` -> `XY`/`XZ`/`YZ`) + `faceGroups` planar B-Rep face hover/picking, dedicated `OrthographicCamera` normal-to-sketch snap (`camera.up = frame.yAxis`) + clean 3D camera restore, pooled zero-allocation HTML/SVG 2D screen-space overlay, adaptive grid/snapping, drawing tools (Select/Drag, Line, Rectangle, Circle, Arc, Point, Construction toggle), basic geometric constraints, closed-profile shaded highlight, live DOF badge & color coding, and sketch-local + document-level atomic undo/redo.
+   - Verified via ADR `009` Layer 1 (`npm run verify` + new `sketcher.spec.ts`), Layer 2 (mandatory live visible-cursor `browser` subagent visual QA), and Layer 3 `gh` CI gate.
 4. **M2.3b — Inline Dimension Editing, Extrude/Revolve PropertyManagers & Golden E2E (`packages/app`):**
-   - Inline dimension input/editing, Extrude & Revolve PropertyManagers (profile selection, extent/direction, `new`/`join`/`cut`/`intersect` operation), and full Feature Tree / Timeline edit integration.
-   - Full golden Playwright E2E + Layer 2 live visual playtest verifying `sketch -> constrain -> extrude -> edit dimension -> undo/redo -> STEP export` with 0 console/page/WebGL errors.
+   - Inline dimension placement & popover `<input>` editing (`sketch-dim-label-*` / `sketch-dim-input`), Extrude & Revolve PropertyManagers (profile selection, extent/direction, `new`/`join`/`cut`/`intersect` operation, main-thread ghost preview), and full Feature Tree / Timeline edit integration for sketches, extrudes, and revolves.
+   - Full golden Playwright E2E + Layer 2 live visual playtest verifying `sketch -> constrain -> dimension -> extrude -> edit dimension -> undo/redo -> STEP export` (watch-plate / stadium-slot UI flows) with 0 console/page/WebGL errors.
 
 ## Milestone 3 — Solid Modeling Suite & Tier-1 Production Interchange (SVG / DXF / STEP)
-1. **M3.1 — Core Parametric 3D Features:** Persistent topological naming (`EvolutionData.*Indexed`), Fillet, Chamfer, Shell, Boolean (Union/Subtract/Intersect), Linear & Circular Pattern, Mirror, Datum Planes/Axes, Loft, and Sweep.
-2. **M3.2 — Tier-1 Production SVG & DXF Exporters (`packages/kernel`):**
-   - `Polygon2DKernel` (`clipper2-ts` `BSL-1.0` with centroid normalization for `1e6` scale), 1:1 true-scale SVG and R12/R2000 DXF exporters with named operation layers (`cut`, `score`, `engrave`, `stitch`, `pen`, `knife`, `construction`), exact kerf compensation, closed-contour winding verification, and LightBurn/RDWorks/plotter validation tests.
+1. **M3.1 — Core Parametric 3D Features (ADR `010` §5):** Persistent topological naming (`EvolutionData.*Indexed` + `TopoFaceSelector`/`TopoEdgeSelector`), Fillet, Chamfer, Shell, Boolean (Union/Subtract/Intersect), Linear & Circular Pattern, Mirror, Datum Planes/Axes, Loft, and Sweep.
+2. **M3.2 — Tier-1 Production SVG & DXF Exporters (`packages/kernel`, ADR `008` & ADR `010` §6):**
+   - `Polygon2DKernel` (`clipper2-ts` `BSL-1.0` with centroid-shifted `1e6` scaling + 15-min install spike), 1:1 true-scale SVG and R12/R2000 DXF exporters with named operation layers (`cut`, `score`, `engrave`, `stitch`, `pen`, `knife`, `construction`), exact kerf compensation, closed-contour winding verification, and LightBurn/RDWorks/plotter validation tests.
 3. **M3.3 — Enhanced STEP AP214/AP242 Export + Golden File Test Harness:**
    - Named solids, multi-body assemblies, unit metadata, manufacturing setup sheet JSON/Markdown export, and round-trip STEP re-import geometric verification in Vitest.
 

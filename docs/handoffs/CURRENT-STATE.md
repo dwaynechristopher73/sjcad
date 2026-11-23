@@ -1,13 +1,17 @@
 # SJ Cad — Current State
 
-- **Active Milestone:** Milestone 2 — Slice `M2.2` (`feat/m2-2-profiles-and-extrude-revolve`, COMPLETE & VERIFIED)
-- **Status:** Slice `M2.2` (`0163672`) Implemented & Verified (`PASS` on Layer 1 `npm run verify` + independent `m2-2-verifier` audit) | Ready for Coordinator integration, ADR `010`, and `M2.3a`
-- **Last Green Code Commit:** `0163672` (`feat(m2.2): add DCEL profile extractor, OCCT extrude/revolve/booleans, and face-grouped tessellation`) on `feat/m2-2-profiles-and-extrude-revolve`
-- **Active Slice Branch:** `feat/m2-2-profiles-and-extrude-revolve` (branched from `3eeb595`)
-- **Test Counts:** Vitest: 38 passed (8 files, 0 skipped) | Playwright: 2 passed (2 files, 0 console/page/WebGL errors) | Typecheck: 5/5 tsconfigs green | Vite Production Build: green | WASM Handle Leak Check: `getActiveShapeCount() === 0` | Layer 2 Live Browser Playtest: N/A (kernel-primary slice) | Layer 3 `gh` CLI: READY (`dwaynechristopher73`, unpushed per builder rule)
+- **Active Milestone:** Milestone 2 — Slice `M2.3a` (`feat/m2-3a-sketcher-workbench-ui`, READY TO START)
+- **Status:** Slice `M2.2` (`0163672` / `c712d39`) MERGED to `main` (`4087943`, PR #1, Layer 3 CI GREEN) | **ADR `010` LOCKED** (`docs/decisions/010-sketcher-ui-and-m3-topology.md`) | `active-session.md` promoted to **`M2.3a`**
+- **Last Green Code Commit:** `4087943` on `main` (PR #1: `https://github.com/dwaynechristopher73/sjcad/pull/1`, merging `feat/m2-2-profiles-and-extrude-revolve` `c712d39` / `0163672`)
+- **Layer 3 GitHub Actions CI:** `PASS` — `SJ Cad Verification Gate` run `45142687537` (`https://github.com/dwaynechristopher73/sjcad/actions/runs/45142687537`, `Typecheck, Vitest, Build & Playwright E2E` green in `1m3s`)
+- **Active Slice Branch (Next):** `feat/m2-3a-sketcher-workbench-ui` (branch from `main` once this ADR `010` commit lands on top of `4087943`)
+- **Test Counts:** Vitest: 38 passed (8 files, 0 skipped) | Playwright: 2 passed (2 files, 0 console/page/WebGL errors) | Typecheck: 5/5 tsconfigs green | Vite Production Build: green | WASM Handle Leak Check: `getActiveShapeCount() === 0` | Layer 2 Live Browser Playtest: N/A for M2.2 (MANDATORY for upcoming UI-touching `M2.3a`) | Layer 3 CI: `PASS` (`45142687537`)
 - **Latest Session Handoff Report:** `docs/handoffs/sessions/2026-11-22-m2-2.md`
-- **Active Next Session Prompt:** `docs/prompts/active-session.md` (awaiting `@planner` promotion to ADR `010` + `M2.3a`)
-- **Queued Next After `M2.2`:** Lock ADR `010` from `docs/research/R5-sketcher-ui-and-m3-brep-topology.md`, then execute **`M2.3a`** (Interactive 2D Sketcher Workbench UI) and **`M2.3b`** (Inline Dimensions + Extrude/Revolve PropertyManagers + Golden E2E).
+- **Active Next Session Prompt:** `docs/prompts/active-session.md` (**Promoted to `M2.3a`: Interactive 2D Sketcher Workbench UI**)
+- **Queued Next After `M2.3a`:** **`M2.3b`** (Inline Dimension Editing + Extrude/Revolve PropertyManagers + Golden Sketcher E2E), then **`M3.1`** (Persistent Topology `EvolutionData.*Indexed` + Core Solid Features) and **`M3.2`** (`clipper2-ts` Tier-1 SVG/DXF Exporters).
+
+## Architectural Decisions Locked Since `M2.2`
+- **ADR `010` (`docs/decisions/010-sketcher-ui-and-m3-topology.md`):** Locked `M2.3a`/`M2.3b` Precision Profile & Display Unit switching, zero-copy `tessellateWithFaces` `faceGroups` planar-face picking (folding in `M2.2`'s verified `/ 3` index-offset & `2147483647` hash normalization), dual-camera orthographic normal-to-sketch alignment (`camera.up = frame.yAxis`), pooled HTML/SVG 2D sketch overlay, single-slot latest-wins 60 FPS Worker `SOLVE_SKETCH_PREVIEW` coalescer with two-phase atomic undo/redo, `M3.1` `EvolutionData.*Indexed` persistent topological naming & `occt-wasm@5.18.1` compound-unwrapping / arena rules, and `M3.2` `clipper2-ts` (`BSL-1.0`) centroid-shifted `1e6` `Polygon2DKernel` selection.
 
 ## Completed in Milestone 2 — Slice `M2.2` (`0163672`)
 1. **DCEL Closed-Loop Profile Extractor (`packages/kernel/src/sketch/profile-extractor.ts`):**
