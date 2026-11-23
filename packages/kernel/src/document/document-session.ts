@@ -3,14 +3,25 @@ import type {
   BRepKernel,
   ChamferEdgeSpec,
   FilletEdgeSpec,
+  LoftSectionInput,
   PlanarFaceInfo,
   ShapeId,
   StandaloneBooleanOp,
   StepExportOptions,
+  SweepSpineSpec,
   TessellatedMeshWithFaces,
   TessellationOptions,
   Vec3,
 } from '../port/brep-kernel.js';
+import {
+  buildAxisFromTwoPoints,
+  buildMidPlaneFrame,
+  buildPlaneFromNormalAndOrigin,
+  buildPlaneIntersectionAxis,
+  buildPlaneThroughThreePoints,
+  offsetPlaneFrame,
+  type DatumAxisFrame,
+} from '../datum/datum-geometry.js';
 import {
   getPrecisionProfile,
   PRECISION_PROFILES,
@@ -20,6 +31,7 @@ import {
 import {
   resolveOriginPlaneFrame,
   type SketchPlaneFrame,
+  type SketchPlaneRef,
   type SketchPointEntity,
   type Vec2,
 } from '../sketch/sketch-schema.js';
@@ -33,6 +45,9 @@ import type { SketchSolver, SketchSolveResult } from '../sketch/solver/sketch-so
 import {
   attachEdgeTags,
   attachFaceTags,
+  buildLoftTopologyTags,
+  buildPathSweepTopologyTags,
+  buildPatternTopologyTags,
   buildPrimitiveTopologyTags,
   buildSweepTopologyTags,
   mergeTopologyTagTables,
@@ -54,16 +69,26 @@ import {
   normalizeBooleanParams,
   normalizeBoxParams,
   normalizeChamferParams,
+  normalizeCircularPatternParams,
   normalizeCylinderParams,
+  normalizeDatumAxisParams,
+  normalizeDatumPlaneParams,
   normalizeExtrudeParams,
   normalizeFilletParams,
+  normalizeLinearPatternParams,
+  normalizeLoftParams,
+  normalizeMirrorParams,
   normalizeRevolveParams,
   normalizeShellParams,
   normalizeSketchParams,
   normalizeSphereParams,
+  normalizeSweepParams,
   type BooleanFeatureParams,
   type BooleanOperationKind,
   type ChamferFeatureParams,
+  type CircularPatternFeatureParams,
+  type DatumAxisFeatureParams,
+  type DatumPlaneFeatureParams,
   type DocumentCommand,
   type DocumentEvaluation,
   type DocumentState,
@@ -75,8 +100,13 @@ import {
   type FeatureNode,
   type FeatureUpdatePatch,
   type FilletFeatureParams,
+  type LinearPatternFeatureParams,
+  type LoftFeatureParams,
+  type MirrorFeatureParams,
+  type PatternAxisRef,
   type RevolveFeatureParams,
   type ShellFeatureParams,
+  type SweepFeatureParams,
 } from './feature-schema.js';
 
 /** Configuration options for creating a DocumentSession. */
@@ -101,9 +131,43 @@ interface CachedSketch {
   readonly profiles: readonly SketchProfileRegion[];
 }
 
+interface CachedDatumPlane {
+  readonly signature: string;
+  readonly frame: SketchPlaneFrame;
+}
+
+interface CachedDatumAxis {
+  readonly signature: string;
+  readonly axis: DatumAxisFrame;
+}
+
 interface BuiltSolidResult {
   readonly shapeId: ShapeId;
   readonly topology: TopologyTagTable;
+}
+
+function normalizeUnitVec3(label: string, v: Vec3): Vec3 {
+  const len = Math.hypot(v[0], v[1], v[2]);
+  if (!Number.isFinite(len) || len <= 1e-12) {
+    throw new RangeError(`${label} must have non-zero length`);
+  }
+  return [v[0] / len, v[1] / len, v[2] / len];
+}
+
+function clonePlaneFrame(frame: SketchPlaneFrame): SketchPlaneFrame {
+  return {
+    origin: [frame.origin[0], frame.origin[1], frame.origin[2]],
+    xAxis: [frame.xAxis[0], frame.xAxis[1], frame.xAxis[2]],
+    yAxis: [frame.yAxis[0], frame.yAxis[1], frame.yAxis[2]],
+    normal: [frame.normal[0], frame.normal[1], frame.normal[2]],
+  };
+}
+
+function cloneDatumAxisFrame(axis: DatumAxisFrame): DatumAxisFrame {
+  return {
+    origin: [axis.origin[0], axis.origin[1], axis.origin[2]],
+    direction: [axis.direction[0], axis.direction[1], axis.direction[2]],
+  };
 }
 
 function point2DTo3D(frame: SketchPlaneFrame, pt: Vec2): Vec3 {
@@ -291,6 +355,62 @@ function buildFeatureNode(
         params: normalizeBooleanParams(input.params),
         visible,
       };
+    case 'datumPlane':
+      return {
+        id,
+        name,
+        kind: 'datumPlane',
+        params: normalizeDatumPlaneParams(input.params),
+        visible,
+      };
+    case 'datumAxis':
+      return {
+        id,
+        name,
+        kind: 'datumAxis',
+        params: normalizeDatumAxisParams(input.params),
+        visible,
+      };
+    case 'mirror':
+      return {
+        id,
+        name,
+        kind: 'mirror',
+        params: normalizeMirrorParams(input.params),
+        visible,
+      };
+    case 'linearPattern':
+      return {
+        id,
+        name,
+        kind: 'linearPattern',
+        params: normalizeLinearPatternParams(input.params),
+        visible,
+      };
+    case 'circularPattern':
+      return {
+        id,
+        name,
+        kind: 'circularPattern',
+        params: normalizeCircularPatternParams(input.params),
+        visible,
+      };
+    case 'loft':
+      return {
+        id,
+        name,
+        kind: 'loft',
+        params: normalizeLoftParams(input.params),
+        visible,
+      };
+    case 'sweep':
+      return {
+        id,
+        name,
+        kind: 'sweep',
+        params: normalizeSweepParams(input.params),
+        visible,
+      };
   }
 }
 
@@ -384,6 +504,62 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         params: normalizeBooleanParams(patch.params),
         visible: existing.visible,
       };
+    case 'datumPlane':
+      return {
+        id: existing.id,
+        name,
+        kind: 'datumPlane',
+        params: normalizeDatumPlaneParams(patch.params),
+        visible: existing.visible,
+      };
+    case 'datumAxis':
+      return {
+        id: existing.id,
+        name,
+        kind: 'datumAxis',
+        params: normalizeDatumAxisParams(patch.params),
+        visible: existing.visible,
+      };
+    case 'mirror':
+      return {
+        id: existing.id,
+        name,
+        kind: 'mirror',
+        params: normalizeMirrorParams(patch.params),
+        visible: existing.visible,
+      };
+    case 'linearPattern':
+      return {
+        id: existing.id,
+        name,
+        kind: 'linearPattern',
+        params: normalizeLinearPatternParams(patch.params),
+        visible: existing.visible,
+      };
+    case 'circularPattern':
+      return {
+        id: existing.id,
+        name,
+        kind: 'circularPattern',
+        params: normalizeCircularPatternParams(patch.params),
+        visible: existing.visible,
+      };
+    case 'loft':
+      return {
+        id: existing.id,
+        name,
+        kind: 'loft',
+        params: normalizeLoftParams(patch.params),
+        visible: existing.visible,
+      };
+    case 'sweep':
+      return {
+        id: existing.id,
+        name,
+        kind: 'sweep',
+        params: normalizeSweepParams(patch.params),
+        visible: existing.visible,
+      };
   }
 }
 
@@ -398,6 +574,8 @@ export class DocumentSession {
   readonly #tessellationOptions: TessellationOptions | undefined;
   readonly #bodyCache = new Map<FeatureId, CachedBody>();
   readonly #sketchCache = new Map<FeatureId, CachedSketch>();
+  readonly #datumPlaneCache = new Map<FeatureId, CachedDatumPlane>();
+  readonly #datumAxisCache = new Map<FeatureId, CachedDatumAxis>();
   #consumedTargets = new Set<FeatureId>();
   readonly #undoStack: DocumentState[] = [];
   readonly #redoStack: DocumentState[] = [];
@@ -430,6 +608,13 @@ export class DocumentSession {
       chamfer: 1,
       shell: 1,
       boolean: 1,
+      datumPlane: 1,
+      datumAxis: 1,
+      mirror: 1,
+      linearPattern: 1,
+      circularPattern: 1,
+      loft: 1,
+      sweep: 1,
     };
     const features: FeatureNode[] = [];
 
@@ -662,38 +847,51 @@ export class DocumentSession {
     const regions = selectProfileRegions(sketch.profiles, params.profileIds, featureId);
     const targetIds = params.targetFeatureIds ?? [];
 
-    let axisPt2D: Vec2;
-    let axisDir2D: Vec2;
-    if (params.axis.kind === 'explicit2D') {
-      axisPt2D = params.axis.point;
-      axisDir2D = params.axis.direction;
+    let axisPoint3D: Vec3;
+    let axisDirection3D: Vec3;
+    if (params.axis.kind === 'datumAxis') {
+      const datumAxis = this.#datumAxisCache.get(params.axis.datumFeatureId);
+      if (datumAxis === undefined) {
+        throw new Error(
+          `Revolve "${featureId}" references missing upstream datum axis "${params.axis.datumFeatureId}"`,
+        );
+      }
+      axisPoint3D = datumAxis.axis.origin;
+      axisDirection3D = datumAxis.axis.direction;
     } else {
-      const axisEntityId = params.axis.entityId;
-      const axisLine = sketch.solveResult.entities.find(
-        (e) => e.id === axisEntityId && e.kind === 'line',
-      );
-      if (axisLine === undefined || axisLine.kind !== 'line') {
-        throw new Error(
-          `Revolve "${featureId}" references unknown sketch line axis "${axisEntityId}"`,
+      let axisPt2D: Vec2;
+      let axisDir2D: Vec2;
+      if (params.axis.kind === 'explicit2D') {
+        axisPt2D = params.axis.point;
+        axisDir2D = params.axis.direction;
+      } else {
+        const axisEntityId = params.axis.entityId;
+        const axisLine = sketch.solveResult.entities.find(
+          (e) => e.id === axisEntityId && e.kind === 'line',
         );
-      }
-      const pStart = sketch.solveResult.entities.find(
-        (e): e is SketchPointEntity => e.id === axisLine.startPointId && e.kind === 'point',
-      );
-      const pEnd = sketch.solveResult.entities.find(
-        (e): e is SketchPointEntity => e.id === axisLine.endPointId && e.kind === 'point',
-      );
-      if (pStart === undefined || pEnd === undefined) {
-        throw new Error(
-          `Revolve "${featureId}" sketch line axis "${axisEntityId}" has missing endpoints`,
+        if (axisLine === undefined || axisLine.kind !== 'line') {
+          throw new Error(
+            `Revolve "${featureId}" references unknown sketch line axis "${axisEntityId}"`,
+          );
+        }
+        const pStart = sketch.solveResult.entities.find(
+          (e): e is SketchPointEntity => e.id === axisLine.startPointId && e.kind === 'point',
         );
+        const pEnd = sketch.solveResult.entities.find(
+          (e): e is SketchPointEntity => e.id === axisLine.endPointId && e.kind === 'point',
+        );
+        if (pStart === undefined || pEnd === undefined) {
+          throw new Error(
+            `Revolve "${featureId}" sketch line axis "${axisEntityId}" has missing endpoints`,
+          );
+        }
+        axisPt2D = [pStart.x, pStart.y];
+        axisDir2D = [pEnd.x - pStart.x, pEnd.y - pStart.y];
       }
-      axisPt2D = [pStart.x, pStart.y];
-      axisDir2D = [pEnd.x - pStart.x, pEnd.y - pStart.y];
-    }
 
-    const axisPoint3D = point2DTo3D(sketch.frame, axisPt2D);
-    const axisDirection3D = vector2DTo3D(sketch.frame, axisDir2D);
+      axisPoint3D = point2DTo3D(sketch.frame, axisPt2D);
+      axisDirection3D = vector2DTo3D(sketch.frame, axisDir2D);
+    }
 
     const tempShapeIds: ShapeId[] = [];
     let finalShapeId: ShapeId | undefined;
@@ -962,6 +1160,513 @@ export class DocumentSession {
     }
   }
 
+  #resolvePlaneRef(
+    planeRef: SketchPlaneRef,
+    featureId: FeatureId,
+    computedSignatures: ReadonlyMap<FeatureId, string>,
+  ): { readonly frame: SketchPlaneFrame; readonly depSig: string } {
+    if (planeRef.kind === 'origin') {
+      const frame = resolveOriginPlaneFrame(planeRef.plane, planeRef.offset ?? 0);
+      return { frame, depSig: `origin:${planeRef.plane}:${String(planeRef.offset ?? 0)}` };
+    }
+
+    if (planeRef.kind === 'datumPlane') {
+      const datumCached = this.#datumPlaneCache.get(planeRef.datumFeatureId);
+      const datumSig = computedSignatures.get(planeRef.datumFeatureId);
+      if (datumCached === undefined || datumSig === undefined) {
+        throw new Error(
+          `Feature "${featureId}" references missing upstream datum plane "${planeRef.datumFeatureId}"`,
+        );
+      }
+      const frame = offsetPlaneFrame(datumCached.frame, planeRef.offset ?? 0, false);
+      return {
+        frame,
+        depSig: `datumPlane:${planeRef.datumFeatureId}@${datumSig}|${JSON.stringify(frame)}`,
+      };
+    }
+
+    const sourceBody = this.#bodyCache.get(planeRef.sourceFeatureId);
+    const sourceSig = computedSignatures.get(planeRef.sourceFeatureId);
+    if (sourceBody === undefined || sourceSig === undefined) {
+      throw new Error(
+        `Feature "${featureId}" references missing upstream solid "${planeRef.sourceFeatureId}"`,
+      );
+    }
+
+    let baseFrame: SketchPlaneFrame;
+    if (planeRef.face.topoTag !== undefined && planeRef.face.topoTag.length > 0) {
+      const sourceFaces = this.#kernel.getFaceDescriptors(sourceBody.shapeId);
+      const resolvedFaceIndex = resolveFaceSelector(
+        planeRef.face,
+        sourceFaces,
+        sourceBody.topology,
+        featureId,
+      );
+      const planarFaces = this.#kernel.getPlanarFaces(sourceBody.shapeId);
+      const planarMatch = planarFaces.find((pf) => pf.faceIndex === resolvedFaceIndex);
+      if (planarMatch === undefined) {
+        throw new TopologyOperationError(
+          'MISSING_TOPOLOGY_REF',
+          `Resolved face "${planeRef.face.topoTag}" (index=${String(resolvedFaceIndex)}) on "${planeRef.sourceFeatureId}" is not planar`,
+          { featureId },
+        );
+      }
+      baseFrame = planarMatch.frame;
+    } else {
+      baseFrame = this.#kernel.resolvePlanarFaceFrame(sourceBody.shapeId, planeRef.face);
+    }
+
+    const frame = offsetFrameAlongNormal(baseFrame, planeRef.offset ?? 0);
+    return {
+      frame,
+      depSig: `planarFace:${planeRef.sourceFeatureId}@${sourceSig}|${JSON.stringify(frame)}`,
+    };
+  }
+
+  #resolveAxisRef(
+    axisRef: PatternAxisRef,
+    featureId: FeatureId,
+    computedSignatures: ReadonlyMap<FeatureId, string>,
+  ): { readonly axis: DatumAxisFrame; readonly depSig: string } {
+    if (axisRef.kind === 'datumAxis') {
+      const cached = this.#datumAxisCache.get(axisRef.datumFeatureId);
+      const sig = computedSignatures.get(axisRef.datumFeatureId);
+      if (cached === undefined || sig === undefined) {
+        throw new Error(
+          `Feature "${featureId}" references missing upstream datum axis "${axisRef.datumFeatureId}"`,
+        );
+      }
+      return {
+        axis: cached.axis,
+        depSig: `datumAxis:${axisRef.datumFeatureId}@${sig}`,
+      };
+    }
+
+    const axis: DatumAxisFrame = {
+      origin: [axisRef.origin[0], axisRef.origin[1], axisRef.origin[2]],
+      direction: normalizeUnitVec3('axis.direction', axisRef.direction),
+    };
+    return {
+      axis,
+      depSig: `explicit3D:${JSON.stringify(axis)}`,
+    };
+  }
+
+  #evaluateDatumPlane(
+    featureId: FeatureId,
+    params: DatumPlaneFeatureParams,
+    computedSignatures: ReadonlyMap<FeatureId, string>,
+  ): { readonly frame: SketchPlaneFrame; readonly depSig: string } {
+    const def = params.definition;
+    switch (def.kind) {
+      case 'offsetFromPlane': {
+        const base = this.#resolvePlaneRef(def.basePlane, featureId, computedSignatures);
+        const frame = offsetPlaneFrame(base.frame, def.offset, def.flipNormal ?? false);
+        return { frame, depSig: `offset(${base.depSig})` };
+      }
+      case 'throughThreePoints': {
+        const frame = buildPlaneThroughThreePoints(def.p1, def.p2, def.p3);
+        return { frame, depSig: 'threePoints' };
+      }
+      case 'normalToEdgeAtParam': {
+        const sourceBody = this.#bodyCache.get(def.sourceFeatureId);
+        const sourceSig = computedSignatures.get(def.sourceFeatureId);
+        if (sourceBody === undefined || sourceSig === undefined) {
+          throw new Error(
+            `DatumPlane "${featureId}" references missing upstream solid "${def.sourceFeatureId}"`,
+          );
+        }
+        const sourceEdges = this.#kernel.getEdgeDescriptors(sourceBody.shapeId);
+        const edgeIndex = resolveEdgeSelector(def.edge, sourceEdges, sourceBody.topology, featureId);
+        const ptTan = this.#kernel.evaluateEdgePointAndTangent(
+          sourceBody.shapeId,
+          edgeIndex,
+          def.normalizedParam,
+        );
+        const frame = buildPlaneFromNormalAndOrigin(ptTan.point, ptTan.tangent);
+        return {
+          frame,
+          depSig: `edge:${def.sourceFeatureId}@${sourceSig}|${JSON.stringify(frame)}`,
+        };
+      }
+      case 'midPlane': {
+        const pA = this.#resolvePlaneRef(def.planeA, featureId, computedSignatures);
+        const pB = this.#resolvePlaneRef(def.planeB, featureId, computedSignatures);
+        const frame = buildMidPlaneFrame(pA.frame, pB.frame);
+        return { frame, depSig: `mid(${pA.depSig},${pB.depSig})` };
+      }
+    }
+  }
+
+  #evaluateDatumAxis(
+    featureId: FeatureId,
+    params: DatumAxisFeatureParams,
+    computedSignatures: ReadonlyMap<FeatureId, string>,
+  ): { readonly axis: DatumAxisFrame; readonly depSig: string } {
+    const def = params.definition;
+    switch (def.kind) {
+      case 'twoPoints': {
+        const axis = buildAxisFromTwoPoints(def.start, def.end);
+        return { axis, depSig: 'twoPoints' };
+      }
+      case 'cylinderFaceAxis': {
+        const sourceBody = this.#bodyCache.get(def.sourceFeatureId);
+        const sourceSig = computedSignatures.get(def.sourceFeatureId);
+        if (sourceBody === undefined || sourceSig === undefined) {
+          throw new Error(
+            `DatumAxis "${featureId}" references missing upstream solid "${def.sourceFeatureId}"`,
+          );
+        }
+        const sourceFaces = this.#kernel.getFaceDescriptors(sourceBody.shapeId);
+        const faceIndex = resolveFaceSelector(def.face, sourceFaces, sourceBody.topology, featureId);
+        const axisInfo = this.#kernel.getFaceSurfaceAxis(sourceBody.shapeId, faceIndex);
+        const axis: DatumAxisFrame = {
+          origin: axisInfo.origin,
+          direction: axisInfo.direction,
+        };
+        return {
+          axis,
+          depSig: `cylFace:${def.sourceFeatureId}@${sourceSig}|${JSON.stringify(axis)}`,
+        };
+      }
+      case 'planeIntersection': {
+        const pA = this.#resolvePlaneRef(def.planeA, featureId, computedSignatures);
+        const pB = this.#resolvePlaneRef(def.planeB, featureId, computedSignatures);
+        const axis = buildPlaneIntersectionAxis(pA.frame, pB.frame);
+        return { axis, depSig: `intersect(${pA.depSig},${pB.depSig})` };
+      }
+    }
+  }
+
+  #buildMirrorShape(
+    featureId: FeatureId,
+    params: MirrorFeatureParams,
+    targetBody: CachedBody,
+    planeFrame: SketchPlaneFrame,
+    profile: PrecisionProfile,
+  ): BuiltSolidResult {
+    const tempShapeIds: ShapeId[] = [];
+    let finalShapeId: ShapeId | undefined;
+    try {
+      const mirrored = this.#kernel.mirrorShape(
+        targetBody.shapeId,
+        planeFrame.origin,
+        planeFrame.normal,
+      );
+      tempShapeIds.push(mirrored.shapeId);
+
+      const mirrorFaces = this.#kernel.getFaceDescriptors(mirrored.shapeId);
+      const mirrorEdges = this.#kernel.getEdgeDescriptors(mirrored.shapeId);
+      const mirrorTopology = propagateTopologyTags(
+        featureId,
+        'mirror',
+        [targetBody.topology],
+        mirrored.evolution,
+        mirrorFaces,
+        mirrorEdges,
+      );
+
+      if (params.operation === 'join') {
+        const fused = this.#kernel.booleanOpWithHistory(
+          'union',
+          targetBody.shapeId,
+          [mirrored.shapeId],
+          {
+            fuzzyToleranceMm: profile.booleanFuzzyToleranceMm,
+            simplifyAngularToleranceRad: profile.booleanSimplifyAngularTolRad,
+          },
+        );
+        tempShapeIds.push(fused.shapeId);
+        const resultFaces = this.#kernel.getFaceDescriptors(fused.shapeId);
+        const resultEdges = this.#kernel.getEdgeDescriptors(fused.shapeId);
+        const topology = propagateTopologyTags(
+          featureId,
+          'boolean',
+          [targetBody.topology, mirrorTopology],
+          fused.evolution,
+          resultFaces,
+          resultEdges,
+        );
+        finalShapeId = fused.shapeId;
+        return { shapeId: fused.shapeId, topology };
+      }
+
+      finalShapeId = mirrored.shapeId;
+      return { shapeId: mirrored.shapeId, topology: mirrorTopology };
+    } finally {
+      this.#releaseTempShapes(tempShapeIds, finalShapeId);
+    }
+  }
+
+  #buildLinearPatternShape(
+    featureId: FeatureId,
+    params: LinearPatternFeatureParams,
+    targetBody: CachedBody,
+    profile: PrecisionProfile,
+  ): BuiltSolidResult {
+    const u1 = normalizeUnitVec3('linearPattern.direction1', params.direction1);
+    const c1 = params.count1;
+    const s1 = params.spacing1;
+    const c2 = params.count2 ?? 1;
+    const s2 = params.spacing2 ?? 0;
+    const u2: Vec3 =
+      c2 > 1 && params.direction2 !== undefined
+        ? normalizeUnitVec3('linearPattern.direction2', params.direction2)
+        : [0, 0, 0];
+
+    const offsets: Vec3[] = [];
+    for (let j = 0; j < c2; j++) {
+      for (let i = 0; i < c1; i++) {
+        if (i === 0 && j === 0) {
+          continue;
+        }
+        offsets.push([
+          i * s1 * u1[0] + j * s2 * u2[0],
+          i * s1 * u1[1] + j * s2 * u2[1],
+          i * s1 * u1[2] + j * s2 * u2[2],
+        ]);
+      }
+    }
+
+    const includeSeed = params.includeSeed !== false;
+    const instanceCount = (includeSeed ? 1 : 0) + offsets.length;
+    const res = this.#kernel.linearPatternShape(
+      targetBody.shapeId,
+      offsets,
+      params.mode,
+      includeSeed,
+      {
+        fuzzyToleranceMm: profile.booleanFuzzyToleranceMm,
+        simplifyAngularToleranceRad: profile.booleanSimplifyAngularTolRad,
+      },
+    );
+
+    try {
+      const resultFaces = this.#kernel.getFaceDescriptors(res.shapeId);
+      const resultEdges = this.#kernel.getEdgeDescriptors(res.shapeId);
+      const topology = buildPatternTopologyTags(
+        featureId,
+        targetBody.topology,
+        instanceCount,
+        resultFaces,
+        resultEdges,
+        params.mode === 'fuse' && instanceCount > 1 ? res.evolution : undefined,
+      );
+      return { shapeId: res.shapeId, topology };
+    } catch (error: unknown) {
+      this.#kernel.releaseShape(res.shapeId);
+      throw error;
+    }
+  }
+
+  #buildCircularPatternShape(
+    featureId: FeatureId,
+    params: CircularPatternFeatureParams,
+    targetBody: CachedBody,
+    axisFrame: DatumAxisFrame,
+    profile: PrecisionProfile,
+  ): BuiltSolidResult {
+    const count = params.count;
+    const anglesRad: number[] = [];
+    for (let k = 1; k < count; k++) {
+      switch (params.spacing.kind) {
+        case 'equalFullCircle':
+          anglesRad.push((2 * Math.PI * k) / count);
+          break;
+        case 'totalSpan':
+          anglesRad.push((params.spacing.totalAngleRad * k) / (count - 1));
+          break;
+        case 'stepAngle':
+          anglesRad.push(params.spacing.stepAngleRad * k);
+          break;
+      }
+    }
+
+    const includeSeed = params.includeSeed !== false;
+    const instanceCount = (includeSeed ? 1 : 0) + anglesRad.length;
+    const res = this.#kernel.circularPatternShape(
+      targetBody.shapeId,
+      axisFrame.origin,
+      axisFrame.direction,
+      anglesRad,
+      params.mode,
+      includeSeed,
+      {
+        fuzzyToleranceMm: profile.booleanFuzzyToleranceMm,
+        simplifyAngularToleranceRad: profile.booleanSimplifyAngularTolRad,
+      },
+    );
+
+    try {
+      const resultFaces = this.#kernel.getFaceDescriptors(res.shapeId);
+      const resultEdges = this.#kernel.getEdgeDescriptors(res.shapeId);
+      const topology = buildPatternTopologyTags(
+        featureId,
+        targetBody.topology,
+        instanceCount,
+        resultFaces,
+        resultEdges,
+        params.mode === 'fuse' && instanceCount > 1 ? res.evolution : undefined,
+      );
+      return { shapeId: res.shapeId, topology };
+    } catch (error: unknown) {
+      this.#kernel.releaseShape(res.shapeId);
+      throw error;
+    }
+  }
+
+  #buildLoftShape(
+    featureId: FeatureId,
+    params: LoftFeatureParams,
+    profile: PrecisionProfile,
+  ): BuiltSolidResult {
+    const sectionInputs: LoftSectionInput[] = [];
+    for (const secRef of params.sections) {
+      const sketch = this.#sketchCache.get(secRef.sketchFeatureId);
+      if (sketch === undefined) {
+        throw new Error(
+          `Loft "${featureId}" references missing upstream sketch "${secRef.sketchFeatureId}"`,
+        );
+      }
+      const regions = selectProfileRegions(
+        sketch.profiles,
+        secRef.profileId !== undefined ? [secRef.profileId] : undefined,
+        featureId,
+      );
+      sectionInputs.push({ frame: sketch.frame, region: regions[0]! });
+    }
+
+    const tempShapeIds: ShapeId[] = [];
+    let finalShapeId: ShapeId | undefined;
+    try {
+      const lofted = this.#kernel.loftShape(sectionInputs, {
+        isSolid: params.isSolid ?? true,
+        ruled: params.ruled ?? false,
+        wireHealingToleranceMm: profile.wireHealingToleranceMm,
+        ...(params.startVertex !== undefined ? { startVertex: params.startVertex } : {}),
+        ...(params.endVertex !== undefined ? { endVertex: params.endVertex } : {}),
+      });
+      tempShapeIds.push(lofted.shapeId);
+
+      const loftFaces = this.#kernel.getFaceDescriptors(lofted.shapeId);
+      const loftEdges = this.#kernel.getEdgeDescriptors(lofted.shapeId);
+      const loftTopology = buildLoftTopologyTags(
+        featureId,
+        sectionInputs.length,
+        lofted.evolution,
+        loftFaces,
+        loftEdges,
+      );
+
+      const result = this.#applyBooleanOperationWithTopology(
+        featureId,
+        params.operation ?? 'new',
+        [lofted.shapeId],
+        [loftTopology],
+        params.targetFeatureIds ?? [],
+        profile,
+        tempShapeIds,
+      );
+      finalShapeId = result.shapeId;
+      return result;
+    } finally {
+      this.#releaseTempShapes(tempShapeIds, finalShapeId);
+    }
+  }
+
+  #buildSweepShape(
+    featureId: FeatureId,
+    params: SweepFeatureParams,
+    profile: PrecisionProfile,
+  ): BuiltSolidResult {
+    const profileSketch = this.#sketchCache.get(params.profileSketchFeatureId);
+    if (profileSketch === undefined) {
+      throw new Error(
+        `Sweep "${featureId}" references missing upstream profile sketch "${params.profileSketchFeatureId}"`,
+      );
+    }
+    const profileRegions = selectProfileRegions(
+      profileSketch.profiles,
+      params.profileId !== undefined ? [params.profileId] : undefined,
+      featureId,
+    );
+    const profileRegion = profileRegions[0]!;
+
+    let spineSpec: SweepSpineSpec;
+    if (params.spine.kind === 'sketchEntities') {
+      const spineSketch = this.#sketchCache.get(params.spine.sketchFeatureId);
+      if (spineSketch === undefined) {
+        throw new Error(
+          `Sweep "${featureId}" references missing upstream spine sketch "${params.spine.sketchFeatureId}"`,
+        );
+      }
+      spineSpec = {
+        kind: 'sketchEntities',
+        frame: spineSketch.frame,
+        entities: spineSketch.solveResult.entities,
+        ...(params.spine.entityIds !== undefined ? { entityIds: params.spine.entityIds } : {}),
+      };
+    } else {
+      const sourceBody = this.#bodyCache.get(params.spine.sourceFeatureId);
+      if (sourceBody === undefined) {
+        throw new Error(
+          `Sweep "${featureId}" references missing upstream solid spine "${params.spine.sourceFeatureId}"`,
+        );
+      }
+      const sourceEdges = this.#kernel.getEdgeDescriptors(sourceBody.shapeId);
+      const edgeIndices = params.spine.edges.map((sel) =>
+        resolveEdgeSelector(sel, sourceEdges, sourceBody.topology, featureId),
+      );
+      spineSpec = {
+        kind: 'solidEdges',
+        sourceShapeId: sourceBody.shapeId,
+        edgeIndices,
+      };
+    }
+
+    const tempShapeIds: ShapeId[] = [];
+    let finalShapeId: ShapeId | undefined;
+    try {
+      const swept = this.#kernel.sweepShape(profileSketch.frame, profileRegion, spineSpec, {
+        mode: params.mode ?? 'fixed',
+        ...(params.up !== undefined ? { up: params.up } : {}),
+        transitionMode: params.transitionMode ?? 'transformed',
+        ...(params.withContact !== undefined ? { withContact: params.withContact } : {}),
+        ...(params.withCorrection !== undefined ? { withCorrection: params.withCorrection } : {}),
+        ...(params.law !== undefined ? { law: params.law } : {}),
+        wireHealingToleranceMm: profile.wireHealingToleranceMm,
+        tol3dMm: profile.sweepTol3dMm,
+        boundTolMm: profile.sweepBoundTolMm,
+        tolAngularRad: profile.sweepTolAngularRad,
+      });
+      tempShapeIds.push(swept.shapeId);
+
+      const sweepFaces = this.#kernel.getFaceDescriptors(swept.shapeId);
+      const sweepEdges = this.#kernel.getEdgeDescriptors(swept.shapeId);
+      const sweepTopology = buildPathSweepTopologyTags(
+        featureId,
+        swept.profileEdgeEntityIds,
+        swept.evolution,
+        sweepFaces,
+        sweepEdges,
+      );
+
+      const result = this.#applyBooleanOperationWithTopology(
+        featureId,
+        params.operation ?? 'new',
+        [swept.shapeId],
+        [sweepTopology],
+        params.targetFeatureIds ?? [],
+        profile,
+        tempShapeIds,
+      );
+      finalShapeId = result.shapeId;
+      return result;
+    } finally {
+      this.#releaseTempShapes(tempShapeIds, finalShapeId);
+    }
+  }
+
   #syncCache(): void {
     const profile = PRECISION_PROFILES[this.#state.precisionProfile];
     const activeIds = new Set<FeatureId>();
@@ -979,6 +1684,16 @@ export class DocumentSession {
     for (const featureId of this.#sketchCache.keys()) {
       if (!activeIds.has(featureId)) {
         this.#sketchCache.delete(featureId);
+      }
+    }
+    for (const featureId of this.#datumPlaneCache.keys()) {
+      if (!activeIds.has(featureId)) {
+        this.#datumPlaneCache.delete(featureId);
+      }
+    }
+    for (const featureId of this.#datumAxisCache.keys()) {
+      if (!activeIds.has(featureId)) {
+        this.#datumAxisCache.delete(featureId);
       }
     }
 
@@ -1019,51 +1734,37 @@ export class DocumentSession {
         continue;
       }
 
-      if (feature.kind === 'sketch') {
-        let frame: SketchPlaneFrame;
-        let planeDepSig: string;
-        const planeRef = feature.params.plane;
-
-        if (planeRef.kind === 'origin') {
-          frame = resolveOriginPlaneFrame(planeRef.plane, planeRef.offset ?? 0);
-          planeDepSig = 'origin';
-        } else {
-          const sourceBody = this.#bodyCache.get(planeRef.sourceFeatureId);
-          const sourceSig = computedSignatures.get(planeRef.sourceFeatureId);
-          if (sourceBody === undefined || sourceSig === undefined) {
-            throw new Error(
-              `Sketch "${feature.id}" references missing upstream solid "${planeRef.sourceFeatureId}"`,
-            );
-          }
-
-          let baseFrame: SketchPlaneFrame;
-          if (planeRef.face.topoTag !== undefined && planeRef.face.topoTag.length > 0) {
-            const sourceFaces = this.#kernel.getFaceDescriptors(sourceBody.shapeId);
-            const resolvedFaceIndex = resolveFaceSelector(
-              planeRef.face,
-              sourceFaces,
-              sourceBody.topology,
-              feature.id,
-            );
-            const planarFaces = this.#kernel.getPlanarFaces(sourceBody.shapeId);
-            const planarMatch = planarFaces.find((pf) => pf.faceIndex === resolvedFaceIndex);
-            if (planarMatch === undefined) {
-              throw new TopologyOperationError(
-                'MISSING_TOPOLOGY_REF',
-                `Resolved face "${planeRef.face.topoTag}" (index=${String(resolvedFaceIndex)}) on "${planeRef.sourceFeatureId}" is not planar`,
-                { featureId: feature.id },
-              );
-            }
-            baseFrame = planarMatch.frame;
-          } else {
-            baseFrame = this.#kernel.resolvePlanarFaceFrame(sourceBody.shapeId, planeRef.face);
-          }
-
-          frame = offsetFrameAlongNormal(baseFrame, planeRef.offset ?? 0);
-          planeDepSig = `${planeRef.sourceFeatureId}@${sourceSig}|${JSON.stringify(frame)}`;
+      if (feature.kind === 'datumPlane') {
+        const resolved = this.#evaluateDatumPlane(feature.id, feature.params, computedSignatures);
+        const signature = `${profile.id}|${resolved.depSig}|${getFeatureSignature(feature)}`;
+        computedSignatures.set(feature.id, signature);
+        const existing = this.#datumPlaneCache.get(feature.id);
+        if (existing !== undefined && existing.signature === signature) {
+          continue;
         }
+        this.#datumPlaneCache.set(feature.id, { signature, frame: resolved.frame });
+        continue;
+      }
 
-        const signature = `${profile.id}|${planeDepSig}|${getFeatureSignature(feature)}`;
+      if (feature.kind === 'datumAxis') {
+        const resolved = this.#evaluateDatumAxis(feature.id, feature.params, computedSignatures);
+        const signature = `${profile.id}|${resolved.depSig}|${getFeatureSignature(feature)}`;
+        computedSignatures.set(feature.id, signature);
+        const existing = this.#datumAxisCache.get(feature.id);
+        if (existing !== undefined && existing.signature === signature) {
+          continue;
+        }
+        this.#datumAxisCache.set(feature.id, { signature, axis: resolved.axis });
+        continue;
+      }
+
+      if (feature.kind === 'sketch') {
+        const resolvedPlane = this.#resolvePlaneRef(
+          feature.params.plane,
+          feature.id,
+          computedSignatures,
+        );
+        const signature = `${profile.id}|${resolvedPlane.depSig}|${getFeatureSignature(feature)}`;
         computedSignatures.set(feature.id, signature);
         const existingSketch = this.#sketchCache.get(feature.id);
         if (existingSketch !== undefined && existingSketch.signature === signature) {
@@ -1078,7 +1779,7 @@ export class DocumentSession {
         const profiles = extractSketchProfiles(solveResult.entities, profile.loopWeldToleranceMm);
         this.#sketchCache.set(feature.id, {
           signature,
-          frame,
+          frame: resolvedPlane.frame,
           solveResult,
           profiles,
         });
@@ -1093,6 +1794,18 @@ export class DocumentSession {
           throw new Error(
             `Feature "${feature.id}" references missing upstream sketch "${sketchId}"`,
           );
+        }
+
+        let axisDepSig = '';
+        if (feature.kind === 'revolve' && feature.params.axis.kind === 'datumAxis') {
+          const axisId = feature.params.axis.datumFeatureId;
+          const axisSig = computedSignatures.get(axisId);
+          if (axisSig === undefined || !this.#datumAxisCache.has(axisId)) {
+            throw new Error(
+              `Revolve "${feature.id}" references missing upstream datum axis "${axisId}"`,
+            );
+          }
+          axisDepSig = `|ax:${axisId}@${axisSig}`;
         }
 
         const targetIds = feature.params.targetFeatureIds ?? [];
@@ -1110,7 +1823,7 @@ export class DocumentSession {
           }
         }
 
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|sk:${sketchSig}|tgt:${targetSigs.join(',')}`;
+        const signature = `${profile.id}|${getFeatureSignature(feature)}|sk:${sketchSig}${axisDepSig}|tgt:${targetSigs.join(',')}`;
         computedSignatures.set(feature.id, signature);
 
         const existing = this.#bodyCache.get(feature.id);
@@ -1191,35 +1904,327 @@ export class DocumentSession {
         continue;
       }
 
-      // Standalone Boolean feature: 'boolean'
-      const baseId = feature.params.baseFeatureId;
-      const baseBody = this.#bodyCache.get(baseId);
-      const baseSig = computedSignatures.get(baseId);
-      if (baseBody === undefined || baseSig === undefined) {
-        throw new Error(
-          `Boolean "${feature.id}" references missing upstream base solid "${baseId}"`,
-        );
-      }
-      consumedTargets.add(baseId);
-
-      const toolBodies: CachedBody[] = [];
-      const toolSigs: string[] = [];
-      for (const tid of feature.params.toolFeatureIds) {
-        const toolBody = this.#bodyCache.get(tid);
-        const toolSig = computedSignatures.get(tid);
-        if (toolBody === undefined || toolSig === undefined) {
+      if (feature.kind === 'boolean') {
+        const baseId = feature.params.baseFeatureId;
+        const baseBody = this.#bodyCache.get(baseId);
+        const baseSig = computedSignatures.get(baseId);
+        if (baseBody === undefined || baseSig === undefined) {
           throw new Error(
-            `Boolean "${feature.id}" references missing upstream tool solid "${tid}"`,
+            `Boolean "${feature.id}" references missing upstream base solid "${baseId}"`,
           );
         }
-        toolBodies.push(toolBody);
-        toolSigs.push(`${tid}@${toolSig}`);
-        if (feature.params.keepTools !== true) {
+        consumedTargets.add(baseId);
+
+        const toolBodies: CachedBody[] = [];
+        const toolSigs: string[] = [];
+        for (const tid of feature.params.toolFeatureIds) {
+          const toolBody = this.#bodyCache.get(tid);
+          const toolSig = computedSignatures.get(tid);
+          if (toolBody === undefined || toolSig === undefined) {
+            throw new Error(
+              `Boolean "${feature.id}" references missing upstream tool solid "${tid}"`,
+            );
+          }
+          toolBodies.push(toolBody);
+          toolSigs.push(`${tid}@${toolSig}`);
+          if (feature.params.keepTools !== true) {
+            consumedTargets.add(tid);
+          }
+        }
+
+        const signature = `${profile.id}|${getFeatureSignature(feature)}|base:${baseId}@${baseSig}|tools:${toolSigs.join(',')}`;
+        computedSignatures.set(feature.id, signature);
+
+        const existing = this.#bodyCache.get(feature.id);
+        if (existing !== undefined && existing.signature === signature) {
+          continue;
+        }
+        if (existing !== undefined) {
+          this.#kernel.releaseShape(existing.shapeId);
+          this.#bodyCache.delete(feature.id);
+        }
+
+        const built = this.#buildBooleanShape(
+          feature.id,
+          feature.params,
+          baseBody,
+          toolBodies,
+          profile,
+        );
+
+        try {
+          const volume = this.#kernel.getVolume(built.shapeId);
+          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
+          this.#bodyCache.set(feature.id, {
+            signature,
+            shapeId: built.shapeId,
+            volume,
+            boundingBox,
+            topology: built.topology,
+          });
+        } catch (error: unknown) {
+          this.#kernel.releaseShape(built.shapeId);
+          throw error;
+        }
+        continue;
+      }
+
+      if (feature.kind === 'mirror') {
+        const targetId = feature.params.targetFeatureId;
+        const targetBody = this.#bodyCache.get(targetId);
+        const targetSig = computedSignatures.get(targetId);
+        if (targetBody === undefined || targetSig === undefined) {
+          throw new Error(
+            `Mirror "${feature.id}" references missing upstream solid "${targetId}"`,
+          );
+        }
+        const resolvedPlane = this.#resolvePlaneRef(
+          feature.params.plane,
+          feature.id,
+          computedSignatures,
+        );
+        if (feature.params.operation === 'join' || feature.params.keepOriginal === false) {
+          consumedTargets.add(targetId);
+        }
+
+        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|pl:${resolvedPlane.depSig}`;
+        computedSignatures.set(feature.id, signature);
+
+        const existing = this.#bodyCache.get(feature.id);
+        if (existing !== undefined && existing.signature === signature) {
+          continue;
+        }
+        if (existing !== undefined) {
+          this.#kernel.releaseShape(existing.shapeId);
+          this.#bodyCache.delete(feature.id);
+        }
+
+        const built = this.#buildMirrorShape(
+          feature.id,
+          feature.params,
+          targetBody,
+          resolvedPlane.frame,
+          profile,
+        );
+        try {
+          const volume = this.#kernel.getVolume(built.shapeId);
+          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
+          this.#bodyCache.set(feature.id, {
+            signature,
+            shapeId: built.shapeId,
+            volume,
+            boundingBox,
+            topology: built.topology,
+          });
+        } catch (error: unknown) {
+          this.#kernel.releaseShape(built.shapeId);
+          throw error;
+        }
+        continue;
+      }
+
+      if (feature.kind === 'linearPattern') {
+        const targetId = feature.params.targetFeatureId;
+        const targetBody = this.#bodyCache.get(targetId);
+        const targetSig = computedSignatures.get(targetId);
+        if (targetBody === undefined || targetSig === undefined) {
+          throw new Error(
+            `LinearPattern "${feature.id}" references missing upstream solid "${targetId}"`,
+          );
+        }
+        if (feature.params.includeSeed !== false) {
+          consumedTargets.add(targetId);
+        }
+
+        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
+        computedSignatures.set(feature.id, signature);
+
+        const existing = this.#bodyCache.get(feature.id);
+        if (existing !== undefined && existing.signature === signature) {
+          continue;
+        }
+        if (existing !== undefined) {
+          this.#kernel.releaseShape(existing.shapeId);
+          this.#bodyCache.delete(feature.id);
+        }
+
+        const built = this.#buildLinearPatternShape(feature.id, feature.params, targetBody, profile);
+        try {
+          const volume = this.#kernel.getVolume(built.shapeId);
+          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
+          this.#bodyCache.set(feature.id, {
+            signature,
+            shapeId: built.shapeId,
+            volume,
+            boundingBox,
+            topology: built.topology,
+          });
+        } catch (error: unknown) {
+          this.#kernel.releaseShape(built.shapeId);
+          throw error;
+        }
+        continue;
+      }
+
+      if (feature.kind === 'circularPattern') {
+        const targetId = feature.params.targetFeatureId;
+        const targetBody = this.#bodyCache.get(targetId);
+        const targetSig = computedSignatures.get(targetId);
+        if (targetBody === undefined || targetSig === undefined) {
+          throw new Error(
+            `CircularPattern "${feature.id}" references missing upstream solid "${targetId}"`,
+          );
+        }
+        const resolvedAxis = this.#resolveAxisRef(
+          feature.params.axis,
+          feature.id,
+          computedSignatures,
+        );
+        if (feature.params.includeSeed !== false) {
+          consumedTargets.add(targetId);
+        }
+
+        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|ax:${resolvedAxis.depSig}`;
+        computedSignatures.set(feature.id, signature);
+
+        const existing = this.#bodyCache.get(feature.id);
+        if (existing !== undefined && existing.signature === signature) {
+          continue;
+        }
+        if (existing !== undefined) {
+          this.#kernel.releaseShape(existing.shapeId);
+          this.#bodyCache.delete(feature.id);
+        }
+
+        const built = this.#buildCircularPatternShape(
+          feature.id,
+          feature.params,
+          targetBody,
+          resolvedAxis.axis,
+          profile,
+        );
+        try {
+          const volume = this.#kernel.getVolume(built.shapeId);
+          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
+          this.#bodyCache.set(feature.id, {
+            signature,
+            shapeId: built.shapeId,
+            volume,
+            boundingBox,
+            topology: built.topology,
+          });
+        } catch (error: unknown) {
+          this.#kernel.releaseShape(built.shapeId);
+          throw error;
+        }
+        continue;
+      }
+
+      if (feature.kind === 'loft') {
+        const sectionSigs: string[] = [];
+        for (const sec of feature.params.sections) {
+          const skSig = computedSignatures.get(sec.sketchFeatureId);
+          if (skSig === undefined || !this.#sketchCache.has(sec.sketchFeatureId)) {
+            throw new Error(
+              `Loft "${feature.id}" references missing upstream sketch "${sec.sketchFeatureId}"`,
+            );
+          }
+          sectionSigs.push(`${sec.sketchFeatureId}@${skSig}`);
+        }
+
+        const operation = feature.params.operation ?? 'new';
+        const targetIds = feature.params.targetFeatureIds ?? [];
+        const targetSigs: string[] = [];
+        for (const tid of targetIds) {
+          const tSig = computedSignatures.get(tid);
+          if (tSig === undefined || !this.#bodyCache.has(tid)) {
+            throw new Error(
+              `Loft "${feature.id}" references missing upstream solid target "${tid}"`,
+            );
+          }
+          targetSigs.push(`${tid}@${tSig}`);
+          if (operation !== 'new') {
+            consumedTargets.add(tid);
+          }
+        }
+
+        const signature = `${profile.id}|${getFeatureSignature(feature)}|sec:${sectionSigs.join(',')}|tgt:${targetSigs.join(',')}`;
+        computedSignatures.set(feature.id, signature);
+
+        const existing = this.#bodyCache.get(feature.id);
+        if (existing !== undefined && existing.signature === signature) {
+          continue;
+        }
+        if (existing !== undefined) {
+          this.#kernel.releaseShape(existing.shapeId);
+          this.#bodyCache.delete(feature.id);
+        }
+
+        const built = this.#buildLoftShape(feature.id, feature.params, profile);
+        try {
+          const volume = this.#kernel.getVolume(built.shapeId);
+          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
+          this.#bodyCache.set(feature.id, {
+            signature,
+            shapeId: built.shapeId,
+            volume,
+            boundingBox,
+            topology: built.topology,
+          });
+        } catch (error: unknown) {
+          this.#kernel.releaseShape(built.shapeId);
+          throw error;
+        }
+        continue;
+      }
+
+      // Path Sweep feature: 'sweep'
+      const profileSkId = feature.params.profileSketchFeatureId;
+      const profileSkSig = computedSignatures.get(profileSkId);
+      if (profileSkSig === undefined || !this.#sketchCache.has(profileSkId)) {
+        throw new Error(
+          `Sweep "${feature.id}" references missing upstream profile sketch "${profileSkId}"`,
+        );
+      }
+
+      let spineDepSig: string;
+      if (feature.params.spine.kind === 'sketchEntities') {
+        const spSkId = feature.params.spine.sketchFeatureId;
+        const spSkSig = computedSignatures.get(spSkId);
+        if (spSkSig === undefined || !this.#sketchCache.has(spSkId)) {
+          throw new Error(
+            `Sweep "${feature.id}" references missing upstream spine sketch "${spSkId}"`,
+          );
+        }
+        spineDepSig = `sk:${spSkId}@${spSkSig}`;
+      } else {
+        const srcId = feature.params.spine.sourceFeatureId;
+        const srcSig = computedSignatures.get(srcId);
+        if (srcSig === undefined || !this.#bodyCache.has(srcId)) {
+          throw new Error(
+            `Sweep "${feature.id}" references missing upstream solid spine "${srcId}"`,
+          );
+        }
+        spineDepSig = `solid:${srcId}@${srcSig}`;
+      }
+
+      const operation = feature.params.operation ?? 'new';
+      const targetIds = feature.params.targetFeatureIds ?? [];
+      const targetSigs: string[] = [];
+      for (const tid of targetIds) {
+        const tSig = computedSignatures.get(tid);
+        if (tSig === undefined || !this.#bodyCache.has(tid)) {
+          throw new Error(
+            `Sweep "${feature.id}" references missing upstream solid target "${tid}"`,
+          );
+        }
+        targetSigs.push(`${tid}@${tSig}`);
+        if (operation !== 'new') {
           consumedTargets.add(tid);
         }
       }
 
-      const signature = `${profile.id}|${getFeatureSignature(feature)}|base:${baseId}@${baseSig}|tools:${toolSigs.join(',')}`;
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|prof:${profileSkId}@${profileSkSig}|spine:${spineDepSig}|tgt:${targetSigs.join(',')}`;
       computedSignatures.set(feature.id, signature);
 
       const existing = this.#bodyCache.get(feature.id);
@@ -1231,14 +2236,7 @@ export class DocumentSession {
         this.#bodyCache.delete(feature.id);
       }
 
-      const built = this.#buildBooleanShape(
-        feature.id,
-        feature.params,
-        baseBody,
-        toolBodies,
-        profile,
-      );
-
+      const built = this.#buildSweepShape(feature.id, feature.params, profile);
       try {
         const volume = this.#kernel.getVolume(built.shapeId);
         const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
@@ -1264,6 +2262,8 @@ export class DocumentSession {
     }
     this.#bodyCache.clear();
     this.#sketchCache.clear();
+    this.#datumPlaneCache.clear();
+    this.#datumAxisCache.clear();
     this.#consumedTargets.clear();
   }
 
@@ -1292,6 +2292,48 @@ export class DocumentSession {
 
     for (const feature of this.#state.features) {
       const cloned = cloneFeatureNode(feature);
+
+      if (cloned.kind === 'datumPlane') {
+        const cachedPlane = this.#datumPlaneCache.get(cloned.id);
+        if (cachedPlane === undefined) {
+          throw new Error(`Internal error: missing cached datum plane for feature "${cloned.id}"`);
+        }
+        evaluatedFeatures.push({
+          id: cloned.id,
+          name: cloned.name,
+          kind: 'datumPlane',
+          params: cloned.params,
+          visible: cloned.visible,
+          frame: clonePlaneFrame(cachedPlane.frame),
+          volume: 0,
+          boundingBox: null,
+          mesh: null,
+          vertexCount: 0,
+          triangleCount: 0,
+        });
+        continue;
+      }
+
+      if (cloned.kind === 'datumAxis') {
+        const cachedAxis = this.#datumAxisCache.get(cloned.id);
+        if (cachedAxis === undefined) {
+          throw new Error(`Internal error: missing cached datum axis for feature "${cloned.id}"`);
+        }
+        evaluatedFeatures.push({
+          id: cloned.id,
+          name: cloned.name,
+          kind: 'datumAxis',
+          params: cloned.params,
+          visible: cloned.visible,
+          axis: cloneDatumAxisFrame(cachedAxis.axis),
+          volume: 0,
+          boundingBox: null,
+          mesh: null,
+          vertexCount: 0,
+          triangleCount: 0,
+        });
+        continue;
+      }
 
       if (cloned.kind === 'sketch') {
         const cachedSketch = this.#sketchCache.get(cloned.id);
@@ -1465,6 +2507,76 @@ export class DocumentSession {
             triangleCount,
           });
           break;
+        case 'mirror':
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'mirror',
+            params: cloned.params,
+            visible: cloned.visible,
+            volume: cached.volume,
+            boundingBox: bbox,
+            mesh,
+            vertexCount,
+            triangleCount,
+          });
+          break;
+        case 'linearPattern':
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'linearPattern',
+            params: cloned.params,
+            visible: cloned.visible,
+            volume: cached.volume,
+            boundingBox: bbox,
+            mesh,
+            vertexCount,
+            triangleCount,
+          });
+          break;
+        case 'circularPattern':
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'circularPattern',
+            params: cloned.params,
+            visible: cloned.visible,
+            volume: cached.volume,
+            boundingBox: bbox,
+            mesh,
+            vertexCount,
+            triangleCount,
+          });
+          break;
+        case 'loft':
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'loft',
+            params: cloned.params,
+            visible: cloned.visible,
+            volume: cached.volume,
+            boundingBox: bbox,
+            mesh,
+            vertexCount,
+            triangleCount,
+          });
+          break;
+        case 'sweep':
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'sweep',
+            params: cloned.params,
+            visible: cloned.visible,
+            volume: cached.volume,
+            boundingBox: bbox,
+            mesh,
+            vertexCount,
+            triangleCount,
+          });
+          break;
       }
     }
 
@@ -1487,6 +2599,28 @@ export class DocumentSession {
   evaluate(): DocumentEvaluation {
     this.#assertActive();
     return this.#buildEvaluation(null);
+  }
+
+  /** Read the resolved analytical coordinate frame for a DatumPlane feature (zero WASM handles). */
+  getDatumPlaneFrame(featureId: FeatureId): SketchPlaneFrame {
+    this.#assertActive();
+    this.#syncCache();
+    const cached = this.#datumPlaneCache.get(featureId);
+    if (cached === undefined) {
+      throw new Error(`Unknown datum plane feature id: "${featureId}"`);
+    }
+    return clonePlaneFrame(cached.frame);
+  }
+
+  /** Read the resolved analytical origin & unit direction for a DatumAxis feature (zero WASM handles). */
+  getDatumAxisFrame(featureId: FeatureId): DatumAxisFrame {
+    this.#assertActive();
+    this.#syncCache();
+    const cached = this.#datumAxisCache.get(featureId);
+    if (cached === undefined) {
+      throw new Error(`Unknown datum axis feature id: "${featureId}"`);
+    }
+    return cloneDatumAxisFrame(cached.axis);
   }
 
   /** Inspect planar faces on a solid feature (with outward normals) for sketch-on-face attachment. */
@@ -1578,6 +2712,15 @@ export class DocumentSession {
           chamfer: this.#state.nextKindSequence.chamfer + (kind === 'chamfer' ? 1 : 0),
           shell: this.#state.nextKindSequence.shell + (kind === 'shell' ? 1 : 0),
           boolean: this.#state.nextKindSequence.boolean + (kind === 'boolean' ? 1 : 0),
+          datumPlane: this.#state.nextKindSequence.datumPlane + (kind === 'datumPlane' ? 1 : 0),
+          datumAxis: this.#state.nextKindSequence.datumAxis + (kind === 'datumAxis' ? 1 : 0),
+          mirror: this.#state.nextKindSequence.mirror + (kind === 'mirror' ? 1 : 0),
+          linearPattern:
+            this.#state.nextKindSequence.linearPattern + (kind === 'linearPattern' ? 1 : 0),
+          circularPattern:
+            this.#state.nextKindSequence.circularPattern + (kind === 'circularPattern' ? 1 : 0),
+          loft: this.#state.nextKindSequence.loft + (kind === 'loft' ? 1 : 0),
+          sweep: this.#state.nextKindSequence.sweep + (kind === 'sweep' ? 1 : 0),
         };
 
         nextState = {
@@ -1731,7 +2874,13 @@ export class DocumentSession {
 
     const visibleShapeIds: ShapeId[] = [];
     for (const feature of this.#state.features) {
-      if (!feature.visible || feature.kind === 'sketch' || this.#consumedTargets.has(feature.id)) {
+      if (
+        !feature.visible ||
+        feature.kind === 'sketch' ||
+        feature.kind === 'datumPlane' ||
+        feature.kind === 'datumAxis' ||
+        this.#consumedTargets.has(feature.id)
+      ) {
         continue;
       }
       const cached = this.#bodyCache.get(feature.id);

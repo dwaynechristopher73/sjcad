@@ -34,6 +34,11 @@ export type SketchPlaneRef =
       readonly sourceFeatureId: FeatureId;
       readonly face: PlanarFaceSelector;
       readonly offset?: number | undefined;
+    }
+  | {
+      readonly kind: 'datumPlane';
+      readonly datumFeatureId: FeatureId;
+      readonly offset?: number | undefined;
     };
 
 /** Resolved right-handed orthonormal 3D coordinate frame (normal = cross(xAxis, yAxis)). */

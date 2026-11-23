@@ -139,7 +139,12 @@ export type TopologyOpKind =
   | 'shell'
   | 'boolean'
   | 'extrude'
-  | 'revolve';
+  | 'revolve'
+  | 'mirror'
+  | 'linearPattern'
+  | 'circularPattern'
+  | 'loft'
+  | 'sweep';
 
 const SPLIT_TIE_TOL_MM = 1e-5;
 
@@ -377,6 +382,184 @@ export function buildSweepTopologyTags(
   return { faceTags, edgeTags };
 }
 
+/**
+ * Build deterministic persistent topology tags for Linear / Circular patterns.
+ * - For `bodies` mode (`fusedEvolution === undefined`), prefixes each instance `k` as
+ *   `${featureId}:inst${k}:${parentTag}` across compound child faces.
+ * - For `fuse` mode (`fusedEvolution !== undefined`), creates per-instance prefixed tables
+ *   and propagates them cleanly through the boolean fuse evolution.
+ */
+export function buildPatternTopologyTags(
+  featureId: string,
+  seedTable: TopologyTagTable,
+  instanceCount: number,
+  resultFaces: readonly RawFaceDescriptor[],
+  resultEdges: readonly RawEdgeDescriptor[],
+  fusedEvolution?: BRepEvolution,
+): TopologyTagTable {
+  const count = Math.max(1, instanceCount);
+  if (fusedEvolution !== undefined) {
+    const instanceTables: TopologyTagTable[] = [];
+    for (let k = 0; k < count; k++) {
+      const prefix = `${featureId}:inst${String(k)}`;
+      instanceTables.push({
+        faceTags: seedTable.faceTags.map((tag) => `${prefix}:${tag}`),
+        edgeTags: seedTable.edgeTags.map((tag) => `${prefix}:${tag}`),
+      });
+    }
+    return propagateTopologyTags(
+      featureId,
+      'boolean',
+      instanceTables,
+      fusedEvolution,
+      resultFaces,
+      resultEdges,
+    );
+  }
+
+  const combinedRaw: string[] = [];
+  for (let k = 0; k < count; k++) {
+    const prefix = `${featureId}:inst${String(k)}`;
+    for (const parentTag of seedTable.faceTags) {
+      combinedRaw.push(`${prefix}:${parentTag}`);
+    }
+  }
+  while (combinedRaw.length < resultFaces.length) {
+    combinedRaw.push(`${featureId}:patternFace:${String(combinedRaw.length)}`);
+  }
+  const faceTags = finalizeUniqueFaceTags(combinedRaw.slice(0, resultFaces.length), resultFaces);
+  const edgeTags = deriveEdgeTagsFromFaces(featureId, faceTags, resultEdges);
+  return { faceTags, edgeTags };
+}
+
+/**
+ * Build deterministic persistent topology tags for multi-section Lofts using
+ * `firstShapeIndexed`, `lastShapeIndexed`, and `edgeGeneratedIndexed`.
+ */
+export function buildLoftTopologyTags(
+  featureId: string,
+  sectionCount: number,
+  evolution: BRepEvolution,
+  resultFaces: readonly RawFaceDescriptor[],
+  resultEdges: readonly RawEdgeDescriptor[],
+): TopologyTagTable {
+  void sectionCount;
+  const rawFaceTags: (string | undefined)[] = new Array<string | undefined>(resultFaces.length);
+
+  for (const facePos of evolution.firstShapeIndexed) {
+    if (facePos >= 0 && facePos < resultFaces.length) {
+      rawFaceTags[facePos] = `${featureId}:capStart`;
+    }
+  }
+  for (const facePos of evolution.lastShapeIndexed) {
+    if (facePos >= 0 && facePos < resultFaces.length) {
+      rawFaceTags[facePos] = `${featureId}:capEnd`;
+    }
+  }
+
+  for (const entry of parseIndexedEvolution(evolution.edgeGeneratedIndexed)) {
+    const wallTag = `${featureId}:loftWall:sec${String(entry.inputIdx)}:edge${String(entry.sourcePos)}`;
+    for (const target of entry.targets) {
+      if (
+        target.kind === TOP_ABS_FACE &&
+        target.resultPos >= 0 &&
+        target.resultPos < resultFaces.length &&
+        rawFaceTags[target.resultPos] === undefined
+      ) {
+        rawFaceTags[target.resultPos] = wallTag;
+      }
+    }
+  }
+
+  for (const entry of parseIndexedEvolution(evolution.generatedIndexed)) {
+    const wallTag = `${featureId}:loftWall:sec${String(entry.inputIdx)}:gen${String(entry.sourcePos)}`;
+    for (const target of entry.targets) {
+      if (
+        target.kind === TOP_ABS_FACE &&
+        target.resultPos >= 0 &&
+        target.resultPos < resultFaces.length &&
+        rawFaceTags[target.resultPos] === undefined
+      ) {
+        rawFaceTags[target.resultPos] = wallTag;
+      }
+    }
+  }
+
+  const filledFaceTags = rawFaceTags.map(
+    (tag, idx) => tag ?? `${featureId}:loftFace:${String(idx)}`,
+  );
+  const faceTags = finalizeUniqueFaceTags(filledFaceTags, resultFaces);
+  const edgeTags = deriveEdgeTagsFromFaces(featureId, faceTags, resultEdges);
+  return { faceTags, edgeTags };
+}
+
+/**
+ * Build deterministic persistent topology tags for path Sweeps (`sweepWithHistory`) using
+ * `firstShapeIndexed`, `lastShapeIndexed`, `spineGeneratedIndexed`, and `edgeGeneratedIndexed` fallback.
+ */
+export function buildPathSweepTopologyTags(
+  featureId: string,
+  profileEdgeEntityIds: readonly string[],
+  evolution: BRepEvolution,
+  resultFaces: readonly RawFaceDescriptor[],
+  resultEdges: readonly RawEdgeDescriptor[],
+): TopologyTagTable {
+  const rawFaceTags: (string | undefined)[] = new Array<string | undefined>(resultFaces.length);
+
+  for (const facePos of evolution.firstShapeIndexed) {
+    if (facePos >= 0 && facePos < resultFaces.length) {
+      rawFaceTags[facePos] = `${featureId}:capStart`;
+    }
+  }
+  for (const facePos of evolution.lastShapeIndexed) {
+    if (facePos >= 0 && facePos < resultFaces.length) {
+      rawFaceTags[facePos] = `${featureId}:capEnd`;
+    }
+  }
+
+  // `spineGeneratedIndexed` layout: `[spineEdgePos, profileEdgePos, count, resultFacePos, ...]`.
+  let cursor = 0;
+  while (cursor + 2 < evolution.spineGeneratedIndexed.length) {
+    const spineEdgePos = evolution.spineGeneratedIndexed[cursor++]!;
+    const profileEdgePos = evolution.spineGeneratedIndexed[cursor++]!;
+    const count = evolution.spineGeneratedIndexed[cursor++]!;
+    const entityId = profileEdgeEntityIds[profileEdgePos] ?? `edge-${String(profileEdgePos)}`;
+    const wallTag = `${featureId}:sweepWall:s${String(spineEdgePos)}:${entityId}`;
+    for (let k = 0; k < count && cursor < evolution.spineGeneratedIndexed.length; k++) {
+      const resultFacePos = evolution.spineGeneratedIndexed[cursor++]!;
+      if (
+        resultFacePos >= 0 &&
+        resultFacePos < resultFaces.length &&
+        rawFaceTags[resultFacePos] === undefined
+      ) {
+        rawFaceTags[resultFacePos] = wallTag;
+      }
+    }
+  }
+
+  for (const entry of parseIndexedEvolution(evolution.edgeGeneratedIndexed)) {
+    const entityId = profileEdgeEntityIds[entry.sourcePos] ?? `edge-${String(entry.sourcePos)}`;
+    const wallTag = `${featureId}:sweepWall:s0:${entityId}`;
+    for (const target of entry.targets) {
+      if (
+        target.kind === TOP_ABS_FACE &&
+        target.resultPos >= 0 &&
+        target.resultPos < resultFaces.length &&
+        rawFaceTags[target.resultPos] === undefined
+      ) {
+        rawFaceTags[target.resultPos] = wallTag;
+      }
+    }
+  }
+
+  const filledFaceTags = rawFaceTags.map(
+    (tag, idx) => tag ?? `${featureId}:sweepFace:${String(idx)}`,
+  );
+  const faceTags = finalizeUniqueFaceTags(filledFaceTags, resultFaces);
+  const edgeTags = deriveEdgeTagsFromFaces(featureId, faceTags, resultEdges);
+  return { faceTags, edgeTags };
+}
+
 /** Merge multiple TopologyTagTables (in compound child order) into one combined table. */
 export function mergeTopologyTagTables(
   tables: readonly TopologyTagTable[],
@@ -426,10 +609,28 @@ export function propagateTopologyTags(
     parentTables[inputIdx]?.edgeTags[edgePos] ??
     `${featureId}:in${String(inputIdx)}:edge${String(edgePos)}`;
 
+  const formatOpFaceTag = (
+    parentTag: string,
+    kind: 'modified' | 'generated' | 'unmodified',
+  ): string => {
+    if (opKind === 'mirror') {
+      return `${featureId}:mirror:${parentTag}`;
+    }
+    if (opKind === 'shell') {
+      if (kind === 'modified') {
+        return `${featureId}:rim:${parentTag}`;
+      }
+      if (kind === 'generated') {
+        return `${featureId}:offset:${parentTag}`;
+      }
+    }
+    return parentTag;
+  };
+
   // 1. Modified faces inherit parent tag (splits handled deterministically by finalizeUniqueFaceTags).
   for (const entry of parseIndexedEvolution(evolution.modifiedIndexed)) {
     const parentTag = getParentFaceTag(entry.inputIdx, entry.sourcePos);
-    const assignedTag = opKind === 'shell' ? `${featureId}:rim:${parentTag}` : parentTag;
+    const assignedTag = formatOpFaceTag(parentTag, 'modified');
     for (const target of entry.targets) {
       if (
         target.kind === TOP_ABS_FACE &&
@@ -464,7 +665,7 @@ export function propagateTopologyTags(
   // 3. Face-generated faces (e.g. shell inner offset walls or boolean tool faces).
   for (const entry of parseIndexedEvolution(evolution.generatedIndexed)) {
     const parentTag = getParentFaceTag(entry.inputIdx, entry.sourcePos);
-    const generatedTag = opKind === 'shell' ? `${featureId}:offset:${parentTag}` : parentTag;
+    const generatedTag = formatOpFaceTag(parentTag, 'generated');
     for (const target of entry.targets) {
       if (
         target.kind === TOP_ABS_FACE &&
@@ -486,7 +687,10 @@ export function propagateTopologyTags(
         rawFaceTags[resultFacePos] === undefined &&
         !deletedParents.has(`${String(inputIdx)}:${String(inputFacePos)}`)
       ) {
-        rawFaceTags[resultFacePos] = getParentFaceTag(inputIdx, inputFacePos);
+        rawFaceTags[resultFacePos] = formatOpFaceTag(
+          getParentFaceTag(inputIdx, inputFacePos),
+          'unmodified',
+        );
       }
     }
   }
