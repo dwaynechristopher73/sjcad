@@ -20,6 +20,10 @@ export interface RibbonCallbacks {
   readonly onStartCreate: (kind: PrimitiveKind) => void;
   readonly onStartCreateExtrude: () => void;
   readonly onStartCreateRevolve: () => void;
+  readonly onStartCreateFillet?: (() => void) | undefined;
+  readonly onStartCreateChamfer?: (() => void) | undefined;
+  readonly onStartCreateShell?: (() => void) | undefined;
+  readonly onStartCreateBoolean?: (() => void) | undefined;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onExportStep: () => void;
@@ -76,6 +80,10 @@ export class RibbonBar {
   readonly #createSphereBtn: HTMLButtonElement;
   readonly #createExtrudeBtn: HTMLButtonElement;
   readonly #createRevolveBtn: HTMLButtonElement;
+  readonly #createFilletBtn: HTMLButtonElement;
+  readonly #createChamferBtn: HTMLButtonElement;
+  readonly #createShellBtn: HTMLButtonElement;
+  readonly #createBooleanBtn: HTMLButtonElement;
   readonly #ribbonUndoBtn: HTMLButtonElement;
   readonly #ribbonRedoBtn: HTMLButtonElement;
 
@@ -307,6 +315,38 @@ export class RibbonBar {
       'accent',
       'Revolve closed 2D sketch profile(s) around an axis',
     );
+    this.#createFilletBtn = makeRibbonBtn(
+      'fillet',
+      'Fillet',
+      'create-fillet-btn',
+      () => callbacks.onStartCreateFillet?.(),
+      'default',
+      'Round solid edges with constant or variable fillet radius',
+    );
+    this.#createChamferBtn = makeRibbonBtn(
+      'chamfer',
+      'Chamfer',
+      'create-chamfer-btn',
+      () => callbacks.onStartCreateChamfer?.(),
+      'default',
+      'Bevel solid edges (symmetric, two-distance, or distance-angle)',
+    );
+    this.#createShellBtn = makeRibbonBtn(
+      'shell',
+      'Shell',
+      'create-shell-btn',
+      () => callbacks.onStartCreateShell?.(),
+      'default',
+      'Hollow out a solid body with uniform wall thickness',
+    );
+    this.#createBooleanBtn = makeRibbonBtn(
+      'boolean',
+      'Boolean',
+      'create-boolean-btn',
+      () => callbacks.onStartCreateBoolean?.(),
+      'default',
+      'Combine solid bodies with union, subtract, or intersect',
+    );
     this.#ribbonUndoBtn = makeRibbonBtn('undo', 'Undo', 'ribbon-undo-btn', () =>
       callbacks.onUndo(),
     );
@@ -339,6 +379,20 @@ export class RibbonBar {
       createEl('div', { className: 'ribbon-group-title', text: 'CREATE PRIMITIVE' }),
     );
 
+    const modifyGroup = createEl(
+      'div',
+      { className: 'ribbon-group' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#createFilletBtn,
+        this.#createChamferBtn,
+        this.#createShellBtn,
+        this.#createBooleanBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'MODIFY' }),
+    );
+
     const historyGroup = createEl(
       'div',
       { className: 'ribbon-group' },
@@ -356,6 +410,7 @@ export class RibbonBar {
       { className: 'ribbon-panel', testId: 'ribbon-panel-solid' },
       sketchFeatureGroup,
       createGroup,
+      modifyGroup,
       historyGroup,
     );
 
@@ -684,6 +739,10 @@ export class RibbonBar {
     this.#createSphereBtn.disabled = !allowSolidCreate;
     this.#createExtrudeBtn.disabled = !allowSolidCreate;
     this.#createRevolveBtn.disabled = !allowSolidCreate;
+    this.#createFilletBtn.disabled = !allowSolidCreate;
+    this.#createChamferBtn.disabled = !allowSolidCreate;
+    this.#createShellBtn.disabled = !allowSolidCreate;
+    this.#createBooleanBtn.disabled = !allowSolidCreate;
 
     const exporting = state.stepStatus.state === 'exporting';
     this.#quickExportBtn.disabled = !ready || exporting || editingSketch;
