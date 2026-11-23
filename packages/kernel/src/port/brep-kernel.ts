@@ -51,6 +51,14 @@ export interface TessellatedMesh {
   readonly indices: Uint32Array;
   readonly vertexCount: number;
   readonly triangleCount: number;
+  /**
+   * Optional normalized [triStart, triCount, faceIndex] triples where triStart/triCount
+   * are 0-based triangle counts (index buffer offset = triStart * 3) and
+   * faceIndex is the canonical 0-based TopExp::MapShapes("face") index.
+   * Monotonically ordered by triStart for O(log F) raycast lookup.
+   */
+  readonly faceGroups?: Int32Array | undefined;
+  readonly faceCount?: number | undefined;
 }
 
 /** Triangle mesh with normalized per-face triangle ranges for viewport face picking. */

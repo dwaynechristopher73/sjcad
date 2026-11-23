@@ -1,6 +1,6 @@
 import type { DisplayMode } from '../viewport/viewport.js';
 import { createEl, createIcon } from './dom.js';
-import type { WorkbenchState } from './state.js';
+import { formatVolume, type WorkbenchState } from './state.js';
 
 export interface ViewportControlsCallbacks {
   readonly onFitAll: () => void;
@@ -124,7 +124,10 @@ export class ViewportControlsBar {
       this.#volumeEl.textContent = '—';
       this.#meshEl.textContent = '—';
     } else {
-      this.#volumeEl.textContent = `${state.evaluation.totalVisibleVolume.toFixed(2)} mm³`;
+      this.#volumeEl.textContent = formatVolume(
+        state.evaluation.totalVisibleVolume,
+        state.displayUnit,
+      );
       this.#meshEl.textContent = `${String(state.evaluation.totalTriangleCount)} tris / ${String(state.evaluation.totalVertexCount)} verts`;
     }
 

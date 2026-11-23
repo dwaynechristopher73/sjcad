@@ -836,7 +836,7 @@ export class DocumentSession {
       const isConsumed = this.#consumedTargets.has(cloned.id);
       const isActiveVisibleSolid = cloned.visible && !isConsumed;
       const mesh = isActiveVisibleSolid
-        ? this.#kernel.tessellate(cached.shapeId, tessellationOptions)
+        ? this.#kernel.tessellateWithFaces(cached.shapeId, tessellationOptions)
         : null;
       const vertexCount = mesh?.vertexCount ?? 0;
       const triangleCount = mesh?.triangleCount ?? 0;

@@ -3,6 +3,13 @@ import type {
   DocumentEvaluation,
   FeatureId,
   FeatureInput,
+  PlanarFaceInfo,
+  PrecisionProfileId,
+  SketchConstraint,
+  SketchDragTarget,
+  SketchEntity,
+  SketchProfileRegion,
+  SketchSolveResult,
   StepSchema,
 } from '@sjcad/kernel';
 import type {
@@ -21,10 +28,32 @@ export interface ClientStepExportOptions {
   readonly schema?: StepSchema | undefined;
 }
 
-/** Main-thread RPC bridge for the off-thread B-Rep Web Worker. */
+export interface SketchSolvePreviewPayload {
+  readonly entities: readonly SketchEntity[];
+  readonly constraints: readonly SketchConstraint[];
+  readonly precisionProfile: PrecisionProfileId;
+  readonly dragTarget?: SketchDragTarget | undefined;
+  readonly extractProfiles?: boolean | undefined;
+}
+
+export interface SketchSolvePreviewResult {
+  readonly solveResult: SketchSolveResult;
+  readonly profiles: readonly SketchProfileRegion[] | null;
+  readonly durationMs: number;
+}
+
+interface CoalescedSolveSlot {
+  readonly payload: SketchSolvePreviewPayload;
+  readonly resolve: (result: SketchSolvePreviewResult | null) => void;
+  readonly reject: (error: Error) => void;
+}
+
+/** Main-thread RPC bridge for the off-thread B-Rep & 2D Sketch Solver Web Worker. */
 export class CadWorkerClient {
   readonly #worker: Worker;
   readonly #pending = new Map<number, PendingRequest>();
+  #inFlightSketchSolve = false;
+  #queuedSketchSolve: CoalescedSolveSlot | null = null;
   #nextId = 1;
   #terminated = false;
 
@@ -61,6 +90,12 @@ export class CadWorkerClient {
       pending.reject(error);
     }
     this.#pending.clear();
+    this.#inFlightSketchSolve = false;
+    if (this.#queuedSketchSolve !== null) {
+      const queued = this.#queuedSketchSolve;
+      this.#queuedSketchSolve = null;
+      queued.reject(error);
+    }
   }
 
   #send(request: WorkerRequest): Promise<WorkerSuccessResponse> {
@@ -73,15 +108,62 @@ export class CadWorkerClient {
     });
   }
 
+  #dispatchSketchSolve(slot: CoalescedSolveSlot): void {
+    if (this.#terminated) {
+      this.#inFlightSketchSolve = false;
+      slot.reject(new Error('CadWorkerClient has been terminated'));
+      return;
+    }
+
+    this.#inFlightSketchSolve = true;
+    const request: WorkerRequest = {
+      id: this.#nextId++,
+      type: 'SOLVE_SKETCH_PREVIEW',
+      entities: slot.payload.entities,
+      constraints: slot.payload.constraints,
+      precisionProfile: slot.payload.precisionProfile,
+      ...(slot.payload.dragTarget !== undefined ? { dragTarget: slot.payload.dragTarget } : {}),
+      ...(slot.payload.extractProfiles !== undefined
+        ? { extractProfiles: slot.payload.extractProfiles }
+        : {}),
+    };
+
+    void this.#send(request)
+      .then((response) => {
+        if (response.type !== 'SKETCH_SOLVED') {
+          slot.reject(new Error(`Unexpected worker response type: ${response.type}`));
+        } else {
+          slot.resolve({
+            solveResult: response.solveResult,
+            profiles: response.profiles,
+            durationMs: response.durationMs,
+          });
+        }
+      })
+      .catch((error: unknown) => {
+        slot.reject(error instanceof Error ? error : new Error(String(error)));
+      })
+      .finally(() => {
+        this.#inFlightSketchSolve = false;
+        const nextSlot = this.#queuedSketchSolve;
+        this.#queuedSketchSolve = null;
+        if (nextSlot !== null && !this.#terminated) {
+          this.#dispatchSketchSolve(nextSlot);
+        }
+      });
+  }
+
   async init(
     initialFeatures: readonly FeatureInput[] = [],
     documentName?: string,
+    precisionProfile?: PrecisionProfileId,
   ): Promise<DocumentEvaluation> {
     const response = await this.#send({
       id: this.#nextId++,
       type: 'INIT',
       initialFeatures,
       ...(documentName !== undefined ? { documentName } : {}),
+      ...(precisionProfile !== undefined ? { precisionProfile } : {}),
     });
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
@@ -136,9 +218,50 @@ export class CadWorkerClient {
     return response.stepText;
   }
 
+  async inspectPlanarFaces(featureId: FeatureId): Promise<readonly PlanarFaceInfo[]> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'INSPECT_PLANAR_FACES',
+      featureId,
+    });
+    if (response.type !== 'PLANAR_FACES_INSPECTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.faces;
+  }
+
+  /**
+   * Single-slot latest-wins coalescing sketch solver RPC.
+   * Guarantees at most 1 solve in flight + 1 pending latest slot regardless of pointer frequency.
+   * Any superseded queued slot resolves cleanly to `null` with zero unhandled rejections.
+   */
+  solveSketchPreview(
+    payload: SketchSolvePreviewPayload,
+  ): Promise<SketchSolvePreviewResult | null> {
+    if (this.#terminated) {
+      return Promise.reject(new Error('CadWorkerClient has been terminated'));
+    }
+    return new Promise<SketchSolvePreviewResult | null>((resolve, reject) => {
+      const slot: CoalescedSolveSlot = { payload, resolve, reject };
+      if (!this.#inFlightSketchSolve) {
+        this.#dispatchSketchSolve(slot);
+        return;
+      }
+      if (this.#queuedSketchSolve !== null) {
+        this.#queuedSketchSolve.resolve(null);
+      }
+      this.#queuedSketchSolve = slot;
+    });
+  }
+
   async dispose(): Promise<void> {
     if (this.#terminated) {
       return;
+    }
+    if (this.#queuedSketchSolve !== null) {
+      const queued = this.#queuedSketchSolve;
+      this.#queuedSketchSolve = null;
+      queued.resolve(null);
     }
     try {
       await this.#send({

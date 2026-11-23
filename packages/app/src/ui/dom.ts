@@ -65,7 +65,15 @@ export type IconName =
   | 'extrude'
   | 'revolve'
   | 'inspect'
-  | 'part';
+  | 'part'
+  | 'select'
+  | 'line'
+  | 'rectangle'
+  | 'circle'
+  | 'arc'
+  | 'point'
+  | 'construction'
+  | 'normal-to';
 
 const ICON_PATHS: Record<IconName, readonly string[]> = {
   box: [
@@ -151,6 +159,37 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   part: [
     'M12 2l9 5v10l-9 5-9-5V7l9-5z',
     'M12 12l9-5M12 12v10M12 12L3 7',
+  ],
+  select: [
+    'M5 4l6 16 2.5-6.5L20 11 5 4z',
+  ],
+  line: [
+    'M5 19L19 5',
+    'M5 19a1.5 1.5 0 1 0 0.01 0',
+    'M19 5a1.5 1.5 0 1 0 0.01 0',
+  ],
+  rectangle: [
+    'M4 6h16v12H4z',
+  ],
+  circle: [
+    'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z',
+    'M12 11.5a0.5 0.5 0 1 0 0.01 0',
+  ],
+  arc: [
+    'M5 17A10 10 0 0 1 19 7',
+    'M5 17a1 1 0 1 0 0.01 0',
+    'M19 7a1 1 0 1 0 0.01 0',
+  ],
+  point: [
+    'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+    'M12 4v3M12 17v3M4 12h3M17 12h3',
+  ],
+  construction: [
+    'M4 12h4M10 12h4M16 12h4',
+  ],
+  'normal-to': [
+    'M5 5h14v14H5z',
+    'M12 9v6M9 12h6',
   ],
 };
 
