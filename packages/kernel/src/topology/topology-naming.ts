@@ -55,6 +55,7 @@ export interface EdgeDescriptor {
   readonly length: number;
   readonly adjacentFaceIndices: readonly number[];
   readonly isSeam: boolean;
+  readonly samplePoints?: readonly Vec3[] | undefined;
 }
 
 /** Kernel edge metadata prior to tag assignment. */

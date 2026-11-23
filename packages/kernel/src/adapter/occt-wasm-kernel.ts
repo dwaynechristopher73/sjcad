@@ -26,6 +26,7 @@ import {
   type BRepKernel,
   type ChamferEdgeSpec,
   type CylinderParams,
+  type EdgeDescriptorOptions,
   type EdgePointTangent,
   type FilletEdgeSpec,
   type LoftOptions,
@@ -3142,9 +3143,13 @@ class OcctWasmBRepKernel implements BRepKernel {
     }
   }
 
-  getEdgeDescriptors(shapeId: ShapeId): readonly RawEdgeDescriptor[] {
+  getEdgeDescriptors(
+    shapeId: ShapeId,
+    options?: EdgeDescriptorOptions,
+  ): readonly RawEdgeDescriptor[] {
     const handle = this.#resolveHandle(shapeId);
     const { adjacentFaceIndices, isSeam } = this.#inspectEdgeAdjacency(handle);
+    const includeSamples = options?.includeSamples === true;
     const mark = this.#occt.checkpoint();
     try {
       const edges = this.#occt.getSubShapes(handle, 'edge');
@@ -3156,17 +3161,31 @@ class OcctWasmBRepKernel implements BRepKernel {
         const length = this.#occt.curveLength(edge);
         let midPoint: Vec3 = [0, 0, 0];
         let tangent: Vec3 = [0, 0, 0];
+        let samplePoints: Vec3[] | undefined;
 
         try {
           const { first, last } = this.#occt.curveParameters(edge);
           const midParam = 0.5 * (first + last);
           midPoint = fromOcctVec3(this.#occt.curvePointAtParam(edge, midParam));
           if (length > 1e-12) {
+            const isReversed = this.#occt.shapeOrientation(edge) === 'reversed';
             let tan = vecNormalizeSafe(fromOcctVec3(this.#occt.curveTangent(edge, midParam)));
-            if (this.#occt.shapeOrientation(edge) === 'reversed') {
+            if (isReversed) {
               tan = vecNegate(tan);
             }
             tangent = tan;
+
+            if (includeSamples && Number.isFinite(first) && Number.isFinite(last)) {
+              const sampleCount = curveKind === 'line' ? 2 : 17;
+              const pts: Vec3[] = [];
+              for (let i = 0; i < sampleCount; i++) {
+                const u = i / (sampleCount - 1);
+                const effectiveT = isReversed ? 1 - u : u;
+                const param = first + effectiveT * (last - first);
+                pts.push(fromOcctVec3(this.#occt.curvePointAtParam(edge, param)));
+              }
+              samplePoints = pts;
+            }
           }
         } catch {
           // Degenerate zero-length edges (e.g. sphere poles) have no well-defined tangent.
@@ -3180,6 +3199,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           length,
           adjacentFaceIndices: adjacentFaceIndices[edgeIndex] ?? [],
           isSeam: isSeam[edgeIndex] ?? false,
+          ...(samplePoints !== undefined ? { samplePoints } : {}),
         });
       }
       return results;

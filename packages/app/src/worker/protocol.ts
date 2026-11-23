@@ -1,6 +1,8 @@
 import type {
   DocumentCommand,
   DocumentEvaluation,
+  EdgeDescriptor,
+  FaceDescriptor,
   FeatureId,
   FeatureInput,
   PlanarFaceInfo,
@@ -11,6 +13,7 @@ import type {
   SketchProfileRegion,
   SketchSolveResult,
   StepSchema,
+  TopologyErrorCode,
 } from '@sjcad/kernel';
 
 export type WorkerRequest =
@@ -43,6 +46,16 @@ export type WorkerRequest =
   | {
       readonly id: number;
       readonly type: 'INSPECT_PLANAR_FACES';
+      readonly featureId: FeatureId;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'INSPECT_EDGES';
+      readonly featureId: FeatureId;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'INSPECT_FACES';
       readonly featureId: FeatureId;
     }
   | {
@@ -82,6 +95,20 @@ export type WorkerSuccessResponse =
   | {
       readonly id: number;
       readonly ok: true;
+      readonly type: 'EDGES_INSPECTED';
+      readonly featureId: FeatureId;
+      readonly edges: readonly EdgeDescriptor[];
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'FACES_INSPECTED';
+      readonly featureId: FeatureId;
+      readonly faces: readonly FaceDescriptor[];
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
       readonly type: 'SKETCH_SOLVED';
       readonly solveResult: SketchSolveResult;
       readonly profiles: readonly SketchProfileRegion[] | null;
@@ -93,10 +120,18 @@ export type WorkerSuccessResponse =
       readonly type: 'DISPOSED';
     };
 
+export interface WorkerTopologyErrorDetails {
+  readonly code: TopologyErrorCode;
+  readonly faultyEdgeIndices?: readonly number[] | undefined;
+  readonly faultyEdgeTags?: readonly string[] | undefined;
+  readonly featureId?: string | undefined;
+}
+
 export interface WorkerErrorResponse {
   readonly id: number;
   readonly ok: false;
   readonly error: string;
+  readonly topologyError?: WorkerTopologyErrorDetails | undefined;
 }
 
 export type WorkerResponse = WorkerSuccessResponse | WorkerErrorResponse;

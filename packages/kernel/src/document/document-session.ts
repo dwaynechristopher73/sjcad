@@ -2,6 +2,7 @@ import type {
   BoundingBox,
   BRepKernel,
   ChamferEdgeSpec,
+  EdgeDescriptorOptions,
   FilletEdgeSpec,
   LoftSectionInput,
   PlanarFaceInfo,
@@ -2647,14 +2648,17 @@ export class DocumentSession {
   }
 
   /** Inspect all edges on a solid feature with persistent topological tags populated. */
-  getFeatureEdges(featureId: FeatureId): readonly EdgeDescriptor[] {
+  getFeatureEdges(
+    featureId: FeatureId,
+    options?: EdgeDescriptorOptions,
+  ): readonly EdgeDescriptor[] {
     this.#assertActive();
     this.#syncCache();
     const cached = this.#bodyCache.get(featureId);
     if (cached === undefined) {
       throw new Error(`Unknown solid feature id for edge inspection: "${featureId}"`);
     }
-    const rawEdges = this.#kernel.getEdgeDescriptors(cached.shapeId);
+    const rawEdges = this.#kernel.getEdgeDescriptors(cached.shapeId, options);
     return attachEdgeTags(rawEdges, cached.topology);
   }
 
