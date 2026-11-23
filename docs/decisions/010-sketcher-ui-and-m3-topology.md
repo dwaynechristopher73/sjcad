@@ -105,5 +105,5 @@ Six concrete architectural decisions must be locked before implementing `M2.3a` 
   - Prevents major M3.1 OCCT runtime failures (`TopoDS_Compound` crashes, `releaseSince` handle invalidation, `curvilinearEquivalence` volume loss, degree/radian unit traps) and M3.2 `94.9 mm` cross-product overflow before a single line of M3 code is written.
 - **Registered Pre-Implementation Spikes (Tracked Open Items):**
   - *Resolved in `M2.2` (`0163672`):* `occt.meshShape` `faceGroups` unit scaling (`/ 3`) and `2147483647` hash mapping are already verified and locked in `occt-wasm-kernel.ts`.
-  - *Open for `M3.1` Test #1:* Verify `occt.shell(..., -thickness, ...)` outward offset sign convention and `occt.circularPattern` `angle` semantics (per-step vs. total span).
+  - *Resolved in `M3.1a` (`4e27da0`, `m3-1-spike.test.ts`):* `occt.shellWithHistory` uses `+thickness` inward / `-thickness` outward (`facesToRemove = []` falls back to solid offset, requiring `offsetWithHistory + Cut` for closed hollow cavities), and `occt.circularPattern(shape, center, axis, angle, count)` places `count` instances (seed at `i = 0`) spaced by `angle / count` radians.
   - *Open for `M3.2` Spike #1:* Run the 15-minute `clipper2-ts` install, ESM worker bundling, `minkowskiDiff`, and `2000 mm` (`1e6`) precision gate (pivoting only the adapter to `clipper2-wasm` if triggered).
