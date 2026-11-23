@@ -6,7 +6,11 @@ import {
   type BoundingBox,
   type BoxParams,
   type CylinderParams,
+  type FilletRadiusSpec,
+  type ShellDirection,
+  type ShellJoinType,
   type SphereParams,
+  type StandaloneBooleanOp,
   type StepExportOptions,
   type TessellatedMesh,
   type Vec3,
@@ -26,6 +30,10 @@ import type {
   SketchProfileRegion,
 } from '../sketch/profile-extractor.js';
 import type { SketchSolveResult } from '../sketch/solver/sketch-solver.js';
+import type {
+  TopoEdgeSelector,
+  TopoFaceSelector,
+} from '../topology/topology-naming.js';
 
 /** Stable identifier for a feature node in the parametric feature tree. */
 export type FeatureId = string;
@@ -34,7 +42,15 @@ export type FeatureId = string;
 export type PrimitiveKind = 'box' | 'cylinder' | 'sphere';
 
 /** All supported parametric feature kinds in the feature tree. */
-export type FeatureKind = PrimitiveKind | 'sketch' | 'extrude' | 'revolve';
+export type FeatureKind =
+  | PrimitiveKind
+  | 'sketch'
+  | 'extrude'
+  | 'revolve'
+  | 'fillet'
+  | 'chamfer'
+  | 'shell'
+  | 'boolean';
 
 /** Boolean combination mode for sketch-driven solid features. */
 export type BooleanOperationKind = 'new' | 'join' | 'cut' | 'intersect';
@@ -95,6 +111,58 @@ export interface RevolveFeatureParams {
   readonly operation: BooleanOperationKind;
   /** Target solid feature IDs for join/cut/intersect. */
   readonly targetFeatureIds?: readonly FeatureId[] | undefined;
+}
+
+/** Parameters for a solid Fillet feature (constant or variable per-edge radii). */
+export interface FilletFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly edges: readonly TopoEdgeSelector[];
+  readonly radius: FilletRadiusSpec;
+  readonly perEdgeRadii?: readonly FilletRadiusSpec[] | undefined;
+}
+
+/** Chamfer setback mode (symmetric, two-distance, or distance-angle in radians). */
+export type ChamferMode =
+  | {
+      readonly kind: 'symmetric';
+      readonly distance: number;
+    }
+  | {
+      readonly kind: 'twoDistance';
+      readonly distance1: number;
+      readonly distance2: number;
+      readonly referenceFace?: TopoFaceSelector | undefined;
+    }
+  | {
+      readonly kind: 'distanceAngle';
+      readonly distance: number;
+      /** Angle in canonical SJ Cad radians, strictly in (0, π/2). */
+      readonly angleRad: number;
+      readonly referenceFace?: TopoFaceSelector | undefined;
+    };
+
+/** Parameters for a solid Chamfer feature. */
+export interface ChamferFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly edges: readonly TopoEdgeSelector[];
+  readonly mode: ChamferMode;
+}
+
+/** Parameters for a solid Shell feature (inward/outward wall thickness). */
+export interface ShellFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly facesToRemove: readonly TopoFaceSelector[];
+  readonly thickness: number;
+  readonly direction: ShellDirection;
+  readonly joinType?: ShellJoinType | undefined;
+}
+
+/** Parameters for a standalone Boolean feature (union / subtract / intersect). */
+export interface BooleanFeatureParams {
+  readonly operation: StandaloneBooleanOp;
+  readonly baseFeatureId: FeatureId;
+  readonly toolFeatureIds: readonly FeatureId[];
+  readonly keepTools?: boolean | undefined;
 }
 
 /** Normalized box parameters with explicit finite origin. */
@@ -166,6 +234,34 @@ export type FeatureNode =
       readonly kind: 'revolve';
       readonly params: RevolveFeatureParams;
       readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'fillet';
+      readonly params: FilletFeatureParams;
+      readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'chamfer';
+      readonly params: ChamferFeatureParams;
+      readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'shell';
+      readonly params: ShellFeatureParams;
+      readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'boolean';
+      readonly params: BooleanFeatureParams;
+      readonly visible: boolean;
     };
 
 /** Input payload for adding a new parametric feature. */
@@ -205,6 +301,30 @@ export type FeatureInput =
       readonly name?: string | undefined;
       readonly params: RevolveFeatureParams;
       readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'fillet';
+      readonly name?: string | undefined;
+      readonly params: FilletFeatureParams;
+      readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'chamfer';
+      readonly name?: string | undefined;
+      readonly params: ChamferFeatureParams;
+      readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'shell';
+      readonly name?: string | undefined;
+      readonly params: ShellFeatureParams;
+      readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'boolean';
+      readonly name?: string | undefined;
+      readonly params: BooleanFeatureParams;
+      readonly visible?: boolean | undefined;
     };
 
 /** Patch payload for updating an existing parametric feature. */
@@ -238,6 +358,26 @@ export type FeatureUpdatePatch =
       readonly kind: 'revolve';
       readonly name?: string | undefined;
       readonly params: RevolveFeatureParams;
+    }
+  | {
+      readonly kind: 'fillet';
+      readonly name?: string | undefined;
+      readonly params: FilletFeatureParams;
+    }
+  | {
+      readonly kind: 'chamfer';
+      readonly name?: string | undefined;
+      readonly params: ChamferFeatureParams;
+    }
+  | {
+      readonly kind: 'shell';
+      readonly name?: string | undefined;
+      readonly params: ShellFeatureParams;
+    }
+  | {
+      readonly kind: 'boolean';
+      readonly name?: string | undefined;
+      readonly params: BooleanFeatureParams;
     };
 
 /** Per-kind monotonic naming counters stored inside DocumentState for deterministic undo/redo. */
@@ -248,6 +388,10 @@ export interface KindSequenceCounters {
   readonly sketch: number;
   readonly extrude: number;
   readonly revolve: number;
+  readonly fillet: number;
+  readonly chamfer: number;
+  readonly shell: number;
+  readonly boolean: number;
 }
 
 /** Immutable serializable document state for the parametric feature tree. */
@@ -361,6 +505,54 @@ export type EvaluatedFeature =
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'fillet';
+      readonly params: FilletFeatureParams;
+      readonly visible: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'chamfer';
+      readonly params: ChamferFeatureParams;
+      readonly visible: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'shell';
+      readonly params: ShellFeatureParams;
+      readonly visible: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'boolean';
+      readonly params: BooleanFeatureParams;
+      readonly visible: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
     };
 
 /** Evaluated B-Rep and tessellation snapshot returned to callers and Workers. */
@@ -402,6 +594,76 @@ function validateVec2(name: string, v: Vec2): void {
   }
 }
 
+function cloneTopoFaceSelector(selector: TopoFaceSelector): TopoFaceSelector {
+  if (!Number.isInteger(selector.faceIndex) || selector.faceIndex < 0) {
+    throw new RangeError(
+      `Face selector faceIndex must be a non-negative integer, received ${String(selector.faceIndex)}`,
+    );
+  }
+  validateVec3('face.normalHint', selector.normalHint);
+  validateVec3('face.centroidHint', selector.centroidHint);
+  if (selector.areaHint !== undefined && (!Number.isFinite(selector.areaHint) || selector.areaHint < 0)) {
+    throw new RangeError(
+      `Face selector areaHint must be a non-negative finite number, received ${String(selector.areaHint)}`,
+    );
+  }
+  return {
+    ...(selector.topoTag !== undefined ? { topoTag: selector.topoTag } : {}),
+    faceIndex: selector.faceIndex,
+    normalHint: cloneVec3(selector.normalHint),
+    centroidHint: cloneVec3(selector.centroidHint),
+    ...(selector.areaHint !== undefined ? { areaHint: selector.areaHint } : {}),
+  };
+}
+
+function cloneTopoEdgeSelector(selector: TopoEdgeSelector): TopoEdgeSelector {
+  if (!Number.isInteger(selector.edgeIndex) || selector.edgeIndex < 0) {
+    throw new RangeError(
+      `Edge selector edgeIndex must be a non-negative integer, received ${String(selector.edgeIndex)}`,
+    );
+  }
+  validateVec3('edge.midPointHint', selector.midPointHint);
+  validateVec3('edge.tangentHint', selector.tangentHint);
+  if (
+    selector.lengthHint !== undefined &&
+    (!Number.isFinite(selector.lengthHint) || selector.lengthHint < 0)
+  ) {
+    throw new RangeError(
+      `Edge selector lengthHint must be a non-negative finite number, received ${String(selector.lengthHint)}`,
+    );
+  }
+  return {
+    ...(selector.topoTag !== undefined ? { topoTag: selector.topoTag } : {}),
+    edgeIndex: selector.edgeIndex,
+    midPointHint: cloneVec3(selector.midPointHint),
+    tangentHint: cloneVec3(selector.tangentHint),
+    ...(selector.lengthHint !== undefined ? { lengthHint: selector.lengthHint } : {}),
+  };
+}
+
+function cloneFilletRadius(label: string, radius: FilletRadiusSpec): FilletRadiusSpec {
+  if (typeof radius === 'number') {
+    if (!Number.isFinite(radius) || radius <= 0) {
+      throw new RangeError(
+        `${label} must be a positive finite number, received ${String(radius)}`,
+      );
+    }
+    return radius;
+  }
+  if (
+    !Number.isFinite(radius.start) ||
+    !Number.isFinite(radius.end) ||
+    radius.start < 0 ||
+    radius.end < 0 ||
+    Math.max(radius.start, radius.end) <= 0
+  ) {
+    throw new RangeError(
+      `${label} variable radii must be finite non-negative numbers with at least one positive value`,
+    );
+  }
+  return { start: radius.start, end: radius.end };
+}
+
 function clonePlaneRef(plane: SketchPlaneRef): SketchPlaneRef {
   if (plane.offset !== undefined && !Number.isFinite(plane.offset)) {
     throw new RangeError(`Sketch plane offset must be finite, received ${String(plane.offset)}`);
@@ -416,16 +678,10 @@ function clonePlaneRef(plane: SketchPlaneRef): SketchPlaneRef {
   if (plane.sourceFeatureId.trim().length === 0) {
     throw new RangeError('Planar face sketch reference requires a non-empty sourceFeatureId');
   }
-  validateVec3('face.normalHint', plane.face.normalHint);
-  validateVec3('face.centroidHint', plane.face.centroidHint);
   return {
     kind: 'planarFace',
     sourceFeatureId: plane.sourceFeatureId,
-    face: {
-      faceIndex: plane.face.faceIndex,
-      normalHint: cloneVec3(plane.face.normalHint),
-      centroidHint: cloneVec3(plane.face.centroidHint),
-    },
+    face: cloneTopoFaceSelector(plane.face),
     ...(plane.offset !== undefined ? { offset: plane.offset } : {}),
   };
 }
@@ -615,6 +871,142 @@ export function normalizeRevolveParams(params: RevolveFeatureParams): RevolveFea
   };
 }
 
+export function normalizeFilletParams(params: FilletFeatureParams): FilletFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('Fillet requires a non-empty targetFeatureId');
+  }
+  if (params.edges.length === 0) {
+    throw new RangeError('Fillet requires at least one target edge selector');
+  }
+  const edges = params.edges.map(cloneTopoEdgeSelector);
+  const radius = cloneFilletRadius('Fillet radius', params.radius);
+  let perEdgeRadii: readonly FilletRadiusSpec[] | undefined;
+  if (params.perEdgeRadii !== undefined) {
+    if (params.perEdgeRadii.length !== edges.length) {
+      throw new RangeError(
+        `Fillet perEdgeRadii length (${String(params.perEdgeRadii.length)}) must match edges length (${String(edges.length)})`,
+      );
+    }
+    perEdgeRadii = params.perEdgeRadii.map((r, idx) =>
+      cloneFilletRadius(`Fillet perEdgeRadii[${String(idx)}]`, r),
+    );
+  }
+  return {
+    targetFeatureId: params.targetFeatureId,
+    edges,
+    radius,
+    ...(perEdgeRadii !== undefined ? { perEdgeRadii } : {}),
+  };
+}
+
+export function normalizeChamferParams(params: ChamferFeatureParams): ChamferFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('Chamfer requires a non-empty targetFeatureId');
+  }
+  if (params.edges.length === 0) {
+    throw new RangeError('Chamfer requires at least one target edge selector');
+  }
+  const edges = params.edges.map(cloneTopoEdgeSelector);
+  let mode: ChamferMode;
+  switch (params.mode.kind) {
+    case 'symmetric':
+      if (!Number.isFinite(params.mode.distance) || params.mode.distance <= 0) {
+        throw new RangeError(
+          `Chamfer distance must be a positive finite number, received ${String(params.mode.distance)}`,
+        );
+      }
+      mode = { kind: 'symmetric', distance: params.mode.distance };
+      break;
+    case 'twoDistance':
+      if (
+        !Number.isFinite(params.mode.distance1) ||
+        params.mode.distance1 <= 0 ||
+        !Number.isFinite(params.mode.distance2) ||
+        params.mode.distance2 <= 0
+      ) {
+        throw new RangeError('Chamfer twoDistance values must be positive finite numbers');
+      }
+      mode = {
+        kind: 'twoDistance',
+        distance1: params.mode.distance1,
+        distance2: params.mode.distance2,
+        ...(params.mode.referenceFace !== undefined
+          ? { referenceFace: cloneTopoFaceSelector(params.mode.referenceFace) }
+          : {}),
+      };
+      break;
+    case 'distanceAngle':
+      if (!Number.isFinite(params.mode.distance) || params.mode.distance <= 0) {
+        throw new RangeError(
+          `Chamfer distance must be a positive finite number, received ${String(params.mode.distance)}`,
+        );
+      }
+      if (
+        !Number.isFinite(params.mode.angleRad) ||
+        params.mode.angleRad <= 0 ||
+        params.mode.angleRad >= Math.PI / 2
+      ) {
+        throw new RangeError(
+          `Chamfer angleRad must be strictly in (0, π/2), received ${String(params.mode.angleRad)}`,
+        );
+      }
+      mode = {
+        kind: 'distanceAngle',
+        distance: params.mode.distance,
+        angleRad: params.mode.angleRad,
+        ...(params.mode.referenceFace !== undefined
+          ? { referenceFace: cloneTopoFaceSelector(params.mode.referenceFace) }
+          : {}),
+      };
+      break;
+  }
+
+  return {
+    targetFeatureId: params.targetFeatureId,
+    edges,
+    mode,
+  };
+}
+
+export function normalizeShellParams(params: ShellFeatureParams): ShellFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('Shell requires a non-empty targetFeatureId');
+  }
+  if (!Number.isFinite(params.thickness) || params.thickness <= 0) {
+    throw new RangeError(
+      `Shell thickness must be a positive finite number, received ${String(params.thickness)}`,
+    );
+  }
+  const facesToRemove = params.facesToRemove.map(cloneTopoFaceSelector);
+  return {
+    targetFeatureId: params.targetFeatureId,
+    facesToRemove,
+    thickness: params.thickness,
+    direction: params.direction,
+    ...(params.joinType !== undefined ? { joinType: params.joinType } : {}),
+  };
+}
+
+export function normalizeBooleanParams(params: BooleanFeatureParams): BooleanFeatureParams {
+  if (params.baseFeatureId.trim().length === 0) {
+    throw new RangeError('Boolean feature requires a non-empty baseFeatureId');
+  }
+  if (params.toolFeatureIds.length === 0) {
+    throw new RangeError('Boolean feature requires at least one toolFeatureId');
+  }
+  for (const tid of params.toolFeatureIds) {
+    if (tid.trim().length === 0) {
+      throw new RangeError('Boolean toolFeatureIds must not contain empty feature ids');
+    }
+  }
+  return {
+    operation: params.operation,
+    baseFeatureId: params.baseFeatureId,
+    toolFeatureIds: [...params.toolFeatureIds],
+    ...(params.keepTools !== undefined ? { keepTools: params.keepTools } : {}),
+  };
+}
+
 export function cloneFeatureNode(node: FeatureNode): FeatureNode {
   switch (node.kind) {
     case 'box':
@@ -677,6 +1069,38 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         params: normalizeRevolveParams(node.params),
         visible: node.visible,
       };
+    case 'fillet':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'fillet',
+        params: normalizeFilletParams(node.params),
+        visible: node.visible,
+      };
+    case 'chamfer':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'chamfer',
+        params: normalizeChamferParams(node.params),
+        visible: node.visible,
+      };
+    case 'shell':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'shell',
+        params: normalizeShellParams(node.params),
+        visible: node.visible,
+      };
+    case 'boolean':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'boolean',
+        params: normalizeBooleanParams(node.params),
+        visible: node.visible,
+      };
   }
 }
 
@@ -693,6 +1117,10 @@ export function cloneDocumentState(state: DocumentState): DocumentState {
       sketch: state.nextKindSequence.sketch,
       extrude: state.nextKindSequence.extrude,
       revolve: state.nextKindSequence.revolve,
+      fillet: state.nextKindSequence.fillet,
+      chamfer: state.nextKindSequence.chamfer,
+      shell: state.nextKindSequence.shell,
+      boolean: state.nextKindSequence.boolean,
     },
   };
 }
@@ -711,6 +1139,14 @@ export function defaultFeatureName(kind: FeatureKind, index: number): string {
       return `Extrude ${String(index)}`;
     case 'revolve':
       return `Revolve ${String(index)}`;
+    case 'fillet':
+      return `Fillet ${String(index)}`;
+    case 'chamfer':
+      return `Chamfer ${String(index)}`;
+    case 'shell':
+      return `Shell ${String(index)}`;
+    case 'boolean':
+      return `Boolean ${String(index)}`;
   }
 }
 
@@ -728,6 +1164,14 @@ export function getFeatureSignature(node: FeatureNode): string {
       return `extrude:${JSON.stringify(node.params)}`;
     case 'revolve':
       return `revolve:${JSON.stringify(node.params)}`;
+    case 'fillet':
+      return `fillet:${JSON.stringify(node.params)}`;
+    case 'chamfer':
+      return `chamfer:${JSON.stringify(node.params)}`;
+    case 'shell':
+      return `shell:${JSON.stringify(node.params)}`;
+    case 'boolean':
+      return `boolean:${JSON.stringify(node.params)}`;
   }
 }
 

@@ -22,6 +22,10 @@ export interface PrecisionProfile {
   readonly solverInternalStopMm: number;
   /** Boolean fuzzy tolerance in canonical mm (10x tighter than brepToleranceMm). */
   readonly booleanFuzzyToleranceMm: number;
+  /** Boolean same-domain face/edge simplification angular tolerance in radians (R5 §2.3). */
+  readonly booleanSimplifyAngularTolRad: number;
+  /** 3D shell / offset / thicken reconstruction tolerance in canonical mm (R5 §2.3). */
+  readonly shellToleranceMm: number;
   /** Wire-healing tolerance in canonical mm. */
   readonly wireHealingToleranceMm: number;
   /** Endpoint welding tolerance for closed-loop profile extraction in canonical mm. */
@@ -49,6 +53,8 @@ export const PRECISION_PROFILES: Readonly<Record<PrecisionProfileId, PrecisionPr
     solverToleranceMm: 1e-6,
     solverInternalStopMm: 1e-8,
     booleanFuzzyToleranceMm: 1e-5,
+    booleanSimplifyAngularTolRad: 1e-4,
+    shellToleranceMm: 1e-5,
     wireHealingToleranceMm: 1e-5,
     loopWeldToleranceMm: 1e-5,
     minFeatureSizeMm: 1e-3,
@@ -67,6 +73,8 @@ export const PRECISION_PROFILES: Readonly<Record<PrecisionProfileId, PrecisionPr
     solverToleranceMm: 1e-5,
     solverInternalStopMm: 1e-7,
     booleanFuzzyToleranceMm: 1e-4,
+    booleanSimplifyAngularTolRad: 1e-4,
+    shellToleranceMm: 1e-4,
     wireHealingToleranceMm: 1e-4,
     loopWeldToleranceMm: 1e-4,
     minFeatureSizeMm: 1e-2,
@@ -85,6 +93,8 @@ export const PRECISION_PROFILES: Readonly<Record<PrecisionProfileId, PrecisionPr
     solverToleranceMm: 1e-4,
     solverInternalStopMm: 1e-6,
     booleanFuzzyToleranceMm: 1e-3,
+    booleanSimplifyAngularTolRad: 5e-4,
+    shellToleranceMm: 1e-3,
     wireHealingToleranceMm: 1e-3,
     loopWeldToleranceMm: 5e-3,
     minFeatureSizeMm: 5e-2,

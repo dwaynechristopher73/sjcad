@@ -64,6 +64,10 @@ export type IconName =
   | 'sketch'
   | 'extrude'
   | 'revolve'
+  | 'fillet'
+  | 'chamfer'
+  | 'shell'
+  | 'boolean'
   | 'inspect'
   | 'part'
   | 'select'
@@ -152,6 +156,22 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
     'M12 3v18',
     'M16 7a6 6 0 1 1-8 0',
     'M14 5l2 2-2 2',
+  ],
+  fillet: [
+    'M4 20V11a7 7 0 0 1 7-7h9',
+    'M4 20h16',
+  ],
+  chamfer: [
+    'M4 20V11l7-7h9',
+    'M4 20h16',
+  ],
+  shell: [
+    'M4 6h16v12H4z',
+    'M8 10h8v4H8z',
+  ],
+  boolean: [
+    'M4 5h10v10H4z',
+    'M10 9h10v10H10z',
   ],
   inspect: [
     'M4 16L16 4l4 4L8 20H4v-4z',

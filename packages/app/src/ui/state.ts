@@ -743,6 +743,10 @@ export function createDraftFromFeature(
       };
     }
     case 'sketch':
+    case 'fillet':
+    case 'chamfer':
+    case 'shell':
+    case 'boolean':
       return null;
   }
 }
@@ -782,6 +786,29 @@ export function formatFeatureSummary(
       const deg = Math.round((feature.params.angleRad * 180) / Math.PI);
       return `${feature.params.operation} · ${String(deg)}° (${feature.params.direction})`;
     }
+    case 'fillet': {
+      const r = feature.params.radius;
+      const label =
+        typeof r === 'number'
+          ? `R${formatLength(r, unit)}`
+          : `R${formatLength(r.start, unit)}→${formatLength(r.end, unit)}`;
+      return `${label} (${String(feature.params.edges.length)} edges)`;
+    }
+    case 'chamfer': {
+      const mode = feature.params.mode;
+      if (mode.kind === 'symmetric') {
+        return `${formatLength(mode.distance, unit)} × 45° (${String(feature.params.edges.length)} edges)`;
+      }
+      if (mode.kind === 'twoDistance') {
+        return `${formatLength(mode.distance1, unit)} × ${formatLength(mode.distance2, unit)} (${String(feature.params.edges.length)} edges)`;
+      }
+      const deg = Math.round((mode.angleRad * 180) / Math.PI);
+      return `${formatLength(mode.distance, unit)} × ${String(deg)}° (${String(feature.params.edges.length)} edges)`;
+    }
+    case 'shell':
+      return `${formatLength(feature.params.thickness, unit)} ${feature.params.direction} (${String(feature.params.facesToRemove.length)} open)`;
+    case 'boolean':
+      return `${feature.params.operation} (${String(feature.params.toolFeatureIds.length)} tool${feature.params.toolFeatureIds.length === 1 ? '' : 's'})`;
   }
 }
 
