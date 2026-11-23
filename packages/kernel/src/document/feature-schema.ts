@@ -10,6 +10,7 @@ import {
   type TessellatedMesh,
   type Vec3,
 } from '../port/brep-kernel.js';
+import type { PrecisionProfileId } from '../precision/precision-profile.js';
 
 /** Stable identifier for a feature node in the parametric feature tree. */
 export type FeatureId = string;
@@ -116,6 +117,7 @@ export interface KindSequenceCounters {
 /** Immutable serializable document state for the parametric feature tree. */
 export interface DocumentState {
   readonly name: string;
+  readonly precisionProfile: PrecisionProfileId;
   readonly features: readonly FeatureNode[];
   readonly nextFeatureSequence: number;
   readonly nextKindSequence: KindSequenceCounters;
@@ -141,6 +143,10 @@ export type DocumentCommand =
       readonly type: 'TOGGLE_FEATURE_VISIBILITY';
       readonly featureId: FeatureId;
       readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly type: 'SET_PRECISION_PROFILE';
+      readonly profile: PrecisionProfileId;
     };
 
 /** Evaluated B-Rep metrics and optional tessellation for a single feature node. */
@@ -284,6 +290,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
 export function cloneDocumentState(state: DocumentState): DocumentState {
   return {
     name: state.name,
+    precisionProfile: state.precisionProfile,
     features: state.features.map(cloneFeatureNode),
     nextFeatureSequence: state.nextFeatureSequence,
     nextKindSequence: {

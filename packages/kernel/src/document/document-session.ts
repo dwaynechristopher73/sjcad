@@ -6,6 +6,11 @@ import type {
   TessellationOptions,
 } from '../port/brep-kernel.js';
 import {
+  getPrecisionProfile,
+  PRECISION_PROFILES,
+  type PrecisionProfileId,
+} from '../precision/precision-profile.js';
+import {
   cloneBoundingBox,
   cloneDocumentState,
   cloneFeatureNode,
@@ -29,6 +34,7 @@ import {
 /** Configuration options for creating a DocumentSession. */
 export interface DocumentSessionOptions {
   readonly documentName?: string | undefined;
+  readonly precisionProfile?: PrecisionProfileId | undefined;
   readonly tessellationOptions?: TessellationOptions | undefined;
 }
 
@@ -135,6 +141,10 @@ export class DocumentSession {
     this.#tessellationOptions = options?.tessellationOptions;
 
     const documentName = options?.documentName?.trim();
+    const precisionProfile: PrecisionProfileId =
+      options?.precisionProfile !== undefined
+        ? getPrecisionProfile(options.precisionProfile).id
+        : 'machining';
     let nextFeatureSequence = 1;
     const nextKindSequence = { box: 1, cylinder: 1, sphere: 1 };
     const features: FeatureNode[] = [];
@@ -148,6 +158,7 @@ export class DocumentSession {
 
     this.#state = {
       name: documentName !== undefined && documentName.length > 0 ? documentName : 'Part1',
+      precisionProfile,
       features,
       nextFeatureSequence,
       nextKindSequence,
@@ -185,9 +196,9 @@ export class DocumentSession {
       }
     }
 
-    // Build or update handles for new/modified features.
+    // Build or update handles for new/modified features (including precision profile changes).
     for (const feature of this.#state.features) {
-      const signature = getFeatureSignature(feature);
+      const signature = `${this.#state.precisionProfile}|${getFeatureSignature(feature)}`;
       const existing = this.#bodyCache.get(feature.id);
       if (existing !== undefined && existing.signature === signature) {
         continue;
@@ -222,9 +233,22 @@ export class DocumentSession {
     this.#bodyCache.clear();
   }
 
+  #resolveTessellationOptions(): TessellationOptions {
+    if (this.#tessellationOptions !== undefined) {
+      return this.#tessellationOptions;
+    }
+    const { linearDeflectionMm, angularDeflectionRad } =
+      PRECISION_PROFILES[this.#state.precisionProfile].defaultTessellation;
+    return {
+      linearDeflection: linearDeflectionMm,
+      angularDeflection: angularDeflectionRad,
+    };
+  }
+
   #buildEvaluation(lastAddedFeatureId: FeatureId | null): DocumentEvaluation {
     this.#syncCache();
 
+    const tessellationOptions = this.#resolveTessellationOptions();
     const evaluatedFeatures: EvaluatedFeature[] = [];
     const visibleBoundingBoxes: BoundingBox[] = [];
     let visibleFeatureCount = 0;
@@ -239,7 +263,7 @@ export class DocumentSession {
       }
 
       const mesh = feature.visible
-        ? this.#kernel.tessellate(cached.shapeId, this.#tessellationOptions)
+        ? this.#kernel.tessellate(cached.shapeId, tessellationOptions)
         : null;
       const vertexCount = mesh?.vertexCount ?? 0;
       const triangleCount = mesh?.triangleCount ?? 0;
@@ -352,6 +376,7 @@ export class DocumentSession {
         this.#redoStack.length = 0;
         this.#state = {
           name: this.#state.name,
+          precisionProfile: this.#state.precisionProfile,
           features: [...this.#state.features.map(cloneFeatureNode), newNode],
           nextFeatureSequence:
             explicitId !== undefined && explicitId.length > 0
@@ -377,6 +402,7 @@ export class DocumentSession {
         );
         this.#state = {
           name: this.#state.name,
+          precisionProfile: this.#state.precisionProfile,
           features: nextFeatures,
           nextFeatureSequence: this.#state.nextFeatureSequence,
           nextKindSequence: { ...this.#state.nextKindSequence },
@@ -397,6 +423,7 @@ export class DocumentSession {
           .map(cloneFeatureNode);
         this.#state = {
           name: this.#state.name,
+          precisionProfile: this.#state.precisionProfile,
           features: nextFeatures,
           nextFeatureSequence: this.#state.nextFeatureSequence,
           nextKindSequence: { ...this.#state.nextKindSequence },
@@ -423,9 +450,21 @@ export class DocumentSession {
         });
         this.#state = {
           name: this.#state.name,
+          precisionProfile: this.#state.precisionProfile,
           features: nextFeatures,
           nextFeatureSequence: this.#state.nextFeatureSequence,
           nextKindSequence: { ...this.#state.nextKindSequence },
+        };
+        return this.#buildEvaluation(null);
+      }
+
+      case 'SET_PRECISION_PROFILE': {
+        const targetProfile = getPrecisionProfile(command.profile).id;
+        this.#undoStack.push(cloneDocumentState(this.#state));
+        this.#redoStack.length = 0;
+        this.#state = {
+          ...cloneDocumentState(this.#state),
+          precisionProfile: targetProfile,
         };
         return this.#buildEvaluation(null);
       }
