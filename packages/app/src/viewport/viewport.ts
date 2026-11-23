@@ -5,7 +5,9 @@ import {
   type BooleanOperationKind,
   type BoundingBox,
   type DocumentEvaluation,
+  type EdgeDescriptor,
   type EvaluatedFeature,
+  type FaceDescriptor,
   type FeatureId,
   type PlanarFaceInfo,
   type PrecisionProfileId,
@@ -32,6 +34,48 @@ import {
   type OriginPlaneId,
   type OriginPlaneVisibility,
 } from './reference-geometry.js';
+import {
+  edgeDescriptorToSelector,
+  faceDescriptorToSelector,
+  TopologyPickerController,
+  type InspectableEdgeDescriptor,
+} from './topology-picker.js';
+
+export { edgeDescriptorToSelector, faceDescriptorToSelector, type InspectableEdgeDescriptor };
+
+export interface WorldScreenPoint {
+  readonly clientX: number;
+  readonly clientY: number;
+}
+
+declare global {
+  interface Window {
+    __sjcadProject3D?: (
+      pointOrX: Vec3 | number,
+      y?: number,
+      z?: number,
+    ) => WorldScreenPoint | null;
+  }
+}
+
+export type TopologyPickConfig =
+  | {
+      readonly kind: 'edge';
+      readonly targetFeatureId: FeatureId;
+      readonly selectedEdgeIndices: ReadonlySet<number>;
+      readonly resolveEdges: (featureId: FeatureId) => Promise<readonly InspectableEdgeDescriptor[]>;
+      readonly onToggleEdge: (edge: EdgeDescriptor) => void;
+      readonly onHoverChange?: ((label: string | null) => void) | undefined;
+    }
+  | {
+      readonly kind: 'face';
+      readonly targetFeatureId: FeatureId;
+      readonly multiSelect: boolean;
+      readonly selectedFaceIndices: ReadonlySet<number>;
+      readonly resolveFaces: (featureId: FeatureId) => Promise<readonly FaceDescriptor[]>;
+      readonly onToggleFace: (face: FaceDescriptor) => void;
+      readonly onHoverChange?: ((label: string | null) => void) | undefined;
+    };
 
 export type DisplayMode = 'shaded-edges' | 'wireframe';
 
@@ -325,6 +369,23 @@ export class CadViewport {
   readonly #faceHighlightMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   #faceHighlightIndexBuffer = new Uint32Array(256);
 
+  // 3D topology edge & multi-face picking overlays and per-revision caches
+  readonly #topologyPicker = new TopologyPickerController();
+  readonly #edgesPromises = new Map<FeatureId, Promise<readonly InspectableEdgeDescriptor[]>>();
+  readonly #edgesByFeature = new Map<FeatureId, readonly InspectableEdgeDescriptor[]>();
+  readonly #facesPromises = new Map<FeatureId, Promise<readonly FaceDescriptor[]>>();
+  readonly #facesByFeature = new Map<FeatureId, Map<number, FaceDescriptor>>();
+  #topologyPickConfig: TopologyPickConfig | null = null;
+  #hoveredTopologyEdgeIndex: number | null = null;
+  #hoveredTopologyFaceIndex: number | null = null;
+  #lastTopologyHoverLabel: string | null = null;
+  #faultyEdgeRequestToken = 0;
+  readonly #project3DHelper: (
+    pointOrX: Vec3 | number,
+    y?: number,
+    z?: number,
+  ) => WorldScreenPoint | null;
+
   // Lazy per-revision planar face cache (invalidated whenever DocumentEvaluation updates)
   readonly #planarFacesPromises = new Map<FeatureId, Promise<readonly PlanarFaceInfo[]>>();
   readonly #planarFacesByFeature = new Map<FeatureId, Map<number, PlanarFaceInfo>>();
@@ -437,6 +498,18 @@ export class CadViewport {
     this.#faceHighlightMesh.renderOrder = 5;
     this.#faceHighlightMesh.frustumCulled = false;
     this.#scene.add(this.#faceHighlightMesh);
+    this.#scene.add(this.#topologyPicker.root);
+
+    this.#project3DHelper = (pointOrX: Vec3 | number, y?: number, z?: number) => {
+      if (typeof pointOrX === 'number') {
+        if (typeof y !== 'number' || typeof z !== 'number') {
+          return null;
+        }
+        return this.projectWorldToScreen([pointOrX, y, z]);
+      }
+      return this.projectWorldToScreen(pointOrX);
+    };
+    window.__sjcadProject3D = this.#project3DHelper;
 
     this.#controls = new OrbitControls(this.#perspectiveCamera, canvas);
     this.#controls.enableDamping = true;
@@ -476,14 +549,25 @@ export class CadViewport {
       this.#pointerDownPos = { x: event.clientX, y: event.clientY };
     };
     this.#onPointerMove = (event: PointerEvent) => {
-      if (this.#planePickCallbacks !== null && !this.#sketchModeActive) {
+      if (this.#sketchModeActive) {
+        return;
+      }
+      if (this.#planePickCallbacks !== null) {
         this.#handlePlanePickHover(event.clientX, event.clientY);
+        return;
+      }
+      if (this.#topologyPickConfig !== null) {
+        this.#handleTopologyPickHover(event.clientX, event.clientY);
       }
     };
     this.#onPointerLeave = () => {
       if (this.#planePickCallbacks !== null) {
         this.#clearPlanePickHighlight();
         this.#emitPlaneHover({ kind: 'none', label: 'Select a planar face or Origin plane' });
+        return;
+      }
+      if (this.#topologyPickConfig !== null) {
+        this.#clearTopologyHover();
       }
     };
     this.#onPointerUp = (event: PointerEvent) => {
@@ -501,6 +585,10 @@ export class CadViewport {
       }
       if (this.#planePickCallbacks !== null) {
         void this.#handlePlanePickClick(event.clientX, event.clientY);
+        return;
+      }
+      if (this.#topologyPickConfig !== null) {
+        void this.#handleTopologyPickClick(event.clientX, event.clientY);
         return;
       }
       if (this.#profilePickConfig !== null && this.#pickSketchProfileAt(event.clientX, event.clientY)) {
@@ -659,7 +747,8 @@ export class CadViewport {
     this.#pendingHoverFace = null;
     this.#faceHighlightMesh.visible = false;
     this.#reference.setHoveredOriginPlane(null);
-    this.#canvas.style.cursor = this.#planePickCallbacks !== null ? 'crosshair' : '';
+    this.#canvas.style.cursor =
+      this.#planePickCallbacks !== null || this.#topologyPickConfig !== null ? 'crosshair' : '';
     this.render();
   }
 
@@ -909,6 +998,336 @@ export class CadViewport {
     callbacks.onPickPlane(planeRef, faceInfo.frame);
   }
 
+  #emitTopologyHover(config: TopologyPickConfig, label: string | null): void {
+    if (label === this.#lastTopologyHoverLabel) {
+      return;
+    }
+    this.#lastTopologyHoverLabel = label;
+    config.onHoverChange?.(label);
+  }
+
+  #ensureEdgesLoaded(
+    featureId: FeatureId,
+    resolveEdges: (featureId: FeatureId) => Promise<readonly InspectableEdgeDescriptor[]>,
+  ): Promise<readonly InspectableEdgeDescriptor[]> {
+    const existing = this.#edgesPromises.get(featureId);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const revision = this.#evaluationRevision;
+    const promise = resolveEdges(featureId)
+      .then((edges) => {
+        if (revision === this.#evaluationRevision) {
+          this.#edgesByFeature.set(featureId, edges);
+        }
+        return edges;
+      })
+      .catch((error: unknown) => {
+        if (revision === this.#evaluationRevision) {
+          this.#edgesPromises.delete(featureId);
+        }
+        throw error;
+      });
+    this.#edgesPromises.set(featureId, promise);
+    return promise;
+  }
+
+  #ensureFacesLoaded(
+    featureId: FeatureId,
+    resolveFaces: (featureId: FeatureId) => Promise<readonly FaceDescriptor[]>,
+  ): Promise<readonly FaceDescriptor[]> {
+    const existing = this.#facesPromises.get(featureId);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const revision = this.#evaluationRevision;
+    const promise = resolveFaces(featureId)
+      .then((faces) => {
+        if (revision === this.#evaluationRevision) {
+          const lookup = new Map<number, FaceDescriptor>();
+          for (const face of faces) {
+            lookup.set(face.faceIndex, face);
+          }
+          this.#facesByFeature.set(featureId, lookup);
+        }
+        return faces;
+      })
+      .catch((error: unknown) => {
+        if (revision === this.#evaluationRevision) {
+          this.#facesPromises.delete(featureId);
+        }
+        throw error;
+      });
+    this.#facesPromises.set(featureId, promise);
+    return promise;
+  }
+
+  #clearTopologyHover(): void {
+    this.#hoveredTopologyEdgeIndex = null;
+    this.#hoveredTopologyFaceIndex = null;
+    this.#topologyPicker.setHoveredEdge(null);
+    this.#topologyPicker.setHoveredFace(null, null, null);
+    if (!this.#sketchModeActive && this.#planePickCallbacks === null) {
+      this.#canvas.style.cursor = this.#topologyPickConfig !== null ? 'crosshair' : '';
+    }
+    if (this.#topologyPickConfig !== null) {
+      this.#emitTopologyHover(this.#topologyPickConfig, null);
+    } else {
+      this.#lastTopologyHoverLabel = null;
+    }
+    this.render();
+  }
+
+  #raycastTargetBodyFace(
+    targetFeatureId: FeatureId,
+    clientX: number,
+    clientY: number,
+  ): { readonly body: BodyRenderGroup; readonly slice: FaceGroupSlice } | null {
+    const body = this.#bodies.get(targetFeatureId);
+    if (body === undefined || body.faceGroups === null) {
+      return null;
+    }
+    const rect = this.#canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+    this.#tmpNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.#raycaster.setFromCamera(this.#tmpNdc, this.#activeCamera);
+    const hits = this.#raycaster.intersectObject(body.solidMesh, false);
+    for (const hit of hits) {
+      if (hit.faceIndex !== undefined && hit.faceIndex !== null) {
+        const slice = lookupFaceGroup(body.faceGroups, hit.faceIndex);
+        if (slice !== null) {
+          return { body, slice };
+        }
+      }
+    }
+    return null;
+  }
+
+  #refreshTopologyPickOverlay(): void {
+    const config = this.#topologyPickConfig;
+    if (config === null) {
+      this.#topologyPicker.clearEdgePickOverlay();
+      this.#topologyPicker.clearFaceOverlays();
+      return;
+    }
+
+    if (config.kind === 'edge') {
+      this.#topologyPicker.clearFaceOverlays();
+      const cachedEdges = this.#edgesByFeature.get(config.targetFeatureId);
+      if (cachedEdges !== undefined) {
+        this.#topologyPicker.setEdgeOverlay(
+          cachedEdges,
+          config.selectedEdgeIndices,
+          this.#hoveredTopologyEdgeIndex,
+        );
+        return;
+      }
+      this.#topologyPicker.clearEdgePickOverlay();
+      const targetFeatureId = config.targetFeatureId;
+      void this.#ensureEdgesLoaded(targetFeatureId, config.resolveEdges)
+        .then((edges) => {
+          if (this.#disposed) {
+            return;
+          }
+          const active = this.#topologyPickConfig;
+          if (active?.kind !== 'edge' || active.targetFeatureId !== targetFeatureId) {
+            return;
+          }
+          this.#topologyPicker.setEdgeOverlay(
+            edges,
+            active.selectedEdgeIndices,
+            this.#hoveredTopologyEdgeIndex,
+          );
+          this.render();
+        })
+        .catch(() => undefined);
+      return;
+    }
+
+    this.#topologyPicker.clearEdgePickOverlay();
+    const body = this.#bodies.get(config.targetFeatureId);
+    if (body !== undefined && body.faceGroups !== null) {
+      this.#topologyPicker.setSelectedFaces(
+        body.solidMesh.geometry,
+        body.faceGroups,
+        config.selectedFaceIndices,
+      );
+      this.#topologyPicker.setHoveredFace(
+        body.solidMesh.geometry,
+        body.faceGroups,
+        this.#hoveredTopologyFaceIndex,
+      );
+    } else {
+      this.#topologyPicker.clearFaceOverlays();
+    }
+    void this.#ensureFacesLoaded(config.targetFeatureId, config.resolveFaces).catch(() => undefined);
+  }
+
+  #handleTopologyPickHover(clientX: number, clientY: number): void {
+    const config = this.#topologyPickConfig;
+    if (config === null) {
+      return;
+    }
+
+    if (config.kind === 'edge') {
+      const edges = this.#edgesByFeature.get(config.targetFeatureId);
+      if (edges === undefined) {
+        void this.#ensureEdgesLoaded(config.targetFeatureId, config.resolveEdges).catch(() => undefined);
+        return;
+      }
+      const hit = this.#topologyPicker.hitTestEdge(
+        clientX,
+        clientY,
+        this.#canvas.getBoundingClientRect(),
+        this.#activeCamera,
+        edges,
+      );
+      if (hit !== null) {
+        if (this.#hoveredTopologyEdgeIndex !== hit.edgeIndex) {
+          this.#hoveredTopologyEdgeIndex = hit.edgeIndex;
+          this.#topologyPicker.setHoveredEdge(hit);
+          this.render();
+        }
+        this.#canvas.style.cursor = 'pointer';
+        this.#emitTopologyHover(
+          config,
+          `Edge #${String(hit.edgeIndex)} (${hit.curveKind}, ${hit.length.toFixed(2)} mm)`,
+        );
+      } else {
+        if (this.#hoveredTopologyEdgeIndex !== null) {
+          this.#hoveredTopologyEdgeIndex = null;
+          this.#topologyPicker.setHoveredEdge(null);
+          this.render();
+        }
+        this.#canvas.style.cursor = 'crosshair';
+        this.#emitTopologyHover(config, null);
+      }
+      return;
+    }
+
+    const hit = this.#raycastTargetBodyFace(config.targetFeatureId, clientX, clientY);
+    if (hit === null) {
+      if (this.#hoveredTopologyFaceIndex !== null) {
+        this.#hoveredTopologyFaceIndex = null;
+        this.#topologyPicker.setHoveredFace(null, null, null);
+        this.render();
+      }
+      this.#canvas.style.cursor = 'crosshair';
+      this.#emitTopologyHover(config, null);
+      return;
+    }
+
+    const { body, slice } = hit;
+    if (this.#hoveredTopologyFaceIndex !== slice.faceIndex) {
+      this.#hoveredTopologyFaceIndex = slice.faceIndex;
+      this.#topologyPicker.setHoveredFace(body.solidMesh.geometry, body.faceGroups, slice.faceIndex);
+      this.render();
+    }
+    this.#canvas.style.cursor = 'pointer';
+
+    const cachedFace = this.#facesByFeature.get(config.targetFeatureId)?.get(slice.faceIndex);
+    if (cachedFace !== undefined) {
+      this.#emitTopologyHover(
+        config,
+        `${body.featureName} · Face #${String(cachedFace.faceIndex)} (${cachedFace.surfaceKind})`,
+      );
+    } else {
+      this.#emitTopologyHover(config, `${body.featureName} · Face #${String(slice.faceIndex)}`);
+      const targetFeatureId = config.targetFeatureId;
+      void this.#ensureFacesLoaded(targetFeatureId, config.resolveFaces)
+        .then(() => {
+          if (this.#disposed) {
+            return;
+          }
+          const active = this.#topologyPickConfig;
+          if (
+            active?.kind !== 'face' ||
+            active.targetFeatureId !== targetFeatureId ||
+            this.#hoveredTopologyFaceIndex !== slice.faceIndex
+          ) {
+            return;
+          }
+          const loadedFace = this.#facesByFeature.get(targetFeatureId)?.get(slice.faceIndex);
+          if (loadedFace !== undefined) {
+            this.#emitTopologyHover(
+              active,
+              `${body.featureName} · Face #${String(loadedFace.faceIndex)} (${loadedFace.surfaceKind})`,
+            );
+          }
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  async #handleTopologyPickClick(clientX: number, clientY: number): Promise<void> {
+    const config = this.#topologyPickConfig;
+    if (config === null) {
+      return;
+    }
+
+    if (config.kind === 'edge') {
+      const targetFeatureId = config.targetFeatureId;
+      let edges = this.#edgesByFeature.get(targetFeatureId);
+      if (edges === undefined) {
+        try {
+          edges = await this.#ensureEdgesLoaded(targetFeatureId, config.resolveEdges);
+        } catch {
+          return;
+        }
+        if (
+          this.#disposed ||
+          this.#topologyPickConfig?.kind !== 'edge' ||
+          this.#topologyPickConfig.targetFeatureId !== targetFeatureId
+        ) {
+          return;
+        }
+      }
+      const hit = this.#topologyPicker.hitTestEdge(
+        clientX,
+        clientY,
+        this.#canvas.getBoundingClientRect(),
+        this.#activeCamera,
+        edges,
+      );
+      const active = this.#topologyPickConfig;
+      if (hit !== null && active?.kind === 'edge' && active.targetFeatureId === targetFeatureId) {
+        active.onToggleEdge(hit);
+      }
+      return;
+    }
+
+    const targetFeatureId = config.targetFeatureId;
+    const hit = this.#raycastTargetBodyFace(targetFeatureId, clientX, clientY);
+    if (hit === null) {
+      return;
+    }
+    let face = this.#facesByFeature.get(targetFeatureId)?.get(hit.slice.faceIndex);
+    if (face === undefined) {
+      try {
+        await this.#ensureFacesLoaded(targetFeatureId, config.resolveFaces);
+      } catch {
+        return;
+      }
+      if (
+        this.#disposed ||
+        this.#topologyPickConfig?.kind !== 'face' ||
+        this.#topologyPickConfig.targetFeatureId !== targetFeatureId
+      ) {
+        return;
+      }
+      face = this.#facesByFeature.get(targetFeatureId)?.get(hit.slice.faceIndex);
+    }
+    const active = this.#topologyPickConfig;
+    if (face !== undefined && active?.kind === 'face' && active.targetFeatureId === targetFeatureId) {
+      active.onToggleFace(face);
+    }
+  }
+
   #pickSketchProfileAt(clientX: number, clientY: number): boolean {
     const config = this.#profilePickConfig;
     if (config === null) {
@@ -974,6 +1393,7 @@ export class CadViewport {
     this.#faceHighlightMesh.visible = false;
     this.#faceHighlightMesh.geometry.deleteAttribute('position');
     this.#faceHighlightMesh.geometry.deleteAttribute('normal');
+    this.#topologyPicker.detachBodyAttributes();
     for (const body of this.#bodies.values()) {
       this.#bodiesGroup.remove(body.solidMesh);
       this.#bodiesGroup.remove(body.edgeLines);
@@ -1304,7 +1724,8 @@ export class CadViewport {
     this.#pendingHoverFace = null;
     this.#reference.setPickModeVisible(active);
     this.#faceHighlightMesh.visible = false;
-    this.#canvas.style.cursor = active ? 'crosshair' : '';
+    this.#canvas.style.cursor =
+      active || this.#topologyPickConfig !== null ? 'crosshair' : '';
     if (active && callbacks !== null) {
       // Pre-warm planar face metadata for visible solids so first hover/click is instant.
       for (const body of this.#bodies.values()) {
@@ -1315,12 +1736,104 @@ export class CadViewport {
     this.render();
   }
 
+  setTopologyPickMode(config: TopologyPickConfig | null): void {
+    const prevTargetId = this.#topologyPickConfig?.targetFeatureId ?? null;
+    const prevKind = this.#topologyPickConfig?.kind ?? null;
+    this.#topologyPickConfig = config;
+
+    if (
+      config === null ||
+      config.kind !== prevKind ||
+      config.targetFeatureId !== prevTargetId
+    ) {
+      this.#hoveredTopologyEdgeIndex = null;
+      this.#hoveredTopologyFaceIndex = null;
+      this.#lastTopologyHoverLabel = null;
+    }
+
+    if (!this.#sketchModeActive && this.#planePickCallbacks === null) {
+      this.#canvas.style.cursor = config !== null ? 'crosshair' : '';
+    }
+
+    this.#refreshTopologyPickOverlay();
+    this.render();
+  }
+
+  setFaultyEdgeHighlights(
+    featureId: FeatureId | null,
+    faultyEdgeIndices: readonly number[],
+    resolveEdges?: (featureId: FeatureId) => Promise<readonly InspectableEdgeDescriptor[]>,
+  ): void {
+    this.#faultyEdgeRequestToken += 1;
+    const token = this.#faultyEdgeRequestToken;
+
+    if (featureId === null || faultyEdgeIndices.length === 0) {
+      this.#topologyPicker.clearFaultyEdges();
+      this.render();
+      return;
+    }
+
+    const faultySet = new Set<number>(faultyEdgeIndices);
+    const cachedEdges = this.#edgesByFeature.get(featureId);
+    if (cachedEdges !== undefined) {
+      this.#topologyPicker.setFaultyEdges(cachedEdges, faultySet);
+      this.render();
+      return;
+    }
+
+    const effectiveResolver =
+      resolveEdges ??
+      (this.#topologyPickConfig?.kind === 'edge' &&
+      this.#topologyPickConfig.targetFeatureId === featureId
+        ? this.#topologyPickConfig.resolveEdges
+        : undefined);
+    if (effectiveResolver === undefined) {
+      return;
+    }
+
+    void this.#ensureEdgesLoaded(featureId, effectiveResolver)
+      .then((edges) => {
+        if (this.#disposed || this.#faultyEdgeRequestToken !== token) {
+          return;
+        }
+        this.#topologyPicker.setFaultyEdges(edges, faultySet);
+        this.render();
+      })
+      .catch(() => undefined);
+  }
+
+  projectWorldToScreen(point: Vec3): WorldScreenPoint | null {
+    const rect = this.#canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return null;
+    }
+    this.#activeCamera.updateMatrixWorld();
+    this.#tmpVecA.set(point[0], point[1], point[2]);
+    this.#tmpVecA.project(this.#activeCamera);
+    if (
+      !Number.isFinite(this.#tmpVecA.x) ||
+      !Number.isFinite(this.#tmpVecA.y) ||
+      !Number.isFinite(this.#tmpVecA.z) ||
+      this.#tmpVecA.z < -1 ||
+      this.#tmpVecA.z > 1
+    ) {
+      return null;
+    }
+    const x = (this.#tmpVecA.x + 1) * 0.5 * rect.width;
+    const y = (1 - this.#tmpVecA.y) * 0.5 * rect.height;
+    return {
+      clientX: rect.left + x,
+      clientY: rect.top + y,
+    };
+  }
+
   enterSketchView(
     frame: SketchPlaneFrame,
     profileId: PrecisionProfileId,
     initialBounds2D: SketchBounds2D | null = null,
   ): void {
     this.setPlanePickMode(false, null);
+    this.#topologyPicker.root.visible = false;
     this.#cancelDampingTick();
 
     if (!this.#sketchModeActive && this.#saved3DCamera === null) {
@@ -1420,6 +1933,7 @@ export class CadViewport {
     this.#sketchControls.enabled = false;
     this.#activeCamera = this.#perspectiveCamera;
     this.#reference.setGroundGridVisible(true);
+    this.#topologyPicker.root.visible = true;
 
     if (this.#saved3DCamera !== null) {
       const saved = this.#saved3DCamera;
@@ -1614,6 +2128,10 @@ export class CadViewport {
     this.#evaluationRevision += 1;
     this.#planarFacesPromises.clear();
     this.#planarFacesByFeature.clear();
+    this.#edgesPromises.clear();
+    this.#edgesByFeature.clear();
+    this.#facesPromises.clear();
+    this.#facesByFeature.clear();
     this.#clearBodies();
     this.#clearSketches();
 
@@ -1624,6 +2142,8 @@ export class CadViewport {
         this.#addFeatureBody(feature);
       }
     }
+
+    this.#refreshTopologyPickOverlay();
 
     if (!this.#hasFramedInitially) {
       this.#hasFramedInitially = true;
@@ -1904,7 +2424,11 @@ export class CadViewport {
 
   dispose(): void {
     this.#disposed = true;
+    this.#faultyEdgeRequestToken += 1;
     this.#cancelDampingTick();
+    if (window.__sjcadProject3D === this.#project3DHelper) {
+      delete window.__sjcadProject3D;
+    }
     this.#resizeObserver.disconnect();
     this.#controls.removeEventListener('change', this.#onControlsChange);
     this.#controls.dispose();
@@ -1915,8 +2439,16 @@ export class CadViewport {
     this.#canvas.removeEventListener('pointerup', this.#onPointerUp);
     this.#canvas.removeEventListener('pointerleave', this.#onPointerLeave);
     this.#canvas.removeEventListener('webglcontextlost', this.#onContextLost);
+    this.#edgesPromises.clear();
+    this.#edgesByFeature.clear();
+    this.#facesPromises.clear();
+    this.#facesByFeature.clear();
+    this.#planarFacesPromises.clear();
+    this.#planarFacesByFeature.clear();
     this.#clearBodies();
     this.#clearSketches();
+    this.#scene.remove(this.#topologyPicker.root);
+    this.#topologyPicker.dispose();
     this.#faceHighlightMesh.geometry.dispose();
     this.#faceHighlightMesh.material.dispose();
     this.#clearPreview();
