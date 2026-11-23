@@ -2,46 +2,44 @@
 
 > Aligned strictly with [NORTH-STAR.md](../architecture/NORTH-STAR.md). Every milestone decomposes into vertical slices sized for a single bounded Gemini coding session (40–65% context, 70% hard handoff ceiling).
 
-## Completed Foundations
-- **Milestone 0 (`f8b2ef0`):** Monorepo (`packages/kernel`, `packages/app`), `occt-wasm` headless adapter, Web Worker bridge, Three.js viewport, Vitest + Playwright verification harness.
-- **Milestone 1 (`4318b88`):** Fusion 360 + SolidWorks hybrid dark workbench UI, Z-up coordinate system, ViewCube, Origin planes, multi-primitive feature tree (`Box`, `Cylinder`, `Sphere`), PropertyManager draft/preview/commit, deterministic undo/redo, single/compound STEP export.
-
----
-
-## Phase 0 — Upfront Cross-Domain Research Sprint (ACTIVE NEXT)
-Before writing Milestone 2 code, `@researcher` executes four deep-dive technical specifications so kernel precision profiles, constraint solving, NURBS/unrolling, assembly graphs, and machine interchange formats never require a rewrite.
-
-- **R1 — 2D Constraint Solver & Sketch-to-BRep Architecture** -> `docs/research/R1-sketch-solver-and-brep.md`
-  - Evaluate `solvespace` WASM vs. custom TypeScript Dogleg/Levenberg-Marquardt solver for `1e-6 mm` horology accuracy, DOF diagnostics, over/under-constrained feedback, closed-loop detection, and OCCT Wire/Face/Extrude/Revolve construction.
-  - Produces ADR `docs/decisions/005-sketch-solver.md`.
-- **R2 — Rhino-Style Surfacing, Unrolling/Flattening & Leathercraft Architecture** -> `docs/research/R2-leathercraft-and-surfacing.md`
-  - Evaluate OCCT NURBS/Loft/Sweep/Ruled surfaces + developable unrolling & double-curved mesh/NURBS flattening (LSCM/ARAP/ABF++ strain maps) + stitch-line pitch math, seam allowances, gusset topology, and 2D polygon nesting.
-  - Produces ADR `docs/decisions/006-surfacing-and-leathercraft.md`.
-- **R3 — Horology Precision, Gear Math & Industrial Assembly Architecture** -> `docs/research/R3-horology-and-assemblies.md`
-  - Specify NIHS-20-02 epicycloidal watch gear & involute gear exact B-Rep profile generation, precision profile plumbing (`horology` / `machining` / `leather`), hierarchical assembly/instance/mate graph, 3D kinematic solver, and tolerance-stack model.
-  - Produces ADR `docs/decisions/007-horology-and-assemblies.md`.
-- **R4 — Manufacturing Interchange (Laser, Plotter, STEP) & Multi-Axis CAM Architecture** -> `docs/research/R4-manufacturing-and-cam.md`
-  - Specify exact machine handoff requirements for LightBurn/RDWorks (layered kerf SVG/DXF), knife/pen plotters (DXF/SVG/HPGL/PLT), STEP AP214/AP242 + machining setup sheets (Fusion/Mastercam/FreeCAD/Vectric/SolidCAM), and Tier-2 browser 2.5D–5-axis CAM kernel & post-processor architecture (GRBL, LinuxCNC, Mach3/4, Haas, Fanuc, Siemens, Heidenhain, Ruida).
-  - Produces ADR `docs/decisions/008-manufacturing-and-cam.md`.
+## Completed Foundations & Research
+- **Milestone 0 (`f8b2ef0`):** Monorepo (`packages/kernel`, `packages/app`), `occt-wasm` headless adapter, Web Worker bridge, Three.js viewport, Vitest + Playwright verification harness (ADRs `001`, `002`).
+- **Milestone 1 (`4318b88`):** Fusion 360 + SolidWorks hybrid dark workbench UI, Z-up coordinate system, ViewCube, Origin planes, multi-primitive feature tree (`Box`, `Cylinder`, `Sphere`), PropertyManager draft/preview/commit, deterministic undo/redo, single/compound STEP export (ADR `003`).
+- **Autonomous Workflow Charter (`0e6f76a`, ADR `004`):** Immutable `NORTH-STAR.md`, `MASTER-ROADMAP.md`, zero-compaction 40–65% / 70% hard handoff ceiling, GitHub Actions CI (`.github/workflows/ci.yml`).
+- **Phase 0 — Upfront Cross-Domain Research Sprint (`c29ad7f`, merged into `main`):**
+  - `R1` (`docs/research/R1-sketch-solver-and-brep.md`) -> ADR `005` (`005-sketch-solver.md`)
+  - `R2` (`docs/research/R2-leathercraft-and-surfacing.md`) -> ADR `006` (`006-surfacing-and-leathercraft.md`)
+  - `R3` (`docs/research/R3-horology-and-assemblies.md`) -> ADR `007` (`007-horology-and-assemblies.md`)
+  - `R4` (`docs/research/R4-manufacturing-and-cam.md`) -> ADR `008` (`008-manufacturing-and-cam.md`)
+- **Infrastructure Slice — Live Visual QA, Watchable Playwright & GitHub CI (`1315abe` / `c7ef2aa`, ADR `009`) — COMPLETED:**
+  - Opt-in headed/slowMo Playwright (`SJCAD_PW_HEADED`, `SJCAD_PW_SLOWMO`, Wayland-safe `--ozone-platform-hint=auto`) + `test:e2e:watch` / `test:e2e:ui` scripts; headless `npm run verify` unchanged.
+  - `workflow_dispatch:` added to `.github/workflows/ci.yml`; 3-layer QA gate embedded in `.agents/agents/verifier.md`, `03-builder-session-template.md`, `SESSION-REPORT-TEMPLATE.md`, and `docs/handoffs/LIVE-TESTING-GUIDE.md`.
+  - Verified Layer 1 (`npm run verify` PASS), Layer 2 (live visible-cursor `browser` subagent playtest PASS on `http://127.0.0.1:4173`), Layer 3 (`gh` CLI authenticated & READY).
+- **Research Deep Dive `R5` (`d86ddf6`, `docs/research/R5-sketcher-ui-and-m3-brep-topology.md`) — COMPLETED:**
+  - Verified `occt.meshShape` `faceGroups` (`faceHash` -> `faceIndex`), `M2.3a`/`M2.3b` Sketcher SVG overlay + orthographic normal-to-sketch camera + latest-wins 60 FPS Worker drag protocol, `M3.1` `occt-wasm@5.18.1` `EvolutionData.*Indexed` persistent naming & solid modeling traps, and `M3.2` `clipper2-ts` (`1e6` cross-product overflow bound) — ready for ADR `010` before `M2.3a`.
 
 ---
 
 ## Milestone 2 — 2D Parametric Sketcher, Constraint Solver & Profile Extrusion
-1. **M2.1 — Precision Profiles & Headless Sketch/Solver Core (`packages/kernel`)**
-   - Document `PrecisionProfile` (`horology`, `machining`, `leather`) + UI display unit conversion (`mm`, `µm`, `in`).
-   - Sketch entity model (Point, Line, Circle, Arc, Rectangle, Construction flag) + Geometric & Dimensional Constraints (Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal, Concentric, Midpoint, Distance, Radius/Diameter, Angle).
-   - Headless solver with DOF count, fully/under/over-constrained status, and `1e-6 mm` convergence verified in Vitest.
-2. **M2.2 — Closed Profile Detection & Extrude / Revolve Features (`packages/kernel`)**
-   - Automatic closed-loop & inner-hole profile detection from solved 2D sketches.
-   - OCCT Wire -> Face -> `Extrude` (New/Join/Cut/Intersect, Blind/Symmetric/Through) and `Revolve` features integrated into `DocumentSession` with deterministic undo/redo and zero handle leaks.
-3. **M2.3 — Interactive 2D Sketcher Workbench UI (`packages/app`)**
-   - Activate `SKETCH` ribbon tab, plane selection (Origin planes + planar B-Rep faces), orthographic normal-to-sketch camera snap, live grid/snapping, interactive drawing tools, constraint glyphs, inline dimension editing, DOF status indicator, and Extrude/Revolve PropertyManagers.
-   - Golden Vitest + Playwright E2E verifying sketch -> constrain -> extrude -> edit dimension -> undo/redo -> STEP export.
+1. **M2.1 — Precision Profiles & Headless Sketch/Solver Core (`packages/kernel`) — COMPLETED (`be858e8` / `d0137e3`):**
+   - Document `PrecisionProfile` (`horology`, `machining`, `leather`) + UI display unit conversion (`mm`, `µm`, `in`), deterministic `SET_PRECISION_PROFILE` undo/redo, and profile-keyed B-Rep cache signatures.
+   - Sketch entity model (`point`, `line`, `circle`, 5-DOF `arc`, rectangle macro) + all 18 geometric/dimensional constraints + pure-TS Hybrid Powell Dogleg / LM solver with SVD/QR diagnostics verified to `<= 1e-6 mm` (`horology`) and `< 1e-7` analytical Jacobian accuracy.
+2. **M2.2 — Closed Profile Detection & Extrude / Revolve Features (`packages/kernel` + minimal `packages/app` union shims) — ACTIVE NOW (`feat/m2-2-profiles-and-extrude-revolve`):**
+   - Automatic DCEL half-edge closed-loop & inner-hole profile detection (`profile-extractor.ts`) from solved 2D sketches.
+   - Verified `occt-wasm` Wire -> Face -> `addHolesInFace` -> `Extrude` (`new`/`join`/`cut`/`intersect`; `blind`/`symmetric`/`through`), `Revolve`, and normalized `tessellateWithFaces` (`[triStart, triCount, faceIndex]`) integrated into `DocumentSession` with upstream dependency invalidation, multi-body boolean consumption, deterministic undo/redo, and zero handle leaks.
+   - Minimal compile-time exhaustiveness shims in `packages/app` (`dom.ts`, `state.ts`, `main.ts`) so `npm run verify` stays 100% green before M2.3a UI lands.
+3. **M2.3a — Sketcher Workbench Foundation, Plane/Face Picking & Interactive 2D Canvas (`packages/app`):**
+   - Grounded in `R5` §1 (+ ADR `010`): Worker protocol expansion (`faceGroups` zero-copy transfer, `SOLVE_SKETCH_PREVIEW` latest-wins 60 FPS coalescer, `INSPECT_PLANAR_FACES`, precision profile & display unit switching `mm` / `µm` / `in`).
+   - Activate `SKETCH` ribbon tab, Origin plane + `faceGroups` planar B-Rep face picking, dedicated `OrthographicCamera` normal-to-sketch snap (`camera.up = frame.yAxis`), pooled HTML/SVG 2D screen-space overlay, live grid/snapping, drawing tools (Line, Rectangle, Circle, Arc), constraint glyphs, live DOF status badge, blue/green/red entity coloring, and drag-to-solve.
+   - Verified via Layer 1 (`npm run verify`) + Layer 2 (`browser` subagent live visual playtest).
+4. **M2.3b — Inline Dimension Editing, Extrude/Revolve PropertyManagers & Golden E2E (`packages/app`):**
+   - Inline dimension input/editing, Extrude & Revolve PropertyManagers (profile selection, extent/direction, `new`/`join`/`cut`/`intersect` operation), and full Feature Tree / Timeline edit integration.
+   - Full golden Playwright E2E + Layer 2 live visual playtest verifying `sketch -> constrain -> extrude -> edit dimension -> undo/redo -> STEP export` with 0 console/page/WebGL errors.
 
 ## Milestone 3 — Solid Modeling Suite & Tier-1 Production Interchange (SVG / DXF / STEP)
-1. **M3.1 — Core Parametric 3D Features:** Fillet, Chamfer, Shell, Boolean (Union/Subtract/Intersect), Linear & Circular Pattern, Mirror, Datum Planes/Axes, Loft, and Sweep.
+1. **M3.1 — Core Parametric 3D Features:** Persistent topological naming (`EvolutionData.*Indexed`), Fillet, Chamfer, Shell, Boolean (Union/Subtract/Intersect), Linear & Circular Pattern, Mirror, Datum Planes/Axes, Loft, and Sweep.
 2. **M3.2 — Tier-1 Production SVG & DXF Exporters (`packages/kernel`):**
-   - 1:1 true-scale SVG and R12/R2000 DXF exporters with named operation layers (`cut`, `score`, `engrave`, `stitch`, `pen`, `knife`, `construction`), exact kerf compensation, closed-contour winding verification, and LightBurn/RDWorks/plotter validation tests.
+   - `Polygon2DKernel` (`clipper2-ts` `BSL-1.0` with centroid normalization for `1e6` scale), 1:1 true-scale SVG and R12/R2000 DXF exporters with named operation layers (`cut`, `score`, `engrave`, `stitch`, `pen`, `knife`, `construction`), exact kerf compensation, closed-contour winding verification, and LightBurn/RDWorks/plotter validation tests.
 3. **M3.3 — Enhanced STEP AP214/AP242 Export + Golden File Test Harness:**
    - Named solids, multi-body assemblies, unit metadata, manufacturing setup sheet JSON/Markdown export, and round-trip STEP re-import geometric verification in Vitest.
 

@@ -129,6 +129,9 @@ function openEditPropertyManager(featureId: FeatureId): void {
     return;
   }
   const draft = createDraftFromFeature(feature);
+  if (draft === null) {
+    return;
+  }
   const sessionKey = `edit-${feature.id}-${String(pmSessionCounter++)}`;
   updatePreviewForDraft(draft);
   setState((prev) => ({

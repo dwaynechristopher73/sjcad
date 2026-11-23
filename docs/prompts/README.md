@@ -13,7 +13,7 @@ Every session in this repository runs as a **fresh, zero-compaction Gemini sessi
          v
   [3. Builder]     --> runs docs/prompts/active-session.md on feat/<milestone>-<slice>
          |             stops at slice completion OR 70% context ceiling (never compacts)
-         |             invokes @verifier (npm run verify) & writes docs/handoffs/sessions/<report>.md
+         |             runs Layer 1/2/3 checks + @verifier & writes docs/handoffs/sessions/<report>.md
          v
   [4. PR & CI]     --> GitHub Actions verifies typecheck + Vitest + build + Playwright -> merge to main
          |
@@ -24,7 +24,9 @@ Every session in this repository runs as a **fresh, zero-compaction Gemini sessi
 - [01-researcher-master.md](./01-researcher-master.md) — Reusable Deep-Dive Researcher prompt + Phase 0 R1–R4 research briefs.
 - [02-planner-master.md](./02-planner-master.md) — Reusable Planner prompt that reviews handoffs/research and authors the next `active-session.md`.
 - [03-builder-session-template.md](./03-builder-session-template.md) — Contract template that `@planner` instantiates into `active-session.md` for every coding session.
-- [active-session.md](./active-session.md) — **Start here right now.** Always holds the single copy-ready prompt for your next fresh Gemini session.
+- [active-session.md](./active-session.md) — **Active Builder (Running now):** `feat/m2-2-profiles-and-extrude-revolve` (DCEL profiles, OCCT Wire/Face/Extrude/Revolve/Booleans, normalized `tessellateWithFaces`, `DocumentSession` dependency graph + 3 `packages/app` shims).
+- [queued-m2-2.md](./queued-m2-2.md) — Archived M2.2 draft (superseded by promoted [active-session.md](./active-session.md) which also folds in `R5` §1.1 `faceGroups` normalization).
+- [queued-research-r5.md](./queued-research-r5.md) — Completed Research Brief (`R5` landed at `docs/research/R5-sketcher-ui-and-m3-brep-topology.md`).
 
 ## Rebuilding Your OS? Resume in 3 Commands
 ```bash
