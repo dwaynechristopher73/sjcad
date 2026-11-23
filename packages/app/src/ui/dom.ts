@@ -68,6 +68,13 @@ export type IconName =
   | 'chamfer'
   | 'shell'
   | 'boolean'
+  | 'datumPlane'
+  | 'datumAxis'
+  | 'mirror'
+  | 'linearPattern'
+  | 'circularPattern'
+  | 'loft'
+  | 'sweep'
   | 'inspect'
   | 'part'
   | 'select'
@@ -172,6 +179,38 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   boolean: [
     'M4 5h10v10H4z',
     'M10 9h10v10H10z',
+  ],
+  datumPlane: [
+    'M3 10l9-5 9 5-9 5-9-5z',
+    'M12 5v14',
+  ],
+  datumAxis: [
+    'M4 20L20 4',
+    'M15 4h5v5',
+  ],
+  mirror: [
+    'M12 3v18',
+    'M4 8l5 4-5 4V8z',
+    'M20 8l-5 4 5 4V8z',
+  ],
+  linearPattern: [
+    'M4 5h5v5H4z',
+    'M10 10h5v5h-5z',
+    'M16 15h5v5h-5z',
+  ],
+  circularPattern: [
+    'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z',
+    'M12 3v3M12 18v3M3 12h3M18 12h3',
+  ],
+  loft: [
+    'M5 6h14',
+    'M7 18h10',
+    'M5 6l2 12M19 6l-2 12',
+  ],
+  sweep: [
+    'M5 18c0-8 6-12 14-12',
+    'M5 18a2 2 0 1 0 0.01 0',
+    'M19 6a2 2 0 1 0 0.01 0',
   ],
   inspect: [
     'M4 16L16 4l4 4L8 20H4v-4z',

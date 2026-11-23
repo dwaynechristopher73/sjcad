@@ -234,7 +234,7 @@ export function listUpstreamSolidFeatures(
     if (beforeFeatureId !== null && f.id === beforeFeatureId) {
       break;
     }
-    if (f.kind !== 'sketch') {
+    if (f.kind !== 'sketch' && f.kind !== 'datumPlane' && f.kind !== 'datumAxis') {
       result.push(f);
     }
   }
@@ -726,7 +726,10 @@ export function createDraftFromFeature(
       let axisChoice: RevolveAxisChoice = 'axis:sketch-y';
       if (feature.params.axis.kind === 'sketchLine') {
         axisChoice = `line:${feature.params.axis.entityId}`;
-      } else if (Math.abs(feature.params.axis.direction[0]) > Math.abs(feature.params.axis.direction[1])) {
+      } else if (
+        feature.params.axis.kind === 'explicit2D' &&
+        Math.abs(feature.params.axis.direction[0]) > Math.abs(feature.params.axis.direction[1])
+      ) {
         axisChoice = 'axis:sketch-x';
       }
       const deg = (feature.params.angleRad * 180) / Math.PI;
@@ -747,6 +750,13 @@ export function createDraftFromFeature(
     case 'chamfer':
     case 'shell':
     case 'boolean':
+    case 'datumPlane':
+    case 'datumAxis':
+    case 'mirror':
+    case 'linearPattern':
+    case 'circularPattern':
+    case 'loft':
+    case 'sweep':
       return null;
   }
 }
@@ -772,7 +782,11 @@ export function formatFeatureSummary(
         : `R${formatLength(feature.params.radius, unit)}`;
     case 'sketch': {
       const planeLabel =
-        feature.params.plane.kind === 'origin' ? feature.params.plane.plane : 'Face';
+        feature.params.plane.kind === 'origin'
+          ? feature.params.plane.plane
+          : feature.params.plane.kind === 'datumPlane'
+            ? 'Datum'
+            : 'Face';
       return `${planeLabel} (${String(feature.profiles.length)} profiles, ${String(feature.solveResult.dof)} DOF)`;
     }
     case 'extrude': {
@@ -809,6 +823,22 @@ export function formatFeatureSummary(
       return `${formatLength(feature.params.thickness, unit)} ${feature.params.direction} (${String(feature.params.facesToRemove.length)} open)`;
     case 'boolean':
       return `${feature.params.operation} (${String(feature.params.toolFeatureIds.length)} tool${feature.params.toolFeatureIds.length === 1 ? '' : 's'})`;
+    case 'datumPlane':
+      return feature.params.definition.kind;
+    case 'datumAxis':
+      return feature.params.definition.kind;
+    case 'mirror':
+      return `${feature.params.operation ?? 'new'} mirror`;
+    case 'linearPattern': {
+      const total = feature.params.count1 * (feature.params.count2 ?? 1);
+      return `${String(total)}× (${feature.params.mode})`;
+    }
+    case 'circularPattern':
+      return `${String(feature.params.count)}× ${feature.params.spacing.kind} (${feature.params.mode})`;
+    case 'loft':
+      return `${String(feature.params.sections.length)} sections${feature.params.ruled === true ? ' (ruled)' : ''}`;
+    case 'sweep':
+      return `${feature.params.mode ?? 'fixed'} · ${feature.params.spine.kind}`;
   }
 }
 

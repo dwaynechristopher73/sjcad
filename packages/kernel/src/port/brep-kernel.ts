@@ -1,4 +1,9 @@
-import type { PlanarFaceSelector, SketchPlaneFrame } from '../sketch/sketch-schema.js';
+import type {
+  PlanarFaceSelector,
+  SketchEntity,
+  SketchEntityId,
+  SketchPlaneFrame,
+} from '../sketch/sketch-schema.js';
 import type { SketchProfileRegion } from '../sketch/profile-extractor.js';
 import type {
   BRepEvolution,
@@ -167,6 +172,82 @@ export interface BooleanOpOptions {
   readonly simplifyAngularToleranceRad: number;
 }
 
+/** Point and unit curve tangent evaluated at a normalized parameter along a B-Rep edge. */
+export interface EdgePointTangent {
+  readonly point: Vec3;
+  readonly tangent: Vec3;
+}
+
+/** Axis origin and unit direction extracted from an axisymmetric B-Rep face. */
+export interface SurfaceAxisInfo {
+  readonly origin: Vec3;
+  readonly direction: Vec3;
+  readonly surfaceKind: 'cylinder' | 'cone' | 'sphere' | 'torus';
+}
+
+/** Pattern output mode: keep separate solid bodies in a compound or boolean-fuse overlapping instances. */
+export type PatternMode = 'bodies' | 'fuse';
+
+/** Single closed-profile cross-section input for multi-section B-Rep Loft. */
+export interface LoftSectionInput {
+  readonly frame: SketchPlaneFrame;
+  readonly region: SketchProfileRegion;
+}
+
+/** Options for multi-section B-Rep Loft. */
+export interface LoftOptions {
+  readonly isSolid: boolean;
+  readonly ruled: boolean;
+  readonly wireHealingToleranceMm: number;
+  readonly startVertex?: Vec3 | undefined;
+  readonly endVertex?: Vec3 | undefined;
+}
+
+/** Profile orientation mode for path Sweeps (defaults to `'fixed'` corrected Frenet per ADR 010 §5). */
+export type SweepModeKind = 'fixed' | 'frenet' | 'fixedUp' | 'parallel';
+
+/** Corner transition mode at spine vertices for path Sweeps. */
+export type SweepTransitionKind = 'transformed' | 'rightCorner' | 'roundCorner';
+
+/** Optional homothetic scaling law along a sweep spine (from 1.0 to `endFactor`). */
+export type SweepLawSpec =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'linear'; readonly endFactor: number }
+  | { readonly kind: 'sCurve'; readonly endFactor: number };
+
+/** Spine path specification for path Sweeps (either 2D sketch curves or resolved solid edges). */
+export type SweepSpineSpec =
+  | {
+      readonly kind: 'sketchEntities';
+      readonly frame: SketchPlaneFrame;
+      readonly entities: readonly SketchEntity[];
+      readonly entityIds?: readonly SketchEntityId[] | undefined;
+    }
+  | {
+      readonly kind: 'solidEdges';
+      readonly sourceShapeId: ShapeId;
+      readonly edgeIndices: readonly number[];
+    };
+
+/** Full tolerance-plumbed options for path Sweeps (R5 §2.3, ADR 010 §5). */
+export interface SweepOptions {
+  readonly mode: SweepModeKind;
+  readonly up?: Vec3 | undefined;
+  readonly transitionMode: SweepTransitionKind;
+  readonly withContact?: boolean | undefined;
+  readonly withCorrection?: boolean | undefined;
+  readonly law?: SweepLawSpec | undefined;
+  readonly wireHealingToleranceMm: number;
+  readonly tol3dMm: number;
+  readonly boundTolMm: number;
+  readonly tolAngularRad: number;
+}
+
+/** Sweep output shape paired with topological evolution and post-makeFace profile edge entity IDs. */
+export interface SweepShapeResult extends ShapeWithEvolution {
+  readonly profileEdgeEntityIds: readonly string[];
+}
+
 /** Headless B-Rep geometry kernel port owned by SJ Cad. */
 export interface BRepKernel {
   createBox(params: BoxParams): ShapeId;
@@ -241,6 +322,30 @@ export interface BRepKernel {
     thicknessMm: number,
     options: ShellOptions,
   ): ShapeWithEvolution;
+  mirrorShape(shapeId: ShapeId, planeOrigin: Vec3, planeNormal: Vec3): ShapeWithEvolution;
+  linearPatternShape(
+    shapeId: ShapeId,
+    offsets: readonly Vec3[],
+    mode: PatternMode,
+    includeSeed: boolean,
+    booleanOptions: BooleanOpOptions,
+  ): ShapeWithEvolution;
+  circularPatternShape(
+    shapeId: ShapeId,
+    axisOrigin: Vec3,
+    axisDirection: Vec3,
+    anglesRad: readonly number[],
+    mode: PatternMode,
+    includeSeed: boolean,
+    booleanOptions: BooleanOpOptions,
+  ): ShapeWithEvolution;
+  loftShape(sections: readonly LoftSectionInput[], options: LoftOptions): ShapeWithEvolution;
+  sweepShape(
+    profileFrame: SketchPlaneFrame,
+    profileRegion: SketchProfileRegion,
+    spine: SweepSpineSpec,
+    options: SweepOptions,
+  ): SweepShapeResult;
   getVolume(shapeId: ShapeId): number;
   getSurfaceArea(shapeId: ShapeId): number;
   isValidShape(shapeId: ShapeId): boolean;
@@ -248,6 +353,12 @@ export interface BRepKernel {
   getPlanarFaces(shapeId: ShapeId): readonly PlanarFaceInfo[];
   getFaceDescriptors(shapeId: ShapeId): readonly RawFaceDescriptor[];
   getEdgeDescriptors(shapeId: ShapeId): readonly RawEdgeDescriptor[];
+  evaluateEdgePointAndTangent(
+    shapeId: ShapeId,
+    edgeIndex: number,
+    normalizedParam: number,
+  ): EdgePointTangent;
+  getFaceSurfaceAxis(shapeId: ShapeId, faceIndex: number): SurfaceAxisInfo;
   resolvePlanarFaceFrame(shapeId: ShapeId, selector: PlanarFaceSelector): SketchPlaneFrame;
   tessellate(shapeId: ShapeId, options?: TessellationOptions): TessellatedMesh;
   tessellateWithFaces(shapeId: ShapeId, options?: TessellationOptions): TessellatedMeshWithFaces;

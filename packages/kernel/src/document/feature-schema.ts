@@ -7,14 +7,23 @@ import {
   type BoxParams,
   type CylinderParams,
   type FilletRadiusSpec,
+  type PatternMode,
   type ShellDirection,
   type ShellJoinType,
   type SphereParams,
   type StandaloneBooleanOp,
   type StepExportOptions,
+  type SweepLawSpec,
+  type SweepModeKind,
+  type SweepTransitionKind,
   type TessellatedMesh,
   type Vec3,
 } from '../port/brep-kernel.js';
+import type {
+  DatumAxisDefinition,
+  DatumAxisFrame,
+  DatumPlaneDefinition,
+} from '../datum/datum-geometry.js';
 import type { PrecisionProfileId } from '../precision/precision-profile.js';
 import type {
   SketchConstraint,
@@ -50,7 +59,14 @@ export type FeatureKind =
   | 'fillet'
   | 'chamfer'
   | 'shell'
-  | 'boolean';
+  | 'boolean'
+  | 'datumPlane'
+  | 'datumAxis'
+  | 'mirror'
+  | 'linearPattern'
+  | 'circularPattern'
+  | 'loft'
+  | 'sweep';
 
 /** Boolean combination mode for sketch-driven solid features. */
 export type BooleanOperationKind = 'new' | 'join' | 'cut' | 'intersect';
@@ -83,6 +99,10 @@ export type RevolveAxis =
       readonly kind: 'explicit2D';
       readonly point: Vec2;
       readonly direction: Vec2;
+    }
+  | {
+      readonly kind: 'datumAxis';
+      readonly datumFeatureId: FeatureId;
     };
 
 /** Parameters for a 2D parametric sketch feature. */
@@ -163,6 +183,103 @@ export interface BooleanFeatureParams {
   readonly baseFeatureId: FeatureId;
   readonly toolFeatureIds: readonly FeatureId[];
   readonly keepTools?: boolean | undefined;
+}
+
+/** Parameters for a zero-handle analytical Datum Plane feature. */
+export interface DatumPlaneFeatureParams {
+  readonly definition: DatumPlaneDefinition;
+}
+
+/** Parameters for a zero-handle analytical Datum Axis feature. */
+export interface DatumAxisFeatureParams {
+  readonly definition: DatumAxisDefinition;
+}
+
+/** Parameters for a Mirror feature across a planar reference. */
+export interface MirrorFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly plane: SketchPlaneRef;
+  readonly keepOriginal?: boolean | undefined;
+  readonly operation?: 'new' | 'join' | undefined;
+}
+
+/** Parameters for a 1D or 2D Linear Pattern feature. */
+export interface LinearPatternFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly direction1: Vec3;
+  readonly spacing1: number;
+  readonly count1: number;
+  readonly direction2?: Vec3 | undefined;
+  readonly spacing2?: number | undefined;
+  readonly count2?: number | undefined;
+  readonly mode: PatternMode;
+  readonly includeSeed?: boolean | undefined;
+}
+
+/** Unambiguous angular spacing contract for Circular Patterns (locked against M3.1 Test #1). */
+export type CircularPatternSpacing =
+  | { readonly kind: 'equalFullCircle' }
+  | { readonly kind: 'totalSpan'; readonly totalAngleRad: number }
+  | { readonly kind: 'stepAngle'; readonly stepAngleRad: number };
+
+/** Axis reference for Circular Patterns. */
+export type PatternAxisRef =
+  | { readonly kind: 'datumAxis'; readonly datumFeatureId: FeatureId }
+  | { readonly kind: 'explicit3D'; readonly origin: Vec3; readonly direction: Vec3 };
+
+/** Parameters for a Circular Pattern feature around a Datum Axis or explicit 3D axis. */
+export interface CircularPatternFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly axis: PatternAxisRef;
+  readonly count: number;
+  readonly spacing: CircularPatternSpacing;
+  readonly mode: PatternMode;
+  readonly includeSeed?: boolean | undefined;
+}
+
+/** Section profile reference for multi-section Loft features. */
+export interface LoftSectionRef {
+  readonly sketchFeatureId: FeatureId;
+  readonly profileId?: SketchProfileId | undefined;
+}
+
+/** Parameters for a multi-section Loft feature. */
+export interface LoftFeatureParams {
+  readonly sections: readonly LoftSectionRef[];
+  readonly isSolid?: boolean | undefined;
+  readonly ruled?: boolean | undefined;
+  readonly startVertex?: Vec3 | undefined;
+  readonly endVertex?: Vec3 | undefined;
+  readonly operation?: BooleanOperationKind | undefined;
+  readonly targetFeatureIds?: readonly FeatureId[] | undefined;
+}
+
+/** Spine path reference for Sweep features. */
+export type SweepSpineRef =
+  | {
+      readonly kind: 'sketchEntities';
+      readonly sketchFeatureId: FeatureId;
+      readonly entityIds?: readonly SketchEntityId[] | undefined;
+    }
+  | {
+      readonly kind: 'solidEdges';
+      readonly sourceFeatureId: FeatureId;
+      readonly edges: readonly TopoEdgeSelector[];
+    };
+
+/** Parameters for a path Sweep feature. */
+export interface SweepFeatureParams {
+  readonly profileSketchFeatureId: FeatureId;
+  readonly profileId?: SketchProfileId | undefined;
+  readonly spine: SweepSpineRef;
+  readonly mode?: SweepModeKind | undefined;
+  readonly up?: Vec3 | undefined;
+  readonly transitionMode?: SweepTransitionKind | undefined;
+  readonly withContact?: boolean | undefined;
+  readonly withCorrection?: boolean | undefined;
+  readonly law?: SweepLawSpec | undefined;
+  readonly operation?: BooleanOperationKind | undefined;
+  readonly targetFeatureIds?: readonly FeatureId[] | undefined;
 }
 
 /** Normalized box parameters with explicit finite origin. */
@@ -262,6 +379,55 @@ export type FeatureNode =
       readonly kind: 'boolean';
       readonly params: BooleanFeatureParams;
       readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'datumPlane';
+      readonly params: DatumPlaneFeatureParams;
+      readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'datumAxis';
+      readonly params: DatumAxisFeatureParams;
+      readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'mirror';
+      readonly params: MirrorFeatureParams;
+      readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'linearPattern';
+      readonly params: LinearPatternFeatureParams;
+      readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'circularPattern';
+      readonly params: CircularPatternFeatureParams;
+      readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'loft';
+      readonly params: LoftFeatureParams;
+      readonly visible: boolean;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'sweep';
+      readonly params: SweepFeatureParams;
+      readonly visible: boolean;
     };
 
 /** Input payload for adding a new parametric feature. */
@@ -325,6 +491,48 @@ export type FeatureInput =
       readonly name?: string | undefined;
       readonly params: BooleanFeatureParams;
       readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'datumPlane';
+      readonly name?: string | undefined;
+      readonly params: DatumPlaneFeatureParams;
+      readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'datumAxis';
+      readonly name?: string | undefined;
+      readonly params: DatumAxisFeatureParams;
+      readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'mirror';
+      readonly name?: string | undefined;
+      readonly params: MirrorFeatureParams;
+      readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'linearPattern';
+      readonly name?: string | undefined;
+      readonly params: LinearPatternFeatureParams;
+      readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'circularPattern';
+      readonly name?: string | undefined;
+      readonly params: CircularPatternFeatureParams;
+      readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'loft';
+      readonly name?: string | undefined;
+      readonly params: LoftFeatureParams;
+      readonly visible?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'sweep';
+      readonly name?: string | undefined;
+      readonly params: SweepFeatureParams;
+      readonly visible?: boolean | undefined;
     };
 
 /** Patch payload for updating an existing parametric feature. */
@@ -378,6 +586,41 @@ export type FeatureUpdatePatch =
       readonly kind: 'boolean';
       readonly name?: string | undefined;
       readonly params: BooleanFeatureParams;
+    }
+  | {
+      readonly kind: 'datumPlane';
+      readonly name?: string | undefined;
+      readonly params: DatumPlaneFeatureParams;
+    }
+  | {
+      readonly kind: 'datumAxis';
+      readonly name?: string | undefined;
+      readonly params: DatumAxisFeatureParams;
+    }
+  | {
+      readonly kind: 'mirror';
+      readonly name?: string | undefined;
+      readonly params: MirrorFeatureParams;
+    }
+  | {
+      readonly kind: 'linearPattern';
+      readonly name?: string | undefined;
+      readonly params: LinearPatternFeatureParams;
+    }
+  | {
+      readonly kind: 'circularPattern';
+      readonly name?: string | undefined;
+      readonly params: CircularPatternFeatureParams;
+    }
+  | {
+      readonly kind: 'loft';
+      readonly name?: string | undefined;
+      readonly params: LoftFeatureParams;
+    }
+  | {
+      readonly kind: 'sweep';
+      readonly name?: string | undefined;
+      readonly params: SweepFeatureParams;
     };
 
 /** Per-kind monotonic naming counters stored inside DocumentState for deterministic undo/redo. */
@@ -392,6 +635,13 @@ export interface KindSequenceCounters {
   readonly chamfer: number;
   readonly shell: number;
   readonly boolean: number;
+  readonly datumPlane: number;
+  readonly datumAxis: number;
+  readonly mirror: number;
+  readonly linearPattern: number;
+  readonly circularPattern: number;
+  readonly loft: number;
+  readonly sweep: number;
 }
 
 /** Immutable serializable document state for the parametric feature tree. */
@@ -553,6 +803,92 @@ export type EvaluatedFeature =
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'datumPlane';
+      readonly params: DatumPlaneFeatureParams;
+      readonly visible: boolean;
+      readonly frame: SketchPlaneFrame;
+      readonly volume: 0;
+      readonly boundingBox: null;
+      readonly mesh: null;
+      readonly vertexCount: 0;
+      readonly triangleCount: 0;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'datumAxis';
+      readonly params: DatumAxisFeatureParams;
+      readonly visible: boolean;
+      readonly axis: DatumAxisFrame;
+      readonly volume: 0;
+      readonly boundingBox: null;
+      readonly mesh: null;
+      readonly vertexCount: 0;
+      readonly triangleCount: 0;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'mirror';
+      readonly params: MirrorFeatureParams;
+      readonly visible: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'linearPattern';
+      readonly params: LinearPatternFeatureParams;
+      readonly visible: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'circularPattern';
+      readonly params: CircularPatternFeatureParams;
+      readonly visible: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'loft';
+      readonly params: LoftFeatureParams;
+      readonly visible: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'sweep';
+      readonly params: SweepFeatureParams;
+      readonly visible: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
     };
 
 /** Evaluated B-Rep and tessellation snapshot returned to callers and Workers. */
@@ -675,6 +1011,16 @@ function clonePlaneRef(plane: SketchPlaneRef): SketchPlaneRef {
       ...(plane.offset !== undefined ? { offset: plane.offset } : {}),
     };
   }
+  if (plane.kind === 'datumPlane') {
+    if (plane.datumFeatureId.trim().length === 0) {
+      throw new RangeError('Datum plane reference requires a non-empty datumFeatureId');
+    }
+    return {
+      kind: 'datumPlane',
+      datumFeatureId: plane.datumFeatureId,
+      ...(plane.offset !== undefined ? { offset: plane.offset } : {}),
+    };
+  }
   if (plane.sourceFeatureId.trim().length === 0) {
     throw new RangeError('Planar face sketch reference requires a non-empty sourceFeatureId');
   }
@@ -767,6 +1113,12 @@ function cloneRevolveAxis(axis: RevolveAxis): RevolveAxis {
       throw new RangeError('Revolve sketchLine axis requires a non-empty entityId');
     }
     return { kind: 'sketchLine', entityId: axis.entityId };
+  }
+  if (axis.kind === 'datumAxis') {
+    if (axis.datumFeatureId.trim().length === 0) {
+      throw new RangeError('Revolve datumAxis requires a non-empty datumFeatureId');
+    }
+    return { kind: 'datumAxis', datumFeatureId: axis.datumFeatureId };
   }
   validateVec2('axis.point', axis.point);
   validateVec2('axis.direction', axis.direction);
@@ -1007,6 +1359,386 @@ export function normalizeBooleanParams(params: BooleanFeatureParams): BooleanFea
   };
 }
 
+function assertNonZeroVec3(label: string, v: Vec3): Vec3 {
+  validateVec3(label, v);
+  if (Math.hypot(v[0], v[1], v[2]) <= 1e-12) {
+    throw new RangeError(`${label} must have non-zero length`);
+  }
+  return cloneVec3(v);
+}
+
+export function normalizeDatumPlaneParams(
+  params: DatumPlaneFeatureParams,
+): DatumPlaneFeatureParams {
+  const def = params.definition;
+  switch (def.kind) {
+    case 'offsetFromPlane': {
+      if (!Number.isFinite(def.offset)) {
+        throw new RangeError(
+          `DatumPlane offset must be a finite number, received ${String(def.offset)}`,
+        );
+      }
+      return {
+        definition: {
+          kind: 'offsetFromPlane',
+          basePlane: clonePlaneRef(def.basePlane),
+          offset: def.offset,
+          ...(def.flipNormal !== undefined ? { flipNormal: def.flipNormal } : {}),
+        },
+      };
+    }
+    case 'throughThreePoints': {
+      validateVec3('datumPlane.p1', def.p1);
+      validateVec3('datumPlane.p2', def.p2);
+      validateVec3('datumPlane.p3', def.p3);
+      return {
+        definition: {
+          kind: 'throughThreePoints',
+          p1: cloneVec3(def.p1),
+          p2: cloneVec3(def.p2),
+          p3: cloneVec3(def.p3),
+        },
+      };
+    }
+    case 'normalToEdgeAtParam': {
+      if (def.sourceFeatureId.trim().length === 0) {
+        throw new RangeError('DatumPlane normalToEdgeAtParam requires a non-empty sourceFeatureId');
+      }
+      if (
+        !Number.isFinite(def.normalizedParam) ||
+        def.normalizedParam < 0 ||
+        def.normalizedParam > 1
+      ) {
+        throw new RangeError(
+          `DatumPlane normalizedParam must lie in [0, 1], received ${String(def.normalizedParam)}`,
+        );
+      }
+      return {
+        definition: {
+          kind: 'normalToEdgeAtParam',
+          sourceFeatureId: def.sourceFeatureId,
+          edge: cloneTopoEdgeSelector(def.edge),
+          normalizedParam: def.normalizedParam,
+        },
+      };
+    }
+    case 'midPlane': {
+      return {
+        definition: {
+          kind: 'midPlane',
+          planeA: clonePlaneRef(def.planeA),
+          planeB: clonePlaneRef(def.planeB),
+        },
+      };
+    }
+  }
+}
+
+export function normalizeDatumAxisParams(
+  params: DatumAxisFeatureParams,
+): DatumAxisFeatureParams {
+  const def = params.definition;
+  switch (def.kind) {
+    case 'twoPoints': {
+      validateVec3('datumAxis.start', def.start);
+      validateVec3('datumAxis.end', def.end);
+      if (
+        Math.hypot(
+          def.end[0] - def.start[0],
+          def.end[1] - def.start[1],
+          def.end[2] - def.start[2],
+        ) <= 1e-12
+      ) {
+        throw new RangeError('DatumAxis twoPoints requires two distinct points');
+      }
+      return {
+        definition: {
+          kind: 'twoPoints',
+          start: cloneVec3(def.start),
+          end: cloneVec3(def.end),
+        },
+      };
+    }
+    case 'cylinderFaceAxis': {
+      if (def.sourceFeatureId.trim().length === 0) {
+        throw new RangeError('DatumAxis cylinderFaceAxis requires a non-empty sourceFeatureId');
+      }
+      return {
+        definition: {
+          kind: 'cylinderFaceAxis',
+          sourceFeatureId: def.sourceFeatureId,
+          face: cloneTopoFaceSelector(def.face),
+        },
+      };
+    }
+    case 'planeIntersection': {
+      return {
+        definition: {
+          kind: 'planeIntersection',
+          planeA: clonePlaneRef(def.planeA),
+          planeB: clonePlaneRef(def.planeB),
+        },
+      };
+    }
+  }
+}
+
+export function normalizeMirrorParams(params: MirrorFeatureParams): MirrorFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('Mirror requires a non-empty targetFeatureId');
+  }
+  return {
+    targetFeatureId: params.targetFeatureId,
+    plane: clonePlaneRef(params.plane),
+    ...(params.keepOriginal !== undefined ? { keepOriginal: params.keepOriginal } : {}),
+    ...(params.operation !== undefined ? { operation: params.operation } : {}),
+  };
+}
+
+export function normalizeLinearPatternParams(
+  params: LinearPatternFeatureParams,
+): LinearPatternFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('LinearPattern requires a non-empty targetFeatureId');
+  }
+  const direction1 = assertNonZeroVec3('linearPattern.direction1', params.direction1);
+  if (!Number.isFinite(params.spacing1) || params.spacing1 <= 0) {
+    throw new RangeError(
+      `LinearPattern spacing1 must be a positive finite number, received ${String(params.spacing1)}`,
+    );
+  }
+  if (!Number.isInteger(params.count1) || params.count1 < 1) {
+    throw new RangeError(
+      `LinearPattern count1 must be an integer >= 1, received ${String(params.count1)}`,
+    );
+  }
+
+  const count2 = params.count2 ?? 1;
+  if (!Number.isInteger(count2) || count2 < 1) {
+    throw new RangeError(
+      `LinearPattern count2 must be an integer >= 1, received ${String(params.count2)}`,
+    );
+  }
+  const totalInstances = params.count1 * count2;
+  if (totalInstances < 2 || totalInstances > 200) {
+    throw new RangeError(
+      `LinearPattern total instance count (count1 * count2) must be in [2, 200], received ${String(totalInstances)}`,
+    );
+  }
+
+  let direction2: Vec3 | undefined;
+  let spacing2: number | undefined;
+  if (count2 > 1 || params.direction2 !== undefined || params.spacing2 !== undefined) {
+    if (count2 > 1) {
+      if (params.direction2 === undefined) {
+        throw new RangeError('LinearPattern requires direction2 when count2 > 1');
+      }
+      direction2 = assertNonZeroVec3('linearPattern.direction2', params.direction2);
+      if (params.spacing2 === undefined || !Number.isFinite(params.spacing2) || params.spacing2 <= 0) {
+        throw new RangeError(
+          `LinearPattern spacing2 must be a positive finite number when count2 > 1, received ${String(params.spacing2)}`,
+        );
+      }
+      spacing2 = params.spacing2;
+    } else {
+      if (params.direction2 !== undefined) {
+        direction2 = assertNonZeroVec3('linearPattern.direction2', params.direction2);
+      }
+      if (params.spacing2 !== undefined) {
+        if (!Number.isFinite(params.spacing2) || params.spacing2 <= 0) {
+          throw new RangeError(
+            `LinearPattern spacing2 must be a positive finite number, received ${String(params.spacing2)}`,
+          );
+        }
+        spacing2 = params.spacing2;
+      }
+    }
+  }
+
+  return {
+    targetFeatureId: params.targetFeatureId,
+    direction1,
+    spacing1: params.spacing1,
+    count1: params.count1,
+    ...(direction2 !== undefined ? { direction2 } : {}),
+    ...(spacing2 !== undefined ? { spacing2 } : {}),
+    ...(params.count2 !== undefined ? { count2: params.count2 } : {}),
+    mode: params.mode,
+    ...(params.includeSeed !== undefined ? { includeSeed: params.includeSeed } : {}),
+  };
+}
+
+function clonePatternAxisRef(axis: PatternAxisRef): PatternAxisRef {
+  if (axis.kind === 'datumAxis') {
+    if (axis.datumFeatureId.trim().length === 0) {
+      throw new RangeError('CircularPattern datumAxis requires a non-empty datumFeatureId');
+    }
+    return { kind: 'datumAxis', datumFeatureId: axis.datumFeatureId };
+  }
+  validateVec3('circularPattern.axis.origin', axis.origin);
+  return {
+    kind: 'explicit3D',
+    origin: cloneVec3(axis.origin),
+    direction: assertNonZeroVec3('circularPattern.axis.direction', axis.direction),
+  };
+}
+
+function cloneCircularSpacing(spacing: CircularPatternSpacing): CircularPatternSpacing {
+  switch (spacing.kind) {
+    case 'equalFullCircle':
+      return { kind: 'equalFullCircle' };
+    case 'totalSpan':
+      if (!Number.isFinite(spacing.totalAngleRad) || Math.abs(spacing.totalAngleRad) <= 1e-12) {
+        throw new RangeError(
+          `CircularPattern totalAngleRad must be a non-zero finite number, received ${String(spacing.totalAngleRad)}`,
+        );
+      }
+      return { kind: 'totalSpan', totalAngleRad: spacing.totalAngleRad };
+    case 'stepAngle':
+      if (!Number.isFinite(spacing.stepAngleRad) || Math.abs(spacing.stepAngleRad) <= 1e-12) {
+        throw new RangeError(
+          `CircularPattern stepAngleRad must be a non-zero finite number, received ${String(spacing.stepAngleRad)}`,
+        );
+      }
+      return { kind: 'stepAngle', stepAngleRad: spacing.stepAngleRad };
+  }
+}
+
+export function normalizeCircularPatternParams(
+  params: CircularPatternFeatureParams,
+): CircularPatternFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('CircularPattern requires a non-empty targetFeatureId');
+  }
+  if (!Number.isInteger(params.count) || params.count < 2 || params.count > 200) {
+    throw new RangeError(
+      `CircularPattern count must be an integer in [2, 200], received ${String(params.count)}`,
+    );
+  }
+  return {
+    targetFeatureId: params.targetFeatureId,
+    axis: clonePatternAxisRef(params.axis),
+    count: params.count,
+    spacing: cloneCircularSpacing(params.spacing),
+    mode: params.mode,
+    ...(params.includeSeed !== undefined ? { includeSeed: params.includeSeed } : {}),
+  };
+}
+
+export function normalizeLoftParams(params: LoftFeatureParams): LoftFeatureParams {
+  const hasApex = params.startVertex !== undefined || params.endVertex !== undefined;
+  const minSections = hasApex ? 1 : 2;
+  if (params.sections.length < minSections) {
+    throw new RangeError(
+      hasApex
+        ? 'Loft requires at least 1 section when startVertex or endVertex is specified'
+        : 'Loft requires at least 2 sections',
+    );
+  }
+  const sections: LoftSectionRef[] = params.sections.map((sec, idx) => {
+    if (sec.sketchFeatureId.trim().length === 0) {
+      throw new RangeError(`Loft sections[${String(idx)}] requires a non-empty sketchFeatureId`);
+    }
+    return {
+      sketchFeatureId: sec.sketchFeatureId,
+      ...(sec.profileId !== undefined ? { profileId: sec.profileId } : {}),
+    };
+  });
+
+  if (params.startVertex !== undefined) {
+    validateVec3('loft.startVertex', params.startVertex);
+  }
+  if (params.endVertex !== undefined) {
+    validateVec3('loft.endVertex', params.endVertex);
+  }
+
+  const operation = params.operation ?? 'new';
+  const targetFeatureIds =
+    params.targetFeatureIds !== undefined ? [...params.targetFeatureIds] : undefined;
+  if (operation !== 'new' && (targetFeatureIds === undefined || targetFeatureIds.length === 0)) {
+    throw new RangeError(
+      `Loft boolean operation "${operation}" requires at least one targetFeatureId`,
+    );
+  }
+
+  return {
+    sections,
+    ...(params.isSolid !== undefined ? { isSolid: params.isSolid } : {}),
+    ...(params.ruled !== undefined ? { ruled: params.ruled } : {}),
+    ...(params.startVertex !== undefined ? { startVertex: cloneVec3(params.startVertex) } : {}),
+    ...(params.endVertex !== undefined ? { endVertex: cloneVec3(params.endVertex) } : {}),
+    ...(params.operation !== undefined ? { operation: params.operation } : {}),
+    ...(targetFeatureIds !== undefined ? { targetFeatureIds } : {}),
+  };
+}
+
+function cloneSweepSpineRef(spine: SweepSpineRef): SweepSpineRef {
+  if (spine.kind === 'sketchEntities') {
+    if (spine.sketchFeatureId.trim().length === 0) {
+      throw new RangeError('Sweep sketchEntities spine requires a non-empty sketchFeatureId');
+    }
+    return {
+      kind: 'sketchEntities',
+      sketchFeatureId: spine.sketchFeatureId,
+      ...(spine.entityIds !== undefined ? { entityIds: [...spine.entityIds] } : {}),
+    };
+  }
+  if (spine.sourceFeatureId.trim().length === 0) {
+    throw new RangeError('Sweep solidEdges spine requires a non-empty sourceFeatureId');
+  }
+  if (spine.edges.length === 0) {
+    throw new RangeError('Sweep solidEdges spine requires at least one edge selector');
+  }
+  return {
+    kind: 'solidEdges',
+    sourceFeatureId: spine.sourceFeatureId,
+    edges: spine.edges.map(cloneTopoEdgeSelector),
+  };
+}
+
+function cloneSweepLaw(law: SweepLawSpec): SweepLawSpec {
+  if (law.kind === 'none') {
+    return { kind: 'none' };
+  }
+  if (!Number.isFinite(law.endFactor) || law.endFactor <= 0) {
+    throw new RangeError(
+      `Sweep law endFactor must be a positive finite number, received ${String(law.endFactor)}`,
+    );
+  }
+  return { kind: law.kind, endFactor: law.endFactor };
+}
+
+export function normalizeSweepParams(params: SweepFeatureParams): SweepFeatureParams {
+  if (params.profileSketchFeatureId.trim().length === 0) {
+    throw new RangeError('Sweep requires a non-empty profileSketchFeatureId');
+  }
+  const spine = cloneSweepSpineRef(params.spine);
+  const up = params.up !== undefined ? assertNonZeroVec3('sweep.up', params.up) : undefined;
+  const law = params.law !== undefined ? cloneSweepLaw(params.law) : undefined;
+  const operation = params.operation ?? 'new';
+  const targetFeatureIds =
+    params.targetFeatureIds !== undefined ? [...params.targetFeatureIds] : undefined;
+  if (operation !== 'new' && (targetFeatureIds === undefined || targetFeatureIds.length === 0)) {
+    throw new RangeError(
+      `Sweep boolean operation "${operation}" requires at least one targetFeatureId`,
+    );
+  }
+
+  return {
+    profileSketchFeatureId: params.profileSketchFeatureId,
+    ...(params.profileId !== undefined ? { profileId: params.profileId } : {}),
+    spine,
+    ...(params.mode !== undefined ? { mode: params.mode } : {}),
+    ...(up !== undefined ? { up } : {}),
+    ...(params.transitionMode !== undefined ? { transitionMode: params.transitionMode } : {}),
+    ...(params.withContact !== undefined ? { withContact: params.withContact } : {}),
+    ...(params.withCorrection !== undefined ? { withCorrection: params.withCorrection } : {}),
+    ...(law !== undefined ? { law } : {}),
+    ...(params.operation !== undefined ? { operation: params.operation } : {}),
+    ...(targetFeatureIds !== undefined ? { targetFeatureIds } : {}),
+  };
+}
+
 export function cloneFeatureNode(node: FeatureNode): FeatureNode {
   switch (node.kind) {
     case 'box':
@@ -1101,6 +1833,62 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         params: normalizeBooleanParams(node.params),
         visible: node.visible,
       };
+    case 'datumPlane':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'datumPlane',
+        params: normalizeDatumPlaneParams(node.params),
+        visible: node.visible,
+      };
+    case 'datumAxis':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'datumAxis',
+        params: normalizeDatumAxisParams(node.params),
+        visible: node.visible,
+      };
+    case 'mirror':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'mirror',
+        params: normalizeMirrorParams(node.params),
+        visible: node.visible,
+      };
+    case 'linearPattern':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'linearPattern',
+        params: normalizeLinearPatternParams(node.params),
+        visible: node.visible,
+      };
+    case 'circularPattern':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'circularPattern',
+        params: normalizeCircularPatternParams(node.params),
+        visible: node.visible,
+      };
+    case 'loft':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'loft',
+        params: normalizeLoftParams(node.params),
+        visible: node.visible,
+      };
+    case 'sweep':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'sweep',
+        params: normalizeSweepParams(node.params),
+        visible: node.visible,
+      };
   }
 }
 
@@ -1121,6 +1909,13 @@ export function cloneDocumentState(state: DocumentState): DocumentState {
       chamfer: state.nextKindSequence.chamfer,
       shell: state.nextKindSequence.shell,
       boolean: state.nextKindSequence.boolean,
+      datumPlane: state.nextKindSequence.datumPlane,
+      datumAxis: state.nextKindSequence.datumAxis,
+      mirror: state.nextKindSequence.mirror,
+      linearPattern: state.nextKindSequence.linearPattern,
+      circularPattern: state.nextKindSequence.circularPattern,
+      loft: state.nextKindSequence.loft,
+      sweep: state.nextKindSequence.sweep,
     },
   };
 }
@@ -1147,6 +1942,20 @@ export function defaultFeatureName(kind: FeatureKind, index: number): string {
       return `Shell ${String(index)}`;
     case 'boolean':
       return `Boolean ${String(index)}`;
+    case 'datumPlane':
+      return `Datum Plane ${String(index)}`;
+    case 'datumAxis':
+      return `Datum Axis ${String(index)}`;
+    case 'mirror':
+      return `Mirror ${String(index)}`;
+    case 'linearPattern':
+      return `Linear Pattern ${String(index)}`;
+    case 'circularPattern':
+      return `Circular Pattern ${String(index)}`;
+    case 'loft':
+      return `Loft ${String(index)}`;
+    case 'sweep':
+      return `Sweep ${String(index)}`;
   }
 }
 
@@ -1172,6 +1981,20 @@ export function getFeatureSignature(node: FeatureNode): string {
       return `shell:${JSON.stringify(node.params)}`;
     case 'boolean':
       return `boolean:${JSON.stringify(node.params)}`;
+    case 'datumPlane':
+      return `datumPlane:${JSON.stringify(node.params)}`;
+    case 'datumAxis':
+      return `datumAxis:${JSON.stringify(node.params)}`;
+    case 'mirror':
+      return `mirror:${JSON.stringify(node.params)}`;
+    case 'linearPattern':
+      return `linearPattern:${JSON.stringify(node.params)}`;
+    case 'circularPattern':
+      return `circularPattern:${JSON.stringify(node.params)}`;
+    case 'loft':
+      return `loft:${JSON.stringify(node.params)}`;
+    case 'sweep':
+      return `sweep:${JSON.stringify(node.params)}`;
   }
 }
 
