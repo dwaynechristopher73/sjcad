@@ -7,14 +7,18 @@ export type Vec2 = readonly [number, number];
 /** Canonical Z-up origin reference planes aligned with ADR 003 / ADR 005. */
 export type OriginPlaneId = 'XY' | 'XZ' | 'YZ';
 
-/** Stable geometric face selector until full M3 EvolutionData topological naming lands. */
+/** Stable persistent topological + geometric face selector (structurally compatible with TopoFaceSelector). */
 export interface PlanarFaceSelector {
+  /** Primary persistent EvolutionData tag (M3.1+). */
+  readonly topoTag?: string | undefined;
   /** 0-based index in TopExp::MapShapes("face") order at authoring time. */
   readonly faceIndex: number;
   /** Outward unit normal hint in world Z-up coordinates for resilient re-matching. */
   readonly normalHint: Vec3;
   /** Face surface center-of-mass hint in world Z-up coordinates. */
   readonly centroidHint: Vec3;
+  /** Optional surface area hint in mm² for tie-breaking. */
+  readonly areaHint?: number | undefined;
 }
 
 /** Serializable reference to the 2D sketch support plane. */

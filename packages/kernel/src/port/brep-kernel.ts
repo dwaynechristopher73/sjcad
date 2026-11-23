@@ -1,5 +1,10 @@
 import type { PlanarFaceSelector, SketchPlaneFrame } from '../sketch/sketch-schema.js';
 import type { SketchProfileRegion } from '../sketch/profile-extractor.js';
+import type {
+  BRepEvolution,
+  RawEdgeDescriptor,
+  RawFaceDescriptor,
+} from '../topology/topology-naming.js';
 
 declare const ShapeIdBrand: unique symbol;
 
@@ -88,6 +93,80 @@ export interface StepExportOptions {
   readonly schema?: StepSchema | undefined;
 }
 
+/** Output shape paired with its collision-free topological evolution record. */
+export interface ShapeWithEvolution {
+  readonly shapeId: ShapeId;
+  readonly evolution: BRepEvolution;
+}
+
+/** Planar profile face paired with post-makeFace edge-index -> SketchEntityId mapping. */
+export interface ProfileFaceWithEdges {
+  readonly shapeId: ShapeId;
+  /** 0-based TopExp::MapShapes("edge") position -> originating SketchEntityId. */
+  readonly edgeEntityIds: readonly string[];
+}
+
+/** Constant or linear variable fillet radius along an edge. */
+export type FilletRadiusSpec =
+  | number
+  | {
+      readonly start: number;
+      readonly end: number;
+    };
+
+/** Per-edge fillet request against canonical 0-based edgeIndex. */
+export interface FilletEdgeSpec {
+  readonly edgeIndex: number;
+  readonly radius: FilletRadiusSpec;
+}
+
+/** Per-edge chamfer request against canonical 0-based edgeIndex. */
+export type ChamferEdgeSpec =
+  | {
+      readonly kind: 'symmetric';
+      readonly edgeIndex: number;
+      readonly distance: number;
+    }
+  | {
+      readonly kind: 'twoDistance';
+      readonly edgeIndex: number;
+      readonly distance1: number;
+      readonly distance2: number;
+      readonly referenceFaceIndex?: number | undefined;
+    }
+  | {
+      readonly kind: 'distanceAngle';
+      readonly edgeIndex: number;
+      readonly distance: number;
+      /** Angle in canonical SJ Cad radians, strictly in (0, π/2). */
+      readonly angleRad: number;
+      readonly referenceFaceIndex?: number | undefined;
+    };
+
+/** Supported 3D shell offset corner join modes (JoinType.Tangent excluded per OCCT 3D constraint). */
+export type ShellJoinType = 'arc' | 'intersection';
+
+/** Shell wall offset direction relative to the input solid boundary. */
+export type ShellDirection = 'inward' | 'outward';
+
+/** Options for 3D solid shelling. */
+export interface ShellOptions {
+  readonly direction: ShellDirection;
+  readonly toleranceMm: number;
+  readonly joinType?: ShellJoinType | undefined;
+  readonly booleanFuzzyToleranceMm?: number | undefined;
+  readonly simplifyAngularToleranceRad?: number | undefined;
+}
+
+/** Standalone boolean operation kind. */
+export type StandaloneBooleanOp = 'union' | 'subtract' | 'intersect';
+
+/** Options for history-tracked boolean operations. */
+export interface BooleanOpOptions {
+  readonly fuzzyToleranceMm: number;
+  readonly simplifyAngularToleranceRad: number;
+}
+
 /** Headless B-Rep geometry kernel port owned by SJ Cad. */
 export interface BRepKernel {
   createBox(params: BoxParams): ShapeId;
@@ -99,13 +178,25 @@ export interface BRepKernel {
     region: SketchProfileRegion,
     toleranceMm: number,
   ): ShapeId;
+  createPlanarFaceFromProfileWithEdges(
+    frame: SketchPlaneFrame,
+    region: SketchProfileRegion,
+    toleranceMm: number,
+  ): ProfileFaceWithEdges;
   extrudeShape(shapeId: ShapeId, vector: Vec3): ShapeId;
+  extrudeShapeWithHistory(shapeId: ShapeId, vector: Vec3): ShapeWithEvolution;
   revolveShape(
     shapeId: ShapeId,
     axisPoint: Vec3,
     axisDirection: Vec3,
     angleRad: number,
   ): ShapeId;
+  revolveShapeWithHistory(
+    shapeId: ShapeId,
+    axisPoint: Vec3,
+    axisDirection: Vec3,
+    angleRad: number,
+  ): ShapeWithEvolution;
   translateShape(shapeId: ShapeId, offset: Vec3): ShapeId;
   rotateShape(
     shapeId: ShapeId,
@@ -128,11 +219,35 @@ export interface BRepKernel {
     toolIds: readonly ShapeId[],
     fuzzyToleranceMm: number,
   ): ShapeId;
+  booleanOpWithHistory(
+    op: StandaloneBooleanOp,
+    baseId: ShapeId,
+    toolIds: readonly ShapeId[],
+    options: BooleanOpOptions,
+  ): ShapeWithEvolution;
+  filletShape(
+    shapeId: ShapeId,
+    edges: readonly FilletEdgeSpec[],
+    minFeatureSizeMm: number,
+  ): ShapeWithEvolution;
+  chamferShape(
+    shapeId: ShapeId,
+    edges: readonly ChamferEdgeSpec[],
+    minFeatureSizeMm: number,
+  ): ShapeWithEvolution;
+  shellShape(
+    shapeId: ShapeId,
+    removeFaceIndices: readonly number[],
+    thicknessMm: number,
+    options: ShellOptions,
+  ): ShapeWithEvolution;
   getVolume(shapeId: ShapeId): number;
   getSurfaceArea(shapeId: ShapeId): number;
   isValidShape(shapeId: ShapeId): boolean;
   getBoundingBox(shapeId: ShapeId): BoundingBox;
   getPlanarFaces(shapeId: ShapeId): readonly PlanarFaceInfo[];
+  getFaceDescriptors(shapeId: ShapeId): readonly RawFaceDescriptor[];
+  getEdgeDescriptors(shapeId: ShapeId): readonly RawEdgeDescriptor[];
   resolvePlanarFaceFrame(shapeId: ShapeId, selector: PlanarFaceSelector): SketchPlaneFrame;
   tessellate(shapeId: ShapeId, options?: TessellationOptions): TessellatedMesh;
   tessellateWithFaces(shapeId: ShapeId, options?: TessellationOptions): TessellatedMeshWithFaces;
