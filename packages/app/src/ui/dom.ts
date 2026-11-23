@@ -73,7 +73,8 @@ export type IconName =
   | 'arc'
   | 'point'
   | 'construction'
-  | 'normal-to';
+  | 'normal-to'
+  | 'dimension';
 
 const ICON_PATHS: Record<IconName, readonly string[]> = {
   box: [
@@ -190,6 +191,11 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   'normal-to': [
     'M5 5h14v14H5z',
     'M12 9v6M9 12h6',
+  ],
+  dimension: [
+    'M4 18V6M20 18V6',
+    'M4 12h16',
+    'M7 9l-3 3 3 3M17 9l3 3-3 3',
   ],
 };
 

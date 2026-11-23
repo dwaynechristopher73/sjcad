@@ -1,5 +1,6 @@
 import {
   formatLength,
+  fromCanonicalMm,
   type DisplayUnit,
   type SketchConstraint,
   type SketchConstraintId,
@@ -13,8 +14,14 @@ import {
 } from '@sjcad/kernel';
 import type { CadViewport } from '../viewport/viewport.js';
 import { createEl } from '../ui/dom.js';
+import { displayUnitLabel } from '../ui/state.js';
 import { computeAdaptiveGridStepMm } from './sketch-snapping.js';
-import type { SketchSessionController, SketchSessionSnapshot } from './sketch-session.js';
+import {
+  isDimensionalConstraint,
+  type DimensionalConstraint,
+  type SketchSessionController,
+  type SketchSessionSnapshot,
+} from './sketch-session.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const TWO_PI = Math.PI * 2;
@@ -72,6 +79,13 @@ interface PooledConstraintNode {
   readonly group: SVGGElement;
   readonly bg: SVGRectElement;
   readonly text: SVGTextElement;
+}
+
+interface PooledDimensionLeaderNode {
+  readonly group: SVGGElement;
+  readonly line: SVGLineElement;
+  readonly extA: SVGLineElement;
+  readonly extB: SVGLineElement;
 }
 
 function createSvgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
@@ -194,6 +208,7 @@ function constraintReferencedEntities(c: SketchConstraint): readonly SketchEntit
  */
 export class SketchOverlayLayer {
   readonly svgElement: SVGSVGElement;
+  readonly dimensionLayerElement: HTMLDivElement;
   readonly dofBadgeElement: HTMLDivElement;
   readonly cursorReadoutElement: HTMLDivElement;
 
@@ -214,9 +229,17 @@ export class SketchOverlayLayer {
   readonly #entitiesGroup: SVGGElement;
   readonly #pointsGroup: SVGGElement;
   readonly #constraintsGroup: SVGGElement;
+  readonly #dimensionsGroup: SVGGElement;
   readonly #snapIndicatorGroup: SVGGElement;
   readonly #snapMarkerCircle: SVGCircleElement;
   readonly #snapMarkerLabel: SVGTextElement;
+
+  // Reusable inline dimension popover editor
+  readonly #dimPopoverForm: HTMLFormElement;
+  readonly #dimPopoverInput: HTMLInputElement;
+  readonly #dimPopoverUnit: HTMLSpanElement;
+  readonly #dimPopoverDrivingBtn: HTMLButtonElement;
+  #openPopoverDimId: SketchConstraintId | null = null;
 
   // Element pools (zero per-frame DOM node recreation)
   readonly #gridLinePool: SVGLineElement[] = [];
@@ -224,6 +247,8 @@ export class SketchOverlayLayer {
   readonly #entityPool = new Map<SketchEntityId, PooledEntityNode>();
   readonly #pointPool = new Map<SketchPointId, PooledPointNode>();
   readonly #constraintPool = new Map<SketchConstraintId, PooledConstraintNode>();
+  readonly #dimLeaderPool = new Map<SketchConstraintId, PooledDimensionLeaderNode>();
+  readonly #dimLabelPool = new Map<SketchConstraintId, HTMLButtonElement>();
 
   readonly #onPointerDown: (event: PointerEvent) => void;
   readonly #onPointerMove: (event: PointerEvent) => void;
@@ -301,6 +326,9 @@ export class SketchOverlayLayer {
     this.#constraintsGroup = createSvgEl('g');
     this.#constraintsGroup.setAttribute('class', 'sketch-constraints-layer');
 
+    this.#dimensionsGroup = createSvgEl('g');
+    this.#dimensionsGroup.setAttribute('class', 'sketch-dimensions-layer');
+
     this.#snapIndicatorGroup = createSvgEl('g');
     this.#snapIndicatorGroup.setAttribute('class', 'sketch-snap-indicator');
     this.#snapIndicatorGroup.dataset['testid'] = 'sketch-snap-indicator';
@@ -328,8 +356,89 @@ export class SketchOverlayLayer {
       this.#entitiesGroup,
       this.#pointsGroup,
       this.#constraintsGroup,
+      this.#dimensionsGroup,
       this.#snapIndicatorGroup,
     );
+
+    // Sibling HTML layer for interactive dimension badges & inline popover input
+    this.dimensionLayerElement = createEl('div', {
+      className: 'sketch-dimension-layer',
+      testId: 'sketch-dimension-layer',
+    });
+    this.dimensionLayerElement.hidden = true;
+
+    this.#dimPopoverInput = createEl('input', {
+      className: 'sketch-dim-input',
+      testId: 'sketch-dim-input',
+      attrs: {
+        type: 'number',
+        step: 'any',
+        inputmode: 'decimal',
+        'aria-label': 'Dimension value',
+      },
+    });
+    this.#dimPopoverInput.addEventListener('input', () => {
+      delete this.#dimPopoverInput.dataset['invalid'];
+    });
+    this.#dimPopoverInput.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.#session.cancelEditDimension();
+      }
+    });
+
+    this.#dimPopoverUnit = createEl('span', { className: 'sketch-dim-unit', text: 'mm' });
+
+    this.#dimPopoverDrivingBtn = createEl('button', {
+      className: 'sketch-dim-mode-btn',
+      text: 'Driving',
+      title: 'Toggle Driving vs Reference (Driven) dimension',
+      testId: 'sketch-dim-driving-toggle',
+      attrs: { type: 'button' },
+    });
+    this.#dimPopoverDrivingBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.#openPopoverDimId !== null) {
+        this.#session.toggleDimensionDriving(this.#openPopoverDimId);
+      }
+    });
+
+    const okBtn = createEl('button', {
+      className: 'sketch-dim-ok-btn',
+      text: 'OK',
+      title: 'Apply dimension (Enter)',
+      attrs: { type: 'submit' },
+    });
+
+    this.#dimPopoverForm = createEl(
+      'form',
+      { className: 'sketch-dim-popover', testId: 'sketch-dim-popover' },
+      this.#dimPopoverInput,
+      this.#dimPopoverUnit,
+      this.#dimPopoverDrivingBtn,
+      okBtn,
+    );
+    this.#dimPopoverForm.hidden = true;
+    this.#dimPopoverForm.addEventListener('pointerdown', (event) => {
+      event.stopPropagation();
+    });
+    this.#dimPopoverForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.#openPopoverDimId === null) {
+        return;
+      }
+      const parsed = Number(this.#dimPopoverInput.value.trim());
+      const ok = this.#session.commitDimensionValue(this.#openPopoverDimId, parsed);
+      if (!ok) {
+        this.#dimPopoverInput.dataset['invalid'] = 'true';
+        this.#dimPopoverInput.focus();
+      }
+    });
+
+    this.dimensionLayerElement.append(this.#dimPopoverForm);
 
     // Floating DOF Status Pill
     this.dofBadgeElement = createEl('div', {
@@ -492,6 +601,9 @@ export class SketchOverlayLayer {
     if (!snapshot.active || snapshot.frame === null) {
       this.svgElement.dataset['active'] = 'false';
       this.svgElement.classList.remove('active');
+      this.dimensionLayerElement.hidden = true;
+      this.#dimPopoverForm.hidden = true;
+      this.#openPopoverDimId = null;
       this.dofBadgeElement.hidden = true;
       this.cursorReadoutElement.hidden = true;
       delete window.__sjcadSketchProject;
@@ -519,6 +631,7 @@ export class SketchOverlayLayer {
     this.svgElement.dataset['tool'] = snapshot.activeTool;
     this.svgElement.setAttribute('viewBox', `0 0 ${width.toFixed(1)} ${height.toFixed(1)}`);
     this.svgElement.classList.add('active');
+    this.dimensionLayerElement.hidden = false;
     this.dofBadgeElement.hidden = false;
     this.cursorReadoutElement.hidden = false;
 
@@ -526,6 +639,7 @@ export class SketchOverlayLayer {
     this.#renderProfiles(snapshot.profiles, screenDet, mmPerPx);
     this.#renderEntitiesAndPoints(snapshot, screenDet, mmPerPx);
     this.#renderConstraints(snapshot);
+    this.#renderDimensions(snapshot);
     this.#renderRubberBandAndSnap(snapshot, screenDet, mmPerPx);
     this.#renderDofBadge(snapshot);
     this.#renderCursorReadout(snapshot);
@@ -1097,6 +1211,9 @@ export class SketchOverlayLayer {
     const occupancy = new Map<string, number>();
 
     for (const c of snapshot.constraints) {
+      if (isDimensionalConstraint(c)) {
+        continue;
+      }
       activeIds.add(c.id);
       const node = this.#getOrCreateConstraintNode(c);
       const anchor = this.#computeConstraintAnchor2D(c, entityMap);
@@ -1139,6 +1256,396 @@ export class SketchOverlayLayer {
         node.group.remove();
         this.#constraintPool.delete(id);
       }
+    }
+  }
+
+  #getOrCreateDimLeader(id: SketchConstraintId): PooledDimensionLeaderNode {
+    const existing = this.#dimLeaderPool.get(id);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const group = createSvgEl('g');
+    group.setAttribute('class', 'sketch-dim-leader-group');
+    const extA = createSvgEl('line');
+    extA.setAttribute('class', 'sketch-dim-ext-line');
+    const extB = createSvgEl('line');
+    extB.setAttribute('class', 'sketch-dim-ext-line');
+    const line = createSvgEl('line');
+    line.setAttribute('class', 'sketch-dim-leader-line');
+    group.append(extA, extB, line);
+    this.#dimensionsGroup.append(group);
+    const node: PooledDimensionLeaderNode = { group, line, extA, extB };
+    this.#dimLeaderPool.set(id, node);
+    return node;
+  }
+
+  #getOrCreateDimLabel(c: DimensionalConstraint): HTMLButtonElement {
+    const existing = this.#dimLabelPool.get(c.id);
+    if (existing !== undefined) {
+      return existing;
+    }
+    const btn = createEl('button', {
+      className: 'sketch-dim-label',
+      testId: `sketch-dim-label-${c.id}`,
+      dataset: {
+        constraintId: c.id,
+        kind: c.kind,
+      },
+      attrs: {
+        type: 'button',
+        title: 'Click to edit dimension value',
+      },
+    });
+    btn.addEventListener('pointerdown', (event) => {
+      event.stopPropagation();
+    });
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.#session.beginEditDimension(c.id);
+    });
+    btn.addEventListener('dblclick', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.#session.beginEditDimension(c.id);
+    });
+    this.dimensionLayerElement.insertBefore(btn, this.#dimPopoverForm);
+    this.#dimLabelPool.set(c.id, btn);
+    return btn;
+  }
+
+  #computeDimensionGeometry(
+    c: DimensionalConstraint,
+    entityMap: Map<SketchEntityId, SketchEntity>,
+  ): {
+    readonly lx: number;
+    readonly ly: number;
+    readonly leaderStart: readonly [number, number];
+    readonly leaderEnd: readonly [number, number];
+    readonly extA: readonly [number, number, number, number] | null;
+    readonly extB: readonly [number, number, number, number] | null;
+    readonly displayText: string;
+    readonly rawDisplayValue: number;
+    readonly canonicalValue: number;
+    readonly isAngle: boolean;
+  } | null {
+    const getPt = (id: SketchPointId): SketchPointEntity | null => {
+      const e = entityMap.get(id);
+      return e?.kind === 'point' ? e : null;
+    };
+
+    if (c.kind === 'radius' || c.kind === 'diameter') {
+      const target = entityMap.get(c.entityId);
+      if (target === undefined || (target.kind !== 'circle' && target.kind !== 'arc')) {
+        return null;
+      }
+      const ctr = getPt(target.centerPointId);
+      if (ctr === null) {
+        return null;
+      }
+      const sc = this.#viewport.projectSketchToScreen(ctr.x, ctr.y);
+      const angle = Math.PI * 0.25;
+      const rim = this.#viewport.projectSketchToScreen(
+        ctr.x + target.radius * Math.cos(angle),
+        ctr.y + target.radius * Math.sin(angle),
+      );
+      if (sc === null || rim === null) {
+        return null;
+      }
+      const dx = rim.x - sc.x;
+      const dy = rim.y - sc.y;
+      const len = Math.hypot(dx, dy);
+      const ux = len > 1e-3 ? dx / len : 0.707;
+      const uy = len > 1e-3 ? dy / len : -0.707;
+      const lx = rim.x + ux * 26;
+      const ly = rim.y + uy * 26;
+      const measuredMm = c.kind === 'radius' ? target.radius : target.radius * 2;
+      const canonicalMm = c.driving ? c.value : measuredMm;
+      const prefix = c.kind === 'radius' ? 'R ' : 'Ø ';
+      const formatted = `${prefix}${formatLength(canonicalMm, this.#displayUnit)}`;
+      return {
+        lx,
+        ly,
+        leaderStart: [sc.x, sc.y],
+        leaderEnd: [lx, ly],
+        extA: null,
+        extB: null,
+        displayText: c.driving ? formatted : `(${formatted})`,
+        rawDisplayValue: fromCanonicalMm(canonicalMm, this.#displayUnit),
+        canonicalValue: canonicalMm,
+        isAngle: false,
+      };
+    }
+
+    if (c.kind === 'angle') {
+      const lineA = entityMap.get(c.lineAId);
+      const lineB = entityMap.get(c.lineBId);
+      if (lineA?.kind !== 'line' || lineB?.kind !== 'line') {
+        return null;
+      }
+      const a1 = getPt(lineA.startPointId);
+      const a2 = getPt(lineA.endPointId);
+      const b1 = getPt(lineB.startPointId);
+      const b2 = getPt(lineB.endPointId);
+      if (a1 === null || a2 === null || b1 === null || b2 === null) {
+        return null;
+      }
+      const midU = (a1.x + a2.x + b1.x + b2.x) * 0.25;
+      const midV = (a1.y + a2.y + b1.y + b2.y) * 0.25;
+      const pMid = this.#viewport.projectSketchToScreen(midU, midV);
+      if (pMid === null) {
+        return null;
+      }
+      let rad = c.valueRad;
+      if (!c.driving) {
+        const ux = a2.x - a1.x;
+        const uy = a2.y - a1.y;
+        const vx = b2.x - b1.x;
+        const vy = b2.y - b1.y;
+        const d = Math.hypot(ux, uy) * Math.hypot(vx, vy);
+        if (d > 1e-9) {
+          rad = Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / d)));
+        }
+      }
+      const deg = (rad * 180) / Math.PI;
+      const formatted = `${deg.toFixed(1)}°`;
+      return {
+        lx: pMid.x,
+        ly: pMid.y - 22,
+        leaderStart: [pMid.x, pMid.y],
+        leaderEnd: [pMid.x, pMid.y - 22],
+        extA: null,
+        extB: null,
+        displayText: c.driving ? formatted : `(${formatted})`,
+        rawDisplayValue: deg,
+        canonicalValue: deg,
+        isAngle: true,
+      };
+    }
+
+    // Linear distances: distance (point-point / point-line), horizontalDistance, verticalDistance
+    const ptA = getPt(c.pointAId);
+    if (ptA === null) {
+      return null;
+    }
+
+    let uB = ptA.x;
+    let vB = ptA.y;
+    let measuredMm = c.value;
+
+    if (c.kind === 'distance' && c.targetKind === 'line') {
+      const line = entityMap.get(c.targetId);
+      if (line?.kind !== 'line') {
+        return null;
+      }
+      const l1 = getPt(line.startPointId);
+      const l2 = getPt(line.endPointId);
+      if (l1 === null || l2 === null) {
+        return null;
+      }
+      const dx = l2.x - l1.x;
+      const dy = l2.y - l1.y;
+      const lenSq = dx * dx + dy * dy;
+      const t = lenSq > 1e-9 ? ((ptA.x - l1.x) * dx + (ptA.y - l1.y) * dy) / lenSq : 0;
+      uB = l1.x + t * dx;
+      vB = l1.y + t * dy;
+      measuredMm = Math.hypot(ptA.x - uB, ptA.y - vB);
+    } else {
+      const pointBId = c.kind === 'distance' ? c.targetId : c.pointBId;
+      const ptB = getPt(pointBId);
+      if (ptB === null) {
+        return null;
+      }
+      uB = ptB.x;
+      vB = ptB.y;
+      if (c.kind === 'horizontalDistance') {
+        measuredMm = c.signed === true ? ptB.x - ptA.x : Math.abs(ptB.x - ptA.x);
+      } else if (c.kind === 'verticalDistance') {
+        measuredMm = c.signed === true ? ptB.y - ptA.y : Math.abs(ptB.y - ptA.y);
+      } else {
+        measuredMm = Math.hypot(ptB.x - ptA.x, ptB.y - ptA.y);
+      }
+    }
+
+    const sa = this.#viewport.projectSketchToScreen(ptA.x, ptA.y);
+    const sb = this.#viewport.projectSketchToScreen(uB, vB);
+    if (sa === null || sb === null) {
+      return null;
+    }
+    const dx = sb.x - sa.x;
+    const dy = sb.y - sa.y;
+    const segLen = Math.hypot(dx, dy);
+    // Offset perpendicular to segment (default upward/rightward for consistent readability)
+    let nx = segLen > 1e-3 ? -dy / segLen : 0;
+    let ny = segLen > 1e-3 ? dx / segLen : -1;
+    if (ny > 0.25) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const offsetPx = 24;
+    const ax = sa.x + nx * offsetPx;
+    const ay = sa.y + ny * offsetPx;
+    const bx = sb.x + nx * offsetPx;
+    const by = sb.y + ny * offsetPx;
+    const lx = (ax + bx) * 0.5;
+    const ly = (ay + by) * 0.5;
+
+    const canonicalMm = c.driving ? c.value : measuredMm;
+    const formatted = formatLength(canonicalMm, this.#displayUnit);
+    return {
+      lx,
+      ly,
+      leaderStart: [ax, ay],
+      leaderEnd: [bx, by],
+      extA: [sa.x, sa.y, ax, ay],
+      extB: [sb.x, sb.y, bx, by],
+      displayText: c.driving ? formatted : `(${formatted})`,
+      rawDisplayValue: fromCanonicalMm(canonicalMm, this.#displayUnit),
+      canonicalValue: canonicalMm,
+      isAngle: false,
+    };
+  }
+
+  #renderDimensions(snapshot: SketchSessionSnapshot): void {
+    const entityMap = new Map<SketchEntityId, SketchEntity>();
+    for (const e of snapshot.entities) {
+      entityMap.set(e.id, e);
+    }
+
+    const conflicting = new Set(snapshot.solveResult?.conflictingConstraintIds ?? []);
+    const redundant = new Set(snapshot.solveResult?.redundantConstraintIds ?? []);
+    const activeIds = new Set<SketchConstraintId>();
+
+    let popoverAnchor: {
+      readonly id: SketchConstraintId;
+      readonly lx: number;
+      readonly ly: number;
+      readonly rawDisplayValue: number;
+      readonly isAngle: boolean;
+      readonly driving: boolean;
+    } | null = null;
+
+    for (const c of snapshot.constraints) {
+      if (!isDimensionalConstraint(c)) {
+        continue;
+      }
+      activeIds.add(c.id);
+      const geom = this.#computeDimensionGeometry(c, entityMap);
+      const leader = this.#getOrCreateDimLeader(c.id);
+      const label = this.#getOrCreateDimLabel(c);
+
+      if (geom === null) {
+        leader.group.style.display = 'none';
+        label.hidden = true;
+        continue;
+      }
+
+      const state: 'active' | 'redundant' | 'conflicting' | 'driven' = !c.driving
+        ? 'driven'
+        : conflicting.has(c.id)
+          ? 'conflicting'
+          : redundant.has(c.id)
+            ? 'redundant'
+            : 'active';
+      const selected =
+        snapshot.selectedConstraintIds.has(c.id) || snapshot.editingDimensionId === c.id;
+      const stroke = selected ? '#facc15' : constraintColorForState(state);
+
+      leader.group.style.display = '';
+      leader.line.setAttribute('x1', geom.leaderStart[0].toFixed(1));
+      leader.line.setAttribute('y1', geom.leaderStart[1].toFixed(1));
+      leader.line.setAttribute('x2', geom.leaderEnd[0].toFixed(1));
+      leader.line.setAttribute('y2', geom.leaderEnd[1].toFixed(1));
+      leader.line.setAttribute('stroke', stroke);
+
+      if (geom.extA !== null) {
+        leader.extA.style.display = '';
+        leader.extA.setAttribute('x1', geom.extA[0].toFixed(1));
+        leader.extA.setAttribute('y1', geom.extA[1].toFixed(1));
+        leader.extA.setAttribute('x2', geom.extA[2].toFixed(1));
+        leader.extA.setAttribute('y2', geom.extA[3].toFixed(1));
+      } else {
+        leader.extA.style.display = 'none';
+      }
+
+      if (geom.extB !== null) {
+        leader.extB.style.display = '';
+        leader.extB.setAttribute('x1', geom.extB[0].toFixed(1));
+        leader.extB.setAttribute('y1', geom.extB[1].toFixed(1));
+        leader.extB.setAttribute('x2', geom.extB[2].toFixed(1));
+        leader.extB.setAttribute('y2', geom.extB[3].toFixed(1));
+      } else {
+        leader.extB.style.display = 'none';
+      }
+
+      const rect = this.#viewport.getViewportRect();
+      const clampedLx = Math.max(56, Math.min(Math.max(56, rect.width - 56), geom.lx));
+      const clampedLy = Math.max(24, Math.min(Math.max(24, rect.height - 24), geom.ly));
+
+      label.hidden = false;
+      label.textContent = geom.displayText;
+      label.style.left = `${clampedLx.toFixed(1)}px`;
+      label.style.top = `${clampedLy.toFixed(1)}px`;
+      label.dataset['state'] = state;
+      label.dataset['driving'] = String(c.driving);
+      label.dataset['selected'] = String(selected);
+      if (geom.isAngle) {
+        label.dataset['valueDeg'] = geom.canonicalValue.toFixed(3);
+        delete label.dataset['valueMm'];
+      } else {
+        label.dataset['valueMm'] = geom.canonicalValue.toFixed(4);
+        delete label.dataset['valueDeg'];
+      }
+
+      if (snapshot.editingDimensionId === c.id) {
+        popoverAnchor = {
+          id: c.id,
+          lx: clampedLx,
+          ly: clampedLy,
+          rawDisplayValue: geom.rawDisplayValue,
+          isAngle: geom.isAngle,
+          driving: c.driving,
+        };
+      }
+    }
+
+    for (const [id, leader] of this.#dimLeaderPool.entries()) {
+      if (!activeIds.has(id)) {
+        leader.group.remove();
+        this.#dimLeaderPool.delete(id);
+      }
+    }
+    for (const [id, label] of this.#dimLabelPool.entries()) {
+      if (!activeIds.has(id)) {
+        label.remove();
+        this.#dimLabelPool.delete(id);
+      }
+    }
+
+    if (popoverAnchor !== null) {
+      const rect = this.#viewport.getViewportRect();
+      const px = Math.max(96, Math.min(rect.width - 96, popoverAnchor.lx));
+      const py = Math.max(48, Math.min(rect.height - 48, popoverAnchor.ly - 30));
+      this.#dimPopoverForm.hidden = false;
+      this.#dimPopoverForm.style.left = `${px.toFixed(1)}px`;
+      this.#dimPopoverForm.style.top = `${py.toFixed(1)}px`;
+      this.#dimPopoverUnit.textContent = popoverAnchor.isAngle
+        ? '°'
+        : displayUnitLabel(this.#displayUnit);
+      this.#dimPopoverDrivingBtn.textContent = popoverAnchor.driving ? 'Driving' : 'Ref';
+      this.#dimPopoverDrivingBtn.dataset['driving'] = String(popoverAnchor.driving);
+
+      if (this.#openPopoverDimId !== popoverAnchor.id) {
+        this.#openPopoverDimId = popoverAnchor.id;
+        delete this.#dimPopoverInput.dataset['invalid'];
+        const decimals = popoverAnchor.isAngle ? 2 : this.#displayUnit === 'um' ? 1 : 3;
+        this.#dimPopoverInput.value = String(Number(popoverAnchor.rawDisplayValue.toFixed(decimals)));
+        this.#dimPopoverInput.focus();
+        this.#dimPopoverInput.select();
+      }
+    } else {
+      this.#dimPopoverForm.hidden = true;
+      this.#openPopoverDimId = null;
     }
   }
 

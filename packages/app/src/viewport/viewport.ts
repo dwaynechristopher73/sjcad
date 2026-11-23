@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   resolveOriginPlaneFrame,
+  type BooleanOperationKind,
   type BoundingBox,
   type DocumentEvaluation,
   type EvaluatedFeature,
@@ -10,6 +11,12 @@ import {
   type PrecisionProfileId,
   type SketchPlaneFrame,
   type SketchPlaneRef,
+  type SketchPointEntity,
+  type SketchPointId,
+  type SketchProfileId,
+  type SketchProfileLoop,
+  type SketchProfileRegion,
+  type Vec2,
   type Vec3,
 } from '@sjcad/kernel';
 import {
@@ -31,7 +38,31 @@ export type DisplayMode = 'shaded-edges' | 'wireframe';
 export type PreviewPrimitive =
   | { readonly kind: 'box'; readonly width: number; readonly depth: number; readonly height: number; readonly origin: Vec3 }
   | { readonly kind: 'cylinder'; readonly radius: number; readonly height: number; readonly origin: Vec3 }
-  | { readonly kind: 'sphere'; readonly radius: number; readonly origin: Vec3 };
+  | { readonly kind: 'sphere'; readonly radius: number; readonly origin: Vec3 }
+  | {
+      readonly kind: 'extrude';
+      readonly frame: SketchPlaneFrame;
+      readonly profiles: readonly SketchProfileRegion[];
+      readonly distance: number;
+      readonly direction: 'normal' | 'reverse' | 'symmetric' | 'both';
+      readonly operation: BooleanOperationKind;
+    }
+  | {
+      readonly kind: 'revolve';
+      readonly frame: SketchPlaneFrame;
+      readonly profiles: readonly SketchProfileRegion[];
+      readonly axisOrigin2D: Vec2;
+      readonly axisDir2D: Vec2;
+      readonly angleRad: number;
+      readonly direction: 'positive' | 'negative' | 'symmetric';
+      readonly operation: BooleanOperationKind;
+    };
+
+export interface ProfilePickConfig {
+  readonly sketchFeatureId: FeatureId;
+  readonly selectedProfileIds: ReadonlySet<SketchProfileId>;
+  readonly onToggleProfile: (profileId: SketchProfileId) => void;
+}
 
 export interface WebGlStatus {
   readonly ok: boolean;
@@ -85,6 +116,17 @@ interface BodyRenderGroup {
   readonly faceGroups: Int32Array | null;
 }
 
+interface SketchRenderGroup {
+  readonly featureId: FeatureId;
+  readonly group: THREE.Group;
+  readonly solidLines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | null;
+  readonly constructionLines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineDashedMaterial> | null;
+  readonly profileMeshes: readonly {
+    readonly profileId: SketchProfileId;
+    readonly mesh: THREE.Mesh<THREE.ShapeGeometry, THREE.MeshBasicMaterial>;
+  }[];
+}
+
 interface Saved3DCameraState {
   readonly position: THREE.Vector3;
   readonly target: THREE.Vector3;
@@ -107,6 +149,103 @@ const UNSELECTED_COLOR = new THREE.Color('#4ea1ff');
 const SELECTED_COLOR = new THREE.Color('#78bfff');
 const UNSELECTED_EDGE_COLOR = new THREE.Color('#cbe4ff');
 const SELECTED_EDGE_COLOR = new THREE.Color('#fbbf24');
+const SKETCH_WIRE_COLOR = new THREE.Color('#38bdf8');
+const SKETCH_WIRE_SELECTED_COLOR = new THREE.Color('#facc15');
+const SKETCH_CONSTR_COLOR = new THREE.Color('#94a3b8');
+
+const TWO_PI = Math.PI * 2;
+
+function mod2Pi(angle: number): number {
+  let a = angle % TWO_PI;
+  if (a < 0) a += TWO_PI;
+  return a;
+}
+
+function frameToMatrix4(frame: SketchPlaneFrame): THREE.Matrix4 {
+  const m = new THREE.Matrix4();
+  m.makeBasis(
+    new THREE.Vector3(frame.xAxis[0], frame.xAxis[1], frame.xAxis[2]),
+    new THREE.Vector3(frame.yAxis[0], frame.yAxis[1], frame.yAxis[2]),
+    new THREE.Vector3(frame.normal[0], frame.normal[1], frame.normal[2]),
+  );
+  m.setPosition(frame.origin[0], frame.origin[1], frame.origin[2]);
+  return m;
+}
+
+function sampleProfileLoopPoints(loop: SketchProfileLoop): THREE.Vector2[] {
+  const pts: THREE.Vector2[] = [];
+  const pushPoint = (x: number, y: number): void => {
+    const prev = pts[pts.length - 1];
+    if (prev !== undefined && Math.hypot(prev.x - x, prev.y - y) < 1e-6) {
+      return;
+    }
+    pts.push(new THREE.Vector2(x, y));
+  };
+
+  for (const seg of loop.segments) {
+    if (seg.kind === 'circle') {
+      const steps = 48;
+      for (let i = 0; i < steps; i++) {
+        const theta = (seg.ccw ? 1 : -1) * (i / steps) * TWO_PI;
+        pushPoint(
+          seg.center[0] + seg.radius * Math.cos(theta),
+          seg.center[1] + seg.radius * Math.sin(theta),
+        );
+      }
+      continue;
+    }
+    if (seg.kind === 'line') {
+      pushPoint(seg.start[0], seg.start[1]);
+      pushPoint(seg.end[0], seg.end[1]);
+      continue;
+    }
+    const steps = Math.max(8, Math.ceil((32 * Math.abs(seg.sweepAngle)) / TWO_PI));
+    for (let i = 0; i <= steps; i++) {
+      const theta = seg.startAngle + (seg.sweepAngle * i) / steps;
+      pushPoint(
+        seg.center[0] + seg.radius * Math.cos(theta),
+        seg.center[1] + seg.radius * Math.sin(theta),
+      );
+    }
+  }
+
+  // Drop duplicated closing vertex since THREE.Shape/Path closes automatically.
+  if (pts.length >= 2) {
+    const first = pts[0]!;
+    const last = pts[pts.length - 1]!;
+    if (Math.hypot(first.x - last.x, first.y - last.y) < 1e-6) {
+      pts.pop();
+    }
+  }
+  return pts;
+}
+
+function buildThreeShapeFromRegion(region: SketchProfileRegion): THREE.Shape | null {
+  const outerPts = sampleProfileLoopPoints(region.outerLoop);
+  if (outerPts.length < 3) {
+    return null;
+  }
+  const shape = new THREE.Shape(outerPts);
+  for (const hole of region.holeLoops) {
+    const holePts = sampleProfileLoopPoints(hole);
+    if (holePts.length >= 3) {
+      shape.holes.push(new THREE.Path(holePts));
+    }
+  }
+  return shape;
+}
+
+function ghostColorForOperation(operation: BooleanOperationKind): string {
+  switch (operation) {
+    case 'cut':
+      return '#f87171';
+    case 'intersect':
+      return '#38bdf8';
+    case 'new':
+    case 'join':
+      return '#fbbf24';
+  }
+}
 
 /**
  * O(log F) binary search on monotonic [triStart, triCount, faceIndex] triples
@@ -168,6 +307,10 @@ export class CadViewport {
   readonly #reference: ReferenceGeometry;
   readonly #bodiesGroup = new THREE.Group();
   readonly #bodies = new Map<FeatureId, BodyRenderGroup>();
+  readonly #sketchesGroup = new THREE.Group();
+  readonly #sketches = new Map<FeatureId, SketchRenderGroup>();
+  #profilePickConfig: ProfilePickConfig | null = null;
+  #editingSketchFeatureId: FeatureId | null = null;
   readonly #raycaster = new THREE.Raycaster();
   readonly #resizeObserver: ResizeObserver;
   readonly #onContextLost: (event: Event) => void;
@@ -271,6 +414,9 @@ export class CadViewport {
     this.#bodiesGroup.name = 'cad-solid-bodies';
     this.#scene.add(this.#bodiesGroup);
 
+    this.#sketchesGroup.name = 'cad-committed-sketches';
+    this.#scene.add(this.#sketchesGroup);
+
     // Pooled face highlight overlay mesh
     const highlightGeom = new THREE.BufferGeometry();
     highlightGeom.setIndex(new THREE.BufferAttribute(this.#faceHighlightIndexBuffer, 1));
@@ -355,6 +501,9 @@ export class CadViewport {
       }
       if (this.#planePickCallbacks !== null) {
         void this.#handlePlanePickClick(event.clientX, event.clientY);
+        return;
+      }
+      if (this.#profilePickConfig !== null && this.#pickSketchProfileAt(event.clientX, event.clientY)) {
         return;
       }
       this.#pickFeatureAt(event.clientX, event.clientY);
@@ -484,16 +633,24 @@ export class CadViewport {
       return existing;
     }
     const revision = this.#evaluationRevision;
-    const promise = callbacks.resolvePlanarFaces(featureId).then((faces) => {
-      if (revision === this.#evaluationRevision) {
-        const lookup = new Map<number, PlanarFaceInfo>();
-        for (const face of faces) {
-          lookup.set(face.faceIndex, face);
+    const promise = callbacks
+      .resolvePlanarFaces(featureId)
+      .then((faces) => {
+        if (revision === this.#evaluationRevision) {
+          const lookup = new Map<number, PlanarFaceInfo>();
+          for (const face of faces) {
+            lookup.set(face.faceIndex, face);
+          }
+          this.#planarFacesByFeature.set(featureId, lookup);
         }
-        this.#planarFacesByFeature.set(featureId, lookup);
-      }
-      return faces;
-    });
+        return faces;
+      })
+      .catch((error: unknown) => {
+        if (revision === this.#evaluationRevision) {
+          this.#planarFacesPromises.delete(featureId);
+        }
+        throw error;
+      });
     this.#planarFacesPromises.set(featureId, promise);
     return promise;
   }
@@ -684,7 +841,7 @@ export class CadViewport {
             label: 'Non-planar face — select a planar face or Origin plane',
           });
         }
-      });
+      }).catch(() => undefined);
     }
   }
 
@@ -752,6 +909,38 @@ export class CadViewport {
     callbacks.onPickPlane(planeRef, faceInfo.frame);
   }
 
+  #pickSketchProfileAt(clientX: number, clientY: number): boolean {
+    const config = this.#profilePickConfig;
+    if (config === null) {
+      return false;
+    }
+    const sketch = this.#sketches.get(config.sketchFeatureId);
+    if (sketch === undefined || !sketch.group.visible || sketch.profileMeshes.length === 0) {
+      return false;
+    }
+    const rect = this.#canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+    this.#tmpNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.#raycaster.setFromCamera(this.#tmpNdc, this.#activeCamera);
+    const targets = sketch.profileMeshes.map((entry) => entry.mesh);
+    const hits = this.#raycaster.intersectObjects(targets, false);
+    const first = hits[0];
+    if (first === undefined) {
+      return false;
+    }
+    const profileId = first.object.userData['profileId'] as SketchProfileId | undefined;
+    if (profileId === undefined) {
+      return false;
+    }
+    config.onToggleProfile(profileId);
+    return true;
+  }
+
   #pickFeatureAt(clientX: number, clientY: number): void {
     if (this.#featureSelectListener === null) {
       return;
@@ -794,6 +983,205 @@ export class CadViewport {
       body.edgeLines.material.dispose();
     }
     this.#bodies.clear();
+  }
+
+  #clearSketches(): void {
+    for (const sketch of this.#sketches.values()) {
+      this.#sketchesGroup.remove(sketch.group);
+      if (sketch.solidLines !== null) {
+        sketch.solidLines.geometry.dispose();
+        sketch.solidLines.material.dispose();
+      }
+      if (sketch.constructionLines !== null) {
+        sketch.constructionLines.geometry.dispose();
+        sketch.constructionLines.material.dispose();
+      }
+      for (const p of sketch.profileMeshes) {
+        p.mesh.geometry.dispose();
+        p.mesh.material.dispose();
+      }
+    }
+    this.#sketches.clear();
+  }
+
+  #applySketchStyling(sketch: SketchRenderGroup): void {
+    const isEditing = sketch.featureId === this.#editingSketchFeatureId;
+    sketch.group.visible = !isEditing;
+
+    const isSelected = sketch.featureId === this.#selectedFeatureId;
+    const isPickTarget =
+      this.#profilePickConfig !== null &&
+      this.#profilePickConfig.sketchFeatureId === sketch.featureId;
+
+    if (sketch.solidLines !== null) {
+      sketch.solidLines.material.color.copy(
+        isSelected || isPickTarget ? SKETCH_WIRE_SELECTED_COLOR : SKETCH_WIRE_COLOR,
+      );
+    }
+
+    for (const entry of sketch.profileMeshes) {
+      if (isPickTarget && this.#profilePickConfig !== null) {
+        const picked =
+          this.#profilePickConfig.selectedProfileIds.size === 0 ||
+          this.#profilePickConfig.selectedProfileIds.has(entry.profileId);
+        entry.mesh.visible = true;
+        entry.mesh.material.color.set(picked ? '#fbbf24' : '#38bdf8');
+        entry.mesh.material.opacity = picked ? 0.28 : 0.14;
+      } else if (isSelected) {
+        entry.mesh.visible = true;
+        entry.mesh.material.color.set('#38bdf8');
+        entry.mesh.material.opacity = 0.12;
+      } else {
+        entry.mesh.visible = false;
+      }
+    }
+  }
+
+  #addSketchFeature(feature: Extract<EvaluatedFeature, { readonly kind: 'sketch' }>): void {
+    if (!feature.visible) {
+      return;
+    }
+
+    const frame = feature.frame;
+    const toWorld = (u: number, v: number): readonly [number, number, number] => [
+      frame.origin[0] + u * frame.xAxis[0] + v * frame.yAxis[0],
+      frame.origin[1] + u * frame.xAxis[1] + v * frame.yAxis[1],
+      frame.origin[2] + u * frame.xAxis[2] + v * frame.yAxis[2],
+    ];
+
+    const pointsById = new Map<SketchPointId, SketchPointEntity>();
+    for (const e of feature.solveResult.entities) {
+      if (e.kind === 'point') {
+        pointsById.set(e.id, e);
+      }
+    }
+
+    const solidPositions: number[] = [];
+    const constrPositions: number[] = [];
+    const pushSeg = (target: number[], u0: number, v0: number, u1: number, v1: number): void => {
+      const a = toWorld(u0, v0);
+      const b = toWorld(u1, v1);
+      target.push(a[0], a[1], a[2], b[0], b[1], b[2]);
+    };
+
+    for (const e of feature.solveResult.entities) {
+      const target = e.construction ? constrPositions : solidPositions;
+      if (e.kind === 'line') {
+        const a = pointsById.get(e.startPointId);
+        const b = pointsById.get(e.endPointId);
+        if (a !== undefined && b !== undefined) {
+          pushSeg(target, a.x, a.y, b.x, b.y);
+        }
+      } else if (e.kind === 'circle') {
+        const c = pointsById.get(e.centerPointId);
+        if (c !== undefined && e.radius > 1e-6) {
+          const steps = 48;
+          for (let i = 0; i < steps; i++) {
+            const t0 = (i / steps) * TWO_PI;
+            const t1 = ((i + 1) / steps) * TWO_PI;
+            pushSeg(
+              target,
+              c.x + e.radius * Math.cos(t0),
+              c.y + e.radius * Math.sin(t0),
+              c.x + e.radius * Math.cos(t1),
+              c.y + e.radius * Math.sin(t1),
+            );
+          }
+        }
+      } else if (e.kind === 'arc') {
+        const c = pointsById.get(e.centerPointId);
+        const ps = pointsById.get(e.startPointId);
+        const pe = pointsById.get(e.endPointId);
+        if (c !== undefined && ps !== undefined && pe !== undefined && e.radius > 1e-6) {
+          const aStart = Math.atan2(ps.y - c.y, ps.x - c.x);
+          const aEnd = Math.atan2(pe.y - c.y, pe.x - c.x);
+          const sweep = e.ccw ? mod2Pi(aEnd - aStart) : -mod2Pi(aStart - aEnd);
+          const steps = Math.max(12, Math.ceil((48 * Math.abs(sweep)) / TWO_PI));
+          for (let i = 0; i < steps; i++) {
+            const t0 = aStart + (sweep * i) / steps;
+            const t1 = aStart + (sweep * (i + 1)) / steps;
+            pushSeg(
+              target,
+              c.x + e.radius * Math.cos(t0),
+              c.y + e.radius * Math.sin(t0),
+              c.x + e.radius * Math.cos(t1),
+              c.y + e.radius * Math.sin(t1),
+            );
+          }
+        }
+      }
+    }
+
+    const group = new THREE.Group();
+    group.name = `sketch-3d-${feature.id}`;
+
+    let solidLines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | null = null;
+    if (solidPositions.length >= 6) {
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(solidPositions, 3));
+      const mat = new THREE.LineBasicMaterial({ color: SKETCH_WIRE_COLOR.clone() });
+      solidLines = new THREE.LineSegments(geom, mat);
+      solidLines.renderOrder = 3;
+      group.add(solidLines);
+    }
+
+    let constructionLines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineDashedMaterial> | null =
+      null;
+    if (constrPositions.length >= 6) {
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.Float32BufferAttribute(constrPositions, 3));
+      const mat = new THREE.LineDashedMaterial({
+        color: SKETCH_CONSTR_COLOR.clone(),
+        dashSize: 1.8,
+        gapSize: 1.2,
+      });
+      constructionLines = new THREE.LineSegments(geom, mat);
+      constructionLines.computeLineDistances();
+      constructionLines.renderOrder = 2;
+      group.add(constructionLines);
+    }
+
+    const frameMat = frameToMatrix4(frame);
+    const profileMeshes: {
+      readonly profileId: SketchProfileId;
+      readonly mesh: THREE.Mesh<THREE.ShapeGeometry, THREE.MeshBasicMaterial>;
+    }[] = [];
+
+    for (const region of feature.profiles) {
+      const shape = buildThreeShapeFromRegion(region);
+      if (shape === null) {
+        continue;
+      }
+      const shapeGeom = new THREE.ShapeGeometry(shape, 16);
+      shapeGeom.applyMatrix4(frameMat);
+      const shapeMat = new THREE.MeshBasicMaterial({
+        color: '#38bdf8',
+        transparent: true,
+        opacity: 0.14,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const mesh = new THREE.Mesh(shapeGeom, shapeMat);
+      mesh.userData['sketchFeatureId'] = feature.id;
+      mesh.userData['profileId'] = region.id;
+      mesh.renderOrder = 2;
+      group.add(mesh);
+      profileMeshes.push({ profileId: region.id, mesh });
+    }
+
+    const sketchGroup: SketchRenderGroup = {
+      featureId: feature.id,
+      group,
+      solidLines,
+      constructionLines,
+      profileMeshes,
+    };
+    this.#applySketchStyling(sketchGroup);
+    this.#sketchesGroup.add(group);
+    this.#sketches.set(feature.id, sketchGroup);
   }
 
   #clearPreview(): void {
@@ -920,7 +1308,7 @@ export class CadViewport {
     if (active && callbacks !== null) {
       // Pre-warm planar face metadata for visible solids so first hover/click is instant.
       for (const body of this.#bodies.values()) {
-        void this.#ensurePlanarFacesLoaded(body.featureId);
+        void this.#ensurePlanarFacesLoaded(body.featureId)?.catch(() => undefined);
       }
       this.#emitPlaneHover({ kind: 'none', label: 'Select a planar face or Origin plane' });
     }
@@ -1227,9 +1615,14 @@ export class CadViewport {
     this.#planarFacesPromises.clear();
     this.#planarFacesByFeature.clear();
     this.#clearBodies();
+    this.#clearSketches();
 
     for (const feature of evaluation.features) {
-      this.#addFeatureBody(feature);
+      if (feature.kind === 'sketch') {
+        this.#addSketchFeature(feature);
+      } else {
+        this.#addFeatureBody(feature);
+      }
     }
 
     if (!this.#hasFramedInitially) {
@@ -1247,6 +1640,25 @@ export class CadViewport {
     this.#selectedFeatureId = featureId;
     for (const body of this.#bodies.values()) {
       this.#applyBodyStyling(body);
+    }
+    for (const sketch of this.#sketches.values()) {
+      this.#applySketchStyling(sketch);
+    }
+    this.render();
+  }
+
+  setProfilePickConfig(config: ProfilePickConfig | null): void {
+    this.#profilePickConfig = config;
+    for (const sketch of this.#sketches.values()) {
+      this.#applySketchStyling(sketch);
+    }
+    this.render();
+  }
+
+  setEditingSketchFeatureId(featureId: FeatureId | null): void {
+    this.#editingSketchFeatureId = featureId;
+    for (const sketch of this.#sketches.values()) {
+      this.#applySketchStyling(sketch);
     }
     this.render();
   }
@@ -1274,51 +1686,166 @@ export class CadViewport {
       return;
     }
 
-    let geom: THREE.BufferGeometry;
     const group = new THREE.Group();
     group.name = 'property-manager-preview';
 
+    const addGhostGeom = (geom: THREE.BufferGeometry, colorHex: string): void => {
+      const ghostMat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.2,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const ghostMesh = new THREE.Mesh(geom, ghostMat);
+      ghostMesh.renderOrder = 4;
+
+      const wireGeom = new THREE.EdgesGeometry(geom, 18);
+      const wireMat = new THREE.LineBasicMaterial({ color: colorHex });
+      const wireLines = new THREE.LineSegments(wireGeom, wireMat);
+      wireLines.renderOrder = 5;
+
+      group.add(ghostMesh, wireLines);
+    };
+
     switch (preview.kind) {
       case 'box': {
-        geom = new THREE.BoxGeometry(preview.width, preview.depth, preview.height);
+        const geom = new THREE.BoxGeometry(preview.width, preview.depth, preview.height);
         geom.translate(
           preview.origin[0] + preview.width * 0.5,
           preview.origin[1] + preview.depth * 0.5,
           preview.origin[2] + preview.height * 0.5,
         );
+        addGhostGeom(geom, '#fbbf24');
         break;
       }
       case 'cylinder': {
         // Three.js CylinderGeometry is Y-aligned; rotate +90deg around X to align with CAD +Z.
-        geom = new THREE.CylinderGeometry(preview.radius, preview.radius, preview.height, 36);
+        const geom = new THREE.CylinderGeometry(preview.radius, preview.radius, preview.height, 36);
         geom.rotateX(Math.PI * 0.5);
         geom.translate(
           preview.origin[0],
           preview.origin[1],
           preview.origin[2] + preview.height * 0.5,
         );
+        addGhostGeom(geom, '#fbbf24');
         break;
       }
       case 'sphere': {
-        geom = new THREE.SphereGeometry(preview.radius, 32, 20);
+        const geom = new THREE.SphereGeometry(preview.radius, 32, 20);
         geom.translate(preview.origin[0], preview.origin[1], preview.origin[2]);
+        addGhostGeom(geom, '#fbbf24');
+        break;
+      }
+      case 'extrude': {
+        const depth = Math.max(preview.distance, 1e-3);
+        const frameMat = frameToMatrix4(preview.frame);
+        const colorHex = ghostColorForOperation(preview.operation);
+        for (const region of preview.profiles) {
+          const shape = buildThreeShapeFromRegion(region);
+          if (shape === null) {
+            continue;
+          }
+          const geom = new THREE.ExtrudeGeometry(shape, {
+            depth,
+            bevelEnabled: false,
+            steps: 1,
+          });
+          if (preview.direction === 'reverse') {
+            geom.translate(0, 0, -depth);
+          } else if (preview.direction === 'symmetric' || preview.direction === 'both') {
+            geom.translate(0, 0, -depth * 0.5);
+          }
+          geom.applyMatrix4(frameMat);
+          addGhostGeom(geom, colorHex);
+        }
+        break;
+      }
+      case 'revolve': {
+        const [ox, oy] = preview.axisOrigin2D;
+        const rawLen = Math.hypot(preview.axisDir2D[0], preview.axisDir2D[1]);
+        if (rawLen < 1e-9) {
+          break;
+        }
+        const ax = preview.axisDir2D[0] / rawLen;
+        const ay = preview.axisDir2D[1] / rawLen;
+        const rx = -ay;
+        const ry = ax;
+        const frame = preview.frame;
+
+        const axisWorld = new THREE.Vector3(
+          ax * frame.xAxis[0] + ay * frame.yAxis[0],
+          ax * frame.xAxis[1] + ay * frame.yAxis[1],
+          ax * frame.xAxis[2] + ay * frame.yAxis[2],
+        ).normalize();
+
+        const originWorld = new THREE.Vector3(
+          frame.origin[0] + ox * frame.xAxis[0] + oy * frame.yAxis[0],
+          frame.origin[1] + ox * frame.xAxis[1] + oy * frame.yAxis[1],
+          frame.origin[2] + ox * frame.xAxis[2] + oy * frame.yAxis[2],
+        );
+
+        const phiLength = Math.min(Math.max(preview.angleRad, 1e-4), TWO_PI);
+        const phiStart =
+          preview.direction === 'negative'
+            ? -phiLength
+            : preview.direction === 'symmetric'
+              ? -phiLength * 0.5
+              : 0;
+        const segments = Math.max(12, Math.ceil((36 * phiLength) / TWO_PI));
+        const colorHex = ghostColorForOperation(preview.operation);
+
+        for (const region of preview.profiles) {
+          const loopPts = sampleProfileLoopPoints(region.outerLoop);
+          if (loopPts.length < 3) {
+            continue;
+          }
+          let sumR = 0;
+          for (const p of loopPts) {
+            sumR += (p.x - ox) * rx + (p.y - oy) * ry;
+          }
+          const sign = sumR >= 0 ? 1 : -1;
+          const lathePts: THREE.Vector2[] = [];
+          for (const p of loopPts) {
+            const du = p.x - ox;
+            const dv = p.y - oy;
+            const r = Math.max(0, (du * rx + dv * ry) * sign);
+            const zAxial = du * ax + dv * ay;
+            lathePts.push(new THREE.Vector2(r, zAxial));
+          }
+          // Close the 2D profile loop for LatheGeometry
+          if (lathePts.length > 0) {
+            lathePts.push(lathePts[0]!.clone());
+          }
+          const maxR = lathePts.reduce((acc, p) => Math.max(acc, p.x), 0);
+          if (maxR < 1e-6) {
+            continue;
+          }
+
+          const radWorld = new THREE.Vector3(
+            sign * (rx * frame.xAxis[0] + ry * frame.yAxis[0]),
+            sign * (rx * frame.xAxis[1] + ry * frame.yAxis[1]),
+            sign * (rx * frame.xAxis[2] + ry * frame.yAxis[2]),
+          ).normalize();
+          const tanWorld = new THREE.Vector3().crossVectors(axisWorld, radWorld).normalize();
+
+          const basis = new THREE.Matrix4();
+          basis.makeBasis(tanWorld, axisWorld, radWorld);
+          basis.setPosition(originWorld);
+
+          const geom = new THREE.LatheGeometry(lathePts, segments, phiStart, phiLength);
+          geom.applyMatrix4(basis);
+          addGhostGeom(geom, colorHex);
+        }
         break;
       }
     }
 
-    const ghostMat = new THREE.MeshBasicMaterial({
-      color: '#fbbf24',
-      transparent: true,
-      opacity: 0.16,
-      depthWrite: false,
-    });
-    const ghostMesh = new THREE.Mesh(geom, ghostMat);
+    if (group.children.length === 0) {
+      this.render();
+      return;
+    }
 
-    const wireGeom = new THREE.EdgesGeometry(geom, 18);
-    const wireMat = new THREE.LineBasicMaterial({ color: '#fbbf24' });
-    const wireLines = new THREE.LineSegments(wireGeom, wireMat);
-
-    group.add(ghostMesh, wireLines);
     this.#previewGroup = group;
     this.#scene.add(group);
     this.render();
@@ -1389,6 +1916,7 @@ export class CadViewport {
     this.#canvas.removeEventListener('pointerleave', this.#onPointerLeave);
     this.#canvas.removeEventListener('webglcontextlost', this.#onContextLost);
     this.#clearBodies();
+    this.#clearSketches();
     this.#faceHighlightMesh.geometry.dispose();
     this.#faceHighlightMesh.material.dispose();
     this.#clearPreview();

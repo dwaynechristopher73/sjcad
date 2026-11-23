@@ -18,6 +18,8 @@ import {
 export interface RibbonCallbacks {
   readonly onSelectTab: (tab: RibbonTab) => void;
   readonly onStartCreate: (kind: PrimitiveKind) => void;
+  readonly onStartCreateExtrude: () => void;
+  readonly onStartCreateRevolve: () => void;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onExportStep: () => void;
@@ -72,6 +74,8 @@ export class RibbonBar {
   readonly #createBoxBtn: HTMLButtonElement;
   readonly #createCylinderBtn: HTMLButtonElement;
   readonly #createSphereBtn: HTMLButtonElement;
+  readonly #createExtrudeBtn: HTMLButtonElement;
+  readonly #createRevolveBtn: HTMLButtonElement;
   readonly #ribbonUndoBtn: HTMLButtonElement;
   readonly #ribbonRedoBtn: HTMLButtonElement;
 
@@ -287,11 +291,39 @@ export class RibbonBar {
     this.#createSphereBtn = makeRibbonBtn('sphere', 'Sphere', 'create-sphere-btn', () =>
       callbacks.onStartCreate('sphere'),
     );
+    this.#createExtrudeBtn = makeRibbonBtn(
+      'extrude',
+      'Extrude',
+      'create-extrude-btn',
+      () => callbacks.onStartCreateExtrude(),
+      'accent',
+      'Extrude closed 2D sketch profile(s) into a solid feature',
+    );
+    this.#createRevolveBtn = makeRibbonBtn(
+      'revolve',
+      'Revolve',
+      'create-revolve-btn',
+      () => callbacks.onStartCreateRevolve(),
+      'accent',
+      'Revolve closed 2D sketch profile(s) around an axis',
+    );
     this.#ribbonUndoBtn = makeRibbonBtn('undo', 'Undo', 'ribbon-undo-btn', () =>
       callbacks.onUndo(),
     );
     this.#ribbonRedoBtn = makeRibbonBtn('redo', 'Redo', 'ribbon-redo-btn', () =>
       callbacks.onRedo(),
+    );
+
+    const sketchFeatureGroup = createEl(
+      'div',
+      { className: 'ribbon-group' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#createExtrudeBtn,
+        this.#createRevolveBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'SKETCH FEATURES' }),
     );
 
     const createGroup = createEl(
@@ -322,6 +354,7 @@ export class RibbonBar {
     this.#solidPanel = createEl(
       'div',
       { className: 'ribbon-panel', testId: 'ribbon-panel-solid' },
+      sketchFeatureGroup,
       createGroup,
       historyGroup,
     );
@@ -423,6 +456,14 @@ export class RibbonBar {
         'compact',
         'Standalone sketch point (P)',
       ),
+      dimension: makeRibbonBtn(
+        'dimension',
+        'Dim',
+        'sketch-tool-dimension',
+        () => callbacks.onSelectSketchTool('dimension'),
+        'compact',
+        'Place or edit driving dimension (D)',
+      ),
     };
 
     this.#sketchConstructionBtn = makeRibbonBtn(
@@ -446,6 +487,7 @@ export class RibbonBar {
         this.#sketchToolButtons.circle,
         this.#sketchToolButtons.arc,
         this.#sketchToolButtons.point,
+        this.#sketchToolButtons.dimension,
         this.#sketchConstructionBtn,
       ),
       createEl('div', { className: 'ribbon-group-title', text: 'DRAW' }),
@@ -640,6 +682,8 @@ export class RibbonBar {
     this.#createBoxBtn.disabled = !allowSolidCreate;
     this.#createCylinderBtn.disabled = !allowSolidCreate;
     this.#createSphereBtn.disabled = !allowSolidCreate;
+    this.#createExtrudeBtn.disabled = !allowSolidCreate;
+    this.#createRevolveBtn.disabled = !allowSolidCreate;
 
     const exporting = state.stepStatus.state === 'exporting';
     this.#quickExportBtn.disabled = !ready || exporting || editingSketch;
@@ -663,7 +707,7 @@ export class RibbonBar {
     this.#sketchCancelBtn.disabled = !ready || (!editingSketch && !pickingPlane);
     this.#sketchNormalToBtn.disabled = !editingSketch;
 
-    for (const tool of ['select', 'line', 'rectangle', 'circle', 'arc', 'point'] as const) {
+    for (const tool of ['select', 'line', 'rectangle', 'circle', 'arc', 'point', 'dimension'] as const) {
       const btn = this.#sketchToolButtons[tool];
       btn.disabled = !editingSketch;
       const isActiveTool = editingSketch && sketchSnap?.activeTool === tool;

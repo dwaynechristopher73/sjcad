@@ -147,9 +147,23 @@ export function resolveSketchSnap(
     }
   }
 
-  // Priority 1: Sketch Origin (0, 0)
+  // Priority 1: Sketch Origin (0, 0) — reuse an existing point at the origin if one already exists.
   const originRadius = ORIGIN_SNAP_PX * mmPerPx;
   if (Math.hypot(rawX, rawY) <= originRadius) {
+    for (const pt of points.values()) {
+      if (excluded?.has(pt.id) === true) {
+        continue;
+      }
+      if (Math.hypot(pt.x, pt.y) <= 1e-4) {
+        return {
+          x: pt.x,
+          y: pt.y,
+          kind: 'point',
+          label: 'Origin (0, 0)',
+          targetPointId: pt.id,
+        };
+      }
+    }
     return {
       x: 0,
       y: 0,
