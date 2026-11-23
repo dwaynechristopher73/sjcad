@@ -1868,6 +1868,18 @@ class OcctWasmBRepKernel implements BRepKernel {
               occtJoinType,
             );
             temps.push(evo.result);
+            const inVol = Math.abs(this.#occt.getVolume(solid));
+            const outVol = Math.abs(this.#occt.getVolume(evo.result));
+            const outFaceCount = evo.resultCounts[TOP_ABS_FACE] ?? 0;
+            if (
+              outFaceCount === solidFaces.length &&
+              Math.abs(outVol - inVol) <= 1e-6 * Math.max(1, inVol)
+            ) {
+              throw new TopologyOperationError(
+                'INVALID_SOLID_OPERATION',
+                'Shell operation could not hollow the solid (removed face may be tangent to an adjacent fillet or wall thickness exceeds local curvature)',
+              );
+            }
             const unmodified = this.#collectUnmodifiedFaces([solid], evo.result, evo);
             return { result: evo.result, evo: convertEvolutionData(evo, unmodified) };
           }

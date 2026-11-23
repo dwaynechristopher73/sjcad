@@ -8,12 +8,9 @@ import type {
 } from '@sjcad/kernel';
 
 /**
- * Edge descriptor extended with optional curve polyline sample points provided by
- * `INSPECT_EDGES` (`getFeatureEdges(id, { includeSamples: true })`).
+ * Edge descriptor returned by `INSPECT_EDGES` (`getFeatureEdges(id, { includeSamples: true })`).
  */
-export type InspectableEdgeDescriptor = EdgeDescriptor & {
-  readonly samplePoints?: readonly Vec3[] | undefined;
-};
+export type InspectableEdgeDescriptor = EdgeDescriptor;
 
 /** Default screen-space hit tolerance in CSS pixels for 3D edge picking. */
 export const DEFAULT_EDGE_HIT_TOLERANCE_PX = 11;

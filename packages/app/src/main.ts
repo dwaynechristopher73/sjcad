@@ -4,6 +4,8 @@ import {
   type DisplayUnit,
   type DocumentCommand,
   type DocumentEvaluation,
+  type EdgeDescriptor,
+  type FaceDescriptor,
   type FeatureId,
   type FeatureInput,
   type PrecisionProfileId,
@@ -12,13 +14,21 @@ import {
   type SketchPlaneRef,
   type SketchProfileId,
   type StepSchema,
+  type TopologyErrorCode,
 } from '@sjcad/kernel';
-import { CadViewport, type DisplayMode, type SketchBounds2D } from './viewport/viewport.js';
+import {
+  CadViewport,
+  edgeDescriptorToSelector,
+  faceDescriptorToSelector,
+  type DisplayMode,
+  type SketchBounds2D,
+  type TopologyPickConfig,
+} from './viewport/viewport.js';
 import {
   mapViewportOriginPlaneToKernel,
   type OriginPlaneId,
 } from './viewport/reference-geometry.js';
-import { CadWorkerClient } from './worker/cad-client.js';
+import { CadWorkerClient, CadWorkerError } from './worker/cad-client.js';
 import { SketchOverlayLayer } from './sketch/sketch-overlay.js';
 import {
   SketchSessionController,
@@ -31,9 +41,13 @@ import { FeatureTreePanel } from './ui/feature-tree.js';
 import { PropertyManagerPanel } from './ui/property-manager.js';
 import { RibbonBar } from './ui/ribbon.js';
 import {
+  computeDefaultBooleanDraft,
+  computeDefaultChamferDraft,
   computeDefaultDraft,
   computeDefaultExtrudeDraft,
+  computeDefaultFilletDraft,
   computeDefaultRevolveDraft,
+  computeDefaultShellDraft,
   createDraftFromFeature,
   listSketchFeatures,
   reconcileSelectedFeature,
@@ -151,6 +165,82 @@ function toggleDraftProfileFromViewport(profileId: SketchProfileId): void {
   }));
 }
 
+function toggleDraftEdgeFromViewport(edge: EdgeDescriptor): void {
+  if (state.leftPanel.kind !== 'property-manager') {
+    return;
+  }
+  const draft = state.leftPanel.draft;
+  if (draft.kind !== 'fillet' && draft.kind !== 'chamfer') {
+    return;
+  }
+  const exists = draft.edges.some(
+    (e) =>
+      e.edgeIndex === edge.edgeIndex ||
+      (e.topoTag !== undefined && edge.topoTag.length > 0 && e.topoTag === edge.topoTag),
+  );
+  const nextEdges = exists
+    ? draft.edges.filter(
+        (e) =>
+          e.edgeIndex !== edge.edgeIndex &&
+          !(e.topoTag !== undefined && edge.topoTag.length > 0 && e.topoTag === edge.topoTag),
+      )
+    : [...draft.edges, edgeDescriptorToSelector(edge)];
+  const nextDraft: FeatureDraft = { ...draft, edges: nextEdges };
+  viewport?.setFaultyEdgeHighlights(null, []);
+  updatePreviewForDraft(nextDraft, state.leftPanel.featureId);
+  setState((prev) => ({
+    ...prev,
+    leftPanel:
+      prev.leftPanel.kind === 'property-manager'
+        ? { ...prev.leftPanel, draft: nextDraft, error: null, errorCode: null }
+        : prev.leftPanel,
+  }));
+}
+
+function toggleDraftFaceFromViewport(face: FaceDescriptor): void {
+  if (state.leftPanel.kind !== 'property-manager') {
+    return;
+  }
+  const draft = state.leftPanel.draft;
+  let nextDraft: FeatureDraft | null = null;
+
+  if (draft.kind === 'shell') {
+    const exists = draft.facesToRemove.some(
+      (f) =>
+        f.faceIndex === face.faceIndex ||
+        (f.topoTag !== undefined && face.topoTag.length > 0 && f.topoTag === face.topoTag),
+    );
+    const nextFaces = exists
+      ? draft.facesToRemove.filter(
+          (f) =>
+            f.faceIndex !== face.faceIndex &&
+            !(f.topoTag !== undefined && face.topoTag.length > 0 && f.topoTag === face.topoTag),
+        )
+      : [...draft.facesToRemove, faceDescriptorToSelector(face)];
+    nextDraft = { ...draft, facesToRemove: nextFaces };
+  } else if (draft.kind === 'chamfer' && draft.pickingRefFace) {
+    nextDraft = {
+      ...draft,
+      referenceFace: faceDescriptorToSelector(face),
+      pickingRefFace: false,
+    };
+  }
+
+  if (nextDraft === null) {
+    return;
+  }
+
+  viewport?.setFaultyEdgeHighlights(null, []);
+  updatePreviewForDraft(nextDraft, state.leftPanel.featureId);
+  setState((prev) => ({
+    ...prev,
+    leftPanel:
+      prev.leftPanel.kind === 'property-manager'
+        ? { ...prev.leftPanel, draft: nextDraft, error: null, errorCode: null }
+        : prev.leftPanel,
+  }));
+}
+
 function updatePreviewForDraft(
   draft: FeatureDraft | null,
   editingFeatureId: FeatureId | null = null,
@@ -161,6 +251,8 @@ function updatePreviewForDraft(
   if (draft === null) {
     viewport.setPreviewPrimitive(null);
     viewport.setProfilePickConfig(null);
+    viewport.setTopologyPickMode(null);
+    viewport.setFaultyEdgeHighlights(null, []);
     return;
   }
   if (draft.kind === 'extrude' || draft.kind === 'revolve') {
@@ -176,6 +268,49 @@ function updatePreviewForDraft(
   } else {
     viewport.setProfilePickConfig(null);
   }
+
+  let topoConfig: TopologyPickConfig | null = null;
+  if (draft.kind === 'fillet' && draft.targetFeatureId.length > 0) {
+    topoConfig = {
+      kind: 'edge',
+      targetFeatureId: draft.targetFeatureId,
+      selectedEdgeIndices: new Set(draft.edges.map((e) => e.edgeIndex)),
+      resolveEdges: (featureId) => workerClient.inspectEdges(featureId),
+      onToggleEdge: (edge) => toggleDraftEdgeFromViewport(edge),
+    };
+  } else if (draft.kind === 'chamfer' && draft.targetFeatureId.length > 0) {
+    if (draft.pickingRefFace) {
+      topoConfig = {
+        kind: 'face',
+        targetFeatureId: draft.targetFeatureId,
+        multiSelect: false,
+        selectedFaceIndices: new Set(
+          draft.referenceFace !== null ? [draft.referenceFace.faceIndex] : [],
+        ),
+        resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+        onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+      };
+    } else {
+      topoConfig = {
+        kind: 'edge',
+        targetFeatureId: draft.targetFeatureId,
+        selectedEdgeIndices: new Set(draft.edges.map((e) => e.edgeIndex)),
+        resolveEdges: (featureId) => workerClient.inspectEdges(featureId),
+        onToggleEdge: (edge) => toggleDraftEdgeFromViewport(edge),
+      };
+    }
+  } else if (draft.kind === 'shell' && draft.targetFeatureId.length > 0) {
+    topoConfig = {
+      kind: 'face',
+      targetFeatureId: draft.targetFeatureId,
+      multiSelect: true,
+      selectedFaceIndices: new Set(draft.facesToRemove.map((f) => f.faceIndex)),
+      resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+      onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+    };
+  }
+  viewport.setTopologyPickMode(topoConfig);
+
   const result = validateDraft(draft, state.evaluation, state.displayUnit, editingFeatureId);
   viewport.setPreviewPrimitive(result.ok ? result.preview : null);
 }
@@ -229,6 +364,57 @@ function openCreateExtrudePropertyManager(): void {
       featureId: null,
       draft,
       error: null,
+    },
+  }));
+}
+
+function openCreateDressingPropertyManager(
+  kind: 'fillet' | 'chamfer' | 'shell' | 'boolean',
+): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode !== 'inactive') {
+    return;
+  }
+  let draft: FeatureDraft;
+  switch (kind) {
+    case 'fillet':
+      draft = computeDefaultFilletDraft(
+        state.evaluation,
+        state.selectedFeatureId,
+        state.displayUnit,
+      );
+      break;
+    case 'chamfer':
+      draft = computeDefaultChamferDraft(
+        state.evaluation,
+        state.selectedFeatureId,
+        state.displayUnit,
+      );
+      break;
+    case 'shell':
+      draft = computeDefaultShellDraft(
+        state.evaluation,
+        state.selectedFeatureId,
+        state.displayUnit,
+      );
+      break;
+    case 'boolean':
+      draft = computeDefaultBooleanDraft(state.evaluation, state.selectedFeatureId);
+      break;
+  }
+  const sessionKey = `create-${kind}-${String(pmSessionCounter++)}`;
+  viewport?.setFaultyEdgeHighlights(null, []);
+  updatePreviewForDraft(draft, null);
+  setState((prev) => ({
+    ...prev,
+    activeTab: 'solid',
+    leftPanel: {
+      kind: 'property-manager',
+      mode: 'create',
+      sessionKey,
+      featureId: null,
+      draft,
+      error: null,
+      errorCode: null,
     },
   }));
 }
@@ -526,15 +712,40 @@ async function runWorkerEvaluation(
     applyEvaluation(evaluation);
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
-    setState((prev) => ({
-      ...prev,
-      busy: false,
-      leftPanel:
-        prev.leftPanel.kind === 'property-manager'
-          ? { ...prev.leftPanel, error: message }
-          : prev.leftPanel,
-    }));
-    console.error(error);
+    const topologyError = error instanceof CadWorkerError ? error.topologyError : undefined;
+    const errorCode: TopologyErrorCode | null = topologyError?.code ?? null;
+
+    if (state.leftPanel.kind === 'property-manager') {
+      const draft = state.leftPanel.draft;
+      if (draft.kind === 'fillet' || draft.kind === 'chamfer') {
+        const faultyIndices =
+          topologyError?.faultyEdgeIndices !== undefined &&
+          topologyError.faultyEdgeIndices.length > 0
+            ? topologyError.faultyEdgeIndices
+            : errorCode === 'FAULTY_EDGES' || errorCode === 'INVALID_SOLID_OPERATION'
+              ? draft.edges.map((e) => e.edgeIndex)
+              : [];
+        if (faultyIndices.length > 0 && draft.targetFeatureId.length > 0) {
+          viewport?.setFaultyEdgeHighlights(draft.targetFeatureId, faultyIndices, (featureId) =>
+            workerClient.inspectEdges(featureId),
+          );
+        }
+      }
+      setState((prev) => ({
+        ...prev,
+        busy: false,
+        leftPanel:
+          prev.leftPanel.kind === 'property-manager'
+            ? { ...prev.leftPanel, error: message, errorCode }
+            : prev.leftPanel,
+      }));
+    } else {
+      setState((prev) => ({
+        ...prev,
+        busy: false,
+      }));
+      console.error(error);
+    }
   }
 }
 
@@ -558,7 +769,7 @@ function handleConfirmPropertyManager(): void {
       ...prev,
       leftPanel:
         prev.leftPanel.kind === 'property-manager'
-          ? { ...prev.leftPanel, error: validation.error }
+          ? { ...prev.leftPanel, error: validation.error, errorCode: null }
           : prev.leftPanel,
     }));
     return;
@@ -717,6 +928,10 @@ const ribbon = new RibbonBar({
   onStartCreate: (kind: PrimitiveKind) => openCreatePropertyManager(kind),
   onStartCreateExtrude: () => openCreateExtrudePropertyManager(),
   onStartCreateRevolve: () => openCreateRevolvePropertyManager(),
+  onStartCreateFillet: () => openCreateDressingPropertyManager('fillet'),
+  onStartCreateChamfer: () => openCreateDressingPropertyManager('chamfer'),
+  onStartCreateShell: () => openCreateDressingPropertyManager('shell'),
+  onStartCreateBoolean: () => openCreateDressingPropertyManager('boolean'),
   onUndo: () => handleUndoAction(),
   onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
@@ -756,12 +971,13 @@ const propertyManager = new PropertyManagerPanel({
   onDraftChange: (draft) => {
     const editingId =
       state.leftPanel.kind === 'property-manager' ? state.leftPanel.featureId : null;
+    viewport?.setFaultyEdgeHighlights(null, []);
     updatePreviewForDraft(draft, editingId);
     setState((prev) => ({
       ...prev,
       leftPanel:
         prev.leftPanel.kind === 'property-manager'
-          ? { ...prev.leftPanel, draft, error: null }
+          ? { ...prev.leftPanel, draft, error: null, errorCode: null }
           : prev.leftPanel,
     }));
   },

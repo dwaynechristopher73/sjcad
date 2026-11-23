@@ -20,10 +20,10 @@ export interface RibbonCallbacks {
   readonly onStartCreate: (kind: PrimitiveKind) => void;
   readonly onStartCreateExtrude: () => void;
   readonly onStartCreateRevolve: () => void;
-  readonly onStartCreateFillet?: (() => void) | undefined;
-  readonly onStartCreateChamfer?: (() => void) | undefined;
-  readonly onStartCreateShell?: (() => void) | undefined;
-  readonly onStartCreateBoolean?: (() => void) | undefined;
+  readonly onStartCreateFillet: () => void;
+  readonly onStartCreateChamfer: () => void;
+  readonly onStartCreateShell: () => void;
+  readonly onStartCreateBoolean: () => void;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onExportStep: () => void;
