@@ -1,19 +1,25 @@
-import type {
-  DocumentEvaluation,
-  EvaluatedFeature,
-  FeatureId,
-  FeatureInput,
-  FeatureUpdatePatch,
-  PrimitiveKind,
-  StepSchema,
-  Vec3,
+import {
+  formatLength,
+  fromCanonicalMm,
+  type BoundingBox,
+  type DisplayUnit,
+  type DocumentEvaluation,
+  type EvaluatedFeature,
+  type FeatureId,
+  type FeatureInput,
+  type FeatureUpdatePatch,
+  type PrimitiveKind,
+  type StepSchema,
+  type Vec3,
 } from '@sjcad/kernel';
+import type { SketchSessionSnapshot } from '../sketch/sketch-session.js';
 import type { DisplayMode, PreviewPrimitive, WebGlStatus } from '../viewport/viewport.js';
 import type { OriginPlaneVisibility } from '../viewport/reference-geometry.js';
 
 export type AppStatus = 'loading' | 'ready' | 'error';
-export type RibbonTab = 'solid' | 'inspect' | 'export';
+export type RibbonTab = 'solid' | 'sketch' | 'inspect' | 'export';
 export type StepExportScope = 'visible' | 'selected';
+export type SketchWorkbenchMode = 'inactive' | 'picking-plane' | 'editing';
 
 export interface BoxDraft {
   readonly kind: 'box';
@@ -68,6 +74,10 @@ export interface WorkbenchState {
   readonly appStatus: AppStatus;
   readonly busy: boolean;
   readonly activeTab: RibbonTab;
+  readonly displayUnit: DisplayUnit;
+  readonly sketchMode: SketchWorkbenchMode;
+  readonly planePickHint: string;
+  readonly sketchSnapshot: SketchSessionSnapshot | null;
   readonly evaluation: DocumentEvaluation | null;
   readonly selectedFeatureId: FeatureId | null;
   readonly leftPanel: LeftPanelMode;
@@ -90,6 +100,43 @@ export type DraftValidationResult =
       readonly ok: false;
       readonly error: string;
     };
+
+export function displayUnitLabel(unit: DisplayUnit): string {
+  switch (unit) {
+    case 'mm':
+      return 'mm';
+    case 'um':
+      return 'µm';
+    case 'in':
+      return 'in';
+  }
+}
+
+export function formatVolume(volumeMm3: number, unit: DisplayUnit): string {
+  switch (unit) {
+    case 'mm':
+      return `${volumeMm3.toFixed(2)} mm³`;
+    case 'um': {
+      const um3 = volumeMm3 * 1e9;
+      return Math.abs(um3) >= 1e9 ? `${um3.toExponential(2)} µm³` : `${um3.toFixed(1)} µm³`;
+    }
+    case 'in': {
+      const in3 = volumeMm3 / (25.4 ** 3);
+      return `${in3.toFixed(4)} in³`;
+    }
+  }
+}
+
+export function formatBoundingBoxDimensions(bbox: BoundingBox, unit: DisplayUnit): string {
+  const dx = bbox.max[0] - bbox.min[0];
+  const dy = bbox.max[1] - bbox.min[1];
+  const dz = bbox.max[2] - bbox.min[2];
+  if (unit === 'mm') {
+    return `${dx.toFixed(1)} × ${dy.toFixed(1)} × ${dz.toFixed(1)}`;
+  }
+  const decimals = unit === 'um' ? 0 : 3;
+  return `${fromCanonicalMm(dx, unit).toFixed(decimals)} × ${fromCanonicalMm(dy, unit).toFixed(decimals)} × ${fromCanonicalMm(dz, unit).toFixed(decimals)}`;
+}
 
 function parsePositive(label: string, raw: string): number | string {
   const trimmed = raw.trim();
@@ -260,14 +307,25 @@ export function createDraftFromFeature(feature: EvaluatedFeature): PrimitiveDraf
   }
 }
 
-export function formatFeatureSummary(feature: EvaluatedFeature): string {
+export function formatFeatureSummary(
+  feature: EvaluatedFeature,
+  unit: DisplayUnit = 'mm',
+): string {
   switch (feature.kind) {
     case 'box':
-      return `${String(feature.params.width)} × ${String(feature.params.depth)} × ${String(feature.params.height)} mm`;
+      if (unit === 'mm') {
+        return `${String(feature.params.width)} × ${String(feature.params.depth)} × ${String(feature.params.height)} mm`;
+      }
+      return `${formatLength(feature.params.width, unit)} × ${formatLength(feature.params.depth, unit)} × ${formatLength(feature.params.height, unit)}`;
     case 'cylinder':
-      return `R${String(feature.params.radius)} × H${String(feature.params.height)} mm`;
+      if (unit === 'mm') {
+        return `R${String(feature.params.radius)} × H${String(feature.params.height)} mm`;
+      }
+      return `R${formatLength(feature.params.radius, unit)} × H${formatLength(feature.params.height, unit)}`;
     case 'sphere':
-      return `R${String(feature.params.radius)} mm`;
+      return unit === 'mm'
+        ? `R${String(feature.params.radius)} mm`
+        : `R${formatLength(feature.params.radius, unit)}`;
     case 'sketch': {
       const planeLabel =
         feature.params.plane.kind === 'origin' ? feature.params.plane.plane : 'Face';
@@ -277,7 +335,7 @@ export function formatFeatureSummary(feature: EvaluatedFeature): string {
       const extentLabel =
         feature.params.extent.kind === 'through'
           ? `Through (${feature.params.extent.direction})`
-          : `${String(feature.params.extent.distance)} mm (${feature.params.extent.kind})`;
+          : `${formatLength(feature.params.extent.distance, unit)} (${feature.params.extent.kind})`;
       return `${feature.params.operation} · ${extentLabel}`;
     }
     case 'revolve': {

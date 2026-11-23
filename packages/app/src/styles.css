@@ -1110,3 +1110,361 @@ select:focus-visible {
   color: var(--text-muted);
   flex-shrink: 0;
 }
+
+
+/* ==================== M2.3a PRECISION / UNIT SELECTORS & SKETCHER UI ==================== */
+.header-select-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.header-select-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
+
+.cad-select-compact {
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.cad-select-unit {
+  min-width: 54px;
+}
+
+.ribbon-action-compact {
+  min-width: 52px;
+  padding: 4px 7px;
+}
+
+.ribbon-action-success {
+  border-color: rgba(52, 211, 153, 0.55);
+  background: rgba(52, 211, 153, 0.16);
+  color: #bbf7d0;
+}
+
+.ribbon-action-success:hover:not(:disabled) {
+  background: rgba(52, 211, 153, 0.28);
+  border-color: #34d399;
+}
+
+.ribbon-action.active {
+  border-color: var(--accent);
+  background: rgba(78, 161, 255, 0.25);
+  color: #eaf5ff;
+}
+
+.sketch-constraint-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 26px);
+  grid-template-rows: repeat(2, 19px);
+  gap: 3px;
+  align-items: center;
+}
+
+.sketch-constraint-btn {
+  appearance: none;
+  width: 26px;
+  height: 19px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.sketch-constraint-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+  color: #eaf5ff;
+}
+
+.sketch-constraint-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.tree-origin-pickable {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.tree-origin-pickable:hover {
+  background: rgba(56, 189, 248, 0.24);
+}
+
+/* ==================== POOLED SVG 2D SKETCH OVERLAY ==================== */
+.sketch-overlay-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
+  user-select: none;
+  display: none;
+}
+
+.sketch-overlay-svg.active {
+  display: block;
+  pointer-events: all;
+  cursor: crosshair;
+}
+
+.sketch-overlay-svg[data-tool='select'].active {
+  cursor: default;
+}
+
+.sketch-grid-minor {
+  stroke: rgba(148, 163, 184, 0.1);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.sketch-grid-major {
+  stroke: rgba(148, 163, 184, 0.22);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.sketch-origin-axis-x {
+  stroke: rgba(248, 113, 113, 0.45);
+  stroke-width: 1.25;
+  pointer-events: none;
+}
+
+.sketch-origin-axis-y {
+  stroke: rgba(74, 222, 128, 0.45);
+  stroke-width: 1.25;
+  pointer-events: none;
+}
+
+.sketch-origin-dot {
+  fill: #fbbf24;
+  stroke: #13171e;
+  stroke-width: 1.2;
+  pointer-events: none;
+}
+
+.sketch-profile-fill {
+  fill: rgba(56, 189, 248, 0.15);
+  stroke: none;
+  pointer-events: none;
+}
+
+.sketch-rubberband {
+  fill: none;
+  stroke: #7dd3fc;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  pointer-events: none;
+}
+
+.sketch-align-guide {
+  stroke: #fbbf24;
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  pointer-events: none;
+}
+
+.sketch-selection-halo {
+  fill: none;
+  stroke: #facc15;
+  stroke-width: 6;
+  stroke-opacity: 0.45;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
+.sketch-entity-stroke {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.sketch-entity-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  stroke-linecap: round;
+  cursor: pointer;
+}
+
+.sketch-point-hit {
+  fill: transparent;
+  cursor: pointer;
+}
+
+.sketch-point-halo {
+  fill: rgba(250, 204, 21, 0.35);
+  stroke: #facc15;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.sketch-point-dot {
+  stroke: #0f141c;
+  stroke-width: 1.2;
+  pointer-events: none;
+}
+
+.sketch-constraint-glyph {
+  cursor: pointer;
+}
+
+.sketch-constraint-bg {
+  fill: rgba(18, 23, 31, 0.9);
+  stroke-width: 1.2;
+}
+
+.sketch-constraint-text {
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  pointer-events: none;
+}
+
+.sketch-snap-indicator {
+  pointer-events: none;
+}
+
+.sketch-snap-ring {
+  fill: rgba(250, 204, 21, 0.14);
+  stroke: #facc15;
+  stroke-width: 1.6;
+}
+
+.sketch-snap-label {
+  fill: #fde68a;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  paint-order: stroke;
+  stroke: #13171e;
+  stroke-width: 3px;
+}
+
+/* ==================== SKETCH HUD PILLS ==================== */
+.sketch-dof-badge {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: rgba(18, 23, 31, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #7dd3fc;
+  backdrop-filter: blur(8px);
+  z-index: 12;
+  user-select: none;
+}
+
+.sketch-dof-badge[data-status='fully_constrained'] {
+  border-color: rgba(52, 211, 153, 0.6);
+  color: #6ee7b7;
+}
+
+.sketch-dof-badge[data-status='over_constrained_redundant'] {
+  border-color: rgba(251, 191, 36, 0.6);
+  color: #fde68a;
+}
+
+.sketch-dof-badge[data-status='over_constrained_conflicting'],
+.sketch-dof-badge[data-status='failed_to_converge'] {
+  border-color: rgba(248, 113, 113, 0.65);
+  color: #fecaca;
+}
+
+.sketch-cursor-readout {
+  position: absolute;
+  top: 50px;
+  left: 14px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  background: rgba(18, 23, 31, 0.86);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  z-index: 12;
+  pointer-events: none;
+  user-select: none;
+}
+
+.sketch-pick-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border-radius: 9px;
+  background: rgba(18, 23, 31, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  z-index: 12;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.sketch-pick-banner[hidden] {
+  display: none;
+}
+
+.sketch-pick-banner[data-hover-kind='nonPlanar'] {
+  border-color: rgba(248, 113, 113, 0.65);
+}
+
+.sketch-pick-banner-tag {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+
+.sketch-pick-banner-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.sketch-pick-banner-cancel {
+  appearance: none;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sketch-pick-banner-cancel:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}

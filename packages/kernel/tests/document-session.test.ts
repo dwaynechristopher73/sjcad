@@ -212,4 +212,50 @@ describe('DocumentSession multi-primitive feature tree & deterministic undo/redo
     }
     expect(kernel.getActiveShapeCount()).toBe(0);
   });
+
+  it('returns normalized monotonic faceGroups on evaluated visible solids with zero handle leaks', () => {
+    const session = new DocumentSession(kernel, [
+      {
+        kind: 'box',
+        name: 'Box 1',
+        params: { width: 20, depth: 30, height: 40, origin: [0, 0, 0] },
+      },
+    ]);
+    try {
+      const evaluation = session.evaluate();
+      const boxFeature = evaluation.features[0]!;
+      expect(boxFeature.mesh).not.toBeNull();
+      const mesh = boxFeature.mesh!;
+      expect(mesh.faceGroups).toBeInstanceOf(Int32Array);
+      expect(mesh.faceCount).toBe(6);
+
+      const faceGroups = mesh.faceGroups!;
+      expect(faceGroups.length).toBe(6 * 3);
+
+      let prevTriEnd = 0;
+      const seenFaces = new Set<number>();
+      for (let g = 0; g < 6; g++) {
+        const triStart = faceGroups[g * 3]!;
+        const triCount = faceGroups[g * 3 + 1]!;
+        const faceIndex = faceGroups[g * 3 + 2]!;
+        expect(triStart).toBeGreaterThanOrEqual(prevTriEnd);
+        expect(triCount).toBeGreaterThan(0);
+        expect(faceIndex).toBeGreaterThanOrEqual(0);
+        expect(faceIndex).toBeLessThan(6);
+        seenFaces.add(faceIndex);
+        prevTriEnd = triStart + triCount;
+      }
+      expect(prevTriEnd).toBe(mesh.triangleCount);
+      expect(seenFaces.size).toBe(6);
+
+      const planarFaces = session.getFeaturePlanarFaces(boxFeature.id);
+      expect(planarFaces.length).toBe(6);
+      for (const face of planarFaces) {
+        expect(seenFaces.has(face.faceIndex)).toBe(true);
+      }
+    } finally {
+      session.dispose(false);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+  });
 });

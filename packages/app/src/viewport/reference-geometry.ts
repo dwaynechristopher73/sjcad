@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { OriginPlaneId as KernelOriginPlaneId } from '@sjcad/kernel';
 
 export type OriginPlaneId = 'front' | 'top' | 'right';
 
@@ -6,6 +7,36 @@ export interface OriginPlaneVisibility {
   readonly front: boolean;
   readonly top: boolean;
   readonly right: boolean;
+}
+
+/** Explicit mapping from viewport origin plane IDs to canonical Z-up kernel origin planes. */
+export function mapViewportOriginPlaneToKernel(plane: OriginPlaneId): KernelOriginPlaneId {
+  switch (plane) {
+    case 'top':
+      return 'XY';
+    case 'front':
+      return 'XZ';
+    case 'right':
+      return 'YZ';
+  }
+}
+
+/** Explicit mapping from canonical Z-up kernel origin planes to viewport origin plane IDs. */
+export function mapKernelOriginPlaneToViewport(plane: KernelOriginPlaneId): OriginPlaneId {
+  switch (plane) {
+    case 'XY':
+      return 'top';
+    case 'XZ':
+      return 'front';
+    case 'YZ':
+      return 'right';
+  }
+}
+
+interface OriginPlaneEntry {
+  readonly group: THREE.Group;
+  readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  readonly border: THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial>;
 }
 
 function buildGridLines(
@@ -80,7 +111,7 @@ function buildOriginPlane(
   id: OriginPlaneId,
   size: number,
   color: string,
-): THREE.Group {
+): OriginPlaneEntry {
   const group = new THREE.Group();
   group.name = `origin-plane-${id}`;
 
@@ -93,6 +124,7 @@ function buildOriginPlane(
     depthWrite: false,
   });
   const mesh = new THREE.Mesh(planeGeom, planeMat);
+  mesh.userData['originPlaneId'] = id;
 
   const borderGeom = new THREE.EdgesGeometry(planeGeom);
   const borderMat = new THREE.LineBasicMaterial({
@@ -119,17 +151,22 @@ function buildOriginPlane(
   }
 
   group.visible = false;
-  return group;
+  return { group, mesh, border };
 }
 
 /** Manages the XY ground grid, XYZ origin axes, and toggleable CAD Origin reference planes. */
 export class ReferenceGeometry {
   readonly root = new THREE.Group();
-  readonly #planes: Record<OriginPlaneId, THREE.Group>;
+  readonly #planes: Record<OriginPlaneId, OriginPlaneEntry>;
+  readonly #gridGroup: THREE.Group;
+  #userVisibility: OriginPlaneVisibility = { front: false, top: false, right: false };
+  #pickModeVisible = false;
+  #hoveredPlane: OriginPlaneId | null = null;
 
   constructor() {
     this.root.name = 'cad-reference-geometry';
-    this.root.add(buildGridLines(200, 10, 5));
+    this.#gridGroup = buildGridLines(200, 10, 5);
+    this.root.add(this.#gridGroup);
     this.root.add(buildOriginAxes(60));
 
     this.#planes = {
@@ -137,13 +174,46 @@ export class ReferenceGeometry {
       top: buildOriginPlane('top', 120, '#34d399'),
       right: buildOriginPlane('right', 120, '#f59e0b'),
     };
-    this.root.add(this.#planes.front, this.#planes.top, this.#planes.right);
+    this.root.add(this.#planes.front.group, this.#planes.top.group, this.#planes.right.group);
+  }
+
+  #syncPlaneVisibility(): void {
+    for (const id of ['front', 'top', 'right'] as const) {
+      const entry = this.#planes[id];
+      entry.group.visible = this.#pickModeVisible || this.#userVisibility[id];
+      const hovered = this.#pickModeVisible && this.#hoveredPlane === id;
+      entry.mesh.material.opacity = hovered ? 0.34 : this.#pickModeVisible ? 0.18 : 0.14;
+      entry.border.material.opacity = hovered ? 0.98 : 0.72;
+    }
   }
 
   setOriginPlaneVisibility(visibility: OriginPlaneVisibility): void {
-    this.#planes.front.visible = visibility.front;
-    this.#planes.top.visible = visibility.top;
-    this.#planes.right.visible = visibility.right;
+    this.#userVisibility = { ...visibility };
+    this.#syncPlaneVisibility();
+  }
+
+  setPickModeVisible(active: boolean): void {
+    this.#pickModeVisible = active;
+    if (!active) {
+      this.#hoveredPlane = null;
+    }
+    this.#syncPlaneVisibility();
+  }
+
+  setHoveredOriginPlane(plane: OriginPlaneId | null): void {
+    if (this.#hoveredPlane === plane) {
+      return;
+    }
+    this.#hoveredPlane = plane;
+    this.#syncPlaneVisibility();
+  }
+
+  setGroundGridVisible(visible: boolean): void {
+    this.#gridGroup.visible = visible;
+  }
+
+  getOriginPlaneMeshes(): readonly THREE.Mesh[] {
+    return [this.#planes.front.mesh, this.#planes.top.mesh, this.#planes.right.mesh];
   }
 
   dispose(): void {

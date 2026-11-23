@@ -1,6 +1,9 @@
 import {
+  createDoglegSketchSolver,
   createOcctWasmKernel,
   DocumentSession,
+  extractSketchProfiles,
+  getPrecisionProfile,
   type BRepKernel,
   type DocumentEvaluation,
   type DocumentStepExportOptions,
@@ -8,6 +11,7 @@ import {
 import type { WorkerRequest, WorkerResponse } from './protocol.js';
 
 const workerScope: DedicatedWorkerGlobalScope = self as unknown as DedicatedWorkerGlobalScope;
+const sketchSolver = createDoglegSketchSolver();
 
 let kernel: BRepKernel | null = null;
 let session: DocumentSession | null = null;
@@ -27,11 +31,14 @@ function collectMeshTransferables(evaluation: DocumentEvaluation): Transferable[
     if (feature.mesh === null) {
       continue;
     }
-    const buffers = [
+    const buffers: ArrayBufferLike[] = [
       feature.mesh.positions.buffer,
       feature.mesh.normals.buffer,
       feature.mesh.indices.buffer,
     ];
+    if (feature.mesh.faceGroups !== undefined) {
+      buffers.push(feature.mesh.faceGroups.buffer);
+    }
     for (const buffer of buffers) {
       if (buffer instanceof ArrayBuffer && !seen.has(buffer)) {
         seen.add(buffer);
@@ -52,6 +59,41 @@ function postEvaluated(id: number, evaluation: DocumentEvaluation): void {
   workerScope.postMessage(response, collectMeshTransferables(evaluation));
 }
 
+function handleSketchSolvePreview(
+  request: Extract<WorkerRequest, { readonly type: 'SOLVE_SKETCH_PREVIEW' }>,
+): void {
+  try {
+    const startMs = performance.now();
+    const profile = getPrecisionProfile(request.precisionProfile);
+    const solveResult = sketchSolver.solve(request.entities, request.constraints, {
+      profile,
+      ...(request.dragTarget !== undefined ? { dragTarget: request.dragTarget } : {}),
+    });
+    const profiles =
+      request.extractProfiles === true
+        ? extractSketchProfiles(solveResult.entities, profile.loopWeldToleranceMm)
+        : null;
+    const durationMs = performance.now() - startMs;
+    const response: WorkerResponse = {
+      id: request.id,
+      ok: true,
+      type: 'SKETCH_SOLVED',
+      solveResult,
+      profiles,
+      durationMs,
+    };
+    workerScope.postMessage(response);
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    const response: WorkerResponse = {
+      id: request.id,
+      ok: false,
+      error: message,
+    };
+    workerScope.postMessage(response);
+  }
+}
+
 async function handleRequest(request: WorkerRequest): Promise<void> {
   try {
     switch (request.type) {
@@ -65,6 +107,9 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         }
         session = new DocumentSession(kernel, request.initialFeatures ?? [], {
           ...(request.documentName !== undefined ? { documentName: request.documentName } : {}),
+          ...(request.precisionProfile !== undefined
+            ? { precisionProfile: request.precisionProfile }
+            : {}),
         });
         const evaluation = session.evaluate();
         postEvaluated(request.id, evaluation);
@@ -105,6 +150,24 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
 
+      case 'INSPECT_PLANAR_FACES': {
+        const faces = requireSession().getFeaturePlanarFaces(request.featureId);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'PLANAR_FACES_INSPECTED',
+          featureId: request.featureId,
+          faces,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'SOLVE_SKETCH_PREVIEW': {
+        handleSketchSolvePreview(request);
+        return;
+      }
+
       case 'DISPOSE': {
         if (session !== null) {
           session.dispose(true);
@@ -136,5 +199,10 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
 
 workerScope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
   const request = event.data;
+  if (request.type === 'SOLVE_SKETCH_PREVIEW') {
+    // Fast path: pure-TS stateless sketch solve never touches OCCT or DocumentSession.
+    handleSketchSolvePreview(request);
+    return;
+  }
   operationQueue = operationQueue.then(() => handleRequest(request));
 });

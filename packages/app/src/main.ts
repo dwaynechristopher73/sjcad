@@ -1,15 +1,30 @@
 import './styles.css';
-import type {
-  DocumentCommand,
-  DocumentEvaluation,
-  FeatureId,
-  FeatureInput,
-  PrimitiveKind,
-  StepSchema,
+import {
+  resolveOriginPlaneFrame,
+  type DisplayUnit,
+  type DocumentCommand,
+  type DocumentEvaluation,
+  type FeatureId,
+  type FeatureInput,
+  type PrecisionProfileId,
+  type PrimitiveKind,
+  type SketchPlaneFrame,
+  type SketchPlaneRef,
+  type StepSchema,
 } from '@sjcad/kernel';
-import { CadViewport, type DisplayMode } from './viewport/viewport.js';
-import type { OriginPlaneId } from './viewport/reference-geometry.js';
+import { CadViewport, type DisplayMode, type SketchBounds2D } from './viewport/viewport.js';
+import {
+  mapViewportOriginPlaneToKernel,
+  type OriginPlaneId,
+} from './viewport/reference-geometry.js';
 import { CadWorkerClient } from './worker/cad-client.js';
+import { SketchOverlayLayer } from './sketch/sketch-overlay.js';
+import {
+  SketchSessionController,
+  type GeometricConstraintKind,
+  type SketchSessionSnapshot,
+  type SketchToolId,
+} from './sketch/sketch-session.js';
 import { createEl } from './ui/dom.js';
 import { FeatureTreePanel } from './ui/feature-tree.js';
 import { PropertyManagerPanel } from './ui/property-manager.js';
@@ -55,6 +70,10 @@ let state: WorkbenchState = {
   appStatus: 'loading',
   busy: false,
   activeTab: 'solid',
+  displayUnit: 'mm',
+  sketchMode: 'inactive',
+  planePickHint: 'Select a planar face or Origin plane',
+  sketchSnapshot: null,
   evaluation: null,
   selectedFeatureId: null,
   leftPanel: { kind: 'tree' },
@@ -74,11 +93,25 @@ let pmSessionCounter = 1;
 
 const workerClient = new CadWorkerClient();
 let viewport: CadViewport | null = null;
+let sketchOverlay: SketchOverlayLayer | null = null;
+
+function activePrecisionProfile(): PrecisionProfileId {
+  return state.evaluation?.state.precisionProfile ?? 'machining';
+}
 
 function setState(updater: (prev: WorkbenchState) => WorkbenchState): void {
   state = updater(state);
   renderAll();
 }
+
+const sketchSession = new SketchSessionController(workerClient, (snapshot: SketchSessionSnapshot) => {
+  state = {
+    ...state,
+    sketchSnapshot: snapshot.active ? snapshot : null,
+  };
+  sketchOverlay?.render(snapshot);
+  ribbon.render(state);
+});
 
 function updatePreviewForDraft(draft: PrimitiveDraft | null): void {
   if (viewport === null) {
@@ -101,7 +134,7 @@ function closePropertyManager(): void {
 }
 
 function openCreatePropertyManager(kind: PrimitiveKind): void {
-  if (state.appStatus !== 'ready' || state.busy) {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode !== 'inactive') {
     return;
   }
   const draft = computeDefaultDraft(kind, state.evaluation);
@@ -120,12 +153,172 @@ function openCreatePropertyManager(kind: PrimitiveKind): void {
   }));
 }
 
+function computeSketchBounds2D(
+  entities: readonly { readonly kind: string; readonly x?: number; readonly y?: number }[],
+): SketchBounds2D | null {
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  let found = false;
+  for (const e of entities) {
+    if (e.kind === 'point' && e.x !== undefined && e.y !== undefined) {
+      found = true;
+      if (e.x < minX) minX = e.x;
+      if (e.x > maxX) maxX = e.x;
+      if (e.y < minY) minY = e.y;
+      if (e.y > maxY) maxY = e.y;
+    }
+  }
+  return found ? { minX, maxX, minY, maxY } : null;
+}
+
+function beginSketchOnPlane(planeRef: SketchPlaneRef, frame: SketchPlaneFrame): void {
+  if (viewport === null) {
+    return;
+  }
+  const profile = activePrecisionProfile();
+  viewport.enterSketchView(frame, profile, null);
+  state = {
+    ...state,
+    activeTab: 'sketch',
+    sketchMode: 'editing',
+    leftPanel: { kind: 'tree' },
+  };
+  sketchSession.startNewSketch(planeRef, frame, profile, state.displayUnit);
+  renderAll();
+}
+
+function startNewSketchFlow(): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode !== 'inactive' || viewport === null) {
+    return;
+  }
+  updatePreviewForDraft(null);
+  setState((prev) => ({
+    ...prev,
+    activeTab: 'sketch',
+    sketchMode: 'picking-plane',
+    planePickHint: 'Select a planar face or Origin plane',
+    leftPanel: { kind: 'tree' },
+  }));
+
+  viewport.setPlanePickMode(true, {
+    resolvePlanarFaces: (featureId: FeatureId) => workerClient.inspectPlanarFaces(featureId),
+    onPickPlane: (planeRef: SketchPlaneRef, frame: SketchPlaneFrame) => {
+      beginSketchOnPlane(planeRef, frame);
+    },
+    onHoverChange: (hover) => {
+      if (state.sketchMode !== 'picking-plane') {
+        return;
+      }
+      planePickTextEl.textContent = hover.label;
+      planePickBanner.dataset['hoverKind'] = hover.kind;
+    },
+  });
+}
+
+function pickOriginPlaneFromTree(plane: OriginPlaneId): void {
+  if (state.sketchMode !== 'picking-plane') {
+    return;
+  }
+  const kernelPlane = mapViewportOriginPlaneToKernel(plane);
+  const planeRef: SketchPlaneRef = { kind: 'origin', plane: kernelPlane };
+  const frame = resolveOriginPlaneFrame(kernelPlane, 0);
+  beginSketchOnPlane(planeRef, frame);
+}
+
+async function handleFinishSketch(): Promise<void> {
+  if (state.sketchMode !== 'editing' || state.busy || viewport === null) {
+    return;
+  }
+  const editingFeatureId = sketchSession.getSnapshot().editingFeatureId;
+  const sketchData = await sketchSession.getFinalSketchData();
+  sketchSession.closeSession();
+  viewport.exitSketchView();
+
+  setState((prev) => ({
+    ...prev,
+    sketchMode: 'inactive',
+    sketchSnapshot: null,
+  }));
+
+  if (sketchData === null) {
+    return;
+  }
+
+  if (editingFeatureId === null) {
+    dispatchCommand({
+      type: 'ADD_FEATURE',
+      feature: {
+        kind: 'sketch',
+        params: sketchData,
+      },
+    });
+  } else {
+    dispatchCommand({
+      type: 'UPDATE_FEATURE',
+      featureId: editingFeatureId,
+      patch: {
+        kind: 'sketch',
+        params: sketchData,
+      },
+    });
+  }
+}
+
+function handleCancelSketch(): void {
+  if (state.sketchMode === 'inactive' || viewport === null) {
+    return;
+  }
+  if (state.sketchMode === 'picking-plane') {
+    viewport.setPlanePickMode(false, null);
+    setState((prev) => ({
+      ...prev,
+      sketchMode: 'inactive',
+    }));
+    return;
+  }
+  sketchSession.closeSession();
+  viewport.exitSketchView();
+  setState((prev) => ({
+    ...prev,
+    sketchMode: 'inactive',
+    sketchSnapshot: null,
+  }));
+}
+
 function openEditPropertyManager(featureId: FeatureId): void {
-  if (state.appStatus !== 'ready' || state.busy || state.evaluation === null) {
+  if (state.appStatus !== 'ready' || state.busy || state.evaluation === null || state.sketchMode !== 'inactive') {
     return;
   }
   const feature = state.evaluation.features.find((f) => f.id === featureId);
   if (feature === undefined) {
+    return;
+  }
+  if (feature.kind === 'sketch') {
+    if (viewport === null) {
+      return;
+    }
+    const profile = activePrecisionProfile();
+    const bounds = computeSketchBounds2D(feature.solveResult.entities);
+    viewport.enterSketchView(feature.frame, profile, bounds);
+    state = {
+      ...state,
+      selectedFeatureId: feature.id,
+      activeTab: 'sketch',
+      sketchMode: 'editing',
+      leftPanel: { kind: 'tree' },
+    };
+    sketchSession.startEditSketch(
+      feature.id,
+      feature.params,
+      feature.frame,
+      feature.solveResult,
+      feature.profiles,
+      profile,
+      state.displayUnit,
+    );
+    renderAll();
     return;
   }
   const draft = createDraftFromFeature(feature);
@@ -169,6 +362,8 @@ function applyEvaluation(evaluation: DocumentEvaluation): void {
       `WebGL error detected after render: code=${String(webglStatus.errorCode)}, contextLost=${String(webglStatus.contextLost)}`,
     );
   }
+
+  sketchSession.setPrecisionAndUnit(evaluation.state.precisionProfile, state.displayUnit);
 
   setState((prev) => ({
     ...prev,
@@ -337,26 +532,73 @@ function setDisplayMode(mode: DisplayMode): void {
   setState((prev) => ({ ...prev, displayMode: mode }));
 }
 
+function handleUndoAction(): void {
+  if (state.sketchMode === 'editing') {
+    sketchSession.undo();
+    return;
+  }
+  if (state.evaluation?.canUndo && !state.busy) {
+    void runWorkerEvaluation(() => workerClient.undo(), true);
+  }
+}
+
+function handleRedoAction(): void {
+  if (state.sketchMode === 'editing') {
+    sketchSession.redo();
+    return;
+  }
+  if (state.evaluation?.canRedo && !state.busy) {
+    void runWorkerEvaluation(() => workerClient.redo(), true);
+  }
+}
+
+function handleChangePrecisionProfile(profile: PrecisionProfileId): void {
+  if (state.appStatus !== 'ready' || state.busy) {
+    return;
+  }
+  if (state.evaluation?.state.precisionProfile === profile) {
+    return;
+  }
+  sketchSession.setPrecisionAndUnit(profile, state.displayUnit);
+  dispatchCommand({ type: 'SET_PRECISION_PROFILE', profile });
+}
+
+function handleChangeDisplayUnit(unit: DisplayUnit): void {
+  if (state.displayUnit === unit) {
+    return;
+  }
+  sketchSession.setPrecisionAndUnit(activePrecisionProfile(), unit);
+  sketchOverlay?.setDisplayUnit(unit);
+  setState((prev) => ({ ...prev, displayUnit: unit }));
+}
+
 // Instantiate UI Components
 const ribbon = new RibbonBar({
   onSelectTab: (tab: RibbonTab) => setState((prev) => ({ ...prev, activeTab: tab })),
   onStartCreate: (kind: PrimitiveKind) => openCreatePropertyManager(kind),
-  onUndo: () => {
-    if (state.evaluation?.canUndo && !state.busy) {
-      void runWorkerEvaluation(() => workerClient.undo(), true);
-    }
-  },
-  onRedo: () => {
-    if (state.evaluation?.canRedo && !state.busy) {
-      void runWorkerEvaluation(() => workerClient.redo(), true);
-    }
-  },
+  onUndo: () => handleUndoAction(),
+  onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
   onQuickExportStep: () => handleExportStep(true),
   onChangeExportSchema: (exportSchema: StepSchema) =>
     setState((prev) => ({ ...prev, exportSchema })),
   onChangeExportScope: (exportScope: StepExportScope) =>
     setState((prev) => ({ ...prev, exportScope })),
+  onChangePrecisionProfile: (profile) => handleChangePrecisionProfile(profile),
+  onChangeDisplayUnit: (unit) => handleChangeDisplayUnit(unit),
+  onNewSketch: () => startNewSketchFlow(),
+  onFinishSketch: () => {
+    void handleFinishSketch();
+  },
+  onCancelSketch: () => handleCancelSketch(),
+  onNormalToSketch: () => viewport?.alignNormalToSketch(),
+  onSelectSketchTool: (tool: SketchToolId) => sketchSession.setTool(tool),
+  onToggleSketchConstruction: () => sketchSession.toggleConstruction(),
+  onApplySketchConstraint: (kind: GeometricConstraintKind) => {
+    sketchSession.applyConstraint(kind);
+  },
+  canApplySketchConstraint: (kind: GeometricConstraintKind) =>
+    sketchSession.canApplyConstraint(kind),
 });
 
 const featureTree = new FeatureTreePanel({
@@ -366,6 +608,7 @@ const featureTree = new FeatureTreePanel({
   onToggleFeatureVisibility: (id) =>
     dispatchCommand({ type: 'TOGGLE_FEATURE_VISIBILITY', featureId: id }),
   onToggleOriginPlane: (plane) => toggleOriginPlane(plane),
+  onPickOriginPlane: (plane) => pickOriginPlaneFromTree(plane),
 });
 
 const propertyManager = new PropertyManagerPanel({
@@ -397,6 +640,31 @@ const viewportControls = new ViewportControlsBar({
   onSetDisplayMode: (mode) => setDisplayMode(mode),
 });
 
+// Plane/Face Pick Mode banner
+const planePickTextEl = createEl('span', {
+  className: 'sketch-pick-banner-text',
+  text: 'Select a planar face or Origin plane',
+});
+const planePickCancelBtn = createEl('button', {
+  className: 'sketch-pick-banner-cancel',
+  text: 'Cancel',
+  attrs: { type: 'button' },
+});
+planePickCancelBtn.addEventListener('click', () => handleCancelSketch());
+
+const planePickBanner = createEl(
+  'div',
+  {
+    className: 'sketch-pick-banner',
+    testId: 'sketch-pick-banner',
+    dataset: { hoverKind: 'none' },
+  },
+  createEl('span', { className: 'sketch-pick-banner-tag', text: 'PICK PLANE' }),
+  planePickTextEl,
+  planePickCancelBtn,
+);
+planePickBanner.hidden = true;
+
 // Assemble DOM Shell
 const sidebar = createEl(
   'aside',
@@ -409,6 +677,7 @@ const viewportStage = createEl(
   'main',
   { className: 'viewport-stage' },
   canvas,
+  planePickBanner,
   viewCube.element,
   viewportControls.element,
 );
@@ -417,7 +686,13 @@ appRoot.append(ribbon.element, sidebar, viewportStage, timeline.element);
 
 // Initialize Three.js Viewport after canvas is mounted in layout
 viewport = new CadViewport(canvas);
+sketchOverlay = new SketchOverlayLayer(viewport, sketchSession);
+// Mount SVG directly above canvas (below ViewCube and ViewportControls in DOM stacking)
+canvas.insertAdjacentElement('afterend', sketchOverlay.svgElement);
+viewportStage.append(sketchOverlay.dofBadgeElement, sketchOverlay.cursorReadoutElement);
+
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
+viewport.onSketchViewChange(() => sketchOverlay?.refreshProjection());
 viewport.onFeatureSelect((featureId) => {
   if (featureId !== null) {
     selectFeature(featureId);
@@ -436,19 +711,32 @@ function renderAll(): void {
   }
   timeline.render(state);
   viewportControls.render(state);
+  planePickBanner.hidden = state.sketchMode !== 'picking-plane';
 }
 
-// Global CAD Keyboard Shortcuts (Ctrl+Z / Ctrl+Y / Ctrl+Shift+Z / Escape)
+// Global CAD Keyboard Shortcuts
 window.addEventListener('keydown', (event: KeyboardEvent) => {
   const target = event.target as HTMLElement | null;
   const inInput =
     target !== null &&
     (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
 
-  if (event.key === 'Escape' && state.leftPanel.kind === 'property-manager') {
-    event.preventDefault();
-    closePropertyManager();
-    return;
+  if (event.key === 'Escape') {
+    if (state.leftPanel.kind === 'property-manager') {
+      event.preventDefault();
+      closePropertyManager();
+      return;
+    }
+    if (state.sketchMode === 'picking-plane') {
+      event.preventDefault();
+      handleCancelSketch();
+      return;
+    }
+    if (state.sketchMode === 'editing') {
+      event.preventDefault();
+      sketchSession.handleEscape();
+      return;
+    }
   }
 
   if (inInput) {
@@ -456,20 +744,53 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   const mod = event.ctrlKey || event.metaKey;
-  if (!mod) {
+  const key = event.key.toLowerCase();
+
+  if (mod) {
+    if (key === 'z' && !event.shiftKey) {
+      event.preventDefault();
+      handleUndoAction();
+      return;
+    }
+    if (key === 'y' || (key === 'z' && event.shiftKey)) {
+      event.preventDefault();
+      handleRedoAction();
+      return;
+    }
     return;
   }
 
-  const key = event.key.toLowerCase();
-  if (key === 'z' && !event.shiftKey) {
-    if (state.evaluation?.canUndo && !state.busy) {
+  if (state.sketchMode === 'editing') {
+    if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
-      void runWorkerEvaluation(() => workerClient.undo(), true);
+      sketchSession.deleteSelected();
+      return;
     }
-  } else if (key === 'y' || (key === 'z' && event.shiftKey)) {
-    if (state.evaluation?.canRedo && !state.busy) {
-      event.preventDefault();
-      void runWorkerEvaluation(() => workerClient.redo(), true);
+    switch (key) {
+      case 's':
+        sketchSession.setTool('select');
+        break;
+      case 'l':
+        sketchSession.setTool('line');
+        break;
+      case 'r':
+        sketchSession.setTool('rectangle');
+        break;
+      case 'c':
+        sketchSession.setTool('circle');
+        break;
+      case 'a':
+        sketchSession.setTool('arc');
+        break;
+      case 'p':
+        sketchSession.setTool('point');
+        break;
+      case 'x':
+        sketchSession.toggleConstruction();
+        break;
+      case 'n':
+        viewport?.alignNormalToSketch();
+        break;
     }
   }
 });
@@ -496,6 +817,7 @@ async function bootstrap(): Promise<void> {
 }
 
 window.addEventListener('beforeunload', () => {
+  sketchOverlay?.dispose();
   viewport?.dispose();
   void workerClient.dispose();
 });

@@ -76,10 +76,9 @@ test('renders hybrid workbench shell, ViewCube presets, Orbit/Zoom controls, Ori
   await expect(statusBadge).toHaveAttribute('data-status', 'ready', { timeout: 30_000 });
   await expect(statusBadge).toHaveText('ready');
 
-  // Verify Fusion 360 Ribbon tabs (SOLID active, SKETCH disabled for M2, INSPECT, EXPORT)
+  // Verify Fusion 360 Ribbon tabs (SOLID active, SKETCH enabled in M2.3a, INSPECT, EXPORT)
   await expect(page.getByTestId('ribbon-tab-solid')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByTestId('ribbon-tab-sketch')).toBeDisabled();
-  await expect(page.getByTestId('ribbon-tab-sketch')).toContainText('M2');
+  await expect(page.getByTestId('ribbon-tab-sketch')).toBeEnabled();
   await expect(page.getByTestId('ribbon-tab-inspect')).toBeVisible();
   await expect(page.getByTestId('ribbon-tab-export')).toBeVisible();
 

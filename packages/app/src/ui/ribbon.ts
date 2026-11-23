@@ -1,6 +1,19 @@
-import type { PrimitiveKind, StepSchema } from '@sjcad/kernel';
-import { createEl, createIcon } from './dom.js';
-import type { RibbonTab, StepExportScope, WorkbenchState } from './state.js';
+import type {
+  DisplayUnit,
+  PrecisionProfileId,
+  PrimitiveKind,
+  StepSchema,
+} from '@sjcad/kernel';
+import type { GeometricConstraintKind, SketchToolId } from '../sketch/sketch-session.js';
+import { createEl, createIcon, type IconName } from './dom.js';
+import {
+  displayUnitLabel,
+  formatBoundingBoxDimensions,
+  formatVolume,
+  type RibbonTab,
+  type StepExportScope,
+  type WorkbenchState,
+} from './state.js';
 
 export interface RibbonCallbacks {
   readonly onSelectTab: (tab: RibbonTab) => void;
@@ -11,17 +24,48 @@ export interface RibbonCallbacks {
   readonly onQuickExportStep: () => void;
   readonly onChangeExportSchema: (schema: StepSchema) => void;
   readonly onChangeExportScope: (scope: StepExportScope) => void;
+  readonly onChangePrecisionProfile: (profile: PrecisionProfileId) => void;
+  readonly onChangeDisplayUnit: (unit: DisplayUnit) => void;
+  readonly onNewSketch: () => void;
+  readonly onFinishSketch: () => void;
+  readonly onCancelSketch: () => void;
+  readonly onNormalToSketch: () => void;
+  readonly onSelectSketchTool: (tool: SketchToolId) => void;
+  readonly onToggleSketchConstruction: () => void;
+  readonly onApplySketchConstraint: (kind: GeometricConstraintKind) => void;
+  readonly canApplySketchConstraint: (kind: GeometricConstraintKind) => boolean;
 }
+
+const CONSTRAINT_BUTTON_DEFS: readonly {
+  readonly kind: GeometricConstraintKind;
+  readonly glyph: string;
+  readonly title: string;
+}[] = [
+  { kind: 'coincident', glyph: '●', title: 'Coincident (2 points)' },
+  { kind: 'horizontal', glyph: 'H', title: 'Horizontal (line or 2 points)' },
+  { kind: 'vertical', glyph: 'V', title: 'Vertical (line or 2 points)' },
+  { kind: 'parallel', glyph: '∥', title: 'Parallel (2 lines)' },
+  { kind: 'perpendicular', glyph: '⊥', title: 'Perpendicular (2 lines)' },
+  { kind: 'tangent', glyph: 'T', title: 'Tangent (line+circle/arc or 2 circles/arcs)' },
+  { kind: 'equal', glyph: '=', title: 'Equal (2 lines or 2 circles/arcs)' },
+  { kind: 'concentric', glyph: '◎', title: 'Concentric (2 circles/arcs)' },
+  { kind: 'midpoint', glyph: 'M', title: 'Midpoint (1 point + 1 line)' },
+  { kind: 'fix', glyph: 'F', title: 'Fix point(s)' },
+];
 
 export class RibbonBar {
   readonly element: HTMLElement;
+  readonly #callbacks: RibbonCallbacks;
   readonly #docTitleEl: HTMLSpanElement;
   readonly #statusBadgeEl: HTMLSpanElement;
+  readonly #precisionSelect: HTMLSelectElement;
+  readonly #displayUnitSelect: HTMLSelectElement;
   readonly #quickUndoBtn: HTMLButtonElement;
   readonly #quickRedoBtn: HTMLButtonElement;
   readonly #quickExportBtn: HTMLButtonElement;
   readonly #tabButtons: Record<RibbonTab, HTMLButtonElement>;
   readonly #solidPanel: HTMLDivElement;
+  readonly #sketchPanel: HTMLDivElement;
   readonly #inspectPanel: HTMLDivElement;
   readonly #exportPanel: HTMLDivElement;
 
@@ -31,8 +75,18 @@ export class RibbonBar {
   readonly #ribbonUndoBtn: HTMLButtonElement;
   readonly #ribbonRedoBtn: HTMLButtonElement;
 
+  // Sketch Ribbon controls
+  readonly #sketchNewBtn: HTMLButtonElement;
+  readonly #sketchFinishBtn: HTMLButtonElement;
+  readonly #sketchCancelBtn: HTMLButtonElement;
+  readonly #sketchNormalToBtn: HTMLButtonElement;
+  readonly #sketchToolButtons: Record<SketchToolId, HTMLButtonElement>;
+  readonly #sketchConstructionBtn: HTMLButtonElement;
+  readonly #sketchConstraintButtons: Record<GeometricConstraintKind, HTMLButtonElement>;
+
   readonly #inspectTotalVolume: HTMLSpanElement;
   readonly #inspectSelectedVolume: HTMLSpanElement;
+  readonly #inspectBoundingBoxLabel: HTMLSpanElement;
   readonly #inspectBoundingBox: HTMLSpanElement;
   readonly #inspectMeshStats: HTMLSpanElement;
   readonly #inspectFeatureCount: HTMLSpanElement;
@@ -43,6 +97,7 @@ export class RibbonBar {
   readonly #stepStatusEl: HTMLSpanElement;
 
   constructor(callbacks: RibbonCallbacks) {
+    this.#callbacks = callbacks;
     this.element = createEl('header', { className: 'workbench-header' });
 
     // 1. Quick-Access Title Bar
@@ -55,6 +110,38 @@ export class RibbonBar {
     );
     this.#docTitleEl = createEl('span', { className: 'doc-title', text: 'Part1' });
     brandGroup.append(this.#docTitleEl);
+
+    this.#precisionSelect = createEl(
+      'select',
+      {
+        className: 'cad-select cad-select-compact',
+        testId: 'precision-profile-select',
+        title: 'Domain Precision Profile',
+        attrs: { 'aria-label': 'Precision Profile' },
+      },
+      createEl('option', { text: 'Machining (1 µm)', attrs: { value: 'machining' } }),
+      createEl('option', { text: 'Horology (0.1 µm)', attrs: { value: 'horology' } }),
+      createEl('option', { text: 'Leather (0.05 mm)', attrs: { value: 'leather' } }),
+    );
+    this.#precisionSelect.addEventListener('change', () => {
+      callbacks.onChangePrecisionProfile(this.#precisionSelect.value as PrecisionProfileId);
+    });
+
+    this.#displayUnitSelect = createEl(
+      'select',
+      {
+        className: 'cad-select cad-select-compact cad-select-unit',
+        testId: 'display-unit-select',
+        title: 'Presentational Display Unit (canonical kernel remains mm)',
+        attrs: { 'aria-label': 'Display Unit' },
+      },
+      createEl('option', { text: 'mm', attrs: { value: 'mm' } }),
+      createEl('option', { text: 'µm', attrs: { value: 'um' } }),
+      createEl('option', { text: 'in', attrs: { value: 'in' } }),
+    );
+    this.#displayUnitSelect.addEventListener('change', () => {
+      callbacks.onChangeDisplayUnit(this.#displayUnitSelect.value as DisplayUnit);
+    });
 
     this.#quickUndoBtn = createEl(
       'button',
@@ -103,6 +190,19 @@ export class RibbonBar {
     const quickTools = createEl(
       'div',
       { className: 'header-quick-tools' },
+      createEl(
+        'label',
+        { className: 'header-select-field' },
+        createEl('span', { className: 'header-select-label', text: 'Profile' }),
+        this.#precisionSelect,
+      ),
+      createEl(
+        'label',
+        { className: 'header-select-field' },
+        createEl('span', { className: 'header-select-label', text: 'Units' }),
+        this.#displayUnitSelect,
+      ),
+      createEl('span', { className: 'toolbar-sep' }),
       this.#quickUndoBtn,
       this.#quickRedoBtn,
       createEl('span', { className: 'toolbar-sep' }),
@@ -125,22 +225,13 @@ export class RibbonBar {
     };
 
     const solidTab = makeTab('solid', 'SOLID', 'ribbon-tab-solid');
-    const sketchTab = createEl(
-      'button',
-      {
-        className: 'ribbon-tab ribbon-tab-disabled',
-        title: '2D Parametric Sketcher — scheduled for Milestone 2',
-        testId: 'ribbon-tab-sketch',
-        attrs: { type: 'button', role: 'tab', disabled: 'true', 'aria-disabled': 'true' },
-      },
-      createEl('span', { text: 'SKETCH' }),
-      createEl('span', { className: 'tab-pill', text: 'M2' }),
-    );
+    const sketchTab = makeTab('sketch', 'SKETCH', 'ribbon-tab-sketch');
     const inspectTab = makeTab('inspect', 'INSPECT', 'ribbon-tab-inspect');
     const exportTab = makeTab('export', 'EXPORT', 'ribbon-tab-export');
 
     this.#tabButtons = {
       solid: solidTab,
+      sketch: sketchTab,
       inspect: inspectTab,
       export: exportTab,
     };
@@ -154,28 +245,39 @@ export class RibbonBar {
       exportTab,
     );
 
-    // 3. SOLID Ribbon Panel
+    // Helper for ribbon buttons
     const makeRibbonBtn = (
-      icon: 'box' | 'cylinder' | 'sphere' | 'undo' | 'redo' | 'export',
+      icon: IconName,
       label: string,
       testId: string,
       onClick: () => void,
-      accent = false,
+      variant: 'default' | 'accent' | 'success' | 'compact' = 'default',
+      title?: string,
     ): HTMLButtonElement => {
+      const cls =
+        variant === 'accent'
+          ? 'ribbon-action ribbon-action-accent'
+          : variant === 'success'
+            ? 'ribbon-action ribbon-action-success'
+            : variant === 'compact'
+              ? 'ribbon-action ribbon-action-compact'
+              : 'ribbon-action';
       const btn = createEl(
         'button',
         {
-          className: accent ? 'ribbon-action ribbon-action-accent' : 'ribbon-action',
+          className: cls,
           testId,
+          ...(title !== undefined ? { title } : {}),
           attrs: { type: 'button' },
         },
-        createIcon(icon, 18),
+        createIcon(icon, variant === 'compact' ? 15 : 18),
         createEl('span', { className: 'ribbon-action-label', text: label }),
       );
       btn.addEventListener('click', onClick);
       return btn;
     };
 
+    // 3. SOLID Ribbon Panel
     this.#createBoxBtn = makeRibbonBtn('box', 'Box', 'create-box-btn', () =>
       callbacks.onStartCreate('box'),
     );
@@ -224,16 +326,171 @@ export class RibbonBar {
       historyGroup,
     );
 
-    // 4. INSPECT Ribbon Panel
-    const makeMetric = (label: string, testId: string): { box: HTMLElement; value: HTMLSpanElement } => {
-      const value = createEl('span', { className: 'metric-value', text: '—', testId });
-      const box = createEl(
+    // 4. SKETCH Ribbon Panel
+    this.#sketchNewBtn = makeRibbonBtn(
+      'sketch',
+      'New Sketch',
+      'sketch-new-btn',
+      () => callbacks.onNewSketch(),
+      'accent',
+      'Pick a planar face or Origin plane to start a 2D sketch',
+    );
+    this.#sketchFinishBtn = makeRibbonBtn(
+      'check',
+      'Finish',
+      'sketch-finish-btn',
+      () => callbacks.onFinishSketch(),
+      'success',
+      'Commit sketch to Feature Tree and return to 3D view',
+    );
+    this.#sketchCancelBtn = makeRibbonBtn(
+      'close',
+      'Cancel',
+      'sketch-cancel-btn',
+      () => callbacks.onCancelSketch(),
+      'compact',
+      'Discard sketch edits without mutating the document',
+    );
+    this.#sketchNormalToBtn = makeRibbonBtn(
+      'normal-to',
+      'Normal To',
+      'sketch-normal-to-btn',
+      () => callbacks.onNormalToSketch(),
+      'compact',
+      'Align orthographic camera normal to active sketch plane (N)',
+    );
+
+    const sketchSessionGroup = createEl(
+      'div',
+      { className: 'ribbon-group' },
+      createEl(
         'div',
-        { className: 'inspect-metric' },
-        createEl('span', { className: 'metric-label', text: label }),
-        value,
-      );
-      return { box, value };
+        { className: 'ribbon-group-actions' },
+        this.#sketchNewBtn,
+        this.#sketchFinishBtn,
+        this.#sketchCancelBtn,
+        this.#sketchNormalToBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'SKETCH SESSION' }),
+    );
+
+    this.#sketchToolButtons = {
+      select: makeRibbonBtn(
+        'select',
+        'Select',
+        'sketch-tool-select',
+        () => callbacks.onSelectSketchTool('select'),
+        'compact',
+        'Select & drag vertices (S)',
+      ),
+      line: makeRibbonBtn(
+        'line',
+        'Line',
+        'sketch-tool-line',
+        () => callbacks.onSelectSketchTool('line'),
+        'compact',
+        'Chained line tool (L)',
+      ),
+      rectangle: makeRibbonBtn(
+        'rectangle',
+        'Rect',
+        'sketch-tool-rectangle',
+        () => callbacks.onSelectSketchTool('rectangle'),
+        'compact',
+        '2-corner rectangle (R)',
+      ),
+      circle: makeRibbonBtn(
+        'circle',
+        'Circle',
+        'sketch-tool-circle',
+        () => callbacks.onSelectSketchTool('circle'),
+        'compact',
+        'Center-radius circle (C)',
+      ),
+      arc: makeRibbonBtn(
+        'arc',
+        'Arc',
+        'sketch-tool-arc',
+        () => callbacks.onSelectSketchTool('arc'),
+        'compact',
+        '3-point arc (A)',
+      ),
+      point: makeRibbonBtn(
+        'point',
+        'Point',
+        'sketch-tool-point',
+        () => callbacks.onSelectSketchTool('point'),
+        'compact',
+        'Standalone sketch point (P)',
+      ),
+    };
+
+    this.#sketchConstructionBtn = makeRibbonBtn(
+      'construction',
+      'Constr.',
+      'sketch-toggle-construction',
+      () => callbacks.onToggleSketchConstruction(),
+      'compact',
+      'Toggle Construction geometry (X)',
+    );
+
+    const sketchDrawGroup = createEl(
+      'div',
+      { className: 'ribbon-group' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#sketchToolButtons.select,
+        this.#sketchToolButtons.line,
+        this.#sketchToolButtons.rectangle,
+        this.#sketchToolButtons.circle,
+        this.#sketchToolButtons.arc,
+        this.#sketchToolButtons.point,
+        this.#sketchConstructionBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'DRAW' }),
+    );
+
+    const constraintButtonsMap = {} as Record<GeometricConstraintKind, HTMLButtonElement>;
+    const constraintGrid = createEl('div', { className: 'sketch-constraint-grid' });
+    for (const def of CONSTRAINT_BUTTON_DEFS) {
+      const btn = createEl('button', {
+        className: 'sketch-constraint-btn',
+        text: def.glyph,
+        title: def.title,
+        testId: `sketch-constraint-${def.kind}`,
+        attrs: { type: 'button', 'aria-label': def.title },
+      });
+      btn.addEventListener('click', () => callbacks.onApplySketchConstraint(def.kind));
+      constraintButtonsMap[def.kind] = btn;
+      constraintGrid.append(btn);
+    }
+    this.#sketchConstraintButtons = constraintButtonsMap;
+
+    const sketchConstraintGroup = createEl(
+      'div',
+      { className: 'ribbon-group' },
+      constraintGrid,
+      createEl('div', { className: 'ribbon-group-title', text: 'CONSTRAINTS' }),
+    );
+
+    this.#sketchPanel = createEl(
+      'div',
+      { className: 'ribbon-panel', testId: 'ribbon-panel-sketch' },
+      sketchSessionGroup,
+      sketchDrawGroup,
+      sketchConstraintGroup,
+    );
+
+    // 5. INSPECT Ribbon Panel
+    const makeMetric = (
+      label: string,
+      testId: string,
+    ): { box: HTMLElement; labelEl: HTMLSpanElement; value: HTMLSpanElement } => {
+      const labelEl = createEl('span', { className: 'metric-label', text: label });
+      const value = createEl('span', { className: 'metric-value', text: '—', testId });
+      const box = createEl('div', { className: 'inspect-metric' }, labelEl, value);
+      return { box, labelEl, value };
     };
 
     const totalVol = makeMetric('Visible Volume', 'inspect-total-volume');
@@ -244,6 +501,7 @@ export class RibbonBar {
 
     this.#inspectTotalVolume = totalVol.value;
     this.#inspectSelectedVolume = selectedVol.value;
+    this.#inspectBoundingBoxLabel = bboxMetric.labelEl;
     this.#inspectBoundingBox = bboxMetric.value;
     this.#inspectMeshStats = meshMetric.value;
     this.#inspectFeatureCount = featMetric.value;
@@ -267,7 +525,7 @@ export class RibbonBar {
       ),
     );
 
-    // 5. EXPORT Ribbon Panel
+    // 6. EXPORT Ribbon Panel
     this.#exportSchemaSelect = createEl(
       'select',
       { className: 'cad-select', testId: 'export-schema-select', attrs: { 'aria-label': 'STEP Schema' } },
@@ -294,7 +552,7 @@ export class RibbonBar {
       'Export STEP',
       'export-step-btn',
       () => callbacks.onExportStep(),
-      true,
+      'accent',
     );
 
     this.#stepStatusEl = createEl('span', {
@@ -335,6 +593,7 @@ export class RibbonBar {
       'div',
       { className: 'ribbon-deck' },
       this.#solidPanel,
+      this.#sketchPanel,
       this.#inspectPanel,
       this.#exportPanel,
     );
@@ -350,23 +609,43 @@ export class RibbonBar {
     this.#statusBadgeEl.textContent = state.appStatus;
 
     const ready = state.appStatus === 'ready' && !state.busy;
-    const canUndo = ready && (evaluation?.canUndo ?? false);
-    const canRedo = ready && (evaluation?.canRedo ?? false);
+    const editingSketch = state.sketchMode === 'editing';
+    const pickingPlane = state.sketchMode === 'picking-plane';
+    const sketchSnap = state.sketchSnapshot;
+
+    const activeProfile = evaluation?.state.precisionProfile ?? 'machining';
+    if (this.#precisionSelect.value !== activeProfile) {
+      this.#precisionSelect.value = activeProfile;
+    }
+    this.#precisionSelect.disabled = !ready;
+
+    if (this.#displayUnitSelect.value !== state.displayUnit) {
+      this.#displayUnitSelect.value = state.displayUnit;
+    }
+    this.#displayUnitSelect.disabled = state.appStatus !== 'ready';
+
+    const canUndo = editingSketch
+      ? sketchSnap?.canUndo === true
+      : ready && (evaluation?.canUndo ?? false);
+    const canRedo = editingSketch
+      ? sketchSnap?.canRedo === true
+      : ready && (evaluation?.canRedo ?? false);
 
     this.#quickUndoBtn.disabled = !canUndo;
     this.#quickRedoBtn.disabled = !canRedo;
-    this.#ribbonUndoBtn.disabled = !canUndo;
-    this.#ribbonRedoBtn.disabled = !canRedo;
+    this.#ribbonUndoBtn.disabled = !ready || editingSketch || !(evaluation?.canUndo ?? false);
+    this.#ribbonRedoBtn.disabled = !ready || editingSketch || !(evaluation?.canRedo ?? false);
 
-    this.#createBoxBtn.disabled = !ready;
-    this.#createCylinderBtn.disabled = !ready;
-    this.#createSphereBtn.disabled = !ready;
+    const allowSolidCreate = ready && state.sketchMode === 'inactive';
+    this.#createBoxBtn.disabled = !allowSolidCreate;
+    this.#createCylinderBtn.disabled = !allowSolidCreate;
+    this.#createSphereBtn.disabled = !allowSolidCreate;
 
     const exporting = state.stepStatus.state === 'exporting';
-    this.#quickExportBtn.disabled = !ready || exporting;
-    this.#exportStepBtn.disabled = !ready || exporting;
+    this.#quickExportBtn.disabled = !ready || exporting || editingSketch;
+    this.#exportStepBtn.disabled = !ready || exporting || editingSketch;
 
-    for (const tab of ['solid', 'inspect', 'export'] as const) {
+    for (const tab of ['solid', 'sketch', 'inspect', 'export'] as const) {
       const btn = this.#tabButtons[tab];
       const active = state.activeTab === tab;
       btn.classList.toggle('active', active);
@@ -374,10 +653,36 @@ export class RibbonBar {
     }
 
     this.#solidPanel.hidden = state.activeTab !== 'solid';
+    this.#sketchPanel.hidden = state.activeTab !== 'sketch';
     this.#inspectPanel.hidden = state.activeTab !== 'inspect';
     this.#exportPanel.hidden = state.activeTab !== 'export';
 
+    // Update SKETCH panel button states
+    this.#sketchNewBtn.disabled = !ready || state.sketchMode !== 'inactive';
+    this.#sketchFinishBtn.disabled = !ready || !editingSketch;
+    this.#sketchCancelBtn.disabled = !ready || (!editingSketch && !pickingPlane);
+    this.#sketchNormalToBtn.disabled = !editingSketch;
+
+    for (const tool of ['select', 'line', 'rectangle', 'circle', 'arc', 'point'] as const) {
+      const btn = this.#sketchToolButtons[tool];
+      btn.disabled = !editingSketch;
+      const isActiveTool = editingSketch && sketchSnap?.activeTool === tool;
+      btn.classList.toggle('active', isActiveTool);
+      btn.dataset['active'] = String(isActiveTool);
+    }
+
+    const constructionOn = editingSketch && sketchSnap?.constructionMode === true;
+    this.#sketchConstructionBtn.disabled = !editingSketch;
+    this.#sketchConstructionBtn.classList.toggle('active', constructionOn);
+    this.#sketchConstructionBtn.dataset['active'] = String(constructionOn);
+
+    for (const def of CONSTRAINT_BUTTON_DEFS) {
+      const btn = this.#sketchConstraintButtons[def.kind];
+      btn.disabled = !editingSketch || !this.#callbacks.canApplySketchConstraint(def.kind);
+    }
+
     // Update INSPECT telemetry
+    this.#inspectBoundingBoxLabel.textContent = `Bounding Box (${displayUnitLabel(state.displayUnit)})`;
     if (evaluation === null) {
       this.#inspectTotalVolume.textContent = '—';
       this.#inspectSelectedVolume.textContent = '—';
@@ -385,17 +690,22 @@ export class RibbonBar {
       this.#inspectMeshStats.textContent = '—';
       this.#inspectFeatureCount.textContent = '—';
     } else {
-      this.#inspectTotalVolume.textContent = `${evaluation.totalVisibleVolume.toFixed(2)} mm³`;
+      this.#inspectTotalVolume.textContent = formatVolume(
+        evaluation.totalVisibleVolume,
+        state.displayUnit,
+      );
       const selected = evaluation.features.find((f) => f.id === state.selectedFeatureId);
       this.#inspectSelectedVolume.textContent =
-        selected !== undefined ? `${selected.volume.toFixed(2)} mm³ (${selected.name})` : 'None';
+        selected !== undefined
+          ? `${formatVolume(selected.volume, state.displayUnit)} (${selected.name})`
+          : 'None';
       if (evaluation.boundingBox === null) {
         this.#inspectBoundingBox.textContent = 'Empty';
       } else {
-        const dx = evaluation.boundingBox.max[0] - evaluation.boundingBox.min[0];
-        const dy = evaluation.boundingBox.max[1] - evaluation.boundingBox.min[1];
-        const dz = evaluation.boundingBox.max[2] - evaluation.boundingBox.min[2];
-        this.#inspectBoundingBox.textContent = `${dx.toFixed(1)} × ${dy.toFixed(1)} × ${dz.toFixed(1)}`;
+        this.#inspectBoundingBox.textContent = formatBoundingBoxDimensions(
+          evaluation.boundingBox,
+          state.displayUnit,
+        );
       }
       this.#inspectMeshStats.textContent = `${String(evaluation.totalTriangleCount)} tris / ${String(evaluation.totalVertexCount)} verts`;
       this.#inspectFeatureCount.textContent = `${String(evaluation.visibleFeatureCount)} / ${String(evaluation.featureCount)} visible`;

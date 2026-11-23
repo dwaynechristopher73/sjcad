@@ -9,6 +9,7 @@ export interface FeatureTreeCallbacks {
   readonly onDeleteFeature: (featureId: FeatureId) => void;
   readonly onToggleFeatureVisibility: (featureId: FeatureId) => void;
   readonly onToggleOriginPlane: (plane: OriginPlaneId) => void;
+  readonly onPickOriginPlane?: ((plane: OriginPlaneId) => void) | undefined;
 }
 
 const ORIGIN_PLANES: readonly {
@@ -80,7 +81,12 @@ export class FeatureTreePanel {
     );
   }
 
-  #buildFeatureRow(feature: EvaluatedFeature, selected: boolean, disabled: boolean): HTMLLIElement {
+  #buildFeatureRow(
+    feature: EvaluatedFeature,
+    selected: boolean,
+    disabled: boolean,
+    state: WorkbenchState,
+  ): HTMLLIElement {
     const row = createEl('li', {
       className: selected ? 'tree-item tree-item-selected' : 'tree-item',
       testId: `tree-feature-${feature.id}`,
@@ -106,7 +112,10 @@ export class FeatureTreePanel {
         'span',
         { className: 'tree-item-text' },
         createEl('span', { className: 'tree-item-name', text: feature.name }),
-        createEl('span', { className: 'tree-item-meta', text: formatFeatureSummary(feature) }),
+        createEl('span', {
+          className: 'tree-item-meta',
+          text: formatFeatureSummary(feature, state.displayUnit),
+        }),
       ),
     );
     mainBtn.addEventListener('click', () => this.#callbacks.onSelectFeature(feature.id));
@@ -182,7 +191,8 @@ export class FeatureTreePanel {
 
   render(state: WorkbenchState): void {
     const evaluation = state.evaluation;
-    const disabled = state.appStatus !== 'ready' || state.busy;
+    const disabled = state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing';
+    const pickingPlane = state.sketchMode === 'picking-plane';
 
     this.#partLabelEl.textContent = evaluation?.state.name ?? 'Part1';
     this.#bodyCountEl.textContent = String(evaluation?.featureCount ?? 0);
@@ -192,16 +202,22 @@ export class FeatureTreePanel {
     for (const plane of ORIGIN_PLANES) {
       const visible = state.originPlanes[plane.id];
       const item = createEl('li', {
-        className: visible ? 'tree-item tree-origin-visible' : 'tree-item',
+        className: pickingPlane
+          ? 'tree-item tree-origin-pickable'
+          : visible
+            ? 'tree-item tree-origin-visible'
+            : 'tree-item',
         testId: `origin-plane-${plane.id}`,
-        dataset: { visible: String(visible) },
+        dataset: { visible: String(visible), pickable: String(pickingPlane) },
       });
 
       const btn = createEl(
         'button',
         {
           className: 'tree-item-main',
-          title: `Toggle ${plane.label} (${plane.axes}) visibility`,
+          title: pickingPlane
+            ? `Start sketch on ${plane.label} (${plane.axes})`
+            : `Toggle ${plane.label} (${plane.axes}) visibility`,
           attrs: { type: 'button', 'aria-pressed': String(visible) },
         },
         createIcon('plane', 14),
@@ -209,10 +225,19 @@ export class FeatureTreePanel {
           'span',
           { className: 'tree-item-text' },
           createEl('span', { className: 'tree-item-name', text: plane.label }),
-          createEl('span', { className: 'tree-item-meta', text: `${plane.axes} Reference Plane` }),
+          createEl('span', {
+            className: 'tree-item-meta',
+            text: pickingPlane ? `Click to sketch on ${plane.axes}` : `${plane.axes} Reference Plane`,
+          }),
         ),
       );
-      btn.addEventListener('click', () => this.#callbacks.onToggleOriginPlane(plane.id));
+      btn.addEventListener('click', () => {
+        if (pickingPlane && this.#callbacks.onPickOriginPlane !== undefined) {
+          this.#callbacks.onPickOriginPlane(plane.id);
+          return;
+        }
+        this.#callbacks.onToggleOriginPlane(plane.id);
+      });
 
       const eyeIcon = createEl(
         'span',
@@ -238,7 +263,7 @@ export class FeatureTreePanel {
 
     for (const feature of evaluation.features) {
       const selected = feature.id === state.selectedFeatureId;
-      this.#featureListEl.append(this.#buildFeatureRow(feature, selected, disabled));
+      this.#featureListEl.append(this.#buildFeatureRow(feature, selected, disabled, state));
     }
   }
 }
