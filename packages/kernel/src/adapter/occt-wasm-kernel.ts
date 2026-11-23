@@ -1870,7 +1870,8 @@ class OcctWasmBRepKernel implements BRepKernel {
             temps.push(evo.result);
             const inVol = Math.abs(this.#occt.getVolume(solid));
             const outVol = Math.abs(this.#occt.getVolume(evo.result));
-            const outFaceCount = evo.resultCounts[TOP_ABS_FACE] ?? 0;
+            const outFaceCount =
+              evo.resultCounts[0] ?? this.#occt.subShapeCount(evo.result, 'face');
             if (
               outFaceCount === solidFaces.length &&
               Math.abs(outVol - inVol) <= 1e-6 * Math.max(1, inVol)

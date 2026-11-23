@@ -712,4 +712,74 @@ describe('M3.1a Solid Dressing (Fillet, Chamfer, Shell, Standalone Boolean)', ()
     }
     expect(kernel.getActiveShapeCount()).toBe(0);
   });
+
+  it('rejects OCCT silent-noop inward Shell on a face tangent to an adjacent fillet with INVALID_SOLID_OPERATION, transactional rollback, and zero leaked handles', () => {
+    const session = new DocumentSession(kernel, [
+      { kind: 'box', params: { width: 20, depth: 30, height: 40, origin: [0, 0, 0] } },
+    ]);
+
+    try {
+      session.evaluate();
+      const topFrontEdge = session
+        .getFeatureEdges('feat-1')
+        .find(
+          (e) =>
+            Math.abs(e.midPoint[0] - 10) < 1e-3 &&
+            Math.abs(e.midPoint[1] - 0) < 1e-3 &&
+            Math.abs(e.midPoint[2] - 40) < 1e-3,
+        )!;
+      expect(topFrontEdge).toBeDefined();
+
+      const filletEval = session.execute({
+        type: 'ADD_FEATURE',
+        feature: {
+          kind: 'fillet',
+          params: {
+            targetFeatureId: 'feat-1',
+            edges: [edgeToSelector(topFrontEdge)],
+            radius: 2,
+          },
+        },
+      });
+      const expectedFilletVol = 24_000 - (4 - Math.PI) * 20;
+      expect(filletEval.totalVisibleVolume).toBeCloseTo(expectedFilletVol, 2);
+
+      const topFace = session
+        .getFeatureFaces('feat-2')
+        .find((f) => f.normal[2] > 0.99 && Math.abs(f.centroid[2] - 40) < 1e-3)!;
+      expect(topFace).toBeDefined();
+
+      // In occt-wasm@5.18.1, shelling inward while removing a face C1-tangent to an adjacent fillet
+      // silently returns the unmodified solid. Our silent-noop guard must reject it cleanly.
+      let caught: unknown;
+      try {
+        session.execute({
+          type: 'ADD_FEATURE',
+          feature: {
+            kind: 'shell',
+            params: {
+              targetFeatureId: 'feat-2',
+              facesToRemove: [faceToSelector(topFace)],
+              thickness: 1.5,
+              direction: 'inward',
+              joinType: 'intersection',
+            },
+          },
+        });
+      } catch (err: unknown) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(TopologyOperationError);
+      expect((caught as TopologyOperationError).code).toBe('INVALID_SOLID_OPERATION');
+
+      // Transactional rollback preserved DocumentSession state intact
+      const afterEval = session.evaluate();
+      expect(afterEval.featureCount).toBe(2);
+      expect(afterEval.totalVisibleVolume).toBeCloseTo(expectedFilletVol, 2);
+    } finally {
+      session.dispose(false);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+  });
 });

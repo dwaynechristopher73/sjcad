@@ -646,6 +646,7 @@ function openEditPropertyManager(featureId: FeatureId): void {
     return;
   }
   const sessionKey = `edit-${feature.id}-${String(pmSessionCounter++)}`;
+  viewport?.setFaultyEdgeHighlights(null, []);
   updatePreviewForDraft(draft, feature.id);
   setState((prev) => ({
     ...prev,
@@ -657,6 +658,7 @@ function openEditPropertyManager(featureId: FeatureId): void {
       featureId: feature.id,
       draft,
       error: null,
+      errorCode: null,
     },
   }));
   viewport?.setSelectedFeature(feature.id);

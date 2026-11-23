@@ -319,7 +319,7 @@ export class RibbonBar {
       'fillet',
       'Fillet',
       'create-fillet-btn',
-      () => callbacks.onStartCreateFillet?.(),
+      () => callbacks.onStartCreateFillet(),
       'default',
       'Round solid edges with constant or variable fillet radius',
     );
@@ -327,7 +327,7 @@ export class RibbonBar {
       'chamfer',
       'Chamfer',
       'create-chamfer-btn',
-      () => callbacks.onStartCreateChamfer?.(),
+      () => callbacks.onStartCreateChamfer(),
       'default',
       'Bevel solid edges (symmetric, two-distance, or distance-angle)',
     );
@@ -335,7 +335,7 @@ export class RibbonBar {
       'shell',
       'Shell',
       'create-shell-btn',
-      () => callbacks.onStartCreateShell?.(),
+      () => callbacks.onStartCreateShell(),
       'default',
       'Hollow out a solid body with uniform wall thickness',
     );
@@ -343,7 +343,7 @@ export class RibbonBar {
       'boolean',
       'Boolean',
       'create-boolean-btn',
-      () => callbacks.onStartCreateBoolean?.(),
+      () => callbacks.onStartCreateBoolean(),
       'default',
       'Combine solid bodies with union, subtract, or intersect',
     );
