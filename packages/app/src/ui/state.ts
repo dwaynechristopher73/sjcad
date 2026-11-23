@@ -20,12 +20,44 @@ import {
   type SketchPointEntity,
   type SketchProfileId,
   type StepSchema,
+  type TopologyErrorCode,
   type Vec2,
   type Vec3,
 } from '@sjcad/kernel';
 import type { SketchSessionSnapshot } from '../sketch/sketch-session.js';
 import type { DisplayMode, PreviewPrimitive, WebGlStatus } from '../viewport/viewport.js';
 import type { OriginPlaneVisibility } from '../viewport/reference-geometry.js';
+import {
+  computeDefaultBooleanDraft,
+  computeDefaultChamferDraft,
+  computeDefaultFilletDraft,
+  computeDefaultShellDraft,
+  createDressingDraftFromFeature,
+  listActiveSolidFeatures,
+  validateDressingDraft,
+  type BooleanDraft,
+  type ChamferDraft,
+  type ChamferDraftMode,
+  type DressingDraft,
+  type FilletDraft,
+  type ShellDraft,
+} from './m3-dressing-drafts.js';
+
+export {
+  computeDefaultBooleanDraft,
+  computeDefaultChamferDraft,
+  computeDefaultFilletDraft,
+  computeDefaultShellDraft,
+  createDressingDraftFromFeature,
+  listActiveSolidFeatures,
+  validateDressingDraft,
+  type BooleanDraft,
+  type ChamferDraft,
+  type ChamferDraftMode,
+  type DressingDraft,
+  type FilletDraft,
+  type ShellDraft,
+};
 
 export type AppStatus = 'loading' | 'ready' | 'error';
 export type RibbonTab = 'solid' | 'sketch' | 'inspect' | 'export';
@@ -90,7 +122,7 @@ export interface RevolveDraft {
   readonly targetFeatureIds: readonly FeatureId[];
 }
 
-export type FeatureDraft = PrimitiveDraft | ExtrudeDraft | RevolveDraft;
+export type FeatureDraft = PrimitiveDraft | ExtrudeDraft | RevolveDraft | DressingDraft;
 
 export type LeftPanelMode =
   | { readonly kind: 'tree' }
@@ -101,6 +133,7 @@ export type LeftPanelMode =
       readonly featureId: FeatureId | null;
       readonly draft: FeatureDraft;
       readonly error: string | null;
+      readonly errorCode?: TopologyErrorCode | null | undefined;
     };
 
 export interface StepExportStatus {
@@ -133,7 +166,7 @@ export type DraftValidationResult =
       readonly ok: true;
       readonly input: FeatureInput;
       readonly patch: FeatureUpdatePatch;
-      readonly preview: PreviewPrimitive;
+      readonly preview: PreviewPrimitive | null;
     }
   | {
       readonly ok: false;
@@ -350,6 +383,15 @@ export function validateDraft(
   displayUnit: DisplayUnit = 'mm',
   editingFeatureId: FeatureId | null = null,
 ): DraftValidationResult {
+  if (
+    draft.kind === 'fillet' ||
+    draft.kind === 'chamfer' ||
+    draft.kind === 'shell' ||
+    draft.kind === 'boolean'
+  ) {
+    return validateDressingDraft(draft, evaluation, displayUnit, editingFeatureId);
+  }
+
   const trimmedName = draft.name.trim();
   const optionalName = trimmedName.length > 0 ? { name: trimmedName } : {};
 
@@ -745,11 +787,12 @@ export function createDraftFromFeature(
         targetFeatureIds: feature.params.targetFeatureIds ?? [],
       };
     }
-    case 'sketch':
     case 'fillet':
     case 'chamfer':
     case 'shell':
     case 'boolean':
+      return createDressingDraftFromFeature(feature, displayUnit);
+    case 'sketch':
     case 'datumPlane':
     case 'datumAxis':
     case 'mirror':

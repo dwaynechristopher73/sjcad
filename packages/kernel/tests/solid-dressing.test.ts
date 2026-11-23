@@ -561,4 +561,225 @@ describe('M3.1a Solid Dressing (Fillet, Chamfer, Shell, Standalone Boolean)', ()
       expect(kernel.getActiveShapeCount()).toBe(0);
     }
   });
+
+  it('samples opt-in edge polylines (2 pts for lines, 17 pts for curves) respecting orientation and zero handle leaks', () => {
+    const session = new DocumentSession(kernel, [
+      { kind: 'box', params: { width: 20, depth: 30, height: 40 } },
+      { kind: 'cylinder', params: { radius: 10, height: 25, origin: [50, 0, 0] } },
+    ]);
+
+    try {
+      session.evaluate();
+
+      // 1. Default call & explicit includeSamples: false omit samplePoints
+      const defaultBoxEdges = session.getFeatureEdges('feat-1');
+      expect(defaultBoxEdges).toHaveLength(12);
+      for (const edge of defaultBoxEdges) {
+        expect(edge.samplePoints).toBeUndefined();
+        expect('samplePoints' in edge).toBe(false);
+      }
+      const optOutBoxEdges = session.getFeatureEdges('feat-1', { includeSamples: false });
+      for (const edge of optOutBoxEdges) {
+        expect(edge.samplePoints).toBeUndefined();
+        expect('samplePoints' in edge).toBe(false);
+      }
+
+      // 2. Box straight edges: 2 endpoints, exact length, midpoint, and orientation matching tangent
+      const sampledBoxEdges = session.getFeatureEdges('feat-1', { includeSamples: true });
+      expect(sampledBoxEdges).toHaveLength(12);
+      for (const edge of sampledBoxEdges) {
+        expect(edge.curveKind).toBe('line');
+        expect(edge.samplePoints).toBeDefined();
+        expect(edge.samplePoints).toHaveLength(2);
+        const [p0, p1] = edge.samplePoints!;
+        const dx = p1![0] - p0![0];
+        const dy = p1![1] - p0![1];
+        const dz = p1![2] - p0![2];
+        const chordLen = Math.hypot(dx, dy, dz);
+        expect(chordLen).toBeCloseTo(edge.length, 6);
+
+        // Midpoint of endpoints matches descriptor midPoint
+        const midX = 0.5 * (p0![0] + p1![0]);
+        const midY = 0.5 * (p0![1] + p1![1]);
+        const midZ = 0.5 * (p0![2] + p1![2]);
+        expect(
+          Math.hypot(midX - edge.midPoint[0], midY - edge.midPoint[1], midZ - edge.midPoint[2]),
+        ).toBeLessThan(1e-6);
+
+        // Direction p0 -> p1 aligns with edge.tangent (proving reversed orientation is respected)
+        const dirDot =
+          (dx / chordLen) * edge.tangent[0] +
+          (dy / chordLen) * edge.tangent[1] +
+          (dz / chordLen) * edge.tangent[2];
+        expect(dirDot).toBeGreaterThan(0.999999);
+      }
+
+      // 3. Cylinder circular edges: 17 uniformly parameterized points lying on radius 10 circle
+      const sampledCylEdges = session.getFeatureEdges('feat-2', { includeSamples: true });
+      const circularEdges = sampledCylEdges.filter((e) => e.curveKind === 'circle');
+      expect(circularEdges).toHaveLength(2);
+      for (const edge of circularEdges) {
+        expect(edge.samplePoints).toBeDefined();
+        expect(edge.samplePoints).toHaveLength(17);
+        const pts = edge.samplePoints!;
+        // Closed circle: first and last sample coincide
+        expect(
+          Math.hypot(
+            pts[16]![0] - pts[0]![0],
+            pts[16]![1] - pts[0]![1],
+            pts[16]![2] - pts[0]![2],
+          ),
+        ).toBeLessThan(1e-6);
+        // Middle sample index 8 matches midPoint
+        expect(
+          Math.hypot(
+            pts[8]![0] - edge.midPoint[0],
+            pts[8]![1] - edge.midPoint[1],
+            pts[8]![2] - edge.midPoint[2],
+          ),
+        ).toBeLessThan(1e-6);
+        // Every sample lies at radius 10 from cylinder axis (50, 0)
+        for (const p of pts) {
+          expect(Math.hypot(p[0] - 50, p[1])).toBeCloseTo(10, 5);
+        }
+        // Local secant around midpoint aligns with edge tangent
+        const sx = pts[9]![0] - pts[7]![0];
+        const sy = pts[9]![1] - pts[7]![1];
+        const sz = pts[9]![2] - pts[7]![2];
+        const sLen = Math.hypot(sx, sy, sz);
+        const secantDot =
+          (sx / sLen) * edge.tangent[0] +
+          (sy / sLen) * edge.tangent[1] +
+          (sz / sLen) * edge.tangent[2];
+        expect(secantDot).toBeGreaterThan(0.95);
+        // Polyline perimeter approximates 2*pi*R closely (16-gon chord length = 16 * 2*R*sin(pi/16))
+        let polyLen = 0;
+        for (let i = 1; i < pts.length; i++) {
+          polyLen += Math.hypot(
+            pts[i]![0] - pts[i - 1]![0],
+            pts[i]![1] - pts[i - 1]![1],
+            pts[i]![2] - pts[i - 1]![2],
+          );
+        }
+        expect(polyLen).toBeCloseTo(16 * 2 * 10 * Math.sin(Math.PI / 16), 4);
+      }
+
+      // 4. Filleted box arc/blend edges: 17 points on curved edges, 2 points on straight edges
+      const targetVertEdge = sampledBoxEdges.find(isVerticalEdge)!;
+      expect(targetVertEdge).toBeDefined();
+      session.execute({
+        type: 'ADD_FEATURE',
+        feature: {
+          kind: 'fillet',
+          params: {
+            targetFeatureId: 'feat-1',
+            edges: [edgeToSelector(targetVertEdge)],
+            radius: 2,
+          },
+        },
+      });
+      const filletedEdges = session.getFeatureEdges('feat-3', { includeSamples: true });
+      const curvedFilletEdges = filletedEdges.filter((e) => e.curveKind !== 'line' && e.length > 1e-6);
+      expect(curvedFilletEdges.length).toBeGreaterThanOrEqual(2);
+      for (const edge of curvedFilletEdges) {
+        expect(edge.samplePoints).toBeDefined();
+        expect(edge.samplePoints).toHaveLength(17);
+        const pts = edge.samplePoints!;
+        expect(
+          Math.hypot(
+            pts[8]![0] - edge.midPoint[0],
+            pts[8]![1] - edge.midPoint[1],
+            pts[8]![2] - edge.midPoint[2],
+          ),
+        ).toBeLessThan(1e-6);
+        const sx = pts[9]![0] - pts[7]![0];
+        const sy = pts[9]![1] - pts[7]![1];
+        const sz = pts[9]![2] - pts[7]![2];
+        const sLen = Math.hypot(sx, sy, sz);
+        const secantDot =
+          (sx / sLen) * edge.tangent[0] +
+          (sy / sLen) * edge.tangent[1] +
+          (sz / sLen) * edge.tangent[2];
+        expect(secantDot).toBeGreaterThan(0.95);
+      }
+      const straightFilletEdges = filletedEdges.filter((e) => e.curveKind === 'line' && e.length > 1e-6);
+      expect(straightFilletEdges.length).toBeGreaterThan(0);
+      for (const edge of straightFilletEdges) {
+        expect(edge.samplePoints).toHaveLength(2);
+      }
+    } finally {
+      session.dispose(false);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+  });
+
+  it('rejects OCCT silent-noop inward Shell on a face tangent to an adjacent fillet with INVALID_SOLID_OPERATION, transactional rollback, and zero leaked handles', () => {
+    const session = new DocumentSession(kernel, [
+      { kind: 'box', params: { width: 20, depth: 30, height: 40, origin: [0, 0, 0] } },
+    ]);
+
+    try {
+      session.evaluate();
+      const topFrontEdge = session
+        .getFeatureEdges('feat-1')
+        .find(
+          (e) =>
+            Math.abs(e.midPoint[0] - 10) < 1e-3 &&
+            Math.abs(e.midPoint[1] - 0) < 1e-3 &&
+            Math.abs(e.midPoint[2] - 40) < 1e-3,
+        )!;
+      expect(topFrontEdge).toBeDefined();
+
+      const filletEval = session.execute({
+        type: 'ADD_FEATURE',
+        feature: {
+          kind: 'fillet',
+          params: {
+            targetFeatureId: 'feat-1',
+            edges: [edgeToSelector(topFrontEdge)],
+            radius: 2,
+          },
+        },
+      });
+      const expectedFilletVol = 24_000 - (4 - Math.PI) * 20;
+      expect(filletEval.totalVisibleVolume).toBeCloseTo(expectedFilletVol, 2);
+
+      const topFace = session
+        .getFeatureFaces('feat-2')
+        .find((f) => f.normal[2] > 0.99 && Math.abs(f.centroid[2] - 40) < 1e-3)!;
+      expect(topFace).toBeDefined();
+
+      // In occt-wasm@5.18.1, shelling inward while removing a face C1-tangent to an adjacent fillet
+      // silently returns the unmodified solid. Our silent-noop guard must reject it cleanly.
+      let caught: unknown;
+      try {
+        session.execute({
+          type: 'ADD_FEATURE',
+          feature: {
+            kind: 'shell',
+            params: {
+              targetFeatureId: 'feat-2',
+              facesToRemove: [faceToSelector(topFace)],
+              thickness: 1.5,
+              direction: 'inward',
+              joinType: 'intersection',
+            },
+          },
+        });
+      } catch (err: unknown) {
+        caught = err;
+      }
+
+      expect(caught).toBeInstanceOf(TopologyOperationError);
+      expect((caught as TopologyOperationError).code).toBe('INVALID_SOLID_OPERATION');
+
+      // Transactional rollback preserved DocumentSession state intact
+      const afterEval = session.evaluate();
+      expect(afterEval.featureCount).toBe(2);
+      expect(afterEval.totalVisibleVolume).toBeCloseTo(expectedFilletVol, 2);
+    } finally {
+      session.dispose(false);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+  });
 });

@@ -9,6 +9,7 @@ export {
   type BRepKernel,
   type ChamferEdgeSpec,
   type CylinderParams,
+  type EdgeDescriptorOptions,
   type EdgePointTangent,
   type FilletEdgeSpec,
   type FilletRadiusSpec,

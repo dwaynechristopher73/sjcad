@@ -4,11 +4,16 @@ import {
   DocumentSession,
   extractSketchProfiles,
   getPrecisionProfile,
+  TopologyOperationError,
   type BRepKernel,
   type DocumentEvaluation,
   type DocumentStepExportOptions,
 } from '@sjcad/kernel';
-import type { WorkerRequest, WorkerResponse } from './protocol.js';
+import type {
+  WorkerRequest,
+  WorkerResponse,
+  WorkerTopologyErrorDetails,
+} from './protocol.js';
 
 const workerScope: DedicatedWorkerGlobalScope = self as unknown as DedicatedWorkerGlobalScope;
 const sketchSolver = createDoglegSketchSolver();
@@ -163,6 +168,34 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
 
+      case 'INSPECT_EDGES': {
+        const edges = requireSession().getFeatureEdges(request.featureId, {
+          includeSamples: true,
+        });
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'EDGES_INSPECTED',
+          featureId: request.featureId,
+          edges,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'INSPECT_FACES': {
+        const faces = requireSession().getFeatureFaces(request.featureId);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'FACES_INSPECTED',
+          featureId: request.featureId,
+          faces,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
       case 'SOLVE_SKETCH_PREVIEW': {
         handleSketchSolvePreview(request);
         return;
@@ -188,10 +221,24 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
     }
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
+    let topologyError: WorkerTopologyErrorDetails | undefined;
+    if (error instanceof TopologyOperationError) {
+      topologyError = {
+        code: error.code,
+        ...(error.faultyEdgeIndices !== undefined
+          ? { faultyEdgeIndices: [...error.faultyEdgeIndices] }
+          : {}),
+        ...(error.faultyEdgeTags !== undefined
+          ? { faultyEdgeTags: [...error.faultyEdgeTags] }
+          : {}),
+        ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
+      };
+    }
     const response: WorkerResponse = {
       id: request.id,
       ok: false,
       error: message,
+      ...(topologyError !== undefined ? { topologyError } : {}),
     };
     workerScope.postMessage(response);
   }

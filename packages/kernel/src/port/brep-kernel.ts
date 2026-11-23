@@ -172,6 +172,11 @@ export interface BooleanOpOptions {
   readonly simplifyAngularToleranceRad: number;
 }
 
+/** Options controlling optional curve polyline sampling during edge descriptor inspection. */
+export interface EdgeDescriptorOptions {
+  readonly includeSamples?: boolean | undefined;
+}
+
 /** Point and unit curve tangent evaluated at a normalized parameter along a B-Rep edge. */
 export interface EdgePointTangent {
   readonly point: Vec3;
@@ -352,7 +357,10 @@ export interface BRepKernel {
   getBoundingBox(shapeId: ShapeId): BoundingBox;
   getPlanarFaces(shapeId: ShapeId): readonly PlanarFaceInfo[];
   getFaceDescriptors(shapeId: ShapeId): readonly RawFaceDescriptor[];
-  getEdgeDescriptors(shapeId: ShapeId): readonly RawEdgeDescriptor[];
+  getEdgeDescriptors(
+    shapeId: ShapeId,
+    options?: EdgeDescriptorOptions,
+  ): readonly RawEdgeDescriptor[];
   evaluateEdgePointAndTangent(
     shapeId: ShapeId,
     edgeIndex: number,

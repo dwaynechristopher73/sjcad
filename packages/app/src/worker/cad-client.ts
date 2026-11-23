@@ -1,6 +1,8 @@
 import type {
   DocumentCommand,
   DocumentEvaluation,
+  EdgeDescriptor,
+  FaceDescriptor,
   FeatureId,
   FeatureInput,
   PlanarFaceInfo,
@@ -16,7 +18,19 @@ import type {
   WorkerRequest,
   WorkerResponse,
   WorkerSuccessResponse,
+  WorkerTopologyErrorDetails,
 } from './protocol.js';
+
+/** Error rejected by CadWorkerClient when a worker operation reports structured topology diagnostics. */
+export class CadWorkerError extends Error {
+  readonly topologyError: WorkerTopologyErrorDetails | undefined;
+
+  constructor(message: string, topologyError?: WorkerTopologyErrorDetails) {
+    super(message);
+    this.name = 'CadWorkerError';
+    this.topologyError = topologyError;
+  }
+}
 
 interface PendingRequest {
   readonly resolve: (response: WorkerSuccessResponse) => void;
@@ -71,6 +85,8 @@ export class CadWorkerClient {
       this.#pending.delete(response.id);
       if (response.ok) {
         pending.resolve(response);
+      } else if (response.topologyError !== undefined) {
+        pending.reject(new CadWorkerError(response.error, response.topologyError));
       } else {
         pending.reject(new Error(response.error));
       }
@@ -225,6 +241,30 @@ export class CadWorkerClient {
       featureId,
     });
     if (response.type !== 'PLANAR_FACES_INSPECTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.faces;
+  }
+
+  async inspectEdges(featureId: FeatureId): Promise<readonly EdgeDescriptor[]> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'INSPECT_EDGES',
+      featureId,
+    });
+    if (response.type !== 'EDGES_INSPECTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.edges;
+  }
+
+  async inspectFaces(featureId: FeatureId): Promise<readonly FaceDescriptor[]> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'INSPECT_FACES',
+      featureId,
+    });
+    if (response.type !== 'FACES_INSPECTED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
     return response.faces;
