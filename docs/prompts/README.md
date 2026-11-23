@@ -24,9 +24,9 @@ Every session in this repository runs as a **fresh, zero-compaction Gemini sessi
 - [01-researcher-master.md](./01-researcher-master.md) — Reusable Deep-Dive Researcher prompt + Phase 0 R1–R4 research briefs.
 - [02-planner-master.md](./02-planner-master.md) — Reusable Planner prompt that reviews handoffs/research and authors the next `active-session.md`.
 - [03-builder-session-template.md](./03-builder-session-template.md) — Contract template that `@planner` instantiates into `active-session.md` for every coding session.
-- [active-session.md](./active-session.md) — **Active Builder #1 (Start here now):** `feat/infra-live-qa-and-ci` (ADR 009 3-layer QA, watchable Playwright, GitHub CI `workflow_dispatch`).
-- [queued-m2-2.md](./queued-m2-2.md) — **Queued Builder #2 (Sequential after infra OR parallel in a separate git worktree):** `feat/m2-2-profiles-and-extrude-revolve` (DCEL profiles, OCCT Wire/Face/Extrude/Revolve/Booleans, `DocumentSession` dependency graph + 3 `packages/app` shims).
-- [queued-research-r5.md](./queued-research-r5.md) — **Parallel Researcher Brief (`R5`, ready now):** Interactive 2D Sketcher Viewport/Worker UX (`M2.3a`/`M2.3b`), `occt-wasm@5.18.1` `EvolutionData` + `M3.1` solid modeling audit, and `Polygon2DKernel` (`clipper2-ts` vs `clipper2-js`) spike (`M3.2`).
+- [active-session.md](./active-session.md) — **Active Builder (Running now):** `feat/m2-2-profiles-and-extrude-revolve` (DCEL profiles, OCCT Wire/Face/Extrude/Revolve/Booleans, normalized `tessellateWithFaces`, `DocumentSession` dependency graph + 3 `packages/app` shims).
+- [queued-m2-2.md](./queued-m2-2.md) — Archived M2.2 draft (superseded by promoted [active-session.md](./active-session.md) which also folds in `R5` §1.1 `faceGroups` normalization).
+- [queued-research-r5.md](./queued-research-r5.md) — Completed Research Brief (`R5` landed at `docs/research/R5-sketcher-ui-and-m3-brep-topology.md`).
 
 ## Rebuilding Your OS? Resume in 3 Commands
 ```bash
