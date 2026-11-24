@@ -3514,19 +3514,53 @@ class OcctWasmBRepKernel implements BRepKernel {
     return best.frame;
   }
 
-  tessellate(shapeId: ShapeId, options?: TessellationOptions): TessellatedMesh {
-    const handle = this.#resolveHandle(shapeId);
-    // OCCT BRepMesh_IncrementalMesh bounds 1D UV curve sagitta by linearDeflection, so a doubly-curved
-    // UV quad diagonal can reach δ_u + δ_v <= 2 * linDefl. Halving guarantees true 3D triangle chord
-    // deviation <= requested linearDeflection across spheres, tori, and B-spline surfaces (ADR 011 K-09).
-    const rawMesh = this.#occt.tessellate(handle, {
-      ...(options?.linearDeflection !== undefined
-        ? { linearDeflection: options.linearDeflection * 0.4 }
-        : {}),
+  /**
+   * Detect whether a shape contains any spherical face strictly inside a
+   * checkpoint/releaseSince frame so zero WASM sub-shape handles leak.
+   */
+  #hasSphericalFace(handle: ShapeHandle): boolean {
+    const mark = this.#occt.checkpoint();
+    try {
+      const faces = this.#occt.getSubShapes(handle, 'face');
+      for (const face of faces) {
+        if (this.#occt.surfaceType(face) === 'sphere') {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  /**
+   * Compensate for OCCT BRepMesh_SphereRangeSplitter spacing U and V independently
+   * using `linearDeflection`, which allows UV-cell diagonal chords on spherical faces
+   * to overshoot the requested chordal deviation by up to ~2.1x (ADR 011 K-09).
+   * Non-spherical shapes pass `linearDeflection` through untouched with zero triangle bloat.
+   */
+  #resolveOcctTessellationOptions(
+    handle: ShapeHandle,
+    options?: TessellationOptions,
+  ): { readonly linearDeflection?: number; readonly angularDeflection?: number } {
+    const linearDeflection =
+      options?.linearDeflection !== undefined && this.#hasSphericalFace(handle)
+        ? options.linearDeflection * 0.4
+        : options?.linearDeflection;
+    return {
+      ...(linearDeflection !== undefined ? { linearDeflection } : {}),
       ...(options?.angularDeflection !== undefined
         ? { angularDeflection: options.angularDeflection }
         : {}),
-    });
+    };
+  }
+
+  tessellate(shapeId: ShapeId, options?: TessellationOptions): TessellatedMesh {
+    const handle = this.#resolveHandle(shapeId);
+    const rawMesh = this.#occt.tessellate(
+      handle,
+      this.#resolveOcctTessellationOptions(handle, options),
+    );
 
     // Always copy into standalone ArrayBuffers so Worker transfer never detaches WASM memory.
     const positions = new Float32Array(rawMesh.positions.length);
@@ -3549,15 +3583,10 @@ class OcctWasmBRepKernel implements BRepKernel {
 
   tessellateWithFaces(shapeId: ShapeId, options?: TessellationOptions): TessellatedMeshWithFaces {
     const handle = this.#resolveHandle(shapeId);
-    // Halve linearDeflection so doubly-curved triangle diagonal sagitta stays <= requested linearDeflection (K-09).
-    const rawMesh = this.#occt.meshShape(handle, {
-      ...(options?.linearDeflection !== undefined
-        ? { linearDeflection: options.linearDeflection * 0.4 }
-        : {}),
-      ...(options?.angularDeflection !== undefined
-        ? { angularDeflection: options.angularDeflection }
-        : {}),
-    });
+    const rawMesh = this.#occt.meshShape(
+      handle,
+      this.#resolveOcctTessellationOptions(handle, options),
+    );
 
     // Copy into standalone ArrayBuffers safe for zero-copy Worker transfer.
     const positions = new Float32Array(rawMesh.positions.length);
