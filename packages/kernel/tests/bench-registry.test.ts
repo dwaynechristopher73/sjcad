@@ -25,21 +25,21 @@ const SAMPLE_HOST: HostFingerprint = {
   nodeVersion: 'v22.22.0',
 };
 
-describe('Competitive benchmark metric registry & scorecard contract (ADR 011)', () => {
-  it('contains exactly 107 unique metrics matching ADR 011 tier, gate, and group counts', () => {
-    expect(METRIC_REGISTRY).toHaveLength(107);
+describe('Competitive benchmark metric registry & scorecard contract (ADR 011 / ADR 013)', () => {
+  it('contains exactly 112 unique metrics matching ADR 011 / ADR 013 tier, gate, and group counts', () => {
+    expect(METRIC_REGISTRY).toHaveLength(112);
 
     const uniqueIds = new Set(METRIC_REGISTRY.map((spec) => spec.id));
-    expect(uniqueIds.size).toBe(107);
+    expect(uniqueIds.size).toBe(112);
 
     const counts = getRegistryCounts();
-    expect(counts.total).toBe(107);
-    expect(counts.mustMatch).toBe(75);
-    expect(counts.beat).toBe(24);
+    expect(counts.total).toBe(112);
+    expect(counts.mustMatch).toBe(79);
+    expect(counts.beat).toBe(25);
     expect(counts.declaredGap).toBe(8);
     expect(counts.byGate).toEqual({
-      verify: 71,
-      bench: 24,
+      verify: 74,
+      bench: 26,
       report_only: 12,
     });
     expect(counts.byGroup).toEqual({
@@ -55,6 +55,7 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011)',
       P: 18,
       D: 2,
       E: 5,
+      Q: 5,
     });
   });
 
@@ -99,6 +100,43 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011)',
     expect(getMetricsByGroup('P')).toHaveLength(18);
     expect(getMetricsByGroup('D')).toHaveLength(2);
     expect(getMetricsByGroup('E')).toHaveLength(5);
+
+    const groupQ = getMetricsByGroup('Q');
+    expect(groupQ).toHaveLength(5);
+    expect(groupQ.map((spec) => spec.id)).toEqual(['Q-01', 'Q-02', 'Q-03', 'Q-04', 'Q-05']);
+
+    expect(getMetricSpec('Q-01')).toMatchObject({
+      tier: 'MUST_MATCH',
+      gate: 'bench',
+      hostClass: 'any',
+      milestone: 'HARDEN-1',
+    });
+    expect(getMetricSpec('Q-02')).toMatchObject({
+      tier: 'MUST_MATCH',
+      gate: 'verify',
+      hostClass: 'any',
+      milestone: 'HARDEN-1 / HARDEN-2',
+    });
+    expect(getMetricSpec('Q-03')).toMatchObject({
+      tier: 'BEAT',
+      gate: 'verify',
+      hostClass: 'any',
+      milestone: 'HARDEN-3',
+    });
+    expect(getMetricSpec('Q-04')).toMatchObject({
+      tier: 'MUST_MATCH',
+      gate: 'verify',
+      hostClass: 'any',
+      milestone: 'HARDEN-4',
+    });
+    expect(getMetricSpec('Q-05')).toMatchObject({
+      tier: 'MUST_MATCH',
+      gate: 'bench',
+      hostClass: 'desktop',
+      milestone: 'HANDSON-1a / HANDSON-1b',
+    });
+
+    expect(getMetricsByMilestone('HARDEN-1').map((spec) => spec.id)).toEqual(['Q-01', 'Q-02']);
 
     const ib1aMetrics = getMetricsByMilestone('INFRA-BENCH-1a').map((spec) => spec.id);
     expect(ib1aMetrics).toEqual([
@@ -164,20 +202,20 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011)',
     expect(emptyReport.schemaVersion).toBe('1.0.0');
     expect(emptyReport.summary.parityPassed).toBe(0);
     expect(emptyReport.summary.parityFailed).toBe(0);
-    expect(emptyReport.summary.parityUnmeasured).toBe(75);
-    expect(emptyReport.summary.parityTotal).toBe(75);
+    expect(emptyReport.summary.parityUnmeasured).toBe(79);
+    expect(emptyReport.summary.parityTotal).toBe(79);
     expect(emptyReport.summary.leadPassed).toBe(0);
     expect(emptyReport.summary.leadFailed).toBe(0);
-    expect(emptyReport.summary.leadUnmeasured).toBe(24);
-    expect(emptyReport.summary.leadTotal).toBe(24);
+    expect(emptyReport.summary.leadUnmeasured).toBe(25);
+    expect(emptyReport.summary.leadTotal).toBe(25);
     expect(emptyReport.summary.declaredGaps).toHaveLength(8);
     expect(emptyReport.summary.measuredCount).toBe(0);
-    expect(emptyReport.summary.notYetMeasured).toHaveLength(107);
+    expect(emptyReport.summary.notYetMeasured).toHaveLength(112);
 
     const emptyMd = renderScorecardMarkdown(emptyReport, METRIC_REGISTRY);
-    expect(emptyMd).toContain('| **Parity Score (`MUST-MATCH`)** | **0** | 0 | 75 | **75** |');
-    expect(emptyMd).toContain('| **Lead Score (`BEAT`)** | **0** | 0 | 24 | **24** |');
-    expect(emptyMd).toContain('## Not Yet Measured (107)');
+    expect(emptyMd).toContain('| **Parity Score (`MUST-MATCH`)** | **0** | 0 | 79 | **79** |');
+    expect(emptyMd).toContain('| **Lead Score (`BEAT`)** | **0** | 0 | 25 | **25** |');
+    expect(emptyMd).toContain('## Not Yet Measured (112)');
     expect(emptyMd).toContain('| `K-01` |');
     expect(emptyMd).toContain('| not yet measured |');
 
@@ -197,20 +235,20 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011)',
     expect(partialReport.results.map((r) => r.id)).toEqual(['K-01', 'K-02', 'K-08']);
     expect(partialReport.summary.parityPassed).toBe(1);
     expect(partialReport.summary.parityFailed).toBe(1);
-    expect(partialReport.summary.parityUnmeasured).toBe(73);
+    expect(partialReport.summary.parityUnmeasured).toBe(77);
     expect(partialReport.summary.leadPassed).toBe(1);
-    expect(partialReport.summary.leadUnmeasured).toBe(23);
-    expect(partialReport.summary.notYetMeasured).toHaveLength(104);
+    expect(partialReport.summary.leadUnmeasured).toBe(24);
+    expect(partialReport.summary.notYetMeasured).toHaveLength(109);
     expect(partialReport.summary.notYetMeasured).not.toContain('K-01');
     expect(partialReport.summary.notYetMeasured).not.toContain('K-02');
     expect(partialReport.summary.notYetMeasured).not.toContain('K-08');
 
     const partialMd = renderScorecardMarkdown(partialReport, METRIC_REGISTRY);
-    expect(partialMd).toContain('| **Parity Score (`MUST-MATCH`)** | **1** | 1 | 73 | **75** |');
-    expect(partialMd).toContain('| **Lead Score (`BEAT`)** | **1** | 0 | 23 | **24** |');
+    expect(partialMd).toContain('| **Parity Score (`MUST-MATCH`)** | **1** | 1 | 77 | **79** |');
+    expect(partialMd).toContain('| **Lead Score (`BEAT`)** | **1** | 0 | 24 | **25** |');
     expect(partialMd).toContain('## Measured Metrics (3)');
     expect(partialMd).toContain('## Declared Gaps (8)');
-    expect(partialMd).toContain('## Not Yet Measured (104)');
+    expect(partialMd).toContain('## Not Yet Measured (109)');
     expect(partialMd).toContain('**PASS**');
     expect(partialMd).toContain('**FAIL**');
 

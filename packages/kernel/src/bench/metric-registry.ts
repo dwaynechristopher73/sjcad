@@ -1,6 +1,6 @@
 import type { PrecisionProfileId } from '../precision/precision-profile.js';
 
-/** Competitive benchmark metric groups defined in ADR 011 §8. */
+/** Competitive benchmark metric groups defined in ADR 011 §8 and ADR 013 §9. */
 export type MetricGroup =
   | 'K'
   | 'S'
@@ -13,7 +13,8 @@ export type MetricGroup =
   | 'C'
   | 'P'
   | 'D'
-  | 'E';
+  | 'E'
+  | 'Q';
 
 /** Parity tier governing milestone gating and scorecard accounting (ADR 011 §1). */
 export type MetricTier = 'MUST_MATCH' | 'BEAT' | 'DECLARED_GAP';
@@ -59,8 +60,8 @@ export interface RegistryCounts {
 }
 
 /**
- * Canonical 107-metric competitive benchmark registry locked in ADR 011 §8
- * (75 MUST_MATCH | 24 BEAT | 8 DECLARED_GAP; 71 verify | 24 bench | 12 report_only).
+ * Canonical 112-metric competitive benchmark registry locked in ADR 011 §8 and ADR 013 §9
+ * (79 MUST_MATCH | 25 BEAT | 8 DECLARED_GAP; 74 verify | 26 bench | 12 report_only).
  */
 export const METRIC_REGISTRY: readonly MetricSpec[] = [
   // ---------------------------------------------------------------------------
@@ -1736,6 +1737,88 @@ export const METRIC_REGISTRY: readonly MetricSpec[] = [
     source: 'C',
     milestone: 'Every slice (baseline M0)',
   },
+
+  // ---------------------------------------------------------------------------
+  // Group Q — Test-Strength & Quality Gates (5 metrics, ADR 013 §9)
+  // ---------------------------------------------------------------------------
+  {
+    id: 'Q-01',
+    title: 'Pure-TS kernel mutation score (StrykerJS; Phase 2 adds adapter)',
+    unit: 'pct',
+    comparator: 'gte',
+    target: 0,
+    targetSummary:
+      'Record baseline in HARDEN-1, then ratchet upward only; every survivor killed or dispositioned',
+    tier: 'MUST_MATCH',
+    gate: 'bench',
+    hostClass: 'any',
+    competitorBaseline:
+      'No published commercial CAD kernel mutation score [C] Unverified — needs spike',
+    source: 'C',
+    milestone: 'HARDEN-1',
+  },
+  {
+    id: 'Q-02',
+    title: 'Headless domain + @sjcad/app unit line/branch coverage (V8)',
+    unit: 'pct',
+    comparator: 'gte',
+    target: 0,
+    targetSummary: 'Record baseline in HARDEN-1/HARDEN-2, then ratchet upward only',
+    tier: 'MUST_MATCH',
+    gate: 'verify',
+    hostClass: 'any',
+    competitorBaseline:
+      'No published commercial CAD unit coverage baseline [C] Unverified — needs spike',
+    source: 'C',
+    milestone: 'HARDEN-1 / HARDEN-2',
+  },
+  {
+    id: 'Q-03',
+    title: 'Fresh-seed property-based invariants (solver + booleans) & permanent regression log',
+    unit: 'pct',
+    comparator: 'eq',
+    target: 100,
+    targetSummary: '100% pass on fresh seed every run; 0 unfixed failing seeds',
+    tier: 'BEAT',
+    gate: 'verify',
+    hostClass: 'any',
+    competitorBaseline:
+      'No published commercial fresh-seed CAD property test suite [C] Unverified — needs spike',
+    source: 'C',
+    milestone: 'HARDEN-3',
+  },
+  {
+    id: 'Q-04',
+    title: 'Workspace ESLint + typescript-eslint static gate',
+    unit: 'count',
+    comparator: 'eq',
+    target: 0,
+    targetSummary: '0 new errors/warnings above tracked baseline; < 15 s runtime',
+    tier: 'MUST_MATCH',
+    gate: 'verify',
+    hostClass: 'any',
+    competitorBaseline:
+      'SJ Cad TypeScript workspace static lint gate [C] Unverified — needs spike',
+    source: 'C',
+    milestone: 'HARDEN-4',
+  },
+  {
+    id: 'Q-05',
+    title:
+      'Scripted hands-on visual verification (01..current milestone, zero browser test-hook globals, blank-draw failure-proved)',
+    unit: 'pct',
+    comparator: 'eq',
+    target: 100,
+    targetSummary:
+      '100% steps PASS within maxDiffPixelRatio <= 0.005 / threshold 0.15; 0 unapproved NEW views',
+    tier: 'MUST_MATCH',
+    gate: 'bench',
+    hostClass: 'desktop',
+    competitorBaseline:
+      'No published commercial pixel-verified hands-on visual gate [C] Unverified — needs spike',
+    source: 'C',
+    milestone: 'HANDSON-1a / HANDSON-1b',
+  },
 ] as const;
 
 let cachedMetricById: ReadonlyMap<string, MetricSpec> | null = null;
@@ -1760,6 +1843,7 @@ const ALL_GROUPS: readonly MetricGroup[] = [
   'P',
   'D',
   'E',
+  'Q',
 ];
 
 /** Look up a single competitive benchmark metric specification by ID. */
@@ -1817,6 +1901,7 @@ export function getRegistryCounts(
     P: 0,
     D: 0,
     E: 0,
+    Q: 0,
   };
 
   for (const spec of registry) {
