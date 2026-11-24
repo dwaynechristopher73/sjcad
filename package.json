@@ -18,6 +18,8 @@
     "test:e2e": "npm run test:e2e --workspace=@sjcad/app",
     "test:e2e:watch": "npm run test:e2e:watch --workspace=@sjcad/app",
     "test:e2e:ui": "npm run test:e2e:ui --workspace=@sjcad/app",
+    "test:handson": "node packages/app/handson/harness.ts",
+    "test:handson:prove-failure": "node packages/app/handson/harness.ts --prove-failure",
     "test": "npm run test:unit && npm run test:e2e",
     "build": "npm run build --workspace=@sjcad/app",
     "check:bundle": "node scripts/check-bundle-size.mjs",

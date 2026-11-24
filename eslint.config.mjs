@@ -129,6 +129,11 @@ export default defineConfig(
     ['packages/app/e2e/**/*.ts'],
     './packages/app/tsconfig.e2e.json',
   ),
+  typeAwareBlock(
+    'sjcad/type-aware/app-handson',
+    ['packages/app/handson/**/*.ts'],
+    './packages/app/tsconfig.handson.json',
+  ),
   {
     name: 'sjcad/mjs-scripts',
     files: [

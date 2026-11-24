@@ -12,7 +12,7 @@ Every slice must pass the full headless gate with zero weakened tolerances, zero
 npm run verify
 ```
 
-Runs `typecheck` (all 5 tsconfigs) -> `test:unit` (headless Vitest kernel suite) -> `build` (Vite production bundle) -> `test:e2e` (headless Chromium + SwiftShader WebGL against `vite preview` on `http://127.0.0.1:4173`).
+Runs `typecheck` (all 7 workspace packages including `tsconfig.handson.json`) -> `lint` (`eslint . --max-warnings=0`) -> `test:unit` (all 7 workspace packages) -> `build` (Vite production bundle) -> `check:bundle` (`P-18` Brotli gate) -> `test:e2e` (headless Chromium + SwiftShader WebGL against `vite preview` on `http://127.0.0.1:4173`).
 
 ---
 
@@ -20,9 +20,29 @@ Runs `typecheck` (all 5 tsconfigs) -> `test:unit` (headless Vitest kernel suite)
 
 Required on every **UI-touching** slice (explicitly marked `N/A (kernel-only slice)` on pure kernel slices).
 
-### A. Scripted Hands-On Runner (`npm run test:handson`, built in `HANDSON-1a` / `HANDSON-1b`)
-- Drives the production-built app (`vite preview` on `http://127.0.0.1:4173`, `1280×720`) in **headed Chromium** with real mouse/keyboard input only (`0` `window.__` test hooks) and pixel-diff golden verification (`threshold: 0.15`, `maxDiffPixelRatio: 0.005`).
+### A. Scripted Hands-On Runner (`npm run test:handson`, shipped in `HANDSON-1a`)
+- Drives the production-built app (`vite preview` on `http://127.0.0.1:4173`, `1280×720`, `deviceScaleFactor: 1`) in **headed Chromium** with real mouse/keyboard input only (`0` `window.__*` test hooks, statically enforced before browser launch) and pixel-diff golden verification (`pixelmatch`, `threshold: 0.15`, `maxDiffPixelRatio: 0.005`).
+- **Committed Specs, Drivers, Goldens & Reports:**
+  - Human-readable numbered specs: `docs/handson/scripts/<NN>-<slug>.md`
+  - Executable drivers: `packages/app/handson/scripts/<NN>-<slug>.handson.ts`
+  - Approved goldens: `docs/handson/goldens/<script-id>/<step-id>.png` (committed only after `--prove-failure` + full-size primary-model visual inspection via `read_file` with an explicit `golden(<script-id>): approve|update ...` commit message)
+  - Per-PR visual reports: `docs/handson/reports/<YYYY-MM-DD>-<slice>-<commit>.md`
+- **Common Commands:**
+  ```bash
+  # Prove every pixel check fails when drawn blank (mandatory negative control)
+  npm run test:handson:prove-failure
+
+  # Run all scripts with watchable 250 ms slowMo pacing (default)
+  npm run test:handson
+
+  # Run a single script at full speed with Playwright trace capture
+  npm run test:handson -- --script=01 --fast --trace
+
+  # Optional 1 s pause per checkpoint for close visual inspection
+  SJCAD_HANDSON_PAUSE_MS=1000 npm run test:handson
+  ```
 - **Live Desktop Pacing:** Defaults to `SJCAD_HANDSON_SLOWMO=250` ms with smooth pointer travel (`steps: 12`), live terminal step output, and browser titlebar (`document.title`) narration so you can watch every click, drag, sketch, and 3D orbit on screen (`--fast` or `SJCAD_HANDSON_SLOWMO=0` runs at full speed; `SJCAD_HANDSON_PAUSE_MS=1000` adds a 1 s pause at each checkpoint).
+- **Headless / `ci` Honesty Guard:** When neither `WAYLAND_DISPLAY` nor `DISPLAY` is set (e.g., headless GitHub Actions `ubuntu-latest`), `npm run test:handson` exits cleanly (`0`) with recorded status `BLOCKED (ci host: no desktop display)` without fabricating a pass or breaking `npm run verify`.
 - **Remote Visibility (When Working Away From the Physical Desktop):**
   - Every step writes its full-size live PNG immediately to `packages/app/handson-artifacts/<script-id>/<step-id>.png` (gitignored).
   - Pass `-- --trace` to record a Playwright Trace (`trace.zip` with screenshot filmstrip & DOM timeline; zero extra binaries required; inspect with `npx playwright show-trace <path>`).
