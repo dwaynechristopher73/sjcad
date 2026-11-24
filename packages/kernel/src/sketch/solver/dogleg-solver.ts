@@ -11,6 +11,16 @@ import {
   type CompiledSketchSystem,
 } from './constraints.js';
 import { computeColumnPivotedQr, computeSvd, solveSpdCholesky } from './linear-algebra.js';
+import {
+  analyzeSparseGramPattern,
+  csrTransVecMul,
+  csrVecMul,
+  SparseGramSolver,
+  transposeSparseCsrPattern,
+  type SparseCsrMatrix,
+  type SparseCsrTransposePattern,
+  type SparseGramSymbolic,
+} from './sparse-linear-algebra.js';
 import type {
   SketchDragTarget,
   SketchSolveOptions,
@@ -18,6 +28,11 @@ import type {
   SketchSolveResult,
   SketchSolveStatus,
 } from './sketch-solver.js';
+
+/** Minimum coupled variable count in a component to route through the sparse LDL^T solver. */
+const SPARSE_COMPONENT_MIN_VARS = 24;
+/** Pivot threshold for exact unregularized LDL^T on unit-diagonal equilibrated normal equations. */
+const SPARSE_EXACT_PIVOT_TOL = 1e-13;
 
 interface SolverComponent {
   readonly varIndices: readonly number[];
@@ -576,9 +591,941 @@ function solveComponent(
   };
 }
 
+function isAllFinite(vec: Float64Array): boolean {
+  for (let i = 0; i < vec.length; i++) {
+    if (!Number.isFinite(vec[i]!)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function int32ArraysEqual(a: Int32Array, b: Int32Array): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Bounded FIFO cache of immutable `SparseGramSymbolic` structures keyed by exact sparsity pattern. */
+class SymbolicGramCache {
+  readonly #entries: SparseGramSymbolic[] = [];
+  readonly #maxEntries = 16;
+
+  getOrAnalyze(
+    rows: number,
+    cols: number,
+    rowPtr: Int32Array,
+    colIdx: Int32Array,
+  ): SparseGramSymbolic {
+    const nnz = colIdx.length;
+    for (let i = this.#entries.length - 1; i >= 0; i--) {
+      const entry = this.#entries[i]!;
+      if (
+        entry.size === rows &&
+        entry.innerDim === cols &&
+        entry.mColIdx.length === nnz &&
+        int32ArraysEqual(entry.mRowPtr, rowPtr) &&
+        int32ArraysEqual(entry.mColIdx, colIdx)
+      ) {
+        return entry;
+      }
+    }
+    const analyzed = analyzeSparseGramPattern(rows, cols, rowPtr, colIdx);
+    if (this.#entries.length >= this.#maxEntries) {
+      this.#entries.shift();
+    }
+    this.#entries.push(analyzed);
+    return analyzed;
+  }
+}
+
+/**
+ * Reusable O(nnz) sparse Jacobian evaluator and normal-equation solver workspace for a single
+ * large connected component (`nc >= SPARSE_COMPONENT_MIN_VARS`).
+ *
+ * Precomputes CSR sparsity, RCM permutation, and symbolic LDL^T once per `solve()` call (reusing
+ * cached symbolic structures across identical-topology frames) and pools all numeric buffers
+ * across initial solve, nullspace continuation drag, and Phase 3 diagnostics.
+ */
+class SparseComponentWorkspace {
+  readonly comp: SolverComponent;
+  readonly mc: number;
+  readonly nc: number;
+  readonly jCsr: SparseCsrMatrix;
+  readonly #xFull: Float64Array;
+  readonly #nFull: number;
+  readonly #rowGrad: Float64Array;
+  readonly #jGlobalColIdx: Int32Array;
+  readonly #symbolicCache: SymbolicGramCache;
+  #jjtSolver: SparseGramSolver | null = null;
+  #jtPattern: SparseCsrTransposePattern | null = null;
+  #jtValues: Float64Array | null = null;
+  #jtjSolver: SparseGramSolver | null = null;
+  #hasExactRowEquilibratedFactor = false;
+  readonly #rowWeights: Float64Array;
+  readonly #colWeights: Float64Array;
+  readonly #rhsM: Float64Array;
+  readonly #bCopyM: Float64Array;
+  readonly #yM: Float64Array;
+  readonly #wyM: Float64Array;
+  readonly #jpM: Float64Array;
+  readonly #refineM: Float64Array;
+  readonly #deltaN: Float64Array;
+  readonly #d2N: Float64Array;
+  readonly #shiftN: Float64Array;
+  readonly #rhsN: Float64Array;
+  readonly #solN: Float64Array;
+  // Pooled Dogleg & Chord-Newton scratch arrays (eliminates per-substep TypedArray allocations).
+  readonly dlR: Float64Array;
+  readonly dlRTrial: Float64Array;
+  readonly dlG: Float64Array;
+  readonly dlJg: Float64Array;
+  readonly dlJp: Float64Array;
+  readonly dlPGn: Float64Array;
+  readonly dlPU: Float64Array;
+  readonly dlP: Float64Array;
+  readonly dlXTrial: Float64Array;
+
+  constructor(comp: SolverComponent, xFull: Float64Array, symbolicCache: SymbolicGramCache) {
+    this.comp = comp;
+    this.mc = comp.equations.length;
+    this.nc = comp.varIndices.length;
+    this.#xFull = xFull;
+    this.#nFull = xFull.length;
+    this.#rowGrad = new Float64Array(this.#nFull);
+    this.#symbolicCache = symbolicCache;
+
+    // Build fixed sorted CSR sparsity pattern of J from CompiledEquation.varIndices.
+    const rowPtr = new Int32Array(this.mc + 1);
+    const map = comp.globalToLocalVar;
+    let nnz = 0;
+
+    for (let r = 0; r < this.mc; r++) {
+      nnz += comp.equations[r]!.varIndices.length;
+      rowPtr[r + 1] = nnz;
+    }
+
+    const colIdx = new Int32Array(nnz);
+    const globalColIdx = new Int32Array(nnz);
+    const values = new Float64Array(nnz);
+    const compVars = comp.varIndices;
+
+    for (let r = 0; r < this.mc; r++) {
+      const eqVars = comp.equations[r]!.varIndices;
+      const base = rowPtr[r]!;
+      const len = eqVars.length;
+      for (let k = 0; k < len; k++) {
+        colIdx[base + k] = map.get(eqVars[k]!)!;
+      }
+      // Insertion sort local column indices ascending per row (len is typically 1..6).
+      for (let i = base + 1; i < base + len; i++) {
+        const key = colIdx[i]!;
+        let j = i - 1;
+        while (j >= base && colIdx[j]! > key) {
+          colIdx[j + 1] = colIdx[j]!;
+          j -= 1;
+        }
+        colIdx[j + 1] = key;
+      }
+      for (let k = 0; k < len; k++) {
+        globalColIdx[base + k] = compVars[colIdx[base + k]!]!;
+      }
+    }
+
+    this.#jGlobalColIdx = globalColIdx;
+    this.jCsr = {
+      rows: this.mc,
+      cols: this.nc,
+      rowPtr,
+      colIdx,
+      values,
+    };
+
+    this.#rowWeights = new Float64Array(this.mc);
+    this.#colWeights = new Float64Array(this.nc);
+    this.#rhsM = new Float64Array(this.mc);
+    this.#bCopyM = new Float64Array(this.mc);
+    this.#yM = new Float64Array(this.mc);
+    this.#wyM = new Float64Array(this.mc);
+    this.#jpM = new Float64Array(this.mc);
+    this.#refineM = new Float64Array(this.mc);
+    this.#deltaN = new Float64Array(this.nc);
+    this.#d2N = new Float64Array(this.nc);
+    this.#shiftN = new Float64Array(this.nc);
+    this.#rhsN = new Float64Array(this.nc);
+    this.#solN = new Float64Array(this.nc);
+    this.dlR = new Float64Array(this.mc);
+    this.dlRTrial = new Float64Array(this.mc);
+    this.dlG = new Float64Array(this.nc);
+    this.dlJg = new Float64Array(this.mc);
+    this.dlJp = new Float64Array(this.mc);
+    this.dlPGn = new Float64Array(this.nc);
+    this.dlPU = new Float64Array(this.nc);
+    this.dlP = new Float64Array(this.nc);
+    this.dlXTrial = new Float64Array(this.nc);
+  }
+
+  #getJjtSolver(): SparseGramSolver {
+    if (this.#jjtSolver === null) {
+      const sym = this.#symbolicCache.getOrAnalyze(
+        this.mc,
+        this.nc,
+        this.jCsr.rowPtr,
+        this.jCsr.colIdx,
+      );
+      this.#jjtSolver = new SparseGramSolver(sym);
+    }
+    return this.#jjtSolver;
+  }
+
+  #getJtjSolver(): { solver: SparseGramSolver; jtValues: Float64Array } {
+    if (this.#jtPattern === null || this.#jtValues === null || this.#jtjSolver === null) {
+      this.#jtPattern = transposeSparseCsrPattern(
+        this.mc,
+        this.nc,
+        this.jCsr.rowPtr,
+        this.jCsr.colIdx,
+      );
+      this.#jtValues = new Float64Array(this.#jtPattern.srcIdx.length);
+      const sym = this.#symbolicCache.getOrAnalyze(
+        this.nc,
+        this.mc,
+        this.#jtPattern.rowPtr,
+        this.#jtPattern.colIdx,
+      );
+      this.#jtjSolver = new SparseGramSolver(sym);
+    }
+    const srcIdx = this.#jtPattern.srcIdx;
+    const jVals = this.jCsr.values;
+    const jtVals = this.#jtValues;
+    for (let p = 0; p < srcIdx.length; p++) {
+      jtVals[p] = jVals[srcIdx[p]!]!;
+    }
+    return { solver: this.#jtjSolver, jtValues: jtVals };
+  }
+
+  evaluateResiduals(xLocal: Float64Array, residualsOut: Float64Array): void {
+    const vars = this.comp.varIndices;
+    for (let j = 0; j < this.nc; j++) {
+      this.#xFull[vars[j]!] = xLocal[j]!;
+    }
+    const eqs = this.comp.equations;
+    for (let r = 0; r < this.mc; r++) {
+      residualsOut[r] = eqs[r]!.evaluate(this.#xFull, 0, this.#nFull, null);
+    }
+  }
+
+  evaluateJacobian(xLocal: Float64Array, residualsOut: Float64Array): void {
+    const vars = this.comp.varIndices;
+    for (let j = 0; j < this.nc; j++) {
+      this.#xFull[vars[j]!] = xLocal[j]!;
+    }
+    const eqs = this.comp.equations;
+    const rowPtr = this.jCsr.rowPtr;
+    const gColIdx = this.#jGlobalColIdx;
+    const jVals = this.jCsr.values;
+    const rowGrad = this.#rowGrad;
+
+    for (let r = 0; r < this.mc; r++) {
+      const start = rowPtr[r]!;
+      const end = rowPtr[r + 1]!;
+      for (let p = start; p < end; p++) {
+        rowGrad[gColIdx[p]!] = 0;
+      }
+      residualsOut[r] = eqs[r]!.evaluate(this.#xFull, 0, this.#nFull, rowGrad);
+      for (let p = start; p < end; p++) {
+        jVals[p] = rowGrad[gColIdx[p]!]!;
+      }
+    }
+  }
+
+  /** Compute row equilibration weights `w_r = 1 / ||J_{r,:}||_2`. Returns `true` iff any row is zero. */
+  #computeRowWeights(): boolean {
+    const rowPtr = this.jCsr.rowPtr;
+    const vals = this.jCsr.values;
+    const weights = this.#rowWeights;
+    let hasZeroRow = false;
+
+    for (let r = 0; r < this.mc; r++) {
+      let sumSq = 0;
+      const end = rowPtr[r + 1]!;
+      for (let p = rowPtr[r]!; p < end; p++) {
+        const v = vals[p]!;
+        sumSq += v * v;
+      }
+      const norm = Math.sqrt(sumSq);
+      if (norm > 1e-15) {
+        weights[r] = 1 / norm;
+      } else {
+        weights[r] = 0;
+        hasZeroRow = true;
+      }
+    }
+    return hasZeroRow;
+  }
+
+  /** Solve `pOut = J^T (W * (W J J^T W)^{-1} * W * b)` with 1-step iterative refinement (assumes jjt already factored with `#rowWeights`). */
+  #solveRefinedRowEquilibrated(
+    jjt: SparseGramSolver,
+    b: Float64Array,
+    negateB: boolean,
+    pOut: Float64Array,
+  ): boolean {
+    const mc = this.mc;
+    const weights = this.#rowWeights;
+    const rhsScaled = this.#rhsM;
+    const yTmp = this.#yM;
+    const wy = this.#wyM;
+    const jp = this.#jpM;
+    const refineRhs = this.#refineM;
+    const deltaP = this.#deltaN;
+
+    let rhsInf = 0;
+    for (let i = 0; i < mc; i++) {
+      const bi = negateB ? -b[i]! : b[i]!;
+      const v = weights[i]! * bi;
+      rhsScaled[i] = v;
+      const av = Math.abs(v);
+      if (av > rhsInf) {
+        rhsInf = av;
+      }
+    }
+
+    if (!jjt.solveInto(rhsScaled, yTmp)) {
+      return false;
+    }
+    for (let i = 0; i < mc; i++) {
+      wy[i] = weights[i]! * yTmp[i]!;
+    }
+    csrTransVecMul(this.jCsr, wy, pOut);
+    if (!isAllFinite(pOut)) {
+      return false;
+    }
+
+    // 1-step iterative refinement recovers full IEEE-754 accuracy on ill-conditioned trusses.
+    csrVecMul(this.jCsr, pOut, jp);
+    let errInf = 0;
+    for (let i = 0; i < mc; i++) {
+      const target = negateB ? -b[i]! : b[i]!;
+      const e = weights[i]! * (target - jp[i]!);
+      refineRhs[i] = e;
+      const ae = Math.abs(e);
+      if (ae > errInf) {
+        errInf = ae;
+      }
+    }
+
+    if (errInf > 1e-12 * Math.max(rhsInf, 1e-30) && jjt.solveInto(refineRhs, yTmp)) {
+      for (let i = 0; i < mc; i++) {
+        wy[i] = weights[i]! * yTmp[i]!;
+      }
+      csrTransVecMul(this.jCsr, wy, deltaP);
+      if (isAllFinite(deltaP)) {
+        for (let j = 0; j < this.nc; j++) {
+          pOut[j] = pOut[j]! + deltaP[j]!;
+        }
+      }
+    }
+
+    return isAllFinite(pOut);
+  }
+
+  /**
+   * Compute minimum-norm Gauss-Newton step `pOut = -J^+ r` via sparse LDL^T on normal equations,
+   * automatically falling back to guaranteed-descent damped normal equations if rank-deficient.
+   */
+  computeMinimumNormStep(r: Float64Array, g: Float64Array, pOut: Float64Array): boolean {
+    if (this.mc <= this.nc) {
+      const jjt = this.#getJjtSolver();
+      const hasZeroRow = this.#computeRowWeights();
+
+      if (!hasZeroRow) {
+        jjt.assemble(this.jCsr.values, this.#rowWeights);
+        if (
+          jjt.factor(null, SPARSE_EXACT_PIVOT_TOL) &&
+          this.#solveRefinedRowEquilibrated(jjt, r, true, pOut) &&
+          dot(g, pOut) < 0
+        ) {
+          return true;
+        }
+      }
+
+      // Rank-deficient / near-singular fallback: unscaled (J J^T + lambda I) y = -r, p = J^T y.
+      const maxDiag = jjt.assemble(this.jCsr.values, null);
+      if (maxDiag <= 1e-30) {
+        return false;
+      }
+      for (let i = 0; i < this.mc; i++) {
+        this.#rhsM[i] = -r[i]!;
+      }
+      let lambda = 1e-10 * maxDiag;
+      for (let attempt = 0; attempt < 12; attempt++) {
+        if (
+          jjt.factor(lambda, 1e-15 * maxDiag) &&
+          jjt.solveInto(this.#rhsM, this.#yM)
+        ) {
+          csrTransVecMul(this.jCsr, this.#yM, pOut);
+          if (isAllFinite(pOut) && dot(g, pOut) < 0) {
+            return true;
+          }
+        }
+        lambda *= 10;
+      }
+      return false;
+    }
+
+    // Over-constrained (mc > nc): solve J^T J p = -g with column equilibration + damped fallback.
+    const { solver: jtj, jtValues } = this.#getJtjSolver();
+    const jtRowPtr = this.#jtPattern!.rowPtr;
+    const colWeights = this.#colWeights;
+    let hasZeroCol = false;
+
+    for (let c = 0; c < this.nc; c++) {
+      let sumSq = 0;
+      const end = jtRowPtr[c + 1]!;
+      for (let p = jtRowPtr[c]!; p < end; p++) {
+        const v = jtValues[p]!;
+        sumSq += v * v;
+      }
+      const norm = Math.sqrt(sumSq);
+      if (norm > 1e-15) {
+        colWeights[c] = 1 / norm;
+      } else {
+        colWeights[c] = 0;
+        hasZeroCol = true;
+      }
+    }
+
+    if (!hasZeroCol) {
+      jtj.assemble(jtValues, colWeights);
+      if (jtj.factor(null, SPARSE_EXACT_PIVOT_TOL)) {
+        for (let c = 0; c < this.nc; c++) {
+          this.#rhsN[c] = -colWeights[c]! * g[c]!;
+        }
+        if (jtj.solveInto(this.#rhsN, this.#solN)) {
+          for (let c = 0; c < this.nc; c++) {
+            pOut[c] = colWeights[c]! * this.#solN[c]!;
+          }
+          if (isAllFinite(pOut) && dot(g, pOut) < 0) {
+            return true;
+          }
+        }
+      }
+    }
+
+    const maxDiag = jtj.assemble(jtValues, null);
+    if (maxDiag <= 1e-30) {
+      return false;
+    }
+    for (let c = 0; c < this.nc; c++) {
+      this.#d2N[c] = Math.max(jtj.getDiagonal(c), 1e-12);
+      this.#rhsN[c] = -g[c]!;
+    }
+    let lambda = 1e-10;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      for (let c = 0; c < this.nc; c++) {
+        this.#shiftN[c] = lambda * this.#d2N[c]!;
+      }
+      if (
+        jtj.factor(this.#shiftN, 1e-30) &&
+        jtj.solveInto(this.#rhsN, pOut) &&
+        isAllFinite(pOut) &&
+        dot(g, pOut) < 0
+      ) {
+        return true;
+      }
+      lambda *= 10;
+    }
+    return false;
+  }
+
+  /**
+   * Assemble sparse `J^T J` for Levenberg-Marquardt and solve `(J^T J + lambda * D^2) p = -g`.
+   */
+  assembleJtjForLm(): { solver: SparseGramSolver; d2: Float64Array } {
+    const { solver, jtValues } = this.#getJtjSolver();
+    solver.assemble(jtValues, null);
+    for (let c = 0; c < this.nc; c++) {
+      this.#d2N[c] = Math.max(solver.getDiagonal(c), 1e-12);
+    }
+    return { solver, d2: this.#d2N };
+  }
+
+  /**
+   * Project `deltaRaw` orthogonally onto the right nullspace `ker(J)` using sparse LDL^T.
+   * Returns `'zero_dof'` when full column rank (`mc === nc` SPD) is certified, else `'projected'`.
+   */
+  projectOntoNullspace(
+    deltaRaw: Float64Array,
+    deltaTanOut: Float64Array,
+  ): 'zero_dof' | 'projected' {
+    this.#hasExactRowEquilibratedFactor = false;
+    const jjt = this.#getJjtSolver();
+    csrVecMul(this.jCsr, deltaRaw, this.#bCopyM);
+
+    if (this.mc <= this.nc) {
+      const hasZeroRow = this.#computeRowWeights();
+      if (!hasZeroRow) {
+        jjt.assemble(this.jCsr.values, this.#rowWeights);
+        if (jjt.factor(null, SPARSE_EXACT_PIVOT_TOL)) {
+          this.#hasExactRowEquilibratedFactor = true;
+          if (this.mc === this.nc) {
+            return 'zero_dof';
+          }
+          if (this.#solveRefinedRowEquilibrated(jjt, this.#bCopyM, false, this.#solN)) {
+            for (let j = 0; j < this.nc; j++) {
+              deltaTanOut[j] = deltaRaw[j]! - this.#solN[j]!;
+            }
+            return 'projected';
+          }
+        }
+      }
+    }
+
+    // Regularized projection for rank-deficient or over-constrained systems:
+    // d_tan = d - J^T (J J^T + eps I)^{-1} J d.
+    const maxDiag = jjt.assemble(this.jCsr.values, null);
+    if (maxDiag <= 1e-30) {
+      deltaTanOut.set(deltaRaw);
+      return 'projected';
+    }
+
+    let eps = 1e-11 * Math.max(maxDiag, 1);
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (jjt.factor(eps, 1e-16 * Math.max(maxDiag, 1)) && jjt.solveInto(this.#bCopyM, this.#yM)) {
+        csrTransVecMul(this.jCsr, this.#yM, this.#solN);
+        if (isAllFinite(this.#solN)) {
+          for (let j = 0; j < this.nc; j++) {
+            deltaTanOut[j] = deltaRaw[j]! - this.#solN[j]!;
+          }
+          return 'projected';
+        }
+      }
+      eps *= 10;
+    }
+
+    deltaTanOut.fill(0);
+    return 'projected';
+  }
+
+  /**
+   * Fast Chord-Newton drag corrector reusing the just-factored row-equilibrated `J J^T`
+   * from `projectOntoNullspace`. Only accepts when the TRUE nonlinear residual drops strictly
+   * `<= stopTol` (zero accuracy compromise; returns `-1` to trigger full Dogleg/LM otherwise).
+   */
+  tryChordNewtonCorrector(
+    xLocal: Float64Array,
+    localRadiusIndices: readonly number[],
+    minRadius: number,
+    stopTol: number,
+  ): number {
+    this.evaluateResiduals(xLocal, this.dlR);
+    if (infNorm(this.dlR) <= stopTol) {
+      return 0;
+    }
+    if (!this.#hasExactRowEquilibratedFactor || this.#jjtSolver === null) {
+      return -1;
+    }
+    if (!this.#solveRefinedRowEquilibrated(this.#jjtSolver, this.dlR, true, this.dlP)) {
+      return -1;
+    }
+    enforceRadiusFloor(xLocal, this.dlP, localRadiusIndices, minRadius);
+    for (let j = 0; j < this.nc; j++) {
+      this.dlXTrial[j] = xLocal[j]! + this.dlP[j]!;
+    }
+    this.evaluateResiduals(this.dlXTrial, this.dlRTrial);
+    if (infNorm(this.dlRTrial) <= stopTol) {
+      xLocal.set(this.dlXTrial);
+      return 1;
+    }
+    return -1;
+  }
+
+  /**
+   * Sparse Phase 3 rank & nullspace analyzer for a converged component (`mc <= nc`).
+   * Certifies exact full row rank (`rank === mc`, zero redundant/conflicting constraints) via
+   * unregularized sparse LDL^T and computes per-variable right-nullspace norms via deterministic
+   * orthogonal probes without allocating dense O(n^2) matrices.
+   *
+   * Returns `null` if rank-deficiency is detected or full dense diagnostics are required,
+   * signaling the caller to fall back to exact dense SVD + Column-Pivoted QR.
+   */
+  analyzeConvergedFullRank(
+    varNullNormSqOut: Float64Array,
+    isDragSolve: boolean,
+  ): { readonly rank: number; readonly dof: number } | null {
+    if (this.mc > this.nc) {
+      return null;
+    }
+    const hasZeroRow = this.#computeRowWeights();
+    if (hasZeroRow) {
+      return null;
+    }
+    const jjt = this.#getJjtSolver();
+    jjt.assemble(this.jCsr.values, this.#rowWeights);
+    if (!jjt.factor(null, SPARSE_EXACT_PIVOT_TOL)) {
+      return null;
+    }
+
+    const dof = this.nc - this.mc;
+    const compVars = this.comp.varIndices;
+    for (let j = 0; j < this.nc; j++) {
+      varNullNormSqOut[compVars[j]!] = 0;
+    }
+
+    if (dof === 0) {
+      return { rank: this.mc, dof: 0 };
+    }
+
+    // For large DOF (> 8) on non-drag moderate sketches (nc <= 128), delegate to exact dense SVD.
+    if (dof > 8 && !isDragSolve && this.nc <= 128) {
+      return null;
+    }
+
+    const targetBasis = Math.min(dof, isDragSolve ? 8 : 12);
+    const basis: Float64Array[] = [];
+    const probe = new Float64Array(this.nc);
+    const proj = new Float64Array(this.nc);
+    const bVec = new Float64Array(this.mc);
+    const maxAttempts = targetBasis + 4;
+
+    for (let attempt = 0; attempt < maxAttempts && basis.length < targetBasis; attempt++) {
+      const freq = 1.618033988749895 + attempt * 0.7320508075688772;
+      const phase = attempt * 0.5235987755982988;
+      for (let j = 0; j < this.nc; j++) {
+        probe[j] = Math.sin((j + 1) * freq + phase);
+      }
+
+      // Project probe orthogonally onto ker(J) using the already-factored row-equilibrated jjt.
+      csrVecMul(this.jCsr, probe, bVec);
+      if (!this.#solveRefinedRowEquilibrated(jjt, bVec, false, proj)) {
+        return null;
+      }
+      const q = new Float64Array(this.nc);
+      for (let j = 0; j < this.nc; j++) {
+        q[j] = probe[j]! - proj[j]!;
+      }
+
+      // Two-pass Modified Gram-Schmidt against previously collected nullspace basis vectors.
+      for (let pass = 0; pass < 2; pass++) {
+        for (let bi = 0; bi < basis.length; bi++) {
+          const prev = basis[bi]!;
+          const overlap = dot(prev, q);
+          for (let j = 0; j < this.nc; j++) {
+            q[j] = q[j]! - overlap * prev[j]!;
+          }
+        }
+      }
+
+      const qNorm = norm2(q);
+      if (qNorm > 1e-6) {
+        const invNorm = 1 / qNorm;
+        for (let j = 0; j < this.nc; j++) {
+          q[j] = q[j]! * invNorm;
+        }
+        basis.push(q);
+      }
+    }
+
+    if (dof <= 8 && basis.length < dof) {
+      return null;
+    }
+
+    for (let bi = 0; bi < basis.length; bi++) {
+      const q = basis[bi]!;
+      for (let j = 0; j < this.nc; j++) {
+        const v = q[j]!;
+        const gIdx = compVars[j]!;
+        varNullNormSqOut[gIdx] = varNullNormSqOut[gIdx]! + v * v;
+      }
+    }
+
+    return { rank: this.mc, dof };
+  }
+}
+
+function runSparseDogleg(
+  ws: SparseComponentWorkspace,
+  xLocal: Float64Array,
+  localRadiusIndices: readonly number[],
+  charScale: number,
+  stopTol: number,
+  minRadius: number,
+  maxIterations: number,
+): { iterations: number; maxResidual: number; gradInf: number } {
+  const mc = ws.mc;
+  const nc = ws.nc;
+  const r = ws.dlR;
+  const rTrial = ws.dlRTrial;
+  const g = ws.dlG;
+  const jg = ws.dlJg;
+  const jp = ws.dlJp;
+  const pGn = ws.dlPGn;
+  const pU = ws.dlPU;
+  const p = ws.dlP;
+  const xTrial = ws.dlXTrial;
+
+  // Fast residual-only check: skip Jacobian assembly completely when already converged.
+  ws.evaluateResiduals(xLocal, r);
+  let maxRes = infNorm(r);
+  if (maxRes <= stopTol) {
+    return { iterations: 0, maxResidual: maxRes, gradInf: 0 };
+  }
+
+  ws.evaluateJacobian(xLocal, r);
+  maxRes = infNorm(r);
+  let phi = 0.5 * dot(r, r);
+  let delta = 0.5 * charScale;
+  let iterations = 0;
+  let gradInf = 0;
+
+  const minDelta = 1e-14 * Math.max(1, charScale);
+
+  for (let iter = 0; iter < maxIterations; iter++) {
+    if (maxRes <= stopTol) {
+      break;
+    }
+
+    csrTransVecMul(ws.jCsr, r, g);
+    gradInf = infNorm(g);
+    if (gradInf <= 1e-15) {
+      break;
+    }
+
+    // Cauchy step: p_u = -(||g||^2 / ||J g||^2) * g
+    csrVecMul(ws.jCsr, g, jg);
+    const gNormSq = dot(g, g);
+    const jgNormSq = dot(jg, jg);
+    const alpha = gNormSq / Math.max(jgNormSq, 1e-30);
+    for (let col = 0; col < nc; col++) {
+      pU[col] = -alpha * g[col]!;
+    }
+
+    const hasGn = ws.computeMinimumNormStep(r, g, pGn);
+    if (!hasGn) {
+      pGn.set(pU);
+    }
+
+    const gnNorm = norm2(pGn);
+    const uNorm = norm2(pU);
+
+    let accepted = false;
+    while (delta >= minDelta) {
+      if (gnNorm <= delta) {
+        p.set(pGn);
+      } else if (uNorm >= delta) {
+        const scale = delta / uNorm;
+        for (let col = 0; col < nc; col++) {
+          p[col] = scale * pU[col]!;
+        }
+      } else {
+        let a = 0;
+        let b = 0;
+        for (let col = 0; col < nc; col++) {
+          const d = pGn[col]! - pU[col]!;
+          a += d * d;
+          b += 2 * pU[col]! * d;
+        }
+        const c = uNorm * uNorm - delta * delta;
+        const disc = Math.max(0, b * b - 4 * a * c);
+        const tau = a > 1e-30 ? Math.max(0, Math.min(1, (-b + Math.sqrt(disc)) / (2 * a))) : 0;
+        for (let col = 0; col < nc; col++) {
+          p[col] = pU[col]! + tau * (pGn[col]! - pU[col]!);
+        }
+      }
+
+      enforceRadiusFloor(xLocal, p, localRadiusIndices, minRadius);
+
+      const pNorm = norm2(p);
+      const pInf = infNorm(p);
+      if (pInf <= 1e-13 && gradInf <= 1e-12) {
+        return { iterations, maxResidual: maxRes, gradInf };
+      }
+
+      for (let col = 0; col < nc; col++) {
+        xTrial[col] = xLocal[col]! + p[col]!;
+      }
+
+      ws.evaluateResiduals(xTrial, rTrial);
+      const phiTrial = 0.5 * dot(rTrial, rTrial);
+      const actRed = phi - phiTrial;
+
+      csrVecMul(ws.jCsr, p, jp);
+      let modelNormSq = 0;
+      for (let row = 0; row < mc; row++) {
+        const mr = r[row]! + jp[row]!;
+        modelNormSq += mr * mr;
+      }
+      const predRed = phi - 0.5 * modelNormSq;
+      const rho = predRed > 1e-30 ? actRed / predRed : actRed > 0 ? 1 : -1;
+
+      if (actRed > 0) {
+        xLocal.set(xTrial);
+        r.set(rTrial);
+        phi = phiTrial;
+        maxRes = infNorm(r);
+        iterations += 1;
+
+        if (rho > 0.75) {
+          delta = Math.max(delta, 2 * pNorm);
+        } else if (rho < 0.25) {
+          delta = Math.max(minDelta, 0.25 * pNorm);
+        }
+
+        if (maxRes > stopTol) {
+          ws.evaluateJacobian(xLocal, r);
+        }
+        accepted = true;
+        break;
+      }
+
+      delta = 0.25 * Math.min(delta, pNorm);
+      if (pNorm <= 1e-15) {
+        break;
+      }
+    }
+
+    if (!accepted) {
+      break;
+    }
+  }
+
+  return { iterations, maxResidual: maxRes, gradInf };
+}
+
+function runSparseLevenbergMarquardt(
+  ws: SparseComponentWorkspace,
+  xLocal: Float64Array,
+  localRadiusIndices: readonly number[],
+  stopTol: number,
+  minRadius: number,
+  maxIterations: number,
+): { iterations: number; maxResidual: number; gradInf: number } {
+  const mc = ws.mc;
+  const nc = ws.nc;
+  const r = new Float64Array(mc);
+  const rTrial = new Float64Array(mc);
+  const g = new Float64Array(nc);
+  const negG = new Float64Array(nc);
+  const shift = new Float64Array(nc);
+  const p = new Float64Array(nc);
+  const xTrial = new Float64Array(nc);
+
+  ws.evaluateJacobian(xLocal, r);
+  let maxRes = infNorm(r);
+  let phi = 0.5 * dot(r, r);
+  let lambda = 1e-3;
+  let iterations = 0;
+  let gradInf = 0;
+
+  for (let iter = 0; iter < maxIterations; iter++) {
+    if (maxRes <= stopTol) {
+      break;
+    }
+
+    csrTransVecMul(ws.jCsr, r, g);
+    gradInf = infNorm(g);
+    if (gradInf <= 1e-14) {
+      break;
+    }
+    for (let i = 0; i < nc; i++) {
+      negG[i] = -g[i]!;
+    }
+
+    const { solver: jtj, d2 } = ws.assembleJtjForLm();
+
+    let accepted = false;
+    for (let attempt = 0; attempt < 15; attempt++) {
+      for (let i = 0; i < nc; i++) {
+        shift[i] = lambda * d2[i]!;
+      }
+
+      if (!jtj.factor(shift, 1e-30) || !jtj.solveInto(negG, p) || !isAllFinite(p)) {
+        lambda = Math.min(1e12, lambda * 10);
+        continue;
+      }
+
+      enforceRadiusFloor(xLocal, p, localRadiusIndices, minRadius);
+
+      for (let i = 0; i < nc; i++) {
+        xTrial[i] = xLocal[i]! + p[i]!;
+      }
+
+      ws.evaluateResiduals(xTrial, rTrial);
+      const phiTrial = 0.5 * dot(rTrial, rTrial);
+      if (phiTrial < phi) {
+        xLocal.set(xTrial);
+        r.set(rTrial);
+        phi = phiTrial;
+        maxRes = infNorm(r);
+        lambda = Math.max(1e-12, lambda * 0.3);
+        iterations += 1;
+        if (maxRes > stopTol) {
+          ws.evaluateJacobian(xLocal, r);
+        }
+        accepted = true;
+        break;
+      }
+
+      lambda = Math.min(1e12, lambda * 5);
+    }
+
+    if (!accepted) {
+      break;
+    }
+  }
+
+  return { iterations, maxResidual: maxRes, gradInf };
+}
+
+function solveSparseComponent(
+  ws: SparseComponentWorkspace,
+  xLocal: Float64Array,
+  localRadiusIndices: readonly number[],
+  charScale: number,
+  solverTol: number,
+  stopTol: number,
+  minRadius: number,
+  maxIterations: number,
+): { iterations: number; maxResidual: number; gradInf: number } {
+  const doglegRes = runSparseDogleg(
+    ws,
+    xLocal,
+    localRadiusIndices,
+    charScale,
+    stopTol,
+    minRadius,
+    maxIterations,
+  );
+  if (doglegRes.maxResidual <= solverTol) {
+    return doglegRes;
+  }
+
+  const lmRes = runSparseLevenbergMarquardt(
+    ws,
+    xLocal,
+    localRadiusIndices,
+    stopTol,
+    minRadius,
+    Math.min(100, maxIterations),
+  );
+  return {
+    iterations: doglegRes.iterations + lmRes.iterations,
+    maxResidual: lmRes.maxResidual,
+    gradInf: lmRes.gradInf,
+  };
+}
+
 function applyNullspaceDrag(
   system: CompiledSketchSystem,
   components: readonly SolverComponent[],
+  sparseWorkspaces: ReadonlyMap<SolverComponent, SparseComponentWorkspace>,
   xFull: Float64Array,
   dragTarget: SketchDragTarget,
   solverTol: number,
@@ -631,9 +1578,10 @@ function applyNullspaceDrag(
       continue;
     }
 
-    const evaluator = new ComponentEvaluator(comp, xFull);
+    const sparseWs = sparseWorkspaces.get(comp);
+    const evaluator = sparseWs === undefined ? new ComponentEvaluator(comp, xFull) : null;
     const r = new Float64Array(mc);
-    const jMat = new Float64Array(mc * nc);
+    const jMat = sparseWs === undefined ? new Float64Array(mc * nc) : null;
     const deltaRaw = new Float64Array(nc);
     const deltaTan = new Float64Array(nc);
     const xSaved = new Float64Array(nc);
@@ -652,21 +1600,6 @@ function applyNullspaceDrag(
     const maxSubSteps = Math.max(plannedSteps + 6, 12);
 
     for (let step = 0; step < maxSubSteps; step++) {
-      evaluator.evaluate(xLocal, r, jMat);
-      const svd = computeSvd(jMat, mc, nc, { fullU: false, fullV: true });
-      const sigmaMax = svd.s.length > 0 ? svd.s[0]! : 0;
-      const tauRank = Math.max(Math.max(mc, nc) * 1e-10 * sigmaMax, 1e-12);
-      let rank = 0;
-      for (let i = 0; i < svd.s.length; i++) {
-        if (svd.s[i]! > tauRank) {
-          rank += 1;
-        }
-      }
-      const nullDim = nc - rank;
-      if (nullDim <= 0) {
-        break;
-      }
-
       deltaRaw.fill(0);
       let remSq = 0;
       for (let d = 0; d < localDragIndices.length; d++) {
@@ -679,16 +1612,39 @@ function applyNullspaceDrag(
         break;
       }
 
-      // Project remaining drag delta onto right nullspace V_0 = V[:, rank..nc-1].
-      deltaTan.fill(0);
-      for (let c = rank; c < nc; c++) {
-        let proj = 0;
-        for (let d = 0; d < localDragIndices.length; d++) {
-          const idx = localDragIndices[d]!;
-          proj += svd.v[idx * nc + c]! * deltaRaw[idx]!;
+      if (sparseWs !== undefined) {
+        sparseWs.evaluateJacobian(xLocal, r);
+        const projStatus = sparseWs.projectOntoNullspace(deltaRaw, deltaTan);
+        if (projStatus === 'zero_dof') {
+          break;
         }
-        for (let j = 0; j < nc; j++) {
-          deltaTan[j] = deltaTan[j]! + proj * svd.v[j * nc + c]!;
+      } else {
+        evaluator!.evaluate(xLocal, r, jMat);
+        const svd = computeSvd(jMat!, mc, nc, { fullU: false, fullV: true });
+        const sigmaMax = svd.s.length > 0 ? svd.s[0]! : 0;
+        const tauRank = Math.max(Math.max(mc, nc) * 1e-10 * sigmaMax, 1e-12);
+        let rank = 0;
+        for (let i = 0; i < svd.s.length; i++) {
+          if (svd.s[i]! > tauRank) {
+            rank += 1;
+          }
+        }
+        const nullDim = nc - rank;
+        if (nullDim <= 0) {
+          break;
+        }
+
+        // Project remaining drag delta onto right nullspace V_0 = V[:, rank..nc-1].
+        deltaTan.fill(0);
+        for (let c = rank; c < nc; c++) {
+          let proj = 0;
+          for (let d = 0; d < localDragIndices.length; d++) {
+            const idx = localDragIndices[d]!;
+            proj += svd.v[idx * nc + c]! * deltaRaw[idx]!;
+          }
+          for (let j = 0; j < nc; j++) {
+            deltaTan[j] = deltaTan[j]! + proj * svd.v[j * nc + c]!;
+          }
         }
       }
 
@@ -714,18 +1670,44 @@ function applyNullspaceDrag(
           xLocal[j] = xSaved[j]! + deltaTan[j]!;
         }
 
-        const corr = solveComponent(
-          evaluator,
-          xLocal,
-          mc,
-          nc,
-          comp.localRadiusIndices,
-          system.charScale,
-          solverTol,
-          stopTol,
-          minRadius,
-          maxIterations,
-        );
+        if (sparseWs !== undefined) {
+          const chordIters = sparseWs.tryChordNewtonCorrector(
+            xLocal,
+            comp.localRadiusIndices,
+            minRadius,
+            stopTol,
+          );
+          if (chordIters >= 0) {
+            totalDragIterations += chordIters;
+            stepAccepted = true;
+            break;
+          }
+        }
+
+        const corr =
+          sparseWs !== undefined
+            ? solveSparseComponent(
+                sparseWs,
+                xLocal,
+                comp.localRadiusIndices,
+                system.charScale,
+                solverTol,
+                stopTol,
+                minRadius,
+                maxIterations,
+              )
+            : solveComponent(
+                evaluator!,
+                xLocal,
+                mc,
+                nc,
+                comp.localRadiusIndices,
+                system.charScale,
+                solverTol,
+                stopTol,
+                minRadius,
+                maxIterations,
+              );
         totalDragIterations += corr.iterations;
 
         if (corr.maxResidual <= solverTol) {
@@ -887,6 +1869,8 @@ function materializeSolvedEntities(
 }
 
 class DoglegSketchSolver implements SketchSolver {
+  readonly #symbolicCache = new SymbolicGramCache();
+
   solve(
     entities: readonly SketchEntity[],
     constraints: readonly SketchConstraint[],
@@ -903,6 +1887,7 @@ class DoglegSketchSolver implements SketchSolver {
 
     const xFull = new Float64Array(system.initialState);
     const components = partitionComponents(system);
+    const sparseWorkspaces = new Map<SolverComponent, SparseComponentWorkspace>();
 
     let totalIterations = 0;
 
@@ -919,20 +1904,36 @@ class DoglegSketchSolver implements SketchSolver {
         xLocal[j] = xFull[comp.varIndices[j]!]!;
       }
 
-      const evaluator = new ComponentEvaluator(comp, xFull);
-      const res = solveComponent(
-        evaluator,
-        xLocal,
-        mc,
-        nc,
-        comp.localRadiusIndices,
-        system.charScale,
-        solverTol,
-        stopTol,
-        minRadius,
-        maxIterations,
-      );
-      totalIterations += res.iterations;
+      if (nc >= SPARSE_COMPONENT_MIN_VARS) {
+        const ws = new SparseComponentWorkspace(comp, xFull, this.#symbolicCache);
+        sparseWorkspaces.set(comp, ws);
+        const res = solveSparseComponent(
+          ws,
+          xLocal,
+          comp.localRadiusIndices,
+          system.charScale,
+          solverTol,
+          stopTol,
+          minRadius,
+          maxIterations,
+        );
+        totalIterations += res.iterations;
+      } else {
+        const evaluator = new ComponentEvaluator(comp, xFull);
+        const res = solveComponent(
+          evaluator,
+          xLocal,
+          mc,
+          nc,
+          comp.localRadiusIndices,
+          system.charScale,
+          solverTol,
+          stopTol,
+          minRadius,
+          maxIterations,
+        );
+        totalIterations += res.iterations;
+      }
 
       for (let j = 0; j < nc; j++) {
         xFull[comp.varIndices[j]!] = xLocal[j]!;
@@ -944,6 +1945,7 @@ class DoglegSketchSolver implements SketchSolver {
       totalIterations += applyNullspaceDrag(
         system,
         components,
+        sparseWorkspaces,
         xFull,
         options.dragTarget,
         solverTol,
@@ -953,7 +1955,9 @@ class DoglegSketchSolver implements SketchSolver {
       );
     }
 
-    // 3. Exact SVD / Column-Pivoted QR diagnostics across all connected components.
+    // 3. Exact rank/nullspace diagnostics across all connected components (sparse fast path for
+    //    converged full-row-rank large components; dense SVD + Column-Pivoted QR for small,
+    //    rank-deficient, redundant, or conflicting components so S-04 IDs remain 100% exact).
     let totalRank = 0;
     let totalDof = 0;
     let globalMaxResidual = 0;
@@ -962,6 +1966,7 @@ class DoglegSketchSolver implements SketchSolver {
     const varNullNormSq = new Float64Array(n);
     const redundantSet = new Set<SketchConstraintId>();
     const conflictingSet = new Set<SketchConstraintId>();
+    const isDragSolve = options.dragTarget !== undefined;
 
     for (const comp of components) {
       const nc = comp.varIndices.length;
@@ -978,6 +1983,24 @@ class DoglegSketchSolver implements SketchSolver {
       const xLocal = new Float64Array(nc);
       for (let j = 0; j < nc; j++) {
         xLocal[j] = xFull[comp.varIndices[j]!]!;
+      }
+
+      const sparseWs = sparseWorkspaces.get(comp);
+      if (sparseWs !== undefined) {
+        const rSparse = new Float64Array(mc);
+        sparseWs.evaluateJacobian(xLocal, rSparse);
+        const compMaxRes = infNorm(rSparse);
+        if (compMaxRes > globalMaxResidual) {
+          globalMaxResidual = compMaxRes;
+        }
+        if (compMaxRes <= solverTol) {
+          const sparseDiag = sparseWs.analyzeConvergedFullRank(varNullNormSq, isDragSolve);
+          if (sparseDiag !== null) {
+            totalRank += sparseDiag.rank;
+            totalDof += sparseDiag.dof;
+            continue;
+          }
+        }
       }
 
       const evaluator = new ComponentEvaluator(comp, xFull);
