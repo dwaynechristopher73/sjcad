@@ -9,6 +9,7 @@ packages/kernel/reports/
 .corpus-cache/
 playwright-report/
 test-results/
+packages/app/handson-artifacts/
 .vite/
 *.tsbuildinfo
 .DS_Store
