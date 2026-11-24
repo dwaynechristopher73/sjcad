@@ -10,8 +10,8 @@
     "packages/*"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck --workspace=@sjcad/kernel && npm run typecheck --workspace=@sjcad/app",
-    "test:unit": "npm run test --workspace=@sjcad/kernel",
+    "typecheck": "npm run typecheck --workspace=@sjcad/kernel && npm run typecheck --workspace=@sjcad/interchange && npm run typecheck --workspace=@sjcad/leather && npm run typecheck --workspace=@sjcad/horology && npm run typecheck --workspace=@sjcad/assembly && npm run typecheck --workspace=@sjcad/cam && npm run typecheck --workspace=@sjcad/app",
+    "test:unit": "npm run test --workspace=@sjcad/kernel && npm run test --workspace=@sjcad/interchange && npm run test --workspace=@sjcad/leather && npm run test --workspace=@sjcad/horology && npm run test --workspace=@sjcad/assembly && npm run test --workspace=@sjcad/cam",
     "test:e2e": "npm run test:e2e --workspace=@sjcad/app",
     "test:e2e:watch": "npm run test:e2e:watch --workspace=@sjcad/app",
     "test:e2e:ui": "npm run test:e2e:ui --workspace=@sjcad/app",
@@ -20,6 +20,7 @@
     "check:bundle": "node scripts/check-bundle-size.mjs",
     "dev": "npm run dev --workspace=@sjcad/app",
     "bench": "node packages/kernel/scripts/run-benchmarks.mjs",
+    "wave:worktrees": "node scripts/wave-worktrees.mjs",
     "verify": "npm run typecheck && npm run test:unit && npm run build && npm run check:bundle && npm run test:e2e"
   },
   "devDependencies": {

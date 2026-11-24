@@ -180,6 +180,22 @@ export {
 } from './document/document-session.js';
 
 export {
+  createFeatureExtensionRegistry,
+  FeatureExtensionRegistry,
+  FeatureExtensionRegistryError,
+  isValidFeatureExtensionKind,
+  isValidFeatureExtensionNamespace,
+  parseFeatureExtensionKind,
+  type FeatureExtensionDescriptor,
+  type FeatureExtensionEvaluationContext,
+  type FeatureExtensionRegistryErrorCode,
+  type FeatureExtensionValidationIssue,
+  type FeatureExtensionValidationResult,
+  type ParsedFeatureExtensionKind,
+  type RegisteredFeatureExtensionDescriptor,
+} from './document/feature-registry.js';
+
+export {
   deserializeDocument,
   DocumentMigrationError,
   migrateDocumentPayload,
