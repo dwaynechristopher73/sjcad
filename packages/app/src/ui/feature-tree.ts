@@ -11,6 +11,7 @@ export interface FeatureTreeCallbacks {
   readonly onToggleFeatureSuppressed: (featureId: FeatureId) => void;
   readonly onToggleOriginPlane: (plane: OriginPlaneId) => void;
   readonly onPickOriginPlane?: ((plane: OriginPlaneId) => void) | undefined;
+  readonly onPickDatumPlane?: ((featureId: FeatureId) => void) | undefined;
 }
 
 const ORIGIN_PLANES: readonly {
@@ -90,6 +91,11 @@ export class FeatureTreePanel {
   ): HTMLLIElement {
     const isSuppressedVisual = feature.suppressed || feature.suppressedByDependency;
     const isInactive = isSuppressedVisual || feature.rolledBack;
+    const isPickableDatumPlane =
+      state.sketchMode === 'picking-plane' &&
+      feature.kind === 'datumPlane' &&
+      !isInactive &&
+      feature.frame !== null;
 
     const row = createEl('li', {
       className: selected ? 'tree-item tree-item-selected' : 'tree-item',
@@ -101,8 +107,12 @@ export class FeatureTreePanel {
         suppressed: String(feature.suppressed),
         suppressedByDep: String(feature.suppressedByDependency),
         rolledBack: String(feature.rolledBack),
+        ...(isPickableDatumPlane ? { pickable: 'true' } : {}),
       },
     });
+    if (isPickableDatumPlane) {
+      row.classList.add('tree-datum-pickable');
+    }
     if (!feature.visible) {
       row.classList.add('tree-item-hidden');
     }
@@ -113,11 +123,13 @@ export class FeatureTreePanel {
       row.classList.add('tree-item-rolled-back');
     }
 
-    const mainTitle = feature.rolledBack
-      ? `${feature.name} (rolled back)`
-      : isSuppressedVisual
-        ? `${feature.name} (suppressed)`
-        : `${feature.name} — double-click to edit`;
+    const mainTitle = isPickableDatumPlane
+      ? `Start sketch on ${feature.name}`
+      : feature.rolledBack
+        ? `${feature.name} (rolled back)`
+        : isSuppressedVisual
+          ? `${feature.name} (suppressed)`
+          : `${feature.name} — double-click to edit`;
 
     const mainBtn = createEl(
       'button',
@@ -133,11 +145,19 @@ export class FeatureTreePanel {
         createEl('span', { className: 'tree-item-name', text: feature.name }),
         createEl('span', {
           className: 'tree-item-meta',
-          text: formatFeatureSummary(feature, state.displayUnit),
+          text: isPickableDatumPlane
+            ? `Click to sketch on ${feature.name}`
+            : formatFeatureSummary(feature, state.displayUnit),
         }),
       ),
     );
-    mainBtn.addEventListener('click', () => this.#callbacks.onSelectFeature(feature.id));
+    mainBtn.addEventListener('click', () => {
+      if (isPickableDatumPlane && this.#callbacks.onPickDatumPlane !== undefined) {
+        this.#callbacks.onPickDatumPlane(feature.id);
+        return;
+      }
+      this.#callbacks.onSelectFeature(feature.id);
+    });
     mainBtn.addEventListener('dblclick', () => {
       if (!disabled && !isInactive) {
         this.#callbacks.onEditFeature(feature.id);

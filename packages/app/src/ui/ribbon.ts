@@ -28,6 +28,13 @@ export interface RibbonCallbacks {
   readonly onStartCreateChamfer: () => void;
   readonly onStartCreateShell: () => void;
   readonly onStartCreateBoolean: () => void;
+  readonly onStartCreateDatumPlane: () => void;
+  readonly onStartCreateDatumAxis: () => void;
+  readonly onStartCreateMirror: () => void;
+  readonly onStartCreateLinearPattern: () => void;
+  readonly onStartCreateCircularPattern: () => void;
+  readonly onStartCreateLoft: () => void;
+  readonly onStartCreateSweep: () => void;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onExportStep: () => void;
@@ -108,6 +115,13 @@ export class RibbonBar {
   readonly #createChamferBtn: HTMLButtonElement;
   readonly #createShellBtn: HTMLButtonElement;
   readonly #createBooleanBtn: HTMLButtonElement;
+  readonly #createDatumPlaneBtn: HTMLButtonElement;
+  readonly #createDatumAxisBtn: HTMLButtonElement;
+  readonly #createMirrorBtn: HTMLButtonElement;
+  readonly #createLinearPatternBtn: HTMLButtonElement;
+  readonly #createCircularPatternBtn: HTMLButtonElement;
+  readonly #createLoftBtn: HTMLButtonElement;
+  readonly #createSweepBtn: HTMLButtonElement;
   readonly #ribbonUndoBtn: HTMLButtonElement;
   readonly #ribbonRedoBtn: HTMLButtonElement;
 
@@ -448,6 +462,62 @@ export class RibbonBar {
       'default',
       'Combine solid bodies with union, subtract, or intersect',
     );
+    this.#createDatumPlaneBtn = makeRibbonBtn(
+      'datumPlane',
+      'Datum Plane',
+      'create-datum-plane-btn',
+      () => callbacks.onStartCreateDatumPlane(),
+      'compact',
+      'Create analytical construction Datum Plane (offset, 3-point, mid-plane, normal to edge)',
+    );
+    this.#createDatumAxisBtn = makeRibbonBtn(
+      'datumAxis',
+      'Datum Axis',
+      'create-datum-axis-btn',
+      () => callbacks.onStartCreateDatumAxis(),
+      'compact',
+      'Create analytical construction Datum Axis (2 points, cylinder face, plane intersection)',
+    );
+    this.#createMirrorBtn = makeRibbonBtn(
+      'mirror',
+      'Mirror',
+      'create-mirror-btn',
+      () => callbacks.onStartCreateMirror(),
+      'compact',
+      'Mirror a solid body across an origin plane, datum plane, or planar face',
+    );
+    this.#createLinearPatternBtn = makeRibbonBtn(
+      'linearPattern',
+      'Linear Pattern',
+      'create-linear-pattern-btn',
+      () => callbacks.onStartCreateLinearPattern(),
+      'compact',
+      'Array a solid body in 1D or 2D linear directions',
+    );
+    this.#createCircularPatternBtn = makeRibbonBtn(
+      'circularPattern',
+      'Circular Pattern',
+      'create-circular-pattern-btn',
+      () => callbacks.onStartCreateCircularPattern(),
+      'compact',
+      'Array a solid body around a Datum Axis or explicit 3D axis',
+    );
+    this.#createLoftBtn = makeRibbonBtn(
+      'loft',
+      'Loft',
+      'create-loft-btn',
+      () => callbacks.onStartCreateLoft(),
+      'compact',
+      'Blend a solid or surface across 2 or more sketch cross-sections',
+    );
+    this.#createSweepBtn = makeRibbonBtn(
+      'sweep',
+      'Sweep',
+      'create-sweep-btn',
+      () => callbacks.onStartCreateSweep(),
+      'compact',
+      'Sweep a closed sketch profile along a sketch path or 3D solid edges',
+    );
     this.#ribbonUndoBtn = makeRibbonBtn('undo', 'Undo', 'ribbon-undo-btn', () =>
       callbacks.onUndo(),
     );
@@ -494,6 +564,43 @@ export class RibbonBar {
       createEl('div', { className: 'ribbon-group-title', text: 'MODIFY' }),
     );
 
+    const constructGroup = createEl(
+      'div',
+      { className: 'ribbon-group' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#createDatumPlaneBtn,
+        this.#createDatumAxisBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'CONSTRUCT' }),
+    );
+
+    const patternMirrorGroup = createEl(
+      'div',
+      { className: 'ribbon-group' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#createMirrorBtn,
+        this.#createLinearPatternBtn,
+        this.#createCircularPatternBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'PATTERN & MIRROR' }),
+    );
+
+    const sweepLoftGroup = createEl(
+      'div',
+      { className: 'ribbon-group' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#createLoftBtn,
+        this.#createSweepBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'SWEEP & LOFT' }),
+    );
+
     const historyGroup = createEl(
       'div',
       { className: 'ribbon-group' },
@@ -512,6 +619,9 @@ export class RibbonBar {
       sketchFeatureGroup,
       createGroup,
       modifyGroup,
+      constructGroup,
+      patternMirrorGroup,
+      sweepLoftGroup,
       historyGroup,
     );
 
@@ -852,6 +962,13 @@ export class RibbonBar {
     this.#createChamferBtn.disabled = !allowSolidCreate;
     this.#createShellBtn.disabled = !allowSolidCreate;
     this.#createBooleanBtn.disabled = !allowSolidCreate;
+    this.#createDatumPlaneBtn.disabled = !allowSolidCreate;
+    this.#createDatumAxisBtn.disabled = !allowSolidCreate;
+    this.#createMirrorBtn.disabled = !allowSolidCreate;
+    this.#createLinearPatternBtn.disabled = !allowSolidCreate;
+    this.#createCircularPatternBtn.disabled = !allowSolidCreate;
+    this.#createLoftBtn.disabled = !allowSolidCreate;
+    this.#createSweepBtn.disabled = !allowSolidCreate;
 
     const exporting = state.stepStatus.state === 'exporting';
     this.#quickExportBtn.disabled = !ready || exporting || editingSketch;

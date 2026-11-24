@@ -45,16 +45,24 @@ import { RibbonBar } from './ui/ribbon.js';
 import {
   computeDefaultBooleanDraft,
   computeDefaultChamferDraft,
+  computeDefaultCircularPatternDraft,
+  computeDefaultDatumAxisDraft,
+  computeDefaultDatumPlaneDraft,
   computeDefaultDraft,
   computeDefaultExtrudeDraft,
   computeDefaultFilletDraft,
+  computeDefaultLinearPatternDraft,
+  computeDefaultLoftDraft,
+  computeDefaultMirrorDraft,
   computeDefaultRevolveDraft,
   computeDefaultShellDraft,
+  computeDefaultSweepDraft,
   createDraftFromFeature,
   listSketchFeatures,
   reconcileSelectedFeature,
   validateDraft,
   type AutosaveState,
+  type ConstructFeatureKind,
   type FeatureDraft,
   type RibbonTab,
   type StepExportScope,
@@ -95,7 +103,7 @@ let state: WorkbenchState = {
   activeTab: 'solid',
   displayUnit: 'mm',
   sketchMode: 'inactive',
-  planePickHint: 'Select a planar face or Origin plane',
+  planePickHint: 'Select a planar face, Datum Plane, or Origin plane',
   sketchSnapshot: null,
   evaluation: null,
   selectedFeatureId: null,
@@ -176,22 +184,43 @@ function toggleDraftEdgeFromViewport(edge: EdgeDescriptor): void {
     return;
   }
   const draft = state.leftPanel.draft;
-  if (draft.kind !== 'fillet' && draft.kind !== 'chamfer') {
+  let nextDraft: FeatureDraft | null = null;
+
+  if (draft.kind === 'fillet' || draft.kind === 'chamfer') {
+    const exists = draft.edges.some(
+      (e) =>
+        e.edgeIndex === edge.edgeIndex ||
+        (e.topoTag !== undefined && edge.topoTag.length > 0 && e.topoTag === edge.topoTag),
+    );
+    const nextEdges = exists
+      ? draft.edges.filter(
+          (e) =>
+            e.edgeIndex !== edge.edgeIndex &&
+            !(e.topoTag !== undefined && edge.topoTag.length > 0 && e.topoTag === edge.topoTag),
+        )
+      : [...draft.edges, edgeDescriptorToSelector(edge)];
+    nextDraft = { ...draft, edges: nextEdges };
+  } else if (draft.kind === 'datumPlane' && draft.mode === 'normalToEdgeAtParam') {
+    nextDraft = { ...draft, edge: edgeDescriptorToSelector(edge) };
+  } else if (draft.kind === 'sweep' && draft.spineKind === 'solidEdges') {
+    const exists = draft.spineEdges.some(
+      (e) =>
+        e.edgeIndex === edge.edgeIndex ||
+        (e.topoTag !== undefined && edge.topoTag.length > 0 && e.topoTag === edge.topoTag),
+    );
+    const nextEdges = exists
+      ? draft.spineEdges.filter(
+          (e) =>
+            e.edgeIndex !== edge.edgeIndex &&
+            !(e.topoTag !== undefined && edge.topoTag.length > 0 && e.topoTag === edge.topoTag),
+        )
+      : [...draft.spineEdges, edgeDescriptorToSelector(edge)];
+    nextDraft = { ...draft, spineEdges: nextEdges };
+  }
+
+  if (nextDraft === null) {
     return;
   }
-  const exists = draft.edges.some(
-    (e) =>
-      e.edgeIndex === edge.edgeIndex ||
-      (e.topoTag !== undefined && edge.topoTag.length > 0 && e.topoTag === edge.topoTag),
-  );
-  const nextEdges = exists
-    ? draft.edges.filter(
-        (e) =>
-          e.edgeIndex !== edge.edgeIndex &&
-          !(e.topoTag !== undefined && edge.topoTag.length > 0 && e.topoTag === edge.topoTag),
-      )
-    : [...draft.edges, edgeDescriptorToSelector(edge)];
-  const nextDraft: FeatureDraft = { ...draft, edges: nextEdges };
   viewport?.setFaultyEdgeHighlights(null, []);
   updatePreviewForDraft(nextDraft, state.leftPanel.featureId);
   setState((prev) => ({
@@ -230,6 +259,48 @@ function toggleDraftFaceFromViewport(face: FaceDescriptor): void {
       referenceFace: faceDescriptorToSelector(face),
       pickingRefFace: false,
     };
+  } else if (draft.kind === 'datumPlane') {
+    const selector = faceDescriptorToSelector(face);
+    if (draft.mode === 'offsetFromPlane' && draft.basePlaneChoice === 'planarFace') {
+      nextDraft = { ...draft, baseFace: selector, pickingFaceSlot: 'none' };
+    } else if (draft.mode === 'midPlane') {
+      const targetSlot =
+        draft.pickingFaceSlot === 'planeB' ||
+        (draft.pickingFaceSlot === 'none' &&
+          draft.planeBChoice === 'planarFace' &&
+          (draft.planeAChoice !== 'planarFace' || draft.planeAFace !== null))
+          ? 'planeB'
+          : draft.planeAChoice === 'planarFace'
+            ? 'planeA'
+            : 'none';
+      if (targetSlot === 'planeA') {
+        nextDraft = { ...draft, planeAFace: selector, pickingFaceSlot: 'none' };
+      } else if (targetSlot === 'planeB') {
+        nextDraft = { ...draft, planeBFace: selector, pickingFaceSlot: 'none' };
+      }
+    }
+  } else if (draft.kind === 'datumAxis') {
+    const selector = faceDescriptorToSelector(face);
+    if (draft.mode === 'cylinderFaceAxis') {
+      nextDraft = { ...draft, face: selector, pickingFaceSlot: 'none' };
+    } else if (draft.mode === 'planeIntersection') {
+      const targetSlot =
+        draft.pickingFaceSlot === 'planeB' ||
+        (draft.pickingFaceSlot === 'none' &&
+          draft.planeBChoice === 'planarFace' &&
+          (draft.planeAChoice !== 'planarFace' || draft.planeAFace !== null))
+          ? 'planeB'
+          : draft.planeAChoice === 'planarFace'
+            ? 'planeA'
+            : 'none';
+      if (targetSlot === 'planeA') {
+        nextDraft = { ...draft, planeAFace: selector, pickingFaceSlot: 'none' };
+      } else if (targetSlot === 'planeB') {
+        nextDraft = { ...draft, planeBFace: selector, pickingFaceSlot: 'none' };
+      }
+    }
+  } else if (draft.kind === 'mirror' && draft.planeChoice === 'planarFace') {
+    nextDraft = { ...draft, planeFace: faceDescriptorToSelector(face) };
   }
 
   if (nextDraft === null) {
@@ -313,6 +384,129 @@ function updatePreviewForDraft(
       selectedFaceIndices: new Set(draft.facesToRemove.map((f) => f.faceIndex)),
       resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
       onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+    };
+  } else if (draft.kind === 'datumPlane') {
+    if (draft.mode === 'normalToEdgeAtParam' && draft.edgeSourceFeatureId.length > 0) {
+      topoConfig = {
+        kind: 'edge',
+        targetFeatureId: draft.edgeSourceFeatureId,
+        selectedEdgeIndices: new Set(draft.edge !== null ? [draft.edge.edgeIndex] : []),
+        resolveEdges: (featureId) => workerClient.inspectEdges(featureId),
+        onToggleEdge: (edge) => toggleDraftEdgeFromViewport(edge),
+      };
+    } else if (
+      draft.mode === 'offsetFromPlane' &&
+      draft.basePlaneChoice === 'planarFace' &&
+      draft.baseFaceSourceFeatureId.length > 0
+    ) {
+      topoConfig = {
+        kind: 'face',
+        targetFeatureId: draft.baseFaceSourceFeatureId,
+        multiSelect: false,
+        selectedFaceIndices: new Set(draft.baseFace !== null ? [draft.baseFace.faceIndex] : []),
+        resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+        onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+      };
+    } else if (draft.mode === 'midPlane') {
+      const useB =
+        draft.pickingFaceSlot === 'planeB' ||
+        (draft.pickingFaceSlot === 'none' &&
+          draft.planeBChoice === 'planarFace' &&
+          (draft.planeAChoice !== 'planarFace' || draft.planeAFace !== null));
+      if (useB && draft.planeBChoice === 'planarFace' && draft.planeBFaceSourceFeatureId.length > 0) {
+        topoConfig = {
+          kind: 'face',
+          targetFeatureId: draft.planeBFaceSourceFeatureId,
+          multiSelect: false,
+          selectedFaceIndices: new Set(
+            draft.planeBFace !== null ? [draft.planeBFace.faceIndex] : [],
+          ),
+          resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+          onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+        };
+      } else if (
+        draft.planeAChoice === 'planarFace' &&
+        draft.planeAFaceSourceFeatureId.length > 0
+      ) {
+        topoConfig = {
+          kind: 'face',
+          targetFeatureId: draft.planeAFaceSourceFeatureId,
+          multiSelect: false,
+          selectedFaceIndices: new Set(
+            draft.planeAFace !== null ? [draft.planeAFace.faceIndex] : [],
+          ),
+          resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+          onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+        };
+      }
+    }
+  } else if (draft.kind === 'datumAxis') {
+    if (draft.mode === 'cylinderFaceAxis' && draft.faceSourceFeatureId.length > 0) {
+      topoConfig = {
+        kind: 'face',
+        targetFeatureId: draft.faceSourceFeatureId,
+        multiSelect: false,
+        selectedFaceIndices: new Set(draft.face !== null ? [draft.face.faceIndex] : []),
+        resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+        onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+      };
+    } else if (draft.mode === 'planeIntersection') {
+      const useB =
+        draft.pickingFaceSlot === 'planeB' ||
+        (draft.pickingFaceSlot === 'none' &&
+          draft.planeBChoice === 'planarFace' &&
+          (draft.planeAChoice !== 'planarFace' || draft.planeAFace !== null));
+      if (useB && draft.planeBChoice === 'planarFace' && draft.planeBFaceSourceFeatureId.length > 0) {
+        topoConfig = {
+          kind: 'face',
+          targetFeatureId: draft.planeBFaceSourceFeatureId,
+          multiSelect: false,
+          selectedFaceIndices: new Set(
+            draft.planeBFace !== null ? [draft.planeBFace.faceIndex] : [],
+          ),
+          resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+          onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+        };
+      } else if (
+        draft.planeAChoice === 'planarFace' &&
+        draft.planeAFaceSourceFeatureId.length > 0
+      ) {
+        topoConfig = {
+          kind: 'face',
+          targetFeatureId: draft.planeAFaceSourceFeatureId,
+          multiSelect: false,
+          selectedFaceIndices: new Set(
+            draft.planeAFace !== null ? [draft.planeAFace.faceIndex] : [],
+          ),
+          resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+          onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+        };
+      }
+    }
+  } else if (
+    draft.kind === 'mirror' &&
+    draft.planeChoice === 'planarFace' &&
+    draft.planeFaceSourceFeatureId.length > 0
+  ) {
+    topoConfig = {
+      kind: 'face',
+      targetFeatureId: draft.planeFaceSourceFeatureId,
+      multiSelect: false,
+      selectedFaceIndices: new Set(draft.planeFace !== null ? [draft.planeFace.faceIndex] : []),
+      resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+      onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+    };
+  } else if (
+    draft.kind === 'sweep' &&
+    draft.spineKind === 'solidEdges' &&
+    draft.spineSourceFeatureId.length > 0
+  ) {
+    topoConfig = {
+      kind: 'edge',
+      targetFeatureId: draft.spineSourceFeatureId,
+      selectedEdgeIndices: new Set(draft.spineEdges.map((e) => e.edgeIndex)),
+      resolveEdges: (featureId) => workerClient.inspectEdges(featureId),
+      onToggleEdge: (edge) => toggleDraftEdgeFromViewport(edge),
     };
   }
   viewport.setTopologyPickMode(topoConfig);
@@ -405,6 +599,68 @@ function openCreateDressingPropertyManager(
       break;
     case 'boolean':
       draft = computeDefaultBooleanDraft(state.evaluation, state.selectedFeatureId);
+      break;
+  }
+  const sessionKey = `create-${kind}-${String(pmSessionCounter++)}`;
+  viewport?.setFaultyEdgeHighlights(null, []);
+  updatePreviewForDraft(draft, null);
+  setState((prev) => ({
+    ...prev,
+    activeTab: 'solid',
+    leftPanel: {
+      kind: 'property-manager',
+      mode: 'create',
+      sessionKey,
+      featureId: null,
+      draft,
+      error: null,
+      errorCode: null,
+    },
+  }));
+}
+
+function openCreateConstructPropertyManager(kind: ConstructFeatureKind): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode !== 'inactive') {
+    return;
+  }
+  let draft: FeatureDraft;
+  switch (kind) {
+    case 'datumPlane':
+      draft = computeDefaultDatumPlaneDraft(
+        state.evaluation,
+        state.selectedFeatureId,
+        state.displayUnit,
+      );
+      break;
+    case 'datumAxis':
+      draft = computeDefaultDatumAxisDraft(
+        state.evaluation,
+        state.selectedFeatureId,
+        state.displayUnit,
+      );
+      break;
+    case 'mirror':
+      draft = computeDefaultMirrorDraft(state.evaluation, state.selectedFeatureId);
+      break;
+    case 'linearPattern':
+      draft = computeDefaultLinearPatternDraft(
+        state.evaluation,
+        state.selectedFeatureId,
+        state.displayUnit,
+      );
+      break;
+    case 'circularPattern':
+      draft = computeDefaultCircularPatternDraft(
+        state.evaluation,
+        state.selectedFeatureId,
+        state.displayUnit,
+      );
+      break;
+    case 'loft':
+      draft = computeDefaultLoftDraft(state.evaluation, state.selectedFeatureId);
+      break;
+    case 'sweep':
+      draft = computeDefaultSweepDraft(state.evaluation, state.selectedFeatureId);
       break;
   }
   const sessionKey = `create-${kind}-${String(pmSessionCounter++)}`;
@@ -521,7 +777,7 @@ function startNewSketchFlow(): void {
     ...prev,
     activeTab: 'sketch',
     sketchMode: 'picking-plane',
-    planePickHint: 'Select a planar face or Origin plane',
+    planePickHint: 'Select a planar face, Datum Plane, or Origin plane',
     leftPanel: { kind: 'tree' },
   }));
 
@@ -548,6 +804,24 @@ function pickOriginPlaneFromTree(plane: OriginPlaneId): void {
   const planeRef: SketchPlaneRef = { kind: 'origin', plane: kernelPlane };
   const frame = resolveOriginPlaneFrame(kernelPlane, 0);
   beginSketchOnPlane(planeRef, frame);
+}
+
+function pickDatumPlaneFromTree(featureId: FeatureId): void {
+  if (state.sketchMode !== 'picking-plane' || state.evaluation === null) {
+    return;
+  }
+  const feature = state.evaluation.features.find((f) => f.id === featureId);
+  if (
+    feature === undefined ||
+    feature.kind !== 'datumPlane' ||
+    feature.suppressed ||
+    feature.suppressedByDependency ||
+    feature.rolledBack ||
+    feature.frame === null
+  ) {
+    return;
+  }
+  beginSketchOnPlane({ kind: 'datumPlane', datumFeatureId: feature.id }, feature.frame);
 }
 
 async function handleFinishSketch(): Promise<void> {
@@ -1099,6 +1373,13 @@ const ribbon = new RibbonBar({
   onStartCreateChamfer: () => openCreateDressingPropertyManager('chamfer'),
   onStartCreateShell: () => openCreateDressingPropertyManager('shell'),
   onStartCreateBoolean: () => openCreateDressingPropertyManager('boolean'),
+  onStartCreateDatumPlane: () => openCreateConstructPropertyManager('datumPlane'),
+  onStartCreateDatumAxis: () => openCreateConstructPropertyManager('datumAxis'),
+  onStartCreateMirror: () => openCreateConstructPropertyManager('mirror'),
+  onStartCreateLinearPattern: () => openCreateConstructPropertyManager('linearPattern'),
+  onStartCreateCircularPattern: () => openCreateConstructPropertyManager('circularPattern'),
+  onStartCreateLoft: () => openCreateConstructPropertyManager('loft'),
+  onStartCreateSweep: () => openCreateConstructPropertyManager('sweep'),
   onUndo: () => handleUndoAction(),
   onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
@@ -1134,6 +1415,7 @@ const featureTree = new FeatureTreePanel({
     dispatchCommand({ type: 'SET_FEATURE_SUPPRESSED', featureId: id }),
   onToggleOriginPlane: (plane) => toggleOriginPlane(plane),
   onPickOriginPlane: (plane) => pickOriginPlaneFromTree(plane),
+  onPickDatumPlane: (featureId) => pickDatumPlaneFromTree(featureId),
 });
 
 const propertyManager = new PropertyManagerPanel({
@@ -1172,7 +1454,7 @@ const viewportControls = new ViewportControlsBar({
 // Plane/Face Pick Mode banner
 const planePickTextEl = createEl('span', {
   className: 'sketch-pick-banner-text',
-  text: 'Select a planar face or Origin plane',
+  text: 'Select a planar face, Datum Plane, or Origin plane',
 });
 const planePickCancelBtn = createEl('button', {
   className: 'sketch-pick-banner-cancel',

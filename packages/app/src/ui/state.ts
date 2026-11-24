@@ -42,21 +42,83 @@ import {
   type FilletDraft,
   type ShellDraft,
 } from './m3-dressing-drafts.js';
+import {
+  computeDefaultCircularPatternDraft,
+  computeDefaultDatumAxisDraft,
+  computeDefaultDatumPlaneDraft,
+  computeDefaultLinearPatternDraft,
+  computeDefaultLoftDraft,
+  computeDefaultMirrorDraft,
+  computeDefaultSweepDraft,
+  createConstructDraftFromFeature,
+  listActiveDatumAxes,
+  listActiveDatumPlanes,
+  listPlaneRefChoices,
+  validateConstructDraft,
+  type AxisDirPreset,
+  type CircularAxisChoice,
+  type CircularPatternDraft,
+  type ConstructDraft,
+  type ConstructFeatureKind,
+  type DatumAxisDraft,
+  type DatumAxisDraftMode,
+  type DatumPlaneDraft,
+  type DatumPlaneDraftMode,
+  type EvaluatedDatumAxisFeature,
+  type EvaluatedDatumPlaneFeature,
+  type LinearPatternDraft,
+  type LoftDraft,
+  type LoftSectionDraft,
+  type MirrorDraft,
+  type PlaneRefChoice,
+  type SweepDraft,
+  type SweepLawDraftKind,
+} from './m3-construct-drafts.js';
 
 export {
   computeDefaultBooleanDraft,
   computeDefaultChamferDraft,
+  computeDefaultCircularPatternDraft,
+  computeDefaultDatumAxisDraft,
+  computeDefaultDatumPlaneDraft,
   computeDefaultFilletDraft,
+  computeDefaultLinearPatternDraft,
+  computeDefaultLoftDraft,
+  computeDefaultMirrorDraft,
   computeDefaultShellDraft,
+  computeDefaultSweepDraft,
+  createConstructDraftFromFeature,
   createDressingDraftFromFeature,
+  listActiveDatumAxes,
+  listActiveDatumPlanes,
   listActiveSolidFeatures,
+  listPlaneRefChoices,
+  validateConstructDraft,
   validateDressingDraft,
+  type AxisDirPreset,
   type BooleanDraft,
   type ChamferDraft,
   type ChamferDraftMode,
+  type CircularAxisChoice,
+  type CircularPatternDraft,
+  type ConstructDraft,
+  type ConstructFeatureKind,
+  type DatumAxisDraft,
+  type DatumAxisDraftMode,
+  type DatumPlaneDraft,
+  type DatumPlaneDraftMode,
   type DressingDraft,
+  type EvaluatedDatumAxisFeature,
+  type EvaluatedDatumPlaneFeature,
   type FilletDraft,
+  type LinearPatternDraft,
+  type LoftDraft,
+  type LoftSectionDraft,
+  type MirrorDraft,
+  type PlaneRefChoice,
   type ShellDraft,
+  type SweepDraft,
+  type SweepLawDraftKind,
 };
 
 export type AppStatus = 'loading' | 'ready' | 'error';
@@ -102,7 +164,11 @@ export interface SphereDraft {
 
 export type PrimitiveDraft = BoxDraft | CylinderDraft | SphereDraft;
 
-export type RevolveAxisChoice = `line:${SketchEntityId}` | 'axis:sketch-y' | 'axis:sketch-x';
+export type RevolveAxisChoice =
+  | `line:${SketchEntityId}`
+  | 'axis:sketch-y'
+  | 'axis:sketch-x'
+  | `datumAxis:${FeatureId}`;
 
 export interface ExtrudeDraft {
   readonly kind: 'extrude';
@@ -128,7 +194,12 @@ export interface RevolveDraft {
   readonly targetFeatureIds: readonly FeatureId[];
 }
 
-export type FeatureDraft = PrimitiveDraft | ExtrudeDraft | RevolveDraft | DressingDraft;
+export type FeatureDraft =
+  | PrimitiveDraft
+  | ExtrudeDraft
+  | RevolveDraft
+  | DressingDraft
+  | ConstructDraft;
 
 export type LeftPanelMode =
   | { readonly kind: 'tree' }
@@ -291,7 +362,11 @@ export function listUpstreamSolidFeatures(
   return result;
 }
 
-export function listSketchAxisChoices(sketch: EvaluatedSketchFeature | undefined): readonly {
+export function listSketchAxisChoices(
+  sketch: EvaluatedSketchFeature | undefined,
+  evaluation: DocumentEvaluation | null = null,
+  beforeFeatureId: FeatureId | null = null,
+): readonly {
   readonly value: RevolveAxisChoice;
   readonly label: string;
 }[] {
@@ -315,6 +390,9 @@ export function listSketchAxisChoices(sketch: EvaluatedSketchFeature | undefined
       choices.push({ value: `line:${line.id}`, label: `Sketch Line (${line.id})` });
     }
   }
+  for (const axis of listActiveDatumAxes(evaluation, beforeFeatureId)) {
+    choices.push({ value: `datumAxis:${axis.id}`, label: `Datum Axis (${axis.name})` });
+  }
   choices.push(
     { value: 'axis:sketch-y', label: 'Sketch Y Axis (vertical)' },
     { value: 'axis:sketch-x', label: 'Sketch X Axis (horizontal)' },
@@ -325,7 +403,23 @@ export function listSketchAxisChoices(sketch: EvaluatedSketchFeature | undefined
 function resolveRevolveAxisInfo(
   sketch: EvaluatedSketchFeature,
   choice: RevolveAxisChoice,
-): { readonly axis: RevolveAxis; readonly origin2D: Vec2; readonly dir2D: Vec2 } | string {
+  evaluation: DocumentEvaluation | null,
+  beforeFeatureId: FeatureId | null,
+):
+  | { readonly axis: RevolveAxis; readonly origin2D: Vec2 | null; readonly dir2D: Vec2 | null }
+  | string {
+  if (choice.startsWith('datumAxis:')) {
+    const datumFeatureId = choice.slice('datumAxis:'.length);
+    const activeAxes = listActiveDatumAxes(evaluation, beforeFeatureId);
+    if (!activeAxes.some((a) => a.id === datumFeatureId)) {
+      return `Selected Datum Axis "${datumFeatureId}" is inactive or unavailable`;
+    }
+    return {
+      axis: { kind: 'datumAxis', datumFeatureId },
+      origin2D: null,
+      dir2D: null,
+    };
+  }
   if (choice === 'axis:sketch-y') {
     return {
       axis: { kind: 'explicit2D', point: [0, 0], direction: [0, 1] },
@@ -410,6 +504,17 @@ export function validateDraft(
     draft.kind === 'boolean'
   ) {
     return validateDressingDraft(draft, evaluation, displayUnit, editingFeatureId);
+  }
+  if (
+    draft.kind === 'datumPlane' ||
+    draft.kind === 'datumAxis' ||
+    draft.kind === 'mirror' ||
+    draft.kind === 'linearPattern' ||
+    draft.kind === 'circularPattern' ||
+    draft.kind === 'loft' ||
+    draft.kind === 'sweep'
+  ) {
+    return validateConstructDraft(draft, evaluation, displayUnit, editingFeatureId);
   }
 
   const trimmedName = draft.name.trim();
@@ -533,7 +638,12 @@ export function validateDraft(
     }
     const angleRad = (angleDeg * Math.PI) / 180;
 
-    const axisInfo = resolveRevolveAxisInfo(sketch, draft.axisChoice);
+    const axisInfo = resolveRevolveAxisInfo(
+      sketch,
+      draft.axisChoice,
+      evaluation,
+      editingFeatureId,
+    );
     if (typeof axisInfo === 'string') {
       return { ok: false, error: axisInfo };
     }
@@ -565,16 +675,19 @@ export function validateDraft(
       ok: true,
       input: { kind: 'revolve', ...optionalName, params },
       patch: { kind: 'revolve', ...optionalName, params },
-      preview: {
-        kind: 'revolve',
-        frame: sketch.frame,
-        profiles: selectedProfiles,
-        axisOrigin2D: axisInfo.origin2D,
-        axisDir2D: axisInfo.dir2D,
-        angleRad,
-        direction: draft.direction,
-        operation: draft.operation,
-      },
+      preview:
+        axisInfo.origin2D !== null && axisInfo.dir2D !== null
+          ? {
+              kind: 'revolve',
+              frame: sketch.frame,
+              profiles: selectedProfiles,
+              axisOrigin2D: axisInfo.origin2D,
+              axisDir2D: axisInfo.dir2D,
+              angleRad,
+              direction: draft.direction,
+              operation: draft.operation,
+            }
+          : null,
     };
   }
 
@@ -666,7 +779,7 @@ export function computeDefaultRevolveDraft(
   const selectedSketch = sketches.find((s) => s.id === selectedFeatureId);
   const latestWithProfile = [...sketches].reverse().find((s) => s.profiles.length > 0);
   const chosen = selectedSketch ?? latestWithProfile ?? sketches[sketches.length - 1];
-  const choices = listSketchAxisChoices(chosen);
+  const choices = listSketchAxisChoices(chosen, evaluation);
   const defaultAxis = choices[0]?.value ?? 'axis:sketch-y';
   const targets = defaultTargetIdsForSketch(chosen, evaluation);
 
@@ -788,6 +901,8 @@ export function createDraftFromFeature(
       let axisChoice: RevolveAxisChoice = 'axis:sketch-y';
       if (feature.params.axis.kind === 'sketchLine') {
         axisChoice = `line:${feature.params.axis.entityId}`;
+      } else if (feature.params.axis.kind === 'datumAxis') {
+        axisChoice = `datumAxis:${feature.params.axis.datumFeatureId}`;
       } else if (
         feature.params.axis.kind === 'explicit2D' &&
         Math.abs(feature.params.axis.direction[0]) > Math.abs(feature.params.axis.direction[1])
@@ -812,7 +927,6 @@ export function createDraftFromFeature(
     case 'shell':
     case 'boolean':
       return createDressingDraftFromFeature(feature, displayUnit);
-    case 'sketch':
     case 'datumPlane':
     case 'datumAxis':
     case 'mirror':
@@ -820,6 +934,8 @@ export function createDraftFromFeature(
     case 'circularPattern':
     case 'loft':
     case 'sweep':
+      return createConstructDraftFromFeature(feature, displayUnit);
+    case 'sketch':
       return null;
   }
 }
