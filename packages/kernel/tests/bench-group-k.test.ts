@@ -524,7 +524,7 @@ describe('Group K — Kernel Precision, Validity & Determinism Gates (INFRA-BENC
           },
         }).lastAddedFeatureId!;
 
-        // 3. Fillet one outer vertical edge with radius = 0.25 * stepMm
+        // 3. Fillet one outer vertical edge with radius = stepMm
         const cutEdges = session.getFeatureEdges(cutId);
         const cornerEdge = cutEdges.find(
           (e) =>

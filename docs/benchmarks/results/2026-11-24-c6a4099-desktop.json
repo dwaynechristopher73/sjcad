@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
-  "commit": "c7d561e",
-  "generatedAtIso": "2026-11-24T01:00:06.821Z",
+  "commit": "c6a4099",
+  "generatedAtIso": "2026-11-24T01:22:22.520Z",
   "host": {
     "hostClass": "desktop",
     "os": "Linux 7.2.15-1-omarchy (linux x64)",
@@ -15,7 +15,7 @@
   "results": [
     {
       "id": "K-01",
-      "value": 534.855,
+      "value": 520.756,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -23,7 +23,7 @@
     },
     {
       "id": "K-02",
-      "value": 28.894,
+      "value": 21.67,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -31,7 +31,7 @@
     },
     {
       "id": "K-03",
-      "value": 2600.016,
+      "value": 1890.455,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -39,7 +39,7 @@
     },
     {
       "id": "K-04",
-      "value": 831.045,
+      "value": 849.865,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -47,7 +47,7 @@
     },
     {
       "id": "K-05",
-      "value": 315.485,
+      "value": 302.839,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -55,7 +55,7 @@
     },
     {
       "id": "K-06",
-      "value": 4712.061,
+      "value": 2474.039,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -63,7 +63,7 @@
     },
     {
       "id": "K-08",
-      "value": 99.742,
+      "value": 90.435,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -71,7 +71,7 @@
     },
     {
       "id": "K-09",
-      "value": 13969.358,
+      "value": 5016.017,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -79,7 +79,7 @@
     },
     {
       "id": "K-10",
-      "value": 4.172,
+      "value": 4.331,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -87,7 +87,7 @@
     },
     {
       "id": "K-11",
-      "value": 380.25,
+      "value": 344.352,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -95,7 +95,7 @@
     },
     {
       "id": "P-13",
-      "value": 27.084,
+      "value": 28.414,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
