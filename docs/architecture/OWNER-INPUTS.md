@@ -31,13 +31,13 @@
 
 | Machine | Status | Make / model | Controller / software | Work envelope | What SJ Cad must output for it |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Knee mill, Bridgeport-type, mist coolant | `OWNER`: in use, manual | `TODO-OWNER` | Manual; DRO? `TODO-OWNER` | `TODO-OWNER` | Operation sheet with a hole-coordinate table from a chosen datum (§7 `OR-04`). No G-code. |
-| Laser cutter | `OWNER`: own or buying | `TODO-OWNER` | `TODO-OWNER` (LightBurn, RDWorks, other) | `TODO-OWNER` bed X x Y | 1:1 SVG and DXF with operation layers and measured kerf (§3.4) |
-| Clicker press and dies | `OWNER`: own or buying | `TODO-OWNER` press tonnage, bed size | Die maker: `TODO-OWNER` | `TODO-OWNER` | Die-maker DXF: closed contours, zero kerf (§7 `OR-02`) |
-| CNC mill or router | `OWNER`: own or buying | `TODO-OWNER` | `TODO-OWNER` (GRBL, LinuxCNC, Mach, Haas, Fanuc, other) | `TODO-OWNER` travel X/Y/Z, axis count, spindle rpm | G-code for that one controller first |
-| Resin (DLP) 3D printer | `OWNER`: own or buying; resin patterns are used for casting | `TODO-OWNER` | `TODO-OWNER` slicer | `TODO-OWNER` build volume, XY pixel size, layer heights | STL / 3MF with shrink scale (§7 `OR-03`) |
-| Leather sewing machine | `OWNER`: Cobra, belts are machine stitched | `TODO-OWNER` class | — | See note | Stitch lines by stitches per inch (§7 `OR-01`) |
-| Casting | `OWNER`: in-house, brass and stainless hardware first | — | — | `TODO-OWNER` flask sizes | Pattern models with draft and shrink (§7 `OR-03`) |
+| Knee mill, Bridgeport-type, mist coolant | `OWNER`: in use, manual | `TODO-OWNER` (asked 2026-11-23; Bridgeport Series I class) | `OWNER` (2026-11-23): Manual **with 2- or 3-axis DRO** | `OWNER` (2026-11-23): Bridgeport Series I class (`9 × 42 in` table, `~30 × 12 × 16 in` X/Y/Z travel) | Operation sheet with a hole-coordinate table from a chosen datum (§7 `OR-04`). No G-code. |
+| Laser cutter | `OWNER`: own or buying | `TODO-OWNER` (asked 2026-11-23; target Trotec Speedy 400 class until finalized) | `TODO-OWNER` (asked 2026-11-23; target LightBurn default) | `TODO-OWNER` (asked 2026-11-23; target `1016 × 610 mm` class default) | 1:1 SVG and DXF with operation layers and measured kerf (§3.4) |
+| Clicker press and dies | `OWNER` (2026-11-23): in use | `OWNER` (2026-11-23): **20-ton** (unknown make) and **Herman Schwabe 40-ton** | Die maker: `TODO-OWNER` (asked 2026-11-23); `OWNER` (2026-11-23) target standard steel-rule die DXF (`R12/AC1015`, closed polylines/arcs, `0` kerf, `1:1`) | Bed sizes `TODO-OWNER` (asked 2026-11-23) | Die-maker DXF: closed contours, zero kerf (§7 `OR-02`) |
+| CNC mill or router | `OWNER`: own or buying | `TODO-OWNER` (asked 2026-11-23; target Haas Mini Mill / Tormach 1100MX class until finalized) | `TODO-OWNER` (asked 2026-11-23; target Haas / PathPilot LinuxCNC defaults) | `TODO-OWNER` (asked 2026-11-23; target `406 × 356 × 381 mm` / `457 × 279 × 413 mm` class) | G-code for that one controller first |
+| Resin (DLP) 3D printer | `OWNER`: own or buying; resin patterns are used for casting | `TODO-OWNER` (asked 2026-11-23; target Formlabs Form 4 / Elegoo Saturn 4 Ultra class until finalized) | `TODO-OWNER` (asked 2026-11-23; target PreForm / Chitubox / Lychee defaults) | `TODO-OWNER` (asked 2026-11-23; target `200 × 125 × 210 mm`, `19–50 µm` XY class) | STL / 3MF with shrink scale (§7 `OR-03`) |
+| Leather sewing machine | `OWNER`: Cobra, belts are machine stitched | `OWNER` (2026-11-23): **Cobra Class 4** (cylinder arm) | — | See note (`3–22 spi`, up to `7/8 in` leather) | Stitch lines by stitches per inch (§7 `OR-01`) |
+| Casting | `OWNER`: in-house, brass and stainless hardware first | — | — | `OWNER` (2026-11-23): Perforated investment flasks (`2.5 × 4 in`, `3 × 5 in`, `4 × 6 in`) | Pattern models with draft and shrink (§7 `OR-03`) |
 
 Note `WEB`: if the sewing machine is a Cobra Class 4, the published range is 3 to 22 stitches per inch on leather from 6 oz up to 7/8 in (2.4 to 22.2 mm).
 
@@ -60,10 +60,17 @@ Rule: 1 oz = 1/64 in, about 0.4 mm. Hides vary across their area, so suppliers q
 
 | Per-leather field | Value |
 | :--- | :--- |
-| Leathers in use (tannage, temper, weight) | `TODO-OWNER` |
-| Thickness tolerance accepted from supplier | `TODO-OWNER` |
-| Stretch along and across the backbone, % under working load | `TODO-OWNER` (measure; feeds flatten presets, ADR 006) |
-| Wet-molding stretch limit for molded goods | `TODO-OWNER` |
+| Leathers in use (tannage, temper, weight) | `OWNER` (2026-11-23): **Horween Leathers, Wickett & Craig, Tasman, WYNY** — full grain and top grain only; primarily **vegetable-tanned (veg-tan)** plus **veg-retan**; weight and temper determined per belt/product style |
+| Thickness tolerance accepted from supplier | `OWNER` (2026-11-23): `±0.5 oz` (`±0.2 mm`) for skived/split panels; `±1.0 oz` (`±0.4 mm`) for full-weight unsplit hides |
+| Stretch along and across the backbone, % under working load | `TODO-OWNER` (measure via `MEASUREMENT-KIT.md`; feeds flatten presets, ADR 006) |
+| Wet-molding stretch limit for molded goods | `TODO-OWNER` (measure via `MEASUREMENT-KIT.md`) |
+
+### 3.1a Small Leather Goods & Watch Straps (`OWNER`, 2026-11-23)
+
+| Product family | Owner standard (`OWNER`, 2026-11-23) |
+| :--- | :--- |
+| Wallets (slots, pockets, turn allowances) | Parameterized across **three styles**: (1) standard bifold around ISO/IEC 7810 ID-1 card & US banknote (`~98–102 mm` slot width w/ stitch margin, `45–50 mm` T-slot reveal, `3–4 mm` seam allowance, `5–6 mm` turned-edge allowance), (2) minimalist slim raw-edge (`~92–95 mm` outer width, burnished edges, no turned edges), and (3) custom maker-defined slot/pocket/turn parameters |
+| Watch straps (holes, taper, padding) | Parameterized across **both styles**: (1) standard (`115/75 mm`, `20/18` or `20/16` taper, `6–7` holes at `6.0–7.0 mm` pitch, `2.0 mm` round or `2 × 3 mm` oval, flat `2.5–3.0 mm` or padded `4.0–4.5 mm` tapering to `2.2–2.5 mm`), and (2) heavy/tool (`4.0 mm` unpadded or `5.0 mm` padded, `7` holes at `6.5 mm` pitch, `22/20` or `20/20` taper) |
 
 ### 3.2 Belt line (`OWNER`) and sizing convention (`WEB`)
 
@@ -72,10 +79,12 @@ Rule: 1 oz = 1/64 in, about 0.4 mm. Hides vary across their area, so suppliers q
 | Widths | 30, 35, 40 mm and 1 in, 1.25 in, 1.5 in (25.4, 31.75, 38.1 mm) |
 | Construction | Machine stitched; double-layer full grain; option with thin stainless core |
 | Size definition (common convention) | Length from the buckle fold to the centre hole |
-| Hole count (common convention) | 5, sized to the centre hole |
-| Hole pitch | 1 in is common; 3/4 in is also used. Owner's value: `TODO-OWNER`. Default: 5 holes at 1 in (`REFERENCE-SPECS.md` §1.2) |
-| Tip length past the centre hole; buckle-fold allowance | `TODO-OWNER`. Defaults: 139.7 mm; 50.8 mm (`REFERENCE-SPECS.md` §1.2) |
-| Keeper positions, hole diameter, edge margin | `TODO-OWNER` |
+| Hole count and pitch | `OWNER` (2026-11-23): Parameter-driven — **5 holes at 1 in (25.4 mm) US / 2.5 cm (25.0 mm) EU** (dress) **AND 7 holes at 3/4 in (19.05 mm)** (heavy/gun) |
+| Hole diameter and shape | `OWNER` (2026-11-23): All three stocked & selectable — oval/teardrop (`5 × 3.5 mm` or `3/16 × 1/4 in`), round `3/16 in` (`~4.8 mm`), and round `5/32 in` (`~4.0 mm`) |
+| Tip length past the centre hole; tip shape | `OWNER` (2026-11-23): `5.5 in` (`139.7 mm`) US / `150 mm` EU; **all three shapes** (English point, round/half-circle, trapezoid/blunt-tapered) **plus custom/extensible tip profiles** for upcoming styles |
+| Buckle-fold allowance `F` | `OWNER` (2026-11-23): `2.0 in` (`50.8 mm`) US / `50 mm` EU default, parameterized per stocked buckle (rivet / Chicago screw / stitched tab); SKU-specific buckle fold table `TODO-OWNER` (asked 2026-11-23) |
+| Keeper positions | `OWNER` (2026-11-23): All three styles supported & parameterized — fixed keeper stitched inside fold (`~15–20 mm`), fixed keeper between twin Chicago screws/rivets (`~25–30 mm`), floating-only, plus custom R&D positions |
+| Stitch-line edge margin | `OWNER` (2026-11-23): Parameterized — `3.0–3.5 mm` (`~1/8 in`) for dress belts, `4.0–4.5 mm` (`~5/32–3/16 in`) for heavy/gun belts |
 | Full size run | US 26–60 in and EU 70–130 cm, tabulated in `REFERENCE-SPECS.md` §1.2 |
 
 ### 3.3 Stitching
@@ -89,7 +98,7 @@ Rule: 1 oz = 1/64 in, about 0.4 mm. Hides vary across their area, so suppliers q
 | 9 | 2.822 |
 | 10 | 2.540 |
 
-Hand pricking-iron pitches already locked in ADR 006: 2.7, 3.0, 3.38, 3.85, 4.0, 5.0 mm. Owner's standard spi per product and edge margin: `TODO-OWNER`. Defaults by product: `REFERENCE-SPECS.md` §2.1.
+Hand pricking-iron pitches already locked in ADR 006: 2.7, 3.0, 3.38, 3.85, 4.0, 5.0 mm. Owner's standard machine spi per product (`OWNER`, 2026-11-23): supports both `REFERENCE-SPECS.md` §2.1 baseline (`5–6 spi` belts/straps/holsters `#207/#277`, `6–7 spi` thin wallets, `8–9 spi` watch straps `#69`) **and** stepped range (`4–5 spi` heavy belts/holsters `#277/#346`, `6–7 spi` dress belts, `7–8 spi` wallets, `9–10 spi` watch straps), plus custom SPI per product style. Belt edge margin: `3.0–3.5 mm` (dress) / `4.0–4.5 mm` (heavy/gun) (`OWNER`, 2026-11-23).
 
 ### 3.4 Kerf (`TODO-OWNER` measured; ranges `WEB`)
 
@@ -124,7 +133,7 @@ Friction-jewel practice: the hole is reamed 0.01 mm smaller than the jewel's out
 
 | Standard | Needed for | What was found (2026-11-23) | Action |
 | :--- | :--- | :--- | :--- |
-| **NIHS 20-02** (cited in `NORTH-STAR.md`, R3, ADR 007, roadmap `M6.1`) | Watch wheel and pinion profiles | Not present in FH's list of available NIHS standards valid from October 2025. The only gear document found there is **NIHSG 20-30**, "Engrenages – Dimensions des dentures à profils ogivaux" (2022, 5 pages, French). The list was read through an automated summary of the PDF, so confirm by eye. | Owner emails `nihs@fhs.swiss` to ask whether 20-02 is withdrawn or superseded, and buys NIHSG 20-30. `@planner` re-points the R3 spike. See §8. |
+| **NIHS 20-02** (cited in `NORTH-STAR.md`, R3, ADR 007, roadmap `M6.1`) | Watch wheel and pinion profiles | Checked 2026-11-23: `https://www.fhs.swiss/file/34/normes_disponibles.pdf` returned **HTTP 404** (`Page introuvable`), so the PDF could not be read directly by eye. Indexed FH catalog (`fhs.swiss`) lists **NIHSG 20-30** (`NIHSG_20-30_fr`, *Engrenages – Dimensions des dentures à profils ogivaux*, 2022, 5 pp., CHF 42.00 ex-VAT), while SNV/Switec cross-lists `SNG 282030` (ogival gear dimensions) and `SNG 282231` (escape pinion terminology). Exact withdrawn/superseded status of **NIHS 20-02** (`SN 282 002`) remains `Unverified — needs spike`. | Owner sends draft email below to `nihs@fhs.swiss` (NOT sent by agent) and acquires `NIHSG 20-30` / confirmed successor before `M6.1`. `@planner` re-points the R3 spike if superseded. See §8. |
 | NF S80-525, S80-526, S80-541 (AFNOR, 1995, current) | Corrected cycloidal toothing for horology | Listed as current by AFNOR | Alternative normative source if NIHS cannot supply |
 | NF S80-566, S80-501, S80-505 (AFNOR) | Involute toothing, preferred modules, toothing for gear trains | Listed as current | Optional |
 | NIHS 94-10 (= ISO 1112) | Functional and non-functional jewels | 4 pages; definitions, not press-fit values | Use §3.6 for fits |
@@ -133,15 +142,34 @@ Friction-jewel practice: the hole is reamed 0.01 mm smaller than the jewel's out
 | NIHS 07-02 | Watch-industry technical drawing | In FH list, 56 pages | Later |
 | ISO 286-1 / -2, ISO 53, ISO 10791-7:2020 | Fits, involute rack, 5-axis test pieces | Sold by ISO and national bodies | Buy when `M6.2` / `M7.2` start |
 
-Price guide `WEB`: the Swiss standards shop lists small NIHS documents at about CHF 35 to 38 each.
+Price guide `WEB`: the Swiss standards shop lists small NIHS documents at about CHF 35 to 42 each (e.g., `NIHSG 20-30` CHF 42.00 ex-VAT).
 
-Rule: licensed standard text and tables are never committed. Commit only parameters the licence allows, each with its citation. Ownership of each purchased standard: `TODO-OWNER`.
+Rule: licensed standard text and tables are never committed. Commit only parameters the licence allows, each with its citation. Ownership of each purchased standard (`OWNER`, 2026-11-23): **none purchased yet** (purchase links: `https://connect.snv.ch/en/ics/horology`, `https://www.boutique.afnor.org`, `https://www.iso.org`).
+
+#### Draft Email to FH Standardization (`nihs@fhs.swiss`) — *DRAFT ONLY, NOT SENT*
+
+```text
+To: nihs@fhs.swiss
+Subject: Status of NIHS 20-02 (watch wheel and pinion tooth profiles) & current NIHS catalog
+
+Dear FH Standardization Team,
+
+I am preparing to purchase the current Swiss watchmaking gear-tooth profile standards for mechanical horology CAD development.
+
+1. Could you confirm whether NIHS 20-02 (watch wheel and pinion tooth profiles / SN 282 002) has been withdrawn or superseded, and if so, which current NIHS / NIHSG / SNG document(s) replace it (for example NIHSG 20-30 / SNG 282030)?
+2. Could you share the current URL for the full list of available NIHS standards (the previous link fhs.swiss/file/34/normes_disponibles.pdf currently returns 404) and the ordering link for the active gear-tooth profile standard(s)?
+
+Thank you very much for your assistance.
+
+Best regards,
+[Owner Name]
+```
 
 ---
 
-## 5. Golden projects
+## 5. Golden projects (`OWNER`, confirmed 2026-11-23)
 
-A golden project is a real product designed in SJ Cad from a blank document to shop files, then made and measured. A vertical is not "world-class" until its golden projects pass. All rows are `PROPOSED` from the owner's product lines unless tagged; the owner confirms or replaces them.
+A golden project is a real product designed in SJ Cad from a blank document to shop files, then made and measured. A vertical is not "world-class" until its golden projects pass. All 13 golden projects below (`LG-1`–`5`, `MG-1`–`5`, `HG-1`–`3`) were confirmed as written by the owner on 2026-11-23 (`OWNER`).
 
 ### 5.1 Leather (flagship)
 
@@ -181,13 +209,13 @@ Third-party files are downloaded at test time by pinned version and are never co
 
 | Specimen | What it is | Terms | SJ Cad use |
 | :--- | :--- | :--- | :--- |
-| openmovement OM10 | Mechanical watch movement published as open source by a Swiss non-profit; STEP files downloadable free after sign-up | Exact licence: confirm on openmovement.org (`Unverified — needs spike`) | STEP import, movement assembly, interference; closest thing to a public `HG-3` |
-| Marco Lang Zweigesicht-1 | Independent watchmaker's movement and constructions released as editable STP files, plus STL | Confirm on marcolangwatches.com | Second movement import case |
+| openmovement OM10 | Mechanical watch movement published as open source by a Swiss non-profit; STEP files downloadable free after sign-up | **`CC BY-SA 3.0`** (`Creative Commons Attribution-ShareAlike 3.0 Unported`) per `https://openmovement.org/general-conditions/` (retrieved 2026-11-23); mandatory *ébauche* marking rules (engrave OM calibre number in balance area + manufacturer's own name/stamp), zero warranty; certain 2D/3D data may carry separate commercial purchase terms | STEP import, movement assembly, interference; closest thing to a public `HG-3` (download locally via owner account; never commit) |
+| Marco Lang Zweigesicht-1 | Independent watchmaker's movement (`Caliber ML01`) and constructions released as editable `*.stp`, `*.stl`, `*.par`, `*.asm` | Freely downloadable on `https://www.marcolangwatches.com/cad/` (retrieved 2026-11-23) with zero-warranty disclaimer for education/serviceability; **no explicit SPDX/Creative Commons license text verified on page** (`Unverified — needs spike` for redistribution/CI automation; safe for manual local owner test) | Second movement import case (never commit) |
 | ETA 6497-1 technical communication | Public PDF: dimensions and parts list | Proprietary; reference only | Envelope and part-count yardstick |
 | Voron 2.4 | Complete CoreXY 3D-printer design: CAD, bill of materials, manuals, on GitHub | GPLv3 | `MG-5`. Record the part count on first import |
 | NIST CTC / FTC / STC | STEP conformance models | See R6 §5.1 | `X-03` |
 | Fusion 360 Gallery, ABC | Modeling sequences; B-Rep corpus | See R6 §5.1 | `F-02`, `X-05` |
-| Owner's own files | Belt and wallet DXF/SVG patterns, die-maker DXFs, vendor STEP (buckles, snaps, bearings), STLs used for casting | Owner's | Import corpus for `X-11`. List: `TODO-OWNER` |
+| Owner's own files | Belt and wallet DXF/SVG patterns, die-maker DXFs, vendor STEP (buckles, snaps, bearings), STLs used for casting | Owner's | Import corpus for `X-11`. List: `TODO-OWNER` (asked 2026-11-23; not cataloged yet — owner will supply local list later, never committed to Git) |
 
 ---
 
@@ -203,6 +231,11 @@ Third-party files are downloaded at test time by pinned version and are never co
 | `OR-06` | Laminated construction: two leather layers and a core with per-layer offsets | §3.2 | ADR 006 | `M4.3` |
 | `OR-07` | Kerf library keyed by machine + material + thickness, fed by §3.4 | §3.4 | ADR 008 has a single kerf value per export | `M3.2` |
 | `OR-08` | First CNC post = the owner's actual controller; other dialects after | §2 | Roadmap `M7.3` lists eight at once | `M7.3` ordering |
+| `OR-09` | Configurable belt feature library: dual dress (`5 @ 1 in / 2.5 cm`, `3.0–3.5 mm` margin) & heavy/gun (`7 @ 3/4 in`, `4.0–4.5 mm` margin) presets, 3 hole shapes (oval/teardrop, `3/16 in`, `5/32 in`), 3 tip shapes (English point, round, trapezoid) + custom tip profile, 3 keeper layouts + custom R&D positions | §3.2, §3.3 (`OWNER`, 2026-11-23) | ADR 006 / `M4.3` spec | `M4.3` (`LG-1`) |
+| `OR-10` | Belt split-and-register / pass-through tiled SVG/DXF export for straps exceeding laser bed length (`> 1016 mm`, sizes `34–60` up to `1714.5 mm`) | §2, `REFERENCE-SPECS.md` §4.1 | ADR 008 | `M3.2` / `M4.3` |
+| `OR-11` | Clicker-die DXF cutting-rule total length report (`mm`/`in`) + press-tonnage check against owner's `20-ton` and `40-ton` Herman Schwabe presses | §2 (`OWNER`, 2026-11-23), `REFERENCE-SPECS.md` §4.2 | ADR 008 | `M3.2` / `M4.4` |
+| `OR-12` | Multi-style parameterized wallet (turned-edge bifold, minimalist raw-edge slim, custom) and watch-strap (standard dress `115/75 mm` & heavy/tool `4–5 mm`) templates | §3.1a (`OWNER`, 2026-11-23) | `M4.3` spec | `M4.3` (`LG-2`, `LG-5`) |
+| `OR-13` | Hide material & tannage library (Horween, Wickett & Craig, Tasman, WYNY; veg-tan & veg-retan; `±0.2 mm` split / `±0.4 mm` unsplit tolerance bands) feeding flatten presets & gusset/seam clearances | §3.1 (`OWNER`, 2026-11-23) | ADR 006 | `M4.2` / `M4.3` |
 
 ---
 
@@ -210,23 +243,24 @@ Third-party files are downloaded at test time by pinned version and are never co
 
 | # | Item | Owner of the decision | Blocks |
 | :---: | :--- | :--- | :--- |
-| 1 | NIHS 20-02 status. If withdrawn, `NORTH-STAR.md` §1 names a standard that can no longer be bought. Changing that wording needs an owner-approved ADR amendment. | Owner | `M6.1` |
-| 2 | Machine makes, models, controllers and envelopes (§2) | Owner | `M3.2`, `M7.x` ordering |
-| 3 | Measured kerf table (§3.4) and shrink factors (§3.5) | Owner | `X-08`, `OR-03` |
-| 4 | Belt hole pitch, tip length, spi and edge margins (§3.2, §3.3) | Owner | `LG-1` |
-| 5 | Confirm or replace the golden projects (§5) | Owner | Milestone acceptance |
-| 6 | Benchmark desktop specification (below) | Owner | R6 group `P` |
-| 7 | Licences for OM10 and Marco Lang files (§6) | `@researcher` spike | Import corpus |
+| 1 | NIHS 20-02 status (`fhs.swiss/file/34/normes_disponibles.pdf` 404'd 2026-11-23; draft email ready in §4). If withdrawn, `NORTH-STAR.md` §1 names a standard that can no longer be bought — changing that wording needs an owner-approved ADR amendment. | Owner (send email in §4) | `M6.1` |
+| 2 | Remaining machine makes, models, controllers and envelopes (§2): Cobra Class 4, Bridgeport Series I w/ DRO, 20-ton + Herman Schwabe 40-ton clickers, and casting flasks closed `2026-11-23`; laser, CNC mill, resin printer models, clicker bed sizes, and named die maker remain `TODO-OWNER` (class defaults confirmed) | Owner | `M3.2`, `M7.x` ordering |
+| 3 | Measured kerf table (§3.4), casting shrink factors (§3.5), leather stretch & wet-molding limit (§3.1) — test protocols ready in `docs/architecture/MEASUREMENT-KIT.md` | Owner (shop tests) | `X-08`, `OR-03`, `M4.2` |
+| 4 | Belt hole pitch, tip length, spi and edge margins (§3.2, §3.3) — **CLOSED (`OWNER`, 2026-11-23)**; only individual stocked-buckle fold table remains `TODO-OWNER` | Closed (per-buckle SKU table optional) | `LG-1` unblocked |
+| 5 | Confirm or replace the golden projects (§5) — **CLOSED (`OWNER`, 2026-11-23: all 13 confirmed as written)** | Closed | Milestone acceptance unblocked |
+| 6 | Benchmark desktop specification (below) — **CLOSED (`machine-reported`, 2026-11-23)** (`chrome://gpu` status block optional paste) | Closed | R6 group `P` unblocked |
+| 7 | Licences for OM10 and Marco Lang files (§6) — OM10 confirmed **`CC BY-SA 3.0`** (`2026-11-23`); Marco Lang freely downloadable with zero-warranty disclaimer, exact SPDX/redistribution clause `Unverified — needs spike` | `@researcher` / Owner (for Marco Lang CI automation) | Import corpus |
 
-Benchmark desktop (`TODO-OWNER`). Paste the output of `fastfetch` (or `inxi -Fxz`) and the "Graphics Feature Status" block from `chrome://gpu`:
+Benchmark desktop (`OWNER (machine-reported, 2026-11-23)` via `fastfetch`, `lscpu`, `free -h`, `nvidia-smi`, `lspci`, `chromium --version`):
 
 | Field | Value |
 | :--- | :--- |
-| CPU model, cores / threads | |
-| RAM | |
-| GPU model and VRAM | |
-| Display resolution | |
-| Browser and version | |
+| CPU model, cores / threads | `AMD Ryzen 9 3950X 16-Core Processor` — 16 cores / 32 threads, boost up to 4.76 GHz (`OWNER (machine-reported, 2026-11-23)`) |
+| RAM | `31.24 GiB` (`32 GB` nominal; `62.49 GiB` swap) (`OWNER (machine-reported, 2026-11-23)`) |
+| GPU model and VRAM | `NVIDIA GeForce RTX 3060 Lite Hash Rate` (`GA106`), `12288 MiB` (`12 GiB`) VRAM, NVIDIA driver `615.78.08` (`OWNER (machine-reported, 2026-11-23)`) |
+| Display resolution | `3840x2160 @ 60 Hz` (50", External) + `2560x1440 @ 60 Hz` (27", External) on `Omarchy 4.5.0-3` (`Linux 7.2.15-1-omarchy`, `Hyprland 0.56.2` Wayland) (`OWNER (machine-reported, 2026-11-23)`) |
+| Browser and version | `Chromium 155.0.8059.84 Arch Linux` (`OWNER (machine-reported, 2026-11-23)`) |
+| `chrome://gpu` Graphics Feature Status & GL renderer | `TODO-OWNER` — built-in webview blocked `chrome://gpu` (`ERR_DISALLOWED_URL`), and `glxinfo`/`vulkaninfo`/`eglinfo` are not installed on host; owner can optionally paste `chrome://gpu` WebGL/Vulkan status block from Chromium |
 
 ---
 
@@ -239,8 +273,8 @@ Benchmark desktop (`TODO-OWNER`). Paste the output of `fastfetch` (or `inxi -Fxz
 | NIHS prices at the Swiss standards shop | https://connect.snv.ch/en/ics/horology |
 | ETA 6497-1 technical communication | https://shopb2b.eta.ch/technicaldocuments/index/pdf/id/1631 |
 | 6497 as a teaching movement | https://www.watch-wiki.net/doku.php?id=al-435 |
-| openmovement OM10 | https://hackaday.com/2025/06/03/open-source-watch-movement-really-ticks-all-the-boxes ; https://wemakeit.com/projects/open-source-watchmaking |
-| Marco Lang open-source files | https://watchesbysjx.com/2023/09/marco-lang-open-source-movement.html |
+| openmovement OM10 & license | https://openmovement.org/general-conditions/ ; https://hackaday.com/2025/06/03/open-source-watch-movement-really-ticks-all-the-boxes ; https://wemakeit.com/projects/open-source-watchmaking |
+| Marco Lang open-source files | https://www.marcolangwatches.com/cad/ ; https://watchesbysjx.com/2023/09/marco-lang-open-source-movement.html |
 | Voron 2.4 design and licence | https://github.com/VoronDesign/Voron-2 ; https://simplyprint.io/compatibility/voron |
 | Leather weight and thickness | https://tandyleather.com/blogs/tandy-blog/leather-weight-thickness-chart ; https://weaverleathersupply.com/pages/leather-thickness |
 | Belt sizing conventions | https://www.tannerbates.co.uk/blogs/knowledge-base/your-perfect-leather-belt-fit-a-simple-guide-to-measuring-belt-size ; https://smathersandbranson.com/products/redfish-belt |
