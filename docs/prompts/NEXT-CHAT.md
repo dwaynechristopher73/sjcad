@@ -4,41 +4,38 @@
 > ```markdown
 > Run `docs/prompts/NEXT-CHAT.md` on SJ Cad.
 > ```
-> **Queue Status:** Active Primary Stream | **Base `main`:** clean `main` (post-PR #24 `HARDEN-3` `aac2a6f` & PR #23 `HARDEN-4` `49cf82c`) | **Sole Writer:** Primary Coordinator / `@planner` (per `.agents/rules/04-next-chat-prompt.md`).
+> **Queue Status:** Active Primary Stream | **Base `main`:** clean `main` (post-PR #25 `HANDSON-1a` `60ee954`) | **Sole Writer:** Primary Coordinator / `@planner` (per `.agents/rules/04-next-chat-prompt.md`).
 
 ---
 
-## Assignment: `HANDSON-1a` — Headed-Chromium Real-Input Hands-On Harness + `M1`/`M2` Golden Visual Scripts
+## Assignment: `HANDSON-1b` — Milestone 3 Hands-On Visual Scripts (`03`–`05`) & Full `01`–`05` Regression
 
-You are operating as the **SJ Cad Primary Coordinator** executing **`HANDSON-1a`** from clean `main` (`aac2a6f` + close-out docs commit — `5/9` ADR `013` hardening slices merged!):
+You are operating as the **SJ Cad Primary Coordinator** executing **`HANDSON-1b`** from clean `main` (`60ee954` + close-out docs commit — `6/9` ADR `013` hardening slices merged!):
 
-- **Slice Brief:** `docs/prompts/queued-handson-1a.md`
-- **Target Git Branch:** `feat/handson-1a-harness-and-m1-m2`
-- **Classification:** `UI-touching` (adds Layer 2 scripted hands-on visual verification harness & `M1`/`M2` goldens; executes real headed Chromium runs on desktop)
-- **ADR `013` Metric Exit Gates:** **`Q-05`** (scripts `01-workbench-m1` & `02-sketcher-m2` `100%` `PASS` within `threshold: 0.15` / `maxDiffPixelRatio: 0.005`, `0` `window.__` hooks, every pixel check proved able to fail when drawn blank via `--prove-failure`, every golden read at full size by the primary high-reasoning model — NEVER `flash`/`flash_lite`), **`E-05`** (`0` console/page/WebGL errors), **`Q-04`** (`0` ESLint errors/warnings), **`P-18`** (`0 B` production bundle bloat).
+- **Slice Brief:** `docs/prompts/queued-handson-1b.md`
+- **Target Git Branch:** `feat/handson-1b-m3-scripts-and-regression`
+- **Classification:** `UI-touching` (adds committed hands-on visual scripts `03`–`05` for all remaining shipped Milestone 3 flows and verifies full `01`–`05` regression on desktop headed Chromium)
+- **ADR `013` Metric Exit Gates:** **`Q-05`** (`100%` `PASS` across all 5 milestone scripts `01`–`05` within `threshold: 0.15` / `maxDiffPixelRatio: 0.005`, `0` `window.__*` hooks, every new pixel check in `03`–`05` proved able to fail when drawn blank via `--prove-failure`, every new golden read at full size by the primary high-reasoning model — NEVER `flash`/`flash_lite`), **`E-05`** (`0` console/page/WebGL errors), **`Q-04`** (`0` ESLint errors/warnings), **`P-18`** (`0 B` production bundle bloat).
 
 ### Read First (Mandatory Startup)
 1. `docs/architecture/NORTH-STAR.md` *(immutable charter — byte-identical)*
 2. `docs/handoffs/CURRENT-STATE.md`
-3. `docs/prompts/INBOX.md` *(absorb PR #19 `9aadafc` live-watch & remote-capture hands-on rules; move PR #19 note to Processed only once absorbed into both `HANDSON-1a` and `HANDSON-1b` or keep active for `HANDSON-1b`; open Defects #1–#4 remain queued for `@planner` triage before ADR `013` hold lift)*
-4. `docs/decisions/013-test-strength-gates.md` (§6 Scripted Hands-On Visual Verification — Amending ADR 009 Layer 2, §8, §9 `Q-05`, Defect-Discovery Rule)
-5. `docs/handoffs/LIVE-TESTING-GUIDE.md`
-6. `docs/prompts/queued-handson-1a.md`
+3. `docs/prompts/INBOX.md` *(absorb PR #19 `9aadafc` live-watch/remote-capture rules & move PR #19 to Processed at close-out; fold in `@verifier`'s non-blocking `allSteps.length === 0` exit guard in `packages/app/handson/harness.ts` & move to Processed; open Defects #1–#4 remain queued for `@planner` triage before ADR `013` hold lift)*
+4. `docs/decisions/013-test-strength-gates.md` (§6 Scripted Hands-On Visual Verification, §9 `Q-05`, Defect-Discovery Rule)
+5. `docs/handoffs/sessions/2026-11-24-handson-1a.md` & `packages/app/handson/harness.ts`
+6. `docs/prompts/queued-handson-1b.md`
 
 ### Execution & Verification Protocol
-1. Confirm `git status` is clean on latest `main` and create branch `feat/handson-1a-harness-and-m1-m2`.
-2. Build `packages/app/handson/harness.ts` & wire `"test:handson"` / `"test:handson:prove-failure"` in root + `@sjcad/app` `package.json` (plus `.gitignore` for `packages/app/handson-artifacts/`):
-   - Launch **headed Chromium** against real `vite preview` (`http://127.0.0.1:4173`, `1280×720`, `deviceScaleFactor: 1`, `--ozone-platform-hint=auto` on Wayland, zero `ydotool`/`wtype`; run outside sandbox for Wayland socket access).
-   - Implement PR #19 live-watch & remote-capture ergonomics: `SJCAD_HANDSON_SLOWMO` (default `250` ms; `--fast` or `0` disables), shared `smoothMoveAndClick`/`smoothDrag` (`steps: 12`), live stdout step narration, `document.title` updates (zero DOM/viewport pixel mutation), optional `SJCAD_HANDSON_PAUSE_MS`, live PNG writes to `packages/app/handson-artifacts/<script-id>/<step-id>.png`, `--trace` (`trace.zip`), optional `--video` guarded by Playwright `ffmpeg` presence check, and clean headless `ci` guard (`BLOCKED (no desktop display)` when neither `WAYLAND_DISPLAY` nor `DISPLAY` is set).
-   - Enforce **zero `window.__*` hooks / zero Worker RPC bypasses** statically across `packages/app/handson/scripts/*.handson.ts`.
-   - Implement `pixelmatch` / Playwright screenshot comparison (`threshold: 0.15`, `maxDiffPixelRatio: 0.005`), explicit `PASS` / `FAIL` / `NEW` / `BLOCKED` status classification, `--prove-failure` negative-control blank-draw mode, and markdown report skeleton output.
-3. Author & run committed numbered scripts (`5–7` high-value checkpoints each so total PNG reads stay ~10–14 within the 70% context ceiling):
-   - `docs/handson/scripts/01-workbench-m1.md` + `packages/app/handson/scripts/01-workbench-m1.handson.ts`
-   - `docs/handson/scripts/02-sketcher-m2.md` + `packages/app/handson/scripts/02-sketcher-m2.handson.ts`
-4. Run `--prove-failure` in headed desktop Chromium and confirm **every single step's pixel check FAILS** when drawn blank (`diffRatio > maxDiffPixelRatio`).
-5. Run `npm run test:handson` to capture initial `NEW` PNGs; read **every single PNG at full size via `read_file` on the primary high-reasoning model** (NEVER `flash`), record concrete per-step visual verdicts in `docs/handson/reports/<YYYY-MM-DD>-handson-1a-<commit>.md`, copy approved PNGs into `docs/handson/goldens/{01-workbench-m1,02-sketcher-m2}/`, commit them in a dedicated `golden(01-02): approve initial M1/M2 hands-on baselines — visually inspected full-size` commit, and re-run `npm run test:handson` proving **100% `PASS`** (`0` `NEW`, `0` `FAIL`, `0` console/page/WebGL errors).
-6. Update `docs/handoffs/LIVE-TESTING-GUIDE.md` & `docs/prompts/03-builder-session-template.md` Layer 2 references; keep **zero edits to `packages/app/src/**` or `packages/kernel/src/**`** (log any discovered visual/UI bug via Defect-Discovery Rule).
-7. **Layer 1 & Layer 3:** Run full `npm run verify` (confirm `0` ESLint errors/warnings under `eslint.config.mjs`, `0` skipped tests, `P-18` `0 B` bundle bloat, `12/12` headless E2E), certify with `@verifier` (on primary model — never `flash`), open PR, watch `.github/workflows/ci.yml` (`verify` + `coverage`) pass, and merge to `main`.
+1. Confirm `git status` is clean on latest `main` and create branch `feat/handson-1b-m3-scripts-and-regression`.
+2. Fold in the tiny 3-line `allSteps.length === 0` exit-code guard in `packages/app/handson/harness.ts` (from `INBOX.md`) without altering existing comparator tolerances (`threshold: 0.15`, `maxDiffPixelRatio: 0.005`) or `01`–`02` goldens.
+3. Author committed Milestone 3 numbered scripts & specs (**13–16 total new visual checkpoints** across `03`–`05` to stay cleanly under the 70% context ceiling; real pointer/keyboard input only via harness `smoothMoveAndClick`/`smoothDrag`/`typeIntoInput`, `0` `window.__*` hooks):
+   - `docs/handson/scripts/03-dressing-m3-1c1.md` + `packages/app/handson/scripts/03-dressing-m3-1c1.handson.ts` (`4–5` steps: Box -> Fillet via real 3D edge pick -> Chamfer -> Shell via real 3D top face pick -> Boolean + Undo/Redo)
+   - `docs/handson/scripts/04-persistence-timeline.md` + `packages/app/handson/scripts/04-persistence-timeline.handson.ts` (`4–5` steps: multi-feature part + autosave pill -> FeatureManager suppress toggle -> interactive Timeline Rollback bar -> restore rollback + `.sjcad.json` Save/New/Open round-trip)
+   - `docs/handson/scripts/05-construct-patterns-loft-sweep-m3-1c2.md` + `packages/app/handson/scripts/05-construct-patterns-loft-sweep-m3-1c2.handson.ts` (`5–6` steps: offset `DatumPlane` -> `DatumAxis` -> Sketch-on-DatumPlane + `Loft` -> `LinearPattern` / `Mirror` -> `Sweep` or `CircularPattern`)
+4. Run `npm run test:handson:prove-failure -- --script=03,04,05` in headed desktop Chromium (`BypassSandbox: true` on Wayland) and confirm **every single new step's pixel check FAILS** when drawn blank (`PROVED_FAIL`, `diffRatio > 0.005`).
+5. Run `npm run test:handson -- --script=03,04,05` to capture initial `NEW` PNGs; read **every single new PNG at full size via `read_file` on the primary high-reasoning model** (NEVER `flash`/`flash_lite`), copy approved PNGs into `docs/handson/goldens/{03-dressing-m3-1c1,04-persistence-timeline,05-construct-patterns-loft-sweep-m3-1c2}/`, commit them in a dedicated `golden(03-05): approve initial M3 hands-on baselines — visually inspected full-size` commit, and re-run **ALL 5 scripts (`01`–`05`)** via `npm run test:handson -- --trace` proving **100% `PASS`** (`0` `NEW`, `0` `FAIL`, `0` console/page/WebGL errors, `01`–`02` goldens byte-identical!).
+6. Write complete per-step report `docs/handson/reports/<YYYY-MM-DD>-handson-1b-<commit>.md` covering all 5 scripts (`01`–`05`) with `--prove-failure` ratios for `03`–`05`, full-size visual verdicts for every new golden, and final `01`–`05` `PASS` ratios. Keep **zero edits to `packages/app/src/**` or `packages/kernel/src/**`** (follow ADR `013` Defect-Discovery Rule if any UI bug surfaces).
+7. **Layer 1 & Layer 3:** Run full `npm run verify` (confirm `0` ESLint errors/warnings, `0` skipped tests, `P-18` `0 B` bundle bloat, `12/12` headless E2E), certify with `@verifier` (on primary model — never `flash`), open PR, watch `.github/workflows/ci.yml` (`verify` + `coverage`) pass, and merge to `main`.
 8. **Close-Out (Hard 70% Context Ceiling — Zero Compaction):**
    - Keep `M3.2` and Wave 1 feature tracks **ON HOLD** per ADR `013`.
-   - Update `docs/handoffs/CURRENT-STATE.md`, `docs/roadmap/MASTER-ROADMAP.md`, `docs/handoffs/sessions/<YYYY-MM-DD>-handson-1a.md`, `docs/prompts/INBOX.md`, and advance **`docs/prompts/NEXT-CHAT.md`** to **`HANDSON-1b`** (`docs/prompts/queued-handson-1b.md`), then end with the fixed 1-line launcher (`Run \`docs/prompts/NEXT-CHAT.md\` on SJ Cad.`).
+   - Update `docs/handoffs/CURRENT-STATE.md`, `docs/roadmap/MASTER-ROADMAP.md`, `docs/handoffs/sessions/<YYYY-MM-DD>-handson-1b.md`, `docs/prompts/INBOX.md` (moving absorbed PR #19 + harness guard notes to Processed), and advance **`docs/prompts/NEXT-CHAT.md`** to **`PERF-1a`** (`docs/prompts/queued-perf-1a.md`), then end with the fixed 1-line launcher (`Run \`docs/prompts/NEXT-CHAT.md\` on SJ Cad.`).
