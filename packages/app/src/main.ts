@@ -1,6 +1,7 @@
 import './styles.css';
 import {
   resolveOriginPlaneFrame,
+  serializeDocument,
   type DisplayUnit,
   type DocumentCommand,
   type DocumentEvaluation,
@@ -16,6 +17,7 @@ import {
   type StepSchema,
   type TopologyErrorCode,
 } from '@sjcad/kernel';
+import { createAutosaveStore } from './persistence/autosave-store.js';
 import {
   CadViewport,
   edgeDescriptorToSelector,
@@ -52,6 +54,7 @@ import {
   listSketchFeatures,
   reconcileSelectedFeature,
   validateDraft,
+  type AutosaveState,
   type FeatureDraft,
   type RibbonTab,
   type StepExportScope,
@@ -87,6 +90,8 @@ const canvas = createEl('canvas', {
 let state: WorkbenchState = {
   appStatus: 'loading',
   busy: false,
+  autosaveState: 'idle',
+  documentAlert: null,
   activeTab: 'solid',
   displayUnit: 'mm',
   sketchMode: 'inactive',
@@ -109,6 +114,7 @@ let state: WorkbenchState = {
 
 let pmSessionCounter = 1;
 
+const autosaveStore = createAutosaveStore();
 const workerClient = new CadWorkerClient();
 let viewport: CadViewport | null = null;
 let sketchOverlay: SketchOverlayLayer | null = null;
@@ -611,11 +617,16 @@ function openEditPropertyManager(featureId: FeatureId): void {
     return;
   }
   const feature = state.evaluation.features.find((f) => f.id === featureId);
-  if (feature === undefined) {
+  if (
+    feature === undefined ||
+    feature.suppressed ||
+    feature.suppressedByDependency ||
+    feature.rolledBack
+  ) {
     return;
   }
   if (feature.kind === 'sketch') {
-    if (viewport === null) {
+    if (viewport === null || feature.frame === null || feature.solveResult === null) {
       return;
     }
     const profile = activePrecisionProfile();
@@ -664,7 +675,16 @@ function openEditPropertyManager(featureId: FeatureId): void {
   viewport?.setSelectedFeature(feature.id);
 }
 
-function applyEvaluation(evaluation: DocumentEvaluation): void {
+interface ApplyEvaluationOptions {
+  readonly persist?: boolean | undefined;
+  readonly autosaveState?: AutosaveState | undefined;
+  readonly clearAlert?: boolean | undefined;
+}
+
+function applyEvaluation(
+  evaluation: DocumentEvaluation,
+  options: ApplyEvaluationOptions = {},
+): void {
   const nextSelected = reconcileSelectedFeature(evaluation, state.selectedFeatureId);
   const webglStatus =
     viewport !== null
@@ -687,10 +707,24 @@ function applyEvaluation(evaluation: DocumentEvaluation): void {
 
   sketchSession.setPrecisionAndUnit(evaluation.state.precisionProfile, state.displayUnit);
 
+  let nextAutosaveState: AutosaveState = options.autosaveState ?? state.autosaveState;
+  if (options.persist === true) {
+    try {
+      const json = serializeDocument(evaluation.state);
+      // Synchronous localStorage shadow writes before setState flips status-badge/autosave-status.
+      void autosaveStore.saveSyncAndAsync(json);
+      nextAutosaveState = options.autosaveState ?? 'saved';
+    } catch {
+      nextAutosaveState = 'error';
+    }
+  }
+
   setState((prev) => ({
     ...prev,
     appStatus: 'ready',
     busy: false,
+    autosaveState: nextAutosaveState,
+    documentAlert: options.clearAlert === true ? null : prev.documentAlert,
     evaluation,
     selectedFeatureId: nextSelected,
     webglStatus,
@@ -704,14 +738,15 @@ async function runWorkerEvaluation(
   if (state.busy) {
     return;
   }
-  setState((prev) => ({ ...prev, busy: true }));
+  const prevAutosaveState = state.autosaveState;
+  setState((prev) => ({ ...prev, busy: true, autosaveState: 'saving' }));
   try {
     const evaluation = await operation();
     if (closePmOnSuccess) {
       updatePreviewForDraft(null);
       state = { ...state, leftPanel: { kind: 'tree' } };
     }
-    applyEvaluation(evaluation);
+    applyEvaluation(evaluation, { persist: true });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     const topologyError = error instanceof CadWorkerError ? error.topologyError : undefined;
@@ -736,6 +771,7 @@ async function runWorkerEvaluation(
       setState((prev) => ({
         ...prev,
         busy: false,
+        autosaveState: prevAutosaveState,
         leftPanel:
           prev.leftPanel.kind === 'property-manager'
             ? { ...prev.leftPanel, error: message, errorCode }
@@ -745,6 +781,7 @@ async function runWorkerEvaluation(
       setState((prev) => ({
         ...prev,
         busy: false,
+        autosaveState: prevAutosaveState,
       }));
       console.error(error);
     }
@@ -791,9 +828,17 @@ function handleConfirmPropertyManager(): void {
   }
 }
 
-function triggerStepDownload(filename: string, stepText: string): void {
+function sanitizeFilename(name: string): string {
+  const cleaned = name
+    .trim()
+    .replace(/[^a-zA-Z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return cleaned.length > 0 ? cleaned : 'Part1';
+}
+
+function triggerFileDownload(filename: string, text: string, mimeType: string): void {
   try {
-    const blob = new Blob([stepText], { type: 'application/step;charset=utf-8' });
+    const blob = new Blob([text], { type: mimeType });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -804,8 +849,125 @@ function triggerStepDownload(filename: string, stepText: string): void {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch {
-    // Non-fatal in constrained contexts; verification status still updates.
+    // Non-fatal in constrained contexts.
   }
+}
+
+function triggerStepDownload(filename: string, stepText: string): void {
+  triggerFileDownload(filename, stepText, 'application/step;charset=utf-8');
+}
+
+function handleSaveDocument(): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
+    return;
+  }
+  const prevAutosaveState = state.autosaveState;
+  setState((prev) => ({ ...prev, busy: true, autosaveState: 'saving' }));
+  void workerClient
+    .serializeDocument()
+    .then(({ json }) => {
+      const partName = state.evaluation?.state.name ?? 'Part1';
+      triggerFileDownload(
+        `${sanitizeFilename(partName)}.sjcad.json`,
+        json,
+        'application/json;charset=utf-8',
+      );
+      void autosaveStore.saveSyncAndAsync(json);
+      setState((prev) => ({
+        ...prev,
+        busy: false,
+        autosaveState: 'saved',
+      }));
+    })
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      setState((prev) => ({
+        ...prev,
+        busy: false,
+        autosaveState: prevAutosaveState,
+        documentAlert: { code: 'SAVE_FAILED', message },
+      }));
+    });
+}
+
+function handleNewDocument(): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
+    return;
+  }
+  if (state.sketchMode === 'picking-plane') {
+    viewport?.setPlanePickMode(false, null);
+  }
+  updatePreviewForDraft(null);
+  setState((prev) => ({
+    ...prev,
+    busy: true,
+    sketchMode: 'inactive',
+    leftPanel: { kind: 'tree' },
+    documentAlert: null,
+    autosaveState: 'saving',
+  }));
+  void workerClient
+    .init(INITIAL_FEATURES, 'Part1')
+    .then((evaluation) => {
+      applyEvaluation(evaluation, {
+        persist: true,
+        autosaveState: 'saved',
+        clearAlert: true,
+      });
+      viewport?.fitAll();
+    })
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      setState((prev) => ({
+        ...prev,
+        busy: false,
+        autosaveState: 'error',
+        documentAlert: { code: 'NEW_DOCUMENT_FAILED', message },
+      }));
+    });
+}
+
+function handleOpenDocumentFile(file: File): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
+    return;
+  }
+  if (state.sketchMode === 'picking-plane') {
+    viewport?.setPlanePickMode(false, null);
+  }
+  const prevAutosaveState = state.autosaveState;
+  setState((prev) => ({
+    ...prev,
+    busy: true,
+    sketchMode: 'inactive',
+    autosaveState: 'saving',
+  }));
+
+  void file
+    .text()
+    .then((jsonText) => workerClient.loadDocument(jsonText))
+    .then((evaluation) => {
+      updatePreviewForDraft(null);
+      state = { ...state, leftPanel: { kind: 'tree' }, documentAlert: null };
+      applyEvaluation(evaluation, {
+        persist: true,
+        autosaveState: 'saved',
+        clearAlert: true,
+      });
+      viewport?.fitAll();
+    })
+    .catch((error: unknown) => {
+      const code =
+        error instanceof CadWorkerError && error.migrationError !== undefined
+          ? error.migrationError.code
+          : 'OPEN_FAILED';
+      const message = error instanceof Error ? error.message : String(error);
+      setState((prev) => ({
+        ...prev,
+        busy: false,
+        autosaveState: prevAutosaveState,
+        documentAlert: { code, message },
+      }));
+    });
 }
 
 function handleExportStep(switchToExportTab = false): void {
@@ -927,6 +1089,9 @@ function handleChangeDisplayUnit(unit: DisplayUnit): void {
 // Instantiate UI Components
 const ribbon = new RibbonBar({
   onSelectTab: (tab: RibbonTab) => setState((prev) => ({ ...prev, activeTab: tab })),
+  onNewDocument: () => handleNewDocument(),
+  onOpenDocumentFile: (file: File) => handleOpenDocumentFile(file),
+  onSaveDocument: () => handleSaveDocument(),
   onStartCreate: (kind: PrimitiveKind) => openCreatePropertyManager(kind),
   onStartCreateExtrude: () => openCreateExtrudePropertyManager(),
   onStartCreateRevolve: () => openCreateRevolvePropertyManager(),
@@ -965,6 +1130,8 @@ const featureTree = new FeatureTreePanel({
   onDeleteFeature: (id) => dispatchCommand({ type: 'DELETE_FEATURE', featureId: id }),
   onToggleFeatureVisibility: (id) =>
     dispatchCommand({ type: 'TOGGLE_FEATURE_VISIBILITY', featureId: id }),
+  onToggleFeatureSuppressed: (id) =>
+    dispatchCommand({ type: 'SET_FEATURE_SUPPRESSED', featureId: id }),
   onToggleOriginPlane: (plane) => toggleOriginPlane(plane),
   onPickOriginPlane: (plane) => pickOriginPlaneFromTree(plane),
 });
@@ -990,6 +1157,7 @@ const propertyManager = new PropertyManagerPanel({
 const timeline = new ParametricTimelineBar({
   onSelectFeature: (id) => selectFeature(id),
   onEditFeature: (id) => openEditPropertyManager(id),
+  onSetRollback: (featureId) => dispatchCommand({ type: 'SET_ROLLBACK', featureId }, true),
 });
 
 const viewCube = new ViewCubeGizmo({
@@ -1026,6 +1194,32 @@ const planePickBanner = createEl(
 );
 planePickBanner.hidden = true;
 
+// Non-crashing Document Alert Banner (invalid/future-version open or corrupt autosave recovery)
+const documentAlertCodeEl = createEl('span', { className: 'document-alert-code' });
+const documentAlertTextEl = createEl('span', { className: 'document-alert-text' });
+const documentAlertDismissBtn = createEl('button', {
+  className: 'document-alert-dismiss',
+  text: 'Dismiss',
+  testId: 'document-alert-dismiss',
+  attrs: { type: 'button', 'aria-label': 'Dismiss document alert' },
+});
+documentAlertDismissBtn.addEventListener('click', () => {
+  setState((prev) => ({ ...prev, documentAlert: null }));
+});
+
+const documentAlertBanner = createEl(
+  'div',
+  {
+    className: 'document-alert-banner',
+    testId: 'document-alert-banner',
+    attrs: { role: 'alert' },
+  },
+  documentAlertCodeEl,
+  documentAlertTextEl,
+  documentAlertDismissBtn,
+);
+documentAlertBanner.hidden = true;
+
 // Assemble DOM Shell
 const sidebar = createEl(
   'aside',
@@ -1038,6 +1232,7 @@ const viewportStage = createEl(
   'main',
   { className: 'viewport-stage' },
   canvas,
+  documentAlertBanner,
   planePickBanner,
   viewCube.element,
   viewportControls.element,
@@ -1074,6 +1269,15 @@ function renderAll(): void {
   timeline.render(state);
   viewportControls.render(state);
   planePickBanner.hidden = state.sketchMode !== 'picking-plane';
+  if (state.documentAlert === null) {
+    documentAlertBanner.hidden = true;
+    delete documentAlertBanner.dataset['errorCode'];
+  } else {
+    documentAlertBanner.hidden = false;
+    documentAlertBanner.dataset['errorCode'] = state.documentAlert.code;
+    documentAlertCodeEl.textContent = state.documentAlert.code;
+    documentAlertTextEl.textContent = state.documentAlert.message;
+  }
 }
 
 // Global CAD Keyboard Shortcuts
@@ -1082,6 +1286,15 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   const inInput =
     target !== null &&
     (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT');
+
+  const mod = event.ctrlKey || event.metaKey;
+  const key = event.key.toLowerCase();
+
+  if (mod && key === 's') {
+    event.preventDefault();
+    handleSaveDocument();
+    return;
+  }
 
   if (event.key === 'Escape') {
     if (state.leftPanel.kind === 'property-manager') {
@@ -1104,9 +1317,6 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   if (inInput) {
     return;
   }
-
-  const mod = event.ctrlKey || event.metaKey;
-  const key = event.key.toLowerCase();
 
   if (mod) {
     if (key === 'z' && !event.shiftKey) {
@@ -1163,8 +1373,31 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
 async function bootstrap(): Promise<void> {
   renderAll();
   try {
+    const savedJson = await autosaveStore.load();
+    if (savedJson !== null) {
+      try {
+        const evaluation = await workerClient.init([], undefined, undefined, savedJson);
+        applyEvaluation(evaluation, { persist: false, autosaveState: 'recovered' });
+        return;
+      } catch (recoveryError: unknown) {
+        await autosaveStore.clear();
+        const detail =
+          recoveryError instanceof Error ? recoveryError.message : String(recoveryError);
+        const evaluation = await workerClient.init(INITIAL_FEATURES, 'Part1');
+        state = {
+          ...state,
+          documentAlert: {
+            code: 'AUTOSAVE_RECOVERY_FAILED',
+            message: `Autosave recovery failed (${detail}). Loaded a clean default document.`,
+          },
+        };
+        applyEvaluation(evaluation, { persist: false, autosaveState: 'idle' });
+        return;
+      }
+    }
+
     const evaluation = await workerClient.init(INITIAL_FEATURES, 'Part1');
-    applyEvaluation(evaluation);
+    applyEvaluation(evaluation, { persist: false, autosaveState: 'idle' });
   } catch (error: unknown) {
     const webglStatus = viewport?.getWebGlStatus() ?? {
       ok: false,

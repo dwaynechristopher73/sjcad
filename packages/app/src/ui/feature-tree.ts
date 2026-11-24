@@ -8,6 +8,7 @@ export interface FeatureTreeCallbacks {
   readonly onEditFeature: (featureId: FeatureId) => void;
   readonly onDeleteFeature: (featureId: FeatureId) => void;
   readonly onToggleFeatureVisibility: (featureId: FeatureId) => void;
+  readonly onToggleFeatureSuppressed: (featureId: FeatureId) => void;
   readonly onToggleOriginPlane: (plane: OriginPlaneId) => void;
   readonly onPickOriginPlane?: ((plane: OriginPlaneId) => void) | undefined;
 }
@@ -87,6 +88,9 @@ export class FeatureTreePanel {
     disabled: boolean,
     state: WorkbenchState,
   ): HTMLLIElement {
+    const isSuppressedVisual = feature.suppressed || feature.suppressedByDependency;
+    const isInactive = isSuppressedVisual || feature.rolledBack;
+
     const row = createEl('li', {
       className: selected ? 'tree-item tree-item-selected' : 'tree-item',
       testId: `tree-feature-${feature.id}`,
@@ -94,17 +98,32 @@ export class FeatureTreePanel {
         selected: String(selected),
         visible: String(feature.visible),
         kind: feature.kind,
+        suppressed: String(feature.suppressed),
+        suppressedByDep: String(feature.suppressedByDependency),
+        rolledBack: String(feature.rolledBack),
       },
     });
     if (!feature.visible) {
       row.classList.add('tree-item-hidden');
     }
+    if (isSuppressedVisual) {
+      row.classList.add('tree-item-suppressed');
+    }
+    if (feature.rolledBack) {
+      row.classList.add('tree-item-rolled-back');
+    }
+
+    const mainTitle = feature.rolledBack
+      ? `${feature.name} (rolled back)`
+      : isSuppressedVisual
+        ? `${feature.name} (suppressed)`
+        : `${feature.name} — double-click to edit`;
 
     const mainBtn = createEl(
       'button',
       {
         className: 'tree-item-main',
-        title: `${feature.name} — double-click to edit`,
+        title: mainTitle,
         attrs: { type: 'button' },
       },
       createIcon(feature.kind, 15),
@@ -120,7 +139,7 @@ export class FeatureTreePanel {
     );
     mainBtn.addEventListener('click', () => this.#callbacks.onSelectFeature(feature.id));
     mainBtn.addEventListener('dblclick', () => {
-      if (!disabled) {
+      if (!disabled && !isInactive) {
         this.#callbacks.onEditFeature(feature.id);
       }
     });
@@ -145,20 +164,48 @@ export class FeatureTreePanel {
       this.#callbacks.onToggleFeatureVisibility(feature.id);
     });
 
+    const suppressBtn = createEl(
+      'button',
+      {
+        className: feature.suppressed
+          ? 'tree-action-btn tree-action-suppressed'
+          : 'tree-action-btn',
+        title: feature.suppressed
+          ? `Unsuppress ${feature.name}`
+          : `Suppress ${feature.name}`,
+        testId: `tree-suppress-${feature.id}`,
+        attrs: {
+          type: 'button',
+          'aria-label': feature.suppressed
+            ? `Unsuppress ${feature.name}`
+            : `Suppress ${feature.name}`,
+          'aria-pressed': String(feature.suppressed),
+        },
+      },
+      createIcon('suppress', 14),
+    );
+    suppressBtn.disabled = disabled || feature.rolledBack;
+    suppressBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.#callbacks.onToggleFeatureSuppressed(feature.id);
+    });
+
     const editBtn = createEl(
       'button',
       {
         className: 'tree-action-btn',
-        title: `Edit ${feature.name}`,
+        title: isInactive ? `Cannot edit inactive feature ${feature.name}` : `Edit ${feature.name}`,
         testId: `tree-feature-edit-${feature.id}`,
         attrs: { type: 'button', 'aria-label': `Edit ${feature.name}` },
       },
       createIcon('edit', 14),
     );
-    editBtn.disabled = disabled;
+    editBtn.disabled = disabled || isInactive;
     editBtn.addEventListener('click', (event) => {
       event.stopPropagation();
-      this.#callbacks.onEditFeature(feature.id);
+      if (!isInactive) {
+        this.#callbacks.onEditFeature(feature.id);
+      }
     });
 
     const deleteBtn = createEl(
@@ -181,6 +228,7 @@ export class FeatureTreePanel {
       'div',
       { className: 'tree-item-actions' },
       toggleBtn,
+      suppressBtn,
       editBtn,
       deleteBtn,
     );

@@ -74,6 +74,10 @@ function isSolidFeature(feature: EvaluatedFeature): boolean {
   );
 }
 
+function isActiveFeature(feature: EvaluatedFeature): boolean {
+  return !feature.suppressed && !feature.suppressedByDependency && !feature.rolledBack;
+}
+
 function collectUpstreamSolids(
   evaluation: DocumentEvaluation | null,
   beforeFeatureId: FeatureId | null = null,
@@ -86,7 +90,7 @@ function collectUpstreamSolids(
     if (beforeFeatureId !== null && feature.id === beforeFeatureId) {
       break;
     }
-    if (isSolidFeature(feature)) {
+    if (isSolidFeature(feature) && isActiveFeature(feature)) {
       result.push(feature);
     }
   }
@@ -101,6 +105,9 @@ function collectConsumedSolidIds(
   for (const feature of evaluation.features) {
     if (beforeFeatureId !== null && feature.id === beforeFeatureId) {
       break;
+    }
+    if (!isActiveFeature(feature)) {
+      continue;
     }
     switch (feature.kind) {
       case 'extrude':

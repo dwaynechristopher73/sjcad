@@ -5,6 +5,7 @@ import type { WorkbenchState } from './state.js';
 export interface TimelineCallbacks {
   readonly onSelectFeature: (featureId: FeatureId) => void;
   readonly onEditFeature: (featureId: FeatureId) => void;
+  readonly onSetRollback: (featureId: FeatureId | null) => void;
 }
 
 export class ParametricTimelineBar {
@@ -63,24 +64,76 @@ export class ParametricTimelineBar {
     const visible = evaluation.visibleFeatureCount;
     this.#countEl.textContent = `${String(total)} ${total === 1 ? 'feature' : 'features'} (${String(visible)} visible)`;
 
+    const canMutate = state.appStatus === 'ready' && !state.busy && state.sketchMode === 'inactive';
+    const rollbackFeatureId = evaluation.state.rollbackFeatureId;
+
     if (evaluation.features.length === 0) {
       this.#trackEl.append(
         createEl('span', { className: 'timeline-empty', text: 'Empty timeline' }),
       );
     } else {
-      evaluation.features.forEach((feature, index) => {
+      const buildRollbackBar = (): HTMLDivElement => {
+        const bar = createEl('div', {
+          className:
+            rollbackFeatureId !== null
+              ? 'timeline-rollback-bar timeline-rollback-bar-active'
+              : 'timeline-rollback-bar',
+          title:
+            rollbackFeatureId !== null
+              ? 'Rollback bar (drag to move rollback position)'
+              : 'End of Part (drag left to roll back history)',
+          testId: 'timeline-rollback-bar',
+          attrs: {
+            draggable: String(canMutate),
+            role: 'separator',
+            'aria-orientation': 'vertical',
+            'aria-label': 'Timeline rollback bar',
+          },
+          dataset: {
+            rollbackFeatureId: rollbackFeatureId ?? 'end',
+          },
+        });
+        bar.addEventListener('dragstart', (event) => {
+          if (!canMutate) {
+            event.preventDefault();
+            return;
+          }
+          event.dataTransfer?.setData('text/plain', 'sjcad-rollback-bar');
+          if (event.dataTransfer !== null) {
+            event.dataTransfer.effectAllowed = 'move';
+          }
+          bar.classList.add('timeline-rollback-bar-dragging');
+        });
+        bar.addEventListener('dragend', () => {
+          bar.classList.remove('timeline-rollback-bar-dragging');
+        });
+        return bar;
+      };
+
+      let placedRollbackBar = false;
+      const features = evaluation.features;
+
+      features.forEach((feature, index) => {
         const selected = feature.id === state.selectedFeatureId;
+        const isSuppressedVisual = feature.suppressed || feature.suppressedByDependency;
+        const isInactive = isSuppressedVisual || feature.rolledBack;
+
         const chip = createEl(
           'button',
           {
             className: selected ? 'timeline-chip timeline-chip-selected' : 'timeline-chip',
-            title: `${String(index + 1)}. ${feature.name} — click to select, double-click to edit`,
+            title: isInactive
+              ? `${String(index + 1)}. ${feature.name} (${feature.rolledBack ? 'rolled back' : 'suppressed'})`
+              : `${String(index + 1)}. ${feature.name} — click to select, double-click to edit`,
             testId: `timeline-chip-${feature.id}`,
             attrs: { type: 'button', role: 'listitem' },
             dataset: {
               selected: String(selected),
               visible: String(feature.visible),
               kind: feature.kind,
+              suppressed: String(feature.suppressed),
+              suppressedByDep: String(feature.suppressedByDependency),
+              rolledBack: String(feature.rolledBack),
             },
           },
           createEl('span', { className: 'timeline-index', text: String(index + 1) }),
@@ -90,19 +143,116 @@ export class ParametricTimelineBar {
         if (!feature.visible) {
           chip.classList.add('timeline-chip-hidden');
         }
+        if (isSuppressedVisual) {
+          chip.classList.add('timeline-chip-suppressed');
+        }
+        if (feature.rolledBack) {
+          chip.classList.add('timeline-chip-rolled-back');
+        }
         chip.addEventListener('click', () => this.#callbacks.onSelectFeature(feature.id));
         chip.addEventListener('dblclick', () => {
-          if (state.appStatus === 'ready' && !state.busy) {
+          if (canMutate && !isInactive) {
             this.#callbacks.onEditFeature(feature.id);
           }
         });
         this.#trackEl.append(chip);
+
+        const targetRollbackId = index === features.length - 1 ? null : feature.id;
+        const slot = createEl('button', {
+          className: 'timeline-rollback-slot',
+          title: `Roll back to after ${feature.name}`,
+          testId: `timeline-rollback-target-${feature.id}`,
+          attrs: {
+            type: 'button',
+            'aria-label': `Roll back to after ${feature.name}`,
+          },
+        });
+        slot.disabled = !canMutate;
+        slot.addEventListener('click', () => {
+          if (canMutate) {
+            this.#callbacks.onSetRollback(targetRollbackId);
+          }
+        });
+        slot.addEventListener('dragover', (event) => {
+          if (!canMutate) {
+            return;
+          }
+          event.preventDefault();
+          if (event.dataTransfer !== null) {
+            event.dataTransfer.dropEffect = 'move';
+          }
+          slot.classList.add('timeline-rollback-slot-dragover');
+        });
+        slot.addEventListener('dragleave', () => {
+          slot.classList.remove('timeline-rollback-slot-dragover');
+        });
+        slot.addEventListener('drop', (event) => {
+          event.preventDefault();
+          slot.classList.remove('timeline-rollback-slot-dragover');
+          if (canMutate) {
+            this.#callbacks.onSetRollback(targetRollbackId);
+          }
+        });
+        this.#trackEl.append(slot);
+
+        if (rollbackFeatureId === feature.id) {
+          this.#trackEl.append(buildRollbackBar());
+          placedRollbackBar = true;
+        }
       });
 
-      this.#trackEl.append(createEl('span', { className: 'timeline-end-marker', title: 'End of Part' }));
+      if (!placedRollbackBar) {
+        this.#trackEl.append(buildRollbackBar());
+      }
+
+      const endBtn = createEl(
+        'button',
+        {
+          className:
+            rollbackFeatureId !== null
+              ? 'timeline-rollback-end timeline-rollback-end-active'
+              : 'timeline-rollback-end',
+          title:
+            rollbackFeatureId !== null
+              ? 'Roll forward to End of Part'
+              : 'At End of Part',
+          testId: 'timeline-rollback-end',
+          attrs: { type: 'button', 'aria-label': 'Roll forward to End of Part' },
+        },
+        createIcon('rollback-end', 13),
+        createEl('span', { text: 'End' }),
+      );
+      endBtn.disabled = rollbackFeatureId === null || !canMutate;
+      endBtn.addEventListener('click', () => {
+        if (canMutate && rollbackFeatureId !== null) {
+          this.#callbacks.onSetRollback(null);
+        }
+      });
+      endBtn.addEventListener('dragover', (event) => {
+        if (!canMutate) {
+          return;
+        }
+        event.preventDefault();
+        if (event.dataTransfer !== null) {
+          event.dataTransfer.dropEffect = 'move';
+        }
+        endBtn.classList.add('timeline-rollback-slot-dragover');
+      });
+      endBtn.addEventListener('dragleave', () => {
+        endBtn.classList.remove('timeline-rollback-slot-dragover');
+      });
+      endBtn.addEventListener('drop', (event) => {
+        event.preventDefault();
+        endBtn.classList.remove('timeline-rollback-slot-dragover');
+        if (canMutate) {
+          this.#callbacks.onSetRollback(null);
+        }
+      });
+      this.#trackEl.append(endBtn);
     }
 
     const historyParts: string[] = [];
+    if (rollbackFeatureId !== null) historyParts.push('Rolled back');
     if (evaluation.canUndo) historyParts.push('Undo ready');
     if (evaluation.canRedo) historyParts.push('Redo ready');
     this.#historyHintEl.textContent =
