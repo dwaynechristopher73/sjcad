@@ -1792,6 +1792,7 @@ export class DocumentSession {
         tol3dMm: profile.sweepTol3dMm,
         boundTolMm: profile.sweepBoundTolMm,
         tolAngularRad: profile.sweepTolAngularRad,
+        booleanSimplifyAngularTolRad: profile.booleanSimplifyAngularTolRad,
       });
       tempShapeIds.push(swept.shapeId);
 
