@@ -4,9 +4,12 @@ import {
   createRectangleSketchPrimitives,
   DocumentSession,
   PRECISION_PROFILES,
+  resolveOriginPlaneFrame,
+  TopologyOperationError,
   type EdgeDescriptor,
   type PrecisionProfileId,
   type SketchEntity,
+  type SketchProfileRegion,
   type TopoEdgeSelector,
 } from '../src/index.js';
 
@@ -661,6 +664,353 @@ describe('M3.1b Multi-Section Loft & Path Sweep', () => {
         expect(kernel.getActiveShapeCount()).toBe(0);
         kernel.dispose();
       }
+    }
+  });
+
+  it('normalizes invalid/degenerate sweeps into TopologyOperationError("INVALID_SOLID_OPERATION") with transactional rollback and zero JS/WASM leaks', async () => {
+    const kernel = await createOcctWasmKernel();
+    const session = new DocumentSession(kernel, [], { precisionProfile: 'machining' });
+    try {
+      // Create a valid closed circular profile on XY.
+      const profileSkId = session.execute({
+        type: 'ADD_FEATURE',
+        feature: {
+          kind: 'sketch',
+          params: {
+            plane: { kind: 'origin', plane: 'XY' },
+            entities: createCircleSketchEntities('bad-prof', 0, 0, 5),
+            constraints: [],
+          },
+        },
+      }).lastAddedFeatureId!;
+
+      // Create a coplanar spine line lying directly in the XY profile plane (degenerate sweep).
+      const coplanarSpineSkId = session.execute({
+        type: 'ADD_FEATURE',
+        feature: {
+          kind: 'sketch',
+          params: {
+            plane: { kind: 'origin', plane: 'XY' },
+            entities: [
+              { id: 'cp0', kind: 'point', x: 0, y: 0, construction: false, fixed: true },
+              { id: 'cp1', kind: 'point', x: 20, y: 0, construction: false, fixed: true },
+              {
+                id: 'coplanar-line',
+                kind: 'line',
+                startPointId: 'cp0',
+                endPointId: 'cp1',
+                construction: false,
+              },
+            ],
+            constraints: [],
+          },
+        },
+      }).lastAddedFeatureId!;
+
+      const evalBefore = session.evaluate();
+      const featureCountBefore = evalBefore.features.length;
+
+      let caughtError: unknown;
+      try {
+        session.execute({
+          type: 'ADD_FEATURE',
+          feature: {
+            kind: 'sweep',
+            params: {
+              profileSketchFeatureId: profileSkId,
+              spine: {
+                kind: 'sketchEntities',
+                sketchFeatureId: coplanarSpineSkId,
+                entityIds: ['coplanar-line'],
+              },
+              mode: 'fixed',
+              transitionMode: 'transformed',
+            },
+          },
+        });
+      } catch (err: unknown) {
+        caughtError = err;
+      }
+
+      expect(caughtError).toBeInstanceOf(TopologyOperationError);
+      expect((caughtError as TopologyOperationError).code).toBe('INVALID_SOLID_OPERATION');
+      // Transactional DocumentSession rollback: feature count and state must remain untouched.
+      const evalAfter = session.evaluate();
+      expect(evalAfter.features.length).toBe(featureCountBefore);
+      expect(evalAfter.features.some((f) => f.kind === 'sweep')).toBe(false);
+      // Zero leaked JS or WASM handles immediately after failed sweep.
+      expect(kernel.getActiveShapeCount()).toBe(0);
+      expect(kernel.getWasmShapeCount()).toBe(0);
+
+      // Direct kernel check: degenerate holed-profile sweep (hole engulfs outer profile -> empty boolean cut)
+      // must also normalize to TopologyOperationError('INVALID_SOLID_OPERATION') and leak 0 JS/WASM handles.
+      const degenerateHoledProfile: SketchProfileRegion = {
+        id: 'profile-0',
+        area: Math.PI * 16,
+        depth: 0,
+        outerLoop: {
+          id: 'outer-0',
+          signedArea: Math.PI * 16,
+          boundingBox2D: { min: [-4, -4], max: [4, 4] },
+          segments: [
+            {
+              kind: 'circle',
+              sourceEntityId: 'outer-c',
+              center: [0, 0],
+              radius: 4,
+              ccw: true,
+            },
+          ],
+        },
+        holeLoops: [
+          {
+            id: 'hole-0',
+            signedArea: -Math.PI * 36,
+            boundingBox2D: { min: [-6, -6], max: [6, 6] },
+            segments: [
+              {
+                kind: 'circle',
+                sourceEntityId: 'hole-c',
+                center: [0, 0],
+                radius: 6,
+                ccw: false,
+              },
+            ],
+          },
+        ],
+      };
+
+      let holeError: unknown;
+      try {
+        kernel.sweepShape(
+          resolveOriginPlaneFrame('XY'),
+          degenerateHoledProfile,
+          {
+            kind: 'sketchEntities',
+            frame: resolveOriginPlaneFrame('XZ'),
+            entities: [
+              { id: 'hp0', kind: 'point', x: 0, y: 0, construction: false, fixed: true },
+              { id: 'hp1', kind: 'point', x: 0, y: 20, construction: false, fixed: true },
+              {
+                id: 'hl0',
+                kind: 'line',
+                startPointId: 'hp0',
+                endPointId: 'hp1',
+                construction: false,
+              },
+            ],
+            entityIds: ['hl0'],
+          },
+          {
+            mode: 'fixed',
+            transitionMode: 'transformed',
+            wireHealingToleranceMm: PRECISION_PROFILES.machining.wireHealingToleranceMm,
+            tol3dMm: PRECISION_PROFILES.machining.sweepTol3dMm,
+            boundTolMm: PRECISION_PROFILES.machining.sweepBoundTolMm,
+            tolAngularRad: PRECISION_PROFILES.machining.sweepTolAngularRad,
+            booleanSimplifyAngularTolRad: PRECISION_PROFILES.machining.booleanSimplifyAngularTolRad,
+          },
+        );
+      } catch (err: unknown) {
+        holeError = err;
+      }
+
+      expect(holeError).toBeInstanceOf(TopologyOperationError);
+      expect((holeError as TopologyOperationError).code).toBe('INVALID_SOLID_OPERATION');
+      expect(kernel.getActiveShapeCount()).toBe(0);
+      expect(kernel.getWasmShapeCount()).toBe(0);
+
+      // Direct kernel check: outer sweep succeeds, then secondary hole wire/sweep fails with OcctError
+      // (zero-radius circle hole) — must normalize to INVALID_SOLID_OPERATION and release outer solid handle.
+      const failingHoleSweepProfile: SketchProfileRegion = {
+        id: 'profile-1',
+        area: Math.PI * 16,
+        depth: 0,
+        outerLoop: degenerateHoledProfile.outerLoop,
+        holeLoops: [
+          {
+            id: 'hole-bad',
+            signedArea: -1,
+            boundingBox2D: { min: [0, 0], max: [0, 0] },
+            segments: [
+              {
+                kind: 'line',
+                sourceEntityId: 'bad-hole-line',
+                start: [0, 0],
+                end: [0, 0],
+              },
+            ],
+          },
+        ],
+      };
+
+      let holeWireError: unknown;
+      try {
+        kernel.sweepShape(
+          resolveOriginPlaneFrame('XY'),
+          failingHoleSweepProfile,
+          {
+            kind: 'sketchEntities',
+            frame: resolveOriginPlaneFrame('XZ'),
+            entities: [
+              { id: 'hp0', kind: 'point', x: 0, y: 0, construction: false, fixed: true },
+              { id: 'hp1', kind: 'point', x: 0, y: 20, construction: false, fixed: true },
+              {
+                id: 'hl0',
+                kind: 'line',
+                startPointId: 'hp0',
+                endPointId: 'hp1',
+                construction: false,
+              },
+            ],
+            entityIds: ['hl0'],
+          },
+          {
+            mode: 'fixed',
+            transitionMode: 'transformed',
+            wireHealingToleranceMm: PRECISION_PROFILES.machining.wireHealingToleranceMm,
+            tol3dMm: PRECISION_PROFILES.machining.sweepTol3dMm,
+            boundTolMm: PRECISION_PROFILES.machining.sweepBoundTolMm,
+            tolAngularRad: PRECISION_PROFILES.machining.sweepTolAngularRad,
+            booleanSimplifyAngularTolRad: PRECISION_PROFILES.machining.booleanSimplifyAngularTolRad,
+          },
+        );
+      } catch (err: unknown) {
+        holeWireError = err;
+      }
+
+      expect(holeWireError).toBeInstanceOf(TopologyOperationError);
+      expect((holeWireError as TopologyOperationError).code).toBe('INVALID_SOLID_OPERATION');
+      expect(kernel.getActiveShapeCount()).toBe(0);
+      expect(kernel.getWasmShapeCount()).toBe(0);
+
+      // Validation RangeError (e.g. negative booleanSimplifyAngularTolRad) must NOT be swallowed.
+      expect(() =>
+        kernel.sweepShape(
+          resolveOriginPlaneFrame('XY'),
+          degenerateHoledProfile,
+          {
+            kind: 'sketchEntities',
+            frame: resolveOriginPlaneFrame('XZ'),
+            entities: [],
+          },
+          {
+            mode: 'fixed',
+            transitionMode: 'transformed',
+            wireHealingToleranceMm: PRECISION_PROFILES.machining.wireHealingToleranceMm,
+            tol3dMm: PRECISION_PROFILES.machining.sweepTol3dMm,
+            boundTolMm: PRECISION_PROFILES.machining.sweepBoundTolMm,
+            tolAngularRad: PRECISION_PROFILES.machining.sweepTolAngularRad,
+            booleanSimplifyAngularTolRad: -1e-4,
+          },
+        ),
+      ).toThrow(RangeError);
+      expect(kernel.getActiveShapeCount()).toBe(0);
+      expect(kernel.getWasmShapeCount()).toBe(0);
+    } finally {
+      session.dispose(false);
+      expect(kernel.getActiveShapeCount()).toBe(0);
+      expect(kernel.getWasmShapeCount()).toBe(0);
+      kernel.dispose();
+    }
+  });
+
+  it('computes valid holed-profile annular sweep under leather precision profile (booleanSimplifyAngularTolRad: 5e-4) with zero JS/WASM leaks', async () => {
+    expect(PRECISION_PROFILES.leather.booleanSimplifyAngularTolRad).toBe(5e-4);
+
+    const kernel = await createOcctWasmKernel();
+    const session = new DocumentSession(kernel, [], { precisionProfile: 'leather' });
+    try {
+      // Concentric annular profile on XY: outer R = 15 mm, inner hole R = 10 mm, swept L = 50 mm along Z.
+      // Exact analytical volume = pi * (15^2 - 10^2) * 50 = 6250 * pi mm^3.
+      const annularSkId = session.execute({
+        type: 'ADD_FEATURE',
+        feature: {
+          kind: 'sketch',
+          params: {
+            plane: { kind: 'origin', plane: 'XY' },
+            entities: [
+              { id: 'lc', kind: 'point', x: 0, y: 0, construction: false, fixed: true },
+              { id: 'lo', kind: 'circle', centerPointId: 'lc', radius: 15, construction: false },
+              { id: 'li', kind: 'circle', centerPointId: 'lc', radius: 10, construction: false },
+            ],
+            constraints: [],
+          },
+        },
+      }).lastAddedFeatureId!;
+
+      const spineSkId = session.execute({
+        type: 'ADD_FEATURE',
+        feature: {
+          kind: 'sketch',
+          params: {
+            plane: { kind: 'origin', plane: 'XZ' },
+            entities: [
+              { id: 'lsp0', kind: 'point', x: 0, y: 0, construction: false, fixed: true },
+              { id: 'lsp1', kind: 'point', x: 0, y: 50, construction: false, fixed: true },
+              {
+                id: 'lspine',
+                kind: 'line',
+                startPointId: 'lsp0',
+                endPointId: 'lsp1',
+                construction: false,
+              },
+            ],
+            constraints: [],
+          },
+        },
+      }).lastAddedFeatureId!;
+
+      const sweepEval = session.execute({
+        type: 'ADD_FEATURE',
+        feature: {
+          kind: 'sweep',
+          params: {
+            profileSketchFeatureId: annularSkId,
+            spine: {
+              kind: 'sketchEntities',
+              sketchFeatureId: spineSkId,
+              entityIds: ['lspine'],
+            },
+            mode: 'fixed',
+            transitionMode: 'transformed',
+          },
+        },
+      });
+      const sweepId = sweepEval.lastAddedFeatureId!;
+      const sweepFeat = sweepEval.features.find((f) => f.id === sweepId)!;
+      const expectedVolume = Math.PI * (15 * 15 - 10 * 10) * 50;
+
+      expect(session.isFeatureValid(sweepId)).toBe(true);
+      expect(Math.abs(sweepFeat.volume - expectedVolume)).toBeLessThan(1e-1);
+      expect(sweepFeat.boundingBox!.min[0]).toBeCloseTo(-15, 2);
+      expect(sweepFeat.boundingBox!.max[0]).toBeCloseTo(15, 2);
+      expect(sweepFeat.boundingBox!.min[2]).toBeCloseTo(0, 2);
+      expect(sweepFeat.boundingBox!.max[2]).toBeCloseTo(50, 2);
+
+      const faces = session.getFeatureFaces(sweepId);
+      expect(faces.some((f) => f.topoTag === `${sweepId}:capStart`)).toBe(true);
+      expect(faces.some((f) => f.topoTag === `${sweepId}:capEnd`)).toBe(true);
+
+      // Exactly 1 active solid body cached in both JS and WASM (zero leaked intermediate wires/hole solids).
+      expect(kernel.getActiveShapeCount()).toBe(1);
+      expect(kernel.getWasmShapeCount()).toBe(1);
+
+      // Deterministic undo/redo.
+      const undone = session.undo();
+      expect(undone.features.some((f) => f.id === sweepId)).toBe(false);
+      expect(kernel.getActiveShapeCount()).toBe(0);
+      expect(kernel.getWasmShapeCount()).toBe(0);
+
+      const redone = session.redo();
+      const redoneFeat = redone.features.find((f) => f.id === sweepId)!;
+      expect(Math.abs(redoneFeat.volume - expectedVolume)).toBeLessThan(1e-1);
+      expect(session.isFeatureValid(sweepId)).toBe(true);
+    } finally {
+      session.dispose(false);
+      expect(kernel.getActiveShapeCount()).toBe(0);
+      expect(kernel.getWasmShapeCount()).toBe(0);
+      kernel.dispose();
     }
   });
 });

@@ -285,6 +285,7 @@ export interface SweepOptions {
   readonly tol3dMm: number;
   readonly boundTolMm: number;
   readonly tolAngularRad: number;
+  readonly booleanSimplifyAngularTolRad?: number | undefined;
 }
 
 /** Sweep output shape paired with topological evolution and post-makeFace profile edge entity IDs. */

@@ -13,6 +13,7 @@ import {
   type TopoFaceSelector,
 } from '@sjcad/kernel';
 import { createEl, createIcon } from './dom.js';
+import { ConstructPropertyManagerController } from './property-manager-construct.js';
 import {
   defaultTargetIdsForSketch,
   displayUnitLabel,
@@ -69,6 +70,20 @@ function kindLabel(kind: FeatureDraft['kind']): string {
       return 'Shell';
     case 'boolean':
       return 'Boolean';
+    case 'datumPlane':
+      return 'Datum Plane';
+    case 'datumAxis':
+      return 'Datum Axis';
+    case 'mirror':
+      return 'Mirror';
+    case 'linearPattern':
+      return 'Linear Pattern';
+    case 'circularPattern':
+      return 'Circular Pattern';
+    case 'loft':
+      return 'Loft';
+    case 'sweep':
+      return 'Sweep';
   }
 }
 
@@ -172,6 +187,7 @@ export class PropertyManagerPanel {
   #chamferControls: ChamferControls | null = null;
   #shellControls: ShellControls | null = null;
   #booleanControls: BooleanControls | null = null;
+  readonly #constructController: ConstructPropertyManagerController;
 
   constructor(callbacks: PropertyManagerCallbacks) {
     this.#callbacks = callbacks;
@@ -217,6 +233,14 @@ export class PropertyManagerPanel {
     );
 
     this.#fieldsContainer = createEl('div', { className: 'pm-fields' });
+    this.#constructController = new ConstructPropertyManagerController({
+      container: this.#fieldsContainer,
+      getDraft: () => this.#currentDraft,
+      emitDraft: (draft) => this.#emitDraft(draft),
+      getEvaluation: () => this.#currentEvaluation,
+      getEditingFeatureId: () => this.#currentEditingFeatureId,
+      getDisplayUnit: () => this.#currentDisplayUnit,
+    });
     this.#errorEl = createEl('div', {
       className: 'pm-error',
       testId: 'pm-error',
@@ -763,7 +787,11 @@ export class PropertyManagerPanel {
       if (this.#currentDraft?.kind !== 'revolve') return;
       const sketches = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
       const chosen = sketches.find((s) => s.id === sketchId);
-      const axisChoices = listSketchAxisChoices(chosen);
+      const axisChoices = listSketchAxisChoices(
+        chosen,
+        this.#currentEvaluation,
+        this.#currentEditingFeatureId,
+      );
       const targets = defaultTargetIdsForSketch(
         chosen,
         this.#currentEvaluation,
@@ -880,7 +908,11 @@ export class PropertyManagerPanel {
     this.#renderProfileChips(c.profileList, draft.sketchFeatureId, draft.profileIds);
 
     const chosenSketch = sketches.find((s) => s.id === draft.sketchFeatureId);
-    const axisOpts = listSketchAxisChoices(chosenSketch);
+    const axisOpts = listSketchAxisChoices(
+      chosenSketch,
+      this.#currentEvaluation,
+      this.#currentEditingFeatureId,
+    );
     this.#populateSelectOptions(c.axisSelect, axisOpts, draft.axisChoice);
 
     if (document.activeElement !== c.angleInput && c.angleInput.value !== draft.angleDeg) {
@@ -1827,6 +1859,7 @@ export class PropertyManagerPanel {
     this.#chamferControls = null;
     this.#shellControls = null;
     this.#booleanControls = null;
+    this.#constructController.reset();
 
     switch (draft.kind) {
       case 'extrude':
@@ -1846,6 +1879,15 @@ export class PropertyManagerPanel {
         return;
       case 'boolean':
         this.#buildBooleanFields(draft);
+        return;
+      case 'datumPlane':
+      case 'datumAxis':
+      case 'mirror':
+      case 'linearPattern':
+      case 'circularPattern':
+      case 'loft':
+      case 'sweep':
+        this.#constructController.build(draft);
         return;
       case 'box':
       case 'cylinder':
@@ -1874,6 +1916,7 @@ export class PropertyManagerPanel {
       this.#chamferControls = null;
       this.#shellControls = null;
       this.#booleanControls = null;
+      this.#constructController.reset();
       return;
     }
 
@@ -1929,6 +1972,15 @@ export class PropertyManagerPanel {
         break;
       case 'boolean':
         this.#syncBooleanControls(panel.draft);
+        break;
+      case 'datumPlane':
+      case 'datumAxis':
+      case 'mirror':
+      case 'linearPattern':
+      case 'circularPattern':
+      case 'loft':
+      case 'sweep':
+        this.#constructController.sync(panel.draft);
         break;
       default:
         break;

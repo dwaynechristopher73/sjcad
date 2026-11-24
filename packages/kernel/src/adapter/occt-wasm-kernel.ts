@@ -1153,12 +1153,13 @@ class OcctWasmBRepKernel implements BRepKernel {
             toOcctVec3(point2DTo3D(frame, q1)),
             toOcctVec3(point2DTo3D(frame, mid2D)),
           );
+          temps.push(e1);
           const e2 = this.#occt.makeArcEdge(
             toOcctVec3(point2DTo3D(frame, mid2D)),
             toOcctVec3(point2DTo3D(frame, q2)),
             toOcctVec3(point2DTo3D(frame, end2D)),
           );
-          temps.push(e1, e2);
+          temps.push(e2);
           edges.push(e1, e2);
         } else {
           const edge = this.#occt.makeArcEdge(
@@ -2905,6 +2906,31 @@ class OcctWasmBRepKernel implements BRepKernel {
     ) {
       throw new RangeError('Sweep tolerances (tol3dMm, boundTolMm, tolAngularRad) must be positive finite');
     }
+    if (
+      options.booleanSimplifyAngularTolRad !== undefined &&
+      (!Number.isFinite(options.booleanSimplifyAngularTolRad) ||
+        options.booleanSimplifyAngularTolRad < 0)
+    ) {
+      throw new RangeError(
+        `Sweep booleanSimplifyAngularTolRad must be non-negative finite, received ${String(options.booleanSimplifyAngularTolRad)}`,
+      );
+    }
+    if (spine.kind === 'solidEdges' && spine.edgeIndices.length === 0) {
+      throw new RangeError('Sweep solidEdges spine requires at least one edge index');
+    }
+    const sourceHandle =
+      spine.kind === 'solidEdges' ? this.#resolveHandle(spine.sourceShapeId) : undefined;
+
+    function normalizeSweepError(error: unknown, context: string): never {
+      if (error instanceof TopologyOperationError || error instanceof RangeError) {
+        throw error;
+      }
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      throw new TopologyOperationError('INVALID_SOLID_OPERATION', `${context}: ${message}`);
+    }
 
     const temps: ShapeHandle[] = [];
     let finalHandle: ShapeHandle | undefined;
@@ -2913,73 +2939,74 @@ class OcctWasmBRepKernel implements BRepKernel {
       // requires a TopoDS_Wire section (passing a TopoDS_Face throws "BRepFill_Section: bad shape type of section")
       // and automatically caps closed wires into a solid. For holed profiles, sweep the outer wire
       // and boolean-subtract each swept hole wire.
-      const outerWire = this.#buildWireFromLoop(
-        profileRegion.outerLoop,
-        profileFrame,
-        options.wireHealingToleranceMm,
-        temps,
-      );
-
-      // Map post-healWire edge positions 1:1 to SketchEntityId for spineGeneratedIndexed tagging.
-      const wireEdges = this.#occt.getSubShapes(outerWire, 'edge');
-      temps.push(...wireEdges);
-      const edgeEntityIds: string[] = [];
-      for (let i = 0; i < wireEdges.length; i++) {
-        const edge = wireEdges[i]!;
-        const { first, last } = this.#occt.curveParameters(edge);
-        const mid3D = fromOcctVec3(this.#occt.curvePointAtParam(edge, 0.5 * (first + last)));
-        const mid2D = projectPoint3DTo2D(profileFrame, mid3D);
-        const curveKind = this.#occt.curveType(edge);
-
-        let bestEntityId = `edge-${String(i)}`;
-        let bestDist = Number.POSITIVE_INFINITY;
-        for (const seg of profileRegion.outerLoop.segments) {
-          let dist = distanceToProfileSegment2D(mid2D, seg);
-          const kindMatches =
-            (curveKind === 'line' && seg.kind === 'line') ||
-            (curveKind === 'circle' && (seg.kind === 'circle' || seg.kind === 'arc'));
-          if (!kindMatches) {
-            dist += 1e-3;
-          }
-          if (dist < bestDist) {
-            bestDist = dist;
-            bestEntityId = seg.sourceEntityId;
-          }
-        }
-        edgeEntityIds.push(bestEntityId);
-      }
-
+      let outerWire: ShapeHandle;
       let spineWire: ShapeHandle;
-      if (spine.kind === 'sketchEntities') {
-        spineWire = this.#buildSpineWireFromSketch(
-          spine.frame,
-          spine.entities,
-          spine.entityIds,
+      const edgeEntityIds: string[] = [];
+      try {
+        outerWire = this.#buildWireFromLoop(
+          profileRegion.outerLoop,
+          profileFrame,
           options.wireHealingToleranceMm,
           temps,
         );
-      } else {
-        if (spine.edgeIndices.length === 0) {
-          throw new RangeError('Sweep solidEdges spine requires at least one edge index');
-        }
-        const sourceHandle = this.#resolveHandle(spine.sourceShapeId);
-        const allSourceEdges = this.#occt.getSubShapes(sourceHandle, 'edge');
-        temps.push(...allSourceEdges);
 
-        const selectedEdges: ShapeHandle[] = [];
-        for (const edgeIdx of spine.edgeIndices) {
-          if (edgeIdx < 0 || edgeIdx >= allSourceEdges.length) {
-            throw new TopologyOperationError(
-              'MISSING_TOPOLOGY_REF',
-              `Sweep spine edgeIndex ${String(edgeIdx)} is out of bounds (${String(allSourceEdges.length)} edges)`,
-            );
+        // Map post-healWire edge positions 1:1 to SketchEntityId for spineGeneratedIndexed tagging.
+        const wireEdges = this.#occt.getSubShapes(outerWire, 'edge');
+        temps.push(...wireEdges);
+        for (let i = 0; i < wireEdges.length; i++) {
+          const edge = wireEdges[i]!;
+          const { first, last } = this.#occt.curveParameters(edge);
+          const mid3D = fromOcctVec3(this.#occt.curvePointAtParam(edge, 0.5 * (first + last)));
+          const mid2D = projectPoint3DTo2D(profileFrame, mid3D);
+          const curveKind = this.#occt.curveType(edge);
+
+          let bestEntityId = `edge-${String(i)}`;
+          let bestDist = Number.POSITIVE_INFINITY;
+          for (const seg of profileRegion.outerLoop.segments) {
+            let dist = distanceToProfileSegment2D(mid2D, seg);
+            const kindMatches =
+              (curveKind === 'line' && seg.kind === 'line') ||
+              (curveKind === 'circle' && (seg.kind === 'circle' || seg.kind === 'arc'));
+            if (!kindMatches) {
+              dist += 1e-3;
+            }
+            if (dist < bestDist) {
+              bestDist = dist;
+              bestEntityId = seg.sourceEntityId;
+            }
           }
-          selectedEdges.push(allSourceEdges[edgeIdx]!);
+          edgeEntityIds.push(bestEntityId);
         }
-        const rawSpine = this.#occt.makeWire(selectedEdges);
-        temps.push(rawSpine);
-        spineWire = this.#occt.healWire(rawSpine, options.wireHealingToleranceMm);
-        temps.push(spineWire);
+
+        if (spine.kind === 'sketchEntities') {
+          spineWire = this.#buildSpineWireFromSketch(
+            spine.frame,
+            spine.entities,
+            spine.entityIds,
+            options.wireHealingToleranceMm,
+            temps,
+          );
+        } else {
+          const allSourceEdges = this.#occt.getSubShapes(sourceHandle!, 'edge');
+          temps.push(...allSourceEdges);
+
+          const selectedEdges: ShapeHandle[] = [];
+          for (const edgeIdx of spine.edgeIndices) {
+            if (edgeIdx < 0 || edgeIdx >= allSourceEdges.length) {
+              throw new TopologyOperationError(
+                'MISSING_TOPOLOGY_REF',
+                `Sweep spine edgeIndex ${String(edgeIdx)} is out of bounds (${String(allSourceEdges.length)} edges)`,
+              );
+            }
+            selectedEdges.push(allSourceEdges[edgeIdx]!);
+          }
+          const rawSpine = this.#occt.makeWire(selectedEdges);
+          temps.push(rawSpine);
+          spineWire = this.#occt.healWire(rawSpine, options.wireHealingToleranceMm);
+          temps.push(spineWire);
+        }
+      } catch (error: unknown) {
+        normalizeSweepError(error, 'Sweep wire construction failed');
       }
 
       const sweepOpts: SweepFullOptions = {
@@ -3003,16 +3030,21 @@ class OcctWasmBRepKernel implements BRepKernel {
       }
 
       if (options.law !== undefined && options.law.kind !== 'none') {
-        const lawLength = this.#occt.getLength(spineWire);
+        if (!Number.isFinite(options.law.endFactor) || options.law.endFactor <= 0) {
+          throw new RangeError(
+            `Sweep law endFactor must be a positive finite number, received ${String(options.law.endFactor)}`,
+          );
+        }
+        let lawLength: number;
+        try {
+          lawLength = this.#occt.getLength(spineWire);
+        } catch (error: unknown) {
+          normalizeSweepError(error, 'Sweep spine length evaluation failed');
+        }
         if (!Number.isFinite(lawLength) || lawLength <= 0) {
           throw new TopologyOperationError(
             'INVALID_SOLID_OPERATION',
             `Sweep spine length must be positive for scaling law, received ${String(lawLength)}`,
-          );
-        }
-        if (!Number.isFinite(options.law.endFactor) || options.law.endFactor <= 0) {
-          throw new RangeError(
-            `Sweep law endFactor must be a positive finite number, received ${String(options.law.endFactor)}`,
           );
         }
         sweepOpts.law = options.law.kind === 'linear' ? SweepLaw.Linear : SweepLaw.SCurve;
@@ -3030,60 +3062,98 @@ class OcctWasmBRepKernel implements BRepKernel {
           sweepOpts,
         );
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        normalizeSweepError(error, 'Sweep operation failed');
       }
 
       let resultHandle = evo.result;
       temps.push(resultHandle);
 
-      if (!this.#occt.isValid(resultHandle)) {
-        const healed = this.#occt.healSolid(resultHandle, options.wireHealingToleranceMm);
-        temps.push(healed);
-        resultHandle = healed;
-      }
-      if (this.#occt.getVolume(resultHandle) < 0) {
-        const fixed = this.#occt.fixFaceOrientations(resultHandle);
-        temps.push(fixed);
-        resultHandle = fixed;
+      try {
+        if (!this.#occt.isValid(resultHandle)) {
+          const healed = this.#occt.healSolid(resultHandle, options.wireHealingToleranceMm);
+          temps.push(healed);
+          resultHandle = healed;
+        }
+        if (this.#occt.getVolume(resultHandle) < 0) {
+          const fixed = this.#occt.fixFaceOrientations(resultHandle);
+          temps.push(fixed);
+          resultHandle = fixed;
+        }
+        const outerVolume = this.#occt.getVolume(resultHandle);
+        if (!Number.isFinite(outerVolume) || outerVolume <= 0) {
+          throw new TopologyOperationError(
+            'INVALID_SOLID_OPERATION',
+            'Sweep produced a degenerate or zero-volume solid',
+          );
+        }
+      } catch (error: unknown) {
+        normalizeSweepError(error, 'Sweep solid post-processing failed');
       }
 
       // If the profile has holes, sweep each hole wire along the same spine and subtract.
       let evolution = convertEvolutionData(evo);
       if (profileRegion.holeLoops.length > 0) {
         const holeSolids: ShapeHandle[] = [];
-        for (const holeLoop of profileRegion.holeLoops) {
-          const holeWire = this.#buildWireFromLoop(
-            holeLoop,
-            profileFrame,
-            options.wireHealingToleranceMm,
-            temps,
-          );
-          const holeEvo = this.#occt.sweepWithHistory(
-            holeWire,
-            spineWire,
-            [],
-            EVOLUTION_HASH_UPPER_BOUND,
-            sweepOpts,
-          );
-          temps.push(holeEvo.result);
-          holeSolids.push(holeEvo.result);
-        }
         const outerSolid = resultHandle;
-        const cutEvo = this.#occt.booleanOp(BooleanOp.Cut, [outerSolid], holeSolids, {
-          fuzzyValue: options.wireHealingToleranceMm,
-          simplifyAngularTolerance: DEFAULT_BOOLEAN_SIMPLIFY_ANGULAR_TOL_RAD,
-          hashUpperBound: EVOLUTION_HASH_UPPER_BOUND,
-          inputFaceHashes: this.#occt.subShapeHashes(
-            outerSolid,
-            'face',
-            EVOLUTION_HASH_UPPER_BOUND,
-          ),
-        });
+        const simplifyAngularTolerance =
+          options.booleanSimplifyAngularTolRad ?? DEFAULT_BOOLEAN_SIMPLIFY_ANGULAR_TOL_RAD;
+        let cutEvo: EvolutionData;
+        try {
+          for (const holeLoop of profileRegion.holeLoops) {
+            const holeWire = this.#buildWireFromLoop(
+              holeLoop,
+              profileFrame,
+              options.wireHealingToleranceMm,
+              temps,
+            );
+            const holeEvo = this.#occt.sweepWithHistory(
+              holeWire,
+              spineWire,
+              [],
+              EVOLUTION_HASH_UPPER_BOUND,
+              sweepOpts,
+            );
+            let holeHandle = holeEvo.result;
+            temps.push(holeHandle);
+            if (!this.#occt.isValid(holeHandle)) {
+              const healedHole = this.#occt.healSolid(holeHandle, options.wireHealingToleranceMm);
+              temps.push(healedHole);
+              holeHandle = healedHole;
+            }
+            if (this.#occt.getVolume(holeHandle) < 0) {
+              const fixedHole = this.#occt.fixFaceOrientations(holeHandle);
+              temps.push(fixedHole);
+              holeHandle = fixedHole;
+            }
+            holeSolids.push(holeHandle);
+          }
+          cutEvo = this.#occt.booleanOp(BooleanOp.Cut, [outerSolid], holeSolids, {
+            fuzzyValue: options.wireHealingToleranceMm,
+            simplifyAngularTolerance,
+            hashUpperBound: EVOLUTION_HASH_UPPER_BOUND,
+            inputFaceHashes: this.#occt.subShapeHashes(
+              outerSolid,
+              'face',
+              EVOLUTION_HASH_UPPER_BOUND,
+            ),
+          });
+        } catch (error: unknown) {
+          normalizeSweepError(error, 'Holed sweep subtraction failed');
+        }
         temps.push(cutEvo.result);
         resultHandle = cutEvo.result;
+
+        try {
+          const cutVolume = this.#occt.getVolume(resultHandle);
+          if (!Number.isFinite(cutVolume) || cutVolume <= 0) {
+            throw new TopologyOperationError(
+              'INVALID_SOLID_OPERATION',
+              'Holed sweep subtraction produced a degenerate or empty solid',
+            );
+          }
+        } catch (error: unknown) {
+          normalizeSweepError(error, 'Holed sweep post-processing failed');
+        }
 
         // Remap outer sweep face positions through the hole-cut evolution.
         const outerToCut = new Map<number, number[]>();

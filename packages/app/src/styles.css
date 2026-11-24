@@ -254,8 +254,8 @@ select:focus-visible {
 
 /* Ribbon Deck */
 .ribbon-deck {
-  height: 68px;
-  padding: 6px 12px;
+  min-height: 76px;
+  padding: 5px 12px 3px;
   background: var(--bg-panel);
   display: flex;
   align-items: stretch;
@@ -269,9 +269,23 @@ select:focus-visible {
   gap: 14px;
   width: 100%;
   min-width: 0;
+  padding-bottom: 4px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
+}
+
+.ribbon-panel::-webkit-scrollbar {
+  height: 5px;
+}
+
+.ribbon-panel::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ribbon-panel::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 3px;
 }
 
 .ribbon-panel[hidden] {
@@ -350,6 +364,7 @@ select:focus-visible {
 .ribbon-action-label {
   font-size: 11px;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 /* Inspect Strip */
@@ -2293,4 +2308,128 @@ select:focus-visible {
 .timeline-rollback-end:disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+/* ==================== M3.1b CONSTRUCT, PATTERN, LOFT & SWEEP UI ==================== */
+.tree-datum-pickable {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.tree-datum-pickable:hover {
+  background: rgba(56, 189, 248, 0.26);
+}
+
+.pm-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pm-vec3-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pm-vec3-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pm-vec3-unit {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.pm-vec3-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.pm-vec3-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pm-vec3-axis {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+
+.pm-vec3-input {
+  padding: 0 5px;
+  min-width: 0;
+}
+
+.pm-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pm-section-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pm-section-idx {
+  width: 16px;
+  font-size: 10px;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.pm-section-icon-btn {
+  appearance: none;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pm-section-icon-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.pm-section-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.pm-add-btn {
+  appearance: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px dashed rgba(78, 161, 255, 0.55);
+  background: rgba(78, 161, 255, 0.08);
+  color: var(--accent-strong);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pm-add-btn:hover {
+  background: rgba(78, 161, 255, 0.18);
+  border-style: solid;
 }
