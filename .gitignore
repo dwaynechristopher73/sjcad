@@ -1,7 +1,7 @@
 node_modules/
 dist/
 packages/*/dist/
-coverage/
+/coverage/
 packages/*/coverage/
 .stryker-tmp/
 packages/kernel/.stryker-tmp/

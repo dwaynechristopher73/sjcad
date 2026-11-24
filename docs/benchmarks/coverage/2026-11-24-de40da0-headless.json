@@ -1,0 +1,760 @@
+{
+  "schemaVersion": "1.0.0",
+  "date": "2026-11-24",
+  "commit": "de40da0",
+  "hostClass": "desktop",
+  "nodeVersion": "v26.13.1",
+  "vitestVersion": "4.1.12",
+  "provider": "v8",
+  "preHardeningCommit": "bee0cd2",
+  "preHardeningTotal": {
+    "lines": {
+      "total": 6581,
+      "covered": 5575,
+      "skipped": 0,
+      "pct": 84.71
+    },
+    "statements": {
+      "total": 6888,
+      "covered": 5844,
+      "skipped": 0,
+      "pct": 84.84
+    },
+    "functions": {
+      "total": 513,
+      "covered": 498,
+      "skipped": 0,
+      "pct": 97.08
+    },
+    "branches": {
+      "total": 4054,
+      "covered": 2898,
+      "skipped": 0,
+      "pct": 71.48
+    }
+  },
+  "total": {
+    "lines": {
+      "total": 6581,
+      "covered": 5853,
+      "skipped": 0,
+      "pct": 88.94
+    },
+    "statements": {
+      "total": 6888,
+      "covered": 6126,
+      "skipped": 0,
+      "pct": 88.94
+    },
+    "functions": {
+      "total": 513,
+      "covered": 504,
+      "skipped": 0,
+      "pct": 98.25
+    },
+    "branches": {
+      "total": 4054,
+      "covered": 3279,
+      "skipped": 0,
+      "pct": 80.88
+    }
+  },
+  "packages": {
+    "@sjcad/kernel": {
+      "path": "packages/kernel",
+      "total": {
+        "lines": {
+          "total": 6571,
+          "covered": 5843,
+          "skipped": 0,
+          "pct": 88.92
+        },
+        "statements": {
+          "total": 6878,
+          "covered": 6116,
+          "skipped": 0,
+          "pct": 88.92
+        },
+        "functions": {
+          "total": 508,
+          "covered": 499,
+          "skipped": 0,
+          "pct": 98.23
+        },
+        "branches": {
+          "total": 4049,
+          "covered": 3274,
+          "skipped": 0,
+          "pct": 80.86
+        }
+      }
+    },
+    "@sjcad/interchange": {
+      "path": "packages/interchange",
+      "total": {
+        "lines": {
+          "total": 2,
+          "covered": 2,
+          "skipped": 0,
+          "pct": 100
+        },
+        "statements": {
+          "total": 2,
+          "covered": 2,
+          "skipped": 0,
+          "pct": 100
+        },
+        "functions": {
+          "total": 1,
+          "covered": 1,
+          "skipped": 0,
+          "pct": 100
+        },
+        "branches": {
+          "total": 1,
+          "covered": 1,
+          "skipped": 0,
+          "pct": 100
+        }
+      }
+    },
+    "@sjcad/leather": {
+      "path": "packages/leather",
+      "total": {
+        "lines": {
+          "total": 2,
+          "covered": 2,
+          "skipped": 0,
+          "pct": 100
+        },
+        "statements": {
+          "total": 2,
+          "covered": 2,
+          "skipped": 0,
+          "pct": 100
+        },
+        "functions": {
+          "total": 1,
+          "covered": 1,
+          "skipped": 0,
+          "pct": 100
+        },
+        "branches": {
+          "total": 1,
+          "covered": 1,
+          "skipped": 0,
+          "pct": 100
+        }
+      }
+    },
+    "@sjcad/horology": {
+      "path": "packages/horology",
+      "total": {
+        "lines": {
+          "total": 2,
+          "covered": 2,
+          "skipped": 0,
+          "pct": 100
+        },
+        "statements": {
+          "total": 2,
+          "covered": 2,
+          "skipped": 0,
+          "pct": 100
+        },
+        "functions": {
+          "total": 1,
+          "covered": 1,
+          "skipped": 0,
+          "pct": 100
+        },
+        "branches": {
+          "total": 1,
+          "covered": 1,
+          "skipped": 0,
+          "pct": 100
+        }
+      }
+    },
+    "@sjcad/assembly": {
+      "path": "packages/assembly",
+      "total": {
+        "lines": {
+          "total": 2,
+          "covered": 2,
+          "skipped": 0,
+          "pct": 100
+        },
+        "statements": {
+          "total": 2,
+          "covered": 2,
+          "skipped": 0,
+          "pct": 100
+        },
+        "functions": {
+          "total": 1,
+          "covered": 1,
+          "skipped": 0,
+          "pct": 100
+        },
+        "branches": {
+          "total": 1,
+          "covered": 1,
+          "skipped": 0,
+          "pct": 100
+        }
+      }
+    },
+    "@sjcad/cam": {
+      "path": "packages/cam",
+      "total": {
+        "lines": {
+          "total": 2,
+          "covered": 2,
+          "skipped": 0,
+          "pct": 100
+        },
+        "statements": {
+          "total": 2,
+          "covered": 2,
+          "skipped": 0,
+          "pct": 100
+        },
+        "functions": {
+          "total": 1,
+          "covered": 1,
+          "skipped": 0,
+          "pct": 100
+        },
+        "branches": {
+          "total": 1,
+          "covered": 1,
+          "skipped": 0,
+          "pct": 100
+        }
+      }
+    }
+  },
+  "kernelFiles": {
+    "packages/kernel/src/adapter/occt-wasm-kernel.ts": {
+      "lines": {
+        "total": 1659,
+        "covered": 1350,
+        "skipped": 0,
+        "pct": 81.37
+      },
+      "statements": {
+        "total": 1703,
+        "covered": 1393,
+        "skipped": 0,
+        "pct": 81.8
+      },
+      "functions": {
+        "total": 129,
+        "covered": 123,
+        "skipped": 0,
+        "pct": 95.35
+      },
+      "branches": {
+        "total": 940,
+        "covered": 602,
+        "skipped": 0,
+        "pct": 64.04
+      }
+    },
+    "packages/kernel/src/bench/metric-registry.ts": {
+      "lines": {
+        "total": 34,
+        "covered": 34,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 36,
+        "covered": 36,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 9,
+        "covered": 9,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 12,
+        "covered": 11,
+        "skipped": 0,
+        "pct": 91.67
+      }
+    },
+    "packages/kernel/src/bench/regression.ts": {
+      "lines": {
+        "total": 65,
+        "covered": 55,
+        "skipped": 0,
+        "pct": 84.62
+      },
+      "statements": {
+        "total": 65,
+        "covered": 55,
+        "skipped": 0,
+        "pct": 84.62
+      },
+      "functions": {
+        "total": 4,
+        "covered": 4,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 69,
+        "covered": 50,
+        "skipped": 0,
+        "pct": 72.46
+      }
+    },
+    "packages/kernel/src/bench/report-schema.ts": {
+      "lines": {
+        "total": 73,
+        "covered": 65,
+        "skipped": 0,
+        "pct": 89.04
+      },
+      "statements": {
+        "total": 74,
+        "covered": 66,
+        "skipped": 0,
+        "pct": 89.19
+      },
+      "functions": {
+        "total": 6,
+        "covered": 6,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 50,
+        "covered": 40,
+        "skipped": 0,
+        "pct": 80
+      }
+    },
+    "packages/kernel/src/bench/scorecard.ts": {
+      "lines": {
+        "total": 99,
+        "covered": 93,
+        "skipped": 0,
+        "pct": 93.94
+      },
+      "statements": {
+        "total": 100,
+        "covered": 94,
+        "skipped": 0,
+        "pct": 94
+      },
+      "functions": {
+        "total": 6,
+        "covered": 6,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 63,
+        "covered": 37,
+        "skipped": 0,
+        "pct": 58.73
+      }
+    },
+    "packages/kernel/src/datum/datum-geometry.ts": {
+      "lines": {
+        "total": 84,
+        "covered": 84,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 84,
+        "covered": 84,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 16,
+        "covered": 16,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 33,
+        "covered": 33,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "packages/kernel/src/document/document-persistence.ts": {
+      "lines": {
+        "total": 396,
+        "covered": 396,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 397,
+        "covered": 397,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 21,
+        "covered": 21,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 425,
+        "covered": 420,
+        "skipped": 0,
+        "pct": 98.82
+      }
+    },
+    "packages/kernel/src/document/document-session.ts": {
+      "lines": {
+        "total": 1176,
+        "covered": 1044,
+        "skipped": 0,
+        "pct": 88.78
+      },
+      "statements": {
+        "total": 1193,
+        "covered": 1060,
+        "skipped": 0,
+        "pct": 88.85
+      },
+      "functions": {
+        "total": 80,
+        "covered": 79,
+        "skipped": 0,
+        "pct": 98.75
+      },
+      "branches": {
+        "total": 727,
+        "covered": 625,
+        "skipped": 0,
+        "pct": 85.97
+      }
+    },
+    "packages/kernel/src/document/feature-registry.ts": {
+      "lines": {
+        "total": 65,
+        "covered": 65,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 66,
+        "covered": 66,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 17,
+        "covered": 17,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 48,
+        "covered": 47,
+        "skipped": 0,
+        "pct": 97.92
+      }
+    },
+    "packages/kernel/src/document/feature-schema.ts": {
+      "lines": {
+        "total": 341,
+        "covered": 269,
+        "skipped": 0,
+        "pct": 78.89
+      },
+      "statements": {
+        "total": 348,
+        "covered": 276,
+        "skipped": 0,
+        "pct": 79.31
+      },
+      "functions": {
+        "total": 42,
+        "covered": 42,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 455,
+        "covered": 367,
+        "skipped": 0,
+        "pct": 80.66
+      }
+    },
+    "packages/kernel/src/index.ts": {
+      "lines": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "packages/kernel/src/port/brep-kernel.ts": {
+      "lines": {
+        "total": 32,
+        "covered": 29,
+        "skipped": 0,
+        "pct": 90.63
+      },
+      "statements": {
+        "total": 32,
+        "covered": 29,
+        "skipped": 0,
+        "pct": 90.63
+      },
+      "functions": {
+        "total": 8,
+        "covered": 8,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 27,
+        "covered": 24,
+        "skipped": 0,
+        "pct": 88.89
+      }
+    },
+    "packages/kernel/src/precision/precision-profile.ts": {
+      "lines": {
+        "total": 34,
+        "covered": 34,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 34,
+        "covered": 34,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 8,
+        "covered": 8,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 28,
+        "covered": 28,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "packages/kernel/src/sketch/profile-extractor.ts": {
+      "lines": {
+        "total": 562,
+        "covered": 522,
+        "skipped": 0,
+        "pct": 92.88
+      },
+      "statements": {
+        "total": 629,
+        "covered": 574,
+        "skipped": 0,
+        "pct": 91.26
+      },
+      "functions": {
+        "total": 37,
+        "covered": 36,
+        "skipped": 0,
+        "pct": 97.3
+      },
+      "branches": {
+        "total": 349,
+        "covered": 292,
+        "skipped": 0,
+        "pct": 83.67
+      }
+    },
+    "packages/kernel/src/sketch/sketch-schema.ts": {
+      "lines": {
+        "total": 31,
+        "covered": 27,
+        "skipped": 0,
+        "pct": 87.1
+      },
+      "statements": {
+        "total": 31,
+        "covered": 27,
+        "skipped": 0,
+        "pct": 87.1
+      },
+      "functions": {
+        "total": 3,
+        "covered": 3,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 28,
+        "covered": 24,
+        "skipped": 0,
+        "pct": 85.71
+      }
+    },
+    "packages/kernel/src/sketch/solver/constraints.ts": {
+      "lines": {
+        "total": 680,
+        "covered": 622,
+        "skipped": 0,
+        "pct": 91.47
+      },
+      "statements": {
+        "total": 694,
+        "covered": 636,
+        "skipped": 0,
+        "pct": 91.64
+      },
+      "functions": {
+        "total": 54,
+        "covered": 54,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 245,
+        "covered": 195,
+        "skipped": 0,
+        "pct": 79.59
+      }
+    },
+    "packages/kernel/src/sketch/solver/dogleg-solver.ts": {
+      "lines": {
+        "total": 591,
+        "covered": 551,
+        "skipped": 0,
+        "pct": 93.23
+      },
+      "statements": {
+        "total": 669,
+        "covered": 622,
+        "skipped": 0,
+        "pct": 92.97
+      },
+      "functions": {
+        "total": 22,
+        "covered": 22,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 181,
+        "covered": 140,
+        "skipped": 0,
+        "pct": 77.35
+      }
+    },
+    "packages/kernel/src/sketch/solver/linear-algebra.ts": {
+      "lines": {
+        "total": 282,
+        "covered": 237,
+        "skipped": 0,
+        "pct": 84.04
+      },
+      "statements": {
+        "total": 339,
+        "covered": 284,
+        "skipped": 0,
+        "pct": 83.78
+      },
+      "functions": {
+        "total": 7,
+        "covered": 6,
+        "skipped": 0,
+        "pct": 85.71
+      },
+      "branches": {
+        "total": 67,
+        "covered": 46,
+        "skipped": 0,
+        "pct": 68.66
+      }
+    },
+    "packages/kernel/src/sketch/solver/sketch-solver.ts": {
+      "lines": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "packages/kernel/src/topology/topology-naming.ts": {
+      "lines": {
+        "total": 367,
+        "covered": 366,
+        "skipped": 0,
+        "pct": 99.73
+      },
+      "statements": {
+        "total": 384,
+        "covered": 383,
+        "skipped": 0,
+        "pct": 99.74
+      },
+      "functions": {
+        "total": 39,
+        "covered": 39,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 302,
+        "covered": 293,
+        "skipped": 0,
+        "pct": 97.02
+      }
+    }
+  }
+}
