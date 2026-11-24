@@ -19,7 +19,7 @@ Based on the repository context and ADR `013` §6 above, add committed numbered 
 
 ## Exact Scope & File Plan
 ### Committed Scripts, Goldens & Reports (`docs/handson/` & `packages/app/handson/scripts/`)
-All scripts MUST use real mouse/pointer & keyboard events in headed desktop Chromium with **zero `window.__*` test hooks** and **zero synthetic RPC calls**:
+All scripts MUST use real mouse/pointer & keyboard events via the harness's smooth pointer travel (`steps: 12`), live terminal/`document.title` step narration, and per-step live PNG / `--trace` capture in headed desktop Chromium (`BypassSandbox: true` on Wayland when agent-invoked) with **zero `window.__*` test hooks** and **zero synthetic RPC calls**:
 1. `docs/handson/scripts/03-dressing-m3-1c1.md` + `packages/app/handson/scripts/03-dressing-m3-1c1.handson.ts` (NEW — 4–5 visual checkpoints):
    - Create base box -> open `SOLID → MODIFY → Fillet` -> pick visible 3D edge with real mouse click -> commit Fillet -> apply `Chamfer` -> apply `Shell` (pick top face visually) -> `Boolean` subtract/join + `Undo`/`Redo`.
 2. `docs/handson/scripts/04-persistence-timeline.md` + `packages/app/handson/scripts/04-persistence-timeline.handson.ts` (NEW — 4–5 visual checkpoints):
