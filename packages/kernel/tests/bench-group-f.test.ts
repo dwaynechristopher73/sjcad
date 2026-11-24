@@ -154,9 +154,9 @@ function hashSessionEvaluation(
       hash.update(
         JSON.stringify({
           frame: feat.frame,
-          status: feat.solveResult.status,
-          dof: feat.solveResult.dof,
-          entities: feat.solveResult.entities,
+          status: feat.solveResult?.status ?? null,
+          dof: feat.solveResult?.dof ?? null,
+          entities: feat.solveResult?.entities ?? null,
           profiles: feat.profiles.map((p) => ({
             id: p.id,
             depth: p.depth,
@@ -540,6 +540,7 @@ describe('Group F — Persistent Naming, Undo/Redo Determinism & Cache Equivalen
           const bossTopMatches =
             bossFeat !== undefined &&
             bossFeat.kind === 'extrude' &&
+            bossFeat.boundingBox !== null &&
             Math.abs(bossFeat.boundingBox.max[2] - (curD + bossH)) <= 1e-3;
 
           if (boundToIntendedEdge && volMatches && bossTopMatches) {

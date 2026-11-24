@@ -1,0 +1,1187 @@
+import { isPrecisionProfileId } from '../precision/precision-profile.js';
+import {
+  CURRENT_DOCUMENT_SCHEMA_VERSION,
+  normalizeBooleanParams,
+  normalizeBoxParams,
+  normalizeChamferParams,
+  normalizeCircularPatternParams,
+  normalizeCylinderParams,
+  normalizeDatumAxisParams,
+  normalizeDatumPlaneParams,
+  normalizeExtrudeParams,
+  normalizeFilletParams,
+  normalizeLinearPatternParams,
+  normalizeLoftParams,
+  normalizeMirrorParams,
+  normalizeRevolveParams,
+  normalizeShellParams,
+  normalizeSketchParams,
+  normalizeSphereParams,
+  normalizeSweepParams,
+  type BooleanFeatureParams,
+  type ChamferFeatureParams,
+  type CircularPatternFeatureParams,
+  type DatumAxisFeatureParams,
+  type DatumPlaneFeatureParams,
+  type DocumentState,
+  type ExtrudeFeatureParams,
+  type FeatureKind,
+  type FeatureNode,
+  type FilletFeatureParams,
+  type KindSequenceCounters,
+  type LinearPatternFeatureParams,
+  type LoftFeatureParams,
+  type MirrorFeatureParams,
+  type RevolveFeatureParams,
+  type ShellFeatureParams,
+  type SketchFeatureParams,
+  type SweepFeatureParams,
+} from './feature-schema.js';
+import type { BoxParams, CylinderParams, SphereParams } from '../port/brep-kernel.js';
+
+/** Canonical versioned serialization envelope for `.sjcad.json` files (zero volatile timestamps). */
+export interface SerializedDocumentEnvelope {
+  readonly format: 'sjcad-document';
+  readonly schemaVersion: number;
+  readonly document: DocumentState;
+}
+
+/** Structured error codes for document parsing, validation, and schema migration failures. */
+export type DocumentMigrationErrorCode =
+  | 'INVALID_JSON'
+  | 'INVALID_SCHEMA'
+  | 'UNSUPPORTED_FUTURE_VERSION'
+  | 'MIGRATION_FAILED';
+
+/** Options for constructing a DocumentMigrationError. */
+export interface DocumentMigrationErrorOptions {
+  readonly sourceVersion?: number | undefined;
+  readonly targetVersion?: number | undefined;
+  readonly cause?: unknown;
+}
+
+/** Structured error raised when deserializing, validating, or migrating a persisted SJ Cad file. */
+export class DocumentMigrationError extends Error {
+  readonly code: DocumentMigrationErrorCode;
+  readonly sourceVersion?: number | undefined;
+  readonly targetVersion?: number | undefined;
+
+  constructor(
+    code: DocumentMigrationErrorCode,
+    message: string,
+    options?: DocumentMigrationErrorOptions,
+  ) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = 'DocumentMigrationError';
+    this.code = code;
+    this.sourceVersion = options?.sourceVersion;
+    this.targetVersion = options?.targetVersion;
+  }
+}
+
+/** Pure forward migration step upgrading a serialized document record from version `v` to `v + 1`. */
+export type DocumentMigrator = (
+  payload: Record<string, unknown>,
+) => Record<string, unknown>;
+
+const ALL_FEATURE_KINDS: readonly FeatureKind[] = [
+  'box',
+  'cylinder',
+  'sphere',
+  'sketch',
+  'extrude',
+  'revolve',
+  'fillet',
+  'chamfer',
+  'shell',
+  'boolean',
+  'datumPlane',
+  'datumAxis',
+  'mirror',
+  'linearPattern',
+  'circularPattern',
+  'loft',
+  'sweep',
+];
+
+const FEATURE_KIND_SET = new Set<string>(ALL_FEATURE_KINDS);
+const ORIGIN_PLANES = new Set<string>(['XY', 'XZ', 'YZ']);
+const BOOLEAN_OPERATIONS = new Set<string>(['new', 'join', 'cut', 'intersect']);
+const STANDALONE_BOOLEAN_OPS = new Set<string>(['union', 'subtract', 'intersect']);
+const EXTRUDE_BLIND_DIRS = new Set<string>(['normal', 'reverse']);
+const EXTRUDE_THROUGH_DIRS = new Set<string>(['normal', 'reverse', 'both']);
+const REVOLVE_DIRS = new Set<string>(['positive', 'negative', 'symmetric']);
+const SHELL_DIRS = new Set<string>(['inward', 'outward']);
+const SHELL_JOIN_TYPES = new Set<string>(['arc', 'intersection']);
+const MIRROR_OPS = new Set<string>(['new', 'join']);
+const PATTERN_MODES = new Set<string>(['bodies', 'fuse']);
+const SWEEP_MODES = new Set<string>(['fixed', 'frenet', 'fixedUp', 'parallel']);
+const SWEEP_TRANSITIONS = new Set<string>(['transformed', 'rightCorner', 'roundCorner']);
+const SWEEP_LAW_KINDS = new Set<string>(['none', 'linear', 'sCurve']);
+const SKETCH_ENTITY_KINDS = new Set<string>(['point', 'line', 'circle', 'arc']);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function isPositiveInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+}
+
+function assertPlaneRefShape(plane: unknown, context: string): void {
+  if (!isPlainRecord(plane)) {
+    throw new RangeError(`${context} plane reference must be an object`);
+  }
+  const kind = plane['kind'];
+  if (kind === 'origin') {
+    if (typeof plane['plane'] !== 'string' || !ORIGIN_PLANES.has(plane['plane'])) {
+      throw new RangeError(`${context} origin plane must be one of XY, XZ, YZ`);
+    }
+    return;
+  }
+  if (kind === 'datumPlane') {
+    if (typeof plane['datumFeatureId'] !== 'string') {
+      throw new RangeError(`${context} datumPlane reference requires string datumFeatureId`);
+    }
+    return;
+  }
+  if (kind === 'planarFace') {
+    if (typeof plane['sourceFeatureId'] !== 'string' || !isPlainRecord(plane['face'])) {
+      throw new RangeError(`${context} planarFace reference requires sourceFeatureId and face`);
+    }
+    return;
+  }
+  throw new RangeError(`${context} has invalid plane reference kind "${String(kind)}"`);
+}
+
+function assertVec3Array(value: unknown, label: string): void {
+  if (!Array.isArray(value) || value.length !== 3) {
+    throw new RangeError(`${label} must be a 3-element coordinate tuple`);
+  }
+}
+
+function assertVec2Array(value: unknown, label: string): void {
+  if (!Array.isArray(value) || value.length !== 2) {
+    throw new RangeError(`${label} must be a 2-element coordinate tuple`);
+  }
+}
+
+function assertStringArrayIfDefined(value: unknown, label: string): void {
+  if (value === undefined) {
+    return;
+  }
+  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+    throw new RangeError(`${label} must be an array of strings`);
+  }
+}
+
+function assertFeatureParamsRuntimeShape(kind: FeatureKind, params: Record<string, unknown>, id: string): void {
+  switch (kind) {
+    case 'box':
+    case 'cylinder':
+    case 'sphere':
+      if (params['origin'] !== undefined) {
+        assertVec3Array(params['origin'], `Feature "${id}" origin`);
+      }
+      return;
+
+    case 'sketch': {
+      assertPlaneRefShape(params['plane'], `Sketch "${id}"`);
+      if (!Array.isArray(params['entities']) || !Array.isArray(params['constraints'])) {
+        throw new RangeError(`Sketch "${id}" requires entities and constraints arrays`);
+      }
+      for (const ent of params['entities']) {
+        if (
+          !isPlainRecord(ent) ||
+          typeof ent['id'] !== 'string' ||
+          typeof ent['kind'] !== 'string' ||
+          !SKETCH_ENTITY_KINDS.has(ent['kind']) ||
+          typeof ent['construction'] !== 'boolean'
+        ) {
+          throw new RangeError(`Sketch "${id}" contains an invalid sketch entity`);
+        }
+      }
+      for (const con of params['constraints']) {
+        if (
+          !isPlainRecord(con) ||
+          typeof con['id'] !== 'string' ||
+          typeof con['kind'] !== 'string'
+        ) {
+          throw new RangeError(`Sketch "${id}" contains an invalid sketch constraint`);
+        }
+      }
+      return;
+    }
+
+    case 'extrude': {
+      if (typeof params['sketchFeatureId'] !== 'string') {
+        throw new RangeError(`Extrude "${id}" requires string sketchFeatureId`);
+      }
+      if (typeof params['operation'] !== 'string' || !BOOLEAN_OPERATIONS.has(params['operation'])) {
+        throw new RangeError(`Extrude "${id}" has invalid boolean operation`);
+      }
+      const extent = params['extent'];
+      if (!isPlainRecord(extent) || typeof extent['kind'] !== 'string') {
+        throw new RangeError(`Extrude "${id}" requires an extent object`);
+      }
+      if (extent['kind'] === 'blind') {
+        if (
+          typeof extent['direction'] !== 'string' ||
+          !EXTRUDE_BLIND_DIRS.has(extent['direction'])
+        ) {
+          throw new RangeError(`Extrude "${id}" blind extent has invalid direction`);
+        }
+      } else if (extent['kind'] === 'through') {
+        if (
+          typeof extent['direction'] !== 'string' ||
+          !EXTRUDE_THROUGH_DIRS.has(extent['direction'])
+        ) {
+          throw new RangeError(`Extrude "${id}" through extent has invalid direction`);
+        }
+      } else if (extent['kind'] !== 'symmetric') {
+        throw new RangeError(`Extrude "${id}" has invalid extent kind "${String(extent['kind'])}"`);
+      }
+      assertStringArrayIfDefined(params['profileIds'], `Extrude "${id}" profileIds`);
+      assertStringArrayIfDefined(params['targetFeatureIds'], `Extrude "${id}" targetFeatureIds`);
+      return;
+    }
+
+    case 'revolve': {
+      if (typeof params['sketchFeatureId'] !== 'string') {
+        throw new RangeError(`Revolve "${id}" requires string sketchFeatureId`);
+      }
+      if (typeof params['operation'] !== 'string' || !BOOLEAN_OPERATIONS.has(params['operation'])) {
+        throw new RangeError(`Revolve "${id}" has invalid boolean operation`);
+      }
+      if (typeof params['direction'] !== 'string' || !REVOLVE_DIRS.has(params['direction'])) {
+        throw new RangeError(`Revolve "${id}" has invalid direction`);
+      }
+      const axis = params['axis'];
+      if (!isPlainRecord(axis) || typeof axis['kind'] !== 'string') {
+        throw new RangeError(`Revolve "${id}" requires an axis object`);
+      }
+      if (axis['kind'] === 'sketchLine') {
+        if (typeof axis['entityId'] !== 'string') {
+          throw new RangeError(`Revolve "${id}" sketchLine axis requires string entityId`);
+        }
+      } else if (axis['kind'] === 'datumAxis') {
+        if (typeof axis['datumFeatureId'] !== 'string') {
+          throw new RangeError(`Revolve "${id}" datumAxis requires string datumFeatureId`);
+        }
+      } else if (axis['kind'] === 'explicit2D') {
+        assertVec2Array(axis['point'], `Revolve "${id}" axis.point`);
+        assertVec2Array(axis['direction'], `Revolve "${id}" axis.direction`);
+      } else {
+        throw new RangeError(`Revolve "${id}" has invalid axis kind "${String(axis['kind'])}"`);
+      }
+      assertStringArrayIfDefined(params['profileIds'], `Revolve "${id}" profileIds`);
+      assertStringArrayIfDefined(params['targetFeatureIds'], `Revolve "${id}" targetFeatureIds`);
+      return;
+    }
+
+    case 'fillet': {
+      if (typeof params['targetFeatureId'] !== 'string' || !Array.isArray(params['edges'])) {
+        throw new RangeError(`Fillet "${id}" requires targetFeatureId and edges array`);
+      }
+      if (params['perEdgeRadii'] !== undefined && !Array.isArray(params['perEdgeRadii'])) {
+        throw new RangeError(`Fillet "${id}" perEdgeRadii must be an array`);
+      }
+      return;
+    }
+
+    case 'chamfer': {
+      if (typeof params['targetFeatureId'] !== 'string' || !Array.isArray(params['edges'])) {
+        throw new RangeError(`Chamfer "${id}" requires targetFeatureId and edges array`);
+      }
+      const mode = params['mode'];
+      if (
+        !isPlainRecord(mode) ||
+        (mode['kind'] !== 'symmetric' &&
+          mode['kind'] !== 'twoDistance' &&
+          mode['kind'] !== 'distanceAngle')
+      ) {
+        throw new RangeError(`Chamfer "${id}" has invalid chamfer mode`);
+      }
+      return;
+    }
+
+    case 'shell': {
+      if (
+        typeof params['targetFeatureId'] !== 'string' ||
+        !Array.isArray(params['facesToRemove'])
+      ) {
+        throw new RangeError(`Shell "${id}" requires targetFeatureId and facesToRemove array`);
+      }
+      if (typeof params['direction'] !== 'string' || !SHELL_DIRS.has(params['direction'])) {
+        throw new RangeError(`Shell "${id}" has invalid direction`);
+      }
+      if (
+        params['joinType'] !== undefined &&
+        (typeof params['joinType'] !== 'string' || !SHELL_JOIN_TYPES.has(params['joinType']))
+      ) {
+        throw new RangeError(`Shell "${id}" has invalid joinType`);
+      }
+      return;
+    }
+
+    case 'boolean': {
+      if (
+        typeof params['operation'] !== 'string' ||
+        !STANDALONE_BOOLEAN_OPS.has(params['operation'])
+      ) {
+        throw new RangeError(`Boolean "${id}" has invalid operation`);
+      }
+      if (typeof params['baseFeatureId'] !== 'string') {
+        throw new RangeError(`Boolean "${id}" requires string baseFeatureId`);
+      }
+      if (
+        !Array.isArray(params['toolFeatureIds']) ||
+        params['toolFeatureIds'].some((t) => typeof t !== 'string')
+      ) {
+        throw new RangeError(`Boolean "${id}" requires string[] toolFeatureIds`);
+      }
+      return;
+    }
+
+    case 'datumPlane': {
+      const def = params['definition'];
+      if (!isPlainRecord(def) || typeof def['kind'] !== 'string') {
+        throw new RangeError(`DatumPlane "${id}" requires a definition object`);
+      }
+      if (def['kind'] === 'offsetFromPlane') {
+        assertPlaneRefShape(def['basePlane'], `DatumPlane "${id}"`);
+      } else if (def['kind'] === 'throughThreePoints') {
+        assertVec3Array(def['p1'], `DatumPlane "${id}" p1`);
+        assertVec3Array(def['p2'], `DatumPlane "${id}" p2`);
+        assertVec3Array(def['p3'], `DatumPlane "${id}" p3`);
+      } else if (def['kind'] === 'normalToEdgeAtParam') {
+        if (typeof def['sourceFeatureId'] !== 'string' || !isPlainRecord(def['edge'])) {
+          throw new RangeError(`DatumPlane "${id}" normalToEdgeAtParam requires sourceFeatureId and edge`);
+        }
+      } else if (def['kind'] === 'midPlane') {
+        assertPlaneRefShape(def['planeA'], `DatumPlane "${id}" planeA`);
+        assertPlaneRefShape(def['planeB'], `DatumPlane "${id}" planeB`);
+      } else {
+        throw new RangeError(`DatumPlane "${id}" has invalid definition kind "${String(def['kind'])}"`);
+      }
+      return;
+    }
+
+    case 'datumAxis': {
+      const def = params['definition'];
+      if (!isPlainRecord(def) || typeof def['kind'] !== 'string') {
+        throw new RangeError(`DatumAxis "${id}" requires a definition object`);
+      }
+      if (def['kind'] === 'twoPoints') {
+        assertVec3Array(def['start'], `DatumAxis "${id}" start`);
+        assertVec3Array(def['end'], `DatumAxis "${id}" end`);
+      } else if (def['kind'] === 'cylinderFaceAxis') {
+        if (typeof def['sourceFeatureId'] !== 'string' || !isPlainRecord(def['face'])) {
+          throw new RangeError(`DatumAxis "${id}" cylinderFaceAxis requires sourceFeatureId and face`);
+        }
+      } else if (def['kind'] === 'planeIntersection') {
+        assertPlaneRefShape(def['planeA'], `DatumAxis "${id}" planeA`);
+        assertPlaneRefShape(def['planeB'], `DatumAxis "${id}" planeB`);
+      } else {
+        throw new RangeError(`DatumAxis "${id}" has invalid definition kind "${String(def['kind'])}"`);
+      }
+      return;
+    }
+
+    case 'mirror': {
+      if (typeof params['targetFeatureId'] !== 'string') {
+        throw new RangeError(`Mirror "${id}" requires string targetFeatureId`);
+      }
+      assertPlaneRefShape(params['plane'], `Mirror "${id}"`);
+      if (
+        params['operation'] !== undefined &&
+        (typeof params['operation'] !== 'string' || !MIRROR_OPS.has(params['operation']))
+      ) {
+        throw new RangeError(`Mirror "${id}" has invalid operation`);
+      }
+      return;
+    }
+
+    case 'linearPattern': {
+      if (typeof params['targetFeatureId'] !== 'string') {
+        throw new RangeError(`LinearPattern "${id}" requires string targetFeatureId`);
+      }
+      assertVec3Array(params['direction1'], `LinearPattern "${id}" direction1`);
+      if (params['direction2'] !== undefined) {
+        assertVec3Array(params['direction2'], `LinearPattern "${id}" direction2`);
+      }
+      if (typeof params['mode'] !== 'string' || !PATTERN_MODES.has(params['mode'])) {
+        throw new RangeError(`LinearPattern "${id}" has invalid mode`);
+      }
+      return;
+    }
+
+    case 'circularPattern': {
+      if (typeof params['targetFeatureId'] !== 'string') {
+        throw new RangeError(`CircularPattern "${id}" requires string targetFeatureId`);
+      }
+      if (typeof params['mode'] !== 'string' || !PATTERN_MODES.has(params['mode'])) {
+        throw new RangeError(`CircularPattern "${id}" has invalid mode`);
+      }
+      const axis = params['axis'];
+      if (!isPlainRecord(axis) || typeof axis['kind'] !== 'string') {
+        throw new RangeError(`CircularPattern "${id}" requires an axis object`);
+      }
+      if (axis['kind'] === 'datumAxis') {
+        if (typeof axis['datumFeatureId'] !== 'string') {
+          throw new RangeError(`CircularPattern "${id}" datumAxis requires string datumFeatureId`);
+        }
+      } else if (axis['kind'] === 'explicit3D') {
+        assertVec3Array(axis['origin'], `CircularPattern "${id}" axis.origin`);
+        assertVec3Array(axis['direction'], `CircularPattern "${id}" axis.direction`);
+      } else {
+        throw new RangeError(`CircularPattern "${id}" has invalid axis kind`);
+      }
+      const spacing = params['spacing'];
+      if (
+        !isPlainRecord(spacing) ||
+        (spacing['kind'] !== 'equalFullCircle' &&
+          spacing['kind'] !== 'totalSpan' &&
+          spacing['kind'] !== 'stepAngle')
+      ) {
+        throw new RangeError(`CircularPattern "${id}" has invalid spacing`);
+      }
+      return;
+    }
+
+    case 'loft': {
+      if (!Array.isArray(params['sections'])) {
+        throw new RangeError(`Loft "${id}" requires sections array`);
+      }
+      for (const sec of params['sections']) {
+        if (!isPlainRecord(sec) || typeof sec['sketchFeatureId'] !== 'string') {
+          throw new RangeError(`Loft "${id}" contains an invalid section reference`);
+        }
+      }
+      if (params['startVertex'] !== undefined) {
+        assertVec3Array(params['startVertex'], `Loft "${id}" startVertex`);
+      }
+      if (params['endVertex'] !== undefined) {
+        assertVec3Array(params['endVertex'], `Loft "${id}" endVertex`);
+      }
+      if (
+        params['operation'] !== undefined &&
+        (typeof params['operation'] !== 'string' || !BOOLEAN_OPERATIONS.has(params['operation']))
+      ) {
+        throw new RangeError(`Loft "${id}" has invalid boolean operation`);
+      }
+      assertStringArrayIfDefined(params['targetFeatureIds'], `Loft "${id}" targetFeatureIds`);
+      return;
+    }
+
+    case 'sweep': {
+      if (typeof params['profileSketchFeatureId'] !== 'string') {
+        throw new RangeError(`Sweep "${id}" requires string profileSketchFeatureId`);
+      }
+      const spine = params['spine'];
+      if (!isPlainRecord(spine) || typeof spine['kind'] !== 'string') {
+        throw new RangeError(`Sweep "${id}" requires a spine object`);
+      }
+      if (spine['kind'] === 'sketchEntities') {
+        if (typeof spine['sketchFeatureId'] !== 'string') {
+          throw new RangeError(`Sweep "${id}" sketchEntities spine requires string sketchFeatureId`);
+        }
+        assertStringArrayIfDefined(spine['entityIds'], `Sweep "${id}" spine.entityIds`);
+      } else if (spine['kind'] === 'solidEdges') {
+        if (typeof spine['sourceFeatureId'] !== 'string' || !Array.isArray(spine['edges'])) {
+          throw new RangeError(`Sweep "${id}" solidEdges spine requires sourceFeatureId and edges`);
+        }
+      } else {
+        throw new RangeError(`Sweep "${id}" has invalid spine kind`);
+      }
+      if (
+        params['mode'] !== undefined &&
+        (typeof params['mode'] !== 'string' || !SWEEP_MODES.has(params['mode']))
+      ) {
+        throw new RangeError(`Sweep "${id}" has invalid mode`);
+      }
+      if (params['up'] !== undefined) {
+        assertVec3Array(params['up'], `Sweep "${id}" up`);
+      }
+      if (
+        params['transitionMode'] !== undefined &&
+        (typeof params['transitionMode'] !== 'string' ||
+          !SWEEP_TRANSITIONS.has(params['transitionMode']))
+      ) {
+        throw new RangeError(`Sweep "${id}" has invalid transitionMode`);
+      }
+      if (params['law'] !== undefined) {
+        if (
+          !isPlainRecord(params['law']) ||
+          typeof params['law']['kind'] !== 'string' ||
+          !SWEEP_LAW_KINDS.has(params['law']['kind'])
+        ) {
+          throw new RangeError(`Sweep "${id}" has invalid law`);
+        }
+      }
+      if (
+        params['operation'] !== undefined &&
+        (typeof params['operation'] !== 'string' || !BOOLEAN_OPERATIONS.has(params['operation']))
+      ) {
+        throw new RangeError(`Sweep "${id}" has invalid boolean operation`);
+      }
+      assertStringArrayIfDefined(params['targetFeatureIds'], `Sweep "${id}" targetFeatureIds`);
+      return;
+    }
+  }
+}
+
+function validateAndNormalizeFeatureNode(
+  rawFeature: unknown,
+  index: number,
+  seenIds: Set<string>,
+  sourceVersion: number,
+  targetVersion: number,
+): FeatureNode {
+  if (!isPlainRecord(rawFeature)) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Document feature at index ${String(index)} must be an object`,
+      { sourceVersion, targetVersion },
+    );
+  }
+
+  const rawId = rawFeature['id'];
+  if (typeof rawId !== 'string' || rawId.trim().length === 0) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Document feature at index ${String(index)} must have a non-empty string id`,
+      { sourceVersion, targetVersion },
+    );
+  }
+  if (seenIds.has(rawId)) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Document contains duplicate feature id "${rawId}"`,
+      { sourceVersion, targetVersion },
+    );
+  }
+  seenIds.add(rawId);
+
+  const rawName = rawFeature['name'];
+  if (typeof rawName !== 'string' || rawName.trim().length === 0) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Feature "${rawId}" must have a non-empty string name`,
+      { sourceVersion, targetVersion },
+    );
+  }
+
+  const rawKind = rawFeature['kind'];
+  if (typeof rawKind !== 'string' || !FEATURE_KIND_SET.has(rawKind)) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Feature "${rawId}" has unsupported kind "${String(rawKind)}"`,
+      { sourceVersion, targetVersion },
+    );
+  }
+  const kind = rawKind as FeatureKind;
+
+  const rawVisible = rawFeature['visible'];
+  if (typeof rawVisible !== 'boolean') {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Feature "${rawId}" must have a boolean visible flag`,
+      { sourceVersion, targetVersion },
+    );
+  }
+
+  const rawSuppressed = rawFeature['suppressed'];
+  if (rawSuppressed !== undefined && typeof rawSuppressed !== 'boolean') {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Feature "${rawId}" suppressed flag must be a boolean when provided`,
+      { sourceVersion, targetVersion },
+    );
+  }
+  const suppressed = rawSuppressed === true;
+
+  const rawParams = rawFeature['params'];
+  if (!isPlainRecord(rawParams)) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Feature "${rawId}" params must be an object`,
+      { sourceVersion, targetVersion },
+    );
+  }
+
+  try {
+    assertFeatureParamsRuntimeShape(kind, rawParams, rawId);
+    switch (kind) {
+      case 'box':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'box',
+          params: normalizeBoxParams(rawParams as unknown as BoxParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'cylinder':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'cylinder',
+          params: normalizeCylinderParams(rawParams as unknown as CylinderParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'sphere':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'sphere',
+          params: normalizeSphereParams(rawParams as unknown as SphereParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'sketch':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'sketch',
+          params: normalizeSketchParams(rawParams as unknown as SketchFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'extrude':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'extrude',
+          params: normalizeExtrudeParams(rawParams as unknown as ExtrudeFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'revolve':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'revolve',
+          params: normalizeRevolveParams(rawParams as unknown as RevolveFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'fillet':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'fillet',
+          params: normalizeFilletParams(rawParams as unknown as FilletFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'chamfer':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'chamfer',
+          params: normalizeChamferParams(rawParams as unknown as ChamferFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'shell':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'shell',
+          params: normalizeShellParams(rawParams as unknown as ShellFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'boolean':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'boolean',
+          params: normalizeBooleanParams(rawParams as unknown as BooleanFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'datumPlane':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'datumPlane',
+          params: normalizeDatumPlaneParams(rawParams as unknown as DatumPlaneFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'datumAxis':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'datumAxis',
+          params: normalizeDatumAxisParams(rawParams as unknown as DatumAxisFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'mirror':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'mirror',
+          params: normalizeMirrorParams(rawParams as unknown as MirrorFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'linearPattern':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'linearPattern',
+          params: normalizeLinearPatternParams(rawParams as unknown as LinearPatternFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'circularPattern':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'circularPattern',
+          params: normalizeCircularPatternParams(
+            rawParams as unknown as CircularPatternFeatureParams,
+          ),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'loft':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'loft',
+          params: normalizeLoftParams(rawParams as unknown as LoftFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'sweep':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'sweep',
+          params: normalizeSweepParams(rawParams as unknown as SweepFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+    }
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Feature "${rawId}" (${kind}) has invalid parameters: ${detail}`,
+      { sourceVersion, targetVersion, cause: error },
+    );
+  }
+}
+
+function validateKindSequenceCounters(
+  rawCounters: unknown,
+  sourceVersion: number,
+  targetVersion: number,
+): KindSequenceCounters {
+  if (!isPlainRecord(rawCounters)) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      'Document nextKindSequence must be an object',
+      { sourceVersion, targetVersion },
+    );
+  }
+
+  const normalized: Record<FeatureKind, number> = {
+    box: 1,
+    cylinder: 1,
+    sphere: 1,
+    sketch: 1,
+    extrude: 1,
+    revolve: 1,
+    fillet: 1,
+    chamfer: 1,
+    shell: 1,
+    boolean: 1,
+    datumPlane: 1,
+    datumAxis: 1,
+    mirror: 1,
+    linearPattern: 1,
+    circularPattern: 1,
+    loft: 1,
+    sweep: 1,
+  };
+
+  for (const kind of ALL_FEATURE_KINDS) {
+    const val = rawCounters[kind];
+    if (!isPositiveInt(val)) {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        `Document nextKindSequence.${kind} must be a positive integer, received ${String(val)}`,
+        { sourceVersion, targetVersion },
+      );
+    }
+    normalized[kind] = val;
+  }
+
+  return normalized;
+}
+
+function validateAndNormalizeDocumentState(
+  rawDoc: Record<string, unknown>,
+  sourceVersion: number,
+  expectedVersion: number,
+): DocumentState {
+  const schemaVersion = rawDoc['schemaVersion'];
+  if (!isNonNegativeInt(schemaVersion) || schemaVersion !== expectedVersion) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Document schemaVersion must equal ${String(expectedVersion)}, received ${String(schemaVersion)}`,
+      { sourceVersion, targetVersion: expectedVersion },
+    );
+  }
+
+  const rawName = rawDoc['name'];
+  if (typeof rawName !== 'string' || rawName.trim().length === 0) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      'Document name must be a non-empty string',
+      { sourceVersion, targetVersion: expectedVersion },
+    );
+  }
+
+  const rawProfile = rawDoc['precisionProfile'];
+  if (typeof rawProfile !== 'string' || !isPrecisionProfileId(rawProfile)) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Document precisionProfile must be one of horology, machining, leather; received "${String(rawProfile)}"`,
+      { sourceVersion, targetVersion: expectedVersion },
+    );
+  }
+
+  const rawNextSeq = rawDoc['nextFeatureSequence'];
+  if (!isPositiveInt(rawNextSeq)) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Document nextFeatureSequence must be a positive integer, received ${String(rawNextSeq)}`,
+      { sourceVersion, targetVersion: expectedVersion },
+    );
+  }
+
+  const nextKindSequence = validateKindSequenceCounters(
+    rawDoc['nextKindSequence'],
+    sourceVersion,
+    expectedVersion,
+  );
+
+  const rawFeatures = rawDoc['features'];
+  if (!Array.isArray(rawFeatures)) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      'Document features must be an array',
+      { sourceVersion, targetVersion: expectedVersion },
+    );
+  }
+
+  const seenIds = new Set<string>();
+  const features: FeatureNode[] = rawFeatures.map((feat, idx) =>
+    validateAndNormalizeFeatureNode(feat, idx, seenIds, sourceVersion, expectedVersion),
+  );
+
+  const rawRollback = rawDoc['rollbackFeatureId'];
+  let rollbackFeatureId: string | null;
+  if (rawRollback === null) {
+    rollbackFeatureId = null;
+  } else if (typeof rawRollback === 'string' && rawRollback.trim().length > 0) {
+    if (!seenIds.has(rawRollback)) {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        `Document rollbackFeatureId "${rawRollback}" does not match any feature in the tree`,
+        { sourceVersion, targetVersion: expectedVersion },
+      );
+    }
+    rollbackFeatureId = rawRollback;
+  } else {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Document rollbackFeatureId must be null or an existing feature id, received ${String(rawRollback)}`,
+      { sourceVersion, targetVersion: expectedVersion },
+    );
+  }
+
+  return {
+    schemaVersion,
+    name: rawName,
+    precisionProfile: rawProfile,
+    features,
+    rollbackFeatureId,
+    nextFeatureSequence: rawNextSeq,
+    nextKindSequence,
+  };
+}
+
+/**
+ * Built-in `v0 -> v1` migrator upgrading legacy unversioned SJ Cad DocumentState objects
+ * (missing `schemaVersion`, `rollbackFeatureId`, per-feature `suppressed`, or newer
+ * `nextKindSequence` counters) into canonical `v1`.
+ */
+function migrateV0ToV1(payload: Record<string, unknown>): Record<string, unknown> {
+  const upgradedFeatures = Array.isArray(payload['features'])
+    ? payload['features'].map((entry: unknown) => {
+        if (!isPlainRecord(entry)) {
+          return entry;
+        }
+        return {
+          ...entry,
+          suppressed: entry['suppressed'] === undefined ? false : entry['suppressed'],
+        };
+      })
+    : payload['features'];
+
+  let upgradedCounters: unknown = payload['nextKindSequence'];
+  if (isPlainRecord(upgradedCounters)) {
+    const filled: Record<string, unknown> = { ...upgradedCounters };
+    for (const kind of ALL_FEATURE_KINDS) {
+      if (filled[kind] === undefined) {
+        filled[kind] = 1;
+      }
+    }
+    upgradedCounters = filled;
+  }
+
+  return {
+    ...payload,
+    schemaVersion: 1,
+    rollbackFeatureId:
+      payload['rollbackFeatureId'] === undefined ? null : payload['rollbackFeatureId'],
+    features: upgradedFeatures,
+    nextKindSequence: upgradedCounters,
+  };
+}
+
+const BUILTIN_MIGRATORS: Readonly<Record<number, DocumentMigrator>> = {
+  0: migrateV0ToV1,
+};
+
+/**
+ * Validate and forward-migrate a parsed `.sjcad.json` envelope or legacy unversioned `v0`
+ * DocumentState payload to `targetVersion` (defaults to `CURRENT_DOCUMENT_SCHEMA_VERSION`).
+ */
+export function migrateDocumentPayload(
+  raw: unknown,
+  migrators?: Readonly<Record<number, DocumentMigrator>>,
+  targetVersion: number = CURRENT_DOCUMENT_SCHEMA_VERSION,
+): DocumentState {
+  if (!isNonNegativeInt(targetVersion)) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      `Target schemaVersion must be a non-negative integer, received ${String(targetVersion)}`,
+      { targetVersion },
+    );
+  }
+
+  if (!isPlainRecord(raw)) {
+    throw new DocumentMigrationError(
+      'INVALID_SCHEMA',
+      'Serialized document payload must be a JSON object',
+      { targetVersion },
+    );
+  }
+
+  let sourceVersion: number;
+  let workingDoc: Record<string, unknown>;
+
+  if ('format' in raw) {
+    if (raw['format'] !== 'sjcad-document') {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        `Unsupported document format "${String(raw['format'])}"; expected "sjcad-document"`,
+        { targetVersion },
+      );
+    }
+    const envVersion = raw['schemaVersion'];
+    if (!isNonNegativeInt(envVersion)) {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        `Envelope schemaVersion must be a non-negative integer, received ${String(envVersion)}`,
+        { targetVersion },
+      );
+    }
+    const innerDoc = raw['document'];
+    if (!isPlainRecord(innerDoc)) {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        'Envelope document field must be an object',
+        { sourceVersion: envVersion, targetVersion },
+      );
+    }
+    if (
+      'schemaVersion' in innerDoc &&
+      innerDoc['schemaVersion'] !== undefined &&
+      innerDoc['schemaVersion'] !== envVersion
+    ) {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        `Envelope schemaVersion (${String(envVersion)}) does not match embedded schemaVersion (${String(innerDoc['schemaVersion'])})`,
+        { sourceVersion: envVersion, targetVersion },
+      );
+    }
+    sourceVersion = envVersion;
+    workingDoc = { ...innerDoc, schemaVersion: sourceVersion };
+  } else {
+    const rawVersion = raw['schemaVersion'];
+    if (rawVersion === undefined) {
+      // Legacy unversioned v0 DocumentState snapshot.
+      sourceVersion = 0;
+    } else if (isNonNegativeInt(rawVersion)) {
+      sourceVersion = rawVersion;
+    } else {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        `Document schemaVersion must be a non-negative integer, received ${String(rawVersion)}`,
+        { targetVersion },
+      );
+    }
+    workingDoc = { ...raw };
+  }
+
+  if (sourceVersion > targetVersion) {
+    throw new DocumentMigrationError(
+      'UNSUPPORTED_FUTURE_VERSION',
+      `Document schemaVersion ${String(sourceVersion)} is newer than supported version ${String(targetVersion)}`,
+      { sourceVersion, targetVersion },
+    );
+  }
+
+  const effectiveMigrators: Record<number, DocumentMigrator> = {
+    ...BUILTIN_MIGRATORS,
+    ...(migrators ?? {}),
+  };
+
+  let currentVersion = sourceVersion;
+  while (currentVersion < targetVersion) {
+    const stepMigrator = effectiveMigrators[currentVersion];
+    if (typeof stepMigrator !== 'function') {
+      throw new DocumentMigrationError(
+        'MIGRATION_FAILED',
+        `No migrator registered to upgrade document from schemaVersion ${String(currentVersion)} to ${String(currentVersion + 1)}`,
+        { sourceVersion, targetVersion },
+      );
+    }
+
+    let nextPayload: Record<string, unknown>;
+    try {
+      nextPayload = stepMigrator({ ...workingDoc });
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new DocumentMigrationError(
+        'MIGRATION_FAILED',
+        `Migration from schemaVersion ${String(currentVersion)} to ${String(currentVersion + 1)} failed: ${detail}`,
+        { sourceVersion, targetVersion, cause: error },
+      );
+    }
+
+    if (!isPlainRecord(nextPayload)) {
+      throw new DocumentMigrationError(
+        'MIGRATION_FAILED',
+        `Migrator for schemaVersion ${String(currentVersion)} must return an object`,
+        { sourceVersion, targetVersion },
+      );
+    }
+
+    currentVersion += 1;
+    if (nextPayload['schemaVersion'] === undefined) {
+      workingDoc = { ...nextPayload, schemaVersion: currentVersion };
+    } else if (nextPayload['schemaVersion'] !== currentVersion) {
+      throw new DocumentMigrationError(
+        'MIGRATION_FAILED',
+        `Migrator produced unexpected schemaVersion ${String(nextPayload['schemaVersion'])} (expected ${String(currentVersion)})`,
+        { sourceVersion, targetVersion },
+      );
+    } else {
+      workingDoc = { ...nextPayload };
+    }
+  }
+
+  return validateAndNormalizeDocumentState(workingDoc, sourceVersion, targetVersion);
+}
+
+function canonicalizeJsonValue(value: unknown): unknown {
+  if (typeof value === 'number') {
+    return Object.is(value, -0) ? 0 : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeJsonValue);
+  }
+  if (isPlainRecord(value)) {
+    const sorted: Record<string, unknown> = {};
+    const keys = Object.keys(value).sort();
+    for (const key of keys) {
+      const entry = value[key];
+      if (entry !== undefined) {
+        sorted[key] = canonicalizeJsonValue(entry);
+      }
+    }
+    return sorted;
+  }
+  return value;
+}
+
+/**
+ * Serialize a DocumentState into a deterministic, canonical `.sjcad.json` envelope string.
+ * Contains zero volatile wall-clock timestamps so repeated calls produce byte-identical output.
+ */
+export function serializeDocument(state: DocumentState): string {
+  const targetVersion =
+    isNonNegativeInt(state.schemaVersion)
+      ? state.schemaVersion
+      : CURRENT_DOCUMENT_SCHEMA_VERSION;
+  const normalized = validateAndNormalizeDocumentState(
+    state as unknown as Record<string, unknown>,
+    targetVersion,
+    targetVersion,
+  );
+  const envelope: SerializedDocumentEnvelope = {
+    format: 'sjcad-document',
+    schemaVersion: normalized.schemaVersion,
+    document: normalized,
+  };
+  return `${JSON.stringify(canonicalizeJsonValue(envelope), null, 2)}\n`;
+}
+
+/**
+ * Parse, migrate, and validate a `.sjcad.json` (or legacy `v0` JSON) string into a normalized
+ * DocumentState. Throws `DocumentMigrationError` on malformed JSON, corrupted schema, or
+ * unsupported future versions.
+ */
+export function deserializeDocument(
+  json: string,
+  migrators?: Readonly<Record<number, DocumentMigrator>>,
+  targetVersion: number = CURRENT_DOCUMENT_SCHEMA_VERSION,
+): DocumentState {
+  if (typeof json !== 'string') {
+    throw new DocumentMigrationError(
+      'INVALID_JSON',
+      'Serialized document input must be a JSON string',
+      { targetVersion },
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json) as unknown;
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new DocumentMigrationError(
+      'INVALID_JSON',
+      `Failed to parse document JSON: ${detail}`,
+      { targetVersion, cause: error },
+    );
+  }
+
+  return migrateDocumentPayload(parsed, migrators, targetVersion);
+}

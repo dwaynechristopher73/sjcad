@@ -44,6 +44,9 @@ import type {
   TopoFaceSelector,
 } from '../topology/topology-naming.js';
 
+/** Current canonical DocumentState serialization schema version. */
+export const CURRENT_DOCUMENT_SCHEMA_VERSION = 1;
+
 /** Stable identifier for a feature node in the parametric feature tree. */
 export type FeatureId = string;
 
@@ -316,6 +319,7 @@ export type FeatureNode =
       readonly kind: 'box';
       readonly params: NormalizedBoxParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -323,6 +327,7 @@ export type FeatureNode =
       readonly kind: 'cylinder';
       readonly params: NormalizedCylinderParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -330,6 +335,7 @@ export type FeatureNode =
       readonly kind: 'sphere';
       readonly params: NormalizedSphereParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -337,6 +343,7 @@ export type FeatureNode =
       readonly kind: 'sketch';
       readonly params: SketchFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -344,6 +351,7 @@ export type FeatureNode =
       readonly kind: 'extrude';
       readonly params: ExtrudeFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -351,6 +359,7 @@ export type FeatureNode =
       readonly kind: 'revolve';
       readonly params: RevolveFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -358,6 +367,7 @@ export type FeatureNode =
       readonly kind: 'fillet';
       readonly params: FilletFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -365,6 +375,7 @@ export type FeatureNode =
       readonly kind: 'chamfer';
       readonly params: ChamferFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -372,6 +383,7 @@ export type FeatureNode =
       readonly kind: 'shell';
       readonly params: ShellFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -379,6 +391,7 @@ export type FeatureNode =
       readonly kind: 'boolean';
       readonly params: BooleanFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -386,6 +399,7 @@ export type FeatureNode =
       readonly kind: 'datumPlane';
       readonly params: DatumPlaneFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -393,6 +407,7 @@ export type FeatureNode =
       readonly kind: 'datumAxis';
       readonly params: DatumAxisFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -400,6 +415,7 @@ export type FeatureNode =
       readonly kind: 'mirror';
       readonly params: MirrorFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -407,6 +423,7 @@ export type FeatureNode =
       readonly kind: 'linearPattern';
       readonly params: LinearPatternFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -414,6 +431,7 @@ export type FeatureNode =
       readonly kind: 'circularPattern';
       readonly params: CircularPatternFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -421,6 +439,7 @@ export type FeatureNode =
       readonly kind: 'loft';
       readonly params: LoftFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly id: FeatureId;
@@ -428,6 +447,7 @@ export type FeatureNode =
       readonly kind: 'sweep';
       readonly params: SweepFeatureParams;
       readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     };
 
 /** Input payload for adding a new parametric feature. */
@@ -437,102 +457,119 @@ export type FeatureInput =
       readonly name?: string | undefined;
       readonly params: BoxParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'cylinder';
       readonly name?: string | undefined;
       readonly params: CylinderParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'sphere';
       readonly name?: string | undefined;
       readonly params: SphereParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'sketch';
       readonly name?: string | undefined;
       readonly params: SketchFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'extrude';
       readonly name?: string | undefined;
       readonly params: ExtrudeFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'revolve';
       readonly name?: string | undefined;
       readonly params: RevolveFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'fillet';
       readonly name?: string | undefined;
       readonly params: FilletFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'chamfer';
       readonly name?: string | undefined;
       readonly params: ChamferFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'shell';
       readonly name?: string | undefined;
       readonly params: ShellFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'boolean';
       readonly name?: string | undefined;
       readonly params: BooleanFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'datumPlane';
       readonly name?: string | undefined;
       readonly params: DatumPlaneFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'datumAxis';
       readonly name?: string | undefined;
       readonly params: DatumAxisFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'mirror';
       readonly name?: string | undefined;
       readonly params: MirrorFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'linearPattern';
       readonly name?: string | undefined;
       readonly params: LinearPatternFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'circularPattern';
       readonly name?: string | undefined;
       readonly params: CircularPatternFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'loft';
       readonly name?: string | undefined;
       readonly params: LoftFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     }
   | {
       readonly kind: 'sweep';
       readonly name?: string | undefined;
       readonly params: SweepFeatureParams;
       readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     };
 
 /** Patch payload for updating an existing parametric feature. */
@@ -646,9 +683,11 @@ export interface KindSequenceCounters {
 
 /** Immutable serializable document state for the parametric feature tree. */
 export interface DocumentState {
+  readonly schemaVersion: number;
   readonly name: string;
   readonly precisionProfile: PrecisionProfileId;
   readonly features: readonly FeatureNode[];
+  readonly rollbackFeatureId: FeatureId | null;
   readonly nextFeatureSequence: number;
   readonly nextKindSequence: KindSequenceCounters;
 }
@@ -675,6 +714,15 @@ export type DocumentCommand =
       readonly visible?: boolean | undefined;
     }
   | {
+      readonly type: 'SET_FEATURE_SUPPRESSED';
+      readonly featureId: FeatureId;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly type: 'SET_ROLLBACK';
+      readonly featureId: FeatureId | null;
+    }
+  | {
       readonly type: 'SET_PRECISION_PROFILE';
       readonly profile: PrecisionProfileId;
     };
@@ -687,8 +735,11 @@ export type EvaluatedFeature =
       readonly kind: 'box';
       readonly params: NormalizedBoxParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -699,8 +750,11 @@ export type EvaluatedFeature =
       readonly kind: 'cylinder';
       readonly params: NormalizedCylinderParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -711,8 +765,11 @@ export type EvaluatedFeature =
       readonly kind: 'sphere';
       readonly params: NormalizedSphereParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -723,8 +780,11 @@ export type EvaluatedFeature =
       readonly kind: 'sketch';
       readonly params: SketchFeatureParams;
       readonly visible: boolean;
-      readonly frame: SketchPlaneFrame;
-      readonly solveResult: SketchSolveResult;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
+      readonly frame: SketchPlaneFrame | null;
+      readonly solveResult: SketchSolveResult | null;
       readonly profiles: readonly SketchProfileRegion[];
       readonly volume: 0;
       readonly boundingBox: null;
@@ -738,8 +798,11 @@ export type EvaluatedFeature =
       readonly kind: 'extrude';
       readonly params: ExtrudeFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -750,8 +813,11 @@ export type EvaluatedFeature =
       readonly kind: 'revolve';
       readonly params: RevolveFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -762,8 +828,11 @@ export type EvaluatedFeature =
       readonly kind: 'fillet';
       readonly params: FilletFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -774,8 +843,11 @@ export type EvaluatedFeature =
       readonly kind: 'chamfer';
       readonly params: ChamferFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -786,8 +858,11 @@ export type EvaluatedFeature =
       readonly kind: 'shell';
       readonly params: ShellFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -798,8 +873,11 @@ export type EvaluatedFeature =
       readonly kind: 'boolean';
       readonly params: BooleanFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -810,7 +888,10 @@ export type EvaluatedFeature =
       readonly kind: 'datumPlane';
       readonly params: DatumPlaneFeatureParams;
       readonly visible: boolean;
-      readonly frame: SketchPlaneFrame;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
+      readonly frame: SketchPlaneFrame | null;
       readonly volume: 0;
       readonly boundingBox: null;
       readonly mesh: null;
@@ -823,7 +904,10 @@ export type EvaluatedFeature =
       readonly kind: 'datumAxis';
       readonly params: DatumAxisFeatureParams;
       readonly visible: boolean;
-      readonly axis: DatumAxisFrame;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
+      readonly axis: DatumAxisFrame | null;
       readonly volume: 0;
       readonly boundingBox: null;
       readonly mesh: null;
@@ -836,8 +920,11 @@ export type EvaluatedFeature =
       readonly kind: 'mirror';
       readonly params: MirrorFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -848,8 +935,11 @@ export type EvaluatedFeature =
       readonly kind: 'linearPattern';
       readonly params: LinearPatternFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -860,8 +950,11 @@ export type EvaluatedFeature =
       readonly kind: 'circularPattern';
       readonly params: CircularPatternFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -872,8 +965,11 @@ export type EvaluatedFeature =
       readonly kind: 'loft';
       readonly params: LoftFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -884,8 +980,11 @@ export type EvaluatedFeature =
       readonly kind: 'sweep';
       readonly params: SweepFeatureParams;
       readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
       readonly volume: number;
-      readonly boundingBox: BoundingBox;
+      readonly boundingBox: BoundingBox | null;
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
@@ -1740,6 +1839,7 @@ export function normalizeSweepParams(params: SweepFeatureParams): SweepFeaturePa
 }
 
 export function cloneFeatureNode(node: FeatureNode): FeatureNode {
+  const suppressed = node.suppressed === true;
   switch (node.kind) {
     case 'box':
       return {
@@ -1753,6 +1853,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
           origin: cloneVec3(node.params.origin),
         },
         visible: node.visible,
+        suppressed,
       };
     case 'cylinder':
       return {
@@ -1765,6 +1866,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
           origin: cloneVec3(node.params.origin),
         },
         visible: node.visible,
+        suppressed,
       };
     case 'sphere':
       return {
@@ -1776,6 +1878,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
           origin: cloneVec3(node.params.origin),
         },
         visible: node.visible,
+        suppressed,
       };
     case 'sketch':
       return {
@@ -1784,6 +1887,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'sketch',
         params: normalizeSketchParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'extrude':
       return {
@@ -1792,6 +1896,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'extrude',
         params: normalizeExtrudeParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'revolve':
       return {
@@ -1800,6 +1905,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'revolve',
         params: normalizeRevolveParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'fillet':
       return {
@@ -1808,6 +1914,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'fillet',
         params: normalizeFilletParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'chamfer':
       return {
@@ -1816,6 +1923,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'chamfer',
         params: normalizeChamferParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'shell':
       return {
@@ -1824,6 +1932,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'shell',
         params: normalizeShellParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'boolean':
       return {
@@ -1832,6 +1941,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'boolean',
         params: normalizeBooleanParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'datumPlane':
       return {
@@ -1840,6 +1950,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'datumPlane',
         params: normalizeDatumPlaneParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'datumAxis':
       return {
@@ -1848,6 +1959,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'datumAxis',
         params: normalizeDatumAxisParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'mirror':
       return {
@@ -1856,6 +1968,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'mirror',
         params: normalizeMirrorParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'linearPattern':
       return {
@@ -1864,6 +1977,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'linearPattern',
         params: normalizeLinearPatternParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'circularPattern':
       return {
@@ -1872,6 +1986,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'circularPattern',
         params: normalizeCircularPatternParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'loft':
       return {
@@ -1880,6 +1995,7 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'loft',
         params: normalizeLoftParams(node.params),
         visible: node.visible,
+        suppressed,
       };
     case 'sweep':
       return {
@@ -1888,15 +2004,18 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         kind: 'sweep',
         params: normalizeSweepParams(node.params),
         visible: node.visible,
+        suppressed,
       };
   }
 }
 
 export function cloneDocumentState(state: DocumentState): DocumentState {
   return {
+    schemaVersion: state.schemaVersion ?? CURRENT_DOCUMENT_SCHEMA_VERSION,
     name: state.name,
     precisionProfile: state.precisionProfile,
     features: state.features.map(cloneFeatureNode),
+    rollbackFeatureId: state.rollbackFeatureId ?? null,
     nextFeatureSequence: state.nextFeatureSequence,
     nextKindSequence: {
       box: state.nextKindSequence.box,
@@ -1960,41 +2079,42 @@ export function defaultFeatureName(kind: FeatureKind, index: number): string {
 }
 
 export function getFeatureSignature(node: FeatureNode): string {
+  const suppressedSuffix = node.suppressed === true ? '|sup:1' : '';
   switch (node.kind) {
     case 'box':
-      return `box:${String(node.params.width)}:${String(node.params.depth)}:${String(node.params.height)}:${String(node.params.origin[0])}:${String(node.params.origin[1])}:${String(node.params.origin[2])}`;
+      return `box:${String(node.params.width)}:${String(node.params.depth)}:${String(node.params.height)}:${String(node.params.origin[0])}:${String(node.params.origin[1])}:${String(node.params.origin[2])}${suppressedSuffix}`;
     case 'cylinder':
-      return `cylinder:${String(node.params.radius)}:${String(node.params.height)}:${String(node.params.origin[0])}:${String(node.params.origin[1])}:${String(node.params.origin[2])}`;
+      return `cylinder:${String(node.params.radius)}:${String(node.params.height)}:${String(node.params.origin[0])}:${String(node.params.origin[1])}:${String(node.params.origin[2])}${suppressedSuffix}`;
     case 'sphere':
-      return `sphere:${String(node.params.radius)}:${String(node.params.origin[0])}:${String(node.params.origin[1])}:${String(node.params.origin[2])}`;
+      return `sphere:${String(node.params.radius)}:${String(node.params.origin[0])}:${String(node.params.origin[1])}:${String(node.params.origin[2])}${suppressedSuffix}`;
     case 'sketch':
-      return `sketch:${JSON.stringify(node.params)}`;
+      return `sketch:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'extrude':
-      return `extrude:${JSON.stringify(node.params)}`;
+      return `extrude:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'revolve':
-      return `revolve:${JSON.stringify(node.params)}`;
+      return `revolve:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'fillet':
-      return `fillet:${JSON.stringify(node.params)}`;
+      return `fillet:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'chamfer':
-      return `chamfer:${JSON.stringify(node.params)}`;
+      return `chamfer:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'shell':
-      return `shell:${JSON.stringify(node.params)}`;
+      return `shell:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'boolean':
-      return `boolean:${JSON.stringify(node.params)}`;
+      return `boolean:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'datumPlane':
-      return `datumPlane:${JSON.stringify(node.params)}`;
+      return `datumPlane:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'datumAxis':
-      return `datumAxis:${JSON.stringify(node.params)}`;
+      return `datumAxis:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'mirror':
-      return `mirror:${JSON.stringify(node.params)}`;
+      return `mirror:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'linearPattern':
-      return `linearPattern:${JSON.stringify(node.params)}`;
+      return `linearPattern:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'circularPattern':
-      return `circularPattern:${JSON.stringify(node.params)}`;
+      return `circularPattern:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'loft':
-      return `loft:${JSON.stringify(node.params)}`;
+      return `loft:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'sweep':
-      return `sweep:${JSON.stringify(node.params)}`;
+      return `sweep:${JSON.stringify(node.params)}${suppressedSuffix}`;
   }
 }
 

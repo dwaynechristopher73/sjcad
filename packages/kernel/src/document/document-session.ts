@@ -64,6 +64,7 @@ import {
   cloneBoundingBox,
   cloneDocumentState,
   cloneFeatureNode,
+  CURRENT_DOCUMENT_SCHEMA_VERSION,
   defaultFeatureName,
   getFeatureSignature,
   mergeBoundingBoxes,
@@ -109,6 +110,11 @@ import {
   type ShellFeatureParams,
   type SweepFeatureParams,
 } from './feature-schema.js';
+import {
+  deserializeDocument,
+  migrateDocumentPayload,
+  serializeDocument,
+} from './document-persistence.js';
 
 /** Configuration options for creating a DocumentSession. */
 export interface DocumentSessionOptions {
@@ -266,6 +272,92 @@ function mapBooleanKind(operation: Exclude<BooleanOperationKind, 'new'>): Standa
   }
 }
 
+function collectPlaneRefDependencies(plane: SketchPlaneRef): readonly FeatureId[] {
+  if (plane.kind === 'datumPlane') {
+    return [plane.datumFeatureId];
+  }
+  if (plane.kind === 'planarFace') {
+    return [plane.sourceFeatureId];
+  }
+  return [];
+}
+
+function getDirectFeatureDependencies(feature: FeatureNode): readonly FeatureId[] {
+  switch (feature.kind) {
+    case 'box':
+    case 'cylinder':
+    case 'sphere':
+      return [];
+    case 'datumPlane': {
+      const def = feature.params.definition;
+      switch (def.kind) {
+        case 'offsetFromPlane':
+          return collectPlaneRefDependencies(def.basePlane);
+        case 'throughThreePoints':
+          return [];
+        case 'normalToEdgeAtParam':
+          return [def.sourceFeatureId];
+        case 'midPlane':
+          return [
+            ...collectPlaneRefDependencies(def.planeA),
+            ...collectPlaneRefDependencies(def.planeB),
+          ];
+      }
+    }
+    case 'datumAxis': {
+      const def = feature.params.definition;
+      switch (def.kind) {
+        case 'twoPoints':
+          return [];
+        case 'cylinderFaceAxis':
+          return [def.sourceFeatureId];
+        case 'planeIntersection':
+          return [
+            ...collectPlaneRefDependencies(def.planeA),
+            ...collectPlaneRefDependencies(def.planeB),
+          ];
+      }
+    }
+    case 'sketch':
+      return collectPlaneRefDependencies(feature.params.plane);
+    case 'extrude':
+      return [feature.params.sketchFeatureId, ...(feature.params.targetFeatureIds ?? [])];
+    case 'revolve':
+      return [
+        feature.params.sketchFeatureId,
+        ...(feature.params.axis.kind === 'datumAxis' ? [feature.params.axis.datumFeatureId] : []),
+        ...(feature.params.targetFeatureIds ?? []),
+      ];
+    case 'fillet':
+    case 'chamfer':
+    case 'shell':
+    case 'linearPattern':
+      return [feature.params.targetFeatureId];
+    case 'boolean':
+      return [feature.params.baseFeatureId, ...feature.params.toolFeatureIds];
+    case 'mirror':
+      return [feature.params.targetFeatureId, ...collectPlaneRefDependencies(feature.params.plane)];
+    case 'circularPattern':
+      return [
+        feature.params.targetFeatureId,
+        ...(feature.params.axis.kind === 'datumAxis' ? [feature.params.axis.datumFeatureId] : []),
+      ];
+    case 'loft':
+      return [
+        ...feature.params.sections.map((sec) => sec.sketchFeatureId),
+        ...(feature.params.targetFeatureIds ?? []),
+      ];
+    case 'sweep':
+      return [
+        feature.params.profileSketchFeatureId,
+        feature.params.spine.kind === 'sketchEntities'
+          ? feature.params.spine.sketchFeatureId
+          : feature.params.spine.sourceFeatureId,
+        ...(feature.params.targetFeatureIds ?? []),
+      ];
+  }
+}
+
 function buildFeatureNode(
   input: FeatureInput,
   id: FeatureId,
@@ -274,6 +366,7 @@ function buildFeatureNode(
   const trimmedName = input.name?.trim();
   const name = trimmedName !== undefined && trimmedName.length > 0 ? trimmedName : fallbackName;
   const visible = input.visible ?? true;
+  const suppressed = input.suppressed === true;
 
   switch (input.kind) {
     case 'box':
@@ -283,6 +376,7 @@ function buildFeatureNode(
         kind: 'box',
         params: normalizeBoxParams(input.params),
         visible,
+        suppressed,
       };
     case 'cylinder':
       return {
@@ -291,6 +385,7 @@ function buildFeatureNode(
         kind: 'cylinder',
         params: normalizeCylinderParams(input.params),
         visible,
+        suppressed,
       };
     case 'sphere':
       return {
@@ -299,6 +394,7 @@ function buildFeatureNode(
         kind: 'sphere',
         params: normalizeSphereParams(input.params),
         visible,
+        suppressed,
       };
     case 'sketch':
       return {
@@ -307,6 +403,7 @@ function buildFeatureNode(
         kind: 'sketch',
         params: normalizeSketchParams(input.params),
         visible,
+        suppressed,
       };
     case 'extrude':
       return {
@@ -315,6 +412,7 @@ function buildFeatureNode(
         kind: 'extrude',
         params: normalizeExtrudeParams(input.params),
         visible,
+        suppressed,
       };
     case 'revolve':
       return {
@@ -323,6 +421,7 @@ function buildFeatureNode(
         kind: 'revolve',
         params: normalizeRevolveParams(input.params),
         visible,
+        suppressed,
       };
     case 'fillet':
       return {
@@ -331,6 +430,7 @@ function buildFeatureNode(
         kind: 'fillet',
         params: normalizeFilletParams(input.params),
         visible,
+        suppressed,
       };
     case 'chamfer':
       return {
@@ -339,6 +439,7 @@ function buildFeatureNode(
         kind: 'chamfer',
         params: normalizeChamferParams(input.params),
         visible,
+        suppressed,
       };
     case 'shell':
       return {
@@ -347,6 +448,7 @@ function buildFeatureNode(
         kind: 'shell',
         params: normalizeShellParams(input.params),
         visible,
+        suppressed,
       };
     case 'boolean':
       return {
@@ -355,6 +457,7 @@ function buildFeatureNode(
         kind: 'boolean',
         params: normalizeBooleanParams(input.params),
         visible,
+        suppressed,
       };
     case 'datumPlane':
       return {
@@ -363,6 +466,7 @@ function buildFeatureNode(
         kind: 'datumPlane',
         params: normalizeDatumPlaneParams(input.params),
         visible,
+        suppressed,
       };
     case 'datumAxis':
       return {
@@ -371,6 +475,7 @@ function buildFeatureNode(
         kind: 'datumAxis',
         params: normalizeDatumAxisParams(input.params),
         visible,
+        suppressed,
       };
     case 'mirror':
       return {
@@ -379,6 +484,7 @@ function buildFeatureNode(
         kind: 'mirror',
         params: normalizeMirrorParams(input.params),
         visible,
+        suppressed,
       };
     case 'linearPattern':
       return {
@@ -387,6 +493,7 @@ function buildFeatureNode(
         kind: 'linearPattern',
         params: normalizeLinearPatternParams(input.params),
         visible,
+        suppressed,
       };
     case 'circularPattern':
       return {
@@ -395,6 +502,7 @@ function buildFeatureNode(
         kind: 'circularPattern',
         params: normalizeCircularPatternParams(input.params),
         visible,
+        suppressed,
       };
     case 'loft':
       return {
@@ -403,6 +511,7 @@ function buildFeatureNode(
         kind: 'loft',
         params: normalizeLoftParams(input.params),
         visible,
+        suppressed,
       };
     case 'sweep':
       return {
@@ -411,6 +520,7 @@ function buildFeatureNode(
         kind: 'sweep',
         params: normalizeSweepParams(input.params),
         visible,
+        suppressed,
       };
   }
 }
@@ -423,6 +533,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
   }
   const trimmedName = patch.name?.trim();
   const name = trimmedName !== undefined && trimmedName.length > 0 ? trimmedName : existing.name;
+  const suppressed = existing.suppressed === true;
 
   switch (patch.kind) {
     case 'box':
@@ -432,6 +543,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'box',
         params: normalizeBoxParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'cylinder':
       return {
@@ -440,6 +552,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'cylinder',
         params: normalizeCylinderParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'sphere':
       return {
@@ -448,6 +561,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'sphere',
         params: normalizeSphereParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'sketch':
       return {
@@ -456,6 +570,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'sketch',
         params: normalizeSketchParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'extrude':
       return {
@@ -464,6 +579,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'extrude',
         params: normalizeExtrudeParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'revolve':
       return {
@@ -472,6 +588,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'revolve',
         params: normalizeRevolveParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'fillet':
       return {
@@ -480,6 +597,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'fillet',
         params: normalizeFilletParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'chamfer':
       return {
@@ -488,6 +606,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'chamfer',
         params: normalizeChamferParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'shell':
       return {
@@ -496,6 +615,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'shell',
         params: normalizeShellParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'boolean':
       return {
@@ -504,6 +624,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'boolean',
         params: normalizeBooleanParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'datumPlane':
       return {
@@ -512,6 +633,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'datumPlane',
         params: normalizeDatumPlaneParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'datumAxis':
       return {
@@ -520,6 +642,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'datumAxis',
         params: normalizeDatumAxisParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'mirror':
       return {
@@ -528,6 +651,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'mirror',
         params: normalizeMirrorParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'linearPattern':
       return {
@@ -536,6 +660,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'linearPattern',
         params: normalizeLinearPatternParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'circularPattern':
       return {
@@ -544,6 +669,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'circularPattern',
         params: normalizeCircularPatternParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'loft':
       return {
@@ -552,6 +678,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'loft',
         params: normalizeLoftParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
     case 'sweep':
       return {
@@ -560,6 +687,7 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         kind: 'sweep',
         params: normalizeSweepParams(patch.params),
         visible: existing.visible,
+        suppressed,
       };
   }
 }
@@ -578,10 +706,33 @@ export class DocumentSession {
   readonly #datumPlaneCache = new Map<FeatureId, CachedDatumPlane>();
   readonly #datumAxisCache = new Map<FeatureId, CachedDatumAxis>();
   #consumedTargets = new Set<FeatureId>();
+  #suppressedByDep = new Set<FeatureId>();
+  #rolledBackIds = new Set<FeatureId>();
   readonly #undoStack: DocumentState[] = [];
   readonly #redoStack: DocumentState[] = [];
   #state: DocumentState;
   #disposed = false;
+
+  /** Hydrate a DocumentSession from a `.sjcad.json` (or legacy `v0`) JSON string. */
+  static fromJSON(
+    kernel: BRepKernel,
+    json: string,
+    options?: Pick<DocumentSessionOptions, 'tessellationOptions'>,
+  ): DocumentSession {
+    const state = deserializeDocument(json);
+    const session = new DocumentSession(kernel, [], {
+      documentName: state.name,
+      precisionProfile: state.precisionProfile,
+      tessellationOptions: options?.tessellationOptions,
+    });
+    try {
+      session.loadState(state);
+      return session;
+    } catch (error: unknown) {
+      session.dispose(false);
+      throw error;
+    }
+  }
 
   constructor(
     kernel: BRepKernel,
@@ -627,9 +778,11 @@ export class DocumentSession {
     }
 
     this.#state = {
+      schemaVersion: CURRENT_DOCUMENT_SCHEMA_VERSION,
       name: documentName !== undefined && documentName.length > 0 ? documentName : 'Part1',
       precisionProfile,
       features,
+      rollbackFeatureId: null,
       nextFeatureSequence,
       nextKindSequence,
     };
@@ -1675,25 +1828,56 @@ export class DocumentSession {
       activeIds.add(feature.id);
     }
 
-    // Release handles & sketch cache entries for features removed by delete/undo/redo.
+    const rolledBackIds = new Set<FeatureId>();
+    const suppressedByDep = new Set<FeatureId>();
+    const inactiveIds = new Set<FeatureId>();
+
+    const rollbackId = this.#state.rollbackFeatureId;
+    let rollbackIndex = -1;
+    if (rollbackId !== null) {
+      rollbackIndex = this.#state.features.findIndex((f) => f.id === rollbackId);
+      if (rollbackIndex === -1) {
+        throw new Error(`Invalid rollbackFeatureId "${rollbackId}" in DocumentState`);
+      }
+    }
+
+    for (let i = 0; i < this.#state.features.length; i++) {
+      const feature = this.#state.features[i]!;
+      if (rollbackId !== null && i > rollbackIndex) {
+        rolledBackIds.add(feature.id);
+        inactiveIds.add(feature.id);
+        continue;
+      }
+      if (feature.suppressed === true) {
+        inactiveIds.add(feature.id);
+        continue;
+      }
+      const deps = getDirectFeatureDependencies(feature);
+      if (deps.some((depId) => inactiveIds.has(depId))) {
+        suppressedByDep.add(feature.id);
+        inactiveIds.add(feature.id);
+      }
+    }
+
+    // Release handles & cache entries for removed, suppressed, cascade-suppressed, or rolled-back features.
     for (const [featureId, cached] of this.#bodyCache.entries()) {
-      if (!activeIds.has(featureId)) {
+      if (!activeIds.has(featureId) || inactiveIds.has(featureId)) {
         this.#kernel.releaseShape(cached.shapeId);
         this.#bodyCache.delete(featureId);
       }
     }
     for (const featureId of this.#sketchCache.keys()) {
-      if (!activeIds.has(featureId)) {
+      if (!activeIds.has(featureId) || inactiveIds.has(featureId)) {
         this.#sketchCache.delete(featureId);
       }
     }
     for (const featureId of this.#datumPlaneCache.keys()) {
-      if (!activeIds.has(featureId)) {
+      if (!activeIds.has(featureId) || inactiveIds.has(featureId)) {
         this.#datumPlaneCache.delete(featureId);
       }
     }
     for (const featureId of this.#datumAxisCache.keys()) {
-      if (!activeIds.has(featureId)) {
+      if (!activeIds.has(featureId) || inactiveIds.has(featureId)) {
         this.#datumAxisCache.delete(featureId);
       }
     }
@@ -1702,6 +1886,9 @@ export class DocumentSession {
     const consumedTargets = new Set<FeatureId>();
 
     for (const feature of this.#state.features) {
+      if (inactiveIds.has(feature.id)) {
+        continue;
+      }
       if (feature.kind === 'box' || feature.kind === 'cylinder' || feature.kind === 'sphere') {
         const signature = `${profile.id}|${getFeatureSignature(feature)}`;
         computedSignatures.set(feature.id, signature);
@@ -2255,6 +2442,8 @@ export class DocumentSession {
     }
 
     this.#consumedTargets = consumedTargets;
+    this.#suppressedByDep = suppressedByDep;
+    this.#rolledBackIds = rolledBackIds;
   }
 
   #releaseAllCachedShapes(): void {
@@ -2266,6 +2455,8 @@ export class DocumentSession {
     this.#datumPlaneCache.clear();
     this.#datumAxisCache.clear();
     this.#consumedTargets.clear();
+    this.#suppressedByDep.clear();
+    this.#rolledBackIds.clear();
   }
 
   #resolveTessellationOptions(): TessellationOptions {
@@ -2293,8 +2484,31 @@ export class DocumentSession {
 
     for (const feature of this.#state.features) {
       const cloned = cloneFeatureNode(feature);
+      const suppressed = cloned.suppressed === true;
+      const suppressedByDependency = this.#suppressedByDep.has(cloned.id);
+      const rolledBack = this.#rolledBackIds.has(cloned.id);
+      const isInactive = suppressed || suppressedByDependency || rolledBack;
 
       if (cloned.kind === 'datumPlane') {
+        if (isInactive) {
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'datumPlane',
+            params: cloned.params,
+            visible: cloned.visible,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            frame: null,
+            volume: 0,
+            boundingBox: null,
+            mesh: null,
+            vertexCount: 0,
+            triangleCount: 0,
+          });
+          continue;
+        }
         const cachedPlane = this.#datumPlaneCache.get(cloned.id);
         if (cachedPlane === undefined) {
           throw new Error(`Internal error: missing cached datum plane for feature "${cloned.id}"`);
@@ -2305,6 +2519,9 @@ export class DocumentSession {
           kind: 'datumPlane',
           params: cloned.params,
           visible: cloned.visible,
+          suppressed: false,
+          suppressedByDependency: false,
+          rolledBack: false,
           frame: clonePlaneFrame(cachedPlane.frame),
           volume: 0,
           boundingBox: null,
@@ -2316,6 +2533,25 @@ export class DocumentSession {
       }
 
       if (cloned.kind === 'datumAxis') {
+        if (isInactive) {
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'datumAxis',
+            params: cloned.params,
+            visible: cloned.visible,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            axis: null,
+            volume: 0,
+            boundingBox: null,
+            mesh: null,
+            vertexCount: 0,
+            triangleCount: 0,
+          });
+          continue;
+        }
         const cachedAxis = this.#datumAxisCache.get(cloned.id);
         if (cachedAxis === undefined) {
           throw new Error(`Internal error: missing cached datum axis for feature "${cloned.id}"`);
@@ -2326,6 +2562,9 @@ export class DocumentSession {
           kind: 'datumAxis',
           params: cloned.params,
           visible: cloned.visible,
+          suppressed: false,
+          suppressedByDependency: false,
+          rolledBack: false,
           axis: cloneDatumAxisFrame(cachedAxis.axis),
           volume: 0,
           boundingBox: null,
@@ -2337,6 +2576,27 @@ export class DocumentSession {
       }
 
       if (cloned.kind === 'sketch') {
+        if (isInactive) {
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'sketch',
+            params: cloned.params,
+            visible: cloned.visible,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            frame: null,
+            solveResult: null,
+            profiles: [],
+            volume: 0,
+            boundingBox: null,
+            mesh: null,
+            vertexCount: 0,
+            triangleCount: 0,
+          });
+          continue;
+        }
         const cachedSketch = this.#sketchCache.get(cloned.id);
         if (cachedSketch === undefined) {
           throw new Error(`Internal error: missing cached sketch for feature "${cloned.id}"`);
@@ -2347,6 +2607,9 @@ export class DocumentSession {
           kind: 'sketch',
           params: cloned.params,
           visible: cloned.visible,
+          suppressed: false,
+          suppressedByDependency: false,
+          rolledBack: false,
           frame: cachedSketch.frame,
           solveResult: cachedSketch.solveResult,
           profiles: cachedSketch.profiles,
@@ -2359,28 +2622,37 @@ export class DocumentSession {
         continue;
       }
 
-      const cached = this.#bodyCache.get(cloned.id);
-      if (cached === undefined) {
-        throw new Error(`Internal error: missing cached B-Rep body for feature "${cloned.id}"`);
+      let volume = 0;
+      let bbox: BoundingBox | null = null;
+      let mesh: TessellatedMeshWithFaces | null = null;
+      let vertexCount = 0;
+      let triangleCount = 0;
+
+      if (!isInactive) {
+        const cached = this.#bodyCache.get(cloned.id);
+        if (cached === undefined) {
+          throw new Error(`Internal error: missing cached B-Rep body for feature "${cloned.id}"`);
+        }
+
+        const isConsumed = this.#consumedTargets.has(cloned.id);
+        const isActiveVisibleSolid = cloned.visible && !isConsumed;
+        mesh = isActiveVisibleSolid
+          ? this.#kernel.tessellateWithFaces(cached.shapeId, tessellationOptions)
+          : null;
+        vertexCount = mesh?.vertexCount ?? 0;
+        triangleCount = mesh?.triangleCount ?? 0;
+        volume = cached.volume;
+        bbox = cloneBoundingBox(cached.boundingBox);
+
+        if (isActiveVisibleSolid) {
+          visibleFeatureCount += 1;
+          totalVisibleVolume += cached.volume;
+          totalVertexCount += vertexCount;
+          totalTriangleCount += triangleCount;
+          visibleBoundingBoxes.push(cached.boundingBox);
+        }
       }
 
-      const isConsumed = this.#consumedTargets.has(cloned.id);
-      const isActiveVisibleSolid = cloned.visible && !isConsumed;
-      const mesh = isActiveVisibleSolid
-        ? this.#kernel.tessellateWithFaces(cached.shapeId, tessellationOptions)
-        : null;
-      const vertexCount = mesh?.vertexCount ?? 0;
-      const triangleCount = mesh?.triangleCount ?? 0;
-
-      if (isActiveVisibleSolid) {
-        visibleFeatureCount += 1;
-        totalVisibleVolume += cached.volume;
-        totalVertexCount += vertexCount;
-        totalTriangleCount += triangleCount;
-        visibleBoundingBoxes.push(cached.boundingBox);
-      }
-
-      const bbox = cloneBoundingBox(cached.boundingBox);
       switch (cloned.kind) {
         case 'box':
           evaluatedFeatures.push({
@@ -2389,7 +2661,10 @@ export class DocumentSession {
             kind: 'box',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2403,7 +2678,10 @@ export class DocumentSession {
             kind: 'cylinder',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2417,7 +2695,10 @@ export class DocumentSession {
             kind: 'sphere',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2431,7 +2712,10 @@ export class DocumentSession {
             kind: 'extrude',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2445,7 +2729,10 @@ export class DocumentSession {
             kind: 'revolve',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2459,7 +2746,10 @@ export class DocumentSession {
             kind: 'fillet',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2473,7 +2763,10 @@ export class DocumentSession {
             kind: 'chamfer',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2487,7 +2780,10 @@ export class DocumentSession {
             kind: 'shell',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2501,7 +2797,10 @@ export class DocumentSession {
             kind: 'boolean',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2515,7 +2814,10 @@ export class DocumentSession {
             kind: 'mirror',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2529,7 +2831,10 @@ export class DocumentSession {
             kind: 'linearPattern',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2543,7 +2848,10 @@ export class DocumentSession {
             kind: 'circularPattern',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2557,7 +2865,10 @@ export class DocumentSession {
             kind: 'loft',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2571,7 +2882,10 @@ export class DocumentSession {
             kind: 'sweep',
             params: cloned.params,
             visible: cloned.visible,
-            volume: cached.volume,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
             boundingBox: bbox,
             mesh,
             vertexCount,
@@ -2600,6 +2914,42 @@ export class DocumentSession {
   evaluate(): DocumentEvaluation {
     this.#assertActive();
     return this.#buildEvaluation(null);
+  }
+
+  /** Serialize the current DocumentState to deterministic canonical `.sjcad.json`. */
+  toJSON(): string {
+    this.#assertActive();
+    return serializeDocument(this.#state);
+  }
+
+  /**
+   * Replace the active document with a validated/migrated DocumentState.
+   * Always releases all cached WASM shape handles prior to hydration, resets undo/redo stacks,
+   * and preserves transactional safety with zero leaked handles if evaluation fails.
+   */
+  loadState(state: DocumentState): DocumentEvaluation {
+    this.#assertActive();
+    const validatedState = migrateDocumentPayload(state);
+    const prevState = cloneDocumentState(this.#state);
+    const prevUndo = this.#undoStack.map(cloneDocumentState);
+    const prevRedo = this.#redoStack.map(cloneDocumentState);
+
+    this.#releaseAllCachedShapes();
+    this.#undoStack.length = 0;
+    this.#redoStack.length = 0;
+    this.#state = validatedState;
+
+    try {
+      return this.#buildEvaluation(null);
+    } catch (error: unknown) {
+      this.#releaseAllCachedShapes();
+      this.#state = prevState;
+      this.#undoStack.length = 0;
+      this.#undoStack.push(...prevUndo);
+      this.#redoStack.length = 0;
+      this.#redoStack.push(...prevRedo);
+      throw error;
+    }
   }
 
   /** Read the resolved analytical coordinate frame for a DatumPlane feature (zero WASM handles). */
@@ -2738,10 +3088,30 @@ export class DocumentSession {
           sweep: this.#state.nextKindSequence.sweep + (kind === 'sweep' ? 1 : 0),
         };
 
+        let nextFeatures: FeatureNode[];
+        let nextRollbackFeatureId: FeatureId | null = this.#state.rollbackFeatureId;
+        if (this.#state.rollbackFeatureId !== null) {
+          const rollbackIndex = this.#state.features.findIndex(
+            (f) => f.id === this.#state.rollbackFeatureId,
+          );
+          if (rollbackIndex === -1) {
+            throw new Error(
+              `Invalid rollbackFeatureId "${this.#state.rollbackFeatureId}" in DocumentState`,
+            );
+          }
+          nextFeatures = this.#state.features.map(cloneFeatureNode);
+          nextFeatures.splice(rollbackIndex + 1, 0, newNode);
+          nextRollbackFeatureId = id;
+        } else {
+          nextFeatures = [...this.#state.features.map(cloneFeatureNode), newNode];
+        }
+
         nextState = {
+          schemaVersion: this.#state.schemaVersion,
           name: this.#state.name,
           precisionProfile: this.#state.precisionProfile,
-          features: [...this.#state.features.map(cloneFeatureNode), newNode],
+          features: nextFeatures,
+          rollbackFeatureId: nextRollbackFeatureId,
           nextFeatureSequence:
             explicitId !== undefined && explicitId.length > 0
               ? nextFeatureSequence
@@ -2764,9 +3134,11 @@ export class DocumentSession {
           i === index ? updatedNode : cloneFeatureNode(feature),
         );
         nextState = {
+          schemaVersion: this.#state.schemaVersion,
           name: this.#state.name,
           precisionProfile: this.#state.precisionProfile,
           features: nextFeatures,
+          rollbackFeatureId: this.#state.rollbackFeatureId,
           nextFeatureSequence: this.#state.nextFeatureSequence,
           nextKindSequence: { ...this.#state.nextKindSequence },
         };
@@ -2782,10 +3154,16 @@ export class DocumentSession {
         const nextFeatures = this.#state.features
           .filter((feature) => feature.id !== command.featureId)
           .map(cloneFeatureNode);
+        let nextRollbackFeatureId = this.#state.rollbackFeatureId;
+        if (nextRollbackFeatureId === command.featureId) {
+          nextRollbackFeatureId = index > 0 ? this.#state.features[index - 1]!.id : null;
+        }
         nextState = {
+          schemaVersion: this.#state.schemaVersion,
           name: this.#state.name,
           precisionProfile: this.#state.precisionProfile,
           features: nextFeatures,
+          rollbackFeatureId: nextRollbackFeatureId,
           nextFeatureSequence: this.#state.nextFeatureSequence,
           nextKindSequence: { ...this.#state.nextKindSequence },
         };
@@ -2808,11 +3186,54 @@ export class DocumentSession {
           return { ...cloned, visible: targetVisible };
         });
         nextState = {
+          schemaVersion: this.#state.schemaVersion,
           name: this.#state.name,
           precisionProfile: this.#state.precisionProfile,
           features: nextFeatures,
+          rollbackFeatureId: this.#state.rollbackFeatureId,
           nextFeatureSequence: this.#state.nextFeatureSequence,
           nextKindSequence: { ...this.#state.nextKindSequence },
+        };
+        break;
+      }
+
+      case 'SET_FEATURE_SUPPRESSED': {
+        const index = this.#state.features.findIndex((f) => f.id === command.featureId);
+        if (index === -1) {
+          throw new Error(`Unknown feature id: "${command.featureId}"`);
+        }
+        const existing = this.#state.features[index]!;
+        const targetSuppressed = command.suppressed ?? !(existing.suppressed === true);
+
+        const nextFeatures = this.#state.features.map((feature, i) => {
+          const cloned = cloneFeatureNode(feature);
+          if (i !== index) {
+            return cloned;
+          }
+          return { ...cloned, suppressed: targetSuppressed };
+        });
+        nextState = {
+          schemaVersion: this.#state.schemaVersion,
+          name: this.#state.name,
+          precisionProfile: this.#state.precisionProfile,
+          features: nextFeatures,
+          rollbackFeatureId: this.#state.rollbackFeatureId,
+          nextFeatureSequence: this.#state.nextFeatureSequence,
+          nextKindSequence: { ...this.#state.nextKindSequence },
+        };
+        break;
+      }
+
+      case 'SET_ROLLBACK': {
+        if (
+          command.featureId !== null &&
+          !this.#state.features.some((f) => f.id === command.featureId)
+        ) {
+          throw new Error(`Unknown rollback feature id: "${command.featureId}"`);
+        }
+        nextState = {
+          ...cloneDocumentState(this.#state),
+          rollbackFeatureId: command.featureId,
         };
         break;
       }

@@ -80,6 +80,7 @@ function parseArgs(argv) {
   let noWrite = false;
   let hostClassOverride = null;
   let checkRegression = false;
+  let skipE2e = false;
   let maxRegressionRatio = DEFAULT_MAX_REGRESSION_RATIO;
 
   for (const arg of argv) {
@@ -87,6 +88,8 @@ function parseArgs(argv) {
       noWrite = true;
     } else if (arg === '--check-regression') {
       checkRegression = true;
+    } else if (arg === '--skip-e2e') {
+      skipE2e = true;
     } else if (arg.startsWith('--max-regression-ratio=')) {
       const parsed = Number(arg.slice('--max-regression-ratio='.length).trim());
       if (!Number.isFinite(parsed) || parsed < 0) {
@@ -104,13 +107,13 @@ function parseArgs(argv) {
       }
     } else if (arg === '--help' || arg === '-h') {
       process.stdout.write(
-        'Usage: node packages/kernel/scripts/run-benchmarks.mjs [--no-write] [--host-class=desktop|ci] [--check-regression] [--max-regression-ratio=0.25]\n',
+        'Usage: node packages/kernel/scripts/run-benchmarks.mjs [--no-write] [--skip-e2e] [--host-class=desktop|ci] [--check-regression] [--max-regression-ratio=0.25]\n',
       );
       process.exit(0);
     }
   }
 
-  return { noWrite, hostClassOverride, checkRegression, maxRegressionRatio };
+  return { noWrite, hostClassOverride, checkRegression, skipE2e, maxRegressionRatio };
 }
 
 function resolveVitestBinary() {
@@ -519,6 +522,182 @@ function maybeIngestBundleSizeMetric(resultsById) {
   return { ingested: true, verifyFailed: !pass };
 }
 
+function resolvePlaywrightCommand() {
+  const appDir = path.join(REPO_ROOT, 'packages', 'app');
+  const candidates = [
+    path.join(appDir, 'node_modules', '.bin', 'playwright'),
+    path.join(REPO_ROOT, 'node_modules', '.bin', 'playwright'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return { bin: candidate, prefixArgs: [] };
+    }
+  }
+  return { bin: 'npx', prefixArgs: ['playwright'] };
+}
+
+function collectPlaywrightSuiteResults(suites, ancestors, stats) {
+  if (!Array.isArray(suites)) {
+    return;
+  }
+  for (const suite of suites) {
+    const nextAncestors =
+      typeof suite?.title === 'string' && suite.title.trim().length > 0
+        ? [...ancestors, suite.title.trim()]
+        : ancestors;
+
+    const specs = Array.isArray(suite?.specs) ? suite.specs : [];
+    for (const spec of specs) {
+      const title = typeof spec?.title === 'string' ? spec.title : '';
+      let ids = extractLeadingRegisteredId(title);
+      if (ids.length === 0) {
+        for (let i = nextAncestors.length - 1; i >= 0; i -= 1) {
+          ids = extractLeadingRegisteredId(nextAncestors[i]);
+          if (ids.length > 0) {
+            break;
+          }
+        }
+      }
+      const isE03 = ids.includes('E-03');
+
+      const tests = Array.isArray(spec?.tests) ? spec.tests : [];
+      for (const test of tests) {
+        const status = test?.status;
+        if (status === 'expected') {
+          stats.totalPassed += 1;
+          if (isE03) stats.e03Passed += 1;
+        } else if (status === 'skipped') {
+          stats.totalSkipped += 1;
+          if (isE03) stats.e03Skipped += 1;
+        } else {
+          stats.totalFailed += 1;
+          if (isE03) stats.e03Failed += 1;
+        }
+      }
+    }
+
+    collectPlaywrightSuiteResults(suite?.suites, nextAncestors, stats);
+  }
+}
+
+/**
+ * Optionally execute Playwright E2E tests and ingest real `E-03` & `E-05` verification
+ * metrics whenever `packages/app/dist/assets/` exists and `--skip-e2e` is not passed.
+ */
+function maybeIngestPlaywrightMetrics(resultsById, tmpPwJson, skipE2e) {
+  const appDir = path.join(REPO_ROOT, 'packages', 'app');
+  const distAssetsDir = path.join(appDir, 'dist', 'assets');
+  if (skipE2e || !existsSync(distAssetsDir)) {
+    return { ingested: false, verifyFailed: false, exitCode: 0 };
+  }
+
+  const { bin, prefixArgs } = resolvePlaywrightCommand();
+  let exitCode = 0;
+  let rawStdout = '';
+  let failureDetail = '';
+
+  try {
+    rawStdout = execFileSync(bin, [...prefixArgs, 'test', '--reporter=json'], {
+      cwd: appDir,
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        PLAYWRIGHT_JSON_OUTPUT_NAME: tmpPwJson,
+      },
+    });
+  } catch (error) {
+    exitCode = typeof error?.status === 'number' ? error.status : 1;
+    rawStdout = typeof error?.stdout === 'string' ? error.stdout : '';
+    const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
+    failureDetail =
+      stderr || rawStdout.trim() || (error instanceof Error ? error.message : String(error));
+  }
+
+  let pwJson = null;
+  if (existsSync(tmpPwJson)) {
+    try {
+      pwJson = JSON.parse(readFileSync(tmpPwJson, 'utf8'));
+    } catch {
+      pwJson = null;
+    }
+  } else if (rawStdout.trim().startsWith('{')) {
+    try {
+      pwJson = JSON.parse(rawStdout.trim());
+    } catch {
+      pwJson = null;
+    }
+  }
+
+  if (pwJson === null) {
+    process.stderr.write(
+      `[sjcad bench] playwright E2E failed before producing JSON output (exit ${exitCode}): ${failureDetail}\n`,
+    );
+    resultsById.set('E-05', {
+      id: 'E-05',
+      value: 1,
+      pass: false,
+      unit: 'count',
+      testCount: 0,
+      passedTestCount: 0,
+    });
+    return { ingested: true, verifyFailed: true, exitCode: exitCode || 1 };
+  }
+
+  const stats = {
+    totalPassed: 0,
+    totalFailed: 0,
+    totalSkipped: 0,
+    e03Passed: 0,
+    e03Failed: 0,
+    e03Skipped: 0,
+  };
+  collectPlaywrightSuiteResults(pwJson.suites, [], stats);
+
+  const e03Total = stats.e03Passed + stats.e03Failed + stats.e03Skipped;
+  let e03VerifyFailed = false;
+  if (e03Total > 0) {
+    const e03Failures = stats.e03Failed + stats.e03Skipped;
+    const e03Pass = stats.e03Passed >= 1 && e03Failures === 0;
+    resultsById.set('E-03', {
+      id: 'E-03',
+      value: e03Pass ? 0 : e03Failures,
+      pass: e03Pass,
+      unit: 'count',
+      testCount: e03Total,
+      passedTestCount: stats.e03Passed,
+    });
+    if (!e03Pass) {
+      e03VerifyFailed = true;
+    }
+  }
+
+  const totalTests = stats.totalPassed + stats.totalFailed + stats.totalSkipped;
+  const failedOrSkippedCount =
+    stats.totalFailed + stats.totalSkipped > 0
+      ? stats.totalFailed + stats.totalSkipped
+      : exitCode !== 0
+        ? 1
+        : 0;
+  const e05Pass = stats.totalPassed >= 1 && failedOrSkippedCount === 0 && exitCode === 0;
+  resultsById.set('E-05', {
+    id: 'E-05',
+    value: failedOrSkippedCount,
+    pass: e05Pass,
+    unit: 'count',
+    testCount: totalTests,
+    passedTestCount: stats.totalPassed,
+  });
+
+  const verifyFailed = exitCode !== 0 || !e05Pass || e03VerifyFailed;
+  if (verifyFailed && failureDetail.length > 0) {
+    process.stderr.write(`[sjcad bench] playwright E2E exited ${exitCode}:\n${failureDetail}\n`);
+  }
+
+  return { ingested: true, verifyFailed, exitCode };
+}
+
 function loadStoredReports(resultsDir) {
   if (!existsSync(resultsDir)) {
     return [];
@@ -546,13 +725,14 @@ function loadStoredReports(resultsDir) {
 }
 
 async function main() {
-  const { noWrite, hostClassOverride, checkRegression, maxRegressionRatio } = parseArgs(
+  const { noWrite, hostClassOverride, checkRegression, skipE2e, maxRegressionRatio } = parseArgs(
     process.argv.slice(2),
   );
   const vitestBin = resolveVitestBinary();
   const stamp = `${process.pid}-${Date.now()}`;
   const tmpRunJson = path.join(os.tmpdir(), `sjcad-vitest-run-${stamp}.json`);
   const tmpBenchJson = path.join(os.tmpdir(), `sjcad-vitest-bench-${stamp}.json`);
+  const tmpPwJson = path.join(os.tmpdir(), `sjcad-playwright-${stamp}.json`);
   const resultsDir = path.join(REPO_ROOT, 'docs', 'benchmarks', 'results');
 
   let overallExitCode = 0;
@@ -623,6 +803,12 @@ async function main() {
       overallExitCode = overallExitCode || 1;
     }
 
+    // 5. Optional Playwright E2E ingestion (`E-03`, `E-05`) when built dist/assets exists
+    const pwIngest = maybeIngestPlaywrightMetrics(resultsById, tmpPwJson, skipE2e);
+    if (pwIngest.verifyFailed || pwIngest.exitCode !== 0) {
+      overallExitCode = overallExitCode || pwIngest.exitCode || 1;
+    }
+
     const commit = getShortCommitSha();
     const generatedAtIso = new Date().toISOString();
     const dateStamp = generatedAtIso.slice(0, 10);
@@ -670,7 +856,13 @@ async function main() {
 
     for (const r of report.results) {
       const spec = getMetricSpec(r.id);
-      if (spec?.gate === 'bench' || r.id === 'P-18') {
+      if (
+        spec?.gate === 'bench' ||
+        r.id === 'P-18' ||
+        r.id === 'E-03' ||
+        r.id === 'E-04' ||
+        r.id === 'E-05'
+      ) {
         const status = r.pass ? 'PASS' : 'FAIL';
         const noteSuffix = r.notes ? ` (${r.notes})` : '';
         process.stdout.write(
@@ -708,6 +900,9 @@ async function main() {
     }
     if (existsSync(tmpBenchJson)) {
       rmSync(tmpBenchJson, { force: true });
+    }
+    if (existsSync(tmpPwJson)) {
+      rmSync(tmpPwJson, { force: true });
     }
   }
 
