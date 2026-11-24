@@ -1,6 +1,11 @@
 node_modules/
 dist/
 packages/*/dist/
+coverage/
+packages/*/coverage/
+.stryker-tmp/
+packages/kernel/.stryker-tmp/
+packages/kernel/reports/
 playwright-report/
 test-results/
 .vite/

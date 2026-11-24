@@ -1,0 +1,30 @@
+{
+  "$schema": "../../node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "coverageAnalysis": "perTest",
+  "reporters": ["json", "clear-text", "progress"],
+  "jsonReporter": {
+    "fileName": "reports/mutation/mutation.json"
+  },
+  "vitest": {
+    "configFile": "vitest.stryker.config.ts",
+    "related": true
+  },
+  "checkers": ["typescript"],
+  "tsconfigFile": "tsconfig.json",
+  "timeoutMS": 15000,
+  "timeoutFactor": 2.5,
+  "mutate": [
+    "src/sketch/solver/**/*.ts",
+    "src/sketch/profile-extractor.ts",
+    "src/topology/topology-naming.ts",
+    "src/datum/datum-geometry.ts",
+    "src/document/**/*.ts",
+    "src/precision/**/*.ts"
+  ],
+  "thresholds": {
+    "high": 80,
+    "low": 60,
+    "break": null
+  }
+}
