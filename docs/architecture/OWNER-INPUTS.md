@@ -4,6 +4,7 @@
 
 - **Prepared:** 2026-11-23 by Claude (Anthropic) as an outside reviewer, from the owner's answers and public sources (§9). Companion to `docs/research/R6-competitive-benchmarks-and-parity-targets.md`.
 - **Maintained by:** the owner. Agents may propose edits in a PR; they do not fill `TODO-OWNER` fields with guesses.
+- **Defaults:** where a field below is `TODO-OWNER`, `REFERENCE-SPECS.md` gives a published figure from a leading manufacturer to design against until the owner supplies the real value. An `OWNER` value always wins.
 
 | Tag | Meaning |
 | :--- | :--- |
@@ -26,7 +27,7 @@
 
 ## 2. Shop and machine inventory
 
-"Own or buying within about 6 months" is the owner's answer for four machine classes; exact models are still needed because posts, envelopes and export dialects depend on them.
+"Own or buying within about 6 months" is the owner's answer for four machine classes; exact models are still needed because posts, envelopes and export dialects depend on them. Until a model is named, SJ Cad targets the class envelopes in `REFERENCE-SPECS.md` §4.
 
 | Machine | Status | Make / model | Controller / software | Work envelope | What SJ Cad must output for it |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -72,8 +73,10 @@ Rule: 1 oz = 1/64 in, about 0.4 mm. Hides vary across their area, so suppliers q
 | Construction | Machine stitched; double-layer full grain; option with thin stainless core |
 | Size definition (common convention) | Length from the buckle fold to the centre hole |
 | Hole count (common convention) | 5, sized to the centre hole |
-| Hole pitch | 1 in is common; 3/4 in is also used. Owner's value: `TODO-OWNER` |
-| Tip length past the centre hole, buckle-fold allowance, keeper positions | `TODO-OWNER` |
+| Hole pitch | 1 in is common; 3/4 in is also used. Owner's value: `TODO-OWNER`. Default: 5 holes at 1 in (`REFERENCE-SPECS.md` §1.2) |
+| Tip length past the centre hole; buckle-fold allowance | `TODO-OWNER`. Defaults: 139.7 mm; 50.8 mm (`REFERENCE-SPECS.md` §1.2) |
+| Keeper positions, hole diameter, edge margin | `TODO-OWNER` |
+| Full size run | US 26–60 in and EU 70–130 cm, tabulated in `REFERENCE-SPECS.md` §1.2 |
 
 ### 3.3 Stitching
 
@@ -86,11 +89,11 @@ Rule: 1 oz = 1/64 in, about 0.4 mm. Hides vary across their area, so suppliers q
 | 9 | 2.822 |
 | 10 | 2.540 |
 
-Hand pricking-iron pitches already locked in ADR 006: 2.7, 3.0, 3.38, 3.85, 4.0, 5.0 mm. Owner's standard spi per product and edge margin: `TODO-OWNER`.
+Hand pricking-iron pitches already locked in ADR 006: 2.7, 3.0, 3.38, 3.85, 4.0, 5.0 mm. Owner's standard spi per product and edge margin: `TODO-OWNER`. Defaults by product: `REFERENCE-SPECS.md` §2.1.
 
 ### 3.4 Kerf (`TODO-OWNER` measured; ranges `WEB`)
 
-Published ranges are for metal: about 0.1 to 0.2 mm on sheet metal generally, and about 0.10 to 0.25 mm for fiber lasers on thin sheet. No dependable published figure was found for leather, so measure it.
+Published ranges are for metal: about 0.1 to 0.2 mm on sheet metal generally, and about 0.10 to 0.25 mm for fiber lasers on thin sheet. For leather, one published study reports about 0.14 mm with a CO2 laser on 1.4 mm hide (`REFERENCE-SPECS.md` §5). Use that as the default and replace it with a measurement.
 
 Coupon method: cut one 50.00 mm square and one 50.00 mm square hole with zero compensation. Kerf = (hole size − part size) / 2. Repeat per material and thickness.
 
@@ -107,7 +110,7 @@ Casting alloys (`OWNER`): silicon bronze C65500, leaded red brass C83600, castin
 | Pattern contraction allowance, all metals | Typically 0.6% to 2.5% |
 | Brass | About 1.30% to 1.55% |
 | Bronze | About 1.05% to 2.10%, alloy-dependent |
-| Total scale factor per alloy for the owner's process (resin print -> investment -> metal) | `TODO-OWNER` (measure on a test bar; this is the number SJ Cad applies) |
+| Total scale factor per alloy for the owner's process (resin print -> investment -> metal) | `TODO-OWNER` (measure on a test bar; this is the number SJ Cad applies). Defaults: `REFERENCE-SPECS.md` §6 |
 
 Watch-movement materials (`WEB`): plates, bridges and wheels are traditionally brass or nickel silver; nickel silver is a copper-nickel-zinc alloy (roughly 60–65% Cu, 10–20% Ni, 15–25% Zn), and watch-industry stock grades include CuNi12Zn24 (CW403J) and CuNi18Zn20 (CW409J). Brass wheels run against steel pinions. Densities already recorded in R3 stay the source for mass properties.
 
