@@ -15,9 +15,12 @@ export default defineConfig({
     exclude: [
       'tests/boundaries.test.ts',
       'tests/bench-bundle-gate.test.ts',
+      'tests/bench-corpus-manifest.test.ts',
       'tests/wave-worktrees.test.ts',
       'tests/bench-group-f.test.ts',
+      'tests/bench-group-f-robustness.test.ts',
       'tests/bench-group-k.test.ts',
+      'tests/bench-group-x-pdq.test.ts',
     ],
   },
 });

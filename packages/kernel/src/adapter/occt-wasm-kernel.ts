@@ -1986,6 +1986,55 @@ class OcctWasmBRepKernel implements BRepKernel {
           return null;
         }
 
+        const inVol = Math.abs(this.#occt.getVolume(solid));
+
+        // Guard against OCCT inverting full/major cylindrical or spherical walls across their
+        // axis/center when offsetting toward the center of curvature by thickness >= radius.
+        for (const face of solidFaces) {
+          if (localRemoveFaces.some((rf) => this.#occt.isSame(rf, face))) {
+            continue;
+          }
+          const data = this.#occt.surfaceData(face);
+          if (data.kind !== 'cylinder' && data.kind !== 'sphere') {
+            continue;
+          }
+          const bounds = this.#occt.uvBounds(face);
+          const uSpan = Math.abs(bounds.uMax - bounds.uMin);
+          const vSpan = Math.abs(bounds.vMax - bounds.vMin);
+          const isMajorCurvedWall =
+            data.kind === 'cylinder'
+              ? uSpan > Math.PI + 1e-3
+              : uSpan > Math.PI + 1e-3 && vSpan > 0.5 * Math.PI + 1e-3;
+          if (!isMajorCurvedWall) {
+            continue;
+          }
+          const uMid = 0.5 * (bounds.uMin + bounds.uMax);
+          const vMid = 0.5 * (bounds.vMin + bounds.vMax);
+          const pt = fromOcctVec3(this.#occt.pointOnSurface(face, uMid, vMid));
+          let normal = vecNormalizeSafe(fromOcctVec3(this.#occt.surfaceNormal(face, uMid, vMid)));
+          if (this.#occt.shapeOrientation(face) === 'reversed') {
+            normal = vecNegate(normal);
+          }
+          const rel = vecSub(pt, fromOcctVec3(data.location));
+          const radial =
+            data.kind === 'cylinder'
+              ? (() => {
+                  const axis = vecNormalizeSafe(fromOcctVec3(data.axis));
+                  return vecSub(rel, vecScale(axis, vecDot(rel, axis)));
+                })()
+              : rel;
+          const outwardDotRadial = vecDot(normal, radial);
+          const shrinksTowardCenter =
+            (options.direction === 'inward' && outwardDotRadial > 0) ||
+            (options.direction === 'outward' && outwardDotRadial < 0);
+          if (shrinksTowardCenter && thicknessMm >= data.radius - options.toleranceMm) {
+            throw new TopologyOperationError(
+              'INVALID_SOLID_OPERATION',
+              `Shell thickness (${String(thicknessMm)} mm) meets or exceeds ${data.kind} wall radius (${String(data.radius)} mm)`,
+            );
+          }
+        }
+
         const inputFaceHashes = this.#occt.subShapeHashes(
           solid,
           'face',
@@ -2004,13 +2053,20 @@ class OcctWasmBRepKernel implements BRepKernel {
               occtJoinType,
             );
             temps.push(evo.result);
-            const inVol = Math.abs(this.#occt.getVolume(solid));
-            const outVol = Math.abs(this.#occt.getVolume(evo.result));
+            const rawOutVol = this.#occt.getVolume(evo.result);
+            const outVol = Math.abs(rawOutVol);
             const outFaceCount =
               evo.resultCounts[0] ?? this.#occt.subShapeCount(evo.result, 'face');
+            if (!this.#occt.isValid(evo.result) || !Number.isFinite(rawOutVol) || rawOutVol <= 0) {
+              throw new TopologyOperationError(
+                'INVALID_SOLID_OPERATION',
+                'Shell operation produced an invalid or collapsed solid (wall thickness exceeds solid extent or local curvature)',
+              );
+            }
             if (
-              outFaceCount === solidFaces.length &&
-              Math.abs(outVol - inVol) <= 1e-6 * Math.max(1, inVol)
+              (outFaceCount === solidFaces.length &&
+                Math.abs(outVol - inVol) <= 1e-6 * Math.max(1, inVol)) ||
+              (options.direction === 'inward' && outVol >= inVol * (1 - 1e-6))
             ) {
               throw new TopologyOperationError(
                 'INVALID_SOLID_OPERATION',
@@ -2034,6 +2090,22 @@ class OcctWasmBRepKernel implements BRepKernel {
             occtJoinType,
           );
           temps.push(offsetEvo.result);
+          const offsetFaceCount =
+            offsetEvo.resultCounts[0] ?? this.#occt.subShapeCount(offsetEvo.result, 'face');
+          const rawOffsetVol = offsetFaceCount > 0 ? this.#occt.getVolume(offsetEvo.result) : 0;
+          if (
+            offsetFaceCount === 0 ||
+            !this.#occt.isValid(offsetEvo.result) ||
+            !Number.isFinite(rawOffsetVol) ||
+            rawOffsetVol <= 0 ||
+            (options.direction === 'inward' && rawOffsetVol >= inVol * (1 - 1e-6)) ||
+            (options.direction === 'outward' && rawOffsetVol <= inVol * (1 + 1e-6))
+          ) {
+            throw new TopologyOperationError(
+              'INVALID_SOLID_OPERATION',
+              'Closed-hollow shell offset collapsed or produced invalid cavity geometry',
+            );
+          }
           const offsetHashes = this.#occt.subShapeHashes(
             offsetEvo.result,
             'face',
@@ -2055,6 +2127,21 @@ class OcctWasmBRepKernel implements BRepKernel {
             inputFaceHashes: hashes,
           });
           temps.push(cutEvo.result);
+          const rawCutVol = this.#occt.getVolume(cutEvo.result);
+          const cutFaceCount =
+            cutEvo.resultCounts[0] ?? this.#occt.subShapeCount(cutEvo.result, 'face');
+          if (
+            !this.#occt.isValid(cutEvo.result) ||
+            !Number.isFinite(rawCutVol) ||
+            rawCutVol <= 0 ||
+            cutFaceCount <= solidFaces.length ||
+            (options.direction === 'inward' && rawCutVol >= inVol * (1 - 1e-6))
+          ) {
+            throw new TopologyOperationError(
+              'INVALID_SOLID_OPERATION',
+              'Closed-hollow shell cut produced an invalid or unmodified solid',
+            );
+          }
           const normalizedEvo = this.#normalizeClosedHollowEvolution(
             solid,
             offsetEvo,

@@ -6,6 +6,7 @@ packages/*/coverage/
 .stryker-tmp/
 packages/kernel/.stryker-tmp/
 packages/kernel/reports/
+.corpus-cache/
 playwright-report/
 test-results/
 .vite/
