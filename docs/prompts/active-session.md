@@ -1,3 +1,5 @@
+# Active Builder Prompt — `INFRA-BENCH-1b`
+
 ## Context
 You are executing a bounded, autonomous Gemini coding session for **SJ Cad**.
 Read these files first before inspecting or editing any code:
@@ -7,8 +9,8 @@ Read these files first before inspecting or editing any code:
 4. Relevant Research & Audit: `docs/research/R6-competitive-benchmarks-and-parity-targets.md`, `docs/benchmarks/R6-AUDIT.md`
 5. Rules: `.agents/rules/01-sjcad-invariants.md`, `02-interactive-questions.md`, `03-context-budget-handoff.md`, `04-next-chat-prompt.md`
 
-- **Active Slice ID:** `INFRA-BENCH-1b` (second half of `INFRA-BENCH-1`, sequenced immediately after `INFRA-BENCH-1a` merged to `main` via PR #10 `1b135f0` & PR #12 `e235be9`)
-- **Target Git Branch:** `feat/infra-bench-1b-groups-s-f-p-and-bundle-gate` (create from green `main` containing `INFRA-BENCH-1a`)
+- **Active Slice ID:** `INFRA-BENCH-1b` (second half of `INFRA-BENCH-1`, sequenced immediately after `INFRA-BENCH-1a` merged to `main` via PR #10 `1b135f0` & PR #12 `e235be96`)
+- **Target Git Branch:** `feat/infra-bench-1b-groups-s-f-p-and-bundle-gate` (branched from verified green `main` `e235be96`)
 - **Slice Classification:** `kernel-only` (touches `packages/kernel` + root `package.json` post-`build` size gate; zero `packages/app` UI changes; ADR `009` Layer 2 is explicitly `N/A (kernel-only slice)`)
 - **Active Precision Profile(s) Tested:** `horology`, `machining`, `leather`
 
@@ -53,7 +55,7 @@ Based on the repository context, ADR `011`, and the harness built in `INFRA-BENC
 - Target **40–65% context**; hard ceiling **70% context**. Never compact; hand off cleanly via `SESSION-REPORT-TEMPLATE.md` if approaching 70%.
 
 ## Execution & Verification Protocol
-1. Create/switch to `feat/infra-bench-1b-groups-s-f-p-and-bundle-gate` from green `main`.
+1. Create/switch to `feat/infra-bench-1b-groups-s-f-p-and-bundle-gate` from verified green `main` `e235be96`.
 2. Implement Groups `S`, `F`, `P`, regression comparator, and post-build `P-18` check.
 3. Run `npm run verify` (including post-`build` `P-18`) and `npm run bench`, regenerating `docs/benchmarks/results/*.json` and `docs/benchmarks/SCORECARD.md`.
 4. Record `Layer 2 Live Browser Playtest: N/A (kernel-only slice)` and Layer 3 `gh auth status` preflight.
