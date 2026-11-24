@@ -1990,3 +1990,307 @@ select:focus-visible {
   font-size: 12px;
   color: var(--text-secondary);
 }
+
+/* ==================== PERSISTENCE, SUPPRESS & ROLLBACK UI (INFRA-PERSIST-1) ==================== */
+.header-left-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.header-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.quick-file-btn {
+  appearance: none;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.quick-file-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.quick-file-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.visually-hidden-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.autosave-status-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border: 1px solid var(--border-subtle);
+  background: rgba(148, 163, 184, 0.12);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.autosave-status-pill[data-autosave-state='saving'] {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
+.autosave-status-pill[data-autosave-state='saved'] {
+  border-color: rgba(74, 222, 128, 0.4);
+  background: rgba(74, 222, 128, 0.13);
+  color: #86efac;
+}
+
+.autosave-status-pill[data-autosave-state='recovered'] {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.15);
+  color: #bae6fd;
+}
+
+.autosave-status-pill[data-autosave-state='error'] {
+  border-color: rgba(248, 113, 113, 0.5);
+  background: rgba(248, 113, 113, 0.16);
+  color: #fecaca;
+}
+
+.document-alert-banner {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(640px, calc(100% - 28px));
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  background: rgba(30, 18, 22, 0.94);
+  color: #fee2e2;
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  z-index: 25;
+}
+
+.document-alert-banner[hidden] {
+  display: none;
+}
+
+.document-alert-code {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: rgba(248, 113, 113, 0.24);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  color: #fecaca;
+  flex-shrink: 0;
+}
+
+.document-alert-text {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.document-alert-dismiss {
+  appearance: none;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.16);
+  color: #fee2e2;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.document-alert-dismiss:hover {
+  background: rgba(248, 113, 113, 0.28);
+}
+
+/* FeatureManager Suppress & Rollback states */
+.tree-action-btn {
+  width: 22px;
+  height: 22px;
+}
+
+.tree-item-suppressed .tree-item-name {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.tree-item-suppressed {
+  opacity: 0.58;
+}
+
+.tree-item-rolled-back {
+  opacity: 0.4;
+  border-style: dashed;
+  border-color: rgba(148, 163, 184, 0.25);
+}
+
+.tree-item-rolled-back .tree-item-name {
+  color: var(--text-muted);
+}
+
+.tree-action-suppressed {
+  background: rgba(251, 191, 36, 0.18);
+  color: var(--amber);
+}
+
+/* Timeline Suppress & Interactive Rollback Bar */
+.timeline-track {
+  gap: 2px;
+}
+
+.timeline-chip-suppressed {
+  opacity: 0.52;
+  border-style: dashed;
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.timeline-chip-suppressed .timeline-chip-name {
+  text-decoration: line-through;
+}
+
+.timeline-chip-rolled-back {
+  opacity: 0.36;
+  border-style: dotted;
+  background: rgba(24, 29, 38, 0.65);
+  color: var(--text-muted);
+}
+
+.timeline-rollback-slot {
+  appearance: none;
+  width: 10px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  position: relative;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.timeline-rollback-slot::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: rgba(148, 163, 184, 0.22);
+  transition: background 0.12s ease, transform 0.12s ease;
+}
+
+.timeline-rollback-slot:hover:not(:disabled)::after,
+.timeline-rollback-slot-dragover::after {
+  background: var(--amber);
+  transform: scaleX(1.6);
+}
+
+.timeline-rollback-slot-dragover {
+  background: rgba(251, 191, 36, 0.16);
+}
+
+.timeline-rollback-slot:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+
+.timeline-rollback-bar {
+  width: 8px;
+  height: 28px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 100%);
+  border: 1px solid #fef08a;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.45);
+  flex-shrink: 0;
+  cursor: grab;
+  margin: 0 2px;
+}
+
+.timeline-rollback-bar:active,
+.timeline-rollback-bar-dragging {
+  cursor: grabbing;
+  opacity: 0.7;
+}
+
+.timeline-rollback-bar-active {
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.8);
+}
+
+.timeline-rollback-end {
+  appearance: none;
+  height: 26px;
+  padding: 0 8px;
+  margin-left: 4px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.timeline-rollback-end:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.timeline-rollback-end-active {
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(251, 191, 36, 0.18);
+  color: #fef3c7;
+}
+
+.timeline-rollback-end-active:hover:not(:disabled) {
+  background: rgba(251, 191, 36, 0.28);
+  color: #ffffff;
+}
+
+.timeline-rollback-end:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

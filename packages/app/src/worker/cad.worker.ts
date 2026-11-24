@@ -1,6 +1,9 @@
 import {
   createDoglegSketchSolver,
   createOcctWasmKernel,
+  CURRENT_DOCUMENT_SCHEMA_VERSION,
+  deserializeDocument,
+  DocumentMigrationError,
   DocumentSession,
   extractSketchProfiles,
   getPrecisionProfile,
@@ -10,6 +13,7 @@ import {
   type DocumentStepExportOptions,
 } from '@sjcad/kernel';
 import type {
+  WorkerMigrationErrorDetails,
   WorkerRequest,
   WorkerResponse,
   WorkerTopologyErrorDetails,
@@ -110,12 +114,16 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         if (kernel === null) {
           kernel = await createOcctWasmKernel();
         }
-        session = new DocumentSession(kernel, request.initialFeatures ?? [], {
-          ...(request.documentName !== undefined ? { documentName: request.documentName } : {}),
-          ...(request.precisionProfile !== undefined
-            ? { precisionProfile: request.precisionProfile }
-            : {}),
-        });
+        if (request.initialDocumentJson !== undefined) {
+          session = DocumentSession.fromJSON(kernel, request.initialDocumentJson);
+        } else {
+          session = new DocumentSession(kernel, request.initialFeatures ?? [], {
+            ...(request.documentName !== undefined ? { documentName: request.documentName } : {}),
+            ...(request.precisionProfile !== undefined
+              ? { precisionProfile: request.precisionProfile }
+              : {}),
+          });
+        }
         const evaluation = session.evaluate();
         postEvaluated(request.id, evaluation);
         return;
@@ -135,6 +143,26 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
 
       case 'REDO': {
         const evaluation = requireSession().redo();
+        postEvaluated(request.id, evaluation);
+        return;
+      }
+
+      case 'SERIALIZE_DOCUMENT': {
+        const json = requireSession().toJSON();
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'DOCUMENT_SERIALIZED',
+          json,
+          schemaVersion: CURRENT_DOCUMENT_SCHEMA_VERSION,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'LOAD_DOCUMENT': {
+        const state = deserializeDocument(request.json);
+        const evaluation = requireSession().loadState(state);
         postEvaluated(request.id, evaluation);
         return;
       }
@@ -234,11 +262,20 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
       };
     }
+    let migrationError: WorkerMigrationErrorDetails | undefined;
+    if (error instanceof DocumentMigrationError) {
+      migrationError = {
+        code: error.code,
+        ...(error.sourceVersion !== undefined ? { sourceVersion: error.sourceVersion } : {}),
+        ...(error.targetVersion !== undefined ? { targetVersion: error.targetVersion } : {}),
+      };
+    }
     const response: WorkerResponse = {
       id: request.id,
       ok: false,
       error: message,
       ...(topologyError !== undefined ? { topologyError } : {}),
+      ...(migrationError !== undefined ? { migrationError } : {}),
     };
     workerScope.postMessage(response);
   }

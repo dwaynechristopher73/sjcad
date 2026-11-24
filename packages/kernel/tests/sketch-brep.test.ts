@@ -136,7 +136,8 @@ describe('Sketch-to-BRep Extrude, Revolve, Booleans & DocumentSession (M2.2)', (
       const skFeat = skEval.features[0]!;
       expect(skFeat.kind).toBe('sketch');
       if (skFeat.kind === 'sketch') {
-        expect(skFeat.solveResult.status).toBe('fully_constrained');
+        expect(skFeat.solveResult).not.toBeNull();
+        expect(skFeat.solveResult!.status).toBe('fully_constrained');
         expect(skFeat.profiles).toHaveLength(1);
         expect(skFeat.profiles[0]!.holeLoops).toHaveLength(3);
       }

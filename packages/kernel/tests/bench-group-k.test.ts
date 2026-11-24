@@ -403,6 +403,9 @@ function buildAndVerify20OpPart(
 
     // Outer bounds: X=[ox, ox+100], Y=[oy, oy+80], Z=[oz, oz+16] (tallest pin is z=oz+16)
     const bbox = finalFeature.boundingBox;
+    if (bbox === null) {
+      throw new Error('Expected non-null boundingBox on active solid final feature');
+    }
     const dimErrors = [
       Math.abs(bbox.min[0] - ox),
       Math.abs(bbox.max[0] - (ox + 100)),

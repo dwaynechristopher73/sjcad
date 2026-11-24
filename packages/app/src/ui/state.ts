@@ -60,9 +60,15 @@ export {
 };
 
 export type AppStatus = 'loading' | 'ready' | 'error';
+export type AutosaveState = 'idle' | 'saving' | 'saved' | 'recovered' | 'error';
 export type RibbonTab = 'solid' | 'sketch' | 'inspect' | 'export';
 export type StepExportScope = 'visible' | 'selected';
 export type SketchWorkbenchMode = 'inactive' | 'picking-plane' | 'editing';
+
+export interface DocumentAlert {
+  readonly code: string;
+  readonly message: string;
+}
 
 export interface BoxDraft {
   readonly kind: 'box';
@@ -145,6 +151,8 @@ export interface StepExportStatus {
 export interface WorkbenchState {
   readonly appStatus: AppStatus;
   readonly busy: boolean;
+  readonly autosaveState: AutosaveState;
+  readonly documentAlert: DocumentAlert | null;
   readonly activeTab: RibbonTab;
   readonly displayUnit: DisplayUnit;
   readonly sketchMode: SketchWorkbenchMode;
@@ -236,6 +244,10 @@ function parseFinite(label: string, raw: string): number | string {
 
 export type EvaluatedSketchFeature = Extract<EvaluatedFeature, { readonly kind: 'sketch' }>;
 
+export function isFeatureActive(feature: EvaluatedFeature): boolean {
+  return !feature.suppressed && !feature.suppressedByDependency && !feature.rolledBack;
+}
+
 export function listSketchFeatures(
   evaluation: DocumentEvaluation | null,
   beforeFeatureId: FeatureId | null = null,
@@ -248,7 +260,7 @@ export function listSketchFeatures(
     if (beforeFeatureId !== null && f.id === beforeFeatureId) {
       break;
     }
-    if (f.kind === 'sketch') {
+    if (f.kind === 'sketch' && isFeatureActive(f) && f.frame !== null && f.solveResult !== null) {
       result.push(f);
     }
   }
@@ -267,7 +279,12 @@ export function listUpstreamSolidFeatures(
     if (beforeFeatureId !== null && f.id === beforeFeatureId) {
       break;
     }
-    if (f.kind !== 'sketch' && f.kind !== 'datumPlane' && f.kind !== 'datumAxis') {
+    if (
+      f.kind !== 'sketch' &&
+      f.kind !== 'datumPlane' &&
+      f.kind !== 'datumAxis' &&
+      isFeatureActive(f)
+    ) {
       result.push(f);
     }
   }
@@ -279,7 +296,7 @@ export function listSketchAxisChoices(sketch: EvaluatedSketchFeature | undefined
   readonly label: string;
 }[] {
   const choices: { readonly value: RevolveAxisChoice; readonly label: string }[] = [];
-  if (sketch !== undefined) {
+  if (sketch !== undefined && sketch.solveResult !== null) {
     const constructionLines: SketchLineEntity[] = [];
     const regularLines: SketchLineEntity[] = [];
     for (const e of sketch.solveResult.entities) {
@@ -322,6 +339,9 @@ function resolveRevolveAxisInfo(
       origin2D: [0, 0],
       dir2D: [1, 0],
     };
+  }
+  if (sketch.solveResult === null) {
+    return `Sketch "${sketch.name}" is inactive and cannot supply a revolve axis`;
   }
   const entityId = choice.slice('line:'.length);
   const line = sketch.solveResult.entities.find(
@@ -398,8 +418,8 @@ export function validateDraft(
   if (draft.kind === 'extrude') {
     const sketches = listSketchFeatures(evaluation, editingFeatureId);
     const sketch = sketches.find((s) => s.id === draft.sketchFeatureId);
-    if (sketch === undefined) {
-      return { ok: false, error: 'Create or select a sketch with a closed profile first' };
+    if (sketch === undefined || sketch.frame === null) {
+      return { ok: false, error: 'Create or select an active sketch with a closed profile first' };
     }
     if (sketch.profiles.length === 0) {
       return { ok: false, error: `Sketch "${sketch.name}" has no closed profiles to extrude` };
@@ -490,8 +510,8 @@ export function validateDraft(
   if (draft.kind === 'revolve') {
     const sketches = listSketchFeatures(evaluation, editingFeatureId);
     const sketch = sketches.find((s) => s.id === draft.sketchFeatureId);
-    if (sketch === undefined) {
-      return { ok: false, error: 'Create or select a sketch with a closed profile first' };
+    if (sketch === undefined || sketch.frame === null) {
+      return { ok: false, error: 'Create or select an active sketch with a closed profile first' };
     }
     if (sketch.profiles.length === 0) {
       return { ok: false, error: `Sketch "${sketch.name}" has no closed profiles to revolve` };
@@ -830,6 +850,11 @@ export function formatFeatureSummary(
           : feature.params.plane.kind === 'datumPlane'
             ? 'Datum'
             : 'Face';
+      if (feature.solveResult === null) {
+        return feature.rolledBack
+          ? `${planeLabel} (rolled back)`
+          : `${planeLabel} (suppressed)`;
+      }
       return `${planeLabel} (${String(feature.profiles.length)} profiles, ${String(feature.solveResult.dof)} DOF)`;
     }
     case 'extrude': {

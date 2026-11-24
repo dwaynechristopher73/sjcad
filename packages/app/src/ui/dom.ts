@@ -85,7 +85,12 @@ export type IconName =
   | 'point'
   | 'construction'
   | 'normal-to'
-  | 'dimension';
+  | 'dimension'
+  | 'file-new'
+  | 'file-open'
+  | 'file-save'
+  | 'suppress'
+  | 'rollback-end';
 
 const ICON_PATHS: Record<IconName, readonly string[]> = {
   box: [
@@ -255,6 +260,28 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
     'M4 18V6M20 18V6',
     'M4 12h16',
     'M7 9l-3 3 3 3M17 9l3 3-3 3',
+  ],
+  'file-new': [
+    'M6 3h8l4 4v14H6V3z',
+    'M14 3v4h4',
+    'M12 11v6M9 14h6',
+  ],
+  'file-open': [
+    'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3V7z',
+    'M3 10h18l-2 9H5l-2-9z',
+  ],
+  'file-save': [
+    'M5 4h11l3 3v13H5V4z',
+    'M8 4v5h8V4',
+    'M8 20v-6h8v6',
+  ],
+  suppress: [
+    'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
+    'M5.6 5.6l12.8 12.8',
+  ],
+  'rollback-end': [
+    'M5 6l8 6-8 6V6z',
+    'M17 6v12',
   ],
 };
 

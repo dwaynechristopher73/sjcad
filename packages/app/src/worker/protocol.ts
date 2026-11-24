@@ -1,6 +1,7 @@
 import type {
   DocumentCommand,
   DocumentEvaluation,
+  DocumentMigrationErrorCode,
   EdgeDescriptor,
   FaceDescriptor,
   FeatureId,
@@ -23,6 +24,7 @@ export type WorkerRequest =
       readonly initialFeatures?: readonly FeatureInput[] | undefined;
       readonly documentName?: string | undefined;
       readonly precisionProfile?: PrecisionProfileId | undefined;
+      readonly initialDocumentJson?: string | undefined;
     }
   | {
       readonly id: number;
@@ -36,6 +38,15 @@ export type WorkerRequest =
   | {
       readonly id: number;
       readonly type: 'REDO';
+    }
+  | {
+      readonly id: number;
+      readonly type: 'SERIALIZE_DOCUMENT';
+    }
+  | {
+      readonly id: number;
+      readonly type: 'LOAD_DOCUMENT';
+      readonly json: string;
     }
   | {
       readonly id: number;
@@ -117,6 +128,13 @@ export type WorkerSuccessResponse =
   | {
       readonly id: number;
       readonly ok: true;
+      readonly type: 'DOCUMENT_SERIALIZED';
+      readonly json: string;
+      readonly schemaVersion: number;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
       readonly type: 'DISPOSED';
     };
 
@@ -127,11 +145,18 @@ export interface WorkerTopologyErrorDetails {
   readonly featureId?: string | undefined;
 }
 
+export interface WorkerMigrationErrorDetails {
+  readonly code: DocumentMigrationErrorCode;
+  readonly sourceVersion?: number | undefined;
+  readonly targetVersion?: number | undefined;
+}
+
 export interface WorkerErrorResponse {
   readonly id: number;
   readonly ok: false;
   readonly error: string;
   readonly topologyError?: WorkerTopologyErrorDetails | undefined;
+  readonly migrationError?: WorkerMigrationErrorDetails | undefined;
 }
 
 export type WorkerResponse = WorkerSuccessResponse | WorkerErrorResponse;

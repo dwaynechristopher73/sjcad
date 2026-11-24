@@ -99,6 +99,7 @@ export {
   cloneBoundingBox,
   cloneDocumentState,
   cloneFeatureNode,
+  CURRENT_DOCUMENT_SCHEMA_VERSION,
   defaultFeatureName,
   getFeatureSignature,
   mergeBoundingBoxes,
@@ -177,6 +178,17 @@ export {
   DocumentSession,
   type DocumentSessionOptions,
 } from './document/document-session.js';
+
+export {
+  deserializeDocument,
+  DocumentMigrationError,
+  migrateDocumentPayload,
+  serializeDocument,
+  type DocumentMigrationErrorCode,
+  type DocumentMigrationErrorOptions,
+  type DocumentMigrator,
+  type SerializedDocumentEnvelope,
+} from './document/document-persistence.js';
 
 export {
   createRectangleSketchPrimitives,

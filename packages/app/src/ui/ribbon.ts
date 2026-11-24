@@ -10,6 +10,7 @@ import {
   displayUnitLabel,
   formatBoundingBoxDimensions,
   formatVolume,
+  type AutosaveState,
   type RibbonTab,
   type StepExportScope,
   type WorkbenchState,
@@ -17,6 +18,9 @@ import {
 
 export interface RibbonCallbacks {
   readonly onSelectTab: (tab: RibbonTab) => void;
+  readonly onNewDocument: () => void;
+  readonly onOpenDocumentFile: (file: File) => void;
+  readonly onSaveDocument: () => void;
   readonly onStartCreate: (kind: PrimitiveKind) => void;
   readonly onStartCreateExtrude: () => void;
   readonly onStartCreateRevolve: () => void;
@@ -59,10 +63,30 @@ const CONSTRAINT_BUTTON_DEFS: readonly {
   { kind: 'fix', glyph: 'F', title: 'Fix point(s)' },
 ];
 
+function autosaveStatusLabel(state: AutosaveState): string {
+  switch (state) {
+    case 'idle':
+      return 'Ready';
+    case 'saving':
+      return 'Saving…';
+    case 'saved':
+      return 'Saved';
+    case 'recovered':
+      return 'Recovered';
+    case 'error':
+      return 'Autosave error';
+  }
+}
+
 export class RibbonBar {
   readonly element: HTMLElement;
   readonly #callbacks: RibbonCallbacks;
   readonly #docTitleEl: HTMLSpanElement;
+  readonly #fileNewBtn: HTMLButtonElement;
+  readonly #fileOpenBtn: HTMLButtonElement;
+  readonly #fileOpenInput: HTMLInputElement;
+  readonly #fileSaveBtn: HTMLButtonElement;
+  readonly #autosaveStatusEl: HTMLSpanElement;
   readonly #statusBadgeEl: HTMLSpanElement;
   readonly #precisionSelect: HTMLSelectElement;
   readonly #displayUnitSelect: HTMLSelectElement;
@@ -122,6 +146,83 @@ export class RibbonBar {
     );
     this.#docTitleEl = createEl('span', { className: 'doc-title', text: 'Part1' });
     brandGroup.append(this.#docTitleEl);
+
+    this.#fileNewBtn = createEl(
+      'button',
+      {
+        className: 'quick-file-btn',
+        title: 'New document',
+        testId: 'file-new-btn',
+        attrs: { type: 'button' },
+      },
+      createIcon('file-new', 13),
+      createEl('span', { text: 'New' }),
+    );
+    this.#fileNewBtn.addEventListener('click', () => callbacks.onNewDocument());
+
+    this.#fileOpenInput = createEl('input', {
+      className: 'visually-hidden-file-input',
+      testId: 'file-open-input',
+      attrs: {
+        type: 'file',
+        accept: '.sjcad.json,.json,application/json',
+        'aria-label': 'Open SJ Cad document file',
+      },
+    });
+    this.#fileOpenInput.addEventListener('change', () => {
+      const file = this.#fileOpenInput.files?.[0];
+      this.#fileOpenInput.value = '';
+      if (file !== undefined) {
+        callbacks.onOpenDocumentFile(file);
+      }
+    });
+
+    this.#fileOpenBtn = createEl(
+      'button',
+      {
+        className: 'quick-file-btn',
+        title: 'Open .sjcad.json document',
+        testId: 'file-open-btn',
+        attrs: { type: 'button' },
+      },
+      createIcon('file-open', 13),
+      createEl('span', { text: 'Open' }),
+    );
+    this.#fileOpenBtn.addEventListener('click', () => {
+      this.#fileOpenInput.click();
+    });
+
+    this.#fileSaveBtn = createEl(
+      'button',
+      {
+        className: 'quick-file-btn',
+        title: 'Save .sjcad.json document (Ctrl+S)',
+        testId: 'file-save-btn',
+        attrs: { type: 'button' },
+      },
+      createIcon('file-save', 13),
+      createEl('span', { text: 'Save' }),
+    );
+    this.#fileSaveBtn.addEventListener('click', () => callbacks.onSaveDocument());
+
+    this.#autosaveStatusEl = createEl('span', {
+      className: 'autosave-status-pill',
+      text: 'Ready',
+      testId: 'autosave-status',
+      dataset: { autosaveState: 'idle' },
+    });
+
+    const fileGroup = createEl(
+      'div',
+      { className: 'header-file-actions' },
+      this.#fileNewBtn,
+      this.#fileOpenBtn,
+      this.#fileOpenInput,
+      this.#fileSaveBtn,
+      this.#autosaveStatusEl,
+    );
+
+    const headerLeft = createEl('div', { className: 'header-left-group' }, brandGroup, fileGroup);
 
     this.#precisionSelect = createEl(
       'select',
@@ -222,7 +323,7 @@ export class RibbonBar {
       this.#statusBadgeEl,
     );
 
-    const topBar = createEl('div', { className: 'header-top-bar' }, brandGroup, quickTools);
+    const topBar = createEl('div', { className: 'header-top-bar' }, headerLeft, quickTools);
 
     // 2. Fusion 360 Tab Strip
     const makeTab = (tab: RibbonTab, label: string, testId: string): HTMLButtonElement => {
@@ -705,10 +806,18 @@ export class RibbonBar {
     this.#statusBadgeEl.dataset['status'] = state.appStatus;
     this.#statusBadgeEl.textContent = state.appStatus;
 
+    this.#autosaveStatusEl.dataset['autosaveState'] = state.autosaveState;
+    this.#autosaveStatusEl.textContent = autosaveStatusLabel(state.autosaveState);
+
     const ready = state.appStatus === 'ready' && !state.busy;
     const editingSketch = state.sketchMode === 'editing';
     const pickingPlane = state.sketchMode === 'picking-plane';
     const sketchSnap = state.sketchSnapshot;
+
+    const allowFileActions = ready && !editingSketch;
+    this.#fileNewBtn.disabled = !allowFileActions;
+    this.#fileOpenBtn.disabled = !allowFileActions;
+    this.#fileSaveBtn.disabled = !allowFileActions;
 
     const activeProfile = evaluation?.state.precisionProfile ?? 'machining';
     if (this.#precisionSelect.value !== activeProfile) {

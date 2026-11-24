@@ -1458,11 +1458,19 @@ export class CadViewport {
   }
 
   #addSketchFeature(feature: Extract<EvaluatedFeature, { readonly kind: 'sketch' }>): void {
-    if (!feature.visible) {
+    if (
+      !feature.visible ||
+      feature.suppressed ||
+      feature.suppressedByDependency ||
+      feature.rolledBack ||
+      feature.frame === null ||
+      feature.solveResult === null
+    ) {
       return;
     }
 
     const frame = feature.frame;
+    const solveResult = feature.solveResult;
     const toWorld = (u: number, v: number): readonly [number, number, number] => [
       frame.origin[0] + u * frame.xAxis[0] + v * frame.yAxis[0],
       frame.origin[1] + u * frame.xAxis[1] + v * frame.yAxis[1],
@@ -1470,7 +1478,7 @@ export class CadViewport {
     ];
 
     const pointsById = new Map<SketchPointId, SketchPointEntity>();
-    for (const e of feature.solveResult.entities) {
+    for (const e of solveResult.entities) {
       if (e.kind === 'point') {
         pointsById.set(e.id, e);
       }
@@ -1484,7 +1492,7 @@ export class CadViewport {
       target.push(a[0], a[1], a[2], b[0], b[1], b[2]);
     };
 
-    for (const e of feature.solveResult.entities) {
+    for (const e of solveResult.entities) {
       const target = e.construction ? constrPositions : solidPositions;
       if (e.kind === 'line') {
         const a = pointsById.get(e.startPointId);
@@ -1642,7 +1650,13 @@ export class CadViewport {
   }
 
   #addFeatureBody(feature: EvaluatedFeature): void {
-    if (!feature.visible || feature.mesh === null) {
+    if (
+      !feature.visible ||
+      feature.suppressed ||
+      feature.suppressedByDependency ||
+      feature.rolledBack ||
+      feature.mesh === null
+    ) {
       return;
     }
     const geometry = new THREE.BufferGeometry();

@@ -53,14 +53,14 @@ describe('SJ Cad architectural boundaries', () => {
     expect(occtImporters).toEqual(['packages/kernel/src/adapter/occt-wasm-kernel.ts']);
   });
 
-  it('forbids Three.js and DOM/WebGL imports inside packages/kernel/src', () => {
+  it('forbids Three.js, DOM/WebGL, and browser storage imports inside packages/kernel/src', () => {
     const kernelFiles = collectTsFiles(join(REPO_ROOT, 'packages/kernel/src'));
     const offenders: string[] = [];
 
     for (const filePath of kernelFiles) {
       const content = readFileSync(filePath, 'utf8');
       if (
-        /\bfrom\s+['"]three(?:\/[^'"]*)?['"]|\b(?:window|document)\.[A-Za-z_$]|\bHTMLElement\b|\bHTMLCanvasElement\b|\bWebGL2?RenderingContext\b/.test(
+        /\bfrom\s+['"]three(?:\/[^'"]*)?['"]|\b(?:window|document)\.[A-Za-z_$]|\bHTMLElement\b|\bHTMLCanvasElement\b|\bWebGL2?RenderingContext\b|\blocalStorage\b|\bsessionStorage\b|\bindexedDB\b/.test(
           content,
         )
       ) {

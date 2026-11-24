@@ -15,20 +15,29 @@ import type {
   StepSchema,
 } from '@sjcad/kernel';
 import type {
+  WorkerMigrationErrorDetails,
   WorkerRequest,
   WorkerResponse,
   WorkerSuccessResponse,
   WorkerTopologyErrorDetails,
 } from './protocol.js';
 
-/** Error rejected by CadWorkerClient when a worker operation reports structured topology diagnostics. */
+export type { WorkerMigrationErrorDetails, WorkerTopologyErrorDetails };
+
+/** Error rejected by CadWorkerClient when a worker operation reports structured topology or migration diagnostics. */
 export class CadWorkerError extends Error {
   readonly topologyError: WorkerTopologyErrorDetails | undefined;
+  readonly migrationError: WorkerMigrationErrorDetails | undefined;
 
-  constructor(message: string, topologyError?: WorkerTopologyErrorDetails) {
+  constructor(
+    message: string,
+    topologyError?: WorkerTopologyErrorDetails,
+    migrationError?: WorkerMigrationErrorDetails,
+  ) {
     super(message);
     this.name = 'CadWorkerError';
     this.topologyError = topologyError;
+    this.migrationError = migrationError;
   }
 }
 
@@ -85,8 +94,10 @@ export class CadWorkerClient {
       this.#pending.delete(response.id);
       if (response.ok) {
         pending.resolve(response);
-      } else if (response.topologyError !== undefined) {
-        pending.reject(new CadWorkerError(response.error, response.topologyError));
+      } else if (response.topologyError !== undefined || response.migrationError !== undefined) {
+        pending.reject(
+          new CadWorkerError(response.error, response.topologyError, response.migrationError),
+        );
       } else {
         pending.reject(new Error(response.error));
       }
@@ -173,13 +184,18 @@ export class CadWorkerClient {
     initialFeatures: readonly FeatureInput[] = [],
     documentName?: string,
     precisionProfile?: PrecisionProfileId,
+    initialDocumentJson?: string,
   ): Promise<DocumentEvaluation> {
     const response = await this.#send({
       id: this.#nextId++,
       type: 'INIT',
-      initialFeatures,
-      ...(documentName !== undefined ? { documentName } : {}),
-      ...(precisionProfile !== undefined ? { precisionProfile } : {}),
+      ...(initialDocumentJson !== undefined
+        ? { initialDocumentJson }
+        : {
+            initialFeatures,
+            ...(documentName !== undefined ? { documentName } : {}),
+            ...(precisionProfile !== undefined ? { precisionProfile } : {}),
+          }),
     });
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
@@ -214,6 +230,32 @@ export class CadWorkerClient {
     const response = await this.#send({
       id: this.#nextId++,
       type: 'REDO',
+    });
+    if (response.type !== 'EVALUATED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.evaluation;
+  }
+
+  async serializeDocument(): Promise<{ readonly json: string; readonly schemaVersion: number }> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'SERIALIZE_DOCUMENT',
+    });
+    if (response.type !== 'DOCUMENT_SERIALIZED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return {
+      json: response.json,
+      schemaVersion: response.schemaVersion,
+    };
+  }
+
+  async loadDocument(json: string): Promise<DocumentEvaluation> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'LOAD_DOCUMENT',
+      json,
     });
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
