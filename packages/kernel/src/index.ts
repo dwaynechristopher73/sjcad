@@ -248,3 +248,13 @@ export {
 } from './bench/report-schema.js';
 
 export { renderScorecardMarkdown } from './bench/scorecard.js';
+
+export {
+  compareBenchmarkRegression,
+  DEFAULT_MAX_REGRESSION_RATIO,
+  selectLatestBaselineReport,
+  type BenchmarkRegressionReport,
+  type MetricRegressionComparison,
+  type RegressionSkipReason,
+  type SelectBaselineOptions,
+} from './bench/regression.js';

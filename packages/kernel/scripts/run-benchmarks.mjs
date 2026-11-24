@@ -1,7 +1,36 @@
 #!/usr/bin/env node
 
+/**
+ * SJ Cad Competitive Benchmark & Scorecard Runner (ADR 011)
+ *
+ * Executes:
+ *   1. Vitest deterministic unit/verification suites (`tests/*.test.ts`)
+ *   2. Timed performance benchmark suite (`tests/bench-perf.ts`: S-05, P-02 Node, P-03..P-08, P-16)
+ *      plus any optional Vitest `.bench.ts` files
+ *   3. Optional `P-18` Brotli q=11 bundle-size ingestion (`scripts/check-bundle-size.mjs --json`)
+ *      when both the script and `packages/app/dist/assets/` are present
+ *   4. Host-class-isolated `> 25%` median regression check (`src/bench/regression.ts`)
+ *
+ * Exit code policy (ADR 011 §2):
+ *   - Writes the JSON report & `docs/benchmarks/SCORECARD.md` (unless `--no-write`) even when
+ *     provisional `[C]` timed `bench` metrics honestly record `pass: false` against desktop budgets.
+ *   - Exits non-zero ONLY when:
+ *     (a) a deterministic `verify` gate fails (Vitest suite failure or `P-18` over-budget),
+ *     (b) a timed benchmark throws (e.g. `P-13` handle leak or invalid geometry), or
+ *     (c) CI regression checking (`hostClass === 'ci'` or `--check-regression`) detects a
+ *         `> 25%` median regression against the latest prior stored baseline for the same `hostClass`.
+ */
+
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { registerHooks } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +62,11 @@ const { METRIC_REGISTRY, getMetricSpec } = await import('../src/bench/metric-reg
 const { createBenchmarkReport, serializeBenchmarkReport } = await import(
   '../src/bench/report-schema.ts'
 );
+const {
+  compareBenchmarkRegression,
+  DEFAULT_MAX_REGRESSION_RATIO,
+  selectLatestBaselineReport,
+} = await import('../src/bench/regression.ts');
 const { renderScorecardMarkdown } = await import('../src/bench/scorecard.ts');
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -45,10 +79,22 @@ const EXPLICIT_VALUE_RE = /\[value=([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\]
 function parseArgs(argv) {
   let noWrite = false;
   let hostClassOverride = null;
+  let checkRegression = false;
+  let maxRegressionRatio = DEFAULT_MAX_REGRESSION_RATIO;
 
   for (const arg of argv) {
     if (arg === '--no-write') {
       noWrite = true;
+    } else if (arg === '--check-regression') {
+      checkRegression = true;
+    } else if (arg.startsWith('--max-regression-ratio=')) {
+      const parsed = Number(arg.slice('--max-regression-ratio='.length).trim());
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new RangeError(
+          `Invalid --max-regression-ratio value "${arg}". Expected a non-negative finite number.`,
+        );
+      }
+      maxRegressionRatio = parsed;
     } else if (arg.startsWith('--host-class=')) {
       const value = arg.slice('--host-class='.length).trim();
       if (value === 'any' || value === 'desktop' || value === 'ci') {
@@ -58,13 +104,13 @@ function parseArgs(argv) {
       }
     } else if (arg === '--help' || arg === '-h') {
       process.stdout.write(
-        'Usage: node packages/kernel/scripts/run-benchmarks.mjs [--no-write] [--host-class=desktop|ci]\n',
+        'Usage: node packages/kernel/scripts/run-benchmarks.mjs [--no-write] [--host-class=desktop|ci] [--check-regression] [--max-regression-ratio=0.25]\n',
       );
       process.exit(0);
     }
   }
 
-  return { noWrite, hostClassOverride };
+  return { noWrite, hostClassOverride, checkRegression, maxRegressionRatio };
 }
 
 function resolveVitestBinary() {
@@ -308,13 +354,15 @@ function aggregateVitestRunResults(vitestJson) {
     }
 
     const totalTests = bucket.passed + bucket.failed + bucket.skipped;
-    const pass = bucket.passed >= 1 && bucket.failed === 0 && bucket.skipped === 0;
+    const testsPass = bucket.passed >= 1 && bucket.failed === 0 && bucket.skipped === 0;
 
     let value = 0;
     let unit = 'ms';
+    let pass = testsPass;
     if (bucket.explicitValues.length > 0) {
       value = computeMedian(bucket.explicitValues);
       unit = spec.unit;
+      pass = testsPass && evaluateAgainstTarget(spec.comparator, value, spec.target);
     } else if (bucket.durationsMs.length > 0) {
       value = Number(computeMedian(bucket.durationsMs).toFixed(3));
       unit = 'ms';
@@ -357,7 +405,7 @@ function mergeVitestBenchResults(resultsById, benchJson) {
         const samples = Array.isArray(benchmark?.samples)
           ? benchmark.samples.filter((n) => typeof n === 'number' && Number.isFinite(n))
           : [];
-        const medianMs =
+        const medianVal =
           samples.length > 0
             ? computeMedian(samples)
             : typeof benchmark?.median === 'number' && Number.isFinite(benchmark.median)
@@ -366,7 +414,7 @@ function mergeVitestBenchResults(resultsById, benchJson) {
                 ? benchmark.mean
                 : null;
 
-        if (medianMs === null) {
+        if (medianVal === null) {
           continue;
         }
 
@@ -375,13 +423,13 @@ function mergeVitestBenchResults(resultsById, benchJson) {
           if (spec === undefined) {
             continue;
           }
-          const roundedMedian = Number(medianMs.toFixed(3));
+          const roundedMedian = Number(medianVal.toFixed(3));
           const pass = evaluateAgainstTarget(spec.comparator, roundedMedian, spec.target);
           resultsById.set(id, {
             id,
             value: roundedMedian,
             pass,
-            unit: 'ms',
+            unit: spec.unit,
             samples: samples.length > 0 ? samples.map((s) => Number(s.toFixed(3))) : undefined,
           });
         }
@@ -390,26 +438,168 @@ function mergeVitestBenchResults(resultsById, benchJson) {
   }
 }
 
-function main() {
-  const { noWrite, hostClassOverride } = parseArgs(process.argv.slice(2));
+/**
+ * Optionally ingest real measured `P-18` Brotli q=11 bundle sizes from
+ * `scripts/check-bundle-size.mjs --json` whenever both the script and the built
+ * `packages/app/dist/assets/` directory exist. Never fabricates data if unbuilt.
+ */
+function maybeIngestBundleSizeMetric(resultsById) {
+  const bundleScriptPath = path.join(REPO_ROOT, 'scripts', 'check-bundle-size.mjs');
+  const distAssetsDir = path.join(REPO_ROOT, 'packages', 'app', 'dist', 'assets');
+  if (!existsSync(bundleScriptPath) || !existsSync(distAssetsDir)) {
+    return { ingested: false, verifyFailed: false };
+  }
+
+  const spec = getMetricSpec('P-18');
+  if (spec === undefined) {
+    return { ingested: false, verifyFailed: false };
+  }
+
+  let stdout = '';
+  try {
+    stdout = execFileSync(process.execPath, [bundleScriptPath, '--json'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch (error) {
+    // `check-bundle-size.mjs --json` exits 1 when over budget while still emitting valid JSON.
+    const candidateStdout = typeof error?.stdout === 'string' ? error.stdout.trim() : '';
+    if (candidateStdout.startsWith('{')) {
+      stdout = candidateStdout;
+    } else {
+      const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
+      process.stderr.write(
+        `[sjcad bench] warning: failed to ingest P-18 from check-bundle-size.mjs: ${stderr || (error instanceof Error ? error.message : String(error))}\n`,
+      );
+      return { ingested: false, verifyFailed: false };
+    }
+  }
+
+  if (stdout.length === 0) {
+    return { ingested: false, verifyFailed: false };
+  }
+
+  const parsed = JSON.parse(stdout);
+  if (
+    parsed?.metricId !== 'P-18' ||
+    typeof parsed?.totalBrotliBytes !== 'number' ||
+    !Number.isFinite(parsed.totalBrotliBytes)
+  ) {
+    return { ingested: false, verifyFailed: false };
+  }
+
+  const totalMb = Number((parsed.totalBrotliBytes / 1_000_000).toFixed(3));
+  const jsMb =
+    typeof parsed.jsBrotliBytes === 'number'
+      ? (parsed.jsBrotliBytes / 1_000_000).toFixed(3)
+      : '?';
+  const wasmMb =
+    typeof parsed.wasmBrotliBytes === 'number'
+      ? (parsed.wasmBrotliBytes / 1_000_000).toFixed(3)
+      : '?';
+  const jsLimitMb =
+    typeof parsed.jsLimitBytes === 'number'
+      ? (parsed.jsLimitBytes / 1_000_000).toFixed(1)
+      : '0.5';
+  const wasmLimitMb =
+    typeof parsed.wasmLimitBytes === 'number'
+      ? (parsed.wasmLimitBytes / 1_000_000).toFixed(1)
+      : '5.0';
+
+  const pass = Boolean(parsed.pass) && evaluateAgainstTarget(spec.comparator, totalMb, spec.target);
+  resultsById.set('P-18', {
+    id: 'P-18',
+    value: totalMb,
+    pass,
+    unit: spec.unit,
+    notes: `JS ${jsMb} MB (<=${jsLimitMb} MB); WASM ${wasmMb} MB (<=${wasmLimitMb} MB)`,
+  });
+
+  return { ingested: true, verifyFailed: !pass };
+}
+
+function loadStoredReports(resultsDir) {
+  if (!existsSync(resultsDir)) {
+    return [];
+  }
+  const reports = [];
+  for (const entry of readdirSync(resultsDir)) {
+    if (!entry.endsWith('.json')) {
+      continue;
+    }
+    const fullPath = path.join(resultsDir, entry);
+    try {
+      const parsed = JSON.parse(readFileSync(fullPath, 'utf8'));
+      if (
+        parsed?.schemaVersion === '1.0.0' &&
+        typeof parsed?.host?.hostClass === 'string' &&
+        Array.isArray(parsed?.results)
+      ) {
+        reports.push(parsed);
+      }
+    } catch {
+      // Ignore unreadable/non-report JSON files in results directory.
+    }
+  }
+  return reports;
+}
+
+async function main() {
+  const { noWrite, hostClassOverride, checkRegression, maxRegressionRatio } = parseArgs(
+    process.argv.slice(2),
+  );
   const vitestBin = resolveVitestBinary();
   const stamp = `${process.pid}-${Date.now()}`;
   const tmpRunJson = path.join(os.tmpdir(), `sjcad-vitest-run-${stamp}.json`);
   const tmpBenchJson = path.join(os.tmpdir(), `sjcad-vitest-bench-${stamp}.json`);
+  const resultsDir = path.join(REPO_ROOT, 'docs', 'benchmarks', 'results');
 
   let overallExitCode = 0;
 
   try {
+    // Load prior baselines BEFORE writing the current run's report.
+    const priorReports = loadStoredReports(resultsDir);
+
+    // 1. Deterministic Vitest suites (`verify` gates)
     const runOutcome = runVitestSuite(vitestBin, tmpRunJson);
     if (runOutcome.exitCode !== 0) {
       overallExitCode = runOutcome.exitCode;
       if (runOutcome.failureDetail.length > 0) {
-        process.stderr.write(`[sjcad bench] vitest run exited ${runOutcome.exitCode}:\n${runOutcome.failureDetail}\n`);
+        process.stderr.write(
+          `[sjcad bench] vitest run exited ${runOutcome.exitCode}:\n${runOutcome.failureDetail}\n`,
+        );
       }
     }
 
     const resultsById = aggregateVitestRunResults(runOutcome.json);
 
+    // 2. Timed performance benchmark module (`tests/bench-perf.ts`)
+    const perfModulePath = path.join(KERNEL_DIR, 'tests', 'bench-perf.ts');
+    if (existsSync(perfModulePath)) {
+      const perfMod = await import(pathToFileURL(perfModulePath).href);
+      if (typeof perfMod.runTimedPerfBenchmarks === 'function') {
+        const perfResults = await perfMod.runTimedPerfBenchmarks();
+        for (const result of perfResults) {
+          const spec = getMetricSpec(result.id);
+          if (spec === undefined) {
+            continue;
+          }
+          const unit = result.unit ?? spec.unit;
+          const pass =
+            typeof result.pass === 'boolean'
+              ? result.pass
+              : evaluateAgainstTarget(spec.comparator, result.value, spec.target);
+          resultsById.set(result.id, {
+            ...result,
+            unit,
+            pass,
+          });
+        }
+      }
+    }
+
+    // 3. Optional Vitest `.bench.ts` suites
     const benchFiles = [
       ...collectBenchFiles(path.join(KERNEL_DIR, 'tests')),
       ...collectBenchFiles(path.join(KERNEL_DIR, 'src')),
@@ -427,6 +617,12 @@ function main() {
       mergeVitestBenchResults(resultsById, benchOutcome.json);
     }
 
+    // 4. Optional `P-18` Brotli q=11 bundle size ingestion when built dist/assets exists
+    const bundleIngest = maybeIngestBundleSizeMetric(resultsById);
+    if (bundleIngest.verifyFailed) {
+      overallExitCode = overallExitCode || 1;
+    }
+
     const commit = getShortCommitSha();
     const generatedAtIso = new Date().toISOString();
     const dateStamp = generatedAtIso.slice(0, 10);
@@ -440,11 +636,22 @@ function main() {
       registry: METRIC_REGISTRY,
     });
 
+    // 5. Host-class-isolated median regression check (> 25% slowdown fails on CI / --check-regression)
+    const enforceRegression = host.hostClass === 'ci' || checkRegression;
+    const baseline = selectLatestBaselineReport(priorReports, host.hostClass, {
+      excludeGeneratedAtIso: generatedAtIso,
+    });
+    const regression = compareBenchmarkRegression(
+      report,
+      baseline,
+      METRIC_REGISTRY,
+      maxRegressionRatio,
+    );
+
     const jsonOutput = serializeBenchmarkReport(report);
     const markdownOutput = renderScorecardMarkdown(report, METRIC_REGISTRY);
 
     if (!noWrite) {
-      const resultsDir = path.join(REPO_ROOT, 'docs', 'benchmarks', 'results');
       mkdirSync(resultsDir, { recursive: true });
       const reportPath = path.join(resultsDir, `${dateStamp}-${commit}-${host.hostClass}.json`);
       const scorecardPath = path.join(REPO_ROOT, 'docs', 'benchmarks', 'SCORECARD.md');
@@ -460,6 +667,41 @@ function main() {
         `[sjcad bench --no-write] commit=${commit} host=${host.hostClass} measured=${report.summary.measuredCount}/${report.summary.totalMetrics} parity=${report.summary.parityPassed}/${report.summary.parityTotal} lead=${report.summary.leadPassed}/${report.summary.leadTotal}\n`,
       );
     }
+
+    for (const r of report.results) {
+      const spec = getMetricSpec(r.id);
+      if (spec?.gate === 'bench' || r.id === 'P-18') {
+        const status = r.pass ? 'PASS' : 'FAIL';
+        const noteSuffix = r.notes ? ` (${r.notes})` : '';
+        process.stdout.write(
+          `  ${r.id}: ${r.value} ${r.unit ?? spec?.unit ?? ''} [${status}]${noteSuffix}\n`,
+        );
+      }
+    }
+
+    if (regression.skippedReason !== null) {
+      process.stdout.write(
+        `[sjcad bench] regression (${host.hostClass}): skipped (${regression.skippedReason})\n`,
+      );
+    } else if (regression.passed) {
+      process.stdout.write(
+        `[sjcad bench] regression (${host.hostClass}): PASS (${regression.comparisons.length} metrics vs baseline ${regression.baselineCommit}, threshold <= +${(maxRegressionRatio * 100).toFixed(0)}%)\n`,
+      );
+    } else {
+      const summaryLines = regression.regressions.map(
+        (r) =>
+          `  - ${r.id} (${r.comparator}, ${r.unit}): baseline=${r.baselineValue} -> current=${r.currentValue} (degradation +${(r.regressionRatio * 100).toFixed(1)}% > +${(maxRegressionRatio * 100).toFixed(0)}%)`,
+      );
+      const message =
+        `[sjcad bench] regression (${host.hostClass}): FAIL (${regression.regressions.length}/${regression.comparisons.length} regressed vs baseline ${regression.baselineCommit}):\n` +
+        `${summaryLines.join('\n')}\n`;
+      if (enforceRegression) {
+        process.stderr.write(message);
+        overallExitCode = overallExitCode || 1;
+      } else {
+        process.stdout.write(message);
+      }
+    }
   } finally {
     if (existsSync(tmpRunJson)) {
       rmSync(tmpRunJson, { force: true });
@@ -474,4 +716,4 @@ function main() {
   }
 }
 
-main();
+await main();
