@@ -11,6 +11,7 @@
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspace=@sjcad/kernel && npm run typecheck --workspace=@sjcad/interchange && npm run typecheck --workspace=@sjcad/leather && npm run typecheck --workspace=@sjcad/horology && npm run typecheck --workspace=@sjcad/assembly && npm run typecheck --workspace=@sjcad/cam && npm run typecheck --workspace=@sjcad/app",
+    "lint": "eslint . --max-warnings=0",
     "test:unit": "npm run test --workspace=@sjcad/kernel && npm run test --workspace=@sjcad/interchange && npm run test --workspace=@sjcad/leather && npm run test --workspace=@sjcad/horology && npm run test --workspace=@sjcad/assembly && npm run test --workspace=@sjcad/cam && npm run test --workspace=@sjcad/app",
     "test:coverage": "node scripts/run-coverage.mjs",
     "test:mutation": "npm run test:mutation --workspace=@sjcad/kernel",
@@ -24,14 +25,17 @@
     "bench": "node packages/kernel/scripts/run-benchmarks.mjs",
     "bench:fetch-corpora": "node packages/kernel/scripts/fetch-corpora.mjs",
     "wave:worktrees": "node scripts/wave-worktrees.mjs",
-    "verify": "npm run typecheck && npm run test:unit && npm run build && npm run check:bundle && npm run test:e2e"
+    "verify": "npm run typecheck && npm run lint && npm run test:unit && npm run build && npm run check:bundle && npm run test:e2e"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@stryker-mutator/core": "^10.1.1",
     "@stryker-mutator/typescript-checker": "^10.1.1",
     "@stryker-mutator/vitest-runner": "^10.1.1",
     "@types/node": "^22.15.0",
     "@vitest/coverage-v8": "^4.1.12",
-    "typescript": "^5.8.0"
+    "eslint": "^9.39.5",
+    "typescript": "^5.8.0",
+    "typescript-eslint": "^8.74.0"
   }
 }
