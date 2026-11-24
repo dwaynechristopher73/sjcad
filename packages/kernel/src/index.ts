@@ -286,3 +286,14 @@ export {
   type RegressionSkipReason,
   type SelectBaselineOptions,
 } from './bench/regression.js';
+
+export {
+  checkShapePdq,
+  getPdqThresholdMm,
+  getPdqToleranceLimitMm,
+  VDA_4955_DEFAULT_THRESHOLD_MM,
+  type PdqEntityKind,
+  type PdqReport,
+  type PdqViolation,
+  type PdqViolationCode,
+} from './quality/pdq-checker.js';
