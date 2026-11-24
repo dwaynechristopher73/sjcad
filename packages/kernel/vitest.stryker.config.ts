@@ -6,7 +6,8 @@ import { defineConfig } from 'vitest/config';
  *  - Repo-root path tests that resolve `../../..` outside Stryker's sandbox directory
  *    (`boundaries.test.ts`, `bench-bundle-gate.test.ts`, `wave-worktrees.test.ts`).
  *  - Heavy multi-second OCCT/1,000-sequence benchmark torture suites (`bench-group-f.test.ts`,
- *    `bench-group-k.test.ts`) so Phase 1 pure-TS mutation runs stay within CI nightly budgets.
+ *    `bench-group-k.test.ts`) and OCCT/fresh-seed property suites (`tests/property/**`) so
+ *    Phase 1 pure-TS mutation runs stay deterministic and within CI nightly budgets.
  */
 export default defineConfig({
   test: {
@@ -21,6 +22,7 @@ export default defineConfig({
       'tests/bench-group-f-robustness.test.ts',
       'tests/bench-group-k.test.ts',
       'tests/bench-group-x-pdq.test.ts',
+      'tests/property/**',
     ],
   },
 });
