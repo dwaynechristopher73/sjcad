@@ -218,3 +218,33 @@ export {
 } from './sketch/solver/sketch-solver.js';
 
 export { createDoglegSketchSolver } from './sketch/solver/dogleg-solver.js';
+
+export {
+  getMetricSpec,
+  getMetricsByGroup,
+  getMetricsByMilestone,
+  getRegistryCounts,
+  METRIC_REGISTRY,
+  type HostClass,
+  type MetricComparator,
+  type MetricGate,
+  type MetricGroup,
+  type MetricSpec,
+  type MetricTier,
+  type RegistryCounts,
+  type SourceConfidence,
+} from './bench/metric-registry.js';
+
+export {
+  buildHostFingerprint,
+  computeBenchmarkSummary,
+  createBenchmarkReport,
+  serializeBenchmarkReport,
+  type BenchmarkReport,
+  type BenchmarkSummary,
+  type CreateBenchmarkReportOptions,
+  type HostFingerprint,
+  type MetricResult,
+} from './bench/report-schema.js';
+
+export { renderScorecardMarkdown } from './bench/scorecard.js';
