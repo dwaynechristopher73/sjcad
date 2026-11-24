@@ -167,14 +167,14 @@ Still `TODO-OWNER` for belts: hole diameter and shape, keeper positions, edge ma
 
 ## 3. Small leather goods and watch straps
 
-### 3.1 Objects a wallet must fit (`STANDARD`)
+### 3.1 Objects a wallet must fit (`STANDARD` / `REFERENCE`, verified 2026-11-23)
 
-| Object | Size |
-| :--- | :--- |
-| Payment / ID card (ISO/IEC 7810 ID-1) | 85.60 × 53.98 mm, 0.76 mm thick |
-| US banknote | 6.14 × 2.61 in (156.0 × 66.3 mm) |
+| Object | Published nominal size | Published tolerance / detail | Source |
+| :--- | :--- | :--- | :--- |
+| Payment / ID card (ISO/IEC 7810 ID-1 / CR-80) | `85.60 × 53.98 mm` (`3.370 × 2.125 in`), `0.76 mm` thick | Length `±0.13 mm`, height `±0.05 mm`, thickness `±0.08 mm`, corner radius `3.18 ± 0.30 mm` (`REFERENCE`) | ISO/IEC 7810 (§9) |
+| US banknote (Federal Reserve note, all modern denominations) | `6.14 × 2.61 in` (`155.96 × 66.29 mm`) | Thickness `0.0043 in` (`0.11 mm`), mass `~1 g` (75% cotton / 25% linen) (`REFERENCE`) | U.S. Currency Education Program / BEP (§9) |
 
-Slot widths, pocket depths and turn allowances are the maker's own design: `TODO-OWNER`.
+Slot widths, pocket depths and turn allowances are the maker's own design (see `OWNER-INPUTS.md` §3.1a for owner's parameterized presets across standard bifold, minimalist slim, and custom styles).
 
 ### 3.2 Watch straps (`REFERENCE`)
 
@@ -190,7 +190,41 @@ Slot widths, pocket depths and turn allowances are the maker's own design: `TODO
 | Spring bar | 1.5 mm diameter is the standard |
 | Strap width to case diameter | About half: 36 -> 18, 38 -> 19, 40 -> 20, 44 -> 22, 48 -> 24 mm |
 
-Hole pitch, hole count, taper profile and padding height: `TODO-OWNER`.
+Hole pitch, hole count, taper profile and padding height: see `OWNER-INPUTS.md` §3.1a (`OWNER`, 2026-11-23).
+
+### 3.3 Wallets — Published specifications (`REFERENCE`, retrieved 2026-11-23)
+
+| Maker and product | Class | Closed dimensions (W × H × T) | Open dimensions | Leather weight | Construction & edge finish |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Saddleback Leather Medium Bifold | Heavy rugged bifold | `4.25 × 3.5 in` (`108 × 89 mm`) | — | Full-grain `~4–5+ oz` exterior + full pigskin lining | Marine-grade polyester thread, reinforced stress points, raw/natural edges, zero plastic/fabric |
+| Ashland Leather "Johnny the Fox" | Heritage Horween bifold (6 slots + 2 hidden) | `4.25 × 3.5 × 0.5 in` (`108 × 89 × 13 mm`) | `8.625 × 3.5 × 0.25 in` (`219 × 89 × 6 mm`) | `3–4 oz` Horween (Dublin / Chromexcel / Shell Cordovan) | Unlined or natural-backed panels, tight machine stitch, burnished/painted edges |
+| Ettinger Sterling / Bridle Hide Billfold 6CC | Luxury dress bifold | `112 × 93 × 15 mm` (`4.4 × 3.6 × 0.6 in`) | — | `2–3 oz` skived calf / English bridle + veg-tan interior | Jacquard fabric pocket linings, finely turned/creased edges |
+| Bellroy Slim Sleeve | Minimalist slim wallet | `95 × 80 × 10 mm` (`3.7 × 3.1 × 0.4 in`) | — | `2.0–2.5 oz` skived full-grain | Pull-tab card pocket, painted raw edges to minimize stack bulk |
+
+Parametric envelope (`DERIVED` from §3.1 & §3.3): closed bifold exteriors span `95–112 mm` wide × `80–93 mm` tall (`200–225 mm` unfolded bill pocket to clear `155.96 mm` US banknotes plus fold allowance and stitch margins); card T-slots clear `85.60 mm` ID-1 cards plus `6–16 mm` total clearance/seam margin (`92–102 mm` slot width).
+
+### 3.4 Gusseted bags & dopp kits — Published specifications (`REFERENCE`, retrieved 2026-11-23)
+
+| Maker and product | Class | Published dimensions (W × H × D) | Gusset / depth | Weight & leather | Construction & hardware |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Frank Clegg Lawyer's / Double Gusset Briefcase | Luxury structured briefcase | `17–19 × 12–13 × 5–6 in` (`432–483 × 305–330 × 127–152 mm`) | `5–6 in` (`127–152 mm`) single/double gusset | `~5.5 lb`; veg-tan harness / belting leather | Hand-buffed/painted edges, Swiss RiRi zippers or solid brass flap locks |
+| Saddleback Leather Classic / Thin / Front-Pocket Briefcase | Heavy rugged briefcase | `~16 × 12 in` (`406 × 305 mm`), depths `2–4 in` (slim) to `7–9 in` (classic) | `3–9 in` (`76–229 mm`) | `5.5–7+ lb`; heavy full-grain hide + pigskin lining | Zero zippers/snaps on classic models; 316 marine stainless hardware, hidden structural support bar |
+| Bleu de Chauffe Zeppo / Business Bag | Supple workwear briefcase | `15–15.7 × 11.4–11.8 × 4.7 in` (`381–399 × 290–300 × 119 mm`, `~14 L`) | `4.7 in` (`119 mm`) | `~2.5–4 lb`; supple veg-tan (mimosa/chestnut/acacia) | Unlined or partial lining, YKK zippers, Tuc metal clasps |
+| Cravar Field / Messenger Series (13" & 15") | Modular veg-tan messenger | Scaled to `13 in` / `15 in` laptop envelopes | `3–5+ in` (`76–127+ mm`) | Full-grain veg-tan + cotton/acrylic lining | Solid brass buckles/hardware, flap-and-lock closure |
+| Filson Original Briefcase (256) | Canvas + bridle hybrid | `16 × 12 × 4 in` (`406 × 305 × 102 mm`) | `4 in` (`102 mm`) fixed base gusset | `~3.5–4 lb`; `14–22 oz` Rugged Twill + heavy bridle leather | Solid brass YKK zipper with storm flap, bridle gusset reinforcements |
+| Dopp kits (Frank Clegg / Saddleback) | Structured toiletry bag | Framed or zip-top rectangular gusseted body | `4–5 in` (`102–127 mm`) typical base | Tumbled harness or full-grain leather | Extended top zipper or stay-open hinged metal frame |
+
+Parametric consequence (`DERIVED`): gusset builders (`LG-3`, `M4.3`) must match full U-perimeter (bottom + two sides + corner bend radii) to front/back panels with `<= 0.05 mm` perimeter mismatch (`L-05`) and exact 1:1 stitch-hole count across gusset depths from `75 mm` (`3 in`) to `230 mm` (`9 in`).
+
+### 3.5 Molded leather holsters — Published specifications (`REFERENCE`, retrieved 2026-11-23)
+
+| Maker / style | Construction class | Leather stock & weight | Thread & stitch density | Structural & molding detail |
+| :--- | :--- | :--- | :--- | :--- |
+| Wright Leather Works Classic / traditional pancake OWB | Single-layer unlined | `8–9 oz` (`3.2–3.6 mm`) Hermann Oak veg-tan steer hide | `#207–#277` UV-resistant polyester / bonded nylon, `6–8 spi` | Wet-formed over aluminum / Delrin dummy blank; grooved stitch channel; bevelled/burnished/sealed edges |
+| Milt Sparks (Summer Special / 55BN) & Mitch Rosen / Wright Master | Dual-layer lined IWB/OWB | Two laminated `4–5 oz` layers (`8–10 oz`, `3.2–4.0 mm` total), smooth grain inside & out | Marine-grade UV polyester (`#207–#277` main, `#135` trim), `6–8 spi`, grooved | Integrated steel band or folded multi-layer reinforced mouth (prevents collapse for one-handed re-holster) |
+| Kramer Leather horsehide holsters | Tight-grain horsehide | `5–7 oz` (`2.0–2.8 mm`) horsehide | Heavy synthetic bonded thread, `6–8 spi` | Higher stiffness-to-thickness & moisture resistance than cowhide; wet-formed for passive trigger-guard retention |
+
+Parametric consequence (`DERIVED`): molded holster flattening (`LG-4`, `M4.2`) must handle `2.0–4.0 mm` thick leather wrapped over high-curvature double-curved blanks with local stretch bias, stitch-groove offset lines (`6–8 spi`), and rigid mouth-reinforcement bands.
 
 ---
 
@@ -230,7 +264,21 @@ Consequence: die outlines must fit the bed with margin, and SJ Cad should report
 | Tormach 1100MX | 457 × 279 × 413 mm (18 × 11 × 16.25 in) | 10,000 rpm, BT30, 2 hp | PathPilot (LinuxCNC-derived) |
 | Tormach 1500MX | 500 × 351 × 356 mm (19.7 × 13.8 × 14 in) | 10,000 rpm, BT30 | PathPilot |
 
-Consequence (`PROPOSED`): the first two post-processors to finish are Haas and LinuxCNC/PathPilot, because they cover the most likely purchases. Watch-class machines (jig-borer accuracy, Swiss-type lathes) were not researched in this pass.
+Consequence (`PROPOSED`): the first two post-processors to finish are Haas and LinuxCNC/PathPilot, because they cover the most likely purchases.
+
+#### Watch-class precision mills & Swiss-type lathes (`REFERENCE`, retrieved 2026-11-23)
+
+| Machine | Class | Work envelope / capacity | Accuracy / resolution & spindle | Primary horology use |
+| :--- | :--- | :--- | :--- | :--- |
+| Kern Micro Vario / Micro HD | 3–5 axis ultra-precision micro-mill | `350 × 220 × 250 mm` (X × Y × Z) | `P < 1.5 µm`, repeatability `Ps < 1.0 µm` (VDI/DGQ 3441) | Watch cases, bezels, hard-milled movement components |
+| Willemin-Macodel 401S2 / 408PA / 508PA | Watchmaking micro-machining / mill-turn | `250 × 200 × 310 mm` (`401S2`) to `400 × 200 × 385 mm` (`408PA`/`508PA`) | `0.0125 µm` linear encoder resolution; `42,000–80,000 rpm` spindles | Mainplates & bridges from bar/strip in one hit |
+| Fehlmann Picomax 21-M / 56 | Coordinate jig-boring / precision mill | `450 × 260 mm` X × Y table (`21-M`) | Direct glass-scale feedback, thermally stabilized | Prototyping, precision boring, small-lot watch tooling |
+| Tornos SwissNano 4 / 7 / 10 | Swiss-type sliding-head lathe | Max bar `Ø4 / Ø7 / Ø10 mm`; max length `28 / 50 / 100 mm` | `15,000–16,000 rpm` main & back spindles; `10,000 rpm` live tools | Watch pinions, arbors, balance staffs, screws |
+| Citizen Cincom L12 | Swiss-type sliding-head lathe | Max bar `Ø12 mm` (`Ø16 mm` opt.); length `135 mm` (GB) / `30 mm` (NGB) | `15,000 rpm` main (GB), `10,000–12,000 rpm` back, `10,000 rpm` live | Pinions, winding stems, micro-fasteners |
+| Star SR-10J Type C | 7-axis Swiss-type lathe | Max bar `Ø10 mm` (`Ø12 mm` opt.); length `135 mm` (stationary GB) / `105 mm` (revolving GB) | `15,000 rpm` main, `10,000 rpm` sub & cross live, `8,000 rpm` rear | High-precision watch & medical turned components |
+| Schaublin 70 / 102N / 102 CNC | Classic watchmaker & CNC toolroom lathe | `Ø8 mm` (W12, `275 mm` b.c.) / `Ø14.5–19 mm` (W20/W25, `450–470 mm` b.c.) / `Ø42–48 mm` CNC | `100–5,000 rpm` (`70`), `40–3,000 rpm` (`102`), up to `8,000 rpm` CNC | Independent watchmaker prototyping & case turning |
+
+Consequence (`DERIVED`): watch-class machines work inside `Ø4–12 mm` bar envelopes for turned arbors/pinions and `250–450 mm` X-travel micron-accurate mills (`< 1.5 µm` positioning), aligning directly with `horology` profile `1e-4 mm` kernel / `1 µm` manufacturing tolerance (`NORTH-STAR.md` §2) and ADR 011 `H-07` (Tier-1 STEP AP242 + setup sheet handoff for turning).
 
 ### 4.4 Resin printers for casting patterns (`REFERENCE`)
 
@@ -260,17 +308,24 @@ Default for leather until measured: **0.14 mm** (`REFERENCE`), with a test sweep
 
 ## 6. Casting shrink (`REFERENCE`, to be replaced by the owner's test-bar measurements)
 
-| Source | Metal | Allowance | As a percentage |
+| Source | Metal | Allowance | As a percentage / scale factor |
 | :--- | :--- | :---: | :--- |
-| Copper Development Association alloy data | C83800 leaded red brass (sister alloy to C83600) | 3/16 in per ft | 1.56% (scale pattern x 1.0156) |
-| Traditional patternmaker's table | Heavy brass, cast iron | 1/8 in per ft | 1.04% (scale pattern x 1.0104) |
-| Traditional patternmaker's table | Thin brass, steel | 3/16 in per ft | 1.56% (scale pattern x 1.0156) |
-| Traditional patternmaker's table | Aluminum | 7/32 in per ft | 1.82% (scale pattern x 1.0182) |
-| Foundry reference | Brass | — | 1.30–1.55% |
-| Foundry reference | Bronze | — | 1.05–2.10% |
-| Jewelry casters' practice | Sterling silver from resin patterns | Models scaled 103–105%, smaller parts needing more | 2–3% lost through casting and polishing |
+| Copper Development Association (`alloys.copper.org/alloy/C83600`) | **C83600** leaded red brass (ounce metal) | `3/16 in/ft` | `1.56%` (scale pattern `× 1.0156`); solidification shrinkage: Medium |
+| Copper Development Association (`alloys.copper.org/alloy/C83800`) | **C83800** leaded red brass (sister alloy) | `3/16 in/ft` | `1.56%` (scale pattern `× 1.0156`) |
+| Copper Development Association (`alloys.copper.org/alloy/C85700`) | **C85700** leaded yellow casting brass | `3/16 in/ft` | `1.56%` (scale pattern `× 1.0156`) |
+| Copper Development Association (`alloys.copper.org/alloy/C95400`) | **C95400** aluminum bronze | `3/16 in/ft` | `1.56%` (scale pattern `× 1.0156`) |
+| Copper Development Association (`alloys.copper.org/alloy/C87300`) | **C87300** silicon bronze | `Unverified — needs spike` (CDA alloy page publishes no casting shrinkage row) | General silicon-bronze foundry practice `~3/16 in/ft` (`~1.5–2.0%`; verify by shop test bar) |
+| Investment casting foundry references (§9) | **Stainless steel 316 / 316L & 17-4PH** | `~1/4 in/ft` | `2.0%–2.3%` (scale pattern `× 1.020–1.023`) |
+| Investment / jewelry casting references (§9) | **Sterling silver (925)** | `~3/16 in/ft` solidification | `1.5%–2.0%` metal contraction; `2%–3%` total resin-to-polished (`× 1.020–1.030`, small rings up to `× 1.05`) |
+| Patternmaker & tin-alloy references (§9) | **Pewter / Britannia metal (92–95% Sn)** | `1/32–1/16 in/ft` | `0.3%–0.6%` (scale pattern `× 1.003–1.006`) |
+| Die-casting & patternmaker references (§9) | **Zinc alloys (Zamak 2, 3, 5)** | `~1/8 in/ft` | `0.6%–1.3%` (centered `1.1%–1.2%`, `× 1.006–1.013`; minor post-cast aging change on Zamak 3/5) |
+| Traditional patternmaker's table | Heavy brass, cast iron | `1/8 in/ft` | `1.04%` (scale pattern `× 1.0104`) |
+| Traditional patternmaker's table | Thin brass, carbon steel | `3/16 in/ft` | `1.56%` (scale pattern `× 1.0156`) |
+| Traditional patternmaker's table | Aluminum | `7/32 in/ft` | `1.82%` (scale pattern `× 1.0182`) |
+| Foundry reference | Brass (general range) | — | `1.30–1.55%` |
+| Foundry reference | Bronze (general range) | — | `1.05–2.10%` |
 
-Defaults until measured (`PROPOSED`): copper alloys × 1.0156; sterling × 1.03. The Copper Development Association publishes a patternmaker's-shrinkage figure on each alloy page; the pages for C83600, C85700, C95400 and C87300 could not be opened in this pass and should be read next.
+Defaults until measured via `MEASUREMENT-KIT.md` (`PROPOSED`): copper alloys (`C83600`, `C85700`, `C95400`, `C65500`/`C87300`) `× 1.0156`; stainless (`316`/`17-4PH`) `× 1.0215`; sterling silver `× 1.030`; pewter/britannia `× 1.0045`; zinc/Zamak `× 1.0115`.
 
 ---
 
@@ -319,6 +374,11 @@ Defaults until measured (`PROPOSED`): copper alloys × 1.0156; sterling × 1.03.
 | Resin printers | https://formlabs.com/global/3d-printers/resin/tech-specs ; https://all3dp.com/2/3d-printer-for-jewelry-how-they-work-which-to-choose/ |
 | Leather kerf study | https://pmc.ncbi.nlm.nih.gov/articles/PMC12219600 |
 | Metal kerf ranges | https://www.durmapress.com/laser-cutting-kerf/ ; https://www.rapiddirect.com/blog/what-is-laser-cutting/ |
-| Shrink allowances | https://alloys.copper.org/alloy/C83800 ; https://chestofbooks.com/crafts/mechanics/Mechanical-Processes/237-Shrinkage-Allowance.html ; https://casting-china.org/?p=7271 ; https://forum.formlabs.com/t/casting-shrinking-printing-shrinkage/9452 |
+| Shrink allowances | https://alloys.copper.org/alloy/C83600 ; https://alloys.copper.org/alloy/C83800 ; https://alloys.copper.org/alloy/C85700 ; https://alloys.copper.org/alloy/C95400 ; https://alloys.copper.org/alloy/C87300 ; https://chestofbooks.com/crafts/mechanics/Mechanical-Processes/237-Shrinkage-Allowance.html ; https://casting-china.org/?p=7271 ; https://forum.formlabs.com/t/casting-shrinking-printing-shrinkage/9452 ; https://juizemachinery.com ; https://bluecast.info ; https://belmontmetals.com ; https://kastdiecast.com |
+| ISO/IEC 7810 ID-1 & US banknote standards | https://www.iso.org/standard/70483.html ; https://www.uscurrency.gov/life-cycle/data/circulation ; https://www.bep.gov |
+| Published wallets | https://saddlebackleather.com ; https://ashlandleather.com ; https://www.ettinger.co.uk ; https://bellroy.com |
+| Published gusseted bags & dopp kits | https://frankcleggleatherworks.com ; https://saddlebackleather.com ; https://www.bleu-de-chauffe.com ; https://www.cravar.com ; https://www.filson.com |
+| Published molded holsters | https://www.miltsparks.com ; https://www.wrightleatherworks.com ; https://www.kramerleather.com ; https://www.mitchrosen.com |
+| Watch-class mills & Swiss-type lathes | https://www.kern-microtechnik.com ; https://www.willemin-macodel.com ; https://www.fehlmann.com ; https://www.tornos.com ; https://www.marucit.com ; https://www.starcnc.com ; https://www.lathes.co.uk |
 | ETA movement envelopes | https://www.eta.ch/sites/default/files/downloads-items/ETA_Catalogue_Mecaline_2016_0.pdf ; https://shopb2b.eta.ch/technicaldocuments/index/pdf/id/1631 |
 | Jewel fit and sizes | https://boley.de/en/shop/1685.reamers/609525.reamers ; https://www.hswalsh.com/watch-parts-straps-batteries/jewel-holes-endstones-roller-pins-pallet-stones/jewel-holes/cat-8 |
