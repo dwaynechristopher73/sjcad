@@ -254,8 +254,8 @@ select:focus-visible {
 
 /* Ribbon Deck */
 .ribbon-deck {
-  height: 68px;
-  padding: 6px 12px;
+  min-height: 76px;
+  padding: 5px 12px 3px;
   background: var(--bg-panel);
   display: flex;
   align-items: stretch;
@@ -269,9 +269,23 @@ select:focus-visible {
   gap: 14px;
   width: 100%;
   min-width: 0;
+  padding-bottom: 4px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
+}
+
+.ribbon-panel::-webkit-scrollbar {
+  height: 5px;
+}
+
+.ribbon-panel::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ribbon-panel::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 3px;
 }
 
 .ribbon-panel[hidden] {
