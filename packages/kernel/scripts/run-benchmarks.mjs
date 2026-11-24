@@ -40,7 +40,6 @@ const KERNEL_DIR = path.resolve(SCRIPT_DIR, '..');
 const REPO_ROOT = path.resolve(KERNEL_DIR, '../..');
 
 const METRIC_ID_START_RE = /^([KSFULAHXCPDE]-\d{2})(?=$|[\s:–—-])/;
-const METRIC_ID_GLOBAL_RE = /\b([KSFULAHXCPDE]-\d{2})\b/g;
 const EXPLICIT_VALUE_RE = /\[value=([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\]/;
 
 function parseArgs(argv) {
@@ -123,7 +122,7 @@ function evaluateAgainstTarget(comparator, value, target) {
   }
 }
 
-function extractRegisteredIds(text) {
+function extractLeadingRegisteredId(text) {
   if (typeof text !== 'string' || text.length === 0) {
     return [];
   }
@@ -131,35 +130,25 @@ function extractRegisteredIds(text) {
   if (startMatch && getMetricSpec(startMatch[1]) !== undefined) {
     return [startMatch[1]];
   }
-  const matches = new Set();
-  METRIC_ID_GLOBAL_RE.lastIndex = 0;
-  let match = METRIC_ID_GLOBAL_RE.exec(text);
-  while (match !== null) {
-    const candidate = match[1];
-    if (getMetricSpec(candidate) !== undefined) {
-      matches.add(candidate);
-    }
-    match = METRIC_ID_GLOBAL_RE.exec(text);
-  }
-  return [...matches];
+  return [];
 }
 
 function resolveAssertionMetricIds(assertion) {
-  const fromTitle = extractRegisteredIds(assertion.title);
+  const fromTitle = extractLeadingRegisteredId(assertion.title);
   if (fromTitle.length > 0) {
     return fromTitle;
   }
 
   if (Array.isArray(assertion.ancestorTitles)) {
     for (let i = assertion.ancestorTitles.length - 1; i >= 0; i -= 1) {
-      const fromAncestor = extractRegisteredIds(assertion.ancestorTitles[i]);
+      const fromAncestor = extractLeadingRegisteredId(assertion.ancestorTitles[i]);
       if (fromAncestor.length > 0) {
         return fromAncestor;
       }
     }
   }
 
-  return extractRegisteredIds(assertion.fullName);
+  return [];
 }
 
 function captureHostFingerprint(hostClassOverride) {
@@ -351,7 +340,16 @@ function mergeVitestBenchResults(resultsById, benchJson) {
     for (const group of groups) {
       const benchmarks = Array.isArray(group?.benchmarks) ? group.benchmarks : [];
       for (const benchmark of benchmarks) {
-        const ids = extractRegisteredIds(benchmark?.name ?? group?.fullName ?? '');
+        let ids = extractLeadingRegisteredId(benchmark?.name ?? '');
+        if (ids.length === 0 && typeof group?.fullName === 'string') {
+          const segments = group.fullName.split(' > ');
+          for (let i = segments.length - 1; i >= 0; i -= 1) {
+            ids = extractLeadingRegisteredId(segments[i]);
+            if (ids.length > 0) {
+              break;
+            }
+          }
+        }
         if (ids.length === 0) {
           continue;
         }

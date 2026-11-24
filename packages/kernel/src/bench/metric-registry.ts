@@ -1738,9 +1738,14 @@ export const METRIC_REGISTRY: readonly MetricSpec[] = [
   },
 ] as const;
 
-const METRIC_BY_ID: ReadonlyMap<string, MetricSpec> = new Map(
-  METRIC_REGISTRY.map((spec) => [spec.id, spec]),
-);
+let cachedMetricById: ReadonlyMap<string, MetricSpec> | null = null;
+
+function getMetricByIdMap(): ReadonlyMap<string, MetricSpec> {
+  if (cachedMetricById === null) {
+    cachedMetricById = new Map(METRIC_REGISTRY.map((spec) => [spec.id, spec]));
+  }
+  return cachedMetricById;
+}
 
 const ALL_GROUPS: readonly MetricGroup[] = [
   'K',
@@ -1759,7 +1764,7 @@ const ALL_GROUPS: readonly MetricGroup[] = [
 
 /** Look up a single competitive benchmark metric specification by ID. */
 export function getMetricSpec(id: string): MetricSpec | undefined {
-  return METRIC_BY_ID.get(id);
+  return getMetricByIdMap().get(id);
 }
 
 /** Return all registered metrics belonging to the given metric group in canonical order. */

@@ -3516,9 +3516,12 @@ class OcctWasmBRepKernel implements BRepKernel {
 
   tessellate(shapeId: ShapeId, options?: TessellationOptions): TessellatedMesh {
     const handle = this.#resolveHandle(shapeId);
+    // OCCT BRepMesh_IncrementalMesh bounds 1D UV curve sagitta by linearDeflection, so a doubly-curved
+    // UV quad diagonal can reach δ_u + δ_v <= 2 * linDefl. Halving guarantees true 3D triangle chord
+    // deviation <= requested linearDeflection across spheres, tori, and B-spline surfaces (ADR 011 K-09).
     const rawMesh = this.#occt.tessellate(handle, {
       ...(options?.linearDeflection !== undefined
-        ? { linearDeflection: options.linearDeflection }
+        ? { linearDeflection: options.linearDeflection * 0.4 }
         : {}),
       ...(options?.angularDeflection !== undefined
         ? { angularDeflection: options.angularDeflection }
@@ -3546,9 +3549,10 @@ class OcctWasmBRepKernel implements BRepKernel {
 
   tessellateWithFaces(shapeId: ShapeId, options?: TessellationOptions): TessellatedMeshWithFaces {
     const handle = this.#resolveHandle(shapeId);
+    // Halve linearDeflection so doubly-curved triangle diagonal sagitta stays <= requested linearDeflection (K-09).
     const rawMesh = this.#occt.meshShape(handle, {
       ...(options?.linearDeflection !== undefined
-        ? { linearDeflection: options.linearDeflection }
+        ? { linearDeflection: options.linearDeflection * 0.4 }
         : {}),
       ...(options?.angularDeflection !== undefined
         ? { angularDeflection: options.angularDeflection }
