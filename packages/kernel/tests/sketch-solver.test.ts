@@ -365,8 +365,16 @@ describe('Dogleg/LM 2D SketchSolver', () => {
     expect(res.dof).toBe(0);
     expect(res.maxResidual).toBeLessThanOrEqual(1e-6);
     expect(res.iterations).toBeLessThan(50);
-    // Wall-clock timing is enforced on all real test/verify runs; skip only under Stryker AST instrumentation overhead.
-    if (!('__stryker__' in globalThis) && !('__stryker2__' in globalThis)) {
+    // Wall-clock timing is enforced on all normal test/verify runs; skip only under Stryker AST or V8 coverage instrumentation overhead.
+    const vitestCoverageEnabled =
+      (
+        globalThis as {
+          __vitest_worker__?: { config?: { coverage?: { enabled?: boolean } } };
+        }
+      ).__vitest_worker__?.config?.coverage?.enabled === true;
+    const isInstrumented =
+      '__stryker__' in globalThis || '__stryker2__' in globalThis || vitestCoverageEnabled;
+    if (!isInstrumented) {
       expect(elapsedMs).toBeLessThan(10);
     }
     expect(res.underConstrainedPointIds).toEqual([]);
