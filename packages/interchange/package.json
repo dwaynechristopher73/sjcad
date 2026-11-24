@@ -17,6 +17,6 @@
     "@sjcad/kernel": "*"
   },
   "devDependencies": {
-    "vitest": "^3.1.0"
+    "vitest": "^4.0.0"
   }
 }

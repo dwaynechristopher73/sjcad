@@ -17,6 +17,6 @@
     "occt-wasm": "^5.17.2"
   },
   "devDependencies": {
-    "vitest": "^3.1.0"
+    "vitest": "^4.0.0"
   }
 }
