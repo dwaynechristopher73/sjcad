@@ -40,6 +40,8 @@ Every session in this repository runs as a **fresh, zero-compaction Gemini sessi
 See [waves/README.md](./waves/README.md) for the complete Multi-Team Wave Operator Playbook and [waves/wave-1/WAVE-1-MANIFEST.md](./waves/wave-1/WAVE-1-MANIFEST.md) for the Wave 1 Launch Kit.
 
 ## Prompt Directory
+- **[NEXT-CHAT.md](./NEXT-CHAT.md)** — **Single Canonical Next-Chat Launch Prompt** (sole source of truth for starting the next primary build/wave chat: just send `Run docs/prompts/NEXT-CHAT.md on SJ Cad.`; only updated by Primary Coordinator / `@planner`).
+- **[INBOX.md](./INBOX.md)** — **Side-Track Injection Inbox** (injected research, doc/ADR changes, and bug reports append 1-line notes here instead of forking competing prompt streams; auto-read at startup of every primary session).
 - [01-researcher-master.md](./01-researcher-master.md) — Reusable Deep-Dive Researcher prompt + Phase 0 R1–R4 research briefs.
 - [02-planner-master.md](./02-planner-master.md) — Reusable Planner prompt that reviews handoffs/research and authors the next `active-session.md` or Wave manifest.
 - [03-builder-session-template.md](./03-builder-session-template.md) — Contract template that `@planner` instantiates into `active-session.md` for Single-Slice coding sessions.

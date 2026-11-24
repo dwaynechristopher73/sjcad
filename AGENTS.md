@@ -10,7 +10,7 @@ Local-first, browser-based parametric 3D CAD/CAM platform (SolidWorks / Fusion 3
 - `docs/research/` — Durable deep-dive technical specifications authored by `@researcher`
 - `docs/handoffs/CURRENT-STATE.md` — Active milestone, last green commit, test counts, and next chunk
 - `docs/handoffs/sessions/` — Per-session handoff reports reviewed by `@planner`
-- `docs/prompts/` — Master role prompts, `active-session.md` (Single-Slice Mode), and `waves/wave-N/` (Multi-Team Wave Mode manifests & track briefs)
+- `docs/prompts/` — Master role prompts, **`NEXT-CHAT.md` (Single Canonical Next-Chat Pointer)**, **`INBOX.md` (Side-Track Injection Inbox)**, `active-session.md` (Single-Slice Mode), and `waves/wave-N/` (Multi-Team Wave Mode manifests & track briefs)
 
 ## Modular Workspace Topology (ADR 012)
 - **6 Headless Domain Packages** (100% DOM/Three.js/WebGL-free; audited by `packages/kernel/tests/boundaries.test.ts`; only `packages/kernel/src/adapter/occt-wasm-kernel.ts` may import `occt-wasm`):
