@@ -4,12 +4,18 @@
  * SJ Cad Competitive Benchmark & Scorecard Runner (ADR 011)
  *
  * Executes:
- *   1. Vitest deterministic unit/verification suites (`tests/*.test.ts`)
+ *   1. Vitest deterministic unit/verification suites (`tests/*.test.ts`, including
+ *      `INFRA-BENCH-2` robustness & PDQ suites: `bench-group-s-robustness.test.ts` (`S-07`),
+ *      `bench-group-f-robustness.test.ts` (`F-03`, `F-04`, `F-05`), and
+ *      `bench-group-x-pdq.test.ts` (`X-13`))
  *   2. Timed performance benchmark suite (`tests/bench-perf.ts`: S-05, P-02 Node, P-03..P-08, P-16)
  *      plus any optional Vitest `.bench.ts` files
  *   3. Optional `P-18` Brotli q=11 bundle-size ingestion (`scripts/check-bundle-size.mjs --json`)
  *      when both the script and `packages/app/dist/assets/` are present
- *   4. Host-class-isolated `> 25%` median regression check (`src/bench/regression.ts`)
+ *   4. Optional Playwright E2E ingestion (`E-03`, `E-05`) when built `packages/app/dist/assets/` exists
+ *   5. Optional local-cache external corpus replay (`scripts/replay-corpora.mjs` for `F-02`, `X-03`,
+ *      `X-05` when `.corpus-cache/` is populated; skipped cleanly without fabricating passes when uncached)
+ *   6. Host-class-isolated `> 25%` median regression check (`src/bench/regression.ts`)
  *
  * Exit code policy (ADR 011 §2):
  *   - Writes the JSON report & `docs/benchmarks/SCORECARD.md` (unless `--no-write`) even when
@@ -37,27 +43,32 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // Allow Node's native TypeScript execution to resolve TS modules imported with `.js` specifiers.
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (
-      (specifier.startsWith('./') || specifier.startsWith('../')) &&
-      specifier.endsWith('.js') &&
-      typeof context.parentURL === 'string' &&
-      context.parentURL.startsWith('file://')
-    ) {
-      const parentDir = path.dirname(fileURLToPath(context.parentURL));
-      const tsCandidate = path.resolve(parentDir, `${specifier.slice(0, -3)}.ts`);
-      if (existsSync(tsCandidate)) {
-        return {
-          url: pathToFileURL(tsCandidate).href,
-          shortCircuit: true,
-        };
+const TS_HOOK_KEY = Symbol.for('sjcad.tsJsResolveHookRegistered');
+if (typeof registerHooks === 'function' && !globalThis[TS_HOOK_KEY]) {
+  globalThis[TS_HOOK_KEY] = true;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (
+        (specifier.startsWith('./') || specifier.startsWith('../')) &&
+        specifier.endsWith('.js') &&
+        typeof context.parentURL === 'string' &&
+        context.parentURL.startsWith('file://')
+      ) {
+        const parentDir = path.dirname(fileURLToPath(context.parentURL));
+        const tsCandidate = path.resolve(parentDir, `${specifier.slice(0, -3)}.ts`);
+        if (existsSync(tsCandidate)) {
+          return {
+            url: pathToFileURL(tsCandidate).href,
+            shortCircuit: true,
+          };
+        }
       }
-    }
-    return nextResolve(specifier, context);
-  },
-});
+      return nextResolve(specifier, context);
+    },
+  });
+}
 
+const { DEFAULT_CORPUS_CACHE_DIR } = await import('../src/bench/corpus-manifest.ts');
 const { METRIC_REGISTRY, getMetricSpec } = await import('../src/bench/metric-registry.ts');
 const { createBenchmarkReport, serializeBenchmarkReport } = await import(
   '../src/bench/report-schema.ts'
@@ -68,19 +79,44 @@ const {
   selectLatestBaselineReport,
 } = await import('../src/bench/regression.ts');
 const { renderScorecardMarkdown } = await import('../src/bench/scorecard.ts');
+const { replayAllCachedCorpora } = await import('./replay-corpora.mjs');
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const KERNEL_DIR = path.resolve(SCRIPT_DIR, '..');
 const REPO_ROOT = path.resolve(KERNEL_DIR, '../..');
 
-const METRIC_ID_START_RE = /^([KSFULAHXCPDE]-\d{2})(?=$|[\s:–—-])/;
+const METRIC_ID_START_RE = /^([KSFULAHXCPDEQ]-\d{2})(?=$|[\s:–—-])/;
 const EXPLICIT_VALUE_RE = /\[value=([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\]/;
+
+/** Deterministic INFRA-BENCH-2 robustness & PDQ Vitest verify suites tracked explicitly. */
+const DETERMINISTIC_INFRA_BENCH_2_SUITES = [
+  { file: 'tests/bench-group-s-robustness.test.ts', metricIds: ['S-07'] },
+  { file: 'tests/bench-group-f-robustness.test.ts', metricIds: ['F-03', 'F-04', 'F-05'] },
+  { file: 'tests/bench-group-x-pdq.test.ts', metricIds: ['X-13'] },
+];
+
+const HIGHLIGHTED_SUMMARY_METRICS = new Set([
+  'S-07',
+  'F-02',
+  'F-03',
+  'F-04',
+  'F-05',
+  'X-03',
+  'X-05',
+  'X-13',
+  'P-18',
+  'E-03',
+  'E-04',
+  'E-05',
+]);
 
 function parseArgs(argv) {
   let noWrite = false;
   let hostClassOverride = null;
   let checkRegression = false;
   let skipE2e = false;
+  let skipCorpora = false;
+  let corpusCacheDir = path.join(REPO_ROOT, DEFAULT_CORPUS_CACHE_DIR);
   let maxRegressionRatio = DEFAULT_MAX_REGRESSION_RATIO;
 
   for (const arg of argv) {
@@ -90,6 +126,14 @@ function parseArgs(argv) {
       checkRegression = true;
     } else if (arg === '--skip-e2e') {
       skipE2e = true;
+    } else if (arg === '--skip-corpora') {
+      skipCorpora = true;
+    } else if (arg.startsWith('--corpus-cache-dir=')) {
+      const rawDir = arg.slice('--corpus-cache-dir='.length).trim();
+      if (rawDir.length === 0) {
+        throw new RangeError('Invalid --corpus-cache-dir value: path must be non-empty.');
+      }
+      corpusCacheDir = path.resolve(REPO_ROOT, rawDir);
     } else if (arg.startsWith('--max-regression-ratio=')) {
       const parsed = Number(arg.slice('--max-regression-ratio='.length).trim());
       if (!Number.isFinite(parsed) || parsed < 0) {
@@ -107,13 +151,21 @@ function parseArgs(argv) {
       }
     } else if (arg === '--help' || arg === '-h') {
       process.stdout.write(
-        'Usage: node packages/kernel/scripts/run-benchmarks.mjs [--no-write] [--skip-e2e] [--host-class=desktop|ci] [--check-regression] [--max-regression-ratio=0.25]\n',
+        'Usage: node packages/kernel/scripts/run-benchmarks.mjs [--no-write] [--skip-e2e] [--skip-corpora] [--corpus-cache-dir=<path>] [--host-class=desktop|ci] [--check-regression] [--max-regression-ratio=0.25]\n',
       );
       process.exit(0);
     }
   }
 
-  return { noWrite, hostClassOverride, checkRegression, skipE2e, maxRegressionRatio };
+  return {
+    noWrite,
+    hostClassOverride,
+    checkRegression,
+    skipE2e,
+    skipCorpora,
+    corpusCacheDir,
+    maxRegressionRatio,
+  };
 }
 
 function resolveVitestBinary() {
@@ -724,10 +776,73 @@ function loadStoredReports(resultsDir) {
   return reports;
 }
 
+/**
+ * Verify that any present deterministic `INFRA-BENCH-2` robustness/PDQ test suites
+ * (`S-07`, `F-03`, `F-04`, `F-05`, `X-13`) produced metric results during Vitest execution.
+ */
+function auditDeterministicBench2Suites(resultsById) {
+  const missingFromPresentSuites = [];
+  for (const suite of DETERMINISTIC_INFRA_BENCH_2_SUITES) {
+    const fullPath = path.join(KERNEL_DIR, suite.file);
+    if (!existsSync(fullPath)) {
+      continue;
+    }
+    for (const metricId of suite.metricIds) {
+      if (!resultsById.has(metricId)) {
+        missingFromPresentSuites.push({ file: suite.file, metricId });
+      }
+    }
+  }
+  for (const missing of missingFromPresentSuites) {
+    process.stderr.write(
+      `[sjcad bench] warning: deterministic suite "${missing.file}" exists but did not emit metric "${missing.metricId}"\n`,
+    );
+  }
+}
+
+/**
+ * Optionally replay locally cached external corpora (`F-02`, `X-03`, `X-05`) via
+ * `replay-corpora.mjs`. Missing `.corpus-cache/` or `--skip-corpora` never fails
+ * the benchmark run and NEVER fabricates passing metric results.
+ */
+async function maybeIngestCachedCorpora(resultsById, { skipCorpora, corpusCacheDir }) {
+  if (skipCorpora) {
+    return { skippedAll: true, entries: [], verifyFailed: false };
+  }
+
+  const replaySummary = await replayAllCachedCorpora({
+    corpus: 'all',
+    cacheDir: corpusCacheDir,
+  });
+
+  for (const result of replaySummary.results) {
+    const spec = getMetricSpec(result.id);
+    if (spec === undefined) {
+      continue;
+    }
+    resultsById.set(result.id, {
+      ...result,
+      unit: result.unit ?? spec.unit,
+    });
+  }
+
+  return {
+    skippedAll: false,
+    entries: replaySummary.entries,
+    verifyFailed: replaySummary.verifyFailed,
+  };
+}
+
 async function main() {
-  const { noWrite, hostClassOverride, checkRegression, skipE2e, maxRegressionRatio } = parseArgs(
-    process.argv.slice(2),
-  );
+  const {
+    noWrite,
+    hostClassOverride,
+    checkRegression,
+    skipE2e,
+    skipCorpora,
+    corpusCacheDir,
+    maxRegressionRatio,
+  } = parseArgs(process.argv.slice(2));
   const vitestBin = resolveVitestBinary();
   const stamp = `${process.pid}-${Date.now()}`;
   const tmpRunJson = path.join(os.tmpdir(), `sjcad-vitest-run-${stamp}.json`);
@@ -741,7 +856,7 @@ async function main() {
     // Load prior baselines BEFORE writing the current run's report.
     const priorReports = loadStoredReports(resultsDir);
 
-    // 1. Deterministic Vitest suites (`verify` gates)
+    // 1. Deterministic Vitest suites (`verify` gates, incl. S-07, F-03..F-05, X-13)
     const runOutcome = runVitestSuite(vitestBin, tmpRunJson);
     if (runOutcome.exitCode !== 0) {
       overallExitCode = runOutcome.exitCode;
@@ -753,6 +868,7 @@ async function main() {
     }
 
     const resultsById = aggregateVitestRunResults(runOutcome.json);
+    auditDeterministicBench2Suites(resultsById);
 
     // 2. Timed performance benchmark module (`tests/bench-perf.ts`)
     const perfModulePath = path.join(KERNEL_DIR, 'tests', 'bench-perf.ts');
@@ -809,6 +925,15 @@ async function main() {
       overallExitCode = overallExitCode || pwIngest.exitCode || 1;
     }
 
+    // 6. Optional local-cache external corpus replay (`F-02`, `X-03`, `X-05`; skipped cleanly when uncached)
+    const corporaIngest = await maybeIngestCachedCorpora(resultsById, {
+      skipCorpora,
+      corpusCacheDir,
+    });
+    if (corporaIngest.verifyFailed) {
+      overallExitCode = overallExitCode || 1;
+    }
+
     const commit = getShortCommitSha();
     const generatedAtIso = new Date().toISOString();
     const dateStamp = generatedAtIso.slice(0, 10);
@@ -822,7 +947,7 @@ async function main() {
       registry: METRIC_REGISTRY,
     });
 
-    // 5. Host-class-isolated median regression check (> 25% slowdown fails on CI / --check-regression)
+    // 7. Host-class-isolated median regression check (> 25% slowdown fails on CI / --check-regression)
     const enforceRegression = host.hostClass === 'ci' || checkRegression;
     const baseline = selectLatestBaselineReport(priorReports, host.hostClass, {
       excludeGeneratedAtIso: generatedAtIso,
@@ -856,18 +981,24 @@ async function main() {
 
     for (const r of report.results) {
       const spec = getMetricSpec(r.id);
-      if (
-        spec?.gate === 'bench' ||
-        r.id === 'P-18' ||
-        r.id === 'E-03' ||
-        r.id === 'E-04' ||
-        r.id === 'E-05'
-      ) {
+      if (spec?.gate === 'bench' || HIGHLIGHTED_SUMMARY_METRICS.has(r.id)) {
         const status = r.pass ? 'PASS' : 'FAIL';
         const noteSuffix = r.notes ? ` (${r.notes})` : '';
         process.stdout.write(
           `  ${r.id}: ${r.value} ${r.unit ?? spec?.unit ?? ''} [${status}]${noteSuffix}\n`,
         );
+      }
+    }
+
+    if (corporaIngest.skippedAll) {
+      process.stdout.write('[sjcad bench] corpora: skipped (--skip-corpora)\n');
+    } else {
+      for (const entry of corporaIngest.entries) {
+        if (entry.status === 'skipped') {
+          process.stdout.write(
+            `[sjcad bench] corpus ${entry.corpusId} (${entry.metricId}): skipped (${entry.skipped})\n`,
+          );
+        }
       }
     }
 
