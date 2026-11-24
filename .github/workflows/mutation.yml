@@ -1,0 +1,120 @@
+name: SJ Cad Nightly Kernel Mutation Testing
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      mutate:
+        description: 'Optional comma-separated glob(s) relative to packages/kernel to mutate (empty = full Phase 1 config)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutation:
+    name: StrykerJS Pure-TS Kernel Mutation Testing
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run StrykerJS kernel mutation suite
+        env:
+          MUTATE_TARGET: ${{ inputs.mutate }}
+        run: |
+          if [ -n "$MUTATE_TARGET" ]; then
+            npm run test:mutation -- -- --mutate "$MUTATE_TARGET"
+          else
+            npm run test:mutation
+          fi
+
+      - name: Upload mutation report artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-mutation-report
+          path: packages/kernel/reports/mutation/mutation.json
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Publish mutation summary to GitHub Step Summary
+        if: always()
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const summaryPath = process.env.GITHUB_STEP_SUMMARY;
+            const reportPath = "packages/kernel/reports/mutation/mutation.json";
+
+            const writeSummary = (text) => {
+              if (summaryPath) {
+                fs.appendFileSync(summaryPath, text, "utf8");
+              }
+              process.stdout.write(text);
+            };
+
+            if (!fs.existsSync(reportPath)) {
+              writeSummary("## Kernel Mutation Testing Summary\n\n> Mutation report not found at `" + reportPath + "` (run may have been cancelled or failed before report generation).\n");
+              process.exit(0);
+            }
+
+            const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+            const files = report.files ?? {};
+            const counts = () => ({
+              Killed: 0,
+              Timeout: 0,
+              Survived: 0,
+              NoCoverage: 0,
+              CompileError: 0,
+              RuntimeError: 0,
+              Ignored: 0,
+              Pending: 0,
+            });
+            const total = counts();
+            const rows = [];
+
+            const formatScore = (c) => {
+              const detected = c.Killed + c.Timeout;
+              const undetected = c.Survived + c.NoCoverage;
+              const valid = detected + undetected;
+              return valid === 0 ? "N/A" : `${((detected / valid) * 100).toFixed(2)}%`;
+            };
+
+            for (const fileName of Object.keys(files).sort()) {
+              const fileCounts = counts();
+              for (const mutant of files[fileName].mutants ?? []) {
+                if (mutant.status in fileCounts) {
+                  fileCounts[mutant.status] += 1;
+                  total[mutant.status] += 1;
+                }
+              }
+              rows.push(
+                `| \`${fileName}\` | ${formatScore(fileCounts)} | ${fileCounts.Killed} | ${fileCounts.Timeout} | ${fileCounts.Survived} | ${fileCounts.NoCoverage} | ${fileCounts.CompileError + fileCounts.RuntimeError} | ${fileCounts.Ignored} |`
+              );
+            }
+
+            const lines = [
+              "## Kernel Mutation Testing Summary",
+              "",
+              `| File | Score | Killed | Timeout | Survived | NoCoverage | Error | Ignored |`,
+              `| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |`,
+              ...rows,
+              `| **All Mutated Files** | **${formatScore(total)}** | **${total.Killed}** | **${total.Timeout}** | **${total.Survived}** | **${total.NoCoverage}** | **${total.CompileError + total.RuntimeError}** | **${total.Ignored}** |`,
+              "",
+            ];
+            writeSummary(lines.join("\n"));
+          '
