@@ -297,3 +297,24 @@ export {
   type PdqViolation,
   type PdqViolationCode,
 } from './quality/pdq-checker.js';
+
+export {
+  computeRelativeError,
+  CORPUS_IDS,
+  CORPUS_MANIFEST,
+  DEFAULT_CORPUS_CACHE_DIR,
+  getCorpusDescriptor,
+  isValidSha256Hex,
+  LICENSE_ACK_FILENAME,
+  parseStepValidationProperties,
+  PENDING_SHA256_PIN,
+  validateCorpusCacheEntries,
+  type CorpusCacheValidationResult,
+  type CorpusDescriptor,
+  type CorpusFileValidationEntry,
+  type CorpusId,
+  type LicenseAckRecord,
+  type StepLengthUnit,
+  type StepValidationProperties,
+  type ValidateCorpusCacheOptions,
+} from './bench/corpus-manifest.js';
