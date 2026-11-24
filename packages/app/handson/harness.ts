@@ -1007,6 +1007,11 @@ async function main(): Promise<void> {
   );
   console.log(`[handson] Report skeleton written to ${relative(REPO_ROOT, reportPath)}`);
 
+  if (allSteps.length === 0) {
+    console.error('[handson] ERROR: zero steps executed across selected scripts.');
+    process.exit(1);
+  }
+
   if (cli.proveFailure) {
     if (failCount > 0 || provedFailCount !== allSteps.length) {
       process.exit(1);
