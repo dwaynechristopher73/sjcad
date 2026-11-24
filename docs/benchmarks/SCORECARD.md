@@ -1,0 +1,158 @@
+# SJ Cad Scorecard — c7d561e — desktop — 2026-11-24
+
+> **Auto-generated** from recorded benchmark report (`schemaVersion: 1.0.0`). Zero hand-written numbers; every unmeasured metric is explicitly listed as `not yet measured`.
+
+## Headline Scores
+
+| Score | Passed | Failed | Unmeasured | Total |
+| :--- | :---: | :---: | :---: | :---: |
+| **Parity Score (`MUST-MATCH`)** | **10** | 0 | 65 | **75** |
+| **Lead Score (`BEAT`)** | **1** | 0 | 23 | **24** |
+| **Declared Gaps (`DECLARED-GAP`)** | — | — | 8 | **8** |
+
+- **Measured Coverage:** 11 / 107 metrics measured (96 `not yet measured`).
+
+## Host Fingerprint
+
+| Field | Value |
+| :--- | :--- |
+| Host Class | `desktop` |
+| OS | Linux 7.2.15-1-omarchy (linux x64) |
+| CPU | AMD Ryzen 9 3950X 16-Core Processor |
+| Logical Cores | 32 |
+| Memory (GB) | 31.24 |
+| GPU Renderer | N/A (Node headless) |
+| Browser | N/A (Node headless) |
+| Node Version | `v26.12.0` |
+| Commit | `c7d561e` |
+| Generated At (UTC) | `2026-11-24T01:00:06.821Z` |
+
+## Measured Metrics (11)
+
+| ID | Metric | Tier | Gate | Target | Measured | Status | Milestone |
+| :--- | :--- | :---: | :---: | :--- | :--- | :---: | :--- |
+| `K-01` | Smallest feature surviving extrude -> cut -> fillet -> STEP round trip | `MUST-MATCH` | `verify` | Step 1e-3 / 1e-2 / 5e-2 mm survives; dim error <= 1e-5 / 1e-4 / 1e-3 mm (Q1) | 534.855 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a |
+| `K-02` | Volume, area, centroid of box, cylinder, cone, sphere, torus at 0.05 / 50 / 5,000 mm vs closed form | `MUST-MATCH` | `verify` | Ratcheted: <= 1e-10 planar / <= 1e-9 curved (>= 50 mm elementary); <= 1e-8 / 1e-7 full sweep | 28.894 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a |
+| `K-03` | 20-op known-answer part (extrudes, cuts, patterns, fillets) vs closed-form volume & dims | `MUST-MATCH` | `verify` | Vol rel <= 1e-7; dims <= 1e-5 / 1e-4 / 1e-3 mm (Q1) | 2600.02 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a |
+| `K-04` | Tolerance growth: max vertex/edge/face tolerance (toBREP() parser) after 50 chained booleans | `MUST-MATCH` | `verify` | <= 1e-5 / 1e-4 / 1e-3 mm (Q1) | 831.045 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a |
+| `K-05` | Angular closure of 360-instance circular pattern; datum axis direction error | `MUST-MATCH` | `verify` | <= 1e-11 rad | 315.485 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a |
+| `K-06` | Modeling envelope: repeat K-03 translated 0, 1 m, 10 m from origin (>10 m declared gap) | `MUST-MATCH` | `verify` | Same pass limits as K-03 out to 10 m | 4712.06 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a |
+| `K-08` | Export determinism: canonical STEP (IB1a) & SVG/DXF (M3.2) bytes identical across 3 runs & hosts | `BEAT` | `verify` | 100% byte-identical | 99.742 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a (STEP) / M3.2 (SVG/DXF) |
+| `K-09` | Tessellation chordal deviation on sphere, torus, B-spline loft face | `MUST-MATCH` | `verify` | Measured max chord error <= profile linearDeflectionMm (5e-4 / 1e-2 / 5e-2 mm) | 13969.4 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a |
+| `K-10` | Mass properties: center of mass & inertia tensor vs closed form | `MUST-MATCH` | `verify` | Rel error <= 1e-6 (ratchet toward 1e-8) | 4.172 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a |
+| `K-11` | Solid validity: every feature output across all solid FeatureKinds passes isValidShape | `MUST-MATCH` | `verify` | 100% valid | 380.25 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a |
+| `P-13` | Leaked WASM & JS shape handles after any test/bench suite (#handles & occt.shapeCount) | `MUST-MATCH` | `verify` | 0 | 27.084 ms (1/1 tests) | **PASS** | INFRA-BENCH-1a |
+
+## Declared Gaps (8)
+
+| ID | Metric | Gap Reason | Owner Milestone |
+| :--- | :--- | :--- | :--- |
+| `S-06` | Large sketch: 1,000 coupled variables (dense TS SVD limit until optional planegcs adapter) | Dense pure-TS Jacobi SVD is O(mn^2); optional @salusoft89/planegcs sparse adapter deferred to M4+ per ADR 005. | M4+ |
+| `A-04` | Capacity: 2,000 and 10,000 parts | Browser wasm32 4 GB memory ceiling [A] and incomplete Safari Memory64 support; owner settled 500 parts >= 30 FPS as MUST-MATCH. | M5.1 |
+| `A-09` | Rigid-body dynamics (forces, contact, friction, springs) | Outside NORTH-STAR.md mission (kinematic motion + collision verification are covered in M6.3). | — |
+| `H-07` | Turning / Swiss-type CAM for watch arbors, pinions & screws (Q4 / G-09) | Excluded from native CAM scope per Q4 / G-09; watch arbors, pinions, and screws use Tier-1 STEP AP242 + setup sheet handoff. | — |
+| `X-04` | Semantic PMI / GD&T embedded in STEP AP242 | occt-wasm@5.18.1 does not bind XCAFDoc_DimTolTool; mitigated via companion setup-sheet.json/.md in M3.3. | M3.3 |
+| `X-12` | Proprietary formats (Parasolid, SLDPRT, F3D, CATIA, DWG) & legacy IGES | Parasolid, SLDPRT, F3D, CATIA, NX, and DWG are proprietary/licensed formats; IGES is legacy superseded by STEP AP242. | — |
+| `C-11` | Physical cut accuracy on a real CNC/laser machine | Machine/spindle/fixturing dependent; verified manually by owner in shop, not CI-testable. | — |
+| `D-02` | Full dimensioned 2D drawings (sections, details, title blocks, BOM tables; Q3 / G-08) | Deferred per Q3 / G-08 to keep focus on core 3D/Leather/Horology/CAM verticals; M5.3 ships exact orthographic HLR DXF/SVG (D-01). | — |
+
+## Not Yet Measured (96)
+
+| ID | Metric | Tier | Gate | Status | Owner Milestone |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| `K-07` | Mixed scale: m = 0.05 mm watch gear & 2,000 mm panel in one doc, both valid, exact interference | `MUST-MATCH` | `verify` | not yet measured | M6.1 |
+| `S-01` | Solver residual on fully constrained sketches across all 3 profiles | `MUST-MATCH` | `verify` | not yet measured | INFRA-BENCH-1b |
+| `S-02` | Constraint types supported vs R6 §2.2 | `MUST-MATCH` | `verify` | not yet measured | M3.4a / M4.1 |
+| `S-03` | Sketch entity & modify tool coverage vs R6 §2.2 | `MUST-MATCH` | `verify` | not yet measured | M3.4a / M4.1 |
+| `S-04` | Diagnostics: exact redundant & minimal conflicting constraint IDs on 30 seeded faults | `BEAT` | `verify` | not yet measured | INFRA-BENCH-1b |
+| `S-05` | Drag-solve latency (p95) on 150 and 400 coupled variables | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-1b |
+| `S-06` | Large sketch: 1,000 coupled variables (dense TS SVD limit until optional planegcs adapter) | `DECLARED-GAP` | `bench` | not yet measured | M4+ |
+| `S-07` | Convergence from perturbed starts on 200-sketch corpus (incl. Gallery) & 0 drag branch flips | `MUST-MATCH` | `verify` | not yet measured | INFRA-BENCH-2 |
+| `S-08` | DCEL profile detection on 100 nested/intersecting sketches vs Green's theorem area | `MUST-MATCH` | `verify` | not yet measured | INFRA-BENCH-1b |
+| `F-01` | Feature coverage: all MUST-MATCH rows of R6 §2.2 Solid & Param (incl. G-12 timeline controls) | `MUST-MATCH` | `report_only` | not yet measured | M3.4c |
+| `F-02` | Fusion 360 Gallery test-split replay (1,725 designs): body count & volume vs Fusion STEP | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-2 |
+| `F-03` | Fillet/chamfer 40-case torture corpus (blend overflow/setback sub-facet declared gap) | `MUST-MATCH` | `verify` | not yet measured | INFRA-BENCH-2 |
+| `F-04` | Boolean robustness on 500 coplanar/tangent/near-coincident/sliver pairs | `MUST-MATCH` | `verify` | not yet measured | INFRA-BENCH-2 |
+| `F-05` | Shell/offset 30-case corpus approaching minimum concave radius | `MUST-MATCH` | `verify` | not yet measured | INFRA-BENCH-2 |
+| `F-06` | Persistent naming stability across 100 scripted upstream edits under downstream fillet | `BEAT` | `verify` | not yet measured | INFRA-BENCH-1b |
+| `F-07` | Undo/redo determinism: 1,000 random command sequences, state hash after undo-all + redo-all | `BEAT` | `verify` | not yet measured | INFRA-BENCH-1b |
+| `F-08` | Rebuild equivalence: fresh rebuild from scratch equals cached incremental state hash | `MUST-MATCH` | `verify` | not yet measured | INFRA-BENCH-1b |
+| `F-09` | User parameters & equations drive features; cyclic reference detected structurally | `MUST-MATCH` | `verify` | not yet measured | M3.4b |
+| `F-10` | Loft/sweep validity on 20 cases incl. guide curves (SweepMode.Auxiliary) & twist | `MUST-MATCH` | `verify` | not yet measured | M3.4c |
+| `U-01` | Patch continuity at joins (G3/Class-A sub-facet declared gap) | `MUST-MATCH` | `verify` | not yet measured | M4.1 |
+| `U-02` | Surface analysis tools present: zebra, curvature map, comb, draft, deviation | `MUST-MATCH` | `report_only` | not yet measured | M4.1 |
+| `U-03` | Developable unroll (UnrollSrf class) of cylinder, cone, ruled strip vs closed form | `BEAT` | `verify` | not yet measured | M4.2 |
+| `U-04` | Double-curved flatten (Squish class): spherical cap & symmetric saddle | `MUST-MATCH` | `verify` | not yet measured | M4.2 |
+| `U-05` | Material stretch/compress bias controls | `MUST-MATCH` | `verify` | not yet measured | M4.2 |
+| `U-06` | Flat-to-3D curve round trip (SquishBack class) | `MUST-MATCH` | `verify` | not yet measured | M4.2 |
+| `U-07` | Sheet-metal flat length vs bend-allowance closed form (K-factor/BA/BD) | `MUST-MATCH` | `verify` | not yet measured | M5.3 |
+| `L-01` | Stitch spacing along arc length, exact hole count & corner anchoring | `BEAT` | `verify` | not yet measured | M4.3 |
+| `L-02` | Seam-allowance offset accuracy & zero self-intersections on 50 cases | `BEAT` | `verify` | not yet measured | M4.3 |
+| `L-03` | 2D irregular nesting utilization on ESICUP instances (60 s budget, seeded) | `MUST-MATCH` | `bench` | not yet measured | M4.3 |
+| `L-04` | Hide nesting with defect-zone avoidance & grain-angle lock | `BEAT` | `verify` | not yet measured | M4.3 |
+| `L-05` | Gusset perimeter match & 1:1 stitch-hole pairing | `BEAT` | `verify` | not yet measured | M4.3 |
+| `A-01` | Mate coverage vs R6 §2.2 (11 core + tangent, rigid, planar, ball, slot, limits, rack-pinion, screw) | `MUST-MATCH` | `report_only` | not yet measured | M5.2 |
+| `A-02` | 3D SE(3) mate solver linear & angular residual | `MUST-MATCH` | `verify` | not yet measured | M5.2 |
+| `A-03` | Capacity: 500 instanced parts orbit frame rate (synthetic proxy in IB3; real instanced in M5.1) | `MUST-MATCH` | `bench` | not yet measured | M5.1 (proxy INFRA-BENCH-3) |
+| `A-04` | Capacity: 2,000 and 10,000 parts | `DECLARED-GAP` | `report_only` | not yet measured | M5.1 |
+| `A-05` | Exact B-Rep interference overlap volume vs closed form; zero false clashes at tangent contact | `MUST-MATCH` | `verify` | not yet measured | M5.2 |
+| `A-06` | Parallel-axis assembly mass/CoM/inertia rollup vs closed form | `MUST-MATCH` | `verify` | not yet measured | M5.1 |
+| `A-07` | BOM quantities & XCAF STEP AP242 hierarchy round trip (names, colors, placements) | `MUST-MATCH` | `verify` | not yet measured | M5.1 |
+| `A-08` | Kinematic sweep: gear-train ratio end to end & cam follower vs lift table | `MUST-MATCH` | `verify` | not yet measured | M6.3 |
+| `A-09` | Rigid-body dynamics (forces, contact, friction, springs) | `DECLARED-GAP` | `report_only` | not yet measured | — |
+| `H-01` | True involute flank deviation from analytic curve at 50 radii (m = 0.05–10 mm) | `BEAT` | `verify` | not yet measured | M6.1 |
+| `H-02` | NIHS 20-02 epicycloidal watch wheel & pinion coverage | `BEAT` | `verify` | not yet measured | M6.1 |
+| `H-03` | m = 0.05 mm watch gear pair: valid solids, 0 interference across mesh cycle, STEP round trip | `BEAT` | `verify` | not yet measured | M6.1 |
+| `H-04` | Tolerance stack-up (worst-case, RSS, Cp, Cpk) vs closed form | `BEAT` | `verify` | not yet measured | M6.2 |
+| `H-05` | ISO 286 limits/fits (H7, g6, f7, p6) against normative tables (1–500 mm) | `MUST-MATCH` | `verify` | not yet measured | M6.2 |
+| `H-06` | Sub-threshold feature export warning report (< 0.020 mm VDA 4955 threshold) | `BEAT` | `verify` | not yet measured | M6.1 |
+| `H-07` | Turning / Swiss-type CAM for watch arbors, pinions & screws (Q4 / G-09) | `DECLARED-GAP` | `report_only` | not yet measured | — |
+| `X-01` | STEP (AP203/AP214/AP242) syntax, schema header & independent reader re-import | `MUST-MATCH` | `verify` | not yet measured | M3.3 |
+| `X-02` | STEP AP242 CAx-IF geometric validation properties (volume, area, centroid via TS post-processor, Q8) | `MUST-MATCH` | `verify` | not yet measured | M3.3 |
+| `X-03` | Import NIST MBE PMI CTC/FTC/STC geometry & compare to embedded validation properties | `MUST-MATCH` | `verify` | not yet measured | INFRA-BENCH-2 |
+| `X-04` | Semantic PMI / GD&T embedded in STEP AP242 | `DECLARED-GAP` | `report_only` | not yet measured | M3.3 |
+| `X-05` | ABC dataset sample (1,000 pinned STEP models): import, validity, tessellation, 0 leaks | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-2 |
+| `X-06` | DXF R12/R2000 structure, units header, true arcs, third-party audit (biarc BEAT facet) | `MUST-MATCH` | `verify` | not yet measured | M3.2 |
+| `X-07` | SVG 1:1 true scale: mm viewBox, closed paths, LightBurn semantic layer palette | `BEAT` | `verify` | not yet measured | M3.2 |
+| `X-08` | Laser kerf compensation (50 x 30 mm plate + 10 mm hole at 0.20 mm kerf + collapse check) | `MUST-MATCH` | `verify` | not yet measured | M3.2 |
+| `X-09` | STEP export -> import -> export idempotence | `BEAT` | `verify` | not yet measured | M3.3 |
+| `X-10` | STL / 3MF export honors chord tolerance & watertightness (G-05) | `MUST-MATCH` | `verify` | not yet measured | M3.3 |
+| `X-11` | DXF import to sketch (G-06) & STEP import as editable body (G-05) | `MUST-MATCH` | `verify` | not yet measured | M3.2 (DXF) / M3.3 (STEP) |
+| `X-12` | Proprietary formats (Parasolid, SLDPRT, F3D, CATIA, DWG) & legacy IGES | `DECLARED-GAP` | `report_only` | not yet measured | — |
+| `X-13` | Profile-scaled PDQ check (tiny edges, gaps, slivers, self-intersection) on every export | `MUST-MATCH` | `verify` | not yet measured | INFRA-BENCH-2 |
+| `X-14` | HPGL/PLT 40 plu/mm scaling & drag-knife tip path reconstruction | `BEAT` | `verify` | not yet measured | M4.4 |
+| `C-01` | CAM strategy coverage vs R6 §2.2 MUST-MATCH rows (incl. G-10 rest, pencil, thread-mill) | `MUST-MATCH` | `report_only` | not yet measured | M7.1–M7.2 |
+| `C-02` | Toolpath deviation from true surface on sphere, torus, freeform | `MUST-MATCH` | `verify` | not yet measured | M7.1 |
+| `C-03` | True circular arcs preserved as G2/G3 on circular geometry | `MUST-MATCH` | `verify` | not yet measured | M7.1 |
+| `C-04` | Virtual cut of NAS 979 cone frustum & ISO 10791-7 Annex A S-piece vs model | `MUST-MATCH` | `bench` | not yet measured | M7.2 |
+| `C-05` | Stock simulation gouge check across 10 test parts | `MUST-MATCH` | `verify` | not yet measured | M7.1 |
+| `C-06` | Adaptive clearing maximum tool engagement angle on test pocket | `MUST-MATCH` | `verify` | not yet measured | M7.1 |
+| `C-07` | Post-processor golden files & forward-kinematic back-plot across 8 dialects (breadth declared gap) | `MUST-MATCH` | `verify` | not yet measured | M7.3 |
+| `C-08` | 5-axis holder & fixture collision detection (G-code Vericut sub-facet declared gap) | `MUST-MATCH` | `verify` | not yet measured | M7.2 |
+| `C-09` | Compute time: 3-axis parallel finish, 100 x 100 mm, 0.1 mm stepover | `MUST-MATCH` | `bench` | not yet measured | M7.1 |
+| `C-10` | Drag-knife & tangential-knife CAM toolpaths | `BEAT` | `verify` | not yet measured | M4.4 / M7.1 |
+| `C-11` | Physical cut accuracy on a real CNC/laser machine | `DECLARED-GAP` | `report_only` | not yet measured | — |
+| `P-01` | Cached app load to first interactive ready frame | `BEAT` | `bench` | not yet measured | INFRA-BENCH-3 |
+| `P-02` | Kernel WASM init (Node in IB1b; browser Web Worker in IB3) | `BEAT` | `bench` | not yet measured | INFRA-BENCH-1b (Node) / INFRA-BENCH-3 (Worker) |
+| `P-03` | Single feature rebuild (extrude + cut on 100-face body), p95 | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-1b |
+| `P-04` | Full rebuild of 100-feature parametric part | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-1b |
+| `P-05` | Edit last feature with warm evaluation cache | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-1b |
+| `P-06` | Fillet 50 edges on 200-face solid body | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-1b |
+| `P-07` | Boolean operation between two ~500-face bodies | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-1b |
+| `P-08` | Tessellation throughput (triangles/sec) | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-1b |
+| `P-09` | Viewport orbit frame rate at 1 M triangles | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-3 |
+| `P-10` | Viewport orbit frame rate at 500 parts / 5 M triangles (synthetic proxy in IB3; real in M5.1) | `MUST-MATCH` | `bench` | not yet measured | M5.1 (proxy INFRA-BENCH-3) |
+| `P-11` | Viewport hover pick latency (face & edge pickers) | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-3 |
+| `P-12` | Peak WASM linear heap on 500-part assembly | `MUST-MATCH` | `bench` | not yet measured | M5.1 |
+| `P-14` | STEP export (500 parts) & STEP import (50 MB) latency | `MUST-MATCH` | `bench` | not yet measured | M5.1 |
+| `P-15` | Exact B-Rep interference check across 500-part assembly | `MUST-MATCH` | `bench` | not yet measured | M5.2 |
+| `P-16` | Undo / redo latency with warm cache | `MUST-MATCH` | `bench` | not yet measured | INFRA-BENCH-1b |
+| `P-17` | Main-thread long tasks (> 50 ms) during any Worker operation | `BEAT` | `bench` | not yet measured | INFRA-BENCH-3 |
+| `P-18` | Initial download size (post-build, static Brotli q=11, Q7): app JS + kernel WASM | `BEAT` | `verify` | not yet measured | INFRA-BENCH-1b |
+| `D-01` | Orthographic HLR projection edge positions vs 3D model | `MUST-MATCH` | `verify` | not yet measured | M5.3 |
+| `D-02` | Full dimensioned 2D drawings (sections, details, title blocks, BOM tables; Q3 / G-08) | `DECLARED-GAP` | `report_only` | not yet measured | — |
+| `E-01` | Full offline reload & zero-account execution after first load (PWA Service Worker, Q8) | `BEAT` | `verify` | not yet measured | INFRA-BENCH-3 |
+| `E-02` | Identical deterministic outputs (K-08) on Linux, macOS, and Windows Chromium | `BEAT` | `report_only` | not yet measured | INFRA-BENCH-3 |
+| `E-03` | Save/open round trip, autosave & crash recovery across 50 killed-tab tests (Q5 / G-04) | `MUST-MATCH` | `verify` | not yet measured | INFRA-PERSIST-1 |
+| `E-04` | Document schemaVersion versioning & forward migration (Q5 / G-04) | `MUST-MATCH` | `verify` | not yet measured | INFRA-PERSIST-1 |
+| `E-05` | Playwright E2E runs with 0 console, page & WebGL errors | `MUST-MATCH` | `verify` | not yet measured | Every slice (baseline M0) |
