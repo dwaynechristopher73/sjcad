@@ -1,0 +1,924 @@
+{
+  "schemaVersion": "1.0.0",
+  "date": "2026-11-24",
+  "commit": "d1a17b2",
+  "hostClass": "desktop",
+  "nodeVersion": "v26.12.0",
+  "vitestVersion": "4.1.12",
+  "provider": "v8",
+  "package": "@sjcad/app",
+  "tierATotal": {
+    "lines": {
+      "total": 2192,
+      "covered": 2172,
+      "skipped": 0,
+      "pct": 99.09
+    },
+    "statements": {
+      "total": 2300,
+      "covered": 2263,
+      "skipped": 0,
+      "pct": 98.39
+    },
+    "functions": {
+      "total": 266,
+      "covered": 265,
+      "skipped": 0,
+      "pct": 99.62
+    },
+    "branches": {
+      "total": 1778,
+      "covered": 1641,
+      "skipped": 0,
+      "pct": 92.29
+    }
+  },
+  "fullTotal": {
+    "lines": {
+      "total": 7621,
+      "covered": 2172,
+      "skipped": 0,
+      "pct": 28.5
+    },
+    "statements": {
+      "total": 8005,
+      "covered": 2263,
+      "skipped": 0,
+      "pct": 28.27
+    },
+    "functions": {
+      "total": 1113,
+      "covered": 265,
+      "skipped": 0,
+      "pct": 23.81
+    },
+    "branches": {
+      "total": 4674,
+      "covered": 1641,
+      "skipped": 0,
+      "pct": 35.11
+    }
+  },
+  "tierAFiles": {
+    "packages/app/src/ui/state.ts": {
+      "lines": {
+        "total": 293,
+        "covered": 292,
+        "skipped": 0,
+        "pct": 99.66
+      },
+      "statements": {
+        "total": 312,
+        "covered": 311,
+        "skipped": 0,
+        "pct": 99.68
+      },
+      "functions": {
+        "total": 40,
+        "covered": 40,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 328,
+        "covered": 315,
+        "skipped": 0,
+        "pct": 96.04
+      }
+    },
+    "packages/app/src/sketch/sketch-session.ts": {
+      "lines": {
+        "total": 831,
+        "covered": 817,
+        "skipped": 0,
+        "pct": 98.32
+      },
+      "statements": {
+        "total": 859,
+        "covered": 844,
+        "skipped": 0,
+        "pct": 98.25
+      },
+      "functions": {
+        "total": 90,
+        "covered": 89,
+        "skipped": 0,
+        "pct": 98.89
+      },
+      "branches": {
+        "total": 562,
+        "covered": 511,
+        "skipped": 0,
+        "pct": 90.93
+      }
+    },
+    "packages/app/src/sketch/sketch-snapping.ts": {
+      "lines": {
+        "total": 193,
+        "covered": 191,
+        "skipped": 0,
+        "pct": 98.96
+      },
+      "statements": {
+        "total": 194,
+        "covered": 192,
+        "skipped": 0,
+        "pct": 98.97
+      },
+      "functions": {
+        "total": 4,
+        "covered": 4,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 127,
+        "covered": 121,
+        "skipped": 0,
+        "pct": 95.28
+      }
+    },
+    "packages/app/src/worker/protocol.ts": {
+      "lines": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "packages/app/src/worker/cad-client.ts": {
+      "lines": {
+        "total": 115,
+        "covered": 112,
+        "skipped": 0,
+        "pct": 97.39
+      },
+      "statements": {
+        "total": 115,
+        "covered": 112,
+        "skipped": 0,
+        "pct": 97.39
+      },
+      "functions": {
+        "total": 25,
+        "covered": 25,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 67,
+        "covered": 65,
+        "skipped": 0,
+        "pct": 97.01
+      }
+    },
+    "packages/app/src/persistence/autosave-store.ts": {
+      "lines": {
+        "total": 109,
+        "covered": 109,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 117,
+        "covered": 117,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 31,
+        "covered": 31,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 36,
+        "covered": 36,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "packages/app/src/viewport/camera-views.ts": {
+      "lines": {
+        "total": 38,
+        "covered": 38,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 38,
+        "covered": 38,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 5,
+        "covered": 5,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 26,
+        "covered": 17,
+        "skipped": 0,
+        "pct": 65.38
+      }
+    },
+    "packages/app/src/ui/m3-construct-drafts.ts": {
+      "lines": {
+        "total": 420,
+        "covered": 420,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 469,
+        "covered": 453,
+        "skipped": 0,
+        "pct": 96.59
+      },
+      "functions": {
+        "total": 50,
+        "covered": 50,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 444,
+        "covered": 402,
+        "skipped": 0,
+        "pct": 90.54
+      }
+    },
+    "packages/app/src/ui/m3-dressing-drafts.ts": {
+      "lines": {
+        "total": 193,
+        "covered": 193,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 196,
+        "covered": 196,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 21,
+        "covered": 21,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 188,
+        "covered": 174,
+        "skipped": 0,
+        "pct": 92.55
+      }
+    }
+  },
+  "allFiles": {
+    "packages/app/src/main.ts": {
+      "lines": {
+        "total": 660,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 716,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 200,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 551,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/persistence/autosave-store.ts": {
+      "lines": {
+        "total": 109,
+        "covered": 109,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 117,
+        "covered": 117,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 31,
+        "covered": 31,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 36,
+        "covered": 36,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "packages/app/src/sketch/sketch-overlay.ts": {
+      "lines": {
+        "total": 1004,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 1027,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 48,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 554,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/sketch/sketch-session.ts": {
+      "lines": {
+        "total": 831,
+        "covered": 817,
+        "skipped": 0,
+        "pct": 98.32
+      },
+      "statements": {
+        "total": 859,
+        "covered": 844,
+        "skipped": 0,
+        "pct": 98.25
+      },
+      "functions": {
+        "total": 90,
+        "covered": 89,
+        "skipped": 0,
+        "pct": 98.89
+      },
+      "branches": {
+        "total": 562,
+        "covered": 511,
+        "skipped": 0,
+        "pct": 90.93
+      }
+    },
+    "packages/app/src/sketch/sketch-snapping.ts": {
+      "lines": {
+        "total": 193,
+        "covered": 191,
+        "skipped": 0,
+        "pct": 98.96
+      },
+      "statements": {
+        "total": 194,
+        "covered": 192,
+        "skipped": 0,
+        "pct": 98.97
+      },
+      "functions": {
+        "total": 4,
+        "covered": 4,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 127,
+        "covered": 121,
+        "skipped": 0,
+        "pct": 95.28
+      }
+    },
+    "packages/app/src/ui/dom.ts": {
+      "lines": {
+        "total": 38,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 38,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 2,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 17,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/ui/feature-tree.ts": {
+      "lines": {
+        "total": 82,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 82,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 10,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 85,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/ui/m3-construct-drafts.ts": {
+      "lines": {
+        "total": 420,
+        "covered": 420,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 469,
+        "covered": 453,
+        "skipped": 0,
+        "pct": 96.59
+      },
+      "functions": {
+        "total": 50,
+        "covered": 50,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 444,
+        "covered": 402,
+        "skipped": 0,
+        "pct": 90.54
+      }
+    },
+    "packages/app/src/ui/m3-dressing-drafts.ts": {
+      "lines": {
+        "total": 193,
+        "covered": 193,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 196,
+        "covered": 196,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 21,
+        "covered": 21,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 188,
+        "covered": 174,
+        "skipped": 0,
+        "pct": 92.55
+      }
+    },
+    "packages/app/src/ui/property-manager-construct.ts": {
+      "lines": {
+        "total": 613,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 718,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 219,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 236,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/ui/property-manager.ts": {
+      "lines": {
+        "total": 587,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 640,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 120,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 340,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/ui/ribbon.ts": {
+      "lines": {
+        "total": 264,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 272,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 51,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 87,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/ui/state.ts": {
+      "lines": {
+        "total": 293,
+        "covered": 292,
+        "skipped": 0,
+        "pct": 99.66
+      },
+      "statements": {
+        "total": 312,
+        "covered": 311,
+        "skipped": 0,
+        "pct": 99.68
+      },
+      "functions": {
+        "total": 40,
+        "covered": 40,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 328,
+        "covered": 315,
+        "skipped": 0,
+        "pct": 96.04
+      }
+    },
+    "packages/app/src/ui/timeline.ts": {
+      "lines": {
+        "total": 101,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 105,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 16,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 77,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/ui/view-cube.ts": {
+      "lines": {
+        "total": 27,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 29,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 4,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "packages/app/src/ui/viewport-controls.ts": {
+      "lines": {
+        "total": 23,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 26,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 5,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 4,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/viewport/camera-views.ts": {
+      "lines": {
+        "total": 38,
+        "covered": 38,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 38,
+        "covered": 38,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 5,
+        "covered": 5,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 26,
+        "covered": 17,
+        "skipped": 0,
+        "pct": 65.38
+      }
+    },
+    "packages/app/src/viewport/datum-renderer.ts": {
+      "lines": {
+        "total": 220,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 220,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 20,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 76,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/viewport/reference-geometry.ts": {
+      "lines": {
+        "total": 94,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 95,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 15,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 34,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/viewport/topology-picker.ts": {
+      "lines": {
+        "total": 283,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 290,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 25,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 150,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/viewport/viewport.ts": {
+      "lines": {
+        "total": 1327,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 1340,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 105,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 615,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/worker/cad-client.ts": {
+      "lines": {
+        "total": 115,
+        "covered": 112,
+        "skipped": 0,
+        "pct": 97.39
+      },
+      "statements": {
+        "total": 115,
+        "covered": 112,
+        "skipped": 0,
+        "pct": 97.39
+      },
+      "functions": {
+        "total": 25,
+        "covered": 25,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 67,
+        "covered": 65,
+        "skipped": 0,
+        "pct": 97.01
+      }
+    },
+    "packages/app/src/worker/cad.worker.ts": {
+      "lines": {
+        "total": 106,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "statements": {
+        "total": 107,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "functions": {
+        "total": 7,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      },
+      "branches": {
+        "total": 70,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 0
+      }
+    },
+    "packages/app/src/worker/protocol.ts": {
+      "lines": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "statements": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    }
+  }
+}

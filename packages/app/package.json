@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.e2e.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.e2e.json",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
@@ -19,6 +21,8 @@
   "devDependencies": {
     "@playwright/test": "^1.51.0",
     "@types/three": "^0.175.0",
-    "vite": "^6.2.0"
+    "@vitest/coverage-v8": "^4.0.0",
+    "vite": "^6.2.0",
+    "vitest": "^4.0.0"
   }
 }
