@@ -1,0 +1,356 @@
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import type {
+  DocumentCommand,
+  DocumentEvaluation,
+  DocumentMigrationErrorCode,
+  EdgeDescriptor,
+  FaceDescriptor,
+  PlanarFaceInfo,
+  SketchConstraint,
+  SketchEntity,
+  SketchProfileRegion,
+  SketchSolveResult,
+  TopologyErrorCode,
+} from '@sjcad/kernel';
+import type {
+  WorkerErrorResponse,
+  WorkerMigrationErrorDetails,
+  WorkerRequest,
+  WorkerResponse,
+  WorkerSuccessResponse,
+  WorkerTopologyErrorDetails,
+} from '../src/worker/protocol.js';
+
+function makeMinimalEvaluation(): DocumentEvaluation {
+  return {
+    state: {
+      schemaVersion: 3,
+      name: 'Test Part',
+      precisionProfile: 'machining',
+      features: [],
+      rollbackFeatureId: null,
+      nextFeatureSequence: 1,
+      nextKindSequence: {
+        box: 1,
+        cylinder: 1,
+        sphere: 1,
+        sketch: 1,
+        extrude: 1,
+        revolve: 1,
+        fillet: 1,
+        chamfer: 1,
+        shell: 1,
+        boolean: 1,
+        datumPlane: 1,
+        datumAxis: 1,
+        mirror: 1,
+        linearPattern: 1,
+        circularPattern: 1,
+        loft: 1,
+        sweep: 1,
+      },
+    },
+    features: [],
+    featureCount: 0,
+    visibleFeatureCount: 0,
+    totalVisibleVolume: 0,
+    boundingBox: null,
+    totalVertexCount: 0,
+    totalTriangleCount: 0,
+    canUndo: false,
+    canRedo: false,
+    lastAddedFeatureId: null,
+  };
+}
+
+function makeMinimalSolveResult(): SketchSolveResult {
+  return {
+    status: 'fully_constrained',
+    converged: true,
+    dof: 0,
+    rank: 0,
+    variableCount: 0,
+    equationCount: 0,
+    maxResidual: 0,
+    iterations: 1,
+    entities: [],
+    redundantConstraintIds: [],
+    conflictingConstraintIds: [],
+    underConstrainedPointIds: [],
+    drivenValues: {},
+  };
+}
+
+function describeRequestType(req: WorkerRequest): string {
+  switch (req.type) {
+    case 'INIT':
+      return `INIT:${String(req.id)}`;
+    case 'EXECUTE':
+      return `EXECUTE:${req.command.type}`;
+    case 'UNDO':
+      return 'UNDO';
+    case 'REDO':
+      return 'REDO';
+    case 'SERIALIZE_DOCUMENT':
+      return 'SERIALIZE_DOCUMENT';
+    case 'LOAD_DOCUMENT':
+      return `LOAD_DOCUMENT:${String(req.json.length)}`;
+    case 'EXPORT_STEP':
+      return `EXPORT_STEP:${req.schema ?? 'default'}`;
+    case 'INSPECT_PLANAR_FACES':
+      return `INSPECT_PLANAR_FACES:${req.featureId}`;
+    case 'INSPECT_EDGES':
+      return `INSPECT_EDGES:${req.featureId}`;
+    case 'INSPECT_FACES':
+      return `INSPECT_FACES:${req.featureId}`;
+    case 'SOLVE_SKETCH_PREVIEW':
+      return `SOLVE_SKETCH_PREVIEW:${req.precisionProfile}`;
+    case 'DISPOSE':
+      return 'DISPOSE';
+  }
+}
+
+function describeSuccessResponse(res: WorkerSuccessResponse): string {
+  switch (res.type) {
+    case 'EVALUATED':
+      return `EVALUATED:${String(res.evaluation.featureCount)}`;
+    case 'STEP_EXPORTED':
+      return `STEP_EXPORTED:${String(res.stepText.length)}`;
+    case 'PLANAR_FACES_INSPECTED':
+      return `PLANAR_FACES_INSPECTED:${res.featureId}:${String(res.faces.length)}`;
+    case 'EDGES_INSPECTED':
+      return `EDGES_INSPECTED:${res.featureId}:${String(res.edges.length)}`;
+    case 'FACES_INSPECTED':
+      return `FACES_INSPECTED:${res.featureId}:${String(res.faces.length)}`;
+    case 'SKETCH_SOLVED':
+      return `SKETCH_SOLVED:${res.solveResult.status}:${String(res.durationMs)}`;
+    case 'DOCUMENT_SERIALIZED':
+      return `DOCUMENT_SERIALIZED:v${String(res.schemaVersion)}`;
+    case 'DISPOSED':
+      return 'DISPOSED';
+  }
+}
+
+describe('worker/protocol contracts', () => {
+  it('supports all 12 WorkerRequest variants and preserves structured-clone fidelity', () => {
+    const command: DocumentCommand = {
+      type: 'SET_PRECISION_PROFILE',
+      profile: 'horology',
+    };
+    const entities: readonly SketchEntity[] = [
+      { id: 'pt-1', kind: 'point', x: 0, y: 0, construction: false },
+    ];
+    const constraints: readonly SketchConstraint[] = [
+      { id: 'c-1', kind: 'fix', pointId: 'pt-1', x: 0, y: 0, driving: true },
+    ];
+
+    const requests: readonly WorkerRequest[] = [
+      {
+        id: 1,
+        type: 'INIT',
+        initialFeatures: [],
+        documentName: 'Watch Plate',
+        precisionProfile: 'horology',
+      },
+      {
+        id: 2,
+        type: 'INIT',
+        initialDocumentJson: '{"schemaVersion":3}',
+      },
+      { id: 3, type: 'EXECUTE', command },
+      { id: 4, type: 'UNDO' },
+      { id: 5, type: 'REDO' },
+      { id: 6, type: 'SERIALIZE_DOCUMENT' },
+      { id: 7, type: 'LOAD_DOCUMENT', json: '{"schemaVersion":3}' },
+      { id: 8, type: 'EXPORT_STEP', featureId: 'feat-1', schema: 'AP242' },
+      { id: 9, type: 'INSPECT_PLANAR_FACES', featureId: 'feat-1' },
+      { id: 10, type: 'INSPECT_EDGES', featureId: 'feat-1' },
+      { id: 11, type: 'INSPECT_FACES', featureId: 'feat-1' },
+      {
+        id: 12,
+        type: 'SOLVE_SKETCH_PREVIEW',
+        entities,
+        constraints,
+        precisionProfile: 'leather',
+        dragTarget: { pointId: 'pt-1', targetX: 12.5, targetY: -3.25 },
+        extractProfiles: true,
+      },
+      { id: 13, type: 'DISPOSE' },
+    ];
+
+    expect(requests.map(describeRequestType)).toEqual([
+      'INIT:1',
+      'INIT:2',
+      'EXECUTE:SET_PRECISION_PROFILE',
+      'UNDO',
+      'REDO',
+      'SERIALIZE_DOCUMENT',
+      'LOAD_DOCUMENT:19',
+      'EXPORT_STEP:AP242',
+      'INSPECT_PLANAR_FACES:feat-1',
+      'INSPECT_EDGES:feat-1',
+      'INSPECT_FACES:feat-1',
+      'SOLVE_SKETCH_PREVIEW:leather',
+      'DISPOSE',
+    ]);
+
+    for (const req of requests) {
+      expect(structuredClone(req)).toEqual(req);
+    }
+  });
+
+  it('supports all 8 WorkerSuccessResponse variants with ok=true discriminant', () => {
+    const planarFace: PlanarFaceInfo = {
+      faceIndex: 0,
+      frame: {
+        origin: [0, 0, 10],
+        xAxis: [1, 0, 0],
+        yAxis: [0, 1, 0],
+        normal: [0, 0, 1],
+      },
+      area: 100,
+      faceHash: 42,
+    };
+    const edge: EdgeDescriptor = {
+      edgeIndex: 0,
+      topoTag: 'feat-1:e:0',
+      curveKind: 'line',
+      midPoint: [5, 0, 0],
+      tangent: [1, 0, 0],
+      length: 10,
+      adjacentFaceIndices: [0, 1],
+      isSeam: false,
+    };
+    const face: FaceDescriptor = {
+      faceIndex: 0,
+      topoTag: 'feat-1:f:0',
+      surfaceKind: 'plane',
+      normal: [0, 0, 1],
+      centroid: [5, 5, 10],
+      area: 100,
+    };
+    const profiles: readonly SketchProfileRegion[] = [];
+
+    const responses: readonly WorkerSuccessResponse[] = [
+      { id: 1, ok: true, type: 'EVALUATED', evaluation: makeMinimalEvaluation() },
+      { id: 2, ok: true, type: 'STEP_EXPORTED', stepText: 'ISO-10303-21;' },
+      { id: 3, ok: true, type: 'PLANAR_FACES_INSPECTED', featureId: 'feat-1', faces: [planarFace] },
+      { id: 4, ok: true, type: 'EDGES_INSPECTED', featureId: 'feat-1', edges: [edge] },
+      { id: 5, ok: true, type: 'FACES_INSPECTED', featureId: 'feat-1', faces: [face] },
+      {
+        id: 6,
+        ok: true,
+        type: 'SKETCH_SOLVED',
+        solveResult: makeMinimalSolveResult(),
+        profiles,
+        durationMs: 1.75,
+      },
+      { id: 7, ok: true, type: 'DOCUMENT_SERIALIZED', json: '{}', schemaVersion: 3 },
+      { id: 8, ok: true, type: 'DISPOSED' },
+    ];
+
+    expect(responses.every((r) => r.ok)).toBe(true);
+    expect(responses.map(describeSuccessResponse)).toEqual([
+      'EVALUATED:0',
+      'STEP_EXPORTED:13',
+      'PLANAR_FACES_INSPECTED:feat-1:1',
+      'EDGES_INSPECTED:feat-1:1',
+      'FACES_INSPECTED:feat-1:1',
+      'SKETCH_SOLVED:fully_constrained:1.75',
+      'DOCUMENT_SERIALIZED:v3',
+      'DISPOSED',
+    ]);
+
+    for (const res of responses) {
+      expect(structuredClone(res)).toEqual(res);
+    }
+  });
+
+  it('narrows WorkerResponse cleanly on ok discriminant for success and error payloads', () => {
+    const okRes: WorkerResponse = { id: 1, ok: true, type: 'DISPOSED' };
+    const errRes: WorkerResponse = {
+      id: 2,
+      ok: false,
+      error: 'Fillet failed on selected edge',
+      topologyError: {
+        code: 'FAULTY_EDGES',
+        faultyEdgeIndices: [0, 3],
+        faultyEdgeTags: ['box-1:e:0', 'box-1:e:3'],
+        featureId: 'fillet-2',
+      },
+    };
+
+    const summarize = (res: WorkerResponse): string => {
+      if (res.ok) {
+        expectTypeOf(res).toEqualTypeOf<WorkerSuccessResponse>();
+        return `OK:${res.type}`;
+      }
+      expectTypeOf(res).toEqualTypeOf<WorkerErrorResponse>();
+      return `ERR:${res.topologyError?.code ?? res.migrationError?.code ?? 'GENERIC'}`;
+    };
+
+    expect(summarize(okRes)).toBe('OK:DISPOSED');
+    expect(summarize(errRes)).toBe('ERR:FAULTY_EDGES');
+  });
+
+  it('enforces structured WorkerTopologyErrorDetails for every TopologyErrorCode', () => {
+    const codes: readonly TopologyErrorCode[] = [
+      'MISSING_TOPOLOGY_REF',
+      'FAULTY_EDGES',
+      'INVALID_SOLID_OPERATION',
+    ];
+
+    const payloads: readonly WorkerTopologyErrorDetails[] = codes.map((code, idx) => ({
+      code,
+      faultyEdgeIndices: [idx],
+      faultyEdgeTags: [`feat-${String(idx)}:e:0`],
+      featureId: `feat-${String(idx)}`,
+    }));
+
+    expect(payloads.map((p) => p.code)).toEqual(codes);
+    for (const details of payloads) {
+      const errorResponse: WorkerErrorResponse = {
+        id: 10,
+        ok: false,
+        error: `Topology error: ${details.code}`,
+        topologyError: details,
+      };
+      expect(structuredClone(errorResponse)).toEqual(errorResponse);
+    }
+
+    const minimal: WorkerTopologyErrorDetails = { code: 'INVALID_SOLID_OPERATION' };
+    expect(minimal.faultyEdgeIndices).toBeUndefined();
+    expect(minimal.faultyEdgeTags).toBeUndefined();
+    expect(minimal.featureId).toBeUndefined();
+  });
+
+  it('enforces structured WorkerMigrationErrorDetails for every DocumentMigrationErrorCode', () => {
+    const codes: readonly DocumentMigrationErrorCode[] = [
+      'INVALID_JSON',
+      'INVALID_SCHEMA',
+      'UNSUPPORTED_FUTURE_VERSION',
+      'MIGRATION_FAILED',
+    ];
+
+    const payloads: readonly WorkerMigrationErrorDetails[] = codes.map((code, idx) => ({
+      code,
+      sourceVersion: idx + 1,
+      targetVersion: 3,
+    }));
+
+    expect(payloads.map((p) => p.code)).toEqual(codes);
+    for (const details of payloads) {
+      const errorResponse: WorkerErrorResponse = {
+        id: 20,
+        ok: false,
+        error: `Migration error: ${details.code}`,
+        migrationError: details,
+      };
+      expect(structuredClone(errorResponse)).toEqual(errorResponse);
+    }
+
+    const minimal: WorkerMigrationErrorDetails = { code: 'INVALID_JSON' };
+    expect(minimal.sourceVersion).toBeUndefined();
+    expect(minimal.targetVersion).toBeUndefined();
+  });
+});
