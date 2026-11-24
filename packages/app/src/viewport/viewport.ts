@@ -40,8 +40,14 @@ import {
   TopologyPickerController,
   type InspectableEdgeDescriptor,
 } from './topology-picker.js';
+import { DatumRenderer, type DatumPlaneHit } from './datum-renderer.js';
 
-export { edgeDescriptorToSelector, faceDescriptorToSelector, type InspectableEdgeDescriptor };
+export {
+  edgeDescriptorToSelector,
+  faceDescriptorToSelector,
+  type DatumPlaneHit,
+  type InspectableEdgeDescriptor,
+};
 
 export interface WorldScreenPoint {
   readonly clientX: number;
@@ -121,7 +127,7 @@ export interface FaceGroupSlice {
 }
 
 export interface PlanePickHoverInfo {
-  readonly kind: 'origin' | 'planarFace' | 'nonPlanar' | 'none';
+  readonly kind: 'origin' | 'datumPlane' | 'planarFace' | 'nonPlanar' | 'none';
   readonly label: string;
 }
 
@@ -196,6 +202,9 @@ const SELECTED_EDGE_COLOR = new THREE.Color('#fbbf24');
 const SKETCH_WIRE_COLOR = new THREE.Color('#38bdf8');
 const SKETCH_WIRE_SELECTED_COLOR = new THREE.Color('#facc15');
 const SKETCH_CONSTR_COLOR = new THREE.Color('#94a3b8');
+const PLANE_PICK_DEFAULT_HINT = 'Select a planar face, Datum Plane, or Origin plane';
+const PLANE_PICK_NON_PLANAR_HINT =
+  'Non-planar face — select a planar face, Datum Plane, or Origin plane';
 
 const TWO_PI = Math.PI * 2;
 
@@ -349,6 +358,7 @@ export class CadViewport {
   readonly #controls: OrbitControls;
   #sketchControls: OrbitControls;
   readonly #reference: ReferenceGeometry;
+  readonly #datumRenderer = new DatumRenderer();
   readonly #bodiesGroup = new THREE.Group();
   readonly #bodies = new Map<FeatureId, BodyRenderGroup>();
   readonly #sketchesGroup = new THREE.Group();
@@ -471,6 +481,7 @@ export class CadViewport {
 
     this.#reference = new ReferenceGeometry();
     this.#scene.add(this.#reference.root);
+    this.#scene.add(this.#datumRenderer.group);
 
     this.#bodiesGroup.name = 'cad-solid-bodies';
     this.#scene.add(this.#bodiesGroup);
@@ -563,7 +574,7 @@ export class CadViewport {
     this.#onPointerLeave = () => {
       if (this.#planePickCallbacks !== null) {
         this.#clearPlanePickHighlight();
-        this.#emitPlaneHover({ kind: 'none', label: 'Select a planar face or Origin plane' });
+        this.#emitPlaneHover({ kind: 'none', label: PLANE_PICK_DEFAULT_HINT });
         return;
       }
       if (this.#topologyPickConfig !== null) {
@@ -747,6 +758,7 @@ export class CadViewport {
     this.#pendingHoverFace = null;
     this.#faceHighlightMesh.visible = false;
     this.#reference.setHoveredOriginPlane(null);
+    this.#datumRenderer.setHoveredDatumPlane(null);
     this.#canvas.style.cursor =
       this.#planePickCallbacks !== null || this.#topologyPickConfig !== null ? 'crosshair' : '';
     this.render();
@@ -791,11 +803,13 @@ export class CadViewport {
     geom.setDrawRange(0, needed);
     this.#faceHighlightMesh.visible = true;
     this.#reference.setHoveredOriginPlane(null);
+    this.#datumRenderer.setHoveredDatumPlane(null);
     this.render();
   }
 
   #raycastPlanePick(clientX: number, clientY: number):
     | { readonly kind: 'solid'; readonly body: BodyRenderGroup; readonly slice: FaceGroupSlice }
+    | { readonly kind: 'datumPlane'; readonly hit: DatumPlaneHit }
     | { readonly kind: 'origin'; readonly originPlaneId: OriginPlaneId }
     | null {
     const rect = this.#canvas.getBoundingClientRect();
@@ -813,8 +827,11 @@ export class CadViewport {
       solidTargets.push(body.solidMesh);
     }
 
-    // Prioritize solid faces over transparent Origin planes so huge reference planes
-    // never block picking faces on solid bodies in Plane/Face Pick Mode.
+    let closestSolid: {
+      readonly body: BodyRenderGroup;
+      readonly slice: FaceGroupSlice;
+      readonly distance: number;
+    } | null = null;
     const solidHits = this.#raycaster.intersectObjects(solidTargets, false);
     for (const hit of solidHits) {
       const featureId = hit.object.userData['featureId'] as FeatureId | undefined;
@@ -823,10 +840,47 @@ export class CadViewport {
         if (body !== undefined && body.faceGroups !== null) {
           const slice = lookupFaceGroup(body.faceGroups, hit.faceIndex);
           if (slice !== null) {
-            return { kind: 'solid', body, slice };
+            closestSolid = { body, slice, distance: hit.distance };
+            break;
           }
         }
       }
+    }
+
+    let closestDatumPlane: {
+      readonly hit: DatumPlaneHit;
+      readonly distance: number;
+    } | null = null;
+    const datumTargets = this.#datumRenderer.getDatumPlanePickTargets();
+    if (datumTargets.length > 0) {
+      const datumHits = this.#raycaster.intersectObjects(
+        datumTargets as THREE.Object3D[],
+        false,
+      );
+      for (const hit of datumHits) {
+        const resolved = this.#datumRenderer.resolveDatumPlaneHit(hit.object);
+        if (resolved !== null) {
+          closestDatumPlane = { hit: resolved, distance: hit.distance };
+          break;
+        }
+      }
+    }
+
+    // Compare DatumPlanes and solid faces by hit distance so a DatumPlane in front of a solid
+    // beats the solid face, while a solid face in front of a DatumPlane beats the DatumPlane.
+    // Both user geometry (solids and DatumPlanes) take precedence over auto-shown Origin planes
+    // so large reference planes do not occlude solid faces or DatumPlanes from isometric views.
+    if (closestSolid !== null && closestDatumPlane !== null) {
+      if (closestDatumPlane.distance <= closestSolid.distance + 1e-4) {
+        return { kind: 'datumPlane', hit: closestDatumPlane.hit };
+      }
+      return { kind: 'solid', body: closestSolid.body, slice: closestSolid.slice };
+    }
+    if (closestSolid !== null) {
+      return { kind: 'solid', body: closestSolid.body, slice: closestSolid.slice };
+    }
+    if (closestDatumPlane !== null) {
+      return { kind: 'datumPlane', hit: closestDatumPlane.hit };
     }
 
     const originTargets: THREE.Object3D[] = [];
@@ -849,13 +903,28 @@ export class CadViewport {
     const hit = this.#raycastPlanePick(clientX, clientY);
     if (hit === null) {
       this.#clearPlanePickHighlight();
-      this.#emitPlaneHover({ kind: 'none', label: 'Select a planar face or Origin plane' });
+      this.#emitPlaneHover({ kind: 'none', label: PLANE_PICK_DEFAULT_HINT });
+      return;
+    }
+
+    if (hit.kind === 'datumPlane') {
+      this.#pendingHoverFace = null;
+      this.#faceHighlightMesh.visible = false;
+      this.#reference.setHoveredOriginPlane(null);
+      this.#datumRenderer.setHoveredDatumPlane(hit.hit.featureId);
+      this.#canvas.style.cursor = 'pointer';
+      this.render();
+      this.#emitPlaneHover({
+        kind: 'datumPlane',
+        label: `${hit.hit.featureName} (Datum Plane)`,
+      });
       return;
     }
 
     if (hit.kind === 'origin') {
       this.#pendingHoverFace = null;
       this.#faceHighlightMesh.visible = false;
+      this.#datumRenderer.setHoveredDatumPlane(null);
       this.#reference.setHoveredOriginPlane(hit.originPlaneId);
       this.#canvas.style.cursor = 'pointer';
       this.render();
@@ -891,11 +960,12 @@ export class CadViewport {
       } else {
         this.#faceHighlightMesh.visible = false;
         this.#reference.setHoveredOriginPlane(null);
+        this.#datumRenderer.setHoveredDatumPlane(null);
         this.#canvas.style.cursor = 'not-allowed';
         this.render();
         this.#emitPlaneHover({
           kind: 'nonPlanar',
-          label: 'Non-planar face — select a planar face or Origin plane',
+          label: PLANE_PICK_NON_PLANAR_HINT,
         });
       }
       return;
@@ -923,11 +993,13 @@ export class CadViewport {
           });
         } else {
           this.#faceHighlightMesh.visible = false;
+          this.#reference.setHoveredOriginPlane(null);
+          this.#datumRenderer.setHoveredDatumPlane(null);
           this.#canvas.style.cursor = 'not-allowed';
           this.render();
           this.#emitPlaneHover({
             kind: 'nonPlanar',
-            label: 'Non-planar face — select a planar face or Origin plane',
+            label: PLANE_PICK_NON_PLANAR_HINT,
           });
         }
       }).catch(() => undefined);
@@ -941,6 +1013,15 @@ export class CadViewport {
     }
     const hit = this.#raycastPlanePick(clientX, clientY);
     if (hit === null) {
+      return;
+    }
+
+    if (hit.kind === 'datumPlane') {
+      const planeRef: SketchPlaneRef = {
+        kind: 'datumPlane',
+        datumFeatureId: hit.hit.featureId,
+      };
+      callbacks.onPickPlane(planeRef, hit.hit.frame);
       return;
     }
 
@@ -973,7 +1054,7 @@ export class CadViewport {
       // Non-planar face: do not start sketch
       this.#emitPlaneHover({
         kind: 'nonPlanar',
-        label: 'Non-planar face — select a planar face or Origin plane',
+        label: PLANE_PICK_NON_PLANAR_HINT,
       });
       return;
     }
@@ -1368,24 +1449,32 @@ export class CadViewport {
     if (rect.width <= 0 || rect.height <= 0) {
       return;
     }
-    const ndc = new THREE.Vector2(
+    this.#tmpNdc.set(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
-    this.#raycaster.setFromCamera(ndc, this.#activeCamera);
+    this.#raycaster.setFromCamera(this.#tmpNdc, this.#activeCamera);
 
-    const meshes: THREE.Object3D[] = [];
+    const targets: THREE.Object3D[] = [];
     for (const body of this.#bodies.values()) {
-      meshes.push(body.solidMesh);
+      targets.push(body.solidMesh);
     }
-    const hits = this.#raycaster.intersectObjects(meshes, false);
-    const firstHit = hits[0];
-    if (firstHit === undefined) {
-      return;
+    for (const datumTarget of this.#datumRenderer.getAllPickTargets()) {
+      targets.push(datumTarget);
     }
-    const featureId = firstHit.object.userData['featureId'] as FeatureId | undefined;
-    if (featureId !== undefined) {
-      this.#featureSelectListener(featureId);
+
+    const hits = this.#raycaster.intersectObjects(targets, false);
+    for (const hit of hits) {
+      const datumFeatureId = this.#datumRenderer.resolveFeatureId(hit.object);
+      if (datumFeatureId !== null) {
+        this.#featureSelectListener(datumFeatureId);
+        return;
+      }
+      const featureId = hit.object.userData['featureId'] as FeatureId | undefined;
+      if (featureId !== undefined) {
+        this.#featureSelectListener(featureId);
+        return;
+      }
     }
   }
 
@@ -1651,6 +1740,8 @@ export class CadViewport {
 
   #addFeatureBody(feature: EvaluatedFeature): void {
     if (
+      feature.kind === 'datumPlane' ||
+      feature.kind === 'datumAxis' ||
       !feature.visible ||
       feature.suppressed ||
       feature.suppressedByDependency ||
@@ -1737,6 +1828,10 @@ export class CadViewport {
     this.#lastHoverKey = '';
     this.#pendingHoverFace = null;
     this.#reference.setPickModeVisible(active);
+    this.#datumRenderer.setPickMode(active);
+    if (!active) {
+      this.#datumRenderer.setHoveredDatumPlane(null);
+    }
     this.#faceHighlightMesh.visible = false;
     this.#canvas.style.cursor =
       active || this.#topologyPickConfig !== null ? 'crosshair' : '';
@@ -1745,7 +1840,7 @@ export class CadViewport {
       for (const body of this.#bodies.values()) {
         void this.#ensurePlanarFacesLoaded(body.featureId)?.catch(() => undefined);
       }
-      this.#emitPlaneHover({ kind: 'none', label: 'Select a planar face or Origin plane' });
+      this.#emitPlaneHover({ kind: 'none', label: PLANE_PICK_DEFAULT_HINT });
     }
     this.render();
   }
@@ -2148,11 +2243,12 @@ export class CadViewport {
     this.#facesByFeature.clear();
     this.#clearBodies();
     this.#clearSketches();
+    this.#datumRenderer.setEvaluation(evaluation, selectedFeatureId);
 
     for (const feature of evaluation.features) {
       if (feature.kind === 'sketch') {
         this.#addSketchFeature(feature);
-      } else {
+      } else if (feature.kind !== 'datumPlane' && feature.kind !== 'datumAxis') {
         this.#addFeatureBody(feature);
       }
     }
@@ -2178,6 +2274,7 @@ export class CadViewport {
     for (const sketch of this.#sketches.values()) {
       this.#applySketchStyling(sketch);
     }
+    this.#datumRenderer.setSelectedFeature(featureId);
     this.render();
   }
 
@@ -2461,6 +2558,8 @@ export class CadViewport {
     this.#planarFacesByFeature.clear();
     this.#clearBodies();
     this.#clearSketches();
+    this.#scene.remove(this.#datumRenderer.group);
+    this.#datumRenderer.dispose();
     this.#scene.remove(this.#topologyPicker.root);
     this.#topologyPicker.dispose();
     this.#faceHighlightMesh.geometry.dispose();
