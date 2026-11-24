@@ -1,124 +1,84 @@
 ## Context
 You are executing a bounded, autonomous Gemini coding session for **SJ Cad**.
-Read these repository files first before editing any code:
+Read these files first before inspecting or editing any code:
 1. `docs/architecture/NORTH-STAR.md`
 2. `docs/handoffs/CURRENT-STATE.md`
-3. `docs/decisions/009-live-browser-and-ci-verification.md`
-4. `docs/decisions/010-sketcher-ui-and-m3-topology.md` (§5)
-5. `docs/handoffs/sessions/2026-11-23-m3-1b.md`
-6. Rules: `.agents/rules/01-sjcad-invariants.md`, `02-interactive-questions.md`, `03-context-budget-handoff.md`, `04-next-chat-prompt.md`
+3. Relevant ADRs: `docs/decisions/009-live-browser-and-ci-verification.md`, `docs/decisions/011-competitive-benchmarks-and-parity-gates.md`
+4. Relevant Research & Audit: `docs/research/R6-competitive-benchmarks-and-parity-targets.md`, `docs/benchmarks/R6-AUDIT.md`
+5. Rules: `.agents/rules/01-sjcad-invariants.md`, `02-interactive-questions.md`, `03-context-budget-handoff.md`, `04-next-chat-prompt.md`
 
-- **Active Slice ID:** `M3.1c-1` (Part 1 of 2 for `M3.1c` Workbench UI)
-- **Target Git Branch:** `feat/m3-1c-1-topology-picking-and-dressing-ui` (create from current green `main` after PR #5 `fd724f5` + planning docs commit)
-- **Slice Classification:** `UI-touching` (requires ADR 009 Layer 1 headless gate, Layer 2 live visual browser playtest, and Layer 3 `gh` preflight)
-- **Active Precision Profile(s) Tested:** `machining` (primary interactive solid-dressing workflow) + unit display conversion (`mm` / `µm` / `in`)
+- **Active Slice ID:** `INFRA-BENCH-1a` (first half of `INFRA-BENCH-1`, split into `1a` + `1b` per ADR `011` for the 40–65% context budget)
+- **Target Git Branch:** `feat/infra-bench-1a-harness-and-group-k` (create from current green `main`)
+- **Slice Classification:** `kernel-only` (ADR `009` Layer 2 is explicitly `N/A (kernel-only slice)`)
+- **Active Precision Profile(s) Tested:** `horology`, `machining`, `leather`
 
 ## Goal
-Based on the repository context, ADRs, and session reports above, implement interactive **3D Edge & Multi-Face Topology Picking**, structured **`TopologyOperationError` diagnostics**, **`.ribbon-panel` narrow-width scroll polish**, and full create/edit **Solid Dressing & Boolean PropertyManagers (`Fillet`, `Chamfer`, `Shell`, `Boolean`)** end-to-end with deterministic undo/redo, strict headless kernel isolation, and zero test regressions.
+Based on the repository context, ADR `011`, and `R6-AUDIT.md` above, build SJ Cad's headless competitive benchmark harness core (107-metric registry, report/host-fingerprint schema, real-run `SCORECARD.md` generator, and `npm run bench` script), add the minimal `BRepKernel` read/primitive/determinism port extensions approved in ADR `011` §7, and implement and pass all 10 `INFRA-BENCH-1a` Group `K` accuracy/validity/determinism gates (`K-01`–`K-06`, `K-08` STEP, `K-09`–`K-11`) plus hardened `P-13` WASM arena handle-leak enforcement, publishing SJ Cad's first non-fabricated JSON report and `docs/benchmarks/SCORECARD.md`.
 
-## Exact Scope & File Plan
+## Mandatory 15-Minute Opening Spikes (Execute First)
+1. **Spike 1 (`K-04` `toBREP()` Tolerance Parser):** Verify on a real `occt-wasm@5.18.1` chained-boolean solid that `occt.toBREP(handle)` returns exact `Ve` / `Ed` / `Fa` tolerance fields inside `checkpoint()`/`releaseSince(mark)` with zero handle leaks (`occt.shapeCount` unchanged), and lock the parser unit test.
+2. **Spike 2 (`vitest bench` CLI Integration):** Verify `./node_modules/.bin/vitest bench --run` (installed `vitest@3.2.7` / `tinybench@2.9.0`) executes cleanly inside `@sjcad/kernel` and wire the root `npm run bench` script cleanly (falling back to a plain timed Vitest runner only if `vitest bench` JSON output lacks raw samples).
 
-### 1. `packages/kernel` (100% Headless — Zero DOM / Three.js, Minimal Additive Opt-In Seam)
-Why: `EdgeDescriptor` currently exposes `midPoint`, `tangent`, and `length` without curve polyline samples, which cannot accurately render or raycast curved B-Rep edges (circles, arcs, fillet blends) in 3D. Making sampling opt-in preserves zero rebuild overhead during internal `DocumentSession` evaluations.
-- `packages/kernel/src/topology/topology-naming.ts`
-  - Add optional `readonly samplePoints?: readonly Vec3[] | undefined` to `EdgeDescriptor` (`RawEdgeDescriptor` inherits via `Omit<EdgeDescriptor, 'topoTag'>`).
-- `packages/kernel/src/port/brep-kernel.ts`
-  - Add `export interface EdgeDescriptorOptions { readonly includeSamples?: boolean | undefined; }`.
-  - Extend `BRepKernel.getEdgeDescriptors(shapeId: ShapeId, options?: EdgeDescriptorOptions): readonly RawEdgeDescriptor[]`.
-- `packages/kernel/src/adapter/occt-wasm-kernel.ts`
-  - Update `getEdgeDescriptors(shapeId, options)` inside its existing read-only `checkpoint()`/`releaseSince(mark)` block: when `options?.includeSamples === true` and `length > 1e-12`, sample `[first, last]` into `samplePoints` (2 endpoints for `curveKind === 'line'`, 17 uniformly parameterized points `0..16` for non-line curves, respecting `shapeOrientation(edge) === 'reversed'` so point order matches edge tangent). Keep default (`includeSamples !== true`) identical with `samplePoints` omitted.
-- `packages/kernel/src/document/document-session.ts`
-  - Extend `getFeatureEdges(featureId: FeatureId, options?: EdgeDescriptorOptions): readonly EdgeDescriptor[]` forwarding `options` to `this.#kernel.getEdgeDescriptors(cached.shapeId, options)`.
-- `packages/kernel/src/index.ts`
-  - Export `type EdgeDescriptorOptions`.
+## Exact Scope & File Plan (Disjoint Ownership Ready for Parallel Swarm)
 
-### 2. `packages/app/src/worker` (Topology Inspection RPCs & Structured Error Propagation)
-Why: `cad.worker.ts` currently collapses all errors to plain strings, dropping `TopologyOperationError.code`, `faultyEdgeIndices`, and `faultyEdgeTags`. Preserving structured error metadata enables targeted `FAULTY_EDGES` highlighting and diagnostic badges in the PropertyManager.
-- `packages/app/src/worker/protocol.ts`
-  - Add `INSPECT_EDGES` (`{ id, type: 'INSPECT_EDGES', featureId }`) -> `EDGES_INSPECTED` (`{ id, ok: true, type: 'EDGES_INSPECTED', featureId, edges: readonly EdgeDescriptor[] }`).
-  - Add `INSPECT_FACES` (`{ id, type: 'INSPECT_FACES', featureId }`) -> `FACES_INSPECTED` (`{ id, ok: true, type: 'FACES_INSPECTED', featureId, faces: readonly FaceDescriptor[] }`).
-  - Add `WorkerTopologyErrorDetails` (`code: TopologyErrorCode`, optional `faultyEdgeIndices`, `faultyEdgeTags`, `featureId`) and optional `topologyError?: WorkerTopologyErrorDetails | undefined` on `WorkerErrorResponse`.
-- `packages/app/src/worker/cad.worker.ts`
-  - Handle `INSPECT_EDGES` via `requireSession().getFeatureEdges(request.featureId, { includeSamples: true })` and `INSPECT_FACES` via `requireSession().getFeatureFaces(request.featureId)`.
-  - In `handleRequest` `catch`, detect `error instanceof TopologyOperationError` and attach `topologyError` to `WorkerErrorResponse`.
-- `packages/app/src/worker/cad-client.ts`
-  - Add `export class CadWorkerError extends Error` carrying `readonly topologyError?: WorkerTopologyErrorDetails | undefined`.
-  - Reject pending requests with `CadWorkerError` when `response.topologyError` is present.
-  - Add `inspectEdges(featureId: FeatureId): Promise<readonly EdgeDescriptor[]>` and `inspectFaces(featureId: FeatureId): Promise<readonly FaceDescriptor[]>`.
+### 1. Headless Benchmark Harness Core (`packages/kernel/src/bench/` + root `package.json`)
+- `packages/kernel/src/bench/metric-registry.ts` (new, 100% headless, zero DOM/Three.js/`occt-wasm` imports):
+  - Export `MetricGroup`, `MetricTier`, `MetricGate`, `SourceConfidence`, `HostClass`, `MetricSpec`, `METRIC_REGISTRY` (exact **107** unique entries matching ADR `011` §8: `75 MUST_MATCH`, `24 BEAT`, `8 DECLARED_GAP`, every `DECLARED_GAP` carrying non-empty `gapReason`, every `[B]`/`[C]` baseline preserving its tag & `Unverified — needs spike`), plus lookup helpers (`getMetricSpec`, `getMetricsByMilestone`, `getMetricsByGroup`).
+- `packages/kernel/src/bench/report-schema.ts` (new, headless):
+  - Export `HostFingerprint`, `MetricResult`, `BenchmarkReport` (`schemaVersion: '1.0.0'`), `computeBenchmarkSummary(registry, results)`, `buildHostFingerprint(...)`, and deterministic JSON serialization. Unmeasured metrics must populate `summary.notYetMeasured` and never count as passed.
+- `packages/kernel/src/bench/scorecard.ts` (new, headless):
+  - Export `renderScorecardMarkdown(report, registry)` generating `docs/benchmarks/SCORECARD.md` strictly from real `BenchmarkReport` data (Parity Score, Lead Score, Declared Gaps, Not Yet Measured count/list, and per-group measured rows). Never allow hand-written metric values.
+- `packages/kernel/scripts/run-benchmarks.mjs` (or `.ts` executed via workspace script) + root `package.json` `"bench"` script:
+  - Executes Vitest benchmark/metric JSON output, captures `HostFingerprint` (`os`, CPU model, logical cores, memory GB, Node version, `hostClass` via `CI=true` -> `'ci'` else `'desktop'`), writes `docs/benchmarks/results/<YYYY-MM-DD>-<shortCommit>-<hostClass>.json`, and regenerates `docs/benchmarks/SCORECARD.md`.
 
-### 3. `packages/app/src/viewport` (3D Edge & Multi-Face Picking + Read-Only 3D Projection Helper)
-Why: Extracting topology picking into a dedicated module keeps `viewport.ts` maintainable and gives `M3.1c-2` direct reuse for DatumPlane `normalToEdgeAtParam`, DatumAxis `cylinderFaceAxis`, and Sweep `solidEdges`.
-- **New:** `packages/app/src/viewport/topology-picker.ts`
-  - Encapsulate 3D edge overlay rendering & screen-space polyline hit-testing (`EdgeDescriptor[]`, filtering out degenerate/seam edges `edge.isSeam || edge.length <= 1e-6`), hover highlight (`#38bdf8`), multi-selected edges highlight (`#fbbf24`), and faulty-edge diagnostic highlight (`#f87171`) with clean GPU geometry/material disposal.
-  - Encapsulate multi-face selection highlight mesh (pooled index buffer over a body's `position`/`normal` attributes using `faceGroups` slices) alongside single-face hover highlight (`#38bdf8`) so Shell (`facesToRemove`) and Chamfer (`referenceFace`) show crisp selected faces (`#fbbf24`).
-  - Provide pure helper builders `edgeDescriptorToSelector(edge: EdgeDescriptor): TopoEdgeSelector` and `faceDescriptorToSelector(face: FaceDescriptor): TopoFaceSelector`.
-- `packages/app/src/viewport/viewport.ts`
-  - Add `TopologyPickMode` configuration (`'edge'` for Fillet/Chamfer, `'face'` for Shell multi-face or Chamfer single reference face) wired cleanly into `#onPointerMove`, `#onPointerUp`, `#onPointerLeave` without interfering with active Sketch Mode or Sketch Plane Pick Mode.
-  - Cache `INSPECT_EDGES` and `INSPECT_FACES` per `(featureId, #evaluationRevision)` with `.catch` promise eviction (matching `#planarFacesPromises`).
-  - Support `setFaultyEdgeHighlights(featureId: FeatureId | null, faultyEdgeIndices: readonly number[])` so failed Fillet/Chamfer attempts visibly highlight offending edges in red until the draft changes or PropertyManager closes.
-  - Expose a strictly read-only `projectWorldToScreen(point: Vec3): { readonly clientX: number; readonly clientY: number } | null` method and mount read-only `window.__sjcadProject3D` (cleaned up on `dispose()`) so Playwright E2E drives genuine mouse clicks on exact 3D edge midpoints and face centroids without brittle pixel guesses.
+### 2. Minimal `BRepKernel` Port Extensions & Hardening (`packages/kernel/src/`)
+- `packages/kernel/src/port/brep-kernel.ts`:
+  - Add pure headless input/result types (`ConeParams`, `TorusParams`, `ShapeMaxTolerances`, `MassProperties` / `InertiaTensor3x3`) and port methods: `createCone`, `createTorus`, `getCenterOfMass`, `getInertia`, `importStep`, `getShapeMaxTolerances`, and `getWasmShapeCount` (keep all existing signatures backwards-compatible).
+- `packages/kernel/src/adapter/occt-wasm-kernel.ts`:
+  - Implement `createCone`, `createTorus`, `getCenterOfMass`, `getInertia`, `importStep`, and `getShapeMaxTolerances` (via `occt.toBREP(handle)` strictly inside `checkpoint()`/`releaseSince(mark)` with zero leaked handles).
+  - Canonicalize `exportStep()` output to eliminate non-deterministic wall-clock `FILE_NAME` timestamps and monotonic `PRODUCT('Open CASCADE STEP translator ...')` counters so identical shapes produce 100% byte-identical STEP output across runs (`K-08`) while preserving valid ISO-10303-21 syntax across `AP203`, `AP214`, and `AP242`.
+  - Harden `P-13`: expose `getWasmShapeCount()` returning `this.#occt.shapeCount` and ensure `getActiveShapeCount()` catches any divergence between `this.#handles.size` and `this.#occt.shapeCount` (or fails loud if native WASM handles leak past `releaseShape`/`dispose`).
+- `packages/kernel/src/index.ts`:
+  - Re-export the new `bench/` modules and `BRepKernel` port types.
 
-### 4. `packages/app/src/ui`, `packages/app/src/main.ts`, `packages/app/src/styles.css` (SOLID → MODIFY Ribbon & 4 PropertyManagers)
-- **New:** `packages/app/src/ui/m3-dressing-drafts.ts`
-  - Define immutable draft types (`FilletDraft`, `ChamferDraft`, `ShellDraft`, `BooleanDraft`), default draft constructors (`computeDefaultFilletDraft`, `computeDefaultChamferDraft`, `computeDefaultShellDraft`, `computeDefaultBooleanDraft`), `createDressingDraftFromFeature`, and `validateDressingDraft` (converting display units `mm`/`µm`/`in` via `toCanonicalMm`, converting Chamfer `distanceAngle` degrees to radians strictly in `(0, 90)`, validating non-empty target/edges/tools, allowing 0 `facesToRemove` on Shell for closed-hollow shells).
-- `packages/app/src/ui/state.ts`
-  - Extend `FeatureDraft` union with `FilletDraft | ChamferDraft | ShellDraft | BooleanDraft`, delegate validation and `createDraftFromFeature` cleanly to `m3-dressing-drafts.ts`, and preserve `errorCode?: TopologyErrorCode | null` on `LeftPanelMode` (`property-manager` variant).
-  - Add `listActiveSolidFeatures(evaluation, beforeFeatureId)` helper (excluding `sketch`, `datumPlane`, `datumAxis`, and preferring non-consumed solids with meshes as default targets while still allowing upstream targets during edit).
-- `packages/app/src/ui/ribbon.ts`
-  - Add **`MODIFY`** group to `SOLID` ribbon (using existing icons in `dom.ts`: `'fillet'`, `'chamfer'`, `'shell'`, `'boolean'`) with exact `data-testid`s:
-    - `create-fillet-btn`, `create-chamfer-btn`, `create-shell-btn`, `create-boolean-btn`
-  - Disable all 4 buttons when not ready or while Sketch Mode is active.
-- `packages/app/src/ui/property-manager.ts`
-  - Render `data-error-code` on `pm-error` when a structured `TopologyErrorCode` (`MISSING_TOPOLOGY_REF`, `FAULTY_EDGES`, `INVALID_SOLID_OPERATION`) is present.
-  - Build and sync PropertyManager UI for all 4 features (create + Feature Tree/Timeline edit re-entry):
-    - **Fillet (`data-kind="fillet"`):** target solid select (`pm-fillet-target-select`), 3D edge pick status + selected edge chips list (`pm-fillet-edge-list`, `pm-edge-chip-*`, clear/remove), radius mode (`constant` / `variable`, `pm-fillet-radius-mode`), constant radius (`pm-fillet-radius`) or start/end radii (`pm-fillet-radius-start`, `pm-fillet-radius-end`), display-unit aware.
-    - **Chamfer (`data-kind="chamfer"`):** target solid select (`pm-chamfer-target-select`), selected edge chips (`pm-chamfer-edge-list`), mode select (`pm-chamfer-mode`: `symmetric` / `twoDistance` / `distanceAngle`), distance inputs (`pm-chamfer-distance`, `pm-chamfer-distance2`), angle in degrees (`pm-chamfer-angle`), optional 3D reference face pick toggle & chip (`pm-chamfer-pick-ref-face-btn`, `pm-chamfer-ref-face`) for asymmetric modes.
-    - **Shell (`data-kind="shell"`):** target solid select (`pm-shell-target-select`), 3D multi-face selection chips (`pm-shell-face-list`, `pm-face-chip-*`, supporting 0 faces for closed hollow), wall thickness (`pm-shell-thickness`), direction (`pm-shell-direction`: `inward` / `outward`), corner join (`pm-shell-join-type`: `intersection` / `arc`).
-    - **Boolean (`data-kind="boolean"`):** operation select (`pm-boolean-operation`: `union` / `subtract` / `intersect`), base body select (`pm-boolean-base-select`), multi-select tool body checkboxes/chips (`pm-boolean-tool-list`, `pm-boolean-tool-*`), keep tools checkbox (`pm-boolean-keep-tools`).
-  - Handle consumed-parent edit cleanly: when editing an existing Fillet/Chamfer/Shell whose upstream target solid was consumed by the active feature, keep existing edge/face chips editable/removable and still display the target body's inspected edge overlay (`INSPECT_EDGES(targetFeatureId)`) in 3D so users can adjust parameters or modify selections without errors.
-- `packages/app/src/main.ts`
-  - Wire the 4 ribbon callbacks, viewport `TopologyPickMode` lifecycle (activating edge pick on Fillet/Chamfer, face pick on Shell and Chamfer ref-face toggle, clearing pick mode & faulty-edge highlights on confirm/cancel/draft change), and `CadWorkerError.topologyError` handling in `runWorkerEvaluation`.
-  - Keep `feature-tree.ts` / `timeline.ts` edit re-entry working seamlessly for Fillet, Chamfer, Shell, and Boolean.
-- `packages/app/src/styles.css`
-  - Apply narrow-width `.ribbon-panel` responsiveness polish (`overflow-x: auto; overflow-y: hidden; scrollbar-width: thin;`) with `.ribbon-group { flex-shrink: 0; }` so expanded `SOLID` ribbon panels never clip or overflow on 1024px–1280px viewports.
-  - Style topology selection chips (`pm-edge-chip`, `pm-face-chip`), pick-mode status badge, and structured `pm-error[data-error-code]` highlight cleanly in the existing dark workbench theme.
-
-### 5. Verification Tests
-- **Vitest (`packages/kernel`):**
-  - Add a focused test in `packages/kernel/tests/solid-dressing.test.ts` (or `packages/kernel/tests/topology-naming.test.ts`) verifying `getFeatureEdges(id, { includeSamples: true })` returns 2-point `samplePoints` on Box straight edges, 17-point `samplePoints` on Cylinder circular edges & Filleted arc/blend edges, respects edge orientation/length, leaves `samplePoints === undefined` when `includeSamples` is omitted, and exits with `getActiveShapeCount() === 0`.
-- **Playwright (`packages/app/e2e/solid-dressing.spec.ts` — New Golden E2E):**
-  - Starting from default `Box 1` (`20×30×40`, `24000.00 mm³`):
-    1. Open `Fillet`, project a top edge midpoint (`[10, 0, 40]`) via read-only `window.__sjcadProject3D`, move & click on canvas to pick the edge in 3D, assert edge chip added, set radius `2` mm, confirm OK -> verify `Fillet 1` in tree & timeline, exact volume `24000 - (4 - π) * 20 ≈ 23982.83 mm³`, and `Ctrl+Z` / `Ctrl+Y` deterministic undo/redo.
-    2. Test `FAULTY_EDGES` / error recovery: edit `Fillet 1` to an impossible radius (`50` mm), click OK -> verify `pm-error` is visible with a non-empty `data-error-code` (`FAULTY_EDGES` or `INVALID_SOLID_OPERATION`), PropertyManager remains open, cancelling leaves `Fillet 1` intact at its valid volume, and zero unhandled page errors occur.
-    3. Open `Chamfer`, pick an unfilleted edge (e.g. `[10, 30, 40]`) via `__sjcadProject3D` + mouse click, apply `2` mm symmetric chamfer -> verify exact volume reduction (`-0.5 * 2 * 2 * 20 = -40 mm³`), then edit Chamfer in Feature Tree to `1.5` mm -> verify live rebuild.
-    4. Open `Shell`, pick the top face (`[10, 15, 40]`) via `__sjcadProject3D` + mouse click, apply `2` mm inward shell -> verify hollowed volume drops substantially and matches analytical shell bounds.
-    5. Create a second overlapping primitive (`Cylinder` or `Box`), open `Boolean`, run `subtract` or `union` -> verify resulting solid feature & exact volume, undo/redo cleanly, and export valid ISO-10303-21 STEP (`AP242`).
-    6. Assert narrow-width (`1024px`) `.ribbon-panel` does not overflow the document viewport, `webgl-status === 'OK (0)'`, and `consoleErrors === []`, `pageErrors === []`.
+### 3. Verification & Group K Metric Tests (`packages/kernel/tests/`)
+- `packages/kernel/tests/bench-registry.test.ts` (new):
+  - Asserts `METRIC_REGISTRY.length === 107`, unique IDs, exact tier totals (`75 MUST_MATCH`, `24 BEAT`, `8 DECLARED_GAP`), non-empty `gapReason` on every `DECLARED_GAP`, zero `[B]`/`[C]` presented without tag, and `renderScorecardMarkdown` marks unmeasured metrics as `not yet measured` and never inflates Parity/Lead pass counts.
+- `packages/kernel/tests/bench-group-k.test.ts` (new — every Vitest test title starts with its metric ID per ADR `011` §2):
+  - `K-01`: Smallest feature (`1e-3 / 1e-2 / 5e-2 mm` step) survives extrude -> cut -> fillet -> `exportStep` -> `importStep` round trip with dimension error `<= 1e-5 / 1e-4 / 1e-3 mm` (`Q1`).
+  - `K-02`: Volume, surface area, and centroid of box, cylinder, cone, sphere, torus at `0.05 / 50 / 5,000 mm` vs closed form — respecting ratcheted limits (`<= 1e-10` planar / `<= 1e-9` curved on elementary `>= 50 mm`; `<= 1e-8 / 1e-7` full sweep).
+  - `K-03`: 20-operation known-answer parametric part (extrudes, cuts, patterns, fillets) vs closed-form volume (`<= 1e-7` rel) & dimensions (`<= 1e-5 / 1e-4 / 1e-3 mm`, `Q1`).
+  - `K-04`: Max vertex/edge/face tolerance via `getShapeMaxTolerances` after 50 chained booleans (`<= 1e-5 / 1e-4 / 1e-3 mm`, `Q1`).
+  - `K-05`: Angular closure of 360-instance circular pattern & datum axis direction error (`<= 1e-11 rad`).
+  - `K-06`: Repeat `K-03` translated `0`, `1 m`, and `10 m` from origin with identical pass limits.
+  - `K-08`: Canonical STEP export bytes 100% identical across 3 independent runs (`AP203`, `AP214`, `AP242`).
+  - `K-09`: Tessellation max chordal deviation on sphere, torus, and smooth-loft B-spline face `<=` profile `linearDeflectionMm` (`horology`/`machining`/`leather`).
+  - `K-10`: Center of mass and 3×3 inertia tensor vs closed form (`<= 1e-6` rel).
+  - `K-11`: `isValidShape` returns `true` for 100% of solid outputs across all 14 solid `FeatureKind`s in `DocumentSession`.
+  - `P-13`: Explicit teardown assertion verifying `getActiveShapeCount() === 0` **and** `getWasmShapeCount() === 0`.
+- Generate real baseline output via `npm run bench`: `docs/benchmarks/results/<YYYY-MM-DD>-<shortCommit>-desktop.json` and `docs/benchmarks/SCORECARD.md`.
 
 ## Non-Goals (Anti-Scope-Drift)
-- Do **not** implement `M3.1c-2` UI (`DatumPlane`, `DatumAxis`, 3D datum renderer, `Mirror`, `LinearPattern`, `CircularPattern`, `Loft`, `Sweep` ribbon buttons or PropertyManagers) — leave clean `createDraftFromFeature` `null` returns for those 7 kinds until `M3.1c-2`.
-- Do **not** modify `sweepShape` or fold in the 2 deferred `M3.1b` sweep polish notes (those stay deferred to `M3.1c-2` / `M4.1`).
-- Do **not** refactor `SketchOverlayLayer`, `SketchSessionController`, or Milestone 0/1/2 modules outside the listed seams.
-- Do **not** add external npm dependencies, weaken numeric tolerances, or skip any test.
+- Do not modify `packages/app/` (keep this slice 100% `kernel-only` + root `package.json` `bench` script).
+- Do not implement Groups `S`, `F`, or timed Group `P` / post-build `P-18` (all belong to queued `INFRA-BENCH-1b`).
+- Do not add corpus downloaders (`INFRA-BENCH-2`) or Playwright FPS tests (`INFRA-BENCH-3`).
+- Do not add new runtime dependencies, modify `docs/architecture/NORTH-STAR.md`, or weaken any existing test tolerance or `PrecisionProfile` constant.
+- Do not import `occt-wasm` outside `packages/kernel/src/adapter/occt-wasm-kernel.ts` (`boundaries.test.ts` enforces this).
 
 ## Zero-Compaction Context Budget Rule
-- Target completing this slice within **45–62% context**.
-- **Hard ceiling: 70% context.** Never trigger or rely on context compaction.
-- If approaching ~70% context before full completion: stop adding new features immediately, ensure the branch compiles cleanly (`npm run typecheck`), commit WIP as `wip(m3.1c-1): checkpoint`, write a complete handoff report to `docs/handoffs/sessions/<YYYY-MM-DD>-m3-1c-1.md` using `docs/handoffs/SESSION-REPORT-TEMPLATE.md`, and exit cleanly for `@planner`.
+- Target completing `INFRA-BENCH-1a` within **40–65% context** (ideal for 3 parallel disjoint-file Swarm workers `builder-harness`, `builder-kernel-port`, `builder-group-k` in `workspace: "share"` worktrees + `verifier`).
+- **Hard ceiling: 70% context.** Never trigger or rely on context compaction. If approaching 70%, commit clean WIP on `feat/infra-bench-1a-harness-and-group-k`, write a handoff report using `docs/handoffs/SESSION-REPORT-TEMPLATE.md`, and stop cleanly.
 
 ## Execution & Verification Protocol
-1. Create and switch to branch `feat/m3-1c-1-topology-picking-and-dressing-ui` from current `main`.
-2. Implement in tight vertical increments (`kernel` `samplePoints` + Vitest -> `worker` RPCs & error details -> `viewport/topology-picker.ts` & `viewport.ts` -> `m3-dressing-drafts.ts` + ribbon + PropertyManager + `main.ts` + CSS -> `solid-dressing.spec.ts`), running `npm run typecheck` and `npm run test:unit` as you go.
-3. **Layer 1 (Mandatory Headless Gate):** Run `npm run verify` (`typecheck`, `test:unit`, `build`, headless `test:e2e`) and confirm 100% pass with zero skipped tests, zero weakened tolerances, and zero console/page/WebGL errors.
-4. **Layer 2 (Mandatory Live Visual Browser Playtest — UI-Touching Slice):**
-   - Start `npm run preview --workspace=@sjcad/app` in the background (`http://127.0.0.1:4173`).
-   - Invoke Antigravity's `browser` subagent (`/browser`) with a visible cursor to playtest: (a) 3D edge hover/pick + Fillet creation, (b) invalid radius `FAULTY_EDGES` error alert + red edge highlight + recovery, (c) Chamfer & 3D top-face pick Shell, (d) Boolean operation + undo/redo, and (e) narrow viewport `.ribbon-panel` horizontal scroll without clipping. Capture host-verified `BROWSER_HOST_FACTS` screenshot evidence and verify 0 console/page/WebGL errors.
-   - Stop the preview server cleanly.
-5. **Layer 3 (GitHub Actions CI Preflight):** Run `command -v gh && gh auth status` (or record exact host preflight status honestly). Do **not** push or merge unless explicitly requested; leave the verified branch ready for Coordinator PR/CI/merge.
-6. Invoke `@verifier` to independently audit `git diff`, headless kernel isolation, undo/redo coverage, handle-leak assertions, and Layer 1–3 evidence.
-7. Commit verified changes on `feat/m3-1c-1-topology-picking-and-dressing-ui`, update `docs/handoffs/CURRENT-STATE.md` to reflect `M3.1c-1` ready for PR/CI/merge, and write `docs/handoffs/sessions/<YYYY-MM-DD>-m3-1c-1.md` using `docs/handoffs/SESSION-REPORT-TEMPLATE.md`.
+1. Create and switch to `feat/infra-bench-1a-harness-and-group-k` from latest green `main`.
+2. Run Spike 1 (`toBREP()` tolerance read-back) and Spike 2 (`vitest bench`), then implement the 3 modules above.
+3. **Layer 1 (Mandatory Headless Gate):** Run `npm run verify` (`typecheck` 5/5 tsconfigs, `test:unit`, `build`, headless `test:e2e`) and `npm run bench` — confirm 100% pass, zero skipped tests, zero weakened tolerances, `getActiveShapeCount() === 0`, `getWasmShapeCount() === 0`, and generated `docs/benchmarks/SCORECARD.md` matching real run output.
+4. **Layer 2 (Live Visual Browser Playtest):** Explicitly record `Layer 2 Live Browser Playtest: N/A (kernel-only slice)`.
+5. **Layer 3 (GitHub Actions CI Preflight):** Run `command -v gh && gh auth status` and record preflight readiness (push/PR/CI merge handled in Coordinator wrap-up or before merge).
+6. Invoke `@verifier` to independently audit `git diff` against ADR `009`, ADR `011`, `01-sjcad-invariants.md`, and `NORTH-STAR.md`.
+7. Commit verified changes on `feat/infra-bench-1a-harness-and-group-k`, update `docs/handoffs/CURRENT-STATE.md`, write `docs/handoffs/sessions/<YYYY-MM-DD>-infra-bench-1a.md`, and finish with a copy-ready `## Next Chat Prompt (Copy & Paste)` per `.agents/rules/04-next-chat-prompt.md`.
 
 ## Definition of Done (Binary Pass/Fail Checks)
-- **Check 1 (Layer 1 Contract & Accuracy):** `npm run verify` passes 100% headless (`5/5` tsconfigs, all Vitest suites including new `samplePoints` polyline & `getActiveShapeCount() === 0` assertions, Vite production build, and all Playwright E2E specs including `solid-dressing.spec.ts` covering 3D edge/face picking, Fillet, `FAULTY_EDGES` diagnostic & rollback, Chamfer, Shell, Boolean, undo/redo, edit re-entry, and STEP AP242 with 0 console/page/WebGL errors).
-- **Check 2 (Layer 2 & Boundary Guard):** Host-verified `browser` subagent live visual playtest passes on `http://127.0.0.1:4173` with `BROWSER_HOST_FACTS` screenshot proof and 0 console/page/WebGL errors; `@verifier` confirms zero DOM/Three.js imports in `packages/kernel`, deterministic undo/redo for all 4 dressing/boolean commands, and zero `M3.1c-2` scope drift.
-- **Check 3 (Layer 3 Honesty & Handoff Guard):** Session completes below 70% context with zero compaction, writes `docs/handoffs/sessions/<YYYY-MM-DD>-m3-1c-1.md`, records verified Layer 3 `gh` preflight status without fabricating CI passes, and documents any edge cases or follow-ups transparently.
+- **Check 1 (Contract & Accuracy):** `npm run verify` and `npm run bench` pass 100% headless with all 10 Group `K` tests (`K-01`–`K-06`, `K-08` STEP, `K-09`–`K-11`), registry integrity test (`107` unique IDs), and `P-13` (`getActiveShapeCount() === 0` AND `getWasmShapeCount() === 0`) passing at exact ADR `011` / `Q1` / ratcheted tolerances.
+- **Check 2 (Boundary & Scope Guard):** `boundaries.test.ts` passes (zero DOM/Three.js imports in `packages/kernel`, zero `occt-wasm` imports outside `occt-wasm-kernel.ts`); `packages/app/` and `docs/architecture/NORTH-STAR.md` have zero diff; zero new runtime dependencies added.
+- **Check 3 (Honesty & Handoff Guard):** `docs/benchmarks/SCORECARD.md` and `docs/benchmarks/results/*.json` are generated strictly from real test output with `HostFingerprint` populated and all unmeasured metrics explicitly listed under `notYetMeasured` (never counted as pass); session finishes under 70% context with `@verifier` PASS and a complete handoff report.
