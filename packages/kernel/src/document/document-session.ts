@@ -2624,6 +2624,17 @@ export class DocumentSession {
     return cloneDatumAxisFrame(cached.axis);
   }
 
+  /** Check B-Rep topological and geometric validity of an evaluated solid feature. */
+  isFeatureValid(featureId: FeatureId): boolean {
+    this.#assertActive();
+    this.#syncCache();
+    const cached = this.#bodyCache.get(featureId);
+    if (cached === undefined) {
+      throw new Error(`Unknown solid feature id for validity inspection: "${featureId}"`);
+    }
+    return this.#kernel.isValidShape(cached.shapeId);
+  }
+
   /** Inspect planar faces on a solid feature (with outward normals) for sketch-on-face attachment. */
   getFeaturePlanarFaces(featureId: FeatureId): readonly PlanarFaceInfo[] {
     this.#assertActive();

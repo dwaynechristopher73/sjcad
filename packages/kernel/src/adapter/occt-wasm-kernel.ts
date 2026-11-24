@@ -17,24 +17,29 @@ import {
 } from 'occt-wasm';
 import {
   validateBoxParams,
+  validateConeParams,
   validateCylinderParams,
   validateSphereParams,
+  validateTorusParams,
   validateVec3,
   type BooleanOpOptions,
   type BoundingBox,
   type BoxParams,
   type BRepKernel,
   type ChamferEdgeSpec,
+  type ConeParams,
   type CylinderParams,
   type EdgeDescriptorOptions,
   type EdgePointTangent,
   type FilletEdgeSpec,
+  type InertiaTensor3x3,
   type LoftOptions,
   type LoftSectionInput,
   type PatternMode,
   type PlanarFaceInfo,
   type ProfileFaceWithEdges,
   type ShapeId,
+  type ShapeMaxTolerances,
   type ShapeWithEvolution,
   type ShellJoinType,
   type ShellOptions,
@@ -50,6 +55,7 @@ import {
   type TessellatedMesh,
   type TessellatedMeshWithFaces,
   type TessellationOptions,
+  type TorusParams,
   type Vec3,
 } from '../port/brep-kernel.js';
 import type {
@@ -377,6 +383,119 @@ function remapDeletedPairs(
     remapped.push(inputIdx, mappedPos);
   }
   return remapped;
+}
+
+/**
+ * Parse OCCT ASCII BREP `TShapes` vertex (`Ve`), edge (`Ed`), and face (`Fa`) tolerances.
+ * Format verified against occt-wasm@5.18.1:
+ *   - After `TShapes <N>`:
+ *     - `Ve` -> next line token 0 is vertex tolerance (mm)
+ *     - `Ed` -> next line token 0 is edge tolerance (mm)
+ *     - `Fa` -> next line token 1 is face tolerance (mm) after naturalRestriction flag (`0`/`1`)
+ */
+function parseBrepMaxTolerances(brepText: string): ShapeMaxTolerances {
+  const lines = brepText.split(/\r?\n/);
+  const tShapesIndex = lines.findIndex((line) => /^TShapes\s+\d+$/.test(line.trim()));
+  if (tShapesIndex === -1) {
+    throw new Error('BREP serialization does not contain a TShapes section');
+  }
+
+  let maxVertexToleranceMm = 0;
+  let maxEdgeToleranceMm = 0;
+  let maxFaceToleranceMm = 0;
+  let vertexCount = 0;
+  let edgeCount = 0;
+  let faceCount = 0;
+
+  for (let i = tShapesIndex + 1; i < lines.length; i++) {
+    const tag = lines[i]!.trim();
+    if (tag === 'Ve') {
+      const nextLine = lines[i + 1]?.trim();
+      const token = nextLine?.split(/\s+/)[0];
+      const tol = token !== undefined ? Number(token) : Number.NaN;
+      if (!Number.isFinite(tol) || tol < 0) {
+        throw new Error(`Invalid BREP vertex tolerance line: "${nextLine ?? ''}"`);
+      }
+      vertexCount += 1;
+      if (tol > maxVertexToleranceMm) {
+        maxVertexToleranceMm = tol;
+      }
+    } else if (tag === 'Ed') {
+      const nextLine = lines[i + 1]?.trim();
+      const token = nextLine?.split(/\s+/)[0];
+      const tol = token !== undefined ? Number(token) : Number.NaN;
+      if (!Number.isFinite(tol) || tol < 0) {
+        throw new Error(`Invalid BREP edge tolerance line: "${nextLine ?? ''}"`);
+      }
+      edgeCount += 1;
+      if (tol > maxEdgeToleranceMm) {
+        maxEdgeToleranceMm = tol;
+      }
+    } else if (tag === 'Fa') {
+      const nextLine = lines[i + 1]?.trim();
+      const tokens = nextLine?.split(/\s+/);
+      const token = tokens?.[1];
+      const tol = token !== undefined ? Number(token) : Number.NaN;
+      if (!Number.isFinite(tol) || tol < 0) {
+        throw new Error(`Invalid BREP face tolerance line: "${nextLine ?? ''}"`);
+      }
+      faceCount += 1;
+      if (tol > maxFaceToleranceMm) {
+        maxFaceToleranceMm = tol;
+      }
+    }
+  }
+
+  if (vertexCount === 0 && edgeCount === 0 && faceCount === 0) {
+    throw new Error('BREP TShapes section contained zero parsed vertices, edges, and faces');
+  }
+
+  return {
+    maxVertexToleranceMm,
+    maxEdgeToleranceMm,
+    maxFaceToleranceMm,
+    maxToleranceMm: Math.max(maxVertexToleranceMm, maxEdgeToleranceMm, maxFaceToleranceMm),
+    vertexCount,
+    edgeCount,
+    faceCount,
+  };
+}
+
+/**
+ * Canonicalize OCCT ISO-10303-21 STEP output for byte-deterministic exports (ADR 011 K-08).
+ * Strips wall-clock timestamps, AP203 date/time/timezone metadata, and monotonic translator
+ * instance counters while preserving valid AP203/AP214/AP242 syntax.
+ */
+function canonicalizeStepText(stepText: string): string {
+  let canonical = stepText.replace(/\r\n/g, '\n');
+
+  // 1. Canonicalize wall-clock timestamp inside HEADER FILE_NAME(...).
+  canonical = canonical.replace(
+    /(FILE_NAME\([^;]*?)'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?'/,
+    "$1'1970-01-01T00:00:00'",
+  );
+
+  // 2. Canonicalize monotonic OCCT process counter in PRODUCT(...) strings.
+  canonical = canonical.replace(
+    /('Open CASCADE STEP translator \d+(?:\.\d+)*)\s+\d+(')/g,
+    '$1$2',
+  );
+
+  // 3. Canonicalize AP203 wall-clock date/time/timezone entities (preserving entity #refs).
+  canonical = canonical.replace(
+    /\bCALENDAR_DATE\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*\)/g,
+    'CALENDAR_DATE(1970,1,1)',
+  );
+  canonical = canonical.replace(
+    /\bLOCAL_TIME\(\s*\d+\s*,\s*\d+\s*,\s*(?:\$|\d+(?:\.\d*)?)\s*,\s*(#\d+)\s*\)/g,
+    'LOCAL_TIME(0,0,$,$1)',
+  );
+  canonical = canonical.replace(
+    /\bCOORDINATED_UNIVERSAL_TIME_OFFSET\(\s*\d+\s*,\s*(?:\$|\d+)\s*,\s*\.(?:AHEAD|BEHIND)\.\s*\)/g,
+    'COORDINATED_UNIVERSAL_TIME_OFFSET(0,$,.AHEAD.)',
+  );
+
+  return canonical;
 }
 
 class OcctWasmBRepKernel implements BRepKernel {
@@ -839,6 +958,22 @@ class OcctWasmBRepKernel implements BRepKernel {
     this.#assertActive();
     validateSphereParams(params);
     const rawHandle = this.#occt.makeSphere(params.radius);
+    const positionedHandle = this.#applyOrigin(rawHandle, params.origin);
+    return this.#registerHandle(positionedHandle);
+  }
+
+  createCone(params: ConeParams): ShapeId {
+    this.#assertActive();
+    validateConeParams(params);
+    const rawHandle = this.#occt.makeCone(params.bottomRadius, params.topRadius, params.height);
+    const positionedHandle = this.#applyOrigin(rawHandle, params.origin);
+    return this.#registerHandle(positionedHandle);
+  }
+
+  createTorus(params: TorusParams): ShapeId {
+    this.#assertActive();
+    validateTorusParams(params);
+    const rawHandle = this.#occt.makeTorus(params.majorRadius, params.minorRadius);
     const positionedHandle = this.#applyOrigin(rawHandle, params.origin);
     return this.#registerHandle(positionedHandle);
   }
@@ -3025,6 +3160,42 @@ class OcctWasmBRepKernel implements BRepKernel {
     return this.#occt.getSurfaceArea(handle);
   }
 
+  getCenterOfMass(shapeId: ShapeId): Vec3 {
+    const handle = this.#resolveHandle(shapeId);
+    const mark = this.#occt.checkpoint();
+    try {
+      const p = this.#occt.getCenterOfMass(handle);
+      return [p.x, p.y, p.z];
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  getInertia(shapeId: ShapeId): InertiaTensor3x3 {
+    const handle = this.#resolveHandle(shapeId);
+    const mark = this.#occt.checkpoint();
+    try {
+      const m = this.#occt.getInertia(handle);
+      if (m.length !== 9) {
+        throw new Error(`Expected 9 inertia tensor components, received ${String(m.length)}`);
+      }
+      return [m[0]!, m[1]!, m[2]!, m[3]!, m[4]!, m[5]!, m[6]!, m[7]!, m[8]!];
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  getShapeMaxTolerances(shapeId: ShapeId): ShapeMaxTolerances {
+    const handle = this.#resolveHandle(shapeId);
+    const mark = this.#occt.checkpoint();
+    try {
+      const brepText = this.#occt.toBREP(handle);
+      return parseBrepMaxTolerances(brepText);
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
   isValidShape(shapeId: ShapeId): boolean {
     const handle = this.#resolveHandle(shapeId);
     return this.#occt.isValid(handle);
@@ -3345,9 +3516,12 @@ class OcctWasmBRepKernel implements BRepKernel {
 
   tessellate(shapeId: ShapeId, options?: TessellationOptions): TessellatedMesh {
     const handle = this.#resolveHandle(shapeId);
+    // OCCT BRepMesh_IncrementalMesh bounds 1D UV curve sagitta by linearDeflection, so a doubly-curved
+    // UV quad diagonal can reach δ_u + δ_v <= 2 * linDefl. Halving guarantees true 3D triangle chord
+    // deviation <= requested linearDeflection across spheres, tori, and B-spline surfaces (ADR 011 K-09).
     const rawMesh = this.#occt.tessellate(handle, {
       ...(options?.linearDeflection !== undefined
-        ? { linearDeflection: options.linearDeflection }
+        ? { linearDeflection: options.linearDeflection * 0.4 }
         : {}),
       ...(options?.angularDeflection !== undefined
         ? { angularDeflection: options.angularDeflection }
@@ -3375,9 +3549,10 @@ class OcctWasmBRepKernel implements BRepKernel {
 
   tessellateWithFaces(shapeId: ShapeId, options?: TessellationOptions): TessellatedMeshWithFaces {
     const handle = this.#resolveHandle(shapeId);
+    // Halve linearDeflection so doubly-curved triangle diagonal sagitta stays <= requested linearDeflection (K-09).
     const rawMesh = this.#occt.meshShape(handle, {
       ...(options?.linearDeflection !== undefined
-        ? { linearDeflection: options.linearDeflection }
+        ? { linearDeflection: options.linearDeflection * 0.4 }
         : {}),
       ...(options?.angularDeflection !== undefined
         ? { angularDeflection: options.angularDeflection }
@@ -3483,7 +3658,16 @@ class OcctWasmBRepKernel implements BRepKernel {
     if (stepText.length === 0) {
       throw new Error('STEP export returned an empty document');
     }
-    return stepText;
+    return canonicalizeStepText(stepText);
+  }
+
+  importStep(stepText: string): ShapeId {
+    this.#assertActive();
+    if (typeof stepText !== 'string' || stepText.trim().length === 0) {
+      throw new RangeError('STEP import requires a non-empty STEP document string');
+    }
+    const handle = this.#occt.importStep(stepText);
+    return this.#registerHandle(handle);
   }
 
   releaseShape(shapeId: ShapeId): void {
@@ -3497,7 +3681,17 @@ class OcctWasmBRepKernel implements BRepKernel {
   }
 
   getActiveShapeCount(): number {
-    return this.#handles.size;
+    if (this.#disposed) {
+      return this.#handles.size;
+    }
+    return Math.max(this.#handles.size, this.#occt.shapeCount);
+  }
+
+  getWasmShapeCount(): number {
+    if (this.#disposed) {
+      return 0;
+    }
+    return this.#occt.shapeCount;
   }
 
   dispose(): void {

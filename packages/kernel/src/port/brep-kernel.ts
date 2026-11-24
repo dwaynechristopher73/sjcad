@@ -42,6 +42,45 @@ export interface SphereParams {
   readonly origin?: Vec3 | undefined;
 }
 
+/** Parametric dimensions for a cone or truncated frustum aligned with +Z, base centered at origin. */
+export interface ConeParams {
+  readonly bottomRadius: number;
+  readonly topRadius: number;
+  readonly height: number;
+  readonly origin?: Vec3 | undefined;
+}
+
+/** Parametric dimensions for a torus centered at origin with revolution axis +Z. */
+export interface TorusParams {
+  readonly majorRadius: number;
+  readonly minorRadius: number;
+  readonly origin?: Vec3 | undefined;
+}
+
+/** Maximum topological tolerances (mm) and TShape counts parsed from a B-Rep shape. */
+export interface ShapeMaxTolerances {
+  readonly maxVertexToleranceMm: number;
+  readonly maxEdgeToleranceMm: number;
+  readonly maxFaceToleranceMm: number;
+  readonly maxToleranceMm: number;
+  readonly vertexCount: number;
+  readonly edgeCount: number;
+  readonly faceCount: number;
+}
+
+/** Row-major 3×3 symmetric inertia tensor about center of mass (unit density). */
+export type InertiaTensor3x3 = readonly [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
 /** Exact axis-aligned bounding box of a B-Rep shape. */
 export interface BoundingBox {
   readonly min: Vec3;
@@ -258,6 +297,8 @@ export interface BRepKernel {
   createBox(params: BoxParams): ShapeId;
   createCylinder(params: CylinderParams): ShapeId;
   createSphere(params: SphereParams): ShapeId;
+  createCone(params: ConeParams): ShapeId;
+  createTorus(params: TorusParams): ShapeId;
   makeCompound(shapeIds: readonly ShapeId[]): ShapeId;
   createPlanarFaceFromProfile(
     frame: SketchPlaneFrame,
@@ -353,6 +394,9 @@ export interface BRepKernel {
   ): SweepShapeResult;
   getVolume(shapeId: ShapeId): number;
   getSurfaceArea(shapeId: ShapeId): number;
+  getCenterOfMass(shapeId: ShapeId): Vec3;
+  getInertia(shapeId: ShapeId): InertiaTensor3x3;
+  getShapeMaxTolerances(shapeId: ShapeId): ShapeMaxTolerances;
   isValidShape(shapeId: ShapeId): boolean;
   getBoundingBox(shapeId: ShapeId): BoundingBox;
   getPlanarFaces(shapeId: ShapeId): readonly PlanarFaceInfo[];
@@ -371,8 +415,10 @@ export interface BRepKernel {
   tessellate(shapeId: ShapeId, options?: TessellationOptions): TessellatedMesh;
   tessellateWithFaces(shapeId: ShapeId, options?: TessellationOptions): TessellatedMeshWithFaces;
   exportStep(shapeId: ShapeId, options?: StepExportOptions): string;
+  importStep(stepText: string): ShapeId;
   releaseShape(shapeId: ShapeId): void;
   getActiveShapeCount(): number;
+  getWasmShapeCount(): number;
   dispose(): void;
 }
 
@@ -380,6 +426,14 @@ function assertPositiveFinite(primitive: string, name: string, value: number): v
   if (!Number.isFinite(value) || value <= 0) {
     throw new RangeError(
       `${primitive} parameter "${name}" must be a positive finite number, received ${String(value)}`,
+    );
+  }
+}
+
+function assertNonNegativeFinite(primitive: string, name: string, value: number): void {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError(
+      `${primitive} parameter "${name}" must be a non-negative finite number, received ${String(value)}`,
     );
   }
 }
@@ -416,6 +470,35 @@ export function validateCylinderParams(params: CylinderParams): void {
 /** Validate parametric sphere dimensions before sending them to the B-Rep kernel. */
 export function validateSphereParams(params: SphereParams): void {
   assertPositiveFinite('Sphere', 'radius', params.radius);
+  if (params.origin !== undefined) {
+    validateVec3('origin', params.origin);
+  }
+}
+
+/** Validate parametric cone or frustum dimensions before sending them to the B-Rep kernel. */
+export function validateConeParams(params: ConeParams): void {
+  assertNonNegativeFinite('Cone', 'bottomRadius', params.bottomRadius);
+  assertNonNegativeFinite('Cone', 'topRadius', params.topRadius);
+  if (params.bottomRadius + params.topRadius <= 0) {
+    throw new RangeError(
+      `Cone requires bottomRadius + topRadius > 0, received bottomRadius=${String(params.bottomRadius)}, topRadius=${String(params.topRadius)}`,
+    );
+  }
+  assertPositiveFinite('Cone', 'height', params.height);
+  if (params.origin !== undefined) {
+    validateVec3('origin', params.origin);
+  }
+}
+
+/** Validate parametric torus dimensions before sending them to the B-Rep kernel. */
+export function validateTorusParams(params: TorusParams): void {
+  assertPositiveFinite('Torus', 'majorRadius', params.majorRadius);
+  assertPositiveFinite('Torus', 'minorRadius', params.minorRadius);
+  if (params.majorRadius <= params.minorRadius) {
+    throw new RangeError(
+      `Torus requires majorRadius > minorRadius, received majorRadius=${String(params.majorRadius)}, minorRadius=${String(params.minorRadius)}`,
+    );
+  }
   if (params.origin !== undefined) {
     validateVec3('origin', params.origin);
   }
