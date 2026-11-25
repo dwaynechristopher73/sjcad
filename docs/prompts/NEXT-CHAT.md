@@ -1,27 +1,26 @@
 # SJ Cad — Single Canonical Next-Chat Launch Prompt
 
-> **How to Launch:** Start a brand-new Gemini chat and send:
+> **How to Launch:** Start a brand-new Gemini chat (recommended: activate `/teamwork` for Swarm board visibility) and send:
 > ```markdown
 > Run `docs/prompts/NEXT-CHAT.md` on SJ Cad.
 > ```
-> **Queue Status:** Active Primary Stream | **Base `main`:** clean `main` (code at PR #28 `PERF-1b` `22e1f55` + `@planner` ADR `013` triage docs) | **Sole Writer:** Primary Coordinator / `@planner` (per `.agents/rules/04-next-chat-prompt.md`).
+> **Queue Status:** Active Primary Stream (ADR `013` Feature Hold **LIFTED**) | **Base `main`:** clean `main` (`e3ba23b` PR #29 `HARDEN-FIX-1` + close-out commit) | **Sole Writer:** Primary Coordinator / `@planner` (per `.agents/rules/04-next-chat-prompt.md`).
 
 ---
 
-## Assignment: Execute `HARDEN-FIX-1` (`feat/harden-fix-1-defects-1-to-4`) & Lift ADR `013` Feature Hold
+## Assignment: Execute **Wave 1 Multi-Team Mode** (`Tracks A, B, D, E` — Headless Only)
 
-Execute the bounded remediation slice defined in **`docs/prompts/queued-harden-fix-1.md`** from clean `main`.
+Act as the **Wave 1 Mega-Swarm Coordinator** (ADR `012`) from clean, green `main` (`e3ba23b` + close-out commit) following **`docs/prompts/waves/wave-1/WAVE-1-MANIFEST.md`** and **`docs/prompts/waves/README.md`**.
 
-- **Slice ID & Branch:** `HARDEN-FIX-1` on `feat/harden-fix-1-defects-1-to-4`
-- **Classification:** `UI-touching` (`autosave-store.ts` & `sketch-session.ts` touch `@sjcad/app` runtime -> mandatory Layer 2 desktop hands-on regression `01`–`05`, `27/27 PASS` at `0.0000%` diff, `0` golden PNG changes, committed report)
-- **Scope (Defects #1–#4 Only):**
-  1. **Defect #1 (`packages/kernel/src/topology/topology-naming.ts`):** Replace sparse `new Array<string | undefined>(len)` with `.fill(undefined)` at all 4 builder sites (`buildSweepTopologyTags`, `buildLoftTopologyTags`, `buildPathSweepTopologyTags`, `propagateTopologyTags`) + add 1-untagged & 2+-untagged regression tests in `topology-naming.test.ts` and note resolution in `docs/benchmarks/mutation/surviving-mutants.md` §2.
-  2. **Defect #2 (`packages/app/src/persistence/autosave-store.ts`):** Prevent sync `indexedDB.open()` throw from poisoning `dbPromise` + flip `packages/app/tests/autosave-store.test.ts` (~L415–430).
-  3. **Defect #3 (`packages/app/src/sketch/sketch-session.ts`):** Increment `#commitGeneration` alongside `#solveGeneration` in `startNewSketch()`, `startEditSketch()`, and `closeSession()` + flip `packages/app/tests/sketch-session.test.ts` (~L289–338).
-  4. **Defect #4 (`packages/kernel/src/adapter/occt-wasm-kernel.ts`):** Validate `isValid(evo.result)` on `simplifyAngularTolerance > 0` boolean paths and cleanly release + fall back to `simplifyAngularTolerance: 0` on invalid results (guarding desktop `P-03 <= 50 ms` p95 and `P-07 <= 1,100 ms` med per ADR `013` §7.1) + flip `packages/kernel/tests/property/regressions.test.ts` (~L202–303) and re-enable `'sphere'` in `overlappingHistorySimplifyPairArb` (`generators.ts`).
-- **Mandatory Startup Reads:** `docs/architecture/NORTH-STAR.md`, `docs/handoffs/CURRENT-STATE.md`, `docs/prompts/INBOX.md`, `docs/decisions/013-test-strength-gates.md` (§6, §7.1–§7.2), and **`docs/prompts/queued-harden-fix-1.md`**.
-- **3-Layer Verification & Hold-Lift Close-Out:**
-  1. `booleans.prop.test.ts` (`3×` fresh seeds, `0` leaks), desktop `P-03 <= 50 ms` p95 & `P-07 <= 1,100 ms` med, and full **Layer 1 `npm run verify`** (`Q-04` `0` warnings, `P-18` PASS, `P-13` `0` leaks, `0` skipped tests).
-  2. **Layer 2 desktop `npm run test:handson -- --trace`** (`27/27 PASS`, `0.0000%` diff, `0` golden PNG changes, committed `docs/handson/reports/<YYYY-MM-DD>-harden-fix-1-<shortsha>.md`).
-  3. **Layer 3 GitHub Actions CI** (`coverage` + `verify`) green on PR + independent `@verifier` `PASS`.
-  4. Merge PR to `main`, mark Defects #1–#4 processed in `docs/prompts/INBOX.md`, mark **ADR `013` Feature Hold LIFTED** in `CURRENT-STATE.md` & `MASTER-ROADMAP.md`, write `docs/handoffs/sessions/<YYYY-MM-DD>-harden-fix-1.md`, and advance **`docs/prompts/NEXT-CHAT.md`** to launch **Wave 1 Multi-Team Mode** (`docs/prompts/waves/wave-1/WAVE-1-MANIFEST.md`: active Tracks **A `M3.2`**, **B `M3.3`**, **D `AOT-MATH-1`**, **E `M3.4a-CORE`** in parallel; followed by `INFRA-BENCH-3`).
+- **Mandatory Startup Reads:** `docs/architecture/NORTH-STAR.md`, `docs/handoffs/CURRENT-STATE.md`, `docs/prompts/INBOX.md`, `docs/decisions/012-multi-team-wave-architecture.md`, and **`docs/prompts/waves/wave-1/WAVE-1-MANIFEST.md`**.
+- **Active Tracks (4 Pairwise-Disjoint Headless Tracks — `packages/app/**` 100% Untouched):**
+  1. **Track A (`M3.2`, `builder-track-a`, `feat/wave-1-track-a`):** `docs/prompts/waves/wave-1/track-a-m3-2-interchange-2d.md` — `@sjcad/interchange` `2d/**` + sole `package-lock.json` owner (`clipper2-ts`, SVG/DXF exporters, kerf/clicker-die/tiling, DXF sketch import).
+  2. **Track B (`M3.3`, `builder-track-b`, `feat/wave-1-track-b`):** `docs/prompts/waves/wave-1/track-b-m3-3-interchange-3d.md` — `@sjcad/interchange` `3d/**` + additive XCAF methods in `brep-kernel.ts` & `occt-wasm-kernel.ts` *(MUST preserve `PERF-1b`'s `#edgeAdjacencyCache` and `HARDEN-FIX-1`'s `#surfaceFlagsCache` / `#registeredHandles` / `#runBooleanWithSimplifyFallback`)*.
+  3. **Track D (`AOT-MATH-1`, `builder-track-d`, `feat/wave-1-track-d`):** `docs/prompts/waves/wave-1/track-d-aot-vertical-math.md` — pure-math kernels across `@sjcad/leather`, `@sjcad/horology`, and `@sjcad/assembly`.
+  4. **Track E (`M3.4a-CORE`, `builder-track-e`, `feat/wave-1-track-e`):** `docs/prompts/waves/wave-1/track-e-m3-4a-sketch-core.md` — `packages/kernel/src/sketch/**` *(MUST preserve `PERF-1a`'s `sparse-linear-algebra.ts` & `S-05` sparse drag-solve fast path `<= 4 ms` / `<= 16 ms`)*.
+  - *Do NOT spawn Track C (`INFRA-BENCH-2`) — already completed & merged in PR #22 (`b21d1e3`).*
+- **Execution & Coordinator Rules:**
+  1. Spawn all 4 builder workers in isolated **`workspace: "share"`** worktrees (or provision via `npm run wave:worktrees` for Mode B), strictly enforcing the **Disjoint File Ownership Matrix** and **Coordinator-Only Shared State Rule** (no builder edits `CURRENT-STATE.md`, `SCORECARD.md`, `MASTER-ROADMAP.md`, `NEXT-CHAT.md`, `NORTH-STAR.md`, `packages/app/**`, or shared root `src/index.ts` barrels).
+  2. Keep every worker strictly inside `<= 70%` context (checkpoint cleanly with compiling WIP + track handoff report at `70%` — never compact).
+  3. Spawn independent **`verifier`** to audit file-ownership boundaries (`git diff --name-only main..HEAD`), headless boundary tests, `npm run verify` (`Q-04` `0` warnings, `P-18` PASS, `P-13` `0` leaks), and ADR `011` exit gates for each track PR.
+  4. Merge CI-green PRs in manifest order (**Track A -> Track B -> Track D -> Track E**), then execute **Merge 5 (`chore/wave-1-close`)**: wire root barrel exports (`packages/interchange/src/index.ts`, `packages/kernel/src/index.ts`), run full `npm run verify` + desktop `npm run bench` (preserving `P-03 <= 50 ms` p95, `P-07 <= 1,100 ms` med, `S-05 <= 4/16 ms`), refresh `SCORECARD.md` / `CURRENT-STATE.md` / `MASTER-ROADMAP.md`, and advance **`docs/prompts/NEXT-CHAT.md`** to **`INFRA-BENCH-3`**.

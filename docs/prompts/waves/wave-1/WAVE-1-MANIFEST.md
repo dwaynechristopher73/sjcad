@@ -6,7 +6,7 @@
 - **UI Safety Guarantee:** **ZERO files in `packages/app/**` are touched by any Wave 1 track.**
 - **Active Tracks Notice (`2026-11-24`):** **Track C (`INFRA-BENCH-2`) is ALREADY COMPLETED & MERGED on `main` (PR #22 `b21d1e3`).** Only **4 active tracks (`Track A`, `Track B`, `Track D`, `Track E`)** execute in Wave 1.
   - **Post-`PERF-1a`/`PERF-1b`/`HARDEN-FIX-1` Preservation Notes:**
-    - **Track B** (additive XCAF methods in `occt-wasm-kernel.ts`) must preserve `PERF-1b`'s `#edgeAdjacencyCache`/`#sphericalFaceCache` invalidation and `HARDEN-FIX-1`'s boolean `simplifyAngularTolerance` validity fallback.
+    - **Track B** (additive XCAF methods in `occt-wasm-kernel.ts`) must preserve `PERF-1b`'s `#edgeAdjacencyCache` and `HARDEN-FIX-1`'s `#surfaceFlagsCache`/`#registeredHandles` invalidation + `#runBooleanWithSimplifyFallback`.
     - **Track E** (`packages/kernel/src/sketch/**`) must preserve `PERF-1a`'s `sparse-linear-algebra.ts` & `S-05` sparse solver fast path (`150-var <= 4 ms`, `400-var <= 16 ms`).
 
 ---
