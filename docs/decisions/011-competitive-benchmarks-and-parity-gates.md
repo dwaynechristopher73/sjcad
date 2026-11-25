@@ -222,7 +222,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 | `P-04` | Full rebuild of 100-feature parametric part | `<= 3 s` | `MUST-MATCH` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-1b` | `[C]` Unverified — needs spike |
 | `P-05` | Edit last feature with warm evaluation cache | `<= 100 ms` | `MUST-MATCH` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-1b` | `[C]` Unverified — needs spike |
 | `P-06` | Fillet 50 edges on 200-face solid body | `<= 1 s` | `MUST-MATCH` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-1b` | `[C]` Unverified — needs spike |
-| `P-07` | Boolean operation between two ~500-face bodies | `<= 500 ms` | `MUST-MATCH` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-1b` | `[C]` Unverified — needs spike |
+| `P-07` | Boolean operation between two ~500-face bodies | `<= 500 ms` *(waived on stock `occt-wasm@5.18.1` w/ `<= 1,100 ms` desktop ceiling -> `INFRA-WASM-1` before `M5.1` close per ADR `013` §7.1)* | `MUST-MATCH` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-1b` / `INFRA-WASM-1` | `[C]` Unverified — needs spike |
 | `P-08` | Tessellation throughput (triangles/sec) | Record baseline on first run, then ratchet | `MUST-MATCH` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-1b` | `[C]` Unverified — needs spike |
 | `P-09` | Viewport orbit frame rate at 1 M triangles | `>= 60 FPS` | `MUST-MATCH` | `bench` | `desktop` | `INFRA-BENCH-3` | `[C]` Unverified — needs spike |
 | `P-10` | Viewport orbit frame rate at 500 parts / 5 M triangles (synthetic proxy in `IB3`; real in `M5.1`) | `>= 30 FPS` | `MUST-MATCH` | `bench` | `desktop` | `M5.1` (proxy `INFRA-BENCH-3`) | `[C]` Unverified — needs spike |

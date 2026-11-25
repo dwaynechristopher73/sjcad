@@ -2,20 +2,24 @@
 
 - **Wave ID:** `wave-1`
 - **Architecture Contract:** [ADR 012](../../../decisions/012-multi-team-wave-architecture.md) (Multi-Team Parallel Wave Architecture)
-- **Prerequisite Base:** `main` with `INFRA-MODULAR-1` merged (6 headless workspace packages + `FeatureExtensionRegistry` + hardened `boundaries.test.ts` + `npm run wave:worktrees`).
-- **UI Safety Guarantee:** **ZERO files in `packages/app/**` are touched by any Wave 1 track.** Wave 1 executes 100% safely in parallel with any in-flight `packages/app` UI slice (e.g., `M3.1c-2`).
+- **Prerequisite Base:** Clean `main` after `HARDEN-FIX-1` merges green and lifts the ADR `013` feature hold (`INFRA-MODULAR-1` `f8308ad`, `INFRA-BENCH-2` `b21d1e3`, and all ADR `013` hardening/perf slices `HARDEN-0`..`PERF-1b` + `HARDEN-FIX-1` already on `main`).
+- **UI Safety Guarantee:** **ZERO files in `packages/app/**` are touched by any Wave 1 track.**
+- **Active Tracks Notice (`2026-11-24`):** **Track C (`INFRA-BENCH-2`) is ALREADY COMPLETED & MERGED on `main` (PR #22 `b21d1e3`).** Only **4 active tracks (`Track A`, `Track B`, `Track D`, `Track E`)** execute in Wave 1.
+  - **Post-`PERF-1a`/`PERF-1b`/`HARDEN-FIX-1` Preservation Notes:**
+    - **Track B** (additive XCAF methods in `occt-wasm-kernel.ts`) must preserve `PERF-1b`'s `#edgeAdjacencyCache`/`#sphericalFaceCache` invalidation and `HARDEN-FIX-1`'s boolean `simplifyAngularTolerance` validity fallback.
+    - **Track E** (`packages/kernel/src/sketch/**`) must preserve `PERF-1a`'s `sparse-linear-algebra.ts` & `S-05` sparse solver fast path (`150-var <= 4 ms`, `400-var <= 16 ms`).
 
 ---
 
 ## 1. Track Summary & Exit Gates
 
-| Track | Slice ID | Branch | Primary Package(s) | ADR 011 / Owner Gates | Brief |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Track A** | `M3.2` | `feat/wave-1-track-a` | `@sjcad/interchange` (`2d`) | `K-08` (SVG/DXF), `X-06`, `X-07`, `X-08`, `X-11` (DXF), `G-06`, `OR-02`, `OR-07`, `OR-10`, `OR-11` | [track-a-m3-2-interchange-2d.md](./track-a-m3-2-interchange-2d.md) |
-| **Track B** | `M3.3` | `feat/wave-1-track-b` | `@sjcad/interchange` (`3d`) + thin `@sjcad/kernel` XCAF port | `X-01`, `X-02`, `X-04` (setup sheet), `X-09`, `X-10`, `X-11` (STEP), `G-05`, `OR-03`, `OR-04` | [track-b-m3-3-interchange-3d.md](./track-b-m3-3-interchange-3d.md) |
-| **Track C** | `INFRA-BENCH-2` | `feat/wave-1-track-c` | `@sjcad/kernel` (`bench` + scripts) | `S-07`, `F-02`, `F-03`, `F-04`, `F-05`, `X-03`, `X-05`, `X-13`, `P-13` | [track-c-infra-bench-2.md](./track-c-infra-bench-2.md) |
-| **Track D** | `AOT-MATH-1` | `feat/wave-1-track-d` | `@sjcad/leather`, `@sjcad/horology`, `@sjcad/assembly` | `OR-01`, `OR-13`, `L-01`/`L-02` math, `H-04`, `H-05`, `H-01`–`H-03` involute math, `A-02` `SE(3)` math | [track-d-aot-vertical-math.md](./track-d-aot-vertical-math.md) |
-| **Track E** | `M3.4a-CORE` | `feat/wave-1-track-e` | `@sjcad/kernel` (`sketch`) | `S-02` (`symmetric`, `collinear`), `S-03` (non-spline entities & modify ops), `G-01` core | [track-e-m3-4a-sketch-core.md](./track-e-m3-4a-sketch-core.md) |
+| Track | Slice ID | Status | Branch | Primary Package(s) | ADR 011 / Owner Gates | Brief |
+| :--- | :--- | :---: | :--- | :--- | :--- | :--- |
+| **Track A** | `M3.2` | **ACTIVE** | `feat/wave-1-track-a` | `@sjcad/interchange` (`2d`) | `K-08` (SVG/DXF), `X-06`, `X-07`, `X-08`, `X-11` (DXF), `G-06`, `OR-02`, `OR-07`, `OR-10`, `OR-11` | [track-a-m3-2-interchange-2d.md](./track-a-m3-2-interchange-2d.md) |
+| **Track B** | `M3.3` | **ACTIVE** | `feat/wave-1-track-b` | `@sjcad/interchange` (`3d`) + thin `@sjcad/kernel` XCAF port | `X-01`, `X-02`, `X-04` (setup sheet), `X-09`, `X-10`, `X-11` (STEP), `G-05`, `OR-03`, `OR-04` | [track-b-m3-3-interchange-3d.md](./track-b-m3-3-interchange-3d.md) |
+| ~~**Track C**~~ | ~~`INFRA-BENCH-2`~~ | **DONE** (`b21d1e3`) | ~~`feat/wave-1-track-c`~~ | `@sjcad/kernel` (`quality/pdq-checker.ts`, `bench` + scripts) | Already merged in PR #22 (`b21d1e3`) — **do not re-spawn** | [track-c-infra-bench-2.md](./track-c-infra-bench-2.md) |
+| **Track D** | `AOT-MATH-1` | **ACTIVE** | `feat/wave-1-track-d` | `@sjcad/leather`, `@sjcad/horology`, `@sjcad/assembly` | `OR-01`, `OR-13`, `L-01`/`L-02` math, `H-04`, `H-05`, `H-01`–`H-03` involute math, `A-02` `SE(3)` math | [track-d-aot-vertical-math.md](./track-d-aot-vertical-math.md) |
+| **Track E** | `M3.4a-CORE` | **ACTIVE** | `feat/wave-1-track-e` | `@sjcad/kernel` (`sketch`) | `S-02` (`symmetric`, `collinear`), `S-03` (non-spline entities & modify ops), `G-01` core | [track-e-m3-4a-sketch-core.md](./track-e-m3-4a-sketch-core.md) |
 
 ---
 
@@ -54,24 +58,23 @@ Every file path below belongs to **at most one** Wave 1 track. Any edit outside 
 
 1. **Merge 1 — Track A (`feat/wave-1-track-a`):** Sole owner of `packages/interchange/package.json` & `package-lock.json` (`clipper2-ts`). Landing first locks dependency state cleanly for CI.
 2. **Merge 2 — Track B (`feat/wave-1-track-b`):** Adds `packages/interchange/src/3d/**` and thin additive XCAF methods on `BRepKernel` / `OcctWasmBRepKernel`.
-3. **Merge 3 — Track C (`feat/wave-1-track-c`):** Adds `pdq-checker.ts`, `corpus-manifest.ts`, `fetch-corpora.mjs`, and deterministic Group `F`/`X` torture suites.
-4. **Merge 4 — Track D (`feat/wave-1-track-d`):** Pure-math engines across `@sjcad/leather`, `@sjcad/horology`, and `@sjcad/assembly`.
-5. **Merge 5 — Track E (`feat/wave-1-track-e`):** Headless advanced sketch entities, modify ops, and `symmetric`/`collinear` solver constraints.
-6. **Merge 6 — Coordinator Wave-1 Close (`chore/wave-1-close`):**
-   - Wire root re-exports in `packages/interchange/src/index.ts` (`./2d/index.js`, `./3d/index.js`) and `packages/kernel/src/index.ts` (`pdq-checker`, `sketch-modify`, XCAF types).
+3. ~~**Merge 3 — Track C (`feat/wave-1-track-c`):**~~ **ALREADY MERGED** (`INFRA-BENCH-2`, PR #22 `b21d1e3`).
+4. **Merge 3 — Track D (`feat/wave-1-track-d`):** Pure-math engines across `@sjcad/leather`, `@sjcad/horology`, and `@sjcad/assembly`.
+5. **Merge 4 — Track E (`feat/wave-1-track-e`):** Headless advanced sketch entities, modify ops, and `symmetric`/`collinear` solver constraints.
+6. **Merge 5 — Coordinator Wave-1 Close (`chore/wave-1-close`):**
+   - Wire root re-exports in `packages/interchange/src/index.ts` (`./2d/index.js`, `./3d/index.js`) and `packages/kernel/src/index.ts` (`sketch-modify`, XCAF types; `pdq-checker` is already wired on `main`).
    - Run full `npm run verify` + `npm run bench` (updating `docs/benchmarks/SCORECARD.md` and `docs/benchmarks/results/`).
-   - Update `docs/handoffs/CURRENT-STATE.md` and `docs/roadmap/MASTER-ROADMAP.md`.
+   - Update `docs/handoffs/CURRENT-STATE.md` and `docs/roadmap/MASTER-ROADMAP.md`, then advance `docs/prompts/NEXT-CHAT.md` to **`INFRA-BENCH-3`**.
 
 ---
 
-## 4. Ready-to-Paste Worktree Provisioning Commands (Mode B)
+## 4. Ready-to-Paste Worktree Provisioning Commands (Mode B — 4 Active Tracks)
 
-Run from the main repo root once `INFRA-MODULAR-1` is merged to `main`:
+Run from the main repo root once `HARDEN-FIX-1` merges green to `main`:
 
 ```bash
 npm run wave:worktrees create wave-1 track-a --base main
 npm run wave:worktrees create wave-1 track-b --base main
-npm run wave:worktrees create wave-1 track-c --base main
 npm run wave:worktrees create wave-1 track-d --base main
 npm run wave:worktrees create wave-1 track-e --base main
 npm run wave:worktrees status
