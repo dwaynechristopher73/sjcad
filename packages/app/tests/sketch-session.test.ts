@@ -286,12 +286,7 @@ describe('SketchSessionController lifecycle & guards', () => {
     expect(controller.getSnapshot().solveResult).toBeNull();
   });
 
-  it('DEFECT REPRO: stale drag solve from a closed session overwrites startEditSketch entities because commitGeneration is not bumped on close/startEdit', async () => {
-    // DEFECT: packages/app/src/sketch/sketch-session.ts:606-626 (closeSession) & 570-604 (startEditSketch)
-    // Neither closeSession() nor startEditSketch() increments #commitGeneration (only #solveGeneration).
-    // At line 403, `if (gen < this.#solveGeneration && dragTarget === undefined) return;` skips the
-    // generation guard for drag solves (`dragTarget !== undefined`), so an in-flight drag solve from
-    // Session 1 that resolves after closeSession() + startEditSketch() overwrites Session 2's entities.
+  it('rejects stale drag solve from a closed session across startEditSketch and startNewSketch transitions', async () => {
     const { controller, pending } = createSession({ deferred: true });
     const s1Pt: SketchEntity = { id: 'pt-s1', kind: 'point', x: 10, y: 10, construction: false };
     controller.startEditSketch(
@@ -324,7 +319,7 @@ describe('SketchSessionController lifecycle & guards', () => {
     );
     expect(controller.getSnapshot().entities.map((e) => e.id)).toEqual(['pt-s2']);
 
-    // Stale drag solve from Session 1 resolves now:
+    // Stale drag solve from Session 1 resolves now: Session 2's entities must stay untouched.
     staleDragSolve.resolve({
       solveResult: makeSolveResult([{ id: 'pt-s1', kind: 'point', x: 15, y: 15, construction: false }]),
       profiles: null,
@@ -332,9 +327,26 @@ describe('SketchSessionController lifecycle & guards', () => {
     });
     await flushMicrotasks();
 
-    // Current defective behavior: Session 2's entities were overwritten by pt-s1.
-    // Once fixed (incrementing #commitGeneration in closeSession/startEditSketch), this should remain ['pt-s2'].
-    expect(controller.getSnapshot().entities.map((e) => e.id)).toEqual(['pt-s1']);
+    expect(controller.getSnapshot().entities.map((e) => e.id)).toEqual(['pt-s2']);
+
+    // Repeat across closeSession() -> startNewSketch()
+    controller.handlePointerDown(80, 80, 0.25, NO_MOD, { pointId: 'pt-s2', entityId: null, constraintId: null });
+    controller.handlePointerMove(85, 85, 0.25, true);
+    expect(pending).toHaveLength(2);
+    const staleDragSolve2 = pending[1]!;
+
+    controller.closeSession();
+    controller.startNewSketch(XY_PLANE, XY_FRAME, 'machining', 'mm');
+    expect(controller.getSnapshot().entities).toHaveLength(0);
+
+    staleDragSolve2.resolve({
+      solveResult: makeSolveResult([{ id: 'pt-s2', kind: 'point', x: 85, y: 85, construction: false }]),
+      profiles: null,
+      durationMs: 0.5,
+    });
+    await flushMicrotasks();
+
+    expect(controller.getSnapshot().entities).toHaveLength(0);
   });
 });
 

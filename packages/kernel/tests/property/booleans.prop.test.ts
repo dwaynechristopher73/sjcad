@@ -98,8 +98,8 @@ describe('Q-03 Property Suite — B-Rep Boolean Algebraic & Volume Conservation 
       fc.assert(
         fc.property(overlappingSolidPairArb, ({ profileId, solidA, solidB }) => {
           const profile = getPrecisionProfile(profileId);
-          // Use unsimplified booleanOpWithHistory so spheres are covered across all 3 profiles;
-          // simplified path (`simplifyAngularToleranceRad > 0`) is tested below & Defect #4 is tracked in regressions.test.ts.
+          // Unsimplified booleanOpWithHistory path (simplifyAngularToleranceRad: 0);
+          // simplified path (`simplifyAngularToleranceRad > 0`) is also exercised across all 5 kinds below.
           const opts = {
             fuzzyToleranceMm: profile.booleanFuzzyToleranceMm,
             simplifyAngularToleranceRad: 0,

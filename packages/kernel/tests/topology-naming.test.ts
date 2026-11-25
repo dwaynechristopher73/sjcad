@@ -1,10 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  buildLoftTopologyTags,
+  buildPathSweepTopologyTags,
+  buildSweepTopologyTags,
   createOcctWasmKernel,
   createRectangleSketchPrimitives,
   DocumentSession,
+  propagateTopologyTags,
   TopologyOperationError,
+  type BRepEvolution,
   type BRepKernel,
+  type RawFaceDescriptor,
   type SketchConstraint,
   type SketchEntity,
 } from '../src/index.js';
@@ -458,5 +464,72 @@ describe('M3.1a Persistent Topological Naming (EvolutionData.*Indexed)', () => {
       session.dispose(false);
     }
     expect(kernel.getActiveShapeCount()).toBe(0);
+  });
+
+  it('assigns deterministic fallback tags for 1 untagged and 2+ untagged faces across all 4 topology builders (Defect #1 regression)', () => {
+    const faces: readonly RawFaceDescriptor[] = [
+      { faceIndex: 0, surfaceKind: 'plane', normal: [0, 0, 1], centroid: [0, 0, 0], area: 10 },
+      { faceIndex: 1, surfaceKind: 'plane', normal: [0, 0, -1], centroid: [1, 0, 0], area: 10 },
+      { faceIndex: 2, surfaceKind: 'plane', normal: [1, 0, 0], centroid: [2, 0, 0], area: 10 },
+    ];
+    const makeEmptyEvo = (faceCount: number): BRepEvolution => ({
+      resultFaceCount: faceCount,
+      resultEdgeCount: 0,
+      modifiedIndexed: [],
+      generatedIndexed: [],
+      deletedIndexed: [],
+      edgeModifiedIndexed: [],
+      edgeGeneratedIndexed: [],
+      edgeDeletedIndexed: [],
+      firstShapeIndexed: [],
+      lastShapeIndexed: [],
+      spineGeneratedIndexed: [],
+    });
+
+    const singleFace = faces.slice(0, 1);
+    const singleEvo = makeEmptyEvo(1);
+    const multiFaces = faces;
+    const multiEvo = makeEmptyEvo(3);
+
+    // 1. buildSweepTopologyTags
+    const sweep1 = buildSweepTopologyTags('ext1', 'sk1', [], singleEvo, singleFace, []);
+    expect(sweep1.faceTags).toEqual(['ext1:sweepFace:0']);
+    const sweep3 = buildSweepTopologyTags('ext1', 'sk1', [], multiEvo, multiFaces, []);
+    expect(sweep3.faceTags).toEqual(['ext1:sweepFace:0', 'ext1:sweepFace:1', 'ext1:sweepFace:2']);
+
+    // 2. buildLoftTopologyTags
+    const loft1 = buildLoftTopologyTags('loft1', 2, singleEvo, singleFace, []);
+    expect(loft1.faceTags).toEqual(['loft1:loftFace:0']);
+    const loft3 = buildLoftTopologyTags('loft1', 2, multiEvo, multiFaces, []);
+    expect(loft3.faceTags).toEqual(['loft1:loftFace:0', 'loft1:loftFace:1', 'loft1:loftFace:2']);
+
+    // 3. buildPathSweepTopologyTags
+    const pathSweep1 = buildPathSweepTopologyTags('ps1', [], singleEvo, singleFace, []);
+    expect(pathSweep1.faceTags).toEqual(['ps1:sweepFace:0']);
+    const pathSweep3 = buildPathSweepTopologyTags('ps1', [], multiEvo, multiFaces, []);
+    expect(pathSweep3.faceTags).toEqual(['ps1:sweepFace:0', 'ps1:sweepFace:1', 'ps1:sweepFace:2']);
+
+    // 4. propagateTopologyTags
+    const prop1 = propagateTopologyTags('op1', 'shell', [], singleEvo, singleFace, []);
+    expect(prop1.faceTags).toEqual(['op1:shell:face:0']);
+    const prop3 = propagateTopologyTags('op1', 'shell', [], multiEvo, multiFaces, []);
+    expect(prop3.faceTags).toEqual(['op1:shell:face:0', 'op1:shell:face:1', 'op1:shell:face:2']);
+
+    // Guard against sparse-array regression (`undefined` or `'undefined#split*'`)
+    for (const tags of [
+      sweep1.faceTags,
+      sweep3.faceTags,
+      loft1.faceTags,
+      loft3.faceTags,
+      pathSweep1.faceTags,
+      pathSweep3.faceTags,
+      prop1.faceTags,
+      prop3.faceTags,
+    ]) {
+      for (const tag of tags) {
+        expect(typeof tag).toBe('string');
+        expect(tag).not.toContain('undefined');
+      }
+    }
   });
 });
