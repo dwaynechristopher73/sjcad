@@ -1,6 +1,7 @@
 import type { PrecisionProfile } from '../../precision/precision-profile.js';
 import type {
-  SketchConstraint,
+  ExtendedSketchConstraint,
+  ExtendedSketchEntity,
   SketchConstraintId,
   SketchEntity,
   SketchPointId,
@@ -25,7 +26,7 @@ export interface SketchSolveOptions {
   readonly dragTarget?: SketchDragTarget | undefined;
 }
 
-export interface SketchSolveResult {
+export interface SketchSolveResult<TEntity extends ExtendedSketchEntity = SketchEntity> {
   readonly status: SketchSolveStatus;
   readonly converged: boolean;
   /** Remaining degrees of freedom across all connected components (n - rank). */
@@ -40,7 +41,7 @@ export interface SketchSolveResult {
   readonly maxResidual: number;
   readonly iterations: number;
   /** Solved entities (same order/IDs as input, with updated coordinates and radii). */
-  readonly entities: readonly SketchEntity[];
+  readonly entities: readonly TEntity[];
   /** Constraint IDs identified as linearly dependent (status === 'over_constrained_redundant'). */
   readonly redundantConstraintIds: readonly SketchConstraintId[];
   /** Constraint IDs in the minimal conflicting set (status === 'over_constrained_conflicting'). */
@@ -53,9 +54,9 @@ export interface SketchSolveResult {
 
 /** Swappable headless 2D constraint solver port (default: pure-TS Dogleg/LM). */
 export interface SketchSolver {
-  solve(
-    entities: readonly SketchEntity[],
-    constraints: readonly SketchConstraint[],
+  solve<TEntity extends ExtendedSketchEntity = SketchEntity>(
+    entities: readonly TEntity[],
+    constraints: readonly ExtendedSketchConstraint[],
     options: SketchSolveOptions,
-  ): SketchSolveResult;
+  ): SketchSolveResult<TEntity>;
 }
