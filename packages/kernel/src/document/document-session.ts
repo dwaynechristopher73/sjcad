@@ -123,12 +123,17 @@ export interface DocumentSessionOptions {
   readonly tessellationOptions?: TessellationOptions | undefined;
 }
 
+type TopologyResolver = () => TopologyTagTable;
+
 interface CachedBody {
   readonly signature: string;
   readonly shapeId: ShapeId;
   readonly volume: number;
   readonly boundingBox: BoundingBox;
-  readonly topology: TopologyTagTable;
+  topology: TopologyTagTable | null;
+  readonly resolveTopology: TopologyResolver;
+  cachedMeshKey: string | null;
+  cachedMesh: TessellatedMeshWithFaces | null;
 }
 
 interface CachedSketch {
@@ -150,7 +155,27 @@ interface CachedDatumAxis {
 
 interface BuiltSolidResult {
   readonly shapeId: ShapeId;
-  readonly topology: TopologyTagTable;
+  readonly resolveTopology: TopologyResolver;
+}
+
+function cloneMeshWithFaces(mesh: TessellatedMeshWithFaces): TessellatedMeshWithFaces {
+  const positions = new Float32Array(mesh.positions.length);
+  positions.set(mesh.positions);
+  const normals = new Float32Array(mesh.normals.length);
+  normals.set(mesh.normals);
+  const indices = new Uint32Array(mesh.indices.length);
+  indices.set(mesh.indices);
+  const faceGroups = new Int32Array(mesh.faceGroups.length);
+  faceGroups.set(mesh.faceGroups);
+  return {
+    positions,
+    normals,
+    indices,
+    vertexCount: mesh.vertexCount,
+    triangleCount: mesh.triangleCount,
+    faceGroups,
+    faceCount: mesh.faceCount,
+  };
 }
 
 function normalizeUnitVec3(label: string, v: Vec3): Vec3 {
@@ -807,25 +832,66 @@ export class DocumentSession {
     }
   }
 
+  #getBodyTopology(cached: CachedBody): TopologyTagTable {
+    if (cached.topology === null) {
+      cached.topology = cached.resolveTopology();
+    }
+    return cached.topology;
+  }
+
+  #getBodyMesh(cached: CachedBody, options: TessellationOptions): TessellatedMeshWithFaces {
+    const key = `${String(options.linearDeflection ?? '')}|${String(options.angularDeflection ?? '')}`;
+    if (cached.cachedMesh === null || cached.cachedMeshKey !== key) {
+      cached.cachedMesh = this.#kernel.tessellateWithFaces(cached.shapeId, options);
+      cached.cachedMeshKey = key;
+    }
+    return cloneMeshWithFaces(cached.cachedMesh);
+  }
+
+  #createCachedBody(
+    signature: string,
+    shapeId: ShapeId,
+    volume: number,
+    boundingBox: BoundingBox,
+    resolveTopology: TopologyResolver,
+  ): CachedBody {
+    return {
+      signature,
+      shapeId,
+      volume,
+      boundingBox,
+      topology: null,
+      resolveTopology,
+      cachedMeshKey: null,
+      cachedMesh: null,
+    };
+  }
+
   #applyBooleanOperationWithTopology(
     featureId: FeatureId,
     operation: BooleanOperationKind,
     toolSolids: readonly ShapeId[],
-    toolTopologies: readonly TopologyTagTable[],
+    toolTopologyResolvers: readonly TopologyResolver[],
     targetFeatureIds: readonly FeatureId[],
     profile: PrecisionProfile,
     tempShapeIds: ShapeId[],
   ): BuiltSolidResult {
     if (operation === 'new') {
       if (toolSolids.length === 1) {
-        return { shapeId: toolSolids[0]!, topology: toolTopologies[0]! };
+        return { shapeId: toolSolids[0]!, resolveTopology: toolTopologyResolvers[0]! };
       }
+      // Resolve tool topologies eagerly before temp tool handles are released in caller finally.
+      const resolvedToolTopologies = toolTopologyResolvers.map((resolve) => resolve());
       const compound = this.#kernel.makeCompound(toolSolids);
       tempShapeIds.push(compound);
-      const faces = this.#kernel.getFaceDescriptors(compound);
-      const edges = this.#kernel.getEdgeDescriptors(compound);
-      const topology = mergeTopologyTagTables(toolTopologies, faces, edges, featureId);
-      return { shapeId: compound, topology };
+      return {
+        shapeId: compound,
+        resolveTopology: () => {
+          const faces = this.#kernel.getFaceDescriptors(compound);
+          const edges = this.#kernel.getEdgeDescriptors(compound);
+          return mergeTopologyTagTables(resolvedToolTopologies, faces, edges, featureId);
+        },
+      };
     }
 
     const targetShapeIds: ShapeId[] = [];
@@ -836,8 +902,11 @@ export class DocumentSession {
         throw new Error(`Boolean target feature "${tid}" does not resolve to an upstream solid`);
       }
       targetShapeIds.push(targetBody.shapeId);
-      targetTopologies.push(targetBody.topology);
+      targetTopologies.push(this.#getBodyTopology(targetBody));
     }
+
+    // Resolve temporary tool topologies before tempShapeIds releases them.
+    const resolvedToolTopologies = toolTopologyResolvers.map((resolve) => resolve());
 
     let baseShapeId: ShapeId;
     let baseTopology: TopologyTagTable;
@@ -863,17 +932,24 @@ export class DocumentSession {
     );
     tempShapeIds.push(res.shapeId);
 
-    const resultFaces = this.#kernel.getFaceDescriptors(res.shapeId);
-    const resultEdges = this.#kernel.getEdgeDescriptors(res.shapeId);
-    const topology = propagateTopologyTags(
-      featureId,
-      'boolean',
-      [baseTopology, ...toolTopologies],
-      res.evolution,
-      resultFaces,
-      resultEdges,
-    );
-    return { shapeId: res.shapeId, topology };
+    const parentTopologies: readonly TopologyTagTable[] = [baseTopology, ...resolvedToolTopologies];
+    const evolution = res.evolution;
+    const resultShapeId = res.shapeId;
+    return {
+      shapeId: resultShapeId,
+      resolveTopology: () => {
+        const resultFaces = this.#kernel.getFaceDescriptors(resultShapeId);
+        const resultEdges = this.#kernel.getEdgeDescriptors(resultShapeId);
+        return propagateTopologyTags(
+          featureId,
+          'boolean',
+          parentTopologies,
+          evolution,
+          resultFaces,
+          resultEdges,
+        );
+      },
+    };
   }
 
   #buildExtrudeShape(
@@ -946,7 +1022,7 @@ export class DocumentSession {
     let finalShapeId: ShapeId | undefined;
     try {
       const toolSolids: ShapeId[] = [];
-      const toolTopologies: TopologyTagTable[] = [];
+      const toolTopologyResolvers: TopologyResolver[] = [];
       const extrudeVec = scaleVec3(normal, extrudeDist);
       const activeFrame = offsetFrameAlongNormal(sketch.frame, startShift);
 
@@ -962,25 +1038,29 @@ export class DocumentSession {
         tempShapeIds.push(extruded.shapeId);
         toolSolids.push(extruded.shapeId);
 
-        const extFaces = this.#kernel.getFaceDescriptors(extruded.shapeId);
-        const extEdges = this.#kernel.getEdgeDescriptors(extruded.shapeId);
-        toolTopologies.push(
-          buildSweepTopologyTags(
+        const extShapeId = extruded.shapeId;
+        const extEvolution = extruded.evolution;
+        const edgeEntityIds = faceWithEdges.edgeEntityIds;
+        const sketchFeatureId = params.sketchFeatureId;
+        toolTopologyResolvers.push(() => {
+          const extFaces = this.#kernel.getFaceDescriptors(extShapeId);
+          const extEdges = this.#kernel.getEdgeDescriptors(extShapeId);
+          return buildSweepTopologyTags(
             featureId,
-            params.sketchFeatureId,
-            faceWithEdges.edgeEntityIds,
-            extruded.evolution,
+            sketchFeatureId,
+            edgeEntityIds,
+            extEvolution,
             extFaces,
             extEdges,
-          ),
-        );
+          );
+        });
       }
 
       const result = this.#applyBooleanOperationWithTopology(
         featureId,
         params.operation,
         toolSolids,
-        toolTopologies,
+        toolTopologyResolvers,
         targetIds,
         profile,
         tempShapeIds,
@@ -1051,7 +1131,7 @@ export class DocumentSession {
     let finalShapeId: ShapeId | undefined;
     try {
       const toolSolids: ShapeId[] = [];
-      const toolTopologies: TopologyTagTable[] = [];
+      const toolTopologyResolvers: TopologyResolver[] = [];
 
       for (const region of regions) {
         const faceWithEdges = this.#kernel.createPlanarFaceFromProfileWithEdges(
@@ -1086,25 +1166,29 @@ export class DocumentSession {
         tempShapeIds.push(revolved.shapeId);
         toolSolids.push(revolved.shapeId);
 
-        const revFaces = this.#kernel.getFaceDescriptors(revolved.shapeId);
-        const revEdges = this.#kernel.getEdgeDescriptors(revolved.shapeId);
-        toolTopologies.push(
-          buildSweepTopologyTags(
+        const revShapeId = revolved.shapeId;
+        const revEvolution = revolved.evolution;
+        const edgeEntityIds = faceWithEdges.edgeEntityIds;
+        const sketchFeatureId = params.sketchFeatureId;
+        toolTopologyResolvers.push(() => {
+          const revFaces = this.#kernel.getFaceDescriptors(revShapeId);
+          const revEdges = this.#kernel.getEdgeDescriptors(revShapeId);
+          return buildSweepTopologyTags(
             featureId,
-            params.sketchFeatureId,
-            faceWithEdges.edgeEntityIds,
-            revolved.evolution,
+            sketchFeatureId,
+            edgeEntityIds,
+            revEvolution,
             revFaces,
             revEdges,
-          ),
-        );
+          );
+        });
       }
 
       const result = this.#applyBooleanOperationWithTopology(
         featureId,
         params.operation,
         toolSolids,
-        toolTopologies,
+        toolTopologyResolvers,
         targetIds,
         profile,
         tempShapeIds,
@@ -1122,9 +1206,10 @@ export class DocumentSession {
     targetBody: CachedBody,
     profile: PrecisionProfile,
   ): BuiltSolidResult {
+    const targetTopology = this.#getBodyTopology(targetBody);
     const targetEdges = this.#kernel.getEdgeDescriptors(targetBody.shapeId);
     const specs: FilletEdgeSpec[] = params.edges.map((sel, idx) => {
-      const edgeIndex = resolveEdgeSelector(sel, targetEdges, targetBody.topology, featureId);
+      const edgeIndex = resolveEdgeSelector(sel, targetEdges, targetTopology, featureId);
       const radius = params.perEdgeRadii?.[idx] ?? params.radius;
       return { edgeIndex, radius };
     });
@@ -1135,7 +1220,7 @@ export class DocumentSession {
     } catch (error: unknown) {
       if (error instanceof TopologyOperationError) {
         const faultyEdgeTags = error.faultyEdgeIndices?.map(
-          (ei) => targetBody.topology.edgeTags[ei] ?? `edge:${String(ei)}`,
+          (ei) => targetTopology.edgeTags[ei] ?? `edge:${String(ei)}`,
         );
         throw new TopologyOperationError(error.code, error.message, {
           faultyEdgeIndices: error.faultyEdgeIndices,
@@ -1146,22 +1231,23 @@ export class DocumentSession {
       throw error;
     }
 
-    try {
-      const resultFaces = this.#kernel.getFaceDescriptors(res.shapeId);
-      const resultEdges = this.#kernel.getEdgeDescriptors(res.shapeId);
-      const topology = propagateTopologyTags(
-        featureId,
-        'fillet',
-        [targetBody.topology],
-        res.evolution,
-        resultFaces,
-        resultEdges,
-      );
-      return { shapeId: res.shapeId, topology };
-    } catch (error: unknown) {
-      this.#kernel.releaseShape(res.shapeId);
-      throw error;
-    }
+    const resultShapeId = res.shapeId;
+    const evolution = res.evolution;
+    return {
+      shapeId: resultShapeId,
+      resolveTopology: () => {
+        const resultFaces = this.#kernel.getFaceDescriptors(resultShapeId);
+        const resultEdges = this.#kernel.getEdgeDescriptors(resultShapeId);
+        return propagateTopologyTags(
+          featureId,
+          'fillet',
+          [targetTopology],
+          evolution,
+          resultFaces,
+          resultEdges,
+        );
+      },
+    };
   }
 
   #buildChamferShape(
@@ -1170,6 +1256,7 @@ export class DocumentSession {
     targetBody: CachedBody,
     profile: PrecisionProfile,
   ): BuiltSolidResult {
+    const targetTopology = this.#getBodyTopology(targetBody);
     const targetEdges = this.#kernel.getEdgeDescriptors(targetBody.shapeId);
     const targetFaces =
       params.mode.kind !== 'symmetric' && params.mode.referenceFace !== undefined
@@ -1180,11 +1267,11 @@ export class DocumentSession {
       params.mode.kind !== 'symmetric' &&
       params.mode.referenceFace !== undefined &&
       targetFaces !== undefined
-        ? resolveFaceSelector(params.mode.referenceFace, targetFaces, targetBody.topology, featureId)
+        ? resolveFaceSelector(params.mode.referenceFace, targetFaces, targetTopology, featureId)
         : undefined;
 
     const specs: ChamferEdgeSpec[] = params.edges.map((sel) => {
-      const edgeIndex = resolveEdgeSelector(sel, targetEdges, targetBody.topology, featureId);
+      const edgeIndex = resolveEdgeSelector(sel, targetEdges, targetTopology, featureId);
       switch (params.mode.kind) {
         case 'symmetric':
           return { kind: 'symmetric', edgeIndex, distance: params.mode.distance };
@@ -1213,7 +1300,7 @@ export class DocumentSession {
     } catch (error: unknown) {
       if (error instanceof TopologyOperationError) {
         const faultyEdgeTags = error.faultyEdgeIndices?.map(
-          (ei) => targetBody.topology.edgeTags[ei] ?? `edge:${String(ei)}`,
+          (ei) => targetTopology.edgeTags[ei] ?? `edge:${String(ei)}`,
         );
         throw new TopologyOperationError(error.code, error.message, {
           faultyEdgeIndices: error.faultyEdgeIndices,
@@ -1224,22 +1311,23 @@ export class DocumentSession {
       throw error;
     }
 
-    try {
-      const resultFaces = this.#kernel.getFaceDescriptors(res.shapeId);
-      const resultEdges = this.#kernel.getEdgeDescriptors(res.shapeId);
-      const topology = propagateTopologyTags(
-        featureId,
-        'chamfer',
-        [targetBody.topology],
-        res.evolution,
-        resultFaces,
-        resultEdges,
-      );
-      return { shapeId: res.shapeId, topology };
-    } catch (error: unknown) {
-      this.#kernel.releaseShape(res.shapeId);
-      throw error;
-    }
+    const resultShapeId = res.shapeId;
+    const evolution = res.evolution;
+    return {
+      shapeId: resultShapeId,
+      resolveTopology: () => {
+        const resultFaces = this.#kernel.getFaceDescriptors(resultShapeId);
+        const resultEdges = this.#kernel.getEdgeDescriptors(resultShapeId);
+        return propagateTopologyTags(
+          featureId,
+          'chamfer',
+          [targetTopology],
+          evolution,
+          resultFaces,
+          resultEdges,
+        );
+      },
+    };
   }
 
   #buildShellShape(
@@ -1248,9 +1336,10 @@ export class DocumentSession {
     targetBody: CachedBody,
     profile: PrecisionProfile,
   ): BuiltSolidResult {
+    const targetTopology = this.#getBodyTopology(targetBody);
     const targetFaces = this.#kernel.getFaceDescriptors(targetBody.shapeId);
     const removeFaceIndices = params.facesToRemove.map((sel) =>
-      resolveFaceSelector(sel, targetFaces, targetBody.topology, featureId),
+      resolveFaceSelector(sel, targetFaces, targetTopology, featureId),
     );
 
     const res = this.#kernel.shellShape(targetBody.shapeId, removeFaceIndices, params.thickness, {
@@ -1261,22 +1350,23 @@ export class DocumentSession {
       simplifyAngularToleranceRad: profile.booleanSimplifyAngularTolRad,
     });
 
-    try {
-      const resultFaces = this.#kernel.getFaceDescriptors(res.shapeId);
-      const resultEdges = this.#kernel.getEdgeDescriptors(res.shapeId);
-      const topology = propagateTopologyTags(
-        featureId,
-        'shell',
-        [targetBody.topology],
-        res.evolution,
-        resultFaces,
-        resultEdges,
-      );
-      return { shapeId: res.shapeId, topology };
-    } catch (error: unknown) {
-      this.#kernel.releaseShape(res.shapeId);
-      throw error;
-    }
+    const resultShapeId = res.shapeId;
+    const evolution = res.evolution;
+    return {
+      shapeId: resultShapeId,
+      resolveTopology: () => {
+        const resultFaces = this.#kernel.getFaceDescriptors(resultShapeId);
+        const resultEdges = this.#kernel.getEdgeDescriptors(resultShapeId);
+        return propagateTopologyTags(
+          featureId,
+          'shell',
+          [targetTopology],
+          evolution,
+          resultFaces,
+          resultEdges,
+        );
+      },
+    };
   }
 
   #buildBooleanShape(
@@ -1286,6 +1376,10 @@ export class DocumentSession {
     toolBodies: readonly CachedBody[],
     profile: PrecisionProfile,
   ): BuiltSolidResult {
+    const parentTopologies: readonly TopologyTagTable[] = [
+      this.#getBodyTopology(baseBody),
+      ...toolBodies.map((b) => this.#getBodyTopology(b)),
+    ];
     const res = this.#kernel.booleanOpWithHistory(
       params.operation,
       baseBody.shapeId,
@@ -1296,22 +1390,23 @@ export class DocumentSession {
       },
     );
 
-    try {
-      const resultFaces = this.#kernel.getFaceDescriptors(res.shapeId);
-      const resultEdges = this.#kernel.getEdgeDescriptors(res.shapeId);
-      const topology = propagateTopologyTags(
-        featureId,
-        'boolean',
-        [baseBody.topology, ...toolBodies.map((b) => b.topology)],
-        res.evolution,
-        resultFaces,
-        resultEdges,
-      );
-      return { shapeId: res.shapeId, topology };
-    } catch (error: unknown) {
-      this.#kernel.releaseShape(res.shapeId);
-      throw error;
-    }
+    const resultShapeId = res.shapeId;
+    const evolution = res.evolution;
+    return {
+      shapeId: resultShapeId,
+      resolveTopology: () => {
+        const resultFaces = this.#kernel.getFaceDescriptors(resultShapeId);
+        const resultEdges = this.#kernel.getEdgeDescriptors(resultShapeId);
+        return propagateTopologyTags(
+          featureId,
+          'boolean',
+          parentTopologies,
+          evolution,
+          resultFaces,
+          resultEdges,
+        );
+      },
+    };
   }
 
   #resolvePlaneRef(
@@ -1353,7 +1448,7 @@ export class DocumentSession {
       const resolvedFaceIndex = resolveFaceSelector(
         planeRef.face,
         sourceFaces,
-        sourceBody.topology,
+        this.#getBodyTopology(sourceBody),
         featureId,
       );
       const planarFaces = this.#kernel.getPlanarFaces(sourceBody.shapeId);
@@ -1431,7 +1526,12 @@ export class DocumentSession {
           );
         }
         const sourceEdges = this.#kernel.getEdgeDescriptors(sourceBody.shapeId);
-        const edgeIndex = resolveEdgeSelector(def.edge, sourceEdges, sourceBody.topology, featureId);
+        const edgeIndex = resolveEdgeSelector(
+          def.edge,
+          sourceEdges,
+          this.#getBodyTopology(sourceBody),
+          featureId,
+        );
         const ptTan = this.#kernel.evaluateEdgePointAndTangent(
           sourceBody.shapeId,
           edgeIndex,
@@ -1472,7 +1572,12 @@ export class DocumentSession {
           );
         }
         const sourceFaces = this.#kernel.getFaceDescriptors(sourceBody.shapeId);
-        const faceIndex = resolveFaceSelector(def.face, sourceFaces, sourceBody.topology, featureId);
+        const faceIndex = resolveFaceSelector(
+          def.face,
+          sourceFaces,
+          this.#getBodyTopology(sourceBody),
+          featureId,
+        );
         const axisInfo = this.#kernel.getFaceSurfaceAxis(sourceBody.shapeId, faceIndex);
         const axis: DatumAxisFrame = {
           origin: axisInfo.origin,
@@ -1499,6 +1604,7 @@ export class DocumentSession {
     planeFrame: SketchPlaneFrame,
     profile: PrecisionProfile,
   ): BuiltSolidResult {
+    const targetTopology = this.#getBodyTopology(targetBody);
     const tempShapeIds: ShapeId[] = [];
     let finalShapeId: ShapeId | undefined;
     try {
@@ -1509,18 +1615,23 @@ export class DocumentSession {
       );
       tempShapeIds.push(mirrored.shapeId);
 
-      const mirrorFaces = this.#kernel.getFaceDescriptors(mirrored.shapeId);
-      const mirrorEdges = this.#kernel.getEdgeDescriptors(mirrored.shapeId);
-      const mirrorTopology = propagateTopologyTags(
-        featureId,
-        'mirror',
-        [targetBody.topology],
-        mirrored.evolution,
-        mirrorFaces,
-        mirrorEdges,
-      );
+      const mirroredShapeId = mirrored.shapeId;
+      const mirrorEvolution = mirrored.evolution;
+      const resolveMirrorTopology: TopologyResolver = () => {
+        const mirrorFaces = this.#kernel.getFaceDescriptors(mirroredShapeId);
+        const mirrorEdges = this.#kernel.getEdgeDescriptors(mirroredShapeId);
+        return propagateTopologyTags(
+          featureId,
+          'mirror',
+          [targetTopology],
+          mirrorEvolution,
+          mirrorFaces,
+          mirrorEdges,
+        );
+      };
 
       if (params.operation === 'join') {
+        const mirrorTopology = resolveMirrorTopology();
         const fused = this.#kernel.booleanOpWithHistory(
           'union',
           targetBody.shapeId,
@@ -1531,22 +1642,28 @@ export class DocumentSession {
           },
         );
         tempShapeIds.push(fused.shapeId);
-        const resultFaces = this.#kernel.getFaceDescriptors(fused.shapeId);
-        const resultEdges = this.#kernel.getEdgeDescriptors(fused.shapeId);
-        const topology = propagateTopologyTags(
-          featureId,
-          'boolean',
-          [targetBody.topology, mirrorTopology],
-          fused.evolution,
-          resultFaces,
-          resultEdges,
-        );
         finalShapeId = fused.shapeId;
-        return { shapeId: fused.shapeId, topology };
+        const fusedShapeId = fused.shapeId;
+        const fusedEvolution = fused.evolution;
+        return {
+          shapeId: fusedShapeId,
+          resolveTopology: () => {
+            const resultFaces = this.#kernel.getFaceDescriptors(fusedShapeId);
+            const resultEdges = this.#kernel.getEdgeDescriptors(fusedShapeId);
+            return propagateTopologyTags(
+              featureId,
+              'boolean',
+              [targetTopology, mirrorTopology],
+              fusedEvolution,
+              resultFaces,
+              resultEdges,
+            );
+          },
+        };
       }
 
       finalShapeId = mirrored.shapeId;
-      return { shapeId: mirrored.shapeId, topology: mirrorTopology };
+      return { shapeId: mirroredShapeId, resolveTopology: resolveMirrorTopology };
     } finally {
       this.#releaseTempShapes(tempShapeIds, finalShapeId);
     }
@@ -1582,6 +1699,7 @@ export class DocumentSession {
       }
     }
 
+    const seedTopology = this.#getBodyTopology(targetBody);
     const includeSeed = params.includeSeed !== false;
     const instanceCount = (includeSeed ? 1 : 0) + offsets.length;
     const res = this.#kernel.linearPatternShape(
@@ -1595,22 +1713,23 @@ export class DocumentSession {
       },
     );
 
-    try {
-      const resultFaces = this.#kernel.getFaceDescriptors(res.shapeId);
-      const resultEdges = this.#kernel.getEdgeDescriptors(res.shapeId);
-      const topology = buildPatternTopologyTags(
-        featureId,
-        targetBody.topology,
-        instanceCount,
-        resultFaces,
-        resultEdges,
-        params.mode === 'fuse' && instanceCount > 1 ? res.evolution : undefined,
-      );
-      return { shapeId: res.shapeId, topology };
-    } catch (error: unknown) {
-      this.#kernel.releaseShape(res.shapeId);
-      throw error;
-    }
+    const resultShapeId = res.shapeId;
+    const fusedEvolution = params.mode === 'fuse' && instanceCount > 1 ? res.evolution : undefined;
+    return {
+      shapeId: resultShapeId,
+      resolveTopology: () => {
+        const resultFaces = this.#kernel.getFaceDescriptors(resultShapeId);
+        const resultEdges = this.#kernel.getEdgeDescriptors(resultShapeId);
+        return buildPatternTopologyTags(
+          featureId,
+          seedTopology,
+          instanceCount,
+          resultFaces,
+          resultEdges,
+          fusedEvolution,
+        );
+      },
+    };
   }
 
   #buildCircularPatternShape(
@@ -1636,6 +1755,7 @@ export class DocumentSession {
       }
     }
 
+    const seedTopology = this.#getBodyTopology(targetBody);
     const includeSeed = params.includeSeed !== false;
     const instanceCount = (includeSeed ? 1 : 0) + anglesRad.length;
     const res = this.#kernel.circularPatternShape(
@@ -1651,22 +1771,23 @@ export class DocumentSession {
       },
     );
 
-    try {
-      const resultFaces = this.#kernel.getFaceDescriptors(res.shapeId);
-      const resultEdges = this.#kernel.getEdgeDescriptors(res.shapeId);
-      const topology = buildPatternTopologyTags(
-        featureId,
-        targetBody.topology,
-        instanceCount,
-        resultFaces,
-        resultEdges,
-        params.mode === 'fuse' && instanceCount > 1 ? res.evolution : undefined,
-      );
-      return { shapeId: res.shapeId, topology };
-    } catch (error: unknown) {
-      this.#kernel.releaseShape(res.shapeId);
-      throw error;
-    }
+    const resultShapeId = res.shapeId;
+    const fusedEvolution = params.mode === 'fuse' && instanceCount > 1 ? res.evolution : undefined;
+    return {
+      shapeId: resultShapeId,
+      resolveTopology: () => {
+        const resultFaces = this.#kernel.getFaceDescriptors(resultShapeId);
+        const resultEdges = this.#kernel.getEdgeDescriptors(resultShapeId);
+        return buildPatternTopologyTags(
+          featureId,
+          seedTopology,
+          instanceCount,
+          resultFaces,
+          resultEdges,
+          fusedEvolution,
+        );
+      },
+    };
   }
 
   #buildLoftShape(
@@ -1702,21 +1823,26 @@ export class DocumentSession {
       });
       tempShapeIds.push(lofted.shapeId);
 
-      const loftFaces = this.#kernel.getFaceDescriptors(lofted.shapeId);
-      const loftEdges = this.#kernel.getEdgeDescriptors(lofted.shapeId);
-      const loftTopology = buildLoftTopologyTags(
-        featureId,
-        sectionInputs.length,
-        lofted.evolution,
-        loftFaces,
-        loftEdges,
-      );
+      const loftedShapeId = lofted.shapeId;
+      const loftEvolution = lofted.evolution;
+      const sectionCount = sectionInputs.length;
+      const resolveLoftTopology: TopologyResolver = () => {
+        const loftFaces = this.#kernel.getFaceDescriptors(loftedShapeId);
+        const loftEdges = this.#kernel.getEdgeDescriptors(loftedShapeId);
+        return buildLoftTopologyTags(
+          featureId,
+          sectionCount,
+          loftEvolution,
+          loftFaces,
+          loftEdges,
+        );
+      };
 
       const result = this.#applyBooleanOperationWithTopology(
         featureId,
         params.operation ?? 'new',
         [lofted.shapeId],
-        [loftTopology],
+        [resolveLoftTopology],
         params.targetFeatureIds ?? [],
         profile,
         tempShapeIds,
@@ -1768,8 +1894,9 @@ export class DocumentSession {
         );
       }
       const sourceEdges = this.#kernel.getEdgeDescriptors(sourceBody.shapeId);
+      const sourceTopology = this.#getBodyTopology(sourceBody);
       const edgeIndices = params.spine.edges.map((sel) =>
-        resolveEdgeSelector(sel, sourceEdges, sourceBody.topology, featureId),
+        resolveEdgeSelector(sel, sourceEdges, sourceTopology, featureId),
       );
       spineSpec = {
         kind: 'solidEdges',
@@ -1796,21 +1923,26 @@ export class DocumentSession {
       });
       tempShapeIds.push(swept.shapeId);
 
-      const sweepFaces = this.#kernel.getFaceDescriptors(swept.shapeId);
-      const sweepEdges = this.#kernel.getEdgeDescriptors(swept.shapeId);
-      const sweepTopology = buildPathSweepTopologyTags(
-        featureId,
-        swept.profileEdgeEntityIds,
-        swept.evolution,
-        sweepFaces,
-        sweepEdges,
-      );
+      const sweptShapeId = swept.shapeId;
+      const sweptEvolution = swept.evolution;
+      const profileEdgeEntityIds = swept.profileEdgeEntityIds;
+      const resolveSweepTopology: TopologyResolver = () => {
+        const sweepFaces = this.#kernel.getFaceDescriptors(sweptShapeId);
+        const sweepEdges = this.#kernel.getEdgeDescriptors(sweptShapeId);
+        return buildPathSweepTopologyTags(
+          featureId,
+          profileEdgeEntityIds,
+          sweptEvolution,
+          sweepFaces,
+          sweepEdges,
+        );
+      };
 
       const result = this.#applyBooleanOperationWithTopology(
         featureId,
         params.operation ?? 'new',
         [swept.shapeId],
-        [sweepTopology],
+        [resolveSweepTopology],
         params.targetFeatureIds ?? [],
         profile,
         tempShapeIds,
@@ -1912,10 +2044,16 @@ export class DocumentSession {
         try {
           const volume = this.#kernel.getVolume(shapeId);
           const boundingBox = this.#kernel.getBoundingBox(shapeId);
-          const faces = this.#kernel.getFaceDescriptors(shapeId);
-          const edges = this.#kernel.getEdgeDescriptors(shapeId);
-          const topology = buildPrimitiveTopologyTags(feature.id, feature.kind, faces, edges);
-          this.#bodyCache.set(feature.id, { signature, shapeId, volume, boundingBox, topology });
+          const featureId = feature.id;
+          const primitiveKind = feature.kind;
+          this.#bodyCache.set(
+            feature.id,
+            this.#createCachedBody(signature, shapeId, volume, boundingBox, () => {
+              const faces = this.#kernel.getFaceDescriptors(shapeId);
+              const edges = this.#kernel.getEdgeDescriptors(shapeId);
+              return buildPrimitiveTopologyTags(featureId, primitiveKind, faces, edges);
+            }),
+          );
         } catch (error: unknown) {
           this.#kernel.releaseShape(shapeId);
           throw error;
@@ -2032,13 +2170,16 @@ export class DocumentSession {
         try {
           const volume = this.#kernel.getVolume(built.shapeId);
           const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(feature.id, {
-            signature,
-            shapeId: built.shapeId,
-            volume,
-            boundingBox,
-            topology: built.topology,
-          });
+          this.#bodyCache.set(
+            feature.id,
+            this.#createCachedBody(
+              signature,
+              built.shapeId,
+              volume,
+              boundingBox,
+              built.resolveTopology,
+            ),
+          );
         } catch (error: unknown) {
           this.#kernel.releaseShape(built.shapeId);
           throw error;
@@ -2079,13 +2220,16 @@ export class DocumentSession {
         try {
           const volume = this.#kernel.getVolume(built.shapeId);
           const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(feature.id, {
-            signature,
-            shapeId: built.shapeId,
-            volume,
-            boundingBox,
-            topology: built.topology,
-          });
+          this.#bodyCache.set(
+            feature.id,
+            this.#createCachedBody(
+              signature,
+              built.shapeId,
+              volume,
+              boundingBox,
+              built.resolveTopology,
+            ),
+          );
         } catch (error: unknown) {
           this.#kernel.releaseShape(built.shapeId);
           throw error;
@@ -2144,13 +2288,16 @@ export class DocumentSession {
         try {
           const volume = this.#kernel.getVolume(built.shapeId);
           const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(feature.id, {
-            signature,
-            shapeId: built.shapeId,
-            volume,
-            boundingBox,
-            topology: built.topology,
-          });
+          this.#bodyCache.set(
+            feature.id,
+            this.#createCachedBody(
+              signature,
+              built.shapeId,
+              volume,
+              boundingBox,
+              built.resolveTopology,
+            ),
+          );
         } catch (error: unknown) {
           this.#kernel.releaseShape(built.shapeId);
           throw error;
@@ -2198,13 +2345,16 @@ export class DocumentSession {
         try {
           const volume = this.#kernel.getVolume(built.shapeId);
           const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(feature.id, {
-            signature,
-            shapeId: built.shapeId,
-            volume,
-            boundingBox,
-            topology: built.topology,
-          });
+          this.#bodyCache.set(
+            feature.id,
+            this.#createCachedBody(
+              signature,
+              built.shapeId,
+              volume,
+              boundingBox,
+              built.resolveTopology,
+            ),
+          );
         } catch (error: unknown) {
           this.#kernel.releaseShape(built.shapeId);
           throw error;
@@ -2241,13 +2391,16 @@ export class DocumentSession {
         try {
           const volume = this.#kernel.getVolume(built.shapeId);
           const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(feature.id, {
-            signature,
-            shapeId: built.shapeId,
-            volume,
-            boundingBox,
-            topology: built.topology,
-          });
+          this.#bodyCache.set(
+            feature.id,
+            this.#createCachedBody(
+              signature,
+              built.shapeId,
+              volume,
+              boundingBox,
+              built.resolveTopology,
+            ),
+          );
         } catch (error: unknown) {
           this.#kernel.releaseShape(built.shapeId);
           throw error;
@@ -2295,13 +2448,16 @@ export class DocumentSession {
         try {
           const volume = this.#kernel.getVolume(built.shapeId);
           const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(feature.id, {
-            signature,
-            shapeId: built.shapeId,
-            volume,
-            boundingBox,
-            topology: built.topology,
-          });
+          this.#bodyCache.set(
+            feature.id,
+            this.#createCachedBody(
+              signature,
+              built.shapeId,
+              volume,
+              boundingBox,
+              built.resolveTopology,
+            ),
+          );
         } catch (error: unknown) {
           this.#kernel.releaseShape(built.shapeId);
           throw error;
@@ -2353,13 +2509,16 @@ export class DocumentSession {
         try {
           const volume = this.#kernel.getVolume(built.shapeId);
           const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(feature.id, {
-            signature,
-            shapeId: built.shapeId,
-            volume,
-            boundingBox,
-            topology: built.topology,
-          });
+          this.#bodyCache.set(
+            feature.id,
+            this.#createCachedBody(
+              signature,
+              built.shapeId,
+              volume,
+              boundingBox,
+              built.resolveTopology,
+            ),
+          );
         } catch (error: unknown) {
           this.#kernel.releaseShape(built.shapeId);
           throw error;
@@ -2429,13 +2588,16 @@ export class DocumentSession {
       try {
         const volume = this.#kernel.getVolume(built.shapeId);
         const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-        this.#bodyCache.set(feature.id, {
-          signature,
-          shapeId: built.shapeId,
-          volume,
-          boundingBox,
-          topology: built.topology,
-        });
+        this.#bodyCache.set(
+          feature.id,
+          this.#createCachedBody(
+            signature,
+            built.shapeId,
+            volume,
+            boundingBox,
+            built.resolveTopology,
+          ),
+        );
       } catch (error: unknown) {
         this.#kernel.releaseShape(built.shapeId);
         throw error;
@@ -2637,9 +2799,7 @@ export class DocumentSession {
 
         const isConsumed = this.#consumedTargets.has(cloned.id);
         const isActiveVisibleSolid = cloned.visible && !isConsumed;
-        mesh = isActiveVisibleSolid
-          ? this.#kernel.tessellateWithFaces(cached.shapeId, tessellationOptions)
-          : null;
+        mesh = isActiveVisibleSolid ? this.#getBodyMesh(cached, tessellationOptions) : null;
         vertexCount = mesh?.vertexCount ?? 0;
         triangleCount = mesh?.triangleCount ?? 0;
         volume = cached.volume;
@@ -3006,7 +3166,7 @@ export class DocumentSession {
       throw new Error(`Unknown solid feature id for face inspection: "${featureId}"`);
     }
     const rawFaces = this.#kernel.getFaceDescriptors(cached.shapeId);
-    return attachFaceTags(rawFaces, cached.topology);
+    return attachFaceTags(rawFaces, this.#getBodyTopology(cached));
   }
 
   /** Inspect all edges on a solid feature with persistent topological tags populated. */
@@ -3021,7 +3181,7 @@ export class DocumentSession {
       throw new Error(`Unknown solid feature id for edge inspection: "${featureId}"`);
     }
     const rawEdges = this.#kernel.getEdgeDescriptors(cached.shapeId, options);
-    return attachEdgeTags(rawEdges, cached.topology);
+    return attachEdgeTags(rawEdges, this.#getBodyTopology(cached));
   }
 
   /** Tessellate a solid feature with canonical normalized [triStart, triCount, faceIndex] faceGroups. */
@@ -3035,10 +3195,7 @@ export class DocumentSession {
     if (cached === undefined) {
       throw new Error(`Unknown solid feature id for face-grouped tessellation: "${featureId}"`);
     }
-    return this.#kernel.tessellateWithFaces(
-      cached.shapeId,
-      options ?? this.#resolveTessellationOptions(),
-    );
+    return this.#getBodyMesh(cached, options ?? this.#resolveTessellationOptions());
   }
 
   /** Apply a serializable document command, pushing the previous state onto the undo stack. */

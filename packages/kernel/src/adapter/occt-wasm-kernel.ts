@@ -501,6 +501,14 @@ function canonicalizeStepText(stepText: string): string {
 class OcctWasmBRepKernel implements BRepKernel {
   readonly #occt: OcctKernel;
   readonly #handles = new Map<ShapeId, ShapeHandle>();
+  readonly #edgeAdjacencyCache = new Map<
+    ShapeHandle,
+    {
+      readonly adjacentFaceIndices: readonly (readonly number[])[];
+      readonly isSeam: readonly boolean[];
+    }
+  >();
+  readonly #sphericalFaceCache = new Map<ShapeHandle, boolean>();
   #nextId = 1;
   #disposed = false;
 
@@ -734,6 +742,11 @@ class OcctWasmBRepKernel implements BRepKernel {
     readonly adjacentFaceIndices: readonly (readonly number[])[];
     readonly isSeam: readonly boolean[];
   } {
+    const cached = this.#edgeAdjacencyCache.get(handle);
+    if (cached !== undefined) {
+      return cached;
+    }
+
     const faceHashes = this.#occt.subShapeHashes(handle, 'face', FACE_HASH_UPPER_BOUND);
     const edgeHashes = this.#occt.subShapeHashes(handle, 'edge', FACE_HASH_UPPER_BOUND);
     const e2f = this.#occt.edgeToFaceMap(handle, FACE_HASH_UPPER_BOUND);
@@ -778,7 +791,9 @@ class OcctWasmBRepKernel implements BRepKernel {
       isSeam.push(faces.length === 1 && occ >= 2);
     }
 
-    return { adjacentFaceIndices, isSeam };
+    const result = { adjacentFaceIndices, isSeam };
+    this.#edgeAdjacencyCache.set(handle, result);
+    return result;
   }
 
   /**
@@ -3676,15 +3691,22 @@ class OcctWasmBRepKernel implements BRepKernel {
    * checkpoint/releaseSince frame so zero WASM sub-shape handles leak.
    */
   #hasSphericalFace(handle: ShapeHandle): boolean {
+    const cached = this.#sphericalFaceCache.get(handle);
+    if (cached !== undefined) {
+      return cached;
+    }
     const mark = this.#occt.checkpoint();
     try {
       const faces = this.#occt.getSubShapes(handle, 'face');
+      let found = false;
       for (const face of faces) {
         if (this.#occt.surfaceType(face) === 'sphere') {
-          return true;
+          found = true;
+          break;
         }
       }
-      return false;
+      this.#sphericalFaceCache.set(handle, found);
+      return found;
     } finally {
       this.#occt.releaseSince(mark);
     }
@@ -3863,6 +3885,8 @@ class OcctWasmBRepKernel implements BRepKernel {
       return;
     }
     this.#handles.delete(shapeId);
+    this.#edgeAdjacencyCache.delete(handle);
+    this.#sphericalFaceCache.delete(handle);
     this.#occt.release(handle);
   }
 
@@ -3886,6 +3910,8 @@ class OcctWasmBRepKernel implements BRepKernel {
     }
     this.#disposed = true;
     this.#handles.clear();
+    this.#edgeAdjacencyCache.clear();
+    this.#sphericalFaceCache.clear();
     this.#occt[Symbol.dispose]();
   }
 }
