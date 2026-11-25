@@ -1,0 +1,105 @@
+export {
+  CaxIfPostProcessError,
+  extractCaxIfValidationProperties,
+  injectCaxIfValidationProperties,
+  verifyCaxIfValidationConsistency,
+  type CaxIfConsistencyReport,
+  type CaxIfInjectionResult,
+  type CaxIfPostProcessErrorCode,
+  type CaxIfValidationPropertiesInput,
+  type ExtractedCaxIfValidationProperties,
+} from './cax-if-postprocessor.js';
+
+export {
+  CASTING_SHRINK_PRESETS,
+  getCastingShrinkPreset,
+  listCastingShrinkPresets,
+  RESIN_CHORD_TOLERANCE_RANGE_MM,
+  RESIN_PRINTER_CHORD_PRESETS,
+  resolveShrinkScale,
+  type CastingShrinkPreset,
+  type CastingShrinkPresetId,
+  type ResinPrinterChordPreset,
+  type ResinPrinterPresetId,
+  type ResolvedShrinkScale,
+  type ShrinkScaleAnchor,
+  type ShrinkScaleConfig,
+  type ShrinkScaleSource,
+} from './shrink-presets.js';
+
+export {
+  auditMeshWatertightness,
+  computeMeshCentroid,
+  weldAndScaleMesh,
+  weldedGeometryToTessellatedMesh,
+  type MeshWatertightnessReport,
+  type WatertightAuditOptions,
+  type WeldedMeshGeometry,
+} from './mesh-watertight.js';
+
+export {
+  exportStl,
+  parseBinaryStl,
+  StlExportError,
+  type StlExportOptions,
+  type StlExportResult,
+  type StlFormat,
+} from './stl-exporter.js';
+
+export {
+  computeCrc32,
+  createDeterministicZip,
+  decodeUtf8,
+  encodeUtf8,
+  readStoredZip,
+  type ZipEntryInput,
+  type ZipEntryOutput,
+} from './zip-writer.js';
+
+export {
+  exportThreeMf,
+  THREEMF_MODEL_CONTENT_TYPE,
+  ThreeMfExportError,
+  type ThreeMfExportOptions,
+  type ThreeMfExportResult,
+  type ThreeMfObjectInput,
+} from './threemf-exporter.js';
+
+export {
+  buildBridgeportDroTable,
+  createManufacturingSetupSheet,
+  renderSetupSheetMarkdown,
+  serializeSetupSheetJson,
+  SETUP_SHEET_SCHEMA_VERSION,
+  type DroHoleInput,
+  type DroHoleTableEntry,
+  type ManualKneeMillDroSection,
+  type ManufacturingSetupSheet,
+  type ManufacturingSetupSheetInput,
+  type SetupSheetDatum,
+  type SetupSheetMachineMode,
+  type SetupSheetOperation,
+  type SetupSheetRawStock,
+  type SetupSheetToleranceCallout,
+  type WorkCoordinateSystemCode,
+} from './setup-sheet.js';
+
+export {
+  auditStepSyntax,
+  compareShapeGeometryMetrics,
+  exportStepWithCaxIf,
+  importEditableStepBody,
+  measureShapeGeometry,
+  verifyStepRoundTripIdempotence,
+  type EditableStepImportResult,
+  type ShapeGeometryMetrics,
+  type StepCaxIfExportOptions,
+  type StepCaxIfExportResult,
+  type StepGeometryComparison,
+  type StepIdempotenceReport,
+  type StepSyntaxAuditResult,
+  type XcafExportNodeSpec,
+  type XcafStepExportConfig,
+  type XcafStepImportedNode,
+  type XcafStepImportResult,
+} from './step-roundtrip.js';
