@@ -137,6 +137,73 @@ export interface StepExportOptions {
   readonly schema?: StepSchema | undefined;
 }
 
+/** sRGB color tuple with components in [0, 1] for XCAF STEP styling. */
+export type XcafColor3 = readonly [number, number, number];
+
+/** Relative placement (mm translation, rad XYZ Euler rotation) for an XCAF child component. */
+export interface XcafLocation {
+  readonly tx?: number | undefined;
+  readonly ty?: number | undefined;
+  readonly tz?: number | undefined;
+  readonly rx?: number | undefined;
+  readonly ry?: number | undefined;
+  readonly rz?: number | undefined;
+}
+
+/** Optional named/colored face sub-shape override within an XCAF part node. */
+export interface XcafSubShapeFaceSpec {
+  readonly faceIndex: number;
+  readonly name?: string | undefined;
+  readonly color?: XcafColor3 | undefined;
+}
+
+/** Named body / assembly entry for XCAF STEP export. */
+export interface XcafExportNode {
+  readonly shapeId: ShapeId;
+  readonly name: string;
+  readonly color?: XcafColor3 | undefined;
+  readonly location?: XcafLocation | undefined;
+  readonly faceOverrides?: readonly XcafSubShapeFaceSpec[] | undefined;
+  readonly children?: readonly XcafExportNode[] | undefined;
+}
+
+/** Options for XCAF STEP export (defaults to mm units and AP242 schema). */
+export interface XcafStepExportOptions {
+  readonly schema?: StepSchema | undefined;
+}
+
+/** Row-major 3x4 affine placement matrix [r00,r01,r02,tx, r10,r11,r12,ty, r20,r21,r22,tz]. */
+export type AffineMatrix3x4 = readonly [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
+/** Imported XCAF node with optional caller-owned ShapeId and preserved metadata. */
+export interface XcafImportedNode {
+  readonly name: string;
+  readonly color: XcafColor3 | null;
+  readonly isAssembly: boolean;
+  readonly location: AffineMatrix3x4;
+  readonly shapeId: ShapeId | null;
+  readonly children: readonly XcafImportedNode[];
+}
+
+/** Result of XCAF STEP import; every ShapeId in `shapeIds` is caller-owned and must be released. */
+export interface XcafImportResult {
+  readonly roots: readonly XcafImportedNode[];
+  readonly shapeIds: readonly ShapeId[];
+}
+
 /** Output shape paired with its collision-free topological evolution record. */
 export interface ShapeWithEvolution {
   readonly shapeId: ShapeId;
@@ -417,6 +484,8 @@ export interface BRepKernel {
   tessellateWithFaces(shapeId: ShapeId, options?: TessellationOptions): TessellatedMeshWithFaces;
   exportStep(shapeId: ShapeId, options?: StepExportOptions): string;
   importStep(stepText: string): ShapeId;
+  exportXcafStep(nodes: readonly XcafExportNode[], options?: XcafStepExportOptions): string;
+  importXcafStep(stepText: string): XcafImportResult;
   releaseShape(shapeId: ShapeId): void;
   getActiveShapeCount(): number;
   getWasmShapeCount(): number;

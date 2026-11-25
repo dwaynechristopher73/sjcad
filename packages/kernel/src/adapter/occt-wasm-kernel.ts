@@ -9,12 +9,16 @@ import {
   TransitionMode,
   type BooleanOpOptions as OcctBooleanOpOptions,
   type ChamferDistance as OcctChamferDistance,
+  type Color3 as OcctColor3,
   type EvolutionData,
   type FilletRadius as OcctFilletRadius,
   type InitOptions,
+  type LabelTag as OcctLabelTag,
+  type Location as OcctLocation,
   type ShapeHandle,
   type SweepFullOptions,
   type Vec3 as OcctVec3,
+  type XCAFDocument,
 } from 'occt-wasm';
 import {
   validateBoxParams,
@@ -23,6 +27,7 @@ import {
   validateSphereParams,
   validateTorusParams,
   validateVec3,
+  type AffineMatrix3x4,
   type BooleanOpOptions,
   type BoundingBox,
   type BoxParams,
@@ -58,6 +63,12 @@ import {
   type TessellationOptions,
   type TorusParams,
   type Vec3,
+  type XcafColor3,
+  type XcafExportNode,
+  type XcafImportedNode,
+  type XcafImportResult,
+  type XcafLocation,
+  type XcafStepExportOptions,
 } from '../port/brep-kernel.js';
 import type {
   PlanarFaceSelector,
@@ -3937,6 +3948,273 @@ class OcctWasmBRepKernel implements BRepKernel {
     }
     const handle = this.#occt.importStep(stepText);
     return this.#registerHandle(handle);
+  }
+
+  #validateXcafColor(color: XcafColor3): OcctColor3 {
+    const [r, g, b] = color;
+    if (
+      !Number.isFinite(r) ||
+      !Number.isFinite(g) ||
+      !Number.isFinite(b) ||
+      r < 0 ||
+      r > 1 ||
+      g < 0 ||
+      g > 1 ||
+      b < 0 ||
+      b > 1
+    ) {
+      throw new RangeError(
+        `XCAF color components must be finite numbers in [0, 1], received [${String(r)}, ${String(g)}, ${String(b)}]`,
+      );
+    }
+    return [r, g, b];
+  }
+
+  #validateXcafLocation(location: XcafLocation): OcctLocation {
+    const fields: (keyof XcafLocation)[] = ['tx', 'ty', 'tz', 'rx', 'ry', 'rz'];
+    const result: OcctLocation = {};
+    for (const key of fields) {
+      const value = location[key];
+      if (value !== undefined) {
+        if (!Number.isFinite(value)) {
+          throw new RangeError(
+            `XCAF location field "${key}" must be finite, received ${String(value)}`,
+          );
+        }
+        result[key] = value;
+      }
+    }
+    return result;
+  }
+
+  #validateXcafNodes(nodes: readonly XcafExportNode[]): void {
+    for (const node of nodes) {
+      this.#resolveHandle(node.shapeId);
+      if (typeof node.name !== 'string' || node.name.trim().length === 0) {
+        throw new RangeError('XCAF export node requires a non-empty name');
+      }
+      if (node.color !== undefined) {
+        this.#validateXcafColor(node.color);
+      }
+      if (node.location !== undefined) {
+        this.#validateXcafLocation(node.location);
+      }
+      if (node.faceOverrides !== undefined) {
+        for (const faceSpec of node.faceOverrides) {
+          if (!Number.isInteger(faceSpec.faceIndex) || faceSpec.faceIndex < 0) {
+            throw new RangeError(
+              `XCAF faceOverride faceIndex must be a non-negative integer, received ${String(faceSpec.faceIndex)}`,
+            );
+          }
+          if (faceSpec.color !== undefined) {
+            this.#validateXcafColor(faceSpec.color);
+          }
+        }
+      }
+      if (node.children !== undefined && node.children.length > 0) {
+        this.#validateXcafNodes(node.children);
+      }
+    }
+  }
+
+  #attachXcafFaceOverrides(
+    xcafDoc: XCAFDocument,
+    partLabel: OcctLabelTag,
+    shapeHandle: ShapeHandle,
+    node: XcafExportNode,
+  ): void {
+    const overrides = node.faceOverrides;
+    if (overrides === undefined || overrides.length === 0) {
+      return;
+    }
+    const faces = this.#occt.getSubShapes(shapeHandle, 'face');
+    for (const faceSpec of overrides) {
+      const faceHandle = faces[faceSpec.faceIndex];
+      if (faceHandle === undefined) {
+        throw new RangeError(
+          `XCAF faceOverride faceIndex ${String(faceSpec.faceIndex)} out of bounds for shape "${node.name}" (faceCount=${String(faces.length)})`,
+        );
+      }
+      xcafDoc.addSubShape(partLabel, faceHandle, {
+        ...(faceSpec.name !== undefined ? { name: faceSpec.name } : {}),
+        ...(faceSpec.color !== undefined ? { color: this.#validateXcafColor(faceSpec.color) } : {}),
+      });
+    }
+  }
+
+  #addXcafChildren(
+    xcafDoc: XCAFDocument,
+    parentLabel: OcctLabelTag,
+    children: readonly XcafExportNode[],
+  ): void {
+    for (const child of children) {
+      const childHandle = this.#resolveHandle(child.shapeId);
+      const childTag = xcafDoc.addChild(parentLabel, childHandle, {
+        name: child.name,
+        ...(child.color !== undefined ? { color: this.#validateXcafColor(child.color) } : {}),
+        ...(child.location !== undefined
+          ? { location: this.#validateXcafLocation(child.location) }
+          : {}),
+      });
+      const prototypeLabel = xcafDoc.getReferredLabel(childTag) ?? childTag;
+      this.#attachXcafFaceOverrides(xcafDoc, prototypeLabel, childHandle, child);
+      if (child.children !== undefined && child.children.length > 0) {
+        this.#addXcafChildren(xcafDoc, prototypeLabel, child.children);
+      }
+    }
+  }
+
+  exportXcafStep(nodes: readonly XcafExportNode[], options?: XcafStepExportOptions): string {
+    this.#assertActive();
+    if (!Array.isArray(nodes) || nodes.length === 0) {
+      throw new RangeError('XCAF STEP export requires at least one export node');
+    }
+    this.#validateXcafNodes(nodes);
+
+    const mark = this.#occt.checkpoint();
+    let xcafDoc: XCAFDocument | null = null;
+    try {
+      xcafDoc = this.#occt.createXCAFDocument();
+      for (const node of nodes) {
+        const shapeHandle = this.#resolveHandle(node.shapeId);
+        const rootTag = xcafDoc.addShape(shapeHandle, {
+          name: node.name,
+          ...(node.color !== undefined ? { color: this.#validateXcafColor(node.color) } : {}),
+        });
+        this.#attachXcafFaceOverrides(xcafDoc, rootTag, shapeHandle, node);
+        if (node.children !== undefined && node.children.length > 0) {
+          this.#addXcafChildren(xcafDoc, rootTag, node.children);
+        }
+      }
+      const stepText = xcafDoc.exportSTEP({
+        unit: 'mm',
+        schema: options?.schema ?? 'AP242',
+      });
+      if (stepText.length === 0) {
+        throw new Error('XCAF STEP export returned an empty document');
+      }
+      return canonicalizeStepText(stepText);
+    } finally {
+      xcafDoc?.close();
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  #normalizeXcafMatrix(raw: readonly number[]): AffineMatrix3x4 {
+    if (raw.length === 12 && raw.every((v) => Number.isFinite(v))) {
+      return [
+        raw[0]!,
+        raw[1]!,
+        raw[2]!,
+        raw[3]!,
+        raw[4]!,
+        raw[5]!,
+        raw[6]!,
+        raw[7]!,
+        raw[8]!,
+        raw[9]!,
+        raw[10]!,
+        raw[11]!,
+      ];
+    }
+    return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+  }
+
+  #readXcafNode(
+    xcafDoc: XCAFDocument,
+    labelTag: OcctLabelTag,
+    allocatedShapeIds: ShapeId[],
+  ): XcafImportedNode {
+    const info = xcafDoc.getLabelInfo(labelTag);
+    const refTag = info.isComponent ? xcafDoc.getReferredLabel(labelTag) : null;
+    const refInfo = refTag !== null ? xcafDoc.getLabelInfo(refTag) : null;
+
+    let retainedHandle: ShapeHandle | null = null;
+    try {
+      const childParentTag = refTag ?? labelTag;
+      const childTags = xcafDoc.getChildren(childParentTag);
+      const isAssembly = info.isAssembly || (refInfo?.isAssembly ?? false) || childTags.length > 0;
+      const location = this.#normalizeXcafMatrix(xcafDoc.getLocation(labelTag));
+
+      const color: XcafColor3 | null = info.hasColor
+        ? [info.color[0], info.color[1], info.color[2]]
+        : refInfo?.hasColor
+          ? [refInfo.color[0], refInfo.color[1], refInfo.color[2]]
+          : null;
+
+      const rawName = info.name.trim();
+      const refName = refInfo?.name.trim() ?? '';
+      const name =
+        rawName.length > 0 && rawName !== 'SOLID'
+          ? rawName
+          : refName.length > 0
+            ? refName
+            : rawName.length > 0
+              ? rawName
+              : `Part_${String(info.labelId)}`;
+
+      let shapeId: ShapeId | null = null;
+      if (!isAssembly) {
+        if (info.shapeHandle !== null) {
+          retainedHandle = info.shapeHandle;
+          shapeId = this.#registerHandle(retainedHandle);
+          allocatedShapeIds.push(shapeId);
+        } else if (refInfo !== null && refInfo.shapeHandle !== null) {
+          retainedHandle = refInfo.shapeHandle;
+          shapeId = this.#registerHandle(retainedHandle);
+          allocatedShapeIds.push(shapeId);
+        }
+      }
+
+      const children: XcafImportedNode[] = [];
+      for (const childTag of childTags) {
+        children.push(this.#readXcafNode(xcafDoc, childTag, allocatedShapeIds));
+      }
+
+      return {
+        name,
+        color,
+        isAssembly,
+        location,
+        shapeId,
+        children,
+      };
+    } finally {
+      if (info.shapeHandle !== null && info.shapeHandle !== retainedHandle) {
+        this.#occt.release(info.shapeHandle);
+      }
+      if (refInfo !== null && refInfo.shapeHandle !== null && refInfo.shapeHandle !== retainedHandle) {
+        this.#occt.release(refInfo.shapeHandle);
+      }
+    }
+  }
+
+  importXcafStep(stepText: string): XcafImportResult {
+    this.#assertActive();
+    if (typeof stepText !== 'string' || stepText.trim().length === 0) {
+      throw new RangeError('XCAF STEP import requires a non-empty STEP document string');
+    }
+    const allocatedShapeIds: ShapeId[] = [];
+    let xcafDoc: XCAFDocument | null = null;
+    try {
+      xcafDoc = this.#occt.importXCAFFromSTEP(stepText);
+      const rootTags = xcafDoc.getRoots();
+      const roots: XcafImportedNode[] = [];
+      for (const rootTag of rootTags) {
+        roots.push(this.#readXcafNode(xcafDoc, rootTag, allocatedShapeIds));
+      }
+      return {
+        roots,
+        shapeIds: allocatedShapeIds,
+      };
+    } catch (error) {
+      for (const shapeId of allocatedShapeIds) {
+        this.releaseShape(shapeId);
+      }
+      throw error;
+    } finally {
+      xcafDoc?.close();
+    }
   }
 
   releaseShape(shapeId: ShapeId): void {
