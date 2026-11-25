@@ -69,3 +69,7 @@ export function getHorologyPrecisionProfile(
 ): PrecisionProfile {
   return getPrecisionProfile(profileId);
 }
+
+export * from './iso-286.js';
+export * from './tolerance-stack.js';
+export * from './involute-gear.js';

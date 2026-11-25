@@ -69,3 +69,6 @@ export function getLeatherPrecisionProfile(
 ): PrecisionProfile {
   return getPrecisionProfile(profileId);
 }
+
+export * from './stitch-line.js';
+export * from './hide-library.js';
