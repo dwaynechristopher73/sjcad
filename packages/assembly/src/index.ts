@@ -81,3 +81,6 @@ export function getAssemblyPrecisionProfile(
 ): PrecisionProfile {
   return getPrecisionProfile(profileId);
 }
+
+export * from './se3.js';
+export * from './mate-residuals.js';
