@@ -7,6 +7,7 @@ import {
   SweepLaw,
   SweepMode,
   TransitionMode,
+  type BooleanOpOptions as OcctBooleanOpOptions,
   type ChamferDistance as OcctChamferDistance,
   type EvolutionData,
   type FilletRadius as OcctFilletRadius,
@@ -501,6 +502,7 @@ function canonicalizeStepText(stepText: string): string {
 class OcctWasmBRepKernel implements BRepKernel {
   readonly #occt: OcctKernel;
   readonly #handles = new Map<ShapeId, ShapeHandle>();
+  readonly #registeredHandles = new Set<ShapeHandle>();
   readonly #edgeAdjacencyCache = new Map<
     ShapeHandle,
     {
@@ -508,7 +510,10 @@ class OcctWasmBRepKernel implements BRepKernel {
       readonly isSeam: readonly boolean[];
     }
   >();
-  readonly #sphericalFaceCache = new Map<ShapeHandle, boolean>();
+  readonly #surfaceFlagsCache = new Map<
+    ShapeHandle,
+    { readonly hasSphere: boolean; readonly hasNonPlanar: boolean }
+  >();
   #nextId = 1;
   #disposed = false;
 
@@ -534,6 +539,7 @@ class OcctWasmBRepKernel implements BRepKernel {
   #registerHandle(nativeHandle: ShapeHandle): ShapeId {
     const shapeId = `shape-${String(this.#nextId++)}` as ShapeId;
     this.#handles.set(shapeId, nativeHandle);
+    this.#registeredHandles.add(nativeHandle);
     return shapeId;
   }
 
@@ -929,6 +935,41 @@ class OcctWasmBRepKernel implements BRepKernel {
     return healedWire;
   }
 
+  #runBooleanWithSimplifyFallback(
+    op: BooleanOp,
+    args: ShapeHandle[],
+    tools: ShapeHandle[],
+    options: OcctBooleanOpOptions,
+  ): EvolutionData {
+    // ShapeUpgrade_UnifySameDomain corruption (Defect #4) occurs on curved/periodic surfaces
+    // (spheres, cylinders, cones, tori, splines). Gating the post-simplify `isValid` check on
+    // handle-cached non-planar input detection validates all curved inputs while preserving
+    // planar high-face-count boolean latency (`P-03`, `P-07`).
+    const needsValidityGuard =
+      (options.simplifyAngularTolerance ?? 0) > 0 &&
+      (args.some((h) => this.#hasNonPlanarFace(h)) ||
+        tools.some((h) => this.#hasNonPlanarFace(h)));
+    const evo = this.#occt.booleanOp(op, args, tools, options);
+    if (!needsValidityGuard) {
+      return evo;
+    }
+    let valid = false;
+    try {
+      valid = this.#occt.isValid(evo.result);
+    } catch (error: unknown) {
+      this.#occt.release(evo.result);
+      throw error;
+    }
+    if (valid) {
+      return evo;
+    }
+    this.#occt.release(evo.result);
+    return this.#occt.booleanOp(op, args, tools, {
+      ...options,
+      simplifyAngularTolerance: 0,
+    });
+  }
+
   #runBooleanOp(
     op: BooleanOp,
     baseId: ShapeId,
@@ -946,7 +987,7 @@ class OcctWasmBRepKernel implements BRepKernel {
     }
     const baseHandle = this.#resolveHandle(baseId);
     const toolHandles = toolIds.map((id) => this.#resolveHandle(id));
-    const evolution = this.#occt.booleanOp(op, [baseHandle], toolHandles, {
+    const evolution = this.#runBooleanWithSimplifyFallback(op, [baseHandle], toolHandles, {
       fuzzyValue: fuzzyToleranceMm,
       simplifyAngularTolerance: DEFAULT_BOOLEAN_SIMPLIFY_ANGULAR_TOL_RAD,
     });
@@ -1403,7 +1444,7 @@ class OcctWasmBRepKernel implements BRepKernel {
 
     let evo: EvolutionData;
     try {
-      evo = this.#occt.booleanOp(toOcctBooleanOp(op), [baseHandle], toolHandles, {
+      evo = this.#runBooleanWithSimplifyFallback(toOcctBooleanOp(op), [baseHandle], toolHandles, {
         fuzzyValue: options.fuzzyToleranceMm,
         simplifyAngularTolerance: options.simplifyAngularToleranceRad,
         hashUpperBound: EVOLUTION_HASH_UPPER_BOUND,
@@ -2135,7 +2176,7 @@ class OcctWasmBRepKernel implements BRepKernel {
             options.direction === 'inward'
               ? [...inputFaceHashes, ...offsetHashes]
               : [...offsetHashes, ...inputFaceHashes];
-          const cutEvo = this.#occt.booleanOp(BooleanOp.Cut, args, tools, {
+          const cutEvo = this.#runBooleanWithSimplifyFallback(BooleanOp.Cut, args, tools, {
             fuzzyValue: fuzzy,
             simplifyAngularTolerance: simplifyTol,
             hashUpperBound: EVOLUTION_HASH_UPPER_BOUND,
@@ -2681,7 +2722,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       }
       let fuseEvo: EvolutionData;
       try {
-        fuseEvo = this.#occt.booleanOp(BooleanOp.Fuse, [instances[0]!], instances.slice(1), {
+        fuseEvo = this.#runBooleanWithSimplifyFallback(BooleanOp.Fuse, [instances[0]!], instances.slice(1), {
           fuzzyValue: booleanOptions.fuzzyToleranceMm,
           simplifyAngularTolerance: booleanOptions.simplifyAngularToleranceRad,
           hashUpperBound: EVOLUTION_HASH_UPPER_BOUND,
@@ -2816,7 +2857,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       }
       let fuseEvo: EvolutionData;
       try {
-        fuseEvo = this.#occt.booleanOp(BooleanOp.Fuse, [instances[0]!], instances.slice(1), {
+        fuseEvo = this.#runBooleanWithSimplifyFallback(BooleanOp.Fuse, [instances[0]!], instances.slice(1), {
           fuzzyValue: booleanOptions.fuzzyToleranceMm,
           simplifyAngularTolerance: booleanOptions.simplifyAngularToleranceRad,
           hashUpperBound: EVOLUTION_HASH_UPPER_BOUND,
@@ -3229,7 +3270,7 @@ class OcctWasmBRepKernel implements BRepKernel {
             }
             holeSolids.push(holeHandle);
           }
-          cutEvo = this.#occt.booleanOp(BooleanOp.Cut, [outerSolid], holeSolids, {
+          cutEvo = this.#runBooleanWithSimplifyFallback(BooleanOp.Cut, [outerSolid], holeSolids, {
             fuzzyValue: options.wireHealingToleranceMm,
             simplifyAngularTolerance,
             hashUpperBound: EVOLUTION_HASH_UPPER_BOUND,
@@ -3687,29 +3728,49 @@ class OcctWasmBRepKernel implements BRepKernel {
   }
 
   /**
-   * Detect whether a shape contains any spherical face strictly inside a
-   * checkpoint/releaseSince frame so zero WASM sub-shape handles leak.
+   * Classify whether a shape contains any spherical or non-planar face strictly inside a
+   * checkpoint/releaseSince frame so zero WASM sub-shape handles leak. Results are cached
+   * for registered handles and invalidated in `releaseShape` / `dispose`.
    */
-  #hasSphericalFace(handle: ShapeHandle): boolean {
-    const cached = this.#sphericalFaceCache.get(handle);
+  #getSurfaceFlags(handle: ShapeHandle): {
+    readonly hasSphere: boolean;
+    readonly hasNonPlanar: boolean;
+  } {
+    const cached = this.#surfaceFlagsCache.get(handle);
     if (cached !== undefined) {
       return cached;
     }
     const mark = this.#occt.checkpoint();
     try {
       const faces = this.#occt.getSubShapes(handle, 'face');
-      let found = false;
+      let hasSphere = false;
+      let hasNonPlanar = false;
       for (const face of faces) {
-        if (this.#occt.surfaceType(face) === 'sphere') {
-          found = true;
-          break;
+        const kind = this.#occt.surfaceType(face);
+        if (kind !== 'plane') {
+          hasNonPlanar = true;
+          if (kind === 'sphere') {
+            hasSphere = true;
+            break;
+          }
         }
       }
-      this.#sphericalFaceCache.set(handle, found);
-      return found;
+      const flags = { hasSphere, hasNonPlanar };
+      if (this.#registeredHandles.has(handle)) {
+        this.#surfaceFlagsCache.set(handle, flags);
+      }
+      return flags;
     } finally {
       this.#occt.releaseSince(mark);
     }
+  }
+
+  #hasSphericalFace(handle: ShapeHandle): boolean {
+    return this.#getSurfaceFlags(handle).hasSphere;
+  }
+
+  #hasNonPlanarFace(handle: ShapeHandle): boolean {
+    return this.#getSurfaceFlags(handle).hasNonPlanar;
   }
 
   /**
@@ -3885,8 +3946,9 @@ class OcctWasmBRepKernel implements BRepKernel {
       return;
     }
     this.#handles.delete(shapeId);
+    this.#registeredHandles.delete(handle);
     this.#edgeAdjacencyCache.delete(handle);
-    this.#sphericalFaceCache.delete(handle);
+    this.#surfaceFlagsCache.delete(handle);
     this.#occt.release(handle);
   }
 
@@ -3910,8 +3972,9 @@ class OcctWasmBRepKernel implements BRepKernel {
     }
     this.#disposed = true;
     this.#handles.clear();
+    this.#registeredHandles.clear();
     this.#edgeAdjacencyCache.clear();
-    this.#sphericalFaceCache.clear();
+    this.#surfaceFlagsCache.clear();
     this.#occt[Symbol.dispose]();
   }
 }

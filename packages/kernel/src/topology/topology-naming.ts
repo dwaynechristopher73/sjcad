@@ -347,7 +347,9 @@ export function buildSweepTopologyTags(
   faces: readonly RawFaceDescriptor[],
   edges: readonly RawEdgeDescriptor[],
 ): TopologyTagTable {
-  const rawFaceTags: (string | undefined)[] = new Array<string | undefined>(faces.length);
+  const rawFaceTags: (string | undefined)[] = new Array<string | undefined>(faces.length).fill(
+    undefined,
+  );
 
   for (const facePos of evolution.firstShapeIndexed) {
     if (facePos >= 0 && facePos < faces.length) {
@@ -445,7 +447,9 @@ export function buildLoftTopologyTags(
   resultEdges: readonly RawEdgeDescriptor[],
 ): TopologyTagTable {
   void sectionCount;
-  const rawFaceTags: (string | undefined)[] = new Array<string | undefined>(resultFaces.length);
+  const rawFaceTags: (string | undefined)[] = new Array<string | undefined>(
+    resultFaces.length,
+  ).fill(undefined);
 
   for (const facePos of evolution.firstShapeIndexed) {
     if (facePos >= 0 && facePos < resultFaces.length) {
@@ -505,7 +509,9 @@ export function buildPathSweepTopologyTags(
   resultFaces: readonly RawFaceDescriptor[],
   resultEdges: readonly RawEdgeDescriptor[],
 ): TopologyTagTable {
-  const rawFaceTags: (string | undefined)[] = new Array<string | undefined>(resultFaces.length);
+  const rawFaceTags: (string | undefined)[] = new Array<string | undefined>(
+    resultFaces.length,
+  ).fill(undefined);
 
   for (const facePos of evolution.firstShapeIndexed) {
     if (facePos >= 0 && facePos < resultFaces.length) {
@@ -594,7 +600,9 @@ export function propagateTopologyTags(
   resultEdges: readonly RawEdgeDescriptor[],
   parentFacesPerInput?: readonly (readonly RawFaceDescriptor[])[],
 ): TopologyTagTable {
-  const rawFaceTags: (string | undefined)[] = new Array<string | undefined>(resultFaces.length);
+  const rawFaceTags: (string | undefined)[] = new Array<string | undefined>(
+    resultFaces.length,
+  ).fill(undefined);
 
   // Track deleted parent faces so geometric fallback never revives a deleted face.
   const deletedParents = new Set<string>();

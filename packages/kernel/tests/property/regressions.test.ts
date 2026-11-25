@@ -199,25 +199,16 @@ describe('Q-03 Permanent Property Regression Harness (deterministic { seed, path
     );
   });
 
-  it('DEFECT #4 REPRO (ADR 013 Defect-Discovery Rule): booleanFuse/Cut and booleanOpWithHistory with simplifyAngularTolerance > 0 corrupt box-sphere booleans (seeds 1762667034 / -1110029762 / 972265217 / -1091736015)', () => {
-    // Discovered on the first fresh-seed runs of `booleans.prop.test.ts` (2026-11-24):
+  it('Defect #4 regression: booleanFuse/Cut and booleanOpWithHistory with simplifyAngularTolerance > 0 safely fall back and stay valid on box-sphere booleans (seeds 1762667034 / -1110029762 / 972265217 / -1091736015)', () => {
+    // Regression seeds discovered on fresh-seed runs of `booleans.prop.test.ts` (2026-11-24):
     //   - booleanOpWithHistory Commutativity:       { seed: 1762667034,  path: "1:0:0:1:1:1:1:1:1:1:1:1", endOnFailure: true }
     //   - booleanOpWithHistory Inclusion-Exclusion: { seed: -1110029762, path: "8:0:1:1:1:1:1:1:1:1:1:1:1", endOnFailure: true }
     //   - booleanOpWithHistory Subtraction:         { seed: 972265217,   path: "13:0:1:1:1:1:1:1:1:1:1", endOnFailure: true }
     //   - booleanFuse/Cut Commutativity:            { seed: -1091736015, path: "17:0:0:1:1:1:1:1:1:1:1:1:1", endOnFailure: true }
-    // Shrunk Counterexample (reproduces identically across horology, machining, and leather):
-    //   solidA = box(1.2s, 1.2s, 1.0s, origin=[0, 0, 0])
-    //   solidB = sphere(radius=0.42s, origin=[1.02s, 0.6s, 0.5s])
-    // Root Cause: packages/kernel/src/adapter/occt-wasm-kernel.ts:934-938 (`#runBooleanOp` backing
-    // `booleanFuse`/`booleanCut`/`booleanIntersect`) AND lines 1391-1413 (`booleanOpWithHistory`)
-    // unconditionally pass `simplifyAngularTolerance > 0` to OCCT `ShapeUpgrade_UnifySameDomain`
-    // without validating `this.#occt.isValid(evo.result)` or falling back to `simplifyAngularTolerance: 0`.
-    // When a sphere's periodic meridian seam intersects a planar box wall, UnifySameDomain corrupts
-    // the spherical cap face:
-    //   - `booleanFuse(box, sphere)` & `booleanOpWithHistory('union', ...)` return `isValidShape === false` with volume < V(box)
-    //   - `booleanCut(sphere, box)` & `booleanOpWithHistory('subtract', ...)` return `isValidShape === false` with volume <= 0
-    // While `simplifyAngularToleranceRad: 0` returns `isValidShape === true` and satisfies
-    // inclusion-exclusion and subtraction-partition to < 1e-8 relative error.
+    // When a sphere's periodic meridian seam intersects a planar box wall, OCCT's
+    // ShapeUpgrade_UnifySameDomain can corrupt the spherical cap face. `#runBooleanWithSimplifyFallback`
+    // validates `isValid(evo.result)`, releases invalid simplified shapes without leaks, and falls
+    // back to `simplifyAngularTolerance: 0`.
     const profiles: readonly PrecisionProfileId[] = ['horology', 'machining', 'leather'];
 
     for (const profileId of profiles) {
@@ -268,13 +259,11 @@ describe('Q-03 Permanent Property Regression Harness (deterministic { seed, path
         expect(Math.abs(vUnionOk + vInterOk - (vBox + vSph))).toBeLessThanOrEqual(tol);
         expect(Math.abs(vSphDiffOk + vInterOk - vSph)).toBeLessThanOrEqual(tol);
 
-        // 2. Current defective behavior across both `booleanFuse`/`booleanCut` AND `booleanOpWithHistory`
-        //    with `simplifyAngularTolerance > 0`. Once Defect #4 is fixed in `occt-wasm-kernel.ts`
-        //    (validating `isValid(evo.result)` & falling back to `simplifyAngularTolerance: 0`), flip
-        //    these assertions to `isValidShape === true` + volume parity with `vUnionOk` & `vSphDiffOk`
-        //    and re-enable `sphere` inside `overlappingHistorySimplifyPairArb`.
-        const fusedDefect = kernel.booleanFuse(box, [sphere], profile.booleanFuzzyToleranceMm);
-        created.push(fusedDefect);
+        // 2. Simplified boolean paths must now validate and fall back cleanly with exact volume parity
+        const fused = kernel.booleanFuse(box, [sphere], profile.booleanFuzzyToleranceMm);
+        created.push(fused);
+        const cutSphMinusBox = kernel.booleanCut(sphere, [box], profile.booleanFuzzyToleranceMm);
+        created.push(cutSphMinusBox);
         const simplifiedUnion = kernel.booleanOpWithHistory('union', box, [sphere], {
           fuzzyToleranceMm: profile.booleanFuzzyToleranceMm,
           simplifyAngularToleranceRad: profile.booleanSimplifyAngularTolRad,
@@ -286,12 +275,16 @@ describe('Q-03 Permanent Property Regression Harness (deterministic { seed, path
         }).shapeId;
         created.push(simplifiedSphMinusBox);
 
-        expect(kernel.isValidShape(fusedDefect)).toBe(false);
-        expect(kernel.getVolume(fusedDefect)).toBeLessThan(vBox);
-        expect(kernel.isValidShape(simplifiedUnion)).toBe(false);
-        expect(kernel.getVolume(simplifiedUnion)).toBeLessThan(vBox);
-        expect(kernel.isValidShape(simplifiedSphMinusBox)).toBe(false);
-        expect(kernel.getVolume(simplifiedSphMinusBox)).toBeLessThanOrEqual(1e-6);
+        expect(kernel.isValidShape(fused)).toBe(true);
+        expect(Math.abs(kernel.getVolume(fused) - vUnionOk)).toBeLessThanOrEqual(tol);
+        expect(kernel.isValidShape(cutSphMinusBox)).toBe(true);
+        expect(Math.abs(kernel.getVolume(cutSphMinusBox) - vSphDiffOk)).toBeLessThanOrEqual(tol);
+        expect(kernel.isValidShape(simplifiedUnion)).toBe(true);
+        expect(Math.abs(kernel.getVolume(simplifiedUnion) - vUnionOk)).toBeLessThanOrEqual(tol);
+        expect(kernel.isValidShape(simplifiedSphMinusBox)).toBe(true);
+        expect(Math.abs(kernel.getVolume(simplifiedSphMinusBox) - vSphDiffOk)).toBeLessThanOrEqual(
+          tol,
+        );
       } finally {
         for (let i = created.length - 1; i >= 0; i -= 1) {
           kernel.releaseShape(created[i]!);

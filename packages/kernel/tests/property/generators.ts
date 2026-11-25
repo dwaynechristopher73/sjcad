@@ -720,32 +720,12 @@ export const overlappingSolidPairArb: fc.Arbitrary<OverlappingSolidPair> = fc
   .map(buildOverlappingSolidPair);
 
 /**
- * Variant excluding sphere tools for `booleanOpWithHistory` with `simplifyAngularToleranceRad > 0`
- * until Defect #4 (`occt-wasm-kernel.ts::booleanOpWithHistory` UnifySameDomain sphere corruption,
- * permanently tracked in `regressions.test.ts` & `docs/prompts/INBOX.md`) is fixed in a dedicated slice.
+ * Alias of `overlappingSolidPairArb` (all 5 solid kinds including `'sphere'`), used for
+ * simplified boolean paths (`simplifyAngularToleranceRad > 0`) after Defect #4 was fixed
+ * in `occt-wasm-kernel.ts` (`#runBooleanWithSimplifyFallback`).
  */
-export const overlappingHistorySimplifyPairArb: fc.Arbitrary<OverlappingSolidPair> = fc
-  .record({
-    profileId: precisionProfileArb,
-    kindA: fc.constantFrom<'box' | 'cylinder' | 'extrudedRect'>('box', 'cylinder', 'extrudedRect'),
-    kindB: fc.constantFrom<'box' | 'cylinder' | 'cone' | 'extrudedRect'>(
-      'box',
-      'cylinder',
-      'cone',
-      'extrudedRect',
-    ),
-    wA: finiteFloat(1.2, 2.4),
-    dA: finiteFloat(1.2, 2.4),
-    hA: finiteFloat(1.0, 2.0),
-    wB: finiteFloat(1.0, 2.0),
-    dB: finiteFloat(1.0, 2.0),
-    hB: finiteFloat(0.9, 1.9),
-    shiftXFrac: finiteFloat(0.35, 0.65),
-    shiftYFrac: finiteFloat(-0.25, 0.35),
-    coplanarZ: fc.boolean(),
-    shiftZFrac: finiteFloat(0.15, 0.35),
-  })
-  .map(buildOverlappingSolidPair);
+export const overlappingHistorySimplifyPairArb: fc.Arbitrary<OverlappingSolidPair> =
+  overlappingSolidPairArb;
 
 export interface DisjointSolidPair {
   readonly profileId: PrecisionProfileId;

@@ -412,7 +412,7 @@ describe('autosave-store', () => {
       }
     });
 
-    it('handles synchronous IDBFactory.open throw without rejecting (documents dbPromise poisoning defect)', async () => {
+    it('handles synchronous IDBFactory.open throw without poisoning dbPromise and recovers on retry', async () => {
       const idb = createFakeIndexedDb({ failOpenWith: 'throw' });
       vi.stubGlobal('window', {});
       vi.stubGlobal('indexedDB', idb.factory);
@@ -422,11 +422,31 @@ describe('autosave-store', () => {
       await expect(store.load()).resolves.toBeNull();
       await expect(store.clear()).resolves.toBeUndefined();
 
-      // DEFECT (ADR 013): packages/app/src/persistence/autosave-store.ts:95-135
-      // Inside `dbPromise = new Promise((resolve) => { try { factory.open(...) } catch { dbPromise = null; resolve(null); } })`,
-      // a synchronous throw from `factory.open` executes `dbPromise = null` BEFORE the outer `dbPromise = new Promise(...)`
-      // assignment completes, permanently poisoning `dbPromise` with `Promise.resolve(null)` instead of retrying (expected: 3).
-      expect(idb.openSpy).toHaveBeenCalledTimes(1);
+      // Synchronous throws from factory.open() must not poison dbPromise, so every call retries open().
+      expect(idb.openSpy).toHaveBeenCalledTimes(3);
+
+      // Recovery: once factory.open() stops throwing, subsequent calls persist and load via IDB cleanly.
+      const workingIdb = createFakeIndexedDb();
+      let calls = 0;
+      const flakyFactory: IDBFactory = {
+        ...workingIdb.factory,
+        open: (name: string, version?: number) => {
+          calls += 1;
+          if (calls === 1) {
+            throw new Error('Transient sync IDB open error');
+          }
+          return workingIdb.factory.open(name, version);
+        },
+      };
+      vi.stubGlobal('indexedDB', flakyFactory);
+
+      const flakyStore = createAutosaveStore();
+      await expect(flakyStore.saveSyncAndAsync('{"attempt":1}')).resolves.toBeUndefined();
+      expect(workingIdb.records.has(AUTOSAVE_RECORD_KEY)).toBe(false);
+      await expect(flakyStore.saveSyncAndAsync('{"attempt":2}')).resolves.toBeUndefined();
+      expect(workingIdb.records.get(AUTOSAVE_RECORD_KEY)).toBe('{"attempt":2}');
+      await expect(flakyStore.load()).resolves.toBe('{"attempt":2}');
+      expect(calls).toBe(2);
     });
 
     it('handles write, read, and delete transaction onerror, onabort, and synchronous throws without rejecting', async () => {

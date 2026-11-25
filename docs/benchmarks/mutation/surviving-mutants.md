@@ -40,6 +40,7 @@
 Per the ADR `013` Defect-Discovery Rule, `HARDEN-1` made **zero runtime edits** to `packages/kernel/src/**` and did **not** weaken assertions. This defect is logged here and in `docs/handoffs/sessions/2026-11-24-harden-1.md` for `@planner` to schedule a dedicated fix slice.
 
 ### Defect #1: Sparse-Array `.map()` Drops Fallback Face Tags in `topology-naming.ts`
+- **Status:** **RESOLVED in `HARDEN-FIX-1`** (`feat/harden-fix-1-defects-1-to-4`): replaced `new Array<string | undefined>(len)` with `.fill(undefined)` at all 4 builder allocation sites and added 1-untagged & 2+-untagged regression tests for all 4 builders in `packages/kernel/tests/topology-naming.test.ts`.
 - **Severity:** High (violates `readonly string[]` contract on `TopologyTagTable.faceTags`; accounts for all `6` remaining `NoCoverage` mutants in `topology-naming.ts`)
 - **Locations (`packages/kernel/src/topology/topology-naming.ts`):**
   1. `buildSweepTopologyTags`: L350 (`new Array<string | undefined>(faces.length)`) + L378 (`rawFaceTags.map((tag, idx) => tag ?? ...)`)

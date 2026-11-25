@@ -562,6 +562,7 @@ export class SketchSessionController {
     this.#cursorCoords = null;
     this.#nextEntitySeq = 1;
     this.#nextConstraintSeq = 1;
+    this.#commitGeneration += 1;
     this.#solveGeneration += 1;
     this.#emit();
     this.#requestSolve(true);
@@ -599,6 +600,7 @@ export class SketchSessionController {
     this.#cursorCoords = null;
     this.#nextEntitySeq = extractMaxNumericSuffix(this.#entities.map((e) => e.id)) + 1;
     this.#nextConstraintSeq = extractMaxNumericSuffix(this.#constraints.map((c) => c.id)) + 1;
+    this.#commitGeneration += 1;
     this.#solveGeneration += 1;
     this.#emit();
   }
@@ -621,6 +623,7 @@ export class SketchSessionController {
     this.#editingDimensionId = null;
     this.#snap = EMPTY_SNAP;
     this.#cursorCoords = null;
+    this.#commitGeneration += 1;
     this.#solveGeneration += 1;
     this.#emit();
   }

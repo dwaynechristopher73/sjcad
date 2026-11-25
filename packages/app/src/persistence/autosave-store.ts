@@ -92,46 +92,46 @@ export function createAutosaveStore(): AutosaveStore {
       return Promise.resolve(null);
     }
 
+    let request: IDBOpenDBRequest;
+    try {
+      request = factory.open(AUTOSAVE_DB_NAME, 1);
+    } catch {
+      return Promise.resolve(null);
+    }
+
     dbPromise = new Promise<IDBDatabase | null>((resolve) => {
-      try {
-        const request = factory.open(AUTOSAVE_DB_NAME, 1);
-
-        request.onupgradeneeded = () => {
-          try {
-            const db = request.result;
-            if (!db.objectStoreNames.contains(AUTOSAVE_STORE_NAME)) {
-              db.createObjectStore(AUTOSAVE_STORE_NAME);
-            }
-          } catch {
-            // Handled via onerror/resolve(null).
-          }
-        };
-
-        request.onsuccess = () => {
+      request.onupgradeneeded = () => {
+        try {
           const db = request.result;
-          db.onversionchange = () => {
-            db.close();
-            dbPromise = null;
-          };
-          db.onclose = () => {
-            dbPromise = null;
-          };
-          resolve(db);
-        };
+          if (!db.objectStoreNames.contains(AUTOSAVE_STORE_NAME)) {
+            db.createObjectStore(AUTOSAVE_STORE_NAME);
+          }
+        } catch {
+          // Handled via onerror/resolve(null).
+        }
+      };
 
-        request.onerror = () => {
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => {
+          db.close();
           dbPromise = null;
-          resolve(null);
         };
+        db.onclose = () => {
+          dbPromise = null;
+        };
+        resolve(db);
+      };
 
-        request.onblocked = () => {
-          dbPromise = null;
-          resolve(null);
-        };
-      } catch {
+      request.onerror = () => {
         dbPromise = null;
         resolve(null);
-      }
+      };
+
+      request.onblocked = () => {
+        dbPromise = null;
+        resolve(null);
+      };
     });
 
     return dbPromise;
