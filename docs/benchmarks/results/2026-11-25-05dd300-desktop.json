@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
-  "commit": "3108af7",
-  "generatedAtIso": "2026-11-25T00:29:53.525Z",
+  "commit": "05dd300",
+  "generatedAtIso": "2026-11-25T00:45:52.653Z",
   "host": {
     "hostClass": "desktop",
     "os": "Linux 7.2.15-1-omarchy (linux x64)",
@@ -15,7 +15,7 @@
   "results": [
     {
       "id": "K-01",
-      "value": 931.408,
+      "value": 1048.913,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -23,7 +23,7 @@
     },
     {
       "id": "K-02",
-      "value": 26.47,
+      "value": 54.405,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -31,7 +31,7 @@
     },
     {
       "id": "K-03",
-      "value": 2263.508,
+      "value": 2167.952,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -39,7 +39,7 @@
     },
     {
       "id": "K-04",
-      "value": 905.596,
+      "value": 867.139,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -47,7 +47,7 @@
     },
     {
       "id": "K-05",
-      "value": 319.999,
+      "value": 312.626,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -55,7 +55,7 @@
     },
     {
       "id": "K-06",
-      "value": 2504.747,
+      "value": 2516.107,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -63,7 +63,7 @@
     },
     {
       "id": "K-08",
-      "value": 96.62,
+      "value": 96.389,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -71,7 +71,7 @@
     },
     {
       "id": "K-09",
-      "value": 5058.345,
+      "value": 5035.363,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -79,7 +79,7 @@
     },
     {
       "id": "K-10",
-      "value": 3.954,
+      "value": 3.959,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -87,7 +87,7 @@
     },
     {
       "id": "K-11",
-      "value": 356.829,
+      "value": 364.645,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -95,7 +95,7 @@
     },
     {
       "id": "S-01",
-      "value": 43.51,
+      "value": 46.489,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -103,7 +103,7 @@
     },
     {
       "id": "S-04",
-      "value": 32.65,
+      "value": 33.983,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -111,21 +111,21 @@
     },
     {
       "id": "S-05",
-      "value": 3.467,
+      "value": 3.433,
       "pass": true,
       "unit": "ms",
       "samples": [
-        3.013,
-        3.58,
-        2.494,
-        2.635,
-        2.364
+        3.165,
+        3.5,
+        2.547,
+        2.812,
+        2.612
       ],
-      "notes": "stat=p95; 150-var p95=2.55ms med=1.69ms (<=4ms); 400-var p95=3.467ms med=2.635ms (<=16ms)"
+      "notes": "stat=p95; 150-var p95=3.002ms med=2.242ms (<=4ms); 400-var p95=3.433ms med=2.812ms (<=16ms)"
     },
     {
       "id": "S-07",
-      "value": 172.175,
+      "value": 225.857,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -133,7 +133,7 @@
     },
     {
       "id": "S-08",
-      "value": 74.636,
+      "value": 67.186,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -141,7 +141,7 @@
     },
     {
       "id": "F-03",
-      "value": 1886.204,
+      "value": 1605.181,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -149,7 +149,7 @@
     },
     {
       "id": "F-04",
-      "value": 2610.459,
+      "value": 2672.864,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -157,7 +157,7 @@
     },
     {
       "id": "F-05",
-      "value": 569.518,
+      "value": 561.702,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -165,7 +165,7 @@
     },
     {
       "id": "F-06",
-      "value": 3425.029,
+      "value": 3304.699,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -173,7 +173,7 @@
     },
     {
       "id": "F-07",
-      "value": 32409.356,
+      "value": 32602.935,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -181,7 +181,7 @@
     },
     {
       "id": "F-08",
-      "value": 430.079,
+      "value": 430.221,
       "pass": true,
       "unit": "ms",
       "testCount": 1,
@@ -189,7 +189,7 @@
     },
     {
       "id": "X-13",
-      "value": 44.724,
+      "value": 58.529,
       "pass": true,
       "unit": "ms",
       "testCount": 4,
@@ -197,113 +197,113 @@
     },
     {
       "id": "P-02",
-      "value": 52.461,
+      "value": 52.584,
       "pass": true,
       "unit": "ms",
       "samples": [
-        53.464,
-        52.461,
-        53.711,
-        51.041,
-        52.423
+        53.177,
+        52.402,
+        52.848,
+        51.573,
+        52.584
       ],
-      "notes": "Node cold WASM init; p95=53.662ms"
+      "notes": "Node cold WASM init; p95=53.111ms"
     },
     {
       "id": "P-03",
-      "value": 51.907,
+      "value": 50.394,
       "pass": false,
       "unit": "ms",
       "samples": [
-        51.471,
-        50.509,
-        52.197,
-        48.478,
-        48.32,
-        48.978,
-        47.8,
-        47.237,
-        47.12
+        51.206,
+        48.73,
+        49.176,
+        48.486,
+        48.338,
+        47.973,
+        47.576,
+        47.651,
+        47.026
       ],
-      "notes": "stat=p95; med=48.478ms; baseFaces=102"
+      "notes": "stat=p95; med=48.338ms; baseFaces=102"
     },
     {
       "id": "P-04",
-      "value": 189.446,
+      "value": 184.84,
       "pass": true,
       "unit": "ms",
       "samples": [
-        191.389,
-        192.641,
-        189.435,
-        189.446,
-        184.914
+        193.093,
+        186.421,
+        183.504,
+        184.3,
+        184.84
       ],
-      "notes": "100 features cold rebuild; p95=192.391ms"
+      "notes": "100 features cold rebuild; p95=191.759ms"
     },
     {
       "id": "P-05",
-      "value": 14.378,
+      "value": 13.988,
       "pass": true,
       "unit": "ms",
       "samples": [
-        14.378,
-        14.294,
-        14.436,
-        14.527,
-        14.237,
-        14.031,
-        14.528,
-        14.067,
-        14.655
+        14.576,
+        14.072,
+        13.988,
+        13.914,
+        14.064,
+        13.831,
+        13.626,
+        13.585,
+        14.538
       ],
-      "notes": "100-feature warm edit feat-100; p95=14.604ms"
+      "notes": "100-feature warm edit feat-100; p95=14.561ms"
     },
     {
       "id": "P-06",
-      "value": 345.651,
+      "value": 341.541,
       "pass": true,
       "unit": "ms",
       "samples": [
-        356.544,
-        350.37,
-        345.651,
-        341.167,
-        339.951
+        348.687,
+        341.541,
+        341.049,
+        343.511,
+        338.263
       ],
-      "notes": "50 edges on 206-face solid; p95=355.309ms"
+      "notes": "50 edges on 206-face solid; p95=347.652ms"
     },
     {
       "id": "P-07",
-      "value": 1056.709,
+      "value": 1045.194,
       "pass": false,
       "unit": "ms",
       "samples": [
-        1063.696,
-        1056.709,
-        1039.378,
-        1062.606,
-        1050.93
+        1061.869,
+        1047.406,
+        1039.954,
+        1045.194,
+        1043.79
       ],
-      "notes": "union 502-face + 502-face; p95=1063.478ms"
+      "notes": "union 502-face + 502-face; p95=1058.976ms"
     },
     {
       "id": "P-08",
-      "value": 124303,
+      "value": 124794,
       "pass": true,
       "unit": "tri/s",
       "samples": [
-        125452,
-        124303,
-        122955,
-        126663,
-        122644
+        122841,
+        124794,
+        127872,
+        124025,
+        126577
       ],
-      "notes": "252840 tris/run; p05=122706 tri/s"
+      "notes": "252840 tris/run; p05=123078 tri/s"
     },
     {
       "id": "P-13",
-      "value": 384.687,
+      "value": 382.228,
       "pass": true,
       "unit": "ms",
       "testCount": 2,
@@ -311,22 +311,22 @@
     },
     {
       "id": "P-16",
-      "value": 2.432,
+      "value": 2.474,
       "pass": true,
       "unit": "ms",
       "samples": [
-        1.662,
-        3.44,
-        1.629,
-        3.183,
-        1.653,
-        3.307,
-        1.737,
-        3.127,
-        1.591,
-        3.319
+        1.832,
+        3.397,
+        1.646,
+        3.645,
+        1.895,
+        3.053,
+        1.559,
+        3.691,
+        1.709,
+        3.137
       ],
-      "notes": "undo med=1.653ms; redo med=3.307ms; p95=3.386ms"
+      "notes": "undo med=1.709ms; redo med=3.397ms; p95=3.67ms"
     },
     {
       "id": "P-18",
@@ -361,7 +361,7 @@
     },
     {
       "id": "Q-03",
-      "value": 86.521,
+      "value": 70.771,
       "pass": true,
       "unit": "ms",
       "testCount": 17,
