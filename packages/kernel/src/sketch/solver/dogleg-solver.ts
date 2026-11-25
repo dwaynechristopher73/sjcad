@@ -46,6 +46,9 @@ function infNorm(vec: Float64Array): number {
   let max = 0;
   for (let i = 0; i < vec.length; i++) {
     const a = Math.abs(vec[i]!);
+    if (!Number.isFinite(a)) {
+      return Number.POSITIVE_INFINITY;
+    }
     if (a > max) {
       max = a;
     }
@@ -822,6 +825,7 @@ class SparseComponentWorkspace {
   }
 
   evaluateJacobian(xLocal: Float64Array, residualsOut: Float64Array): void {
+    this.#hasExactRowEquilibratedFactor = false;
     const vars = this.comp.varIndices;
     for (let j = 0; j < this.nc; j++) {
       this.#xFull[vars[j]!] = xLocal[j]!;
@@ -941,6 +945,7 @@ class SparseComponentWorkspace {
    * automatically falling back to guaranteed-descent damped normal equations if rank-deficient.
    */
   computeMinimumNormStep(r: Float64Array, g: Float64Array, pOut: Float64Array): boolean {
+    this.#hasExactRowEquilibratedFactor = false;
     if (this.mc <= this.nc) {
       const jjt = this.#getJjtSolver();
       const hasZeroRow = this.#computeRowWeights();
@@ -1074,11 +1079,11 @@ class SparseComponentWorkspace {
       if (!hasZeroRow) {
         jjt.assemble(this.jCsr.values, this.#rowWeights);
         if (jjt.factor(null, SPARSE_EXACT_PIVOT_TOL)) {
-          this.#hasExactRowEquilibratedFactor = true;
           if (this.mc === this.nc) {
             return 'zero_dof';
           }
           if (this.#solveRefinedRowEquilibrated(jjt, this.#bCopyM, false, this.#solN)) {
+            this.#hasExactRowEquilibratedFactor = true;
             for (let j = 0; j < this.nc; j++) {
               deltaTanOut[j] = deltaRaw[j]! - this.#solN[j]!;
             }
@@ -1090,6 +1095,7 @@ class SparseComponentWorkspace {
 
     // Regularized projection for rank-deficient or over-constrained systems:
     // d_tan = d - J^T (J J^T + eps I)^{-1} J d.
+    this.#hasExactRowEquilibratedFactor = false;
     const maxDiag = jjt.assemble(this.jCsr.values, null);
     if (maxDiag <= 1e-30) {
       deltaTanOut.set(deltaRaw);
@@ -1139,8 +1145,11 @@ class SparseComponentWorkspace {
     for (let j = 0; j < this.nc; j++) {
       this.dlXTrial[j] = xLocal[j]! + this.dlP[j]!;
     }
+    if (!isAllFinite(this.dlXTrial)) {
+      return -1;
+    }
     this.evaluateResiduals(this.dlXTrial, this.dlRTrial);
-    if (infNorm(this.dlRTrial) <= stopTol) {
+    if (isAllFinite(this.dlRTrial) && infNorm(this.dlRTrial) <= stopTol) {
       xLocal.set(this.dlXTrial);
       return 1;
     }
@@ -1160,6 +1169,7 @@ class SparseComponentWorkspace {
     varNullNormSqOut: Float64Array,
     isDragSolve: boolean,
   ): { readonly rank: number; readonly dof: number } | null {
+    this.#hasExactRowEquilibratedFactor = false;
     if (this.mc > this.nc) {
       return null;
     }

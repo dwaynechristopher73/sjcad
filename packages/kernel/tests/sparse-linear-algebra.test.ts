@@ -774,5 +774,25 @@ describe('sparse-linear-algebra', () => {
     expect(multiDofRes.rank).toBe(30);
     const solvedCircle = multiDofRes.entities.find((e) => e.id === 'c_tip');
     expect(solvedCircle?.kind === 'circle' ? solvedCircle.radius : 0).toBeCloseTo(5, 5);
+
+    // 8. Large-displacement aggressive drag (forces Chord-Newton rejection, full Dogleg fallback,
+    //    and backtrack factor invalidation without stale-factor or NaN corruption)
+    const extremeDrag = solver.solve(initSolve.entities, truss30.constraints, {
+      profile: horology,
+      dragTarget: {
+        pointId: truss30.tipId,
+        targetX: -truss30.tipX * 2,
+        targetY: truss30.tipX * 2,
+      },
+    });
+    expect(extremeDrag.converged).toBe(true);
+    expect(extremeDrag.maxResidual).toBeLessThanOrEqual(horology.solverToleranceMm);
+    expect(extremeDrag.dof).toBe(1);
+    for (const ent of extremeDrag.entities) {
+      if (ent.kind === 'point') {
+        expect(Number.isFinite(ent.x)).toBe(true);
+        expect(Number.isFinite(ent.y)).toBe(true);
+      }
+    }
   });
 });
