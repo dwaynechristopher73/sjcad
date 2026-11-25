@@ -135,11 +135,29 @@ export interface SketchArcEntity {
   readonly construction: boolean;
 }
 
+/**
+ * Closed planar ellipse parameterized by center point, major/minor semi-axes in mm,
+ * and CCW major-axis rotation angle in radians.
+ */
+export interface SketchEllipseEntity {
+  readonly id: SketchEntityId;
+  readonly kind: 'ellipse';
+  readonly centerPointId: SketchPointId;
+  readonly majorRadius: number;
+  readonly minorRadius: number;
+  readonly rotationRad: number;
+  readonly construction: boolean;
+}
+
+/** Core M2 sketch entity union preserved for strict backward compatibility with UI/B-Rep consumers. */
 export type SketchEntity =
   | SketchPointEntity
   | SketchLineEntity
   | SketchCircleEntity
   | SketchArcEntity;
+
+/** Extended M3.4a sketch entity union including first-class ellipses. */
+export type ExtendedSketchEntity = SketchEntity | SketchEllipseEntity;
 
 export type TangentMode = 'auto' | 'external' | 'internal';
 
@@ -252,10 +270,124 @@ export type SketchConstraint =
       readonly valueRad: number;
     });
 
-export interface SketchData {
+/** Mirror-symmetry constraint forcing two points to be reflections across a mirror line. */
+export type SketchSymmetricConstraint = BaseConstraint & {
+  readonly kind: 'symmetric';
+  readonly pointAId: SketchPointId;
+  readonly pointBId: SketchPointId;
+  readonly mirrorLineId: SketchEntityId;
+};
+
+/** Collinearity constraint forcing two line entities to lie on the same infinite line. */
+export type SketchCollinearConstraint = BaseConstraint & {
+  readonly kind: 'collinear';
+  readonly lineAId: SketchEntityId;
+  readonly lineBId: SketchEntityId;
+};
+
+/** Extended M3.4a sketch constraint union adding `symmetric` and `collinear` to the 18 core kinds. */
+export type ExtendedSketchConstraint =
+  | SketchConstraint
+  | SketchSymmetricConstraint
+  | SketchCollinearConstraint;
+
+export interface SketchData<
+  TEntity extends ExtendedSketchEntity = SketchEntity,
+  TConstraint extends ExtendedSketchConstraint = SketchConstraint,
+> {
   readonly plane: SketchPlaneRef;
-  readonly entities: readonly SketchEntity[];
+  readonly entities: readonly TEntity[];
+  readonly constraints: readonly TConstraint[];
+}
+
+/** SketchData payload allowing M3.4a extended entities (`ellipse`) and constraints (`symmetric`, `collinear`). */
+export type ExtendedSketchData = SketchData<ExtendedSketchEntity, ExtendedSketchConstraint>;
+
+export interface CreateEllipseSketchOptions {
+  readonly idPrefix?: string | undefined;
+  readonly rotationRad?: number | undefined;
+  readonly construction?: boolean | undefined;
+  readonly fixCenter?: boolean | undefined;
+}
+
+export interface EllipseSketchPrimitives {
+  readonly entities: readonly [SketchPointEntity, SketchEllipseEntity];
   readonly constraints: readonly SketchConstraint[];
+  readonly centerPointId: SketchPointId;
+  readonly ellipseId: SketchEntityId;
+}
+
+/**
+ * Create an immutable center point + `SketchEllipseEntity` primitive bundle
+ * with optional fixed-center constraint.
+ */
+export function createEllipseSketchPrimitives(
+  center: Vec2,
+  majorRadius: number,
+  minorRadius: number,
+  options?: CreateEllipseSketchOptions,
+): EllipseSketchPrimitives {
+  const [cx, cy] = center;
+  if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
+    throw new RangeError(`Ellipse center must be finite, received [${String(cx)}, ${String(cy)}]`);
+  }
+  if (!Number.isFinite(majorRadius) || majorRadius <= 0) {
+    throw new RangeError(
+      `Ellipse majorRadius must be a positive finite number, received ${String(majorRadius)}`,
+    );
+  }
+  if (!Number.isFinite(minorRadius) || minorRadius <= 0) {
+    throw new RangeError(
+      `Ellipse minorRadius must be a positive finite number, received ${String(minorRadius)}`,
+    );
+  }
+  const rotationRad = options?.rotationRad ?? 0;
+  if (!Number.isFinite(rotationRad)) {
+    throw new RangeError(
+      `Ellipse rotationRad must be a finite number, received ${String(rotationRad)}`,
+    );
+  }
+
+  const prefix = options?.idPrefix?.trim() || 'ellipse';
+  const construction = options?.construction ?? false;
+  const centerPointId = `${prefix}-c`;
+  const ellipseId = `${prefix}-e0`;
+
+  const centerPoint: SketchPointEntity = {
+    id: centerPointId,
+    kind: 'point',
+    x: cx,
+    y: cy,
+    construction: true,
+  };
+  const ellipseEntity: SketchEllipseEntity = {
+    id: ellipseId,
+    kind: 'ellipse',
+    centerPointId,
+    majorRadius,
+    minorRadius,
+    rotationRad,
+    construction,
+  };
+
+  const constraints: SketchConstraint[] = [];
+  if (options?.fixCenter === true) {
+    constraints.push({
+      id: `${prefix}-c-fix`,
+      kind: 'fix',
+      pointId: centerPointId,
+      x: cx,
+      y: cy,
+      driving: true,
+    });
+  }
+
+  return {
+    entities: [centerPoint, ellipseEntity],
+    constraints,
+    centerPointId,
+    ellipseId,
+  };
 }
 
 export interface CreateRectangleSketchOptions {

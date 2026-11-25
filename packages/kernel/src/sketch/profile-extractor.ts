@@ -1,12 +1,21 @@
 import type {
+  ExtendedSketchEntity,
   SketchArcEntity,
   SketchCircleEntity,
-  SketchEntity,
+  SketchEllipseEntity,
   SketchEntityId,
   SketchLineEntity,
   SketchPointId,
   Vec2,
 } from './sketch-schema.js';
+
+export interface ExtractSketchProfilesOptions {
+  /**
+   * Maximum chordal sagitta deviation in mm when discretizing closed `SketchEllipseEntity` loops
+   * (defaults to `toleranceMm`).
+   */
+  readonly curveApproxToleranceMm?: number | undefined;
+}
 
 export type SketchProfileId = string;
 
@@ -691,6 +700,56 @@ function makeArcSegment(
   };
 }
 
+function ellipsePoint(
+  center: Vec2,
+  majorRadius: number,
+  minorRadius: number,
+  cosRot: number,
+  sinRot: number,
+  angle: number,
+): Vec2 {
+  const lx = majorRadius * Math.cos(angle);
+  const ly = minorRadius * Math.sin(angle);
+  return [
+    center[0] + lx * cosRot - ly * sinRot,
+    center[1] + lx * sinRot + ly * cosRot,
+  ];
+}
+
+function computeEllipseDiscretizationCount(
+  majorRadius: number,
+  minorRadius: number,
+  approxTol: number,
+  weldTol: number,
+): number {
+  const rMax = Math.max(majorRadius, minorRadius);
+  const rMin = Math.min(majorRadius, minorRadius);
+  const ratio = Math.min(0.999999, Math.max(1e-12, approxTol / rMax));
+  const dTheta = 2 * Math.acos(1 - ratio);
+  const targetN = Math.ceil(TWO_PI / Math.max(dTheta, 1e-6));
+  const maxByChord = Math.max(8, Math.floor((TWO_PI * rMin) / (3 * weldTol)));
+  const clamped = Math.min(Math.max(targetN, 32), Math.min(2048, maxByChord));
+  const rounded4 = Math.max(8, Math.ceil(clamped / 4) * 4);
+  return Math.min(rounded4, Math.max(8, maxByChord));
+}
+
+function getPrimitiveAabb(prim: ArrangementPrimitive): readonly [number, number, number, number] {
+  if (prim.kind === 'line') {
+    return [
+      Math.min(prim.p0[0], prim.p1[0]),
+      Math.min(prim.p0[1], prim.p1[1]),
+      Math.max(prim.p0[0], prim.p1[0]),
+      Math.max(prim.p0[1], prim.p1[1]),
+    ];
+  }
+  return [
+    prim.center[0] - prim.radius,
+    prim.center[1] - prim.radius,
+    prim.center[0] + prim.radius,
+    prim.center[1] + prim.radius,
+  ];
+}
+
 /**
  * Extract closed planar regions (CCW outer loops paired with strictly CW direct inner hole loops)
  * from solved 2D sketch entities via planar arrangement splitting, dangling-edge pruning,
@@ -698,12 +757,19 @@ function makeArcSegment(
  * signed areas, and analytical containment-tree construction.
  */
 export function extractSketchProfiles(
-  entities: readonly SketchEntity[],
+  entities: readonly ExtendedSketchEntity[],
   toleranceMm: number,
+  options?: ExtractSketchProfilesOptions,
 ): readonly SketchProfileRegion[] {
   if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) {
     throw new RangeError(
       `Profile extraction tolerance must be a positive finite number, received ${String(toleranceMm)}`,
+    );
+  }
+  const curveApproxTol = options?.curveApproxToleranceMm ?? toleranceMm;
+  if (!Number.isFinite(curveApproxTol) || curveApproxTol <= 0) {
+    throw new RangeError(
+      `Profile curveApproxToleranceMm must be a positive finite number, received ${String(curveApproxTol)}`,
     );
   }
 
@@ -788,13 +854,76 @@ export function extractSketchProfiles(
         radius: circleEntity.radius,
         splits: [],
       });
+    } else if (entity.kind === 'ellipse') {
+      const ellipseEntity: SketchEllipseEntity = entity;
+      const center = pointMap.get(ellipseEntity.centerPointId);
+      if (center === undefined) {
+        continue;
+      }
+      if (
+        !Number.isFinite(ellipseEntity.majorRadius) ||
+        ellipseEntity.majorRadius <= toleranceMm ||
+        !Number.isFinite(ellipseEntity.minorRadius) ||
+        ellipseEntity.minorRadius <= toleranceMm ||
+        !Number.isFinite(ellipseEntity.rotationRad)
+      ) {
+        continue;
+      }
+      const nSegs = computeEllipseDiscretizationCount(
+        ellipseEntity.majorRadius,
+        ellipseEntity.minorRadius,
+        curveApproxTol,
+        toleranceMm,
+      );
+      const cosRot = Math.cos(ellipseEntity.rotationRad);
+      const sinRot = Math.sin(ellipseEntity.rotationRad);
+      const verts: Vec2[] = [];
+      for (let i = 0; i < nSegs; i++) {
+        verts.push(
+          ellipsePoint(
+            center,
+            ellipseEntity.majorRadius,
+            ellipseEntity.minorRadius,
+            cosRot,
+            sinRot,
+            (TWO_PI * i) / nSegs,
+          ),
+        );
+      }
+      for (let i = 0; i < nSegs; i++) {
+        const p0 = verts[i]!;
+        const p1 = verts[(i + 1) % nSegs]!;
+        const len = dist2(p0, p1);
+        if (len <= toleranceMm) {
+          continue;
+        }
+        primitives.push({
+          kind: 'line',
+          sourceEntityId: ellipseEntity.id,
+          p0,
+          p1,
+          length: len,
+          splits: [0, 1],
+        });
+      }
     }
   }
 
-  // 2. Pairwise exact intersections + endpoint-on-interior splits.
+  // 2. Pairwise exact intersections + endpoint-on-interior splits (with AABB culling).
+  const aabbs = primitives.map(getPrimitiveAabb);
   for (let i = 0; i < primitives.length; i++) {
     const a = primitives[i]!;
+    const aBox = aabbs[i]!;
     for (let j = i + 1; j < primitives.length; j++) {
+      const bBox = aabbs[j]!;
+      if (
+        aBox[2] + toleranceMm < bBox[0] ||
+        bBox[2] + toleranceMm < aBox[0] ||
+        aBox[3] + toleranceMm < bBox[1] ||
+        bBox[3] + toleranceMm < aBox[1]
+      ) {
+        continue;
+      }
       const b = primitives[j]!;
       if (a.kind === 'line' && b.kind === 'line') {
         intersectLineLine(a, b, toleranceMm);

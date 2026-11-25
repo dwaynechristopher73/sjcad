@@ -1,5 +1,6 @@
 import type {
-  SketchConstraint,
+  ExtendedSketchConstraint,
+  ExtendedSketchEntity,
   SketchConstraintId,
   SketchEntity,
   SketchPointId,
@@ -1747,7 +1748,7 @@ function applyNullspaceDrag(
 
 function snapCoincidentClusters(
   system: CompiledSketchSystem,
-  constraints: readonly SketchConstraint[],
+  constraints: readonly ExtendedSketchConstraint[],
   xFull: Float64Array,
 ): void {
   if (system.coincidentPairs.length === 0) {
@@ -1844,11 +1845,12 @@ function snapCoincidentClusters(
   }
 }
 
-function materializeSolvedEntities(
+function materializeSolvedEntities<TEntity extends ExtendedSketchEntity>(
   system: CompiledSketchSystem,
+  entities: readonly TEntity[],
   xFull: Float64Array,
-): readonly SketchEntity[] {
-  return system.entities.map((entity): SketchEntity => {
+): readonly TEntity[] {
+  return entities.map((entity): TEntity => {
     switch (entity.kind) {
       case 'point': {
         const idx = system.pointVarIndex.get(entity.id)!;
@@ -1874,6 +1876,8 @@ function materializeSolvedEntities(
           radius: xFull[rIdx]!,
         };
       }
+      case 'ellipse':
+        return { ...entity };
     }
   });
 }
@@ -1881,11 +1885,11 @@ function materializeSolvedEntities(
 class DoglegSketchSolver implements SketchSolver {
   readonly #symbolicCache = new SymbolicGramCache();
 
-  solve(
-    entities: readonly SketchEntity[],
-    constraints: readonly SketchConstraint[],
+  solve<TEntity extends ExtendedSketchEntity = SketchEntity>(
+    entities: readonly TEntity[],
+    constraints: readonly ExtendedSketchConstraint[],
     options: SketchSolveOptions,
-  ): SketchSolveResult {
+  ): SketchSolveResult<TEntity> {
     const system = compileSketchSystem(entities, constraints);
     const n = system.variableCount;
     const m = system.equations.length;
@@ -2139,7 +2143,7 @@ class DoglegSketchSolver implements SketchSolver {
       snapCoincidentClusters(system, constraints, xFull);
     }
 
-    const solvedEntities = materializeSolvedEntities(system, xFull);
+    const solvedEntities = materializeSolvedEntities(system, entities, xFull);
     const drivenValues = evaluateDrivenValues(system, xFull);
 
     return {

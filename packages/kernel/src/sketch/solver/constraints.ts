@@ -1,9 +1,10 @@
 import type {
+  ExtendedSketchConstraint,
+  ExtendedSketchEntity,
   SketchArcEntity,
   SketchCircleEntity,
-  SketchConstraint,
   SketchConstraintId,
-  SketchEntity,
+  SketchEllipseEntity,
   SketchEntityId,
   SketchLineEntity,
   SketchPointEntity,
@@ -29,11 +30,12 @@ export interface CompiledEquation {
 }
 
 export interface CompiledSketchSystem {
-  readonly entities: readonly SketchEntity[];
+  readonly entities: readonly ExtendedSketchEntity[];
   readonly pointMap: ReadonlyMap<SketchPointId, SketchPointEntity>;
   readonly lineMap: ReadonlyMap<SketchEntityId, SketchLineEntity>;
   readonly circleMap: ReadonlyMap<SketchEntityId, SketchCircleEntity>;
   readonly arcMap: ReadonlyMap<SketchEntityId, SketchArcEntity>;
+  readonly ellipseMap: ReadonlyMap<SketchEntityId, SketchEllipseEntity>;
   /** Map from point ID -> starting variable index (x = idx, y = idx + 1). */
   readonly pointVarIndex: ReadonlyMap<SketchPointId, number>;
   /** Map from circle/arc ID -> radius variable index. */
@@ -51,7 +53,7 @@ export interface CompiledSketchSystem {
   /** Count of leading internal equations (arc radial equations + point.fixed). */
   readonly internalEquationCount: number;
   /** Non-driving constraints to be evaluated post-solve. */
-  readonly drivenConstraints: readonly SketchConstraint[];
+  readonly drivenConstraints: readonly ExtendedSketchConstraint[];
   /** Driving coincident point pairs for post-solve cluster mean snapping. */
   readonly coincidentPairs: readonly (readonly [SketchPointId, SketchPointId])[];
 }
@@ -281,6 +283,105 @@ function evalPointCircleDist(
   return dist - radius;
 }
 
+/**
+ * Symmetric constraint equation 1: midpoint M = (P1 + P2)/2 lies on mirror line A -> B.
+ * Residual: r1 = (M - A) × u_hat (signed perpendicular distance in canonical mm).
+ */
+function evalSymmetricMidpointOnLine(
+  x: Float64Array,
+  p1Idx: number,
+  p2Idx: number,
+  aIdx: number,
+  bIdx: number,
+  row: number,
+  colCount: number,
+  jacobian: Float64Array | null,
+): number {
+  const mx = 0.5 * (x[p1Idx]! + x[p2Idx]!);
+  const my = 0.5 * (x[p1Idx + 1]! + x[p2Idx + 1]!);
+  const ax = x[aIdx]!;
+  const ay = x[aIdx + 1]!;
+  const bx = x[bIdx]!;
+  const by = x[bIdx + 1]!;
+
+  const ux = bx - ax;
+  const uy = by - ay;
+  const lu = Math.hypot(ux, uy);
+  if (lu <= EPS_LEN) {
+    return 0;
+  }
+
+  const invLu = 1 / lu;
+  const uhx = ux * invLu;
+  const uhy = uy * invLu;
+  const wx = mx - ax;
+  const wy = my - ay;
+  const r1 = (wx * uy - wy * ux) * invLu;
+
+  if (jacobian !== null) {
+    const gMx = uhy;
+    const gMy = -uhx;
+    const gUx = (-wy - r1 * uhx) * invLu;
+    const gUy = (wx - r1 * uhy) * invLu;
+
+    addJac(jacobian, row, colCount, p1Idx, 0.5 * gMx);
+    addJac(jacobian, row, colCount, p1Idx + 1, 0.5 * gMy);
+    addJac(jacobian, row, colCount, p2Idx, 0.5 * gMx);
+    addJac(jacobian, row, colCount, p2Idx + 1, 0.5 * gMy);
+    addJac(jacobian, row, colCount, bIdx, gUx);
+    addJac(jacobian, row, colCount, bIdx + 1, gUy);
+    addJac(jacobian, row, colCount, aIdx, -gMx - gUx);
+    addJac(jacobian, row, colCount, aIdx + 1, -gMy - gUy);
+  }
+
+  return r1;
+}
+
+/**
+ * Symmetric constraint equation 2: vector (P2 - P1) is perpendicular to mirror line direction u_hat.
+ * Residual: r2 = (P2 - P1) · u_hat (signed parallel projection in canonical mm).
+ */
+function evalSymmetricPerpendicular(
+  x: Float64Array,
+  p1Idx: number,
+  p2Idx: number,
+  aIdx: number,
+  bIdx: number,
+  row: number,
+  colCount: number,
+  jacobian: Float64Array | null,
+): number {
+  const dx = x[p2Idx]! - x[p1Idx]!;
+  const dy = x[p2Idx + 1]! - x[p1Idx + 1]!;
+  const ux = x[bIdx]! - x[aIdx]!;
+  const uy = x[bIdx + 1]! - x[aIdx + 1]!;
+  const lu = Math.hypot(ux, uy);
+  if (lu <= EPS_LEN) {
+    return 0;
+  }
+
+  const invLu = 1 / lu;
+  const uhx = ux * invLu;
+  const uhy = uy * invLu;
+  const r2 = dx * uhx + dy * uhy;
+
+  if (jacobian !== null) {
+    const gUx = (dx - r2 * uhx) * invLu;
+    const gUy = (dy - r2 * uhy) * invLu;
+
+    addJac(jacobian, row, colCount, p2Idx, uhx);
+    addJac(jacobian, row, colCount, p2Idx + 1, uhy);
+    addJac(jacobian, row, colCount, p1Idx, -uhx);
+    addJac(jacobian, row, colCount, p1Idx + 1, -uhy);
+    addJac(jacobian, row, colCount, bIdx, gUx);
+    addJac(jacobian, row, colCount, bIdx + 1, gUy);
+    addJac(jacobian, row, colCount, aIdx, -gUx);
+    addJac(jacobian, row, colCount, aIdx + 1, -gUy);
+  }
+
+  return r2;
+}
+
 class PointUnionFind {
   readonly #parent = new Map<SketchPointId, SketchPointId>();
 
@@ -381,6 +482,7 @@ function computeCharacteristicScale(
   points: readonly SketchPointEntity[],
   circles: readonly SketchCircleEntity[],
   arcs: readonly SketchArcEntity[],
+  ellipses: readonly SketchEllipseEntity[],
   pointMap: ReadonlyMap<SketchPointId, SketchPointEntity>,
 ): number {
   if (points.length === 0) {
@@ -417,6 +519,16 @@ function computeCharacteristicScale(
       if (center.y + r > maxY) maxY = center.y + r;
     }
   }
+  for (const e of ellipses) {
+    const center = pointMap.get(e.centerPointId);
+    if (center !== undefined) {
+      const r = Math.max(Math.abs(e.majorRadius), Math.abs(e.minorRadius));
+      if (center.x - r < minX) minX = center.x - r;
+      if (center.y - r < minY) minY = center.y - r;
+      if (center.x + r > maxX) maxX = center.x + r;
+      if (center.y + r > maxY) maxY = center.y + r;
+    }
+  }
 
   const diag = Math.hypot(maxX - minX, maxY - minY);
   if (!Number.isFinite(diag) || diag <= EPS_LEN) {
@@ -430,17 +542,19 @@ function computeCharacteristicScale(
  * exact analytical scalar equation list with characteristic scaling `L_char`.
  */
 export function compileSketchSystem(
-  entities: readonly SketchEntity[],
-  constraints: readonly SketchConstraint[],
+  entities: readonly ExtendedSketchEntity[],
+  constraints: readonly ExtendedSketchConstraint[],
 ): CompiledSketchSystem {
   const pointMap = new Map<SketchPointId, SketchPointEntity>();
   const lineMap = new Map<SketchEntityId, SketchLineEntity>();
   const circleMap = new Map<SketchEntityId, SketchCircleEntity>();
   const arcMap = new Map<SketchEntityId, SketchArcEntity>();
+  const ellipseMap = new Map<SketchEntityId, SketchEllipseEntity>();
 
   const points: SketchPointEntity[] = [];
   const circles: SketchCircleEntity[] = [];
   const arcs: SketchArcEntity[] = [];
+  const ellipses: SketchEllipseEntity[] = [];
 
   for (const entity of entities) {
     switch (entity.kind) {
@@ -458,6 +572,19 @@ export function compileSketchSystem(
       case 'arc':
         arcMap.set(entity.id, entity);
         arcs.push(entity);
+        break;
+      case 'ellipse':
+        if (!Number.isFinite(entity.majorRadius) || entity.majorRadius <= 0) {
+          throw new RangeError(`Sketch ellipse "${entity.id}" must have positive finite majorRadius`);
+        }
+        if (!Number.isFinite(entity.minorRadius) || entity.minorRadius <= 0) {
+          throw new RangeError(`Sketch ellipse "${entity.id}" must have positive finite minorRadius`);
+        }
+        if (!Number.isFinite(entity.rotationRad)) {
+          throw new RangeError(`Sketch ellipse "${entity.id}" must have finite rotationRad`);
+        }
+        ellipseMap.set(entity.id, entity);
+        ellipses.push(entity);
         break;
     }
   }
@@ -496,7 +623,7 @@ export function compileSketchSystem(
   }
 
   const initialState = new Float64Array(initialValues);
-  const charScale = computeCharacteristicScale(points, circles, arcs, pointMap);
+  const charScale = computeCharacteristicScale(points, circles, arcs, ellipses, pointMap);
 
   // Build coincident equivalence classes so shared-endpoint tangency works both for
   // directly shared point IDs and for distinct endpoints joined by a driving coincident constraint.
@@ -511,7 +638,7 @@ export function compileSketchSystem(
 
   const internalEquations: CompiledEquation[] = [];
   const userEquations: CompiledEquation[] = [];
-  const drivenConstraints: SketchConstraint[] = [];
+  const drivenConstraints: ExtendedSketchConstraint[] = [];
 
   // 1. Internal equations for point.fixed === true (equivalent to Fix constraint).
   for (const p of points) {
@@ -1054,10 +1181,14 @@ export function compileSketchSystem(
       }
 
       case 'concentric': {
-        const circA = resolveCircular(circleMap, arcMap, constraint.entityAId, cid);
-        const circB = resolveCircular(circleMap, arcMap, constraint.entityBId, cid);
-        const c1Idx = requirePointVar(pointVarIndex, circA.centerPointId, cid);
-        const c2Idx = requirePointVar(pointVarIndex, circB.centerPointId, cid);
+        const centerAId =
+          ellipseMap.get(constraint.entityAId)?.centerPointId ??
+          resolveCircular(circleMap, arcMap, constraint.entityAId, cid).centerPointId;
+        const centerBId =
+          ellipseMap.get(constraint.entityBId)?.centerPointId ??
+          resolveCircular(circleMap, arcMap, constraint.entityBId, cid).centerPointId;
+        const c1Idx = requirePointVar(pointVarIndex, centerAId, cid);
+        const c2Idx = requirePointVar(pointVarIndex, centerBId, cid);
         userEquations.push(
           {
             ownerConstraintId: cid,
@@ -1408,6 +1539,103 @@ export function compileSketchSystem(
         });
         break;
       }
+
+      case 'symmetric': {
+        const mirrorLine = requireLine(lineMap, constraint.mirrorLineId, cid);
+        const p1Idx = requirePointVar(pointVarIndex, constraint.pointAId, cid);
+        const p2Idx = requirePointVar(pointVarIndex, constraint.pointBId, cid);
+        const aIdx = requirePointVar(pointVarIndex, mirrorLine.startPointId, cid);
+        const bIdx = requirePointVar(pointVarIndex, mirrorLine.endPointId, cid);
+        const vars = uniqueVarIndices([
+          p1Idx,
+          p1Idx + 1,
+          p2Idx,
+          p2Idx + 1,
+          aIdx,
+          aIdx + 1,
+          bIdx,
+          bIdx + 1,
+        ]);
+        userEquations.push(
+          {
+            ownerConstraintId: cid,
+            isInternal: false,
+            varIndices: vars,
+            evaluate(x, row, colCount, jacobian) {
+              return evalSymmetricMidpointOnLine(
+                x,
+                p1Idx,
+                p2Idx,
+                aIdx,
+                bIdx,
+                row,
+                colCount,
+                jacobian,
+              );
+            },
+          },
+          {
+            ownerConstraintId: cid,
+            isInternal: false,
+            varIndices: vars,
+            evaluate(x, row, colCount, jacobian) {
+              return evalSymmetricPerpendicular(
+                x,
+                p1Idx,
+                p2Idx,
+                aIdx,
+                bIdx,
+                row,
+                colCount,
+                jacobian,
+              );
+            },
+          },
+        );
+        break;
+      }
+
+      case 'collinear': {
+        const lA = requireLine(lineMap, constraint.lineAId, cid);
+        const lB = requireLine(lineMap, constraint.lineBId, cid);
+        const a1Idx = requirePointVar(pointVarIndex, lA.startPointId, cid);
+        const b1Idx = requirePointVar(pointVarIndex, lA.endPointId, cid);
+        const a2Idx = requirePointVar(pointVarIndex, lB.startPointId, cid);
+        const b2Idx = requirePointVar(pointVarIndex, lB.endPointId, cid);
+        userEquations.push(
+          {
+            ownerConstraintId: cid,
+            isInternal: false,
+            varIndices: uniqueVarIndices([
+              a2Idx,
+              a2Idx + 1,
+              a1Idx,
+              a1Idx + 1,
+              b1Idx,
+              b1Idx + 1,
+            ]),
+            evaluate(x, row, colCount, jacobian) {
+              return evalPointOnLine(x, a2Idx, a1Idx, b1Idx, 1, 0, row, colCount, jacobian);
+            },
+          },
+          {
+            ownerConstraintId: cid,
+            isInternal: false,
+            varIndices: uniqueVarIndices([
+              b2Idx,
+              b2Idx + 1,
+              a1Idx,
+              a1Idx + 1,
+              b1Idx,
+              b1Idx + 1,
+            ]),
+            evaluate(x, row, colCount, jacobian) {
+              return evalPointOnLine(x, b2Idx, a1Idx, b1Idx, 1, 0, row, colCount, jacobian);
+            },
+          },
+        );
+        break;
+      }
     }
   }
 
@@ -1419,6 +1647,7 @@ export function compileSketchSystem(
     lineMap,
     circleMap,
     arcMap,
+    ellipseMap,
     pointVarIndex,
     radiusVarIndex,
     radiusVarIndices,
