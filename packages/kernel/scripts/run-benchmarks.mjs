@@ -68,6 +68,9 @@ if (typeof registerHooks === 'function' && !globalThis[TS_HOOK_KEY]) {
   });
 }
 
+const {
+  compareCrossOsDeterminismReports,
+} = await import('../src/bench/cross-os-determinism.ts');
 const { DEFAULT_CORPUS_CACHE_DIR } = await import('../src/bench/corpus-manifest.ts');
 const { METRIC_REGISTRY, getMetricSpec } = await import('../src/bench/metric-registry.ts');
 const { createBenchmarkReport, serializeBenchmarkReport } = await import(
@@ -115,6 +118,8 @@ const HIGHLIGHTED_SUMMARY_METRICS = new Set([
   'X-05',
   'X-13',
   'P-18',
+  'E-01',
+  'E-02',
   'E-03',
   'E-04',
   'E-05',
@@ -125,6 +130,7 @@ function parseArgs(argv) {
   let hostClassOverride = null;
   let checkRegression = false;
   let skipE2e = false;
+  let skipBrowserPerf = false;
   let skipCorpora = false;
   let corpusCacheDir = path.join(REPO_ROOT, DEFAULT_CORPUS_CACHE_DIR);
   let maxRegressionRatio = DEFAULT_MAX_REGRESSION_RATIO;
@@ -136,6 +142,8 @@ function parseArgs(argv) {
       checkRegression = true;
     } else if (arg === '--skip-e2e') {
       skipE2e = true;
+    } else if (arg === '--skip-browser-perf') {
+      skipBrowserPerf = true;
     } else if (arg === '--skip-corpora') {
       skipCorpora = true;
     } else if (arg.startsWith('--corpus-cache-dir=')) {
@@ -161,7 +169,7 @@ function parseArgs(argv) {
       }
     } else if (arg === '--help' || arg === '-h') {
       process.stdout.write(
-        'Usage: node packages/kernel/scripts/run-benchmarks.mjs [--no-write] [--skip-e2e] [--skip-corpora] [--corpus-cache-dir=<path>] [--host-class=desktop|ci] [--check-regression] [--max-regression-ratio=0.25]\n',
+        'Usage: node packages/kernel/scripts/run-benchmarks.mjs [--no-write] [--skip-e2e] [--skip-browser-perf] [--skip-corpora] [--corpus-cache-dir=<path>] [--host-class=desktop|ci] [--check-regression] [--max-regression-ratio=0.25]\n',
       );
       process.exit(0);
     }
@@ -172,6 +180,7 @@ function parseArgs(argv) {
     hostClassOverride,
     checkRegression,
     skipE2e,
+    skipBrowserPerf,
     skipCorpora,
     corpusCacheDir,
     maxRegressionRatio,
@@ -623,6 +632,7 @@ function collectPlaywrightSuiteResults(suites, ancestors, stats) {
           }
         }
       }
+      const isE01 = ids.includes('E-01');
       const isE03 = ids.includes('E-03');
 
       const tests = Array.isArray(spec?.tests) ? spec.tests : [];
@@ -630,12 +640,15 @@ function collectPlaywrightSuiteResults(suites, ancestors, stats) {
         const status = test?.status;
         if (status === 'expected') {
           stats.totalPassed += 1;
+          if (isE01) stats.e01Passed += 1;
           if (isE03) stats.e03Passed += 1;
         } else if (status === 'skipped') {
           stats.totalSkipped += 1;
+          if (isE01) stats.e01Skipped += 1;
           if (isE03) stats.e03Skipped += 1;
         } else {
           stats.totalFailed += 1;
+          if (isE01) stats.e01Failed += 1;
           if (isE03) stats.e03Failed += 1;
         }
       }
@@ -714,11 +727,32 @@ function maybeIngestPlaywrightMetrics(resultsById, tmpPwJson, skipE2e) {
     totalPassed: 0,
     totalFailed: 0,
     totalSkipped: 0,
+    e01Passed: 0,
+    e01Failed: 0,
+    e01Skipped: 0,
     e03Passed: 0,
     e03Failed: 0,
     e03Skipped: 0,
   };
   collectPlaywrightSuiteResults(pwJson.suites, [], stats);
+
+  const e01Total = stats.e01Passed + stats.e01Failed + stats.e01Skipped;
+  let e01VerifyFailed = false;
+  if (e01Total > 0) {
+    const e01Failures = stats.e01Failed + stats.e01Skipped;
+    const e01Pass = stats.e01Passed >= 1 && e01Failures === 0;
+    resultsById.set('E-01', {
+      id: 'E-01',
+      value: e01Pass ? 100 : 0,
+      pass: e01Pass,
+      unit: 'pct',
+      testCount: e01Total,
+      passedTestCount: stats.e01Passed,
+    });
+    if (!e01Pass) {
+      e01VerifyFailed = true;
+    }
+  }
 
   const e03Total = stats.e03Passed + stats.e03Failed + stats.e03Skipped;
   let e03VerifyFailed = false;
@@ -755,7 +789,7 @@ function maybeIngestPlaywrightMetrics(resultsById, tmpPwJson, skipE2e) {
     passedTestCount: stats.totalPassed,
   });
 
-  const verifyFailed = exitCode !== 0 || !e05Pass || e03VerifyFailed;
+  const verifyFailed = exitCode !== 0 || !e05Pass || e01VerifyFailed || e03VerifyFailed;
   if (verifyFailed && failureDetail.length > 0) {
     process.stderr.write(`[sjcad bench] playwright E2E exited ${exitCode}:\n${failureDetail}\n`);
   }
@@ -846,12 +880,204 @@ async function maybeIngestCachedCorpora(resultsById, { skipCorpora, corpusCacheD
   };
 }
 
+/**
+ * Optionally execute desktop Chromium viewport & Web Worker perf benchmarks
+ * (`packages/app/perf/run-browser-perf.ts`) whenever `packages/app/dist/assets/`
+ * exists and `--skip-browser-perf` is not set. Populates `host.gpuRenderer` and
+ * `host.browser`, ingests `P-01`, `P-02` (combined Worker + Node), `P-11`, `P-17`,
+ * and hardware-GPU-only `P-09`, `P-10`, `A-03`.
+ */
+function maybeIngestBrowserPerfMetrics(
+  resultsById,
+  { skipBrowserPerf, hostClass, noWrite, tmpBrowserPerfJson },
+) {
+  const perfScriptPath = path.join(REPO_ROOT, 'packages', 'app', 'perf', 'run-browser-perf.ts');
+  const distAssetsDir = path.join(REPO_ROOT, 'packages', 'app', 'dist', 'assets');
+  if (skipBrowserPerf || !existsSync(perfScriptPath) || !existsSync(distAssetsDir)) {
+    return {
+      ingested: false,
+      gpuRenderer: null,
+      browser: null,
+      skipped: [],
+      e02Artifact: null,
+      failed: false,
+    };
+  }
+
+  const args = [
+    perfScriptPath,
+    '--json',
+    `--host-class=${hostClass}`,
+    `--out=${tmpBrowserPerfJson}`,
+  ];
+  if (noWrite) {
+    args.push('--no-write');
+  }
+
+  let stdout = '';
+  try {
+    stdout = execFileSync(process.execPath, args, {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch (error) {
+    const stderr = typeof error?.stderr === 'string' ? error.stderr.trim() : '';
+    const detail = stderr || (error instanceof Error ? error.message : String(error));
+    process.stderr.write(`[sjcad bench] browser perf runner failed: ${detail}\n`);
+    return {
+      ingested: false,
+      gpuRenderer: null,
+      browser: null,
+      skipped: [],
+      e02Artifact: null,
+      failed: true,
+    };
+  }
+
+  let parsed = null;
+  if (existsSync(tmpBrowserPerfJson)) {
+    parsed = JSON.parse(readFileSync(tmpBrowserPerfJson, 'utf8'));
+  } else {
+    const jsonStart = stdout.indexOf('{');
+    if (jsonStart >= 0) {
+      parsed = JSON.parse(stdout.slice(jsonStart));
+    }
+  }
+  if (parsed === null) {
+    process.stderr.write('[sjcad bench] browser perf runner did not emit JSON output\n');
+    return {
+      ingested: false,
+      gpuRenderer: null,
+      browser: null,
+      skipped: [],
+      e02Artifact: null,
+      failed: true,
+    };
+  }
+  const gpuRenderer =
+    typeof parsed?.host?.gpuRenderer === 'string' && parsed.host.gpuRenderer.trim().length > 0
+      ? parsed.host.gpuRenderer.trim()
+      : null;
+  const browser =
+    typeof parsed?.host?.browser === 'string' && parsed.host.browser.trim().length > 0
+      ? parsed.host.browser.trim()
+      : null;
+
+  const incomingResults = Array.isArray(parsed?.results) ? parsed.results : [];
+  for (const result of incomingResults) {
+    const spec = getMetricSpec(result?.id);
+    if (spec === undefined || typeof result?.value !== 'number' || !Number.isFinite(result.value)) {
+      continue;
+    }
+
+    if (result.id === 'P-02') {
+      const existingNode = resultsById.get('P-02');
+      const nodeMed = existingNode !== undefined ? existingNode.value : null;
+      const workerMed = result.value;
+      const workerPass = evaluateAgainstTarget(spec.comparator, workerMed, spec.target);
+      const nodePass =
+        nodeMed === null ? true : evaluateAgainstTarget(spec.comparator, nodeMed, spec.target);
+      const combinedNotes = [
+        result.notes ? String(result.notes) : `Browser Worker med=${workerMed} ms`,
+        nodeMed !== null ? `Node cold med=${nodeMed} ms` : null,
+      ]
+        .filter((part) => part !== null && part.length > 0)
+        .join('; ');
+      resultsById.set('P-02', {
+        id: 'P-02',
+        value: workerMed,
+        pass: workerPass && nodePass,
+        unit: result.unit ?? spec.unit,
+        ...(Array.isArray(result.samples) ? { samples: result.samples } : {}),
+        notes: combinedNotes,
+      });
+      continue;
+    }
+
+    const pass =
+      typeof result.pass === 'boolean'
+        ? result.pass
+        : evaluateAgainstTarget(spec.comparator, result.value, spec.target);
+    resultsById.set(result.id, {
+      id: result.id,
+      value: result.value,
+      pass,
+      unit: result.unit ?? spec.unit,
+      ...(Array.isArray(result.samples) ? { samples: result.samples } : {}),
+      ...(typeof result.notes === 'string' && result.notes.length > 0
+        ? { notes: result.notes }
+        : {}),
+    });
+  }
+
+  return {
+    ingested: true,
+    gpuRenderer,
+    browser,
+    skipped: Array.isArray(parsed?.skipped) ? parsed.skipped : [],
+    e02Artifact: parsed?.e02Artifact ?? null,
+    failed: false,
+  };
+}
+
+/**
+ * Load all recorded cross-OS Chromium determinism artifacts from `docs/benchmarks/cross-os/`
+ * and evaluate `E-02` via `compareCrossOsDeterminismReports`.
+ * Emits `E-02` into `resultsById` ONLY when all 3 required OSes (`linux`, `darwin`, `win32`)
+ * are recorded; otherwise keeps `E-02` honestly unmeasured (`not yet measured`).
+ */
+function maybeIngestCrossOsDeterminism(resultsById, currentArtifact) {
+  const crossOsDir = path.join(REPO_ROOT, 'docs', 'benchmarks', 'cross-os');
+  const artifacts = [];
+  if (existsSync(crossOsDir)) {
+    const files = readdirSync(crossOsDir)
+      .filter((f) => f.startsWith('e02-determinism-') && f.endsWith('.json'))
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const file of files) {
+      try {
+        const parsed = JSON.parse(readFileSync(path.join(crossOsDir, file), 'utf8'));
+        if (parsed?.schemaVersion === '1.0.0' && typeof parsed?.platform === 'string') {
+          artifacts.push(parsed);
+        }
+      } catch {
+        // Ignore unreadable files.
+      }
+    }
+  }
+  if (
+    currentArtifact !== null &&
+    currentArtifact !== undefined &&
+    currentArtifact.schemaVersion === '1.0.0'
+  ) {
+    artifacts.push(currentArtifact);
+  }
+
+  if (artifacts.length === 0) {
+    return null;
+  }
+
+  const comparison = compareCrossOsDeterminismReports(artifacts);
+  if (comparison.complete) {
+    resultsById.set('E-02', {
+      id: 'E-02',
+      value: comparison.pass ? 100 : 0,
+      pass: comparison.pass,
+      unit: 'pct',
+      notes: comparison.notes,
+    });
+  }
+  return comparison;
+}
+
 async function main() {
   const {
     noWrite,
     hostClassOverride,
     checkRegression,
     skipE2e,
+    skipBrowserPerf,
     skipCorpora,
     corpusCacheDir,
     maxRegressionRatio,
@@ -861,6 +1087,7 @@ async function main() {
   const tmpRunJsonPaths = [];
   const tmpBenchJson = path.join(os.tmpdir(), `sjcad-vitest-bench-${stamp}.json`);
   const tmpPwJson = path.join(os.tmpdir(), `sjcad-playwright-${stamp}.json`);
+  const tmpBrowserPerfJson = path.join(os.tmpdir(), `sjcad-browser-perf-${stamp}.json`);
   const resultsDir = path.join(REPO_ROOT, 'docs', 'benchmarks', 'results');
 
   let overallExitCode = 0;
@@ -962,7 +1189,26 @@ async function main() {
     const commit = getShortCommitSha();
     const generatedAtIso = new Date().toISOString();
     const dateStamp = generatedAtIso.slice(0, 10);
-    const host = captureHostFingerprint(hostClassOverride);
+    const baseHost = captureHostFingerprint(hostClassOverride);
+
+    // 7. Optional desktop Chromium viewport & Worker perf ingestion (P-01, P-02, P-09, P-10, A-03, P-11, P-17, E-02)
+    const browserPerf = maybeIngestBrowserPerfMetrics(resultsById, {
+      skipBrowserPerf,
+      hostClass: baseHost.hostClass,
+      noWrite,
+      tmpBrowserPerfJson,
+    });
+    if (browserPerf.failed) {
+      overallExitCode = overallExitCode || 1;
+    }
+
+    const e02Comparison = maybeIngestCrossOsDeterminism(resultsById, browserPerf.e02Artifact);
+
+    const host = {
+      ...baseHost,
+      gpuRenderer: browserPerf.gpuRenderer,
+      browser: browserPerf.browser,
+    };
 
     const report = createBenchmarkReport({
       commit,
@@ -972,7 +1218,7 @@ async function main() {
       registry: METRIC_REGISTRY,
     });
 
-    // 7. Host-class-isolated median regression check (> 25% slowdown fails on CI / --check-regression)
+    // 8. Host-class-isolated median regression check (> 25% slowdown fails on CI / --check-regression)
     const enforceRegression = host.hostClass === 'ci' || checkRegression;
     const baseline = selectLatestBaselineReport(priorReports, host.hostClass, {
       excludeGeneratedAtIso: generatedAtIso,
@@ -1013,6 +1259,18 @@ async function main() {
           `  ${r.id}: ${r.value} ${r.unit ?? spec?.unit ?? ''} [${status}]${noteSuffix}\n`,
         );
       }
+    }
+
+    for (const skippedEntry of browserPerf.skipped) {
+      if (skippedEntry && typeof skippedEntry.id === 'string') {
+        process.stdout.write(
+          `  ${skippedEntry.id}: skipped (${String(skippedEntry.reason ?? 'N/A')})\n`,
+        );
+      }
+    }
+
+    if (e02Comparison !== null && !e02Comparison.complete) {
+      process.stdout.write(`[sjcad bench] E-02 cross-OS determinism: ${e02Comparison.notes}\n`);
     }
 
     if (corporaIngest.skippedAll) {
@@ -1061,6 +1319,9 @@ async function main() {
     }
     if (existsSync(tmpPwJson)) {
       rmSync(tmpPwJson, { force: true });
+    }
+    if (existsSync(tmpBrowserPerfJson)) {
+      rmSync(tmpBrowserPerfJson, { force: true });
     }
   }
 

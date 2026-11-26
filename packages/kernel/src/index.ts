@@ -331,6 +331,14 @@ export {
 export { renderScorecardMarkdown } from './bench/scorecard.js';
 
 export {
+  compareCrossOsDeterminismReports,
+  REQUIRED_DETERMINISM_PLATFORMS,
+  type CrossOsDeterminismArtifact,
+  type CrossOsDeterminismComparison,
+  type DeterminismPlatform,
+} from './bench/cross-os-determinism.js';
+
+export {
   compareBenchmarkRegression,
   DEFAULT_MAX_REGRESSION_RATIO,
   selectLatestBaselineReport,

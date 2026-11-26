@@ -1,0 +1,29 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vite';
+
+const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
+const PERF_ROOT = path.join(APP_DIR, 'perf');
+const PERF_OUT_DIR = path.join(APP_DIR, 'perf-dist');
+
+export default defineConfig({
+  root: PERF_ROOT,
+  build: {
+    outDir: PERF_OUT_DIR,
+    emptyOutDir: true,
+    target: 'esnext',
+    rollupOptions: {
+      input: path.join(PERF_ROOT, 'viewport-bench.html'),
+    },
+  },
+  server: {
+    host: '127.0.0.1',
+    port: 4174,
+    strictPort: true,
+  },
+  preview: {
+    host: '127.0.0.1',
+    port: 4174,
+    strictPort: true,
+  },
+});

@@ -25,6 +25,7 @@
     "check:bundle": "node scripts/check-bundle-size.mjs",
     "dev": "npm run dev --workspace=@sjcad/app",
     "bench": "node packages/kernel/scripts/run-benchmarks.mjs",
+    "bench:browser": "node packages/app/perf/run-browser-perf.ts",
     "bench:fetch-corpora": "node packages/kernel/scripts/fetch-corpora.mjs",
     "wave:worktrees": "node scripts/wave-worktrees.mjs",
     "verify": "npm run typecheck && npm run lint && npm run test:unit && npm run build && npm run check:bundle && npm run test:e2e"
