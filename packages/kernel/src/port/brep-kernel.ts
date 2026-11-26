@@ -160,8 +160,11 @@ export interface XcafSubShapeFaceSpec {
 
 /** Named body / assembly entry for XCAF STEP export. */
 export interface XcafExportNode {
-  readonly shapeId: ShapeId;
+  /** Solid/compound shape handle; omit only for pure-assembly container nodes that have children. */
+  readonly shapeId?: ShapeId | undefined;
   readonly name: string;
+  /** Optional explicit assembly container flag (automatically enabled when `shapeId` is omitted). */
+  readonly assembly?: boolean | undefined;
   readonly color?: XcafColor3 | undefined;
   readonly location?: XcafLocation | undefined;
   readonly faceOverrides?: readonly XcafSubShapeFaceSpec[] | undefined;
@@ -733,6 +736,8 @@ export interface BRepKernel {
   offsetFaceShape(faceShapeId: ShapeId, offsetMm: number, toleranceMm: number): ShapeId;
   scaleShape(shapeId: ShapeId, center: Vec3, factor: number): ShapeWithEvolution;
   transformShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeWithEvolution;
+  /** Create an O(1) topology-sharing located instance of a shape using a row-major 3x4 affine matrix. */
+  locateShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeId;
   getVolume(shapeId: ShapeId): number;
   getSurfaceArea(shapeId: ShapeId): number;
   getCenterOfMass(shapeId: ShapeId): Vec3;
@@ -811,6 +816,8 @@ export interface BRepKernel {
   releaseShape(shapeId: ShapeId): void;
   getActiveShapeCount(): number;
   getWasmShapeCount(): number;
+  /** Return current WASM linear memory heap size in bytes (`0` when disposed). */
+  getWasmHeapBytes(): number;
   dispose(): void;
 }
 
