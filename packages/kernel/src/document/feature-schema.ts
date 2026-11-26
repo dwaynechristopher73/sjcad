@@ -43,6 +43,12 @@ import type {
   TopoEdgeSelector,
   TopoFaceSelector,
 } from '../topology/topology-naming.js';
+import {
+  normalizeFeatureParameterBinding,
+  normalizeUserParameterSpec,
+  type FeatureParameterBinding,
+  type UserParameterSpec,
+} from '../parameters/index.js';
 
 /** Current canonical DocumentState serialization schema version. */
 export const CURRENT_DOCUMENT_SCHEMA_VERSION = 1;
@@ -690,6 +696,10 @@ export interface DocumentState {
   readonly rollbackFeatureId: FeatureId | null;
   readonly nextFeatureSequence: number;
   readonly nextKindSequence: KindSequenceCounters;
+  /** Optional user-defined parameter & equation table (M3.4b, backward-compatible with v0/v1). */
+  readonly parameters?: readonly UserParameterSpec[] | undefined;
+  /** Optional expression bindings mapping parameter expressions onto numeric feature fields. */
+  readonly parameterBindings?: readonly FeatureParameterBinding[] | undefined;
 }
 
 /** Serializable command union for deterministic document mutations. */
@@ -725,6 +735,30 @@ export type DocumentCommand =
   | {
       readonly type: 'SET_PRECISION_PROFILE';
       readonly profile: PrecisionProfileId;
+    }
+  | {
+      readonly type: 'SET_PARAMETER';
+      readonly parameter: UserParameterSpec;
+    }
+  | {
+      readonly type: 'DELETE_PARAMETER';
+      readonly name: string;
+      /** When true, automatically unbinds active feature parameterBindings referencing `name`. */
+      readonly unbindReferences?: boolean | undefined;
+    }
+  | {
+      readonly type: 'SET_FEATURE_PARAMETER_BINDING';
+      readonly binding: FeatureParameterBinding;
+    }
+  | {
+      readonly type: 'CLEAR_FEATURE_PARAMETER_BINDING';
+      readonly featureId: FeatureId;
+      readonly targetPath: string;
+    }
+  | {
+      readonly type: 'REORDER_FEATURE';
+      readonly featureId: FeatureId;
+      readonly targetIndex: number;
     };
 
 /** Evaluated B-Rep / sketch metrics and optional tessellation for a single feature node. */
@@ -2010,6 +2044,15 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
 }
 
 export function cloneDocumentState(state: DocumentState): DocumentState {
+  const parameters =
+    state.parameters !== undefined && state.parameters.length > 0
+      ? state.parameters.map(normalizeUserParameterSpec)
+      : undefined;
+  const parameterBindings =
+    state.parameterBindings !== undefined && state.parameterBindings.length > 0
+      ? state.parameterBindings.map(normalizeFeatureParameterBinding)
+      : undefined;
+
   return {
     schemaVersion: state.schemaVersion ?? CURRENT_DOCUMENT_SCHEMA_VERSION,
     name: state.name,
@@ -2036,6 +2079,8 @@ export function cloneDocumentState(state: DocumentState): DocumentState {
       loft: state.nextKindSequence.loft,
       sweep: state.nextKindSequence.sweep,
     },
+    ...(parameters !== undefined ? { parameters } : {}),
+    ...(parameterBindings !== undefined ? { parameterBindings } : {}),
   };
 }
 

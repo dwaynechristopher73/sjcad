@@ -115,12 +115,48 @@ import {
   migrateDocumentPayload,
   serializeDocument,
 } from './document-persistence.js';
+import {
+  evaluateParameterTable,
+  extractExpressionDependencies,
+  normalizeFeatureParameterBinding,
+  normalizeUserParameterSpec,
+  ParameterError,
+  type EvaluatedParameter,
+  type FeatureParameterBinding,
+  type ParameterTableEvaluation,
+  type UserParameterSpec,
+} from '../parameters/index.js';
+import {
+  resolveFeatureWithBindings,
+  validateFeatureParameterBinding,
+} from './parameter-bindings.js';
+import {
+  getDirectFeatureDependencies,
+  getValidFeatureReorderRange,
+  TimelineReorderError,
+  validateFeatureReorder,
+  type FeatureReorderValidation,
+  type TimelineReorderErrorCode,
+  type TimelineReorderErrorOptions,
+} from './timeline-reorder.js';
+
+export {
+  getDirectFeatureDependencies,
+  getValidFeatureReorderRange,
+  TimelineReorderError,
+  validateFeatureReorder,
+  type FeatureReorderValidation,
+  type TimelineReorderErrorCode,
+  type TimelineReorderErrorOptions,
+};
 
 /** Configuration options for creating a DocumentSession. */
 export interface DocumentSessionOptions {
   readonly documentName?: string | undefined;
   readonly precisionProfile?: PrecisionProfileId | undefined;
   readonly tessellationOptions?: TessellationOptions | undefined;
+  readonly parameters?: readonly UserParameterSpec[] | undefined;
+  readonly parameterBindings?: readonly FeatureParameterBinding[] | undefined;
 }
 
 type TopologyResolver = () => TopologyTagTable;
@@ -294,92 +330,6 @@ function mapBooleanKind(operation: Exclude<BooleanOperationKind, 'new'>): Standa
       return 'subtract';
     case 'intersect':
       return 'intersect';
-  }
-}
-
-function collectPlaneRefDependencies(plane: SketchPlaneRef): readonly FeatureId[] {
-  if (plane.kind === 'datumPlane') {
-    return [plane.datumFeatureId];
-  }
-  if (plane.kind === 'planarFace') {
-    return [plane.sourceFeatureId];
-  }
-  return [];
-}
-
-function getDirectFeatureDependencies(feature: FeatureNode): readonly FeatureId[] {
-  switch (feature.kind) {
-    case 'box':
-    case 'cylinder':
-    case 'sphere':
-      return [];
-    case 'datumPlane': {
-      const def = feature.params.definition;
-      switch (def.kind) {
-        case 'offsetFromPlane':
-          return collectPlaneRefDependencies(def.basePlane);
-        case 'throughThreePoints':
-          return [];
-        case 'normalToEdgeAtParam':
-          return [def.sourceFeatureId];
-        case 'midPlane':
-          return [
-            ...collectPlaneRefDependencies(def.planeA),
-            ...collectPlaneRefDependencies(def.planeB),
-          ];
-      }
-    }
-    case 'datumAxis': {
-      const def = feature.params.definition;
-      switch (def.kind) {
-        case 'twoPoints':
-          return [];
-        case 'cylinderFaceAxis':
-          return [def.sourceFeatureId];
-        case 'planeIntersection':
-          return [
-            ...collectPlaneRefDependencies(def.planeA),
-            ...collectPlaneRefDependencies(def.planeB),
-          ];
-      }
-    }
-    case 'sketch':
-      return collectPlaneRefDependencies(feature.params.plane);
-    case 'extrude':
-      return [feature.params.sketchFeatureId, ...(feature.params.targetFeatureIds ?? [])];
-    case 'revolve':
-      return [
-        feature.params.sketchFeatureId,
-        ...(feature.params.axis.kind === 'datumAxis' ? [feature.params.axis.datumFeatureId] : []),
-        ...(feature.params.targetFeatureIds ?? []),
-      ];
-    case 'fillet':
-    case 'chamfer':
-    case 'shell':
-    case 'linearPattern':
-      return [feature.params.targetFeatureId];
-    case 'boolean':
-      return [feature.params.baseFeatureId, ...feature.params.toolFeatureIds];
-    case 'mirror':
-      return [feature.params.targetFeatureId, ...collectPlaneRefDependencies(feature.params.plane)];
-    case 'circularPattern':
-      return [
-        feature.params.targetFeatureId,
-        ...(feature.params.axis.kind === 'datumAxis' ? [feature.params.axis.datumFeatureId] : []),
-      ];
-    case 'loft':
-      return [
-        ...feature.params.sections.map((sec) => sec.sketchFeatureId),
-        ...(feature.params.targetFeatureIds ?? []),
-      ];
-    case 'sweep':
-      return [
-        feature.params.profileSketchFeatureId,
-        feature.params.spine.kind === 'sketchEntities'
-          ? feature.params.spine.sketchFeatureId
-          : feature.params.spine.sourceFeatureId,
-        ...(feature.params.targetFeatureIds ?? []),
-      ];
   }
 }
 
@@ -733,6 +683,8 @@ export class DocumentSession {
   #consumedTargets = new Set<FeatureId>();
   #suppressedByDep = new Set<FeatureId>();
   #rolledBackIds = new Set<FeatureId>();
+  #evaluatedParameters: ParameterTableEvaluation = { values: {}, evaluationOrder: [] };
+  #resolvedFeatures = new Map<FeatureId, FeatureNode>();
   readonly #undoStack: DocumentState[] = [];
   readonly #redoStack: DocumentState[] = [];
   #state: DocumentState;
@@ -802,6 +754,39 @@ export class DocumentSession {
       features.push(node);
     }
 
+    const normalizedParameters =
+      options?.parameters !== undefined && options.parameters.length > 0
+        ? options.parameters.map(normalizeUserParameterSpec)
+        : undefined;
+    const initialEvalParams: ParameterTableEvaluation =
+      normalizedParameters !== undefined
+        ? evaluateParameterTable(normalizedParameters)
+        : { values: {}, evaluationOrder: [] };
+
+    let normalizedBindings: FeatureParameterBinding[] | undefined;
+    if (options?.parameterBindings !== undefined && options.parameterBindings.length > 0) {
+      const featureById = new Map<FeatureId, FeatureNode>(features.map((f) => [f.id, f]));
+      const dedup = new Map<string, FeatureParameterBinding>();
+      for (const rawBinding of options.parameterBindings) {
+        const binding = normalizeFeatureParameterBinding(rawBinding);
+        const target = featureById.get(binding.featureId);
+        if (target === undefined) {
+          throw new ParameterError(
+            'INVALID_BINDING_TARGET',
+            `Parameter binding references unknown featureId "${binding.featureId}"`,
+          );
+        }
+        validateFeatureParameterBinding(target, binding, initialEvalParams.values);
+        dedup.set(`${binding.featureId}::${binding.targetPath}`, binding);
+      }
+      normalizedBindings = [...dedup.values()].sort((a, b) =>
+        a.featureId !== b.featureId
+          ? a.featureId.localeCompare(b.featureId)
+          : a.targetPath.localeCompare(b.targetPath),
+      );
+    }
+
+    this.#evaluatedParameters = initialEvalParams;
     this.#state = {
       schemaVersion: CURRENT_DOCUMENT_SCHEMA_VERSION,
       name: documentName !== undefined && documentName.length > 0 ? documentName : 'Part1',
@@ -810,6 +795,8 @@ export class DocumentSession {
       rollbackFeatureId: null,
       nextFeatureSequence,
       nextKindSequence,
+      ...(normalizedParameters !== undefined ? { parameters: normalizedParameters } : {}),
+      ...(normalizedBindings !== undefined ? { parameterBindings: normalizedBindings } : {}),
     };
   }
 
@@ -2015,12 +2002,38 @@ export class DocumentSession {
       }
     }
 
+    const evaluatedParameters: ParameterTableEvaluation =
+      this.#state.parameters !== undefined && this.#state.parameters.length > 0
+        ? evaluateParameterTable(this.#state.parameters)
+        : { values: {}, evaluationOrder: [] };
+
+    const bindingsByFeature = new Map<FeatureId, FeatureParameterBinding[]>();
+    if (this.#state.parameterBindings !== undefined && this.#state.parameterBindings.length > 0) {
+      for (const binding of this.#state.parameterBindings) {
+        let list = bindingsByFeature.get(binding.featureId);
+        if (list === undefined) {
+          list = [];
+          bindingsByFeature.set(binding.featureId, list);
+        }
+        list.push(binding);
+      }
+    }
+
     const computedSignatures = new Map<FeatureId, string>();
     const consumedTargets = new Set<FeatureId>();
+    const resolvedFeatures = new Map<FeatureId, FeatureNode>();
 
-    for (const feature of this.#state.features) {
-      if (inactiveIds.has(feature.id)) {
+    for (const rawFeature of this.#state.features) {
+      if (inactiveIds.has(rawFeature.id)) {
         continue;
+      }
+      const featureBindings = bindingsByFeature.get(rawFeature.id);
+      const feature =
+        featureBindings !== undefined && featureBindings.length > 0
+          ? resolveFeatureWithBindings(rawFeature, featureBindings, evaluatedParameters.values)
+          : rawFeature;
+      if (feature !== rawFeature) {
+        resolvedFeatures.set(feature.id, feature);
       }
       if (feature.kind === 'box' || feature.kind === 'cylinder' || feature.kind === 'sphere') {
         const signature = `${profile.id}|${getFeatureSignature(feature)}`;
@@ -2607,6 +2620,8 @@ export class DocumentSession {
     this.#consumedTargets = consumedTargets;
     this.#suppressedByDep = suppressedByDep;
     this.#rolledBackIds = rolledBackIds;
+    this.#evaluatedParameters = evaluatedParameters;
+    this.#resolvedFeatures = resolvedFeatures;
   }
 
   #releaseAllCachedShapes(): void {
@@ -2620,6 +2635,8 @@ export class DocumentSession {
     this.#consumedTargets.clear();
     this.#suppressedByDep.clear();
     this.#rolledBackIds.clear();
+    this.#resolvedFeatures.clear();
+    this.#evaluatedParameters = { values: {}, evaluationOrder: [] };
   }
 
   #resolveTessellationOptions(): TessellationOptions {
@@ -2646,7 +2663,8 @@ export class DocumentSession {
     let totalTriangleCount = 0;
 
     for (const feature of this.#state.features) {
-      const cloned = cloneFeatureNode(feature);
+      const effectiveFeature = this.#resolvedFeatures.get(feature.id) ?? feature;
+      const cloned = cloneFeatureNode(effectiveFeature);
       const suppressed = cloned.suppressed === true;
       const suppressedByDependency = this.#suppressedByDep.has(cloned.id);
       const rolledBack = this.#rolledBackIds.has(cloned.id);
@@ -3077,6 +3095,24 @@ export class DocumentSession {
     return this.#buildEvaluation(null);
   }
 
+  /** Return the evaluated user parameter table in deterministic topological order. */
+  getEvaluatedParameters(): ParameterTableEvaluation {
+    this.#assertActive();
+    this.#syncCache();
+    const clonedValues: Record<string, EvaluatedParameter> = {};
+    for (const name of this.#evaluatedParameters.evaluationOrder) {
+      const entry = this.#evaluatedParameters.values[name]!;
+      clonedValues[name] = {
+        ...entry,
+        dependencies: [...entry.dependencies],
+      };
+    }
+    return {
+      values: clonedValues,
+      evaluationOrder: [...this.#evaluatedParameters.evaluationOrder],
+    };
+  }
+
   /** Serialize the current DocumentState to deterministic canonical `.sjcad.json`. */
   toJSON(): string {
     this.#assertActive();
@@ -3265,9 +3301,7 @@ export class DocumentSession {
         }
 
         nextState = {
-          schemaVersion: this.#state.schemaVersion,
-          name: this.#state.name,
-          precisionProfile: this.#state.precisionProfile,
+          ...cloneDocumentState(this.#state),
           features: nextFeatures,
           rollbackFeatureId: nextRollbackFeatureId,
           nextFeatureSequence:
@@ -3292,13 +3326,8 @@ export class DocumentSession {
           i === index ? updatedNode : cloneFeatureNode(feature),
         );
         nextState = {
-          schemaVersion: this.#state.schemaVersion,
-          name: this.#state.name,
-          precisionProfile: this.#state.precisionProfile,
+          ...cloneDocumentState(this.#state),
           features: nextFeatures,
-          rollbackFeatureId: this.#state.rollbackFeatureId,
-          nextFeatureSequence: this.#state.nextFeatureSequence,
-          nextKindSequence: { ...this.#state.nextKindSequence },
         };
         break;
       }
@@ -3316,14 +3345,25 @@ export class DocumentSession {
         if (nextRollbackFeatureId === command.featureId) {
           nextRollbackFeatureId = index > 0 ? this.#state.features[index - 1]!.id : null;
         }
+        const remainingBindings =
+          this.#state.parameterBindings !== undefined
+            ? this.#state.parameterBindings
+                .filter((b) => b.featureId !== command.featureId)
+                .map(normalizeFeatureParameterBinding)
+            : [];
+        const base = cloneDocumentState(this.#state);
         nextState = {
-          schemaVersion: this.#state.schemaVersion,
-          name: this.#state.name,
-          precisionProfile: this.#state.precisionProfile,
+          schemaVersion: base.schemaVersion,
+          name: base.name,
+          precisionProfile: base.precisionProfile,
           features: nextFeatures,
           rollbackFeatureId: nextRollbackFeatureId,
-          nextFeatureSequence: this.#state.nextFeatureSequence,
-          nextKindSequence: { ...this.#state.nextKindSequence },
+          nextFeatureSequence: base.nextFeatureSequence,
+          nextKindSequence: base.nextKindSequence,
+          ...(base.parameters !== undefined && base.parameters.length > 0
+            ? { parameters: base.parameters }
+            : {}),
+          ...(remainingBindings.length > 0 ? { parameterBindings: remainingBindings } : {}),
         };
         break;
       }
@@ -3344,13 +3384,8 @@ export class DocumentSession {
           return { ...cloned, visible: targetVisible };
         });
         nextState = {
-          schemaVersion: this.#state.schemaVersion,
-          name: this.#state.name,
-          precisionProfile: this.#state.precisionProfile,
+          ...cloneDocumentState(this.#state),
           features: nextFeatures,
-          rollbackFeatureId: this.#state.rollbackFeatureId,
-          nextFeatureSequence: this.#state.nextFeatureSequence,
-          nextKindSequence: { ...this.#state.nextKindSequence },
         };
         break;
       }
@@ -3371,13 +3406,8 @@ export class DocumentSession {
           return { ...cloned, suppressed: targetSuppressed };
         });
         nextState = {
-          schemaVersion: this.#state.schemaVersion,
-          name: this.#state.name,
-          precisionProfile: this.#state.precisionProfile,
+          ...cloneDocumentState(this.#state),
           features: nextFeatures,
-          rollbackFeatureId: this.#state.rollbackFeatureId,
-          nextFeatureSequence: this.#state.nextFeatureSequence,
-          nextKindSequence: { ...this.#state.nextKindSequence },
         };
         break;
       }
@@ -3401,6 +3431,182 @@ export class DocumentSession {
         nextState = {
           ...cloneDocumentState(this.#state),
           precisionProfile: targetProfile,
+        };
+        break;
+      }
+
+      case 'SET_PARAMETER': {
+        const normalized = normalizeUserParameterSpec(command.parameter);
+        const currentParams = (this.#state.parameters ?? []).map(normalizeUserParameterSpec);
+        const existingIdx = currentParams.findIndex((p) => p.name === normalized.name);
+        const nextParams =
+          existingIdx >= 0
+            ? currentParams.map((p, i) => (i === existingIdx ? normalized : p))
+            : [...currentParams, normalized];
+
+        // Atomically validate the full parameter DAG and all existing feature bindings before mutating state.
+        const evaluatedNext = evaluateParameterTable(nextParams);
+        if (this.#state.parameterBindings !== undefined && this.#state.parameterBindings.length > 0) {
+          const featureById = new Map<FeatureId, FeatureNode>(
+            this.#state.features.map((f) => [f.id, f]),
+          );
+          for (const binding of this.#state.parameterBindings) {
+            const target = featureById.get(binding.featureId);
+            if (target !== undefined) {
+              validateFeatureParameterBinding(target, binding, evaluatedNext.values);
+            }
+          }
+        }
+
+        nextState = {
+          ...cloneDocumentState(this.#state),
+          parameters: nextParams,
+        };
+        break;
+      }
+
+      case 'DELETE_PARAMETER': {
+        const targetName = command.name;
+        const currentParams = (this.#state.parameters ?? []).map(normalizeUserParameterSpec);
+        const existingIdx = currentParams.findIndex((p) => p.name === targetName);
+        if (existingIdx === -1) {
+          throw new ParameterError(
+            'UNKNOWN_PARAMETER',
+            `Cannot delete unknown parameter "${targetName}"`,
+            { parameterName: targetName },
+          );
+        }
+
+        const remainingParams = currentParams.filter((p) => p.name !== targetName);
+        const referencingParams: string[] = [];
+        for (const param of remainingParams) {
+          const deps = extractExpressionDependencies(param.expression, param.name);
+          if (deps.includes(targetName)) {
+            referencingParams.push(param.name);
+          }
+        }
+
+        const currentBindings = (this.#state.parameterBindings ?? []).map(
+          normalizeFeatureParameterBinding,
+        );
+        const referencingBindings: FeatureParameterBinding[] = [];
+        const keptBindings: FeatureParameterBinding[] = [];
+        for (const binding of currentBindings) {
+          const deps = extractExpressionDependencies(
+            binding.expression,
+            `${binding.featureId}.${binding.targetPath}`,
+          );
+          if (deps.includes(targetName)) {
+            referencingBindings.push(binding);
+          } else {
+            keptBindings.push(binding);
+          }
+        }
+
+        if (referencingParams.length > 0) {
+          const allRefs = [
+            ...referencingParams,
+            ...referencingBindings.map((b) => `${b.featureId}.${b.targetPath}`),
+          ];
+          throw new ParameterError(
+            'PARAMETER_IN_USE',
+            `Cannot delete parameter "${targetName}": still referenced by ${allRefs.join(', ')}`,
+            { parameterName: targetName, referencingItems: allRefs },
+          );
+        }
+
+        if (referencingBindings.length > 0 && command.unbindReferences !== true) {
+          const bindingRefs = referencingBindings.map((b) => `${b.featureId}.${b.targetPath}`);
+          throw new ParameterError(
+            'PARAMETER_IN_USE',
+            `Cannot delete parameter "${targetName}": still referenced by feature binding(s) ${bindingRefs.join(', ')}`,
+            { parameterName: targetName, referencingItems: bindingRefs },
+          );
+        }
+
+        const nextBindings = command.unbindReferences === true ? keptBindings : currentBindings;
+        const base = cloneDocumentState(this.#state);
+        nextState = {
+          schemaVersion: base.schemaVersion,
+          name: base.name,
+          precisionProfile: base.precisionProfile,
+          features: base.features,
+          rollbackFeatureId: base.rollbackFeatureId,
+          nextFeatureSequence: base.nextFeatureSequence,
+          nextKindSequence: base.nextKindSequence,
+          ...(remainingParams.length > 0 ? { parameters: remainingParams } : {}),
+          ...(nextBindings.length > 0 ? { parameterBindings: nextBindings } : {}),
+        };
+        break;
+      }
+
+      case 'SET_FEATURE_PARAMETER_BINDING': {
+        const normalized = normalizeFeatureParameterBinding(command.binding);
+        const targetFeature = this.#state.features.find((f) => f.id === normalized.featureId);
+        if (targetFeature === undefined) {
+          throw new ParameterError(
+            'INVALID_BINDING_TARGET',
+            `Cannot bind parameter expression to unknown feature "${normalized.featureId}"`,
+          );
+        }
+        const evaluatedParams =
+          this.#state.parameters !== undefined && this.#state.parameters.length > 0
+            ? evaluateParameterTable(this.#state.parameters)
+            : { values: {}, evaluationOrder: [] };
+        validateFeatureParameterBinding(targetFeature, normalized, evaluatedParams.values);
+
+        const currentBindings = (this.#state.parameterBindings ?? []).map(
+          normalizeFeatureParameterBinding,
+        );
+        const nextBindings = currentBindings.filter(
+          (b) => !(b.featureId === normalized.featureId && b.targetPath === normalized.targetPath),
+        );
+        nextBindings.push(normalized);
+        nextBindings.sort((a, b) =>
+          a.featureId !== b.featureId
+            ? a.featureId.localeCompare(b.featureId)
+            : a.targetPath.localeCompare(b.targetPath),
+        );
+
+        nextState = {
+          ...cloneDocumentState(this.#state),
+          parameterBindings: nextBindings,
+        };
+        break;
+      }
+
+      case 'CLEAR_FEATURE_PARAMETER_BINDING': {
+        const targetFeatureId = command.featureId.trim();
+        const targetPath = command.targetPath.trim();
+        const nextBindings = (this.#state.parameterBindings ?? [])
+          .filter((b) => !(b.featureId === targetFeatureId && b.targetPath === targetPath))
+          .map(normalizeFeatureParameterBinding);
+        const base = cloneDocumentState(this.#state);
+        nextState = {
+          schemaVersion: base.schemaVersion,
+          name: base.name,
+          precisionProfile: base.precisionProfile,
+          features: base.features,
+          rollbackFeatureId: base.rollbackFeatureId,
+          nextFeatureSequence: base.nextFeatureSequence,
+          nextKindSequence: base.nextKindSequence,
+          ...(base.parameters !== undefined && base.parameters.length > 0
+            ? { parameters: base.parameters }
+            : {}),
+          ...(nextBindings.length > 0 ? { parameterBindings: nextBindings } : {}),
+        };
+        break;
+      }
+
+      case 'REORDER_FEATURE': {
+        const validation = validateFeatureReorder(
+          this.#state.features,
+          command.featureId,
+          command.targetIndex,
+        );
+        nextState = {
+          ...cloneDocumentState(this.#state),
+          features: validation.reorderedFeatures,
         };
         break;
       }
