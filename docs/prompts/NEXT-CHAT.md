@@ -4,20 +4,26 @@
 > ```markdown
 > Run `docs/prompts/NEXT-CHAT.md` on SJ Cad.
 > ```
-> **Queue Status:** Active Primary Stream (**`INFRA-BENCH-3` MERGED GREEN** on `main` `7014ddd`, PR #35) | **Base `main`:** clean `main` (`7014ddd` + close-out docs commit) | **Sole Writer:** Primary Coordinator / `@planner` (per `.agents/rules/04-next-chat-prompt.md`).
+> **Queue Status:** Active Primary Stream (**Wave 2 Plan MERGED GREEN** on `main` `c6d9908`, PR #36) | **Base `main`:** clean `main` (`c6d9908` + close-out docs commit) | **Sole Writer:** Primary Coordinator / `@planner` (per `.agents/rules/04-next-chat-prompt.md`).
 
 ---
 
-## Assignment: Run **`@planner` Wave 2 Architecture & Brief Authoring** (`M3.4b`, `M3.4c`, `M3.4a-UI`, & Disjoint Early `M4` Tracks)
+## Assignment: Execute **Wave 2 Multi-Team Mega-Swarm** (`Tracks A–E`: `M3.4b`, `M3.4c-BREP`, `M3.4a-UI`, `M4.2`, `M4.3-CORE`)
 
-`INFRA-BENCH-3` is 100% complete and merged green on `main` (`7014ddd`, PR #35 CI Run [`45834117315`](https://github.com/dwaynechristopher73/sjcad/actions/runs/45834117315) `SUCCESS`: `coverage` `2m46s` + `verify` `6m5s`, Layer 2 `27/27 PASS` on Ubuntu 24.04.5 LTS baselines `f0b7e60`, `@verifier` `PASS`; **`58/112` measured**, **Parity `42/79`**, **Lead `15/25`**, `419/419` Vitest, `13/13` Playwright E2E, `P-01` `162.8 ms`, `P-02` `74.8 ms` Worker, `P-09` `2,821.87 FPS`, `P-10`/`A-03` `814.35 FPS`, `P-11` `0.8 ms`, `P-17` `0` long tasks, `P-18` `0.265 MB` JS / `4.739 MB` WASM, `E-01` `100%`).
+Wave 2 Planning is 100% complete and merged green on `main` (`c6d9908`, PR #36 CI Run [`45845701373`](https://github.com/dwaynechristopher73/sjcad/actions/runs/45845701373) `SUCCESS`: `coverage` `2m29s` + `verify` `7m47s`, independent Swarm `plan-verifier` `PASS` `6/6`).
 
-Act as **`@planner`** (Lead Architect & Planner, following `docs/prompts/02-planner-master.md`, ADR `012`, and `.agents/skills/prompt-optimization/SKILL.md`) on branch **`docs/plan-wave-2`** to plan **Wave 2 Multi-Team Mode** (completing Milestone 3 parity and starting Vertical Priority #1 Leathercraft/Surfacing):
+Act as the **Wave 2 Mega-Swarm Coordinator** (following ADR `012`, `.agents/rules/05-swarm-preference.md`, and `swarm_pane` skill) off verified green `main` (`c6d9908`+):
 
-1. **Mandatory Startup Reads:** `docs/architecture/NORTH-STAR.md`, `docs/handoffs/CURRENT-STATE.md`, `docs/prompts/INBOX.md`, `docs/roadmap/MASTER-ROADMAP.md`, `docs/handoffs/sessions/2026-11-26-infra-bench-3.md`, `docs/decisions/011-competitive-benchmarks-and-parity-gates.md`, `docs/decisions/012-multi-team-wave-architecture.md`, and `docs/prompts/waves/wave-1/WAVE-1-MANIFEST.md` (reference template).
-2. **Planning Deliverables:**
-   - Review `MASTER-ROADMAP.md` remaining Milestone 3 slices (`M3.4b` global parameters/equations + timeline reorder `F-09` & `OR-05`, `M3.4c` hole/thread/draft/rib/advanced extents/split-scale-move/guide curves `F-01`/`F-10` & `OR-03`/`OR-04`, `M3.4a-UI` sketcher UI + project/text `S-03`) and Vertical Priority #1 **`M4`** headless tracks (`M4.1` NURBS surfacing `U-01`/`U-02`, `M4.2` developable unrolling & double-curved flattening `U-03`–`U-06`, `M4.3` leathercraft seam-allowance/gusset/nesting `L-02`–`L-05` in `packages/leather`).
-   - Also evaluate whether `P-01` (`162.8 ms` measured vs `<= 2,500 ms` target) warrants an ADR `011` §3 ratchet note (without modifying `NORTH-STAR.md`) and confirm whether any pre-`M4` research spike is needed.
-   - Author **`docs/prompts/waves/wave-2/WAVE-2-MANIFEST.md`** (with a strict pairwise **Disjoint File Ownership Matrix**, Coordinator-only shared state exclusions, and explicit Layer 1/2/3 + ADR `011` exit gates) plus bounded Gemini-optimized Track Briefs (`docs/prompts/waves/wave-2/track-*.md`, sized 40–65% context each).
-3. **Close-Out:**
-   - Verify `git diff main..HEAD -- docs/architecture/NORTH-STAR.md` is empty, merge `docs/plan-wave-2` via PR (confirming green CI), update `docs/handoffs/CURRENT-STATE.md` & `docs/handoffs/sessions/<YYYY-MM-DD>-plan-wave-2.md`, and advance **`docs/prompts/NEXT-CHAT.md`** directly to launching **Wave 2 Multi-Team Execution** (or the first bounded slice if any serial dependency requires a precursor).
+1. **Mandatory Startup Reads:** `docs/architecture/NORTH-STAR.md`, `docs/handoffs/CURRENT-STATE.md`, `docs/prompts/INBOX.md`, `docs/prompts/waves/wave-2/WAVE-2-MANIFEST.md`, and `.agents/rules/05-swarm-preference.md` (plus load `swarm_pane` skill before adding workers).
+2. **Spawn 5 Disjoint Builder Workers on the Swarm Board (Mode A Native Mega-Swarm):**
+   - Set Swarm title `"Wave 2: M3.4 Parity & M4 Leathercraft"`, write `.system_generated/swarm/plan.json`, and spawn all 5 named builders with **`workspace: "share"`** (isolated Git worktrees on branches `feat/wave-2-track-{a,b,c,d,e}`), each assigned verbatim to its Track Brief:
+     - `builder-track-a` -> `docs/prompts/waves/wave-2/track-a-m3-4b-params-and-reorder.md` (`M3.4b`: parameters/equations `F-09`, `OR-05`, timeline reorder `G-12` part 2)
+     - `builder-track-b` -> `docs/prompts/waves/wave-2/track-b-m3-4c-brep-features.md` (`M3.4c-BREP`: Hole/Thread, Draft `OR-03`, Rib, Advanced Extrude, Split/Scale/Move-Copy, 20-case `F-10` Loft/Sweep guide curves & twist)
+     - `builder-track-c` -> `docs/prompts/waves/wave-2/track-c-m3-4a-sketch-ui.md` (`M3.4a-UI`: sole `packages/app/**` owner; `sketch-project-text.ts`, full `S-03` UI, Layer 2 `06-sketcher-m3-4a` blank-draw `PROVED_FAIL` + primary-model full-size PNG inspection + `01`–`06` PASS with `01`–`05` goldens untouched)
+     - `builder-track-d` -> `docs/prompts/waves/wave-2/track-d-m4-2-unroll-and-squish.md` (`M4.2`: 3-tier `UnrollSrf`/`Squish`/`SquishBack` in `@sjcad/leather`, `U-03`–`U-06`, unblocks `LG-4`)
+     - `builder-track-e` -> `docs/prompts/waves/wave-2/track-e-m4-3-leathercraft-core.md` (`M4.3-CORE`: seam allowance `L-02`, gussets `L-05`, laminated belt/wallet/strap builders `OR-06`/`09`/`10`/`12`, seeded 2D NFP hide nesting `L-03`/`L-04`, unblocks `LG-1`/`2`/`3`/`5`)
+   - Enforce the **Disjoint File Ownership Matrix**, **Coordinator-Only Shared State Rule**, and **70% hard context ceiling** on every worker (and on the Coordinator itself — checkpoint cleanly to `NEXT-CHAT.md` at <= 70% if tracks finish and `chore/wave-2-close` needs a fresh chat, just like Wave 1).
+3. **Independent Verification, Ordered Merge & Wave-2 Close:**
+   - Spawn an independent **`verifier`** (`workspace: "inherit"`) to audit every track PR's diff allowlist, `NORTH-STAR.md` untouched, `npm run verify` (`typecheck`, `lint`, `test:unit`, `build`, `check:bundle`, `test:e2e`), Track C's Layer 2 `01`–`06` desktop hands-on visual report, and GitHub Actions Layer 3 CI.
+   - Merge CI-green PRs in manifest order: **Track E -> Track D -> Track A -> Track B -> Track C**.
+   - Execute **`chore/wave-2-close`** (root barrel re-exports in `packages/kernel/src/index.ts` & `packages/leather/src/index.ts`, ADR `011` §3 `P-01 <= 1,000 ms` desktop code ratchet, full `npm run verify` + `npm run bench` updating `SCORECARD.md`), update `CURRENT-STATE.md` + handoff reports, and advance `docs/prompts/NEXT-CHAT.md` to **Wave 3 Planning** (`M3.4c-DOC` `F-01`, `M4.1`, `M4.4`, `M4-UI`).
