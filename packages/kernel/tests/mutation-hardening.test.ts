@@ -1609,8 +1609,8 @@ describe('Mutation Hardening: document-persistence.ts', () => {
       },
       {
         label: 'extrude invalid extent kind',
-        feature: makeFeature('e1', 'extrude', { sketchFeatureId: 'sk1', operation: 'new', extent: { kind: 'upToFace' } }),
-        expectedDetail: 'Extrude "e1" has invalid extent kind "upToFace"',
+        feature: makeFeature('e1', 'extrude', { sketchFeatureId: 'sk1', operation: 'new', extent: { kind: 'weird' } }),
+        expectedDetail: 'Extrude "e1" has invalid extent kind "weird"',
       },
       {
         label: 'extrude bad profileIds non-array',

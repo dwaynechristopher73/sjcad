@@ -97,7 +97,7 @@ function getDatumAxisDependencies(
 }
 
 /**
- * Return all direct upstream feature IDs referenced by `feature` across all 17 core feature kinds.
+ * Return all direct upstream feature IDs referenced by `feature` across all 23 feature kinds.
  */
 export function getDirectFeatureDependencies(feature: FeatureNode): readonly FeatureId[] {
   switch (feature.kind) {
@@ -111,8 +111,25 @@ export function getDirectFeatureDependencies(feature: FeatureNode): readonly Fea
       return getDatumAxisDependencies(feature.params.definition);
     case 'sketch':
       return collectPlaneRefDependencies(feature.params.plane);
-    case 'extrude':
-      return [feature.params.sketchFeatureId, ...(feature.params.targetFeatureIds ?? [])];
+    case 'extrude': {
+      const extentDeps: FeatureId[] = [];
+      if (
+        feature.params.extent.kind === 'upToFace' ||
+        feature.params.extent.kind === 'offsetFromFace'
+      ) {
+        extentDeps.push(feature.params.extent.targetFeatureId);
+      } else if (
+        feature.params.extent.kind === 'upToNext' &&
+        feature.params.extent.targetFeatureId !== undefined
+      ) {
+        extentDeps.push(feature.params.extent.targetFeatureId);
+      }
+      return [
+        feature.params.sketchFeatureId,
+        ...extentDeps,
+        ...(feature.params.targetFeatureIds ?? []),
+      ];
+    }
     case 'revolve':
       return [
         feature.params.sketchFeatureId,
@@ -123,6 +140,8 @@ export function getDirectFeatureDependencies(feature: FeatureNode): readonly Fea
     case 'chamfer':
     case 'shell':
     case 'linearPattern':
+    case 'scaleBody':
+    case 'moveCopyBody':
       return [feature.params.targetFeatureId];
     case 'boolean':
       return [feature.params.baseFeatureId, ...feature.params.toolFeatureIds];
@@ -138,14 +157,49 @@ export function getDirectFeatureDependencies(feature: FeatureNode): readonly Fea
         ...feature.params.sections.map((sec) => sec.sketchFeatureId),
         ...(feature.params.targetFeatureIds ?? []),
       ];
-    case 'sweep':
+    case 'sweep': {
+      const auxDep =
+        feature.params.auxSpine !== undefined
+          ? [
+              feature.params.auxSpine.kind === 'sketchEntities'
+                ? feature.params.auxSpine.sketchFeatureId
+                : feature.params.auxSpine.sourceFeatureId,
+            ]
+          : [];
       return [
         feature.params.profileSketchFeatureId,
         feature.params.spine.kind === 'sketchEntities'
           ? feature.params.spine.sketchFeatureId
           : feature.params.spine.sourceFeatureId,
+        ...auxDep,
         ...(feature.params.targetFeatureIds ?? []),
       ];
+    }
+    case 'hole':
+      return [
+        feature.params.targetFeatureId,
+        ...(feature.params.placement.kind === 'plane2D'
+          ? collectPlaneRefDependencies(feature.params.placement.plane)
+          : []),
+      ];
+    case 'draft':
+      return [
+        feature.params.targetFeatureId,
+        ...(feature.params.neutralPlane.kind !== 'explicit'
+          ? collectPlaneRefDependencies(feature.params.neutralPlane)
+          : []),
+      ];
+    case 'rib':
+      return [feature.params.targetFeatureId, feature.params.sketchFeatureId];
+    case 'splitBody': {
+      const toolDeps =
+        feature.params.tool.kind === 'planeRef'
+          ? collectPlaneRefDependencies(feature.params.tool.plane)
+          : feature.params.tool.kind === 'toolFeatures'
+            ? feature.params.tool.toolFeatureIds
+            : [];
+      return [feature.params.targetFeatureId, ...toolDeps];
+    }
   }
 }
 

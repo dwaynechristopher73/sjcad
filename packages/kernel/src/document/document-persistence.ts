@@ -8,15 +8,21 @@ import {
   normalizeCylinderParams,
   normalizeDatumAxisParams,
   normalizeDatumPlaneParams,
+  normalizeDraftParams,
   normalizeExtrudeParams,
   normalizeFilletParams,
+  normalizeHoleParams,
   normalizeLinearPatternParams,
   normalizeLoftParams,
   normalizeMirrorParams,
+  normalizeMoveCopyBodyParams,
   normalizeRevolveParams,
+  normalizeRibParams,
+  normalizeScaleBodyParams,
   normalizeShellParams,
   normalizeSketchParams,
   normalizeSphereParams,
+  normalizeSplitBodyParams,
   normalizeSweepParams,
   type BooleanFeatureParams,
   type ChamferFeatureParams,
@@ -24,17 +30,23 @@ import {
   type DatumAxisFeatureParams,
   type DatumPlaneFeatureParams,
   type DocumentState,
+  type DraftFeatureParams,
   type ExtrudeFeatureParams,
   type FeatureKind,
   type FeatureNode,
   type FilletFeatureParams,
+  type HoleFeatureParams,
   type KindSequenceCounters,
   type LinearPatternFeatureParams,
   type LoftFeatureParams,
   type MirrorFeatureParams,
+  type MoveCopyBodyFeatureParams,
   type RevolveFeatureParams,
+  type RibFeatureParams,
+  type ScaleBodyFeatureParams,
   type ShellFeatureParams,
   type SketchFeatureParams,
+  type SplitBodyFeatureParams,
   type SweepFeatureParams,
 } from './feature-schema.js';
 import type { BoxParams, CylinderParams, SphereParams } from '../port/brep-kernel.js';
@@ -95,7 +107,7 @@ export type DocumentMigrator = (
   payload: Record<string, unknown>,
 ) => Record<string, unknown>;
 
-const ALL_FEATURE_KINDS: readonly FeatureKind[] = [
+const REQUIRED_KIND_SEQUENCE_KEYS = [
   'box',
   'cylinder',
   'sphere',
@@ -113,6 +125,20 @@ const ALL_FEATURE_KINDS: readonly FeatureKind[] = [
   'circularPattern',
   'loft',
   'sweep',
+] as const;
+
+const OPTIONAL_KIND_SEQUENCE_KEYS = [
+  'hole',
+  'draft',
+  'rib',
+  'splitBody',
+  'scaleBody',
+  'moveCopyBody',
+] as const;
+
+const ALL_FEATURE_KINDS: readonly FeatureKind[] = [
+  ...REQUIRED_KIND_SEQUENCE_KEYS,
+  ...OPTIONAL_KIND_SEQUENCE_KEYS,
 ];
 
 const FEATURE_KIND_SET = new Set<string>(ALL_FEATURE_KINDS);
@@ -126,9 +152,17 @@ const SHELL_DIRS = new Set<string>(['inward', 'outward']);
 const SHELL_JOIN_TYPES = new Set<string>(['arc', 'intersection']);
 const MIRROR_OPS = new Set<string>(['new', 'join']);
 const PATTERN_MODES = new Set<string>(['bodies', 'fuse']);
-const SWEEP_MODES = new Set<string>(['fixed', 'frenet', 'fixedUp', 'parallel']);
+const SWEEP_MODES = new Set<string>(['fixed', 'frenet', 'fixedUp', 'parallel', 'auxiliary']);
+const SWEEP_GUIDE_CONTACTS = new Set<string>(['none', 'contact', 'contactOnBorder']);
 const SWEEP_TRANSITIONS = new Set<string>(['transformed', 'rightCorner', 'roundCorner']);
 const SWEEP_LAW_KINDS = new Set<string>(['none', 'linear', 'sCurve']);
+const THIN_WALL_SIDES = new Set<string>(['inward', 'outward', 'midplane']);
+const OFFSET_2D_JOIN_TYPES = new Set<string>(['arc', 'intersection']);
+const HOLE_KINDS = new Set<string>(['simple', 'counterbore', 'countersink']);
+const HOLE_THREAD_MODES = new Set<string>(['cosmetic', 'modeled']);
+const RIB_DIRECTION_MODES = new Set<string>(['normal', 'parallel']);
+const RIB_SIDE_MODES = new Set<string>(['left', 'right', 'both']);
+const SPLIT_KEEP_SIDES = new Set<string>(['both', 'positive', 'negative']);
 const SKETCH_ENTITY_KINDS = new Set<string>(['point', 'line', 'circle', 'arc']);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -253,8 +287,64 @@ function assertFeatureParamsRuntimeShape(kind: FeatureKind, params: Record<strin
         ) {
           throw new RangeError(`Extrude "${id}" through extent has invalid direction`);
         }
+      } else if (extent['kind'] === 'upToFace') {
+        if (typeof extent['targetFeatureId'] !== 'string' || !isPlainRecord(extent['face'])) {
+          throw new RangeError(`Extrude "${id}" upToFace extent requires targetFeatureId and face`);
+        }
+        if (
+          extent['direction'] !== undefined &&
+          (typeof extent['direction'] !== 'string' || !EXTRUDE_BLIND_DIRS.has(extent['direction']))
+        ) {
+          throw new RangeError(`Extrude "${id}" upToFace extent has invalid direction`);
+        }
+      } else if (extent['kind'] === 'upToNext') {
+        if (
+          typeof extent['direction'] !== 'string' ||
+          !EXTRUDE_BLIND_DIRS.has(extent['direction'])
+        ) {
+          throw new RangeError(`Extrude "${id}" upToNext extent has invalid direction`);
+        }
+        if (extent['targetFeatureId'] !== undefined && typeof extent['targetFeatureId'] !== 'string') {
+          throw new RangeError(`Extrude "${id}" upToNext targetFeatureId must be a string`);
+        }
+      } else if (extent['kind'] === 'offsetFromFace') {
+        if (
+          typeof extent['targetFeatureId'] !== 'string' ||
+          !isPlainRecord(extent['face']) ||
+          typeof extent['offsetMm'] !== 'number'
+        ) {
+          throw new RangeError(
+            `Extrude "${id}" offsetFromFace extent requires targetFeatureId, face, and numeric offsetMm`,
+          );
+        }
+        if (
+          extent['direction'] !== undefined &&
+          (typeof extent['direction'] !== 'string' || !EXTRUDE_BLIND_DIRS.has(extent['direction']))
+        ) {
+          throw new RangeError(`Extrude "${id}" offsetFromFace extent has invalid direction`);
+        }
       } else if (extent['kind'] !== 'symmetric') {
         throw new RangeError(`Extrude "${id}" has invalid extent kind "${String(extent['kind'])}"`);
+      }
+      if (params['taperAngleRad'] !== undefined && typeof params['taperAngleRad'] !== 'number') {
+        throw new RangeError(`Extrude "${id}" taperAngleRad must be a number`);
+      }
+      if (params['thinFeature'] !== undefined) {
+        const thin = params['thinFeature'];
+        if (
+          !isPlainRecord(thin) ||
+          typeof thin['wallThicknessMm'] !== 'number' ||
+          typeof thin['side'] !== 'string' ||
+          !THIN_WALL_SIDES.has(thin['side'])
+        ) {
+          throw new RangeError(`Extrude "${id}" has invalid thinFeature specification`);
+        }
+        if (
+          thin['joinType'] !== undefined &&
+          (typeof thin['joinType'] !== 'string' || !OFFSET_2D_JOIN_TYPES.has(thin['joinType']))
+        ) {
+          throw new RangeError(`Extrude "${id}" thinFeature has invalid joinType`);
+        }
       }
       assertStringArrayIfDefined(params['profileIds'], `Extrude "${id}" profileIds`);
       assertStringArrayIfDefined(params['targetFeatureIds'], `Extrude "${id}" targetFeatureIds`);
@@ -509,6 +599,44 @@ function assertFeatureParamsRuntimeShape(kind: FeatureKind, params: Record<strin
       } else {
         throw new RangeError(`Sweep "${id}" has invalid spine kind`);
       }
+      if (params['auxSpine'] !== undefined) {
+        const aux = params['auxSpine'];
+        if (!isPlainRecord(aux) || typeof aux['kind'] !== 'string') {
+          throw new RangeError(`Sweep "${id}" auxSpine must be a valid spine object`);
+        }
+        if (aux['kind'] === 'sketchEntities') {
+          if (typeof aux['sketchFeatureId'] !== 'string') {
+            throw new RangeError(
+              `Sweep "${id}" sketchEntities auxSpine requires string sketchFeatureId`,
+            );
+          }
+          assertStringArrayIfDefined(aux['entityIds'], `Sweep "${id}" auxSpine.entityIds`);
+        } else if (aux['kind'] === 'solidEdges') {
+          if (typeof aux['sourceFeatureId'] !== 'string' || !Array.isArray(aux['edges'])) {
+            throw new RangeError(
+              `Sweep "${id}" solidEdges auxSpine requires sourceFeatureId and edges`,
+            );
+          }
+        } else {
+          throw new RangeError(`Sweep "${id}" has invalid auxSpine kind`);
+        }
+      }
+      if (
+        params['guideContact'] !== undefined &&
+        (typeof params['guideContact'] !== 'string' ||
+          !SWEEP_GUIDE_CONTACTS.has(params['guideContact']))
+      ) {
+        throw new RangeError(`Sweep "${id}" has invalid guideContact`);
+      }
+      if (
+        params['curvilinearEquivalence'] !== undefined &&
+        typeof params['curvilinearEquivalence'] !== 'boolean'
+      ) {
+        throw new RangeError(`Sweep "${id}" curvilinearEquivalence must be a boolean`);
+      }
+      if (params['twistAngleRad'] !== undefined && typeof params['twistAngleRad'] !== 'number') {
+        throw new RangeError(`Sweep "${id}" twistAngleRad must be a number`);
+      }
       if (
         params['mode'] !== undefined &&
         (typeof params['mode'] !== 'string' || !SWEEP_MODES.has(params['mode']))
@@ -541,6 +669,259 @@ function assertFeatureParamsRuntimeShape(kind: FeatureKind, params: Record<strin
         throw new RangeError(`Sweep "${id}" has invalid boolean operation`);
       }
       assertStringArrayIfDefined(params['targetFeatureIds'], `Sweep "${id}" targetFeatureIds`);
+      return;
+    }
+
+    case 'hole': {
+      if (typeof params['targetFeatureId'] !== 'string') {
+        throw new RangeError(`Hole "${id}" requires string targetFeatureId`);
+      }
+      if (typeof params['holeKind'] !== 'string' || !HOLE_KINDS.has(params['holeKind'])) {
+        throw new RangeError(`Hole "${id}" has invalid holeKind`);
+      }
+      if (typeof params['diameter'] !== 'number') {
+        throw new RangeError(`Hole "${id}" requires numeric diameter`);
+      }
+      if (params['depth'] !== undefined && typeof params['depth'] !== 'number') {
+        throw new RangeError(`Hole "${id}" depth must be a number`);
+      }
+      if (params['through'] !== undefined && typeof params['through'] !== 'boolean') {
+        throw new RangeError(`Hole "${id}" through must be a boolean`);
+      }
+      const placement = params['placement'];
+      if (!isPlainRecord(placement) || typeof placement['kind'] !== 'string') {
+        throw new RangeError(`Hole "${id}" requires a placement object`);
+      }
+      if (placement['kind'] === 'plane2D') {
+        assertPlaneRefShape(placement['plane'], `Hole "${id}" placement`);
+        assertVec2Array(placement['center2D'], `Hole "${id}" placement.center2D`);
+        if (placement['flipAxis'] !== undefined && typeof placement['flipAxis'] !== 'boolean') {
+          throw new RangeError(`Hole "${id}" placement.flipAxis must be a boolean`);
+        }
+      } else if (placement['kind'] === 'explicit3D') {
+        assertVec3Array(placement['origin'], `Hole "${id}" placement.origin`);
+        assertVec3Array(placement['axis'], `Hole "${id}" placement.axis`);
+      } else {
+        throw new RangeError(`Hole "${id}" has invalid placement kind`);
+      }
+      if (params['counterbore'] !== undefined) {
+        const cb = params['counterbore'];
+        if (
+          !isPlainRecord(cb) ||
+          typeof cb['diameterMm'] !== 'number' ||
+          typeof cb['depthMm'] !== 'number'
+        ) {
+          throw new RangeError(`Hole "${id}" has invalid counterbore specification`);
+        }
+      }
+      if (params['countersink'] !== undefined) {
+        const cs = params['countersink'];
+        if (
+          !isPlainRecord(cs) ||
+          typeof cs['diameterMm'] !== 'number' ||
+          typeof cs['angleRad'] !== 'number'
+        ) {
+          throw new RangeError(`Hole "${id}" has invalid countersink specification`);
+        }
+      }
+      if (params['threadSpec'] !== undefined) {
+        const th = params['threadSpec'];
+        if (
+          !isPlainRecord(th) ||
+          typeof th['mode'] !== 'string' ||
+          !HOLE_THREAD_MODES.has(th['mode'])
+        ) {
+          throw new RangeError(`Hole "${id}" has invalid threadSpec`);
+        }
+        if (th['designation'] !== undefined && typeof th['designation'] !== 'string') {
+          throw new RangeError(`Hole "${id}" threadSpec.designation must be a string`);
+        }
+        if (th['majorDiameterMm'] !== undefined && typeof th['majorDiameterMm'] !== 'number') {
+          throw new RangeError(`Hole "${id}" threadSpec.majorDiameterMm must be a number`);
+        }
+        if (th['pitchMm'] !== undefined && typeof th['pitchMm'] !== 'number') {
+          throw new RangeError(`Hole "${id}" threadSpec.pitchMm must be a number`);
+        }
+        if (th['threadDepthMm'] !== undefined && typeof th['threadDepthMm'] !== 'number') {
+          throw new RangeError(`Hole "${id}" threadSpec.threadDepthMm must be a number`);
+        }
+        if (th['leftHanded'] !== undefined && typeof th['leftHanded'] !== 'boolean') {
+          throw new RangeError(`Hole "${id}" threadSpec.leftHanded must be a boolean`);
+        }
+        if (th['calloutOverride'] !== undefined && typeof th['calloutOverride'] !== 'string') {
+          throw new RangeError(`Hole "${id}" threadSpec.calloutOverride must be a string`);
+        }
+      }
+      if (params['xcafFaceName'] !== undefined && typeof params['xcafFaceName'] !== 'string') {
+        throw new RangeError(`Hole "${id}" xcafFaceName must be a string`);
+      }
+      if (params['notes'] !== undefined && typeof params['notes'] !== 'string') {
+        throw new RangeError(`Hole "${id}" notes must be a string`);
+      }
+      return;
+    }
+
+    case 'draft': {
+      if (typeof params['targetFeatureId'] !== 'string' || !Array.isArray(params['faces'])) {
+        throw new RangeError(`Draft "${id}" requires targetFeatureId and faces array`);
+      }
+      for (const face of params['faces']) {
+        if (!isPlainRecord(face)) {
+          throw new RangeError(`Draft "${id}" contains an invalid face selector`);
+        }
+      }
+      if (typeof params['angleRad'] !== 'number') {
+        throw new RangeError(`Draft "${id}" requires numeric angleRad`);
+      }
+      if (params['perFaceAnglesRad'] !== undefined) {
+        if (
+          !Array.isArray(params['perFaceAnglesRad']) ||
+          params['perFaceAnglesRad'].some((a) => typeof a !== 'number')
+        ) {
+          throw new RangeError(`Draft "${id}" perFaceAnglesRad must be a number array`);
+        }
+      }
+      if (params['pullDirection'] !== undefined) {
+        assertVec3Array(params['pullDirection'], `Draft "${id}" pullDirection`);
+      }
+      const np = params['neutralPlane'];
+      if (!isPlainRecord(np) || typeof np['kind'] !== 'string') {
+        throw new RangeError(`Draft "${id}" requires a neutralPlane object`);
+      }
+      if (np['kind'] === 'explicit') {
+        assertVec3Array(np['origin'], `Draft "${id}" neutralPlane.origin`);
+        assertVec3Array(np['normal'], `Draft "${id}" neutralPlane.normal`);
+      } else {
+        assertPlaneRefShape(np, `Draft "${id}" neutralPlane`);
+      }
+      return;
+    }
+
+    case 'rib': {
+      if (
+        typeof params['targetFeatureId'] !== 'string' ||
+        typeof params['sketchFeatureId'] !== 'string'
+      ) {
+        throw new RangeError(`Rib "${id}" requires string targetFeatureId and sketchFeatureId`);
+      }
+      assertStringArrayIfDefined(params['entityIds'], `Rib "${id}" entityIds`);
+      if (typeof params['thickness'] !== 'number') {
+        throw new RangeError(`Rib "${id}" requires numeric thickness`);
+      }
+      if (params['depth'] !== undefined && typeof params['depth'] !== 'number') {
+        throw new RangeError(`Rib "${id}" depth must be a number`);
+      }
+      if (
+        typeof params['directionMode'] !== 'string' ||
+        !RIB_DIRECTION_MODES.has(params['directionMode'])
+      ) {
+        throw new RangeError(`Rib "${id}" has invalid directionMode`);
+      }
+      if (typeof params['sideMode'] !== 'string' || !RIB_SIDE_MODES.has(params['sideMode'])) {
+        throw new RangeError(`Rib "${id}" has invalid sideMode`);
+      }
+      if (params['flipDirection'] !== undefined && typeof params['flipDirection'] !== 'boolean') {
+        throw new RangeError(`Rib "${id}" flipDirection must be a boolean`);
+      }
+      if (params['fillDirection2D'] !== undefined) {
+        assertVec2Array(params['fillDirection2D'], `Rib "${id}" fillDirection2D`);
+      }
+      if (
+        params['joinType'] !== undefined &&
+        (typeof params['joinType'] !== 'string' || !OFFSET_2D_JOIN_TYPES.has(params['joinType']))
+      ) {
+        throw new RangeError(`Rib "${id}" has invalid joinType`);
+      }
+      return;
+    }
+
+    case 'splitBody': {
+      if (typeof params['targetFeatureId'] !== 'string') {
+        throw new RangeError(`SplitBody "${id}" requires string targetFeatureId`);
+      }
+      const tool = params['tool'];
+      if (!isPlainRecord(tool) || typeof tool['kind'] !== 'string') {
+        throw new RangeError(`SplitBody "${id}" requires a tool object`);
+      }
+      if (tool['kind'] === 'planeRef') {
+        assertPlaneRefShape(tool['plane'], `SplitBody "${id}" tool`);
+      } else if (tool['kind'] === 'plane') {
+        assertVec3Array(tool['origin'], `SplitBody "${id}" tool.origin`);
+        assertVec3Array(tool['normal'], `SplitBody "${id}" tool.normal`);
+      } else if (tool['kind'] === 'toolFeatures') {
+        if (
+          !Array.isArray(tool['toolFeatureIds']) ||
+          tool['toolFeatureIds'].some((tid) => typeof tid !== 'string')
+        ) {
+          throw new RangeError(`SplitBody "${id}" toolFeatures requires string[] toolFeatureIds`);
+        }
+      } else {
+        throw new RangeError(`SplitBody "${id}" has invalid tool kind`);
+      }
+      if (
+        params['keepSides'] !== undefined &&
+        (typeof params['keepSides'] !== 'string' || !SPLIT_KEEP_SIDES.has(params['keepSides']))
+      ) {
+        throw new RangeError(`SplitBody "${id}" has invalid keepSides`);
+      }
+      if (params['keepTools'] !== undefined && typeof params['keepTools'] !== 'boolean') {
+        throw new RangeError(`SplitBody "${id}" keepTools must be a boolean`);
+      }
+      return;
+    }
+
+    case 'scaleBody': {
+      if (typeof params['targetFeatureId'] !== 'string') {
+        throw new RangeError(`ScaleBody "${id}" requires string targetFeatureId`);
+      }
+      if (typeof params['factor'] !== 'number') {
+        throw new RangeError(`ScaleBody "${id}" requires numeric factor`);
+      }
+      if (params['anchor'] !== undefined) {
+        const anchor = params['anchor'];
+        if (anchor !== 'centroid' && anchor !== 'origin') {
+          assertVec3Array(anchor, `ScaleBody "${id}" anchor`);
+        }
+      }
+      return;
+    }
+
+    case 'moveCopyBody': {
+      if (typeof params['targetFeatureId'] !== 'string') {
+        throw new RangeError(`MoveCopyBody "${id}" requires string targetFeatureId`);
+      }
+      if (typeof params['copy'] !== 'boolean') {
+        throw new RangeError(`MoveCopyBody "${id}" requires boolean copy flag`);
+      }
+      const tr = params['transform'];
+      if (!isPlainRecord(tr) || typeof tr['kind'] !== 'string') {
+        throw new RangeError(`MoveCopyBody "${id}" requires a transform object`);
+      }
+      if (tr['kind'] === 'translation') {
+        assertVec3Array(tr['offsetMm'], `MoveCopyBody "${id}" transform.offsetMm`);
+      } else if (tr['kind'] === 'rotation') {
+        assertVec3Array(tr['axisOrigin'], `MoveCopyBody "${id}" transform.axisOrigin`);
+        assertVec3Array(tr['axisDirection'], `MoveCopyBody "${id}" transform.axisDirection`);
+        if (typeof tr['angleRad'] !== 'number') {
+          throw new RangeError(`MoveCopyBody "${id}" rotation requires numeric angleRad`);
+        }
+      } else if (tr['kind'] === 'euler') {
+        if (tr['translationMm'] !== undefined) {
+          assertVec3Array(tr['translationMm'], `MoveCopyBody "${id}" transform.translationMm`);
+        }
+        if (tr['rotationRad'] !== undefined) {
+          assertVec3Array(tr['rotationRad'], `MoveCopyBody "${id}" transform.rotationRad`);
+        }
+        if (tr['pivotMm'] !== undefined) {
+          assertVec3Array(tr['pivotMm'], `MoveCopyBody "${id}" transform.pivotMm`);
+        }
+      } else if (tr['kind'] === 'matrix3x4') {
+        if (!Array.isArray(tr['matrix']) || tr['matrix'].length !== 12) {
+          throw new RangeError(`MoveCopyBody "${id}" matrix3x4 requires 12 numeric elements`);
+        }
+      } else {
+        throw new RangeError(`MoveCopyBody "${id}" has invalid transform kind`);
+      }
       return;
     }
   }
@@ -783,6 +1164,60 @@ function validateAndNormalizeFeatureNode(
           visible: rawVisible,
           suppressed,
         };
+      case 'hole':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'hole',
+          params: normalizeHoleParams(rawParams as unknown as HoleFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'draft':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'draft',
+          params: normalizeDraftParams(rawParams as unknown as DraftFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'rib':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'rib',
+          params: normalizeRibParams(rawParams as unknown as RibFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'splitBody':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'splitBody',
+          params: normalizeSplitBodyParams(rawParams as unknown as SplitBodyFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'scaleBody':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'scaleBody',
+          params: normalizeScaleBodyParams(rawParams as unknown as ScaleBodyFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'moveCopyBody':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'moveCopyBody',
+          params: normalizeMoveCopyBodyParams(rawParams as unknown as MoveCopyBodyFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
     }
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error);
@@ -807,7 +1242,7 @@ function validateKindSequenceCounters(
     );
   }
 
-  const normalized: Record<FeatureKind, number> = {
+  const requiredNormalized: Record<(typeof REQUIRED_KIND_SEQUENCE_KEYS)[number], number> = {
     box: 1,
     cylinder: 1,
     sphere: 1,
@@ -827,7 +1262,7 @@ function validateKindSequenceCounters(
     sweep: 1,
   };
 
-  for (const kind of ALL_FEATURE_KINDS) {
+  for (const kind of REQUIRED_KIND_SEQUENCE_KEYS) {
     const val = rawCounters[kind];
     if (!isPositiveInt(val)) {
       throw new DocumentMigrationError(
@@ -836,10 +1271,30 @@ function validateKindSequenceCounters(
         { sourceVersion, targetVersion },
       );
     }
-    normalized[kind] = val;
+    requiredNormalized[kind] = val;
   }
 
-  return normalized;
+  const optionalNormalized: Partial<Record<(typeof OPTIONAL_KIND_SEQUENCE_KEYS)[number], number>> =
+    {};
+  for (const kind of OPTIONAL_KIND_SEQUENCE_KEYS) {
+    const val = rawCounters[kind];
+    if (val === undefined) {
+      continue;
+    }
+    if (!isPositiveInt(val)) {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        `Document nextKindSequence.${kind} must be a positive integer, received ${String(val)}`,
+        { sourceVersion, targetVersion },
+      );
+    }
+    optionalNormalized[kind] = val;
+  }
+
+  return {
+    ...requiredNormalized,
+    ...optionalNormalized,
+  };
 }
 
 function validateAndNormalizeDocumentState(
@@ -1132,7 +1587,7 @@ function migrateV0ToV1(payload: Record<string, unknown>): Record<string, unknown
   let upgradedCounters: unknown = payload['nextKindSequence'];
   if (isPlainRecord(upgradedCounters)) {
     const filled: Record<string, unknown> = { ...upgradedCounters };
-    for (const kind of ALL_FEATURE_KINDS) {
+    for (const kind of REQUIRED_KIND_SEQUENCE_KEYS) {
       if (filled[kind] === undefined) {
         filled[kind] = 1;
       }
