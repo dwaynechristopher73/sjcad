@@ -2,14 +2,14 @@ import type {
   DocumentCommand,
   DocumentEvaluation,
   EdgeDescriptor,
+  ExtendedSketchConstraint,
+  ExtendedSketchEntity,
   FaceDescriptor,
   FeatureId,
   FeatureInput,
   PlanarFaceInfo,
   PrecisionProfileId,
-  SketchConstraint,
   SketchDragTarget,
-  SketchEntity,
   SketchProfileRegion,
   SketchSolveResult,
   StepSchema,
@@ -53,15 +53,15 @@ export interface ClientStepExportOptions {
 }
 
 export interface SketchSolvePreviewPayload {
-  readonly entities: readonly SketchEntity[];
-  readonly constraints: readonly SketchConstraint[];
+  readonly entities: readonly ExtendedSketchEntity[];
+  readonly constraints: readonly ExtendedSketchConstraint[];
   readonly precisionProfile: PrecisionProfileId;
   readonly dragTarget?: SketchDragTarget | undefined;
   readonly extractProfiles?: boolean | undefined;
 }
 
 export interface SketchSolvePreviewResult {
-  readonly solveResult: SketchSolveResult;
+  readonly solveResult: SketchSolveResult<ExtendedSketchEntity>;
   readonly profiles: readonly SketchProfileRegion[] | null;
   readonly durationMs: number;
 }

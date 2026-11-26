@@ -44,6 +44,7 @@ import { createEl } from './ui/dom.js';
 import { FeatureTreePanel } from './ui/feature-tree.js';
 import { PropertyManagerPanel } from './ui/property-manager.js';
 import { RibbonBar } from './ui/ribbon.js';
+import { SketchAdvancedPopover } from './ui/sketch-advanced-popover.js';
 import {
   computeDefaultBooleanDraft,
   computeDefaultChamferDraft,
@@ -146,6 +147,7 @@ const sketchSession = new SketchSessionController(workerClient, (snapshot: Sketc
   };
   sketchOverlay?.render(snapshot);
   ribbon.render(state);
+  sketchAdvancedPopover.render(state);
 });
 
 function toggleDraftProfileFromViewport(profileId: SketchProfileId): void {
@@ -713,6 +715,8 @@ function computeSketchBounds2D(
     readonly y?: number;
     readonly centerPointId?: string;
     readonly radius?: number;
+    readonly majorRadius?: number;
+    readonly minorRadius?: number;
   }[],
 ): SketchBounds2D | null {
   let minX = Number.POSITIVE_INFINITY;
@@ -749,6 +753,18 @@ function computeSketchBounds2D(
       if (ctr !== undefined) {
         include(ctr[0] - e.radius, ctr[1] - e.radius);
         include(ctr[0] + e.radius, ctr[1] + e.radius);
+      }
+    } else if (
+      e.kind === 'ellipse' &&
+      e.centerPointId !== undefined &&
+      e.majorRadius !== undefined &&
+      e.minorRadius !== undefined
+    ) {
+      const ctr = points.get(e.centerPointId);
+      const r = Math.max(e.majorRadius, e.minorRadius);
+      if (ctr !== undefined && r > 0) {
+        include(ctr[0] - r, ctr[1] - r);
+        include(ctr[0] + r, ctr[1] + r);
       }
     }
   }
@@ -1413,6 +1429,77 @@ const ribbon = new RibbonBar({
   },
   canApplySketchConstraint: (kind: GeometricConstraintKind) =>
     sketchSession.canApplyConstraint(kind),
+  onToggleSketchAdvancedPopover: () => {
+    if (state.sketchMode !== 'editing') {
+      return;
+    }
+    sketchAdvancedPopover.setOpen(!sketchAdvancedPopover.isOpen());
+    renderAll();
+  },
+  isSketchAdvancedPopoverOpen: () => sketchAdvancedPopover.isOpen(),
+});
+
+const sketchAdvancedPopover = new SketchAdvancedPopover({
+  onClose: () => {
+    sketchAdvancedPopover.setOpen(false);
+    renderAll();
+  },
+  onSelectTool: (tool: SketchToolId) => {
+    sketchSession.setTool(tool);
+  },
+  onChangePolygonOptions: (sides, mode) => {
+    sketchSession.setPolygonOptions(sides, mode);
+  },
+  onChangeFilletRadius: (radiusMm) => {
+    sketchSession.setFilletRadiusMm(radiusMm);
+  },
+  onApplyFillet: (radiusMm) => {
+    sketchSession.applyFilletSelected(radiusMm);
+  },
+  onApplyOffset: (distanceMm) => {
+    sketchSession.applyOffset(distanceMm);
+  },
+  onApplyMirror: () => {
+    sketchSession.applyMirror();
+  },
+  onApplyLinearPattern: ({ count, spacingMm, dx, dy }) => {
+    sketchSession.applyLinearPattern({
+      count,
+      spacingMm,
+      direction: [dx, dy],
+    });
+  },
+  onApplyCircularPattern: ({ count, cx, cy }) => {
+    sketchSession.applyCircularPattern({
+      count,
+      center: [cx, cy],
+    });
+  },
+  onProjectBodyEdges: (featureId) => {
+    if (state.sketchMode !== 'editing' || featureId === null) {
+      return;
+    }
+    void workerClient
+      .inspectEdges(featureId)
+      .then((edges) => {
+        sketchSession.projectEdges(edges);
+      })
+      .catch((error: unknown) => {
+        console.error('Project 3D edges failed:', error);
+      });
+  },
+  onAddVectorText: ({ text, heightMm, originX, originY, mode }) => {
+    sketchSession.addVectorText({
+      text,
+      heightMm,
+      origin: [originX, originY],
+      mode,
+    });
+  },
+  onApplyConstraint: (kind) => {
+    sketchSession.applyConstraint(kind);
+  },
+  canApplyConstraint: (kind) => sketchSession.canApplyConstraint(kind),
 });
 
 const featureTree = new FeatureTreePanel({
@@ -1538,7 +1625,12 @@ sketchOverlay = new SketchOverlayLayer(viewport, sketchSession);
 // Mount SVG & sibling dimension layer directly above canvas (below ViewCube and ViewportControls in DOM stacking)
 canvas.insertAdjacentElement('afterend', sketchOverlay.svgElement);
 sketchOverlay.svgElement.insertAdjacentElement('afterend', sketchOverlay.dimensionLayerElement);
-viewportStage.append(sketchOverlay.dofBadgeElement, sketchOverlay.cursorReadoutElement);
+viewportStage.append(
+  sketchOverlay.dofBadgeElement,
+  sketchOverlay.cursorReadoutElement,
+  sketchOverlay.statusToastElement,
+  sketchAdvancedPopover.element,
+);
 
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
 viewport.onSketchViewChange(() => sketchOverlay?.refreshProjection());
@@ -1550,6 +1642,7 @@ viewport.onFeatureSelect((featureId) => {
 
 function renderAll(): void {
   ribbon.render(state);
+  sketchAdvancedPopover.render(state);
   const showingPm = state.leftPanel.kind === 'property-manager';
   featureTree.element.hidden = showingPm;
   propertyManager.element.hidden = !showingPm;
@@ -1601,6 +1694,11 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
     }
     if (state.sketchMode === 'editing') {
       event.preventDefault();
+      if (sketchAdvancedPopover.isOpen()) {
+        sketchAdvancedPopover.setOpen(false);
+        renderAll();
+        return;
+      }
       sketchSession.handleEscape();
       return;
     }
