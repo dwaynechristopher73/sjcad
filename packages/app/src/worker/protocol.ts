@@ -8,14 +8,206 @@ import type {
   FaceDescriptor,
   FeatureId,
   FeatureInput,
+  ParameterErrorCode,
   PlanarFaceInfo,
   PrecisionProfileId,
   SketchDragTarget,
   SketchProfileRegion,
   SketchSolveResult,
   StepSchema,
+  TimelineReorderErrorCode,
   TopologyErrorCode,
 } from '@sjcad/kernel';
+import type {
+  BeltSizeSystem,
+  BeltStylePreset,
+  DevelopabilityClass,
+  GrainLockMode,
+  GussetConstructionKind,
+  HideMaterialProfile,
+  SquishElasticityPreset,
+  SquishElasticityWeights,
+  UnrollAlgorithmUsed,
+  WalletStyleKind,
+  WatchStrapStyleKind,
+} from '@sjcad/leather';
+import type {
+  ClickerDieReport,
+  ClickerPressSpec,
+  DxfAuditReport,
+  DxfVersion,
+  KerfPreset,
+  LaserPalettePreset,
+} from '@sjcad/interchange';
+
+export type UnrollSurfacePreset = 'dome' | 'saddle' | 'cone-frustum' | 'ruled-loft';
+export type LeatherStudioTemplateKind = 'belt' | 'wallet' | 'watch-strap' | 'gusset';
+export type Tier1Export2DFormat = 'svg' | 'dxf' | 'clicker-die' | 'tiled-belt';
+export type Tier1Export3DFormat = 'stl' | '3mf' | 'setup-sheet-md' | 'setup-sheet-json';
+
+export interface StudioMetadataPayload {
+  readonly hides: readonly HideMaterialProfile[];
+  readonly tanneries: Readonly<Record<string, string>>;
+  readonly kerfPresets: readonly KerfPreset[];
+  readonly clickerPresses: readonly ClickerPressSpec[];
+  readonly laserBedMm: { readonly widthMm: number; readonly heightMm: number };
+  readonly squishPresets: readonly SquishElasticityPreset[];
+}
+
+export interface UnrollSquishRequestParams {
+  readonly surfacePreset: UnrollSurfacePreset;
+  readonly elasticityPreset: SquishElasticityPreset;
+  readonly hideId: string;
+  readonly customWeights?: SquishElasticityWeights | undefined;
+  readonly measuredStretchOverridePct?: number | null | undefined;
+}
+
+export interface UnrollSquishResultPayload {
+  readonly patternId: string;
+  readonly surfacePreset: UnrollSurfacePreset;
+  readonly elasticityPreset: SquishElasticityPreset;
+  readonly developabilityClass: DevelopabilityClass;
+  readonly algorithmUsed: UnrollAlgorithmUsed;
+  readonly area3DMm2: number;
+  readonly area2DMm2: number;
+  readonly areaDeltaPct: number;
+  readonly maxBoundaryEdgeErrorMm: number;
+  readonly maxArealStrainPct: number;
+  readonly maxLinearStretchPct: number;
+  readonly maxLinearCompressionPct: number;
+  readonly invertedTriangleCount: number;
+  readonly vertexCount: number;
+  readonly triangleCount: number;
+  readonly vertices3D: Float32Array;
+  readonly triangles: Uint32Array;
+  readonly perTriangleArealStrain: Float32Array;
+  readonly perTriangleMaxStretch: Float32Array;
+  readonly perTriangleMinStretch: Float32Array;
+  readonly squishBackCurve3D: Float32Array;
+  readonly squishBack: {
+    readonly sampleCount: number;
+    readonly maxRoundTripErrorMm: number;
+    readonly allInsideDomain: boolean;
+    readonly maxBoundaryDistanceMm: number;
+  };
+  readonly hideValidation: {
+    readonly hideId: string;
+    readonly hideName: string;
+    readonly tannage: string;
+    readonly resolvedPreset: SquishElasticityPreset;
+    readonly hasMeasuredStretchLimits: boolean;
+    readonly withinLimits: boolean | null;
+    readonly diagnostics: readonly string[];
+  };
+  readonly svgPreview: string;
+  readonly warnings: readonly string[];
+  readonly durationMs: number;
+}
+
+export interface LeatherPatternRequestParams {
+  readonly kind: LeatherStudioTemplateKind;
+  readonly hideId: string;
+  readonly beltSizeSystem?: BeltSizeSystem | undefined;
+  readonly beltSizeValue?: number | undefined;
+  readonly beltWidthMm?: number | undefined;
+  readonly beltStyle?: BeltStylePreset | undefined;
+  readonly walletStyle?: WalletStyleKind | undefined;
+  readonly watchStrapStyle?: WatchStrapStyleKind | undefined;
+  readonly gussetKind?: GussetConstructionKind | undefined;
+  readonly gussetDepthMm?: number | undefined;
+}
+
+export interface LeatherPatternResultPayload {
+  readonly kind: LeatherStudioTemplateKind;
+  readonly title: string;
+  readonly hideId: string;
+  readonly hideName: string;
+  readonly patternCount: number;
+  readonly partNames: readonly string[];
+  readonly stitchHoleCount: number;
+  readonly boundsWidthMm: number;
+  readonly boundsHeightMm: number;
+  readonly tiledInfo: {
+    readonly tileCount: number;
+    readonly bedWidthMm: number;
+    readonly bedHeightMm: number;
+    readonly registrationMarkCount: number;
+  } | null;
+  readonly svgPreview: string;
+  readonly notes: readonly string[];
+}
+
+export interface LeatherNestingRequestParams {
+  readonly hideId: string;
+  readonly sheetWidthMm: number;
+  readonly sheetHeightMm: number;
+  readonly includeScars: boolean;
+  readonly grainLock: GrainLockMode;
+  readonly quantityMultiplier: number;
+  readonly partSpacingMm: number;
+  readonly randomSeed: number;
+}
+
+export interface LeatherNestingResultPayload {
+  readonly hideId: string;
+  readonly hideName: string;
+  readonly placedCount: number;
+  readonly unplacedCount: number;
+  readonly sheetsUsed: number;
+  readonly utilizationPct: number;
+  readonly bboxUtilizationPct: number;
+  readonly maxGrainErrorDeg: number;
+  readonly verifiedNonOverlapping: boolean;
+  readonly verifiedWithinUsableBounds: boolean;
+  readonly scarZoneCount: number;
+  readonly elapsedMs: number;
+  readonly svgPreview: string;
+  readonly warnings: readonly string[];
+}
+
+export interface Tier1Export2DRequestParams {
+  readonly format: Tier1Export2DFormat;
+  readonly svgPalette?: LaserPalettePreset | undefined;
+  readonly kerfPresetId?: string | undefined;
+  readonly dxfVersion?: DxfVersion | undefined;
+  readonly tonnageFactorTonsPerInch?: number | null | undefined;
+}
+
+export interface Tier1Export2DResultPayload {
+  readonly format: Tier1Export2DFormat;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly payloadText: string;
+  readonly bytes: number;
+  readonly sourceLabel: string;
+  readonly contourCount: number;
+  readonly dxfAudit?: DxfAuditReport | undefined;
+  readonly clickerDieReport?: ClickerDieReport | undefined;
+  readonly tiledSummary?: {
+    readonly tileCount: number;
+    readonly bedWidthMm: number;
+    readonly bedHeightMm: number;
+    readonly registrationMarkCount: number;
+  } | undefined;
+  readonly warnings: readonly string[];
+}
+
+export interface Tier1Export3DRequestParams {
+  readonly format: Tier1Export3DFormat;
+  readonly featureId?: FeatureId | undefined;
+}
+
+export interface Tier1Export3DResultPayload {
+  readonly format: Tier1Export3DFormat;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly payloadBytes?: Uint8Array | undefined;
+  readonly payloadText?: string | undefined;
+  readonly bytes: number;
+  readonly summary: string;
+  readonly watertight?: boolean | undefined;
+  readonly triangleCount?: number | undefined;
+}
 
 export type WorkerRequest =
   | {
@@ -80,6 +272,40 @@ export type WorkerRequest =
     }
   | {
       readonly id: number;
+      readonly type: 'GET_STUDIO_METADATA';
+    }
+  | {
+      readonly id: number;
+      readonly type: 'GET_VALID_REORDER_RANGE';
+      readonly featureId: FeatureId;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'RUN_UNROLL_SQUISH';
+      readonly params: UnrollSquishRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'BUILD_LEATHER_PATTERN';
+      readonly params: LeatherPatternRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'RUN_LEATHER_NESTING';
+      readonly params: LeatherNestingRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'EXPORT_TIER1_2D';
+      readonly params: Tier1Export2DRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'EXPORT_TIER1_3D';
+      readonly params: Tier1Export3DRequestParams;
+    }
+  | {
+      readonly id: number;
       readonly type: 'DISPOSE';
     };
 
@@ -136,6 +362,51 @@ export type WorkerSuccessResponse =
   | {
       readonly id: number;
       readonly ok: true;
+      readonly type: 'STUDIO_METADATA';
+      readonly metadata: StudioMetadataPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'VALID_REORDER_RANGE';
+      readonly featureId: FeatureId;
+      readonly currentIndex: number;
+      readonly minTargetIndex: number;
+      readonly maxTargetIndex: number;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'UNROLL_SQUISH_RESULT';
+      readonly result: UnrollSquishResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'LEATHER_PATTERN_BUILT';
+      readonly result: LeatherPatternResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'LEATHER_NESTING_RESULT';
+      readonly result: LeatherNestingResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'TIER1_2D_EXPORTED';
+      readonly result: Tier1Export2DResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'TIER1_3D_EXPORTED';
+      readonly result: Tier1Export3DResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
       readonly type: 'DISPOSED';
     };
 
@@ -152,12 +423,29 @@ export interface WorkerMigrationErrorDetails {
   readonly targetVersion?: number | undefined;
 }
 
+export interface WorkerParameterErrorDetails {
+  readonly code: ParameterErrorCode;
+  readonly parameterName?: string | undefined;
+  readonly cyclePath?: readonly string[] | undefined;
+  readonly referencingItems?: readonly string[] | undefined;
+}
+
+export interface WorkerTimelineReorderErrorDetails {
+  readonly code: TimelineReorderErrorCode;
+  readonly featureId?: FeatureId | undefined;
+  readonly targetIndex?: number | undefined;
+  readonly blockingFeatureIds?: readonly FeatureId[] | undefined;
+  readonly validRange?: readonly [number, number] | undefined;
+}
+
 export interface WorkerErrorResponse {
   readonly id: number;
   readonly ok: false;
   readonly error: string;
   readonly topologyError?: WorkerTopologyErrorDetails | undefined;
   readonly migrationError?: WorkerMigrationErrorDetails | undefined;
+  readonly parameterError?: WorkerParameterErrorDetails | undefined;
+  readonly timelineReorderError?: WorkerTimelineReorderErrorDetails | undefined;
 }
 
 export type WorkerResponse = WorkerSuccessResponse | WorkerErrorResponse;
