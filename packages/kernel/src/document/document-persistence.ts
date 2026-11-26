@@ -38,6 +38,17 @@ import {
   type SweepFeatureParams,
 } from './feature-schema.js';
 import type { BoxParams, CylinderParams, SphereParams } from '../port/brep-kernel.js';
+import {
+  evaluateParameterTable,
+  isParameterUnit,
+  normalizeFeatureParameterBinding,
+  normalizeUserParameterSpec,
+  type FeatureParameterBinding,
+  type ParameterTableEvaluation,
+  type ParameterUnit,
+  type UserParameterSpec,
+} from '../parameters/index.js';
+import { validateFeatureParameterBinding } from './parameter-bindings.js';
 
 /** Canonical versioned serialization envelope for `.sjcad.json` files (zero volatile timestamps). */
 export interface SerializedDocumentEnvelope {
@@ -913,6 +924,180 @@ function validateAndNormalizeDocumentState(
     );
   }
 
+  let parameters: UserParameterSpec[] | undefined;
+  let evaluatedParameters: ParameterTableEvaluation = { values: {}, evaluationOrder: [] };
+  const rawParameters = rawDoc['parameters'];
+  if (rawParameters !== undefined) {
+    if (!Array.isArray(rawParameters)) {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        'Document parameters must be an array when provided',
+        { sourceVersion, targetVersion: expectedVersion },
+      );
+    }
+    const normalizedParams: UserParameterSpec[] = [];
+    for (let idx = 0; idx < rawParameters.length; idx++) {
+      const entry: unknown = rawParameters[idx];
+      if (!isPlainRecord(entry)) {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document parameter at index ${String(idx)} must be an object`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+      if (typeof entry['name'] !== 'string' || typeof entry['expression'] !== 'string') {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document parameter at index ${String(idx)} requires string name and expression`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+      if (
+        entry['unit'] !== undefined &&
+        (typeof entry['unit'] !== 'string' || !isParameterUnit(entry['unit']))
+      ) {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document parameter "${entry['name']}" has unsupported unit "${String(entry['unit'])}"`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+      if (entry['comment'] !== undefined && typeof entry['comment'] !== 'string') {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document parameter "${entry['name']}" comment must be a string when provided`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+      try {
+        normalizedParams.push(
+          normalizeUserParameterSpec({
+            name: entry['name'],
+            expression: entry['expression'],
+            ...(entry['unit'] !== undefined ? { unit: entry['unit'] as ParameterUnit } : {}),
+            ...(entry['comment'] !== undefined ? { comment: entry['comment'] } : {}),
+          }),
+        );
+      } catch (error: unknown) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Invalid document parameter "${entry['name']}": ${detail}`,
+          { sourceVersion, targetVersion: expectedVersion, cause: error },
+        );
+      }
+    }
+
+    try {
+      evaluatedParameters = evaluateParameterTable(normalizedParams);
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        `Document parameter table validation failed: ${detail}`,
+        { sourceVersion, targetVersion: expectedVersion, cause: error },
+      );
+    }
+
+    if (normalizedParams.length > 0) {
+      parameters = normalizedParams;
+    }
+  }
+
+  let parameterBindings: FeatureParameterBinding[] | undefined;
+  const rawBindings = rawDoc['parameterBindings'];
+  if (rawBindings !== undefined) {
+    if (!Array.isArray(rawBindings)) {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        'Document parameterBindings must be an array when provided',
+        { sourceVersion, targetVersion: expectedVersion },
+      );
+    }
+    const featureById = new Map<string, FeatureNode>(features.map((f) => [f.id, f]));
+    const seenBindingKeys = new Set<string>();
+    const normalizedBindings: FeatureParameterBinding[] = [];
+
+    for (let idx = 0; idx < rawBindings.length; idx++) {
+      const entry: unknown = rawBindings[idx];
+      if (!isPlainRecord(entry)) {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document parameterBinding at index ${String(idx)} must be an object`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+      if (
+        typeof entry['featureId'] !== 'string' ||
+        typeof entry['targetPath'] !== 'string' ||
+        typeof entry['expression'] !== 'string'
+      ) {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document parameterBinding at index ${String(idx)} requires string featureId, targetPath, and expression`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+
+      let normalized: FeatureParameterBinding;
+      try {
+        normalized = normalizeFeatureParameterBinding({
+          featureId: entry['featureId'],
+          targetPath: entry['targetPath'],
+          expression: entry['expression'],
+        });
+      } catch (error: unknown) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Invalid document parameterBinding at index ${String(idx)}: ${detail}`,
+          { sourceVersion, targetVersion: expectedVersion, cause: error },
+        );
+      }
+
+      const targetFeature = featureById.get(normalized.featureId);
+      if (targetFeature === undefined) {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document parameterBinding references unknown featureId "${normalized.featureId}"`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+
+      const bindingKey = `${normalized.featureId}::${normalized.targetPath}`;
+      if (seenBindingKeys.has(bindingKey)) {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document contains duplicate parameterBinding for "${normalized.featureId}.${normalized.targetPath}"`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+      seenBindingKeys.add(bindingKey);
+
+      try {
+        validateFeatureParameterBinding(targetFeature, normalized, evaluatedParameters.values);
+      } catch (error: unknown) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document parameterBinding "${normalized.featureId}.${normalized.targetPath}" failed validation: ${detail}`,
+          { sourceVersion, targetVersion: expectedVersion, cause: error },
+        );
+      }
+
+      normalizedBindings.push(normalized);
+    }
+
+    if (normalizedBindings.length > 0) {
+      normalizedBindings.sort((a, b) =>
+        a.featureId !== b.featureId
+          ? a.featureId.localeCompare(b.featureId)
+          : a.targetPath.localeCompare(b.targetPath),
+      );
+      parameterBindings = normalizedBindings;
+    }
+  }
+
   return {
     schemaVersion,
     name: rawName,
@@ -921,6 +1106,8 @@ function validateAndNormalizeDocumentState(
     rollbackFeatureId,
     nextFeatureSequence: rawNextSeq,
     nextKindSequence,
+    ...(parameters !== undefined ? { parameters } : {}),
+    ...(parameterBindings !== undefined ? { parameterBindings } : {}),
   };
 }
 
