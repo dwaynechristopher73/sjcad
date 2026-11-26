@@ -1,5 +1,5 @@
 import type { FeatureId } from '@sjcad/kernel';
-import { createEl, createIcon } from './dom.js';
+import { createEl, createIcon, resolveFeatureIcon } from './dom.js';
 import type { WorkbenchState } from './state.js';
 
 export interface TimelineCallbacks {
@@ -137,7 +137,7 @@ export class ParametricTimelineBar {
             },
           },
           createEl('span', { className: 'timeline-index', text: String(index + 1) }),
-          createIcon(feature.kind, 14),
+          createIcon(resolveFeatureIcon(feature.kind), 14),
           createEl('span', { className: 'timeline-chip-name', text: feature.name }),
         );
         if (!feature.visible) {

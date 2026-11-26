@@ -1,6 +1,6 @@
 import type { EvaluatedFeature, FeatureId } from '@sjcad/kernel';
 import type { OriginPlaneId } from '../viewport/reference-geometry.js';
-import { createEl, createIcon } from './dom.js';
+import { createEl, createIcon, resolveFeatureIcon } from './dom.js';
 import { formatFeatureSummary, type WorkbenchState } from './state.js';
 
 export interface FeatureTreeCallbacks {
@@ -138,7 +138,7 @@ export class FeatureTreePanel {
         title: mainTitle,
         attrs: { type: 'button' },
       },
-      createIcon(feature.kind, 15),
+      createIcon(resolveFeatureIcon(feature.kind), 15),
       createEl(
         'span',
         { className: 'tree-item-text' },

@@ -285,6 +285,10 @@ const ICON_PATHS: Record<IconName, readonly string[]> = {
   ],
 };
 
+export function resolveFeatureIcon(kind: string): IconName {
+  return Object.prototype.hasOwnProperty.call(ICON_PATHS, kind) ? (kind as IconName) : 'part';
+}
+
 export function createIcon(name: IconName, size = 16): SVGSVGElement {
   const ns = 'http://www.w3.org/2000/svg';
   const svg = document.createElementNS(ns, 'svg');
