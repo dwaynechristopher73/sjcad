@@ -53,6 +53,8 @@ export interface RibbonCallbacks {
   readonly canApplySketchConstraint: (kind: GeometricConstraintKind) => boolean;
   readonly onToggleSketchAdvancedPopover: () => void;
   readonly isSketchAdvancedPopoverOpen: () => boolean;
+  readonly onOpenStudioDrawer?: (tab: 'params' | 'unroll' | 'leather' | 'export2d') => void;
+  readonly getActiveStudioTab?: () => 'params' | 'unroll' | 'leather' | 'export2d' | null;
 }
 
 type CoreSketchToolId = 'select' | 'line' | 'rectangle' | 'circle' | 'arc' | 'point' | 'dimension';
@@ -147,6 +149,10 @@ export class RibbonBar {
   readonly #inspectBoundingBox: HTMLSpanElement;
   readonly #inspectMeshStats: HTMLSpanElement;
   readonly #inspectFeatureCount: HTMLSpanElement;
+  readonly #inspectOpenParamsBtn: HTMLButtonElement;
+  readonly #inspectOpenUnrollBtn: HTMLButtonElement;
+  readonly #inspectOpenLeatherBtn: HTMLButtonElement;
+  readonly #inspectOpenExport2dBtn: HTMLButtonElement;
 
   readonly #exportSchemaSelect: HTMLSelectElement;
   readonly #exportScopeSelect: HTMLSelectElement;
@@ -839,9 +845,57 @@ export class RibbonBar {
     this.#inspectMeshStats = meshMetric.value;
     this.#inspectFeatureCount = featMetric.value;
 
+    this.#inspectOpenParamsBtn = makeRibbonBtn(
+      'dimension',
+      'Params (fx)',
+      'inspect-open-params-btn',
+      () => callbacks.onOpenStudioDrawer?.('params'),
+      'compact',
+      'Open Parameters (fx) & Timeline Reorder Studio',
+    );
+    this.#inspectOpenUnrollBtn = makeRibbonBtn(
+      'loft',
+      'Unroll / Squish',
+      'inspect-open-unroll-btn',
+      () => callbacks.onOpenStudioDrawer?.('unroll'),
+      'compact',
+      'Open M4.2 Surface Unroll, Squish & 3D Strain Heatmap Studio',
+    );
+    this.#inspectOpenLeatherBtn = makeRibbonBtn(
+      'plane',
+      'Leather Studio',
+      'inspect-open-leather-btn',
+      () => callbacks.onOpenStudioDrawer?.('leather'),
+      'compact',
+      'Open M4.3 Leathercraft Templates & Hide Nesting Studio',
+    );
+    this.#inspectOpenExport2dBtn = makeRibbonBtn(
+      'export',
+      'Tier-1 Export',
+      'inspect-open-export2d-btn',
+      () => callbacks.onOpenStudioDrawer?.('export2d'),
+      'compact',
+      'Open Tier-1 SVG / DXF / Clicker-Die / Tiled / 3D Interchange Studio',
+    );
+
+    const studioGroup = createEl(
+      'div',
+      { className: 'ribbon-group' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#inspectOpenParamsBtn,
+        this.#inspectOpenUnrollBtn,
+        this.#inspectOpenLeatherBtn,
+        this.#inspectOpenExport2dBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'STUDIO & PRODUCTION (M4)' }),
+    );
+
     this.#inspectPanel = createEl(
       'div',
       { className: 'ribbon-panel', testId: 'ribbon-panel-inspect' },
+      studioGroup,
       createEl(
         'div',
         { className: 'ribbon-group ribbon-group-wide' },
@@ -1040,7 +1094,18 @@ export class RibbonBar {
     this.#sketchAdvancedBtn.classList.toggle('active', advOpen);
     this.#sketchAdvancedBtn.setAttribute('aria-expanded', String(advOpen));
 
-    // Update INSPECT telemetry
+    // Update INSPECT Studio buttons & telemetry
+    const allowStudio = ready && !editingSketch;
+    const activeStudioTab = this.#callbacks.getActiveStudioTab?.() ?? null;
+    this.#inspectOpenParamsBtn.disabled = !allowStudio;
+    this.#inspectOpenUnrollBtn.disabled = !allowStudio;
+    this.#inspectOpenLeatherBtn.disabled = !allowStudio;
+    this.#inspectOpenExport2dBtn.disabled = !allowStudio;
+    this.#inspectOpenParamsBtn.classList.toggle('active', activeStudioTab === 'params');
+    this.#inspectOpenUnrollBtn.classList.toggle('active', activeStudioTab === 'unroll');
+    this.#inspectOpenLeatherBtn.classList.toggle('active', activeStudioTab === 'leather');
+    this.#inspectOpenExport2dBtn.classList.toggle('active', activeStudioTab === 'export2d');
+
     this.#inspectBoundingBoxLabel.textContent = `Bounding Box (${displayUnitLabel(state.displayUnit)})`;
     if (evaluation === null) {
       this.#inspectTotalVolume.textContent = '—';

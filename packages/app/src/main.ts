@@ -45,6 +45,9 @@ import { FeatureTreePanel } from './ui/feature-tree.js';
 import { PropertyManagerPanel } from './ui/property-manager.js';
 import { RibbonBar } from './ui/ribbon.js';
 import { SketchAdvancedPopover } from './ui/sketch-advanced-popover.js';
+import { StudioDrawer, type StudioDrawerRuntimeState } from './ui/studio-drawer.js';
+import type { StudioDrawerTab } from './ui/studio-state.js';
+import type { StrainHeatmapChannel } from './viewport/strain-heatmap.js';
 import {
   computeDefaultBooleanDraft,
   computeDefaultChamferDraft,
@@ -125,6 +128,63 @@ let state: WorkbenchState = {
 
 let pmSessionCounter = 1;
 let hasMarkedInitialReadyFrame = false;
+
+let studioState: StudioDrawerRuntimeState = {
+  open: false,
+  activeTab: 'params',
+  busy: false,
+  metadata: null,
+  paramsAlert: null,
+  unrollResult: null,
+  heatmapChannel: 'areal',
+  unrollError: null,
+  leatherPattern: null,
+  leatherNesting: null,
+  leatherError: null,
+  lastSvgExport: null,
+  lastDxfExport: null,
+  lastClickerExport: null,
+  lastTiledExport: null,
+  last3DExport: null,
+  exportError: null,
+};
+
+function setStudioState(
+  updater: (prev: StudioDrawerRuntimeState) => StudioDrawerRuntimeState,
+): void {
+  studioState = updater(studioState);
+  renderAll();
+}
+
+function ensureStudioMetadataLoaded(): void {
+  if (studioState.metadata !== null || state.appStatus !== 'ready') {
+    return;
+  }
+  void workerClient
+    .getStudioMetadata()
+    .then((metadata) => {
+      setStudioState((prev) => ({ ...prev, metadata }));
+    })
+    .catch((error: unknown) => {
+      console.error('Failed to load studio metadata:', error);
+    });
+}
+
+function openStudioDrawer(tab: StudioDrawerTab): void {
+  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
+    return;
+  }
+  ensureStudioMetadataLoaded();
+  studioState = { ...studioState, open: true, activeTab: tab };
+  setState((prev) => ({ ...prev, activeTab: 'inspect' }));
+}
+
+function closeStudioDrawer(): void {
+  if (!studioState.open) {
+    return;
+  }
+  setStudioState((prev) => ({ ...prev, open: false }));
+}
 
 const autosaveStore = createAutosaveStore();
 const workerClient = new CadWorkerClient();
@@ -1050,7 +1110,50 @@ async function runWorkerEvaluation(
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     const topologyError = error instanceof CadWorkerError ? error.topologyError : undefined;
+    const parameterError = error instanceof CadWorkerError ? error.parameterError : undefined;
+    const timelineReorderError =
+      error instanceof CadWorkerError ? error.timelineReorderError : undefined;
     const errorCode: TopologyErrorCode | null = topologyError?.code ?? null;
+
+    if (parameterError !== undefined) {
+      const cycleSuffix =
+        parameterError.cyclePath !== undefined && parameterError.cyclePath.length > 0
+          ? ` [cycle: ${parameterError.cyclePath.join(' -> ')}]`
+          : '';
+      const diagMessage = `${message}${cycleSuffix}`;
+      studioState = {
+        ...studioState,
+        paramsAlert: { code: parameterError.code, message: diagMessage },
+      };
+      setState((prev) => ({
+        ...prev,
+        busy: false,
+        autosaveState: prevAutosaveState,
+      }));
+      return;
+    }
+
+    if (timelineReorderError !== undefined) {
+      const hasBlockingText = message.includes('blocked by:');
+      const blockingSuffix =
+        !hasBlockingText &&
+        timelineReorderError.blockingFeatureIds !== undefined &&
+        timelineReorderError.blockingFeatureIds.length > 0
+          ? ` (blocked by: ${timelineReorderError.blockingFeatureIds.join(', ')})`
+          : '';
+      const diagMessage = `${message}${blockingSuffix}`;
+      studioState = {
+        ...studioState,
+        paramsAlert: { code: timelineReorderError.code, message: diagMessage },
+      };
+      setState((prev) => ({
+        ...prev,
+        busy: false,
+        autosaveState: prevAutosaveState,
+        documentAlert: { code: timelineReorderError.code, message: diagMessage },
+      }));
+      return;
+    }
 
     if (state.leftPanel.kind === 'property-manager') {
       const draft = state.leftPanel.draft;
@@ -1089,7 +1192,35 @@ async function runWorkerEvaluation(
 }
 
 function dispatchCommand(command: DocumentCommand, closePmOnSuccess = false): void {
+  if (
+    command.type === 'SET_PARAMETER' ||
+    command.type === 'DELETE_PARAMETER' ||
+    command.type === 'SET_FEATURE_PARAMETER_BINDING' ||
+    command.type === 'CLEAR_FEATURE_PARAMETER_BINDING' ||
+    command.type === 'REORDER_FEATURE'
+  ) {
+    studioState = { ...studioState, paramsAlert: null };
+  }
   void runWorkerEvaluation(() => workerClient.execute(command), closePmOnSuccess);
+}
+
+function triggerBinaryDownload(filename: string, bytes: Uint8Array, mimeType: string): void {
+  try {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy.buffer], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.style.display = 'none';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch {
+    // Non-fatal in constrained contexts.
+  }
 }
 
 function handleConfirmPropertyManager(): void {
@@ -1437,6 +1568,170 @@ const ribbon = new RibbonBar({
     renderAll();
   },
   isSketchAdvancedPopoverOpen: () => sketchAdvancedPopover.isOpen(),
+  onOpenStudioDrawer: (tab) => openStudioDrawer(tab),
+  getActiveStudioTab: () => (studioState.open ? studioState.activeTab : null),
+});
+
+const studioDrawer = new StudioDrawer({
+  onClose: () => closeStudioDrawer(),
+  onSelectTab: (tab) => {
+    ensureStudioMetadataLoaded();
+    setStudioState((prev) => ({ ...prev, activeTab: tab }));
+  },
+  onSetParameter: (name, expression, unit) => {
+    dispatchCommand({
+      type: 'SET_PARAMETER',
+      parameter: { name, expression, unit },
+    });
+  },
+  onDeleteParameter: (name) => {
+    dispatchCommand({
+      type: 'DELETE_PARAMETER',
+      name,
+    });
+  },
+  onSetBinding: (featureId, targetPath, expression) => {
+    dispatchCommand({
+      type: 'SET_FEATURE_PARAMETER_BINDING',
+      binding: { featureId, targetPath, expression },
+    });
+  },
+  onClearBinding: (featureId, targetPath) => {
+    dispatchCommand({
+      type: 'CLEAR_FEATURE_PARAMETER_BINDING',
+      featureId,
+      targetPath,
+    });
+  },
+  onReorderFeature: (featureId, targetIndex) => {
+    dispatchCommand({
+      type: 'REORDER_FEATURE',
+      featureId,
+      targetIndex,
+    });
+  },
+  onRunUnrollSquish: (params) => {
+    if (studioState.busy) return;
+    setStudioState((prev) => ({ ...prev, busy: true, unrollError: null }));
+    void workerClient
+      .runUnrollSquish(params)
+      .then((result) => {
+        viewport?.setStrainHeatmap(
+          {
+            vertices3D: result.vertices3D,
+            triangles: result.triangles,
+            perTriangleArealStrain: result.perTriangleArealStrain,
+            perTriangleMaxStretch: result.perTriangleMaxStretch,
+            perTriangleMinStretch: result.perTriangleMinStretch,
+            squishBackCurve3D: result.squishBackCurve3D,
+          },
+          studioState.heatmapChannel,
+          true,
+        );
+        setStudioState((prev) => ({
+          ...prev,
+          busy: false,
+          unrollResult: result,
+          unrollError: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setStudioState((prev) => ({ ...prev, busy: false, unrollError: message }));
+      });
+  },
+  onChangeHeatmapChannel: (channel: StrainHeatmapChannel) => {
+    viewport?.setStrainHeatmapChannel(channel);
+    setStudioState((prev) => ({ ...prev, heatmapChannel: channel }));
+  },
+  onClearHeatmap: () => {
+    viewport?.clearStrainHeatmap();
+    setStudioState((prev) => ({ ...prev, unrollResult: null, unrollError: null }));
+  },
+  onBuildLeatherPattern: (params) => {
+    if (studioState.busy) return;
+    setStudioState((prev) => ({ ...prev, busy: true, leatherError: null }));
+    void workerClient
+      .buildLeatherPattern(params)
+      .then((result) => {
+        setStudioState((prev) => ({
+          ...prev,
+          busy: false,
+          leatherPattern: result,
+          leatherNesting: null,
+          leatherError: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setStudioState((prev) => ({ ...prev, busy: false, leatherError: message }));
+      });
+  },
+  onRunLeatherNesting: (params) => {
+    if (studioState.busy) return;
+    setStudioState((prev) => ({ ...prev, busy: true, leatherError: null }));
+    void workerClient
+      .runLeatherNesting(params)
+      .then((result) => {
+        setStudioState((prev) => ({
+          ...prev,
+          busy: false,
+          leatherNesting: result,
+          leatherError: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setStudioState((prev) => ({ ...prev, busy: false, leatherError: message }));
+      });
+  },
+  onExportTier12D: (params) => {
+    if (studioState.busy) return;
+    setStudioState((prev) => ({ ...prev, busy: true, exportError: null }));
+    void workerClient
+      .exportTier12D(params)
+      .then((result) => {
+        if (result.payloadText.length > 0) {
+          triggerFileDownload(result.filename, result.payloadText, result.mimeType);
+        }
+        setStudioState((prev) => ({
+          ...prev,
+          busy: false,
+          exportError: null,
+          ...(result.format === 'svg' ? { lastSvgExport: result } : {}),
+          ...(result.format === 'dxf' ? { lastDxfExport: result } : {}),
+          ...(result.format === 'clicker-die' ? { lastClickerExport: result } : {}),
+          ...(result.format === 'tiled-belt' ? { lastTiledExport: result } : {}),
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setStudioState((prev) => ({ ...prev, busy: false, exportError: message }));
+      });
+  },
+  onExportTier13D: (params) => {
+    if (studioState.busy) return;
+    setStudioState((prev) => ({ ...prev, busy: true, exportError: null }));
+    void workerClient
+      .exportTier13D(params)
+      .then((result) => {
+        if (result.payloadBytes !== undefined) {
+          triggerBinaryDownload(result.filename, result.payloadBytes, result.mimeType);
+        } else if (result.payloadText !== undefined) {
+          triggerFileDownload(result.filename, result.payloadText, result.mimeType);
+        }
+        setStudioState((prev) => ({
+          ...prev,
+          busy: false,
+          exportError: null,
+          last3DExport: result,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setStudioState((prev) => ({ ...prev, busy: false, exportError: message }));
+      });
+  },
 });
 
 const sketchAdvancedPopover = new SketchAdvancedPopover({
@@ -1537,6 +1832,8 @@ const timeline = new ParametricTimelineBar({
   onSelectFeature: (id) => selectFeature(id),
   onEditFeature: (id) => openEditPropertyManager(id),
   onSetRollback: (featureId) => dispatchCommand({ type: 'SET_ROLLBACK', featureId }, true),
+  onReorderFeature: (featureId, targetIndex) =>
+    dispatchCommand({ type: 'REORDER_FEATURE', featureId, targetIndex }),
 });
 
 const viewCube = new ViewCubeGizmo({
@@ -1630,6 +1927,7 @@ viewportStage.append(
   sketchOverlay.cursorReadoutElement,
   sketchOverlay.statusToastElement,
   sketchAdvancedPopover.element,
+  studioDrawer.element,
 );
 
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
@@ -1643,6 +1941,7 @@ viewport.onFeatureSelect((featureId) => {
 function renderAll(): void {
   ribbon.render(state);
   sketchAdvancedPopover.render(state);
+  studioDrawer.render(state, studioState);
   const showingPm = state.leftPanel.kind === 'property-manager';
   featureTree.element.hidden = showingPm;
   propertyManager.element.hidden = !showingPm;
@@ -1682,6 +1981,11 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Escape') {
+    if (studioState.open) {
+      event.preventDefault();
+      closeStudioDrawer();
+      return;
+    }
     if (state.leftPanel.kind === 'property-manager') {
       event.preventDefault();
       closePropertyManager();

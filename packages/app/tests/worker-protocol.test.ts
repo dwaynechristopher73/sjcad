@@ -105,6 +105,20 @@ function describeRequestType(req: WorkerRequest): string {
       return `INSPECT_FACES:${req.featureId}`;
     case 'SOLVE_SKETCH_PREVIEW':
       return `SOLVE_SKETCH_PREVIEW:${req.precisionProfile}`;
+    case 'GET_STUDIO_METADATA':
+      return 'GET_STUDIO_METADATA';
+    case 'GET_VALID_REORDER_RANGE':
+      return `GET_VALID_REORDER_RANGE:${req.featureId}`;
+    case 'RUN_UNROLL_SQUISH':
+      return `RUN_UNROLL_SQUISH:${req.params.surfacePreset}`;
+    case 'BUILD_LEATHER_PATTERN':
+      return `BUILD_LEATHER_PATTERN:${req.params.kind}`;
+    case 'RUN_LEATHER_NESTING':
+      return `RUN_LEATHER_NESTING:${req.params.grainLock}`;
+    case 'EXPORT_TIER1_2D':
+      return `EXPORT_TIER1_2D:${req.params.format}`;
+    case 'EXPORT_TIER1_3D':
+      return `EXPORT_TIER1_3D:${req.params.format}`;
     case 'DISPOSE':
       return 'DISPOSE';
   }
@@ -126,6 +140,20 @@ function describeSuccessResponse(res: WorkerSuccessResponse): string {
       return `SKETCH_SOLVED:${res.solveResult.status}:${String(res.durationMs)}`;
     case 'DOCUMENT_SERIALIZED':
       return `DOCUMENT_SERIALIZED:v${String(res.schemaVersion)}`;
+    case 'STUDIO_METADATA':
+      return `STUDIO_METADATA:${String(res.metadata.hides.length)}`;
+    case 'VALID_REORDER_RANGE':
+      return `VALID_REORDER_RANGE:${res.featureId}:${String(res.minTargetIndex)}..${String(res.maxTargetIndex)}`;
+    case 'UNROLL_SQUISH_RESULT':
+      return `UNROLL_SQUISH_RESULT:${res.result.algorithmUsed}`;
+    case 'LEATHER_PATTERN_BUILT':
+      return `LEATHER_PATTERN_BUILT:${res.result.kind}`;
+    case 'LEATHER_NESTING_RESULT':
+      return `LEATHER_NESTING_RESULT:${String(res.result.placedCount)}`;
+    case 'TIER1_2D_EXPORTED':
+      return `TIER1_2D_EXPORTED:${res.result.format}`;
+    case 'TIER1_3D_EXPORTED':
+      return `TIER1_3D_EXPORTED:${res.result.format}`;
     case 'DISPOSED':
       return 'DISPOSED';
   }

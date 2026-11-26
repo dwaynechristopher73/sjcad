@@ -42,12 +42,19 @@ import {
   type InspectableEdgeDescriptor,
 } from './topology-picker.js';
 import { DatumRenderer, type DatumPlaneHit } from './datum-renderer.js';
+import {
+  buildStrainHeatmapBuffers,
+  type StrainHeatmapChannel,
+  type StrainHeatmapOverlayData,
+} from './strain-heatmap.js';
 
 export {
   edgeDescriptorToSelector,
   faceDescriptorToSelector,
   type DatumPlaneHit,
   type InspectableEdgeDescriptor,
+  type StrainHeatmapChannel,
+  type StrainHeatmapOverlayData,
 };
 
 export interface WorldScreenPoint {
@@ -428,6 +435,10 @@ export class CadViewport {
   readonly #tmpNdc = new THREE.Vector2();
 
   #previewGroup: THREE.Group | null = null;
+  #strainHeatmapGroup: THREE.Group | null = null;
+  #strainHeatmapData: StrainHeatmapOverlayData | null = null;
+  #strainHeatmapChannel: StrainHeatmapChannel = 'areal';
+  #strainHeatmapBounds: BoundingBox | null = null;
   #cameraChangeListener: ((pose: CameraPose) => void) | null = null;
   #featureSelectListener: ((featureId: FeatureId | null) => void) | null = null;
   #selectedFeatureId: FeatureId | null = null;
@@ -2496,11 +2507,152 @@ export class CadViewport {
     this.render();
   }
 
+  #clearStrainHeatmap(): void {
+    if (this.#strainHeatmapGroup === null) {
+      return;
+    }
+    this.#scene.remove(this.#strainHeatmapGroup);
+    this.#strainHeatmapGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) {
+          for (const mat of obj.material) mat.dispose();
+        } else {
+          obj.material.dispose();
+        }
+      }
+    });
+    this.#strainHeatmapGroup = null;
+    this.#strainHeatmapBounds = null;
+  }
+
+  #rebuildStrainHeatmapMesh(): void {
+    this.#clearStrainHeatmap();
+    if (this.#strainHeatmapData === null) {
+      this.render();
+      return;
+    }
+
+    const built = buildStrainHeatmapBuffers(this.#strainHeatmapData, this.#strainHeatmapChannel);
+    if (built.triangleCount === 0) {
+      this.render();
+      return;
+    }
+
+    const group = new THREE.Group();
+    group.name = 'unroll-strain-heatmap-overlay';
+
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.BufferAttribute(built.positions, 3));
+    geom.setAttribute('normal', new THREE.BufferAttribute(built.normals, 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(built.colors, 3));
+
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.58,
+      metalness: 0.06,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.renderOrder = 4;
+    group.add(mesh);
+
+    const wireGeom = new THREE.WireframeGeometry(geom);
+    const wireMat = new THREE.LineBasicMaterial({
+      color: '#0f172a',
+      opacity: 0.28,
+      transparent: true,
+    });
+    const wire = new THREE.LineSegments(wireGeom, wireMat);
+    wire.renderOrder = 5;
+    group.add(wire);
+
+    const curve = this.#strainHeatmapData.squishBackCurve3D;
+    if (curve !== undefined && curve.length >= 6) {
+      const curveGeom = new THREE.BufferGeometry();
+      curveGeom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(curve), 3));
+      const curveMat = new THREE.LineBasicMaterial({
+        color: '#fde047',
+        depthTest: false,
+      });
+      const curveLine = new THREE.Line(curveGeom, curveMat);
+      curveLine.renderOrder = 8;
+      group.add(curveLine);
+    }
+
+    this.#strainHeatmapGroup = group;
+    this.#strainHeatmapBounds =
+      built.boundingBox !== null
+        ? {
+            min: [built.boundingBox.min[0], built.boundingBox.min[1], built.boundingBox.min[2]],
+            max: [built.boundingBox.max[0], built.boundingBox.max[1], built.boundingBox.max[2]],
+          }
+        : null;
+    this.#scene.add(group);
+    this.render();
+  }
+
+  setStrainHeatmap(
+    data: StrainHeatmapOverlayData | null,
+    channel?: StrainHeatmapChannel,
+    frameOverlay = false,
+  ): void {
+    this.#strainHeatmapData = data;
+    if (channel !== undefined) {
+      this.#strainHeatmapChannel = channel;
+    }
+    this.#rebuildStrainHeatmapMesh();
+    if (frameOverlay && this.#strainHeatmapBounds !== null && !this.#sketchModeActive) {
+      const merged = this.#mergeWithHeatmapBounds(this.#lastBoundingBox);
+      this.#snapCamera(getPresetDirection('iso'), merged);
+    }
+  }
+
+  setStrainHeatmapChannel(channel: StrainHeatmapChannel): void {
+    if (this.#strainHeatmapChannel === channel) {
+      return;
+    }
+    this.#strainHeatmapChannel = channel;
+    if (this.#strainHeatmapData !== null) {
+      this.#rebuildStrainHeatmapMesh();
+    }
+  }
+
+  clearStrainHeatmap(): void {
+    this.#strainHeatmapData = null;
+    this.#clearStrainHeatmap();
+    this.render();
+  }
+
+  #mergeWithHeatmapBounds(base: BoundingBox | null): BoundingBox | null {
+    if (this.#strainHeatmapBounds === null) {
+      return base;
+    }
+    if (base === null) {
+      return this.#strainHeatmapBounds;
+    }
+    return {
+      min: [
+        Math.min(base.min[0], this.#strainHeatmapBounds.min[0]),
+        Math.min(base.min[1], this.#strainHeatmapBounds.min[1]),
+        Math.min(base.min[2], this.#strainHeatmapBounds.min[2]),
+      ],
+      max: [
+        Math.max(base.max[0], this.#strainHeatmapBounds.max[0]),
+        Math.max(base.max[1], this.#strainHeatmapBounds.max[1]),
+        Math.max(base.max[2], this.#strainHeatmapBounds.max[2]),
+      ],
+    };
+  }
+
   setPresetView(preset: CameraPreset): void {
     if (this.#sketchModeActive) {
       return;
     }
-    this.#snapCamera(getPresetDirection(preset), this.#lastBoundingBox);
+    this.#snapCamera(getPresetDirection(preset), this.#mergeWithHeatmapBounds(this.#lastBoundingBox));
   }
 
   fitAll(): void {
@@ -2513,7 +2665,7 @@ export class CadViewport {
       this.#controls.target,
     );
     const dir = currentDir.lengthSq() > 1e-6 ? currentDir.normalize() : getPresetDirection('iso');
-    this.#snapCamera(dir, this.#lastBoundingBox);
+    this.#snapCamera(dir, this.#mergeWithHeatmapBounds(this.#lastBoundingBox));
   }
 
   getCameraPose(): CameraPose {
@@ -2578,6 +2730,7 @@ export class CadViewport {
     this.#topologyPicker.dispose();
     this.#faceHighlightMesh.geometry.dispose();
     this.#faceHighlightMesh.material.dispose();
+    this.#clearStrainHeatmap();
     this.#clearPreview();
     this.#reference.dispose();
     this.#renderer.dispose();

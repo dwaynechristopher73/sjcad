@@ -16,29 +16,64 @@ import type {
 } from '@sjcad/kernel';
 import { recordPerfDuration } from '../perf-telemetry.js';
 import type {
+  LeatherNestingRequestParams,
+  LeatherNestingResultPayload,
+  LeatherPatternRequestParams,
+  LeatherPatternResultPayload,
+  StudioMetadataPayload,
+  Tier1Export2DRequestParams,
+  Tier1Export2DResultPayload,
+  Tier1Export3DRequestParams,
+  Tier1Export3DResultPayload,
+  UnrollSquishRequestParams,
+  UnrollSquishResultPayload,
   WorkerMigrationErrorDetails,
+  WorkerParameterErrorDetails,
   WorkerRequest,
   WorkerResponse,
   WorkerSuccessResponse,
+  WorkerTimelineReorderErrorDetails,
   WorkerTopologyErrorDetails,
 } from './protocol.js';
 
-export type { WorkerMigrationErrorDetails, WorkerTopologyErrorDetails };
+export type {
+  LeatherNestingRequestParams,
+  LeatherNestingResultPayload,
+  LeatherPatternRequestParams,
+  LeatherPatternResultPayload,
+  StudioMetadataPayload,
+  Tier1Export2DRequestParams,
+  Tier1Export2DResultPayload,
+  Tier1Export3DRequestParams,
+  Tier1Export3DResultPayload,
+  UnrollSquishRequestParams,
+  UnrollSquishResultPayload,
+  WorkerMigrationErrorDetails,
+  WorkerParameterErrorDetails,
+  WorkerTimelineReorderErrorDetails,
+  WorkerTopologyErrorDetails,
+};
 
-/** Error rejected by CadWorkerClient when a worker operation reports structured topology or migration diagnostics. */
+/** Error rejected by CadWorkerClient when a worker operation reports structured diagnostics. */
 export class CadWorkerError extends Error {
   readonly topologyError: WorkerTopologyErrorDetails | undefined;
   readonly migrationError: WorkerMigrationErrorDetails | undefined;
+  readonly parameterError: WorkerParameterErrorDetails | undefined;
+  readonly timelineReorderError: WorkerTimelineReorderErrorDetails | undefined;
 
   constructor(
     message: string,
     topologyError?: WorkerTopologyErrorDetails,
     migrationError?: WorkerMigrationErrorDetails,
+    parameterError?: WorkerParameterErrorDetails,
+    timelineReorderError?: WorkerTimelineReorderErrorDetails,
   ) {
     super(message);
     this.name = 'CadWorkerError';
     this.topologyError = topologyError;
     this.migrationError = migrationError;
+    this.parameterError = parameterError;
+    this.timelineReorderError = timelineReorderError;
   }
 }
 
@@ -66,13 +101,20 @@ export interface SketchSolvePreviewResult {
   readonly durationMs: number;
 }
 
+export interface ValidReorderRangeResult {
+  readonly featureId: FeatureId;
+  readonly currentIndex: number;
+  readonly minTargetIndex: number;
+  readonly maxTargetIndex: number;
+}
+
 interface CoalescedSolveSlot {
   readonly payload: SketchSolvePreviewPayload;
   readonly resolve: (result: SketchSolvePreviewResult | null) => void;
   readonly reject: (error: Error) => void;
 }
 
-/** Main-thread RPC bridge for the off-thread B-Rep & 2D Sketch Solver Web Worker. */
+/** Main-thread RPC bridge for the off-thread B-Rep, Leathercraft, Interchange & 2D Sketch Solver Web Worker. */
 export class CadWorkerClient {
   readonly #worker: Worker;
   readonly #pending = new Map<number, PendingRequest>();
@@ -95,9 +137,20 @@ export class CadWorkerClient {
       this.#pending.delete(response.id);
       if (response.ok) {
         pending.resolve(response);
-      } else if (response.topologyError !== undefined || response.migrationError !== undefined) {
+      } else if (
+        response.topologyError !== undefined ||
+        response.migrationError !== undefined ||
+        response.parameterError !== undefined ||
+        response.timelineReorderError !== undefined
+      ) {
         pending.reject(
-          new CadWorkerError(response.error, response.topologyError, response.migrationError),
+          new CadWorkerError(
+            response.error,
+            response.topologyError,
+            response.migrationError,
+            response.parameterError,
+            response.timelineReorderError,
+          ),
         );
       } else {
         pending.reject(new Error(response.error));
@@ -314,6 +367,98 @@ export class CadWorkerClient {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
     return response.faces;
+  }
+
+  async getStudioMetadata(): Promise<StudioMetadataPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'GET_STUDIO_METADATA',
+    });
+    if (response.type !== 'STUDIO_METADATA') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.metadata;
+  }
+
+  async getValidReorderRange(featureId: FeatureId): Promise<ValidReorderRangeResult> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'GET_VALID_REORDER_RANGE',
+      featureId,
+    });
+    if (response.type !== 'VALID_REORDER_RANGE') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return {
+      featureId: response.featureId,
+      currentIndex: response.currentIndex,
+      minTargetIndex: response.minTargetIndex,
+      maxTargetIndex: response.maxTargetIndex,
+    };
+  }
+
+  async runUnrollSquish(params: UnrollSquishRequestParams): Promise<UnrollSquishResultPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'RUN_UNROLL_SQUISH',
+      params,
+    });
+    if (response.type !== 'UNROLL_SQUISH_RESULT') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async buildLeatherPattern(
+    params: LeatherPatternRequestParams,
+  ): Promise<LeatherPatternResultPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'BUILD_LEATHER_PATTERN',
+      params,
+    });
+    if (response.type !== 'LEATHER_PATTERN_BUILT') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async runLeatherNesting(
+    params: LeatherNestingRequestParams,
+  ): Promise<LeatherNestingResultPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'RUN_LEATHER_NESTING',
+      params,
+    });
+    if (response.type !== 'LEATHER_NESTING_RESULT') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async exportTier12D(params: Tier1Export2DRequestParams): Promise<Tier1Export2DResultPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'EXPORT_TIER1_2D',
+      params,
+    });
+    if (response.type !== 'TIER1_2D_EXPORTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async exportTier13D(params: Tier1Export3DRequestParams): Promise<Tier1Export3DResultPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'EXPORT_TIER1_3D',
+      params,
+    });
+    if (response.type !== 'TIER1_3D_EXPORTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
   }
 
   /**
