@@ -1,10 +1,9 @@
 import type {
-  ExtendedSketchConstraint,
-  ExtendedSketchEntity,
   SketchConstraintId,
   SketchEntity,
   SketchPointId,
 } from '../sketch-schema.js';
+import type { M4SketchConstraint, M4SketchEntity } from '../sketch-spline.js';
 import {
   compileSketchSystem,
   evaluateDrivenValues,
@@ -1748,7 +1747,7 @@ function applyNullspaceDrag(
 
 function snapCoincidentClusters(
   system: CompiledSketchSystem,
-  constraints: readonly ExtendedSketchConstraint[],
+  constraints: readonly M4SketchConstraint[],
   xFull: Float64Array,
 ): void {
   if (system.coincidentPairs.length === 0) {
@@ -1845,7 +1844,7 @@ function snapCoincidentClusters(
   }
 }
 
-function materializeSolvedEntities<TEntity extends ExtendedSketchEntity>(
+function materializeSolvedEntities<TEntity extends M4SketchEntity>(
   system: CompiledSketchSystem,
   entities: readonly TEntity[],
   xFull: Float64Array,
@@ -1878,6 +1877,8 @@ function materializeSolvedEntities<TEntity extends ExtendedSketchEntity>(
       }
       case 'ellipse':
         return { ...entity };
+      case 'spline':
+        return { ...entity };
     }
   });
 }
@@ -1885,9 +1886,9 @@ function materializeSolvedEntities<TEntity extends ExtendedSketchEntity>(
 class DoglegSketchSolver implements SketchSolver {
   readonly #symbolicCache = new SymbolicGramCache();
 
-  solve<TEntity extends ExtendedSketchEntity = SketchEntity>(
+  solve<TEntity extends M4SketchEntity = SketchEntity>(
     entities: readonly TEntity[],
-    constraints: readonly ExtendedSketchConstraint[],
+    constraints: readonly M4SketchConstraint[],
     options: SketchSolveOptions,
   ): SketchSolveResult<TEntity> {
     const system = compileSketchSystem(entities, constraints);

@@ -1,6 +1,4 @@
 import type {
-  ExtendedSketchConstraint,
-  ExtendedSketchEntity,
   SketchArcEntity,
   SketchCircleEntity,
   SketchConstraintId,
@@ -9,7 +7,17 @@ import type {
   SketchLineEntity,
   SketchPointEntity,
   SketchPointId,
+  Vec2,
 } from '../sketch-schema.js';
+import {
+  evaluateResolvedSpline2D,
+  getSplinePointIds,
+  resolveSplineBasisFromCoords,
+  type CurveEndpointSelector,
+  type M4SketchConstraint,
+  type M4SketchEntity,
+  type SketchSplineEntity,
+} from '../sketch-spline.js';
 
 const EPS_LEN = 1e-12;
 
@@ -30,12 +38,13 @@ export interface CompiledEquation {
 }
 
 export interface CompiledSketchSystem {
-  readonly entities: readonly ExtendedSketchEntity[];
+  readonly entities: readonly M4SketchEntity[];
   readonly pointMap: ReadonlyMap<SketchPointId, SketchPointEntity>;
   readonly lineMap: ReadonlyMap<SketchEntityId, SketchLineEntity>;
   readonly circleMap: ReadonlyMap<SketchEntityId, SketchCircleEntity>;
   readonly arcMap: ReadonlyMap<SketchEntityId, SketchArcEntity>;
   readonly ellipseMap: ReadonlyMap<SketchEntityId, SketchEllipseEntity>;
+  readonly splineMap: ReadonlyMap<SketchEntityId, SketchSplineEntity>;
   /** Map from point ID -> starting variable index (x = idx, y = idx + 1). */
   readonly pointVarIndex: ReadonlyMap<SketchPointId, number>;
   /** Map from circle/arc ID -> radius variable index. */
@@ -53,7 +62,7 @@ export interface CompiledSketchSystem {
   /** Count of leading internal equations (arc radial equations + point.fixed). */
   readonly internalEquationCount: number;
   /** Non-driving constraints to be evaluated post-solve. */
-  readonly drivenConstraints: readonly ExtendedSketchConstraint[];
+  readonly drivenConstraints: readonly M4SketchConstraint[];
   /** Driving coincident point pairs for post-solve cluster mean snapping. */
   readonly coincidentPairs: readonly (readonly [SketchPointId, SketchPointId])[];
 }
@@ -537,19 +546,210 @@ function computeCharacteristicScale(
   return Math.max(0.05, Math.min(1000.0, diag));
 }
 
+interface JoinCurveRef {
+  readonly entity: SketchLineEntity | SketchArcEntity | SketchSplineEntity;
+  readonly end: CurveEndpointSelector;
+  readonly endpointId: SketchPointId;
+  readonly varIndices: readonly number[];
+  /** Evaluate oriented unit tangent and signed curvature at the chosen endpoint. */
+  evaluateJet(x: Float64Array, travelSign: 1 | -1): {
+    readonly tx: number;
+    readonly ty: number;
+    readonly kappa: number;
+  };
+}
+
+function buildJoinCurveRef(
+  entity: SketchLineEntity | SketchArcEntity | SketchSplineEntity,
+  end: CurveEndpointSelector,
+  pointVarIndex: ReadonlyMap<SketchPointId, number>,
+  radiusVarIndex: ReadonlyMap<SketchEntityId, number>,
+  cid: string,
+): JoinCurveRef {
+  if (entity.kind === 'line') {
+    const sIdx = requirePointVar(pointVarIndex, entity.startPointId, cid);
+    const eIdx = requirePointVar(pointVarIndex, entity.endPointId, cid);
+    const endpointId = end === 'start' ? entity.startPointId : entity.endPointId;
+    return {
+      entity,
+      end,
+      endpointId,
+      varIndices: uniqueVarIndices([sIdx, sIdx + 1, eIdx, eIdx + 1]),
+      evaluateJet(x, travelSign) {
+        const dx = x[eIdx]! - x[sIdx]!;
+        const dy = x[eIdx + 1]! - x[sIdx + 1]!;
+        const len = Math.hypot(dx, dy);
+        if (len <= EPS_LEN) {
+          return { tx: travelSign, ty: 0, kappa: 0 };
+        }
+        return {
+          tx: (travelSign * dx) / len,
+          ty: (travelSign * dy) / len,
+          kappa: 0,
+        };
+      },
+    };
+  }
+
+  if (entity.kind === 'arc') {
+    const cIdx = requirePointVar(pointVarIndex, entity.centerPointId, cid);
+    const endpointId = end === 'start' ? entity.startPointId : entity.endPointId;
+    const pIdx = requirePointVar(pointVarIndex, endpointId, cid);
+    const rIdx = radiusVarIndex.get(entity.id)!;
+    const ccwSign = entity.ccw ? 1 : -1;
+    return {
+      entity,
+      end,
+      endpointId,
+      varIndices: uniqueVarIndices([cIdx, cIdx + 1, pIdx, pIdx + 1, rIdx]),
+      evaluateJet(x, travelSign) {
+        const rx = x[pIdx]! - x[cIdx]!;
+        const ry = x[pIdx + 1]! - x[cIdx + 1]!;
+        const rLen = Math.hypot(rx, ry);
+        const radius = Math.max(x[rIdx]!, EPS_LEN);
+        if (rLen <= EPS_LEN) {
+          return { tx: travelSign, ty: 0, kappa: (travelSign * ccwSign) / radius };
+        }
+        // CCW tangent at P is (-ry, rx) / rLen; CW tangent is (ry, -rx) / rLen.
+        const rawTx = (-ccwSign * ry) / rLen;
+        const rawTy = (ccwSign * rx) / rLen;
+        return {
+          tx: travelSign * rawTx,
+          ty: travelSign * rawTy,
+          kappa: (travelSign * ccwSign) / radius,
+        };
+      },
+    };
+  }
+
+  // entity.kind === 'spline'
+  const ptIds = getSplinePointIds(entity);
+  const ptVarIndices = ptIds.map((pid) => requirePointVar(pointVarIndex, pid, cid));
+  const vars: number[] = [];
+  for (const idx of ptVarIndices) {
+    vars.push(idx, idx + 1);
+  }
+  const endpointId = end === 'start' ? entity.startPointId : entity.endPointId;
+  return {
+    entity,
+    end,
+    endpointId,
+    varIndices: uniqueVarIndices(vars),
+    evaluateJet(x, travelSign) {
+      const coords: Vec2[] = ptVarIndices.map((idx) => [x[idx]!, x[idx + 1]!]);
+      const basis = resolveSplineBasisFromCoords(entity, coords);
+      const tParam =
+        end === 'start'
+          ? basis.flatKnots[basis.degree]!
+          : basis.flatKnots[basis.controlPoints.length]!;
+      const ev = evaluateResolvedSpline2D(basis, tParam);
+      return {
+        tx: travelSign * ev.tangent[0],
+        ty: travelSign * ev.tangent[1],
+        kappa: travelSign * ev.signedCurvature,
+      };
+    },
+  };
+}
+
+function resolveJoinPairEndpoints(
+  entA: SketchLineEntity | SketchArcEntity | SketchSplineEntity,
+  entB: SketchLineEntity | SketchArcEntity | SketchSplineEntity,
+  explicitEndA: CurveEndpointSelector | undefined,
+  explicitEndB: CurveEndpointSelector | undefined,
+  uf: PointUnionFind,
+  pointVarIndex: ReadonlyMap<SketchPointId, number>,
+  initialState: Float64Array,
+): readonly [CurveEndpointSelector, CurveEndpointSelector] {
+  if (explicitEndA !== undefined && explicitEndB !== undefined) {
+    return [explicitEndA, explicitEndB];
+  }
+  const endsA: readonly CurveEndpointSelector[] =
+    explicitEndA !== undefined ? [explicitEndA] : ['end', 'start'];
+  const endsB: readonly CurveEndpointSelector[] =
+    explicitEndB !== undefined ? [explicitEndB] : ['start', 'end'];
+
+  const getPtId = (
+    ent: SketchLineEntity | SketchArcEntity | SketchSplineEntity,
+    end: CurveEndpointSelector,
+  ): SketchPointId => (end === 'start' ? ent.startPointId : ent.endPointId);
+
+  // Prefer directly shared or coincident-connected endpoints.
+  for (const eA of endsA) {
+    const pA = getPtId(entA, eA);
+    for (const eB of endsB) {
+      const pB = getPtId(entB, eB);
+      if (uf.connected(pA, pB)) {
+        return [eA, eB];
+      }
+    }
+  }
+
+  // Otherwise pick the geometrically closest endpoint pair at initialState.
+  let bestPair: readonly [CurveEndpointSelector, CurveEndpointSelector] = [endsA[0]!, endsB[0]!];
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const eA of endsA) {
+    const idxA = pointVarIndex.get(getPtId(entA, eA));
+    if (idxA === undefined) continue;
+    for (const eB of endsB) {
+      const idxB = pointVarIndex.get(getPtId(entB, eB));
+      if (idxB === undefined) continue;
+      const d = Math.hypot(
+        initialState[idxA]! - initialState[idxB]!,
+        initialState[idxA + 1]! - initialState[idxB + 1]!,
+      );
+      if (d < bestDist) {
+        bestDist = d;
+        bestPair = [eA, eB];
+      }
+    }
+  }
+  return bestPair;
+}
+
+function evalScalarWithCentralDiffJacobian(
+  x: Float64Array,
+  vars: readonly number[],
+  row: number,
+  colCount: number,
+  jacobian: Float64Array | null,
+  fn: (state: Float64Array) => number,
+): number {
+  const val = fn(x);
+  if (jacobian !== null) {
+    for (let k = 0; k < vars.length; k++) {
+      const col = vars[k]!;
+      const base = x[col]!;
+      const h = 1e-7 * Math.max(1, Math.abs(base));
+      try {
+        x[col] = base + h;
+        const fPlus = fn(x);
+        x[col] = base - h;
+        const fMinus = fn(x);
+        const deriv = (fPlus - fMinus) / (2 * h);
+        addJac(jacobian, row, colCount, col, deriv);
+      } finally {
+        x[col] = base;
+      }
+    }
+  }
+  return val;
+}
+
 /**
  * Compile sketch entities and constraints into a flat variable vector `x0` and
  * exact analytical scalar equation list with characteristic scaling `L_char`.
  */
 export function compileSketchSystem(
-  entities: readonly ExtendedSketchEntity[],
-  constraints: readonly ExtendedSketchConstraint[],
+  entities: readonly M4SketchEntity[],
+  constraints: readonly M4SketchConstraint[],
 ): CompiledSketchSystem {
   const pointMap = new Map<SketchPointId, SketchPointEntity>();
   const lineMap = new Map<SketchEntityId, SketchLineEntity>();
   const circleMap = new Map<SketchEntityId, SketchCircleEntity>();
   const arcMap = new Map<SketchEntityId, SketchArcEntity>();
   const ellipseMap = new Map<SketchEntityId, SketchEllipseEntity>();
+  const splineMap = new Map<SketchEntityId, SketchSplineEntity>();
 
   const points: SketchPointEntity[] = [];
   const circles: SketchCircleEntity[] = [];
@@ -586,6 +786,17 @@ export function compileSketchSystem(
         ellipseMap.set(entity.id, entity);
         ellipses.push(entity);
         break;
+      case 'spline': {
+        const ptIds = getSplinePointIds(entity);
+        if (ptIds.length < 2) {
+          throw new RangeError(`Sketch spline "${entity.id}" requires at least 2 points`);
+        }
+        if (!Number.isInteger(entity.degree) || entity.degree < 1) {
+          throw new RangeError(`Sketch spline "${entity.id}" degree must be an integer >= 1`);
+        }
+        splineMap.set(entity.id, entity);
+        break;
+      }
     }
   }
 
@@ -638,7 +849,7 @@ export function compileSketchSystem(
 
   const internalEquations: CompiledEquation[] = [];
   const userEquations: CompiledEquation[] = [];
-  const drivenConstraints: ExtendedSketchConstraint[] = [];
+  const drivenConstraints: M4SketchConstraint[] = [];
 
   // 1. Internal equations for point.fixed === true (equivalent to Fix constraint).
   for (const p of points) {
@@ -869,6 +1080,53 @@ export function compileSketchSystem(
       }
 
       case 'tangent': {
+        const splineA = splineMap.get(constraint.entityAId);
+        const splineB = splineMap.get(constraint.entityBId);
+        if (splineA !== undefined || splineB !== undefined) {
+          const resolveJoinable = (
+            id: SketchEntityId,
+          ): SketchLineEntity | SketchArcEntity | SketchSplineEntity => {
+            const sp = splineMap.get(id);
+            if (sp !== undefined) return sp;
+            const ln = lineMap.get(id);
+            if (ln !== undefined) return ln;
+            const ar = arcMap.get(id);
+            if (ar !== undefined) return ar;
+            throw new Error(
+              `Tangent constraint "${cid}" with spline requires line, arc, or spline partner; unknown "${id}"`,
+            );
+          };
+          const entA = resolveJoinable(constraint.entityAId);
+          const entB = resolveJoinable(constraint.entityBId);
+          const [endA, endB] = resolveJoinPairEndpoints(
+            entA,
+            entB,
+            undefined,
+            undefined,
+            uf,
+            pointVarIndex,
+            initialState,
+          );
+          const refA = buildJoinCurveRef(entA, endA, pointVarIndex, radiusVarIndex, cid);
+          const refB = buildJoinCurveRef(entB, endB, pointVarIndex, radiusVarIndex, cid);
+          const signA: 1 | -1 = endA === 'end' ? 1 : -1;
+          const signB: 1 | -1 = endB === 'start' ? 1 : -1;
+          const vars = uniqueVarIndices([...refA.varIndices, ...refB.varIndices]);
+          userEquations.push({
+            ownerConstraintId: cid,
+            isInternal: false,
+            varIndices: vars,
+            evaluate(x, row, colCount, jacobian) {
+              return evalScalarWithCentralDiffJacobian(x, vars, row, colCount, jacobian, (st) => {
+                const jA = refA.evaluateJet(st, signA);
+                const jB = refB.evaluateJet(st, signB);
+                return charScale * (jA.tx * jB.ty - jA.ty * jB.tx);
+              });
+            },
+          });
+          break;
+        }
+
         const lineA = lineMap.get(constraint.entityAId);
         const lineB = lineMap.get(constraint.entityBId);
 
@@ -1636,6 +1894,114 @@ export function compileSketchSystem(
         );
         break;
       }
+
+      case 'g2': {
+        const resolveG2Curve = (
+          id: SketchEntityId,
+        ): SketchLineEntity | SketchArcEntity | SketchSplineEntity => {
+          const sp = splineMap.get(id);
+          if (sp !== undefined) return sp;
+          const ar = arcMap.get(id);
+          if (ar !== undefined) return ar;
+          const ln = lineMap.get(id);
+          if (ln !== undefined) return ln;
+          throw new Error(
+            `G2 constraint "${cid}" references unsupported or unknown curve entity "${id}"`,
+          );
+        };
+
+        const entA = resolveG2Curve(constraint.entityAId);
+        const entB = resolveG2Curve(constraint.entityBId);
+        const [endA, endB] = resolveJoinPairEndpoints(
+          entA,
+          entB,
+          constraint.endA,
+          constraint.endB,
+          uf,
+          pointVarIndex,
+          initialState,
+        );
+        const refA = buildJoinCurveRef(entA, endA, pointVarIndex, radiusVarIndex, cid);
+        const refB = buildJoinCurveRef(entB, endB, pointVarIndex, radiusVarIndex, cid);
+        const signA: 1 | -1 = endA === 'end' ? 1 : -1;
+        const signB: 1 | -1 = endB === 'start' ? 1 : -1;
+
+        // 1. G0 position continuity (emitted only when endpoints are not already shared/coincident).
+        if (!uf.connected(refA.endpointId, refB.endpointId)) {
+          const pAIdx = requirePointVar(pointVarIndex, refA.endpointId, cid);
+          const pBIdx = requirePointVar(pointVarIndex, refB.endpointId, cid);
+          uf.union(refA.endpointId, refB.endpointId);
+          coincidentPairs.push([refA.endpointId, refB.endpointId]);
+          userEquations.push(
+            {
+              ownerConstraintId: cid,
+              isInternal: false,
+              varIndices: uniqueVarIndices([pAIdx, pBIdx]),
+              evaluate(x, row, colCount, jacobian) {
+                addJac(jacobian, row, colCount, pAIdx, 1);
+                addJac(jacobian, row, colCount, pBIdx, -1);
+                return x[pAIdx]! - x[pBIdx]!;
+              },
+            },
+            {
+              ownerConstraintId: cid,
+              isInternal: false,
+              varIndices: uniqueVarIndices([pAIdx + 1, pBIdx + 1]),
+              evaluate(x, row, colCount, jacobian) {
+                addJac(jacobian, row, colCount, pAIdx + 1, 1);
+                addJac(jacobian, row, colCount, pBIdx + 1, -1);
+                return x[pAIdx + 1]! - x[pBIdx + 1]!;
+              },
+            },
+          );
+        }
+
+        const joinVars = uniqueVarIndices([...refA.varIndices, ...refB.varIndices]);
+        const curvScale = charScale * charScale;
+
+        // 2. G1 oriented tangent continuity: L_char * atan2(tA x tB, tA · tB) = 0.
+        userEquations.push({
+          ownerConstraintId: cid,
+          isInternal: false,
+          varIndices: joinVars,
+          evaluate(x, row, colCount, jacobian) {
+            return evalScalarWithCentralDiffJacobian(
+              x,
+              joinVars,
+              row,
+              colCount,
+              jacobian,
+              (st) => {
+                const jA = refA.evaluateJet(st, signA);
+                const jB = refB.evaluateJet(st, signB);
+                return charScale * Math.atan2(jA.tx * jB.ty - jA.ty * jB.tx, jA.tx * jB.tx + jA.ty * jB.ty);
+              },
+            );
+          },
+        });
+
+        // 3. G2 signed curvature continuity: L_char^2 * (κ_A - κ_B) = 0 (units: mm).
+        userEquations.push({
+          ownerConstraintId: cid,
+          isInternal: false,
+          varIndices: joinVars,
+          evaluate(x, row, colCount, jacobian) {
+            return evalScalarWithCentralDiffJacobian(
+              x,
+              joinVars,
+              row,
+              colCount,
+              jacobian,
+              (st) => {
+                const jA = refA.evaluateJet(st, signA);
+                const jB = refB.evaluateJet(st, signB);
+                return curvScale * (jA.kappa - jB.kappa);
+              },
+            );
+          },
+        });
+        break;
+      }
     }
   }
 
@@ -1648,6 +2014,7 @@ export function compileSketchSystem(
     circleMap,
     arcMap,
     ellipseMap,
+    splineMap,
     pointVarIndex,
     radiusVarIndex,
     radiusVarIndices,

@@ -1,11 +1,10 @@
 import type { PrecisionProfile } from '../../precision/precision-profile.js';
 import type {
-  ExtendedSketchConstraint,
-  ExtendedSketchEntity,
   SketchConstraintId,
   SketchEntity,
   SketchPointId,
 } from '../sketch-schema.js';
+import type { M4SketchConstraint, M4SketchEntity } from '../sketch-spline.js';
 
 export type SketchSolveStatus =
   | 'fully_constrained'
@@ -26,7 +25,7 @@ export interface SketchSolveOptions {
   readonly dragTarget?: SketchDragTarget | undefined;
 }
 
-export interface SketchSolveResult<TEntity extends ExtendedSketchEntity = SketchEntity> {
+export interface SketchSolveResult<TEntity extends M4SketchEntity = SketchEntity> {
   readonly status: SketchSolveStatus;
   readonly converged: boolean;
   /** Remaining degrees of freedom across all connected components (n - rank). */
@@ -54,9 +53,9 @@ export interface SketchSolveResult<TEntity extends ExtendedSketchEntity = Sketch
 
 /** Swappable headless 2D constraint solver port (default: pure-TS Dogleg/LM). */
 export interface SketchSolver {
-  solve<TEntity extends ExtendedSketchEntity = SketchEntity>(
+  solve<TEntity extends M4SketchEntity = SketchEntity>(
     entities: readonly TEntity[],
-    constraints: readonly ExtendedSketchConstraint[],
+    constraints: readonly M4SketchConstraint[],
     options: SketchSolveOptions,
   ): SketchSolveResult<TEntity>;
 }

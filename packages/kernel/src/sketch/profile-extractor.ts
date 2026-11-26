@@ -1,5 +1,4 @@
 import type {
-  ExtendedSketchEntity,
   SketchArcEntity,
   SketchCircleEntity,
   SketchEllipseEntity,
@@ -8,6 +7,11 @@ import type {
   SketchPointId,
   Vec2,
 } from './sketch-schema.js';
+import {
+  discretizeSketchSpline2D,
+  type M4SketchEntity,
+  type SketchSplineEntity,
+} from './sketch-spline.js';
 
 export interface ExtractSketchProfilesOptions {
   /**
@@ -757,7 +761,7 @@ function getPrimitiveAabb(prim: ArrangementPrimitive): readonly [number, number,
  * signed areas, and analytical containment-tree construction.
  */
 export function extractSketchProfiles(
-  entities: readonly ExtendedSketchEntity[],
+  entities: readonly M4SketchEntity[],
   toleranceMm: number,
   options?: ExtractSketchProfilesOptions,
 ): readonly SketchProfileRegion[] {
@@ -905,6 +909,38 @@ export function extractSketchProfiles(
           length: len,
           splits: [0, 1],
         });
+      }
+    } else if (entity.kind === 'spline') {
+      const splineEntity: SketchSplineEntity = entity;
+      let pts: readonly Vec2[];
+      try {
+        pts = discretizeSketchSpline2D(splineEntity, pointMap, curveApproxTol);
+      } catch {
+        continue;
+      }
+      if (pts.length < 2) {
+        continue;
+      }
+      let prev = pts[0]!;
+      for (let i = 1; i < pts.length; i++) {
+        const next = pts[i]!;
+        const isLast = i === pts.length - 1;
+        const len = dist2(prev, next);
+        if (len <= toleranceMm && !isLast) {
+          continue;
+        }
+        if (len <= toleranceMm) {
+          continue;
+        }
+        primitives.push({
+          kind: 'line',
+          sourceEntityId: splineEntity.id,
+          p0: prev,
+          p1: next,
+          length: len,
+          splits: [0, 1],
+        });
+        prev = next;
       }
     }
   }

@@ -404,6 +404,183 @@ export type ThinWallSide = 'inward' | 'outward' | 'midplane';
 /** Thickness placement side for open-chain 2D rib profiles. */
 export type RibSideMode = 'left' | 'right' | 'both';
 
+/** Underlying geometric surface classification for B-Rep faces (M4.1). */
+export type SurfaceKind =
+  | 'plane'
+  | 'cylinder'
+  | 'cone'
+  | 'sphere'
+  | 'torus'
+  | 'bspline'
+  | 'bezier'
+  | 'offset'
+  | 'revolution'
+  | 'extrusion'
+  | 'other';
+
+/** Exact rational or non-rational 3D NURBS curve specification in canonical mm. */
+export interface NurbsCurveSpec {
+  readonly degree: number;
+  readonly poles: readonly Vec3[];
+  /** Positive weights matching `poles.length`; omitted for non-rational curves (all 1.0). */
+  readonly weights?: readonly number[] | undefined;
+  readonly knots: readonly number[];
+  readonly multiplicities: readonly number[];
+  readonly periodic?: boolean | undefined;
+}
+
+/** Exact rational or non-rational tensor-product 3D NURBS surface specification in canonical mm. */
+export interface NurbsSurfaceSpec {
+  readonly degreeU: number;
+  readonly degreeV: number;
+  /** Control net `poles[i][j]` where `i` runs along U (`0..nbU-1`) and `j` runs along V (`0..nbV-1`). */
+  readonly poles: readonly (readonly Vec3[])[];
+  /** Optional positive weights matching `poles[i][j]` shape; omitted for non-rational surfaces. */
+  readonly weights?: readonly (readonly number[])[] | undefined;
+  readonly knotsU: readonly number[];
+  readonly knotsV: readonly number[];
+  readonly multiplicitiesU: readonly number[];
+  readonly multiplicitiesV: readonly number[];
+  readonly periodicU?: boolean | undefined;
+  readonly periodicV?: boolean | undefined;
+}
+
+/** Local placement frame for analytic elementary surfaces. */
+export interface SurfaceFrame3D {
+  readonly location: Vec3;
+  readonly axis: Vec3;
+  readonly xDirection: Vec3;
+  readonly isDirect: boolean;
+}
+
+/** Exact underlying surface geometry read from a B-Rep face. */
+export type ExactSurfaceGeometry =
+  | {
+      readonly kind: 'plane';
+      readonly location: Vec3;
+      readonly normal: Vec3;
+      readonly xDirection: Vec3;
+      readonly isDirect: boolean;
+    }
+  | {
+      readonly kind: 'cylinder';
+      readonly radius: number;
+      readonly frame: SurfaceFrame3D;
+    }
+  | {
+      readonly kind: 'cone';
+      readonly refRadius: number;
+      readonly semiAngleRad: number;
+      readonly frame: SurfaceFrame3D;
+    }
+  | {
+      readonly kind: 'sphere';
+      readonly radius: number;
+      readonly frame: SurfaceFrame3D;
+    }
+  | {
+      readonly kind: 'torus';
+      readonly majorRadius: number;
+      readonly minorRadius: number;
+      readonly frame: SurfaceFrame3D;
+    }
+  | {
+      readonly kind: 'bspline';
+      readonly nurbs: NurbsSurfaceSpec;
+    }
+  | {
+      readonly kind: 'other';
+      readonly rawKind: SurfaceKind;
+      readonly nurbs?: NurbsSurfaceSpec | undefined;
+    };
+
+/** Parametric UV domain bounds of a B-Rep face surface. */
+export interface SurfaceUVBounds {
+  readonly uMin: number;
+  readonly uMax: number;
+  readonly vMin: number;
+  readonly vMax: number;
+}
+
+/** Principal, Gaussian, and mean curvatures at a surface `(u, v)` point (units: mm^-1 / mm^-2). */
+export interface SurfaceCurvatureSample {
+  readonly minCurvature: number;
+  readonly maxCurvature: number;
+  readonly gaussianCurvature: number;
+  readonly meanCurvature: number;
+}
+
+/** Point-in-face parametric classification relative to the face's trimming loops. */
+export type PointFaceClassification = 'in' | 'on' | 'out';
+
+/** Target continuity order along a fill-surface boundary constraint. */
+export type FillSurfaceContinuity = 'G0' | 'G1' | 'G2';
+
+/** Single boundary edge constraint for N-sided surface filling (`fillSurfaceShape`). */
+export interface FillSurfaceBoundarySpec {
+  readonly edgeShapeId: ShapeId;
+  readonly supportFaceShapeId?: ShapeId | undefined;
+  readonly continuity?: FillSurfaceContinuity | undefined;
+}
+
+/** Parameters for N-sided smooth surface filling (`fillSurfaceShape`). */
+export interface FillSurfaceParams {
+  readonly boundaries: readonly FillSurfaceBoundarySpec[];
+  readonly interiorPoints?: readonly Vec3[] | undefined;
+  readonly guideEdgeIds?: readonly ShapeId[] | undefined;
+  readonly initFaceId?: ShapeId | undefined;
+  readonly degree?: number | undefined;
+  readonly pointsOnCurve?: number | undefined;
+  readonly iterations?: number | undefined;
+  readonly anisotropy?: boolean | undefined;
+  readonly tolerance2dMm?: number | undefined;
+  readonly tolerance3dMm?: number | undefined;
+  readonly toleranceAngularRad?: number | undefined;
+  readonly toleranceCurvature?: number | undefined;
+  readonly maxDegree?: number | undefined;
+  readonly maxSegments?: number | undefined;
+}
+
+/** Options for interpolating a 3D B-spline curve edge. */
+export interface InterpolatedCurveOptions {
+  readonly periodic?: boolean | undefined;
+  readonly startTangent?: Vec3 | undefined;
+  readonly endTangent?: Vec3 | undefined;
+}
+
+/** Options for wire-based open or solid lofting (`loftWiresShape`). */
+export interface OpenLoftOptions {
+  readonly isSolid?: boolean | undefined;
+  readonly ruled?: boolean | undefined;
+  readonly startVertex?: Vec3 | undefined;
+  readonly endVertex?: Vec3 | undefined;
+}
+
+/** Options for wire-based 1-rail and 2-rail surface sweeping (`sweepWireShape`). */
+export interface OpenSweepOptions {
+  readonly mode?: SweepModeKind | undefined;
+  readonly up?: Vec3 | undefined;
+  readonly auxRailWireId?: ShapeId | undefined;
+  readonly guideContact?: SweepGuideContactKind | undefined;
+  readonly curvilinearEquivalence?: boolean | undefined;
+  readonly transitionMode?: SweepTransitionKind | undefined;
+  readonly withContact?: boolean | undefined;
+  readonly withCorrection?: boolean | undefined;
+  readonly supportFaceId?: ShapeId | undefined;
+  readonly law?: SweepLawSpec | undefined;
+  readonly tol3dMm?: number | undefined;
+  readonly boundTolMm?: number | undefined;
+  readonly tolAngularRad?: number | undefined;
+  readonly maxDegree?: number | undefined;
+  readonly maxSegments?: number | undefined;
+}
+
+/** Options for knitting/sewing open faces or shells (`sewShapes`). */
+export interface SewShapesOptions {
+  readonly toleranceMm?: number | undefined;
+  readonly solidify?: boolean | undefined;
+}
+
 /** Headless B-Rep geometry kernel port owned by SJ Cad. */
 export interface BRepKernel {
   createBox(params: BoxParams): ShapeId;
@@ -582,6 +759,55 @@ export interface BRepKernel {
   importStep(stepText: string): ShapeId;
   exportXcafStep(nodes: readonly XcafExportNode[], options?: XcafStepExportOptions): string;
   importXcafStep(stepText: string): XcafImportResult;
+  // M4.1 strictly additive NURBS & freeform surfacing primitives & queries
+  createNurbsEdgeShape(spec: NurbsCurveSpec): ShapeId;
+  createBezierEdgeShape(controlPoints: readonly Vec3[]): ShapeId;
+  createInterpolatedCurveShape(
+    points: readonly Vec3[],
+    options?: InterpolatedCurveOptions,
+  ): ShapeId;
+  createWireFromEdgesShape(edgeShapeIds: readonly ShapeId[]): ShapeId;
+  getEdgeNurbsData(shapeId: ShapeId, edgeIndex?: number): NurbsCurveSpec;
+  createNurbsSurfaceShape(spec: NurbsSurfaceSpec): ShapeId;
+  createBSplineSurfaceShape(controlPoints: readonly (readonly Vec3[])[]): ShapeId;
+  loftWiresShape(wireShapeIds: readonly ShapeId[], options?: OpenLoftOptions): ShapeId;
+  sweepWireShape(
+    profileWireId: ShapeId,
+    spineWireId: ShapeId,
+    options?: OpenSweepOptions,
+  ): ShapeId;
+  fillSurfaceShape(params: FillSurfaceParams): ShapeId;
+  makeFaceOnSurfaceShape(surfaceFaceId: ShapeId, boundaryWireId: ShapeId): ShapeId;
+  createEdgeOnSurfaceShape(
+    faceShapeId: ShapeId,
+    points: readonly Vec3[],
+    toleranceMm?: number,
+    closed?: boolean,
+  ): ShapeId;
+  addFaceHolesShape(faceShapeId: ShapeId, holeWireIds: readonly ShapeId[]): ShapeId;
+  removeFaceHolesShape(faceShapeId: ShapeId, holeIndices: readonly number[]): ShapeId;
+  offsetOpenFaceShape(faceOrShellId: ShapeId, distanceMm: number, toleranceMm: number): ShapeId;
+  thickenShape(faceOrShellId: ShapeId, thicknessMm: number, toleranceMm: number): ShapeId;
+  sewShapes(shapeIds: readonly ShapeId[], options?: SewShapesOptions): ShapeId;
+  splitFaceShape(faceOrShellId: ShapeId, toolShapeIds: readonly ShapeId[]): readonly ShapeId[];
+  getFaceSurfaceData(shapeId: ShapeId, faceIndex?: number): ExactSurfaceGeometry;
+  getFaceSurfaceCurvature(
+    shapeId: ShapeId,
+    u: number,
+    v: number,
+    faceIndex?: number,
+  ): SurfaceCurvatureSample;
+  getFaceSurfaceNormal(shapeId: ShapeId, u: number, v: number, faceIndex?: number): Vec3;
+  getFacePointOnSurface(shapeId: ShapeId, u: number, v: number, faceIndex?: number): Vec3;
+  getFaceUvBounds(shapeId: ShapeId, faceIndex?: number): SurfaceUVBounds;
+  getFaceUvFromPoint(shapeId: ShapeId, point: Vec3, faceIndex?: number): Vec2;
+  projectPointOnFace(shapeId: ShapeId, point: Vec3, faceIndex?: number): Vec3;
+  classifyFacePoint(
+    shapeId: ShapeId,
+    u: number,
+    v: number,
+    faceIndex?: number,
+  ): PointFaceClassification;
   releaseShape(shapeId: ShapeId): void;
   getActiveShapeCount(): number;
   getWasmShapeCount(): number;

@@ -1,12 +1,10 @@
 import type {
   ExtendedSketchConstraint,
-  ExtendedSketchData,
   ExtendedSketchEntity,
   SketchArcEntity,
   SketchCircleEntity,
   SketchConstraint,
   SketchConstraintId,
-  SketchData,
   SketchEntity,
   SketchEntityId,
   SketchLineEntity,
@@ -15,6 +13,16 @@ import type {
   Vec2,
 } from './sketch-schema.js';
 import { createEllipseSketchPrimitives } from './sketch-schema.js';
+import {
+  closestParamOnSketchSpline2D,
+  discretizeSketchSpline2D,
+  evaluateSketchSpline2D,
+  getSplinePointIds,
+  type M4SketchConstraint,
+  type M4SketchData,
+  type M4SketchEntity,
+  type SketchSplineEntity,
+} from './sketch-spline.js';
 
 const TWO_PI = 2 * Math.PI;
 const DEFAULT_TOL_MM = 1e-5;
@@ -47,12 +55,12 @@ export class SketchModifyError extends Error {
   }
 }
 
-/** Standard immutable return envelope for all headless M3.4a sketch modify operations. */
+/** Standard immutable return envelope for all headless M3.4a/M4.1 sketch modify operations. */
 export interface SketchModifyResult<
-  TEntity extends ExtendedSketchEntity = ExtendedSketchEntity,
-  TConstraint extends ExtendedSketchConstraint = ExtendedSketchConstraint,
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
 > {
-  readonly sketch: SketchData<TEntity, TConstraint>;
+  readonly sketch: M4SketchData<TEntity, TConstraint>;
   readonly createdEntityIds: readonly SketchEntityId[];
   readonly createdConstraintIds: readonly SketchConstraintId[];
   readonly warnings: readonly string[];
@@ -234,20 +242,20 @@ function assertPositiveFinite(label: string, value: number): void {
   }
 }
 
-function cloneEntity<TEntity extends ExtendedSketchEntity>(entity: TEntity): TEntity {
+function cloneEntity<TEntity extends M4SketchEntity>(entity: TEntity): TEntity {
   return { ...entity };
 }
 
-function cloneConstraint<TConstraint extends ExtendedSketchConstraint>(
+function cloneConstraint<TConstraint extends M4SketchConstraint>(
   constraint: TConstraint,
 ): TConstraint {
   return { ...constraint };
 }
 
 function cloneSketchData<
-  TEntity extends ExtendedSketchEntity,
-  TConstraint extends ExtendedSketchConstraint,
->(sketch: SketchData<TEntity, TConstraint>): SketchData<TEntity, TConstraint> {
+  TEntity extends M4SketchEntity,
+  TConstraint extends M4SketchConstraint,
+>(sketch: M4SketchData<TEntity, TConstraint>): M4SketchData<TEntity, TConstraint> {
   return {
     plane: sketch.plane,
     entities: sketch.entities.map(cloneEntity),
@@ -262,8 +270,8 @@ class DeterministicIdAllocator {
   readonly #constraintCounters = new Map<string, number>();
 
   constructor(
-    entities: readonly ExtendedSketchEntity[],
-    constraints: readonly ExtendedSketchConstraint[],
+    entities: readonly M4SketchEntity[],
+    constraints: readonly M4SketchConstraint[],
   ) {
     this.#usedEntityIds = new Set(entities.map((e) => e.id));
     this.#usedConstraintIds = new Set(constraints.map((c) => c.id));
@@ -297,7 +305,7 @@ class DeterministicIdAllocator {
 }
 
 function buildPointMap(
-  entities: readonly ExtendedSketchEntity[],
+  entities: readonly M4SketchEntity[],
 ): Map<SketchPointId, SketchPointEntity> {
   const map = new Map<SketchPointId, SketchPointEntity>();
   for (const e of entities) {
@@ -325,7 +333,7 @@ function getPointVec(
 }
 
 function constraintReferencesAny(
-  c: ExtendedSketchConstraint,
+  c: M4SketchConstraint,
   ids: ReadonlySet<SketchEntityId>,
 ): boolean {
   switch (c.kind) {
@@ -350,6 +358,7 @@ function constraintReferencesAny(
     case 'tangent':
     case 'equal':
     case 'concentric':
+    case 'g2':
       return ids.has(c.entityAId) || ids.has(c.entityBId);
     case 'midpoint':
     case 'pointOnLine':
@@ -366,7 +375,7 @@ function constraintReferencesAny(
   }
 }
 
-function collectReferencedPointIds(entity: ExtendedSketchEntity): readonly SketchPointId[] {
+function collectReferencedPointIds(entity: M4SketchEntity): readonly SketchPointId[] {
   switch (entity.kind) {
     case 'point':
       return [entity.id];
@@ -377,11 +386,13 @@ function collectReferencedPointIds(entity: ExtendedSketchEntity): readonly Sketc
       return [entity.centerPointId];
     case 'arc':
       return [entity.centerPointId, entity.startPointId, entity.endPointId];
+    case 'spline':
+      return getSplinePointIds(entity);
   }
 }
 
 function isPointReferencedByAny(
-  entities: readonly ExtendedSketchEntity[],
+  entities: readonly M4SketchEntity[],
   pointId: SketchPointId,
   excludeEntityIds?: ReadonlySet<SketchEntityId>,
 ): boolean {
@@ -1079,11 +1090,14 @@ export function createRegularPolygonPrimitives(
   };
 }
 
-function appendBundleToSketch(
-  sketch: ExtendedSketchData,
+function appendBundleToSketch<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   bundleEntities: readonly ExtendedSketchEntity[],
   bundleConstraints: readonly ExtendedSketchConstraint[],
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   const existingEntityIds = new Set(sketch.entities.map((e) => e.id));
   const existingConstraintIds = new Set(sketch.constraints.map((c) => c.id));
   for (const e of bundleEntities) {
@@ -1104,7 +1118,10 @@ function appendBundleToSketch(
     }
   }
 
-  const nextSketch: ExtendedSketchData = {
+  const nextSketch: M4SketchData<
+    TEntity | ExtendedSketchEntity,
+    TConstraint | ExtendedSketchConstraint
+  > = {
     plane: sketch.plane,
     entities: [...sketch.entities.map(cloneEntity), ...bundleEntities.map(cloneEntity)],
     constraints: [...sketch.constraints.map(cloneConstraint), ...bundleConstraints.map(cloneConstraint)],
@@ -1118,14 +1135,17 @@ function appendBundleToSketch(
 }
 
 /** Immutably append a parametric straight slot into a SketchData. */
-export function addStraightSlotToSketch(
-  sketch: ExtendedSketchData,
+export function addStraightSlotToSketch<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: {
     readonly startCenter: Vec2;
     readonly endCenter: Vec2;
     readonly width: number;
   } & CreateStraightSlotOptions,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   const bundle = createStraightSlotPrimitives(
     params.startCenter,
     params.endCenter,
@@ -1136,8 +1156,11 @@ export function addStraightSlotToSketch(
 }
 
 /** Immutably append a parametric curved arc slot into a SketchData. */
-export function addArcSlotToSketch(
-  sketch: ExtendedSketchData,
+export function addArcSlotToSketch<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: {
     readonly arcCenter: Vec2;
     readonly centerlineRadius: number;
@@ -1145,7 +1168,7 @@ export function addArcSlotToSketch(
     readonly sweepAngleRad: number;
     readonly width: number;
   } & CreateArcSlotOptions,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   const bundle = createArcSlotPrimitives(
     params.arcCenter,
     params.centerlineRadius,
@@ -1158,14 +1181,17 @@ export function addArcSlotToSketch(
 }
 
 /** Immutably append a parametric regular N-gon into a SketchData. */
-export function addRegularPolygonToSketch(
-  sketch: ExtendedSketchData,
+export function addRegularPolygonToSketch<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: {
     readonly center: Vec2;
     readonly sides: number;
     readonly radius: number;
   } & CreateRegularPolygonOptions,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   const bundle = createRegularPolygonPrimitives(
     params.center,
     params.sides,
@@ -1176,8 +1202,11 @@ export function addRegularPolygonToSketch(
 }
 
 /** Immutably append an ellipse entity + center point into a SketchData. */
-export function addEllipseToSketch(
-  sketch: ExtendedSketchData,
+export function addEllipseToSketch<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: {
     readonly center: Vec2;
     readonly majorRadius: number;
@@ -1187,7 +1216,7 @@ export function addEllipseToSketch(
     readonly construction?: boolean | undefined;
     readonly fixCenter?: boolean | undefined;
   },
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   const bundle = createEllipseSketchPrimitives(
     params.center,
     params.majorRadius,
@@ -1366,13 +1395,16 @@ interface OffsetPrimitiveDraft {
 }
 
 /**
- * Signed perpendicular offset of line/arc/circle chains with clean line-line miter joins
+ * Signed perpendicular offset of line/arc/circle/spline entities with clean line-line miter joins
  * and strict zero-radius / segment-collapse validation.
  */
-export function offsetSketchEntities(
-  sketch: ExtendedSketchData,
+export function offsetSketchEntities<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: OffsetSketchEntitiesParams,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   if (!Number.isFinite(params.distance) || Math.abs(params.distance) <= EPS_LEN) {
     throw new SketchModifyError(
       'INVALID_PARAMETER',
@@ -1393,13 +1425,14 @@ export function offsetSketchEntities(
   const minRadius = 1e-6;
   const prefix = params.idPrefix?.trim() || 'offset';
 
-  const entityMap = new Map<SketchEntityId, ExtendedSketchEntity>();
+  const entityMap = new Map<SketchEntityId, M4SketchEntity>();
   for (const e of sketch.entities) {
     entityMap.set(e.id, e);
   }
   const pointMap = buildPointMap(sketch.entities);
 
   const circles: SketchCircleEntity[] = [];
+  const splines: SketchSplineEntity[] = [];
   const chainCurves: (SketchLineEntity | SketchArcEntity)[] = [];
   const seenIds = new Set<SketchEntityId>();
 
@@ -1412,19 +1445,21 @@ export function offsetSketchEntities(
     }
     if (ent.kind === 'circle') {
       circles.push(ent);
+    } else if (ent.kind === 'spline') {
+      splines.push(ent);
     } else if (ent.kind === 'line' || ent.kind === 'arc') {
       chainCurves.push(ent);
     } else {
       throw new SketchModifyError(
         'UNSUPPORTED_ENTITY',
-        `Offset supports line, arc, and circle entities; received "${ent.kind}" ("${id}")`,
+        `Offset supports line, arc, circle, and spline entities; received "${ent.kind}" ("${id}")`,
         [id],
       );
     }
   }
 
   const allocator = new DeterministicIdAllocator(sketch.entities, sketch.constraints);
-  const newEntities: ExtendedSketchEntity[] = [];
+  const newEntities: M4SketchEntity[] = [];
   const createdEntityIds: SketchEntityId[] = [];
   const warnings: string[] = [];
 
@@ -1447,6 +1482,52 @@ export function offsetSketchEntities(
       { id: cId, kind: 'circle', centerPointId: cPtId, radius: newRadius, construction },
     );
     createdEntityIds.push(cPtId, cId);
+  }
+
+  // 1b. Offset standalone 2D splines by sampling along left normal `(-ty, tx)` and refitting.
+  for (const spline of splines) {
+    const sampleCount = Math.max(9, getSplinePointIds(spline).length * 2 + 1);
+    const offsetFitPts: Vec2[] = [];
+    for (let i = 0; i < sampleCount; i++) {
+      const t = i / (sampleCount - 1);
+      const ev = evaluateSketchSpline2D(spline, pointMap, t);
+      // Offset curve collapses locally when 1 - distance * signedCurvature <= 0
+      // (normal points toward center of curvature when signedCurvature > 0).
+      const localScale = 1 - params.distance * ev.signedCurvature;
+      if (localScale <= 1e-4) {
+        throw new SketchModifyError(
+          'OFFSET_COLLAPSE',
+          `Offset distance ${String(params.distance)} collapses spline "${spline.id}" near t=${t.toFixed(3)}`,
+          [spline.id],
+        );
+      }
+      offsetFitPts.push([
+        normalizeZero(ev.point[0] + params.distance * ev.normal[0]),
+        normalizeZero(ev.point[1] + params.distance * ev.normal[1]),
+      ]);
+    }
+    const construction = params.construction ?? spline.construction;
+    const fitIds: SketchPointId[] = [];
+    const emitPts = spline.closed === true ? offsetFitPts.slice(0, -1) : offsetFitPts;
+    for (const pt of emitPts) {
+      const pid = allocator.allocEntity(`${prefix}-pt`);
+      fitIds.push(pid);
+      newEntities.push({ id: pid, kind: 'point', x: pt[0], y: pt[1], construction });
+      createdEntityIds.push(pid);
+    }
+    const sid = allocator.allocEntity(`${prefix}-sp`);
+    newEntities.push({
+      id: sid,
+      kind: 'spline',
+      mode: 'fitPoint',
+      degree: Math.min(spline.degree, Math.max(1, fitIds.length - 1)),
+      startPointId: fitIds[0]!,
+      endPointId: spline.closed === true ? fitIds[0]! : fitIds[fitIds.length - 1]!,
+      fitPointIds: fitIds,
+      ...(spline.closed === true ? { closed: true } : {}),
+      construction,
+    });
+    createdEntityIds.push(sid);
   }
 
   // 2. Offset line/arc chains.
@@ -1713,7 +1794,10 @@ export function offsetSketchEntities(
   return {
     sketch: {
       plane: sketch.plane,
-      entities: [...sketch.entities.map(cloneEntity), ...newEntities],
+      entities: [
+        ...sketch.entities.map(cloneEntity),
+        ...(newEntities as (TEntity | ExtendedSketchEntity)[]),
+      ],
       constraints: sketch.constraints.map(cloneConstraint),
     },
     createdEntityIds,
@@ -1727,14 +1811,17 @@ export function offsetSketchEntities(
 // ---------------------------------------------------------------------------
 
 /**
- * Intersect a target line, arc, or circle against all other non-construction sketch entities,
- * split at exact analytical intersections, and remove only the sub-segment containing `pickPoint`.
+ * Intersect a target line, arc, circle, or spline against all other non-construction sketch entities,
+ * split at intersections, and remove only the sub-segment containing `pickPoint`.
  * Returns an immutable no-op with a structured warning if no valid cutting intersections exist.
  */
-export function trimSketchEntity(
-  sketch: ExtendedSketchData,
+export function trimSketchEntity<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: TrimSketchEntityParams,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   assertFiniteVec2('Trim pickPoint', params.pickPoint);
   const tol = params.toleranceMm ?? DEFAULT_TOL_MM;
   assertPositiveFinite('Trim toleranceMm', tol);
@@ -1748,10 +1835,15 @@ export function trimSketchEntity(
       [params.entityId],
     );
   }
-  if (target.kind !== 'line' && target.kind !== 'arc' && target.kind !== 'circle') {
+  if (
+    target.kind !== 'line' &&
+    target.kind !== 'arc' &&
+    target.kind !== 'circle' &&
+    target.kind !== 'spline'
+  ) {
     throw new SketchModifyError(
       'UNSUPPORTED_ENTITY',
-      `Trim supports line, arc, and circle entities; received "${target.kind}" ("${target.id}")`,
+      `Trim supports line, arc, circle, and spline entities; received "${target.kind}" ("${target.id}")`,
       [target.id],
     );
   }
@@ -1765,12 +1857,136 @@ export function trimSketchEntity(
     }
   }
 
+  const allocator = new DeterministicIdAllocator(sketch.entities, sketch.constraints);
+
+  if (target.kind === 'spline') {
+    const poly = discretizeSketchSpline2D(target, pointMap, Math.max(tol, 1e-3));
+    const rawSplitTs: number[] = [];
+    for (let sIdx = 0; sIdx < poly.length - 1; sIdx++) {
+      const a0 = poly[sIdx]!;
+      const a1 = poly[sIdx + 1]!;
+      for (const cutter of cutters) {
+        const cands: Vec2[] = [];
+        if (cutter.kind === 'line') {
+          const b0 = getPointVec(pointMap, cutter.startPointId, cutter.id);
+          const b1 = getPointVec(pointMap, cutter.endPointId, cutter.id);
+          const hit = intersectInfiniteLines(a0, a1, b0, b1);
+          if (
+            hit !== null &&
+            pointOnLineSegmentParam(a0, a1, hit.point, tol) !== null &&
+            pointOnLineSegmentParam(b0, b1, hit.point, tol) !== null
+          ) {
+            cands.push(hit.point);
+          }
+        } else {
+          const c = getPointVec(pointMap, cutter.centerPointId, cutter.id);
+          for (const pt of intersectInfiniteLineCircle(a0, a1, c, cutter.radius, tol)) {
+            if (pointOnLineSegmentParam(a0, a1, pt, tol) !== null) {
+              if (
+                cutter.kind === 'circle' ||
+                pointOnArcOffset(canonicalizeArc(cutter, pointMap), pt, tol) !== null
+              ) {
+                cands.push(pt);
+              }
+            }
+          }
+        }
+        for (const pt of cands) {
+          const proj = closestParamOnSketchSpline2D(target, pointMap, pt);
+          if (proj.t > 1e-4 && proj.t < 1 - 1e-4) {
+            rawSplitTs.push(proj.t);
+          }
+        }
+      }
+    }
+
+    const splits = dedupeSorted(rawSplitTs, 1e-3);
+    if (splits.length === 0) {
+      return {
+        sketch: cloneSketchData(sketch),
+        createdEntityIds: [],
+        createdConstraintIds: [],
+        warnings: [`No interior intersections found to trim spline "${target.id}"`],
+      };
+    }
+
+    const pickProj = closestParamOnSketchSpline2D(target, pointMap, params.pickPoint);
+    const knots = [0, ...splits, 1];
+    let removeIdx = knots.length - 2;
+    for (let i = 0; i < knots.length - 1; i++) {
+      if (pickProj.t >= knots[i]! - 1e-12 && pickProj.t <= knots[i + 1]! + 1e-12) {
+        removeIdx = i;
+        break;
+      }
+    }
+
+    const removedIds = new Set<SketchEntityId>([target.id]);
+    const nextEntities: M4SketchEntity[] = sketch.entities
+      .filter((e) => e.id !== target.id)
+      .map(cloneEntity);
+    const createdEntityIds: SketchEntityId[] = [];
+
+    const keptSpans: (readonly [number, number])[] = [];
+    if (removeIdx > 0) keptSpans.push([0, knots[removeIdx]!]);
+    if (removeIdx + 1 < knots.length - 1) keptSpans.push([knots[removeIdx + 1]!, 1]);
+
+    for (const [ta, tb] of keptSpans) {
+      const nFit = Math.max(5, Math.ceil((tb - ta) * 8) + 2);
+      const fitIds: SketchPointId[] = [];
+      for (let i = 0; i < nFit; i++) {
+        const t = ta + ((tb - ta) * i) / (nFit - 1);
+        const pt = evaluateSketchSpline2D(target, pointMap, t).point;
+        if (i === 0 && ta === 0) {
+          fitIds.push(target.startPointId);
+        } else if (i === nFit - 1 && tb === 1) {
+          fitIds.push(target.endPointId);
+        } else {
+          const pid = allocator.allocEntity(`${prefix}-pt`);
+          nextEntities.push({
+            id: pid,
+            kind: 'point',
+            x: normalizeZero(pt[0]),
+            y: normalizeZero(pt[1]),
+            construction: target.construction,
+          });
+          createdEntityIds.push(pid);
+          fitIds.push(pid);
+        }
+      }
+      const sid = allocator.allocEntity(`${prefix}-sp`);
+      nextEntities.push({
+        id: sid,
+        kind: 'spline',
+        mode: 'fitPoint',
+        degree: Math.min(target.degree, fitIds.length - 1),
+        startPointId: fitIds[0]!,
+        endPointId: fitIds[fitIds.length - 1]!,
+        fitPointIds: fitIds,
+        construction: target.construction,
+      });
+      createdEntityIds.push(sid);
+    }
+
+    const nextConstraints = sketch.constraints
+      .filter((c) => !constraintReferencesAny(c, removedIds))
+      .map(cloneConstraint);
+
+    return {
+      sketch: {
+        plane: sketch.plane,
+        entities: nextEntities as (TEntity | ExtendedSketchEntity)[],
+        constraints: nextConstraints,
+      },
+      createdEntityIds,
+      createdConstraintIds: [],
+      warnings: [],
+    };
+  }
+
   const hitPoints: Vec2[] = [];
   for (const cutter of cutters) {
     hitPoints.push(...computeBoundedCurveIntersections(target, cutter, pointMap, tol));
   }
-
-  const allocator = new DeterministicIdAllocator(sketch.entities, sketch.constraints);
 
   if (target.kind === 'line') {
     const p0 = getPointVec(pointMap, target.startPointId, target.id);
@@ -1815,7 +2031,7 @@ export function trimSketchEntity(
     }
 
     const removedIds = new Set<SketchEntityId>([target.id]);
-    const nextEntities: ExtendedSketchEntity[] = sketch.entities
+    const nextEntities: (TEntity | ExtendedSketchEntity)[] = sketch.entities
       .filter((e) => e.id !== target.id)
       .map(cloneEntity);
     const createdEntityIds: SketchEntityId[] = [];
@@ -1925,7 +2141,7 @@ export function trimSketchEntity(
     const ccwEndPtId = target.ccw ? target.endPointId : target.startPointId;
 
     const removedIds = new Set<SketchEntityId>([target.id]);
-    const nextEntities: ExtendedSketchEntity[] = sketch.entities
+    const nextEntities: (TEntity | ExtendedSketchEntity)[] = sketch.entities
       .filter((e) => e.id !== target.id)
       .map(cloneEntity);
     const createdEntityIds: SketchEntityId[] = [];
@@ -2016,7 +2232,7 @@ export function trimSketchEntity(
   const keepEndAng = angles[removeIdx]!;
 
   const removedIds = new Set<SketchEntityId>([target.id]);
-  const nextEntities: ExtendedSketchEntity[] = sketch.entities
+  const nextEntities: (TEntity | ExtendedSketchEntity)[] = sketch.entities
     .filter((e) => e.id !== target.id)
     .map(cloneEntity);
   const createdEntityIds: SketchEntityId[] = [];
@@ -2059,14 +2275,17 @@ export function trimSketchEntity(
 // ---------------------------------------------------------------------------
 
 /**
- * Extend a line or arc endpoint cleanly to the nearest analytical boundary intersection
+ * Extend a line, arc, or spline endpoint cleanly to the nearest analytical boundary intersection
  * along its forward tangent/curve. Returns an immutable no-op with a structured warning
  * when no boundary intersection exists.
  */
-export function extendSketchEntity(
-  sketch: ExtendedSketchData,
+export function extendSketchEntity<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: ExtendSketchEntityParams,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   const tol = params.toleranceMm ?? DEFAULT_TOL_MM;
   assertPositiveFinite('Extend toleranceMm', tol);
   const prefix = params.idPrefix?.trim() || 'extend';
@@ -2079,10 +2298,10 @@ export function extendSketchEntity(
       [params.entityId],
     );
   }
-  if (target.kind !== 'line' && target.kind !== 'arc') {
+  if (target.kind !== 'line' && target.kind !== 'arc' && target.kind !== 'spline') {
     throw new SketchModifyError(
       'UNSUPPORTED_ENTITY',
-      `Extend supports line and arc entities; received "${target.kind}" ("${target.id}")`,
+      `Extend supports line, arc, and spline entities; received "${target.kind}" ("${target.id}")`,
       [target.id],
     );
   }
@@ -2150,8 +2369,7 @@ export function extendSketchEntity(
         }
       }
     }
-  } else {
-    // target.kind === 'arc'
+  } else if (target.kind === 'arc') {
     const can = canonicalizeArc(target, pointMap);
     const angTol = tol / Math.max(can.radius, EPS_LEN);
     const maxRemaining = TWO_PI - can.ccwSweep - angTol;
@@ -2183,6 +2401,49 @@ export function extendSketchEntity(
         }
       }
     }
+  } else {
+    // target.kind === 'spline': extend linearly along outward endpoint tangent to nearest boundary.
+    if (target.closed === true) {
+      throw new SketchModifyError(
+        'UNSUPPORTED_ENTITY',
+        `Cannot extend closed spline "${target.id}"`,
+        [target.id],
+      );
+    }
+    const ev = evaluateSketchSpline2D(target, pointMap, params.end === 'end' ? 1 : 0);
+    const origin = ev.point;
+    const dirSign = params.end === 'end' ? 1 : -1;
+    const ux = dirSign * ev.tangent[0];
+    const uy = dirSign * ev.tangent[1];
+    if (Math.hypot(ux, uy) <= EPS_LEN) {
+      throw new SketchModifyError(
+        'DEGENERATE_GEOMETRY',
+        `Spline "${target.id}" has zero tangent at ${params.end}`,
+        [target.id],
+      );
+    }
+    const rayEnd: Vec2 = [origin[0] + ux, origin[1] + uy];
+    for (const b of boundaries) {
+      const cands: Vec2[] = [];
+      if (b.kind === 'line') {
+        const b0 = getPointVec(pointMap, b.startPointId, b.id);
+        const b1 = getPointVec(pointMap, b.endPointId, b.id);
+        const hit = intersectInfiniteLines(origin, rayEnd, b0, b1);
+        if (hit !== null) cands.push(hit.point);
+      } else {
+        const c = getPointVec(pointMap, b.centerPointId, b.id);
+        cands.push(...intersectInfiniteLineCircle(origin, rayEnd, c, b.radius, tol));
+      }
+      for (const pt of cands) {
+        if (!isOnBoundary(b, pt)) continue;
+        const s = (pt[0] - origin[0]) * ux + (pt[1] - origin[1]) * uy;
+        const perp = Math.abs((pt[0] - origin[0]) * uy - (pt[1] - origin[1]) * ux);
+        if (s > tol && perp <= tol && s < bestParam) {
+          bestParam = s;
+          bestPoint = pt;
+        }
+      }
+    }
   }
 
   if (bestPoint === null) {
@@ -2196,14 +2457,52 @@ export function extendSketchEntity(
     };
   }
 
-  const endpointId = params.end === 'end' ? target.endPointId : target.startPointId;
-  const excludeTarget = new Set<SketchEntityId>([target.id]);
-  const isShared = isPointReferencedByAny(sketch.entities, endpointId, excludeTarget);
   const allocator = new DeterministicIdAllocator(sketch.entities, sketch.constraints);
   const createdEntityIds: SketchEntityId[] = [];
 
+  if (target.kind === 'spline') {
+    const newPtId = allocator.allocEntity(`${prefix}-pt`);
+    createdEntityIds.push(newPtId);
+    const ptIds = getSplinePointIds(target);
+    const updatedIds = params.end === 'end' ? [...ptIds, newPtId] : [newPtId, ...ptIds];
+    const nextEntities: M4SketchEntity[] = sketch.entities.map((e): M4SketchEntity => {
+      if (e.id === target.id && e.kind === 'spline') {
+        return {
+          ...e,
+          startPointId: updatedIds[0]!,
+          endPointId: updatedIds[updatedIds.length - 1]!,
+          ...(e.mode === 'controlPoint'
+            ? { controlPointIds: updatedIds, knots: undefined }
+            : { fitPointIds: updatedIds }),
+        };
+      }
+      return cloneEntity(e);
+    });
+    nextEntities.push({
+      id: newPtId,
+      kind: 'point',
+      x: normalizeZero(bestPoint[0]),
+      y: normalizeZero(bestPoint[1]),
+      construction: target.construction,
+    });
+    return {
+      sketch: {
+        plane: sketch.plane,
+        entities: nextEntities as (TEntity | ExtendedSketchEntity)[],
+        constraints: sketch.constraints.map(cloneConstraint),
+      },
+      createdEntityIds,
+      createdConstraintIds: [],
+      warnings: [],
+    };
+  }
+
+  const endpointId = params.end === 'end' ? target.endPointId : target.startPointId;
+  const excludeTarget = new Set<SketchEntityId>([target.id]);
+  const isShared = isPointReferencedByAny(sketch.entities, endpointId, excludeTarget);
+
   if (!isShared) {
-    const nextEntities = sketch.entities.map((e): ExtendedSketchEntity => {
+    const nextEntities = sketch.entities.map((e): TEntity | ExtendedSketchEntity => {
       if (e.kind === 'point' && e.id === endpointId) {
         return { ...e, x: bestPoint![0], y: bestPoint![1] };
       }
@@ -2223,14 +2522,16 @@ export function extendSketchEntity(
 
   const newPtId = allocator.allocEntity(`${prefix}-pt`);
   createdEntityIds.push(newPtId);
-  const nextEntities: ExtendedSketchEntity[] = sketch.entities.map((e): ExtendedSketchEntity => {
-    if (e.id === target.id && (e.kind === 'line' || e.kind === 'arc')) {
-      return params.end === 'end'
-        ? { ...e, endPointId: newPtId }
-        : { ...e, startPointId: newPtId };
-    }
-    return cloneEntity(e);
-  });
+  const nextEntities: (TEntity | ExtendedSketchEntity)[] = sketch.entities.map(
+    (e): TEntity | ExtendedSketchEntity => {
+      if (e.id === target.id && (e.kind === 'line' || e.kind === 'arc')) {
+        return params.end === 'end'
+          ? { ...e, endPointId: newPtId }
+          : { ...e, startPointId: newPtId };
+      }
+      return cloneEntity(e);
+    },
+  );
   nextEntities.push({
     id: newPtId,
     kind: 'point',
@@ -2260,10 +2561,13 @@ export function extendSketchEntity(
  * ellipse rotation angles. Automatically attaches `symmetric` constraints between source
  * and mirrored points (`constrainSymmetric: true` default) and `equal` constraints on mirrored circles.
  */
-export function mirrorSketchEntities(
-  sketch: ExtendedSketchData,
+export function mirrorSketchEntities<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: MirrorSketchEntitiesParams,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   if (params.entityIds.length === 0) {
     throw new SketchModifyError('INVALID_PARAMETER', 'Mirror requires at least one entityId');
   }
@@ -2271,7 +2575,7 @@ export function mirrorSketchEntities(
   const constrainSymmetric = params.constrainSymmetric ?? true;
   const prefix = params.idPrefix?.trim() || 'mirror';
 
-  const entityMap = new Map<SketchEntityId, ExtendedSketchEntity>();
+  const entityMap = new Map<SketchEntityId, M4SketchEntity>();
   for (const e of sketch.entities) {
     entityMap.set(e.id, e);
   }
@@ -2318,7 +2622,7 @@ export function mirrorSketchEntities(
     return [normalizeZero(2 * fx - p[0]), normalizeZero(2 * fy - p[1])];
   };
 
-  const selectedEntities: ExtendedSketchEntity[] = [];
+  const selectedEntities: M4SketchEntity[] = [];
   const seen = new Set<SketchEntityId>();
   const warnings: string[] = [];
 
@@ -2337,7 +2641,7 @@ export function mirrorSketchEntities(
   }
 
   const allocator = new DeterministicIdAllocator(sketch.entities, sketch.constraints);
-  const newEntities: ExtendedSketchEntity[] = [];
+  const newEntities: M4SketchEntity[] = [];
   const newConstraints: ExtendedSketchConstraint[] = [];
   const createdEntityIds: SketchEntityId[] = [];
   const createdConstraintIds: SketchConstraintId[] = [];
@@ -2442,8 +2746,7 @@ export function mirrorSketchEntities(
         construction: ent.construction,
       });
       createdEntityIds.push(aid);
-    } else {
-      // ellipse
+    } else if (ent.kind === 'ellipse') {
       const cId = ensureMirroredPoint(ent.centerPointId);
       const eid = allocator.allocEntity(`${prefix}-ell`);
       newEntities.push({
@@ -2456,13 +2759,31 @@ export function mirrorSketchEntities(
         construction: ent.construction,
       });
       createdEntityIds.push(eid);
+    } else {
+      // spline
+      const srcIds = getSplinePointIds(ent);
+      const mirroredIds = srcIds.map((pid) => ensureMirroredPoint(pid));
+      const sid = allocator.allocEntity(`${prefix}-sp`);
+      newEntities.push({
+        ...ent,
+        id: sid,
+        startPointId: mirroredIds[0]!,
+        endPointId: ent.closed === true ? mirroredIds[0]! : mirroredIds[mirroredIds.length - 1]!,
+        ...(ent.mode === 'controlPoint'
+          ? { controlPointIds: mirroredIds }
+          : { fitPointIds: mirroredIds }),
+      });
+      createdEntityIds.push(sid);
     }
   }
 
   return {
     sketch: {
       plane: sketch.plane,
-      entities: [...sketch.entities.map(cloneEntity), ...newEntities],
+      entities: [
+        ...sketch.entities.map(cloneEntity),
+        ...(newEntities as (TEntity | ExtendedSketchEntity)[]),
+      ],
       constraints: [...sketch.constraints.map(cloneConstraint), ...newConstraints],
     },
     createdEntityIds,
@@ -2475,19 +2796,22 @@ export function mirrorSketchEntities(
 // 6. Linear & Circular Sketch Patterns (S-03)
 // ---------------------------------------------------------------------------
 
-function resolveSelectedForPattern(
-  sketch: ExtendedSketchData,
+function resolveSelectedForPattern<
+  TEntity extends M4SketchEntity,
+  TConstraint extends M4SketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   entityIds: readonly SketchEntityId[],
-): readonly ExtendedSketchEntity[] {
+): readonly M4SketchEntity[] {
   if (entityIds.length === 0) {
     throw new SketchModifyError('INVALID_PARAMETER', 'Pattern requires at least one entityId');
   }
-  const entityMap = new Map<SketchEntityId, ExtendedSketchEntity>();
+  const entityMap = new Map<SketchEntityId, M4SketchEntity>();
   for (const e of sketch.entities) {
     entityMap.set(e.id, e);
   }
   const seen = new Set<SketchEntityId>();
-  const selected: ExtendedSketchEntity[] = [];
+  const selected: M4SketchEntity[] = [];
   for (const id of entityIds) {
     if (seen.has(id)) continue;
     seen.add(id);
@@ -2500,16 +2824,19 @@ function resolveSelectedForPattern(
   return selected;
 }
 
-function applyPatternInstances(
-  sketch: ExtendedSketchData,
-  selected: readonly ExtendedSketchEntity[],
+function applyPatternInstances<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
+  selected: readonly M4SketchEntity[],
   transforms: readonly {
     readonly mapPoint: (pt: Vec2) => Vec2;
     readonly deltaAngleRad: number;
   }[],
   coincidenceTol: number,
   prefix: string,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   const pointMap = buildPointMap(sketch.entities);
   const allocator = new DeterministicIdAllocator(sketch.entities, sketch.constraints);
   const allPoints: { readonly id: SketchPointId; readonly x: number; readonly y: number }[] = [];
@@ -2517,7 +2844,7 @@ function applyPatternInstances(
     allPoints.push({ id: p.id, x: p.x, y: p.y });
   }
 
-  const newEntities: ExtendedSketchEntity[] = [];
+  const newEntities: M4SketchEntity[] = [];
   const createdEntityIds: SketchEntityId[] = [];
 
   const findOrCreatePoint = (
@@ -2600,7 +2927,7 @@ function applyPatternInstances(
           construction: ent.construction,
         });
         createdEntityIds.push(aid);
-      } else {
+      } else if (ent.kind === 'ellipse') {
         const cId = findOrCreatePoint(ent.centerPointId, tf.mapPoint, instancePtMap);
         const eid = allocator.allocEntity(`${prefix}-ell`);
         newEntities.push({
@@ -2613,6 +2940,20 @@ function applyPatternInstances(
           construction: ent.construction,
         });
         createdEntityIds.push(eid);
+      } else {
+        const srcIds = getSplinePointIds(ent);
+        const mappedIds = srcIds.map((pid) => findOrCreatePoint(pid, tf.mapPoint, instancePtMap));
+        const sid = allocator.allocEntity(`${prefix}-sp`);
+        newEntities.push({
+          ...ent,
+          id: sid,
+          startPointId: mappedIds[0]!,
+          endPointId: ent.closed === true ? mappedIds[0]! : mappedIds[mappedIds.length - 1]!,
+          ...(ent.mode === 'controlPoint'
+            ? { controlPointIds: mappedIds }
+            : { fitPointIds: mappedIds }),
+        });
+        createdEntityIds.push(sid);
       }
     }
   }
@@ -2620,7 +2961,10 @@ function applyPatternInstances(
   return {
     sketch: {
       plane: sketch.plane,
-      entities: [...sketch.entities.map(cloneEntity), ...newEntities],
+      entities: [
+        ...sketch.entities.map(cloneEntity),
+        ...(newEntities as (TEntity | ExtendedSketchEntity)[]),
+      ],
       constraints: sketch.constraints.map(cloneConstraint),
     },
     createdEntityIds,
@@ -2633,10 +2977,13 @@ function applyPatternInstances(
  * Generate deterministic translated copies of selected sketch entities (`count` total instances
  * including the original), welding coincident points within `coincidenceToleranceMm`.
  */
-export function linearPatternSketchEntities(
-  sketch: ExtendedSketchData,
+export function linearPatternSketchEntities<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: LinearPatternSketchEntitiesParams,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   assertFiniteVec2('Linear pattern direction', params.direction);
   assertPositiveFinite('Linear pattern spacing', params.spacing);
   if (!Number.isInteger(params.count) || params.count < 2) {
@@ -2710,10 +3057,13 @@ export function linearPatternSketchEntities(
  * Generate deterministic rotated copies of selected sketch entities around `center` (`count` total
  * instances including the original), welding coincident points within `coincidenceToleranceMm`.
  */
-export function circularPatternSketchEntities(
-  sketch: ExtendedSketchData,
+export function circularPatternSketchEntities<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: CircularPatternSketchEntitiesParams,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   assertFiniteVec2('Circular pattern center', params.center);
   if (!Number.isInteger(params.count) || params.count < 2) {
     throw new SketchModifyError(
@@ -2782,10 +3132,13 @@ export function circularPatternSketchEntities(
  * Rejects radii exceeding either adjacent segment length or trim distance with a typed
  * `SketchModifyError('FILLET_RADIUS_TOO_LARGE')` without mutating or corrupting the sketch.
  */
-export function filletSketchCorner(
-  sketch: ExtendedSketchData,
+export function filletSketchCorner<
+  TEntity extends M4SketchEntity = ExtendedSketchEntity,
+  TConstraint extends M4SketchConstraint = ExtendedSketchConstraint,
+>(
+  sketch: M4SketchData<TEntity, TConstraint>,
   params: FilletSketchCornerParams,
-): SketchModifyResult {
+): SketchModifyResult<TEntity | ExtendedSketchEntity, TConstraint | ExtendedSketchConstraint> {
   assertPositiveFinite('Fillet radius', params.radius);
   const tol = params.toleranceMm ?? DEFAULT_TOL_MM;
   assertPositiveFinite('Fillet toleranceMm', tol);
@@ -2956,7 +3309,7 @@ export function filletSketchCorner(
     }
   }
 
-  const nextEntities: ExtendedSketchEntity[] = [];
+  const nextEntities: (TEntity | ExtendedSketchEntity)[] = [];
   for (const e of sketch.entities) {
     if (e.kind === 'point' && removableCornerIds.has(e.id)) {
       continue;
@@ -2997,7 +3350,7 @@ export function filletSketchCorner(
   );
 
   const warnings: string[] = [];
-  const nextConstraints: ExtendedSketchConstraint[] = [];
+  const nextConstraints: (TConstraint | ExtendedSketchConstraint)[] = [];
   for (const c of sketch.constraints) {
     if (removableCornerIds.size > 0 && constraintReferencesAny(c, removableCornerIds)) {
       warnings.push(`Dropped constraint "${c.id}" referencing replaced corner vertex`);
