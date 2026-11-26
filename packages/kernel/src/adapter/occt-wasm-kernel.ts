@@ -4,6 +4,7 @@ import {
   OcctError,
   OcctErrorCode,
   OcctKernel,
+  SweepContact,
   SweepLaw,
   SweepMode,
   TransitionMode,
@@ -15,6 +16,7 @@ import {
   type InitOptions,
   type LabelTag as OcctLabelTag,
   type Location as OcctLocation,
+  type NeutralPlane as OcctNeutralPlane,
   type ShapeHandle,
   type SweepFullOptions,
   type Vec3 as OcctVec3,
@@ -41,9 +43,12 @@ import {
   type InertiaTensor3x3,
   type LoftOptions,
   type LoftSectionInput,
+  type NeutralPlaneSpec,
+  type Offset2DJoinType,
   type PatternMode,
   type PlanarFaceInfo,
   type ProfileFaceWithEdges,
+  type RibSideMode,
   type ShapeId,
   type ShapeMaxTolerances,
   type ShapeWithEvolution,
@@ -53,6 +58,7 @@ import {
   type StandaloneBooleanOp,
   type StepExportOptions,
   type SurfaceAxisInfo,
+  type SweepGuideContactKind,
   type SweepModeKind,
   type SweepOptions,
   type SweepShapeResult,
@@ -61,6 +67,8 @@ import {
   type TessellatedMesh,
   type TessellatedMeshWithFaces,
   type TessellationOptions,
+  type ThinWallSide,
+  type ThreadGrooveParams,
   type TorusParams,
   type Vec3,
   type XcafColor3,
@@ -83,6 +91,7 @@ import type {
   SketchProfileSegment,
 } from '../sketch/profile-extractor.js';
 import {
+  compareVec3Lex,
   parseIndexedEvolution,
   TOP_ABS_FACE,
   TopologyOperationError,
@@ -235,6 +244,48 @@ function toOcctJoinType(joinType: ShellJoinType | undefined): JoinType.Arc | Joi
   return JoinType.Arc;
 }
 
+const MAX_DRAFT_ANGLE_RAD = (85 * Math.PI) / 180;
+const XY_SKETCH_FRAME: SketchPlaneFrame = {
+  origin: [0, 0, 0],
+  xAxis: [1, 0, 0],
+  yAxis: [0, 1, 0],
+  normal: [0, 0, 1],
+};
+
+function frameToWorldMatrix12(frame: SketchPlaneFrame): number[] {
+  return [
+    frame.xAxis[0],
+    frame.yAxis[0],
+    frame.normal[0],
+    frame.origin[0],
+    frame.xAxis[1],
+    frame.yAxis[1],
+    frame.normal[1],
+    frame.origin[1],
+    frame.xAxis[2],
+    frame.yAxis[2],
+    frame.normal[2],
+    frame.origin[2],
+  ];
+}
+
+function matrix3x4LinearDet(m: AffineMatrix3x4): number {
+  const r00 = m[0];
+  const r01 = m[1];
+  const r02 = m[2];
+  const r10 = m[4];
+  const r11 = m[5];
+  const r12 = m[6];
+  const r20 = m[8];
+  const r21 = m[9];
+  const r22 = m[10];
+  return (
+    r00 * (r11 * r22 - r12 * r21) -
+    r01 * (r10 * r22 - r12 * r20) +
+    r02 * (r10 * r21 - r11 * r20)
+  );
+}
+
 function toOcctSweepMode(mode: SweepModeKind): SweepMode {
   switch (mode) {
     case 'fixed':
@@ -245,6 +296,20 @@ function toOcctSweepMode(mode: SweepModeKind): SweepMode {
       return SweepMode.FixedUp;
     case 'parallel':
       return SweepMode.Parallel;
+    case 'auxiliary':
+      return SweepMode.Auxiliary;
+  }
+}
+
+function toOcctSweepContact(contact: SweepGuideContactKind | undefined): SweepContact {
+  switch (contact) {
+    case 'contact':
+      return SweepContact.Contact;
+    case 'contactOnBorder':
+      return SweepContact.ContactOnBorder;
+    case 'none':
+    case undefined:
+      return SweepContact.None;
   }
 }
 
@@ -3072,8 +3137,82 @@ class OcctWasmBRepKernel implements BRepKernel {
     if (spine.kind === 'solidEdges' && spine.edgeIndices.length === 0) {
       throw new RangeError('Sweep solidEdges spine requires at least one edge index');
     }
-    const sourceHandle =
-      spine.kind === 'solidEdges' ? this.#resolveHandle(spine.sourceShapeId) : undefined;
+    if (options.twistAngleRad !== undefined && !Number.isFinite(options.twistAngleRad)) {
+      throw new RangeError(
+        `Sweep twistAngleRad must be finite, received ${String(options.twistAngleRad)}`,
+      );
+    }
+    const hasTwist = options.twistAngleRad !== undefined && Math.abs(options.twistAngleRad) > 1e-12;
+    if (options.mode === 'auxiliary' && options.auxSpine === undefined && !hasTwist) {
+      throw new RangeError('Sweep mode "auxiliary" requires auxSpine or non-zero twistAngleRad');
+    }
+    if (options.auxSpine !== undefined && options.auxSpine.kind === 'solidEdges' && options.auxSpine.edgeIndices.length === 0) {
+      throw new RangeError('Sweep auxSpine solidEdges requires at least one edge index');
+    }
+
+    const resolveSpineSpec = (spec: SweepSpineSpec, label: string, tempsList: ShapeHandle[]): ShapeHandle => {
+      if (spec.kind === 'sketchEntities') {
+        return this.#buildSpineWireFromSketch(
+          spec.frame,
+          spec.entities,
+          spec.entityIds,
+          options.wireHealingToleranceMm,
+          tempsList,
+        );
+      }
+      if (spec.kind === 'wireShape') {
+        const wireHandle = this.#resolveHandle(spec.wireShapeId);
+        if (this.#occt.isWire(wireHandle)) {
+          const healed = this.#occt.healWire(wireHandle, options.wireHealingToleranceMm);
+          tempsList.push(healed);
+          return healed;
+        }
+        if (this.#occt.isEdge(wireHandle)) {
+          const raw = this.#occt.makeWire([wireHandle]);
+          tempsList.push(raw);
+          const healed = this.#occt.healWire(raw, options.wireHealingToleranceMm);
+          tempsList.push(healed);
+          return healed;
+        }
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          `Sweep ${label} wireShape must be a wire or edge, received "${this.#occt.getShapeType(wireHandle)}"`,
+        );
+      }
+      const srcHandle = this.#resolveHandle(spec.sourceShapeId);
+      const allSourceEdges = this.#occt.getSubShapes(srcHandle, 'edge');
+      tempsList.push(...allSourceEdges);
+
+      const selectedEdges: ShapeHandle[] = [];
+      for (const edgeIdx of spec.edgeIndices) {
+        if (edgeIdx < 0 || edgeIdx >= allSourceEdges.length) {
+          throw new TopologyOperationError(
+            'MISSING_TOPOLOGY_REF',
+            `Sweep ${label} edgeIndex ${String(edgeIdx)} is out of bounds (${String(allSourceEdges.length)} edges)`,
+          );
+        }
+        selectedEdges.push(allSourceEdges[edgeIdx]!);
+      }
+      const rawSpine = this.#occt.makeWire(selectedEdges);
+      tempsList.push(rawSpine);
+      const healed = this.#occt.healWire(rawSpine, options.wireHealingToleranceMm);
+      tempsList.push(healed);
+      return healed;
+    };
+
+    // Pre-validate shape handle existence before creating any temporary handles.
+    if (spine.kind === 'solidEdges') {
+      this.#resolveHandle(spine.sourceShapeId);
+    } else if (spine.kind === 'wireShape') {
+      this.#resolveHandle(spine.wireShapeId);
+    }
+    if (options.auxSpine !== undefined) {
+      if (options.auxSpine.kind === 'solidEdges') {
+        this.#resolveHandle(options.auxSpine.sourceShapeId);
+      } else if (options.auxSpine.kind === 'wireShape') {
+        this.#resolveHandle(options.auxSpine.wireShapeId);
+      }
+    }
 
     function normalizeSweepError(error: unknown, context: string): never {
       if (error instanceof TopologyOperationError || error instanceof RangeError) {
@@ -3132,33 +3271,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           edgeEntityIds.push(bestEntityId);
         }
 
-        if (spine.kind === 'sketchEntities') {
-          spineWire = this.#buildSpineWireFromSketch(
-            spine.frame,
-            spine.entities,
-            spine.entityIds,
-            options.wireHealingToleranceMm,
-            temps,
-          );
-        } else {
-          const allSourceEdges = this.#occt.getSubShapes(sourceHandle!, 'edge');
-          temps.push(...allSourceEdges);
-
-          const selectedEdges: ShapeHandle[] = [];
-          for (const edgeIdx of spine.edgeIndices) {
-            if (edgeIdx < 0 || edgeIdx >= allSourceEdges.length) {
-              throw new TopologyOperationError(
-                'MISSING_TOPOLOGY_REF',
-                `Sweep spine edgeIndex ${String(edgeIdx)} is out of bounds (${String(allSourceEdges.length)} edges)`,
-              );
-            }
-            selectedEdges.push(allSourceEdges[edgeIdx]!);
-          }
-          const rawSpine = this.#occt.makeWire(selectedEdges);
-          temps.push(rawSpine);
-          spineWire = this.#occt.healWire(rawSpine, options.wireHealingToleranceMm);
-          temps.push(spineWire);
-        }
+        spineWire = resolveSpineSpec(spine, 'spine', temps);
       } catch (error: unknown) {
         normalizeSweepError(error, 'Sweep wire construction failed');
       }
@@ -3166,12 +3279,83 @@ class OcctWasmBRepKernel implements BRepKernel {
       const sweepOpts: SweepFullOptions = {
         mode: toOcctSweepMode(options.mode),
         transitionMode: toOcctTransitionMode(options.transitionMode),
-        // Explicitly locked false per ADR 010 §5.3 & R5 §2.2 (true forces B-spline approx & volume loss).
-        curvilinearEquivalence: false,
+        // Explicitly default false per ADR 010 §5.3 & R5 §2.2 (true forces B-spline approx & volume loss).
+        curvilinearEquivalence: options.curvilinearEquivalence ?? false,
         tol3d: options.tol3dMm,
         boundTol: options.boundTolMm,
         tolAngular: options.tolAngularRad,
       };
+
+      if (hasTwist) {
+        const twistAngle = options.twistAngleRad!;
+        let helixWire: ShapeHandle;
+        try {
+          const spineEdges = this.#occt.getSubShapes(spineWire, 'edge');
+          temps.push(...spineEdges);
+          if (spineEdges.length === 0) {
+            throw new TopologyOperationError('INVALID_SOLID_OPERATION', 'Twist sweep spine contains no edges');
+          }
+          const firstEdge = spineEdges[0]!;
+          const lastEdge = spineEdges[spineEdges.length - 1]!;
+          for (const e of spineEdges) {
+            if (this.#occt.curveType(e) !== 'line') {
+              throw new RangeError('Twist sweep requires a linear spine');
+            }
+          }
+          const firstParams = this.#occt.curveParameters(firstEdge);
+          const lastParams = this.#occt.curveParameters(lastEdge);
+          const pStart = fromOcctVec3(
+            this.#occt.curvePointAtParam(
+              firstEdge,
+              this.#occt.shapeOrientation(firstEdge) === 'reversed' ? firstParams.last : firstParams.first,
+            ),
+          );
+          const pEnd = fromOcctVec3(
+            this.#occt.curvePointAtParam(
+              lastEdge,
+              this.#occt.shapeOrientation(lastEdge) === 'reversed' ? lastParams.first : lastParams.last,
+            ),
+          );
+          const delta = vecSub(pEnd, pStart);
+          const spineLen = vecNorm(delta);
+          if (!Number.isFinite(spineLen) || spineLen <= 1e-9) {
+            throw new TopologyOperationError('INVALID_SOLID_OPERATION', 'Twist sweep linear spine has zero length');
+          }
+          const unitAxis = vecScale(delta, 1 / spineLen);
+          const pitch = (2 * Math.PI * spineLen) / Math.abs(twistAngle);
+          const leftHanded = twistAngle < 0;
+          const helixRadius = Math.max(1.0, 0.25 * spineLen);
+          const margin = Math.min(0.05 * spineLen, 0.5);
+          const helixOrigin = vecSub(pStart, vecScale(unitAxis, margin));
+          helixWire = this.#occt.makeHelixWireHanded(
+            toOcctVec3(helixOrigin),
+            toOcctVec3(unitAxis),
+            pitch,
+            spineLen + 2 * margin,
+            helixRadius,
+            leftHanded,
+          );
+          temps.push(helixWire);
+        } catch (error: unknown) {
+          normalizeSweepError(error, 'Twist sweep helical guide construction failed');
+        }
+        sweepOpts.mode = SweepMode.Auxiliary;
+        sweepOpts.auxSpine = helixWire;
+        sweepOpts.guideContact = toOcctSweepContact(options.guideContact);
+        sweepOpts.curvilinearEquivalence = false;
+        // Per occt-wasm types.d.ts:336-339, tol3d <= 1e-6 achieves <= 1e-8 rel volume accuracy on twisted prisms.
+        sweepOpts.tol3d = Math.min(options.tol3dMm, 1e-6);
+      } else if (options.mode === 'auxiliary' && options.auxSpine !== undefined) {
+        let auxWire: ShapeHandle;
+        try {
+          auxWire = resolveSpineSpec(options.auxSpine, 'auxSpine', temps);
+        } catch (error: unknown) {
+          normalizeSweepError(error, 'Auxiliary guide wire construction failed');
+        }
+        sweepOpts.mode = SweepMode.Auxiliary;
+        sweepOpts.auxSpine = auxWire;
+        sweepOpts.guideContact = toOcctSweepContact(options.guideContact);
+      }
 
       if (options.mode === 'fixedUp' && options.up !== undefined) {
         sweepOpts.up = toOcctVec3(vecNormalize('sweep.up', options.up));
@@ -3206,21 +3390,41 @@ class OcctWasmBRepKernel implements BRepKernel {
         sweepOpts.lawEndFactor = options.law.endFactor;
       }
 
-      let evo: EvolutionData;
-      try {
-        evo = this.#occt.sweepWithHistory(
-          outerWire,
-          spineWire,
-          [],
-          EVOLUTION_HASH_UPPER_BOUND,
-          sweepOpts,
-        );
-      } catch (error: unknown) {
-        normalizeSweepError(error, 'Sweep operation failed');
-      }
+      const runSweepWire = (
+        wireHandle: ShapeHandle,
+      ): { readonly handle: ShapeHandle; readonly evolution: BRepEvolution } => {
+        try {
+          const evo = this.#occt.sweepWithHistory(
+            wireHandle,
+            spineWire,
+            [],
+            EVOLUTION_HASH_UPPER_BOUND,
+            sweepOpts,
+          );
+          temps.push(evo.result);
+          return { handle: evo.result, evolution: convertEvolutionData(evo) };
+        } catch (historyErr: unknown) {
+          if (sweepOpts.mode === SweepMode.Auxiliary) {
+            try {
+              const fallbackHandle = this.#occt.sweepFull(wireHandle, spineWire, sweepOpts);
+              temps.push(fallbackHandle);
+              return {
+                handle: fallbackHandle,
+                evolution: emptyEvolution(
+                  this.#occt.subShapeCount(fallbackHandle, 'face'),
+                  this.#occt.subShapeCount(fallbackHandle, 'edge'),
+                ),
+              };
+            } catch {
+              // Fall through and throw normalized original error.
+            }
+          }
+          normalizeSweepError(historyErr, 'Sweep operation failed');
+        }
+      };
 
-      let resultHandle = evo.result;
-      temps.push(resultHandle);
+      const outerSweep = runSweepWire(outerWire);
+      let resultHandle = outerSweep.handle;
 
       try {
         if (!this.#occt.isValid(resultHandle)) {
@@ -3245,7 +3449,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       }
 
       // If the profile has holes, sweep each hole wire along the same spine and subtract.
-      let evolution = convertEvolutionData(evo);
+      let evolution = outerSweep.evolution;
       if (profileRegion.holeLoops.length > 0) {
         const holeSolids: ShapeHandle[] = [];
         const outerSolid = resultHandle;
@@ -3260,15 +3464,8 @@ class OcctWasmBRepKernel implements BRepKernel {
               options.wireHealingToleranceMm,
               temps,
             );
-            const holeEvo = this.#occt.sweepWithHistory(
-              holeWire,
-              spineWire,
-              [],
-              EVOLUTION_HASH_UPPER_BOUND,
-              sweepOpts,
-            );
-            let holeHandle = holeEvo.result;
-            temps.push(holeHandle);
+            const holeSweep = runSweepWire(holeWire);
+            let holeHandle = holeSweep.handle;
             if (!this.#occt.isValid(holeHandle)) {
               const healedHole = this.#occt.healSolid(holeHandle, options.wireHealingToleranceMm);
               temps.push(healedHole);
@@ -3336,13 +3533,13 @@ class OcctWasmBRepKernel implements BRepKernel {
         };
         const remappedSpine: number[] = [];
         let c = 0;
-        while (c + 2 < evo.spineGeneratedIndexed.length) {
-          const sp = evo.spineGeneratedIndexed[c++]!;
-          const pp = evo.spineGeneratedIndexed[c++]!;
-          const cnt = evo.spineGeneratedIndexed[c++]!;
+        while (c + 2 < outerSweep.evolution.spineGeneratedIndexed.length) {
+          const sp = outerSweep.evolution.spineGeneratedIndexed[c++]!;
+          const pp = outerSweep.evolution.spineGeneratedIndexed[c++]!;
+          const cnt = outerSweep.evolution.spineGeneratedIndexed[c++]!;
           const mapped: number[] = [];
-          for (let k = 0; k < cnt && c < evo.spineGeneratedIndexed.length; k++) {
-            const orig = evo.spineGeneratedIndexed[c++]!;
+          for (let k = 0; k < cnt && c < outerSweep.evolution.spineGeneratedIndexed.length; k++) {
+            const orig = outerSweep.evolution.spineGeneratedIndexed[c++]!;
             const list = outerToCut.get(orig);
             if (list !== undefined) {
               mapped.push(...list);
@@ -3357,8 +3554,8 @@ class OcctWasmBRepKernel implements BRepKernel {
             this.#occt.subShapeCount(resultHandle, 'face'),
             this.#occt.subShapeCount(resultHandle, 'edge'),
           ),
-          firstShapeIndexed: mapFaces(evo.firstShapeIndexed),
-          lastShapeIndexed: mapFaces(evo.lastShapeIndexed),
+          firstShapeIndexed: mapFaces(outerSweep.evolution.firstShapeIndexed),
+          lastShapeIndexed: mapFaces(outerSweep.evolution.lastShapeIndexed),
           spineGeneratedIndexed: remappedSpine,
         };
       }
@@ -3368,6 +3565,1196 @@ class OcctWasmBRepKernel implements BRepKernel {
         shapeId: this.#registerHandle(finalHandle),
         evolution,
         profileEdgeEntityIds: edgeEntityIds,
+      };
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  draftFacesShape(
+    shapeId: ShapeId,
+    faceIndices: readonly number[],
+    angleRad: number | readonly number[],
+    pullDirection: Vec3,
+    neutralPlane: NeutralPlaneSpec,
+  ): ShapeWithEvolution {
+    const handle = this.#resolveHandle(shapeId);
+    if (faceIndices.length === 0) {
+      throw new RangeError('Draft requires at least one face index');
+    }
+    for (let i = 0; i < faceIndices.length; i++) {
+      const idx = faceIndices[i]!;
+      if (!Number.isInteger(idx) || idx < 0) {
+        throw new RangeError(
+          `Draft faceIndices[${String(i)}] must be a non-negative integer, received ${String(idx)}`,
+        );
+      }
+    }
+    const angles: number[] =
+      typeof angleRad === 'number'
+        ? faceIndices.map(() => angleRad)
+        : [...angleRad];
+    if (angles.length !== faceIndices.length) {
+      throw new RangeError(
+        `Draft per-face angles length (${String(angles.length)}) must match faceIndices length (${String(faceIndices.length)})`,
+      );
+    }
+    for (let i = 0; i < angles.length; i++) {
+      const a = angles[i]!;
+      if (!Number.isFinite(a) || Math.abs(a) <= 1e-9 || Math.abs(a) >= MAX_DRAFT_ANGLE_RAD) {
+        throw new RangeError(
+          `Draft angleRad[${String(i)}] must be non-zero finite within (-85 deg, +85 deg), received ${String(a)}`,
+        );
+      }
+    }
+    const unitPull = vecNormalize('pullDirection', pullDirection);
+    validateVec3('neutralPlane.origin', neutralPlane.origin);
+    const unitNeutralNormal = vecNormalize('neutralPlane.normal', neutralPlane.normal);
+
+    const occtNeutralPlane: OcctNeutralPlane = {
+      origin: toOcctVec3(neutralPlane.origin),
+      normal: toOcctVec3(unitNeutralNormal),
+    };
+
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const allRootFaces = this.#occt.getSubShapes(handle, 'face');
+      temps.push(...allRootFaces);
+
+      const requestedFaces: { readonly faceIndex: number; readonly rootFace: ShapeHandle; readonly angle: number }[] = [];
+      for (let i = 0; i < faceIndices.length; i++) {
+        const fi = faceIndices[i]!;
+        if (fi >= allRootFaces.length) {
+          throw new TopologyOperationError(
+            'MISSING_TOPOLOGY_REF',
+            `Draft faceIndex ${String(fi)} is out of bounds (${String(allRootFaces.length)} faces)`,
+          );
+        }
+        requestedFaces.push({ faceIndex: fi, rootFace: allRootFaces[fi]!, angle: angles[i]! });
+      }
+
+      const solids = this.#extractSolids(handle, temps);
+
+      const runDraftOnSolid = (
+        solid: ShapeHandle,
+        solidFaceHandles: ShapeHandle[],
+        solidAngles: number[],
+      ): { readonly result: ShapeHandle; readonly evo: BRepEvolution } => {
+        const inputFaceHashes = this.#occt.subShapeHashes(solid, 'face', EVOLUTION_HASH_UPPER_BOUND);
+        let evo: EvolutionData;
+        try {
+          evo = this.#occt.draftWithHistory(
+            solid,
+            solidFaceHandles,
+            solidAngles,
+            toOcctVec3(unitPull),
+            inputFaceHashes,
+            EVOLUTION_HASH_UPPER_BOUND,
+            occtNeutralPlane,
+          );
+        } catch (error: unknown) {
+          if (error instanceof OcctError) {
+            throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+          }
+          throw error;
+        }
+        const res = evo.result;
+        temps.push(res);
+        if (!this.#occt.isValid(res)) {
+          throw new TopologyOperationError(
+            'INVALID_SOLID_OPERATION',
+            'Draft operation produced an invalid or self-intersecting solid',
+          );
+        }
+        const vol = this.#occt.getVolume(res);
+        if (!Number.isFinite(vol) || vol <= 0) {
+          throw new TopologyOperationError(
+            'INVALID_SOLID_OPERATION',
+            'Draft operation produced an inverted or zero-volume solid',
+          );
+        }
+        const unmodified = this.#collectUnmodifiedFaces([solid], res, evo);
+        return { result: res, evo: convertEvolutionData(evo, unmodified) };
+      };
+
+      if (solids.length === 1) {
+        const solid = solids[0]!;
+        const solidFaceToRoot = this.#mapSubShapeIndices(solid, handle, 'face');
+        const solidEdgeToRoot = this.#mapSubShapeIndices(solid, handle, 'edge');
+        const solidFaces = this.#occt.getSubShapes(solid, 'face');
+        temps.push(...solidFaces);
+
+        const targetHandles: ShapeHandle[] = [];
+        const targetAngles: number[] = [];
+        for (const item of requestedFaces) {
+          const match =
+            solid === handle
+              ? item.rootFace
+              : solidFaces.find((sf) => this.#occt.isSame(sf, item.rootFace));
+          if (match !== undefined) {
+            targetHandles.push(match);
+            targetAngles.push(item.angle);
+          }
+        }
+        if (targetHandles.length === 0) {
+          throw new TopologyOperationError(
+            'MISSING_TOPOLOGY_REF',
+            'None of the draft faces belonged to the unwrapped solid',
+          );
+        }
+
+        const out = runDraftOnSolid(solid, targetHandles, targetAngles);
+        finalHandle = out.result;
+        const evolution: BRepEvolution =
+          solid === handle
+            ? out.evo
+            : {
+                ...out.evo,
+                modifiedIndexed: remapIndexedArray(out.evo.modifiedIndexed, [solidFaceToRoot], undefined, undefined),
+                generatedIndexed: remapIndexedArray(out.evo.generatedIndexed, [solidFaceToRoot], undefined, undefined),
+                deletedIndexed: remapDeletedPairs(out.evo.deletedIndexed, [solidFaceToRoot]),
+                edgeModifiedIndexed: remapIndexedArray(out.evo.edgeModifiedIndexed, [solidEdgeToRoot], undefined, undefined),
+                edgeGeneratedIndexed: remapIndexedArray(out.evo.edgeGeneratedIndexed, [solidEdgeToRoot], undefined, undefined),
+                edgeDeletedIndexed: remapDeletedPairs(out.evo.edgeDeletedIndexed, [solidEdgeToRoot]),
+                ...(out.evo.unmodifiedFaces !== undefined
+                  ? {
+                      unmodifiedFaces: out.evo.unmodifiedFaces.map(
+                        ([inIdx, fp, rp]) => [inIdx, solidFaceToRoot[fp] ?? fp, rp] as const,
+                      ),
+                    }
+                  : {}),
+              };
+        return {
+          shapeId: this.#registerHandle(finalHandle),
+          evolution,
+        };
+      }
+
+      const outputSolids: ShapeHandle[] = [];
+      const perSolidEvos: {
+        readonly solid: ShapeHandle;
+        readonly outputSolid: ShapeHandle;
+        readonly evo: BRepEvolution | null;
+        readonly faceToRoot: readonly number[];
+        readonly edgeToRoot: readonly number[];
+      }[] = [];
+
+      for (const solid of solids) {
+        const solidFaces = this.#occt.getSubShapes(solid, 'face');
+        temps.push(...solidFaces);
+        const faceToRoot = this.#mapSubShapeIndices(solid, handle, 'face');
+        const edgeToRoot = this.#mapSubShapeIndices(solid, handle, 'edge');
+
+        const targetHandles: ShapeHandle[] = [];
+        const targetAngles: number[] = [];
+        for (const item of requestedFaces) {
+          const match = solidFaces.find((sf) => this.#occt.isSame(sf, item.rootFace));
+          if (match !== undefined) {
+            targetHandles.push(match);
+            targetAngles.push(item.angle);
+          }
+        }
+        if (targetHandles.length === 0) {
+          outputSolids.push(solid);
+          perSolidEvos.push({ solid, outputSolid: solid, evo: null, faceToRoot, edgeToRoot });
+        } else {
+          const out = runDraftOnSolid(solid, targetHandles, targetAngles);
+          outputSolids.push(out.result);
+          perSolidEvos.push({
+            solid,
+            outputSolid: out.result,
+            evo: out.evo,
+            faceToRoot,
+            edgeToRoot,
+          });
+        }
+      }
+
+      const compound = this.#occt.makeCompound(outputSolids);
+      temps.push(compound);
+      const combinedEvo = this.#combineMultiSolidEvolutions(handle, compound, perSolidEvos);
+      finalHandle = compound;
+      return {
+        shapeId: this.#registerHandle(finalHandle),
+        evolution: combinedEvo,
+      };
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  draftPrismShape(profileShapeId: ShapeId, vector: Vec3, angleRad: number): ShapeId {
+    const handle = this.#resolveHandle(profileShapeId);
+    validateVec3('vector', vector);
+    if (vecNorm(vector) <= 1e-12) {
+      throw new RangeError('Draft prism vector must have non-zero length');
+    }
+    if (!Number.isFinite(angleRad) || Math.abs(angleRad) >= MAX_DRAFT_ANGLE_RAD) {
+      throw new RangeError(
+        `Draft prism angleRad must be finite within (-85 deg, +85 deg), received ${String(angleRad)}`,
+      );
+    }
+
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      let resultHandle: ShapeHandle;
+      try {
+        if (Math.abs(angleRad) <= 1e-12) {
+          resultHandle = this.#occt.extrude(handle, vector[0], vector[1], vector[2]);
+        } else {
+          resultHandle = this.#occt.draftPrism(
+            handle,
+            vector[0],
+            vector[1],
+            vector[2],
+            angleRad * RAD_TO_DEG,
+          );
+        }
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(resultHandle);
+
+      if (!this.#occt.isValid(resultHandle)) {
+        const healed = this.#occt.healSolid(resultHandle, 1e-4);
+        temps.push(healed);
+        resultHandle = healed;
+      }
+      if (this.#occt.getVolume(resultHandle) < 0) {
+        const fixed = this.#occt.fixFaceOrientations(resultHandle);
+        temps.push(fixed);
+        resultHandle = fixed;
+      }
+      if (!this.#occt.isValid(resultHandle) || this.#occt.getVolume(resultHandle) <= 0) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'Draft prism produced an invalid or self-intersecting solid',
+        );
+      }
+
+      finalHandle = resultHandle;
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  createThreadGrooveShape(origin: Vec3, axis: Vec3, params: ThreadGrooveParams): ShapeId {
+    this.#assertActive();
+    validateVec3('origin', origin);
+    const unitAxis = vecNormalize('axis', axis);
+    if (!Number.isFinite(params.pitchMm) || params.pitchMm <= 0) {
+      throw new RangeError(`Thread groove pitchMm must be positive finite, received ${String(params.pitchMm)}`);
+    }
+    if (!Number.isFinite(params.lengthMm) || params.lengthMm <= 0) {
+      throw new RangeError(`Thread groove lengthMm must be positive finite, received ${String(params.lengthMm)}`);
+    }
+    if (!Number.isFinite(params.coverRadiusMm) || params.coverRadiusMm <= 0) {
+      throw new RangeError(
+        `Thread groove coverRadiusMm must be positive finite, received ${String(params.coverRadiusMm)}`,
+      );
+    }
+    if (!Number.isFinite(params.rootRadiusMm) || params.rootRadiusMm <= 0) {
+      throw new RangeError(
+        `Thread groove rootRadiusMm must be positive finite, received ${String(params.rootRadiusMm)}`,
+      );
+    }
+    if (Math.abs(params.coverRadiusMm - params.rootRadiusMm) <= 1e-9) {
+      throw new RangeError('Thread groove coverRadiusMm and rootRadiusMm must differ');
+    }
+    if (
+      !Number.isFinite(params.coverHalfWidthMm) ||
+      params.coverHalfWidthMm <= 0 ||
+      params.coverHalfWidthMm >= 0.5 * params.pitchMm
+    ) {
+      throw new RangeError(
+        `Thread groove coverHalfWidthMm must lie in (0, pitchMm / 2), received ${String(params.coverHalfWidthMm)}`,
+      );
+    }
+    if (
+      !Number.isFinite(params.rootHalfWidthMm) ||
+      params.rootHalfWidthMm <= 0 ||
+      params.rootHalfWidthMm >= params.coverHalfWidthMm
+    ) {
+      throw new RangeError(
+        `Thread groove rootHalfWidthMm must lie in (0, coverHalfWidthMm), received ${String(params.rootHalfWidthMm)}`,
+      );
+    }
+    if (params.phaseMm !== undefined && !Number.isFinite(params.phaseMm)) {
+      throw new RangeError(`Thread groove phaseMm must be finite, received ${String(params.phaseMm)}`);
+    }
+
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      let grooveHandle: ShapeHandle;
+      try {
+        grooveHandle = this.#occt.threadGroove(toOcctVec3(origin), toOcctVec3(unitAxis), {
+          pitch: params.pitchMm,
+          length: params.lengthMm,
+          coverRadius: params.coverRadiusMm,
+          rootRadius: params.rootRadiusMm,
+          coverHalfWidth: params.coverHalfWidthMm,
+          rootHalfWidth: params.rootHalfWidthMm,
+          ...(params.phaseMm !== undefined ? { phase: params.phaseMm } : {}),
+        });
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(grooveHandle);
+
+      if (params.leftHanded === true) {
+        const ref: Vec3 = Math.abs(unitAxis[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+        const mirrorNormal = vecNormalize('thread.mirrorNormal', vecCross(unitAxis, ref));
+        const mirrored = this.#occt.mirror(grooveHandle, toOcctVec3(origin), toOcctVec3(mirrorNormal));
+        temps.push(mirrored);
+        grooveHandle = mirrored;
+        if (!this.#occt.isValid(grooveHandle) || this.#occt.getVolume(grooveHandle) <= 0) {
+          const fixed = this.#occt.fixFaceOrientations(grooveHandle);
+          temps.push(fixed);
+          grooveHandle = fixed;
+        }
+      }
+
+      if (!this.#occt.isValid(grooveHandle) || this.#occt.getVolume(grooveHandle) <= 0) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'Thread groove generation produced an invalid or degenerate solid',
+        );
+      }
+
+      finalHandle = grooveHandle;
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  createHelixWireShape(
+    origin: Vec3,
+    axis: Vec3,
+    pitchMm: number,
+    heightMm: number,
+    radiusMm: number,
+    leftHanded = false,
+  ): ShapeId {
+    this.#assertActive();
+    validateVec3('origin', origin);
+    const unitAxis = vecNormalize('axis', axis);
+    if (!Number.isFinite(pitchMm) || pitchMm <= 0) {
+      throw new RangeError(`Helix pitchMm must be positive finite, received ${String(pitchMm)}`);
+    }
+    if (!Number.isFinite(heightMm) || heightMm <= 0) {
+      throw new RangeError(`Helix heightMm must be positive finite, received ${String(heightMm)}`);
+    }
+    if (!Number.isFinite(radiusMm) || radiusMm <= 0) {
+      throw new RangeError(`Helix radiusMm must be positive finite, received ${String(radiusMm)}`);
+    }
+
+    try {
+      const handle = this.#occt.makeHelixWireHanded(
+        toOcctVec3(origin),
+        toOcctVec3(unitAxis),
+        pitchMm,
+        heightMm,
+        radiusMm,
+        leftHanded,
+      );
+      return this.#registerHandle(handle);
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    }
+  }
+
+  createBSplineWireShape(points: readonly Vec3[], periodic = false): ShapeId {
+    this.#assertActive();
+    if (points.length < 2) {
+      throw new RangeError(`B-spline wire requires at least 2 points, received ${String(points.length)}`);
+    }
+    for (let i = 0; i < points.length; i++) {
+      validateVec3(`points[${String(i)}]`, points[i]!);
+    }
+
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const edge = this.#occt.interpolatePoints(points.map(toOcctVec3), periodic);
+      temps.push(edge);
+      const wire = this.#occt.makeWire([edge]);
+      temps.push(wire);
+      finalHandle = wire;
+      return this.#registerHandle(finalHandle);
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  #extractWiresFromOffsetResult(offsetShape: ShapeHandle, temps: ShapeHandle[]): readonly ShapeHandle[] {
+    if (this.#occt.isWire(offsetShape)) {
+      return [offsetShape];
+    }
+    const wires = this.#occt.getSubShapes(offsetShape, 'wire');
+    temps.push(...wires);
+    if (wires.length === 0) {
+      throw new TopologyOperationError(
+        'INVALID_SOLID_OPERATION',
+        '2D wire offset collapsed or produced no closed wires',
+      );
+    }
+    return wires;
+  }
+
+  offsetProfileFace2D(
+    frame: SketchPlaneFrame,
+    region: SketchProfileRegion,
+    offsetMm: number,
+    joinType: Offset2DJoinType,
+    toleranceMm: number,
+  ): ShapeId {
+    this.#assertActive();
+    validateVec3('frame.origin', frame.origin);
+    validateVec3('frame.xAxis', frame.xAxis);
+    validateVec3('frame.yAxis', frame.yAxis);
+    validateVec3('frame.normal', frame.normal);
+    if (!Number.isFinite(offsetMm)) {
+      throw new RangeError(`offsetProfileFace2D offsetMm must be finite, received ${String(offsetMm)}`);
+    }
+    if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) {
+      throw new RangeError(
+        `offsetProfileFace2D toleranceMm must be positive finite, received ${String(toleranceMm)}`,
+      );
+    }
+
+    if (Math.abs(offsetMm) <= 1e-12) {
+      return this.createPlanarFaceFromProfile(frame, region, toleranceMm);
+    }
+
+    const occtJoin = joinType === 'intersection' ? JoinType.Intersection : JoinType.Arc;
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      // Build wire in canonical XY plane so OCCT BRepOffsetAPI_MakeOffset operates cleanly
+      // regardless of arbitrary 3D sketch plane orientation, then rigidly transform onto `frame`.
+      const xyWire = this.#buildWireFromLoop(region.outerLoop, XY_SKETCH_FRAME, toleranceMm, temps);
+      let offsetRaw: ShapeHandle;
+      try {
+        offsetRaw = this.#occt.offsetWire2D(xyWire, offsetMm, occtJoin);
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(offsetRaw);
+
+      const wires = this.#extractWiresFromOffsetResult(offsetRaw, temps);
+      // Select largest-area valid planar face from offset wire(s).
+      let bestFace: ShapeHandle | undefined;
+      let bestArea = -1;
+      for (const w of wires) {
+        const healed = this.#occt.healWire(w, toleranceMm);
+        temps.push(healed);
+        const face = this.#occt.makeFace(healed);
+        temps.push(face);
+        const area = this.#occt.getSurfaceArea(face);
+        if (Number.isFinite(area) && area > bestArea) {
+          bestArea = area;
+          bestFace = face;
+        }
+      }
+      if (bestFace === undefined || bestArea <= 1e-12) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          '2D profile wire offset collapsed to zero area',
+        );
+      }
+
+      const placed = this.#occt.transform(bestFace, frameToWorldMatrix12(frame));
+      temps.push(placed);
+      if (!this.#occt.isValid(placed)) {
+        const healedFace = this.#occt.healFace(placed, toleranceMm);
+        temps.push(healedFace);
+        finalHandle = healedFace;
+      } else {
+        finalHandle = placed;
+      }
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  createThinProfileFace2D(
+    frame: SketchPlaneFrame,
+    region: SketchProfileRegion,
+    wallThicknessMm: number,
+    side: ThinWallSide,
+    joinType: Offset2DJoinType,
+    toleranceMm: number,
+  ): ShapeId {
+    this.#assertActive();
+    validateVec3('frame.origin', frame.origin);
+    validateVec3('frame.xAxis', frame.xAxis);
+    validateVec3('frame.yAxis', frame.yAxis);
+    validateVec3('frame.normal', frame.normal);
+    if (!Number.isFinite(wallThicknessMm) || wallThicknessMm <= 0) {
+      throw new RangeError(
+        `Thin profile wallThicknessMm must be positive finite, received ${String(wallThicknessMm)}`,
+      );
+    }
+    if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) {
+      throw new RangeError(
+        `Thin profile toleranceMm must be positive finite, received ${String(toleranceMm)}`,
+      );
+    }
+
+    const occtJoin = joinType === 'intersection' ? JoinType.Intersection : JoinType.Arc;
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const baseXyWire = this.#buildWireFromLoop(region.outerLoop, XY_SKETCH_FRAME, toleranceMm, temps);
+
+      const buildOffsetWire = (deltaMm: number): ShapeHandle => {
+        if (Math.abs(deltaMm) <= 1e-12) {
+          return baseXyWire;
+        }
+        let raw: ShapeHandle;
+        try {
+          raw = this.#occt.offsetWire2D(baseXyWire, deltaMm, occtJoin);
+        } catch (error: unknown) {
+          if (error instanceof OcctError) {
+            throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+          }
+          throw error;
+        }
+        temps.push(raw);
+        const wires = this.#extractWiresFromOffsetResult(raw, temps);
+        let bestWire: ShapeHandle | undefined;
+        let bestArea = -1;
+        for (const w of wires) {
+          const healed = this.#occt.healWire(w, toleranceMm);
+          temps.push(healed);
+          const f = this.#occt.makeFace(healed);
+          temps.push(f);
+          const a = this.#occt.getSurfaceArea(f);
+          if (Number.isFinite(a) && a > bestArea) {
+            bestArea = a;
+            bestWire = healed;
+          }
+        }
+        if (bestWire === undefined || bestArea <= 1e-12) {
+          throw new TopologyOperationError(
+            'INVALID_SOLID_OPERATION',
+            `Thin profile offset (${String(deltaMm)} mm) collapsed to zero area`,
+          );
+        }
+        return bestWire;
+      };
+
+      let outerDelta = 0;
+      let innerDelta = 0;
+      if (side === 'outward') {
+        outerDelta = wallThicknessMm;
+        innerDelta = 0;
+      } else if (side === 'inward') {
+        outerDelta = 0;
+        innerDelta = -wallThicknessMm;
+      } else {
+        outerDelta = 0.5 * wallThicknessMm;
+        innerDelta = -0.5 * wallThicknessMm;
+      }
+
+      const outerWire = buildOffsetWire(outerDelta);
+      const innerWire = buildOffsetWire(innerDelta);
+
+      const outerFace = this.#occt.makeFace(outerWire);
+      temps.push(outerFace);
+      const outerArea = this.#occt.getSurfaceArea(outerFace);
+
+      // Ensure inner hole wire has opposite orientation to outer face boundary for addHolesInFace.
+      const reversedInner = this.#occt.reverseShape(innerWire);
+      temps.push(reversedInner);
+
+      let annularXyFace: ShapeHandle;
+      try {
+        annularXyFace = this.#occt.addHolesInFace(outerFace, [reversedInner]);
+      } catch {
+        annularXyFace = this.#occt.addHolesInFace(outerFace, [innerWire]);
+      }
+      temps.push(annularXyFace);
+
+      let annularArea = this.#occt.getSurfaceArea(annularXyFace);
+      if (!Number.isFinite(annularArea) || annularArea <= 1e-12 || annularArea >= outerArea - 1e-9) {
+        // Retry with opposite inner wire orientation if hole did not subtract properly.
+        const altAnnular = this.#occt.addHolesInFace(outerFace, [innerWire]);
+        temps.push(altAnnular);
+        const altArea = this.#occt.getSurfaceArea(altAnnular);
+        if (Number.isFinite(altArea) && altArea > 1e-12 && altArea < outerArea - 1e-9) {
+          annularXyFace = altAnnular;
+          annularArea = altArea;
+        }
+      }
+      if (!Number.isFinite(annularArea) || annularArea <= 1e-12 || annularArea >= outerArea - 1e-9) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'Thin profile annular face construction failed (wall thickness may exceed profile interior)',
+        );
+      }
+
+      const placed = this.#occt.transform(annularXyFace, frameToWorldMatrix12(frame));
+      temps.push(placed);
+      if (!this.#occt.isValid(placed)) {
+        const healed = this.#occt.healFace(placed, toleranceMm);
+        temps.push(healed);
+        finalHandle = healed;
+      } else {
+        finalHandle = placed;
+      }
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  createOpenChainOffsetFace2D(
+    frame: SketchPlaneFrame,
+    points2D: readonly Vec2[],
+    thicknessMm: number,
+    side: RibSideMode,
+    joinType: Offset2DJoinType,
+    toleranceMm: number,
+  ): ShapeId {
+    this.#assertActive();
+    validateVec3('frame.origin', frame.origin);
+    validateVec3('frame.xAxis', frame.xAxis);
+    validateVec3('frame.yAxis', frame.yAxis);
+    validateVec3('frame.normal', frame.normal);
+    if (points2D.length < 2) {
+      throw new RangeError(
+        `Open chain offset requires at least 2 points, received ${String(points2D.length)}`,
+      );
+    }
+    for (let i = 0; i < points2D.length; i++) {
+      const p = points2D[i]!;
+      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) {
+        throw new RangeError(`Open chain point[${String(i)}] must contain finite coordinates`);
+      }
+    }
+    if (!Number.isFinite(thicknessMm) || thicknessMm <= 0) {
+      throw new RangeError(
+        `Open chain offset thicknessMm must be positive finite, received ${String(thicknessMm)}`,
+      );
+    }
+    if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) {
+      throw new RangeError(
+        `Open chain offset toleranceMm must be positive finite, received ${String(toleranceMm)}`,
+      );
+    }
+
+    const leftOffset = side === 'left' ? thicknessMm : side === 'both' ? 0.5 * thicknessMm : 0;
+    const rightOffset = side === 'right' ? -thicknessMm : side === 'both' ? -0.5 * thicknessMm : 0;
+
+    interface Seg2D {
+      readonly p0: Vec2;
+      readonly p1: Vec2;
+      readonly tx: number;
+      readonly ty: number;
+      readonly nx: number;
+      readonly ny: number;
+    }
+
+    const segs: Seg2D[] = [];
+    for (let i = 0; i < points2D.length - 1; i++) {
+      const p0 = points2D[i]!;
+      const p1 = points2D[i + 1]!;
+      const dx = p1[0] - p0[0];
+      const dy = p1[1] - p0[1];
+      const len = Math.hypot(dx, dy);
+      if (len <= 1e-9) {
+        throw new RangeError(`Open chain segment ${String(i)} has zero length`);
+      }
+      const tx = dx / len;
+      const ty = dy / len;
+      segs.push({ p0, p1, tx, ty, nx: -ty, ny: tx });
+    }
+
+    const intersectOffsetLines = (
+      a0: Vec2,
+      atx: number,
+      aty: number,
+      b0: Vec2,
+      btx: number,
+      bty: number,
+      fallback: Vec2,
+    ): Vec2 => {
+      const denom = atx * bty - aty * btx;
+      if (Math.abs(denom) <= 1e-9) {
+        return fallback;
+      }
+      const rx = b0[0] - a0[0];
+      const ry = b0[1] - a0[1];
+      const t = (rx * bty - ry * btx) / denom;
+      return [a0[0] + t * atx, a0[1] + t * aty];
+    };
+
+    const buildOffsetChain = (signedDist: number): readonly Vec2[] => {
+      const pts: Vec2[] = [];
+      const first = segs[0]!;
+      pts.push([first.p0[0] + signedDist * first.nx, first.p0[1] + signedDist * first.ny]);
+
+      for (let i = 0; i < segs.length - 1; i++) {
+        const sA = segs[i]!;
+        const sB = segs[i + 1]!;
+        const aEnd: Vec2 = [sA.p1[0] + signedDist * sA.nx, sA.p1[1] + signedDist * sA.ny];
+        const bStart: Vec2 = [sB.p0[0] + signedDist * sB.nx, sB.p0[1] + signedDist * sB.ny];
+        if (Math.abs(signedDist) <= 1e-12) {
+          pts.push(sA.p1);
+          continue;
+        }
+        const cross = sA.tx * sB.ty - sA.ty * sB.tx;
+        const isOuterCorner = cross * signedDist < -1e-9;
+        if (joinType === 'arc' && isOuterCorner) {
+          // Sample arc corner smoothly around vertex sA.p1
+          const ang0 = Math.atan2(aEnd[1] - sA.p1[1], aEnd[0] - sA.p1[0]);
+          const ang1 = Math.atan2(bStart[1] - sA.p1[1], bStart[0] - sA.p1[0]);
+          let delta = ang1 - ang0;
+          while (delta > Math.PI) delta -= 2 * Math.PI;
+          while (delta < -Math.PI) delta += 2 * Math.PI;
+          const r = Math.abs(signedDist);
+          const steps = Math.max(4, Math.ceil(Math.abs(delta) / (Math.PI / 8)));
+          for (let k = 0; k <= steps; k++) {
+            const ang = ang0 + (delta * k) / steps;
+            pts.push([sA.p1[0] + r * Math.cos(ang), sA.p1[1] + r * Math.sin(ang)]);
+          }
+        } else {
+          const miter = intersectOffsetLines(aEnd, sA.tx, sA.ty, bStart, sB.tx, sB.ty, aEnd);
+          pts.push(miter);
+        }
+      }
+
+      const last = segs[segs.length - 1]!;
+      pts.push([last.p1[0] + signedDist * last.nx, last.p1[1] + signedDist * last.ny]);
+      return pts;
+    };
+
+    // Construct CCW boundary: rightChain forward, then leftChain backward.
+    const rightChain = buildOffsetChain(rightOffset);
+    const leftChain = buildOffsetChain(leftOffset);
+    const loopPts: Vec2[] = [...rightChain, ...[...leftChain].reverse()];
+
+    // Deduplicate consecutive near-coincident points.
+    const cleanPts: Vec2[] = [];
+    for (const pt of loopPts) {
+      const prev = cleanPts[cleanPts.length - 1];
+      if (prev === undefined || Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) > 1e-9) {
+        cleanPts.push(pt);
+      }
+    }
+    if (
+      cleanPts.length >= 2 &&
+      Math.hypot(
+        cleanPts[0]![0] - cleanPts[cleanPts.length - 1]![0],
+        cleanPts[0]![1] - cleanPts[cleanPts.length - 1]![1],
+      ) <= 1e-9
+    ) {
+      cleanPts.pop();
+    }
+    if (cleanPts.length < 3) {
+      throw new TopologyOperationError(
+        'INVALID_SOLID_OPERATION',
+        'Open chain offset produced a degenerate polygon with fewer than 3 vertices',
+      );
+    }
+
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const edges: ShapeHandle[] = [];
+      for (let i = 0; i < cleanPts.length; i++) {
+        const a = cleanPts[i]!;
+        const b = cleanPts[(i + 1) % cleanPts.length]!;
+        const e = this.#occt.makeLineEdge(
+          { x: a[0], y: a[1], z: 0 },
+          { x: b[0], y: b[1], z: 0 },
+        );
+        temps.push(e);
+        edges.push(e);
+      }
+      const rawWire = this.#occt.makeWire(edges);
+      temps.push(rawWire);
+      const healedWire = this.#occt.healWire(rawWire, toleranceMm);
+      temps.push(healedWire);
+      const xyFace = this.#occt.makeFace(healedWire);
+      temps.push(xyFace);
+
+      const placed = this.#occt.transform(xyFace, frameToWorldMatrix12(frame));
+      temps.push(placed);
+      if (!this.#occt.isValid(placed) || this.#occt.getSurfaceArea(placed) <= 1e-12) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'Open chain offset produced an invalid or zero-area planar face',
+        );
+      }
+      finalHandle = placed;
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  #sortAndRegisterSolidFragments(
+    candidateHandles: readonly ShapeHandle[],
+    temps: ShapeHandle[],
+  ): readonly ShapeId[] {
+    const validFragments: { readonly handle: ShapeHandle; readonly centroid: Vec3 }[] = [];
+    for (let raw of candidateHandles) {
+      if (!this.#occt.isValid(raw)) {
+        const healed = this.#occt.healSolid(raw, 1e-4);
+        temps.push(healed);
+        raw = healed;
+      }
+      const vol = this.#occt.getVolume(raw);
+      if (!Number.isFinite(vol) || Math.abs(vol) <= 1e-12) {
+        continue;
+      }
+      if (vol < 0) {
+        const fixed = this.#occt.fixFaceOrientations(raw);
+        temps.push(fixed);
+        raw = fixed;
+      }
+      if (!this.#occt.isValid(raw) || this.#occt.getVolume(raw) <= 1e-12) {
+        continue;
+      }
+      const com = fromOcctVec3(this.#occt.getCenterOfMass(raw));
+      validFragments.push({ handle: raw, centroid: com });
+    }
+
+    validFragments.sort((a, b) => compareVec3Lex(a.centroid, b.centroid));
+
+    const keptSet = new Set<ShapeHandle>(validFragments.map((f) => f.handle));
+    const resultIds: ShapeId[] = [];
+    for (const frag of validFragments) {
+      // Remove from temps so finally block does not release returned handles.
+      const idx = temps.indexOf(frag.handle);
+      if (idx !== -1) {
+        temps.splice(idx, 1);
+      }
+      resultIds.push(this.#registerHandle(frag.handle));
+    }
+    void keptSet;
+    return resultIds;
+  }
+
+  splitShapeWithPlane(
+    shapeId: ShapeId,
+    planeOrigin: Vec3,
+    planeNormal: Vec3,
+  ): readonly ShapeId[] {
+    const handle = this.#resolveHandle(shapeId);
+    validateVec3('planeOrigin', planeOrigin);
+    const unitNormal = vecNormalize('planeNormal', planeNormal);
+
+    const temps: ShapeHandle[] = [];
+    try {
+      const hsPos = this.#occt.halfSpace(toOcctVec3(planeOrigin), toOcctVec3(unitNormal));
+      temps.push(hsPos);
+      const hsNeg = this.#occt.halfSpace(
+        toOcctVec3(planeOrigin),
+        toOcctVec3(vecNegate(unitNormal)),
+      );
+      temps.push(hsNeg);
+
+      const candidates: ShapeHandle[] = [];
+      const collectFromHalfCut = (cutter: ShapeHandle): void => {
+        try {
+          const cutRes = this.#occt.cut(handle, cutter);
+          temps.push(cutRes);
+          if (this.#occt.isSolid(cutRes)) {
+            candidates.push(cutRes);
+          } else {
+            const solids = this.#occt.getSubShapes(cutRes, 'solid');
+            temps.push(...solids);
+            candidates.push(...solids);
+          }
+        } catch (error: unknown) {
+          if (!(error instanceof OcctError)) {
+            throw error;
+          }
+          // Non-intersecting half-space cut can throw empty result; handled below if both sides empty.
+        }
+      };
+
+      // Cutting hsNeg leaves the positive side; cutting hsPos leaves the negative side.
+      collectFromHalfCut(hsNeg);
+      collectFromHalfCut(hsPos);
+
+      const registered = this.#sortAndRegisterSolidFragments(candidates, temps);
+      if (registered.length === 0) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'Plane split produced zero valid solid fragments',
+        );
+      }
+      return registered;
+    } finally {
+      this.#releaseHandles(temps);
+    }
+  }
+
+  splitShapeWithTools(shapeId: ShapeId, toolShapeIds: readonly ShapeId[]): readonly ShapeId[] {
+    const handle = this.#resolveHandle(shapeId);
+    if (toolShapeIds.length === 0) {
+      throw new RangeError('splitShapeWithTools requires at least one tool shape');
+    }
+    const toolHandles = toolShapeIds.map((id) => this.#resolveHandle(id));
+
+    const temps: ShapeHandle[] = [];
+    try {
+      let splitResult: ShapeHandle;
+      try {
+        splitResult = this.#occt.split(handle, toolHandles);
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(splitResult);
+
+      const candidates: ShapeHandle[] = [];
+      if (this.#occt.isSolid(splitResult)) {
+        candidates.push(splitResult);
+      } else {
+        const solids = this.#occt.getSubShapes(splitResult, 'solid');
+        temps.push(...solids);
+        candidates.push(...solids);
+      }
+
+      const registered = this.#sortAndRegisterSolidFragments(candidates, temps);
+      if (registered.length === 0) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'Tool split produced zero valid solid fragments',
+        );
+      }
+      return registered;
+    } finally {
+      this.#releaseHandles(temps);
+    }
+  }
+
+  unwrapSolids(shapeId: ShapeId): readonly ShapeId[] {
+    const handle = this.#resolveHandle(shapeId);
+    const temps: ShapeHandle[] = [];
+    try {
+      const candidates: ShapeHandle[] = [];
+      if (this.#occt.isSolid(handle)) {
+        const copied = this.#occt.copy(handle);
+        temps.push(copied);
+        candidates.push(copied);
+      } else {
+        const solids = this.#occt.getSubShapes(handle, 'solid');
+        temps.push(...solids);
+        candidates.push(...solids);
+      }
+      return this.#sortAndRegisterSolidFragments(candidates, temps);
+    } finally {
+      this.#releaseHandles(temps);
+    }
+  }
+
+  extractFaceShape(shapeId: ShapeId, faceIndex: number): ShapeId {
+    const handle = this.#resolveHandle(shapeId);
+    if (!Number.isInteger(faceIndex) || faceIndex < 0) {
+      throw new RangeError(
+        `extractFaceShape faceIndex must be a non-negative integer, received ${String(faceIndex)}`,
+      );
+    }
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const faces = this.#occt.getSubShapes(handle, 'face');
+      temps.push(...faces);
+      if (faceIndex >= faces.length) {
+        throw new TopologyOperationError(
+          'MISSING_TOPOLOGY_REF',
+          `Face index ${String(faceIndex)} is out of bounds (${String(faces.length)} faces)`,
+        );
+      }
+      finalHandle = faces[faceIndex]!;
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  offsetFaceShape(faceShapeId: ShapeId, offsetMm: number, toleranceMm: number): ShapeId {
+    const handle = this.#resolveHandle(faceShapeId);
+    if (!Number.isFinite(offsetMm)) {
+      throw new RangeError(`offsetFaceShape offsetMm must be finite, received ${String(offsetMm)}`);
+    }
+    if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) {
+      throw new RangeError(
+        `offsetFaceShape toleranceMm must be positive finite, received ${String(toleranceMm)}`,
+      );
+    }
+
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      if (Math.abs(offsetMm) <= 1e-12) {
+        finalHandle = this.#occt.copy(handle);
+        temps.push(finalHandle);
+        return this.#registerHandle(finalHandle);
+      }
+      if (this.#occt.isFace(handle) && this.#occt.surfaceType(handle) === 'plane') {
+        const data = this.#occt.surfaceData(handle);
+        if (data.kind === 'plane') {
+          let normal = vecNormalize('offsetFace.normal', fromOcctVec3(data.normal));
+          if (this.#occt.shapeOrientation(handle) === 'reversed') {
+            normal = vecNegate(normal);
+          }
+          const delta = vecScale(normal, offsetMm);
+          finalHandle = this.#occt.translate(handle, delta[0], delta[1], delta[2]);
+          temps.push(finalHandle);
+          return this.#registerHandle(finalHandle);
+        }
+      }
+      try {
+        finalHandle = this.#occt.offset(handle, offsetMm, toleranceMm, JoinType.Arc);
+        temps.push(finalHandle);
+        return this.#registerHandle(finalHandle);
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  scaleShape(shapeId: ShapeId, center: Vec3, factor: number): ShapeWithEvolution {
+    const handle = this.#resolveHandle(shapeId);
+    validateVec3('center', center);
+    if (!Number.isFinite(factor) || factor <= 0) {
+      throw new RangeError(`Scale factor must be a positive finite number, received ${String(factor)}`);
+    }
+    const inputFaceHashes = this.#occt.subShapeHashes(handle, 'face', EVOLUTION_HASH_UPPER_BOUND);
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      let evo: EvolutionData;
+      try {
+        evo = this.#occt.scaleWithHistory(
+          handle,
+          toOcctVec3(center),
+          factor,
+          inputFaceHashes,
+          EVOLUTION_HASH_UPPER_BOUND,
+        );
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      let resultHandle = evo.result;
+      temps.push(resultHandle);
+      if (!this.#occt.isValid(resultHandle) || this.#occt.getVolume(resultHandle) <= 0) {
+        const fixed = this.#occt.fixFaceOrientations(resultHandle);
+        temps.push(fixed);
+        resultHandle = fixed;
+      }
+      if (!this.#occt.isValid(resultHandle) || this.#occt.getVolume(resultHandle) <= 0) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'Scale operation produced an invalid or degenerate solid',
+        );
+      }
+      const unmodified = this.#collectUnmodifiedFaces([handle], resultHandle, evo);
+      finalHandle = resultHandle;
+      return {
+        shapeId: this.#registerHandle(finalHandle),
+        evolution: convertEvolutionData(evo, unmodified),
+      };
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  transformShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeWithEvolution {
+    const handle = this.#resolveHandle(shapeId);
+    if (matrix3x4.length !== 12) {
+      throw new RangeError(`Transform matrix3x4 must have 12 elements, received ${String(matrix3x4.length)}`);
+    }
+    for (let i = 0; i < 12; i++) {
+      if (!Number.isFinite(matrix3x4[i])) {
+        throw new RangeError(
+          `Transform matrix3x4[${String(i)}] must be finite, received ${String(matrix3x4[i])}`,
+        );
+      }
+    }
+    const det = matrix3x4LinearDet(matrix3x4);
+    if (!Number.isFinite(det) || Math.abs(det) <= 1e-12) {
+      throw new RangeError(
+        `Transform matrix3x4 linear submatrix is singular (det=${String(det)})`,
+      );
+    }
+
+    const inputFaceHashes = this.#occt.subShapeHashes(handle, 'face', EVOLUTION_HASH_UPPER_BOUND);
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      let evo: EvolutionData;
+      try {
+        evo = this.#occt.transformWithHistory(
+          handle,
+          [...matrix3x4],
+          inputFaceHashes,
+          EVOLUTION_HASH_UPPER_BOUND,
+        );
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      let resultHandle = evo.result;
+      temps.push(resultHandle);
+      if (det < 0 || !this.#occt.isValid(resultHandle) || this.#occt.getVolume(resultHandle) <= 0) {
+        const fixed = this.#occt.fixFaceOrientations(resultHandle);
+        temps.push(fixed);
+        resultHandle = fixed;
+      }
+      if (!this.#occt.isValid(resultHandle) || this.#occt.getVolume(resultHandle) <= 0) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'Transform operation produced an invalid or degenerate solid',
+        );
+      }
+      const unmodified = this.#collectUnmodifiedFaces([handle], resultHandle, evo);
+      finalHandle = resultHandle;
+      return {
+        shapeId: this.#registerHandle(finalHandle),
+        evolution: convertEvolutionData(evo, unmodified),
       };
     } finally {
       this.#releaseHandles(temps, finalHandle);

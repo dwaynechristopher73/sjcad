@@ -3,6 +3,7 @@ import type {
   SketchEntity,
   SketchEntityId,
   SketchPlaneFrame,
+  Vec2,
 } from '../sketch/sketch-schema.js';
 import type { SketchProfileRegion } from '../sketch/profile-extractor.js';
 import type {
@@ -315,7 +316,10 @@ export interface LoftOptions {
 }
 
 /** Profile orientation mode for path Sweeps (defaults to `'fixed'` corrected Frenet per ADR 010 §5). */
-export type SweepModeKind = 'fixed' | 'frenet' | 'fixedUp' | 'parallel';
+export type SweepModeKind = 'fixed' | 'frenet' | 'fixedUp' | 'parallel' | 'auxiliary';
+
+/** How a swept section relates to an auxiliary guide spine (BRepFill_TypeOfContact). */
+export type SweepGuideContactKind = 'none' | 'contact' | 'contactOnBorder';
 
 /** Corner transition mode at spine vertices for path Sweeps. */
 export type SweepTransitionKind = 'transformed' | 'rightCorner' | 'roundCorner';
@@ -326,7 +330,7 @@ export type SweepLawSpec =
   | { readonly kind: 'linear'; readonly endFactor: number }
   | { readonly kind: 'sCurve'; readonly endFactor: number };
 
-/** Spine path specification for path Sweeps (either 2D sketch curves or resolved solid edges). */
+/** Spine path specification for path Sweeps (2D sketch curves, resolved solid edges, or wire handle). */
 export type SweepSpineSpec =
   | {
       readonly kind: 'sketchEntities';
@@ -338,12 +342,25 @@ export type SweepSpineSpec =
       readonly kind: 'solidEdges';
       readonly sourceShapeId: ShapeId;
       readonly edgeIndices: readonly number[];
+    }
+  | {
+      readonly kind: 'wireShape';
+      readonly wireShapeId: ShapeId;
     };
 
 /** Full tolerance-plumbed options for path Sweeps (R5 §2.3, ADR 010 §5). */
 export interface SweepOptions {
   readonly mode: SweepModeKind;
   readonly up?: Vec3 | undefined;
+  readonly auxSpine?: SweepSpineSpec | undefined;
+  readonly guideContact?: SweepGuideContactKind | undefined;
+  /**
+   * Match spine and auxiliary guide by curvilinear abscissa rather than section plane intersection.
+   * Defaults strictly to `false` per ADR 010 §5.3.
+   */
+  readonly curvilinearEquivalence?: boolean | undefined;
+  /** Optional twist angle in canonical radians along a linear spine (synthesizes helical auxiliary guide). */
+  readonly twistAngleRad?: number | undefined;
   readonly transitionMode: SweepTransitionKind;
   readonly withContact?: boolean | undefined;
   readonly withCorrection?: boolean | undefined;
@@ -359,6 +376,33 @@ export interface SweepOptions {
 export interface SweepShapeResult extends ShapeWithEvolution {
   readonly profileEdgeEntityIds: readonly string[];
 }
+
+/** Neutral plane definition about which drafted faces pivot (preserving their section in this plane). */
+export interface NeutralPlaneSpec {
+  readonly origin: Vec3;
+  readonly normal: Vec3;
+}
+
+/** Trapezoidal helical thread groove specification in canonical millimeters. */
+export interface ThreadGrooveParams {
+  readonly pitchMm: number;
+  readonly lengthMm: number;
+  readonly coverRadiusMm: number;
+  readonly rootRadiusMm: number;
+  readonly coverHalfWidthMm: number;
+  readonly rootHalfWidthMm: number;
+  readonly phaseMm?: number | undefined;
+  readonly leftHanded?: boolean | undefined;
+}
+
+/** Corner join strategy for 2D planar wire offsets (`offsetWire2D`). */
+export type Offset2DJoinType = 'arc' | 'intersection';
+
+/** Wall placement side for thin-walled annular planar faces. */
+export type ThinWallSide = 'inward' | 'outward' | 'midplane';
+
+/** Thickness placement side for open-chain 2D rib profiles. */
+export type RibSideMode = 'left' | 'right' | 'both';
 
 /** Headless B-Rep geometry kernel port owned by SJ Cad. */
 export interface BRepKernel {
@@ -460,6 +504,58 @@ export interface BRepKernel {
     spine: SweepSpineSpec,
     options: SweepOptions,
   ): SweepShapeResult;
+  draftFacesShape(
+    shapeId: ShapeId,
+    faceIndices: readonly number[],
+    angleRad: number | readonly number[],
+    pullDirection: Vec3,
+    neutralPlane: NeutralPlaneSpec,
+  ): ShapeWithEvolution;
+  draftPrismShape(profileShapeId: ShapeId, vector: Vec3, angleRad: number): ShapeId;
+  createThreadGrooveShape(origin: Vec3, axis: Vec3, params: ThreadGrooveParams): ShapeId;
+  createHelixWireShape(
+    origin: Vec3,
+    axis: Vec3,
+    pitchMm: number,
+    heightMm: number,
+    radiusMm: number,
+    leftHanded?: boolean,
+  ): ShapeId;
+  createBSplineWireShape(points: readonly Vec3[], periodic?: boolean): ShapeId;
+  offsetProfileFace2D(
+    frame: SketchPlaneFrame,
+    region: SketchProfileRegion,
+    offsetMm: number,
+    joinType: Offset2DJoinType,
+    toleranceMm: number,
+  ): ShapeId;
+  createThinProfileFace2D(
+    frame: SketchPlaneFrame,
+    region: SketchProfileRegion,
+    wallThicknessMm: number,
+    side: ThinWallSide,
+    joinType: Offset2DJoinType,
+    toleranceMm: number,
+  ): ShapeId;
+  createOpenChainOffsetFace2D(
+    frame: SketchPlaneFrame,
+    points2D: readonly Vec2[],
+    thicknessMm: number,
+    side: RibSideMode,
+    joinType: Offset2DJoinType,
+    toleranceMm: number,
+  ): ShapeId;
+  splitShapeWithPlane(
+    shapeId: ShapeId,
+    planeOrigin: Vec3,
+    planeNormal: Vec3,
+  ): readonly ShapeId[];
+  splitShapeWithTools(shapeId: ShapeId, toolShapeIds: readonly ShapeId[]): readonly ShapeId[];
+  unwrapSolids(shapeId: ShapeId): readonly ShapeId[];
+  extractFaceShape(shapeId: ShapeId, faceIndex: number): ShapeId;
+  offsetFaceShape(faceShapeId: ShapeId, offsetMm: number, toleranceMm: number): ShapeId;
+  scaleShape(shapeId: ShapeId, center: Vec3, factor: number): ShapeWithEvolution;
+  transformShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeWithEvolution;
   getVolume(shapeId: ShapeId): number;
   getSurfaceArea(shapeId: ShapeId): number;
   getCenterOfMass(shapeId: ShapeId): Vec3;
