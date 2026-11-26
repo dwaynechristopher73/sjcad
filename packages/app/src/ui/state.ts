@@ -882,6 +882,9 @@ export function createDraftFromFeature(
       };
     case 'extrude': {
       const ext = feature.params.extent;
+      if (ext.kind !== 'blind' && ext.kind !== 'symmetric' && ext.kind !== 'through') {
+        return null;
+      }
       return {
         kind: 'extrude',
         name: feature.name,
@@ -937,6 +940,8 @@ export function createDraftFromFeature(
       return createConstructDraftFromFeature(feature, displayUnit);
     case 'sketch':
       return null;
+    default:
+      return null;
   }
 }
 
@@ -974,10 +979,15 @@ export function formatFeatureSummary(
       return `${planeLabel} (${String(feature.profiles.length)} profiles, ${String(feature.solveResult.dof)} DOF)`;
     }
     case 'extrude': {
-      const extentLabel =
-        feature.params.extent.kind === 'through'
-          ? `Through (${feature.params.extent.direction})`
-          : `${formatLength(feature.params.extent.distance, unit)} (${feature.params.extent.kind})`;
+      const ext = feature.params.extent;
+      let extentLabel: string;
+      if (ext.kind === 'through') {
+        extentLabel = `Through (${ext.direction})`;
+      } else if (ext.kind === 'blind' || ext.kind === 'symmetric') {
+        extentLabel = `${formatLength(ext.distance, unit)} (${ext.kind})`;
+      } else {
+        extentLabel = (ext as { readonly kind: string }).kind;
+      }
       return `${feature.params.operation} · ${extentLabel}`;
     }
     case 'revolve': {
@@ -1023,6 +1033,8 @@ export function formatFeatureSummary(
       return `${String(feature.params.sections.length)} sections${feature.params.ruled === true ? ' (ruled)' : ''}`;
     case 'sweep':
       return `${feature.params.mode ?? 'fixed'} · ${feature.params.spine.kind}`;
+    default:
+      return (feature as { readonly kind: string }).kind;
   }
 }
 
