@@ -505,7 +505,6 @@ async function measureP01AndP02(
 
     const p01Med = round3(computeMedian(p01Samples));
     const p01P95 = round3(computePercentile(p01Samples, 0.95));
-    const p01Ratchet1500 = p01Med <= 1500 ? 'PASS' : 'ABOVE';
 
     const p02Med = round3(computeMedian(p02Samples));
     const p02P95 = round3(computePercentile(p02Samples, 0.95));
@@ -519,10 +518,10 @@ async function measureP01AndP02(
       p01: {
         id: 'P-01',
         value: p01Med,
-        pass: p01Med <= 2500,
+        pass: p01Med <= 1000,
         unit: 'ms',
         samples: p01Samples,
-        notes: `p95=${String(p01P95)} ms; <=1500ms ratchet check: ${p01Ratchet1500}`,
+        notes: `p95=${String(p01P95)} ms; ADR 011 §3 desktop ratchet <=1000 ms`,
       },
       p02: {
         id: 'P-02',
