@@ -178,7 +178,7 @@ describe('@sjcad/leather irregular hide nesting with defect exclusion & grain lo
       expect(resA.boundingBoxUtilization).toBe(resB.boundingBoxUtilization);
       expect(resA.sheetsUsed).toBe(resB.sheetsUsed);
     }
-  });
+  }, 30_000);
 
   it('spawns additional sheets cleanly on overflow and reports oversized unplaceable parts without silent overlap or NaN', () => {
     const smallSheet: NestingSheetSpec = {

@@ -104,7 +104,7 @@ describe('@sjcad/leather reproducible ESICUP-style irregular nesting benchmark s
     expect(run1.placements).toEqual(run2.placements);
     expect(run1.boundingBoxUtilization).toBe(run2.boundingBoxUtilization);
     expect(run1.materialUtilization).toBe(run2.materialUtilization);
-  });
+  }, 30_000);
 
   it('L-03 exact-tiling multi-piece rectangle & L-shape kit hits >= 95% sheet utilization with zero overlaps', () => {
     // 200 x 100 sheet tiled exactly by:

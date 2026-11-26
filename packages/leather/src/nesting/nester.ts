@@ -105,21 +105,84 @@ function boundsDisjoint(a: Bounds2D, b: Bounds2D, eps = 1e-6): boolean {
   );
 }
 
-function pointInsideMultiPolygonStrict(
-  pt: Point2D,
-  multi: MultiPolygon2D,
-  kernel: Polygon2DKernel,
-): boolean {
-  let insideOuter = false;
+interface BoundedRing {
+  readonly ring: Polygon2D;
+  readonly area: number;
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+function buildBoundedRings(multi: MultiPolygon2D): readonly BoundedRing[] {
+  const out: BoundedRing[] = [];
   for (const ring of multi) {
-    const area = signedPolygonArea(ring);
-    if (area > 1e-9) {
-      if (kernel.pointInPolygon(pt, ring) === 'inside') {
+    if (ring.length < 3) continue;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const pt of ring) {
+      if (pt[0] < minX) minX = pt[0];
+      if (pt[1] < minY) minY = pt[1];
+      if (pt[0] > maxX) maxX = pt[0];
+      if (pt[1] > maxY) maxY = pt[1];
+    }
+    out.push({ ring, area: signedPolygonArea(ring), minX, minY, maxX, maxY });
+  }
+  return out;
+}
+
+function pointInRingFast(pt: Point2D, br: BoundedRing): 'inside' | 'on' | 'outside' {
+  const px = pt[0];
+  const py = pt[1];
+  const eps = 1e-6;
+  if (px < br.minX - eps || px > br.maxX + eps || py < br.minY - eps || py > br.maxY + eps) {
+    return 'outside';
+  }
+  const ring = br.ring;
+  const n = ring.length;
+  let inside = false;
+  for (let i = 0, j = n - 1; i < n; j = i, i += 1) {
+    const a = ring[j]!;
+    const b = ring[i]!;
+    const ax = a[0];
+    const ay = a[1];
+    const bx = b[0];
+    const by = b[1];
+    // On-segment check
+    const dx = bx - ax;
+    const dy = by - ay;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq <= 1e-24) {
+      if (Math.hypot(px - ax, py - ay) <= eps) return 'on';
+    } else {
+      const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+      const projX = ax + t * dx;
+      const projY = ay + t * dy;
+      if (Math.hypot(px - projX, py - projY) <= eps) {
+        return 'on';
+      }
+    }
+    if ((ay > py) !== (by > py)) {
+      const xInter = ax + ((py - ay) * (bx - ax)) / (by - ay);
+      if (px < xInter) {
+        inside = !inside;
+      }
+    }
+  }
+  return inside ? 'inside' : 'outside';
+}
+
+function pointInsideBoundedMultiStrict(pt: Point2D, rings: readonly BoundedRing[]): boolean {
+  let insideOuter = false;
+  for (const br of rings) {
+    if (br.area > 1e-9) {
+      if (pointInRingFast(pt, br) === 'inside') {
         insideOuter = true;
       }
-    } else if (area < -1e-9) {
-      // Strictly inside a hole of an NFP means outside the NFP obstacle!
-      if (kernel.pointInPolygon(pt, ring) === 'inside') {
+    } else if (br.area < -1e-9) {
+      if (pointInRingFast(pt, br) === 'inside') {
         return false;
       }
     }
@@ -127,21 +190,16 @@ function pointInsideMultiPolygonStrict(
   return insideOuter;
 }
 
-function pointInsideOrOnMultiPolygon(
-  pt: Point2D,
-  multi: MultiPolygon2D,
-  kernel: Polygon2DKernel,
-): boolean {
+function pointInsideOrOnBoundedMulti(pt: Point2D, rings: readonly BoundedRing[]): boolean {
   let inOuter = false;
-  for (const ring of multi) {
-    const area = signedPolygonArea(ring);
-    if (area > 1e-9) {
-      const cls = kernel.pointInPolygon(pt, ring);
+  for (const br of rings) {
+    if (br.area > 1e-9) {
+      const cls = pointInRingFast(pt, br);
       if (cls === 'inside' || cls === 'on') {
         inOuter = true;
       }
-    } else if (area < -1e-9) {
-      if (kernel.pointInPolygon(pt, ring) === 'inside') {
+    } else if (br.area < -1e-9) {
+      if (pointInRingFast(pt, br) === 'inside') {
         return false;
       }
     }
@@ -312,12 +370,15 @@ function findBestPlacementOnSheet(
 
   // Always include IFP boundary vertices & degenerate exact-fit candidates so 0-area exact-fit
   // puzzle slots (e.g. closing the final quadrant of an exact-tiling benchmark) are discovered.
+  const boundedIfp = buildBoundedRings(variant.ifp.polygons);
+  const boundedNfps = translatedNfps.map(buildBoundedRings);
+
   const isPointFeasibleQuick = (pt: Point2D): boolean => {
-    if (variant.ifp.polygons.length > 0 && !pointInsideOrOnMultiPolygon(pt, variant.ifp.polygons, kernel)) {
+    if (boundedIfp.length > 0 && !pointInsideOrOnBoundedMulti(pt, boundedIfp)) {
       return false;
     }
-    for (const nfp of translatedNfps) {
-      if (pointInsideMultiPolygonStrict(pt, nfp, kernel)) {
+    for (const nfpRings of boundedNfps) {
+      if (pointInsideBoundedMultiStrict(pt, nfpRings)) {
         return false;
       }
     }
