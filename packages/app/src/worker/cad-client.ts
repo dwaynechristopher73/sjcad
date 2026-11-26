@@ -14,6 +14,7 @@ import type {
   SketchSolveResult,
   StepSchema,
 } from '@sjcad/kernel';
+import { recordPerfDuration } from '../perf-telemetry.js';
 import type {
   WorkerMigrationErrorDetails,
   WorkerRequest,
@@ -199,6 +200,9 @@ export class CadWorkerClient {
     });
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    if (response.wasmInitMs !== undefined) {
+      recordPerfDuration('sjcad:worker-wasm-init', response.wasmInitMs);
     }
     return response.evaluation;
   }

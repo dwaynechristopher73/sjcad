@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { isPerfModeEnabled, recordPerfDuration } from '../perf-telemetry.js';
 import {
   resolveOriginPlaneFrame,
   type BooleanOperationKind,
@@ -1255,12 +1256,15 @@ export class CadViewport {
       return;
     }
 
+    const perfEnabled = isPerfModeEnabled();
+
     if (config.kind === 'edge') {
       const edges = this.#edgesByFeature.get(config.targetFeatureId);
       if (edges === undefined) {
         void this.#ensureEdgesLoaded(config.targetFeatureId, config.resolveEdges).catch(() => undefined);
         return;
       }
+      const perfStart = perfEnabled ? performance.now() : 0;
       const hit = this.#topologyPicker.hitTestEdge(
         clientX,
         clientY,
@@ -1288,9 +1292,13 @@ export class CadViewport {
         this.#canvas.style.cursor = 'crosshair';
         this.#emitTopologyHover(config, null);
       }
+      if (perfEnabled) {
+        recordPerfDuration('sjcad:hover-edge-pick', performance.now() - perfStart);
+      }
       return;
     }
 
+    const perfStart = perfEnabled ? performance.now() : 0;
     const hit = this.#raycastTargetBodyFace(config.targetFeatureId, clientX, clientY);
     if (hit === null) {
       if (this.#hoveredTopologyFaceIndex !== null) {
@@ -1300,6 +1308,9 @@ export class CadViewport {
       }
       this.#canvas.style.cursor = 'crosshair';
       this.#emitTopologyHover(config, null);
+      if (perfEnabled) {
+        recordPerfDuration('sjcad:hover-face-pick', performance.now() - perfStart);
+      }
       return;
     }
 
@@ -1342,6 +1353,9 @@ export class CadViewport {
           }
         })
         .catch(() => undefined);
+    }
+    if (perfEnabled) {
+      recordPerfDuration('sjcad:hover-face-pick', performance.now() - perfStart);
     }
   }
 

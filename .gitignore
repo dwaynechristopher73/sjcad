@@ -10,6 +10,7 @@ packages/kernel/reports/
 playwright-report/
 test-results/
 packages/app/handson-artifacts/
+packages/app/perf-dist/
 .vite/
 *.tsbuildinfo
 .DS_Store

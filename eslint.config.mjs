@@ -55,6 +55,7 @@ export default defineConfig(
       '.stryker-tmp/**',
       'node_modules/**',
       'packages/app/handson-artifacts/**',
+      'packages/app/perf-dist/**',
     ],
   },
   {
@@ -64,6 +65,9 @@ export default defineConfig(
       'packages/*/tests/**/*.ts',
       'packages/app/e2e/**/*.ts',
       'packages/app/handson/**/*.ts',
+      'packages/app/perf/**/*.ts',
+      'packages/app/pwa-sw-plugin.ts',
+      'packages/app/vite.perf.config.ts',
     ],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     rules: {
@@ -111,7 +115,7 @@ export default defineConfig(
   ),
   typeAwareBlock(
     'sjcad/type-aware/app-src',
-    ['packages/app/src/**/*.ts'],
+    ['packages/app/src/**/*.ts', 'packages/app/pwa-sw-plugin.ts'],
     './packages/app/tsconfig.json',
   ),
   typeAwareBlock(
@@ -133,6 +137,11 @@ export default defineConfig(
     'sjcad/type-aware/app-handson',
     ['packages/app/handson/**/*.ts'],
     './packages/app/tsconfig.handson.json',
+  ),
+  typeAwareBlock(
+    'sjcad/type-aware/app-perf',
+    ['packages/app/perf/**/*.ts', 'packages/app/vite.perf.config.ts'],
+    './packages/app/tsconfig.perf.json',
   ),
   {
     name: 'sjcad/mjs-scripts',

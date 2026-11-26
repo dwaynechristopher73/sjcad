@@ -17,7 +17,9 @@ import {
   type StepSchema,
   type TopologyErrorCode,
 } from '@sjcad/kernel';
+import { isPerfModeEnabled, recordPerfMark } from './perf-telemetry.js';
 import { createAutosaveStore } from './persistence/autosave-store.js';
+import { registerServiceWorker } from './pwa/register-sw.js';
 import {
   CadViewport,
   edgeDescriptorToSelector,
@@ -121,6 +123,7 @@ let state: WorkbenchState = {
 };
 
 let pmSessionCounter = 1;
+let hasMarkedInitialReadyFrame = false;
 
 const autosaveStore = createAutosaveStore();
 const workerClient = new CadWorkerClient();
@@ -1003,6 +1006,13 @@ function applyEvaluation(
     selectedFeatureId: nextSelected,
     webglStatus,
   }));
+
+  if (!hasMarkedInitialReadyFrame && isPerfModeEnabled()) {
+    hasMarkedInitialReadyFrame = true;
+    window.requestAnimationFrame(() => {
+      recordPerfMark('sjcad:ready-frame');
+    });
+  }
 }
 
 async function runWorkerEvaluation(
@@ -1703,3 +1713,4 @@ window.addEventListener('beforeunload', () => {
 });
 
 void bootstrap();
+void registerServiceWorker();

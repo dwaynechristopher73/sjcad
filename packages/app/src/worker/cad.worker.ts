@@ -58,12 +58,17 @@ function collectMeshTransferables(evaluation: DocumentEvaluation): Transferable[
   return transferables;
 }
 
-function postEvaluated(id: number, evaluation: DocumentEvaluation): void {
+function postEvaluated(
+  id: number,
+  evaluation: DocumentEvaluation,
+  wasmInitMs?: number,
+): void {
   const response: WorkerResponse = {
     id,
     ok: true,
     type: 'EVALUATED',
     evaluation,
+    ...(wasmInitMs !== undefined ? { wasmInitMs } : {}),
   };
   workerScope.postMessage(response, collectMeshTransferables(evaluation));
 }
@@ -111,8 +116,11 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           session.dispose(false);
           session = null;
         }
+        let wasmInitMs: number | undefined;
         if (kernel === null) {
+          const wasmStartMs = performance.now();
           kernel = await createOcctWasmKernel();
+          wasmInitMs = performance.now() - wasmStartMs;
         }
         if (request.initialDocumentJson !== undefined) {
           session = DocumentSession.fromJSON(kernel, request.initialDocumentJson);
@@ -125,7 +133,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           });
         }
         const evaluation = session.evaluate();
-        postEvaluated(request.id, evaluation);
+        postEvaluated(request.id, evaluation, wasmInitMs);
         return;
       }
 

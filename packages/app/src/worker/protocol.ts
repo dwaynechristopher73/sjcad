@@ -89,6 +89,7 @@ export type WorkerSuccessResponse =
       readonly ok: true;
       readonly type: 'EVALUATED';
       readonly evaluation: DocumentEvaluation;
+      readonly wasmInitMs?: number | undefined;
     }
   | {
       readonly id: number;
