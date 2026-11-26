@@ -138,6 +138,7 @@ export interface KerfCompensationOptions {
 export type ExportDiagnosticCode =
   | 'KERF_FEATURE_COLLAPSED'
   | 'OPEN_CUT_CONTOUR'
+  | 'DRAG_KNIFE_TIGHT_RADIUS'
   | 'R12_SPLINE_LOWERED'
   | 'DEGENERATE_CURVE_SKIPPED'
   | 'CLICKER_DIE_KERF_FORCED_ZERO'
@@ -160,7 +161,7 @@ export interface Export2DStats {
 
 export interface Export2DResult {
   readonly content: string;
-  readonly mimeType: 'image/svg+xml' | 'application/dxf';
+  readonly mimeType: 'image/svg+xml' | 'application/dxf' | 'application/vnd.hp-hpgl';
   readonly diagnostics: readonly ExportDiagnostic[];
   readonly stats: Export2DStats;
 }
