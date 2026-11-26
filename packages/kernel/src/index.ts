@@ -58,6 +58,21 @@ export {
   type XcafLocation,
   type XcafStepExportOptions,
   type XcafSubShapeFaceSpec,
+  type ExactSurfaceGeometry,
+  type FillSurfaceBoundarySpec,
+  type FillSurfaceContinuity,
+  type FillSurfaceParams,
+  type InterpolatedCurveOptions,
+  type NurbsCurveSpec,
+  type NurbsSurfaceSpec,
+  type OpenLoftOptions,
+  type OpenSweepOptions,
+  type PointFaceClassification,
+  type SewShapesOptions,
+  type SurfaceCurvatureSample,
+  type SurfaceFrame3D,
+  type SurfaceKind,
+  type SurfaceUVBounds,
 } from './port/brep-kernel.js';
 
 export {
@@ -135,6 +150,12 @@ export {
   normalizeSketchParams,
   normalizeSphereParams,
   normalizeSweepParams,
+  normalizeHoleParams,
+  normalizeDraftParams,
+  normalizeRibParams,
+  normalizeSplitBodyParams,
+  normalizeScaleBodyParams,
+  normalizeMoveCopyBodyParams,
   type BooleanFeatureParams,
   type BooleanOperationKind,
   type ChamferFeatureParams,
@@ -147,7 +168,10 @@ export {
   type DocumentEvaluation,
   type DocumentState,
   type DocumentStepExportOptions,
+  type DraftFeatureParams,
+  type DraftNeutralPlaneRef,
   type EvaluatedFeature,
+  type EvaluatedSplitBodyFragment,
   type ExtrudeExtent,
   type ExtrudeFeatureParams,
   type FeatureId,
@@ -156,11 +180,14 @@ export {
   type FeatureNode,
   type FeatureUpdatePatch,
   type FilletFeatureParams,
+  type HoleFeatureParams,
+  type HolePlacement,
   type KindSequenceCounters,
   type LinearPatternFeatureParams,
   type LoftFeatureParams,
   type LoftSectionRef,
   type MirrorFeatureParams,
+  type MoveCopyBodyFeatureParams,
   type NormalizedBoxParams,
   type NormalizedCylinderParams,
   type NormalizedPrimitiveParams,
@@ -169,8 +196,12 @@ export {
   type PrimitiveKind,
   type RevolveAxis,
   type RevolveFeatureParams,
+  type RibFeatureParams,
+  type ScaleBodyFeatureParams,
   type ShellFeatureParams,
   type SketchFeatureParams,
+  type SplitBodyDocToolSpec,
+  type SplitBodyFeatureParams,
   type SweepFeatureParams,
   type SweepSpineRef,
 } from './document/feature-schema.js';
@@ -208,6 +239,8 @@ export {
 
 export * from './parameters/index.js';
 export * from './features/index.js';
+export * from './surfacing/index.js';
+export * from './sketch/sketch-spline.js';
 
 export {
   createFeatureExtensionRegistry,
