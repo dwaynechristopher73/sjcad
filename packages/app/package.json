@@ -17,6 +17,7 @@
     "test:handson:prove-failure": "node handson/harness.ts --prove-failure"
   },
   "dependencies": {
+    "@sjcad/assembly": "*",
     "@sjcad/interchange": "*",
     "@sjcad/kernel": "*",
     "@sjcad/leather": "*",

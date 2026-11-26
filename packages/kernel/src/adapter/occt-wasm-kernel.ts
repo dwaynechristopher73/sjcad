@@ -4720,6 +4720,7 @@ class OcctWasmBRepKernel implements BRepKernel {
   }
 
   transformShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeWithEvolution {
+    this.#assertActive();
     const handle = this.#resolveHandle(shapeId);
     if (matrix3x4.length !== 12) {
       throw new RangeError(`Transform matrix3x4 must have 12 elements, received ${String(matrix3x4.length)}`);
@@ -4777,6 +4778,38 @@ class OcctWasmBRepKernel implements BRepKernel {
       };
     } finally {
       this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  locateShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeId {
+    this.#assertActive();
+    const handle = this.#resolveHandle(shapeId);
+    if (matrix3x4.length !== 12) {
+      throw new RangeError(
+        `Locate matrix3x4 must have 12 elements, received ${String(matrix3x4.length)}`,
+      );
+    }
+    for (let i = 0; i < 12; i++) {
+      if (!Number.isFinite(matrix3x4[i])) {
+        throw new RangeError(
+          `Locate matrix3x4[${String(i)}] must be finite, received ${String(matrix3x4[i])}`,
+        );
+      }
+    }
+    const det = matrix3x4LinearDet(matrix3x4);
+    if (!Number.isFinite(det) || Math.abs(det) <= 1e-12) {
+      throw new RangeError(
+        `Locate matrix3x4 linear submatrix is singular (det=${String(det)})`,
+      );
+    }
+    try {
+      const locatedHandle = this.#occt.located(handle, [...matrix3x4]);
+      return this.#registerHandle(locatedHandle);
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
     }
   }
 
@@ -5395,7 +5428,20 @@ class OcctWasmBRepKernel implements BRepKernel {
 
   #validateXcafNodes(nodes: readonly XcafExportNode[]): void {
     for (const node of nodes) {
-      this.#resolveHandle(node.shapeId);
+      if (node.shapeId !== undefined) {
+        this.#resolveHandle(node.shapeId);
+      } else {
+        if (node.children === undefined || node.children.length === 0) {
+          throw new RangeError(
+            `XCAF pure-assembly node "${node.name}" without shapeId requires at least one child`,
+          );
+        }
+        if (node.faceOverrides !== undefined && node.faceOverrides.length > 0) {
+          throw new RangeError(
+            `XCAF pure-assembly node "${node.name}" without shapeId cannot specify faceOverrides`,
+          );
+        }
+      }
       if (typeof node.name !== 'string' || node.name.trim().length === 0) {
         throw new RangeError('XCAF export node requires a non-empty name');
       }
@@ -5454,7 +5500,10 @@ class OcctWasmBRepKernel implements BRepKernel {
     children: readonly XcafExportNode[],
   ): void {
     for (const child of children) {
-      const childHandle = this.#resolveHandle(child.shapeId);
+      const childHandle =
+        child.shapeId !== undefined
+          ? this.#resolveHandle(child.shapeId)
+          : this.#occt.makeCompound([]);
       const childTag = xcafDoc.addChild(parentLabel, childHandle, {
         name: child.name,
         ...(child.color !== undefined ? { color: this.#validateXcafColor(child.color) } : {}),
@@ -5463,7 +5512,9 @@ class OcctWasmBRepKernel implements BRepKernel {
           : {}),
       });
       const prototypeLabel = xcafDoc.getReferredLabel(childTag) ?? childTag;
-      this.#attachXcafFaceOverrides(xcafDoc, prototypeLabel, childHandle, child);
+      if (child.shapeId !== undefined) {
+        this.#attachXcafFaceOverrides(xcafDoc, prototypeLabel, childHandle, child);
+      }
       if (child.children !== undefined && child.children.length > 0) {
         this.#addXcafChildren(xcafDoc, prototypeLabel, child.children);
       }
@@ -5482,12 +5533,18 @@ class OcctWasmBRepKernel implements BRepKernel {
     try {
       xcafDoc = this.#occt.createXCAFDocument();
       for (const node of nodes) {
-        const shapeHandle = this.#resolveHandle(node.shapeId);
+        const isPureAssemblyRoot = node.shapeId === undefined;
+        const shapeHandle = isPureAssemblyRoot
+          ? this.#occt.makeCompound([])
+          : this.#resolveHandle(node.shapeId);
         const rootTag = xcafDoc.addShape(shapeHandle, {
           name: node.name,
+          ...(isPureAssemblyRoot || node.assembly === true ? { assembly: true } : {}),
           ...(node.color !== undefined ? { color: this.#validateXcafColor(node.color) } : {}),
         });
-        this.#attachXcafFaceOverrides(xcafDoc, rootTag, shapeHandle, node);
+        if (!isPureAssemblyRoot) {
+          this.#attachXcafFaceOverrides(xcafDoc, rootTag, shapeHandle, node);
+        }
         if (node.children !== undefined && node.children.length > 0) {
           this.#addXcafChildren(xcafDoc, rootTag, node.children);
         }
@@ -7097,6 +7154,13 @@ class OcctWasmBRepKernel implements BRepKernel {
       return 0;
     }
     return this.#occt.shapeCount;
+  }
+
+  getWasmHeapBytes(): number {
+    if (this.#disposed) {
+      return 0;
+    }
+    return this.#occt.getRawModule().HEAPU32.buffer.byteLength;
   }
 
   dispose(): void {

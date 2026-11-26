@@ -3,10 +3,31 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
+    },
+    "./precision": {
+      "types": "./src/precision/precision-profile.ts",
+      "import": "./src/precision/precision-profile.ts"
+    },
+    "./datum": {
+      "types": "./src/datum/datum-geometry.ts",
+      "import": "./src/datum/datum-geometry.ts"
+    },
+    "./sketch-schema": {
+      "types": "./src/sketch/sketch-schema.ts",
+      "import": "./src/sketch/sketch-schema.ts"
+    },
+    "./sketch-modify": {
+      "types": "./src/sketch/sketch-modify.ts",
+      "import": "./src/sketch/sketch-modify.ts"
+    },
+    "./parameter-types": {
+      "types": "./src/parameters/parameter-types.ts",
+      "import": "./src/parameters/parameter-types.ts"
     },
     "./sketch-project-text": {
       "types": "./src/sketch/sketch-project-text.ts",
