@@ -14,14 +14,20 @@ import {
   normalizeCircularPatternParams,
   normalizeCylinderParams,
   normalizeDatumPlaneParams,
+  normalizeDraftParams,
   normalizeExtrudeParams,
   normalizeFilletParams,
+  normalizeHoleParams,
   normalizeLinearPatternParams,
   normalizeMirrorParams,
+  normalizeMoveCopyBodyParams,
   normalizeRevolveParams,
+  normalizeRibParams,
+  normalizeScaleBodyParams,
   normalizeShellParams,
   normalizeSketchParams,
   normalizeSphereParams,
+  normalizeSplitBodyParams,
   normalizeSweepParams,
   type FeatureNode,
 } from './feature-schema.js';
@@ -60,20 +66,45 @@ function assertCompatibleTargetDimension(
   }
 }
 
-function parseOriginAxisIndex(targetPath: string): 0 | 1 | 2 | null {
-  switch (targetPath) {
-    case 'origin.0':
-    case 'origin.x':
+function parseAxisIndexWithPrefix(targetPath: string, prefix: string): 0 | 1 | 2 | null {
+  if (!targetPath.startsWith(prefix)) {
+    return null;
+  }
+  const suffix = targetPath.slice(prefix.length);
+  switch (suffix) {
+    case '0':
+    case 'x':
       return 0;
-    case 'origin.1':
-    case 'origin.y':
+    case '1':
+    case 'y':
       return 1;
-    case 'origin.2':
-    case 'origin.z':
+    case '2':
+    case 'z':
       return 2;
     default:
       return null;
   }
+}
+
+function parseAxis2IndexWithPrefix(targetPath: string, prefix: string): 0 | 1 | null {
+  if (!targetPath.startsWith(prefix)) {
+    return null;
+  }
+  const suffix = targetPath.slice(prefix.length);
+  switch (suffix) {
+    case '0':
+    case 'x':
+      return 0;
+    case '1':
+    case 'y':
+      return 1;
+    default:
+      return null;
+  }
+}
+
+function parseOriginAxisIndex(targetPath: string): 0 | 1 | 2 | null {
+  return parseAxisIndexWithPrefix(targetPath, 'origin.');
 }
 
 function parseSketchTargetPath(
@@ -202,6 +233,18 @@ export function getExpectedBindingDimension(
       ) {
         return 'length';
       }
+      if (targetPath === 'extent.offsetMm' && feature.params.extent.kind === 'offsetFromFace') {
+        return 'length';
+      }
+      if (targetPath === 'taperAngleRad') {
+        return 'angle';
+      }
+      if (
+        targetPath === 'thinFeature.wallThicknessMm' &&
+        feature.params.thinFeature !== undefined
+      ) {
+        return 'length';
+      }
       break;
 
     case 'revolve':
@@ -302,7 +345,110 @@ export function getExpectedBindingDimension(
       ) {
         return 'scalar';
       }
+      if (targetPath === 'twistAngleRad') {
+        return 'angle';
+      }
       break;
+
+    case 'hole':
+      if (targetPath === 'diameter' || targetPath === 'depth') {
+        return 'length';
+      }
+      if (
+        (targetPath === 'counterbore.diameterMm' || targetPath === 'counterbore.depthMm') &&
+        feature.params.counterbore !== undefined
+      ) {
+        return 'length';
+      }
+      if (
+        targetPath === 'countersink.diameterMm' &&
+        feature.params.countersink !== undefined
+      ) {
+        return 'length';
+      }
+      if (targetPath === 'countersink.angleRad' && feature.params.countersink !== undefined) {
+        return 'angle';
+      }
+      if (targetPath === 'threadSpec.threadDepthMm' && feature.params.threadSpec !== undefined) {
+        return 'length';
+      }
+      if (feature.params.placement.kind === 'plane2D') {
+        if (
+          targetPath === 'placement.plane.offset' ||
+          parseAxis2IndexWithPrefix(targetPath, 'placement.center2D.') !== null
+        ) {
+          return 'length';
+        }
+      } else if (parseAxisIndexWithPrefix(targetPath, 'placement.origin.') !== null) {
+        return 'length';
+      }
+      break;
+
+    case 'draft':
+      if (targetPath === 'angleRad') {
+        return 'angle';
+      }
+      if (
+        targetPath === 'neutralPlane.offset' &&
+        feature.params.neutralPlane.kind !== 'explicit'
+      ) {
+        return 'length';
+      }
+      break;
+
+    case 'rib':
+      if (targetPath === 'thickness' || targetPath === 'depth') {
+        return 'length';
+      }
+      break;
+
+    case 'splitBody':
+      if (targetPath === 'tool.plane.offset' && feature.params.tool.kind === 'planeRef') {
+        return 'length';
+      }
+      break;
+
+    case 'scaleBody':
+      if (targetPath === 'factor') {
+        return 'scalar';
+      }
+      if (
+        Array.isArray(feature.params.anchor) &&
+        parseAxisIndexWithPrefix(targetPath, 'anchor.') !== null
+      ) {
+        return 'length';
+      }
+      break;
+
+    case 'moveCopyBody': {
+      const tr = feature.params.transform;
+      if (
+        tr.kind === 'translation' &&
+        parseAxisIndexWithPrefix(targetPath, 'transform.offsetMm.') !== null
+      ) {
+        return 'length';
+      }
+      if (tr.kind === 'rotation') {
+        if (targetPath === 'transform.angleRad') {
+          return 'angle';
+        }
+        if (parseAxisIndexWithPrefix(targetPath, 'transform.axisOrigin.') !== null) {
+          return 'length';
+        }
+      }
+      if (tr.kind === 'euler') {
+        if (
+          parseAxisIndexWithPrefix(targetPath, 'transform.translationMm.') !== null ||
+          parseAxisIndexWithPrefix(targetPath, 'transform.pivotMm.') !== null
+        ) {
+          return 'length';
+        }
+        if (parseAxisIndexWithPrefix(targetPath, 'transform.rotationRad.') !== null) {
+          return 'angle';
+        }
+      }
+      break;
+    }
 
     case 'boolean':
     case 'datumAxis':
@@ -462,13 +608,36 @@ function applySingleBindingValue(feature: FeatureNode, targetPath: string, value
     }
 
     case 'extrude': {
+      if (targetPath === 'taperAngleRad') {
+        return {
+          ...feature,
+          params: normalizeExtrudeParams({
+            ...feature.params,
+            taperAngleRad: value,
+          }),
+        };
+      }
+      if (
+        targetPath === 'thinFeature.wallThicknessMm' &&
+        feature.params.thinFeature !== undefined
+      ) {
+        return {
+          ...feature,
+          params: normalizeExtrudeParams({
+            ...feature.params,
+            thinFeature: { ...feature.params.thinFeature, wallThicknessMm: value },
+          }),
+        };
+      }
       const extent = feature.params.extent;
       const nextExtent =
         extent.kind === 'blind'
           ? { kind: 'blind' as const, distance: value, direction: extent.direction }
           : extent.kind === 'symmetric'
             ? { kind: 'symmetric' as const, distance: value }
-            : extent;
+            : extent.kind === 'offsetFromFace'
+              ? { ...extent, offsetMm: value }
+              : extent;
       return {
         ...feature,
         params: normalizeExtrudeParams({
@@ -604,6 +773,15 @@ function applySingleBindingValue(feature: FeatureNode, targetPath: string, value
     }
 
     case 'sweep': {
+      if (targetPath === 'twistAngleRad') {
+        return {
+          ...feature,
+          params: normalizeSweepParams({
+            ...feature.params,
+            twistAngleRad: value,
+          }),
+        };
+      }
       const law = feature.params.law;
       if (law !== undefined && law.kind !== 'none') {
         return {
@@ -613,6 +791,276 @@ function applySingleBindingValue(feature: FeatureNode, targetPath: string, value
             law: { kind: law.kind, endFactor: value },
           }),
         };
+      }
+      return feature;
+    }
+
+    case 'hole': {
+      const params = feature.params;
+      if (targetPath === 'diameter') {
+        return { ...feature, params: normalizeHoleParams({ ...params, diameter: value }) };
+      }
+      if (targetPath === 'depth') {
+        return { ...feature, params: normalizeHoleParams({ ...params, depth: value }) };
+      }
+      if (targetPath === 'counterbore.diameterMm' && params.counterbore !== undefined) {
+        return {
+          ...feature,
+          params: normalizeHoleParams({
+            ...params,
+            counterbore: { ...params.counterbore, diameterMm: value },
+          }),
+        };
+      }
+      if (targetPath === 'counterbore.depthMm' && params.counterbore !== undefined) {
+        return {
+          ...feature,
+          params: normalizeHoleParams({
+            ...params,
+            counterbore: { ...params.counterbore, depthMm: value },
+          }),
+        };
+      }
+      if (targetPath === 'countersink.diameterMm' && params.countersink !== undefined) {
+        return {
+          ...feature,
+          params: normalizeHoleParams({
+            ...params,
+            countersink: { ...params.countersink, diameterMm: value },
+          }),
+        };
+      }
+      if (targetPath === 'countersink.angleRad' && params.countersink !== undefined) {
+        return {
+          ...feature,
+          params: normalizeHoleParams({
+            ...params,
+            countersink: { ...params.countersink, angleRad: value },
+          }),
+        };
+      }
+      if (targetPath === 'threadSpec.threadDepthMm' && params.threadSpec !== undefined) {
+        return {
+          ...feature,
+          params: normalizeHoleParams({
+            ...params,
+            threadSpec: { ...params.threadSpec, threadDepthMm: value },
+          }),
+        };
+      }
+      if (params.placement.kind === 'plane2D') {
+        if (targetPath === 'placement.plane.offset') {
+          return {
+            ...feature,
+            params: normalizeHoleParams({
+              ...params,
+              placement: {
+                ...params.placement,
+                plane: { ...params.placement.plane, offset: value },
+              },
+            }),
+          };
+        }
+        const c2Idx = parseAxis2IndexWithPrefix(targetPath, 'placement.center2D.');
+        if (c2Idx !== null) {
+          const nextCenter: [number, number] = [
+            params.placement.center2D[0],
+            params.placement.center2D[1],
+          ];
+          nextCenter[c2Idx] = value;
+          return {
+            ...feature,
+            params: normalizeHoleParams({
+              ...params,
+              placement: { ...params.placement, center2D: nextCenter },
+            }),
+          };
+        }
+      } else {
+        const oIdx = parseAxisIndexWithPrefix(targetPath, 'placement.origin.');
+        if (oIdx !== null) {
+          const nextOrigin: [number, number, number] = [
+            params.placement.origin[0],
+            params.placement.origin[1],
+            params.placement.origin[2],
+          ];
+          nextOrigin[oIdx] = value;
+          return {
+            ...feature,
+            params: normalizeHoleParams({
+              ...params,
+              placement: { ...params.placement, origin: nextOrigin },
+            }),
+          };
+        }
+      }
+      return feature;
+    }
+
+    case 'draft': {
+      if (targetPath === 'angleRad') {
+        return {
+          ...feature,
+          params: normalizeDraftParams({
+            ...feature.params,
+            angleRad: value,
+          }),
+        };
+      }
+      if (
+        targetPath === 'neutralPlane.offset' &&
+        feature.params.neutralPlane.kind !== 'explicit'
+      ) {
+        return {
+          ...feature,
+          params: normalizeDraftParams({
+            ...feature.params,
+            neutralPlane: { ...feature.params.neutralPlane, offset: value },
+          }),
+        };
+      }
+      return feature;
+    }
+
+    case 'rib':
+      return {
+        ...feature,
+        params: normalizeRibParams({
+          ...feature.params,
+          thickness: targetPath === 'thickness' ? value : feature.params.thickness,
+          ...(targetPath === 'depth' ? { depth: value } : {}),
+        }),
+      };
+
+    case 'splitBody':
+      if (targetPath === 'tool.plane.offset' && feature.params.tool.kind === 'planeRef') {
+        return {
+          ...feature,
+          params: normalizeSplitBodyParams({
+            ...feature.params,
+            tool: {
+              kind: 'planeRef',
+              plane: { ...feature.params.tool.plane, offset: value },
+            },
+          }),
+        };
+      }
+      return feature;
+
+    case 'scaleBody': {
+      if (targetPath === 'factor') {
+        return {
+          ...feature,
+          params: normalizeScaleBodyParams({
+            ...feature.params,
+            factor: value,
+          }),
+        };
+      }
+      const aIdx = parseAxisIndexWithPrefix(targetPath, 'anchor.');
+      if (aIdx !== null && Array.isArray(feature.params.anchor)) {
+        const nextAnchor: [number, number, number] = [
+          feature.params.anchor[0],
+          feature.params.anchor[1],
+          feature.params.anchor[2],
+        ];
+        nextAnchor[aIdx] = value;
+        return {
+          ...feature,
+          params: normalizeScaleBodyParams({
+            ...feature.params,
+            anchor: nextAnchor,
+          }),
+        };
+      }
+      return feature;
+    }
+
+    case 'moveCopyBody': {
+      const tr = feature.params.transform;
+      if (tr.kind === 'translation') {
+        const idx = parseAxisIndexWithPrefix(targetPath, 'transform.offsetMm.');
+        if (idx !== null) {
+          const nextOffset: [number, number, number] = [
+            tr.offsetMm[0],
+            tr.offsetMm[1],
+            tr.offsetMm[2],
+          ];
+          nextOffset[idx] = value;
+          return {
+            ...feature,
+            params: normalizeMoveCopyBodyParams({
+              ...feature.params,
+              transform: { kind: 'translation', offsetMm: nextOffset },
+            }),
+          };
+        }
+      } else if (tr.kind === 'rotation') {
+        if (targetPath === 'transform.angleRad') {
+          return {
+            ...feature,
+            params: normalizeMoveCopyBodyParams({
+              ...feature.params,
+              transform: { ...tr, angleRad: value },
+            }),
+          };
+        }
+        const idx = parseAxisIndexWithPrefix(targetPath, 'transform.axisOrigin.');
+        if (idx !== null) {
+          const nextOrigin: [number, number, number] = [
+            tr.axisOrigin[0],
+            tr.axisOrigin[1],
+            tr.axisOrigin[2],
+          ];
+          nextOrigin[idx] = value;
+          return {
+            ...feature,
+            params: normalizeMoveCopyBodyParams({
+              ...feature.params,
+              transform: { ...tr, axisOrigin: nextOrigin },
+            }),
+          };
+        }
+      } else if (tr.kind === 'euler') {
+        const tIdx = parseAxisIndexWithPrefix(targetPath, 'transform.translationMm.');
+        if (tIdx !== null) {
+          const cur = tr.translationMm ?? [0, 0, 0];
+          const next: [number, number, number] = [cur[0], cur[1], cur[2]];
+          next[tIdx] = value;
+          return {
+            ...feature,
+            params: normalizeMoveCopyBodyParams({
+              ...feature.params,
+              transform: { ...tr, translationMm: next },
+            }),
+          };
+        }
+        const rIdx = parseAxisIndexWithPrefix(targetPath, 'transform.rotationRad.');
+        if (rIdx !== null) {
+          const cur = tr.rotationRad ?? [0, 0, 0];
+          const next: [number, number, number] = [cur[0], cur[1], cur[2]];
+          next[rIdx] = value;
+          return {
+            ...feature,
+            params: normalizeMoveCopyBodyParams({
+              ...feature.params,
+              transform: { ...tr, rotationRad: next },
+            }),
+          };
+        }
+        const pIdx = parseAxisIndexWithPrefix(targetPath, 'transform.pivotMm.');
+        if (pIdx !== null) {
+          const cur = tr.pivotMm ?? [0, 0, 0];
+          const next: [number, number, number] = [cur[0], cur[1], cur[2]];
+          next[pIdx] = value;
+          return {
+            ...feature,
+            params: normalizeMoveCopyBodyParams({
+              ...feature.params,
+              transform: { ...tr, pivotMm: next },
+            }),
+          };
+        }
       }
       return feature;
     }

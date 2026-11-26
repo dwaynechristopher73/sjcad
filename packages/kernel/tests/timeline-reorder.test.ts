@@ -113,6 +113,18 @@ function featureNodeToInput(node: FeatureNode): FeatureInput {
       return { ...base, kind: 'loft', params: node.params };
     case 'sweep':
       return { ...base, kind: 'sweep', params: node.params };
+    case 'hole':
+      return { ...base, kind: 'hole', params: node.params };
+    case 'draft':
+      return { ...base, kind: 'draft', params: node.params };
+    case 'rib':
+      return { ...base, kind: 'rib', params: node.params };
+    case 'splitBody':
+      return { ...base, kind: 'splitBody', params: node.params };
+    case 'scaleBody':
+      return { ...base, kind: 'scaleBody', params: node.params };
+    case 'moveCopyBody':
+      return { ...base, kind: 'moveCopyBody', params: node.params };
   }
 }
 

@@ -3,22 +3,42 @@ import {
   validateCylinderParams,
   validateSphereParams,
   validateVec3,
+  type AffineMatrix3x4,
   type BoundingBox,
   type BoxParams,
   type CylinderParams,
   type FilletRadiusSpec,
+  type Offset2DJoinType,
   type PatternMode,
+  type RibSideMode,
   type ShellDirection,
   type ShellJoinType,
   type SphereParams,
   type StandaloneBooleanOp,
   type StepExportOptions,
+  type SweepGuideContactKind,
   type SweepLawSpec,
   type SweepModeKind,
   type SweepTransitionKind,
   type TessellatedMesh,
+  type ThinWallSide,
   type Vec3,
 } from '../port/brep-kernel.js';
+import {
+  ISO_METRIC_THREADS,
+  MAX_DRAFT_BUILDER_ANGLE_RAD,
+  type CounterboreSpec,
+  type CountersinkSpec,
+  type HoleDroMetadata,
+  type HoleFeatureKind,
+  type HoleThreadSpec,
+  type IsoMetricThreadDesignation,
+  type MoveCopyTransformSpec,
+  type ResolvedHoleThreadMetadata,
+  type RibDirectionMode,
+  type SplitKeepSides,
+  type ThinExtrudeOptions,
+} from '../features/index.js';
 import type {
   DatumAxisDefinition,
   DatumAxisFrame,
@@ -75,7 +95,13 @@ export type FeatureKind =
   | 'linearPattern'
   | 'circularPattern'
   | 'loft'
-  | 'sweep';
+  | 'sweep'
+  | 'hole'
+  | 'draft'
+  | 'rib'
+  | 'splitBody'
+  | 'scaleBody'
+  | 'moveCopyBody';
 
 /** Boolean combination mode for sketch-driven solid features. */
 export type BooleanOperationKind = 'new' | 'join' | 'cut' | 'intersect';
@@ -96,6 +122,26 @@ export type ExtrudeExtent =
   | {
       readonly kind: 'through';
       readonly direction: 'normal' | 'reverse' | 'both';
+    }
+  | {
+      readonly kind: 'upToFace';
+      readonly targetFeatureId: FeatureId;
+      readonly face: TopoFaceSelector;
+      readonly direction?: 'normal' | 'reverse' | undefined;
+    }
+  | {
+      readonly kind: 'upToNext';
+      readonly direction: 'normal' | 'reverse';
+      /** Optional explicit target solid; falls back deterministically to `targetFeatureIds[0]`. */
+      readonly targetFeatureId?: FeatureId | undefined;
+    }
+  | {
+      readonly kind: 'offsetFromFace';
+      readonly targetFeatureId: FeatureId;
+      readonly face: TopoFaceSelector;
+      /** Signed offset along extrusion direction from target face in canonical mm. */
+      readonly offsetMm: number;
+      readonly direction?: 'normal' | 'reverse' | undefined;
     };
 
 /** Rotation axis specification for parametric Revolve features. */
@@ -124,8 +170,12 @@ export interface ExtrudeFeatureParams {
   readonly profileIds?: readonly SketchProfileId[] | undefined;
   readonly extent: ExtrudeExtent;
   readonly operation: BooleanOperationKind;
-  /** Target solid feature IDs for join/cut/intersect (and 'through' extents). */
+  /** Target solid feature IDs for join/cut/intersect (and 'through' / 'upToNext' extents). */
   readonly targetFeatureIds?: readonly FeatureId[] | undefined;
+  /** Optional signed taper angle in canonical SJ Cad radians, strictly within `(-85°, +85°)`. */
+  readonly taperAngleRad?: number | undefined;
+  /** Optional thin-walled annular extrusion specification. */
+  readonly thinFeature?: ThinExtrudeOptions | undefined;
 }
 
 /** Parameters for a sketch-driven Revolve solid feature. */
@@ -283,12 +333,136 @@ export interface SweepFeatureParams {
   readonly spine: SweepSpineRef;
   readonly mode?: SweepModeKind | undefined;
   readonly up?: Vec3 | undefined;
+  readonly auxSpine?: SweepSpineRef | undefined;
+  readonly guideContact?: SweepGuideContactKind | undefined;
+  /**
+   * Match spine and auxiliary guide by curvilinear abscissa rather than section plane intersection.
+   * Defaults strictly to `false` per ADR 010 §5.3.
+   */
+  readonly curvilinearEquivalence?: boolean | undefined;
+  /** Optional twist angle in canonical radians along a linear spine. */
+  readonly twistAngleRad?: number | undefined;
   readonly transitionMode?: SweepTransitionKind | undefined;
   readonly withContact?: boolean | undefined;
   readonly withCorrection?: boolean | undefined;
   readonly law?: SweepLawSpec | undefined;
   readonly operation?: BooleanOperationKind | undefined;
   readonly targetFeatureIds?: readonly FeatureId[] | undefined;
+}
+
+/** Placement specification for a parametric Hole/Thread feature (`G-03`, `OR-04`). */
+export type HolePlacement =
+  | {
+      readonly kind: 'plane2D';
+      readonly plane: SketchPlaneRef;
+      /** 2D center `[u, v]` on `plane` in canonical mm. */
+      readonly center2D: Vec2;
+      /** Flip drilling direction relative to `-plane.normal` (default drills into `-plane.normal`). */
+      readonly flipAxis?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'explicit3D';
+      /** Entry center point in canonical world mm. */
+      readonly origin: Vec3;
+      /** Drilling direction vector pointing INTO the target body. */
+      readonly axis: Vec3;
+    };
+
+/** Parameters for a parametric Hole/Thread feature (`G-03`, `OR-04`). */
+export interface HoleFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly placement: HolePlacement;
+  readonly holeKind: HoleFeatureKind;
+  /** Nominal bore diameter in canonical mm (> 0). */
+  readonly diameter: number;
+  /** Blind hole depth in canonical mm (> 0; required when `through !== true`). */
+  readonly depth?: number | undefined;
+  readonly through?: boolean | undefined;
+  readonly counterbore?: CounterboreSpec | undefined;
+  readonly countersink?: CountersinkSpec | undefined;
+  readonly threadSpec?: HoleThreadSpec | undefined;
+  readonly xcafFaceName?: string | undefined;
+  readonly notes?: string | undefined;
+}
+
+/** Neutral plane reference for a parametric Draft feature (`OR-03`). */
+export type DraftNeutralPlaneRef =
+  | SketchPlaneRef
+  | {
+      readonly kind: 'explicit';
+      readonly origin: Vec3;
+      readonly normal: Vec3;
+    };
+
+/** Parameters for a parametric Draft feature (`OR-03`). */
+export interface DraftFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly faces: readonly TopoFaceSelector[];
+  /** Signed draft angle in canonical radians, strictly in `(-45°, +45°)` non-zero. */
+  readonly angleRad: number;
+  /** Optional per-face draft angles in canonical radians (length must equal `faces.length`). */
+  readonly perFaceAnglesRad?: readonly number[] | undefined;
+  /** Pull (demolding) direction vector; defaults to resolved neutral plane normal when omitted. */
+  readonly pullDirection?: Vec3 | undefined;
+  readonly neutralPlane: DraftNeutralPlaneRef;
+}
+
+/** Parameters for a parametric structural Rib feature (`G-03`). */
+export interface RibFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly sketchFeatureId: FeatureId;
+  /** Optional subset of sketch line entity IDs forming the open polyline chain. */
+  readonly entityIds?: readonly SketchEntityId[] | undefined;
+  /** Rib wall thickness in canonical mm (> 0). */
+  readonly thickness: number;
+  /** Optional explicit extrusion/fill depth in canonical mm (> 0). */
+  readonly depth?: number | undefined;
+  readonly directionMode: RibDirectionMode;
+  readonly sideMode: RibSideMode;
+  readonly flipDirection?: boolean | undefined;
+  readonly fillDirection2D?: Vec2 | undefined;
+  readonly joinType?: Offset2DJoinType | undefined;
+}
+
+/** Splitting tool specification for a Split Body feature (`G-03`). */
+export type SplitBodyDocToolSpec =
+  | { readonly kind: 'planeRef'; readonly plane: SketchPlaneRef }
+  | { readonly kind: 'plane'; readonly origin: Vec3; readonly normal: Vec3 }
+  | { readonly kind: 'toolFeatures'; readonly toolFeatureIds: readonly FeatureId[] };
+
+/** Parameters for a parametric Split Body feature (`G-03`). */
+export interface SplitBodyFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly tool: SplitBodyDocToolSpec;
+  readonly keepSides?: SplitKeepSides | undefined;
+  readonly keepTools?: boolean | undefined;
+}
+
+/** Individual solid fragment exposed on an evaluated Split Body feature. */
+export interface EvaluatedSplitBodyFragment {
+  readonly fragmentIndex: number;
+  readonly volume: number;
+  readonly boundingBox: BoundingBox;
+  readonly mesh: TessellatedMesh | null;
+  readonly vertexCount: number;
+  readonly triangleCount: number;
+}
+
+/** Parameters for a uniform Scale Body feature (`G-03`, `OR-03` shrink scaling). */
+export interface ScaleBodyFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  /** Uniform positive scale factor (> 0). */
+  readonly factor: number;
+  /** Scale center: `'centroid'` (default), `'origin'`, or explicit world `Vec3`. */
+  readonly anchor?: 'centroid' | 'origin' | Vec3 | undefined;
+}
+
+/** Parameters for a Move/Copy Body feature (`G-03`). */
+export interface MoveCopyBodyFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly transform: MoveCopyTransformSpec;
+  /** When `true`, preserves the source body (copy); when `false`, consumes the source body (move). */
+  readonly copy: boolean;
 }
 
 /** Normalized box parameters with explicit finite origin. */
@@ -454,6 +628,54 @@ export type FeatureNode =
       readonly params: SweepFeatureParams;
       readonly visible: boolean;
       readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'hole';
+      readonly params: HoleFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'draft';
+      readonly params: DraftFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'rib';
+      readonly params: RibFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'splitBody';
+      readonly params: SplitBodyFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'scaleBody';
+      readonly params: ScaleBodyFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'moveCopyBody';
+      readonly params: MoveCopyBodyFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     };
 
 /** Input payload for adding a new parametric feature. */
@@ -576,6 +798,48 @@ export type FeatureInput =
       readonly params: SweepFeatureParams;
       readonly visible?: boolean | undefined;
       readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'hole';
+      readonly name?: string | undefined;
+      readonly params: HoleFeatureParams;
+      readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'draft';
+      readonly name?: string | undefined;
+      readonly params: DraftFeatureParams;
+      readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'rib';
+      readonly name?: string | undefined;
+      readonly params: RibFeatureParams;
+      readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'splitBody';
+      readonly name?: string | undefined;
+      readonly params: SplitBodyFeatureParams;
+      readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'scaleBody';
+      readonly name?: string | undefined;
+      readonly params: ScaleBodyFeatureParams;
+      readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'moveCopyBody';
+      readonly name?: string | undefined;
+      readonly params: MoveCopyBodyFeatureParams;
+      readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     };
 
 /** Patch payload for updating an existing parametric feature. */
@@ -664,6 +928,36 @@ export type FeatureUpdatePatch =
       readonly kind: 'sweep';
       readonly name?: string | undefined;
       readonly params: SweepFeatureParams;
+    }
+  | {
+      readonly kind: 'hole';
+      readonly name?: string | undefined;
+      readonly params: HoleFeatureParams;
+    }
+  | {
+      readonly kind: 'draft';
+      readonly name?: string | undefined;
+      readonly params: DraftFeatureParams;
+    }
+  | {
+      readonly kind: 'rib';
+      readonly name?: string | undefined;
+      readonly params: RibFeatureParams;
+    }
+  | {
+      readonly kind: 'splitBody';
+      readonly name?: string | undefined;
+      readonly params: SplitBodyFeatureParams;
+    }
+  | {
+      readonly kind: 'scaleBody';
+      readonly name?: string | undefined;
+      readonly params: ScaleBodyFeatureParams;
+    }
+  | {
+      readonly kind: 'moveCopyBody';
+      readonly name?: string | undefined;
+      readonly params: MoveCopyBodyFeatureParams;
     };
 
 /** Per-kind monotonic naming counters stored inside DocumentState for deterministic undo/redo. */
@@ -685,6 +979,12 @@ export interface KindSequenceCounters {
   readonly circularPattern: number;
   readonly loft: number;
   readonly sweep: number;
+  readonly hole?: number | undefined;
+  readonly draft?: number | undefined;
+  readonly rib?: number | undefined;
+  readonly splitBody?: number | undefined;
+  readonly scaleBody?: number | undefined;
+  readonly moveCopyBody?: number | undefined;
 }
 
 /** Immutable serializable document state for the parametric feature tree. */
@@ -1022,6 +1322,100 @@ export type EvaluatedFeature =
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'hole';
+      readonly params: HoleFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
+      readonly holeDroMetadata?: HoleDroMetadata | undefined;
+      readonly threadMetadata?: ResolvedHoleThreadMetadata | null | undefined;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox | null;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'draft';
+      readonly params: DraftFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox | null;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'rib';
+      readonly params: RibFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox | null;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'splitBody';
+      readonly params: SplitBodyFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
+      readonly fragmentCount: number;
+      readonly fragments: readonly EvaluatedSplitBodyFragment[];
+      readonly volume: number;
+      readonly boundingBox: BoundingBox | null;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'scaleBody';
+      readonly params: ScaleBodyFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox | null;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'moveCopyBody';
+      readonly params: MoveCopyBodyFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox | null;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
     };
 
 /** Evaluated B-Rep and tessellation snapshot returned to callers and Workers. */
@@ -1237,6 +1631,41 @@ function cloneExtrudeExtent(extent: ExtrudeExtent): ExtrudeExtent {
       return { kind: 'symmetric', distance: extent.distance };
     case 'through':
       return { kind: 'through', direction: extent.direction };
+    case 'upToFace':
+      if (extent.targetFeatureId.trim().length === 0) {
+        throw new RangeError('Extrude "upToFace" extent requires a non-empty targetFeatureId');
+      }
+      return {
+        kind: 'upToFace',
+        targetFeatureId: extent.targetFeatureId,
+        face: cloneTopoFaceSelector(extent.face),
+        ...(extent.direction !== undefined ? { direction: extent.direction } : {}),
+      };
+    case 'upToNext':
+      if (extent.targetFeatureId !== undefined && extent.targetFeatureId.trim().length === 0) {
+        throw new RangeError('Extrude "upToNext" extent targetFeatureId must be non-empty when provided');
+      }
+      return {
+        kind: 'upToNext',
+        direction: extent.direction,
+        ...(extent.targetFeatureId !== undefined ? { targetFeatureId: extent.targetFeatureId } : {}),
+      };
+    case 'offsetFromFace':
+      if (extent.targetFeatureId.trim().length === 0) {
+        throw new RangeError('Extrude "offsetFromFace" extent requires a non-empty targetFeatureId');
+      }
+      if (!Number.isFinite(extent.offsetMm)) {
+        throw new RangeError(
+          `Extrude "offsetFromFace" offsetMm must be finite, received ${String(extent.offsetMm)}`,
+        );
+      }
+      return {
+        kind: 'offsetFromFace',
+        targetFeatureId: extent.targetFeatureId,
+        face: cloneTopoFaceSelector(extent.face),
+        offsetMm: extent.offsetMm,
+        ...(extent.direction !== undefined ? { direction: extent.direction } : {}),
+      };
   }
 }
 
@@ -1304,6 +1733,28 @@ export function normalizeSketchParams(params: SketchFeatureParams): SketchFeatur
   };
 }
 
+const MAX_EXTRUDE_TAPER_RAD = (85 * Math.PI) / 180;
+
+function cloneThinExtrudeOptions(thin: ThinExtrudeOptions): ThinExtrudeOptions {
+  if (!Number.isFinite(thin.wallThicknessMm) || thin.wallThicknessMm <= 0) {
+    throw new RangeError(
+      `Extrude thinFeature wallThicknessMm must be positive finite, received ${String(thin.wallThicknessMm)}`,
+    );
+  }
+  const side: ThinWallSide = thin.side;
+  if (side !== 'inward' && side !== 'outward' && side !== 'midplane') {
+    throw new RangeError(`Extrude thinFeature has invalid side "${String(side)}"`);
+  }
+  if (thin.joinType !== undefined && thin.joinType !== 'arc' && thin.joinType !== 'intersection') {
+    throw new RangeError(`Extrude thinFeature has invalid joinType "${String(thin.joinType)}"`);
+  }
+  return {
+    wallThicknessMm: thin.wallThicknessMm,
+    side,
+    ...(thin.joinType !== undefined ? { joinType: thin.joinType } : {}),
+  };
+}
+
 export function normalizeExtrudeParams(params: ExtrudeFeatureParams): ExtrudeFeatureParams {
   if (params.sketchFeatureId.trim().length === 0) {
     throw new RangeError('Extrude requires a non-empty sketchFeatureId');
@@ -1319,12 +1770,35 @@ export function normalizeExtrudeParams(params: ExtrudeFeatureParams): ExtrudeFea
   if (extent.kind === 'through' && (targetFeatureIds === undefined || targetFeatureIds.length === 0)) {
     throw new RangeError('Extrude "through" extent requires at least one targetFeatureId');
   }
+  if (
+    extent.kind === 'upToNext' &&
+    extent.targetFeatureId === undefined &&
+    (targetFeatureIds === undefined || targetFeatureIds.length === 0)
+  ) {
+    throw new RangeError(
+      'Extrude "upToNext" extent requires extent.targetFeatureId or at least one targetFeatureId',
+    );
+  }
+  if (params.taperAngleRad !== undefined) {
+    if (
+      !Number.isFinite(params.taperAngleRad) ||
+      Math.abs(params.taperAngleRad) >= MAX_EXTRUDE_TAPER_RAD
+    ) {
+      throw new RangeError(
+        `Extrude taperAngleRad must be finite strictly within (-85°, +85°), received ${String(params.taperAngleRad)}`,
+      );
+    }
+  }
+  const thinFeature =
+    params.thinFeature !== undefined ? cloneThinExtrudeOptions(params.thinFeature) : undefined;
   return {
     sketchFeatureId: params.sketchFeatureId,
     ...(params.profileIds !== undefined ? { profileIds: [...params.profileIds] } : {}),
     extent,
     operation: params.operation,
     ...(targetFeatureIds !== undefined ? { targetFeatureIds } : {}),
+    ...(params.taperAngleRad !== undefined ? { taperAngleRad: params.taperAngleRad } : {}),
+    ...(thinFeature !== undefined ? { thinFeature } : {}),
   };
 }
 
@@ -1847,6 +2321,20 @@ export function normalizeSweepParams(params: SweepFeatureParams): SweepFeaturePa
   }
   const spine = cloneSweepSpineRef(params.spine);
   const up = params.up !== undefined ? assertNonZeroVec3('sweep.up', params.up) : undefined;
+  const auxSpine = params.auxSpine !== undefined ? cloneSweepSpineRef(params.auxSpine) : undefined;
+  if (params.twistAngleRad !== undefined && !Number.isFinite(params.twistAngleRad)) {
+    throw new RangeError(
+      `Sweep twistAngleRad must be finite, received ${String(params.twistAngleRad)}`,
+    );
+  }
+  if (
+    params.guideContact !== undefined &&
+    params.guideContact !== 'none' &&
+    params.guideContact !== 'contact' &&
+    params.guideContact !== 'contactOnBorder'
+  ) {
+    throw new RangeError(`Sweep has invalid guideContact "${String(params.guideContact)}"`);
+  }
   const law = params.law !== undefined ? cloneSweepLaw(params.law) : undefined;
   const operation = params.operation ?? 'new';
   const targetFeatureIds =
@@ -1863,12 +2351,485 @@ export function normalizeSweepParams(params: SweepFeatureParams): SweepFeaturePa
     spine,
     ...(params.mode !== undefined ? { mode: params.mode } : {}),
     ...(up !== undefined ? { up } : {}),
+    ...(auxSpine !== undefined ? { auxSpine } : {}),
+    ...(params.guideContact !== undefined ? { guideContact: params.guideContact } : {}),
+    ...(params.curvilinearEquivalence !== undefined
+      ? { curvilinearEquivalence: params.curvilinearEquivalence }
+      : {}),
+    ...(params.twistAngleRad !== undefined ? { twistAngleRad: params.twistAngleRad } : {}),
     ...(params.transitionMode !== undefined ? { transitionMode: params.transitionMode } : {}),
     ...(params.withContact !== undefined ? { withContact: params.withContact } : {}),
     ...(params.withCorrection !== undefined ? { withCorrection: params.withCorrection } : {}),
     ...(law !== undefined ? { law } : {}),
     ...(params.operation !== undefined ? { operation: params.operation } : {}),
     ...(targetFeatureIds !== undefined ? { targetFeatureIds } : {}),
+  };
+}
+
+function cloneHolePlacement(placement: HolePlacement): HolePlacement {
+  if (placement.kind === 'plane2D') {
+    validateVec2('hole.placement.center2D', placement.center2D);
+    return {
+      kind: 'plane2D',
+      plane: clonePlaneRef(placement.plane),
+      center2D: cloneVec2(placement.center2D),
+      ...(placement.flipAxis !== undefined ? { flipAxis: placement.flipAxis } : {}),
+    };
+  }
+  validateVec3('hole.placement.origin', placement.origin);
+  const axis = assertNonZeroVec3('hole.placement.axis', placement.axis);
+  return {
+    kind: 'explicit3D',
+    origin: cloneVec3(placement.origin),
+    axis,
+  };
+}
+
+function cloneHoleThreadSpec(thread: HoleThreadSpec): HoleThreadSpec {
+  if (thread.mode !== 'cosmetic' && thread.mode !== 'modeled') {
+    throw new RangeError(`Hole threadSpec has invalid mode "${String(thread.mode)}"`);
+  }
+  let designation: IsoMetricThreadDesignation | undefined;
+  if (thread.designation !== undefined) {
+    if (!(thread.designation in ISO_METRIC_THREADS)) {
+      throw new RangeError(
+        `Unknown ISO metric thread designation: "${String(thread.designation)}"`,
+      );
+    }
+    designation = thread.designation;
+  }
+  if (thread.majorDiameterMm !== undefined) {
+    if (!Number.isFinite(thread.majorDiameterMm) || thread.majorDiameterMm <= 0) {
+      throw new RangeError(
+        `Hole threadSpec majorDiameterMm must be positive finite, received ${String(thread.majorDiameterMm)}`,
+      );
+    }
+  }
+  if (thread.pitchMm !== undefined) {
+    if (!Number.isFinite(thread.pitchMm) || thread.pitchMm <= 0) {
+      throw new RangeError(
+        `Hole threadSpec pitchMm must be positive finite, received ${String(thread.pitchMm)}`,
+      );
+    }
+  }
+  if (
+    designation === undefined &&
+    (thread.majorDiameterMm === undefined || thread.pitchMm === undefined)
+  ) {
+    throw new RangeError(
+      'Hole threadSpec requires either an ISO designation or both majorDiameterMm and pitchMm',
+    );
+  }
+  if (thread.threadDepthMm !== undefined) {
+    if (!Number.isFinite(thread.threadDepthMm) || thread.threadDepthMm <= 0) {
+      throw new RangeError(
+        `Hole threadSpec threadDepthMm must be positive finite, received ${String(thread.threadDepthMm)}`,
+      );
+    }
+  }
+  return {
+    mode: thread.mode,
+    ...(designation !== undefined ? { designation } : {}),
+    ...(thread.majorDiameterMm !== undefined ? { majorDiameterMm: thread.majorDiameterMm } : {}),
+    ...(thread.pitchMm !== undefined ? { pitchMm: thread.pitchMm } : {}),
+    ...(thread.threadDepthMm !== undefined ? { threadDepthMm: thread.threadDepthMm } : {}),
+    ...(thread.leftHanded !== undefined ? { leftHanded: thread.leftHanded } : {}),
+    ...(thread.calloutOverride !== undefined ? { calloutOverride: thread.calloutOverride } : {}),
+  };
+}
+
+export function normalizeHoleParams(params: HoleFeatureParams): HoleFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('Hole requires a non-empty targetFeatureId');
+  }
+  if (
+    params.holeKind !== 'simple' &&
+    params.holeKind !== 'counterbore' &&
+    params.holeKind !== 'countersink'
+  ) {
+    throw new RangeError(`Hole has invalid holeKind "${String(params.holeKind)}"`);
+  }
+  const placement = cloneHolePlacement(params.placement);
+  if (!Number.isFinite(params.diameter) || params.diameter <= 0) {
+    throw new RangeError(
+      `Hole diameter must be a positive finite number, received ${String(params.diameter)}`,
+    );
+  }
+  const through = params.through === true;
+  if (!through) {
+    if (params.depth === undefined || !Number.isFinite(params.depth) || params.depth <= 0) {
+      throw new RangeError(
+        `Blind hole requires a positive finite depth, received ${String(params.depth)}`,
+      );
+    }
+  } else if (params.depth !== undefined && (!Number.isFinite(params.depth) || params.depth <= 0)) {
+    throw new RangeError(
+      `Hole depth must be a positive finite number when provided, received ${String(params.depth)}`,
+    );
+  }
+
+  let counterbore: CounterboreSpec | undefined;
+  if (params.holeKind === 'counterbore') {
+    if (params.counterbore === undefined) {
+      throw new RangeError('Counterbore hole requires counterbore specification');
+    }
+    if (!Number.isFinite(params.counterbore.diameterMm) || params.counterbore.diameterMm <= 0) {
+      throw new RangeError(
+        `Hole counterbore diameterMm must be positive finite, received ${String(params.counterbore.diameterMm)}`,
+      );
+    }
+    if (!Number.isFinite(params.counterbore.depthMm) || params.counterbore.depthMm <= 0) {
+      throw new RangeError(
+        `Hole counterbore depthMm must be positive finite, received ${String(params.counterbore.depthMm)}`,
+      );
+    }
+    counterbore = {
+      diameterMm: params.counterbore.diameterMm,
+      depthMm: params.counterbore.depthMm,
+    };
+  } else if (params.counterbore !== undefined) {
+    if (!Number.isFinite(params.counterbore.diameterMm) || params.counterbore.diameterMm <= 0) {
+      throw new RangeError('Hole counterbore diameterMm must be positive finite');
+    }
+    if (!Number.isFinite(params.counterbore.depthMm) || params.counterbore.depthMm <= 0) {
+      throw new RangeError('Hole counterbore depthMm must be positive finite');
+    }
+    counterbore = {
+      diameterMm: params.counterbore.diameterMm,
+      depthMm: params.counterbore.depthMm,
+    };
+  }
+
+  let countersink: CountersinkSpec | undefined;
+  if (params.holeKind === 'countersink') {
+    if (params.countersink === undefined) {
+      throw new RangeError('Countersink hole requires countersink specification');
+    }
+    if (!Number.isFinite(params.countersink.diameterMm) || params.countersink.diameterMm <= 0) {
+      throw new RangeError(
+        `Hole countersink diameterMm must be positive finite, received ${String(params.countersink.diameterMm)}`,
+      );
+    }
+    if (
+      !Number.isFinite(params.countersink.angleRad) ||
+      params.countersink.angleRad <= 1e-6 ||
+      params.countersink.angleRad >= Math.PI - 1e-6
+    ) {
+      throw new RangeError(
+        `Hole countersink angleRad must lie strictly in (0, π), received ${String(params.countersink.angleRad)}`,
+      );
+    }
+    countersink = {
+      diameterMm: params.countersink.diameterMm,
+      angleRad: params.countersink.angleRad,
+    };
+  } else if (params.countersink !== undefined) {
+    if (!Number.isFinite(params.countersink.diameterMm) || params.countersink.diameterMm <= 0) {
+      throw new RangeError('Hole countersink diameterMm must be positive finite');
+    }
+    if (
+      !Number.isFinite(params.countersink.angleRad) ||
+      params.countersink.angleRad <= 1e-6 ||
+      params.countersink.angleRad >= Math.PI - 1e-6
+    ) {
+      throw new RangeError('Hole countersink angleRad must lie strictly in (0, π)');
+    }
+    countersink = {
+      diameterMm: params.countersink.diameterMm,
+      angleRad: params.countersink.angleRad,
+    };
+  }
+
+  const threadSpec =
+    params.threadSpec !== undefined ? cloneHoleThreadSpec(params.threadSpec) : undefined;
+
+  return {
+    targetFeatureId: params.targetFeatureId,
+    placement,
+    holeKind: params.holeKind,
+    diameter: params.diameter,
+    ...(params.depth !== undefined ? { depth: params.depth } : {}),
+    ...(params.through !== undefined ? { through: params.through } : {}),
+    ...(counterbore !== undefined ? { counterbore } : {}),
+    ...(countersink !== undefined ? { countersink } : {}),
+    ...(threadSpec !== undefined ? { threadSpec } : {}),
+    ...(params.xcafFaceName !== undefined ? { xcafFaceName: params.xcafFaceName } : {}),
+    ...(params.notes !== undefined ? { notes: params.notes } : {}),
+  };
+}
+
+function assertValidDraftAngle(label: string, angleRad: number): void {
+  if (
+    !Number.isFinite(angleRad) ||
+    Math.abs(angleRad) <= 1e-9 ||
+    Math.abs(angleRad) >= MAX_DRAFT_BUILDER_ANGLE_RAD
+  ) {
+    throw new RangeError(
+      `${label} must be non-zero finite strictly within (-45°, +45°), received ${String(angleRad)} rad`,
+    );
+  }
+}
+
+function cloneDraftNeutralPlane(plane: DraftNeutralPlaneRef): DraftNeutralPlaneRef {
+  if (plane.kind === 'explicit') {
+    validateVec3('draft.neutralPlane.origin', plane.origin);
+    const normal = assertNonZeroVec3('draft.neutralPlane.normal', plane.normal);
+    return {
+      kind: 'explicit',
+      origin: cloneVec3(plane.origin),
+      normal,
+    };
+  }
+  return clonePlaneRef(plane);
+}
+
+export function normalizeDraftParams(params: DraftFeatureParams): DraftFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('Draft requires a non-empty targetFeatureId');
+  }
+  if (params.faces.length === 0) {
+    throw new RangeError('Draft requires at least one face selector');
+  }
+  const faces = params.faces.map(cloneTopoFaceSelector);
+  assertValidDraftAngle('Draft angleRad', params.angleRad);
+
+  let perFaceAnglesRad: readonly number[] | undefined;
+  if (params.perFaceAnglesRad !== undefined) {
+    if (params.perFaceAnglesRad.length !== faces.length) {
+      throw new RangeError(
+        `Draft perFaceAnglesRad length (${String(params.perFaceAnglesRad.length)}) must match faces length (${String(faces.length)})`,
+      );
+    }
+    perFaceAnglesRad = params.perFaceAnglesRad.map((a, idx) => {
+      assertValidDraftAngle(`Draft perFaceAnglesRad[${String(idx)}]`, a);
+      return a;
+    });
+  }
+
+  const pullDirection =
+    params.pullDirection !== undefined
+      ? assertNonZeroVec3('draft.pullDirection', params.pullDirection)
+      : undefined;
+  const neutralPlane = cloneDraftNeutralPlane(params.neutralPlane);
+
+  return {
+    targetFeatureId: params.targetFeatureId,
+    faces,
+    angleRad: params.angleRad,
+    ...(perFaceAnglesRad !== undefined ? { perFaceAnglesRad } : {}),
+    ...(pullDirection !== undefined ? { pullDirection } : {}),
+    neutralPlane,
+  };
+}
+
+export function normalizeRibParams(params: RibFeatureParams): RibFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('Rib requires a non-empty targetFeatureId');
+  }
+  if (params.sketchFeatureId.trim().length === 0) {
+    throw new RangeError('Rib requires a non-empty sketchFeatureId');
+  }
+  if (!Number.isFinite(params.thickness) || params.thickness <= 0) {
+    throw new RangeError(
+      `Rib thickness must be a positive finite number, received ${String(params.thickness)}`,
+    );
+  }
+  if (params.depth !== undefined && (!Number.isFinite(params.depth) || params.depth <= 0)) {
+    throw new RangeError(
+      `Rib depth must be a positive finite number when provided, received ${String(params.depth)}`,
+    );
+  }
+  if (params.directionMode !== 'normal' && params.directionMode !== 'parallel') {
+    throw new RangeError(`Rib has invalid directionMode "${String(params.directionMode)}"`);
+  }
+  if (params.sideMode !== 'left' && params.sideMode !== 'right' && params.sideMode !== 'both') {
+    throw new RangeError(`Rib has invalid sideMode "${String(params.sideMode)}"`);
+  }
+  if (params.fillDirection2D !== undefined) {
+    validateVec2('rib.fillDirection2D', params.fillDirection2D);
+    if (Math.hypot(params.fillDirection2D[0], params.fillDirection2D[1]) <= 1e-12) {
+      throw new RangeError('Rib fillDirection2D must have non-zero length');
+    }
+  }
+  if (params.joinType !== undefined && params.joinType !== 'arc' && params.joinType !== 'intersection') {
+    throw new RangeError(`Rib has invalid joinType "${String(params.joinType)}"`);
+  }
+
+  return {
+    targetFeatureId: params.targetFeatureId,
+    sketchFeatureId: params.sketchFeatureId,
+    ...(params.entityIds !== undefined ? { entityIds: [...params.entityIds] } : {}),
+    thickness: params.thickness,
+    ...(params.depth !== undefined ? { depth: params.depth } : {}),
+    directionMode: params.directionMode,
+    sideMode: params.sideMode,
+    ...(params.flipDirection !== undefined ? { flipDirection: params.flipDirection } : {}),
+    ...(params.fillDirection2D !== undefined
+      ? { fillDirection2D: cloneVec2(params.fillDirection2D) }
+      : {}),
+    ...(params.joinType !== undefined ? { joinType: params.joinType } : {}),
+  };
+}
+
+function cloneSplitBodyTool(tool: SplitBodyDocToolSpec): SplitBodyDocToolSpec {
+  if (tool.kind === 'planeRef') {
+    return {
+      kind: 'planeRef',
+      plane: clonePlaneRef(tool.plane),
+    };
+  }
+  if (tool.kind === 'plane') {
+    validateVec3('splitBody.tool.origin', tool.origin);
+    const normal = assertNonZeroVec3('splitBody.tool.normal', tool.normal);
+    return {
+      kind: 'plane',
+      origin: cloneVec3(tool.origin),
+      normal,
+    };
+  }
+  if (tool.toolFeatureIds.length === 0) {
+    throw new RangeError('SplitBody toolFeatures mode requires at least one toolFeatureId');
+  }
+  for (const tid of tool.toolFeatureIds) {
+    if (tid.trim().length === 0) {
+      throw new RangeError('SplitBody toolFeatureIds must not contain empty feature ids');
+    }
+  }
+  return {
+    kind: 'toolFeatures',
+    toolFeatureIds: [...tool.toolFeatureIds],
+  };
+}
+
+export function normalizeSplitBodyParams(params: SplitBodyFeatureParams): SplitBodyFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('SplitBody requires a non-empty targetFeatureId');
+  }
+  const tool = cloneSplitBodyTool(params.tool);
+  if (
+    params.keepSides !== undefined &&
+    params.keepSides !== 'both' &&
+    params.keepSides !== 'positive' &&
+    params.keepSides !== 'negative'
+  ) {
+    throw new RangeError(`SplitBody has invalid keepSides "${String(params.keepSides)}"`);
+  }
+  return {
+    targetFeatureId: params.targetFeatureId,
+    tool,
+    ...(params.keepSides !== undefined ? { keepSides: params.keepSides } : {}),
+    ...(params.keepTools !== undefined ? { keepTools: params.keepTools } : {}),
+  };
+}
+
+export function normalizeScaleBodyParams(params: ScaleBodyFeatureParams): ScaleBodyFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('ScaleBody requires a non-empty targetFeatureId');
+  }
+  if (!Number.isFinite(params.factor) || params.factor <= 0) {
+    throw new RangeError(
+      `ScaleBody factor must be a positive finite number, received ${String(params.factor)}`,
+    );
+  }
+  let anchor: 'centroid' | 'origin' | Vec3 | undefined;
+  if (params.anchor !== undefined) {
+    if (params.anchor === 'centroid' || params.anchor === 'origin') {
+      anchor = params.anchor;
+    } else {
+      validateVec3('scaleBody.anchor', params.anchor);
+      anchor = cloneVec3(params.anchor);
+    }
+  }
+  return {
+    targetFeatureId: params.targetFeatureId,
+    factor: params.factor,
+    ...(anchor !== undefined ? { anchor } : {}),
+  };
+}
+
+function cloneMoveCopyTransform(transform: MoveCopyTransformSpec): MoveCopyTransformSpec {
+  switch (transform.kind) {
+    case 'translation':
+      validateVec3('moveCopyBody.offsetMm', transform.offsetMm);
+      return {
+        kind: 'translation',
+        offsetMm: cloneVec3(transform.offsetMm),
+      };
+    case 'rotation':
+      validateVec3('moveCopyBody.axisOrigin', transform.axisOrigin);
+      if (!Number.isFinite(transform.angleRad)) {
+        throw new RangeError(
+          `MoveCopyBody rotation angleRad must be finite, received ${String(transform.angleRad)}`,
+        );
+      }
+      return {
+        kind: 'rotation',
+        axisOrigin: cloneVec3(transform.axisOrigin),
+        axisDirection: assertNonZeroVec3('moveCopyBody.axisDirection', transform.axisDirection),
+        angleRad: transform.angleRad,
+      };
+    case 'euler': {
+      if (transform.translationMm !== undefined) {
+        validateVec3('moveCopyBody.translationMm', transform.translationMm);
+      }
+      if (transform.rotationRad !== undefined) {
+        validateVec3('moveCopyBody.rotationRad', transform.rotationRad);
+      }
+      if (transform.pivotMm !== undefined) {
+        validateVec3('moveCopyBody.pivotMm', transform.pivotMm);
+      }
+      return {
+        kind: 'euler',
+        ...(transform.translationMm !== undefined
+          ? { translationMm: cloneVec3(transform.translationMm) }
+          : {}),
+        ...(transform.rotationRad !== undefined
+          ? { rotationRad: cloneVec3(transform.rotationRad) }
+          : {}),
+        ...(transform.pivotMm !== undefined ? { pivotMm: cloneVec3(transform.pivotMm) } : {}),
+      };
+    }
+    case 'matrix3x4': {
+      if (!Array.isArray(transform.matrix) || transform.matrix.length !== 12) {
+        throw new RangeError('MoveCopyBody matrix3x4 requires exactly 12 numeric elements');
+      }
+      for (let i = 0; i < 12; i++) {
+        if (!Number.isFinite(transform.matrix[i])) {
+          throw new RangeError(
+            `MoveCopyBody matrix3x4[${String(i)}] must be finite, received ${String(transform.matrix[i])}`,
+          );
+        }
+      }
+      const m = transform.matrix;
+      const cloned: AffineMatrix3x4 = [
+        m[0],
+        m[1],
+        m[2],
+        m[3],
+        m[4],
+        m[5],
+        m[6],
+        m[7],
+        m[8],
+        m[9],
+        m[10],
+        m[11],
+      ];
+      return { kind: 'matrix3x4', matrix: cloned };
+    }
+  }
+}
+
+export function normalizeMoveCopyBodyParams(
+  params: MoveCopyBodyFeatureParams,
+): MoveCopyBodyFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('MoveCopyBody requires a non-empty targetFeatureId');
+  }
+  return {
+    targetFeatureId: params.targetFeatureId,
+    transform: cloneMoveCopyTransform(params.transform),
+    copy: params.copy === true,
   };
 }
 
@@ -2040,6 +3001,60 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         visible: node.visible,
         suppressed,
       };
+    case 'hole':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'hole',
+        params: normalizeHoleParams(node.params),
+        visible: node.visible,
+        suppressed,
+      };
+    case 'draft':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'draft',
+        params: normalizeDraftParams(node.params),
+        visible: node.visible,
+        suppressed,
+      };
+    case 'rib':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'rib',
+        params: normalizeRibParams(node.params),
+        visible: node.visible,
+        suppressed,
+      };
+    case 'splitBody':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'splitBody',
+        params: normalizeSplitBodyParams(node.params),
+        visible: node.visible,
+        suppressed,
+      };
+    case 'scaleBody':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'scaleBody',
+        params: normalizeScaleBodyParams(node.params),
+        visible: node.visible,
+        suppressed,
+      };
+    case 'moveCopyBody':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'moveCopyBody',
+        params: normalizeMoveCopyBodyParams(node.params),
+        visible: node.visible,
+        suppressed,
+      };
   }
 }
 
@@ -2078,6 +3093,18 @@ export function cloneDocumentState(state: DocumentState): DocumentState {
       circularPattern: state.nextKindSequence.circularPattern,
       loft: state.nextKindSequence.loft,
       sweep: state.nextKindSequence.sweep,
+      ...(state.nextKindSequence.hole !== undefined ? { hole: state.nextKindSequence.hole } : {}),
+      ...(state.nextKindSequence.draft !== undefined ? { draft: state.nextKindSequence.draft } : {}),
+      ...(state.nextKindSequence.rib !== undefined ? { rib: state.nextKindSequence.rib } : {}),
+      ...(state.nextKindSequence.splitBody !== undefined
+        ? { splitBody: state.nextKindSequence.splitBody }
+        : {}),
+      ...(state.nextKindSequence.scaleBody !== undefined
+        ? { scaleBody: state.nextKindSequence.scaleBody }
+        : {}),
+      ...(state.nextKindSequence.moveCopyBody !== undefined
+        ? { moveCopyBody: state.nextKindSequence.moveCopyBody }
+        : {}),
     },
     ...(parameters !== undefined ? { parameters } : {}),
     ...(parameterBindings !== undefined ? { parameterBindings } : {}),
@@ -2120,6 +3147,18 @@ export function defaultFeatureName(kind: FeatureKind, index: number): string {
       return `Loft ${String(index)}`;
     case 'sweep':
       return `Sweep ${String(index)}`;
+    case 'hole':
+      return `Hole ${String(index)}`;
+    case 'draft':
+      return `Draft ${String(index)}`;
+    case 'rib':
+      return `Rib ${String(index)}`;
+    case 'splitBody':
+      return `Split Body ${String(index)}`;
+    case 'scaleBody':
+      return `Scale Body ${String(index)}`;
+    case 'moveCopyBody':
+      return `Move/Copy Body ${String(index)}`;
   }
 }
 
@@ -2160,6 +3199,18 @@ export function getFeatureSignature(node: FeatureNode): string {
       return `loft:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'sweep':
       return `sweep:${JSON.stringify(node.params)}${suppressedSuffix}`;
+    case 'hole':
+      return `hole:${JSON.stringify(node.params)}${suppressedSuffix}`;
+    case 'draft':
+      return `draft:${JSON.stringify(node.params)}${suppressedSuffix}`;
+    case 'rib':
+      return `rib:${JSON.stringify(node.params)}${suppressedSuffix}`;
+    case 'splitBody':
+      return `splitBody:${JSON.stringify(node.params)}${suppressedSuffix}`;
+    case 'scaleBody':
+      return `scaleBody:${JSON.stringify(node.params)}${suppressedSuffix}`;
+    case 'moveCopyBody':
+      return `moveCopyBody:${JSON.stringify(node.params)}${suppressedSuffix}`;
   }
 }
 

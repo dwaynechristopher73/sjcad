@@ -262,6 +262,18 @@ function featureNodeToInput(node: FeatureNode): FeatureInput {
       return { kind: 'loft', name: node.name, visible: node.visible, params: node.params };
     case 'sweep':
       return { kind: 'sweep', name: node.name, visible: node.visible, params: node.params };
+    case 'hole':
+      return { kind: 'hole', name: node.name, visible: node.visible, params: node.params };
+    case 'draft':
+      return { kind: 'draft', name: node.name, visible: node.visible, params: node.params };
+    case 'rib':
+      return { kind: 'rib', name: node.name, visible: node.visible, params: node.params };
+    case 'splitBody':
+      return { kind: 'splitBody', name: node.name, visible: node.visible, params: node.params };
+    case 'scaleBody':
+      return { kind: 'scaleBody', name: node.name, visible: node.visible, params: node.params };
+    case 'moveCopyBody':
+      return { kind: 'moveCopyBody', name: node.name, visible: node.visible, params: node.params };
   }
 }
 
