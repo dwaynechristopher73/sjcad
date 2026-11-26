@@ -473,7 +473,7 @@ describe('M3.4c-BREP — Headless Feature Builders (Hole/Thread, Draft, Rib, Adv
         kernel.releaseShape(stopBlock);
       }
 
-      // 4b. Planar tilted upToFace (drafted/rotated target block face at z = 15 + x * tan(15 deg))
+      // 4b. Planar tilted upToFace (15 deg tilted target block face about (0,0,15))
       const rawBlock = kernel.createBox({ width: 30, depth: 30, height: 10, origin: [-15, -15, 15] });
       let tiltedBlock: ShapeId | null = null;
       try {
@@ -482,18 +482,55 @@ describe('M3.4c-BREP — Headless Feature Builders (Hole/Thread, Draft, Rib, Adv
         const targetFace = kernel
           .getPlanarFaces(tiltedBlock)
           .find((f) => f.frame.normal[2] < -0.9)!;
-        const res = buildAdvancedExtrude(kernel, {
+        const tn = targetFace.frame.normal;
+        const to = targetFace.frame.origin;
+
+        // Centered [-4..4] x [-4..4] prism: verify exact tilted top cap normal, bbox.max[2], and volume
+        const centered = buildAdvancedExtrude(kernel, {
           frame: XY_FRAME,
           region: makeRectRegion(-4, -4, 8, 8, 'u2f-tilt'),
           extent: { kind: 'upToFace', targetShapeId: tiltedBlock, targetFaceIndex: targetFace.faceIndex },
           operation: 'new',
         });
         try {
-          expect(kernel.isValidShape(res.shapeId)).toBe(true);
-          // Symmetric rectangle centered at x=0 capped by plane through (0,0,15): average height = 15 -> V = 64 * 15 = 960
-          expect(Math.abs(res.volumeMm3 - 960) / 960).toBeLessThan(1e-6);
+          expect(kernel.isValidShape(centered.shapeId)).toBe(true);
+          expect(Math.abs(centered.volumeMm3 - 960) / 960).toBeLessThan(1e-6);
+
+          // Top cap face must be tilted flush with targetFace (NOT flat [0, 0, 1])!
+          const topCap = kernel
+            .getPlanarFaces(centered.shapeId)
+            .find((f) => f.frame.normal[2] > 0.5)!;
+          const normalAlign = Math.abs(
+            topCap.frame.normal[0] * tn[0] +
+              topCap.frame.normal[1] * tn[1] +
+              topCap.frame.normal[2] * tn[2],
+          );
+          expect(normalAlign).toBeGreaterThan(0.999999);
+          expect(Math.abs(topCap.frame.normal[0])).toBeCloseTo(Math.sin(tiltRad), 6);
+
+          // Max Z on [-4..4] must reach 15 + 4 * tan(15 deg), strictly > 15.
+          const bbox = kernel.getBoundingBox(centered.shapeId);
+          expect(bbox.max[2]).toBeCloseTo(15 + 4 * Math.tan(tiltRad), 5);
         } finally {
-          kernel.releaseShape(res.shapeId);
+          kernel.releaseShape(centered.shapeId);
+        }
+
+        // Off-center [1..7] x [-3..3] prism (centroid x=4): volume differs materially from flat z=15!
+        const offCenter = buildAdvancedExtrude(kernel, {
+          frame: XY_FRAME,
+          region: makeRectRegion(1, -3, 6, 6, 'u2f-tilt-off'),
+          extent: { kind: 'upToFace', targetShapeId: tiltedBlock, targetFaceIndex: targetFace.faceIndex },
+          operation: 'new',
+        });
+        try {
+          expect(kernel.isValidShape(offCenter.shapeId)).toBe(true);
+          // Exact height at centroid (x=4, y=0) on tilted plane: z(4,0) = to.z - ((4 - to.x)*tn.x + (0 - to.y)*tn.y)/tn.z
+          const hMid = to[2] - ((4 - to[0]) * tn[0] + (0 - to[1]) * tn[1]) / tn[2];
+          const expectedOffVol = 6 * 6 * hMid;
+          expect(Math.abs(expectedOffVol - 6 * 6 * 15)).toBeGreaterThan(30);
+          expect(Math.abs(offCenter.volumeMm3 - expectedOffVol) / expectedOffVol).toBeLessThan(1e-6);
+        } finally {
+          kernel.releaseShape(offCenter.shapeId);
         }
       } finally {
         if (tiltedBlock !== null) kernel.releaseShape(tiltedBlock);

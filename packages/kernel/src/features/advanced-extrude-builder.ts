@@ -282,10 +282,10 @@ export function buildAdvancedExtrude(
           // Parallel termination plane: exact height prism.
           toolSolidId = buildPrism(maxD);
         } else {
-          // Tilted termination plane: overshoot then cleanly split by the shifted plane.
+          // Tilted termination plane: overshoot then split flush against the exact tilted plane `pNormal`.
           const overshoot = maxD + Math.max(2.0, 0.25 * maxD);
           const overshotId = buildPrism(overshoot);
-          const frags = kernel.splitShapeWithPlane(overshotId, effectiveOrigin, unitDir);
+          const frags = kernel.splitShapeWithPlane(overshotId, effectiveOrigin, pNormal);
           temps.push(...frags);
           toolSolidId = pickStartFragment(frags);
         }
