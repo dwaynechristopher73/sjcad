@@ -51,10 +51,16 @@ export interface RibbonCallbacks {
   readonly onToggleSketchConstruction: () => void;
   readonly onApplySketchConstraint: (kind: GeometricConstraintKind) => void;
   readonly canApplySketchConstraint: (kind: GeometricConstraintKind) => boolean;
+  readonly onToggleSketchAdvancedPopover: () => void;
+  readonly isSketchAdvancedPopoverOpen: () => boolean;
 }
 
+type CoreSketchToolId = 'select' | 'line' | 'rectangle' | 'circle' | 'arc' | 'point' | 'dimension';
+
+type CoreConstraintKind = Exclude<GeometricConstraintKind, 'symmetric' | 'collinear'>;
+
 const CONSTRAINT_BUTTON_DEFS: readonly {
-  readonly kind: GeometricConstraintKind;
+  readonly kind: CoreConstraintKind;
   readonly glyph: string;
   readonly title: string;
 }[] = [
@@ -130,9 +136,10 @@ export class RibbonBar {
   readonly #sketchFinishBtn: HTMLButtonElement;
   readonly #sketchCancelBtn: HTMLButtonElement;
   readonly #sketchNormalToBtn: HTMLButtonElement;
-  readonly #sketchToolButtons: Record<SketchToolId, HTMLButtonElement>;
+  readonly #sketchToolButtons: Record<CoreSketchToolId, HTMLButtonElement>;
   readonly #sketchConstructionBtn: HTMLButtonElement;
-  readonly #sketchConstraintButtons: Record<GeometricConstraintKind, HTMLButtonElement>;
+  readonly #sketchConstraintButtons: Record<CoreConstraintKind, HTMLButtonElement>;
+  readonly #sketchAdvancedBtn: HTMLButtonElement;
 
   readonly #inspectTotalVolume: HTMLSpanElement;
   readonly #inspectSelectedVolume: HTMLSpanElement;
@@ -759,7 +766,7 @@ export class RibbonBar {
       createEl('div', { className: 'ribbon-group-title', text: 'DRAW' }),
     );
 
-    const constraintButtonsMap = {} as Record<GeometricConstraintKind, HTMLButtonElement>;
+    const constraintButtonsMap = {} as Record<CoreConstraintKind, HTMLButtonElement>;
     const constraintGrid = createEl('div', { className: 'sketch-constraint-grid' });
     for (const def of CONSTRAINT_BUTTON_DEFS) {
       const btn = createEl('button', {
@@ -777,9 +784,26 @@ export class RibbonBar {
 
     const sketchConstraintGroup = createEl(
       'div',
-      { className: 'ribbon-group' },
+      { className: 'ribbon-group ribbon-group-no-border' },
       constraintGrid,
       createEl('div', { className: 'ribbon-group-title', text: 'CONSTRAINTS' }),
+    );
+
+    this.#sketchAdvancedBtn = createEl('button', {
+      className: 'sketch-advanced-trigger-btn',
+      text: 'More ▾',
+      title: 'Advanced Sketch Tools (Ellipse, Slots, Polygon, Project, Text, Modify, Symmetric/Collinear)',
+      testId: 'sketch-advanced-tools-btn',
+      attrs: { type: 'button', 'aria-expanded': 'false' },
+    });
+    this.#sketchAdvancedBtn.addEventListener('click', () =>
+      callbacks.onToggleSketchAdvancedPopover(),
+    );
+
+    const sketchAdvancedWrap = createEl(
+      'div',
+      { className: 'sketch-advanced-trigger-wrap' },
+      this.#sketchAdvancedBtn,
     );
 
     this.#sketchPanel = createEl(
@@ -788,6 +812,7 @@ export class RibbonBar {
       sketchSessionGroup,
       sketchDrawGroup,
       sketchConstraintGroup,
+      sketchAdvancedWrap,
     );
 
     // 5. INSPECT Ribbon Panel
@@ -1009,6 +1034,11 @@ export class RibbonBar {
       const btn = this.#sketchConstraintButtons[def.kind];
       btn.disabled = !editingSketch || !this.#callbacks.canApplySketchConstraint(def.kind);
     }
+
+    const advOpen = editingSketch && this.#callbacks.isSketchAdvancedPopoverOpen();
+    this.#sketchAdvancedBtn.disabled = !editingSketch;
+    this.#sketchAdvancedBtn.classList.toggle('active', advOpen);
+    this.#sketchAdvancedBtn.setAttribute('aria-expanded', String(advOpen));
 
     // Update INSPECT telemetry
     this.#inspectBoundingBoxLabel.textContent = `Bounding Box (${displayUnitLabel(state.displayUnit)})`;

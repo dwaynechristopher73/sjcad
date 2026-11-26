@@ -7,6 +7,10 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
+    },
+    "./sketch-project-text": {
+      "types": "./src/sketch/sketch-project-text.ts",
+      "import": "./src/sketch/sketch-project-text.ts"
     }
   },
   "scripts": {

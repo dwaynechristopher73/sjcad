@@ -2,9 +2,9 @@ import {
   formatLength,
   fromCanonicalMm,
   type DisplayUnit,
-  type SketchConstraint,
+  type ExtendedSketchConstraint,
+  type ExtendedSketchEntity,
   type SketchConstraintId,
-  type SketchEntity,
   type SketchEntityId,
   type SketchPointEntity,
   type SketchPointId,
@@ -66,7 +66,15 @@ interface PooledArcNode {
   readonly hit: SVGPathElement;
 }
 
-type PooledEntityNode = PooledLineNode | PooledCircleNode | PooledArcNode;
+interface PooledEllipseNode {
+  readonly kind: 'ellipse';
+  readonly group: SVGGElement;
+  readonly halo: SVGEllipseElement;
+  readonly stroke: SVGEllipseElement;
+  readonly hit: SVGEllipseElement;
+}
+
+type PooledEntityNode = PooledLineNode | PooledCircleNode | PooledArcNode | PooledEllipseNode;
 
 interface PooledPointNode {
   readonly group: SVGGElement;
@@ -98,7 +106,7 @@ function mod2Pi(angle: number): number {
   return a;
 }
 
-function constraintGlyphText(kind: SketchConstraint['kind']): string {
+function constraintGlyphText(kind: ExtendedSketchConstraint['kind']): string {
   switch (kind) {
     case 'horizontal':
       return 'H';
@@ -133,6 +141,10 @@ function constraintGlyphText(kind: SketchConstraint['kind']): string {
       return 'Ø';
     case 'angle':
       return '∠';
+    case 'symmetric':
+      return '⇄';
+    case 'collinear':
+      return '═';
   }
 }
 
@@ -164,7 +176,7 @@ function constraintColorForState(state: 'active' | 'redundant' | 'conflicting' |
   }
 }
 
-function constraintReferencedEntities(c: SketchConstraint): readonly SketchEntityId[] {
+function constraintReferencedEntities(c: ExtendedSketchConstraint): readonly SketchEntityId[] {
   switch (c.kind) {
     case 'coincident':
       return [c.pointAId, c.pointBId];
@@ -181,6 +193,7 @@ function constraintReferencedEntities(c: SketchConstraint): readonly SketchEntit
     case 'parallel':
     case 'perpendicular':
     case 'angle':
+    case 'collinear':
       return [c.lineAId, c.lineBId];
     case 'tangent':
     case 'equal':
@@ -199,6 +212,8 @@ function constraintReferencedEntities(c: SketchConstraint): readonly SketchEntit
     case 'radius':
     case 'diameter':
       return [c.entityId];
+    case 'symmetric':
+      return [c.pointAId, c.pointBId, c.mirrorLineId];
   }
 }
 
@@ -211,6 +226,7 @@ export class SketchOverlayLayer {
   readonly dimensionLayerElement: HTMLDivElement;
   readonly dofBadgeElement: HTMLDivElement;
   readonly cursorReadoutElement: HTMLDivElement;
+  readonly statusToastElement: HTMLDivElement;
 
   readonly #viewport: CadViewport;
   readonly #session: SketchSessionController;
@@ -226,6 +242,8 @@ export class SketchOverlayLayer {
   readonly #rubberRect: SVGRectElement;
   readonly #rubberCircle: SVGCircleElement;
   readonly #rubberArc: SVGPathElement;
+  readonly #rubberEllipse: SVGEllipseElement;
+  readonly #rubberPolygon: SVGPolygonElement;
   readonly #entitiesGroup: SVGGElement;
   readonly #pointsGroup: SVGGElement;
   readonly #constraintsGroup: SVGGElement;
@@ -309,12 +327,22 @@ export class SketchOverlayLayer {
     this.#rubberArc.setAttribute('class', 'sketch-rubberband');
     this.#rubberArc.style.display = 'none';
 
+    this.#rubberEllipse = createSvgEl('ellipse');
+    this.#rubberEllipse.setAttribute('class', 'sketch-rubberband');
+    this.#rubberEllipse.style.display = 'none';
+
+    this.#rubberPolygon = createSvgEl('polygon');
+    this.#rubberPolygon.setAttribute('class', 'sketch-rubberband');
+    this.#rubberPolygon.style.display = 'none';
+
     this.#guidesGroup.append(
       this.#guideAlignLine,
       this.#rubberLine,
       this.#rubberRect,
       this.#rubberCircle,
       this.#rubberArc,
+      this.#rubberEllipse,
+      this.#rubberPolygon,
     );
 
     this.#entitiesGroup = createSvgEl('g');
@@ -463,6 +491,14 @@ export class SketchOverlayLayer {
     });
     this.cursorReadoutElement.hidden = true;
 
+    // Non-crashing sketch operation diagnostic / warning toast (hidden unless statusMessage != null)
+    this.statusToastElement = createEl('div', {
+      className: 'sketch-status-toast',
+      testId: 'sketch-status-toast',
+      attrs: { role: 'status' },
+    });
+    this.statusToastElement.hidden = true;
+
     // Pointer & wheel interaction handlers
     this.#onPointerDown = (event: PointerEvent) => {
       if (!this.#latestSnapshot.active) {
@@ -606,6 +642,7 @@ export class SketchOverlayLayer {
       this.#openPopoverDimId = null;
       this.dofBadgeElement.hidden = true;
       this.cursorReadoutElement.hidden = true;
+      this.statusToastElement.hidden = true;
       delete window.__sjcadSketchProject;
       return;
     }
@@ -643,6 +680,7 @@ export class SketchOverlayLayer {
     this.#renderRubberBandAndSnap(snapshot, screenDet, mmPerPx);
     this.#renderDofBadge(snapshot);
     this.#renderCursorReadout(snapshot);
+    this.#renderStatusToast(snapshot);
   }
 
   #getOrCreateGridLine(index: number): SVGLineElement {
@@ -825,8 +863,8 @@ export class SketchOverlayLayer {
   }
 
   #computeEntityDofState(
-    entity: SketchEntity,
-    solveResult: SketchSolveResult | null,
+    entity: ExtendedSketchEntity,
+    solveResult: SketchSolveResult<ExtendedSketchEntity> | null,
     conflictingEntities: ReadonlySet<SketchEntityId>,
     redundantEntities: ReadonlySet<SketchEntityId>,
     underPoints: ReadonlySet<SketchPointId>,
@@ -856,6 +894,7 @@ export class SketchOverlayLayer {
           ? 'under_constrained'
           : 'fully_constrained';
       case 'circle':
+      case 'ellipse':
         return underPoints.has(entity.centerPointId) || solveResult.dof > 0
           ? 'under_constrained'
           : 'fully_constrained';
@@ -869,7 +908,9 @@ export class SketchOverlayLayer {
     }
   }
 
-  #getOrCreateEntityNode(entity: Exclude<SketchEntity, SketchPointEntity>): PooledEntityNode {
+  #getOrCreateEntityNode(
+    entity: Exclude<ExtendedSketchEntity, SketchPointEntity>,
+  ): PooledEntityNode {
     const existing = this.#entityPool.get(entity.id);
     if (existing !== undefined && existing.kind === entity.kind) {
       return existing;
@@ -909,6 +950,20 @@ export class SketchOverlayLayer {
       group.append(halo, stroke, hit);
       this.#entitiesGroup.append(group);
       const node: PooledCircleNode = { kind: 'circle', group, halo, stroke, hit };
+      this.#entityPool.set(entity.id, node);
+      return node;
+    }
+
+    if (entity.kind === 'ellipse') {
+      const halo = createSvgEl('ellipse');
+      halo.setAttribute('class', 'sketch-selection-halo');
+      const stroke = createSvgEl('ellipse');
+      stroke.setAttribute('class', 'sketch-entity-stroke');
+      const hit = createSvgEl('ellipse');
+      hit.setAttribute('class', 'sketch-entity-hit');
+      group.append(halo, stroke, hit);
+      this.#entitiesGroup.append(group);
+      const node: PooledEllipseNode = { kind: 'ellipse', group, halo, stroke, hit };
       this.#entityPool.set(entity.id, node);
       return node;
     }
@@ -1105,6 +1160,35 @@ export class SketchOverlayLayer {
         for (const pathEl of [node.halo, node.stroke, node.hit]) {
           pathEl.setAttribute('d', d);
         }
+      } else if (entity.kind === 'ellipse' && node.kind === 'ellipse') {
+        const cPt = pointsById.get(entity.centerPointId);
+        if (cPt === undefined) {
+          node.group.style.display = 'none';
+          continue;
+        }
+        const c = this.#viewport.projectSketchToScreen(cPt.x, cPt.y);
+        const majorEnd = this.#viewport.projectSketchToScreen(
+          cPt.x + entity.majorRadius * Math.cos(entity.rotationRad),
+          cPt.y + entity.majorRadius * Math.sin(entity.rotationRad),
+        );
+        if (c === null || majorEnd === null) {
+          node.group.style.display = 'none';
+          continue;
+        }
+        node.group.style.display = '';
+        const cx = c.x.toFixed(2);
+        const cy = c.y.toFixed(2);
+        const rx = Math.max(entity.majorRadius / Math.max(mmPerPx, 1e-9), 0.5).toFixed(2);
+        const ry = Math.max(entity.minorRadius / Math.max(mmPerPx, 1e-9), 0.5).toFixed(2);
+        const screenAngleDeg = (Math.atan2(majorEnd.y - c.y, majorEnd.x - c.x) * 180) / Math.PI;
+        const transform = `rotate(${screenAngleDeg.toFixed(2)} ${cx} ${cy})`;
+        for (const ellEl of [node.halo, node.stroke, node.hit]) {
+          ellEl.setAttribute('cx', cx);
+          ellEl.setAttribute('cy', cy);
+          ellEl.setAttribute('rx', rx);
+          ellEl.setAttribute('ry', ry);
+          ellEl.setAttribute('transform', transform);
+        }
       }
     }
 
@@ -1122,7 +1206,7 @@ export class SketchOverlayLayer {
     }
   }
 
-  #getOrCreateConstraintNode(c: SketchConstraint): PooledConstraintNode {
+  #getOrCreateConstraintNode(c: ExtendedSketchConstraint): PooledConstraintNode {
     const existing = this.#constraintPool.get(c.id);
     if (existing !== undefined) {
       return existing;
@@ -1155,8 +1239,8 @@ export class SketchOverlayLayer {
   }
 
   #computeConstraintAnchor2D(
-    c: SketchConstraint,
-    entities: Map<SketchEntityId, SketchEntity>,
+    c: ExtendedSketchConstraint,
+    entities: Map<SketchEntityId, ExtendedSketchEntity>,
   ): { readonly u: number; readonly v: number } | null {
     const getPt = (id: SketchPointId): SketchPointEntity | null => {
       const e = entities.get(id);
@@ -1198,7 +1282,7 @@ export class SketchOverlayLayer {
   }
 
   #renderConstraints(snapshot: SketchSessionSnapshot): void {
-    const entityMap = new Map<SketchEntityId, SketchEntity>();
+    const entityMap = new Map<SketchEntityId, ExtendedSketchEntity>();
     for (const e of snapshot.entities) {
       entityMap.set(e.id, e);
     }
@@ -1316,7 +1400,7 @@ export class SketchOverlayLayer {
 
   #computeDimensionGeometry(
     c: DimensionalConstraint,
-    entityMap: Map<SketchEntityId, SketchEntity>,
+    entityMap: Map<SketchEntityId, ExtendedSketchEntity>,
   ): {
     readonly lx: number;
     readonly ly: number;
@@ -1507,7 +1591,7 @@ export class SketchOverlayLayer {
   }
 
   #renderDimensions(snapshot: SketchSessionSnapshot): void {
-    const entityMap = new Map<SketchEntityId, SketchEntity>();
+    const entityMap = new Map<SketchEntityId, ExtendedSketchEntity>();
     for (const e of snapshot.entities) {
       entityMap.set(e.id, e);
     }
@@ -1658,6 +1742,8 @@ export class SketchOverlayLayer {
     this.#rubberRect.style.display = 'none';
     this.#rubberCircle.style.display = 'none';
     this.#rubberArc.style.display = 'none';
+    this.#rubberEllipse.style.display = 'none';
+    this.#rubberPolygon.style.display = 'none';
     this.#guideAlignLine.style.display = 'none';
 
     const rb = snapshot.rubberBand;
@@ -1716,6 +1802,41 @@ export class SketchOverlayLayer {
               'd',
               `M ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${rPx.toFixed(2)} ${rPx.toFixed(2)} 0 ${String(largeArc)} ${String(svgSweep)} ${e.x.toFixed(2)} ${e.y.toFixed(2)}`,
             );
+          }
+          break;
+        }
+        case 'ellipse': {
+          const c = this.#viewport.projectSketchToScreen(rb.center[0], rb.center[1]);
+          const majorEnd = this.#viewport.projectSketchToScreen(
+            rb.center[0] + rb.majorRadius * Math.cos(rb.rotationRad),
+            rb.center[1] + rb.majorRadius * Math.sin(rb.rotationRad),
+          );
+          if (c !== null && majorEnd !== null) {
+            const cx = c.x.toFixed(2);
+            const cy = c.y.toFixed(2);
+            const rx = Math.max(rb.majorRadius / Math.max(mmPerPx, 1e-9), 0.5).toFixed(2);
+            const ry = Math.max(rb.minorRadius / Math.max(mmPerPx, 1e-9), 0.5).toFixed(2);
+            const deg = (Math.atan2(majorEnd.y - c.y, majorEnd.x - c.x) * 180) / Math.PI;
+            this.#rubberEllipse.style.display = '';
+            this.#rubberEllipse.setAttribute('cx', cx);
+            this.#rubberEllipse.setAttribute('cy', cy);
+            this.#rubberEllipse.setAttribute('rx', rx);
+            this.#rubberEllipse.setAttribute('ry', ry);
+            this.#rubberEllipse.setAttribute('transform', `rotate(${deg.toFixed(2)} ${cx} ${cy})`);
+          }
+          break;
+        }
+        case 'polygon': {
+          const pts: string[] = [];
+          for (const v of rb.vertices) {
+            const p = this.#viewport.projectSketchToScreen(v[0], v[1]);
+            if (p !== null) {
+              pts.push(`${p.x.toFixed(2)},${p.y.toFixed(2)}`);
+            }
+          }
+          if (pts.length >= 3) {
+            this.#rubberPolygon.style.display = '';
+            this.#rubberPolygon.setAttribute('points', pts.join(' '));
           }
           break;
         }
@@ -1802,6 +1923,18 @@ export class SketchOverlayLayer {
       return;
     }
     this.cursorReadoutElement.textContent = `X: ${formatLength(coords[0], this.#displayUnit)}  Y: ${formatLength(coords[1], this.#displayUnit)}`;
+  }
+
+  #renderStatusToast(snapshot: SketchSessionSnapshot): void {
+    const msg = snapshot.statusMessage;
+    if (msg === null) {
+      this.statusToastElement.hidden = true;
+      delete this.statusToastElement.dataset['kind'];
+      return;
+    }
+    this.statusToastElement.hidden = false;
+    this.statusToastElement.dataset['kind'] = msg.kind;
+    this.statusToastElement.textContent = msg.text;
   }
 
   dispose(): void {

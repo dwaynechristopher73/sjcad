@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
+  ExtendedSketchEntity,
   SketchConstraint,
   SketchData,
   SketchEntity,
@@ -11,6 +12,7 @@ import type {
 import {
   isDimensionalConstraint,
   SketchSessionController,
+  toCommitSketchData,
   type GeometricConstraintKind,
   type SketchSessionSnapshot,
 } from '../src/sketch/sketch-session.js';
@@ -38,10 +40,10 @@ interface DeferredSolve {
   readonly reject: (error: Error) => void;
 }
 
-function makeSolveResult(
-  entities: readonly SketchEntity[],
-  overrides?: Partial<SketchSolveResult>,
-): SketchSolveResult {
+function makeSolveResult<TEntity extends ExtendedSketchEntity = ExtendedSketchEntity>(
+  entities: readonly TEntity[],
+  overrides?: Partial<SketchSolveResult<TEntity>>,
+): SketchSolveResult<TEntity> {
   return {
     status: 'under_constrained',
     converged: true,
@@ -1368,5 +1370,220 @@ describe('SketchSessionController construction, cascading delete, Escape cascade
     // 4) Escape when idle in select tool with nothing selected is a clean no-op
     controller.handleEscape();
     expect(controller.getSnapshot().activeTool).toBe('select');
+  });
+});
+
+describe('SketchSessionController M3.4a advanced entities, modify ops, project, text & diagnostics', () => {
+  it('creates ellipse, straightSlot, arcSlot, and regularPolygon interactively with live rubber-band and atomic undo/redo', async () => {
+    const { controller } = createSession();
+    controller.startNewSketch(XY_PLANE, XY_FRAME, 'machining', 'mm');
+
+    // 1) Ellipse (3 clicks: center -> major -> minor)
+    controller.setTool('ellipse');
+    controller.handlePointerDown(0, 0, 0.25, ALT_MOD, NO_HIT);
+    controller.handlePointerMove(20, 0, 0.25, true);
+    expect(controller.getSnapshot().rubberBand?.kind).toBe('line');
+    controller.handlePointerDown(20, 0, 0.25, ALT_MOD, NO_HIT);
+    controller.handlePointerMove(0, 10, 0.25, true);
+    expect(controller.getSnapshot().rubberBand?.kind).toBe('ellipse');
+    controller.handlePointerDown(0, 10, 0.25, ALT_MOD, NO_HIT);
+    expect(controller.getSnapshot().entities.some((e) => e.kind === 'ellipse')).toBe(true);
+
+    // Lowering to canonical commit SketchData converts ellipse into a closed line loop
+    const commitData = await controller.getFinalSketchData();
+    expect(commitData).not.toBeNull();
+    expect(commitData!.entities.every((e) => (e as ExtendedSketchEntity).kind !== 'ellipse')).toBe(
+      true,
+    );
+    expect(commitData!.entities.filter((e) => e.kind === 'line').length).toBeGreaterThanOrEqual(24);
+
+    // Atomic undo removes the ellipse cleanly
+    controller.undo();
+    expect(controller.getSnapshot().entities.some((e) => e.kind === 'ellipse')).toBe(false);
+    controller.redo();
+    expect(controller.getSnapshot().entities.some((e) => e.kind === 'ellipse')).toBe(true);
+
+    // 2) Straight slot (3 clicks)
+    controller.setTool('straightSlot');
+    controller.handlePointerDown(30, 0, 0.25, ALT_MOD, NO_HIT);
+    controller.handlePointerDown(60, 0, 0.25, ALT_MOD, NO_HIT);
+    controller.handlePointerDown(45, 5, 0.25, ALT_MOD, NO_HIT);
+    expect(controller.getSnapshot().entities.filter((e) => e.kind === 'arc').length).toBeGreaterThanOrEqual(2);
+
+    // 3) Arc slot (3 clicks)
+    controller.setArcSlotWidthMm(5);
+    controller.setTool('arcSlot');
+    controller.handlePointerDown(-40, 0, 0.25, ALT_MOD, NO_HIT);
+    controller.handlePointerDown(-25, 0, 0.25, ALT_MOD, NO_HIT);
+    controller.handlePointerDown(-40, 15, 0.25, ALT_MOD, NO_HIT);
+    expect(controller.getSnapshot().entities.filter((e) => e.kind === 'arc').length).toBeGreaterThanOrEqual(6);
+
+    // 4) Regular polygon (2 clicks with configurable sides)
+    controller.setPolygonOptions(6, 'inscribed');
+    controller.setTool('regularPolygon');
+    controller.handlePointerDown(0, -40, 0.25, ALT_MOD, NO_HIT);
+    controller.handlePointerMove(12, -40, 0.25, true);
+    expect(controller.getSnapshot().rubberBand?.kind).toBe('polygon');
+    controller.handlePointerDown(12, -40, 0.25, ALT_MOD, NO_HIT);
+    expect(controller.getSnapshot().entities.filter((e) => e.kind === 'line').length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('executes offset, trim, extend, mirror, linearPattern, circularPattern, fillet, and symmetric/collinear constraints', async () => {
+    const { controller } = createSession();
+    // Two perpendicular lines sharing corner p1=(20,0) plus an extra line for collinear & mirror
+    const baseEntities: readonly SketchEntity[] = [
+      { id: 'p0', kind: 'point', x: 0, y: 0, construction: false },
+      { id: 'p1', kind: 'point', x: 20, y: 0, construction: false },
+      { id: 'p2', kind: 'point', x: 20, y: 20, construction: false },
+      { id: 'l0', kind: 'line', startPointId: 'p0', endPointId: 'p1', construction: false },
+      { id: 'l1', kind: 'line', startPointId: 'p1', endPointId: 'p2', construction: false },
+      // Crossing cutter line for trim
+      { id: 'p3', kind: 'point', x: 10, y: -5, construction: false },
+      { id: 'p4', kind: 'point', x: 10, y: 25, construction: false },
+      { id: 'lcut', kind: 'line', startPointId: 'p3', endPointId: 'p4', construction: false },
+      // Construction mirror line
+      { id: 'pm0', kind: 'point', x: -10, y: -10, construction: true },
+      { id: 'pm1', kind: 'point', x: -10, y: 30, construction: true },
+      { id: 'lmir', kind: 'line', startPointId: 'pm0', endPointId: 'pm1', construction: true },
+    ];
+    controller.startEditSketch(
+      'sk-mod',
+      { plane: XY_PLANE, entities: baseEntities, constraints: [] },
+      XY_FRAME,
+      makeSolveResult(baseEntities),
+      [],
+      'machining',
+      'mm',
+    );
+
+    // 1) Fillet with too-large radius -> surfaces error without mutating state or undo stack
+    controller.setTool('select');
+    controller.handlePointerDown(5, 0, 0.25, NO_MOD, { pointId: null, entityId: 'l0', constraintId: null });
+    controller.handlePointerDown(20, 10, 0.25, SHIFT_MOD, { pointId: null, entityId: 'l1', constraintId: null });
+    const countBeforeError = controller.getSnapshot().entities.length;
+    expect(controller.applyFilletSelected(50)).toBe(false);
+    expect(controller.getSnapshot().statusMessage?.kind).toBe('error');
+    expect(controller.getSnapshot().entities.length).toBe(countBeforeError);
+    expect(controller.getSnapshot().canUndo).toBe(false);
+
+    // 2) Valid fillet R=4 succeeds
+    expect(controller.applyFilletSelected(4)).toBe(true);
+    expect(controller.getSnapshot().entities.some((e) => e.kind === 'arc')).toBe(true);
+    expect(controller.getSnapshot().canUndo).toBe(true);
+
+    // 3) Offset lcut by +3 mm
+    controller.handlePointerDown(10, 10, 0.25, NO_MOD, { pointId: null, entityId: 'lcut', constraintId: null });
+    expect(controller.applyOffset(3)).toBe(true);
+    expect(controller.getSnapshot().entities.filter((e) => e.kind === 'line').length).toBeGreaterThanOrEqual(5);
+
+    // 4) Mirror lcut across construction line lmir -> creates mirrored line + symmetric constraints
+    controller.handlePointerDown(10, 10, 0.25, NO_MOD, { pointId: null, entityId: 'lcut', constraintId: null });
+    controller.handlePointerDown(-10, 10, 0.25, SHIFT_MOD, { pointId: null, entityId: 'lmir', constraintId: null });
+    expect(controller.applyMirror()).toBe(true);
+    expect(controller.getSnapshot().constraints.some((c) => c.kind === 'symmetric')).toBe(true);
+
+    // 5) Linear Pattern & Circular Pattern on lcut
+    controller.handlePointerDown(10, 10, 0.25, NO_MOD, { pointId: null, entityId: 'lcut', constraintId: null });
+    expect(controller.applyLinearPattern({ count: 2, spacingMm: 5, direction: [1, 0] })).toBe(true);
+    controller.handlePointerDown(10, 10, 0.25, NO_MOD, { pointId: null, entityId: 'lcut', constraintId: null });
+    expect(controller.applyCircularPattern({ count: 3, center: [0, 0] })).toBe(true);
+
+    // 6) Trim and Extend tools
+    controller.setTool('trim');
+    controller.handlePointerDown(2, 0, 0.25, ALT_MOD, { pointId: null, entityId: 'l0', constraintId: null });
+    expect(controller.getSnapshot().statusMessage?.kind).not.toBe('error');
+
+    // Extend on a line that reaches lcut
+    const extendBase: readonly SketchEntity[] = [
+      { id: 'ep0', kind: 'point', x: 0, y: 5, construction: false },
+      { id: 'ep1', kind: 'point', x: 5, y: 5, construction: false },
+      { id: 'el0', kind: 'line', startPointId: 'ep0', endPointId: 'ep1', construction: false },
+      { id: 'ep2', kind: 'point', x: 15, y: 0, construction: false },
+      { id: 'ep3', kind: 'point', x: 15, y: 15, construction: false },
+      { id: 'el1', kind: 'line', startPointId: 'ep2', endPointId: 'ep3', construction: false },
+    ];
+    controller.startEditSketch(
+      'sk-ext',
+      { plane: XY_PLANE, entities: extendBase, constraints: [] },
+      XY_FRAME,
+      makeSolveResult(extendBase),
+      [],
+      'machining',
+      'mm',
+    );
+    controller.setTool('extend');
+    controller.handlePointerDown(4.9, 5, 0.25, ALT_MOD, { pointId: null, entityId: 'el0', constraintId: null });
+    const extendedEnd = controller.getSnapshot().entities.find((e) => e.id === 'ep1');
+    expect(extendedEnd?.kind === 'point' ? extendedEnd.x : 0).toBeCloseTo(15, 3);
+
+    // 7) Symmetric (2 points + 1 line) & Collinear (2 lines) constraints
+    controller.setTool('select');
+    controller.handlePointerDown(0, 5, 0.25, NO_MOD, { pointId: 'ep0', entityId: null, constraintId: null });
+    controller.handlePointerDown(15, 0, 0.25, SHIFT_MOD, { pointId: 'ep2', entityId: null, constraintId: null });
+    controller.handlePointerDown(15, 10, 0.25, SHIFT_MOD, { pointId: null, entityId: 'el1', constraintId: null });
+    expect(controller.canApplyConstraint('symmetric')).toBe(true);
+    expect(controller.applyConstraint('symmetric')).toBe(true);
+    expect(controller.getSnapshot().constraints.some((c) => c.kind === 'symmetric')).toBe(true);
+
+    controller.handlePointerDown(2, 5, 0.25, NO_MOD, { pointId: null, entityId: 'el0', constraintId: null });
+    controller.handlePointerDown(15, 10, 0.25, SHIFT_MOD, { pointId: null, entityId: 'el1', constraintId: null });
+    expect(controller.canApplyConstraint('collinear')).toBe(true);
+    expect(controller.applyConstraint('collinear')).toBe(true);
+    expect(controller.getSnapshot().constraints.some((c) => c.kind === 'collinear')).toBe(true);
+
+    // Commit boundary filters extended constraints cleanly while preserving geometry
+    const committed = toCommitSketchData(
+      {
+        plane: XY_PLANE,
+        entities: controller.getSnapshot().entities,
+        constraints: controller.getSnapshot().constraints,
+      },
+      'machining',
+    );
+    expect(
+      committed.constraints.every(
+        (c) => (c as { readonly kind: string }).kind !== 'symmetric' && (c as { readonly kind: string }).kind !== 'collinear',
+      ),
+    ).toBe(true);
+  });
+
+  it('projects 3D edges with perpendicular-edge warning guard and creates/validates sketch vector text without corrupting state', () => {
+    const { controller } = createSession();
+    controller.startNewSketch(XY_PLANE, XY_FRAME, 'machining', 'mm');
+
+    // Only a perpendicular edge -> warning, returns false, no undo push
+    expect(
+      controller.projectEdges([
+        { edgeIndex: 0, curveKind: 'line', startPoint: [0, 0, 0], endPoint: [0, 0, 20] },
+      ]),
+    ).toBe(false);
+    expect(controller.getSnapshot().statusMessage?.kind).toBe('warning');
+    expect(controller.getSnapshot().canUndo).toBe(false);
+
+    // Valid + perpendicular edge -> projects valid edge, warns about skipped edge
+    expect(
+      controller.projectEdges([
+        { edgeIndex: 0, curveKind: 'line', startPoint: [0, 0, 10], endPoint: [20, 0, 10] },
+        { edgeIndex: 1, curveKind: 'line', startPoint: [0, 0, 0], endPoint: [0, 0, 10] },
+      ]),
+    ).toBe(true);
+    expect(controller.getSnapshot().statusMessage?.kind).toBe('warning');
+    expect(controller.getSnapshot().entities.filter((e) => e.kind === 'line')).toHaveLength(1);
+
+    // Empty text and zero-height text -> error toast without mutating entities or undo stack
+    const prevCount = controller.getSnapshot().entities.length;
+    expect(controller.addVectorText({ text: '   ', origin: [0, 0], heightMm: 10, mode: 'outline' })).toBe(false);
+    expect(controller.getSnapshot().statusMessage?.kind).toBe('error');
+    expect(controller.getSnapshot().entities.length).toBe(prevCount);
+
+    expect(controller.addVectorText({ text: 'SJ', origin: [0, 0], heightMm: 0, mode: 'outline' })).toBe(false);
+    expect(controller.getSnapshot().statusMessage?.kind).toBe('error');
+    expect(controller.getSnapshot().entities.length).toBe(prevCount);
+
+    // Valid outline text succeeds and undo removes it atomically
+    expect(controller.addVectorText({ text: 'SJ', origin: [0, 0], heightMm: 10, mode: 'outline' })).toBe(true);
+    expect(controller.getSnapshot().entities.length).toBeGreaterThan(prevCount);
+    controller.undo();
+    expect(controller.getSnapshot().entities.length).toBe(prevCount);
   });
 });

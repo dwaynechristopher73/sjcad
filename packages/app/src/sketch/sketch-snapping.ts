@@ -2,9 +2,9 @@ import {
   fromCanonicalMm,
   toCanonicalMm,
   type DisplayUnit,
+  type ExtendedSketchEntity,
   type SketchArcEntity,
   type SketchCircleEntity,
-  type SketchEntity,
   type SketchEntityId,
   type SketchLineEntity,
   type SketchPointEntity,
@@ -40,7 +40,7 @@ export interface AdaptiveGridSpacing {
 }
 
 export interface SnapResolveOptions {
-  readonly entities: readonly SketchEntity[];
+  readonly entities: readonly ExtendedSketchEntity[];
   readonly mmPerPx: number;
   readonly displayUnit: DisplayUnit;
   readonly suppressSnap: boolean;

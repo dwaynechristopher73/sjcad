@@ -1,13 +1,31 @@
 import {
+  addArcSlotToSketch,
+  addEllipseToSketch,
+  addRegularPolygonToSketch,
+  addStraightSlotToSketch,
+  circularPatternSketchEntities,
+  extendSketchEntity,
+  filletSketchCorner,
+  getPrecisionProfile,
+  linearPatternSketchEntities,
+  mirrorSketchEntities,
+  offsetSketchEntities,
+  SketchModifyError,
   toCanonicalMm,
+  trimSketchEntity,
   type DisplayUnit,
+  type ExtendedSketchConstraint,
+  type ExtendedSketchData,
+  type ExtendedSketchEntity,
   type FeatureId,
   type PrecisionProfileId,
+  type RegularPolygonMode,
   type SketchArcEntity,
   type SketchCircleEntity,
   type SketchConstraint,
   type SketchConstraintId,
   type SketchData,
+  type SketchEllipseEntity,
   type SketchEntity,
   type SketchEntityId,
   type SketchLineEntity,
@@ -19,10 +37,32 @@ import {
   type SketchSolveResult,
   type Vec2,
 } from '@sjcad/kernel';
+import {
+  createSketchVectorText,
+  projectEdgesToSketch,
+  SketchProjectTextError,
+  type ProjectableEdgeInput,
+  type ProjectEdgesToSketchOptions,
+  type SketchVectorTextParams,
+} from '@sjcad/kernel/sketch-project-text';
 import type { CadWorkerClient, SketchSolvePreviewResult } from '../worker/cad-client.js';
 import { resolveSketchSnap, type SnapResult } from './sketch-snapping.js';
 
-export type SketchToolId = 'select' | 'line' | 'rectangle' | 'circle' | 'arc' | 'point' | 'dimension';
+export type SketchToolId =
+  | 'select'
+  | 'line'
+  | 'rectangle'
+  | 'circle'
+  | 'arc'
+  | 'point'
+  | 'dimension'
+  | 'ellipse'
+  | 'straightSlot'
+  | 'arcSlot'
+  | 'regularPolygon'
+  | 'trim'
+  | 'extend'
+  | 'fillet';
 
 export type DimensionalConstraint = Extract<
   SketchConstraint,
@@ -37,7 +77,9 @@ export type DimensionalConstraint = Extract<
   }
 >;
 
-export function isDimensionalConstraint(c: SketchConstraint): c is DimensionalConstraint {
+export function isDimensionalConstraint(
+  c: ExtendedSketchConstraint,
+): c is DimensionalConstraint {
   return (
     c.kind === 'distance' ||
     c.kind === 'horizontalDistance' ||
@@ -58,7 +100,14 @@ export type GeometricConstraintKind =
   | 'equal'
   | 'concentric'
   | 'midpoint'
-  | 'fix';
+  | 'fix'
+  | 'symmetric'
+  | 'collinear';
+
+export interface SketchStatusMessage {
+  readonly kind: 'info' | 'warning' | 'error';
+  readonly text: string;
+}
 
 export type SketchRubberBand =
   | { readonly kind: 'line'; readonly start: Vec2; readonly end: Vec2 }
@@ -76,6 +125,17 @@ export type SketchRubberBand =
       readonly end: Vec2;
       readonly radius: number;
       readonly ccw: boolean;
+    }
+  | {
+      readonly kind: 'ellipse';
+      readonly center: Vec2;
+      readonly majorRadius: number;
+      readonly minorRadius: number;
+      readonly rotationRad: number;
+    }
+  | {
+      readonly kind: 'polygon';
+      readonly vertices: readonly Vec2[];
     };
 
 export interface SketchSessionSnapshot {
@@ -83,9 +143,9 @@ export interface SketchSessionSnapshot {
   readonly editingFeatureId: FeatureId | null;
   readonly planeRef: SketchPlaneRef | null;
   readonly frame: SketchPlaneFrame | null;
-  readonly entities: readonly SketchEntity[];
-  readonly constraints: readonly SketchConstraint[];
-  readonly solveResult: SketchSolveResult | null;
+  readonly entities: readonly ExtendedSketchEntity[];
+  readonly constraints: readonly ExtendedSketchConstraint[];
+  readonly solveResult: SketchSolveResult<ExtendedSketchEntity> | null;
   readonly profiles: readonly SketchProfileRegion[];
   readonly activeTool: SketchToolId;
   readonly constructionMode: boolean;
@@ -99,11 +159,16 @@ export interface SketchSessionSnapshot {
   readonly isDragging: boolean;
   readonly editingDimensionId: SketchConstraintId | null;
   readonly dimensionPickHint: string | null;
+  readonly statusMessage: SketchStatusMessage | null;
+  readonly polygonSides: number;
+  readonly polygonMode: RegularPolygonMode;
+  readonly filletRadiusMm: number;
+  readonly arcSlotWidthMm: number;
 }
 
 interface HistoryEntry {
-  readonly entities: readonly SketchEntity[];
-  readonly constraints: readonly SketchConstraint[];
+  readonly entities: readonly ExtendedSketchEntity[];
+  readonly constraints: readonly ExtendedSketchConstraint[];
 }
 
 interface PendingDragState {
@@ -149,6 +214,44 @@ type ToolStrokeState =
       readonly createdEnd: boolean;
     }
   | {
+      readonly kind: 'ellipse-center';
+      readonly center: Vec2;
+    }
+  | {
+      readonly kind: 'ellipse-major';
+      readonly center: Vec2;
+      readonly majorRadius: number;
+      readonly rotationRad: number;
+    }
+  | {
+      readonly kind: 'slot-start';
+      readonly startCenter: Vec2;
+    }
+  | {
+      readonly kind: 'slot-end';
+      readonly startCenter: Vec2;
+      readonly endCenter: Vec2;
+    }
+  | {
+      readonly kind: 'arc-slot-center';
+      readonly center: Vec2;
+    }
+  | {
+      readonly kind: 'arc-slot-start';
+      readonly center: Vec2;
+      readonly radius: number;
+      readonly startAngleRad: number;
+      readonly startPt: Vec2;
+    }
+  | {
+      readonly kind: 'polygon-center';
+      readonly center: Vec2;
+    }
+  | {
+      readonly kind: 'fillet-line';
+      readonly lineAId: SketchEntityId;
+    }
+  | {
       readonly kind: 'dim-point';
       readonly pointAId: SketchPointId;
     }
@@ -159,21 +262,146 @@ type ToolStrokeState =
 
 const EMPTY_SNAP: SnapResult = { x: 0, y: 0, kind: 'none', label: '' };
 
-function cloneEntity(entity: SketchEntity): SketchEntity {
+function cloneEntity(entity: ExtendedSketchEntity): ExtendedSketchEntity {
   return { ...entity };
 }
 
-function cloneConstraint(constraint: SketchConstraint): SketchConstraint {
+function cloneConstraint(constraint: ExtendedSketchConstraint): ExtendedSketchConstraint {
   return { ...constraint };
 }
 
 function cloneHistoryEntry(
-  entities: readonly SketchEntity[],
-  constraints: readonly SketchConstraint[],
+  entities: readonly ExtendedSketchEntity[],
+  constraints: readonly ExtendedSketchConstraint[],
 ): HistoryEntry {
   return {
     entities: entities.map(cloneEntity),
     constraints: constraints.map(cloneConstraint),
+  };
+}
+
+function computePolygonVertices(
+  center: Vec2,
+  sides: number,
+  radius: number,
+  rotationRad: number,
+  mode: RegularPolygonMode,
+): Vec2[] {
+  const safeSides = Math.max(3, Math.min(64, Math.round(sides)));
+  const vertexRadius =
+    mode === 'circumscribed' ? radius / Math.cos(Math.PI / safeSides) : radius;
+  const verts: Vec2[] = [];
+  for (let i = 0; i < safeSides; i++) {
+    const a = rotationRad + (i * 2 * Math.PI) / safeSides;
+    verts.push([center[0] + vertexRadius * Math.cos(a), center[1] + vertexRadius * Math.sin(a)]);
+  }
+  return verts;
+}
+
+/**
+ * Lower extended M3.4a sketch data to canonical `SketchData<SketchEntity, SketchConstraint>`
+ * for `DocumentSession` commit and `.sjcad.json` persistence:
+ * - Each `SketchEllipseEntity` lowers cleanly into a sagitta-bounded closed `point` + `line` loop
+ *   within `PRECISION_PROFILES[precisionProfile].loopWeldToleranceMm`.
+ * - Solved `symmetric`/`collinear` geometry keeps its solved coordinates while filtering extended
+ *   constraint kinds at the `SketchFeatureParams` commit boundary.
+ */
+export function toCommitSketchData(
+  data: ExtendedSketchData,
+  precisionProfile: PrecisionProfileId,
+): SketchData {
+  const profile = getPrecisionProfile(precisionProfile);
+  const tolMm = Math.max(profile.loopWeldToleranceMm, 1e-4);
+
+  const pointsById = new Map<SketchPointId, SketchPointEntity>();
+  const usedIds = new Set<SketchEntityId>();
+  for (const e of data.entities) {
+    usedIds.add(e.id);
+    if (e.kind === 'point') {
+      pointsById.set(e.id, e);
+    }
+  }
+
+  const allocId = (base: string): SketchEntityId => {
+    let idx = 0;
+    while (true) {
+      const candidate = `${base}-${String(idx++)}`;
+      if (!usedIds.has(candidate)) {
+        usedIds.add(candidate);
+        return candidate;
+      }
+    }
+  };
+
+  const canonicalEntities: SketchEntity[] = [];
+  const loweredEllipseIds = new Set<SketchEntityId>();
+
+  for (const entity of data.entities) {
+    if (entity.kind !== 'ellipse') {
+      canonicalEntities.push({ ...entity });
+      continue;
+    }
+
+    loweredEllipseIds.add(entity.id);
+    const center = pointsById.get(entity.centerPointId);
+    if (center === undefined) {
+      continue;
+    }
+    const maxAxis = Math.max(entity.majorRadius, entity.minorRadius);
+    const ratio = Math.min(0.5, tolMm / Math.max(maxAxis, tolMm * 10));
+    const halfStep = Math.acos(Math.max(-1, Math.min(1, 1 - ratio)));
+    const segCount = Math.max(
+      24,
+      Math.min(256, Math.ceil(Math.PI / Math.max(halfStep, 1e-4))),
+    );
+    const cosR = Math.cos(entity.rotationRad);
+    const sinR = Math.sin(entity.rotationRad);
+
+    const loopPtIds: SketchPointId[] = [];
+    for (let i = 0; i < segCount; i++) {
+      const theta = (i * 2 * Math.PI) / segCount;
+      const lx = entity.majorRadius * Math.cos(theta);
+      const ly = entity.minorRadius * Math.sin(theta);
+      const x = center.x + lx * cosR - ly * sinR;
+      const y = center.y + lx * sinR + ly * cosR;
+      const ptId = allocId(`${entity.id}-p`);
+      canonicalEntities.push({
+        id: ptId,
+        kind: 'point',
+        x: Object.is(x, -0) ? 0 : x,
+        y: Object.is(y, -0) ? 0 : y,
+        construction: entity.construction,
+        fixed: true,
+      });
+      loopPtIds.push(ptId);
+    }
+
+    for (let i = 0; i < segCount; i++) {
+      canonicalEntities.push({
+        id: allocId(`${entity.id}-l`),
+        kind: 'line',
+        startPointId: loopPtIds[i]!,
+        endPointId: loopPtIds[(i + 1) % segCount]!,
+        construction: entity.construction,
+      });
+    }
+  }
+
+  const canonicalConstraints: SketchConstraint[] = [];
+  for (const c of data.constraints) {
+    if (c.kind === 'symmetric' || c.kind === 'collinear') {
+      continue;
+    }
+    if (loweredEllipseIds.size > 0 && constraintReferencesAny(c, loweredEllipseIds)) {
+      continue;
+    }
+    canonicalConstraints.push({ ...c });
+  }
+
+  return {
+    plane: data.plane,
+    entities: canonicalEntities,
+    constraints: canonicalConstraints,
   };
 }
 
@@ -223,7 +451,7 @@ function extractMaxNumericSuffix(ids: readonly string[]): number {
 }
 
 function constraintReferencesAny(
-  constraint: SketchConstraint,
+  constraint: ExtendedSketchConstraint,
   removedIds: ReadonlySet<SketchEntityId>,
 ): boolean {
   switch (constraint.kind) {
@@ -241,6 +469,7 @@ function constraintReferencesAny(
     case 'parallel':
     case 'perpendicular':
     case 'angle':
+    case 'collinear':
       return removedIds.has(constraint.lineAId) || removedIds.has(constraint.lineBId);
     case 'tangent':
     case 'equal':
@@ -259,6 +488,12 @@ function constraintReferencesAny(
     case 'radius':
     case 'diameter':
       return removedIds.has(constraint.entityId);
+    case 'symmetric':
+      return (
+        removedIds.has(constraint.pointAId) ||
+        removedIds.has(constraint.pointBId) ||
+        removedIds.has(constraint.mirrorLineId)
+      );
   }
 }
 
@@ -277,9 +512,9 @@ export class SketchSessionController {
   #precisionProfile: PrecisionProfileId = 'machining';
   #displayUnit: DisplayUnit = 'mm';
 
-  #entities: SketchEntity[] = [];
-  #constraints: SketchConstraint[] = [];
-  #solveResult: SketchSolveResult | null = null;
+  #entities: ExtendedSketchEntity[] = [];
+  #constraints: ExtendedSketchConstraint[] = [];
+  #solveResult: SketchSolveResult<ExtendedSketchEntity> | null = null;
   #profiles: readonly SketchProfileRegion[] = [];
 
   #activeTool: SketchToolId = 'select';
@@ -294,6 +529,12 @@ export class SketchSessionController {
   #editingDimensionId: SketchConstraintId | null = null;
   #snap: SnapResult = EMPTY_SNAP;
   #cursorCoords: Vec2 | null = null;
+  #statusMessage: SketchStatusMessage | null = null;
+
+  #polygonSides = 6;
+  #polygonMode: RegularPolygonMode = 'inscribed';
+  #filletRadiusMm = 3;
+  #arcSlotWidthMm = 6;
 
   #nextEntitySeq = 1;
   #nextConstraintSeq = 1;
@@ -336,6 +577,7 @@ export class SketchSessionController {
       case 'idle':
       case 'dim-point':
       case 'dim-line':
+      case 'fillet-line':
         return null;
       case 'line-chain':
         return { kind: 'line', start: this.#stroke.currentPos, end: target };
@@ -362,6 +604,78 @@ export class SketchSessionController {
           end: this.#stroke.end,
           radius: circle.radius,
           ccw: circle.ccw,
+        };
+      }
+      case 'ellipse-center':
+        return { kind: 'line', start: this.#stroke.center, end: target };
+      case 'ellipse-major': {
+        const dx = target[0] - this.#stroke.center[0];
+        const dy = target[1] - this.#stroke.center[1];
+        const perp = Math.abs(
+          -dx * Math.sin(this.#stroke.rotationRad) + dy * Math.cos(this.#stroke.rotationRad),
+        );
+        const minorRadius = Math.max(perp, Math.hypot(dx, dy) * 0.2, 0.5);
+        return {
+          kind: 'ellipse',
+          center: this.#stroke.center,
+          majorRadius: this.#stroke.majorRadius,
+          minorRadius,
+          rotationRad: this.#stroke.rotationRad,
+        };
+      }
+      case 'slot-start':
+        return { kind: 'line', start: this.#stroke.startCenter, end: target };
+      case 'slot-end':
+        return { kind: 'line', start: this.#stroke.startCenter, end: this.#stroke.endCenter };
+      case 'arc-slot-center': {
+        const radius = Math.hypot(
+          target[0] - this.#stroke.center[0],
+          target[1] - this.#stroke.center[1],
+        );
+        return { kind: 'circle', center: this.#stroke.center, radius };
+      }
+      case 'arc-slot-start':
+        return {
+          kind: 'arc-preview',
+          center: this.#stroke.center,
+          start: this.#stroke.startPt,
+          end: [
+            this.#stroke.center[0] +
+              this.#stroke.radius *
+                Math.cos(
+                  Math.atan2(
+                    target[1] - this.#stroke.center[1],
+                    target[0] - this.#stroke.center[0],
+                  ),
+                ),
+            this.#stroke.center[1] +
+              this.#stroke.radius *
+                Math.sin(
+                  Math.atan2(
+                    target[1] - this.#stroke.center[1],
+                    target[0] - this.#stroke.center[0],
+                  ),
+                ),
+          ],
+          radius: this.#stroke.radius,
+          ccw: true,
+        };
+      case 'polygon-center': {
+        const dx = target[0] - this.#stroke.center[0];
+        const dy = target[1] - this.#stroke.center[1];
+        const radius = Math.hypot(dx, dy);
+        if (radius < 1e-4) {
+          return null;
+        }
+        return {
+          kind: 'polygon',
+          vertices: computePolygonVertices(
+            this.#stroke.center,
+            this.#polygonSides,
+            radius,
+            Math.atan2(dy, dx),
+            this.#polygonMode,
+          ),
         };
       }
     }
@@ -407,6 +721,20 @@ export class SketchSessionController {
         this.#solveResult = result.solveResult;
         if (result.profiles !== null) {
           this.#profiles = result.profiles;
+        }
+        if (
+          result.solveResult.status === 'over_constrained_conflicting' ||
+          result.solveResult.status === 'failed_to_converge'
+        ) {
+          this.#statusMessage = {
+            kind: 'warning',
+            text: `Conflicting sketch constraints (${String(result.solveResult.conflictingConstraintIds.length)}). Undo (Ctrl+Z) or remove a conflicting constraint.`,
+          };
+        } else if (
+          this.#statusMessage !== null &&
+          this.#statusMessage.text.startsWith('Conflicting sketch constraints')
+        ) {
+          this.#statusMessage = null;
         }
         this.#emit();
       })
@@ -521,7 +849,48 @@ export class SketchSessionController {
       isDragging: this.#drag !== null,
       editingDimensionId: this.#editingDimensionId,
       dimensionPickHint: this.#computeDimensionPickHint(),
+      statusMessage: this.#statusMessage,
+      polygonSides: this.#polygonSides,
+      polygonMode: this.#polygonMode,
+      filletRadiusMm: this.#filletRadiusMm,
+      arcSlotWidthMm: this.#arcSlotWidthMm,
     };
+  }
+
+  setPolygonOptions(sides: number, mode: RegularPolygonMode): void {
+    if (Number.isFinite(sides)) {
+      this.#polygonSides = Math.max(3, Math.min(64, Math.round(sides)));
+    }
+    this.#polygonMode = mode;
+    if (this.#active) {
+      this.#emit();
+    }
+  }
+
+  setFilletRadiusMm(radiusMm: number): void {
+    if (Number.isFinite(radiusMm) && radiusMm > 0) {
+      this.#filletRadiusMm = radiusMm;
+      if (this.#active) {
+        this.#emit();
+      }
+    }
+  }
+
+  setArcSlotWidthMm(widthMm: number): void {
+    if (Number.isFinite(widthMm) && widthMm > 0) {
+      this.#arcSlotWidthMm = widthMm;
+      if (this.#active) {
+        this.#emit();
+      }
+    }
+  }
+
+  clearStatusMessage(): void {
+    if (!this.#active || this.#statusMessage === null) {
+      return;
+    }
+    this.#statusMessage = null;
+    this.#emit();
   }
 
   setPrecisionAndUnit(profile: PrecisionProfileId, unit: DisplayUnit): void {
@@ -560,6 +929,7 @@ export class SketchSessionController {
     this.#editingDimensionId = null;
     this.#snap = EMPTY_SNAP;
     this.#cursorCoords = null;
+    this.#statusMessage = null;
     this.#nextEntitySeq = 1;
     this.#nextConstraintSeq = 1;
     this.#commitGeneration += 1;
@@ -570,9 +940,9 @@ export class SketchSessionController {
 
   startEditSketch(
     featureId: FeatureId,
-    data: SketchData,
+    data: SketchData | ExtendedSketchData,
     frame: SketchPlaneFrame,
-    initialSolve: SketchSolveResult,
+    initialSolve: SketchSolveResult<ExtendedSketchEntity> | SketchSolveResult,
     initialProfiles: readonly SketchProfileRegion[],
     profile: PrecisionProfileId,
     unit: DisplayUnit,
@@ -585,7 +955,7 @@ export class SketchSessionController {
     this.#displayUnit = unit;
     this.#entities = initialSolve.entities.map(cloneEntity);
     this.#constraints = data.constraints.map(cloneConstraint);
-    this.#solveResult = initialSolve;
+    this.#solveResult = initialSolve as SketchSolveResult<ExtendedSketchEntity>;
     this.#profiles = initialProfiles;
     this.#activeTool = 'select';
     this.#constructionMode = false;
@@ -598,6 +968,7 @@ export class SketchSessionController {
     this.#editingDimensionId = null;
     this.#snap = EMPTY_SNAP;
     this.#cursorCoords = null;
+    this.#statusMessage = null;
     this.#nextEntitySeq = extractMaxNumericSuffix(this.#entities.map((e) => e.id)) + 1;
     this.#nextConstraintSeq = extractMaxNumericSuffix(this.#constraints.map((c) => c.id)) + 1;
     this.#commitGeneration += 1;
@@ -623,6 +994,7 @@ export class SketchSessionController {
     this.#editingDimensionId = null;
     this.#snap = EMPTY_SNAP;
     this.#cursorCoords = null;
+    this.#statusMessage = null;
     this.#commitGeneration += 1;
     this.#solveGeneration += 1;
     this.#emit();
@@ -633,11 +1005,14 @@ export class SketchSessionController {
       return null;
     }
     await this.#lastSolvePromise;
-    return {
-      plane: this.#planeRef,
-      entities: this.#entities.map(cloneEntity),
-      constraints: this.#constraints.map(cloneConstraint),
-    };
+    return toCommitSketchData(
+      {
+        plane: this.#planeRef,
+        entities: this.#entities.map(cloneEntity),
+        constraints: this.#constraints.map(cloneConstraint),
+      },
+      this.#precisionProfile,
+    );
   }
 
   setTool(tool: SketchToolId): void {
@@ -768,7 +1143,7 @@ export class SketchSessionController {
         }
         if (
           (e.kind === 'line' && (allRemoved.has(e.startPointId) || allRemoved.has(e.endPointId))) ||
-          (e.kind === 'circle' && allRemoved.has(e.centerPointId)) ||
+          ((e.kind === 'circle' || e.kind === 'ellipse') && allRemoved.has(e.centerPointId)) ||
           (e.kind === 'arc' &&
             (allRemoved.has(e.centerPointId) ||
               allRemoved.has(e.startPointId) ||
@@ -919,10 +1294,11 @@ export class SketchSessionController {
     const circlesOrArcs = selected.filter(
       (e): e is SketchCircleEntity | SketchArcEntity => e.kind === 'circle' || e.kind === 'arc',
     );
+    const ellipses = selected.filter((e): e is SketchEllipseEntity => e.kind === 'ellipse');
 
     switch (kind) {
       case 'fix':
-        return points.length >= 1 || circlesOrArcs.length >= 1;
+        return points.length >= 1 || circlesOrArcs.length >= 1 || ellipses.length >= 1;
       case 'coincident':
         return points.length === 2;
       case 'horizontal':
@@ -930,6 +1306,7 @@ export class SketchSessionController {
         return lines.length >= 1 || points.length === 2;
       case 'parallel':
       case 'perpendicular':
+      case 'collinear':
         return lines.length === 2;
       case 'equal':
         return lines.length === 2 || circlesOrArcs.length === 2;
@@ -941,6 +1318,8 @@ export class SketchSessionController {
         );
       case 'midpoint':
         return points.length === 1 && lines.length === 1;
+      case 'symmetric':
+        return points.length === 2 && lines.length === 1;
     }
   }
 
@@ -954,8 +1333,10 @@ export class SketchSessionController {
     const circlesOrArcs = selected.filter(
       (e): e is SketchCircleEntity | SketchArcEntity => e.kind === 'circle' || e.kind === 'arc',
     );
+    const ellipses = selected.filter((e): e is SketchEllipseEntity => e.kind === 'ellipse');
 
     this.#pushUndo();
+    this.#statusMessage = null;
 
     switch (kind) {
       case 'fix': {
@@ -971,7 +1352,7 @@ export class SketchSessionController {
             });
           }
         } else {
-          for (const ca of circlesOrArcs) {
+          for (const ca of [...circlesOrArcs, ...ellipses]) {
             const center = this.#findPoint(ca.centerPointId);
             if (center !== undefined) {
               this.#constraints.push({
@@ -1020,9 +1401,12 @@ export class SketchSessionController {
         break;
       }
       case 'parallel':
-      case 'perpendicular': {
+      case 'perpendicular':
+      case 'collinear': {
         this.#constraints.push({
-          id: this.#allocConstraintId(kind === 'parallel' ? 'c-par' : 'c-perp'),
+          id: this.#allocConstraintId(
+            kind === 'parallel' ? 'c-par' : kind === 'perpendicular' ? 'c-perp' : 'c-coll',
+          ),
           kind,
           lineAId: lines[0]!.id,
           lineBId: lines[1]!.id,
@@ -1076,11 +1460,326 @@ export class SketchSessionController {
         });
         break;
       }
+      case 'symmetric': {
+        this.#constraints.push({
+          id: this.#allocConstraintId('c-sym'),
+          kind: 'symmetric',
+          pointAId: points[0]!.id,
+          pointBId: points[1]!.id,
+          mirrorLineId: lines[0]!.id,
+          driving: true,
+        });
+        break;
+      }
     }
 
     this.#emit();
     this.#requestSolve(true);
     return true;
+  }
+
+  #currentExtendedSketch(): ExtendedSketchData {
+    return {
+      plane: this.#planeRef ?? { kind: 'origin', plane: 'XY' },
+      entities: this.#entities.map(cloneEntity),
+      constraints: this.#constraints.map(cloneConstraint),
+    };
+  }
+
+  #commitModifiedSketch(
+    nextSketch: ExtendedSketchData,
+    warnings: readonly string[],
+    infoMessage?: string,
+  ): void {
+    this.#pushUndo();
+    this.#entities = nextSketch.entities.map(cloneEntity);
+    this.#constraints = nextSketch.constraints.map(cloneConstraint);
+    this.#nextEntitySeq = Math.max(
+      this.#nextEntitySeq,
+      extractMaxNumericSuffix(this.#entities.map((e) => e.id)) + 1,
+    );
+    this.#nextConstraintSeq = Math.max(
+      this.#nextConstraintSeq,
+      extractMaxNumericSuffix(this.#constraints.map((c) => c.id)) + 1,
+    );
+    this.#selectedEntityIds = new Set();
+    this.#selectedConstraintIds = new Set();
+    if (warnings.length > 0) {
+      this.#statusMessage = { kind: 'warning', text: warnings[0]! };
+    } else if (infoMessage !== undefined) {
+      this.#statusMessage = { kind: 'info', text: infoMessage };
+    } else {
+      this.#statusMessage = null;
+    }
+    this.#emit();
+    this.#requestSolve(true);
+  }
+
+  #handleOperationError(error: unknown): false {
+    const text =
+      error instanceof SketchModifyError || error instanceof SketchProjectTextError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    this.#statusMessage = { kind: 'error', text };
+    this.#emit();
+    return false;
+  }
+
+  applyOffset(distanceMm: number): boolean {
+    if (!this.#active) {
+      return false;
+    }
+    const entityIds = this.#entities
+      .filter((e) => this.#selectedEntityIds.has(e.id) && e.kind !== 'point')
+      .map((e) => e.id);
+    if (entityIds.length === 0) {
+      this.#statusMessage = {
+        kind: 'warning',
+        text: 'Select one or more lines, arcs, or circles before applying Offset.',
+      };
+      this.#emit();
+      return false;
+    }
+    try {
+      const res = offsetSketchEntities(this.#currentExtendedSketch(), {
+        entityIds,
+        distance: distanceMm,
+        construction: this.#constructionMode,
+        idPrefix: `offset-${String(this.#nextEntitySeq++)}`,
+      });
+      this.#commitModifiedSketch(res.sketch, res.warnings);
+      return true;
+    } catch (error: unknown) {
+      return this.#handleOperationError(error);
+    }
+  }
+
+  applyMirror(explicitMirrorLineId?: SketchEntityId): boolean {
+    if (!this.#active) {
+      return false;
+    }
+    const orderedIds = Array.from(this.#selectedEntityIds);
+    const entityById = new Map(this.#entities.map((e) => [e.id, e] as const));
+    let mirrorLineId: SketchEntityId | undefined = explicitMirrorLineId;
+
+    if (mirrorLineId === undefined) {
+      const selectedLines = orderedIds
+        .map((id) => entityById.get(id))
+        .filter((e): e is SketchLineEntity => e?.kind === 'line');
+      const constructionLine = selectedLines.find((l) => l.construction);
+      if (constructionLine !== undefined) {
+        mirrorLineId = constructionLine.id;
+      } else if (selectedLines.length >= 1) {
+        mirrorLineId = selectedLines[selectedLines.length - 1]!.id;
+      }
+    }
+
+    if (mirrorLineId === undefined) {
+      this.#statusMessage = {
+        kind: 'warning',
+        text: 'Select entities to mirror plus a mirror line (construction line or last selected line).',
+      };
+      this.#emit();
+      return false;
+    }
+
+    const entityIds = orderedIds.filter((id) => id !== mirrorLineId);
+    if (entityIds.length === 0) {
+      this.#statusMessage = {
+        kind: 'warning',
+        text: 'Select at least one entity to mirror in addition to the mirror line.',
+      };
+      this.#emit();
+      return false;
+    }
+
+    try {
+      const res = mirrorSketchEntities(this.#currentExtendedSketch(), {
+        entityIds,
+        mirrorLineId,
+        constrainSymmetric: true,
+        idPrefix: `mirror-${String(this.#nextEntitySeq++)}`,
+      });
+      this.#commitModifiedSketch(res.sketch, res.warnings);
+      return true;
+    } catch (error: unknown) {
+      return this.#handleOperationError(error);
+    }
+  }
+
+  applyLinearPattern(params: {
+    readonly count: number;
+    readonly spacingMm: number;
+    readonly direction?: Vec2 | undefined;
+    readonly count2?: number | undefined;
+    readonly spacing2Mm?: number | undefined;
+    readonly direction2?: Vec2 | undefined;
+  }): boolean {
+    if (!this.#active) {
+      return false;
+    }
+    const entityIds = this.#entities
+      .filter((e) => this.#selectedEntityIds.has(e.id) && e.kind !== 'point')
+      .map((e) => e.id);
+    if (entityIds.length === 0) {
+      this.#statusMessage = {
+        kind: 'warning',
+        text: 'Select one or more sketch entities before applying Linear Pattern.',
+      };
+      this.#emit();
+      return false;
+    }
+    try {
+      const res = linearPatternSketchEntities(this.#currentExtendedSketch(), {
+        entityIds,
+        direction: params.direction ?? [1, 0],
+        spacing: params.spacingMm,
+        count: params.count,
+        ...(params.count2 !== undefined ? { count2: params.count2 } : {}),
+        ...(params.spacing2Mm !== undefined ? { spacing2: params.spacing2Mm } : {}),
+        ...(params.direction2 !== undefined ? { direction2: params.direction2 } : {}),
+        idPrefix: `lpat-${String(this.#nextEntitySeq++)}`,
+      });
+      this.#commitModifiedSketch(res.sketch, res.warnings);
+      return true;
+    } catch (error: unknown) {
+      return this.#handleOperationError(error);
+    }
+  }
+
+  applyCircularPattern(params: {
+    readonly count: number;
+    readonly center: Vec2;
+    readonly totalAngleRad?: number | undefined;
+  }): boolean {
+    if (!this.#active) {
+      return false;
+    }
+    const entityIds = this.#entities
+      .filter((e) => this.#selectedEntityIds.has(e.id) && e.kind !== 'point')
+      .map((e) => e.id);
+    if (entityIds.length === 0) {
+      this.#statusMessage = {
+        kind: 'warning',
+        text: 'Select one or more sketch entities before applying Circular Pattern.',
+      };
+      this.#emit();
+      return false;
+    }
+    try {
+      const res = circularPatternSketchEntities(this.#currentExtendedSketch(), {
+        entityIds,
+        center: params.center,
+        count: params.count,
+        ...(params.totalAngleRad !== undefined
+          ? { spacing: { kind: 'totalSpan', totalAngleRad: params.totalAngleRad } }
+          : { spacing: { kind: 'equalFullCircle' } }),
+        idPrefix: `cpat-${String(this.#nextEntitySeq++)}`,
+      });
+      this.#commitModifiedSketch(res.sketch, res.warnings);
+      return true;
+    } catch (error: unknown) {
+      return this.#handleOperationError(error);
+    }
+  }
+
+  applyFilletSelected(radiusMm?: number): boolean {
+    if (!this.#active) {
+      return false;
+    }
+    const radius = radiusMm ?? this.#filletRadiusMm;
+    if (Number.isFinite(radius) && radius > 0) {
+      this.#filletRadiusMm = radius;
+    }
+    const selectedLines = this.#entities.filter(
+      (e): e is SketchLineEntity => this.#selectedEntityIds.has(e.id) && e.kind === 'line',
+    );
+    if (selectedLines.length !== 2) {
+      this.#statusMessage = {
+        kind: 'warning',
+        text: 'Select 2 lines sharing a corner (or use the Fillet tool and click two lines).',
+      };
+      this.#emit();
+      return false;
+    }
+    try {
+      const res = filletSketchCorner(this.#currentExtendedSketch(), {
+        lineAId: selectedLines[0]!.id,
+        lineBId: selectedLines[1]!.id,
+        radius,
+        constrain: true,
+        idPrefix: `fillet-${String(this.#nextEntitySeq++)}`,
+      });
+      this.#commitModifiedSketch(res.sketch, res.warnings);
+      return true;
+    } catch (error: unknown) {
+      return this.#handleOperationError(error);
+    }
+  }
+
+  projectEdges(
+    edges: readonly ProjectableEdgeInput[],
+    options?: ProjectEdgesToSketchOptions,
+  ): boolean {
+    if (!this.#active || this.#frame === null) {
+      return false;
+    }
+    try {
+      const res = projectEdgesToSketch(this.#currentExtendedSketch(), this.#frame, edges, {
+        construction: this.#constructionMode,
+        idPrefix: `proj-${String(this.#nextEntitySeq++)}`,
+        ...options,
+      });
+      if (res.createdEntityIds.length === 0) {
+        this.#statusMessage = {
+          kind: 'warning',
+          text:
+            res.warnings[0] ??
+            'No edges projected onto the active sketch plane (all edges were perpendicular or empty).',
+        };
+        this.#emit();
+        return false;
+      }
+      const summary =
+        res.skippedEdgeCount > 0
+          ? `Projected ${String(res.projectedEdgeCount)} edge(s); skipped ${String(res.skippedEdgeCount)} perpendicular/duplicate edge(s).`
+          : `Projected ${String(res.projectedEdgeCount)} edge(s) onto sketch plane.`;
+      this.#commitModifiedSketch(
+        res.sketch,
+        res.skippedEdgeCount > 0 ? [summary] : [],
+        res.skippedEdgeCount === 0 ? summary : undefined,
+      );
+      return true;
+    } catch (error: unknown) {
+      return this.#handleOperationError(error);
+    }
+  }
+
+  addVectorText(
+    params: Omit<SketchVectorTextParams, 'construction' | 'idPrefix'> & {
+      readonly construction?: boolean | undefined;
+    },
+  ): boolean {
+    if (!this.#active) {
+      return false;
+    }
+    try {
+      const res = createSketchVectorText(this.#currentExtendedSketch(), {
+        ...params,
+        construction: params.construction ?? this.#constructionMode,
+        idPrefix: `text-${String(this.#nextEntitySeq++)}`,
+      });
+      this.#commitModifiedSketch(
+        res.sketch,
+        res.warnings,
+        `Added ${params.mode === 'outline' ? 'outline' : 'stroke'} text "${params.text}" (${String(res.glyphCount)} glyph(s)).`,
+      );
+      return true;
+    } catch (error: unknown) {
+      return this.#handleOperationError(error);
+    }
   }
 
   #computeSnapForPointer(
@@ -1448,6 +2147,276 @@ export class SketchSessionController {
           });
           this.#emit();
           this.#requestSolve(true);
+        }
+        break;
+      }
+
+      case 'ellipse': {
+        if (this.#stroke.kind !== 'ellipse-center' && this.#stroke.kind !== 'ellipse-major') {
+          this.#stroke = { kind: 'ellipse-center', center: [snap.x, snap.y] };
+          this.#statusMessage = null;
+          this.#emit();
+          return;
+        }
+        if (this.#stroke.kind === 'ellipse-center') {
+          const dx = snap.x - this.#stroke.center[0];
+          const dy = snap.y - this.#stroke.center[1];
+          const majorRadius = Math.hypot(dx, dy);
+          if (majorRadius < 1e-4) {
+            return;
+          }
+          this.#stroke = {
+            kind: 'ellipse-major',
+            center: this.#stroke.center,
+            majorRadius,
+            rotationRad: Math.atan2(dy, dx),
+          };
+          this.#emit();
+          return;
+        }
+        const { center, majorRadius, rotationRad } = this.#stroke;
+        const dx = snap.x - center[0];
+        const dy = snap.y - center[1];
+        const perp = Math.abs(-dx * Math.sin(rotationRad) + dy * Math.cos(rotationRad));
+        const minorRadius = Math.max(perp, Math.hypot(dx, dy) * 0.25, 0.5);
+        this.#stroke = { kind: 'idle' };
+        try {
+          const res = addEllipseToSketch(this.#currentExtendedSketch(), {
+            center,
+            majorRadius,
+            minorRadius,
+            rotationRad,
+            construction: this.#constructionMode,
+            idPrefix: `ellipse-${String(this.#nextEntitySeq++)}`,
+          });
+          this.#commitModifiedSketch(res.sketch, res.warnings);
+        } catch (error: unknown) {
+          this.#handleOperationError(error);
+        }
+        break;
+      }
+
+      case 'straightSlot': {
+        if (this.#stroke.kind !== 'slot-start' && this.#stroke.kind !== 'slot-end') {
+          this.#stroke = { kind: 'slot-start', startCenter: [snap.x, snap.y] };
+          this.#statusMessage = null;
+          this.#emit();
+          return;
+        }
+        if (this.#stroke.kind === 'slot-start') {
+          const dist = Math.hypot(
+            snap.x - this.#stroke.startCenter[0],
+            snap.y - this.#stroke.startCenter[1],
+          );
+          if (dist < 1e-4) {
+            return;
+          }
+          this.#stroke = {
+            kind: 'slot-end',
+            startCenter: this.#stroke.startCenter,
+            endCenter: [snap.x, snap.y],
+          };
+          this.#emit();
+          return;
+        }
+        const { startCenter, endCenter } = this.#stroke;
+        const dx = endCenter[0] - startCenter[0];
+        const dy = endCenter[1] - startCenter[1];
+        const len = Math.hypot(dx, dy);
+        const perp =
+          len > 1e-9
+            ? Math.abs((snap.x - startCenter[0]) * dy - (snap.y - startCenter[1]) * dx) / len
+            : 2;
+        const width = Math.max(2 * perp, 2 * Math.hypot(snap.x - endCenter[0], snap.y - endCenter[1]) * 0.2, 1);
+        this.#stroke = { kind: 'idle' };
+        try {
+          const res = addStraightSlotToSketch(this.#currentExtendedSketch(), {
+            startCenter,
+            endCenter,
+            width,
+            construction: this.#constructionMode,
+            idPrefix: `slot-${String(this.#nextEntitySeq++)}`,
+          });
+          this.#commitModifiedSketch(res.sketch, res.warnings);
+        } catch (error: unknown) {
+          this.#handleOperationError(error);
+        }
+        break;
+      }
+
+      case 'arcSlot': {
+        if (this.#stroke.kind !== 'arc-slot-center' && this.#stroke.kind !== 'arc-slot-start') {
+          this.#stroke = { kind: 'arc-slot-center', center: [snap.x, snap.y] };
+          this.#statusMessage = null;
+          this.#emit();
+          return;
+        }
+        if (this.#stroke.kind === 'arc-slot-center') {
+          const dx = snap.x - this.#stroke.center[0];
+          const dy = snap.y - this.#stroke.center[1];
+          const radius = Math.hypot(dx, dy);
+          if (radius < 1) {
+            return;
+          }
+          this.#stroke = {
+            kind: 'arc-slot-start',
+            center: this.#stroke.center,
+            radius,
+            startAngleRad: Math.atan2(dy, dx),
+            startPt: [snap.x, snap.y],
+          };
+          this.#emit();
+          return;
+        }
+        const { center, radius, startAngleRad } = this.#stroke;
+        const endAngleRad = Math.atan2(snap.y - center[1], snap.x - center[0]);
+        let sweepAngleRad = endAngleRad - startAngleRad;
+        while (sweepAngleRad <= 0) sweepAngleRad += 2 * Math.PI;
+        if (sweepAngleRad < 0.05 || sweepAngleRad > 2 * Math.PI - 0.05) {
+          sweepAngleRad = Math.PI * 0.5;
+        }
+        const width = Math.min(this.#arcSlotWidthMm, Math.max(radius * 0.8, 0.5));
+        this.#stroke = { kind: 'idle' };
+        try {
+          const res = addArcSlotToSketch(this.#currentExtendedSketch(), {
+            arcCenter: center,
+            centerlineRadius: radius,
+            startAngleRad,
+            sweepAngleRad,
+            width,
+            construction: this.#constructionMode,
+            idPrefix: `arcslot-${String(this.#nextEntitySeq++)}`,
+          });
+          this.#commitModifiedSketch(res.sketch, res.warnings);
+        } catch (error: unknown) {
+          this.#handleOperationError(error);
+        }
+        break;
+      }
+
+      case 'regularPolygon': {
+        if (this.#stroke.kind !== 'polygon-center') {
+          this.#stroke = { kind: 'polygon-center', center: [snap.x, snap.y] };
+          this.#statusMessage = null;
+          this.#emit();
+          return;
+        }
+        const dx = snap.x - this.#stroke.center[0];
+        const dy = snap.y - this.#stroke.center[1];
+        const radius = Math.hypot(dx, dy);
+        if (radius < 1e-4) {
+          return;
+        }
+        const center = this.#stroke.center;
+        this.#stroke = { kind: 'idle' };
+        try {
+          const res = addRegularPolygonToSketch(this.#currentExtendedSketch(), {
+            center,
+            sides: this.#polygonSides,
+            radius,
+            mode: this.#polygonMode,
+            rotationRad: Math.atan2(dy, dx),
+            construction: this.#constructionMode,
+            idPrefix: `poly-${String(this.#nextEntitySeq++)}`,
+          });
+          this.#commitModifiedSketch(res.sketch, res.warnings);
+        } catch (error: unknown) {
+          this.#handleOperationError(error);
+        }
+        break;
+      }
+
+      case 'trim': {
+        if (hit.entityId === null) {
+          return;
+        }
+        try {
+          const res = trimSketchEntity(this.#currentExtendedSketch(), {
+            entityId: hit.entityId,
+            pickPoint: [rawU, rawV],
+            idPrefix: `trim-${String(this.#nextEntitySeq++)}`,
+          });
+          this.#commitModifiedSketch(res.sketch, res.warnings);
+        } catch (error: unknown) {
+          this.#handleOperationError(error);
+        }
+        break;
+      }
+
+      case 'extend': {
+        if (hit.entityId === null) {
+          return;
+        }
+        const target = this.#entities.find((e) => e.id === hit.entityId);
+        if (target === undefined || (target.kind !== 'line' && target.kind !== 'arc')) {
+          this.#statusMessage = {
+            kind: 'warning',
+            text: 'Extend requires clicking a line or arc near its start or end.',
+          };
+          this.#emit();
+          return;
+        }
+        const ps = this.#findPoint(target.startPointId);
+        const pe = this.#findPoint(target.endPointId);
+        const end: 'start' | 'end' =
+          ps !== undefined && pe !== undefined
+            ? Math.hypot(rawU - ps.x, rawV - ps.y) <= Math.hypot(rawU - pe.x, rawV - pe.y)
+              ? 'start'
+              : 'end'
+            : 'end';
+        try {
+          const res = extendSketchEntity(this.#currentExtendedSketch(), {
+            entityId: hit.entityId,
+            end,
+            idPrefix: `extend-${String(this.#nextEntitySeq++)}`,
+          });
+          this.#commitModifiedSketch(res.sketch, res.warnings);
+        } catch (error: unknown) {
+          this.#handleOperationError(error);
+        }
+        break;
+      }
+
+      case 'fillet': {
+        if (hit.entityId === null) {
+          return;
+        }
+        const clicked = this.#entities.find((e) => e.id === hit.entityId);
+        if (clicked?.kind !== 'line') {
+          this.#statusMessage = {
+            kind: 'warning',
+            text: 'Fillet requires clicking two lines that share a corner.',
+          };
+          this.#emit();
+          return;
+        }
+        if (this.#stroke.kind !== 'fillet-line') {
+          this.#stroke = { kind: 'fillet-line', lineAId: clicked.id };
+          this.#selectedEntityIds = new Set([clicked.id]);
+          this.#statusMessage = {
+            kind: 'info',
+            text: `Click second line to apply R ${this.#filletRadiusMm.toFixed(1)} mm corner fillet.`,
+          };
+          this.#emit();
+          return;
+        }
+        const lineAId = this.#stroke.lineAId;
+        this.#stroke = { kind: 'idle' };
+        if (lineAId === clicked.id) {
+          this.#emit();
+          return;
+        }
+        try {
+          const res = filletSketchCorner(this.#currentExtendedSketch(), {
+            lineAId,
+            lineBId: clicked.id,
+            radius: this.#filletRadiusMm,
+            constrain: true,
+            idPrefix: `fillet-${String(this.#nextEntitySeq++)}`,
+          });
+          this.#commitModifiedSketch(res.sketch, res.warnings);
+        } catch (error: unknown) {
+          this.#handleOperationError(error);
         }
         break;
       }
