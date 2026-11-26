@@ -48,6 +48,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 - **Audit Ratchets Locked Immediately:**
   - `K-02` elementary solid volume tightened to `<= 1e-10` planar / `<= 1e-9` curved at `>= 50 mm` (preserving `box-kernel.test.ts` `|V - exp| < 1e-6` relative `4.2e-11`–`2.4e-10`), and `<= 1e-8` planar / `<= 1e-7` curved across the full `0.05–5,000 mm` & cone/torus sweep.
   - `S-01` `machining` residual tightened to `<= 1e-6 mm` (matching `sketch-solver.test.ts:266`), while `PRECISION_PROFILES.machining.solverToleranceMm` remains `1e-5 mm`.
+  - **`P-01` Desktop Ratchet (`2026-11-26`, post-`INFRA-BENCH-3`):** First recorded desktop measurement (`76c757a`, Ubuntu 24.04.5 LTS / RTX 3060 / Chromium 159) achieved **`162.8 ms` med (`p95 = 167.92 ms`)** against the provisional `<= 2,500 ms` target (`15.3×` faster). Under §3, tighten the desktop target conservatively to **`<= 1,000 ms`** (`2.5×` tighter than `2,500 ms` while preserving honest headroom for upcoming `M3.4a-UI` / `M4`–`M7` workbench bundles; apply code threshold update in `metric-registry.ts` and `packages/app/perf/run-browser-perf.ts` during `chore/wave-2-close`; `docs/architecture/NORTH-STAR.md` remains byte-identical).
 - **Owner Decision `Q1` (Horology Gate):** Horology known-answer and tolerance-growth tests (`K-01`, `K-03`, `K-04`) gate at **`<= 1e-5 mm`** (matching Parasolid's `1e-8 m` linear resolution `[A]`), implemented purely as test gates while leaving `NORTH-STAR.md` (`1e-4 mm` charter promise) **byte-identical**.
 
 ### 4. Host Classes & Mandatory `HostFingerprint`
@@ -216,7 +217,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 
 | ID | Metric | Target (`horology / machining / leather` — `desktop` headline; `ci` `<= +25%` regression) | Tier | Gate | Host | Owner milestone | Evidence |
 | :--- | :--- | :--- | :--- | :---: | :---: | :--- | :--- |
-| `P-01` | Cached app load to first interactive ready frame | `<= 2.5 s` | `BEAT` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-3` | `[C]` Unverified — needs spike |
+| `P-01` | Cached app load to first interactive ready frame | **Ratcheted (`2026-11-26`):** `<= 1.0 s` desktop (provisional was `<= 2.5 s`; `INFRA-BENCH-3` measured `162.8 ms` med) | `BEAT` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-3` | `[C]` Desktop-verified (`76c757a`) |
 | `P-02` | Kernel WASM init (`Node` in `IB1b`; browser `Web Worker` in `IB3`) | `<= 800 ms` | `BEAT` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-1b` (Node) / `INFRA-BENCH-3` (Worker) | `[C]` Unverified — needs spike |
 | `P-03` | Single feature rebuild (extrude + cut on 100-face body), p95 | `<= 50 ms` | `MUST-MATCH` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-1b` | `[C]` Unverified — needs spike |
 | `P-04` | Full rebuild of 100-feature parametric part | `<= 3 s` | `MUST-MATCH` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-1b` | `[C]` Unverified — needs spike |
