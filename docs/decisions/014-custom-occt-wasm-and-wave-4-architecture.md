@@ -25,9 +25,10 @@ Three architectural constraints converge entering Wave 4:
    - **Stage 0 (Empirical Baseline):** Measure upstream `occt-wasm@5.18.6` (`PR #501` `GetStickVertices` index + OCCT `V8.0.2`) on `P-07` (`packages/kernel/tests/bench-perf.ts`).
    - **Stage 1 (Single-Threaded Check):** Only if `v5.18.6` + clean single-threaded OCCT patch meets `P-07 <= 500 ms` med shall `INFRA-WASM-1` ship single-threaded (zero COOP/COEP changes).
    - **Stage 2 (Expected Primary Path — `-pthread` + Trimmed OCCT):** Compile pinned `v5.18.6` (`andymai/OCCT` `a9620f6` + SJ Cad patches) with `-pthread` (removing `-DIGNORE_NO_ATOMICS=1`), `-sENVIRONMENT=web,worker,node`, `-sSTACK_SIZE=8388608`, **NO `-flto`** (banned per upstream `#293`), and a bounded pthread pool (`PTHREAD_POOL_SIZE` capped `<= 6`, e.g. `Math.min(hardwareConcurrency, 6)`) to prevent nested-worker deadlocks and keep `P-02 <= 800 ms`.
-   - **Cross-Origin Isolation (`COOP`/`COEP`) with `E-01` Offline Parity:** When Stage 2 is active, attach `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` in `packages/app/vite.config.ts` (`server.headers` & `preview.headers`), `packages/app/vite.perf.config.ts`, and `packages/app/pwa-sw-plugin.ts` (preserving headers on SW precached responses so offline reload stays `crossOriginIsolated === true`; zero external network requests per `E-01` means zero broken assets).
-2. **Single `.wasm` Binary & WASM Size Budget (`P-18 <= 4.800 MB` Target, `<= 5.000 MB` Hard Gate):**
+   - **Cross-Origin Isolation (`COOP`/`COEP`) with `E-01` Offline Parity:** When Stage 2 is active, attach `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` in `packages/app/vite.config.ts` (`server.headers` & `preview.headers`), `packages/app/vite.perf.config.ts`, and `packages/app/pwa-sw-plugin.ts` (preserving headers on SW precached responses while keeping generated SW source `< 5_000 B` per `packages/app/tests/pwa-sw.test.ts:81`, so offline reload stays `crossOriginIsolated === true`; zero external network requests per `E-01` means zero broken assets).
+2. **Single `.wasm` Binary, `-pthread` JS Glue Budget & WASM Size Budget (`P-18 <= 4.800 MB` WASM Target, `<= 5.000 MB` WASM / `<= 0.500 MB` JS Hard Gates):**
    - Ship exactly **one** `.wasm` binary (never dual threaded + non-threaded binaries in `dist/assets/`).
+   - **Account for `-pthread` JS Glue / `.worker.js` in `P-18` App JS (`Unverified — needs spike`):** `scripts/check-bundle-size.mjs:100-126` sums every `*.js` in `dist/assets/`; any `-pthread` JS glue growth in `occt-wasm-*.js` or separate `.worker.js` must fit inside combined `App JS <= 500,000 B` after Track C merges (offset by omitting unused `png.js` + Track C's `~30–38 KB` JS reclamation).
    - **Retain `libTKHLR.a`** (`projectEdges` — required for `M5.3` `D-01` orthographic HLR 2D drawings).
    - Reclaim WASM Brotli budget via:
      1. `-DUSE_RAPIDJSON=OFF` and excluding `libTKDEGLTF.a`, `libTKRWMesh.a`, `libTKDESTL.a` (zero calls from `@sjcad/kernel`; SJ Cad uses pure-TS `stl-exporter.ts`).
@@ -49,14 +50,15 @@ Before Wave 4 builders branch, `@coordinator` merges one small (~60 LOC) verifie
 2. Add lean subpath exports to `packages/kernel/package.json`:
    - `"./precision"` -> `./src/precision/precision-profile.ts`
    - `"./datum"` -> `./src/datum/datum-geometry.ts`
-   - `"./sketch-modify"` -> `./src/sketch/sketch-modify.ts`
    - `"./sketch-schema"` -> `./src/sketch/sketch-schema.ts`
+   - `"./sketch-modify"` -> `./src/sketch/sketch-modify.ts`
+   - `"./parameter-types"` -> `./src/parameters/parameter-types.ts` *(exposes `PARAMETER_UNIT_SUFFIXES` with zero evaluator/parser drag)*
    *(preserving `"."` and `"./sketch-project-text"` 100% intact)*.
 3. Add `"@sjcad/assembly": "*"` to `packages/app/package.json` and refresh `package-lock.json` (zero external npm deps).
 4. Add 3 strictly additive `M5.1` port hooks to `packages/kernel/src/port/brep-kernel.ts` & `packages/kernel/src/adapter/occt-wasm-kernel.ts`:
    - `locateShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeId` (O(1) topology-sharing `this.#occt.located`).
    - `getWasmHeapBytes(): number` (exact WASM linear memory size via `this.#occt.getRawModule().HEAPU32.buffer.byteLength`).
-   - Optional pure-assembly root container support on `XcafExportNode` (`shapeId?: ShapeId | undefined`, `assembly?: boolean | undefined`) so `M5.1` can export multi-level XCAF assemblies cleanly without dummy root geometry.
+   - Optional pure-assembly container support on `XcafExportNode` (`shapeId?: ShapeId | undefined`, `assembly?: boolean | undefined`) handled across `#validateXcafNodes`, `exportXcafStep` (root via `occt.makeCompound([])` + `addShape(emptyC, { name, assembly: true })`), **and** `#addXcafChildren` (nested subassemblies via `occt.makeCompound([])` + `addChild(parentLabel, emptyC, { name, location })`) inside `checkpoint()`/`releaseSince(mark)` (empirically confirmed on `occt-wasm@5.18.1`), so `M5.1` exports arbitrary multi-level `root -> subassembly -> part` hierarchies cleanly without dummy geometry.
 
 ### 3. `M5.1` Assemblies Core, XCAF Hierarchy & `THREE.InstancedMesh` Architecture
 1. **Headless Assembly DAG (`packages/assembly/src/**`):**
@@ -71,12 +73,13 @@ Before Wave 4 builders branch, `@coordinator` merges one small (~60 LOC) verifie
    - Upgrades `packages/app/perf/viewport-bench.ts` & `run-browser-perf.ts` (`mode=p10`) from the `INFRA-BENCH-3` synthetic `TorusKnotGeometry` proxy to **real OCCT-tessellated parametric prototypes** instanced across **500 `SE(3)` placements (`>= 5,000,000` triangles)** via `AssemblyViewportRenderer` (`A-03` & `P-10 >= 30 FPS` real desktop gate).
 
 ### 4. `P-18` JS Brotli Zero-Weakening Budget Strategy (`<= 0.500 MB`)
-1. **No Weakening of `P-18`:** `DEFAULT_JS_LIMIT_BYTES = 500_000` and `DEFAULT_WASM_LIMIT_BYTES = 5_000_000` in `scripts/check-bundle-size.mjs` remain untouched.
-2. **Eliminate Main-Thread Kernel Duplication (`~32–40 KB` Brotli Reclaimed):**
-   - `cad.worker.ts` attaches `serializedDocumentJson` (canonical `.sjcad.json` string), `evaluatedParameters`, and `reorderBoundsByFeature` to `EVALUATION` responses, removing runtime imports of `serializeDocument`, `evaluateParameterTable`, and `getValidFeatureReorderRange` from main-thread `main.ts` and `studio-state.ts` while preserving synchronous `localStorage` autosave shadow writes (`E-03` `50/50` crash recovery intact).
-   - Main-thread UI & sketcher files import runtime helpers strictly from lean `@sjcad/kernel/{precision,datum,sketch-schema,sketch-modify,sketch-project-text}` subpaths — **zero runtime imports from `@sjcad/kernel` root barrel on the main thread**.
+1. **No Weakening of `P-18`:** `DEFAULT_JS_LIMIT_BYTES = 500_000` and `DEFAULT_WASM_LIMIT_BYTES = 5_000_000` in `scripts/check-bundle-size.mjs` remain untouched. Combined `App JS` (`index-*.js` + `cad.worker-*.js` + `occt-wasm-*.js` + any Emscripten `-pthread` `.worker.js`) must remain `<= 500,000 B`.
+2. **Eliminate Main-Thread Kernel Duplication (`~30–38 KB` Brotli Reclaimed, `Unverified — needs spike`):**
+   - `cad.worker.ts` attaches `serializedDocumentJson` (canonical `.sjcad.json` string), `evaluatedParameters`, and `reorderRangesByFeature` to `EVALUATION` responses, removing runtime imports of `serializeDocument`, `evaluateParameterTable`, `validateParameterName`, and `getValidFeatureReorderRange` from main-thread `main.ts` and `studio-state.ts` while preserving synchronous `localStorage` autosave shadow writes (`E-03` `50/50` crash recovery intact).
+   - Main-thread UI & viewport files (`packages/app/src/{main,ui,viewport,persistence,pwa}/**`) import runtime helpers strictly from lean `@sjcad/kernel/{precision,datum,sketch-schema,parameter-types}` subpaths and use lightweight local UI constants/validators for parameter-name regex, `ISO_METRIC_THREADS` (`M3`–`M12` selector table), and `CASTING_DRAFT_PRESETS_RAD` (`1.5°/2.0°/3.0°`) so `parameter-evaluator.ts` and `hole-thread-builder.ts` are never dragged back into `index-*.js`.
+   - Frozen `packages/app/src/sketch/**` is explicitly exempt from the `@sjcad/kernel` root-barrel ban in Wave 4 (leaving `sketch-session.ts`, `sketch-overlay.ts`, and `sketch-snapping.ts` untouched until Wave 5).
 3. **Extended Single-Side Worker Import Guard:**
-   - Static unit test in `packages/app/tests/` asserts zero runtime imports from `@sjcad/assembly`, `@sjcad/leather`, `@sjcad/interchange`, or `@sjcad/kernel` root barrel anywhere under `packages/app/src/**` outside `packages/app/src/worker/cad.worker.ts`.
+   - Static unit test in `packages/app/tests/` asserts zero runtime imports from `@sjcad/assembly`, `@sjcad/leather`, `@sjcad/interchange` anywhere outside `packages/app/src/worker/cad.worker.ts`, and zero runtime imports from `@sjcad/kernel` root barrel anywhere under `packages/app/src/**` outside `packages/app/src/worker/cad.worker.ts` and frozen `packages/app/src/sketch/**`.
 
 ### 5. Wave 4 vs. Wave 5 UI Scope Split (40–65% Context Ceiling & `01`–`07` Golden Lock)
 - **Wave 4 Track C (`M4-UI-2` — Sole `packages/app/src/**` track, sized for `~55–63%` context):**

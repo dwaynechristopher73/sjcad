@@ -60,12 +60,12 @@ Based on the architecture and ownership boundaries above, deliver `INFRA-WASM-1`
      - Pre-allocate a bounded pthread pool (`PTHREAD_POOL_SIZE` capped `<= 6`, e.g. `Math.min(hardwareConcurrency, 6)`) so Dedicated Web Worker (`cad.worker.ts`) execution never deadlocks on dynamic `pthread_create` and cold WASM init stays well within **`P-02 <= 800 ms`**.
      - Ship **exactly one** `.wasm` binary inside the package (`scripts/check-bundle-size.mjs` sums every `*.wasm`).
 
-2. **WASM Size Reclamation (`P-18 <= 4.800 MB` Target, `<= 5.000 MB` Hard Gate):**
+2. **WASM & `-pthread` JS Size Budget (`P-18 <= 4.800 MB` WASM Target, `<= 5.000 MB` WASM & `<= 0.500 MB` JS Hard Gates):**
    - **Retain `libTKHLR.a`** (`projectEdges`, required for `M5.3` `D-01` orthographic HLR drawings).
    - Set `-DUSE_RAPIDJSON=OFF` and exclude unused toolkits: `libTKDEGLTF.a`, `libTKRWMesh.a`, `libTKDESTL.a` (drop `xcafExportGLB`/`xcafExportGLTF`/`importStl*`/`exportStl*` from facade codegen).
    - Apply **selective `-Oz`** to `DataExchange` (`TKDESTEP`, `TKXSBase`, `TKXCAF`) and `ApplicationFramework` (`TKLCAF`, `TKCAF`, `TKCDF`), keeping `FoundationClasses`, `ModelingData`, and `ModelingAlgorithms` (`TKBO`, `TKBool`, `TKGeomAlgo`, `TKMesh`, `TKFillet`, `TKOffset`) at **`-O3 -msimd128`**.
    - Run `wasm-opt -O4 --strip-debug --strip-producers --converge --gufa` with the required WebAssembly feature flags (`--enable-threads` / `--enable-bulk-memory` / `--enable-simd` / `--enable-exception-handling` / `--enable-tail-call` / `--enable-mutable-globals` / `--enable-sign-ext` / `--enable-nontrapping-float-to-int`).
-   - Omit unused JS-only PNG rasterizer (`png.js`) from the custom package wrapper if cleanly removable (extra `P-18` JS headroom).
+   - **Account for `-pthread` JS Glue / `.worker.js` in `P-18` App JS (`<= 500,000 B`):** `scripts/check-bundle-size.mjs` sums every `*.js` in `packages/app/dist/assets/`; omit unused JS-only PNG rasterizer (`png.js`) from the custom package wrapper and verify any `-pthread` `occt-wasm-*.js` glue growth or separate `.worker.js` keeps combined App JS comfortably `<= 500,000 B` (`Unverified — needs spike`).
 
 3. **Required Upstream Patches & Additive Bindings (`wasm/patches/`):**
    - **OCCT `BRepFill_Filling.cxx` (`fillSurface "G2"` Fix):** Patch `BRepFill_Filling::AddConstraints` (`src/ModelingAlgorithms/TKBool/BRepFill/BRepFill_Filling.cxx:353,374`) to map `GeomAbs_C0 -> 0`, `GeomAbs_G1 -> 1`, `GeomAbs_G2 -> 2` before constructing `BRepFill_CurveConstraint` / `GeomPlate_CurveConstraint`.
@@ -83,7 +83,7 @@ Based on the architecture and ownership boundaries above, deliver `INFRA-WASM-1`
 5. **COOP/COEP Headers & Offline PWA Preservation (`packages/app/{vite.config,vite.perf.config,pwa-sw-plugin}.ts`):**
    - When Stage 2 `-pthread` is active:
      - Add `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` to `server.headers` and `preview.headers` in `packages/app/vite.config.ts` and `preview.headers` in `packages/app/vite.perf.config.ts`.
-     - Update `packages/app/pwa-sw-plugin.ts` so the generated Service Worker re-attaches COOP + COEP headers on cached responses (preserving `self.crossOriginIsolated === true` after offline reload in `E-01`) and precaches any Emscripten pthread worker asset emitted in `dist/assets/`.
+     - Update `packages/app/pwa-sw-plugin.ts` so the generated Service Worker re-attaches COOP + COEP headers on cached responses (preserving `self.crossOriginIsolated === true` after offline reload in `E-01`), precaches any Emscripten pthread worker asset emitted in `dist/assets/`, and stays strictly **`< 5_000 B`** (`packages/app/tests/pwa-sw.test.ts:81` enforces `buildServiceWorkerSource(...).length < 5_000`).
      - Ensure `packages/kernel/src/adapter/occt-wasm-kernel.ts` cleanly shuts down worker threads on `dispose()` so Vitest and Node processes exit cleanly with `0` hanging threads and `P-13 = 0` leaks.
 
 6. **Verification Tests (`packages/kernel/tests/infra-wasm-1-*.test.ts`):**
