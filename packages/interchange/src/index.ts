@@ -78,3 +78,6 @@ export function getInterchangePrecisionProfile(
 ): PrecisionProfile {
   return getPrecisionProfile(profileId);
 }
+
+export * from './2d/index.js';
+export * from './3d/index.js';
