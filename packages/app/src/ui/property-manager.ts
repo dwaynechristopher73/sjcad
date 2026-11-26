@@ -1,19 +1,20 @@
-import {
-  formatLength,
-  type BooleanOperationKind,
-  type DisplayUnit,
-  type DocumentEvaluation,
-  type EvaluatedFeature,
-  type FeatureId,
-  type ShellDirection,
-  type ShellJoinType,
-  type SketchProfileId,
-  type StandaloneBooleanOp,
-  type TopoEdgeSelector,
-  type TopoFaceSelector,
+import type {
+  BooleanOperationKind,
+  DisplayUnit,
+  DocumentEvaluation,
+  EvaluatedFeature,
+  FeatureId,
+  ShellDirection,
+  ShellJoinType,
+  SketchProfileId,
+  StandaloneBooleanOp,
+  TopoEdgeSelector,
+  TopoFaceSelector,
 } from '@sjcad/kernel';
+import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
 import { ConstructPropertyManagerController } from './property-manager-construct.js';
+import { M34cPropertyManagerController } from './property-manager-m34c.js';
 import {
   defaultTargetIdsForSketch,
   displayUnitLabel,
@@ -84,6 +85,18 @@ function kindLabel(kind: FeatureDraft['kind']): string {
       return 'Loft';
     case 'sweep':
       return 'Sweep';
+    case 'hole':
+      return 'Hole';
+    case 'draft':
+      return 'Draft';
+    case 'rib':
+      return 'Rib';
+    case 'splitBody':
+      return 'Split Body';
+    case 'scaleBody':
+      return 'Scale Body';
+    case 'moveCopyBody':
+      return 'Move / Copy Body';
   }
 }
 
@@ -188,6 +201,7 @@ export class PropertyManagerPanel {
   #shellControls: ShellControls | null = null;
   #booleanControls: BooleanControls | null = null;
   readonly #constructController: ConstructPropertyManagerController;
+  readonly #m34cController: M34cPropertyManagerController;
 
   constructor(callbacks: PropertyManagerCallbacks) {
     this.#callbacks = callbacks;
@@ -234,6 +248,14 @@ export class PropertyManagerPanel {
 
     this.#fieldsContainer = createEl('div', { className: 'pm-fields' });
     this.#constructController = new ConstructPropertyManagerController({
+      container: this.#fieldsContainer,
+      getDraft: () => this.#currentDraft,
+      emitDraft: (draft) => this.#emitDraft(draft),
+      getEvaluation: () => this.#currentEvaluation,
+      getEditingFeatureId: () => this.#currentEditingFeatureId,
+      getDisplayUnit: () => this.#currentDisplayUnit,
+    });
+    this.#m34cController = new M34cPropertyManagerController({
       container: this.#fieldsContainer,
       getDraft: () => this.#currentDraft,
       emitDraft: (draft) => this.#emitDraft(draft),
@@ -1860,6 +1882,7 @@ export class PropertyManagerPanel {
     this.#shellControls = null;
     this.#booleanControls = null;
     this.#constructController.reset();
+    this.#m34cController.reset();
 
     switch (draft.kind) {
       case 'extrude':
@@ -1889,6 +1912,14 @@ export class PropertyManagerPanel {
       case 'sweep':
         this.#constructController.build(draft);
         return;
+      case 'hole':
+      case 'draft':
+      case 'rib':
+      case 'splitBody':
+      case 'scaleBody':
+      case 'moveCopyBody':
+        this.#m34cController.build(draft);
+        return;
       case 'box':
       case 'cylinder':
       case 'sphere':
@@ -1917,6 +1948,7 @@ export class PropertyManagerPanel {
       this.#shellControls = null;
       this.#booleanControls = null;
       this.#constructController.reset();
+      this.#m34cController.reset();
       return;
     }
 
@@ -1981,6 +2013,14 @@ export class PropertyManagerPanel {
       case 'loft':
       case 'sweep':
         this.#constructController.sync(panel.draft);
+        break;
+      case 'hole':
+      case 'draft':
+      case 'rib':
+      case 'splitBody':
+      case 'scaleBody':
+      case 'moveCopyBody':
+        this.#m34cController.sync(panel.draft);
         break;
       default:
         break;

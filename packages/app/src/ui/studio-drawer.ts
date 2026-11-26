@@ -16,6 +16,9 @@ import type {
   LaserPalettePreset,
 } from '@sjcad/interchange';
 import type {
+  ClickerDieBatchRequestParams,
+  ClickerDieBatchResultPayload,
+  HpglKnifeMode,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
   LeatherPatternRequestParams,
@@ -29,6 +32,7 @@ import type {
   UnrollSquishResultPayload,
   UnrollSurfacePreset,
   LeatherStudioTemplateKind,
+  WorkerEvaluatedParameterRow,
 } from '../worker/protocol.js';
 import type { StrainHeatmapChannel } from '../viewport/strain-heatmap.js';
 import { createEl } from './dom.js';
@@ -58,6 +62,7 @@ export interface StudioDrawerCallbacks {
   readonly onRunLeatherNesting: (params: LeatherNestingRequestParams) => void;
   readonly onExportTier12D: (params: Tier1Export2DRequestParams) => void;
   readonly onExportTier13D: (params: Tier1Export3DRequestParams) => void;
+  readonly onValidateClickerDieBatch?: (params: ClickerDieBatchRequestParams) => void;
 }
 
 export interface StudioDrawerRuntimeState {
@@ -66,6 +71,11 @@ export interface StudioDrawerRuntimeState {
   readonly busy: boolean;
   readonly metadata: StudioMetadataPayload | null;
   readonly paramsAlert: { readonly code: string; readonly message: string } | null;
+  readonly evaluatedParameters?: readonly WorkerEvaluatedParameterRow[] | undefined;
+  readonly parameterTableError?: string | null | undefined;
+  readonly reorderRangesByFeature?:
+    | Readonly<Record<FeatureId, readonly [number, number]>>
+    | undefined;
   readonly unrollResult: UnrollSquishResultPayload | null;
   readonly heatmapChannel: StrainHeatmapChannel;
   readonly unrollError: string | null;
@@ -76,6 +86,8 @@ export interface StudioDrawerRuntimeState {
   readonly lastDxfExport: Tier1Export2DResultPayload | null;
   readonly lastClickerExport: Tier1Export2DResultPayload | null;
   readonly lastTiledExport: Tier1Export2DResultPayload | null;
+  readonly lastHpglExport?: Tier1Export2DResultPayload | null | undefined;
+  readonly lastBatchReport?: ClickerDieBatchResultPayload | null | undefined;
   readonly last3DExport: Tier1Export3DResultPayload | null;
   readonly exportError: string | null;
 }
@@ -210,6 +222,17 @@ export class StudioDrawer {
   readonly #tier1ExportSetupMdBtn: HTMLButtonElement;
   readonly #tier1ExportSetupJsonBtn: HTMLButtonElement;
   readonly #tier13dStatus: HTMLDivElement;
+  // M4.4 Below-the-Fold HPGL/PLT & Multi-Die Batch
+  readonly #tier1HpglKnifeModeSelect: HTMLSelectElement;
+  readonly #tier1HpglBladeOffsetInput: HTMLInputElement;
+  readonly #tier1ExportHpglBtn: HTMLButtonElement;
+  readonly #tier1HpglStatus: HTMLDivElement;
+  readonly #tier1BatchBedWInput: HTMLInputElement;
+  readonly #tier1BatchBedHInput: HTMLInputElement;
+  readonly #tier1BatchTonnageInput: HTMLInputElement;
+  readonly #tier1BatchValidateBtn: HTMLButtonElement;
+  readonly #tier1BatchStatus: HTMLDivElement;
+  readonly #tier1BatchPresses: HTMLDivElement;
 
   #lastFeatureOptionKey = '';
   #lastBindingFieldKey = '';
@@ -992,6 +1015,156 @@ export class StudioDrawer {
       testId: 'tier1-3d-status',
     });
 
+    // M4.4 Below-the-Fold: HPGL/PLT Plotter Export + Multi-Die Batch Validation
+    this.#tier1HpglKnifeModeSelect = createEl(
+      'select',
+      {
+        className: 'studio-select studio-input-grow',
+        testId: 'tier1-hpgl-knife-mode',
+        attrs: { 'aria-label': 'HPGL knife compensation mode' },
+      },
+      createEl('option', { text: 'Drag-Knife Compensation', attrs: { value: 'drag' } }),
+      createEl('option', { text: 'Tangential-Knife Mode', attrs: { value: 'tangential' } }),
+      createEl('option', { text: 'Raw Pen / No Knife Offset', attrs: { value: 'none' } }),
+    );
+    this.#tier1HpglBladeOffsetInput = createEl('input', {
+      className: 'studio-input studio-input-narrow',
+      testId: 'tier1-hpgl-blade-offset',
+      attrs: {
+        type: 'number',
+        step: '0.1',
+        min: '0.05',
+        max: '10',
+        value: '0.5',
+        'aria-label': 'Drag-knife blade offset in mm',
+      },
+    });
+    this.#tier1ExportHpglBtn = createEl('button', {
+      className: 'studio-btn studio-btn-accent',
+      text: 'Export HPGL / PLT',
+      testId: 'tier1-export-hpgl-btn',
+      attrs: { type: 'button' },
+    });
+    this.#tier1ExportHpglBtn.addEventListener('click', () => {
+      const bladeOffset = Number(this.#tier1HpglBladeOffsetInput.value);
+      callbacks.onExportTier12D({
+        format: 'hpgl',
+        hpglKnifeMode: this.#tier1HpglKnifeModeSelect.value as HpglKnifeMode,
+        ...(Number.isFinite(bladeOffset) && bladeOffset > 0 ? { hpglBladeOffsetMm: bladeOffset } : {}),
+      });
+    });
+    this.#tier1HpglStatus = createEl('div', {
+      className: 'studio-status-line',
+      text: '40 plu/mm (1016 plu/in) HPGL/PLT with drag-knife / tangential kinematics.',
+      testId: 'tier1-hpgl-status',
+    });
+
+    this.#tier1BatchBedWInput = createEl('input', {
+      className: 'studio-input studio-input-narrow',
+      testId: 'tier1-batch-bed-w',
+      attrs: { type: 'number', placeholder: 'W (mm)', min: '1', 'aria-label': 'Optional press bed width mm' },
+    });
+    this.#tier1BatchBedHInput = createEl('input', {
+      className: 'studio-input studio-input-narrow',
+      testId: 'tier1-batch-bed-h',
+      attrs: { type: 'number', placeholder: 'H (mm)', min: '1', 'aria-label': 'Optional press bed height mm' },
+    });
+    this.#tier1BatchTonnageInput = createEl('input', {
+      className: 'studio-input studio-input-grow',
+      testId: 'tier1-batch-tonnage-input',
+      attrs: {
+        type: 'text',
+        value: '',
+        placeholder: 'tons/in (blank = unknown_factor)',
+        'aria-label': 'Optional multi-die tonnage factor tons per inch',
+      },
+    });
+    this.#tier1BatchValidateBtn = createEl('button', {
+      className: 'studio-btn studio-btn-accent',
+      text: 'Validate Die Batch',
+      testId: 'tier1-batch-validate-btn',
+      attrs: { type: 'button' },
+    });
+    this.#tier1BatchValidateBtn.addEventListener('click', () => {
+      const parsed = parseOptionalTonnageFactorInput(this.#tier1BatchTonnageInput.value);
+      if (!parsed.ok) {
+        this.#tier1ErrorEl.textContent = parsed.error;
+        this.#tier1ErrorEl.hidden = false;
+        return;
+      }
+      this.#tier1ErrorEl.hidden = true;
+      const bw = Number(this.#tier1BatchBedWInput.value);
+      const bh = Number(this.#tier1BatchBedHInput.value);
+      callbacks.onValidateClickerDieBatch?.({
+        tonnageFactorTonsPerInch: parsed.value,
+        ...(Number.isFinite(bw) && bw > 0 && Number.isFinite(bh) && bh > 0
+          ? { pressBedWidthMm: bw, pressBedHeightMm: bh }
+          : {}),
+      });
+    });
+    this.#tier1BatchStatus = createEl('div', {
+      className: 'studio-status-line',
+      text: 'Multi-die press envelope (0°/90°) & 20T / Herman Schwabe 40T check (Zero-Fabrication).',
+      testId: 'tier1-batch-status',
+    });
+    this.#tier1BatchPresses = createEl('div', {
+      className: 'studio-press-list',
+      testId: 'tier1-batch-presses',
+    });
+
+    const m44Panel = createEl(
+      'div',
+      { className: 'studio-m44-panel', testId: 'tier1-m44-panel' },
+      createEl(
+        'section',
+        { className: 'studio-section', testId: 'tier1-hpgl-section' },
+        createEl('div', { className: 'studio-section-title', text: 'HPGL / PLT PLOTTER & KNIFE KINEMATICS (M4.4)' }),
+        createEl('div', { className: 'studio-row' }, this.#tier1HpglKnifeModeSelect),
+        createEl(
+          'div',
+          { className: 'studio-row' },
+          createEl('span', { className: 'studio-inline-label', text: 'Offset mm' }),
+          this.#tier1HpglBladeOffsetInput,
+          this.#tier1ExportHpglBtn,
+        ),
+        this.#tier1HpglStatus,
+      ),
+      createEl(
+        'section',
+        { className: 'studio-section', testId: 'tier1-batch-section' },
+        createEl('div', { className: 'studio-section-title', text: 'MULTI-DIE BATCH PRESS VALIDATION (OR-02 / OR-11)' }),
+        createEl(
+          'div',
+          { className: 'studio-row' },
+          createEl('span', { className: 'studio-inline-label', text: 'Bed mm' }),
+          this.#tier1BatchBedWInput,
+          createEl('span', { className: 'studio-inline-label', text: '×' }),
+          this.#tier1BatchBedHInput,
+        ),
+        createEl('div', { className: 'studio-row' }, this.#tier1BatchTonnageInput, this.#tier1BatchValidateBtn),
+        this.#tier1BatchStatus,
+        this.#tier1BatchPresses,
+      ),
+    );
+    m44Panel.hidden = true;
+
+    const m44ToggleBtn = createEl('button', {
+      className: 'studio-inline-toggle',
+      text: 'HPGL / Batch ▸',
+      title: 'Reveal M4.4 HPGL/PLT Plotter & Multi-Die Batch Validation',
+      testId: 'tier1-m44-toggle-btn',
+      attrs: { type: 'button', 'aria-expanded': 'false' },
+    });
+    m44ToggleBtn.addEventListener('click', () => {
+      const nextOpen = m44Panel.hidden;
+      m44Panel.hidden = !nextOpen;
+      m44ToggleBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      m44ToggleBtn.textContent = nextOpen ? 'HPGL / Batch ▾' : 'HPGL / Batch ▸';
+      if (nextOpen) {
+        m44Panel.scrollIntoView({ block: 'start', behavior: 'instant' });
+      }
+    });
+
     const exportPane = createEl(
       'div',
       { className: 'studio-pane', testId: 'studio-pane-export2d' },
@@ -1000,7 +1173,12 @@ export class StudioDrawer {
       createEl(
         'section',
         { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: '1:1 LASER SVG & KERF PRESET' }),
+        createEl(
+          'div',
+          { className: 'studio-section-title studio-section-title-row' },
+          createEl('span', { text: '1:1 LASER SVG & KERF PRESET' }),
+          m44ToggleBtn,
+        ),
         createEl('div', { className: 'studio-row' }, this.#tier1SvgPaletteSelect),
         createEl('div', { className: 'studio-row' }, this.#tier1KerfSelect, this.#tier1ExportSvgBtn),
         this.#tier1SvgStatus,
@@ -1036,6 +1214,7 @@ export class StudioDrawer {
         ),
         this.#tier13dStatus,
       ),
+      m44Panel,
     );
 
     this.#panes = {
@@ -1083,7 +1262,11 @@ export class StudioDrawer {
     this.#reorderEarlierBtn.addEventListener('click', () => {
       const featureId = this.#reorderFeatureSelect.value;
       const evaluation = this.#lastWorkbenchState?.evaluation ?? null;
-      const summary = computeReorderRangeSummary(evaluation, featureId);
+      const summary = computeReorderRangeSummary(
+        evaluation,
+        featureId,
+        this.#lastStudioState?.reorderRangesByFeature,
+      );
       if (summary !== null && summary.currentIndex > 0) {
         this.#callbacks.onReorderFeature(featureId, summary.currentIndex - 1);
       }
@@ -1091,7 +1274,11 @@ export class StudioDrawer {
     this.#reorderLaterBtn.addEventListener('click', () => {
       const featureId = this.#reorderFeatureSelect.value;
       const evaluation = this.#lastWorkbenchState?.evaluation ?? null;
-      const summary = computeReorderRangeSummary(evaluation, featureId);
+      const summary = computeReorderRangeSummary(
+        evaluation,
+        featureId,
+        this.#lastStudioState?.reorderRangesByFeature,
+      );
       if (
         summary !== null &&
         evaluation !== null &&
@@ -1226,7 +1413,11 @@ export class StudioDrawer {
 
   #renderReorderSection(wb: WorkbenchState): void {
     const featureId = this.#reorderFeatureSelect.value || wb.selectedFeatureId;
-    const summary = computeReorderRangeSummary(wb.evaluation, featureId);
+    const summary = computeReorderRangeSummary(
+      wb.evaluation,
+      featureId,
+      this.#lastStudioState?.reorderRangesByFeature,
+    );
     if (summary === null) {
       this.#reorderRangeLabel.textContent = 'Valid range: —';
       this.#reorderEarlierBtn.disabled = true;
@@ -1265,7 +1456,11 @@ export class StudioDrawer {
     const disableActions = wb.busy || studio.busy || wb.appStatus !== 'ready';
 
     // 1. Parameters & Reorder Pane
-    const { rows, tableError } = buildParameterRows(wb.evaluation);
+    const { rows, tableError } = buildParameterRows(
+      wb.evaluation,
+      studio.evaluatedParameters,
+      studio.parameterTableError,
+    );
     const alertToShow =
       studio.paramsAlert ??
       (tableError !== null ? { code: 'PARAMETER_ERROR', message: tableError } : null);
@@ -1456,6 +1651,8 @@ export class StudioDrawer {
     this.#tier1Export3mfBtn.disabled = disableActions;
     this.#tier1ExportSetupMdBtn.disabled = disableActions;
     this.#tier1ExportSetupJsonBtn.disabled = disableActions;
+    this.#tier1ExportHpglBtn.disabled = disableActions;
+    this.#tier1BatchValidateBtn.disabled = disableActions;
 
     if (studio.lastSvgExport !== null) {
       const s = studio.lastSvgExport;
@@ -1516,6 +1713,51 @@ export class StudioDrawer {
       const e3 = studio.last3DExport;
       this.#tier13dStatus.textContent = `3D PASS: ${e3.filename} — ${e3.summary} (${String(e3.bytes)} B)`;
       this.#tier13dStatus.dataset['state'] = 'valid';
+    }
+    if (studio.lastHpglExport !== undefined && studio.lastHpglExport !== null) {
+      const h = studio.lastHpglExport;
+      const hs = h.hpglSummary;
+      const warnSuffix =
+        hs !== undefined && hs.warningCodes.length > 0
+          ? ` · Warnings: ${hs.warningCodes.join(', ')}`
+          : '';
+      this.#tier1HpglStatus.textContent = `HPGL PASS (${String(hs?.unitsPerMm ?? 40)} plu/mm): ${h.filename} (${String(h.bytes)} B, ${String(hs?.penCount ?? 0)} pens, ${String(hs?.strokeCount ?? 0)} strokes, ${String(hs?.backPlotErrors ?? 0)} err)${warnSuffix}`;
+      this.#tier1HpglStatus.dataset['state'] =
+        hs !== undefined && hs.backPlotErrors === 0 ? 'valid' : 'error';
+      this.#tier1HpglStatus.dataset['warningCodes'] = hs?.warningCodes.join(',') ?? '';
+    }
+    if (studio.lastBatchReport !== undefined && studio.lastBatchReport !== null) {
+      const r = studio.lastBatchReport.report;
+      this.#tier1BatchStatus.dataset['tonnageStatus'] = r.tonnageStatus;
+      this.#tier1BatchStatus.dataset['bedStatus'] = r.bedStatus;
+      this.#tier1BatchStatus.dataset['state'] = r.ok ? 'valid' : 'error';
+      const tonText =
+        r.tonnageStatus === 'unknown_factor'
+          ? 'Tonnage: unknown_factor (Zero-Fabrication)'
+          : `Required: ${r.requiredTons?.toFixed(2) ?? '?'}T (${r.tonnageStatus})`;
+      this.#tier1BatchStatus.textContent = `Batch (${String(r.documentCount)} dies, ${String(r.closedContourCount)} closed): Rule ${r.totalRuleLengthMm.toFixed(1)} mm (${r.totalRuleLengthIn.toFixed(2)} in) · Bed: ${r.bedStatus} · ${tonText}`;
+
+      this.#tier1BatchPresses.replaceChildren();
+      if (r.pressChecks.length > 0) {
+        for (const pc of r.pressChecks) {
+          const rotTag = pc.requires90DegRotation === true ? ' [90° rot]' : '';
+          this.#tier1BatchPresses.append(
+            createEl('div', {
+              className: pc.fits ? 'studio-press-row studio-press-ok' : 'studio-press-row studio-press-over',
+              text: `${pc.pressName} (${String(pc.capacityTons)}T): ${pc.fits ? 'FITS' : 'EXCEEDS'} (${pc.marginTons.toFixed(2)}T) · Bed: ${pc.bedStatus}${rotTag}`,
+            }),
+          );
+        }
+      } else {
+        for (const press of studio.metadata?.clickerPresses ?? []) {
+          this.#tier1BatchPresses.append(
+            createEl('div', {
+              className: 'studio-press-row',
+              text: `${press.name} (${String(press.capacityTons)}T): awaiting measured tons/in factor`,
+            }),
+          );
+        }
+      }
     }
   }
 }

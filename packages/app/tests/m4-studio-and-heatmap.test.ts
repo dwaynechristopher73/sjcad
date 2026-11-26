@@ -140,13 +140,15 @@ function makeSampleEvaluation(): DocumentEvaluation {
 }
 
 describe('Single-Side Worker Import Guard (P-18 & P-17)', () => {
-  it('forbids runtime imports from @sjcad/leather and @sjcad/interchange outside cad.worker.ts', () => {
+  it('forbids runtime imports from @sjcad/leather, @sjcad/interchange, and @sjcad/assembly outside cad.worker.ts', () => {
     const files = walkTsFiles(APP_SRC_DIR);
     const violations: string[] = [];
 
-    // Match static import declarations and dynamic import() calls
-    const staticImportRe = /^\s*import\s+(?!type\b)[\s\S]*?from\s+['"](@sjcad\/(?:leather|interchange)(?:\/[^'"]*)?)['"]/gm;
-    const dynamicImportRe = /\bimport\s*\(\s*['"](@sjcad\/(?:leather|interchange)(?:\/[^'"]*)?)['"]\s*\)/g;
+    // Match static import declarations and dynamic import() calls (bounded to single statement)
+    const staticImportRe =
+      /^\s*import\s+(?!type\b)[^;]*?from\s+['"](@sjcad\/(?:leather|interchange|assembly)(?:\/[^'"]*)?)['"]/gm;
+    const dynamicImportRe =
+      /\bimport\s*\(\s*['"](@sjcad\/(?:leather|interchange|assembly)(?:\/[^'"]*)?)['"]\s*\)/g;
 
     for (const file of files) {
       const rel = relative(APP_SRC_DIR, file).replace(/\\/g, '/');
@@ -159,6 +161,31 @@ describe('Single-Side Worker Import Guard (P-18 & P-17)', () => {
       }
       for (const match of source.matchAll(dynamicImportRe)) {
         violations.push(`${rel}: dynamic import from "${match[1] ?? ''}"`);
+      }
+    }
+
+    expect(violations).toEqual([]);
+  });
+
+  it('forbids runtime imports from @sjcad/kernel root barrel outside cad.worker.ts and frozen src/sketch/**', () => {
+    const files = walkTsFiles(APP_SRC_DIR);
+    const violations: string[] = [];
+
+    const staticRootKernelRe =
+      /^\s*import\s+(?!type\b)[^;]*?from\s+['"]@sjcad\/kernel['"]/gm;
+    const dynamicRootKernelRe = /\bimport\s*\(\s*['"]@sjcad\/kernel['"]\s*\)/g;
+
+    for (const file of files) {
+      const rel = relative(APP_SRC_DIR, file).replace(/\\/g, '/');
+      if (rel === 'worker/cad.worker.ts' || rel.startsWith('sketch/')) {
+        continue;
+      }
+      const source = readFileSync(file, 'utf8');
+      for (const match of source.matchAll(staticRootKernelRe)) {
+        violations.push(`${rel}: runtime static import from "@sjcad/kernel" root barrel (${match[0].trim().slice(0, 60)})`);
+      }
+      for (const _match of source.matchAll(dynamicRootKernelRe)) {
+        violations.push(`${rel}: dynamic import from "@sjcad/kernel" root barrel`);
       }
     }
 
@@ -222,9 +249,32 @@ describe('viewport/strain-heatmap', () => {
 });
 
 describe('ui/studio-state & CadWorkerError structured diagnostics', () => {
-  it('evaluates parameter rows, validates inputs, and lists bindable feature fields', () => {
+  it('evaluates parameter rows from worker extras, validates inputs, and lists bindable feature fields', () => {
     const evaluation = makeSampleEvaluation();
-    const { rows, tableError } = buildParameterRows(evaluation);
+    const { rows, tableError } = buildParameterRows(
+      evaluation,
+      [
+        {
+          name: 'W',
+          expression: '35 mm',
+          unit: 'mm',
+          evaluatedValue: 35,
+          dimension: 'length',
+          formattedCanonical: '35 mm',
+          error: null,
+        },
+        {
+          name: 'H',
+          expression: 'W * 1.2',
+          unit: 'mm',
+          evaluatedValue: 42,
+          dimension: 'length',
+          formattedCanonical: '42 mm',
+          error: null,
+        },
+      ],
+      null,
+    );
     expect(tableError).toBeNull();
     expect(rows).toHaveLength(2);
     expect(rows[0]?.evaluatedValue).toBeCloseTo(35, 6);
@@ -238,6 +288,8 @@ describe('ui/studio-state & CadWorkerError structured diagnostics', () => {
     });
     expect(validateParameterDraftInput('', '10').ok).toBe(false);
     expect(validateParameterDraftInput('123bad', '10').ok).toBe(false);
+    expect(validateParameterDraftInput('pi', '10').ok).toBe(false);
+    expect(validateParameterDraftInput('sin', '10').ok).toBe(false);
     expect(validateParameterDraftInput('W', '   ').ok).toBe(false);
 
     const boxFields = listBindableFieldsForFeature(evaluation.features[0]!);
@@ -247,10 +299,15 @@ describe('ui/studio-state & CadWorkerError structured diagnostics', () => {
     expect(cylFields.map((f) => f.targetPath)).toContain('radius');
   });
 
-  it('computes dependency-safe timeline reorder ranges accurately', () => {
+  it('computes dependency-safe timeline reorder ranges accurately from worker extras', () => {
     const evaluation = makeSampleEvaluation();
+    const workerRanges = {
+      'feat-1': [0, 1] as const,
+      'feat-2': [0, 2] as const,
+      'feat-3': [1, 2] as const,
+    };
     // Cylinder 1 (idx 1) has no dependencies -> can move to [0, 2]
-    const cylRange = computeReorderRangeSummary(evaluation, 'feat-2');
+    const cylRange = computeReorderRangeSummary(evaluation, 'feat-2', workerRanges);
     expect(cylRange).toEqual({
       featureId: 'feat-2',
       currentIndex: 1,
@@ -260,7 +317,7 @@ describe('ui/studio-state & CadWorkerError structured diagnostics', () => {
       canMoveLater: true,
     });
     // Mirror 1 (idx 2) depends on Box 1 (idx 0) -> minTargetIndex is 1 (cannot precede Box 1)
-    const mirrorRange = computeReorderRangeSummary(evaluation, 'feat-3');
+    const mirrorRange = computeReorderRangeSummary(evaluation, 'feat-3', workerRanges);
     expect(mirrorRange?.minTargetIndex).toBe(1);
     expect(mirrorRange?.canMoveEarlier).toBe(true);
     expect(mirrorRange?.canMoveLater).toBe(false);

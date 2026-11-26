@@ -1,4 +1,6 @@
 import type {
+  AffineMatrix3x4,
+  BoundingBox,
   DocumentCommand,
   DocumentEvaluation,
   DocumentMigrationErrorCode,
@@ -8,15 +10,19 @@ import type {
   FaceDescriptor,
   FeatureId,
   FeatureInput,
+  ParameterDimensionKind,
   ParameterErrorCode,
+  ParameterUnit,
   PlanarFaceInfo,
   PrecisionProfileId,
   SketchDragTarget,
   SketchProfileRegion,
   SketchSolveResult,
   StepSchema,
+  TessellatedMesh,
   TimelineReorderErrorCode,
   TopologyErrorCode,
+  Vec3,
 } from '@sjcad/kernel';
 import type {
   BeltSizeSystem,
@@ -32,6 +38,7 @@ import type {
   WatchStrapStyleKind,
 } from '@sjcad/leather';
 import type {
+  ClickerDieBatchReport,
   ClickerDieReport,
   ClickerPressSpec,
   DxfAuditReport,
@@ -39,11 +46,17 @@ import type {
   KerfPreset,
   LaserPalettePreset,
 } from '@sjcad/interchange';
+import type {
+  CurvatureMetricChannel,
+  SurfaceAnalysisMode,
+} from '../viewport/surface-analysis-overlay.js';
 
 export type UnrollSurfacePreset = 'dome' | 'saddle' | 'cone-frustum' | 'ruled-loft';
 export type LeatherStudioTemplateKind = 'belt' | 'wallet' | 'watch-strap' | 'gusset';
-export type Tier1Export2DFormat = 'svg' | 'dxf' | 'clicker-die' | 'tiled-belt';
+export type Tier1Export2DFormat = 'svg' | 'dxf' | 'clicker-die' | 'tiled-belt' | 'hpgl';
 export type Tier1Export3DFormat = 'stl' | '3mf' | 'setup-sheet-md' | 'setup-sheet-json';
+export type NurbsPreviewPreset = 'ruled' | 'lofted' | 'network';
+export type HpglKnifeMode = 'none' | 'drag' | 'tangential';
 
 export interface StudioMetadataPayload {
   readonly hides: readonly HideMaterialProfile[];
@@ -171,6 +184,16 @@ export interface Tier1Export2DRequestParams {
   readonly kerfPresetId?: string | undefined;
   readonly dxfVersion?: DxfVersion | undefined;
   readonly tonnageFactorTonsPerInch?: number | null | undefined;
+  readonly hpglKnifeMode?: HpglKnifeMode | undefined;
+  readonly hpglBladeOffsetMm?: number | undefined;
+}
+
+export interface HpglExportSummary {
+  readonly unitsPerMm: number;
+  readonly penCount: number;
+  readonly strokeCount: number;
+  readonly backPlotErrors: number;
+  readonly warningCodes: readonly string[];
 }
 
 export interface Tier1Export2DResultPayload {
@@ -183,6 +206,7 @@ export interface Tier1Export2DResultPayload {
   readonly contourCount: number;
   readonly dxfAudit?: DxfAuditReport | undefined;
   readonly clickerDieReport?: ClickerDieReport | undefined;
+  readonly hpglSummary?: HpglExportSummary | undefined;
   readonly tiledSummary?: {
     readonly tileCount: number;
     readonly bedWidthMm: number;
@@ -190,6 +214,90 @@ export interface Tier1Export2DResultPayload {
     readonly registrationMarkCount: number;
   } | undefined;
   readonly warnings: readonly string[];
+}
+
+export interface ClickerDieBatchRequestParams {
+  readonly tonnageFactorTonsPerInch?: number | null | undefined;
+  readonly pressBedWidthMm?: number | null | undefined;
+  readonly pressBedHeightMm?: number | null | undefined;
+}
+
+export interface ClickerDieBatchResultPayload {
+  readonly report: ClickerDieBatchReport;
+  readonly sourceLabels: readonly string[];
+}
+
+export interface NurbsPreviewResultPayload {
+  readonly preset: NurbsPreviewPreset;
+  readonly title: string;
+  readonly notes: string;
+  readonly vertexCount: number;
+  readonly triangleCount: number;
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+  readonly boundingBox: BoundingBox | null;
+}
+
+export interface SurfaceAnalysisRequestParams {
+  readonly mode: SurfaceAnalysisMode;
+  readonly featureId?: FeatureId | undefined;
+  readonly nurbsPreset?: NurbsPreviewPreset | undefined;
+  readonly stripeCount?: number | undefined;
+  readonly stripeAxis?: Vec3 | undefined;
+  readonly curvatureChannel?: CurvatureMetricChannel | undefined;
+  readonly combScale?: number | undefined;
+  readonly minDraftAngleDeg?: number | undefined;
+  readonly pullDirection?: Vec3 | undefined;
+}
+
+export interface SurfaceAnalysisResultPayload {
+  readonly mode: SurfaceAnalysisMode;
+  readonly sourceLabel: string;
+  readonly sampleCount: number;
+  readonly summary: string;
+  readonly positions?: Float32Array | undefined;
+  readonly normals?: Float32Array | undefined;
+  readonly indices?: Uint32Array | undefined;
+  readonly colors?: Float32Array | undefined;
+  readonly combQuillSegments?: Float32Array | undefined;
+  readonly combEnvelopePoints?: Float32Array | undefined;
+  readonly samplePoints?: Float32Array | undefined;
+  readonly samplePointColors?: Float32Array | undefined;
+  readonly pullDirection?: Vec3 | undefined;
+  readonly undercutPoints?: Float32Array | undefined;
+  readonly boundingBox?: BoundingBox | null | undefined;
+  readonly draftStats?: {
+    readonly positiveCount: number;
+    readonly neutralCount: number;
+    readonly undercutCount: number;
+    readonly undercutFaceCount: number;
+    readonly hasUndercut: boolean;
+    readonly worstUndercutDeg: number | null;
+  } | undefined;
+  readonly deviationStats?: {
+    readonly minMm: number;
+    readonly maxMm: number;
+    readonly meanMm: number;
+    readonly rmsMm: number;
+  } | undefined;
+}
+
+export interface InstancedPreviewPrototypePayload {
+  readonly partId: string;
+  readonly mesh: TessellatedMesh;
+  readonly defaultColorHex: string;
+  readonly instances: readonly {
+    readonly instanceId: string;
+    readonly matrix3x4: AffineMatrix3x4;
+    readonly colorHex?: string | undefined;
+  }[];
+}
+
+export interface InstancedPreviewResultPayload {
+  readonly prototypes: readonly InstancedPreviewPrototypePayload[];
+  readonly totalInstances: number;
+  readonly totalTriangles: number;
 }
 
 export interface Tier1Export3DRequestParams {
@@ -306,8 +414,47 @@ export type WorkerRequest =
     }
   | {
       readonly id: number;
+      readonly type: 'VALIDATE_CLICKER_DIE_BATCH';
+      readonly params: ClickerDieBatchRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'PREVIEW_NURBS_SURFACE';
+      readonly preset: NurbsPreviewPreset;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'RUN_SURFACE_ANALYSIS';
+      readonly params: SurfaceAnalysisRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'BUILD_INSTANCED_PREVIEW';
+      readonly instanceCount?: number | undefined;
+    }
+  | {
+      readonly id: number;
       readonly type: 'DISPOSE';
     };
+
+export interface WorkerEvaluatedParameterRow {
+  readonly name: string;
+  readonly expression: string;
+  readonly unit: ParameterUnit | undefined;
+  readonly evaluatedValue: number | null;
+  readonly dimension: ParameterDimensionKind | null;
+  readonly formattedCanonical: string;
+  readonly error: string | null;
+}
+
+export interface WorkerEvaluationExtras {
+  readonly serializedDocumentJson?: string | undefined;
+  readonly evaluatedParameters?: readonly WorkerEvaluatedParameterRow[] | undefined;
+  readonly parameterTableError?: string | null | undefined;
+  readonly reorderRangesByFeature?:
+    | Readonly<Record<FeatureId, readonly [number, number]>>
+    | undefined;
+}
 
 export type WorkerSuccessResponse =
   | {
@@ -316,6 +463,12 @@ export type WorkerSuccessResponse =
       readonly type: 'EVALUATED';
       readonly evaluation: DocumentEvaluation;
       readonly wasmInitMs?: number | undefined;
+      readonly serializedDocumentJson?: string | undefined;
+      readonly evaluatedParameters?: readonly WorkerEvaluatedParameterRow[] | undefined;
+      readonly parameterTableError?: string | null | undefined;
+      readonly reorderRangesByFeature?:
+        | Readonly<Record<FeatureId, readonly [number, number]>>
+        | undefined;
     }
   | {
       readonly id: number;
@@ -403,6 +556,30 @@ export type WorkerSuccessResponse =
       readonly ok: true;
       readonly type: 'TIER1_3D_EXPORTED';
       readonly result: Tier1Export3DResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'CLICKER_DIE_BATCH_VALIDATED';
+      readonly result: ClickerDieBatchResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'NURBS_SURFACE_PREVIEWED';
+      readonly result: NurbsPreviewResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'SURFACE_ANALYSIS_RESULT';
+      readonly result: SurfaceAnalysisResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'INSTANCED_PREVIEW_BUILT';
+      readonly result: InstancedPreviewResultPayload;
     }
   | {
       readonly id: number;

@@ -642,8 +642,33 @@ interface KernelEdgeDescriptorLike {
   readonly length: number;
 }
 
+interface KernelTessellatedMeshLike {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+  readonly vertexCount: number;
+  readonly triangleCount: number;
+}
+
 interface KernelExports {
   readonly createOcctWasmKernel: () => Promise<{
+    createSphere(params: { readonly radius: number; readonly origin?: readonly [number, number, number] }): string;
+    createTorus(params: {
+      readonly majorRadius: number;
+      readonly minorRadius: number;
+      readonly origin?: readonly [number, number, number];
+    }): string;
+    createCone(params: {
+      readonly bottomRadius: number;
+      readonly topRadius: number;
+      readonly height: number;
+      readonly origin?: readonly [number, number, number];
+    }): string;
+    tessellate(
+      shapeId: string,
+      options?: { readonly linearDeflection?: number; readonly angularDeflection?: number },
+    ): KernelTessellatedMeshLike;
+    releaseShape(shapeId: string): void;
     getActiveShapeCount(): number;
     getWasmShapeCount(): number;
     dispose(): void;
@@ -665,6 +690,93 @@ interface KernelExports {
 async function loadKernelModule(): Promise<KernelExports> {
   const kernelEntryUrl = pathToFileURL(path.join(REPO_ROOT, 'packages/kernel/src/index.ts')).href;
   return (await import(kernelEntryUrl)) as unknown as KernelExports;
+}
+
+/**
+ * Generate 5 real OCCT-tessellated parametric prototypes (`>= 10,000` triangles each ->
+ * `>= 5,000,000` triangles across 500 `SE(3)` instances) with strict `P-13 = 0` handle cleanup.
+ */
+async function buildP10RealOcctPrototypesBinary(jsonMode: boolean): Promise<{
+  readonly buffer: Buffer;
+  readonly prototypeCount: number;
+  readonly totalTrianglesAt500: number;
+}> {
+  const { createOcctWasmKernel } = await loadKernelModule();
+  const kernel = await createOcctWasmKernel();
+  const meshes: KernelTessellatedMeshLike[] = [];
+  let leaks = 0;
+
+  try {
+    const builders: readonly (() => string)[] = [
+      () => kernel.createTorus({ majorRadius: 4.2, minorRadius: 1.4, origin: [0, 0, 0] }),
+      () => kernel.createSphere({ radius: 4.5, origin: [0, 0, 0] }),
+      () => kernel.createTorus({ majorRadius: 3.6, minorRadius: 1.1, origin: [0, 0, 0] }),
+      () => kernel.createSphere({ radius: 3.8, origin: [0, 0, 0] }),
+      () => kernel.createTorus({ majorRadius: 4.6, minorRadius: 1.0, origin: [0, 0, 0] }),
+    ];
+
+    for (const build of builders) {
+      const shapeId = build();
+      try {
+        // Choose fine deflection yielding >= 10,000 triangles per prototype
+        let mesh = kernel.tessellate(shapeId, {
+          linearDeflection: 0.0025,
+          angularDeflection: 0.055,
+        });
+        if (mesh.triangleCount < 10_000) {
+          mesh = kernel.tessellate(shapeId, {
+            linearDeflection: 0.001,
+            angularDeflection: 0.032,
+          });
+        }
+        meshes.push(mesh);
+      } finally {
+        kernel.releaseShape(shapeId);
+      }
+    }
+  } finally {
+    leaks = kernel.getActiveShapeCount() + kernel.getWasmShapeCount();
+    kernel.dispose();
+  }
+
+  if (leaks !== 0) {
+    throw new Error(`P-10 OCCT prototype generator leaked ${String(leaks)} kernel shape handles`);
+  }
+
+  let totalBytes = 4;
+  for (const m of meshes) {
+    totalBytes += 8 + m.vertexCount * 3 * 4 * 2 + m.indices.length * 4;
+  }
+  const ab = new ArrayBuffer(totalBytes);
+  const view = new DataView(ab);
+  let offset = 0;
+  view.setUint32(offset, meshes.length, true);
+  offset += 4;
+  for (const m of meshes) {
+    view.setUint32(offset, m.vertexCount, true);
+    offset += 4;
+    view.setUint32(offset, m.indices.length, true);
+    offset += 4;
+    const posBytes = m.vertexCount * 3 * 4;
+    new Float32Array(ab, offset, m.vertexCount * 3).set(m.positions.subarray(0, m.vertexCount * 3));
+    offset += posBytes;
+    new Float32Array(ab, offset, m.vertexCount * 3).set(m.normals.subarray(0, m.vertexCount * 3));
+    offset += posBytes;
+    new Uint32Array(ab, offset, m.indices.length).set(m.indices);
+    offset += m.indices.length * 4;
+  }
+
+  const totalTrianglesAt500 = meshes.reduce((sum, m) => sum + m.triangleCount * 100, 0);
+  logInfo(
+    `Built ${String(meshes.length)} real OCCT prototypes (${meshes.map((m) => m.triangleCount).join('/')} tris -> ${totalTrianglesAt500.toLocaleString()} tris @ 500 inst, P-13 leaks=0)`,
+    jsonMode,
+  );
+
+  return {
+    buffer: Buffer.from(ab),
+    prototypeCount: meshes.length,
+    totalTrianglesAt500,
+  };
 }
 
 async function buildP11FixtureDocumentJson(): Promise<string> {
@@ -1211,9 +1323,18 @@ async function main(): Promise<void> {
         options.json,
       );
 
+      const occtPrototypes = await buildP10RealOcctPrototypesBinary(options.json);
       const gpuContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
       try {
         const gpuPage = await gpuContext.newPage();
+        await gpuPage.route('**/p10-occt-prototypes.bin', async (route) => {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/octet-stream',
+            body: occtPrototypes.buffer,
+          });
+        });
+
         const p09 = await measureGpuOrbitFps(gpuPage, 'p09', 1_000_000, 1, options.json);
         results.push({
           id: 'P-09',
@@ -1225,7 +1346,7 @@ async function main(): Promise<void> {
         });
 
         const p10 = await measureGpuOrbitFps(gpuPage, 'p10', 5_000_000, 500, options.json);
-        const proxyNotes = `synthetic 500-instance / 5.0M-tri proxy (IB3); real assembly gate in M5.1 (${p10.triangles.toLocaleString()} tris on ${p10.gpuRenderer})`;
+        const realNotes = `real 500-part OCCT instanced assembly (M5.1; ${String(occtPrototypes.prototypeCount)} OCCT prototypes, ${p10.triangles.toLocaleString()} tris on ${p10.gpuRenderer})`;
         results.push(
           {
             id: 'P-10',
@@ -1233,7 +1354,7 @@ async function main(): Promise<void> {
             pass: p10.medianFps >= 30,
             unit: 'fps',
             samples: p10.samples,
-            notes: proxyNotes,
+            notes: realNotes,
           },
           {
             id: 'A-03',
@@ -1241,7 +1362,7 @@ async function main(): Promise<void> {
             pass: p10.medianFps >= 30,
             unit: 'fps',
             samples: p10.samples,
-            notes: proxyNotes,
+            notes: realNotes,
           },
         );
       } finally {

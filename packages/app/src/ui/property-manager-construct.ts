@@ -1,18 +1,18 @@
-import {
-  formatLength,
-  type BooleanOperationKind,
-  type CircularPatternSpacing,
-  type DisplayUnit,
-  type DocumentEvaluation,
-  type EvaluatedFeature,
-  type FeatureId,
-  type PatternMode,
-  type SweepModeKind,
-  type SweepSpineRef,
-  type SweepTransitionKind,
-  type TopoEdgeSelector,
-  type TopoFaceSelector,
+import type {
+  BooleanOperationKind,
+  CircularPatternSpacing,
+  DisplayUnit,
+  DocumentEvaluation,
+  EvaluatedFeature,
+  FeatureId,
+  PatternMode,
+  SweepModeKind,
+  SweepSpineRef,
+  SweepTransitionKind,
+  TopoEdgeSelector,
+  TopoFaceSelector,
 } from '@sjcad/kernel';
+import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
 import {
   displayUnitLabel,

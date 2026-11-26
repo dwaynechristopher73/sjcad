@@ -1,19 +1,22 @@
 /**
  * Pure TypeScript state, validation & formatting helpers for the M4-UI Studio Drawers.
- * Zero runtime imports from `@sjcad/leather` or `@sjcad/interchange` (Single-Side Worker Import Guard).
+ * Zero runtime imports from `@sjcad/leather`, `@sjcad/interchange`, `@sjcad/assembly`,
+ * or `@sjcad/kernel` root barrel (Extended Single-Side Worker Import Guard).
  */
 
-import {
-  evaluateParameterTable,
-  getValidFeatureReorderRange,
-  PARAMETER_UNIT_SUFFIXES,
-  validateParameterName,
-  type DocumentEvaluation,
-  type EvaluatedFeature,
-  type EvaluatedParameter,
-  type FeatureId,
-  type ParameterUnit,
+import type {
+  DocumentEvaluation,
+  EvaluatedFeature,
+  EvaluatedParameter,
+  FeatureId,
+  ParameterUnit,
 } from '@sjcad/kernel';
+import {
+  BUILTIN_CONSTANTS,
+  BUILTIN_FUNCTION_NAMES,
+  PARAMETER_UNIT_SUFFIXES,
+} from '@sjcad/kernel/parameter-types';
+import type { WorkerEvaluatedParameterRow } from '../worker/protocol.js';
 
 export type StudioDrawerTab = 'params' | 'unroll' | 'leather' | 'export2d';
 
@@ -140,11 +143,16 @@ export function formatCanonicalParameterValue(param: EvaluatedParameter): string
   return param.value.toFixed(4).replace(/\.?0+$/, '');
 }
 
+const PARAMETER_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 /**
- * Evaluate the active document's parameter table cleanly for display in the `Parameters (fx)` drawer.
+ * Resolve the active document's parameter rows for display in the `Parameters (fx)` drawer.
+ * Consumes worker-evaluated rows from `EVALUATED` responses (zero main-thread kernel evaluator import).
  */
 export function buildParameterRows(
   evaluation: DocumentEvaluation | null,
+  workerEvaluatedParameters?: readonly WorkerEvaluatedParameterRow[] | undefined,
+  workerTableError?: string | null | undefined,
 ): {
   readonly rows: readonly ParameterRowSummary[];
   readonly tableError: string | null;
@@ -153,34 +161,26 @@ export function buildParameterRows(
   if (specs.length === 0) {
     return { rows: [], tableError: null };
   }
-  try {
-    const table = evaluateParameterTable(specs);
+  if (workerEvaluatedParameters !== undefined && workerEvaluatedParameters.length > 0) {
+    const byName = new Map(workerEvaluatedParameters.map((row) => [row.name, row]));
     const rows: ParameterRowSummary[] = specs.map((spec) => {
-      const evaluated = table.values[spec.name];
-      if (evaluated === undefined) {
-        return {
-          name: spec.name,
-          expression: spec.expression,
-          unit: spec.unit,
-          evaluatedValue: null,
-          dimension: null,
-          formattedCanonical: '—',
-          error: 'Not evaluated',
-        };
+      const evaluated = byName.get(spec.name);
+      if (evaluated !== undefined) {
+        return evaluated;
       }
       return {
         name: spec.name,
         expression: spec.expression,
         unit: spec.unit,
-        evaluatedValue: evaluated.value,
-        dimension: evaluated.dimension,
-        formattedCanonical: formatCanonicalParameterValue(evaluated),
-        error: null,
+        evaluatedValue: null,
+        dimension: null,
+        formattedCanonical: '—',
+        error: 'Not evaluated',
       };
     });
-    return { rows, tableError: null };
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
+    return { rows, tableError: workerTableError ?? null };
+  }
+  if (workerTableError !== undefined && workerTableError !== null) {
     return {
       rows: specs.map((spec) => ({
         name: spec.name,
@@ -189,15 +189,28 @@ export function buildParameterRows(
         evaluatedValue: null,
         dimension: null,
         formattedCanonical: 'ERR',
-        error: message,
+        error: workerTableError,
       })),
-      tableError: message,
+      tableError: workerTableError,
     };
   }
+  return {
+    rows: specs.map((spec) => ({
+      name: spec.name,
+      expression: spec.expression,
+      unit: spec.unit,
+      evaluatedValue: null,
+      dimension: null,
+      formattedCanonical: '—',
+      error: null,
+    })),
+    tableError: null,
+  };
 }
 
 /**
  * Validate parameter form input before sending `SET_PARAMETER` to the worker.
+ * Lightweight local syntax/reserved-name check; `cad.worker.ts` remains authoritative on commit.
  */
 export function validateParameterDraftInput(
   rawName: string,
@@ -208,10 +221,23 @@ export function validateParameterDraftInput(
   if (name.length === 0) {
     return { ok: false, error: 'Parameter name is required (e.g. W, H, belt_width)' };
   }
-  try {
-    validateParameterName(name);
-  } catch (error: unknown) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  if (!PARAMETER_NAME_PATTERN.test(name)) {
+    return {
+      ok: false,
+      error: `Invalid parameter name "${name}": must match /^[A-Za-z_][A-Za-z0-9_]*$/`,
+    };
+  }
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_CONSTANTS, name)) {
+    return {
+      ok: false,
+      error: `Parameter name "${name}" conflicts with built-in constant "${name}"`,
+    };
+  }
+  if (BUILTIN_FUNCTION_NAMES.has(name)) {
+    return {
+      ok: false,
+      error: `Parameter name "${name}" conflicts with built-in function "${name}"`,
+    };
   }
   if (expression.length === 0) {
     return { ok: false, error: 'Parameter expression is required (e.g. 35 mm or W * 1.2)' };
@@ -220,11 +246,13 @@ export function validateParameterDraftInput(
 }
 
 /**
- * Compute valid dependency-safe timeline reorder bounds for a feature in `evaluation`.
+ * Compute valid dependency-safe timeline reorder bounds for a feature in `evaluation`,
+ * reading worker-computed ranges from `EVALUATED` responses.
  */
 export function computeReorderRangeSummary(
   evaluation: DocumentEvaluation | null,
   featureId: FeatureId | null,
+  reorderRangesByFeature?: Readonly<Record<FeatureId, readonly [number, number]>> | undefined,
 ): ReorderRangeSummary | null {
   if (evaluation === null || featureId === null) {
     return null;
@@ -234,19 +262,17 @@ export function computeReorderRangeSummary(
   if (currentIndex === -1) {
     return null;
   }
-  try {
-    const [minTargetIndex, maxTargetIndex] = getValidFeatureReorderRange(features, featureId);
-    return {
-      featureId,
-      currentIndex,
-      minTargetIndex,
-      maxTargetIndex,
-      canMoveEarlier: currentIndex > minTargetIndex,
-      canMoveLater: currentIndex < maxTargetIndex,
-    };
-  } catch {
-    return null;
-  }
+  const range = reorderRangesByFeature?.[featureId];
+  const minTargetIndex = range !== undefined ? range[0] : 0;
+  const maxTargetIndex = range !== undefined ? range[1] : Math.max(0, features.length - 1);
+  return {
+    featureId,
+    currentIndex,
+    minTargetIndex,
+    maxTargetIndex,
+    canMoveEarlier: currentIndex > minTargetIndex,
+    canMoveLater: currentIndex < maxTargetIndex,
+  };
 }
 
 /**

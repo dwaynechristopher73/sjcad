@@ -119,6 +119,14 @@ function describeRequestType(req: WorkerRequest): string {
       return `EXPORT_TIER1_2D:${req.params.format}`;
     case 'EXPORT_TIER1_3D':
       return `EXPORT_TIER1_3D:${req.params.format}`;
+    case 'VALIDATE_CLICKER_DIE_BATCH':
+      return 'VALIDATE_CLICKER_DIE_BATCH';
+    case 'PREVIEW_NURBS_SURFACE':
+      return `PREVIEW_NURBS_SURFACE:${req.preset}`;
+    case 'RUN_SURFACE_ANALYSIS':
+      return `RUN_SURFACE_ANALYSIS:${req.params.mode}`;
+    case 'BUILD_INSTANCED_PREVIEW':
+      return `BUILD_INSTANCED_PREVIEW:${String(req.instanceCount ?? 500)}`;
     case 'DISPOSE':
       return 'DISPOSE';
   }
@@ -154,6 +162,14 @@ function describeSuccessResponse(res: WorkerSuccessResponse): string {
       return `TIER1_2D_EXPORTED:${res.result.format}`;
     case 'TIER1_3D_EXPORTED':
       return `TIER1_3D_EXPORTED:${res.result.format}`;
+    case 'CLICKER_DIE_BATCH_VALIDATED':
+      return `CLICKER_DIE_BATCH_VALIDATED:${res.result.report.tonnageStatus}`;
+    case 'NURBS_SURFACE_PREVIEWED':
+      return `NURBS_SURFACE_PREVIEWED:${res.result.preset}`;
+    case 'SURFACE_ANALYSIS_RESULT':
+      return `SURFACE_ANALYSIS_RESULT:${res.result.mode}`;
+    case 'INSTANCED_PREVIEW_BUILT':
+      return `INSTANCED_PREVIEW_BUILT:${String(res.result.totalInstances)}`;
     case 'DISPOSED':
       return 'DISPOSED';
   }

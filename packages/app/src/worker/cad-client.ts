@@ -16,17 +16,26 @@ import type {
 } from '@sjcad/kernel';
 import { recordPerfDuration } from '../perf-telemetry.js';
 import type {
+  ClickerDieBatchRequestParams,
+  ClickerDieBatchResultPayload,
+  InstancedPreviewResultPayload,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
   LeatherPatternRequestParams,
   LeatherPatternResultPayload,
+  NurbsPreviewPreset,
+  NurbsPreviewResultPayload,
   StudioMetadataPayload,
+  SurfaceAnalysisRequestParams,
+  SurfaceAnalysisResultPayload,
   Tier1Export2DRequestParams,
   Tier1Export2DResultPayload,
   Tier1Export3DRequestParams,
   Tier1Export3DResultPayload,
   UnrollSquishRequestParams,
   UnrollSquishResultPayload,
+  WorkerEvaluatedParameterRow,
+  WorkerEvaluationExtras,
   WorkerMigrationErrorDetails,
   WorkerParameterErrorDetails,
   WorkerRequest,
@@ -37,17 +46,26 @@ import type {
 } from './protocol.js';
 
 export type {
+  ClickerDieBatchRequestParams,
+  ClickerDieBatchResultPayload,
+  InstancedPreviewResultPayload,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
   LeatherPatternRequestParams,
   LeatherPatternResultPayload,
+  NurbsPreviewPreset,
+  NurbsPreviewResultPayload,
   StudioMetadataPayload,
+  SurfaceAnalysisRequestParams,
+  SurfaceAnalysisResultPayload,
   Tier1Export2DRequestParams,
   Tier1Export2DResultPayload,
   Tier1Export3DRequestParams,
   Tier1Export3DResultPayload,
   UnrollSquishRequestParams,
   UnrollSquishResultPayload,
+  WorkerEvaluatedParameterRow,
+  WorkerEvaluationExtras,
   WorkerMigrationErrorDetails,
   WorkerParameterErrorDetails,
   WorkerTimelineReorderErrorDetails,
@@ -120,8 +138,32 @@ export class CadWorkerClient {
   readonly #pending = new Map<number, PendingRequest>();
   #inFlightSketchSolve = false;
   #queuedSketchSolve: CoalescedSolveSlot | null = null;
+  #lastEvaluationExtras: WorkerEvaluationExtras = {};
   #nextId = 1;
   #terminated = false;
+
+  getLastEvaluationExtras(): WorkerEvaluationExtras {
+    return this.#lastEvaluationExtras;
+  }
+
+  #captureEvaluationExtras(
+    response: Extract<WorkerSuccessResponse, { readonly type: 'EVALUATED' }>,
+  ): void {
+    this.#lastEvaluationExtras = {
+      ...(response.serializedDocumentJson !== undefined
+        ? { serializedDocumentJson: response.serializedDocumentJson }
+        : {}),
+      ...(response.evaluatedParameters !== undefined
+        ? { evaluatedParameters: response.evaluatedParameters }
+        : {}),
+      ...(response.parameterTableError !== undefined
+        ? { parameterTableError: response.parameterTableError }
+        : {}),
+      ...(response.reorderRangesByFeature !== undefined
+        ? { reorderRangesByFeature: response.reorderRangesByFeature }
+        : {}),
+    };
+  }
 
   constructor() {
     this.#worker = new Worker(new URL('./cad.worker.ts', import.meta.url), {
@@ -254,6 +296,7 @@ export class CadWorkerClient {
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
+    this.#captureEvaluationExtras(response);
     if (response.wasmInitMs !== undefined) {
       recordPerfDuration('sjcad:worker-wasm-init', response.wasmInitMs);
     }
@@ -269,6 +312,7 @@ export class CadWorkerClient {
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
+    this.#captureEvaluationExtras(response);
     return response.evaluation;
   }
 
@@ -280,6 +324,7 @@ export class CadWorkerClient {
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
+    this.#captureEvaluationExtras(response);
     return response.evaluation;
   }
 
@@ -291,6 +336,7 @@ export class CadWorkerClient {
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
+    this.#captureEvaluationExtras(response);
     return response.evaluation;
   }
 
@@ -317,6 +363,7 @@ export class CadWorkerClient {
     if (response.type !== 'EVALUATED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
+    this.#captureEvaluationExtras(response);
     return response.evaluation;
   }
 
@@ -456,6 +503,58 @@ export class CadWorkerClient {
       params,
     });
     if (response.type !== 'TIER1_3D_EXPORTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async validateClickerDieBatch(
+    params: ClickerDieBatchRequestParams,
+  ): Promise<ClickerDieBatchResultPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'VALIDATE_CLICKER_DIE_BATCH',
+      params,
+    });
+    if (response.type !== 'CLICKER_DIE_BATCH_VALIDATED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async previewNurbsSurface(preset: NurbsPreviewPreset): Promise<NurbsPreviewResultPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'PREVIEW_NURBS_SURFACE',
+      preset,
+    });
+    if (response.type !== 'NURBS_SURFACE_PREVIEWED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async runSurfaceAnalysis(
+    params: SurfaceAnalysisRequestParams,
+  ): Promise<SurfaceAnalysisResultPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'RUN_SURFACE_ANALYSIS',
+      params,
+    });
+    if (response.type !== 'SURFACE_ANALYSIS_RESULT') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async buildInstancedPreview(instanceCount = 500): Promise<InstancedPreviewResultPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'BUILD_INSTANCED_PREVIEW',
+      instanceCount,
+    });
+    if (response.type !== 'INSTANCED_PREVIEW_BUILT') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
     return response.result;
