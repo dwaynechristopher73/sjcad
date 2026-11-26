@@ -72,3 +72,6 @@ export function getLeatherPrecisionProfile(
 
 export * from './stitch-line.js';
 export * from './hide-library.js';
+export * from './unroll/index.js';
+export * from './patterns/index.js';
+export * from './nesting/index.js';

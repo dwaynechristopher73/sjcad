@@ -20,9 +20,12 @@ export {
   type InertiaTensor3x3,
   type LoftOptions,
   type LoftSectionInput,
+  type NeutralPlaneSpec,
+  type Offset2DJoinType,
   type PatternMode,
   type PlanarFaceInfo,
   type ProfileFaceWithEdges,
+  type RibSideMode,
   type ShapeId,
   type ShapeMaxTolerances,
   type ShapeWithEvolution,
@@ -34,6 +37,7 @@ export {
   type StepExportOptions,
   type StepSchema,
   type SurfaceAxisInfo,
+  type SweepGuideContactKind,
   type SweepLawSpec,
   type SweepModeKind,
   type SweepOptions,
@@ -43,6 +47,8 @@ export {
   type TessellatedMesh,
   type TessellatedMeshWithFaces,
   type TessellationOptions,
+  type ThinWallSide,
+  type ThreadGrooveParams,
   type TorusParams,
   type Vec3,
   type XcafColor3,
@@ -184,8 +190,24 @@ export {
 
 export {
   DocumentSession,
+  getDirectFeatureDependencies,
+  getValidFeatureReorderRange,
+  TimelineReorderError,
+  validateFeatureReorder,
   type DocumentSessionOptions,
+  type FeatureReorderValidation,
+  type TimelineReorderErrorCode,
+  type TimelineReorderErrorOptions,
 } from './document/document-session.js';
+
+export {
+  getExpectedBindingDimension,
+  resolveFeatureWithBindings,
+  validateFeatureParameterBinding,
+} from './document/parameter-bindings.js';
+
+export * from './parameters/index.js';
+export * from './features/index.js';
 
 export {
   createFeatureExtensionRegistry,
@@ -289,6 +311,19 @@ export {
   type StraightSlotSketchPrimitives,
   type TrimSketchEntityParams,
 } from './sketch/sketch-modify.js';
+
+export {
+  createSketchVectorText,
+  projectEdgesToSketch,
+  SketchProjectTextError,
+  type ProjectableEdgeInput,
+  type ProjectEdgesToSketchOptions,
+  type SketchProjectResult,
+  type SketchProjectTextErrorCode,
+  type SketchVectorTextMode,
+  type SketchVectorTextParams,
+  type SketchVectorTextResult,
+} from './sketch/sketch-project-text.js';
 
 export {
   type SketchDragTarget,
