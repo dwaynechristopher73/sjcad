@@ -407,7 +407,7 @@ export function projectEdgesToSketch<
     const pts3D = extractEdge3DPoints(edge);
     if (pts3D === null) {
       skippedEdgeCount += 1;
-      warnings.push(`Skipped ${label}: no valid 3D geometry points available to project.`);
+      warnings.push(`Skipped ${label}: no valid 3D points.`);
       continue;
     }
 
@@ -427,9 +427,7 @@ export function projectEdgesToSketch<
 
     if (totalLen <= toleranceMm || maxDistFromFirst <= toleranceMm) {
       skippedEdgeCount += 1;
-      warnings.push(
-        `Skipped ${label}: edge is perpendicular to the sketch plane (projected length ${totalLen.toExponential(2)} mm <= ${String(toleranceMm)} mm).`,
-      );
+      warnings.push(`Skipped ${label}: perpendicular to sketch plane.`);
       continue;
     }
 
@@ -469,7 +467,7 @@ export function projectEdgesToSketch<
         projectedEdgeCount += 1;
       } else {
         skippedEdgeCount += 1;
-        warnings.push(`Skipped ${label}: projected segment overlaps an already-projected edge.`);
+        warnings.push(`Skipped ${label}: duplicate projected edge.`);
       }
       continue;
     }
@@ -485,7 +483,7 @@ export function projectEdgesToSketch<
     }
     if (filtered.length < 2) {
       skippedEdgeCount += 1;
-      warnings.push(`Skipped ${label}: projected curve collapsed below tolerance.`);
+      warnings.push(`Skipped ${label}: collapsed below tolerance.`);
       continue;
     }
 
@@ -502,7 +500,7 @@ export function projectEdgesToSketch<
       projectedEdgeCount += 1;
     } else {
       skippedEdgeCount += 1;
-      warnings.push(`Skipped ${label}: all projected curve segments were duplicates.`);
+      warnings.push(`Skipped ${label}: duplicate curve segments.`);
     }
   }
 
@@ -874,48 +872,29 @@ export function createSketchVectorText<
   params: SketchVectorTextParams,
 ): SketchVectorTextResult<TEntity, TConstraint> {
   if (!isFiniteVec2(params.origin)) {
-    throw new SketchProjectTextError(
-      'INVALID_PARAMETER',
-      `Text origin must be finite, received [${String(params.origin[0])}, ${String(params.origin[1])}]`,
-    );
+    throw new SketchProjectTextError('INVALID_PARAMETER', 'Text origin must be finite');
   }
   if (!Number.isFinite(params.heightMm) || params.heightMm <= 0) {
-    throw new SketchProjectTextError(
-      'INVALID_PARAMETER',
-      `Text heightMm must be a positive finite number, received ${String(params.heightMm)}`,
-    );
+    throw new SketchProjectTextError('INVALID_PARAMETER', 'Text heightMm must be > 0');
   }
   const rotationRad = params.rotationRad ?? 0;
   if (!Number.isFinite(rotationRad)) {
-    throw new SketchProjectTextError(
-      'INVALID_PARAMETER',
-      `Text rotationRad must be finite, received ${String(rotationRad)}`,
-    );
+    throw new SketchProjectTextError('INVALID_PARAMETER', 'Text rotationRad must be finite');
   }
   const letterSpacingRatio = params.letterSpacingRatio ?? 0.22;
   if (!Number.isFinite(letterSpacingRatio) || letterSpacingRatio < 0) {
-    throw new SketchProjectTextError(
-      'INVALID_PARAMETER',
-      `Text letterSpacingRatio must be a non-negative finite number, received ${String(letterSpacingRatio)}`,
-    );
+    throw new SketchProjectTextError('INVALID_PARAMETER', 'letterSpacingRatio must be >= 0');
   }
   const mode: SketchVectorTextMode = params.mode ?? 'stroke';
   if (mode !== 'stroke' && mode !== 'outline') {
-    throw new SketchProjectTextError(
-      'INVALID_PARAMETER',
-      `Unsupported sketch text mode "${String(mode)}"`,
-    );
+    throw new SketchProjectTextError('INVALID_PARAMETER', `Unsupported mode "${String(mode)}"`);
   }
   const strokeWidthRatio = params.strokeWidthRatio ?? 0.14;
   if (!Number.isFinite(strokeWidthRatio) || strokeWidthRatio < 0.04 || strokeWidthRatio > 0.35) {
-    throw new SketchProjectTextError(
-      'INVALID_PARAMETER',
-      `strokeWidthRatio must be in [0.04, 0.35], received ${String(strokeWidthRatio)}`,
-    );
+    throw new SketchProjectTextError('INVALID_PARAMETER', 'strokeWidthRatio must be in [0.04, 0.35]');
   }
-
   if (params.text.trim().length === 0) {
-    throw new SketchProjectTextError('EMPTY_TEXT', 'Sketch text must not be empty or whitespace-only.');
+    throw new SketchProjectTextError('EMPTY_TEXT', 'Sketch text must not be empty');
   }
 
   const prefix = params.idPrefix?.trim() || 'text';
