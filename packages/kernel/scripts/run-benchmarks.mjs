@@ -4,10 +4,10 @@
  * SJ Cad Competitive Benchmark & Scorecard Runner (ADR 011)
  *
  * Executes:
- *   1. Vitest deterministic unit/verification suites (`tests/*.test.ts`, including
- *      `INFRA-BENCH-2` robustness & PDQ suites: `bench-group-s-robustness.test.ts` (`S-07`),
- *      `bench-group-f-robustness.test.ts` (`F-03`, `F-04`, `F-05`), and
- *      `bench-group-x-pdq.test.ts` (`X-13`))
+ *   1. Vitest deterministic unit/verification suites across all headless domain packages
+ *      (`packages/kernel`, `packages/interchange`, `packages/leather`, `packages/horology`,
+ *      `packages/assembly`, `packages/cam`), including `INFRA-BENCH-2` robustness & PDQ suites
+ *      and Wave 1 domain/interchange/sketch ADR 011 suites
  *   2. Timed performance benchmark suite (`tests/bench-perf.ts`: S-05, P-02 Node, P-03..P-08, P-16)
  *      plus any optional Vitest `.bench.ts` files
  *   3. Optional `P-18` Brotli q=11 bundle-size ingestion (`scripts/check-bundle-size.mjs --json`)
@@ -84,6 +84,16 @@ const { replayAllCachedCorpora } = await import('./replay-corpora.mjs');
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const KERNEL_DIR = path.resolve(SCRIPT_DIR, '..');
 const REPO_ROOT = path.resolve(KERNEL_DIR, '../..');
+
+/** Headless workspace packages whose Vitest suites emit ADR 011 metric results. */
+const HEADLESS_VITEST_PACKAGES = [
+  { name: '@sjcad/kernel', relDir: 'packages/kernel' },
+  { name: '@sjcad/interchange', relDir: 'packages/interchange' },
+  { name: '@sjcad/leather', relDir: 'packages/leather' },
+  { name: '@sjcad/horology', relDir: 'packages/horology' },
+  { name: '@sjcad/assembly', relDir: 'packages/assembly' },
+  { name: '@sjcad/cam', relDir: 'packages/cam' },
+];
 
 const METRIC_ID_START_RE = /^([KSFULAHXCPDEQ]-\d{2})(?=$|[\s:–—-])/;
 const EXPLICIT_VALUE_RE = /\[value=([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\]/;
@@ -283,7 +293,7 @@ function getShortCommitSha() {
   }
 }
 
-function runVitestSuite(vitestBin, outputPath) {
+function runVitestSuite(vitestBin, packageDir, outputPath) {
   let exitCode = 0;
   let failureDetail = '';
   try {
@@ -291,7 +301,7 @@ function runVitestSuite(vitestBin, outputPath) {
       vitestBin,
       ['run', '--reporter=json', `--outputFile=${outputPath}`],
       {
-        cwd: KERNEL_DIR,
+        cwd: packageDir,
         encoding: 'utf8',
         maxBuffer: 32 * 1024 * 1024,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -305,7 +315,7 @@ function runVitestSuite(vitestBin, outputPath) {
       stderr || stdout || (error instanceof Error ? error.message : String(error));
     if (!existsSync(outputPath)) {
       throw new Error(
-        `Vitest run failed before writing JSON output (exit ${exitCode}): ${failureDetail}`,
+        `Vitest run failed in "${packageDir}" before writing JSON output (exit ${exitCode}): ${failureDetail}`,
       );
     }
   }
@@ -344,58 +354,61 @@ function runVitestBenchSuite(vitestBin, outputPath) {
   return { exitCode, failureDetail, json: JSON.parse(raw) };
 }
 
-function aggregateVitestRunResults(vitestJson) {
+function aggregateVitestRunResults(vitestJsons) {
   const buckets = new Map();
+  const reports = Array.isArray(vitestJsons) ? vitestJsons : [vitestJsons];
 
-  const suites = Array.isArray(vitestJson?.testResults) ? vitestJson.testResults : [];
-  for (const suite of suites) {
-    const assertions = Array.isArray(suite?.assertionResults) ? suite.assertionResults : [];
-    for (const assertion of assertions) {
-      const metricIds = resolveAssertionMetricIds(assertion);
-      if (metricIds.length === 0) {
-        continue;
-      }
-
-      const explicitMatch =
-        EXPLICIT_VALUE_RE.exec(assertion.title ?? '') ??
-        EXPLICIT_VALUE_RE.exec(assertion.fullName ?? '');
-      const explicitValue =
-        explicitMatch !== null && Number.isFinite(Number(explicitMatch[1]))
-          ? Number(explicitMatch[1])
-          : null;
-
-      const durationMs =
-        typeof assertion.duration === 'number' && Number.isFinite(assertion.duration)
-          ? assertion.duration
-          : null;
-
-      for (const id of metricIds) {
-        let bucket = buckets.get(id);
-        if (bucket === undefined) {
-          bucket = {
-            id,
-            passed: 0,
-            failed: 0,
-            skipped: 0,
-            durationsMs: [],
-            explicitValues: [],
-          };
-          buckets.set(id, bucket);
+  for (const vitestJson of reports) {
+    const suites = Array.isArray(vitestJson?.testResults) ? vitestJson.testResults : [];
+    for (const suite of suites) {
+      const assertions = Array.isArray(suite?.assertionResults) ? suite.assertionResults : [];
+      for (const assertion of assertions) {
+        const metricIds = resolveAssertionMetricIds(assertion);
+        if (metricIds.length === 0) {
+          continue;
         }
 
-        if (assertion.status === 'passed') {
-          bucket.passed += 1;
-        } else if (assertion.status === 'failed') {
-          bucket.failed += 1;
-        } else {
-          bucket.skipped += 1;
-        }
+        const explicitMatch =
+          EXPLICIT_VALUE_RE.exec(assertion.title ?? '') ??
+          EXPLICIT_VALUE_RE.exec(assertion.fullName ?? '');
+        const explicitValue =
+          explicitMatch !== null && Number.isFinite(Number(explicitMatch[1]))
+            ? Number(explicitMatch[1])
+            : null;
 
-        if (durationMs !== null) {
-          bucket.durationsMs.push(durationMs);
-        }
-        if (explicitValue !== null) {
-          bucket.explicitValues.push(explicitValue);
+        const durationMs =
+          typeof assertion.duration === 'number' && Number.isFinite(assertion.duration)
+            ? assertion.duration
+            : null;
+
+        for (const id of metricIds) {
+          let bucket = buckets.get(id);
+          if (bucket === undefined) {
+            bucket = {
+              id,
+              passed: 0,
+              failed: 0,
+              skipped: 0,
+              durationsMs: [],
+              explicitValues: [],
+            };
+            buckets.set(id, bucket);
+          }
+
+          if (assertion.status === 'passed') {
+            bucket.passed += 1;
+          } else if (assertion.status === 'failed') {
+            bucket.failed += 1;
+          } else {
+            bucket.skipped += 1;
+          }
+
+          if (durationMs !== null) {
+            bucket.durationsMs.push(durationMs);
+          }
+          if (explicitValue !== null) {
+            bucket.explicitValues.push(explicitValue);
+          }
         }
       }
     }
@@ -845,7 +858,7 @@ async function main() {
   } = parseArgs(process.argv.slice(2));
   const vitestBin = resolveVitestBinary();
   const stamp = `${process.pid}-${Date.now()}`;
-  const tmpRunJson = path.join(os.tmpdir(), `sjcad-vitest-run-${stamp}.json`);
+  const tmpRunJsonPaths = [];
   const tmpBenchJson = path.join(os.tmpdir(), `sjcad-vitest-bench-${stamp}.json`);
   const tmpPwJson = path.join(os.tmpdir(), `sjcad-playwright-${stamp}.json`);
   const resultsDir = path.join(REPO_ROOT, 'docs', 'benchmarks', 'results');
@@ -856,18 +869,30 @@ async function main() {
     // Load prior baselines BEFORE writing the current run's report.
     const priorReports = loadStoredReports(resultsDir);
 
-    // 1. Deterministic Vitest suites (`verify` gates, incl. S-07, F-03..F-05, X-13)
-    const runOutcome = runVitestSuite(vitestBin, tmpRunJson);
-    if (runOutcome.exitCode !== 0) {
-      overallExitCode = runOutcome.exitCode;
-      if (runOutcome.failureDetail.length > 0) {
-        process.stderr.write(
-          `[sjcad bench] vitest run exited ${runOutcome.exitCode}:\n${runOutcome.failureDetail}\n`,
-        );
+    // 1. Deterministic Vitest suites across all headless domain packages (`verify` gates)
+    const vitestJsons = [];
+    for (const pkg of HEADLESS_VITEST_PACKAGES) {
+      const pkgDir = path.join(REPO_ROOT, pkg.relDir);
+      if (!existsSync(path.join(pkgDir, 'tests'))) {
+        continue;
       }
+      const slug = pkg.relDir.replaceAll('/', '-');
+      const tmpPkgJson = path.join(os.tmpdir(), `sjcad-vitest-run-${slug}-${stamp}.json`);
+      tmpRunJsonPaths.push(tmpPkgJson);
+
+      const runOutcome = runVitestSuite(vitestBin, pkgDir, tmpPkgJson);
+      if (runOutcome.exitCode !== 0) {
+        overallExitCode = overallExitCode || runOutcome.exitCode;
+        if (runOutcome.failureDetail.length > 0) {
+          process.stderr.write(
+            `[sjcad bench] vitest run in ${pkg.name} exited ${runOutcome.exitCode}:\n${runOutcome.failureDetail}\n`,
+          );
+        }
+      }
+      vitestJsons.push(runOutcome.json);
     }
 
-    const resultsById = aggregateVitestRunResults(runOutcome.json);
+    const resultsById = aggregateVitestRunResults(vitestJsons);
     auditDeterministicBench2Suites(resultsById);
 
     // 2. Timed performance benchmark module (`tests/bench-perf.ts`)
@@ -1026,8 +1051,10 @@ async function main() {
       }
     }
   } finally {
-    if (existsSync(tmpRunJson)) {
-      rmSync(tmpRunJson, { force: true });
+    for (const tmpRunJson of tmpRunJsonPaths) {
+      if (existsSync(tmpRunJson)) {
+        rmSync(tmpRunJson, { force: true });
+      }
     }
     if (existsSync(tmpBenchJson)) {
       rmSync(tmpBenchJson, { force: true });
