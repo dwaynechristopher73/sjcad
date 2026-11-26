@@ -102,6 +102,11 @@ export {
 export {
   DEFAULT_CLICKER_PRESSES,
   exportClickerDie,
+  validateClickerDieBatch,
+  type ClickerDieBatchItemReport,
+  type ClickerDieBatchOptions,
+  type ClickerDieBatchReport,
+  type ClickerDieBedStatus,
   type ClickerDieContourRuleLength,
   type ClickerDieExportResult,
   type ClickerDieOptions,
@@ -110,6 +115,48 @@ export {
   type ClickerDieTonnageStatus,
   type ClickerPressSpec,
 } from './clicker-die.js';
+
+export {
+  compensateContourForKnife,
+  compensateDragKnifeContour,
+  compensateTangentialKnifeContour,
+  computeDragKnifeArcCompensation,
+  DEFAULT_DRAG_CORNER_OVERCUT_MM,
+  DEFAULT_DRAG_LOOP_OVERLAP_MM,
+  DEFAULT_DRAG_SWIVEL_MAX_STEP_DEG,
+  DEFAULT_DRAG_SWIVEL_THRESHOLD_DEG,
+  DEFAULT_TANGENTIAL_CORNER_OVERCUT_MM,
+  DEFAULT_TANGENTIAL_LIFT_THRESHOLD_DEG,
+  DRAG_KNIFE_TIGHT_RADIUS_FACTOR,
+  simulateDragKnifeTip,
+  validateKnifeCompensationOptions,
+  type DragKnifeArcCompensation,
+  type DragKnifeCompensatedArcRecord,
+  type DragKnifeCompensationResult,
+  type DragKnifeOptions,
+  type DragKnifeSimulationResult,
+  type DragKnifeSwivelArc,
+  type KnifeCompensationOptions,
+  type KnifeCompensationResult,
+  type SimulateDragKnifeTipOptions,
+  type TangentialKnifeCompensationResult,
+  type TangentialKnifeOptions,
+  type TangentialKnifeStep,
+  type TangentialZAction,
+} from './knife-kinematics.js';
+
+export {
+  DEFAULT_HPGL_CHORD_TOLERANCE_MM,
+  DEFAULT_HPGL_TOOL_SLOTS,
+  DEFAULT_HPGL_UNITS_PER_MM,
+  exportToHpgl,
+  parseHpgl,
+  type HpglExportOptions,
+  type HpglParsedStroke,
+  type HpglParseOptions,
+  type HpglParseResult,
+  type HpglToolSlotConfig,
+} from './hpgl-exporter.js';
 
 export {
   DEFAULT_LASER_BED_MM,
