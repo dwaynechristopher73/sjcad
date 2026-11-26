@@ -11,13 +11,20 @@ import {
   type BooleanOpOptions as OcctBooleanOpOptions,
   type ChamferDistance as OcctChamferDistance,
   type Color3 as OcctColor3,
+  type CurvatureData as OcctCurvatureData,
   type EvolutionData,
+  type FillSurfaceBoundary as OcctFillSurfaceBoundary,
+  type FillSurfaceOptions as OcctFillSurfaceOptions,
   type FilletRadius as OcctFilletRadius,
   type InitOptions,
   type LabelTag as OcctLabelTag,
   type Location as OcctLocation,
   type NeutralPlane as OcctNeutralPlane,
+  type NurbsCurveData as OcctNurbsCurveData,
+  type NurbsSurfaceData as OcctNurbsSurfaceData,
+  type NurbsSurfaceInput as OcctNurbsSurfaceInput,
   type ShapeHandle,
+  type SurfaceData as OcctSurfaceData,
   type SweepFullOptions,
   type Vec3 as OcctVec3,
   type XCAFDocument,
@@ -39,16 +46,25 @@ import {
   type CylinderParams,
   type EdgeDescriptorOptions,
   type EdgePointTangent,
+  type ExactSurfaceGeometry,
+  type FillSurfaceParams,
   type FilletEdgeSpec,
   type InertiaTensor3x3,
+  type InterpolatedCurveOptions,
   type LoftOptions,
   type LoftSectionInput,
   type NeutralPlaneSpec,
+  type NurbsCurveSpec,
+  type NurbsSurfaceSpec,
   type Offset2DJoinType,
+  type OpenLoftOptions,
+  type OpenSweepOptions,
   type PatternMode,
   type PlanarFaceInfo,
+  type PointFaceClassification,
   type ProfileFaceWithEdges,
   type RibSideMode,
+  type SewShapesOptions,
   type ShapeId,
   type ShapeMaxTolerances,
   type ShapeWithEvolution,
@@ -58,6 +74,9 @@ import {
   type StandaloneBooleanOp,
   type StepExportOptions,
   type SurfaceAxisInfo,
+  type SurfaceCurvatureSample,
+  type SurfaceKind,
+  type SurfaceUVBounds,
   type SweepGuideContactKind,
   type SweepModeKind,
   type SweepOptions,
@@ -5601,6 +5620,1455 @@ class OcctWasmBRepKernel implements BRepKernel {
       throw error;
     } finally {
       xcafDoc?.close();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // M4.1 strictly additive NURBS & freeform surfacing primitives & queries
+  // ---------------------------------------------------------------------------
+
+  #validateNurbsCurveSpec(spec: NurbsCurveSpec): void {
+    const { degree, poles, weights, knots, multiplicities } = spec;
+    const periodic = spec.periodic === true;
+    if (!Number.isInteger(degree) || degree < 1) {
+      throw new RangeError(`NURBS curve degree must be an integer >= 1, received ${String(degree)}`);
+    }
+    if (poles.length < degree + 1) {
+      throw new RangeError(
+        `NURBS curve of degree ${String(degree)} requires at least ${String(degree + 1)} poles, received ${String(poles.length)}`,
+      );
+    }
+    for (let i = 0; i < poles.length; i++) {
+      validateVec3(`poles[${String(i)}]`, poles[i]!);
+    }
+    if (weights !== undefined) {
+      if (weights.length !== poles.length) {
+        throw new RangeError(
+          `NURBS curve weights length (${String(weights.length)}) must match poles length (${String(poles.length)})`,
+        );
+      }
+      for (let i = 0; i < weights.length; i++) {
+        const w = weights[i]!;
+        if (!Number.isFinite(w) || w <= 0) {
+          throw new RangeError(`NURBS curve weight[${String(i)}] must be positive finite`);
+        }
+      }
+    }
+    if (knots.length < 2 || knots.length !== multiplicities.length) {
+      throw new RangeError(
+        `NURBS curve knots (${String(knots.length)}) and multiplicities (${String(multiplicities.length)}) must have matching length >= 2`,
+      );
+    }
+    let multSum = 0;
+    for (let i = 0; i < knots.length; i++) {
+      const k = knots[i]!;
+      const m = multiplicities[i]!;
+      if (!Number.isFinite(k)) {
+        throw new RangeError(`NURBS curve knot[${String(i)}] must be finite`);
+      }
+      if (i > 0 && k <= knots[i - 1]!) {
+        throw new RangeError('NURBS curve knots must be strictly increasing');
+      }
+      if (!Number.isInteger(m) || m < 1) {
+        throw new RangeError(`NURBS curve multiplicity[${String(i)}] must be an integer >= 1`);
+      }
+      const maxMult = !periodic && (i === 0 || i === knots.length - 1) ? degree + 1 : degree;
+      if (m > maxMult) {
+        throw new RangeError(
+          `NURBS curve multiplicity[${String(i)}] (${String(m)}) exceeds maximum ${String(maxMult)}`,
+        );
+      }
+      multSum += m;
+    }
+    const expectedSum = periodic ? poles.length + multiplicities[0]! : poles.length + degree + 1;
+    if (multSum !== expectedSum) {
+      throw new RangeError(
+        `NURBS curve multiplicity sum (${String(multSum)}) must equal ${String(expectedSum)} for ${String(poles.length)} poles and degree ${String(degree)}`,
+      );
+    }
+  }
+
+  #validateNurbsSurfaceSpec(spec: NurbsSurfaceSpec): void {
+    const {
+      degreeU,
+      degreeV,
+      poles,
+      weights,
+      knotsU,
+      knotsV,
+      multiplicitiesU,
+      multiplicitiesV,
+    } = spec;
+    const periodicU = spec.periodicU === true;
+    const periodicV = spec.periodicV === true;
+
+    if (!Number.isInteger(degreeU) || degreeU < 1) {
+      throw new RangeError(`NURBS surface degreeU must be integer >= 1, received ${String(degreeU)}`);
+    }
+    if (!Number.isInteger(degreeV) || degreeV < 1) {
+      throw new RangeError(`NURBS surface degreeV must be integer >= 1, received ${String(degreeV)}`);
+    }
+    const nbU = poles.length;
+    if (nbU < degreeU + 1) {
+      throw new RangeError(
+        `NURBS surface degreeU=${String(degreeU)} requires at least ${String(degreeU + 1)} U rows, received ${String(nbU)}`,
+      );
+    }
+    const nbV = poles[0]!.length;
+    if (nbV < degreeV + 1) {
+      throw new RangeError(
+        `NURBS surface degreeV=${String(degreeV)} requires at least ${String(degreeV + 1)} V columns, received ${String(nbV)}`,
+      );
+    }
+    for (let i = 0; i < nbU; i++) {
+      const row = poles[i]!;
+      if (row.length !== nbV) {
+        throw new RangeError(
+          `NURBS surface poles row ${String(i)} has length ${String(row.length)}, expected ${String(nbV)}`,
+        );
+      }
+      for (let j = 0; j < nbV; j++) {
+        validateVec3(`poles[${String(i)}][${String(j)}]`, row[j]!);
+      }
+    }
+    if (weights !== undefined) {
+      if (weights.length !== nbU) {
+        throw new RangeError(
+          `NURBS surface weights row count (${String(weights.length)}) must match poles (${String(nbU)})`,
+        );
+      }
+      for (let i = 0; i < nbU; i++) {
+        const wRow = weights[i]!;
+        if (wRow.length !== nbV) {
+          throw new RangeError(
+            `NURBS surface weights row ${String(i)} length (${String(wRow.length)}) must match ${String(nbV)}`,
+          );
+        }
+        for (let j = 0; j < nbV; j++) {
+          const w = wRow[j]!;
+          if (!Number.isFinite(w) || w <= 0) {
+            throw new RangeError(
+              `NURBS surface weight[${String(i)}][${String(j)}] must be positive finite`,
+            );
+          }
+        }
+      }
+    }
+
+    const validateAxisKnots = (
+      axis: 'U' | 'V',
+      deg: number,
+      nbPoles: number,
+      knots: readonly number[],
+      mults: readonly number[],
+      periodic: boolean,
+    ): void => {
+      if (knots.length < 2 || knots.length !== mults.length) {
+        throw new RangeError(
+          `NURBS surface ${axis} knots (${String(knots.length)}) and multiplicities (${String(mults.length)}) must have matching length >= 2`,
+        );
+      }
+      let sum = 0;
+      for (let i = 0; i < knots.length; i++) {
+        const k = knots[i]!;
+        const m = mults[i]!;
+        if (!Number.isFinite(k)) {
+          throw new RangeError(`NURBS surface ${axis} knot[${String(i)}] must be finite`);
+        }
+        if (i > 0 && k <= knots[i - 1]!) {
+          throw new RangeError(`NURBS surface ${axis} knots must be strictly increasing`);
+        }
+        if (!Number.isInteger(m) || m < 1) {
+          throw new RangeError(
+            `NURBS surface ${axis} multiplicity[${String(i)}] must be integer >= 1`,
+          );
+        }
+        const maxMult = !periodic && (i === 0 || i === knots.length - 1) ? deg + 1 : deg;
+        if (m > maxMult) {
+          throw new RangeError(
+            `NURBS surface ${axis} multiplicity[${String(i)}] (${String(m)}) exceeds maximum ${String(maxMult)}`,
+          );
+        }
+        sum += m;
+      }
+      const expected = periodic ? nbPoles + mults[0]! : nbPoles + deg + 1;
+      if (sum !== expected) {
+        throw new RangeError(
+          `NURBS surface ${axis} multiplicity sum (${String(sum)}) must equal ${String(expected)}`,
+        );
+      }
+    };
+
+    validateAxisKnots('U', degreeU, nbU, knotsU, multiplicitiesU, periodicU);
+    validateAxisKnots('V', degreeV, nbV, knotsV, multiplicitiesV, periodicV);
+  }
+
+  #convertOcctNurbsSurface(raw: OcctNurbsSurfaceData): NurbsSurfaceSpec {
+    return {
+      degreeU: raw.degreeU,
+      degreeV: raw.degreeV,
+      poles: raw.poles.map((row) => row.map((p) => fromOcctVec3(p))),
+      ...(raw.weights !== undefined
+        ? { weights: raw.weights.map((row) => [...row]) }
+        : {}),
+      knotsU: [...raw.knotsU],
+      knotsV: [...raw.knotsV],
+      multiplicitiesU: [...raw.multiplicitiesU],
+      multiplicitiesV: [...raw.multiplicitiesV],
+      periodicU: raw.periodicU,
+      periodicV: raw.periodicV,
+    };
+  }
+
+  #convertOcctNurbsCurve(raw: OcctNurbsCurveData): NurbsCurveSpec {
+    const poleCount = Math.floor(raw.poles.length / 3);
+    const poles: Vec3[] = [];
+    for (let i = 0; i < poleCount; i++) {
+      poles.push([raw.poles[i * 3]!, raw.poles[i * 3 + 1]!, raw.poles[i * 3 + 2]!]);
+    }
+    return {
+      degree: raw.degree,
+      poles,
+      ...(raw.rational && raw.weights.length === poleCount ? { weights: [...raw.weights] } : {}),
+      knots: [...raw.knots],
+      multiplicities: [...raw.multiplicities],
+      periodic: raw.periodic,
+    };
+  }
+
+  #normalizeSurfaceKind(kind: string): SurfaceKind {
+    switch (kind) {
+      case 'plane':
+      case 'cylinder':
+      case 'cone':
+      case 'sphere':
+      case 'torus':
+      case 'bspline':
+      case 'bezier':
+      case 'offset':
+      case 'revolution':
+      case 'extrusion':
+        return kind;
+      default:
+        return 'other';
+    }
+  }
+
+  #convertOcctSurfaceData(data: OcctSurfaceData): ExactSurfaceGeometry {
+    switch (data.kind) {
+      case 'plane':
+        return {
+          kind: 'plane',
+          location: fromOcctVec3(data.location),
+          normal: vecNormalizeSafe(fromOcctVec3(data.normal)),
+          xDirection: vecNormalizeSafe(fromOcctVec3(data.xDirection)),
+          isDirect: data.isDirect,
+        };
+      case 'cylinder':
+        return {
+          kind: 'cylinder',
+          radius: data.radius,
+          frame: {
+            location: fromOcctVec3(data.location),
+            axis: vecNormalizeSafe(fromOcctVec3(data.axis)),
+            xDirection: vecNormalizeSafe(fromOcctVec3(data.xDirection)),
+            isDirect: data.isDirect,
+          },
+        };
+      case 'cone':
+        return {
+          kind: 'cone',
+          refRadius: data.refRadius,
+          semiAngleRad: data.semiAngle,
+          frame: {
+            location: fromOcctVec3(data.location),
+            axis: vecNormalizeSafe(fromOcctVec3(data.axis)),
+            xDirection: vecNormalizeSafe(fromOcctVec3(data.xDirection)),
+            isDirect: data.isDirect,
+          },
+        };
+      case 'sphere':
+        return {
+          kind: 'sphere',
+          radius: data.radius,
+          frame: {
+            location: fromOcctVec3(data.location),
+            axis: vecNormalizeSafe(fromOcctVec3(data.axis)),
+            xDirection: vecNormalizeSafe(fromOcctVec3(data.xDirection)),
+            isDirect: data.isDirect,
+          },
+        };
+      case 'torus':
+        return {
+          kind: 'torus',
+          majorRadius: data.majorRadius,
+          minorRadius: data.minorRadius,
+          frame: {
+            location: fromOcctVec3(data.location),
+            axis: vecNormalizeSafe(fromOcctVec3(data.axis)),
+            xDirection: vecNormalizeSafe(fromOcctVec3(data.xDirection)),
+            isDirect: data.isDirect,
+          },
+        };
+      case 'bspline':
+        return {
+          kind: 'bspline',
+          nurbs: this.#convertOcctNurbsSurface(data.bspline),
+        };
+      default:
+        return {
+          kind: 'other',
+          rawKind: this.#normalizeSurfaceKind(data.kind),
+          ...(data.bspline !== undefined
+            ? { nurbs: this.#convertOcctNurbsSurface(data.bspline) }
+            : {}),
+        };
+    }
+  }
+
+  /**
+   * Resolve a face handle from a face, shell, or multi-face shape inside an active
+   * `checkpoint()` / `releaseSince()` frame.
+   */
+  #resolveFaceSubHandle(handle: ShapeHandle, faceIndex: number, opName: string): ShapeHandle {
+    if (!Number.isInteger(faceIndex) || faceIndex < 0) {
+      throw new RangeError(
+        `${opName} faceIndex must be a non-negative integer, received ${String(faceIndex)}`,
+      );
+    }
+    if (faceIndex === 0 && this.#occt.isFace(handle)) {
+      return handle;
+    }
+    const faces = this.#occt.getSubShapes(handle, 'face');
+    if (faceIndex >= faces.length) {
+      throw new TopologyOperationError(
+        'MISSING_TOPOLOGY_REF',
+        `${opName}: faceIndex ${String(faceIndex)} out of bounds (${String(faces.length)} faces)`,
+      );
+    }
+    return faces[faceIndex]!;
+  }
+
+  /**
+   * Decode OCCT `CurvatureData` into algebraically consistent `{ minCurvature, maxCurvature,
+   * gaussianCurvature, meanCurvature }`, self-healing `occt-wasm@5.18.1`'s empirical field
+   * permutation (`{ min: H, max: K, gaussian: kMax, mean: kMin }`) while remaining forward-
+   * compatible if a future `occt-wasm` release fixes the wrapper mapping.
+   */
+  #decodeCurvatureSample(raw: OcctCurvatureData, isReversed: boolean): SurfaceCurvatureSample {
+    const stdErr =
+      Math.abs(0.5 * (raw.min + raw.max) - raw.mean) +
+      Math.abs(raw.min * raw.max - raw.gaussian) +
+      (raw.min > raw.max + 1e-12 ? 1e6 : 0);
+    const permErr =
+      Math.abs(0.5 * (raw.mean + raw.gaussian) - raw.min) +
+      Math.abs(raw.mean * raw.gaussian - raw.max) +
+      (raw.mean > raw.gaussian + 1e-12 ? 1e6 : 0);
+
+    let minCurvature: number;
+    let maxCurvature: number;
+    let gaussianCurvature: number;
+    let meanCurvature: number;
+
+    if (permErr + 1e-12 < stdErr) {
+      minCurvature = raw.mean;
+      maxCurvature = raw.gaussian;
+      meanCurvature = raw.min;
+      gaussianCurvature = raw.max;
+    } else {
+      minCurvature = raw.min;
+      maxCurvature = raw.max;
+      meanCurvature = raw.mean;
+      gaussianCurvature = raw.gaussian;
+    }
+
+    if (minCurvature > maxCurvature) {
+      const tmp = minCurvature;
+      minCurvature = maxCurvature;
+      maxCurvature = tmp;
+    }
+
+    if (isReversed) {
+      const flippedMin = -maxCurvature;
+      const flippedMax = -minCurvature;
+      minCurvature = flippedMin;
+      maxCurvature = flippedMax;
+      meanCurvature = -meanCurvature;
+    }
+
+    return {
+      minCurvature: Object.is(minCurvature, -0) ? 0 : minCurvature,
+      maxCurvature: Object.is(maxCurvature, -0) ? 0 : maxCurvature,
+      gaussianCurvature: Object.is(gaussianCurvature, -0) ? 0 : gaussianCurvature,
+      meanCurvature: Object.is(meanCurvature, -0) ? 0 : meanCurvature,
+    };
+  }
+
+  #ensureWireHandle(handle: ShapeHandle, temps: ShapeHandle[], opName: string): ShapeHandle {
+    if (this.#occt.isWire(handle)) {
+      return handle;
+    }
+    if (this.#occt.isEdge(handle)) {
+      const wire = this.#occt.makeWire([handle]);
+      temps.push(wire);
+      return wire;
+    }
+    if (this.#occt.isFace(handle)) {
+      const wire = this.#occt.outerWire(handle);
+      temps.push(wire);
+      return wire;
+    }
+    const wires = this.#occt.getSubShapes(handle, 'wire');
+    temps.push(...wires);
+    if (wires.length > 0) {
+      return wires[0]!;
+    }
+    const edges = this.#occt.getSubShapes(handle, 'edge');
+    temps.push(...edges);
+    if (edges.length > 0) {
+      const wire = this.#occt.makeWire(edges);
+      temps.push(wire);
+      return wire;
+    }
+    throw new TopologyOperationError(
+      'INVALID_SOLID_OPERATION',
+      `${opName} requires a wire or edge shape`,
+    );
+  }
+
+  createNurbsEdgeShape(spec: NurbsCurveSpec): ShapeId {
+    this.#assertActive();
+    this.#validateNurbsCurveSpec(spec);
+    const flatPoles: number[] = [];
+    for (const p of spec.poles) {
+      flatPoles.push(p[0], p[1], p[2]);
+    }
+    const weights =
+      spec.weights !== undefined ? [...spec.weights] : spec.poles.map(() => 1.0);
+    let handle: ShapeHandle;
+    try {
+      handle = this.#occt.makeBSplineEdge(
+        flatPoles,
+        weights,
+        [...spec.knots],
+        [...spec.multiplicities],
+        spec.degree,
+        spec.periodic === true,
+      );
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    }
+    return this.#registerHandle(handle);
+  }
+
+  createBezierEdgeShape(controlPoints: readonly Vec3[]): ShapeId {
+    this.#assertActive();
+    if (controlPoints.length < 2) {
+      throw new RangeError(
+        `createBezierEdgeShape requires at least 2 control points, received ${String(controlPoints.length)}`,
+      );
+    }
+    const occtPts = controlPoints.map((pt, i) => {
+      validateVec3(`controlPoints[${String(i)}]`, pt);
+      return toOcctVec3(pt);
+    });
+    let handle: ShapeHandle;
+    try {
+      handle = this.#occt.makeBezierEdge(occtPts);
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    }
+    return this.#registerHandle(handle);
+  }
+
+  createInterpolatedCurveShape(
+    points: readonly Vec3[],
+    options?: InterpolatedCurveOptions,
+  ): ShapeId {
+    this.#assertActive();
+    if (points.length < 2) {
+      throw new RangeError(
+        `createInterpolatedCurveShape requires at least 2 points, received ${String(points.length)}`,
+      );
+    }
+    const occtPts = points.map((pt, i) => {
+      validateVec3(`points[${String(i)}]`, pt);
+      return toOcctVec3(pt);
+    });
+    const hasStartTan = options?.startTangent !== undefined;
+    const hasEndTan = options?.endTangent !== undefined;
+    if (hasStartTan !== hasEndTan) {
+      throw new RangeError(
+        'createInterpolatedCurveShape requires both startTangent and endTangent when specifying end tangents',
+      );
+    }
+    let handle: ShapeHandle;
+    try {
+      if (hasStartTan && hasEndTan) {
+        const sTan = vecNormalize('startTangent', options.startTangent!);
+        const eTan = vecNormalize('endTangent', options.endTangent!);
+        handle = this.#occt.interpolatePointsWithTangents(
+          occtPts,
+          toOcctVec3(sTan),
+          toOcctVec3(eTan),
+        );
+      } else {
+        handle = this.#occt.interpolatePoints(occtPts, options?.periodic === true);
+      }
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    }
+    return this.#registerHandle(handle);
+  }
+
+  createWireFromEdgesShape(edgeShapeIds: readonly ShapeId[]): ShapeId {
+    this.#assertActive();
+    if (edgeShapeIds.length === 0) {
+      throw new RangeError('createWireFromEdgesShape requires at least one edge');
+    }
+    const edgeHandles = edgeShapeIds.map((id) => this.#resolveHandle(id));
+    let wireHandle: ShapeHandle;
+    try {
+      wireHandle = this.#occt.makeWire(edgeHandles);
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    }
+    return this.#registerHandle(wireHandle);
+  }
+
+  getEdgeNurbsData(shapeId: ShapeId, edgeIndex = 0): NurbsCurveSpec {
+    const handle = this.#resolveHandle(shapeId);
+    if (!Number.isInteger(edgeIndex) || edgeIndex < 0) {
+      throw new RangeError(
+        `getEdgeNurbsData edgeIndex must be a non-negative integer, received ${String(edgeIndex)}`,
+      );
+    }
+    const mark = this.#occt.checkpoint();
+    try {
+      let edgeHandle: ShapeHandle;
+      if (edgeIndex === 0 && this.#occt.isEdge(handle)) {
+        edgeHandle = handle;
+      } else {
+        const edges = this.#occt.getSubShapes(handle, 'edge');
+        if (edgeIndex >= edges.length) {
+          throw new TopologyOperationError(
+            'MISSING_TOPOLOGY_REF',
+            `getEdgeNurbsData: edgeIndex ${String(edgeIndex)} out of bounds (${String(edges.length)} edges)`,
+          );
+        }
+        edgeHandle = edges[edgeIndex]!;
+      }
+
+      const cData = this.#occt.curveData(edgeHandle);
+      if (cData.kind === 'bspline') {
+        return this.#convertOcctNurbsCurve(cData.bspline);
+      }
+      if ('bspline' in cData && cData.bspline !== undefined) {
+        return this.#convertOcctNurbsCurve(cData.bspline);
+      }
+      if (cData.kind === 'line') {
+        const p0 = fromOcctVec3(this.#occt.curvePointAtParam(edgeHandle, cData.first));
+        const p1 = fromOcctVec3(this.#occt.curvePointAtParam(edgeHandle, cData.last));
+        return {
+          degree: 1,
+          poles: [p0, p1],
+          knots: [0, 1],
+          multiplicities: [2, 2],
+          periodic: false,
+        };
+      }
+      try {
+        return this.#convertOcctNurbsCurve(this.#occt.getNurbsCurveData(edgeHandle));
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  createNurbsSurfaceShape(spec: NurbsSurfaceSpec): ShapeId {
+    this.#assertActive();
+    this.#validateNurbsSurfaceSpec(spec);
+    const input: OcctNurbsSurfaceInput = {
+      degreeU: spec.degreeU,
+      degreeV: spec.degreeV,
+      poles: spec.poles.map((row) => row.map((p) => toOcctVec3(p))),
+      ...(spec.weights !== undefined
+        ? { weights: spec.weights.map((row) => [...row]) }
+        : {}),
+      knotsU: [...spec.knotsU],
+      knotsV: [...spec.knotsV],
+      multiplicitiesU: [...spec.multiplicitiesU],
+      multiplicitiesV: [...spec.multiplicitiesV],
+      periodicU: spec.periodicU === true,
+      periodicV: spec.periodicV === true,
+    };
+    let handle: ShapeHandle;
+    try {
+      handle = this.#occt.nurbsSurface(input);
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    }
+    return this.#registerHandle(handle);
+  }
+
+  createBSplineSurfaceShape(controlPoints: readonly (readonly Vec3[])[]): ShapeId {
+    this.#assertActive();
+    const rows = controlPoints.length;
+    if (rows < 2) {
+      throw new RangeError(
+        `createBSplineSurfaceShape requires at least 2 rows, received ${String(rows)}`,
+      );
+    }
+    const cols = controlPoints[0]!.length;
+    if (cols < 2) {
+      throw new RangeError(
+        `createBSplineSurfaceShape requires at least 2 columns, received ${String(cols)}`,
+      );
+    }
+    const flat: OcctVec3[] = [];
+    for (let i = 0; i < rows; i++) {
+      const row = controlPoints[i]!;
+      if (row.length !== cols) {
+        throw new RangeError(
+          `createBSplineSurfaceShape row ${String(i)} length (${String(row.length)}) must match ${String(cols)}`,
+        );
+      }
+      for (let j = 0; j < cols; j++) {
+        validateVec3(`controlPoints[${String(i)}][${String(j)}]`, row[j]!);
+        flat.push(toOcctVec3(row[j]!));
+      }
+    }
+    let handle: ShapeHandle;
+    try {
+      handle = this.#occt.bsplineSurface(flat, rows, cols);
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    }
+    return this.#registerHandle(handle);
+  }
+
+  loftWiresShape(wireShapeIds: readonly ShapeId[], options?: OpenLoftOptions): ShapeId {
+    this.#assertActive();
+    if (wireShapeIds.length < 2) {
+      throw new RangeError(
+        `loftWiresShape requires at least 2 section wires, received ${String(wireShapeIds.length)}`,
+      );
+    }
+    const rawHandles = wireShapeIds.map((id) => this.#resolveHandle(id));
+    const isSolid = options?.isSolid === true;
+    const ruled = options?.ruled === true;
+    if (options?.startVertex !== undefined) {
+      validateVec3('startVertex', options.startVertex);
+    }
+    if (options?.endVertex !== undefined) {
+      validateVec3('endVertex', options.endVertex);
+    }
+
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const wires = rawHandles.map((h) => this.#ensureWireHandle(h, temps, 'loftWiresShape'));
+      let result: ShapeHandle;
+      try {
+        if (options?.startVertex !== undefined && options?.endVertex !== undefined) {
+          const vStart = this.#occt.makeVertex(
+            options.startVertex[0],
+            options.startVertex[1],
+            options.startVertex[2],
+          );
+          temps.push(vStart);
+          const vEnd = this.#occt.makeVertex(
+            options.endVertex[0],
+            options.endVertex[1],
+            options.endVertex[2],
+          );
+          temps.push(vEnd);
+          result = this.#occt.loftWithVertices(wires, isSolid, ruled, vStart, vEnd);
+        } else if (options?.startVertex !== undefined || options?.endVertex !== undefined) {
+          const vStart =
+            options.startVertex !== undefined
+              ? this.#occt.makeVertex(
+                  options.startVertex[0],
+                  options.startVertex[1],
+                  options.startVertex[2],
+                )
+              : undefined;
+          if (vStart !== undefined) temps.push(vStart);
+          const vEnd =
+            options.endVertex !== undefined
+              ? this.#occt.makeVertex(
+                  options.endVertex[0],
+                  options.endVertex[1],
+                  options.endVertex[2],
+                )
+              : undefined;
+          if (vEnd !== undefined) temps.push(vEnd);
+          const evo = this.#occt.loftWithHistory(
+            wires,
+            isSolid,
+            ruled,
+            [],
+            EVOLUTION_HASH_UPPER_BOUND,
+            {
+              ...(vStart !== undefined ? { start: vStart } : {}),
+              ...(vEnd !== undefined ? { end: vEnd } : {}),
+            },
+          );
+          result = evo.result;
+        } else {
+          result = this.#occt.loft(wires, isSolid, ruled);
+        }
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(result);
+      if (!this.#occt.isValid(result) || this.#occt.getSurfaceArea(result) <= 1e-12) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'loftWiresShape produced an invalid or zero-area surface',
+        );
+      }
+      finalHandle = result;
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  sweepWireShape(
+    profileWireId: ShapeId,
+    spineWireId: ShapeId,
+    options?: OpenSweepOptions,
+  ): ShapeId {
+    const profileRaw = this.#resolveHandle(profileWireId);
+    const spineRaw = this.#resolveHandle(spineWireId);
+    const auxRaw =
+      options?.auxRailWireId !== undefined ? this.#resolveHandle(options.auxRailWireId) : undefined;
+    const supportFace =
+      options?.supportFaceId !== undefined ? this.#resolveHandle(options.supportFaceId) : undefined;
+
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const profileWire = this.#ensureWireHandle(profileRaw, temps, 'sweepWireShape.profile');
+      const spineWire = this.#ensureWireHandle(spineRaw, temps, 'sweepWireShape.spine');
+      const sweepOpts: SweepFullOptions = {};
+
+      if (options?.mode !== undefined) {
+        sweepOpts.mode = toOcctSweepMode(options.mode);
+      } else if (auxRaw !== undefined) {
+        sweepOpts.mode = SweepMode.Auxiliary;
+      } else {
+        sweepOpts.mode = SweepMode.Fixed;
+      }
+      if (options?.up !== undefined) {
+        sweepOpts.up = toOcctVec3(vecNormalize('sweepWireShape.up', options.up));
+      }
+      if (auxRaw !== undefined) {
+        sweepOpts.auxSpine = this.#ensureWireHandle(auxRaw, temps, 'sweepWireShape.auxRail');
+        sweepOpts.mode = SweepMode.Auxiliary;
+        sweepOpts.guideContact = toOcctSweepContact(options?.guideContact);
+        sweepOpts.curvilinearEquivalence = options?.curvilinearEquivalence === true;
+      }
+      if (options?.transitionMode !== undefined) {
+        sweepOpts.transitionMode = toOcctTransitionMode(options.transitionMode);
+      }
+      if (options?.withContact !== undefined) {
+        sweepOpts.withContact = options.withContact;
+      }
+      if (options?.withCorrection !== undefined) {
+        sweepOpts.withCorrection = options.withCorrection;
+      }
+      if (supportFace !== undefined) {
+        sweepOpts.support = supportFace;
+      }
+      if (options?.tol3dMm !== undefined) {
+        sweepOpts.tol3d = options.tol3dMm;
+      }
+      if (options?.boundTolMm !== undefined) {
+        sweepOpts.boundTol = options.boundTolMm;
+      }
+      if (options?.tolAngularRad !== undefined) {
+        sweepOpts.tolAngular = options.tolAngularRad;
+      }
+      if (options?.maxDegree !== undefined) {
+        sweepOpts.maxDegree = options.maxDegree;
+      }
+      if (options?.maxSegments !== undefined) {
+        sweepOpts.maxSegments = options.maxSegments;
+      }
+      if (options?.law !== undefined && options.law.kind !== 'none') {
+        if (!Number.isFinite(options.law.endFactor) || options.law.endFactor <= 0) {
+          throw new RangeError('sweepWireShape law.endFactor must be positive finite');
+        }
+        const spineLen = this.#occt.getLength(spineWire);
+        sweepOpts.law = options.law.kind === 'linear' ? SweepLaw.Linear : SweepLaw.SCurve;
+        sweepOpts.lawLength = spineLen;
+        sweepOpts.lawEndFactor = options.law.endFactor;
+      }
+
+      let result: ShapeHandle;
+      try {
+        result = this.#occt.sweepFull(profileWire, spineWire, sweepOpts);
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(result);
+      if (!this.#occt.isValid(result) || this.#occt.getSurfaceArea(result) <= 1e-12) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'sweepWireShape produced an invalid or zero-area surface',
+        );
+      }
+      finalHandle = result;
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  fillSurfaceShape(params: FillSurfaceParams): ShapeId {
+    this.#assertActive();
+    if (params.boundaries.length < 2) {
+      throw new RangeError(
+        `fillSurfaceShape requires at least 2 boundary edges, received ${String(params.boundaries.length)}`,
+      );
+    }
+    const occtBoundaries: OcctFillSurfaceBoundary[] = params.boundaries.map((b, idx) => {
+      const edgeHandle = this.#resolveHandle(b.edgeShapeId);
+      const continuity = b.continuity ?? 'G0';
+      if (continuity === 'G0' || b.supportFaceShapeId === undefined) {
+        if (continuity !== 'G0' && b.supportFaceShapeId === undefined) {
+          throw new RangeError(
+            `fillSurfaceShape boundary[${String(idx)}] with continuity "${continuity}" requires supportFaceShapeId`,
+          );
+        }
+        return edgeHandle;
+      }
+      const supportHandle = this.#resolveHandle(b.supportFaceShapeId);
+      return {
+        edge: edgeHandle,
+        support: supportHandle,
+        continuity,
+      };
+    });
+
+    const opts: OcctFillSurfaceOptions = {};
+    if (params.interiorPoints !== undefined && params.interiorPoints.length > 0) {
+      opts.points = params.interiorPoints.map((pt, idx) => {
+        validateVec3(`interiorPoints[${String(idx)}]`, pt);
+        return toOcctVec3(pt);
+      });
+    }
+    if (params.guideEdgeIds !== undefined && params.guideEdgeIds.length > 0) {
+      opts.guides = params.guideEdgeIds.map((id) => this.#resolveHandle(id));
+    }
+    if (params.initFaceId !== undefined) {
+      opts.initSurface = this.#resolveHandle(params.initFaceId);
+    }
+    if (params.degree !== undefined) opts.degree = params.degree;
+    if (params.pointsOnCurve !== undefined) opts.pointsOnCurve = params.pointsOnCurve;
+    if (params.iterations !== undefined) opts.iterations = params.iterations;
+    if (params.anisotropy !== undefined) opts.anisotropy = params.anisotropy;
+    if (params.tolerance2dMm !== undefined) opts.tolerance2d = params.tolerance2dMm;
+    if (params.tolerance3dMm !== undefined) opts.tolerance3d = params.tolerance3dMm;
+    if (params.toleranceAngularRad !== undefined) {
+      opts.toleranceAngular = params.toleranceAngularRad;
+    }
+    if (params.toleranceCurvature !== undefined) {
+      opts.toleranceCurvature = params.toleranceCurvature;
+    }
+    if (params.maxDegree !== undefined) opts.maxDegree = params.maxDegree;
+    if (params.maxSegments !== undefined) opts.maxSegments = params.maxSegments;
+
+    let result: ShapeHandle;
+    try {
+      result = this.#occt.fillSurface(occtBoundaries, opts);
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    }
+    if (!this.#occt.isValid(result) || this.#occt.getSurfaceArea(result) <= 1e-12) {
+      this.#occt.release(result);
+      throw new TopologyOperationError(
+        'INVALID_SOLID_OPERATION',
+        'fillSurfaceShape produced an invalid or zero-area surface',
+      );
+    }
+    return this.#registerHandle(result);
+  }
+
+  makeFaceOnSurfaceShape(surfaceFaceId: ShapeId, boundaryWireId: ShapeId): ShapeId {
+    const faceHandle = this.#resolveHandle(surfaceFaceId);
+    const wireRaw = this.#resolveHandle(boundaryWireId);
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const baseFace = this.#occt.isFace(faceHandle)
+        ? faceHandle
+        : this.#resolveFaceSubHandle(faceHandle, 0, 'makeFaceOnSurfaceShape');
+      if (baseFace !== faceHandle) {
+        temps.push(baseFace);
+      }
+      const wireHandle = this.#ensureWireHandle(wireRaw, temps, 'makeFaceOnSurfaceShape');
+      let result: ShapeHandle;
+      try {
+        result = this.#occt.makeFaceOnSurface(baseFace, wireHandle);
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(result);
+      if (!this.#occt.isValid(result) || this.#occt.getSurfaceArea(result) <= 1e-12) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'makeFaceOnSurfaceShape produced an invalid or zero-area face',
+        );
+      }
+      finalHandle = result;
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  createEdgeOnSurfaceShape(
+    faceShapeId: ShapeId,
+    points: readonly Vec3[],
+    toleranceMm = 1e-3,
+    closed = false,
+  ): ShapeId {
+    const faceHandle = this.#resolveHandle(faceShapeId);
+    if (points.length < 2) {
+      throw new RangeError(
+        `createEdgeOnSurfaceShape requires at least 2 points, received ${String(points.length)}`,
+      );
+    }
+    if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) {
+      throw new RangeError(
+        `createEdgeOnSurfaceShape toleranceMm must be positive finite, received ${String(toleranceMm)}`,
+      );
+    }
+    const occtPts = points.map((pt, idx) => {
+      validateVec3(`points[${String(idx)}]`, pt);
+      return toOcctVec3(pt);
+    });
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const baseFace = this.#occt.isFace(faceHandle)
+        ? faceHandle
+        : this.#resolveFaceSubHandle(faceHandle, 0, 'createEdgeOnSurfaceShape');
+      if (baseFace !== faceHandle) {
+        temps.push(baseFace);
+      }
+      let edge: ShapeHandle;
+      try {
+        edge = this.#occt.edgeOnSurface(baseFace, occtPts, toleranceMm, closed);
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(edge);
+      finalHandle = edge;
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  addFaceHolesShape(faceShapeId: ShapeId, holeWireIds: readonly ShapeId[]): ShapeId {
+    const faceHandle = this.#resolveHandle(faceShapeId);
+    if (holeWireIds.length === 0) {
+      throw new RangeError('addFaceHolesShape requires at least one hole wire');
+    }
+    const rawHoles = holeWireIds.map((id) => this.#resolveHandle(id));
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const baseFace = this.#occt.isFace(faceHandle)
+        ? faceHandle
+        : this.#resolveFaceSubHandle(faceHandle, 0, 'addFaceHolesShape');
+      if (baseFace !== faceHandle) {
+        temps.push(baseFace);
+      }
+      const holeWires = rawHoles.map((h) => this.#ensureWireHandle(h, temps, 'addFaceHolesShape'));
+      let result: ShapeHandle;
+      try {
+        result = this.#occt.addHolesInFace(baseFace, holeWires);
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(result);
+      if (!this.#occt.isValid(result) || this.#occt.getSurfaceArea(result) <= 1e-12) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'addFaceHolesShape produced an invalid or zero-area face',
+        );
+      }
+      finalHandle = result;
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  removeFaceHolesShape(faceShapeId: ShapeId, holeIndices: readonly number[]): ShapeId {
+    const faceHandle = this.#resolveHandle(faceShapeId);
+    if (holeIndices.length === 0) {
+      throw new RangeError('removeFaceHolesShape requires at least one hole index');
+    }
+    for (const idx of holeIndices) {
+      if (!Number.isInteger(idx) || idx < 0) {
+        throw new RangeError(
+          `removeFaceHolesShape hole index must be a non-negative integer, received ${String(idx)}`,
+        );
+      }
+    }
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const baseFace = this.#occt.isFace(faceHandle)
+        ? faceHandle
+        : this.#resolveFaceSubHandle(faceHandle, 0, 'removeFaceHolesShape');
+      if (baseFace !== faceHandle) {
+        temps.push(baseFace);
+      }
+      let result: ShapeHandle;
+      try {
+        result = this.#occt.removeHolesFromFace(baseFace, [...holeIndices]);
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(result);
+      finalHandle = result;
+      return this.#registerHandle(finalHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  /**
+   * ADR 006 M4.1 open-face offset: empirically verified against `occt-wasm@5.18.1` where
+   * `occt.offset()` natively succeeds on open planar, cylindrical, and freeform NURBS faces
+   * (returning a valid single-face shell), with an exact planar-translation fast path and a
+   * `thickenWithHistory()` opposite-face fallback if `occt.offset()` rejects an exotic open face.
+   */
+  offsetOpenFaceShape(faceOrShellId: ShapeId, distanceMm: number, toleranceMm: number): ShapeId {
+    const handle = this.#resolveHandle(faceOrShellId);
+    if (!Number.isFinite(distanceMm)) {
+      throw new RangeError(
+        `offsetOpenFaceShape distanceMm must be finite, received ${String(distanceMm)}`,
+      );
+    }
+    if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) {
+      throw new RangeError(
+        `offsetOpenFaceShape toleranceMm must be positive finite, received ${String(toleranceMm)}`,
+      );
+    }
+
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      if (Math.abs(distanceMm) <= 1e-12) {
+        finalHandle = this.#occt.copy(handle);
+        temps.push(finalHandle);
+        return this.#registerHandle(finalHandle);
+      }
+
+      if (this.#occt.isFace(handle) && this.#occt.surfaceType(handle) === 'plane') {
+        const data = this.#occt.surfaceData(handle);
+        if (data.kind === 'plane') {
+          let normal = vecNormalize('offsetOpenFace.normal', fromOcctVec3(data.normal));
+          if (this.#occt.shapeOrientation(handle) === 'reversed') {
+            normal = vecNegate(normal);
+          }
+          const delta = vecScale(normal, distanceMm);
+          finalHandle = this.#occt.translate(handle, delta[0], delta[1], delta[2]);
+          temps.push(finalHandle);
+          return this.#registerHandle(finalHandle);
+        }
+      }
+
+      // Primary path (ADR 006 empirical spike PASS on planar, cylindrical, and freeform NURBS open faces).
+      let primaryErrorMessage: string | undefined;
+      try {
+        const offsetRes = this.#occt.offset(handle, distanceMm, toleranceMm, JoinType.Arc);
+        temps.push(offsetRes);
+        if (
+          this.#occt.isValid(offsetRes) &&
+          this.#occt.subShapeCount(offsetRes, 'face') > 0 &&
+          this.#occt.getSurfaceArea(offsetRes) > 1e-12
+        ) {
+          finalHandle = offsetRes;
+          return this.#registerHandle(finalHandle);
+        }
+        primaryErrorMessage = 'occt.offset produced invalid or zero-area geometry';
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          primaryErrorMessage = error.message;
+        } else {
+          throw error;
+        }
+      }
+
+      // Fallback path (ADR 006): thickenWithHistory -> extract opposite offset face on single open face.
+      if (this.#occt.isFace(handle)) {
+        try {
+          const origCentroid = fromOcctVec3(this.#occt.getSurfaceCenterOfMass(handle));
+          const origBounds = this.#occt.uvBounds(handle);
+          let origNormal = vecNormalizeSafe(
+            fromOcctVec3(
+              this.#occt.surfaceNormal(
+                handle,
+                0.5 * (origBounds.uMin + origBounds.uMax),
+                0.5 * (origBounds.vMin + origBounds.vMax),
+              ),
+            ),
+          );
+          if (this.#occt.shapeOrientation(handle) === 'reversed') {
+            origNormal = vecNegate(origNormal);
+          }
+          const hashes = this.#occt.subShapeHashes(handle, 'face', EVOLUTION_HASH_UPPER_BOUND);
+          const evo = this.#occt.thickenWithHistory(
+            handle,
+            distanceMm,
+            toleranceMm,
+            hashes,
+            EVOLUTION_HASH_UPPER_BOUND,
+          );
+          temps.push(evo.result);
+          const resultFaces = this.#occt.getSubShapes(evo.result, 'face');
+          temps.push(...resultFaces);
+          let bestFace: ShapeHandle | undefined;
+          let bestScore = Number.NEGATIVE_INFINITY;
+          for (const rf of resultFaces) {
+            const c = fromOcctVec3(this.#occt.getSurfaceCenterOfMass(rf));
+            const disp = vecDot(vecSub(c, origCentroid), origNormal);
+            const signMatch = distanceMm >= 0 ? disp : -disp;
+            if (signMatch > 0.5 * Math.abs(distanceMm) && signMatch > bestScore) {
+              bestScore = signMatch;
+              bestFace = rf;
+            }
+          }
+          if (bestFace !== undefined && this.#occt.isValid(bestFace)) {
+            finalHandle = bestFace;
+            return this.#registerHandle(finalHandle);
+          }
+        } catch {
+          // Fall through to structured error below.
+        }
+      }
+
+      throw new TopologyOperationError(
+        'INVALID_SOLID_OPERATION',
+        `offsetOpenFaceShape failed for distance=${String(distanceMm)} mm: ${primaryErrorMessage ?? 'invalid offset'}`,
+      );
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  thickenShape(faceOrShellId: ShapeId, thicknessMm: number, toleranceMm: number): ShapeId {
+    const handle = this.#resolveHandle(faceOrShellId);
+    if (!Number.isFinite(thicknessMm) || Math.abs(thicknessMm) <= 1e-12) {
+      throw new RangeError(
+        `thickenShape thicknessMm must be a non-zero finite number, received ${String(thicknessMm)}`,
+      );
+    }
+    if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) {
+      throw new RangeError(
+        `thickenShape toleranceMm must be positive finite, received ${String(toleranceMm)}`,
+      );
+    }
+    let result: ShapeHandle;
+    try {
+      result = this.#occt.thicken(handle, thicknessMm, toleranceMm);
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    }
+    if (!this.#occt.isValid(result) || this.#occt.getVolume(result) <= 1e-12) {
+      this.#occt.release(result);
+      throw new TopologyOperationError(
+        'INVALID_SOLID_OPERATION',
+        'thickenShape produced an invalid or zero-volume solid',
+      );
+    }
+    return this.#registerHandle(result);
+  }
+
+  sewShapes(shapeIds: readonly ShapeId[], options?: SewShapesOptions): ShapeId {
+    this.#assertActive();
+    if (shapeIds.length === 0) {
+      throw new RangeError('sewShapes requires at least one shape');
+    }
+    const toleranceMm = options?.toleranceMm ?? 1e-3;
+    if (!Number.isFinite(toleranceMm) || toleranceMm <= 0) {
+      throw new RangeError(
+        `sewShapes toleranceMm must be positive finite, received ${String(toleranceMm)}`,
+      );
+    }
+    const handles = shapeIds.map((id) => this.#resolveHandle(id));
+    let result: ShapeHandle;
+    try {
+      result =
+        options?.solidify === true
+          ? this.#occt.sewAndSolidify(handles, toleranceMm)
+          : this.#occt.sew(handles, toleranceMm);
+    } catch (error: unknown) {
+      if (error instanceof OcctError) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+      }
+      throw error;
+    }
+    if (!this.#occt.isValid(result)) {
+      this.#occt.release(result);
+      throw new TopologyOperationError(
+        'INVALID_SOLID_OPERATION',
+        'sewShapes produced an invalid sewn shape',
+      );
+    }
+    return this.#registerHandle(result);
+  }
+
+  splitFaceShape(faceOrShellId: ShapeId, toolShapeIds: readonly ShapeId[]): readonly ShapeId[] {
+    const handle = this.#resolveHandle(faceOrShellId);
+    if (toolShapeIds.length === 0) {
+      throw new RangeError('splitFaceShape requires at least one tool shape');
+    }
+    const toolHandles = toolShapeIds.map((id) => this.#resolveHandle(id));
+    const temps: ShapeHandle[] = [];
+    const registered: ShapeId[] = [];
+    try {
+      let splitRes: ShapeHandle;
+      try {
+        splitRes = this.#occt.split(handle, toolHandles);
+      } catch (error: unknown) {
+        if (error instanceof OcctError) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+        }
+        throw error;
+      }
+      temps.push(splitRes);
+
+      const candidates = this.#occt.isFace(splitRes)
+        ? [splitRes]
+        : this.#occt.getSubShapes(splitRes, 'face');
+      for (const f of candidates) {
+        if (f !== splitRes) {
+          temps.push(f);
+        }
+      }
+
+      const validFaces: { readonly handle: ShapeHandle; readonly centroid: Vec3; readonly area: number }[] = [];
+      for (const f of candidates) {
+        if (!this.#occt.isValid(f)) continue;
+        const area = this.#occt.getSurfaceArea(f);
+        if (!Number.isFinite(area) || area <= 1e-12) continue;
+        const centroid = fromOcctVec3(this.#occt.getSurfaceCenterOfMass(f));
+        validFaces.push({ handle: f, centroid, area });
+      }
+
+      if (validFaces.length === 0) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'splitFaceShape produced zero valid face fragments',
+        );
+      }
+
+      validFaces.sort((a, b) => {
+        const cmp = compareVec3Lex(a.centroid, b.centroid);
+        return cmp !== 0 ? cmp : b.area - a.area;
+      });
+
+      for (const vf of validFaces) {
+        const idx = temps.indexOf(vf.handle);
+        if (idx !== -1) {
+          temps.splice(idx, 1);
+        }
+        registered.push(this.#registerHandle(vf.handle));
+      }
+      return registered;
+    } catch (error: unknown) {
+      for (const id of registered) {
+        this.releaseShape(id);
+      }
+      throw error;
+    } finally {
+      this.#releaseHandles(temps);
+    }
+  }
+
+  getFaceSurfaceData(shapeId: ShapeId, faceIndex = 0): ExactSurfaceGeometry {
+    const handle = this.#resolveHandle(shapeId);
+    const mark = this.#occt.checkpoint();
+    try {
+      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceSurfaceData');
+      const data = this.#occt.surfaceData(face);
+      return this.#convertOcctSurfaceData(data);
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  getFaceSurfaceCurvature(
+    shapeId: ShapeId,
+    u: number,
+    v: number,
+    faceIndex = 0,
+  ): SurfaceCurvatureSample {
+    const handle = this.#resolveHandle(shapeId);
+    if (!Number.isFinite(u) || !Number.isFinite(v)) {
+      throw new RangeError(
+        `getFaceSurfaceCurvature (u, v) must be finite, received (${String(u)}, ${String(v)})`,
+      );
+    }
+    const mark = this.#occt.checkpoint();
+    try {
+      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceSurfaceCurvature');
+      const isReversed = this.#occt.shapeOrientation(face) === 'reversed';
+      const raw = this.#occt.surfaceCurvature(face, u, v);
+      return this.#decodeCurvatureSample(raw, isReversed);
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  getFaceSurfaceNormal(shapeId: ShapeId, u: number, v: number, faceIndex = 0): Vec3 {
+    const handle = this.#resolveHandle(shapeId);
+    if (!Number.isFinite(u) || !Number.isFinite(v)) {
+      throw new RangeError(
+        `getFaceSurfaceNormal (u, v) must be finite, received (${String(u)}, ${String(v)})`,
+      );
+    }
+    const mark = this.#occt.checkpoint();
+    try {
+      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceSurfaceNormal');
+      let normal = vecNormalizeSafe(fromOcctVec3(this.#occt.surfaceNormal(face, u, v)));
+      if (this.#occt.shapeOrientation(face) === 'reversed') {
+        normal = vecNegate(normal);
+      }
+      return normal;
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  getFacePointOnSurface(shapeId: ShapeId, u: number, v: number, faceIndex = 0): Vec3 {
+    const handle = this.#resolveHandle(shapeId);
+    if (!Number.isFinite(u) || !Number.isFinite(v)) {
+      throw new RangeError(
+        `getFacePointOnSurface (u, v) must be finite, received (${String(u)}, ${String(v)})`,
+      );
+    }
+    const mark = this.#occt.checkpoint();
+    try {
+      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFacePointOnSurface');
+      return fromOcctVec3(this.#occt.pointOnSurface(face, u, v));
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  getFaceUvBounds(shapeId: ShapeId, faceIndex = 0): SurfaceUVBounds {
+    const handle = this.#resolveHandle(shapeId);
+    const mark = this.#occt.checkpoint();
+    try {
+      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceUvBounds');
+      const b = this.#occt.uvBounds(face);
+      return { uMin: b.uMin, uMax: b.uMax, vMin: b.vMin, vMax: b.vMax };
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  getFaceUvFromPoint(shapeId: ShapeId, point: Vec3, faceIndex = 0): Vec2 {
+    const handle = this.#resolveHandle(shapeId);
+    validateVec3('point', point);
+    const mark = this.#occt.checkpoint();
+    try {
+      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceUvFromPoint');
+      const uv = this.#occt.uvFromPoint(face, toOcctVec3(point));
+      return [uv.u, uv.v];
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  projectPointOnFace(shapeId: ShapeId, point: Vec3, faceIndex = 0): Vec3 {
+    const handle = this.#resolveHandle(shapeId);
+    validateVec3('point', point);
+    const mark = this.#occt.checkpoint();
+    try {
+      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'projectPointOnFace');
+      return fromOcctVec3(this.#occt.projectPointOnFace(face, toOcctVec3(point)));
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  classifyFacePoint(
+    shapeId: ShapeId,
+    u: number,
+    v: number,
+    faceIndex = 0,
+  ): PointFaceClassification {
+    const handle = this.#resolveHandle(shapeId);
+    if (!Number.isFinite(u) || !Number.isFinite(v)) {
+      throw new RangeError(
+        `classifyFacePoint (u, v) must be finite, received (${String(u)}, ${String(v)})`,
+      );
+    }
+    const mark = this.#occt.checkpoint();
+    try {
+      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'classifyFacePoint');
+      return this.#occt.classifyPointOnFace(face, u, v);
+    } finally {
+      this.#occt.releaseSince(mark);
     }
   }
 
