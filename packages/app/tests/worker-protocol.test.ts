@@ -135,6 +135,20 @@ function describeRequestType(req: WorkerRequest): string {
       return `EXPORT_ASSEMBLY_STEP:${req.schema ?? 'AP242'}`;
     case 'CLEAR_ASSEMBLY':
       return 'CLEAR_ASSEMBLY';
+    case 'SOLVE_ASSEMBLY_MATES':
+      return `SOLVE_ASSEMBLY_MATES:${String(req.mates?.length ?? 0)}`;
+    case 'RUN_ASSEMBLY_INTERFERENCE':
+      return `RUN_ASSEMBLY_INTERFERENCE:${String(req.clearanceLimitMm ?? 0)}`;
+    case 'BUILD_SHEET_METAL_PREVIEW':
+      return `BUILD_SHEET_METAL_PREVIEW:${req.params.preset}`;
+    case 'CLEAR_SHEET_METAL_PREVIEW':
+      return 'CLEAR_SHEET_METAL_PREVIEW';
+    case 'EXPORT_SHEET_METAL_FLAT':
+      return `EXPORT_SHEET_METAL_FLAT:${req.format}`;
+    case 'GENERATE_HLR_PREVIEW':
+      return `GENERATE_HLR_PREVIEW:${req.params.convention}`;
+    case 'EXPORT_HLR_OR_SETUP_PACKAGE':
+      return `EXPORT_HLR_OR_SETUP_PACKAGE:${req.format}`;
     case 'DISPOSE':
       return 'DISPOSE';
   }
@@ -184,6 +198,20 @@ function describeSuccessResponse(res: WorkerSuccessResponse): string {
       return `ASSEMBLY_STEP_EXPORTED:${res.result.schema}:${String(res.result.bytes)}`;
     case 'ASSEMBLY_CLEARED':
       return 'ASSEMBLY_CLEARED';
+    case 'ASSEMBLY_MATES_SOLVED':
+      return `ASSEMBLY_MATES_SOLVED:${res.result.status}`;
+    case 'ASSEMBLY_INTERFERENCE_RESULT':
+      return `ASSEMBLY_INTERFERENCE_RESULT:${String(res.result.interferenceCount)}`;
+    case 'SHEET_METAL_PREVIEW_BUILT':
+      return `SHEET_METAL_PREVIEW_BUILT:${res.result.preset}`;
+    case 'SHEET_METAL_PREVIEW_CLEARED':
+      return 'SHEET_METAL_PREVIEW_CLEARED';
+    case 'SHEET_METAL_FLAT_EXPORTED':
+      return `SHEET_METAL_FLAT_EXPORTED:${res.result.filename}`;
+    case 'HLR_PREVIEW_GENERATED':
+      return `HLR_PREVIEW_GENERATED:${String(res.result.views.length)}`;
+    case 'HLR_PACKAGE_EXPORTED':
+      return `HLR_PACKAGE_EXPORTED:${res.result.filename}`;
     case 'DISPOSED':
       return 'DISPOSED';
   }

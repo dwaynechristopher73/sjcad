@@ -54,6 +54,11 @@ import {
   AssemblyWorkbenchPanel,
   type AssemblyRuntimeState,
 } from './ui/assembly-panel.js';
+import {
+  MachineryPanel,
+  validateHlrViewSelection,
+  type MachineryRuntimeState,
+} from './ui/machinery-panel.js';
 import type { StrainHeatmapChannel } from './viewport/strain-heatmap.js';
 import {
   computeDefaultBooleanDraft,
@@ -199,6 +204,37 @@ function toggleAssemblyPanel(): void {
     return;
   }
   setAssemblyState((prev) => ({ ...prev, open: !prev.open }));
+}
+
+let machineryState: MachineryRuntimeState = {
+  open: false,
+  activeTab: 'mates-clash',
+  busy: false,
+  error: null,
+  presetId: 'gearbox-subassembly',
+  assemblyScene: null,
+  mates: [],
+  mateResult: null,
+  interferenceResult: null,
+  highlightedPathKey: null,
+  sheetMetalPreview: null,
+  lastSheetMetalExport: null,
+  hlrPreview: null,
+  lastHlrExport: null,
+};
+
+function setMachineryState(
+  updater: (prev: MachineryRuntimeState) => MachineryRuntimeState,
+): void {
+  machineryState = updater(machineryState);
+  renderAll();
+}
+
+function toggleMachineryPanel(): void {
+  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
+    return;
+  }
+  setMachineryState((prev) => ({ ...prev, open: !prev.open }));
 }
 
 function setSurfaceAnalysisState(
@@ -1725,6 +1761,8 @@ const ribbon = new RibbonBar({
   isSurfaceAnalysisPanelOpen: () => surfaceAnalysisState.open,
   onToggleAssemblyPanel: () => toggleAssemblyPanel(),
   isAssemblyPanelOpen: () => assemblyState.open,
+  onToggleMachineryPanel: () => toggleMachineryPanel(),
+  isMachineryPanelOpen: () => machineryState.open,
   onUndo: () => handleUndoAction(),
   onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
@@ -2140,6 +2178,251 @@ const assemblyPanel = new AssemblyWorkbenchPanel({
   },
 });
 
+const machineryPanel = new MachineryPanel({
+  onClose: () => {
+    if (machineryState.sheetMetalPreview !== null) {
+      viewport?.clearAssemblyScene();
+      void workerClient.clearSheetMetalPreview().catch(() => {});
+    }
+    setMachineryState((prev) => ({ ...prev, open: false, sheetMetalPreview: null }));
+  },
+  onSelectTab: (tab) => {
+    setMachineryState((prev) => ({ ...prev, activeTab: tab, error: null }));
+  },
+  onLoadAssembly: (presetId) => {
+    if (machineryState.busy) return;
+    setMachineryState((prev) => ({
+      ...prev,
+      busy: true,
+      presetId,
+      error: null,
+      mateResult: null,
+      interferenceResult: null,
+      highlightedPathKey: null,
+      mates: [],
+    }));
+    void workerClient
+      .loadAssemblyPreset(presetId)
+      .then((scene) => {
+        viewport?.setAssemblyScene(scene.prototypes, true);
+        assemblyState = { ...assemblyState, presetId, scene, selectedPathKey: null };
+        setMachineryState((prev) => ({
+          ...prev,
+          busy: false,
+          assemblyScene: scene,
+          sheetMetalPreview: null,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onClearAssembly: () => {
+    if (machineryState.busy) return;
+    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .clearAssembly()
+      .then(() => {
+        viewport?.clearAssemblyScene();
+        assemblyState = { ...assemblyState, scene: null, selectedPathKey: null };
+        setMachineryState((prev) => ({
+          ...prev,
+          busy: false,
+          assemblyScene: null,
+          mates: [],
+          mateResult: null,
+          interferenceResult: null,
+          highlightedPathKey: null,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onSolveMates: (mates) => {
+    if (machineryState.busy) return;
+    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .solveAssemblyMates({ mates, applySolvedPoses: true })
+      .then(({ result, scene }) => {
+        if (scene !== null) {
+          viewport?.setAssemblyScene(scene.prototypes, false);
+          assemblyState = { ...assemblyState, scene };
+        }
+        setMachineryState((prev) => ({
+          ...prev,
+          busy: false,
+          assemblyScene: scene ?? prev.assemblyScene,
+          mates: result.mates,
+          mateResult: result,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onRunInterference: ({ clearanceLimitMm, seedDemoClash }) => {
+    if (machineryState.busy) return;
+    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .runAssemblyInterference({ clearanceLimitMm, seedDemoClash })
+      .then((result) => {
+        setMachineryState((prev) => ({
+          ...prev,
+          busy: false,
+          interferenceResult: result,
+          highlightedPathKey: null,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onHighlightClashInstance: (pathKey) => {
+    viewport?.setAssemblyInstanceHighlight(pathKey);
+    setMachineryState((prev) => ({ ...prev, highlightedPathKey: pathKey }));
+  },
+  onBuildSheetMetal: (params) => {
+    if (machineryState.busy) return;
+    setMachineryState((prev) => ({
+      ...prev,
+      busy: true,
+      error: null,
+      lastSheetMetalExport: null,
+    }));
+    void workerClient
+      .buildSheetMetalPreview(params)
+      .then((result) => {
+        viewport?.setAssemblyScene(
+          [
+            {
+              partId: result.partId,
+              mesh: {
+                positions: result.positions,
+                normals: result.normals,
+                indices: result.indices,
+                vertexCount: result.vertexCount,
+                triangleCount: result.triangleCount,
+              },
+              defaultColorHex: '#8fa9c9',
+              instances: [
+                {
+                  instanceId: result.partId,
+                  matrix3x4: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                },
+              ],
+            },
+          ],
+          true,
+        );
+        setMachineryState((prev) => ({
+          ...prev,
+          busy: false,
+          sheetMetalPreview: result,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onClearSheetMetal: () => {
+    if (machineryState.busy) return;
+    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .clearSheetMetalPreview()
+      .then(() => {
+        viewport?.clearAssemblyScene();
+        setMachineryState((prev) => ({
+          ...prev,
+          busy: false,
+          sheetMetalPreview: null,
+          lastSheetMetalExport: null,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onExportSheetMetalFlat: (format) => {
+    if (machineryState.busy) return;
+    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .exportSheetMetalFlat(format, { includeBendTangents: true, includeBendCallouts: true })
+      .then((res) => {
+        triggerFileDownload(res.filename, res.payloadText, res.mimeType);
+        setMachineryState((prev) => ({
+          ...prev,
+          busy: false,
+          lastSheetMetalExport: res,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onGenerateHlr: (params) => {
+    if (machineryState.busy) return;
+    const valid = validateHlrViewSelection(params.views);
+    if (!valid.ok) {
+      setMachineryState((prev) => ({ ...prev, error: valid.error }));
+      return;
+    }
+    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .generateHlrPreview(params)
+      .then((result) => {
+        setMachineryState((prev) => ({
+          ...prev,
+          busy: false,
+          hlrPreview: result,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onExportHlrOrPackage: (format, params) => {
+    if (machineryState.busy) return;
+    const valid = validateHlrViewSelection(params.views);
+    if (!valid.ok) {
+      setMachineryState((prev) => ({ ...prev, error: valid.error }));
+      return;
+    }
+    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .exportHlrOrSetupPackage(format, params)
+      .then((res) => {
+        triggerFileDownload(res.filename, res.payloadText, res.mimeType);
+        setMachineryState((prev) => ({
+          ...prev,
+          busy: false,
+          lastHlrExport: res,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+});
+
 const sketchAdvancedPopover = new SketchAdvancedPopover({
   onClose: () => {
     sketchAdvancedPopover.setOpen(false);
@@ -2336,6 +2619,7 @@ viewportStage.append(
   studioDrawer.element,
   surfaceAnalysisPanel.element,
   assemblyPanel.element,
+  machineryPanel.element,
 );
 
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
@@ -2355,6 +2639,7 @@ function renderAll(): void {
   studioDrawer.render(state, studioState);
   surfaceAnalysisPanel.render(state, surfaceAnalysisState);
   assemblyPanel.render(assemblyState);
+  machineryPanel.render(machineryState);
   const showingPm = state.leftPanel.kind === 'property-manager';
   featureTree.element.hidden = showingPm;
   propertyManager.element.hidden = !showingPm;
@@ -2394,6 +2679,15 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Escape') {
+    if (machineryState.open) {
+      event.preventDefault();
+      if (machineryState.sheetMetalPreview !== null) {
+        viewport?.clearAssemblyScene();
+        void workerClient.clearSheetMetalPreview().catch(() => {});
+      }
+      setMachineryState((prev) => ({ ...prev, open: false, sheetMetalPreview: null }));
+      return;
+    }
     if (assemblyState.open) {
       event.preventDefault();
       setAssemblyState((prev) => ({ ...prev, open: false }));

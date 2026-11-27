@@ -45,6 +45,8 @@ export interface RibbonCallbacks {
   readonly isSurfaceAnalysisPanelOpen?: () => boolean;
   readonly onToggleAssemblyPanel?: () => void;
   readonly isAssemblyPanelOpen?: () => boolean;
+  readonly onToggleMachineryPanel?: () => void;
+  readonly isMachineryPanelOpen?: () => boolean;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onExportStep: () => void;
@@ -148,6 +150,7 @@ export class RibbonBar {
   readonly #createMoveCopyBodyBtn: HTMLButtonElement;
   readonly #openSurfaceAnalysisBtn: HTMLButtonElement;
   readonly #openAssemblyBtn: HTMLButtonElement;
+  readonly #openMachineryBtn: HTMLButtonElement;
   readonly #ribbonUndoBtn: HTMLButtonElement;
   readonly #ribbonRedoBtn: HTMLButtonElement;
 
@@ -616,6 +619,14 @@ export class RibbonBar {
       'accent',
       'Open M5.1 Interactive Assembly Tree, BOM, Mass/Inertia & AP242 XCAF STEP Workbench',
     );
+    this.#openMachineryBtn = makeRibbonBtn(
+      'extrude',
+      'Machinery',
+      'open-machinery-panel-btn',
+      () => callbacks.onToggleMachineryPanel?.(),
+      'accent',
+      'Open M5.2/M5.3 Machinery Workbench (3D Mates, B-Rep Clash, Sheet Metal & Orthographic HLR)',
+    );
     this.#ribbonUndoBtn = makeRibbonBtn('undo', 'Undo', 'ribbon-undo-btn', () =>
       callbacks.onUndo(),
     );
@@ -747,6 +758,17 @@ export class RibbonBar {
         this.#openAssemblyBtn,
       ),
       createEl('div', { className: 'ribbon-group-title', text: 'ASSEMBLY (M5.1)' }),
+    );
+
+    const machineryGroup = createEl(
+      'div',
+      { className: 'ribbon-group ribbon-group-machinery-overflow', testId: 'ribbon-group-machinery' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#openMachineryBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'MACHINERY (M5.2/M5.3)' }),
     );
 
     this.#solidPanel = createEl(
@@ -1074,6 +1096,7 @@ export class RibbonBar {
         ),
         createEl('div', { className: 'ribbon-group-title', text: 'MASS & B-REP PROPERTIES' }),
       ),
+      machineryGroup,
       assemblyGroup,
     );
 
@@ -1225,6 +1248,9 @@ export class RibbonBar {
     const asmOpen = this.#callbacks.isAssemblyPanelOpen?.() === true;
     this.#openAssemblyBtn.disabled = !allowSolidCreate;
     this.#openAssemblyBtn.classList.toggle('active', asmOpen);
+    const machOpen = this.#callbacks.isMachineryPanelOpen?.() === true;
+    this.#openMachineryBtn.disabled = !allowSolidCreate;
+    this.#openMachineryBtn.classList.toggle('active', machOpen);
 
     const exporting = state.stepStatus.state === 'exporting';
     this.#quickExportBtn.disabled = !ready || exporting || editingSketch;

@@ -1,4 +1,5 @@
 import {
+  buildSheetMetalPart,
   computeCurvatureMap,
   computeDraftAngleMap,
   computeEdgeCurvatureComb,
@@ -23,6 +24,7 @@ import {
   offsetSurface,
   ParameterError,
   serializeDocument,
+  SHEET_METAL_MATERIAL_PRESETS,
   TimelineReorderError,
   TopologyOperationError,
   type AffineMatrix3x4,
@@ -32,10 +34,11 @@ import {
   type DocumentStepExportOptions,
   type EvaluatedParameter,
   type FeatureId,
-  type HoleFeatureSpec,
   type NurbsCurveSpec,
   type NurbsSurfaceSpec,
   type ShapeId,
+  type SheetMetalFlatPattern,
+  type SheetMetalPartSpec,
   type StepSchema,
   type TessellatedMesh,
   type Vec2,
@@ -43,6 +46,8 @@ import {
   type XcafColor3,
 } from '@sjcad/kernel';
 import {
+  applySolvedPosesToAssembly,
+  checkAssemblyInterference,
   computeAssemblyMassProperties,
   computeCachedPartBomMetrics,
   createSE3,
@@ -50,13 +55,17 @@ import {
   extractAssemblyBom,
   flattenAssemblyInstances,
   identityMat3,
+  solveAssemblyMatesV2,
   validateAssemblyDocument,
+  validateAssemblyMateConstraint,
   type AssemblyDocument,
+  type AssemblyMateConstraint,
   type AssemblyNode,
   type ComponentInstance,
   type PartBomMetrics,
   type PartDefinition,
   type PartMassProperties,
+  type RigidBodyInput,
   type SE3Transform,
 } from '@sjcad/assembly';
 import {
@@ -104,11 +113,13 @@ import {
   exportToDxf,
   exportToHpgl,
   exportToSvg,
+  generateMultiViewHlrDrawing,
   parseHpgl,
   polygonToContour2D,
   renderSetupSheetMarkdown,
   RESIN_PRINTER_CHORD_PRESETS,
   serializeSetupSheetJson,
+  sheetMetalFlatPatternToExport2D,
   validateClickerDieBatch,
   type AssemblyXcafNode,
   type ClickerPressSpec,
@@ -126,12 +137,19 @@ import {
 } from '../viewport/surface-analysis-overlay.js';
 import type {
   AssemblyBomRowPayload,
+  AssemblyInterferencePayload,
+  AssemblyMateSolvePayload,
+  AssemblyMateSummaryInput,
   AssemblyPresetId,
   AssemblyScenePayload,
   AssemblyStepExportPayload,
   AssemblyTreeNodePayload,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
+  HlrPackageExportFormat,
+  HlrPackageExportPayload,
+  HlrPreviewPayload,
+  HlrPreviewRequestParams,
   InstancedPreviewPrototypePayload,
   InstancedPreviewResultPayload,
   LeatherNestingRequestParams,
@@ -140,6 +158,9 @@ import type {
   LeatherPatternResultPayload,
   NurbsPreviewPreset,
   NurbsPreviewResultPayload,
+  SheetMetalFlatExportPayload,
+  SheetMetalPreviewPayload,
+  SheetMetalPreviewRequestParams,
   StudioMetadataPayload,
   SurfaceAnalysisRequestParams,
   SurfaceAnalysisResultPayload,
@@ -176,6 +197,27 @@ interface ActiveAssemblySession {
 }
 
 let activeAssembly: ActiveAssemblySession | null = null;
+
+interface ActiveSheetMetalSession {
+  readonly shapeId: ShapeId;
+  readonly spec: SheetMetalPartSpec;
+  readonly flatPattern: SheetMetalFlatPattern;
+  readonly boundingBox: BoundingBox;
+}
+
+let activeSheetMetal: ActiveSheetMetalSession | null = null;
+
+function disposeActiveSheetMetal(): void {
+  if (activeSheetMetal === null) return;
+  if (kernel !== null) {
+    try {
+      kernel.releaseShape(activeSheetMetal.shapeId);
+    } catch {
+      // Shape already released during kernel teardown
+    }
+  }
+  activeSheetMetal = null;
+}
 
 function disposeActiveAssembly(): void {
   if (activeAssembly === null) return;
@@ -2096,7 +2138,7 @@ function buildAssemblyPresetDocAndShapes(
           children: [
             ci('sub-input', 'Input Shaft Unit', 'subassembly', 'asm-input', -18, 0, 0),
             ci('wheel-1', 'Output Gear', 'part', 'gb-wheel', 15, 0, 0),
-            ci('brg-out', 'Output Bearing', 'part', 'gb-bearing', 15, 0, 18),
+            ci('brg-out', 'Output Bearing', 'part', 'gb-bearing', 15, 0, 19),
           ],
         },
         'asm-input': {
@@ -2104,7 +2146,7 @@ function buildAssemblyPresetDocAndShapes(
           name: 'Input Shaft Unit',
           children: [
             ci('pinion-1', 'Input Pinion', 'part', 'gb-pinion', 0, 0, 0),
-            ci('brg-in', 'Input Bearing', 'part', 'gb-bearing', 0, 0, 20),
+            ci('brg-in', 'Input Bearing', 'part', 'gb-bearing', 0, 0, 21),
           ],
         },
       },
@@ -2445,6 +2487,916 @@ function handleExportAssemblyStep(schema: StepSchema = 'AP242'): AssemblyStepExp
   };
 }
 
+function buildDefaultAssemblyMates(presetId: AssemblyPresetId): readonly AssemblyMateSummaryInput[] {
+  if (presetId === 'gearbox-subassembly') {
+    return [
+      {
+        id: 'mate-gb-revolute-in',
+        kind: 'revolute',
+        label: 'Revolute: Housing ↔ Input Shaft',
+        bodyA: 'sub-housing',
+        bodyB: 'sub-input',
+        suppressed: false,
+      },
+      {
+        id: 'mate-gb-concentric-out',
+        kind: 'concentric',
+        label: 'Concentric: Housing ↔ Output Gear',
+        bodyA: 'sub-housing',
+        bodyB: 'wheel-1',
+        suppressed: false,
+      },
+      {
+        id: 'mate-gb-coincident-out',
+        kind: 'coincident',
+        label: 'Coincident: Housing Top ↔ Output Gear Base',
+        bodyA: 'sub-housing',
+        bodyB: 'wheel-1',
+        suppressed: false,
+      },
+      {
+        id: 'mate-gb-concentric-brg',
+        kind: 'concentric',
+        label: 'Concentric: Output Gear ↔ Output Bearing',
+        bodyA: 'wheel-1',
+        bodyB: 'brg-out',
+        suppressed: false,
+      },
+      {
+        id: 'mate-gb-coincident-brg',
+        kind: 'coincident',
+        label: 'Coincident: Output Gear Top ↔ Output Bearing',
+        bodyA: 'wheel-1',
+        bodyB: 'brg-out',
+        suppressed: false,
+      },
+      {
+        id: 'mate-gb-gear-ratio',
+        kind: 'gear_ratio',
+        label: 'Gear Ratio (-0.5): Input Shaft ↔ Output Gear',
+        bodyA: 'sub-input',
+        bodyB: 'wheel-1',
+        suppressed: false,
+        gearRatio: -0.5,
+      },
+    ];
+  }
+  return [
+    {
+      id: 'mate-vr-rigid-fl',
+      kind: 'rigid',
+      label: 'Rigid Lock: Front Rail ↔ FL Bracket',
+      bodyA: 'rail-front',
+      bodyB: 'brk-fl',
+      suppressed: false,
+    },
+    {
+      id: 'mate-vr-coincident-fr',
+      kind: 'coincident',
+      label: 'Coincident: Front Rail ↔ FR Bracket',
+      bodyA: 'rail-front',
+      bodyB: 'brk-fr',
+      suppressed: false,
+    },
+    {
+      id: 'mate-vr-distance-rl',
+      kind: 'distance',
+      label: 'Distance (44 mm): Rear Rail ↔ RL Bracket',
+      bodyA: 'rail-rear',
+      bodyB: 'brk-rl',
+      suppressed: false,
+      distanceMm: 44,
+    },
+  ];
+}
+
+function summaryMateToConstraint(
+  presetId: AssemblyPresetId,
+  m: AssemblyMateSummaryInput,
+): AssemblyMateConstraint {
+  const zAxis: Vec3 = [0, 0, 1];
+  const xAxis: Vec3 = [1, 0, 0];
+
+  let originA: Vec3 = [0, 0, 0];
+  let axisA: Vec3 = zAxis;
+  let originB: Vec3 = [0, 0, 0];
+  let axisB: Vec3 = zAxis;
+
+  if (presetId === 'gearbox-subassembly') {
+    if (m.bodyA === 'sub-housing' && m.bodyB === 'sub-input') {
+      originA = [-18, 0, 10];
+    } else if (m.bodyA === 'sub-housing' && m.bodyB === 'wheel-1') {
+      originA = [15, 0, 10];
+      if (m.kind === 'distance' || m.kind === 'limits') {
+        originA = [0, 0, 10];
+        axisA = xAxis;
+        axisB = xAxis;
+      }
+    } else if (m.bodyA === 'wheel-1' && m.bodyB === 'brg-out') {
+      originA = [0, 0, 16];
+      originB = [0, 0, -3];
+    } else if (m.bodyA === 'sub-input' && m.bodyB === 'wheel-1') {
+      if (m.kind === 'distance' || m.kind === 'limits') {
+        axisA = xAxis;
+        axisB = xAxis;
+      }
+    }
+  } else {
+    if (m.bodyA === 'rail-front' && m.bodyB === 'brk-fr') {
+      originA = [44, 0, 0];
+      if (m.kind === 'distance' || m.kind === 'limits') {
+        originA = [0, 0, 0];
+        axisA = xAxis;
+        axisB = xAxis;
+      }
+    } else if (m.bodyA === 'rail-rear' && m.bodyB === 'brk-rl') {
+      axisA = [-1, 0, 0];
+      axisB = [-1, 0, 0];
+    }
+  }
+
+  const base: AssemblyMateConstraint = {
+    id: m.id,
+    kind: m.kind,
+    suppressed: m.suppressed,
+    a: { bodyId: m.bodyA, origin: originA, axis: axisA },
+    b: { bodyId: m.bodyB, origin: originB, axis: axisB },
+    ...(m.kind === 'rigid' ? { lockCurrentOffset: true } : {}),
+    ...(m.kind === 'distance'
+      ? { distanceMm: m.distanceMm ?? 15, distanceMode: 'planar' as const }
+      : {}),
+    ...(m.kind === 'gear_ratio' ? { gearRatio: m.gearRatio ?? -0.5 } : {}),
+    ...(m.kind === 'limits'
+      ? {
+          limits: {
+            kind: 'linear' as const,
+            min: m.limitMin ?? 10,
+            max: m.limitMax ?? 20,
+          },
+        }
+      : {}),
+  };
+  validateAssemblyMateConstraint(base);
+  return base;
+}
+
+function handleSolveAssemblyMates(
+  matesInput?: readonly AssemblyMateSummaryInput[],
+  applySolvedPoses = true,
+): {
+  readonly result: AssemblyMateSolvePayload;
+  readonly scene: AssemblyScenePayload | null;
+  readonly transferables: Transferable[];
+} {
+  if (activeAssembly === null) {
+    throw new Error('No active assembly loaded. Load an assembly preset before solving mates.');
+  }
+  const asm = activeAssembly;
+  const presetId = asm.presetId;
+  const targetNodeId = presetId === 'gearbox-subassembly' ? 'asm-geartrain' : 'asm-frame';
+  const targetNode = asm.doc.assemblies[targetNodeId];
+  if (targetNode === undefined) {
+    throw new Error(`Assembly node "${targetNodeId}" not found.`);
+  }
+
+  const bodies: RigidBodyInput[] = [];
+  if (presetId === 'gearbox-subassembly') {
+    bodies.push({
+      id: 'sub-housing',
+      grounded: true,
+      initialPose: createSE3(identityMat3(), [0, 0, -10]),
+    });
+  }
+  for (const child of targetNode.children) {
+    if (child.suppressed) continue;
+    bodies.push({
+      id: child.id,
+      grounded: child.grounded,
+      initialPose: child.transform,
+    });
+  }
+
+  const summaryMates =
+    matesInput !== undefined && matesInput.length > 0
+      ? matesInput
+      : buildDefaultAssemblyMates(presetId);
+
+  const constraints = summaryMates.map((m) => summaryMateToConstraint(presetId, m));
+  const activeCount = constraints.filter((c) => c.suppressed !== true).length;
+
+  const solved = solveAssemblyMatesV2(bodies, constraints, {
+    linearTolMm: 1e-6,
+    angularTolRad: 1e-6,
+    maxIterations: 100,
+  });
+
+  const status: AssemblyMateSolvePayload['status'] =
+    solved.status === 'conflicting'
+      ? 'conflicting'
+      : activeCount === 0 || !solved.converged
+        ? 'underconstrained'
+        : 'solved';
+
+  let scene: AssemblyScenePayload | null = null;
+  let transferables: Transferable[] = [];
+  if (applySolvedPoses && solved.converged) {
+    const childPoses: Record<string, SE3Transform> = {};
+    for (const child of targetNode.children) {
+      const p = solved.poses[child.id];
+      if (p !== undefined) {
+        childPoses[child.id] = p;
+      }
+    }
+    asm.doc = applySolvedPosesToAssembly(asm.doc, childPoses, targetNodeId);
+    const built = buildAssemblySceneResponse(asm);
+    scene = built.payload;
+    transferables = built.transferables;
+  }
+
+  return {
+    result: {
+      presetId,
+      status,
+      rawStatus: solved.status,
+      converged: solved.converged,
+      iterations: solved.iterations,
+      maxLinearResidualMm: solved.maxLinearResidualMm,
+      maxAngularResidualRad: solved.maxAngularResidualRad,
+      remainingDof: solved.remainingDof,
+      redundantMateIds: solved.redundantMateIds,
+      minimalConflictingMateIds: solved.minimalConflictingMateIds,
+      mates: summaryMates,
+      diagnostics: solved.diagnostics,
+    },
+    scene,
+    transferables,
+  };
+}
+
+function handleRunAssemblyInterference(
+  clearanceLimitMm = 0,
+  includeClearPairs = false,
+  seedDemoClash = false,
+): AssemblyInterferencePayload {
+  if (kernel === null || activeAssembly === null) {
+    throw new Error('No active assembly loaded. Load an assembly preset before checking interference.');
+  }
+  if (!Number.isFinite(clearanceLimitMm) || clearanceLimitMm < 0) {
+    throw new RangeError('Clearance limit must be a non-negative finite number (mm).');
+  }
+
+  const asm = activeAssembly;
+  let targetDoc = asm.doc;
+
+  if (seedDemoClash) {
+    // Immutably shift one non-grounded component by 2 mm (gearbox) or 18 mm (voron) into its neighbor
+    if (asm.presetId === 'gearbox-subassembly') {
+      const gt = targetDoc.assemblies['asm-geartrain'];
+      if (gt !== undefined) {
+        const wheel = gt.children.find((c) => c.id === 'wheel-1');
+        if (wheel !== undefined) {
+          const shifted = createSE3(wheel.transform.rotation, [
+            wheel.transform.translation[0]! - 2,
+            wheel.transform.translation[1]!,
+            wheel.transform.translation[2]!,
+          ]);
+          targetDoc = applySolvedPosesToAssembly(targetDoc, { 'wheel-1': shifted }, 'asm-geartrain');
+        }
+      }
+    } else {
+      const drv = targetDoc.assemblies['asm-drive'];
+      if (drv !== undefined) {
+        const idler = drv.children.find((c) => c.id === 'idler-l');
+        if (idler !== undefined) {
+          const shifted = createSE3(idler.transform.rotation, [
+            idler.transform.translation[0]! + 20,
+            idler.transform.translation[1]!,
+            idler.transform.translation[2]!,
+          ]);
+          targetDoc = applySolvedPosesToAssembly(targetDoc, { 'idler-l': shifted }, 'asm-drive');
+        }
+      }
+    }
+  }
+
+  const report = checkAssemblyInterference(kernel, targetDoc, asm.prototypeShapes, {
+    clearanceLimitMm,
+    includeClearPairs,
+  });
+
+  return {
+    presetId: asm.presetId,
+    clearanceLimitMm,
+    seedDemoClash,
+    checkedPairs: report.broadPhaseCandidatePairs,
+    culledPairs: report.broadPhaseCulledPairs,
+    totalPossiblePairs: report.totalPossiblePairs,
+    interferenceCount: report.interferenceCount,
+    tangentContactCount: report.tangentContactCount,
+    clearanceViolationCount: report.clearanceViolationCount,
+    minClearanceMm: report.minClearanceMm,
+    pairs: report.pairs.map((p) => ({
+      pathKeyA: p.pathKeyA,
+      pathKeyB: p.pathKeyB,
+      partDefinitionIdA: p.partDefinitionIdA,
+      partDefinitionIdB: p.partDefinitionIdB,
+      status: p.status,
+      minDistanceMm: p.minDistanceMm,
+      overlapVolumeMm3: p.overlapVolumeMm3,
+      overlapCentroidMm: p.overlapCentroidMm,
+    })),
+  };
+}
+
+function buildSheetMetalSpecFromParams(params: SheetMetalPreviewRequestParams): SheetMetalPartSpec {
+  const presetInfo = SHEET_METAL_MATERIAL_PRESETS[params.materialPresetId];
+  if (presetInfo === undefined) {
+    throw new RangeError(`Unknown sheet-metal material preset "${String(params.materialPresetId)}".`);
+  }
+  if (!Number.isFinite(params.thicknessMm) || params.thicknessMm <= 0) {
+    throw new RangeError('Sheet thickness must be > 0 mm.');
+  }
+  if (!Number.isFinite(params.insideBendRadiusMm) || params.insideBendRadiusMm <= 0) {
+    throw new RangeError('Inside bend radius must be > 0 mm.');
+  }
+  if (!Number.isFinite(params.bendAngleDeg) || params.bendAngleDeg <= 0 || params.bendAngleDeg >= 180) {
+    throw new RangeError('Bend angle must be strictly between 0° and 180°.');
+  }
+  if (!Number.isFinite(params.flangeLengthMm) || params.flangeLengthMm <= 0) {
+    throw new RangeError('Flange length must be > 0 mm.');
+  }
+  const kFactor =
+    params.kFactorOverride !== undefined && params.kFactorOverride !== null
+      ? params.kFactorOverride
+      : presetInfo.defaultKFactor;
+  if (!Number.isFinite(kFactor) || kFactor <= 0 || kFactor >= 1) {
+    throw new RangeError('K-factor must be strictly in (0, 1).');
+  }
+
+  const bendAngleRad = (params.bendAngleDeg * Math.PI) / 180;
+  const bendRule = {
+    thicknessMm: params.thicknessMm,
+    defaultInsideRadiusMm: params.insideBendRadiusMm,
+    mode: 'k_factor' as const,
+    materialPresetId: params.materialPresetId,
+    kFactor,
+    reliefKind: 'obround' as const,
+  };
+
+  if (params.preset === 'l-bracket') {
+    return {
+      id: 'sm-l-bracket',
+      name: 'L-Bracket 90°',
+      precisionProfile: 'machining',
+      bendRule,
+      basePolygon: [
+        [0, 0],
+        [80, 0],
+        [80, 50],
+        [0, 50],
+      ],
+      edgeFlanges: [
+        {
+          id: 'flange-1',
+          parentFlangeId: 'base',
+          parentEdgeIndex: 0,
+          lengthMm: params.flangeLengthMm,
+          bendAngleRad,
+          direction: 'up',
+          positionMode: 'material_inside',
+        },
+      ],
+      cutouts: [
+        { id: 'mount-1', targetFlangeId: 'base', shape: { kind: 'circle', center: [20, 28], radiusMm: 3.3 } },
+        { id: 'mount-2', targetFlangeId: 'base', shape: { kind: 'circle', center: [60, 28], radiusMm: 3.3 } },
+      ],
+    };
+  }
+
+  if (params.preset === 'u-channel') {
+    return {
+      id: 'sm-u-channel',
+      name: 'U-Channel Bracket',
+      precisionProfile: 'machining',
+      bendRule,
+      basePolygon: [
+        [0, 0],
+        [100, 0],
+        [100, 60],
+        [0, 60],
+      ],
+      edgeFlanges: [
+        {
+          id: 'wall-front',
+          parentFlangeId: 'base',
+          parentEdgeIndex: 0,
+          lengthMm: params.flangeLengthMm,
+          bendAngleRad,
+          direction: 'up',
+          positionMode: 'material_inside',
+        },
+        {
+          id: 'wall-rear',
+          parentFlangeId: 'base',
+          parentEdgeIndex: 2,
+          lengthMm: params.flangeLengthMm,
+          bendAngleRad,
+          direction: 'up',
+          positionMode: 'material_inside',
+        },
+      ],
+      cutouts: [
+        { id: 'slot-1', targetFlangeId: 'base', shape: { kind: 'circle', center: [25, 30], radiusMm: 4 } },
+        { id: 'slot-2', targetFlangeId: 'base', shape: { kind: 'circle', center: [75, 30], radiusMm: 4 } },
+      ],
+    };
+  }
+
+  // MG-1 4-Wall Sheet-Metal Hopper (matching verified packages/kernel/tests/m5-3-sheet-metal.test.ts)
+  const sides = ['south', 'east', 'north', 'west'] as const;
+  const wallMiterRad = (15 * Math.PI) / 180;
+  const includeLips = params.bendAngleDeg < 85 && params.flangeLengthMm >= 40;
+  const lipAngleRad = Math.max((5 * Math.PI) / 180, Math.PI * 0.5 - bendAngleRad);
+  const walls: SheetMetalPartSpec['edgeFlanges'][number][] = sides.map((side, idx) => ({
+    id: `wall-${side}`,
+    parentFlangeId: 'base',
+    parentEdgeIndex: idx,
+    lengthMm: params.flangeLengthMm,
+    bendAngleRad,
+    direction: 'up' as const,
+    positionMode: 'material_inside' as const,
+    startMiterAngleRad: wallMiterRad,
+    endMiterAngleRad: wallMiterRad,
+  }));
+  const lips: SheetMetalPartSpec['edgeFlanges'][number][] = includeLips
+    ? sides.map((side) => ({
+        id: `lip-${side}`,
+        parentFlangeId: `wall-${side}`,
+        parentEdgeIndex: 2,
+        lengthMm: 25,
+        bendAngleRad: lipAngleRad,
+        direction: 'down' as const,
+        positionMode: 'material_inside' as const,
+      }))
+    : [];
+  const lipBolts: NonNullable<SheetMetalPartSpec['cutouts']>[number][] = includeLips
+    ? sides.flatMap((side) => [
+        { id: `bolt-${side[0]!}1`, targetFlangeId: `lip-${side}`, shape: { kind: 'circle' as const, center: [35, 13] as Vec2, radiusMm: 3.3 } },
+        { id: `bolt-${side[0]!}2`, targetFlangeId: `lip-${side}`, shape: { kind: 'circle' as const, center: [95, 13] as Vec2, radiusMm: 3.3 } },
+      ])
+    : [];
+
+  return {
+    id: 'mg-1-hopper',
+    name: 'MG-1 4-Wall Hopper',
+    precisionProfile: 'machining',
+    bendRule,
+    basePolygon: [
+      [0, 0],
+      [100, 0],
+      [100, 100],
+      [0, 100],
+    ],
+    edgeFlanges: [...walls, ...lips],
+    cutouts: [
+      {
+        id: 'chute-opening',
+        targetFlangeId: 'base',
+        shape: { kind: 'rect', center: [50, 50], widthMm: 50, heightMm: 50, cornerRadiusMm: 5 },
+      },
+      ...lipBolts,
+    ],
+    cornerRelief: { kind: 'circular', sizeMm: 4.0 },
+  };
+}
+
+function handleBuildSheetMetalPreview(
+  params: SheetMetalPreviewRequestParams,
+): { readonly payload: SheetMetalPreviewPayload; readonly transferables: Transferable[] } {
+  if (kernel === null) {
+    throw new Error('CAD kernel has not been initialized.');
+  }
+  const k = kernel;
+  const spec = buildSheetMetalSpecFromParams(params);
+  const presetInfo = SHEET_METAL_MATERIAL_PRESETS[params.materialPresetId]!;
+  const built = buildSheetMetalPart(k, spec);
+
+  try {
+    const mesh = k.tessellate(built.bentSolidId, {
+      linearDeflection: 0.15,
+      angularDeflection: 0.22,
+    });
+    const bbox = k.getBoundingBox(built.bentSolidId);
+    const dfmWarnings = built.flatPattern.dfmWarnings;
+    const export2d = sheetMetalFlatPatternToExport2D(built.flatPattern, {
+      includeBendTangentLines: true,
+      includeBendCallouts: true,
+    });
+    const svgRes = exportToSvg(export2d, {
+      palette: 'lightburn-default',
+      marginMm: 6,
+      strokeWidthMm: 0.5,
+      includeConstruction: true,
+    });
+
+    // Replace cached sheet-metal handle cleanly (P-13 = 0)
+    disposeActiveSheetMetal();
+    activeSheetMetal = {
+      shapeId: built.bentSolidId,
+      spec,
+      flatPattern: built.flatPattern,
+      boundingBox: bbox,
+    };
+
+    const positions = new Float32Array(mesh.positions);
+    const normals = new Float32Array(mesh.normals);
+    const indices = new Uint32Array(mesh.indices);
+    const materialSource: 'reference-default' | 'shop-measured' =
+      params.kFactorOverride !== undefined && params.kFactorOverride !== null
+        ? 'shop-measured'
+        : presetInfo.source;
+
+    return {
+      payload: {
+        partId: built.flatPattern.partId,
+        partName: built.flatPattern.partName,
+        preset: params.preset,
+        materialPresetId: params.materialPresetId,
+        materialLabel: presetInfo.label,
+        materialSource,
+        thicknessMm: built.flatPattern.thicknessMm,
+        positions,
+        normals,
+        indices,
+        vertexCount: mesh.vertexCount,
+        triangleCount: mesh.triangleCount,
+        boundingBox: bbox,
+        flatPatternSvg: svgRes.content,
+        bendTable: built.flatPattern.bendLines.map((b) => ({
+          bendId: b.bendId,
+          direction: b.direction,
+          angleDeg: Number(((b.bendAngleRad * 180) / Math.PI).toFixed(1)),
+          insideRadiusMm: b.insideRadiusMm,
+          kFactor: b.kFactor,
+          bendAllowanceMm: b.bendAllowanceMm,
+          ossbMm: b.ossbMm,
+          bendDeductionMm: b.bendDeductionMm,
+        })),
+        totalFlatLengthXMm: built.flatPattern.totalFlatLengthXMm,
+        totalFlatWidthYMm: built.flatPattern.totalFlatWidthYMm,
+        areaMm2: built.flatPattern.flatAreaMm2,
+        holeCount: built.flatPattern.holeContours.length,
+        dfmWarnings,
+      },
+      transferables: [positions.buffer, normals.buffer, indices.buffer],
+    };
+  } catch (error) {
+    k.releaseShape(built.bentSolidId);
+    throw error;
+  }
+}
+
+function handleExportSheetMetalFlat(
+  format: 'svg' | 'dxf',
+  includeBendTangents = true,
+  includeBendCallouts = true,
+): SheetMetalFlatExportPayload {
+  if (activeSheetMetal === null) {
+    throw new Error('Build a sheet-metal part before exporting its flat pattern.');
+  }
+  const doc = sheetMetalFlatPatternToExport2D(activeSheetMetal.flatPattern, {
+    includeBendTangentLines: includeBendTangents,
+    includeBendCallouts,
+  });
+  const res =
+    format === 'svg'
+      ? exportToSvg(doc, {
+          palette: 'lightburn-default',
+          marginMm: 6,
+          strokeWidthMm: 0.4,
+          includeConstruction: true,
+        })
+      : exportToDxf(doc, {
+          version: 'AC1015',
+          splineMode: 'native',
+          outputUnits: 'mm',
+        });
+  const slug = activeSheetMetal.flatPattern.partId.replace(/[^a-zA-Z0-9._-]+/g, '-');
+  return {
+    filename: `${slug}-flat.${format}`,
+    mimeType: format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'application/dxf;charset=utf-8',
+    payloadText: res.content,
+    bytes: res.content.length,
+  };
+}
+
+function harvestDocumentDroHoles(
+  evaluation: DocumentEvaluation,
+  bbox: BoundingBox,
+): DroHoleInput[] {
+  const heightMm = Math.max(1, bbox.max[2] - bbox.min[2]);
+  const droHoles: DroHoleInput[] = [];
+  for (const f of evaluation.features) {
+    if (f.kind !== 'hole' || f.suppressed || f.suppressedByDependency || f.rolledBack) continue;
+    const hp = f.params;
+    const origin: Vec3 =
+      hp.placement.kind === 'explicit3D'
+        ? hp.placement.origin
+        : [hp.placement.center2D[0], hp.placement.center2D[1], bbox.max[2]];
+    const axis: Vec3 = hp.placement.kind === 'explicit3D' ? hp.placement.axis : [0, 0, -1];
+    const resolvedDepth = hp.through === true ? heightMm : (hp.depth ?? heightMm);
+    const meta = extractHoleDroMetadata(
+      {
+        kind: hp.holeKind,
+        origin,
+        axis,
+        diameterMm: hp.diameter,
+        depthMm: resolvedDepth,
+        through: hp.through === true,
+        ...(hp.counterbore !== undefined ? { counterbore: hp.counterbore } : {}),
+        ...(hp.countersink !== undefined ? { countersink: hp.countersink } : {}),
+        ...(hp.threadSpec !== undefined ? { threadSpec: hp.threadSpec } : {}),
+        ...(hp.xcafFaceName !== undefined ? { xcafFaceName: hp.xcafFaceName } : {}),
+        ...(hp.notes !== undefined ? { notes: hp.notes } : {}),
+      },
+      f.name,
+      resolvedDepth,
+    );
+    droHoles.push({
+      holeId: meta.holeId,
+      worldPositionMm: meta.worldPositionMm,
+      diameterMm: meta.diameterMm,
+      depthMm: meta.depthMm,
+      through: meta.through,
+      callout: meta.callout,
+      ...(meta.xcafFaceName !== undefined ? { xcafFaceName: meta.xcafFaceName } : {}),
+      ...(meta.notes !== undefined ? { notes: meta.notes } : {}),
+    });
+  }
+  return droHoles;
+}
+
+function withHlrTargetShape<T>(
+  source: HlrPreviewRequestParams['source'],
+  fn: (target: {
+    readonly kernel: BRepKernel;
+    readonly shapeId: ShapeId;
+    readonly title: string;
+    readonly bbox: BoundingBox;
+    readonly droHoles: readonly DroHoleInput[];
+  }) => T,
+): T {
+  if (kernel === null) {
+    throw new Error('CAD kernel has not been initialized.');
+  }
+  const k = kernel;
+  if (source === 'active-sheet-metal') {
+    if (activeSheetMetal === null) {
+      throw new Error(
+        'No active sheet-metal part built. Build a sheet-metal part first or select Active Document Solid.',
+      );
+    }
+    const droHoles: DroHoleInput[] = activeSheetMetal.flatPattern.holeContours
+      .filter((h): h is Extract<typeof h, { readonly kind: 'circle' }> => h.kind === 'circle')
+      .map((h) => ({
+        holeId: h.id,
+        worldPositionMm: [h.center[0], h.center[1]] as const,
+        diameterMm: h.radiusMm * 2,
+        depthMm: activeSheetMetal!.spec.bendRule.thicknessMm,
+        through: true,
+        callout: `Ø${(h.radiusMm * 2).toFixed(2)} mm THRU`,
+      }));
+    return fn({
+      kernel: k,
+      shapeId: activeSheetMetal.shapeId,
+      title: activeSheetMetal.flatPattern.partName,
+      bbox: activeSheetMetal.boundingBox,
+      droHoles,
+    });
+  }
+
+  const activeSession = requireSession();
+  const evaluation = activeSession.evaluate();
+  const visibleSolids = evaluation.features.filter(
+    (f) => f.mesh !== null && f.visible && !f.suppressed && !f.suppressedByDependency && !f.rolledBack,
+  );
+  const chosen = visibleSolids[visibleSolids.length - 1];
+  if (chosen === undefined) {
+    throw new Error('No visible solid body is available for HLR projection.');
+  }
+
+  const bbox = chosen.boundingBox ?? evaluation.boundingBox ?? { min: [0, 0, 0], max: [20, 30, 40] };
+  const droHoles = harvestDocumentDroHoles(evaluation, bbox);
+
+  const stepText = activeSession.exportStep({ featureId: chosen.id, schema: 'AP214' });
+  const tempShapeId = k.importStep(stepText);
+  try {
+    return fn({
+      kernel: k,
+      shapeId: tempShapeId,
+      title: chosen.name,
+      bbox: k.getBoundingBox(tempShapeId),
+      droHoles,
+    });
+  } finally {
+    k.releaseShape(tempShapeId);
+  }
+}
+
+function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPayload {
+  if (params.views.length === 0) {
+    throw new RangeError('Select at least one orthographic or isometric view before generating HLR.');
+  }
+  return withHlrTargetShape(params.source, ({ kernel: k, shapeId, title }) => {
+    const hlr = generateMultiViewHlrDrawing(k, shapeId, {
+      title,
+      precisionProfile: 'machining',
+      projectionConvention: params.convention,
+      views: params.views,
+      includeHiddenLines: params.includeHiddenLines,
+      viewSpacingMm: 18,
+      includeViewLabels: true,
+    });
+    const svgRes = exportToSvg(hlr.document, {
+      palette: 'lightburn-default',
+      marginMm: 8,
+      strokeWidthMm: 0.45,
+      includeConstruction: true,
+    });
+    const b = hlr.document.bounds;
+    let totalVisibleEdges = 0;
+    let totalHiddenEdges = 0;
+    const views = hlr.views.map((v) => {
+      totalVisibleEdges += v.visibleEdgeCount;
+      totalHiddenEdges += v.hiddenEdgeCount;
+      return {
+        view: v.view,
+        visibleEdgeCount: v.visibleEdgeCount,
+        hiddenEdgeCount: v.hiddenEdgeCount,
+        deduplicatedHiddenCount: v.deduplicatedHiddenCount,
+      };
+    });
+    return {
+      title,
+      source: params.source,
+      convention: params.convention,
+      includeHiddenLines: params.includeHiddenLines,
+      svgPreview: svgRes.content,
+      views,
+      bounds2D: {
+        widthMm: Math.max(0, b.max[0] - b.min[0]),
+        heightMm: Math.max(0, b.max[1] - b.min[1]),
+      },
+      totalVisibleEdges,
+      totalHiddenEdges,
+    };
+  });
+}
+
+function handleExportHlrOrSetupPackage(
+  format: HlrPackageExportFormat,
+  params: HlrPreviewRequestParams,
+): HlrPackageExportPayload {
+  if (params.views.length === 0) {
+    throw new RangeError('Select at least one orthographic or isometric view before exporting HLR.');
+  }
+  return withHlrTargetShape(params.source, ({ kernel: k, shapeId, title, bbox, droHoles }) => {
+    const slug = title.replace(/[^a-zA-Z0-9._-]+/g, '-').toLowerCase() || 'part';
+    const hlr = generateMultiViewHlrDrawing(k, shapeId, {
+      title,
+      precisionProfile: 'machining',
+      projectionConvention: params.convention,
+      views: params.views,
+      includeHiddenLines: params.includeHiddenLines,
+      viewSpacingMm: 18,
+      includeViewLabels: true,
+    });
+
+    if (format === 'hlr-svg') {
+      const svg = exportToSvg(hlr.document, {
+        palette: 'lightburn-default',
+        marginMm: 8,
+        strokeWidthMm: 0.35,
+        includeConstruction: true,
+      });
+      return {
+        filename: `${slug}-hlr-${params.convention}.svg`,
+        mimeType: 'image/svg+xml;charset=utf-8',
+        payloadText: svg.content,
+        bytes: svg.content.length,
+        summary: `HLR SVG (${params.convention}, ${String(hlr.views.length)} views, ${String(svg.content.length)} B)`,
+      };
+    }
+
+    if (format === 'hlr-dxf') {
+      const dxf = exportToDxf(hlr.document, {
+        version: 'AC1015',
+        splineMode: 'native',
+        outputUnits: 'mm',
+      });
+      return {
+        filename: `${slug}-hlr-${params.convention}.dxf`,
+        mimeType: 'application/dxf;charset=utf-8',
+        payloadText: dxf.content,
+        bytes: dxf.content.length,
+        summary: `HLR DXF AC1015 (${params.convention}, ${String(hlr.views.length)} views, ${String(dxf.content.length)} B)`,
+      };
+    }
+
+    // Lean worker-composed Bridgeport DRO Setup Package (avoids redundant cax-if-postprocessor pull-in, saving ~3.1 KB Br11!)
+    const stepAp242 = k.exportStep(shapeId, { schema: 'AP242' });
+    const hlrSvg = exportToSvg(hlr.document, {
+      palette: 'lightburn-default',
+      marginMm: 8,
+      strokeWidthMm: 0.35,
+      includeConstruction: true,
+    });
+    const hlrDxf = exportToDxf(hlr.document, {
+      version: 'AC1015',
+      splineMode: 'native',
+      outputUnits: 'mm',
+    });
+
+    const widthMm = Math.max(1, bbox.max[0] - bbox.min[0]);
+    const depthMm = Math.max(1, bbox.max[1] - bbox.min[1]);
+    const heightMm = Math.max(1, bbox.max[2] - bbox.min[2]);
+    const datumOriginMm: Vec3 = [bbox.min[0], bbox.min[1], bbox.max[2]];
+    const sheet = createManufacturingSetupSheet({
+      documentTitle: title,
+      partName: title,
+      xcafBodyName: title,
+      precisionProfileId: 'machining',
+      machineMode: 'manual-knee-mill-dro',
+      rawStock: {
+        materialGrade: params.source === 'active-sheet-metal' ? 'Sheet Metal Blank' : '6061-T6 Aluminum',
+        stockForm: params.source === 'active-sheet-metal' ? 'plate' : 'billet',
+        widthMm: Number((widthMm + 4).toFixed(2)),
+        depthMm: Number((depthMm + 4).toFixed(2)),
+        heightMm: Number((heightMm + 2).toFixed(2)),
+        stockAllowanceMm: 2.0,
+      },
+      datum: {
+        wcsCode: 'MANUAL-DRO-ZERO',
+        originMm: datumOriginMm,
+        description: 'Top-Left-Front stock corner edge-finder DRO zero',
+        xcafDatumFaceNames: [`${title}_Top_Z`],
+      },
+      manualDro: {
+        datumOriginMm,
+        datumDescription: 'Top-Left-Front stock corner edge-finder DRO zero',
+        holes: droHoles,
+      },
+      notes: [
+        `Orthographic HLR drawing: ${params.convention}, ${String(hlr.views.length)} view(s) (${params.views.join(', ')})`,
+        `STEP AP242 B-Rep attached (${String(stepAp242.length)} B); manual knee-mill DRO zero (0 G-code tokens).`,
+      ],
+    });
+    const setupSheetMarkdown = renderSetupSheetMarkdown(sheet);
+    const setupSheetJson = serializeSetupSheetJson(sheet);
+
+    const bundle = JSON.stringify(
+      {
+        schemaVersion: 1,
+        packageKind: 'bridgeport-dro-machining-setup-package',
+        title,
+        source: params.source,
+        machineMode: 'manual-knee-mill-dro',
+        wcsCode: 'MANUAL-DRO-ZERO',
+        convention: params.convention,
+        views: hlr.views.map((v) => ({
+          view: v.view,
+          visibleEdgeCount: v.visibleEdgeCount,
+          hiddenEdgeCount: v.hiddenEdgeCount,
+        })),
+        droHoleCount: droHoles.length,
+        setupSheet: JSON.parse(setupSheetJson) as unknown,
+        setupSheetMarkdown,
+        artifacts: {
+          stepAp242Filename: `${slug}-ap242.step`,
+          stepAp242Bytes: stepAp242.length,
+          hlrSvgFilename: `${slug}-hlr-${params.convention}.svg`,
+          hlrSvgBytes: hlrSvg.content.length,
+          hlrDxfFilename: `${slug}-hlr-${params.convention}.dxf`,
+          hlrDxfBytes: hlrDxf.content.length,
+        },
+        stepAp242,
+        hlrSvg: hlrSvg.content,
+        hlrDxf: hlrDxf.content,
+      },
+      null,
+      2,
+    );
+
+    return {
+      filename: `${slug}-bridgeport-dro-package.json`,
+      mimeType: 'application/json;charset=utf-8',
+      payloadText: bundle,
+      bytes: bundle.length,
+      summary: `Bridgeport DRO Package (MANUAL-DRO-ZERO, ${String(droHoles.length)} holes, AP242 + HLR SVG/DXF, 0 G-code)`,
+    };
+  });
+}
+
 function handleExportTier13D(
   params: Tier1Export3DRequestParams,
 ): { readonly payload: Tier1Export3DResultPayload; readonly transferables: Transferable[] } {
@@ -2574,43 +3526,7 @@ function handleExportTier13D(
       const isCasting = machineMode === 'casting-pattern';
 
       // Auto-harvest active non-suppressed Hole features via extractHoleDroMetadata() (OR-04)
-      const droHoles: DroHoleInput[] = [];
-      for (const f of evaluation.features) {
-        if (f.kind !== 'hole' || f.suppressed || f.suppressedByDependency || f.rolledBack) {
-          continue;
-        }
-        const hp = f.params;
-        const origin: Vec3 =
-          hp.placement.kind === 'explicit3D'
-            ? hp.placement.origin
-            : [hp.placement.center2D[0], hp.placement.center2D[1], bbox.max[2]];
-        const axis: Vec3 = hp.placement.kind === 'explicit3D' ? hp.placement.axis : [0, 0, -1];
-        const resolvedDepth = hp.through === true ? heightMm : (hp.depth ?? heightMm);
-        const holeSpec: HoleFeatureSpec = {
-          kind: hp.holeKind,
-          origin,
-          axis,
-          diameterMm: hp.diameter,
-          depthMm: resolvedDepth,
-          through: hp.through === true,
-          ...(hp.counterbore !== undefined ? { counterbore: hp.counterbore } : {}),
-          ...(hp.countersink !== undefined ? { countersink: hp.countersink } : {}),
-          ...(hp.threadSpec !== undefined ? { threadSpec: hp.threadSpec } : {}),
-          ...(hp.xcafFaceName !== undefined ? { xcafFaceName: hp.xcafFaceName } : {}),
-          ...(hp.notes !== undefined ? { notes: hp.notes } : {}),
-        };
-        const meta = extractHoleDroMetadata(holeSpec, f.name, resolvedDepth);
-        droHoles.push({
-          holeId: meta.holeId,
-          worldPositionMm: meta.worldPositionMm,
-          diameterMm: meta.diameterMm,
-          depthMm: meta.depthMm,
-          through: meta.through,
-          callout: meta.callout,
-          ...(meta.xcafFaceName !== undefined ? { xcafFaceName: meta.xcafFaceName } : {}),
-          ...(meta.notes !== undefined ? { notes: meta.notes } : {}),
-        });
-      }
+      const droHoles = harvestDocumentDroHoles(evaluation, bbox);
 
       const warnings: string[] = [];
       if (isDro && droHoles.length === 0) {
@@ -2694,6 +3610,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
     switch (request.type) {
       case 'INIT': {
         disposeActiveAssembly();
+        disposeActiveSheetMetal();
         if (session !== null) {
           session.dispose(false);
           session = null;
@@ -3012,8 +3929,104 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
 
+      case 'SOLVE_ASSEMBLY_MATES': {
+        const { result, scene, transferables } = handleSolveAssemblyMates(
+          request.mates,
+          request.applySolvedPoses,
+        );
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'ASSEMBLY_MATES_SOLVED',
+          result,
+          scene,
+        };
+        workerScope.postMessage(response, transferables);
+        return;
+      }
+
+      case 'RUN_ASSEMBLY_INTERFERENCE': {
+        const result = handleRunAssemblyInterference(
+          request.clearanceLimitMm,
+          request.includeClearPairs,
+          request.seedDemoClash,
+        );
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'ASSEMBLY_INTERFERENCE_RESULT',
+          result,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'BUILD_SHEET_METAL_PREVIEW': {
+        const { payload, transferables } = handleBuildSheetMetalPreview(request.params);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'SHEET_METAL_PREVIEW_BUILT',
+          result: payload,
+        };
+        workerScope.postMessage(response, transferables);
+        return;
+      }
+
+      case 'CLEAR_SHEET_METAL_PREVIEW': {
+        disposeActiveSheetMetal();
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'SHEET_METAL_PREVIEW_CLEARED',
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'EXPORT_SHEET_METAL_FLAT': {
+        const result = handleExportSheetMetalFlat(
+          request.format,
+          request.includeBendTangents,
+          request.includeBendCallouts,
+        );
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'SHEET_METAL_FLAT_EXPORTED',
+          result,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'GENERATE_HLR_PREVIEW': {
+        const result = handleGenerateHlrPreview(request.params);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'HLR_PREVIEW_GENERATED',
+          result,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'EXPORT_HLR_OR_SETUP_PACKAGE': {
+        const result = handleExportHlrOrSetupPackage(request.format, request.params);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'HLR_PACKAGE_EXPORTED',
+          result,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
       case 'DISPOSE': {
         disposeActiveAssembly();
+        disposeActiveSheetMetal();
         if (session !== null) {
           session.dispose(true);
           session = null;
