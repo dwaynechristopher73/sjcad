@@ -125,19 +125,29 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const withIso = (res) => {
+    if (!res || res.status === 0) return res;
+    const h = new Headers(res.headers);
+    h.set('Cross-Origin-Opener-Policy', 'same-origin');
+    h.set('Cross-Origin-Embedder-Policy', 'require-corp');
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+  };
+
   if (request.mode === 'navigate') {
     event.respondWith(
       caches.match('/index.html').then((cached) => {
         if (cached) {
-          return cached;
+          return withIso(cached);
         }
-        return fetch(request).catch(async () => {
-          const fallback = await caches.match('/index.html');
-          if (fallback) {
-            return fallback;
-          }
-          throw new Error('Offline and /index.html not cached');
-        });
+        return fetch(request)
+          .then(withIso)
+          .catch(async () => {
+            const fallback = await caches.match('/index.html');
+            if (fallback) {
+              return withIso(fallback);
+            }
+            throw new Error('Offline and /index.html not cached');
+          });
       }),
     );
     return;
@@ -145,7 +155,7 @@ self.addEventListener('fetch', (event) => {
 
   if (PRECACHE_SET.has(url.pathname)) {
     event.respondWith(
-      caches.match(url.pathname).then((cached) => cached ?? fetch(request)),
+      caches.match(url.pathname).then((cached) => (cached ? withIso(cached) : fetch(request).then(withIso))),
     );
   }
 });

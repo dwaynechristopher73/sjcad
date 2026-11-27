@@ -1,0 +1,71 @@
+name: Build Custom occt-wasm
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create/update immutable GitHub Release asset with tarball + SHA256SUMS"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-occt-wasm:
+    runs-on: ubuntu-latest
+    container:
+      image: emscripten/emsdk:5.0.3
+    steps:
+      - name: Checkout SJ Cad
+        uses: actions/checkout@v4
+
+      - name: Install build prerequisites (cmake, ninja, curl, python3, openssl, gh)
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends cmake ninja-build curl python3 openssl ca-certificates git
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Compute OCCT cache key
+        id: cache-key
+        run: |
+          OCCT_HASH="$(cat wasm/upstream.json wasm/patches/occt/*.patch | sha256sum | awk '{print $1}')"
+          echo "occt_hash=${OCCT_HASH}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache OCCT V8.0.2 static libraries
+        uses: actions/cache@v4
+        with:
+          path: .wasm-toolchain/build/occt
+          key: occt-v802-pthread-oz-${{ steps.cache-key.outputs.occt_hash }}
+
+      - name: Build custom occt-wasm and enforce Brotli <= 4.800 MB
+        env:
+          SJCAD_WASM_OUT_DIR: ${{ github.workspace }}/wasm-release-out
+        run: |
+          chmod +x wasm/scripts/build-local.sh
+          ./wasm/scripts/build-local.sh
+
+      - name: Upload tarball and SHA256SUMS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: occt-wasm-sjcad
+          path: |
+            wasm-release-out/*.tgz
+            wasm-release-out/SHA256SUMS
+
+      - name: Publish immutable GitHub Release (opt-in)
+        if: ${{ inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.OCCT_WASM_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          REPO="$(python3 -c "import json; m=json.load(open('wasm/upstream.json')); print(m.get('releaseRepo', 'dwaynechristopher73/sjcad-occt-wasm'))")"
+          TAG="$(python3 -c "import json; print(json.load(open('wasm/upstream.json'))['releaseTag'])")"
+          TARBALL="$(python3 -c "import json; print(json.load(open('wasm/upstream.json'))['tarballFilename'])")"
+          curl -fsSL https://github.com/cli/cli/releases/download/v2.67.0/gh_2.67.0_linux_amd64.tar.gz \
+            | tar -xz --strip-components=1 -C /usr/local
+          gh release create "$TAG" \
+            --repo "$REPO" \
+            "wasm-release-out/$TARBALL" \
+            "wasm-release-out/SHA256SUMS" \
+            --title "SJ Cad Custom occt-wasm ($TAG)" \
+            --notes "Immutable custom occt-wasm build from wasm/upstream.json and wasm/patches/** (ADR 014)."
