@@ -6,6 +6,7 @@ import type {
   EvaluatedFeature,
   FeatureId,
   PatternMode,
+  SweepGuideContactKind,
   SweepModeKind,
   SweepSpineRef,
   SweepTransitionKind,
@@ -476,6 +477,10 @@ interface SweepControls {
   readonly operationSelect: HTMLSelectElement;
   readonly targetField: HTMLLabelElement;
   readonly targetSelect: HTMLSelectElement;
+  readonly auxSpineSelect: HTMLSelectElement;
+  readonly guideContactSelect: HTMLSelectElement;
+  readonly curvilinearCheckbox: HTMLInputElement;
+  readonly twistInput: HTMLInputElement;
 }
 
 export class ConstructPropertyManagerController {
@@ -1779,6 +1784,35 @@ export class ConstructPropertyManagerController {
       update((c) => ({ ...c, targetFeatureIds: val.length > 0 ? [val] : [] })),
     );
 
+    const auxSpineRow = buildSelectRow('Aux Guide', 'pm-sweep-aux-sketch', (val) =>
+      update((c) => ({ ...c, auxSpineSketchFeatureId: val })),
+    );
+    const guideContactRow = buildSelectRow('Guide Contact', 'pm-sweep-guide-contact', (val) =>
+      update((c) => ({ ...c, guideContact: val as SweepGuideContactKind })),
+    );
+    const curvilinearRow = buildCheckboxRow(
+      'Curvilinear Equivalence',
+      draft.curvilinearEquivalence === true,
+      'pm-sweep-curvilinear',
+      (checked) => update((c) => ({ ...c, curvilinearEquivalence: checked })),
+    );
+    const twistRow = buildInputRow(
+      'Twist Angle',
+      draft.twistAngleDeg ?? '0',
+      'pm-sweep-twist-deg',
+      (v) => update((c) => ({ ...c, twistAngleDeg: v })),
+      '°',
+    );
+    const sweepAdvancedDetails = createEl(
+      'details',
+      { className: 'pm-details', testId: 'pm-sweep-advanced' },
+      createEl('summary', { className: 'pm-details-summary', text: 'Guide Curve & Twist' }),
+      auxSpineRow.row,
+      guideContactRow.row,
+      curvilinearRow.row,
+      twistRow.row,
+    );
+
     const optionsGroup = createEl(
       'fieldset',
       { className: 'pm-group' },
@@ -1791,6 +1825,7 @@ export class ConstructPropertyManagerController {
       lawEndRow.row,
       opRow.row,
       targetRow.row,
+      sweepAdvancedDetails,
     );
 
     this.#host.container.append(
@@ -1819,6 +1854,10 @@ export class ConstructPropertyManagerController {
       operationSelect: opRow.select,
       targetField: targetRow.row,
       targetSelect: targetRow.select,
+      auxSpineSelect: auxSpineRow.select,
+      guideContactSelect: guideContactRow.select,
+      curvilinearCheckbox: curvilinearRow.input,
+      twistInput: twistRow.input,
     };
   }
 
@@ -1888,6 +1927,7 @@ export class ConstructPropertyManagerController {
         { value: 'frenet', label: 'Frenet' },
         { value: 'fixedUp', label: 'Fixed Up Vector' },
         { value: 'parallel', label: 'Parallel (Constant)' },
+        { value: 'auxiliary', label: 'Auxiliary Guide Spine' },
       ],
       draft.mode,
     );
@@ -1895,6 +1935,23 @@ export class ConstructPropertyManagerController {
     syncInput(c.upVec.x, draft.upX);
     syncInput(c.upVec.y, draft.upY);
     syncInput(c.upVec.z, draft.upZ);
+
+    populateSelect(
+      c.auxSpineSelect,
+      [{ value: '', label: 'None' }, ...sketchOpts],
+      draft.auxSpineSketchFeatureId ?? '',
+    );
+    populateSelect(
+      c.guideContactSelect,
+      [
+        { value: 'none', label: 'None' },
+        { value: 'keepContact', label: 'Keep Contact' },
+        { value: 'keepContactKeepNormal', label: 'Keep Contact & Normal' },
+      ],
+      draft.guideContact ?? 'none',
+    );
+    c.curvilinearCheckbox.checked = draft.curvilinearEquivalence === true;
+    syncInput(c.twistInput, draft.twistAngleDeg ?? '0');
 
     populateSelect(
       c.transitionSelect,

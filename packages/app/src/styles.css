@@ -3223,3 +3223,158 @@ select:focus-visible {
 .studio-m44-panel[hidden] {
   display: none;
 }
+
+/* ==================== W5-UI: ASSEMBLY, SHOP-READINESS, SPLINE & PM DETAILS ==================== */
+.ribbon-panel-sketch-hidden-scroll {
+  position: relative;
+  scrollbar-width: none;
+}
+.ribbon-panel-sketch-hidden-scroll::-webkit-scrollbar {
+  display: none;
+}
+.ribbon-group-sketch-overflow {
+  margin-left: 340px;
+}
+.ribbon-group-inspect-overflow {
+  position: absolute;
+  left: 1320px;
+  top: 4px;
+  bottom: 4px;
+}
+.studio-inline-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sketch-g2-btn {
+  width: 30px;
+  font-weight: 700;
+}
+.sketch-spline-control-poly {
+  stroke: rgba(148, 163, 184, 0.72);
+  stroke-width: 1.25;
+  pointer-events: none;
+}
+.pm-details {
+  margin-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 6px;
+}
+.pm-details-summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent-strong);
+  user-select: none;
+  margin-bottom: 4px;
+}
+.studio-shop-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+.studio-shop-panel[hidden],
+.studio-shop-panel [hidden] {
+  display: none;
+}
+.studio-badge-warn {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+  font-size: 10.5px;
+  padding: 4px 6px;
+  border-radius: 4px;
+}
+.asm-panel {
+  width: 428px;
+}
+.asm-panel .studio-drawer-body {
+  gap: 6px;
+  padding: 8px;
+}
+.asm-panel .studio-section {
+  padding: 6px 8px;
+  gap: 4px;
+}
+.asm-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 116px;
+  overflow-y: auto;
+}
+.asm-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.asm-tree-row.selected {
+  background: rgba(251, 191, 36, 0.18);
+  outline: 1px solid rgba(251, 191, 36, 0.5);
+}
+.asm-tree-row.suppressed {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+.asm-node-label {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11px;
+  text-align: left;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.asm-swatch {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.asm-mini-btn {
+  appearance: none;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  border-radius: 3px;
+  width: 20px;
+  height: 18px;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.asm-mini-btn.active {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.45);
+}
+.asm-mini-btn.warn {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.5);
+}
+.asm-bom-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10px;
+}
+.asm-bom-table th,
+.asm-bom-table td {
+  text-align: left;
+  padding: 2px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.asm-bom-table th {
+  color: var(--text-secondary);
+  font-weight: 600;
+}

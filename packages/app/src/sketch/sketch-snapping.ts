@@ -1,7 +1,7 @@
 import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
 import type {
   DisplayUnit,
-  ExtendedSketchEntity,
+  M4SketchEntity,
   SketchArcEntity,
   SketchCircleEntity,
   SketchEntityId,
@@ -39,7 +39,7 @@ export interface AdaptiveGridSpacing {
 }
 
 export interface SnapResolveOptions {
-  readonly entities: readonly ExtendedSketchEntity[];
+  readonly entities: readonly M4SketchEntity[];
   readonly mmPerPx: number;
   readonly displayUnit: DisplayUnit;
   readonly suppressSnap: boolean;

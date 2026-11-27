@@ -5,11 +5,11 @@ import type {
   DocumentEvaluation,
   DocumentMigrationErrorCode,
   EdgeDescriptor,
-  ExtendedSketchConstraint,
-  ExtendedSketchEntity,
   FaceDescriptor,
   FeatureId,
   FeatureInput,
+  M4SketchConstraint,
+  M4SketchEntity,
   ParameterDimensionKind,
   ParameterErrorCode,
   ParameterUnit,
@@ -38,6 +38,7 @@ import type {
   WatchStrapStyleKind,
 } from '@sjcad/leather';
 import type {
+  CastingShrinkPresetId,
   ClickerDieBatchReport,
   ClickerDieReport,
   ClickerPressSpec,
@@ -45,6 +46,7 @@ import type {
   DxfVersion,
   KerfPreset,
   LaserPalettePreset,
+  ResinPrinterPresetId,
 } from '@sjcad/interchange';
 import type {
   CurvatureMetricChannel,
@@ -300,9 +302,71 @@ export interface InstancedPreviewResultPayload {
   readonly totalTriangles: number;
 }
 
+export type AssemblyPresetId = 'voron-3level-mini' | 'gearbox-subassembly';
+
+export interface AssemblyTreeNodePayload {
+  readonly pathKey: string;
+  readonly instanceId: string;
+  readonly parentAssemblyId: string;
+  readonly name: string;
+  readonly targetKind: 'part' | 'subassembly';
+  readonly targetId: string;
+  readonly materialName?: string | undefined;
+  readonly colorHex?: string | undefined;
+  readonly visible: boolean;
+  readonly suppressed: boolean;
+  readonly grounded: boolean;
+  readonly children: readonly AssemblyTreeNodePayload[];
+}
+
+export interface AssemblyBomRowPayload {
+  readonly partDefinitionId: string;
+  readonly partNumber: string;
+  readonly name: string;
+  readonly materialName: string;
+  readonly quantity: number;
+  readonly unitMassGrams: number;
+  readonly totalMassGrams: number;
+}
+
+export interface AssemblyMassSummaryPayload {
+  readonly totalMassGrams: number;
+  readonly volumeMm3: number;
+  readonly surfaceAreaMm2: number;
+  readonly centerOfMassMm: Vec3;
+  readonly inertiaDiagonalGmm2: Vec3;
+  readonly activeInstanceCount: number;
+  readonly uniquePartCount: number;
+}
+
+export interface AssemblyScenePayload {
+  readonly presetId: AssemblyPresetId;
+  readonly assemblyId: string;
+  readonly assemblyName: string;
+  readonly tree: readonly AssemblyTreeNodePayload[];
+  readonly bom: readonly AssemblyBomRowPayload[];
+  readonly mass: AssemblyMassSummaryPayload;
+  readonly prototypes: readonly InstancedPreviewPrototypePayload[];
+  readonly totalInstances: number;
+  readonly totalTriangles: number;
+}
+
+export interface AssemblyStepExportPayload {
+  readonly filename: string;
+  readonly stepText: string;
+  readonly bytes: number;
+  readonly leafCount: number;
+  readonly schema: StepSchema;
+}
+
 export interface Tier1Export3DRequestParams {
   readonly format: Tier1Export3DFormat;
   readonly featureId?: FeatureId | undefined;
+  readonly shrinkPresetId?: CastingShrinkPresetId | undefined;
+  readonly customShrinkLCadMm?: number | undefined;
+  readonly customShrinkLMetalMm?: number | undefined;
+  readonly resinChordPresetId?: ResinPrinterPresetId | undefined;
+  readonly machineMode?: 'manual-knee-mill-dro' | 'cnc-mill' | 'casting-pattern' | undefined;
 }
 
 export interface Tier1Export3DResultPayload {
@@ -315,6 +379,10 @@ export interface Tier1Export3DResultPayload {
   readonly summary: string;
   readonly watertight?: boolean | undefined;
   readonly triangleCount?: number | undefined;
+  readonly shrinkSummary?: string | undefined;
+  readonly machineMode?: 'manual-knee-mill-dro' | 'cnc-mill' | 'casting-pattern' | undefined;
+  readonly droHoleCount?: number | undefined;
+  readonly warnings?: readonly string[] | undefined;
 }
 
 export type WorkerRequest =
@@ -372,8 +440,8 @@ export type WorkerRequest =
   | {
       readonly id: number;
       readonly type: 'SOLVE_SKETCH_PREVIEW';
-      readonly entities: readonly ExtendedSketchEntity[];
-      readonly constraints: readonly ExtendedSketchConstraint[];
+      readonly entities: readonly M4SketchEntity[];
+      readonly constraints: readonly M4SketchConstraint[];
       readonly precisionProfile: PrecisionProfileId;
       readonly dragTarget?: SketchDragTarget | undefined;
       readonly extractProfiles?: boolean | undefined;
@@ -431,6 +499,28 @@ export type WorkerRequest =
       readonly id: number;
       readonly type: 'BUILD_INSTANCED_PREVIEW';
       readonly instanceCount?: number | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'LOAD_ASSEMBLY_PRESET';
+      readonly presetId?: AssemblyPresetId | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'UPDATE_ASSEMBLY_INSTANCE';
+      readonly parentAssemblyId: string;
+      readonly instanceId: string;
+      readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'EXPORT_ASSEMBLY_STEP';
+      readonly schema?: StepSchema | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'CLEAR_ASSEMBLY';
     }
   | {
       readonly id: number;
@@ -501,7 +591,7 @@ export type WorkerSuccessResponse =
       readonly id: number;
       readonly ok: true;
       readonly type: 'SKETCH_SOLVED';
-      readonly solveResult: SketchSolveResult<ExtendedSketchEntity>;
+      readonly solveResult: SketchSolveResult<M4SketchEntity>;
       readonly profiles: readonly SketchProfileRegion[] | null;
       readonly durationMs: number;
     }
@@ -580,6 +670,23 @@ export type WorkerSuccessResponse =
       readonly ok: true;
       readonly type: 'INSTANCED_PREVIEW_BUILT';
       readonly result: InstancedPreviewResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'ASSEMBLY_UPDATED';
+      readonly result: AssemblyScenePayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'ASSEMBLY_STEP_EXPORTED';
+      readonly result: AssemblyStepExportPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'ASSEMBLY_CLEARED';
     }
   | {
       readonly id: number;

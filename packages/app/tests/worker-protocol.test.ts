@@ -127,6 +127,14 @@ function describeRequestType(req: WorkerRequest): string {
       return `RUN_SURFACE_ANALYSIS:${req.params.mode}`;
     case 'BUILD_INSTANCED_PREVIEW':
       return `BUILD_INSTANCED_PREVIEW:${String(req.instanceCount ?? 500)}`;
+    case 'LOAD_ASSEMBLY_PRESET':
+      return `LOAD_ASSEMBLY_PRESET:${req.presetId}`;
+    case 'UPDATE_ASSEMBLY_INSTANCE':
+      return `UPDATE_ASSEMBLY_INSTANCE:${req.parentAssemblyId}:${req.instanceId}`;
+    case 'EXPORT_ASSEMBLY_STEP':
+      return `EXPORT_ASSEMBLY_STEP:${req.schema ?? 'AP242'}`;
+    case 'CLEAR_ASSEMBLY':
+      return 'CLEAR_ASSEMBLY';
     case 'DISPOSE':
       return 'DISPOSE';
   }
@@ -170,6 +178,12 @@ function describeSuccessResponse(res: WorkerSuccessResponse): string {
       return `SURFACE_ANALYSIS_RESULT:${res.result.mode}`;
     case 'INSTANCED_PREVIEW_BUILT':
       return `INSTANCED_PREVIEW_BUILT:${String(res.result.totalInstances)}`;
+    case 'ASSEMBLY_UPDATED':
+      return `ASSEMBLY_UPDATED:${res.result.presetId}:${String(res.result.totalInstances)}`;
+    case 'ASSEMBLY_STEP_EXPORTED':
+      return `ASSEMBLY_STEP_EXPORTED:${res.result.schema}:${String(res.result.bytes)}`;
+    case 'ASSEMBLY_CLEARED':
+      return 'ASSEMBLY_CLEARED';
     case 'DISPOSED':
       return 'DISPOSED';
   }

@@ -15,6 +15,7 @@ import {
   DocumentMigrationError,
   DocumentSession,
   evaluateParameterTable,
+  extractHoleDroMetadata,
   extractSketchProfiles,
   getPrecisionProfile,
   getValidFeatureReorderRange,
@@ -31,12 +32,33 @@ import {
   type DocumentStepExportOptions,
   type EvaluatedParameter,
   type FeatureId,
+  type HoleFeatureSpec,
   type NurbsCurveSpec,
   type NurbsSurfaceSpec,
   type ShapeId,
+  type StepSchema,
+  type TessellatedMesh,
   type Vec2,
   type Vec3,
+  type XcafColor3,
 } from '@sjcad/kernel';
+import {
+  computeAssemblyMassProperties,
+  computeCachedPartBomMetrics,
+  createSE3,
+  expSO3,
+  extractAssemblyBom,
+  flattenAssemblyInstances,
+  identityMat3,
+  validateAssemblyDocument,
+  type AssemblyDocument,
+  type AssemblyNode,
+  type ComponentInstance,
+  type PartBomMetrics,
+  type PartDefinition,
+  type PartMassProperties,
+  type SE3Transform,
+} from '@sjcad/assembly';
 import {
   buildBeltPattern,
   buildBeltTiledExport,
@@ -75,6 +97,7 @@ import {
   DEFAULT_HPGL_TOOL_SLOTS,
   DEFAULT_KERF_PRESETS,
   DEFAULT_LASER_BED_MM,
+  exportAssemblyToXcafStep,
   exportClickerDie,
   exportStl,
   exportThreeMf,
@@ -84,12 +107,17 @@ import {
   parseHpgl,
   polygonToContour2D,
   renderSetupSheetMarkdown,
+  RESIN_PRINTER_CHORD_PRESETS,
   serializeSetupSheetJson,
   validateClickerDieBatch,
+  type AssemblyXcafNode,
   type ClickerPressSpec,
   type Contour2D,
+  type DroHoleInput,
   type Export2DDocument,
   type Layer2D,
+  type SetupSheetMachineMode,
+  type ShrinkScaleConfig,
 } from '@sjcad/interchange';
 import {
   divergingScalarToRgb,
@@ -97,6 +125,11 @@ import {
   zebraIntensityToRgb,
 } from '../viewport/surface-analysis-overlay.js';
 import type {
+  AssemblyBomRowPayload,
+  AssemblyPresetId,
+  AssemblyScenePayload,
+  AssemblyStepExportPayload,
+  AssemblyTreeNodePayload,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
   InstancedPreviewPrototypePayload,
@@ -132,6 +165,42 @@ const sketchSolver = createDoglegSketchSolver();
 let kernel: BRepKernel | null = null;
 let session: DocumentSession | null = null;
 let operationQueue: Promise<void> = Promise.resolve();
+
+interface ActiveAssemblySession {
+  readonly presetId: AssemblyPresetId;
+  doc: AssemblyDocument;
+  readonly prototypeShapes: Map<string, ShapeId>;
+  readonly prototypeMeshes: Map<string, TessellatedMesh>;
+  readonly partBomMetrics: ReadonlyMap<string, PartBomMetrics>;
+  readonly partMassProps: ReadonlyMap<string, PartMassProperties>;
+}
+
+let activeAssembly: ActiveAssemblySession | null = null;
+
+function disposeActiveAssembly(): void {
+  if (activeAssembly === null) return;
+  if (kernel !== null) {
+    for (const shapeId of activeAssembly.prototypeShapes.values()) {
+      try {
+        kernel.releaseShape(shapeId);
+      } catch {
+        // Shape already released during kernel teardown
+      }
+    }
+  }
+  activeAssembly.prototypeShapes.clear();
+  activeAssembly.prototypeMeshes.clear();
+  activeAssembly = null;
+}
+
+function srgbToHex(color?: XcafColor3): string {
+  if (color === undefined) return '#6b9be2';
+  const toByte = (v: number): string =>
+    Math.max(0, Math.min(255, Math.round(v * 255)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toByte(color[0])}${toByte(color[1])}${toByte(color[2])}`;
+}
 
 // Cached studio patterns & active 2D export document inside the worker (zero main-thread domain imports)
 let cachedStudioPatterns: readonly LeatherPattern2D[] = [];
@@ -1955,6 +2024,427 @@ function handleBuildInstancedPreview(
   }
 }
 
+function buildAssemblyPresetDocAndShapes(
+  k: BRepKernel,
+  presetId: AssemblyPresetId,
+): { readonly doc: AssemblyDocument; readonly prototypeShapes: Map<string, ShapeId> } {
+  const matAl = { id: 'al-6061', name: '6061-T6 Aluminum', densityGPerCm3: 2.7, colorSrgb: [0.42, 0.61, 0.89] as XcafColor3 };
+  const matBrass = { id: 'c360-brass', name: 'C36000 Brass', densityGPerCm3: 8.49, colorSrgb: [0.92, 0.69, 0.24] as XcafColor3 };
+  const matSteel = { id: 'ss-304', name: '304 Stainless', densityGPerCm3: 8.0, colorSrgb: [0.68, 0.75, 0.82] as XcafColor3 };
+  const matPom = { id: 'pom-delrin', name: 'Delrin POM', densityGPerCm3: 1.41, colorSrgb: [0.22, 0.78, 0.58] as XcafColor3 };
+
+  const shapes = new Map<string, ShapeId>();
+  const ci = (
+    id: string,
+    name: string,
+    targetKind: 'part' | 'subassembly',
+    targetId: string,
+    tx: number,
+    ty: number,
+    tz: number,
+    rz = 0,
+    grounded = false,
+  ): ComponentInstance => ({
+    id,
+    name,
+    targetKind,
+    targetId,
+    transform:
+      rz === 0
+        ? createSE3(identityMat3(), [tx, ty, tz])
+        : createSE3(expSO3([0, 0, rz]), [tx, ty, tz]),
+    grounded,
+    suppressed: false,
+    visible: true,
+  });
+
+  if (presetId === 'gearbox-subassembly') {
+    const parts: Record<string, PartDefinition> = {
+      'gb-base': { id: 'gb-base', name: 'Gearbox Housing Base', partNumber: 'GB-100', material: matAl },
+      'gb-pinion': { id: 'gb-pinion', name: 'Input Pinion Gear', partNumber: 'GB-201', material: matBrass },
+      'gb-wheel': { id: 'gb-wheel', name: 'Output Spur Gear', partNumber: 'GB-202', material: matSteel },
+      'gb-bearing': { id: 'gb-bearing', name: '608 Bearing Ring', partNumber: 'ISO-608', material: matPom },
+    };
+    shapes.set('gb-base', k.createBox({ width: 84, depth: 52, height: 10, origin: [-42, -26, 0] }));
+    shapes.set('gb-pinion', k.createCylinder({ radius: 11, height: 18, origin: [0, 0, 0] }));
+    shapes.set('gb-wheel', k.createCylinder({ radius: 22, height: 16, origin: [0, 0, 0] }));
+    shapes.set('gb-bearing', k.createTorus({ majorRadius: 9, minorRadius: 3, origin: [0, 0, 0] }));
+
+    const doc: AssemblyDocument = {
+      id: 'asm-gearbox-demo',
+      name: 'Two-Stage Gearbox Subassembly',
+      precisionProfile: 'machining',
+      rootAssemblyId: 'asm-root',
+      parts,
+      assemblies: {
+        'asm-root': {
+          id: 'asm-root',
+          name: 'Gearbox Assembly',
+          children: [
+            ci('sub-housing', 'Housing Subassembly', 'subassembly', 'asm-housing', 0, 0, 0, 0, true),
+            ci('sub-geartrain', 'Gear Train Subassembly', 'subassembly', 'asm-geartrain', 0, 0, 10),
+          ],
+        },
+        'asm-housing': {
+          id: 'asm-housing',
+          name: 'Housing Subassembly',
+          children: [ci('base-1', 'Base Plate', 'part', 'gb-base', 0, 0, 0, 0, true)],
+        },
+        'asm-geartrain': {
+          id: 'asm-geartrain',
+          name: 'Gear Train Subassembly',
+          children: [
+            ci('sub-input', 'Input Shaft Unit', 'subassembly', 'asm-input', -18, 0, 0),
+            ci('wheel-1', 'Output Gear', 'part', 'gb-wheel', 15, 0, 0),
+            ci('brg-out', 'Output Bearing', 'part', 'gb-bearing', 15, 0, 18),
+          ],
+        },
+        'asm-input': {
+          id: 'asm-input',
+          name: 'Input Shaft Unit',
+          children: [
+            ci('pinion-1', 'Input Pinion', 'part', 'gb-pinion', 0, 0, 0),
+            ci('brg-in', 'Input Bearing', 'part', 'gb-bearing', 0, 0, 20),
+          ],
+        },
+      },
+    };
+    validateAssemblyDocument(doc);
+    return { doc, prototypeShapes: shapes };
+  }
+
+  // Default: 3-level Voron-class mechanical subassembly fixture
+  const parts: Record<string, PartDefinition> = {
+    'rail-2020': { id: 'rail-2020', name: '2020 Extrusion Rail', partNumber: 'VR-2020', material: matAl },
+    'corner-cube': { id: 'corner-cube', name: 'Corner Bracket', partNumber: 'VR-BRK-01', material: matSteel },
+    'idler-pulley': { id: 'idler-pulley', name: 'GT2 Idler Pulley', partNumber: 'VR-IDL-20', material: matBrass },
+    'carriage-blk': { id: 'carriage-blk', name: 'X-Carriage Block', partNumber: 'VR-CAR-01', material: matPom },
+    'shcs-m5': { id: 'shcs-m5', name: 'M5 Socket Cap Screw', partNumber: 'ISO-4762-M5', material: matSteel },
+  };
+  shapes.set('rail-2020', k.createBox({ width: 96, depth: 12, height: 12, origin: [-48, -6, -6] }));
+  shapes.set('corner-cube', k.createBox({ width: 16, depth: 16, height: 16, origin: [-8, -8, -8] }));
+  shapes.set('idler-pulley', k.createCylinder({ radius: 9, height: 10, origin: [0, 0, -5] }));
+  shapes.set('carriage-blk', k.createBox({ width: 22, depth: 20, height: 18, origin: [-11, -10, -9] }));
+  shapes.set('shcs-m5', k.createCylinder({ radius: 3.5, height: 10, origin: [0, 0, -5] }));
+
+  const doc: AssemblyDocument = {
+    id: 'asm-voron-3level',
+    name: 'Voron 3-Level Gantry Assembly',
+    precisionProfile: 'machining',
+    rootAssemblyId: 'asm-root',
+    parts,
+    assemblies: {
+      'asm-root': {
+        id: 'asm-root',
+        name: 'Gantry Top Assembly',
+        children: [
+          ci('sub-frame', 'Frame Subassembly', 'subassembly', 'asm-frame', 0, 0, 0, 0, true),
+          ci('sub-motion', 'Motion Subassembly', 'subassembly', 'asm-motion', 0, 0, 18),
+        ],
+      },
+      'asm-frame': {
+        id: 'asm-frame',
+        name: 'Frame Subassembly',
+        children: [
+          ci('rail-front', 'Front Rail', 'part', 'rail-2020', 0, -34, 0, 0, true),
+          ci('rail-rear', 'Rear Rail', 'part', 'rail-2020', 0, 34, 0, 0, true),
+          ci('brk-fl', 'Front-Left Bracket', 'part', 'corner-cube', -44, -34, 0),
+          ci('brk-fr', 'Front-Right Bracket', 'part', 'corner-cube', 44, -34, 0),
+          ci('brk-rl', 'Rear-Left Bracket', 'part', 'corner-cube', -44, 34, 0),
+          ci('brk-rr', 'Rear-Right Bracket', 'part', 'corner-cube', 44, 34, 0),
+        ],
+      },
+      'asm-motion': {
+        id: 'asm-motion',
+        name: 'Motion Subassembly',
+        children: [
+          ci('gantry-rail', 'X-Axis Rail', 'part', 'rail-2020', 0, 0, 0),
+          ci('sub-drive', 'Drive & Carriage Unit', 'subassembly', 'asm-drive', 0, 0, 12),
+        ],
+      },
+      'asm-drive': {
+        id: 'asm-drive',
+        name: 'Drive & Carriage Unit',
+        children: [
+          ci('carriage-1', 'X-Carriage', 'part', 'carriage-blk', 0, 0, 0),
+          ci('idler-l', 'Left GT2 Idler', 'part', 'idler-pulley', -36, 0, 0),
+          ci('idler-r', 'Right GT2 Idler', 'part', 'idler-pulley', 36, 0, 0),
+          ci('bolt-1', 'Carriage Bolt L', 'part', 'shcs-m5', -7, -6, 12),
+          ci('bolt-2', 'Carriage Bolt R', 'part', 'shcs-m5', 7, 6, 12),
+        ],
+      },
+    },
+  };
+  validateAssemblyDocument(doc);
+  return { doc, prototypeShapes: shapes };
+}
+
+function buildAssemblyTreePayload(
+  doc: AssemblyDocument,
+  assemblyId: string,
+  prefixPath: string,
+): readonly AssemblyTreeNodePayload[] {
+  const node = doc.assemblies[assemblyId];
+  if (node === undefined) return [];
+  return node.children.map((child) => {
+    const pathKey = prefixPath.length > 0 ? `${prefixPath}/${child.id}` : child.id;
+    const partDef = child.targetKind === 'part' ? doc.parts[child.targetId] : undefined;
+    return {
+      pathKey,
+      instanceId: child.id,
+      parentAssemblyId: assemblyId,
+      name: child.name,
+      targetKind: child.targetKind,
+      targetId: child.targetId,
+      ...(partDef !== undefined ? { materialName: partDef.material.name } : {}),
+      ...(partDef !== undefined ? { colorHex: srgbToHex(child.colorOverrideSrgb ?? partDef.material.colorSrgb) } : {}),
+      visible: child.visible,
+      suppressed: child.suppressed,
+      grounded: child.grounded,
+      children:
+        child.targetKind === 'subassembly'
+          ? buildAssemblyTreePayload(doc, child.targetId, pathKey)
+          : [],
+    };
+  });
+}
+
+function buildAssemblySceneResponse(
+  asm: ActiveAssemblySession,
+): { readonly payload: AssemblyScenePayload; readonly transferables: Transferable[] } {
+  const visibleLeaves = flattenAssemblyInstances(asm.doc, {
+    includeSuppressed: false,
+    includeHidden: false,
+  });
+  const byPart = new Map<string, { instanceId: string; matrix3x4: AffineMatrix3x4; colorHex?: string }[]>();
+  for (const leaf of visibleLeaves) {
+    let list = byPart.get(leaf.partDefinitionId);
+    if (list === undefined) {
+      list = [];
+      byPart.set(leaf.partDefinitionId, list);
+    }
+    list.push({
+      instanceId: leaf.pathKey,
+      matrix3x4: leaf.worldMatrix3x4,
+      ...(leaf.colorSrgb !== undefined ? { colorHex: srgbToHex(leaf.colorSrgb) } : {}),
+    });
+  }
+
+  const transferables: Transferable[] = [];
+  const prototypes: InstancedPreviewPrototypePayload[] = [];
+  let totalTriangles = 0;
+
+  for (const [partId, instances] of byPart.entries()) {
+    const cachedMesh = asm.prototypeMeshes.get(partId);
+    if (cachedMesh === undefined || instances.length === 0) continue;
+    const positions = new Float32Array(cachedMesh.positions);
+    const normals = new Float32Array(cachedMesh.normals);
+    const indices = new Uint32Array(cachedMesh.indices);
+    transferables.push(positions.buffer, normals.buffer, indices.buffer);
+    totalTriangles += cachedMesh.triangleCount * instances.length;
+    const partDef = asm.doc.parts[partId];
+    prototypes.push({
+      partId,
+      mesh: {
+        positions,
+        normals,
+        indices,
+        vertexCount: cachedMesh.vertexCount,
+        triangleCount: cachedMesh.triangleCount,
+      },
+      defaultColorHex: srgbToHex(partDef?.material.colorSrgb),
+      instances,
+    });
+  }
+
+  const bom = extractAssemblyBom(asm.doc, asm.partBomMetrics, {
+    includeSuppressed: false,
+    includeHidden: true,
+  });
+  const mass = computeAssemblyMassProperties(asm.doc, asm.partMassProps, {
+    includeSuppressed: false,
+    includeHidden: true,
+  });
+
+  const bomRows: AssemblyBomRowPayload[] = bom.rows.map((r) => ({
+    partDefinitionId: r.partDefinitionId,
+    partNumber: r.partNumber,
+    name: r.name,
+    materialName: r.materialName,
+    quantity: r.quantity,
+    unitMassGrams: r.unitMassGrams,
+    totalMassGrams: r.totalMassGrams,
+  }));
+
+  return {
+    payload: {
+      presetId: asm.presetId,
+      assemblyId: asm.doc.id,
+      assemblyName: asm.doc.name,
+      tree: buildAssemblyTreePayload(asm.doc, asm.doc.rootAssemblyId, ''),
+      bom: bomRows,
+      mass: {
+        totalMassGrams: mass.massGrams,
+        volumeMm3: mass.volumeMm3,
+        surfaceAreaMm2: mass.surfaceAreaMm2,
+        centerOfMassMm: mass.centerOfMassMm,
+        inertiaDiagonalGmm2: [
+          mass.inertiaTensorGmm2[0],
+          mass.inertiaTensorGmm2[4],
+          mass.inertiaTensorGmm2[8],
+        ],
+        activeInstanceCount: mass.instanceCount,
+        uniquePartCount: mass.uniquePartCount,
+      },
+      prototypes,
+      totalInstances: visibleLeaves.length,
+      totalTriangles,
+    },
+    transferables,
+  };
+}
+
+function handleLoadAssemblyPreset(
+  presetId: AssemblyPresetId,
+): { readonly payload: AssemblyScenePayload; readonly transferables: Transferable[] } {
+  if (kernel === null) {
+    throw new Error('CAD kernel has not been initialized.');
+  }
+  disposeActiveAssembly();
+  const k = kernel;
+  const { doc, prototypeShapes } = buildAssemblyPresetDocAndShapes(k, presetId);
+  try {
+    const prototypeMeshes = new Map<string, TessellatedMesh>();
+    for (const [partId, shapeId] of prototypeShapes.entries()) {
+      prototypeMeshes.set(
+        partId,
+        k.tessellate(shapeId, { linearDeflection: 0.1, angularDeflection: 0.2 }),
+      );
+    }
+    const partBomMetrics = computeCachedPartBomMetrics(k, doc, prototypeShapes, {
+      includeSuppressed: true,
+      includeHidden: true,
+    });
+    const partMassProps = new Map<string, PartMassProperties>();
+    for (const [partId, m] of partBomMetrics.entries()) {
+      if (m.massProperties !== undefined) {
+        partMassProps.set(partId, m.massProperties);
+      }
+    }
+    activeAssembly = {
+      presetId,
+      doc,
+      prototypeShapes,
+      prototypeMeshes,
+      partBomMetrics,
+      partMassProps,
+    };
+    return buildAssemblySceneResponse(activeAssembly);
+  } catch (error) {
+    for (const shapeId of prototypeShapes.values()) {
+      k.releaseShape(shapeId);
+    }
+    throw error;
+  }
+}
+
+function handleUpdateAssemblyInstance(
+  parentAssemblyId: string,
+  instanceId: string,
+  visible?: boolean,
+  suppressed?: boolean,
+): { readonly payload: AssemblyScenePayload; readonly transferables: Transferable[] } {
+  if (activeAssembly === null) {
+    throw new Error('No active assembly loaded.');
+  }
+  const parent = activeAssembly.doc.assemblies[parentAssemblyId];
+  if (parent === undefined) {
+    throw new Error(`Unknown parent assembly "${parentAssemblyId}".`);
+  }
+  let found = false;
+  const nextChildren = parent.children.map((child) => {
+    if (child.id !== instanceId) return child;
+    found = true;
+    return {
+      ...child,
+      ...(visible !== undefined ? { visible } : {}),
+      ...(suppressed !== undefined ? { suppressed } : {}),
+    };
+  });
+  if (!found) {
+    throw new Error(`Instance "${instanceId}" not found in "${parentAssemblyId}".`);
+  }
+  const nextAssemblies: Record<string, AssemblyNode> = {
+    ...activeAssembly.doc.assemblies,
+    [parentAssemblyId]: { ...parent, children: nextChildren },
+  };
+  const nextDoc: AssemblyDocument = { ...activeAssembly.doc, assemblies: nextAssemblies };
+  validateAssemblyDocument(nextDoc);
+  activeAssembly.doc = nextDoc;
+  return buildAssemblySceneResponse(activeAssembly);
+}
+
+function se3ToMat3x4(t: SE3Transform): AffineMatrix3x4 {
+  const r = t.rotation;
+  const p = t.translation;
+  return [
+    r[0] ?? 1, r[1] ?? 0, r[2] ?? 0, p[0] ?? 0,
+    r[3] ?? 0, r[4] ?? 1, r[5] ?? 0, p[1] ?? 0,
+    r[6] ?? 0, r[7] ?? 0, r[8] ?? 1, p[2] ?? 0,
+  ];
+}
+
+function handleExportAssemblyStep(schema: StepSchema = 'AP242'): AssemblyStepExportPayload {
+  if (kernel === null || activeAssembly === null) {
+    throw new Error('Load an assembly before exporting AP242 XCAF STEP.');
+  }
+  const asm = activeAssembly;
+  const buildXcafNode = (assemblyId: string, name: string, matrix3x4?: AffineMatrix3x4): AssemblyXcafNode | null => {
+    const node = asm.doc.assemblies[assemblyId];
+    if (node === undefined) return null;
+    const children: AssemblyXcafNode[] = [];
+    for (const child of node.children) {
+      if (child.suppressed) continue;
+      const m = se3ToMat3x4(child.transform);
+      if (child.targetKind === 'subassembly') {
+        const sub = buildXcafNode(child.targetId, child.name, m);
+        if (sub !== null) children.push(sub);
+      } else {
+        const shapeId = asm.prototypeShapes.get(child.targetId);
+        const partDef = asm.doc.parts[child.targetId];
+        if (shapeId !== undefined && partDef !== undefined) {
+          children.push({
+            name: child.name,
+            shapeId,
+            color: child.colorOverrideSrgb ?? partDef.material.colorSrgb,
+            matrix3x4: m,
+          });
+        }
+      }
+    }
+    if (children.length === 0) return null;
+    return {
+      name,
+      assembly: true,
+      ...(matrix3x4 !== undefined ? { matrix3x4 } : {}),
+      children,
+    };
+  };
+  const root = buildXcafNode(asm.doc.rootAssemblyId, asm.doc.name);
+  if (root === null) {
+    throw new Error('Assembly has no active non-suppressed parts to export.');
+  }
+  const exported = exportAssemblyToXcafStep(kernel, { roots: [root] }, { schema });
+  const slug = asm.doc.id.replace(/[^a-zA-Z0-9._-]+/g, '-');
+  return {
+    filename: `${slug}-${schema.toLowerCase()}.step`,
+    stepText: exported.stepText,
+    bytes: exported.stepText.length,
+    leafCount: exported.leafCount,
+    schema: exported.schema,
+  };
+}
+
 function handleExportTier13D(
   params: Tier1Export3DRequestParams,
 ): { readonly payload: Tier1Export3DResultPayload; readonly transferables: Transferable[] } {
@@ -1977,17 +2467,55 @@ function handleExportTier13D(
     throw new Error('No visible solid body is available for 3D interchange export.');
   }
 
+  // OR-03 shrink scale resolution (custom reciprocal L_cad/L_metal or CASTING_SHRINK_PRESETS)
+  let shrinkConfig: ShrinkScaleConfig | undefined;
+  if (params.customShrinkLCadMm !== undefined || params.customShrinkLMetalMm !== undefined) {
+    const lCad = params.customShrinkLCadMm ?? 0;
+    const lMet = params.customShrinkLMetalMm ?? 0;
+    if (!Number.isFinite(lCad) || lCad <= 0 || !Number.isFinite(lMet) || lMet <= 0) {
+      throw new RangeError('Custom casting shrink calibration requires positive L_cad and L_metal (mm).');
+    }
+    const sTotal = lCad / lMet;
+    shrinkConfig = { customScale: [sTotal, sTotal, sTotal], source: 'shop-measured' };
+  } else if (params.shrinkPresetId !== undefined && params.shrinkPresetId !== 'none') {
+    shrinkConfig = { presetId: params.shrinkPresetId };
+  }
+
+  const resinPreset =
+    params.resinChordPresetId !== undefined
+      ? RESIN_PRINTER_CHORD_PRESETS[params.resinChordPresetId]
+      : undefined;
+
+  const resolveExportMesh = (featureId: FeatureId, fallback: TessellatedMesh): TessellatedMesh => {
+    if (resinPreset === undefined) return fallback;
+    try {
+      return activeSession.tessellateFeatureWithFaces(featureId, {
+        linearDeflection: resinPreset.chordToleranceMm,
+        angularDeflection: 0.15,
+      });
+    } catch {
+      return fallback;
+    }
+  };
+
   switch (params.format) {
     case 'stl': {
-      const stl = exportStl(primarySolid.mesh, {
+      const exportMesh = resolveExportMesh(primarySolid.id, primarySolid.mesh);
+      const stl = exportStl(exportMesh, {
         format: 'binary',
         solidName: primarySolid.name,
+        ...(shrinkConfig !== undefined ? { shrink: shrinkConfig } : {}),
         requireWatertight: false,
       });
       const bytes =
         stl.payload instanceof Uint8Array
           ? new Uint8Array(stl.payload)
           : new TextEncoder().encode(stl.payload);
+      const shrinkTag =
+        stl.shrink.presetId !== 'none'
+          ? `, scale ${stl.shrink.scale[0].toFixed(4)}× (${stl.shrink.source})`
+          : '';
+      const chordTag = resinPreset !== undefined ? `, chord ${String(resinPreset.chordToleranceMm)} mm` : '';
       return {
         payload: {
           format: 'stl',
@@ -1995,9 +2523,10 @@ function handleExportTier13D(
           mimeType: 'application/octet-stream',
           payloadBytes: bytes,
           bytes: bytes.byteLength,
-          summary: `STL binary (${String(stl.triangleCount)} tris, ${stl.watertightness.isWatertight ? 'watertight' : 'open edges'})`,
+          summary: `STL binary (${String(stl.triangleCount)} tris, ${stl.watertightness.isWatertight ? 'watertight' : 'open edges'}${shrinkTag}${chordTag})`,
           watertight: stl.watertightness.isWatertight,
           triangleCount: stl.triangleCount,
+          shrinkSummary: `${stl.shrink.displayName} (${stl.shrink.source})`,
         },
         transferables: [bytes.buffer],
       };
@@ -2005,11 +2534,19 @@ function handleExportTier13D(
 
     case '3mf': {
       const threeMf = exportThreeMf(
-        activeSolids.map((f) => ({ name: f.name, mesh: f.mesh! })),
-        { title: docName, requireWatertight: false },
+        activeSolids.map((f) => ({ name: f.name, mesh: resolveExportMesh(f.id, f.mesh!) })),
+        {
+          title: docName,
+          ...(shrinkConfig !== undefined ? { shrink: shrinkConfig } : {}),
+          requireWatertight: false,
+        },
       );
       const bytes = new Uint8Array(threeMf.payload);
       const allWatertight = threeMf.watertightnessReports.every((r) => r.isWatertight);
+      const shrinkTag =
+        threeMf.shrink.presetId !== 'none'
+          ? `, scale ${threeMf.shrink.scale[0].toFixed(4)}× (${threeMf.shrink.source})`
+          : '';
       return {
         payload: {
           format: '3mf',
@@ -2017,9 +2554,10 @@ function handleExportTier13D(
           mimeType: threeMf.mimeType,
           payloadBytes: bytes,
           bytes: bytes.byteLength,
-          summary: `3MF OPC (${String(threeMf.objectCount)} object(s), ${String(threeMf.totalTriangleCount)} tris)`,
+          summary: `3MF OPC (${String(threeMf.objectCount)} object(s), ${String(threeMf.totalTriangleCount)} tris${shrinkTag})`,
           watertight: allWatertight,
           triangleCount: threeMf.totalTriangleCount,
+          shrinkSummary: `${threeMf.shrink.displayName} (${threeMf.shrink.source})`,
         },
         transferables: [bytes.buffer],
       };
@@ -2031,30 +2569,98 @@ function handleExportTier13D(
       const widthMm = Math.max(1, bbox.max[0] - bbox.min[0]);
       const depthMm = Math.max(1, bbox.max[1] - bbox.min[1]);
       const heightMm = Math.max(1, bbox.max[2] - bbox.min[2]);
+      const machineMode: SetupSheetMachineMode = params.machineMode ?? 'cnc-mill';
+      const isDro = machineMode === 'manual-knee-mill-dro';
+      const isCasting = machineMode === 'casting-pattern';
+
+      // Auto-harvest active non-suppressed Hole features via extractHoleDroMetadata() (OR-04)
+      const droHoles: DroHoleInput[] = [];
+      for (const f of evaluation.features) {
+        if (f.kind !== 'hole' || f.suppressed || f.suppressedByDependency || f.rolledBack) {
+          continue;
+        }
+        const hp = f.params;
+        const origin: Vec3 =
+          hp.placement.kind === 'explicit3D'
+            ? hp.placement.origin
+            : [hp.placement.center2D[0], hp.placement.center2D[1], bbox.max[2]];
+        const axis: Vec3 = hp.placement.kind === 'explicit3D' ? hp.placement.axis : [0, 0, -1];
+        const resolvedDepth = hp.through === true ? heightMm : (hp.depth ?? heightMm);
+        const holeSpec: HoleFeatureSpec = {
+          kind: hp.holeKind,
+          origin,
+          axis,
+          diameterMm: hp.diameter,
+          depthMm: resolvedDepth,
+          through: hp.through === true,
+          ...(hp.counterbore !== undefined ? { counterbore: hp.counterbore } : {}),
+          ...(hp.countersink !== undefined ? { countersink: hp.countersink } : {}),
+          ...(hp.threadSpec !== undefined ? { threadSpec: hp.threadSpec } : {}),
+          ...(hp.xcafFaceName !== undefined ? { xcafFaceName: hp.xcafFaceName } : {}),
+          ...(hp.notes !== undefined ? { notes: hp.notes } : {}),
+        };
+        const meta = extractHoleDroMetadata(holeSpec, f.name, resolvedDepth);
+        droHoles.push({
+          holeId: meta.holeId,
+          worldPositionMm: meta.worldPositionMm,
+          diameterMm: meta.diameterMm,
+          depthMm: meta.depthMm,
+          through: meta.through,
+          callout: meta.callout,
+          ...(meta.xcafFaceName !== undefined ? { xcafFaceName: meta.xcafFaceName } : {}),
+          ...(meta.notes !== undefined ? { notes: meta.notes } : {}),
+        });
+      }
+
+      const warnings: string[] = [];
+      if (isDro && droHoles.length === 0) {
+        warnings.push('No active Hole features found — DRO table contains 0 holes.');
+      }
+      const notes: string[] = [
+        `Active visible bodies: ${activeSolids.map((s) => s.name).join(', ')}`,
+        `Total visible volume: ${evaluation.totalVisibleVolume.toFixed(2)} mm^3`,
+      ];
+      if (isCasting && shrinkConfig !== undefined) {
+        notes.push(
+          shrinkConfig.customScale !== undefined
+            ? `Shop-measured reciprocal casting scale: ${shrinkConfig.customScale[0].toFixed(5)}x`
+            : `Casting shrink preset: ${shrinkConfig.presetId ?? 'none'} (Uncalibrated Reference Default — run MEASUREMENT-KIT Test 2)`,
+        );
+      }
+
+      const datumOriginMm: Vec3 = [bbox.min[0], bbox.min[1], bbox.max[2]];
       const sheet = createManufacturingSetupSheet({
         documentTitle: docName,
         partName: primarySolid.name,
         xcafBodyName: primarySolid.name,
         precisionProfileId: evaluation.state.precisionProfile,
-        machineMode: 'cnc-mill',
+        machineMode,
         rawStock: {
-          materialGrade: '6061-T6 Aluminum',
-          stockForm: 'billet',
+          materialGrade: isCasting ? 'Investment Casting Pattern (Resin/Wax)' : '6061-T6 Aluminum',
+          stockForm: isCasting ? 'casting-blank' : 'billet',
           widthMm: Number((widthMm + 4).toFixed(2)),
           depthMm: Number((depthMm + 4).toFixed(2)),
           heightMm: Number((heightMm + 2).toFixed(2)),
           stockAllowanceMm: 2.0,
         },
         datum: {
-          wcsCode: 'G54',
-          originMm: [bbox.min[0], bbox.min[1], bbox.max[2]],
-          description: 'Top-Left-Front stock corner datum',
+          wcsCode: isDro || isCasting ? 'MANUAL-DRO-ZERO' : 'G54',
+          originMm: datumOriginMm,
+          description: isDro
+            ? 'Top-Left-Front stock corner edge-finder DRO zero'
+            : 'Top-Left-Front stock corner datum',
           xcafDatumFaceNames: [`${primarySolid.name}_Top_Z`],
         },
-        notes: [
-          `Active visible bodies: ${activeSolids.map((s) => s.name).join(', ')}`,
-          `Total visible volume: ${evaluation.totalVisibleVolume.toFixed(2)} mm^3`,
-        ],
+        ...(isDro
+          ? {
+              manualDro: {
+                datumOriginMm,
+                datumDescription: 'Top-Left-Front stock corner edge-finder DRO zero',
+                holes: droHoles,
+              },
+            }
+          : {}),
+        notes,
       });
       const text =
         params.format === 'setup-sheet-md'
@@ -2068,11 +2674,14 @@ function handleExportTier13D(
       return {
         payload: {
           format: params.format,
-          filename: `${baseName}-setup-sheet.${ext}`,
+          filename: `${baseName}-${isDro ? 'bridgeport-dro' : 'setup-sheet'}.${ext}`,
           mimeType,
           payloadText: text,
           bytes: text.length,
-          summary: `Setup Sheet ${ext.toUpperCase()} (${String(text.length)} bytes, ${evaluation.state.precisionProfile})`,
+          summary: `${isDro ? `Bridgeport DRO (${String(droHoles.length)} holes, 0 G-code)` : `Setup Sheet (${machineMode})`} ${ext.toUpperCase()}`,
+          machineMode: params.machineMode ?? 'cnc-mill',
+          droHoleCount: droHoles.length,
+          ...(warnings.length > 0 ? { warnings } : {}),
         },
         transferables: [],
       };
@@ -2084,6 +2693,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
   try {
     switch (request.type) {
       case 'INIT': {
+        disposeActiveAssembly();
         if (session !== null) {
           session.dispose(false);
           session = null;
@@ -2348,7 +2958,62 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
 
+      case 'LOAD_ASSEMBLY_PRESET': {
+        const { payload, transferables } = handleLoadAssemblyPreset(
+          request.presetId ?? 'voron-3level-mini',
+        );
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'ASSEMBLY_UPDATED',
+          result: payload,
+        };
+        workerScope.postMessage(response, transferables);
+        return;
+      }
+
+      case 'UPDATE_ASSEMBLY_INSTANCE': {
+        const { payload, transferables } = handleUpdateAssemblyInstance(
+          request.parentAssemblyId,
+          request.instanceId,
+          request.visible,
+          request.suppressed,
+        );
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'ASSEMBLY_UPDATED',
+          result: payload,
+        };
+        workerScope.postMessage(response, transferables);
+        return;
+      }
+
+      case 'EXPORT_ASSEMBLY_STEP': {
+        const result = handleExportAssemblyStep(request.schema ?? 'AP242');
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'ASSEMBLY_STEP_EXPORTED',
+          result,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'CLEAR_ASSEMBLY': {
+        disposeActiveAssembly();
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'ASSEMBLY_CLEARED',
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
       case 'DISPOSE': {
+        disposeActiveAssembly();
         if (session !== null) {
           session.dispose(true);
           session = null;

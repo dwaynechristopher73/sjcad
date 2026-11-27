@@ -50,6 +50,10 @@ import {
   SurfaceAnalysisPanel,
   type SurfaceAnalysisRuntimeState,
 } from './ui/surface-analysis-panel.js';
+import {
+  AssemblyWorkbenchPanel,
+  type AssemblyRuntimeState,
+} from './ui/assembly-panel.js';
 import type { StrainHeatmapChannel } from './viewport/strain-heatmap.js';
 import {
   computeDefaultBooleanDraft,
@@ -172,6 +176,30 @@ let surfaceAnalysisState: SurfaceAnalysisRuntimeState = {
   instancedPreviewActive: false,
   instancedSummary: null,
 };
+
+let assemblyState: AssemblyRuntimeState = {
+  open: false,
+  busy: false,
+  presetId: 'voron-3level-mini',
+  scene: null,
+  selectedPathKey: null,
+  lastStepExport: null,
+  error: null,
+};
+
+function setAssemblyState(
+  updater: (prev: AssemblyRuntimeState) => AssemblyRuntimeState,
+): void {
+  assemblyState = updater(assemblyState);
+  renderAll();
+}
+
+function toggleAssemblyPanel(): void {
+  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
+    return;
+  }
+  setAssemblyState((prev) => ({ ...prev, open: !prev.open }));
+}
 
 function setSurfaceAnalysisState(
   updater: (prev: SurfaceAnalysisRuntimeState) => SurfaceAnalysisRuntimeState,
@@ -418,6 +446,11 @@ function toggleDraftFaceFromViewport(face: FaceDescriptor): void {
     }
   } else if (draft.kind === 'mirror' && draft.planeChoice === 'planarFace') {
     nextDraft = { ...draft, planeFace: faceDescriptorToSelector(face) };
+  } else if (
+    draft.kind === 'extrude' &&
+    (draft.extentKind === 'upToFace' || draft.extentKind === 'offsetFromFace')
+  ) {
+    nextDraft = { ...draft, extentFace: faceDescriptorToSelector(face) };
   }
 
   if (nextDraft === null) {
@@ -464,7 +497,26 @@ function updatePreviewForDraft(
   }
 
   let topoConfig: TopologyPickConfig | null = null;
-  if (draft.kind === 'fillet' && draft.targetFeatureId.length > 0) {
+  if (
+    draft.kind === 'extrude' &&
+    (draft.extentKind === 'upToFace' || draft.extentKind === 'offsetFromFace')
+  ) {
+    const faceBodyId = draft.extentFaceSourceFeatureId ?? draft.targetFeatureIds[0] ?? '';
+    if (faceBodyId.length > 0) {
+      topoConfig = {
+        kind: 'face',
+        targetFeatureId: faceBodyId,
+        multiSelect: false,
+        selectedFaceIndices: new Set(
+          draft.extentFace !== null && draft.extentFace !== undefined
+            ? [draft.extentFace.faceIndex]
+            : [],
+        ),
+        resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+        onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+      };
+    }
+  } else if (draft.kind === 'fillet' && draft.targetFeatureId.length > 0) {
     topoConfig = {
       kind: 'edge',
       targetFeatureId: draft.targetFeatureId,
@@ -1671,6 +1723,8 @@ const ribbon = new RibbonBar({
   onStartCreateMoveCopyBody: () => openCreateM34cPropertyManager('moveCopyBody'),
   onToggleSurfaceAnalysisPanel: () => toggleSurfaceAnalysisPanel(),
   isSurfaceAnalysisPanelOpen: () => surfaceAnalysisState.open,
+  onToggleAssemblyPanel: () => toggleAssemblyPanel(),
+  isAssemblyPanelOpen: () => assemblyState.open,
   onUndo: () => handleUndoAction(),
   onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
@@ -2004,6 +2058,88 @@ const surfaceAnalysisPanel = new SurfaceAnalysisPanel({
   },
 });
 
+const assemblyPanel = new AssemblyWorkbenchPanel({
+  onClose: () => {
+    setAssemblyState((prev) => ({ ...prev, open: false }));
+  },
+  onLoadPreset: (presetId) => {
+    if (assemblyState.busy) return;
+    setAssemblyState((prev) => ({ ...prev, busy: true, presetId, error: null, lastStepExport: null }));
+    void workerClient
+      .loadAssemblyPreset(presetId)
+      .then((scene) => {
+        viewport?.setAssemblyScene(scene.prototypes, true);
+        setAssemblyState((prev) => ({
+          ...prev,
+          busy: false,
+          scene,
+          selectedPathKey: null,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setAssemblyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onUpdateInstance: (parentAssemblyId, instanceId, patch) => {
+    if (assemblyState.busy) return;
+    setAssemblyState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .updateAssemblyInstance(parentAssemblyId, instanceId, patch)
+      .then((scene) => {
+        viewport?.setAssemblyScene(scene.prototypes, false);
+        if (assemblyState.selectedPathKey !== null) {
+          viewport?.setAssemblyInstanceHighlight(assemblyState.selectedPathKey);
+        }
+        setAssemblyState((prev) => ({ ...prev, busy: false, scene, error: null }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setAssemblyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onSelectInstance: (pathKey) => {
+    viewport?.setAssemblyInstanceHighlight(pathKey);
+    setAssemblyState((prev) => ({ ...prev, selectedPathKey: pathKey }));
+  },
+  onExportStep: () => {
+    if (assemblyState.busy || assemblyState.scene === null) return;
+    setAssemblyState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .exportAssemblyStep('AP242')
+      .then((res) => {
+        triggerFileDownload(res.filename, res.stepText, 'application/step');
+        setAssemblyState((prev) => ({ ...prev, busy: false, lastStepExport: res, error: null }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setAssemblyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onClear: () => {
+    if (assemblyState.busy) return;
+    setAssemblyState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .clearAssembly()
+      .then(() => {
+        viewport?.clearAssemblyScene();
+        setAssemblyState((prev) => ({
+          ...prev,
+          busy: false,
+          scene: null,
+          selectedPathKey: null,
+          lastStepExport: null,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setAssemblyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+});
+
 const sketchAdvancedPopover = new SketchAdvancedPopover({
   onClose: () => {
     sketchAdvancedPopover.setOpen(false);
@@ -2199,6 +2335,7 @@ viewportStage.append(
   sketchAdvancedPopover.element,
   studioDrawer.element,
   surfaceAnalysisPanel.element,
+  assemblyPanel.element,
 );
 
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
@@ -2208,12 +2345,16 @@ viewport.onFeatureSelect((featureId) => {
     selectFeature(featureId);
   }
 });
+viewport.onAssemblyInstanceSelect((instanceId) => {
+  setAssemblyState((prev) => ({ ...prev, selectedPathKey: instanceId }));
+});
 
 function renderAll(): void {
   ribbon.render(state);
   sketchAdvancedPopover.render(state);
   studioDrawer.render(state, studioState);
   surfaceAnalysisPanel.render(state, surfaceAnalysisState);
+  assemblyPanel.render(assemblyState);
   const showingPm = state.leftPanel.kind === 'property-manager';
   featureTree.element.hidden = showingPm;
   propertyManager.element.hidden = !showingPm;
@@ -2253,6 +2394,11 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Escape') {
+    if (assemblyState.open) {
+      event.preventDefault();
+      setAssemblyState((prev) => ({ ...prev, open: false }));
+      return;
+    }
     if (surfaceAnalysisState.open) {
       event.preventDefault();
       setSurfaceAnalysisState((prev) => ({ ...prev, open: false }));
@@ -2304,6 +2450,12 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   if (state.sketchMode === 'editing') {
+    if (event.key === 'Enter') {
+      if (sketchSession.commitActiveSpline()) {
+        event.preventDefault();
+        return;
+      }
+    }
     if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault();
       sketchSession.deleteSelected();

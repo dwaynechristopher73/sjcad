@@ -31,6 +31,10 @@ import {
   type SplitBodyDraft,
 } from './m34c-drafts.js';
 import {
+  REFERENCE_DEFAULT_SHRINK_WARNING,
+  UI_SCALE_QUICK_PRESETS,
+} from './shop-readiness.js';
+import {
   displayUnitLabel,
   listActiveDatumPlanes,
   listActiveSolidFeatures,
@@ -873,6 +877,35 @@ export class M34cPropertyManagerController {
       const cur = this.#host.getDraft();
       if (cur?.kind === 'scaleBody') this.#host.emitDraft({ ...cur, factor: v });
     }, '×');
+    const shrinkHintEl = createEl('div', {
+      className: 'pm-subhint',
+      text: 'Nominal 1:1 scale. Alloy buttons apply uncalibrated reference defaults.',
+      testId: 'pm-scale-preset-note',
+    });
+    const shrinkPresetBar = createEl(
+      'div',
+      { className: 'pm-preset-row', testId: 'pm-scale-presets' },
+      ...UI_SCALE_QUICK_PRESETS.map((preset) => {
+        const btn = createEl('button', {
+          className: 'pm-preset-btn',
+          text: preset.shortLabel,
+          testId: `pm-scale-preset-${preset.id}`,
+          attrs: { type: 'button' },
+        });
+        btn.addEventListener('click', () => {
+          const cur = this.#host.getDraft();
+          if (cur?.kind === 'scaleBody') {
+            factorRow.input.value = String(preset.scaleFactor);
+            shrinkHintEl.textContent =
+              preset.source === 'reference-default'
+                ? `${preset.shortLabel}: ${REFERENCE_DEFAULT_SHRINK_WARNING}`
+                : 'Nominal 1:1 scale (no casting shrink compensation).';
+            this.#host.emitDraft({ ...cur, factor: String(preset.scaleFactor) });
+          }
+        });
+        return btn;
+      }),
+    );
     const anchorRow = this.#makeSelectRow('Scale Center', 'pm-scale-anchor', (v) => {
       const cur = this.#host.getDraft();
       if (cur?.kind === 'scaleBody') {
@@ -904,7 +937,7 @@ export class M34cPropertyManagerController {
 
     this.#host.container.append(
       createEl('fieldset', { className: 'pm-group' }, createEl('legend', { className: 'pm-group-title', text: 'SCALE BODY' }), nameRow.row, targetRow.row),
-      createEl('fieldset', { className: 'pm-group' }, createEl('legend', { className: 'pm-group-title', text: 'UNIFORM SCALE' }), factorRow.row, anchorRow.row, customAnchorDiv),
+      createEl('fieldset', { className: 'pm-group' }, createEl('legend', { className: 'pm-group-title', text: 'UNIFORM SCALE' }), factorRow.row, shrinkPresetBar, shrinkHintEl, anchorRow.row, customAnchorDiv),
     );
     this.#scaleControls = {
       targetSelect: targetRow.select,

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
   ExtendedSketchEntity,
+  M4SketchEntity,
   SketchConstraint,
   SketchData,
   SketchEntity,
@@ -40,7 +41,7 @@ interface DeferredSolve {
   readonly reject: (error: Error) => void;
 }
 
-function makeSolveResult<TEntity extends ExtendedSketchEntity = ExtendedSketchEntity>(
+function makeSolveResult<TEntity extends M4SketchEntity = M4SketchEntity>(
   entities: readonly TEntity[],
   overrides?: Partial<SketchSolveResult<TEntity>>,
 ): SketchSolveResult<TEntity> {

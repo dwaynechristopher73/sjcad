@@ -1,8 +1,16 @@
 import { formatLength, fromCanonicalMm } from '@sjcad/kernel/precision';
+import {
+  discretizeSketchSpline2D,
+  evaluateResolvedSpline2D,
+  evaluateSketchSpline2D,
+  getSplinePointIds,
+  resolveSplineBasisFromCoords,
+  type M4SketchConstraint,
+  type M4SketchEntity,
+  type SketchSplineEntity,
+} from '@sjcad/kernel/sketch-spline';
 import type {
   DisplayUnit,
-  ExtendedSketchConstraint,
-  ExtendedSketchEntity,
   SketchConstraintId,
   SketchEntityId,
   SketchPointEntity,
@@ -10,6 +18,7 @@ import type {
   SketchProfileLoop,
   SketchProfileRegion,
   SketchSolveResult,
+  Vec2,
 } from '@sjcad/kernel';
 import type { CadViewport } from '../viewport/viewport.js';
 import { createEl } from '../ui/dom.js';
@@ -73,7 +82,21 @@ interface PooledEllipseNode {
   readonly hit: SVGEllipseElement;
 }
 
-type PooledEntityNode = PooledLineNode | PooledCircleNode | PooledArcNode | PooledEllipseNode;
+interface PooledSplineNode {
+  readonly kind: 'spline';
+  readonly group: SVGGElement;
+  readonly controlPoly: SVGPolylineElement;
+  readonly halo: SVGPathElement;
+  readonly stroke: SVGPathElement;
+  readonly hit: SVGPathElement;
+}
+
+type PooledEntityNode =
+  | PooledLineNode
+  | PooledCircleNode
+  | PooledArcNode
+  | PooledEllipseNode
+  | PooledSplineNode;
 
 interface PooledPointNode {
   readonly group: SVGGElement;
@@ -105,7 +128,7 @@ function mod2Pi(angle: number): number {
   return a;
 }
 
-function constraintGlyphText(kind: ExtendedSketchConstraint['kind']): string {
+function constraintGlyphText(kind: M4SketchConstraint['kind']): string {
   switch (kind) {
     case 'horizontal':
       return 'H';
@@ -144,6 +167,8 @@ function constraintGlyphText(kind: ExtendedSketchConstraint['kind']): string {
       return '⇄';
     case 'collinear':
       return '═';
+    case 'g2':
+      return 'G2';
   }
 }
 
@@ -175,7 +200,7 @@ function constraintColorForState(state: 'active' | 'redundant' | 'conflicting' |
   }
 }
 
-function constraintReferencedEntities(c: ExtendedSketchConstraint): readonly SketchEntityId[] {
+function constraintReferencedEntities(c: M4SketchConstraint): readonly SketchEntityId[] {
   switch (c.kind) {
     case 'coincident':
       return [c.pointAId, c.pointBId];
@@ -197,6 +222,7 @@ function constraintReferencedEntities(c: ExtendedSketchConstraint): readonly Ske
     case 'tangent':
     case 'equal':
     case 'concentric':
+    case 'g2':
       return [c.entityAId, c.entityBId];
     case 'midpoint':
     case 'pointOnLine':
@@ -243,6 +269,8 @@ export class SketchOverlayLayer {
   readonly #rubberArc: SVGPathElement;
   readonly #rubberEllipse: SVGEllipseElement;
   readonly #rubberPolygon: SVGPolygonElement;
+  readonly #rubberSplineCurve: SVGPathElement;
+  readonly #rubberSplinePoly: SVGPolylineElement;
   readonly #entitiesGroup: SVGGElement;
   readonly #pointsGroup: SVGGElement;
   readonly #constraintsGroup: SVGGElement;
@@ -272,6 +300,7 @@ export class SketchOverlayLayer {
   readonly #onPointerUp: (event: PointerEvent) => void;
   readonly #onWheel: (event: WheelEvent) => void;
   readonly #onContextMenu: (event: MouseEvent) => void;
+  readonly #onDblClick: (event: MouseEvent) => void;
 
   #panningPointerId: number | null = null;
   #lastPanClientX = 0;
@@ -334,6 +363,16 @@ export class SketchOverlayLayer {
     this.#rubberPolygon.setAttribute('class', 'sketch-rubberband');
     this.#rubberPolygon.style.display = 'none';
 
+    this.#rubberSplinePoly = createSvgEl('polyline');
+    this.#rubberSplinePoly.setAttribute('class', 'sketch-spline-control-poly');
+    this.#rubberSplinePoly.setAttribute('fill', 'none');
+    this.#rubberSplinePoly.setAttribute('stroke-dasharray', '4 3');
+    this.#rubberSplinePoly.style.display = 'none';
+
+    this.#rubberSplineCurve = createSvgEl('path');
+    this.#rubberSplineCurve.setAttribute('class', 'sketch-rubberband');
+    this.#rubberSplineCurve.style.display = 'none';
+
     this.#guidesGroup.append(
       this.#guideAlignLine,
       this.#rubberLine,
@@ -342,6 +381,8 @@ export class SketchOverlayLayer {
       this.#rubberArc,
       this.#rubberEllipse,
       this.#rubberPolygon,
+      this.#rubberSplinePoly,
+      this.#rubberSplineCurve,
     );
 
     this.#entitiesGroup = createSvgEl('g');
@@ -586,7 +627,17 @@ export class SketchOverlayLayer {
       }
     };
 
+    this.#onDblClick = (event: MouseEvent) => {
+      if (!this.#latestSnapshot.active) {
+        return;
+      }
+      if (this.#session.commitActiveSpline()) {
+        event.preventDefault();
+      }
+    };
+
     this.svgElement.addEventListener('pointerdown', this.#onPointerDown);
+    this.svgElement.addEventListener('dblclick', this.#onDblClick);
     window.addEventListener('pointermove', this.#onPointerMove);
     window.addEventListener('pointerup', this.#onPointerUp);
     this.svgElement.addEventListener('wheel', this.#onWheel, { passive: false });
@@ -862,8 +913,8 @@ export class SketchOverlayLayer {
   }
 
   #computeEntityDofState(
-    entity: ExtendedSketchEntity,
-    solveResult: SketchSolveResult<ExtendedSketchEntity> | null,
+    entity: M4SketchEntity,
+    solveResult: SketchSolveResult<M4SketchEntity> | null,
     conflictingEntities: ReadonlySet<SketchEntityId>,
     redundantEntities: ReadonlySet<SketchEntityId>,
     underPoints: ReadonlySet<SketchPointId>,
@@ -904,11 +955,15 @@ export class SketchOverlayLayer {
           solveResult.dof > 0
           ? 'under_constrained'
           : 'fully_constrained';
+      case 'spline':
+        return getSplinePointIds(entity).some((pid) => underPoints.has(pid))
+          ? 'under_constrained'
+          : 'fully_constrained';
     }
   }
 
   #getOrCreateEntityNode(
-    entity: Exclude<ExtendedSketchEntity, SketchPointEntity>,
+    entity: Exclude<M4SketchEntity, SketchPointEntity>,
   ): PooledEntityNode {
     const existing = this.#entityPool.get(entity.id);
     if (existing !== undefined && existing.kind === entity.kind) {
@@ -963,6 +1018,24 @@ export class SketchOverlayLayer {
       group.append(halo, stroke, hit);
       this.#entitiesGroup.append(group);
       const node: PooledEllipseNode = { kind: 'ellipse', group, halo, stroke, hit };
+      this.#entityPool.set(entity.id, node);
+      return node;
+    }
+
+    if (entity.kind === 'spline') {
+      const controlPoly = createSvgEl('polyline');
+      controlPoly.setAttribute('class', 'sketch-spline-control-poly');
+      controlPoly.setAttribute('fill', 'none');
+      controlPoly.setAttribute('stroke-dasharray', '4 3');
+      const halo = createSvgEl('path');
+      halo.setAttribute('class', 'sketch-selection-halo');
+      const stroke = createSvgEl('path');
+      stroke.setAttribute('class', 'sketch-entity-stroke');
+      const hit = createSvgEl('path');
+      hit.setAttribute('class', 'sketch-entity-hit');
+      group.append(controlPoly, halo, stroke, hit);
+      this.#entitiesGroup.append(group);
+      const node: PooledSplineNode = { kind: 'spline', group, controlPoly, halo, stroke, hit };
       this.#entityPool.set(entity.id, node);
       return node;
     }
@@ -1188,6 +1261,42 @@ export class SketchOverlayLayer {
           ellEl.setAttribute('ry', ry);
           ellEl.setAttribute('transform', transform);
         }
+      } else if (entity.kind === 'spline' && node.kind === 'spline') {
+        const ptIds = getSplinePointIds(entity);
+        const polyPts: string[] = [];
+        let missing = false;
+        for (const pid of ptIds) {
+          const p = pointsById.get(pid);
+          if (p === undefined) {
+            missing = true;
+            break;
+          }
+          const sp = this.#viewport.projectSketchToScreen(p.x, p.y);
+          if (sp === null) {
+            missing = true;
+            break;
+          }
+          polyPts.push(`${sp.x.toFixed(2)},${sp.y.toFixed(2)}`);
+        }
+        if (missing || polyPts.length < 2) {
+          node.group.style.display = 'none';
+          continue;
+        }
+        node.group.style.display = '';
+        node.group.dataset['splineMode'] = entity.mode;
+        node.controlPoly.setAttribute('points', polyPts.join(' '));
+        const tol = Math.max(mmPerPx * 0.5, 0.05);
+        const sampled = discretizeSketchSpline2D(entity, pointsById, tol);
+        const dParts: string[] = [];
+        for (let i = 0; i < sampled.length; i++) {
+          const sp = this.#viewport.projectSketchToScreen(sampled[i]![0], sampled[i]![1]);
+          if (sp === null) continue;
+          dParts.push(`${dParts.length === 0 ? 'M' : 'L'} ${sp.x.toFixed(2)} ${sp.y.toFixed(2)}`);
+        }
+        const d = dParts.join(' ');
+        for (const pathEl of [node.halo, node.stroke, node.hit]) {
+          pathEl.setAttribute('d', d);
+        }
       }
     }
 
@@ -1205,7 +1314,7 @@ export class SketchOverlayLayer {
     }
   }
 
-  #getOrCreateConstraintNode(c: ExtendedSketchConstraint): PooledConstraintNode {
+  #getOrCreateConstraintNode(c: M4SketchConstraint): PooledConstraintNode {
     const existing = this.#constraintPool.get(c.id);
     if (existing !== undefined) {
       return existing;
@@ -1216,11 +1325,12 @@ export class SketchOverlayLayer {
     group.dataset['constraintId'] = c.id;
     group.dataset['kind'] = c.kind;
 
+    const wide = c.kind === 'g2';
     const bg = createSvgEl('rect');
     bg.setAttribute('class', 'sketch-constraint-bg');
-    bg.setAttribute('x', '-9');
+    bg.setAttribute('x', wide ? '-12' : '-9');
     bg.setAttribute('y', '-9');
-    bg.setAttribute('width', '18');
+    bg.setAttribute('width', wide ? '24' : '18');
     bg.setAttribute('height', '18');
     bg.setAttribute('rx', '4');
 
@@ -1238,13 +1348,17 @@ export class SketchOverlayLayer {
   }
 
   #computeConstraintAnchor2D(
-    c: ExtendedSketchConstraint,
-    entities: Map<SketchEntityId, ExtendedSketchEntity>,
+    c: M4SketchConstraint,
+    entities: Map<SketchEntityId, M4SketchEntity>,
   ): { readonly u: number; readonly v: number } | null {
     const getPt = (id: SketchPointId): SketchPointEntity | null => {
       const e = entities.get(id);
       return e?.kind === 'point' ? e : null;
     };
+    const pointsById = new Map<SketchPointId, SketchPointEntity>();
+    for (const e of entities.values()) {
+      if (e.kind === 'point') pointsById.set(e.id, e);
+    }
     const getEntityMid = (id: SketchEntityId): { readonly u: number; readonly v: number } | null => {
       const e = entities.get(id);
       if (e === undefined) return null;
@@ -1258,9 +1372,46 @@ export class SketchOverlayLayer {
         const ctr = getPt(e.centerPointId);
         return ctr !== null ? { u: ctr.x + e.radius * 0.707, v: ctr.y + e.radius * 0.707 } : null;
       }
+      if (e.kind === 'spline') {
+        try {
+          const ev = evaluateSketchSpline2D(e, pointsById, 0.5);
+          return { u: ev.point[0], v: ev.point[1] };
+        } catch {
+          const s = getPt(e.startPointId);
+          return s !== null ? { u: s.x, v: s.y } : null;
+        }
+      }
       const ctr = getPt(e.centerPointId);
       return ctr !== null ? { u: ctr.x, v: ctr.y } : null;
     };
+
+    if (c.kind === 'g2') {
+      const eA = entities.get(c.entityAId);
+      const eB = entities.get(c.entityBId);
+      const endsOf = (ent: M4SketchEntity | undefined): SketchPointEntity[] => {
+        if (ent === undefined) return [];
+        if (ent.kind === 'line' || ent.kind === 'arc' || ent.kind === 'spline') {
+          const ps = getPt(ent.startPointId);
+          const pe = getPt(ent.endPointId);
+          return [ps, pe].filter((p): p is SketchPointEntity => p !== null);
+        }
+        return [];
+      };
+      const endsA = endsOf(eA);
+      const endsB = endsOf(eB);
+      let best: { u: number; v: number; d: number } | null = null;
+      for (const a of endsA) {
+        for (const b of endsB) {
+          const d = Math.hypot(a.x - b.x, a.y - b.y);
+          if (best === null || d < best.d) {
+            best = { u: 0.5 * (a.x + b.x), v: 0.5 * (a.y + b.y), d };
+          }
+        }
+      }
+      if (best !== null) {
+        return { u: best.u, v: best.v };
+      }
+    }
 
     const refs = constraintReferencedEntities(c);
     let sumU = 0;
@@ -1281,7 +1432,7 @@ export class SketchOverlayLayer {
   }
 
   #renderConstraints(snapshot: SketchSessionSnapshot): void {
-    const entityMap = new Map<SketchEntityId, ExtendedSketchEntity>();
+    const entityMap = new Map<SketchEntityId, M4SketchEntity>();
     for (const e of snapshot.entities) {
       entityMap.set(e.id, e);
     }
@@ -1399,7 +1550,7 @@ export class SketchOverlayLayer {
 
   #computeDimensionGeometry(
     c: DimensionalConstraint,
-    entityMap: Map<SketchEntityId, ExtendedSketchEntity>,
+    entityMap: Map<SketchEntityId, M4SketchEntity>,
   ): {
     readonly lx: number;
     readonly ly: number;
@@ -1590,7 +1741,7 @@ export class SketchOverlayLayer {
   }
 
   #renderDimensions(snapshot: SketchSessionSnapshot): void {
-    const entityMap = new Map<SketchEntityId, ExtendedSketchEntity>();
+    const entityMap = new Map<SketchEntityId, M4SketchEntity>();
     for (const e of snapshot.entities) {
       entityMap.set(e.id, e);
     }
@@ -1743,6 +1894,8 @@ export class SketchOverlayLayer {
     this.#rubberArc.style.display = 'none';
     this.#rubberEllipse.style.display = 'none';
     this.#rubberPolygon.style.display = 'none';
+    this.#rubberSplineCurve.style.display = 'none';
+    this.#rubberSplinePoly.style.display = 'none';
     this.#guideAlignLine.style.display = 'none';
 
     const rb = snapshot.rubberBand;
@@ -1836,6 +1989,48 @@ export class SketchOverlayLayer {
           if (pts.length >= 3) {
             this.#rubberPolygon.style.display = '';
             this.#rubberPolygon.setAttribute('points', pts.join(' '));
+          }
+          break;
+        }
+        case 'spline': {
+          const allPts: Vec2[] =
+            rb.previewPoint !== null ? [...rb.points, rb.previewPoint] : [...rb.points];
+          if (allPts.length >= 2) {
+            const polyCoords: string[] = [];
+            for (const v of allPts) {
+              const sp = this.#viewport.projectSketchToScreen(v[0], v[1]);
+              if (sp !== null) polyCoords.push(`${sp.x.toFixed(2)},${sp.y.toFixed(2)}`);
+            }
+            if (polyCoords.length >= 2) {
+              this.#rubberSplinePoly.style.display = '';
+              this.#rubberSplinePoly.setAttribute('points', polyCoords.join(' '));
+            }
+            const tmpSpline: SketchSplineEntity = {
+              id: 'rb-spline',
+              kind: 'spline',
+              mode: rb.mode,
+              degree: Math.min(3, allPts.length - 1),
+              startPointId: 'p0',
+              endPointId: `p${String(allPts.length - 1)}`,
+              construction: false,
+            };
+            const basis = resolveSplineBasisFromCoords(tmpSpline, allPts);
+            const tMin = basis.flatKnots[basis.degree]!;
+            const tMax = basis.flatKnots[basis.controlPoints.length]!;
+            const steps = Math.max(16, allPts.length * 8);
+            const dParts: string[] = [];
+            for (let i = 0; i <= steps; i++) {
+              const t = tMin + ((tMax - tMin) * i) / steps;
+              const ev = evaluateResolvedSpline2D(basis, t);
+              const sp = this.#viewport.projectSketchToScreen(ev.point[0], ev.point[1]);
+              if (sp !== null) {
+                dParts.push(`${dParts.length === 0 ? 'M' : 'L'} ${sp.x.toFixed(2)} ${sp.y.toFixed(2)}`);
+              }
+            }
+            if (dParts.length >= 2) {
+              this.#rubberSplineCurve.style.display = '';
+              this.#rubberSplineCurve.setAttribute('d', dParts.join(' '));
+            }
           }
           break;
         }
@@ -1939,6 +2134,7 @@ export class SketchOverlayLayer {
   dispose(): void {
     delete window.__sjcadSketchProject;
     this.svgElement.removeEventListener('pointerdown', this.#onPointerDown);
+    this.svgElement.removeEventListener('dblclick', this.#onDblClick);
     window.removeEventListener('pointermove', this.#onPointerMove);
     window.removeEventListener('pointerup', this.#onPointerUp);
     this.svgElement.removeEventListener('wheel', this.#onWheel);
