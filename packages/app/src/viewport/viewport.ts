@@ -453,6 +453,7 @@ export class CadViewport {
   #strainHeatmapBounds: BoundingBox | null = null;
   readonly #surfaceAnalysisOverlay = new SurfaceAnalysisOverlayController();
   readonly #assemblyRenderer = new AssemblyViewportRenderer();
+  #assemblyInstanceSelectListener: ((instanceId: string | null) => void) | null = null;
   #cameraChangeListener: ((pose: CameraPose) => void) | null = null;
   #featureSelectListener: ((featureId: FeatureId | null) => void) | null = null;
   #selectedFeatureId: FeatureId | null = null;
@@ -1483,9 +1484,6 @@ export class CadViewport {
   }
 
   #pickFeatureAt(clientX: number, clientY: number): void {
-    if (this.#featureSelectListener === null) {
-      return;
-    }
     const rect = this.#canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
       return;
@@ -1495,6 +1493,19 @@ export class CadViewport {
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     this.#raycaster.setFromCamera(this.#tmpNdc, this.#activeCamera);
+
+    if (this.#assemblyRenderer.getStats().instanceCount > 0) {
+      const asmHit = this.#assemblyRenderer.raycastInstance(this.#raycaster);
+      const hitId = asmHit?.instanceId ?? null;
+      this.#assemblyRenderer.setInstanceHighlight(hitId);
+      this.render();
+      this.#assemblyInstanceSelectListener?.(hitId);
+      return;
+    }
+
+    if (this.#featureSelectListener === null) {
+      return;
+    }
 
     const targets: THREE.Object3D[] = [];
     for (const body of this.#bodies.values()) {
@@ -2688,6 +2699,15 @@ export class CadViewport {
       this.#snapCamera(getPresetDirection('iso'), stats.boundingBox);
     }
     return stats;
+  }
+
+  setAssemblyInstanceHighlight(instanceId: string | null): void {
+    this.#assemblyRenderer.setInstanceHighlight(instanceId);
+    this.render();
+  }
+
+  onAssemblyInstanceSelect(listener: ((instanceId: string | null) => void) | null): void {
+    this.#assemblyInstanceSelectListener = listener;
   }
 
   clearAssemblyScene(): void {

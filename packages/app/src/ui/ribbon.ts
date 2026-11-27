@@ -43,6 +43,8 @@ export interface RibbonCallbacks {
   readonly onStartCreateMoveCopyBody?: () => void;
   readonly onToggleSurfaceAnalysisPanel?: () => void;
   readonly isSurfaceAnalysisPanelOpen?: () => boolean;
+  readonly onToggleAssemblyPanel?: () => void;
+  readonly isAssemblyPanelOpen?: () => boolean;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onExportStep: () => void;
@@ -67,7 +69,7 @@ export interface RibbonCallbacks {
 
 type CoreSketchToolId = 'select' | 'line' | 'rectangle' | 'circle' | 'arc' | 'point' | 'dimension';
 
-type CoreConstraintKind = Exclude<GeometricConstraintKind, 'symmetric' | 'collinear'>;
+type CoreConstraintKind = Exclude<GeometricConstraintKind, 'symmetric' | 'collinear' | 'g2'>;
 
 const CONSTRAINT_BUTTON_DEFS: readonly {
   readonly kind: CoreConstraintKind;
@@ -145,6 +147,7 @@ export class RibbonBar {
   readonly #createScaleBodyBtn: HTMLButtonElement;
   readonly #createMoveCopyBodyBtn: HTMLButtonElement;
   readonly #openSurfaceAnalysisBtn: HTMLButtonElement;
+  readonly #openAssemblyBtn: HTMLButtonElement;
   readonly #ribbonUndoBtn: HTMLButtonElement;
   readonly #ribbonRedoBtn: HTMLButtonElement;
 
@@ -157,6 +160,9 @@ export class RibbonBar {
   readonly #sketchConstructionBtn: HTMLButtonElement;
   readonly #sketchConstraintButtons: Record<CoreConstraintKind, HTMLButtonElement>;
   readonly #sketchAdvancedBtn: HTMLButtonElement;
+  readonly #sketchSplineControlBtn: HTMLButtonElement;
+  readonly #sketchSplineFitBtn: HTMLButtonElement;
+  readonly #sketchG2Btn: HTMLButtonElement;
 
   readonly #inspectTotalVolume: HTMLSpanElement;
   readonly #inspectSelectedVolume: HTMLSpanElement;
@@ -602,6 +608,14 @@ export class RibbonBar {
       'accent',
       'Open M4.1 Surface & Analysis (Zebra, Curvature, Comb, Draft OR-03, Deviation) & M5.1 Instanced Preview',
     );
+    this.#openAssemblyBtn = makeRibbonBtn(
+      'box',
+      'Assembly',
+      'open-assembly-panel-btn',
+      () => callbacks.onToggleAssemblyPanel?.(),
+      'accent',
+      'Open M5.1 Interactive Assembly Tree, BOM, Mass/Inertia & AP242 XCAF STEP Workbench',
+    );
     this.#ribbonUndoBtn = makeRibbonBtn('undo', 'Undo', 'ribbon-undo-btn', () =>
       callbacks.onUndo(),
     );
@@ -722,6 +736,17 @@ export class RibbonBar {
         this.#openSurfaceAnalysisBtn,
       ),
       createEl('div', { className: 'ribbon-group-title', text: 'SURFACE & M5.1' }),
+    );
+
+    const assemblyGroup = createEl(
+      'div',
+      { className: 'ribbon-group ribbon-group-inspect-overflow', testId: 'ribbon-group-assembly' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#openAssemblyBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'ASSEMBLY (M5.1)' }),
     );
 
     this.#solidPanel = createEl(
@@ -912,13 +937,52 @@ export class RibbonBar {
       this.#sketchAdvancedBtn,
     );
 
+    this.#sketchSplineControlBtn = makeRibbonBtn(
+      'arc',
+      'CV Spline',
+      'sketch-tool-spline-control',
+      () => callbacks.onSelectSketchTool('spline-control'),
+      'compact',
+      'Control-Point 2D B-Spline (click >=3 points, Enter or double-click to finish)',
+    );
+    this.#sketchSplineFitBtn = makeRibbonBtn(
+      'arc',
+      'Fit Spline',
+      'sketch-tool-spline-fit',
+      () => callbacks.onSelectSketchTool('spline-fit'),
+      'compact',
+      'Fit-Point 2D Interpolating Spline (click >=3 points, Enter or double-click to finish)',
+    );
+    this.#sketchG2Btn = createEl('button', {
+      className: 'sketch-constraint-btn sketch-g2-btn',
+      text: 'G2',
+      title: 'G2 Curvature Continuity (select spline + spline/arc/line)',
+      testId: 'sketch-constraint-g2',
+      attrs: { type: 'button', 'aria-label': 'G2 Curvature Continuity' },
+    });
+    this.#sketchG2Btn.addEventListener('click', () => callbacks.onApplySketchConstraint('g2'));
+
+    const sketchSplineOverflowGroup = createEl(
+      'div',
+      { className: 'ribbon-group ribbon-group-sketch-overflow', testId: 'ribbon-group-sketch-spline' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#sketchSplineControlBtn,
+        this.#sketchSplineFitBtn,
+        this.#sketchG2Btn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'SPLINE & G2 (M4.1)' }),
+    );
+
     this.#sketchPanel = createEl(
       'div',
-      { className: 'ribbon-panel', testId: 'ribbon-panel-sketch' },
+      { className: 'ribbon-panel ribbon-panel-sketch-hidden-scroll', testId: 'ribbon-panel-sketch' },
       sketchSessionGroup,
       sketchDrawGroup,
       sketchConstraintGroup,
       sketchAdvancedWrap,
+      sketchSplineOverflowGroup,
     );
 
     // 5. INSPECT Ribbon Panel
@@ -994,7 +1058,7 @@ export class RibbonBar {
 
     this.#inspectPanel = createEl(
       'div',
-      { className: 'ribbon-panel', testId: 'ribbon-panel-inspect' },
+      { className: 'ribbon-panel ribbon-panel-sketch-hidden-scroll', testId: 'ribbon-panel-inspect' },
       studioGroup,
       createEl(
         'div',
@@ -1010,6 +1074,7 @@ export class RibbonBar {
         ),
         createEl('div', { className: 'ribbon-group-title', text: 'MASS & B-REP PROPERTIES' }),
       ),
+      assemblyGroup,
     );
 
     // 6. EXPORT Ribbon Panel
@@ -1157,6 +1222,9 @@ export class RibbonBar {
     const saOpen = this.#callbacks.isSurfaceAnalysisPanelOpen?.() === true;
     this.#openSurfaceAnalysisBtn.disabled = !allowSolidCreate;
     this.#openSurfaceAnalysisBtn.classList.toggle('active', saOpen);
+    const asmOpen = this.#callbacks.isAssemblyPanelOpen?.() === true;
+    this.#openAssemblyBtn.disabled = !allowSolidCreate;
+    this.#openAssemblyBtn.classList.toggle('active', asmOpen);
 
     const exporting = state.stepStatus.state === 'exporting';
     this.#quickExportBtn.disabled = !ready || exporting || editingSketch;
@@ -1202,6 +1270,22 @@ export class RibbonBar {
     this.#sketchAdvancedBtn.disabled = !editingSketch;
     this.#sketchAdvancedBtn.classList.toggle('active', advOpen);
     this.#sketchAdvancedBtn.setAttribute('aria-expanded', String(advOpen));
+
+    const ctrlSplineActive = editingSketch && sketchSnap?.activeTool === 'spline-control';
+    this.#sketchSplineControlBtn.disabled = !editingSketch;
+    this.#sketchSplineControlBtn.classList.toggle('active', ctrlSplineActive);
+    this.#sketchSplineControlBtn.dataset['active'] = String(ctrlSplineActive);
+
+    const fitSplineActive = editingSketch && sketchSnap?.activeTool === 'spline-fit';
+    this.#sketchSplineFitBtn.disabled = !editingSketch;
+    this.#sketchSplineFitBtn.classList.toggle('active', fitSplineActive);
+    this.#sketchSplineFitBtn.dataset['active'] = String(fitSplineActive);
+
+    // Keep G2 clickable during editing so incompatible selections emit an explicit non-crashing diagnostic
+    this.#sketchG2Btn.disabled = !editingSketch;
+    this.#sketchG2Btn.dataset['eligible'] = String(
+      editingSketch && this.#callbacks.canApplySketchConstraint('g2'),
+    );
 
     // Update INSPECT Studio buttons & telemetry
     const allowStudio = ready && !editingSketch;

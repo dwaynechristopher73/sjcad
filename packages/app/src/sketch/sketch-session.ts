@@ -46,6 +46,17 @@ import {
   type ProjectEdgesToSketchOptions,
   type SketchVectorTextParams,
 } from '@sjcad/kernel/sketch-project-text';
+import {
+  createControlPointSplinePrimitives,
+  createFitPointSplinePrimitives,
+  discretizeSketchSpline2D,
+  getSplinePointIds,
+  type M4SketchConstraint,
+  type M4SketchData,
+  type M4SketchEntity,
+  type SketchSplineEntity,
+  type SketchSplineMode,
+} from '@sjcad/kernel/sketch-spline';
 import type { CadWorkerClient, SketchSolvePreviewResult } from '../worker/cad-client.js';
 import { resolveSketchSnap, type SnapResult } from './sketch-snapping.js';
 
@@ -61,6 +72,8 @@ export type SketchToolId =
   | 'straightSlot'
   | 'arcSlot'
   | 'regularPolygon'
+  | 'spline-control'
+  | 'spline-fit'
   | 'trim'
   | 'extend'
   | 'fillet';
@@ -79,7 +92,7 @@ export type DimensionalConstraint = Extract<
 >;
 
 export function isDimensionalConstraint(
-  c: ExtendedSketchConstraint,
+  c: M4SketchConstraint,
 ): c is DimensionalConstraint {
   return (
     c.kind === 'distance' ||
@@ -103,7 +116,8 @@ export type GeometricConstraintKind =
   | 'midpoint'
   | 'fix'
   | 'symmetric'
-  | 'collinear';
+  | 'collinear'
+  | 'g2';
 
 export interface SketchStatusMessage {
   readonly kind: 'info' | 'warning' | 'error';
@@ -137,6 +151,12 @@ export type SketchRubberBand =
   | {
       readonly kind: 'polygon';
       readonly vertices: readonly Vec2[];
+    }
+  | {
+      readonly kind: 'spline';
+      readonly mode: SketchSplineMode;
+      readonly points: readonly Vec2[];
+      readonly previewPoint: Vec2 | null;
     };
 
 export interface SketchSessionSnapshot {
@@ -144,9 +164,9 @@ export interface SketchSessionSnapshot {
   readonly editingFeatureId: FeatureId | null;
   readonly planeRef: SketchPlaneRef | null;
   readonly frame: SketchPlaneFrame | null;
-  readonly entities: readonly ExtendedSketchEntity[];
-  readonly constraints: readonly ExtendedSketchConstraint[];
-  readonly solveResult: SketchSolveResult<ExtendedSketchEntity> | null;
+  readonly entities: readonly M4SketchEntity[];
+  readonly constraints: readonly M4SketchConstraint[];
+  readonly solveResult: SketchSolveResult<M4SketchEntity> | null;
   readonly profiles: readonly SketchProfileRegion[];
   readonly activeTool: SketchToolId;
   readonly constructionMode: boolean;
@@ -168,8 +188,8 @@ export interface SketchSessionSnapshot {
 }
 
 interface HistoryEntry {
-  readonly entities: readonly ExtendedSketchEntity[];
-  readonly constraints: readonly ExtendedSketchConstraint[];
+  readonly entities: readonly M4SketchEntity[];
+  readonly constraints: readonly M4SketchConstraint[];
 }
 
 interface PendingDragState {
@@ -259,21 +279,28 @@ type ToolStrokeState =
   | {
       readonly kind: 'dim-line';
       readonly lineAId: SketchEntityId;
+    }
+  | {
+      readonly kind: 'spline-draw';
+      readonly mode: SketchSplineMode;
+      readonly points: readonly Vec2[];
+      readonly snapStartPointId?: SketchPointId | undefined;
+      readonly snapEndPointId?: SketchPointId | undefined;
     };
 
 const EMPTY_SNAP: SnapResult = { x: 0, y: 0, kind: 'none', label: '' };
 
-function cloneEntity(entity: ExtendedSketchEntity): ExtendedSketchEntity {
+function cloneEntity(entity: M4SketchEntity): M4SketchEntity {
   return { ...entity };
 }
 
-function cloneConstraint(constraint: ExtendedSketchConstraint): ExtendedSketchConstraint {
+function cloneConstraint(constraint: M4SketchConstraint): M4SketchConstraint {
   return { ...constraint };
 }
 
 function cloneHistoryEntry(
-  entities: readonly ExtendedSketchEntity[],
-  constraints: readonly ExtendedSketchConstraint[],
+  entities: readonly M4SketchEntity[],
+  constraints: readonly M4SketchConstraint[],
 ): HistoryEntry {
   return {
     entities: entities.map(cloneEntity),
@@ -308,7 +335,7 @@ function computePolygonVertices(
  *   constraint kinds at the `SketchFeatureParams` commit boundary.
  */
 export function toCommitSketchData(
-  data: ExtendedSketchData,
+  data: ExtendedSketchData | M4SketchData,
   precisionProfile: PrecisionProfileId,
 ): SketchData {
   const profile = getPrecisionProfile(precisionProfile);
@@ -335,15 +362,55 @@ export function toCommitSketchData(
   };
 
   const canonicalEntities: SketchEntity[] = [];
-  const loweredEllipseIds = new Set<SketchEntityId>();
+  const loweredCurveIds = new Set<SketchEntityId>();
 
   for (const entity of data.entities) {
+    if (entity.kind === 'spline') {
+      loweredCurveIds.add(entity.id);
+      const pts = discretizeSketchSpline2D(entity, pointsById, tolMm);
+      if (pts.length < 2) {
+        continue;
+      }
+      const chainPtIds: SketchPointId[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        if (i === 0 && pointsById.has(entity.startPointId)) {
+          chainPtIds.push(entity.startPointId);
+          continue;
+        }
+        if (i === pts.length - 1 && !entity.closed && pointsById.has(entity.endPointId)) {
+          chainPtIds.push(entity.endPointId);
+          continue;
+        }
+        const ptId = allocId(`${entity.id}-p`);
+        const [x, y] = pts[i]!;
+        canonicalEntities.push({
+          id: ptId,
+          kind: 'point',
+          x: Object.is(x, -0) ? 0 : x,
+          y: Object.is(y, -0) ? 0 : y,
+          construction: entity.construction,
+          fixed: true,
+        });
+        chainPtIds.push(ptId);
+      }
+      for (let i = 0; i < chainPtIds.length - 1; i++) {
+        canonicalEntities.push({
+          id: allocId(`${entity.id}-l`),
+          kind: 'line',
+          startPointId: chainPtIds[i]!,
+          endPointId: chainPtIds[i + 1]!,
+          construction: entity.construction,
+        });
+      }
+      continue;
+    }
+
     if (entity.kind !== 'ellipse') {
       canonicalEntities.push({ ...entity });
       continue;
     }
 
-    loweredEllipseIds.add(entity.id);
+    loweredCurveIds.add(entity.id);
     const center = pointsById.get(entity.centerPointId);
     if (center === undefined) {
       continue;
@@ -390,10 +457,10 @@ export function toCommitSketchData(
 
   const canonicalConstraints: SketchConstraint[] = [];
   for (const c of data.constraints) {
-    if (c.kind === 'symmetric' || c.kind === 'collinear') {
+    if (c.kind === 'symmetric' || c.kind === 'collinear' || c.kind === 'g2') {
       continue;
     }
-    if (loweredEllipseIds.size > 0 && constraintReferencesAny(c, loweredEllipseIds)) {
+    if (loweredCurveIds.size > 0 && constraintReferencesAny(c, loweredCurveIds)) {
       continue;
     }
     canonicalConstraints.push({ ...c });
@@ -452,7 +519,7 @@ function extractMaxNumericSuffix(ids: readonly string[]): number {
 }
 
 function constraintReferencesAny(
-  constraint: ExtendedSketchConstraint,
+  constraint: M4SketchConstraint,
   removedIds: ReadonlySet<SketchEntityId>,
 ): boolean {
   switch (constraint.kind) {
@@ -475,6 +542,7 @@ function constraintReferencesAny(
     case 'tangent':
     case 'equal':
     case 'concentric':
+    case 'g2':
       return removedIds.has(constraint.entityAId) || removedIds.has(constraint.entityBId);
     case 'midpoint':
     case 'pointOnLine':
@@ -513,9 +581,9 @@ export class SketchSessionController {
   #precisionProfile: PrecisionProfileId = 'machining';
   #displayUnit: DisplayUnit = 'mm';
 
-  #entities: ExtendedSketchEntity[] = [];
-  #constraints: ExtendedSketchConstraint[] = [];
-  #solveResult: SketchSolveResult<ExtendedSketchEntity> | null = null;
+  #entities: M4SketchEntity[] = [];
+  #constraints: M4SketchConstraint[] = [];
+  #solveResult: SketchSolveResult<M4SketchEntity> | null = null;
   #profiles: readonly SketchProfileRegion[] = [];
 
   #activeTool: SketchToolId = 'select';
@@ -679,6 +747,13 @@ export class SketchSessionController {
           ),
         };
       }
+      case 'spline-draw':
+        return {
+          kind: 'spline',
+          mode: this.#stroke.mode,
+          points: this.#stroke.points,
+          previewPoint: target,
+        };
     }
   }
 
@@ -941,9 +1016,9 @@ export class SketchSessionController {
 
   startEditSketch(
     featureId: FeatureId,
-    data: SketchData | ExtendedSketchData,
+    data: SketchData | ExtendedSketchData | M4SketchData,
     frame: SketchPlaneFrame,
-    initialSolve: SketchSolveResult<ExtendedSketchEntity> | SketchSolveResult,
+    initialSolve: SketchSolveResult<M4SketchEntity> | SketchSolveResult<ExtendedSketchEntity> | SketchSolveResult,
     initialProfiles: readonly SketchProfileRegion[],
     profile: PrecisionProfileId,
     unit: DisplayUnit,
@@ -956,7 +1031,7 @@ export class SketchSessionController {
     this.#displayUnit = unit;
     this.#entities = initialSolve.entities.map(cloneEntity);
     this.#constraints = data.constraints.map(cloneConstraint);
-    this.#solveResult = initialSolve as SketchSolveResult<ExtendedSketchEntity>;
+    this.#solveResult = initialSolve as SketchSolveResult<M4SketchEntity>;
     this.#profiles = initialProfiles;
     this.#activeTool = 'select';
     this.#constructionMode = false;
@@ -1148,7 +1223,8 @@ export class SketchSessionController {
           (e.kind === 'arc' &&
             (allRemoved.has(e.centerPointId) ||
               allRemoved.has(e.startPointId) ||
-              allRemoved.has(e.endPointId)))
+              allRemoved.has(e.endPointId))) ||
+          (e.kind === 'spline' && getSplinePointIds(e).some((pid) => allRemoved.has(pid)))
         ) {
           allRemoved.add(e.id);
           expanded = true;
@@ -1296,6 +1372,8 @@ export class SketchSessionController {
       (e): e is SketchCircleEntity | SketchArcEntity => e.kind === 'circle' || e.kind === 'arc',
     );
     const ellipses = selected.filter((e): e is SketchEllipseEntity => e.kind === 'ellipse');
+    const splines = selected.filter((e): e is SketchSplineEntity => e.kind === 'spline');
+    const arcs = selected.filter((e): e is SketchArcEntity => e.kind === 'arc');
 
     switch (kind) {
       case 'fix':
@@ -1321,11 +1399,25 @@ export class SketchSessionController {
         return points.length === 1 && lines.length === 1;
       case 'symmetric':
         return points.length === 2 && lines.length === 1;
+      case 'g2': {
+        const nonPointCount = selected.filter((e) => e.kind !== 'point').length;
+        return (
+          nonPointCount === 2 &&
+          (splines.length === 2 || (splines.length === 1 && (lines.length === 1 || arcs.length === 1)))
+        );
+      }
     }
   }
 
   applyConstraint(kind: GeometricConstraintKind): boolean {
     if (!this.canApplyConstraint(kind)) {
+      if (kind === 'g2' && this.#active) {
+        this.#statusMessage = {
+          kind: 'warning',
+          text: 'G2 curvature continuity requires selecting 1 spline + 1 spline, arc, or line.',
+        };
+        this.#emit();
+      }
       return false;
     }
     const selected = this.#entities.filter((e) => this.#selectedEntityIds.has(e.id));
@@ -1335,6 +1427,8 @@ export class SketchSessionController {
       (e): e is SketchCircleEntity | SketchArcEntity => e.kind === 'circle' || e.kind === 'arc',
     );
     const ellipses = selected.filter((e): e is SketchEllipseEntity => e.kind === 'ellipse');
+    const splines = selected.filter((e): e is SketchSplineEntity => e.kind === 'spline');
+    const arcs = selected.filter((e): e is SketchArcEntity => e.kind === 'arc');
 
     this.#pushUndo();
     this.#statusMessage = null;
@@ -1472,8 +1566,94 @@ export class SketchSessionController {
         });
         break;
       }
+      case 'g2': {
+        const entityA = splines[0]!;
+        const entityB = splines.length === 2 ? splines[1]! : (lines[0] ?? arcs[0])!;
+        this.#constraints.push({
+          id: this.#allocConstraintId('c-g2'),
+          kind: 'g2',
+          entityAId: entityA.id,
+          entityBId: entityB.id,
+          driving: true,
+        });
+        break;
+      }
     }
 
+    this.#emit();
+    this.#requestSolve(true);
+    return true;
+  }
+
+  commitActiveSpline(): boolean {
+    if (!this.#active || this.#stroke.kind !== 'spline-draw') {
+      return false;
+    }
+    const { mode, points, snapStartPointId, snapEndPointId } = this.#stroke;
+    if (points.length < 3) {
+      this.#statusMessage = {
+        kind: 'warning',
+        text: 'Spline requires at least 3 points (click additional points or press Esc to cancel).',
+      };
+      this.#emit();
+      return false;
+    }
+    const prefix = `${mode === 'fitPoint' ? 'fspline' : 'spline'}-${String(this.#nextEntitySeq++)}`;
+    const prims =
+      mode === 'fitPoint'
+        ? createFitPointSplinePrimitives(points, {
+            idPrefix: prefix,
+            construction: this.#constructionMode,
+          })
+        : createControlPointSplinePrimitives(points, {
+            idPrefix: prefix,
+            construction: this.#constructionMode,
+          });
+
+    this.#pushUndo();
+    this.#stroke = { kind: 'idle' };
+    this.#statusMessage = null;
+
+    const firstId = prims.pointIds[0]!;
+    const lastId = prims.pointIds[prims.pointIds.length - 1]!;
+    const reuseStart =
+      snapStartPointId !== undefined && this.#findPoint(snapStartPointId) !== undefined
+        ? snapStartPointId
+        : null;
+    const reuseEnd =
+      snapEndPointId !== undefined &&
+      snapEndPointId !== reuseStart &&
+      this.#findPoint(snapEndPointId) !== undefined
+        ? snapEndPointId
+        : null;
+
+    const mappedPointIds = prims.pointIds.map((pid, idx) => {
+      if (idx === 0 && reuseStart !== null) return reuseStart;
+      if (idx === prims.pointIds.length - 1 && reuseEnd !== null) return reuseEnd;
+      return pid;
+    });
+
+    for (const ent of prims.entities) {
+      if (ent.kind === 'point') {
+        if ((ent.id === firstId && reuseStart !== null) || (ent.id === lastId && reuseEnd !== null)) {
+          continue;
+        }
+        this.#entities.push(ent);
+      } else {
+        const splineEnt: SketchSplineEntity = {
+          ...ent,
+          startPointId: mappedPointIds[0]!,
+          endPointId: mappedPointIds[mappedPointIds.length - 1]!,
+          ...(ent.mode === 'controlPoint'
+            ? { controlPointIds: mappedPointIds }
+            : { fitPointIds: mappedPointIds }),
+        };
+        this.#entities.push(splineEnt);
+      }
+    }
+
+    this.#selectedEntityIds = new Set([prims.splineId]);
+    this.#selectedConstraintIds = new Set();
     this.#emit();
     this.#requestSolve(true);
     return true;
@@ -1482,8 +1662,12 @@ export class SketchSessionController {
   #currentExtendedSketch(): ExtendedSketchData {
     return {
       plane: this.#planeRef ?? { kind: 'origin', plane: 'XY' },
-      entities: this.#entities.map(cloneEntity),
-      constraints: this.#constraints.map(cloneConstraint),
+      entities: this.#entities
+        .filter((e): e is ExtendedSketchEntity => e.kind !== 'spline')
+        .map((e) => ({ ...e })),
+      constraints: this.#constraints
+        .filter((c): c is ExtendedSketchConstraint => c.kind !== 'g2')
+        .map((c) => ({ ...c })),
     };
   }
 
@@ -2324,6 +2508,42 @@ export class SketchSessionController {
         } catch (error: unknown) {
           this.#handleOperationError(error);
         }
+        break;
+      }
+
+      case 'spline-control':
+      case 'spline-fit': {
+        const mode: SketchSplineMode =
+          this.#activeTool === 'spline-fit' ? 'fitPoint' : 'controlPoint';
+        const pt: Vec2 = [snap.x, snap.y];
+        const snapPtId = snap.kind === 'point' ? snap.targetPointId : undefined;
+        if (this.#stroke.kind !== 'spline-draw' || this.#stroke.mode !== mode) {
+          this.#stroke = {
+            kind: 'spline-draw',
+            mode,
+            points: [pt],
+            ...(snapPtId !== undefined ? { snapStartPointId: snapPtId } : {}),
+          };
+          this.#statusMessage = {
+            kind: 'info',
+            text: `${mode === 'fitPoint' ? 'Fit-Point' : 'Control-Point'} Spline: click >= 3 points, Enter or double-click to finish, Esc to cancel.`,
+          };
+          this.#emit();
+          return;
+        }
+        const prev = this.#stroke.points[this.#stroke.points.length - 1]!;
+        if (Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) <= Math.max(mmPerPx * 4, 1e-3)) {
+          if (this.#stroke.points.length >= 3) {
+            this.commitActiveSpline();
+          }
+          return;
+        }
+        this.#stroke = {
+          ...this.#stroke,
+          points: [...this.#stroke.points, pt],
+          ...(snapPtId !== undefined ? { snapEndPointId: snapPtId } : { snapEndPointId: undefined }),
+        };
+        this.#emit();
         break;
       }
 

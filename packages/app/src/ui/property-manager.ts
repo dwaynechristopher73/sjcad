@@ -8,6 +8,7 @@ import type {
   ShellJoinType,
   SketchProfileId,
   StandaloneBooleanOp,
+  ThinWallSide,
   TopoEdgeSelector,
   TopoFaceSelector,
 } from '@sjcad/kernel';
@@ -112,6 +113,19 @@ interface ExtrudeControls {
   readonly depthUnit: HTMLSpanElement;
   readonly targetField: HTMLLabelElement;
   readonly targetSelect: HTMLSelectElement;
+  readonly faceExtentBox: HTMLDivElement;
+  readonly faceTargetSelect: HTMLSelectElement;
+  readonly faceChipEl: HTMLDivElement;
+  readonly offsetField: HTMLLabelElement;
+  readonly offsetInput: HTMLInputElement;
+  readonly offsetUnit: HTMLSpanElement;
+  readonly taperInput: HTMLInputElement;
+  readonly thinCheckbox: HTMLInputElement;
+  readonly thinSubBox: HTMLDivElement;
+  readonly thinThicknessInput: HTMLInputElement;
+  readonly thinThicknessUnit: HTMLSpanElement;
+  readonly thinSideSelect: HTMLSelectElement;
+  readonly thinJoinSelect: HTMLSelectElement;
 }
 
 interface RevolveControls {
@@ -653,11 +667,11 @@ export class PropertyManagerPanel {
 
     const extentRow = this.#buildSelectRow('Extent', 'pm-extrude-extent', (val) => {
       if (this.#currentDraft?.kind !== 'extrude') return;
-      const extentKind = val as 'blind' | 'symmetric' | 'through';
+      const extentKind = val as ExtrudeDraft['extentKind'];
       let nextDir = this.#currentDraft.direction;
       if (extentKind === 'through') {
         nextDir = 'both';
-      } else if (extentKind === 'blind' && nextDir === 'both') {
+      } else if (nextDir === 'both') {
         nextDir = 'normal';
       }
       this.#emitDraft({ ...this.#currentDraft, extentKind, direction: nextDir });
@@ -691,6 +705,105 @@ export class PropertyManagerPanel {
       });
     });
 
+    // Widened M3.4c Face Extent controls (hidden unless upToFace / offsetFromFace)
+    const faceTargetRow = this.#buildSelectRow('Face Body', 'pm-extrude-face-body', (val) => {
+      if (this.#currentDraft?.kind !== 'extrude') return;
+      this.#emitDraft({
+        ...this.#currentDraft,
+        extentFaceSourceFeatureId: val,
+        extentFace: null,
+      });
+    });
+    const faceChipEl = createEl('div', {
+      className: 'pm-topo-list',
+      testId: 'pm-extrude-face-chip',
+    });
+    const offsetRow = this.#buildInputRow(
+      'Face Offset',
+      draft.offsetMm ?? '0',
+      'pm-extrude-face-offset',
+      (v) => {
+        if (this.#currentDraft?.kind === 'extrude') {
+          this.#emitDraft({ ...this.#currentDraft, offsetMm: v });
+        }
+      },
+      displayUnitLabel(this.#currentDisplayUnit),
+    );
+    const faceExtentBox = createEl(
+      'div',
+      { className: 'pm-subblock', testId: 'pm-extrude-face-extent-box' },
+      faceTargetRow.row,
+      faceChipEl,
+      offsetRow.row,
+    );
+    faceExtentBox.hidden = true;
+
+    // Collapsible M3.4c Taper & Thin-Wall section (collapsed by default -> 0 drift on 02-08 goldens)
+    const taperRow = this.#buildInputRow(
+      'Taper Angle',
+      draft.taperAngleDeg ?? '0',
+      'pm-extrude-taper-deg',
+      (v) => {
+        if (this.#currentDraft?.kind === 'extrude') {
+          this.#emitDraft({ ...this.#currentDraft, taperAngleDeg: v });
+        }
+      },
+      '°',
+    );
+    const thinCheckbox = createEl('input', {
+      className: 'pm-checkbox',
+      testId: 'pm-extrude-thin-enabled',
+      attrs: { type: 'checkbox' },
+    });
+    thinCheckbox.checked = draft.thinEnabled === true;
+    thinCheckbox.addEventListener('change', () => {
+      if (this.#currentDraft?.kind === 'extrude') {
+        this.#emitDraft({ ...this.#currentDraft, thinEnabled: thinCheckbox.checked });
+      }
+    });
+    const thinToggleRow = createEl(
+      'label',
+      { className: 'pm-checkbox-field' },
+      thinCheckbox,
+      createEl('span', { className: 'pm-checkbox-label', text: 'Thin Feature (Hollow Wall)' }),
+    );
+    const thinThickRow = this.#buildInputRow(
+      'Wall Thick.',
+      draft.thinWallThickness ?? '2',
+      'pm-extrude-thin-thickness',
+      (v) => {
+        if (this.#currentDraft?.kind === 'extrude') {
+          this.#emitDraft({ ...this.#currentDraft, thinWallThickness: v });
+        }
+      },
+      displayUnitLabel(this.#currentDisplayUnit),
+    );
+    const thinSideRow = this.#buildSelectRow('Wall Side', 'pm-extrude-thin-side', (v) => {
+      if (this.#currentDraft?.kind === 'extrude') {
+        this.#emitDraft({ ...this.#currentDraft, thinSide: v as ThinWallSide });
+      }
+    });
+    const thinJoinRow = this.#buildSelectRow('Corner Join', 'pm-extrude-thin-join', (v) => {
+      if (this.#currentDraft?.kind === 'extrude') {
+        this.#emitDraft({ ...this.#currentDraft, thinJoinType: v as 'arc' | 'intersection' });
+      }
+    });
+    const thinSubBox = createEl(
+      'div',
+      { className: 'pm-subblock' },
+      thinThickRow.row,
+      thinSideRow.row,
+      thinJoinRow.row,
+    );
+    const advancedDetails = createEl(
+      'details',
+      { className: 'pm-details', testId: 'pm-extrude-advanced' },
+      createEl('summary', { className: 'pm-details-summary', text: 'Advanced Extents / Thin / Taper' }),
+      taperRow.row,
+      thinToggleRow,
+      thinSubBox,
+    );
+
     const identityGroup = createEl(
       'fieldset',
       { className: 'pm-group' },
@@ -706,7 +819,9 @@ export class PropertyManagerPanel {
       extentRow.row,
       directionRow.row,
       depthRow.row,
+      faceExtentBox,
       targetRow.row,
+      advancedDetails,
     );
 
     this.#fieldsContainer.append(identityGroup, profileGroup, extrudeGroup);
@@ -722,6 +837,19 @@ export class PropertyManagerPanel {
       depthUnit: depthRow.unitEl!,
       targetField: targetRow.row,
       targetSelect: targetRow.select,
+      faceExtentBox,
+      faceTargetSelect: faceTargetRow.select,
+      faceChipEl,
+      offsetField: offsetRow.row,
+      offsetInput: offsetRow.input,
+      offsetUnit: offsetRow.unitEl!,
+      taperInput: taperRow.input,
+      thinCheckbox,
+      thinSubBox,
+      thinThicknessInput: thinThickRow.input,
+      thinThicknessUnit: thinThickRow.unitEl!,
+      thinSideSelect: thinSideRow.select,
+      thinJoinSelect: thinJoinRow.select,
     };
   }
 
@@ -757,6 +885,9 @@ export class PropertyManagerPanel {
         { value: 'blind', label: 'Blind (Distance)' },
         { value: 'symmetric', label: 'Symmetric' },
         { value: 'through', label: 'Through All' },
+        { value: 'upToNext', label: 'Up To Next' },
+        { value: 'upToFace', label: 'Up To Face' },
+        { value: 'offsetFromFace', label: 'Offset From Face' },
       ],
       draft.extentKind,
     );
@@ -775,20 +906,77 @@ export class PropertyManagerPanel {
     c.directionField.hidden = draft.extentKind === 'symmetric';
     this.#populateSelectOptions(c.directionSelect, dirOpts, draft.direction);
 
-    c.depthField.hidden = draft.extentKind === 'through';
-    c.depthUnit.textContent = displayUnitLabel(this.#currentDisplayUnit);
+    const isFaceExtent = draft.extentKind === 'upToFace' || draft.extentKind === 'offsetFromFace';
+    c.depthField.hidden = draft.extentKind !== 'blind' && draft.extentKind !== 'symmetric';
+    const unitLbl = displayUnitLabel(this.#currentDisplayUnit);
+    c.depthUnit.textContent = unitLbl;
     if (document.activeElement !== c.depthInput && c.depthInput.value !== draft.distance) {
       c.depthInput.value = draft.distance;
     }
 
-    const needsTargets = draft.operation !== 'new' || draft.extentKind === 'through';
-    c.targetField.hidden = !needsTargets;
     const solids = listUpstreamSolidFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
     const solidOpts =
       solids.length > 0
         ? solids.map((s) => ({ value: s.id, label: s.name }))
         : [{ value: '', label: 'No upstream solids' }];
+
+    c.faceExtentBox.hidden = !isFaceExtent;
+    this.#populateSelectOptions(
+      c.faceTargetSelect,
+      solidOpts,
+      draft.extentFaceSourceFeatureId ?? draft.targetFeatureIds[0] ?? '',
+    );
+    c.faceChipEl.replaceChildren(
+      createEl('div', {
+        className: draft.extentFace ? 'pm-topo-chip' : 'pm-topo-empty',
+        text:
+          draft.extentFace !== null && draft.extentFace !== undefined
+            ? `Face #${String(draft.extentFace.faceIndex)}`
+            : 'Click a target face on the solid in the 3D viewport.',
+      }),
+    );
+    c.offsetField.hidden = draft.extentKind !== 'offsetFromFace';
+    c.offsetUnit.textContent = unitLbl;
+    if (document.activeElement !== c.offsetInput && c.offsetInput.value !== (draft.offsetMm ?? '0')) {
+      c.offsetInput.value = draft.offsetMm ?? '0';
+    }
+
+    const needsTargets =
+      draft.operation !== 'new' ||
+      draft.extentKind === 'through' ||
+      draft.extentKind === 'upToNext';
+    c.targetField.hidden = !needsTargets;
     this.#populateSelectOptions(c.targetSelect, solidOpts, draft.targetFeatureIds[0] ?? '');
+
+    if (document.activeElement !== c.taperInput && c.taperInput.value !== (draft.taperAngleDeg ?? '0')) {
+      c.taperInput.value = draft.taperAngleDeg ?? '0';
+    }
+    c.thinCheckbox.checked = draft.thinEnabled === true;
+    c.thinSubBox.hidden = draft.thinEnabled !== true;
+    c.thinThicknessUnit.textContent = unitLbl;
+    if (
+      document.activeElement !== c.thinThicknessInput &&
+      c.thinThicknessInput.value !== (draft.thinWallThickness ?? '2')
+    ) {
+      c.thinThicknessInput.value = draft.thinWallThickness ?? '2';
+    }
+    this.#populateSelectOptions(
+      c.thinSideSelect,
+      [
+        { value: 'inward', label: 'Inward' },
+        { value: 'outward', label: 'Outward' },
+        { value: 'midplane', label: 'Midplane' },
+      ],
+      draft.thinSide ?? 'inward',
+    );
+    this.#populateSelectOptions(
+      c.thinJoinSelect,
+      [
+        { value: 'arc', label: 'Arc (Rounded)' },
+        { value: 'intersection', label: 'Intersection (Sharp)' },
+      ],
+      draft.thinJoinType ?? 'arc',
+    );
   }
 
   #buildRevolveFields(draft: RevolveDraft): void {

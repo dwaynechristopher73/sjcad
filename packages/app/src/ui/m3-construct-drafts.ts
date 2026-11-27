@@ -20,6 +20,7 @@ import type {
   SketchPlaneRef,
   SketchProfileId,
   SweepFeatureParams,
+  SweepGuideContactKind,
   SweepLawSpec,
   SweepModeKind,
   SweepSpineRef,
@@ -191,6 +192,10 @@ export interface SweepDraft {
   readonly upX: string;
   readonly upY: string;
   readonly upZ: string;
+  readonly auxSpineSketchFeatureId?: FeatureId | undefined;
+  readonly guideContact?: SweepGuideContactKind | undefined;
+  readonly curvilinearEquivalence?: boolean | undefined;
+  readonly twistAngleDeg?: string | undefined;
   readonly transitionMode: SweepTransitionKind;
   readonly lawKind: SweepLawDraftKind;
   readonly lawStartFactor: string;
@@ -698,6 +703,10 @@ export function computeDefaultSweepDraft(
     upX: '0',
     upY: '0',
     upZ: '1',
+    auxSpineSketchFeatureId: '',
+    guideContact: 'none',
+    curvilinearEquivalence: false,
+    twistAngleDeg: '0',
     transitionMode: 'transformed',
     lawKind: 'none',
     lawStartFactor: '1',
@@ -938,6 +947,14 @@ export function createConstructDraftFromFeature(
         upX: formatNum(up[0]),
         upY: formatNum(up[1]),
         upZ: formatNum(up[2]),
+        auxSpineSketchFeatureId:
+          p.auxSpine?.kind === 'sketchEntities' ? p.auxSpine.sketchFeatureId : '',
+        guideContact: p.guideContact ?? 'none',
+        curvilinearEquivalence: p.curvilinearEquivalence === true,
+        twistAngleDeg:
+          p.twistAngleRad !== undefined
+            ? formatNum((p.twistAngleRad * 180) / Math.PI, 2)
+            : '0',
         transitionMode: p.transitionMode ?? 'transformed',
         lawKind,
         lawStartFactor: '1',
@@ -1409,6 +1426,31 @@ export function validateConstructDraft(
         up = parsedUp;
       }
 
+      let auxSpine: SweepSpineRef | undefined;
+      const auxId = (draft.auxSpineSketchFeatureId ?? '').trim();
+      if (draft.mode === 'auxiliary' && auxId.length === 0) {
+        return { ok: false, error: 'Auxiliary Guide mode requires selecting an auxiliary guide sketch' };
+      }
+      if (auxId.length > 0) {
+        const auxSketch = activeSketches.find((s) => s.id === auxId);
+        if (auxSketch === undefined) {
+          return { ok: false, error: 'Selected auxiliary guide sketch is inactive or unavailable' };
+        }
+        auxSpine = { kind: 'sketchEntities', sketchFeatureId: auxSketch.id };
+      }
+
+      let twistAngleRad: number | undefined;
+      const rawTwist = (draft.twistAngleDeg ?? '').trim();
+      if (rawTwist.length > 0) {
+        const deg = Number(rawTwist);
+        if (!Number.isFinite(deg)) {
+          return { ok: false, error: 'Sweep twist angle must be a finite number' };
+        }
+        if (Math.abs(deg) > 1e-9) {
+          twistAngleRad = (deg * Math.PI) / 180;
+        }
+      }
+
       let law: SweepLawSpec | undefined;
       if (draft.lawKind === 'constant') {
         const startFactor = parsePositive('Start Scale', draft.lawStartFactor);
@@ -1434,6 +1476,12 @@ export function validateConstructDraft(
         spine,
         mode: draft.mode,
         ...(up !== undefined ? { up } : {}),
+        ...(auxSpine !== undefined ? { auxSpine } : {}),
+        ...(draft.guideContact !== undefined && draft.guideContact !== 'none'
+          ? { guideContact: draft.guideContact }
+          : {}),
+        ...(draft.curvilinearEquivalence === true ? { curvilinearEquivalence: true } : {}),
+        ...(twistAngleRad !== undefined ? { twistAngleRad } : {}),
         transitionMode: draft.transitionMode,
         ...(law !== undefined ? { law } : {}),
         operation: draft.operation,

@@ -17,6 +17,8 @@ import type {
   SketchPointEntity,
   SketchProfileId,
   StepSchema,
+  ThinWallSide,
+  TopoFaceSelector,
   TopologyErrorCode,
   Vec2,
   Vec3,
@@ -202,16 +204,32 @@ export type RevolveAxisChoice =
   | 'axis:sketch-x'
   | `datumAxis:${FeatureId}`;
 
+export type ExtrudeExtentDraftKind =
+  | 'blind'
+  | 'symmetric'
+  | 'through'
+  | 'upToFace'
+  | 'upToNext'
+  | 'offsetFromFace';
+
 export interface ExtrudeDraft {
   readonly kind: 'extrude';
   readonly name: string;
   readonly sketchFeatureId: FeatureId;
   readonly profileIds: readonly SketchProfileId[];
   readonly operation: BooleanOperationKind;
-  readonly extentKind: 'blind' | 'symmetric' | 'through';
+  readonly extentKind: ExtrudeExtentDraftKind;
   readonly direction: 'normal' | 'reverse' | 'both';
   readonly distance: string;
   readonly targetFeatureIds: readonly FeatureId[];
+  readonly extentFaceSourceFeatureId?: FeatureId | undefined;
+  readonly extentFace?: TopoFaceSelector | null | undefined;
+  readonly offsetMm?: string | undefined;
+  readonly taperAngleDeg?: string | undefined;
+  readonly thinEnabled?: boolean | undefined;
+  readonly thinWallThickness?: string | undefined;
+  readonly thinSide?: ThinWallSide | undefined;
+  readonly thinJoinType?: 'arc' | 'intersection' | undefined;
 }
 
 export interface RevolveDraft {
@@ -580,23 +598,76 @@ export function validateDraft(
       return { ok: false, error: 'Select at least one closed profile' };
     }
 
+    const upstreamSolids = listUpstreamSolidFeatures(evaluation, editingFeatureId);
+    const validTargets = draft.targetFeatureIds.filter((id) =>
+      upstreamSolids.some((s) => s.id === id),
+    );
+    const resolvedTargets =
+      validTargets.length > 0
+        ? validTargets
+        : defaultTargetIdsForSketch(sketch, evaluation, editingFeatureId);
+
+    const bbox = evaluation?.boundingBox;
+    const diag =
+      bbox !== null && bbox !== undefined
+        ? Math.hypot(
+            bbox.max[0] - bbox.min[0],
+            bbox.max[1] - bbox.min[1],
+            bbox.max[2] - bbox.min[2],
+          )
+        : 40;
+
     let extent: ExtrudeExtent;
     let previewDistance: number;
     let previewDirection: 'normal' | 'reverse' | 'symmetric' | 'both';
 
     if (draft.extentKind === 'through') {
       extent = { kind: 'through', direction: draft.direction };
-      const bbox = evaluation?.boundingBox;
-      const diag =
-        bbox !== null && bbox !== undefined
-          ? Math.hypot(
-              bbox.max[0] - bbox.min[0],
-              bbox.max[1] - bbox.min[1],
-              bbox.max[2] - bbox.min[2],
-            )
-          : 40;
       previewDistance = Math.max(diag * 1.1, 10);
       previewDirection = draft.direction;
+    } else if (draft.extentKind === 'upToNext') {
+      const dir = draft.direction === 'reverse' ? 'reverse' : 'normal';
+      const targetId = resolvedTargets[0];
+      if (targetId === undefined) {
+        return { ok: false, error: 'Up To Next requires an active target solid body' };
+      }
+      extent = { kind: 'upToNext', direction: dir, targetFeatureId: targetId };
+      previewDistance = Math.max(diag * 0.5, 10);
+      previewDirection = dir;
+    } else if (draft.extentKind === 'upToFace' || draft.extentKind === 'offsetFromFace') {
+      const faceTargetId =
+        draft.extentFaceSourceFeatureId !== undefined && draft.extentFaceSourceFeatureId.length > 0
+          ? draft.extentFaceSourceFeatureId
+          : resolvedTargets[0] ?? '';
+      if (!upstreamSolids.some((s) => s.id === faceTargetId)) {
+        return { ok: false, error: 'Select a target solid body for face extent picking' };
+      }
+      if (draft.extentFace === undefined || draft.extentFace === null) {
+        return { ok: false, error: 'Pick a target face in the 3D viewport' };
+      }
+      const dir = draft.direction === 'reverse' ? 'reverse' : 'normal';
+      if (draft.extentKind === 'upToFace') {
+        extent = {
+          kind: 'upToFace',
+          targetFeatureId: faceTargetId,
+          face: draft.extentFace,
+          direction: dir,
+        };
+      } else {
+        const rawOff = parseFinite('Offset From Face', draft.offsetMm ?? '0');
+        if (typeof rawOff === 'string') {
+          return { ok: false, error: rawOff };
+        }
+        extent = {
+          kind: 'offsetFromFace',
+          targetFeatureId: faceTargetId,
+          face: draft.extentFace,
+          offsetMm: toCanonicalMm(rawOff, displayUnit),
+          direction: dir,
+        };
+      }
+      previewDistance = Math.max(diag * 0.5, 10);
+      previewDirection = dir;
     } else {
       const rawDist = parsePositive('Depth', draft.distance);
       if (typeof rawDist === 'string') {
@@ -615,15 +686,38 @@ export function validateDraft(
       }
     }
 
-    const needsTargets = draft.operation !== 'new' || draft.extentKind === 'through';
-    const upstreamSolids = listUpstreamSolidFeatures(evaluation, editingFeatureId);
-    const validTargets = draft.targetFeatureIds.filter((id) =>
-      upstreamSolids.some((s) => s.id === id),
-    );
-    const resolvedTargets =
-      validTargets.length > 0
-        ? validTargets
-        : defaultTargetIdsForSketch(sketch, evaluation, editingFeatureId);
+    let taperAngleRad: number | undefined;
+    const rawTaper = (draft.taperAngleDeg ?? '').trim();
+    if (rawTaper.length > 0) {
+      const deg = Number(rawTaper);
+      if (!Number.isFinite(deg)) {
+        return { ok: false, error: 'Taper angle must be a valid finite number' };
+      }
+      if (Math.abs(deg) >= 85) {
+        return { ok: false, error: 'Taper angle must be strictly within (-85°, +85°)' };
+      }
+      if (Math.abs(deg) > 1e-9) {
+        taperAngleRad = (deg * Math.PI) / 180;
+      }
+    }
+
+    let thinFeature: ExtrudeFeatureParams['thinFeature'];
+    if (draft.thinEnabled === true) {
+      const rawWall = parsePositive('Thin Wall Thickness', draft.thinWallThickness ?? '');
+      if (typeof rawWall === 'string') {
+        return { ok: false, error: rawWall };
+      }
+      thinFeature = {
+        wallThicknessMm: toCanonicalMm(rawWall, displayUnit),
+        side: draft.thinSide ?? 'inward',
+        joinType: draft.thinJoinType ?? 'arc',
+      };
+    }
+
+    const needsTargets =
+      draft.operation !== 'new' ||
+      draft.extentKind === 'through' ||
+      draft.extentKind === 'upToNext';
 
     if (needsTargets && resolvedTargets.length === 0) {
       return {
@@ -638,6 +732,8 @@ export function validateDraft(
       extent,
       operation: draft.operation,
       ...(needsTargets ? { targetFeatureIds: resolvedTargets } : {}),
+      ...(taperAngleRad !== undefined ? { taperAngleRad } : {}),
+      ...(thinFeature !== undefined ? { thinFeature } : {}),
     };
 
     return {
@@ -810,6 +906,14 @@ export function computeDefaultExtrudeDraft(
     direction: 'normal',
     distance: formatEditableLength(10, displayUnit),
     targetFeatureIds: targets,
+    extentFaceSourceFeatureId: targets[0] ?? '',
+    extentFace: null,
+    offsetMm: '0',
+    taperAngleDeg: '0',
+    thinEnabled: false,
+    thinWallThickness: formatEditableLength(2, displayUnit),
+    thinSide: 'inward',
+    thinJoinType: 'arc',
   };
 }
 
@@ -925,9 +1029,11 @@ export function createDraftFromFeature(
       };
     case 'extrude': {
       const ext = feature.params.extent;
-      if (ext.kind !== 'blind' && ext.kind !== 'symmetric' && ext.kind !== 'through') {
-        return null;
-      }
+      const taperDeg =
+        feature.params.taperAngleRad !== undefined
+          ? String(Number(((feature.params.taperAngleRad * 180) / Math.PI).toFixed(2)))
+          : '0';
+      const thin = feature.params.thinFeature;
       return {
         kind: 'extrude',
         name: feature.name,
@@ -935,12 +1041,29 @@ export function createDraftFromFeature(
         profileIds: feature.params.profileIds ?? [],
         operation: feature.params.operation,
         extentKind: ext.kind,
-        direction: ext.kind === 'symmetric' ? 'normal' : ext.direction,
+        direction:
+          ext.kind === 'symmetric'
+            ? 'normal'
+            : ext.kind === 'upToFace' || ext.kind === 'offsetFromFace'
+              ? ext.direction ?? 'normal'
+              : ext.direction,
         distance:
-          ext.kind === 'through'
-            ? formatEditableLength(10, displayUnit)
-            : formatEditableLength(ext.distance, displayUnit),
+          ext.kind === 'blind' || ext.kind === 'symmetric'
+            ? formatEditableLength(ext.distance, displayUnit)
+            : formatEditableLength(10, displayUnit),
         targetFeatureIds: feature.params.targetFeatureIds ?? [],
+        extentFaceSourceFeatureId:
+          ext.kind === 'upToFace' || ext.kind === 'offsetFromFace'
+            ? ext.targetFeatureId
+            : (feature.params.targetFeatureIds?.[0] ?? ''),
+        extentFace: ext.kind === 'upToFace' || ext.kind === 'offsetFromFace' ? ext.face : null,
+        offsetMm:
+          ext.kind === 'offsetFromFace' ? formatEditableLength(ext.offsetMm, displayUnit) : '0',
+        taperAngleDeg: taperDeg,
+        thinEnabled: thin !== undefined,
+        thinWallThickness: formatEditableLength(thin?.wallThicknessMm ?? 2, displayUnit),
+        thinSide: thin?.side ?? 'inward',
+        thinJoinType: thin?.joinType ?? 'arc',
       };
     }
     case 'revolve': {

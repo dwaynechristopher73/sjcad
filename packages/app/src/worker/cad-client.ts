@@ -2,11 +2,11 @@ import type {
   DocumentCommand,
   DocumentEvaluation,
   EdgeDescriptor,
-  ExtendedSketchConstraint,
-  ExtendedSketchEntity,
   FaceDescriptor,
   FeatureId,
   FeatureInput,
+  M4SketchConstraint,
+  M4SketchEntity,
   PlanarFaceInfo,
   PrecisionProfileId,
   SketchDragTarget,
@@ -16,6 +16,9 @@ import type {
 } from '@sjcad/kernel';
 import { recordPerfDuration } from '../perf-telemetry.js';
 import type {
+  AssemblyPresetId,
+  AssemblyScenePayload,
+  AssemblyStepExportPayload,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
   InstancedPreviewResultPayload,
@@ -46,6 +49,9 @@ import type {
 } from './protocol.js';
 
 export type {
+  AssemblyPresetId,
+  AssemblyScenePayload,
+  AssemblyStepExportPayload,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
   InstancedPreviewResultPayload,
@@ -106,15 +112,15 @@ export interface ClientStepExportOptions {
 }
 
 export interface SketchSolvePreviewPayload {
-  readonly entities: readonly ExtendedSketchEntity[];
-  readonly constraints: readonly ExtendedSketchConstraint[];
+  readonly entities: readonly M4SketchEntity[];
+  readonly constraints: readonly M4SketchConstraint[];
   readonly precisionProfile: PrecisionProfileId;
   readonly dragTarget?: SketchDragTarget | undefined;
   readonly extractProfiles?: boolean | undefined;
 }
 
 export interface SketchSolvePreviewResult {
-  readonly solveResult: SketchSolveResult<ExtendedSketchEntity>;
+  readonly solveResult: SketchSolveResult<M4SketchEntity>;
   readonly profiles: readonly SketchProfileRegion[] | null;
   readonly durationMs: number;
 }
@@ -558,6 +564,59 @@ export class CadWorkerClient {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
     return response.result;
+  }
+
+  async loadAssemblyPreset(presetId?: AssemblyPresetId): Promise<AssemblyScenePayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'LOAD_ASSEMBLY_PRESET',
+      ...(presetId !== undefined ? { presetId } : {}),
+    });
+    if (response.type !== 'ASSEMBLY_UPDATED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async updateAssemblyInstance(
+    parentAssemblyId: string,
+    instanceId: string,
+    patch: { readonly visible?: boolean; readonly suppressed?: boolean },
+  ): Promise<AssemblyScenePayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'UPDATE_ASSEMBLY_INSTANCE',
+      parentAssemblyId,
+      instanceId,
+      ...(patch.visible !== undefined ? { visible: patch.visible } : {}),
+      ...(patch.suppressed !== undefined ? { suppressed: patch.suppressed } : {}),
+    });
+    if (response.type !== 'ASSEMBLY_UPDATED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async exportAssemblyStep(schema: StepSchema = 'AP242'): Promise<AssemblyStepExportPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'EXPORT_ASSEMBLY_STEP',
+      schema,
+    });
+    if (response.type !== 'ASSEMBLY_STEP_EXPORTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async clearAssembly(): Promise<void> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'CLEAR_ASSEMBLY',
+    });
+    if (response.type !== 'ASSEMBLY_CLEARED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
   }
 
   /**

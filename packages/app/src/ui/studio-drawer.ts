@@ -12,8 +12,10 @@ import type {
   WatchStrapStyleKind,
 } from '@sjcad/leather';
 import type {
+  CastingShrinkPresetId,
   DxfVersion,
   LaserPalettePreset,
+  ResinPrinterPresetId,
 } from '@sjcad/interchange';
 import type {
   ClickerDieBatchRequestParams,
@@ -36,6 +38,15 @@ import type {
 } from '../worker/protocol.js';
 import type { StrainHeatmapChannel } from '../viewport/strain-heatmap.js';
 import { createEl } from './dom.js';
+import {
+  computeReciprocalShrinkFactor,
+  isReferenceDefaultShrinkPreset,
+  REFERENCE_DEFAULT_SHRINK_WARNING,
+  UI_CASTING_SHRINK_PRESETS,
+  UI_RESIN_CHORD_PRESETS,
+  type Export3DMachineMode,
+  type ShrinkPresetChoice,
+} from './shop-readiness.js';
 import type { WorkbenchState } from './state.js';
 import {
   buildParameterRows,
@@ -983,36 +994,179 @@ export class StudioDrawer {
       testId: 'tier1-export-stl-btn',
       attrs: { type: 'button' },
     });
-    this.#tier1ExportStlBtn.addEventListener('click', () => callbacks.onExportTier13D({ format: 'stl' }));
-
     this.#tier1Export3mfBtn = createEl('button', {
       className: 'studio-btn',
       text: '3MF',
       testId: 'tier1-export-3mf-btn',
       attrs: { type: 'button' },
     });
-    this.#tier1Export3mfBtn.addEventListener('click', () => callbacks.onExportTier13D({ format: '3mf' }));
-
     this.#tier1ExportSetupMdBtn = createEl('button', {
       className: 'studio-btn',
       text: 'Setup MD',
       testId: 'tier1-export-setup-md-btn',
       attrs: { type: 'button' },
     });
-    this.#tier1ExportSetupMdBtn.addEventListener('click', () => callbacks.onExportTier13D({ format: 'setup-sheet-md' }));
-
     this.#tier1ExportSetupJsonBtn = createEl('button', {
       className: 'studio-btn',
       text: 'Setup JSON',
       testId: 'tier1-export-setup-json-btn',
       attrs: { type: 'button' },
     });
-    this.#tier1ExportSetupJsonBtn.addEventListener('click', () => callbacks.onExportTier13D({ format: 'setup-sheet-json' }));
 
     this.#tier13dStatus = createEl('div', {
       className: 'studio-status-line',
       text: 'Export watertight STL / 3MF or Companion Setup Sheet for active 3D solid.',
       testId: 'tier1-3d-status',
+    });
+
+    // OR-03 Casting Shrink / Resin Chord & OR-04 Bridgeport DRO Controls (hidden by default right after #tier13dStatus)
+    const shrinkSelect = createEl(
+      'select',
+      {
+        className: 'studio-select studio-input-grow',
+        testId: 'tier1-shrink-preset',
+        attrs: { 'aria-label': 'Casting Shrink Alloy Preset' },
+      },
+      ...UI_CASTING_SHRINK_PRESETS.map((p) =>
+        createEl('option', { text: p.label, attrs: { value: p.id } }),
+      ),
+      createEl('option', { text: 'Custom Test Bar (L_cad / L_metal)', attrs: { value: 'custom' } }),
+    );
+    const shrinkWarningBadge = createEl('div', {
+      className: 'studio-badge studio-badge-warn',
+      text: REFERENCE_DEFAULT_SHRINK_WARNING,
+      testId: 'tier1-shrink-warning',
+    });
+    shrinkWarningBadge.hidden = true;
+
+    const shrinkLCadInput = createEl('input', {
+      className: 'studio-input studio-input-narrow',
+      testId: 'tier1-shrink-lcad',
+      attrs: { type: 'number', step: 'any', value: '50', placeholder: 'L_cad mm', 'aria-label': 'CAD test bar length mm' },
+    });
+    const shrinkLMetalInput = createEl('input', {
+      className: 'studio-input studio-input-narrow',
+      testId: 'tier1-shrink-lmetal',
+      attrs: { type: 'number', step: 'any', value: '49.23', placeholder: 'L_metal mm', 'aria-label': 'Cast metal bar length mm' },
+    });
+    const shrinkCustomReadout = createEl('span', {
+      className: 'studio-hint-text',
+      text: 'S_total = 1.01564×',
+      testId: 'tier1-shrink-custom-readout',
+    });
+    const shrinkCustomRow = createEl(
+      'div',
+      { className: 'studio-row', testId: 'tier1-shrink-custom-row' },
+      createEl('span', { className: 'studio-inline-label', text: 'L_cad' }),
+      shrinkLCadInput,
+      createEl('span', { className: 'studio-inline-label', text: 'L_met' }),
+      shrinkLMetalInput,
+    );
+    shrinkCustomRow.hidden = true;
+    shrinkCustomReadout.hidden = true;
+
+    const resinChordSelect = createEl(
+      'select',
+      {
+        className: 'studio-select studio-input-grow',
+        testId: 'tier1-resin-chord',
+        attrs: { 'aria-label': 'Resin DLP Chord Tolerance' },
+      },
+      ...UI_RESIN_CHORD_PRESETS.map((p) =>
+        createEl('option', { text: p.label, attrs: { value: p.id } }),
+      ),
+    );
+    const machineModeSelect = createEl(
+      'select',
+      {
+        className: 'studio-select studio-input-grow',
+        testId: 'tier1-machine-mode',
+        attrs: { 'aria-label': 'Setup Sheet Machine Mode' },
+      },
+      createEl('option', { text: 'CNC Mill (G54)', attrs: { value: 'cnc-mill' } }),
+      createEl('option', { text: 'Manual Knee Mill (Bridgeport DRO)', attrs: { value: 'manual-knee-mill-dro' } }),
+      createEl('option', { text: 'Casting Pattern (OR-03)', attrs: { value: 'casting-pattern' } }),
+    );
+
+    const syncShopReadinessUi = (): void => {
+      const choice = shrinkSelect.value as ShrinkPresetChoice;
+      const isRef = isReferenceDefaultShrinkPreset(choice);
+      shrinkWarningBadge.hidden = !isRef;
+      const isCustom = choice === 'custom';
+      shrinkCustomRow.hidden = !isCustom;
+      shrinkCustomReadout.hidden = !isCustom;
+      if (isCustom) {
+        const res = computeReciprocalShrinkFactor(shrinkLCadInput.value, shrinkLMetalInput.value);
+        shrinkCustomReadout.textContent = res.ok
+          ? `Shop-Measured S_total = ${res.sTotal.toFixed(5)}× (${res.lCadMm} / ${res.lMetalMm} mm)`
+          : res.error;
+      }
+    };
+    shrinkSelect.addEventListener('change', syncShopReadinessUi);
+    shrinkLCadInput.addEventListener('input', syncShopReadinessUi);
+    shrinkLMetalInput.addEventListener('input', syncShopReadinessUi);
+
+    const build3DRequest = (format: Tier1Export3DRequestParams['format']): Tier1Export3DRequestParams | null => {
+      const choice = shrinkSelect.value as ShrinkPresetChoice;
+      const resinId = resinChordSelect.value as '' | ResinPrinterPresetId;
+      const machineMode = machineModeSelect.value as Export3DMachineMode;
+      let shrinkFields: Partial<Tier1Export3DRequestParams> = {};
+      if (choice === 'custom') {
+        const res = computeReciprocalShrinkFactor(shrinkLCadInput.value, shrinkLMetalInput.value);
+        if (!res.ok) {
+          this.#tier1ErrorEl.textContent = res.error;
+          this.#tier1ErrorEl.hidden = false;
+          return null;
+        }
+        shrinkFields = { customShrinkLCadMm: res.lCadMm, customShrinkLMetalMm: res.lMetalMm };
+      } else if (choice !== 'none') {
+        shrinkFields = { shrinkPresetId: choice as CastingShrinkPresetId };
+      }
+      this.#tier1ErrorEl.hidden = true;
+      return {
+        format,
+        ...shrinkFields,
+        ...(resinId !== '' ? { resinChordPresetId: resinId } : {}),
+        machineMode,
+      };
+    };
+
+    const dispatch3D = (format: Tier1Export3DRequestParams['format']): void => {
+      const req = build3DRequest(format);
+      if (req !== null) callbacks.onExportTier13D(req);
+    };
+    this.#tier1ExportStlBtn.addEventListener('click', () => dispatch3D('stl'));
+    this.#tier1Export3mfBtn.addEventListener('click', () => dispatch3D('3mf'));
+    this.#tier1ExportSetupMdBtn.addEventListener('click', () => dispatch3D('setup-sheet-md'));
+    this.#tier1ExportSetupJsonBtn.addEventListener('click', () => dispatch3D('setup-sheet-json'));
+
+    const shopReadinessPanel = createEl(
+      'div',
+      { className: 'studio-shop-panel', testId: 'tier1-shop-panel' },
+      createEl('div', { className: 'studio-row' }, createEl('span', { className: 'studio-inline-label', text: 'Shrink' }), shrinkSelect),
+      shrinkWarningBadge,
+      shrinkCustomRow,
+      shrinkCustomReadout,
+      createEl('div', { className: 'studio-row' }, createEl('span', { className: 'studio-inline-label', text: 'Resin' }), resinChordSelect),
+      createEl('div', { className: 'studio-row' }, createEl('span', { className: 'studio-inline-label', text: 'Machine' }), machineModeSelect),
+    );
+    shopReadinessPanel.hidden = true;
+
+    const shopToggleBtn = createEl('button', {
+      className: 'studio-inline-toggle',
+      text: 'Shrink / DRO ▸',
+      title: 'Reveal OR-03 Casting Shrink / Resin Chord & OR-04 Bridgeport DRO options',
+      testId: 'tier1-shop-toggle-btn',
+      attrs: { type: 'button', 'aria-expanded': 'false' },
+    });
+    shopToggleBtn.addEventListener('click', () => {
+      const nextOpen = shopReadinessPanel.hidden;
+      shopReadinessPanel.hidden = !nextOpen;
+      shopToggleBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+      shopToggleBtn.textContent = nextOpen ? 'Shrink / DRO ▾' : 'Shrink / DRO ▸';
+      if (nextOpen) {
+        shopReadinessPanel.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      }
     });
 
     // M4.4 Below-the-Fold: HPGL/PLT Plotter Export + Multi-Die Batch Validation
@@ -1177,7 +1331,7 @@ export class StudioDrawer {
           'div',
           { className: 'studio-section-title studio-section-title-row' },
           createEl('span', { text: '1:1 LASER SVG & KERF PRESET' }),
-          m44ToggleBtn,
+          createEl('span', { className: 'studio-inline-toggle-group' }, shopToggleBtn, m44ToggleBtn),
         ),
         createEl('div', { className: 'studio-row' }, this.#tier1SvgPaletteSelect),
         createEl('div', { className: 'studio-row' }, this.#tier1KerfSelect, this.#tier1ExportSvgBtn),
@@ -1213,6 +1367,7 @@ export class StudioDrawer {
           this.#tier1ExportSetupJsonBtn,
         ),
         this.#tier13dStatus,
+        shopReadinessPanel,
       ),
       m44Panel,
     );
@@ -1711,8 +1866,16 @@ export class StudioDrawer {
     }
     if (studio.last3DExport !== null) {
       const e3 = studio.last3DExport;
-      this.#tier13dStatus.textContent = `3D PASS: ${e3.filename} — ${e3.summary} (${String(e3.bytes)} B)`;
+      const warnSuffix =
+        e3.warnings !== undefined && e3.warnings.length > 0 ? ` · Note: ${e3.warnings.join('; ')}` : '';
+      this.#tier13dStatus.textContent = `3D PASS: ${e3.filename} — ${e3.summary} (${String(e3.bytes)} B)${warnSuffix}`;
       this.#tier13dStatus.dataset['state'] = 'valid';
+      if (e3.machineMode !== undefined) {
+        this.#tier13dStatus.dataset['machineMode'] = e3.machineMode;
+      }
+      if (e3.droHoleCount !== undefined) {
+        this.#tier13dStatus.dataset['droHoleCount'] = String(e3.droHoleCount);
+      }
     }
     if (studio.lastHpglExport !== undefined && studio.lastHpglExport !== null) {
       const h = studio.lastHpglExport;

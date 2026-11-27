@@ -339,10 +339,14 @@ export function formatHoleDroPreview(
     parts.push(`CSink Ø${fmt(csDia)} mm × ${String(Math.round(csAng))}°`);
   }
 
+  const oxIn = ox / 25.4;
+  const oyIn = oy / 25.4;
+  const depthIn = depthMm / 25.4;
+
   return {
-    positionText: `X ${ox.toFixed(2)} mm · Y ${oy.toFixed(2)} mm`,
+    positionText: `X ${ox.toFixed(3)} mm (${oxIn.toFixed(4)} in) · Y ${oy.toFixed(3)} mm (${oyIn.toFixed(4)} in)`,
     drillDiameterMm: drillDia,
-    depthText: draft.through ? 'THRU' : `${depthMm.toFixed(2)} mm blind`,
+    depthText: draft.through ? 'THRU' : `${depthMm.toFixed(3)} mm (${depthIn.toFixed(4)} in) blind`,
     callout: parts.join(' + '),
   };
 }
@@ -395,7 +399,7 @@ export function computeDefaultDraftFeatureDraft(
     name: `Draft ${String(nextIdx)}`,
     targetFeatureId: target?.id ?? '',
     faces: [],
-    angleDeg: '3',
+    angleDeg: '2',
     pullPreset: '+Z',
     pullX: '0',
     pullY: '0',
@@ -461,7 +465,7 @@ export function computeDefaultScaleBodyDraft(
     kind: 'scaleBody',
     name: `ScaleBody ${String(nextIdx)}`,
     targetFeatureId: target?.id ?? '',
-    factor: '1.02',
+    factor: '1.0',
     anchorMode: 'centroid',
     anchorX: formatEditableMm(0, unit),
     anchorY: formatEditableMm(0, unit),
