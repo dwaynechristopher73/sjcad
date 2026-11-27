@@ -16,11 +16,18 @@ import type {
 } from '@sjcad/kernel';
 import { recordPerfDuration } from '../perf-telemetry.js';
 import type {
+  AssemblyInterferencePayload,
+  AssemblyMateSolvePayload,
+  AssemblyMateSummaryInput,
   AssemblyPresetId,
   AssemblyScenePayload,
   AssemblyStepExportPayload,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
+  HlrPackageExportFormat,
+  HlrPackageExportPayload,
+  HlrPreviewPayload,
+  HlrPreviewRequestParams,
   InstancedPreviewResultPayload,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
@@ -28,6 +35,9 @@ import type {
   LeatherPatternResultPayload,
   NurbsPreviewPreset,
   NurbsPreviewResultPayload,
+  SheetMetalFlatExportPayload,
+  SheetMetalPreviewPayload,
+  SheetMetalPreviewRequestParams,
   StudioMetadataPayload,
   SurfaceAnalysisRequestParams,
   SurfaceAnalysisResultPayload,
@@ -49,11 +59,18 @@ import type {
 } from './protocol.js';
 
 export type {
+  AssemblyInterferencePayload,
+  AssemblyMateSolvePayload,
+  AssemblyMateSummaryInput,
   AssemblyPresetId,
   AssemblyScenePayload,
   AssemblyStepExportPayload,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
+  HlrPackageExportFormat,
+  HlrPackageExportPayload,
+  HlrPreviewPayload,
+  HlrPreviewRequestParams,
   InstancedPreviewResultPayload,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
@@ -61,6 +78,9 @@ export type {
   LeatherPatternResultPayload,
   NurbsPreviewPreset,
   NurbsPreviewResultPayload,
+  SheetMetalFlatExportPayload,
+  SheetMetalPreviewPayload,
+  SheetMetalPreviewRequestParams,
   StudioMetadataPayload,
   SurfaceAnalysisRequestParams,
   SurfaceAnalysisResultPayload,
@@ -617,6 +637,122 @@ export class CadWorkerClient {
     if (response.type !== 'ASSEMBLY_CLEARED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
+  }
+
+  async solveAssemblyMates(options?: {
+    readonly mates?: readonly AssemblyMateSummaryInput[] | undefined;
+    readonly applySolvedPoses?: boolean | undefined;
+  }): Promise<{ readonly result: AssemblyMateSolvePayload; readonly scene: AssemblyScenePayload | null }> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'SOLVE_ASSEMBLY_MATES',
+      ...(options?.mates !== undefined ? { mates: options.mates } : {}),
+      ...(options?.applySolvedPoses !== undefined
+        ? { applySolvedPoses: options.applySolvedPoses }
+        : {}),
+    });
+    if (response.type !== 'ASSEMBLY_MATES_SOLVED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return { result: response.result, scene: response.scene };
+  }
+
+  async runAssemblyInterference(options?: {
+    readonly clearanceLimitMm?: number | undefined;
+    readonly includeClearPairs?: boolean | undefined;
+    readonly seedDemoClash?: boolean | undefined;
+  }): Promise<AssemblyInterferencePayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'RUN_ASSEMBLY_INTERFERENCE',
+      ...(options?.clearanceLimitMm !== undefined
+        ? { clearanceLimitMm: options.clearanceLimitMm }
+        : {}),
+      ...(options?.includeClearPairs !== undefined
+        ? { includeClearPairs: options.includeClearPairs }
+        : {}),
+      ...(options?.seedDemoClash !== undefined ? { seedDemoClash: options.seedDemoClash } : {}),
+    });
+    if (response.type !== 'ASSEMBLY_INTERFERENCE_RESULT') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async buildSheetMetalPreview(
+    params: SheetMetalPreviewRequestParams,
+  ): Promise<SheetMetalPreviewPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'BUILD_SHEET_METAL_PREVIEW',
+      params,
+    });
+    if (response.type !== 'SHEET_METAL_PREVIEW_BUILT') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async clearSheetMetalPreview(): Promise<void> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'CLEAR_SHEET_METAL_PREVIEW',
+    });
+    if (response.type !== 'SHEET_METAL_PREVIEW_CLEARED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+  }
+
+  async exportSheetMetalFlat(
+    format: 'svg' | 'dxf',
+    options?: {
+      readonly includeBendTangents?: boolean | undefined;
+      readonly includeBendCallouts?: boolean | undefined;
+    },
+  ): Promise<SheetMetalFlatExportPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'EXPORT_SHEET_METAL_FLAT',
+      format,
+      ...(options?.includeBendTangents !== undefined
+        ? { includeBendTangents: options.includeBendTangents }
+        : {}),
+      ...(options?.includeBendCallouts !== undefined
+        ? { includeBendCallouts: options.includeBendCallouts }
+        : {}),
+    });
+    if (response.type !== 'SHEET_METAL_FLAT_EXPORTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async generateHlrPreview(params: HlrPreviewRequestParams): Promise<HlrPreviewPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'GENERATE_HLR_PREVIEW',
+      params,
+    });
+    if (response.type !== 'HLR_PREVIEW_GENERATED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async exportHlrOrSetupPackage(
+    format: HlrPackageExportFormat,
+    params: HlrPreviewRequestParams,
+  ): Promise<HlrPackageExportPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'EXPORT_HLR_OR_SETUP_PACKAGE',
+      format,
+      params,
+    });
+    if (response.type !== 'HLR_PACKAGE_EXPORTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
   }
 
   /**

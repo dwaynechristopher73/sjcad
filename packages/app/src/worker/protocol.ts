@@ -15,6 +15,8 @@ import type {
   ParameterUnit,
   PlanarFaceInfo,
   PrecisionProfileId,
+  SheetMetalDfmWarning,
+  SheetMetalMaterialPresetId,
   SketchDragTarget,
   SketchProfileRegion,
   SketchSolveResult,
@@ -24,6 +26,11 @@ import type {
   TopologyErrorCode,
   Vec3,
 } from '@sjcad/kernel';
+import type {
+  AssemblyMateKindV2,
+  MateSolveStatus,
+  PairContactStatus,
+} from '@sjcad/assembly';
 import type {
   BeltSizeSystem,
   BeltStylePreset,
@@ -46,7 +53,9 @@ import type {
   DxfVersion,
   KerfPreset,
   LaserPalettePreset,
+  ProjectionAngleConvention,
   ResinPrinterPresetId,
+  StandardViewName,
 } from '@sjcad/interchange';
 import type {
   CurvatureMetricChannel,
@@ -359,6 +368,161 @@ export interface AssemblyStepExportPayload {
   readonly schema: StepSchema;
 }
 
+export type QuickAddMateKind =
+  | 'coincident'
+  | 'concentric'
+  | 'distance'
+  | 'revolute'
+  | 'gear_ratio'
+  | 'limits';
+
+export interface AssemblyMateSummaryInput {
+  readonly id: string;
+  readonly kind: AssemblyMateKindV2;
+  readonly label: string;
+  readonly bodyA: string;
+  readonly bodyB: string;
+  readonly suppressed: boolean;
+  readonly distanceMm?: number | undefined;
+  readonly gearRatio?: number | undefined;
+  readonly limitMin?: number | undefined;
+  readonly limitMax?: number | undefined;
+}
+
+export interface AssemblyMateSolvePayload {
+  readonly presetId: AssemblyPresetId;
+  readonly status: 'solved' | 'underconstrained' | 'conflicting';
+  readonly rawStatus: MateSolveStatus;
+  readonly converged: boolean;
+  readonly iterations: number;
+  readonly maxLinearResidualMm: number;
+  readonly maxAngularResidualRad: number;
+  readonly remainingDof: number;
+  readonly redundantMateIds: readonly string[];
+  readonly minimalConflictingMateIds: readonly string[];
+  readonly mates: readonly AssemblyMateSummaryInput[];
+  readonly diagnostics: readonly string[];
+}
+
+export interface AssemblyInterferencePairPayload {
+  readonly pathKeyA: string;
+  readonly pathKeyB: string;
+  readonly partDefinitionIdA: string;
+  readonly partDefinitionIdB: string;
+  readonly status: PairContactStatus;
+  readonly minDistanceMm: number;
+  readonly overlapVolumeMm3: number;
+  readonly overlapCentroidMm: Vec3 | null;
+}
+
+export interface AssemblyInterferencePayload {
+  readonly presetId: AssemblyPresetId;
+  readonly clearanceLimitMm: number;
+  readonly seedDemoClash: boolean;
+  readonly checkedPairs: number;
+  readonly culledPairs: number;
+  readonly totalPossiblePairs: number;
+  readonly interferenceCount: number;
+  readonly tangentContactCount: number;
+  readonly clearanceViolationCount: number;
+  readonly minClearanceMm: number | null;
+  readonly pairs: readonly AssemblyInterferencePairPayload[];
+}
+
+export type SheetMetalPresetId = 'l-bracket' | 'u-channel' | 'mg1-hopper';
+
+export interface SheetMetalPreviewRequestParams {
+  readonly preset: SheetMetalPresetId;
+  readonly materialPresetId: SheetMetalMaterialPresetId;
+  readonly thicknessMm: number;
+  readonly insideBendRadiusMm: number;
+  readonly bendAngleDeg: number;
+  readonly flangeLengthMm: number;
+  readonly kFactorOverride?: number | null | undefined;
+}
+
+export interface SheetMetalBendRowPayload {
+  readonly bendId: string;
+  readonly direction: 'up' | 'down';
+  readonly angleDeg: number;
+  readonly insideRadiusMm: number;
+  readonly kFactor: number;
+  readonly bendAllowanceMm: number;
+  readonly ossbMm: number;
+  readonly bendDeductionMm: number;
+}
+
+export interface SheetMetalPreviewPayload {
+  readonly partId: string;
+  readonly partName: string;
+  readonly preset: SheetMetalPresetId;
+  readonly materialPresetId: SheetMetalMaterialPresetId;
+  readonly materialLabel: string;
+  readonly materialSource: 'reference-default' | 'shop-measured';
+  readonly thicknessMm: number;
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+  readonly vertexCount: number;
+  readonly triangleCount: number;
+  readonly boundingBox: BoundingBox | null;
+  readonly flatPatternSvg: string;
+  readonly bendTable: readonly SheetMetalBendRowPayload[];
+  readonly totalFlatLengthXMm: number;
+  readonly totalFlatWidthYMm: number;
+  readonly areaMm2: number;
+  readonly holeCount: number;
+  readonly dfmWarnings: readonly SheetMetalDfmWarning[];
+}
+
+export interface SheetMetalFlatExportPayload {
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly payloadText: string;
+  readonly bytes: number;
+}
+
+export type HlrSourceKind = 'active-document' | 'active-sheet-metal';
+
+export interface HlrPreviewRequestParams {
+  readonly source: HlrSourceKind;
+  readonly convention: ProjectionAngleConvention;
+  readonly views: readonly StandardViewName[];
+  readonly includeHiddenLines: boolean;
+}
+
+export interface HlrViewSummaryPayload {
+  readonly view: StandardViewName;
+  readonly visibleEdgeCount: number;
+  readonly hiddenEdgeCount: number;
+  readonly deduplicatedHiddenCount: number;
+}
+
+export interface HlrPreviewPayload {
+  readonly title: string;
+  readonly source: HlrSourceKind;
+  readonly convention: ProjectionAngleConvention;
+  readonly includeHiddenLines: boolean;
+  readonly svgPreview: string;
+  readonly views: readonly HlrViewSummaryPayload[];
+  readonly bounds2D: {
+    readonly widthMm: number;
+    readonly heightMm: number;
+  };
+  readonly totalVisibleEdges: number;
+  readonly totalHiddenEdges: number;
+}
+
+export type HlrPackageExportFormat = 'hlr-svg' | 'hlr-dxf' | 'machining-setup-package';
+
+export interface HlrPackageExportPayload {
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly payloadText: string;
+  readonly bytes: number;
+  readonly summary: string;
+}
+
 export interface Tier1Export3DRequestParams {
   readonly format: Tier1Export3DFormat;
   readonly featureId?: FeatureId | undefined;
@@ -521,6 +685,46 @@ export type WorkerRequest =
   | {
       readonly id: number;
       readonly type: 'CLEAR_ASSEMBLY';
+    }
+  | {
+      readonly id: number;
+      readonly type: 'SOLVE_ASSEMBLY_MATES';
+      readonly mates?: readonly AssemblyMateSummaryInput[] | undefined;
+      readonly applySolvedPoses?: boolean | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'RUN_ASSEMBLY_INTERFERENCE';
+      readonly clearanceLimitMm?: number | undefined;
+      readonly includeClearPairs?: boolean | undefined;
+      readonly seedDemoClash?: boolean | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'BUILD_SHEET_METAL_PREVIEW';
+      readonly params: SheetMetalPreviewRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'CLEAR_SHEET_METAL_PREVIEW';
+    }
+  | {
+      readonly id: number;
+      readonly type: 'EXPORT_SHEET_METAL_FLAT';
+      readonly format: 'svg' | 'dxf';
+      readonly includeBendTangents?: boolean | undefined;
+      readonly includeBendCallouts?: boolean | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'GENERATE_HLR_PREVIEW';
+      readonly params: HlrPreviewRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'EXPORT_HLR_OR_SETUP_PACKAGE';
+      readonly format: HlrPackageExportFormat;
+      readonly params: HlrPreviewRequestParams;
     }
   | {
       readonly id: number;
@@ -687,6 +891,48 @@ export type WorkerSuccessResponse =
       readonly id: number;
       readonly ok: true;
       readonly type: 'ASSEMBLY_CLEARED';
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'ASSEMBLY_MATES_SOLVED';
+      readonly result: AssemblyMateSolvePayload;
+      readonly scene: AssemblyScenePayload | null;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'ASSEMBLY_INTERFERENCE_RESULT';
+      readonly result: AssemblyInterferencePayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'SHEET_METAL_PREVIEW_BUILT';
+      readonly result: SheetMetalPreviewPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'SHEET_METAL_PREVIEW_CLEARED';
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'SHEET_METAL_FLAT_EXPORTED';
+      readonly result: SheetMetalFlatExportPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'HLR_PREVIEW_GENERATED';
+      readonly result: HlrPreviewPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'HLR_PACKAGE_EXPORTED';
+      readonly result: HlrPackageExportPayload;
     }
   | {
       readonly id: number;
