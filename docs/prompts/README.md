@@ -5,46 +5,50 @@ Every session in this repository runs as a **fresh, zero-compaction Gemini sessi
 ## Mode 1: Single-Slice Loop (`docs/prompts/active-session.md`)
 
 ```text
-  [1. Researcher]  --> writes docs/research/<topic>.md
+  [1. Franklin (@franklin)   --> writes docs/research/<topic>.md
+    + Hamilton (@hamilton)]  --> writes docs/analysis/<YYYY-MM-DD>-<topic>.md (SW/HW budgets & DFM)
          |
          v
-  [2. Planner]     --> inspects NORTH-STAR, CURRENT-STATE, research & last session report
-         |             updates ADRs / roadmap & writes docs/prompts/active-session.md
+  [2. Adams (@adams)]        --> inspects NORTH-STAR, CURRENT-STATE, research, analysis & handoffs
+         |                       updates ADRs / roadmap & writes docs/prompts/active-session.md
          v
-  [3. Builder]     --> runs docs/prompts/active-session.md on feat/<milestone>-<slice>
-         |             stops at slice completion OR 70% context ceiling (never compacts)
-         |             runs Layer 1/2/3 checks + @verifier & writes docs/handoffs/sessions/<report>.md
-         v
-  [4. PR & CI]     --> GitHub Actions verifies typecheck + Vitest + build + Playwright -> merge to main
+  [3. Washington & Army]     --> runs docs/prompts/active-session.md on feat/<milestone>-<slice>
+   (@washington /                stops at slice completion OR 70% context ceiling (never compacts)
+    @continental-builder)        runs Layer 1/2/3 checks + Jay (@jay) & writes session report
          |
-         +-----------> feed session report back to [2. Planner]
+         v
+  [4. Jay (@jay) & CI]       --> GitHub Actions verifies typecheck + lint + Vitest + build + Playwright -> merge
+         |
+         +-----------> feed session report back to [2. Adams (@adams)]
 ```
 
 ## Mode 2: Multi-Team Wave Loop (`docs/prompts/waves/wave-N/`, ADR `012`)
 
 ```text
-  [Wave Planner]   --> authors WAVE-N-MANIFEST.md (Disjoint File Ownership Matrix)
-         |             + lean Gemini-calibrated track briefs (track-a .. track-e)
-         v
-  [Parallel Teams] --> Mode A: One Mega-Swarm (workspace: "share" per track + verifier)
-         |             Mode B: 3–5 Parallel Chats via `npm run wave:worktrees`
-         |             Each track stays <= 70% context, never edits shared state files,
-         |             writes docs/handoffs/sessions/<YYYY-MM-DD>-<wave>-<track>.md
-         v
-  [Merge Queue &   --> Merges CI-green track PRs in manifest order, wires shared barrels,
-   Coordinator]        updates CURRENT-STATE.md & regenerates SCORECARD.md (sole owner)
+  [Adams (@adams) +          --> authors WAVE-N-MANIFEST.md (Disjoint File Ownership Matrix)
+   Hamilton (@hamilton)]         with verified compute/bundle/shop-hardware budgets + track briefs
          |
-         +-----------> Meanwhile, @researcher / @planner draft Wave N+1 in parallel
+         v
+  [Washington's Army]        --> Mode A: One Mega-Swarm (washington-track-* in workspace: "share" + jay)
+   (@washington +                Mode B: 3–5 Parallel Chats via `npm run wave:worktrees`
+    @continental-builder)        Each track stays <= 70% context, never edits shared state files,
+         |                       writes docs/handoffs/sessions/<YYYY-MM-DD>-<wave>-<track>.md
+         v
+  [Merge Queue &             --> Jay (@jay) certifies PRs; Coordinator merges in manifest order,
+   Coordinator]                  wires shared barrels, updates CURRENT-STATE.md & SCORECARD.md
+         |
+         +-----------> Meanwhile, @franklin / @hamilton / @adams draft Wave N+1 in parallel
 ```
 
 See [waves/README.md](./waves/README.md) for the complete Multi-Team Wave Operator Playbook and [waves/wave-1/WAVE-1-MANIFEST.md](./waves/wave-1/WAVE-1-MANIFEST.md) for the Wave 1 Launch Kit.
 
 ## Prompt Directory
-- **[NEXT-CHAT.md](./NEXT-CHAT.md)** — **Single Canonical Next-Chat Launch Prompt** (sole source of truth for starting the next primary build/wave chat: just send `Run docs/prompts/NEXT-CHAT.md on SJ Cad.`; only updated by Primary Coordinator / `@planner`).
-- **[INBOX.md](./INBOX.md)** — **Side-Track Injection Inbox** (injected research, doc/ADR changes, and bug reports append 1-line notes here instead of forking competing prompt streams; auto-read at startup of every primary session).
-- [01-researcher-master.md](./01-researcher-master.md) — Reusable Deep-Dive Researcher prompt + Phase 0 R1–R4 research briefs.
-- [02-planner-master.md](./02-planner-master.md) — Reusable Planner prompt that reviews handoffs/research and authors the next `active-session.md` or Wave manifest.
-- [03-builder-session-template.md](./03-builder-session-template.md) — Contract template that `@planner` instantiates into `active-session.md` for Single-Slice coding sessions.
+- **[NEXT-CHAT.md](./NEXT-CHAT.md)** — **Single Canonical Next-Chat Launch Prompt** (sole source of truth for starting the next primary build/wave chat: just send `Run docs/prompts/NEXT-CHAT.md on SJ Cad.`; only updated by Primary Coordinator / `@adams`).
+- **[INBOX.md](./INBOX.md)** — **Side-Track Injection Inbox** (injected research, analysis, doc/ADR changes, and bug reports append 1-line notes here instead of forking competing prompt streams; auto-read at startup of every primary session).
+- [01-researcher-master.md](./01-researcher-master.md) — Reusable **Franklin (`@franklin`, Researcher)** deep-dive prompt + Phase 0 R1–R4 research briefs.
+- [02-planner-master.md](./02-planner-master.md) — Reusable **Adams (`@adams`, Planner)** prompt that reviews handoffs, research, and Hamilton's analyses to author the next `active-session.md` or Wave manifest.
+- [03-builder-session-template.md](./03-builder-session-template.md) — Contract template that `@adams` instantiates into `active-session.md` for **Washington & his Continental Army (`@washington` / `@continental-builder`)** Single-Slice coding sessions.
+- [04-hamilton-analyst-master.md](./04-hamilton-analyst-master.md) — Reusable **Hamilton (`@hamilton`, Software & Hardware Analyst)** prompt for WASM/GPU/bundle/CI telemetry and physical shop-machine DFM audits in `docs/analysis/`.
 - [active-session.md](./active-session.md) — **Active Single-Slice Prompt** (see `docs/handoffs/CURRENT-STATE.md` for the currently active slice, target branch, and verified base `main` SHA).
 - [waves/README.md](./waves/README.md) — **Multi-Team Wave Mode Operator Playbook** (Mega-Swarm, Parallel Chats + `npm run wave:worktrees`, Merge Queue, and `run_workflow` fan-outs).
 - [waves/wave-1/WAVE-1-MANIFEST.md](./waves/wave-1/WAVE-1-MANIFEST.md) — **Wave 1 Launch Kit** (5 pairwise-disjoint headless tracks: `M3.2`, `M3.3`, `INFRA-BENCH-2`, `AOT-MATH-1`, `M3.4a-CORE`).

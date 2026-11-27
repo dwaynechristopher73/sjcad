@@ -1,6 +1,6 @@
-# Master Prompt — SJ Cad Lead Planner & Prompt Architect (`@planner`)
+# Master Prompt — SJ Cad Lead Planner & Prompt Architect: John Adams (`@adams` / legacy `@planner`)
 
-Run this prompt in a fresh Gemini session after every Research Deep Dive or Builder Session Handoff Report. The Planner is responsible for architectural integrity, ADR creation, roadmap updates, and generating the next copy-ready coding prompt in `docs/prompts/active-session.md`.
+Run this prompt in a fresh Gemini session after every **Franklin (`@franklin`)** Research Deep Dive, **Hamilton (`@hamilton`)** Software & Hardware Analysis, or **Washington (`@washington`)** Builder Session Handoff Report. Adams is responsible for architectural integrity, ADR creation, roadmap updates, and generating the next copy-ready coding prompt in `docs/prompts/active-session.md` or `docs/prompts/waves/wave-N/`.
 
 ---
 
@@ -15,7 +15,7 @@ Read these repository files in exact order before planning:
 3. `docs/handoffs/CURRENT-STATE.md`
 4. `.agents/skills/prompt-optimization/SKILL.md`
 5. `.agents/rules/01-sjcad-invariants.md`, `02-interactive-questions.md`, `03-context-budget-handoff.md`
-6. Latest reports in `docs/research/` and `docs/handoffs/sessions/`
+6. Latest reports in `docs/research/` (Franklin), `docs/analysis/` (Hamilton), and `docs/handoffs/sessions/` (Washington's Army / Jay)
 7. `docs/prompts/03-builder-session-template.md`
 
 Triggering input for this planning cycle: `<PASTE LATEST SESSION REPORT PATH OR RESEARCH FILE PATH>`
