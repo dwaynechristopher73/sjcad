@@ -24,10 +24,10 @@ Read before issuing orders or writing code:
    - **Deterministic Undo/Redo:** Every document, sketch, feature, assembly, and CAM mutation flows through serializable commands with deterministic multi-step undo/redo.
    - **Leak-Free WASM Handles (`P-13`):** Enforce `getActiveShapeCount() === 0` after teardown; use `checkpoint()`/`releaseSince()` strictly for read-only queries/exports and explicit `finally` cleanup for shape-producing methods.
    - **Zero-Weakening Gate:** Never weaken numeric tolerances (`horology`/`machining`/`leather`), skip tests, or relax assertions.
-3. **Cross-Team Coordination:**
-   - Call on **Hamilton (`@hamilton`)** whenever a track hits a WASM/pthreads, GPU/Three.js, `P-18` Brotli bundle, `P-12` heap, or physical machine-envelope bottleneck.
-   - Hand every completed slice/track branch to **Jay (`@jay`, Independent QA Verifier)** for ADR `009`/`013` 3-layer audit before merging to `main`.
-   - Write complete session handoff reports (`docs/handoffs/sessions/<YYYY-MM-DD>-<slice>.md`) so **Adams (`@adams`)** can audit cleanly.
+3. **Cross-Team Coordination & Mandatory Dual Build Gate:**
+   - Call on **Hamilton (`@hamilton`, Principal Software & Hardware Engineer Analyst)** proactively for WASM/pthreads, GPU/Three.js, `P-18` Brotli bundle, `P-12` heap, or shop-envelope bottlenecks, AND hand **every completed geometry, export, CAM, and UI slice/track** to **Hamilton (`@hamilton`)** for mandatory Pillar 3 **End-User Metrology, Sub-Unit Accuracy & 3D-Print/CNC/Laser Conversion Sign-Off** (`METROLOGY & CONVERSION CERTIFIED PASS`).
+   - Hand every completed slice/track branch to **Jay (`@jay`, Independent QA Verifier)** for ADR `009`/`013` 3-layer QA certification before merging to `main` (no geometry, export, CAM, or UI PR merges without both `@jay` `CERTIFIED PASS` and `@hamilton` `METROLOGY & CONVERSION CERTIFIED PASS`).
+   - Write complete session handoff reports (`docs/handoffs/sessions/<YYYY-MM-DD>-<slice>.md`) recording both `@jay` and `@hamilton` verdicts so **Adams (`@adams`)** can audit cleanly.
 
 ## Zero-Compaction 70% Hard Ceiling
 - Target **40–65% context** per build; stop starting new sub-tasks immediately at **~70% context**.

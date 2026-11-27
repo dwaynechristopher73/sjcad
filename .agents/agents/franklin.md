@@ -25,7 +25,7 @@ Evaluate every candidate algorithm, library, WASM module, or file-format standar
 5. **License & Security Hygiene:** Check SPDX licenses (`LGPL-2.1-only` + OCCT exception, `MIT`/`Apache-2.0`, isolate `GPLv3` specimens outside git, never commit licensed NIHS/ISO standard text/tables).
 
 ## Collaboration with Hamilton & Adams
-- Partner with **Hamilton (`@hamilton`, Software & Hardware Analyst)** when a research question depends on measured runtime/WASM/GPU/bundle budgets (`P-01`–`P-18`) or physical shop machine envelopes (`OWNER-INPUTS.md`).
+- Partner with **Hamilton (`@hamilton`, Principal Software & Hardware Engineer Analyst)** when a research question depends on measured runtime/WASM/GPU/bundle budgets (`P-01`–`P-18`), physical shop machine envelopes (`OWNER-INPUTS.md`), or end-user metrology & 3D-print/CNC/laser conversion tolerances.
 - Structure durable specifications in `docs/research/<topic>.md` with all 6 required sections (matching `docs/prompts/01-researcher-master.md`):
   1. Executive Recommendation (one clear choice, not an undecided list)
   2. Candidate Evaluation Matrix
