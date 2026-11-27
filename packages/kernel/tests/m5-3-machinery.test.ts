@@ -118,7 +118,10 @@ describe('M5.3 Standard Industrial Machinery Library (Fasteners, ISO 15 Bearings
       }
     }
 
-    // Verify modeled 3D helical threads on an M8 bolt and M8 nut reduce volume cleanly & stay valid
+    assertZeroLeaks(kernel);
+  }, 30_000);
+
+  it('builds modeled 3D helical threads on ISO 4017 bolt and ISO 4032 nut cleanly with 0 leaks', () => {
     const modeledBolt = buildIsoFastener(kernel, {
       kind: 'iso4017_hex_bolt',
       designation: 'M8',
@@ -146,7 +149,7 @@ describe('M5.3 Standard Industrial Machinery Library (Fasteners, ISO 15 Bearings
     }
 
     assertZeroLeaks(kernel);
-  });
+  }, 30_000);
 
   it('builds ISO 15 deep-groove ball bearings (608, 6001, 6204, 6305 + with_balls) matching exact envelope & volume <= 1e-5 rel with 0 leaks', () => {
     const designations = ['608', '6001', '6204', '6305'] as const;

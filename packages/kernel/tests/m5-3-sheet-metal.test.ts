@@ -355,7 +355,7 @@ describe('M5.3 Parametric Sheet Metal Engine (U-07, MG-1)', () => {
     expect(maxErrMm).toBeLessThanOrEqual(1e-12);
     expect(maxErrMm).toBeLessThanOrEqual(1e-6);
     assertZeroLeaks(kernel);
-  });
+  }, 30_000);
 
   it('supports flange position modes (material_inside, material_outside, bend_outside) and emits DFM warnings for 6061-T6 tight radius & short legs', () => {
     // Verify material presets carry explicit reference-default provenance

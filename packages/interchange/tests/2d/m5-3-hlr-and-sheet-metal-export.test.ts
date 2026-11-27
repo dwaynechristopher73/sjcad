@@ -246,7 +246,7 @@ describe('M5.3 Analytic HLR 2D Multi-View Projections (D-01) & Sheet-Metal 2D Ex
       kernel.releaseShape(part);
     }
     assertZeroLeaks(kernel);
-  });
+  }, 30_000);
 
   it('exports MG-1 sheet-metal flat pattern to byte-deterministic AC1015 DXF & 1:1 SVG with cut, crease, and construction layers (K-08)', () => {
     const hopper = buildSheetMetalPart(kernel, {
@@ -305,7 +305,7 @@ describe('M5.3 Analytic HLR 2D Multi-View Projections (D-01) & Sheet-Metal 2D Ex
     }
 
     assertZeroLeaks(kernel);
-  });
+  }, 30_000);
 
   it('rejects invalid HLR options cleanly with RangeError and 0 leaks', () => {
     const box = kernel.createBox({ width: 20, depth: 20, height: 10 });

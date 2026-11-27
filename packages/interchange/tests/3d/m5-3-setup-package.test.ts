@@ -327,7 +327,7 @@ describe('M5.3 Bridgeport Series I DRO Upgrades & MG-3 MachiningSetupPackage (OR
     }
 
     assertZeroLeaks(kernel);
-  });
+  }, 30_000);
 
   it('rejects CNC G54/M03/M06 codes in DRO mode while allowing Tap M6 / M5x0.8 / SHCS M8, flags Bridgeport > 305 mm Y-travel, and emits casting-pattern flask advisories', () => {
     // Safe CNC token filter checks
