@@ -158,6 +158,49 @@ export interface XcafSubShapeFaceSpec {
   readonly color?: XcafColor3 | undefined;
 }
 
+/** OCCT XCAFDimTolObjects_GeomToleranceType names for the X-04 DimTol spike. */
+export type XcafGeomToleranceKind =
+  | 'angularity'
+  | 'circularRunout'
+  | 'circularity'
+  | 'coaxiality'
+  | 'concentricity'
+  | 'cylindricity'
+  | 'flatness'
+  | 'parallelism'
+  | 'perpendicularity'
+  | 'position'
+  | 'profileOfLine'
+  | 'profileOfSurface'
+  | 'straightness'
+  | 'symmetry'
+  | 'totalRunout';
+
+/** Semantic GD&T datum attachment on an XCAF part or face sub-shape (X-04 spike). */
+export interface XcafDatumSpec {
+  readonly name: string;
+  readonly description?: string | undefined;
+  readonly identification?: string | undefined;
+  readonly faceIndex?: number | undefined;
+}
+
+/** Semantic geometric tolerance attachment on an XCAF part or face sub-shape (X-04 spike). */
+export interface XcafGeomToleranceSpec {
+  readonly kind: XcafGeomToleranceKind;
+  readonly valueMm: number;
+  readonly name?: string | undefined;
+  readonly datumNames?: readonly string[] | undefined;
+  readonly faceIndex?: number | undefined;
+}
+
+/** Imported semantic geometric tolerance from XCAFDoc_DimTolTool (X-04 spike). */
+export interface XcafImportedGeomTolerance {
+  readonly kind: XcafGeomToleranceKind | 'none';
+  readonly valueMm: number;
+  readonly name: string;
+  readonly datumNames: readonly string[];
+}
+
 /** Named body / assembly entry for XCAF STEP export. */
 export interface XcafExportNode {
   /** Solid/compound shape handle; omit only for pure-assembly container nodes that have children. */
@@ -167,7 +210,15 @@ export interface XcafExportNode {
   readonly assembly?: boolean | undefined;
   readonly color?: XcafColor3 | undefined;
   readonly location?: XcafLocation | undefined;
+  /** Optional exact row-major 3x4 placement matrix (eliminates Euler gimbal-lock drift via xcafAddComponentMatrix/Ref). */
+  readonly locationMatrix?: AffineMatrix3x4 | undefined;
+  /** Optional prototype sharing key so repeated children emit shared STEP NEXT_ASSEMBLY_USAGE_OCCURRENCE references. */
+  readonly prototypeKey?: string | undefined;
   readonly faceOverrides?: readonly XcafSubShapeFaceSpec[] | undefined;
+  /** Optional semantic GD&T datums attached to this part or its faces (X-04 spike). */
+  readonly datums?: readonly XcafDatumSpec[] | undefined;
+  /** Optional semantic geometric tolerances attached to this part or its faces (X-04 spike). */
+  readonly geomTolerances?: readonly XcafGeomToleranceSpec[] | undefined;
   readonly children?: readonly XcafExportNode[] | undefined;
 }
 
@@ -206,6 +257,8 @@ export interface XcafImportedNode {
 export interface XcafImportResult {
   readonly roots: readonly XcafImportedNode[];
   readonly shapeIds: readonly ShapeId[];
+  /** Imported semantic geometric tolerances read via XCAFDoc_DimTolTool (X-04 spike). */
+  readonly geomTolerances?: readonly XcafImportedGeomTolerance[] | undefined;
 }
 
 /** Output shape paired with its collision-free topological evolution record. */

@@ -91,7 +91,11 @@ import {
   type TorusParams,
   type Vec3,
   type XcafColor3,
+  type XcafDatumSpec,
   type XcafExportNode,
+  type XcafGeomToleranceKind,
+  type XcafGeomToleranceSpec,
+  type XcafImportedGeomTolerance,
   type XcafImportedNode,
   type XcafImportResult,
   type XcafLocation,
@@ -132,6 +136,44 @@ const EVOLUTION_HASH_UPPER_BOUND = 1_000_003;
 const DEFAULT_BOOLEAN_SIMPLIFY_ANGULAR_TOL_RAD = 1e-4;
 const ARC_SPLIT_THRESHOLD_RAD = 1.5 * Math.PI;
 const RAD_TO_DEG = 180 / Math.PI;
+const IDENTITY_AFFINE_3X4: AffineMatrix3x4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
+
+const XCAF_GEOM_TOL_KIND_TO_CODE: Readonly<Record<XcafGeomToleranceKind, number>> = {
+  angularity: 1,
+  circularRunout: 2,
+  circularity: 3,
+  coaxiality: 4,
+  concentricity: 5,
+  cylindricity: 6,
+  flatness: 7,
+  parallelism: 8,
+  perpendicularity: 9,
+  position: 10,
+  profileOfLine: 11,
+  profileOfSurface: 12,
+  straightness: 13,
+  symmetry: 14,
+  totalRunout: 15,
+};
+
+const XCAF_GEOM_TOL_CODE_TO_KIND: readonly (XcafGeomToleranceKind | 'none')[] = [
+  'none',
+  'angularity',
+  'circularRunout',
+  'circularity',
+  'coaxiality',
+  'concentricity',
+  'cylindricity',
+  'flatness',
+  'parallelism',
+  'perpendicularity',
+  'position',
+  'profileOfLine',
+  'profileOfSurface',
+  'straightness',
+  'symmetry',
+  'totalRunout',
+];
 
 function toOcctVec3(v: Vec3): OcctVec3 {
   return { x: v[0], y: v[1], z: v[2] };
@@ -1641,18 +1683,37 @@ class OcctWasmBRepKernel implements BRepKernel {
 
       if (solids.length === 1) {
         const solid = solids[0]!;
+        const isSameShape = solid === handle;
         const solidFaceToRoot = this.#mapSubShapeIndices(solid, handle, 'face');
         const solidEdgeToRoot = this.#mapSubShapeIndices(solid, handle, 'edge');
-        const solidEdges = this.#occt.getSubShapes(solid, 'edge');
-        temps.push(...solidEdges);
+        const solidEdges = isSameShape ? allRootEdges : this.#occt.getSubShapes(solid, 'edge');
+        if (!isSameShape) {
+          temps.push(...solidEdges);
+        }
+        let rootEdgeToSolid: Map<number, number> | undefined;
+        if (!isSameShape) {
+          rootEdgeToSolid = new Map<number, number>();
+          for (let sIdx = 0; sIdx < solidEdgeToRoot.length; sIdx++) {
+            const rIdx = solidEdgeToRoot[sIdx]!;
+            if (rIdx >= 0 && !rootEdgeToSolid.has(rIdx)) {
+              rootEdgeToSolid.set(rIdx, sIdx);
+            }
+          }
+        }
 
         const targetHandles: ShapeHandle[] = [];
         const radii: OcctFilletRadius[] = [];
         for (const item of validSpecs) {
-          const matchEdge =
-            solid === handle
-              ? item.rootEdge
-              : solidEdges.find((se) => this.#occt.isSame(se, item.rootEdge));
+          let matchEdge: ShapeHandle | undefined;
+          if (isSameShape) {
+            matchEdge = item.rootEdge;
+          } else {
+            const mappedIdx = rootEdgeToSolid?.get(item.spec.edgeIndex);
+            matchEdge =
+              mappedIdx !== undefined
+                ? solidEdges[mappedIdx]
+                : solidEdges.find((se) => this.#occt.isSame(se, item.rootEdge));
+          }
           if (matchEdge !== undefined) {
             targetHandles.push(matchEdge);
             radii.push(
@@ -5426,6 +5487,64 @@ class OcctWasmBRepKernel implements BRepKernel {
     return result;
   }
 
+  #validateXcafMatrix(matrix: AffineMatrix3x4): AffineMatrix3x4 {
+    if (matrix.length !== 12) {
+      throw new RangeError(
+        `XCAF locationMatrix must contain exactly 12 finite numbers, received length ${String(matrix.length)}`,
+      );
+    }
+    for (let i = 0; i < 12; i++) {
+      if (!Number.isFinite(matrix[i])) {
+        throw new RangeError(
+          `XCAF locationMatrix[${String(i)}] must be finite, received ${String(matrix[i])}`,
+        );
+      }
+    }
+    const det =
+      matrix[0] * (matrix[5] * matrix[10] - matrix[6] * matrix[9]) -
+      matrix[1] * (matrix[4] * matrix[10] - matrix[6] * matrix[8]) +
+      matrix[2] * (matrix[4] * matrix[9] - matrix[5] * matrix[8]);
+    if (!Number.isFinite(det) || Math.abs(det) <= 1e-9) {
+      throw new RangeError(
+        `XCAF locationMatrix rotation submatrix must be non-singular (det=${String(det)})`,
+      );
+    }
+    return matrix;
+  }
+
+  #locationToMatrix12(location?: XcafLocation): AffineMatrix3x4 {
+    if (location === undefined) {
+      return IDENTITY_AFFINE_3X4;
+    }
+    const tx = location.tx ?? 0;
+    const ty = location.ty ?? 0;
+    const tz = location.tz ?? 0;
+    const rx = location.rx ?? 0;
+    const ry = location.ry ?? 0;
+    const rz = location.rz ?? 0;
+    const cx = Math.cos(rx);
+    const sx = Math.sin(rx);
+    const cy = Math.cos(ry);
+    const sy = Math.sin(ry);
+    const cz = Math.cos(rz);
+    const sz = Math.sin(rz);
+    // Intrinsic Z-Y-X Euler (Rz * Ry * Rx), matching occt-wasm xcafAddComponent convention
+    return [
+      cz * cy,
+      cz * sy * sx - sz * cx,
+      cz * sy * cx + sz * sx,
+      tx,
+      sz * cy,
+      sz * sy * sx + cz * cx,
+      sz * sy * cx - cz * sx,
+      ty,
+      -sy,
+      cy * sx,
+      cy * cx,
+      tz,
+    ];
+  }
+
   #validateXcafNodes(nodes: readonly XcafExportNode[]): void {
     for (const node of nodes) {
       if (node.shapeId !== undefined) {
@@ -5441,6 +5560,16 @@ class OcctWasmBRepKernel implements BRepKernel {
             `XCAF pure-assembly node "${node.name}" without shapeId cannot specify faceOverrides`,
           );
         }
+        if (node.datums !== undefined && node.datums.length > 0) {
+          throw new RangeError(
+            `XCAF pure-assembly node "${node.name}" without shapeId cannot specify datums`,
+          );
+        }
+        if (node.geomTolerances !== undefined && node.geomTolerances.length > 0) {
+          throw new RangeError(
+            `XCAF pure-assembly node "${node.name}" without shapeId cannot specify geomTolerances`,
+          );
+        }
       }
       if (typeof node.name !== 'string' || node.name.trim().length === 0) {
         throw new RangeError('XCAF export node requires a non-empty name');
@@ -5448,8 +5577,24 @@ class OcctWasmBRepKernel implements BRepKernel {
       if (node.color !== undefined) {
         this.#validateXcafColor(node.color);
       }
+      if (node.location !== undefined && node.locationMatrix !== undefined) {
+        throw new RangeError(
+          `XCAF node "${node.name}" cannot specify both location and locationMatrix`,
+        );
+      }
       if (node.location !== undefined) {
         this.#validateXcafLocation(node.location);
+      }
+      if (node.locationMatrix !== undefined) {
+        this.#validateXcafMatrix(node.locationMatrix);
+      }
+      if (
+        node.prototypeKey !== undefined &&
+        (typeof node.prototypeKey !== 'string' || node.prototypeKey.trim().length === 0)
+      ) {
+        throw new RangeError(
+          `XCAF node "${node.name}" prototypeKey must be a non-empty string when provided`,
+        );
       }
       if (node.faceOverrides !== undefined) {
         for (const faceSpec of node.faceOverrides) {
@@ -5463,34 +5608,134 @@ class OcctWasmBRepKernel implements BRepKernel {
           }
         }
       }
+      if (node.datums !== undefined) {
+        for (const datum of node.datums) {
+          if (typeof datum.name !== 'string' || datum.name.trim().length === 0) {
+            throw new RangeError(`XCAF datum on node "${node.name}" requires a non-empty name`);
+          }
+          if (
+            datum.faceIndex !== undefined &&
+            (!Number.isInteger(datum.faceIndex) || datum.faceIndex < 0)
+          ) {
+            throw new RangeError(
+              `XCAF datum "${datum.name}" faceIndex must be a non-negative integer`,
+            );
+          }
+        }
+      }
+      if (node.geomTolerances !== undefined) {
+        for (const tol of node.geomTolerances) {
+          if (XCAF_GEOM_TOL_KIND_TO_CODE[tol.kind] === undefined) {
+            throw new RangeError(
+              `XCAF geomTolerance kind "${String(tol.kind)}" on node "${node.name}" is unsupported`,
+            );
+          }
+          if (!Number.isFinite(tol.valueMm) || tol.valueMm < 0) {
+            throw new RangeError(
+              `XCAF geomTolerance valueMm must be non-negative finite, received ${String(tol.valueMm)}`,
+            );
+          }
+          if (
+            tol.faceIndex !== undefined &&
+            (!Number.isInteger(tol.faceIndex) || tol.faceIndex < 0)
+          ) {
+            throw new RangeError(
+              `XCAF geomTolerance faceIndex must be a non-negative integer`,
+            );
+          }
+        }
+      }
       if (node.children !== undefined && node.children.length > 0) {
         this.#validateXcafNodes(node.children);
       }
     }
   }
 
-  #attachXcafFaceOverrides(
+  #attachXcafPartMetadata(
     xcafDoc: XCAFDocument,
     partLabel: OcctLabelTag,
     shapeHandle: ShapeHandle,
     node: XcafExportNode,
+    datumByName: Map<string, OcctLabelTag>,
   ): void {
     const overrides = node.faceOverrides;
-    if (overrides === undefined || overrides.length === 0) {
-      return;
-    }
-    const faces = this.#occt.getSubShapes(shapeHandle, 'face');
-    for (const faceSpec of overrides) {
-      const faceHandle = faces[faceSpec.faceIndex];
+    const datums: readonly XcafDatumSpec[] = node.datums ?? [];
+    const tolerances: readonly XcafGeomToleranceSpec[] = node.geomTolerances ?? [];
+    const needsFaces =
+      (overrides !== undefined && overrides.length > 0) ||
+      datums.some((d) => d.faceIndex !== undefined) ||
+      tolerances.some((t) => t.faceIndex !== undefined);
+
+    const faces = needsFaces ? this.#occt.getSubShapes(shapeHandle, 'face') : [];
+    const faceLabelCache = new Map<number, OcctLabelTag>();
+
+    const getOrCreateFaceLabel = (faceIndex: number): OcctLabelTag => {
+      const existing = faceLabelCache.get(faceIndex);
+      if (existing !== undefined) {
+        return existing;
+      }
+      const faceHandle = faces[faceIndex];
       if (faceHandle === undefined) {
         throw new RangeError(
-          `XCAF faceOverride faceIndex ${String(faceSpec.faceIndex)} out of bounds for shape "${node.name}" (faceCount=${String(faces.length)})`,
+          `XCAF faceIndex ${String(faceIndex)} out of bounds for shape "${node.name}" (faceCount=${String(faces.length)})`,
         );
       }
-      xcafDoc.addSubShape(partLabel, faceHandle, {
-        ...(faceSpec.name !== undefined ? { name: faceSpec.name } : {}),
-        ...(faceSpec.color !== undefined ? { color: this.#validateXcafColor(faceSpec.color) } : {}),
-      });
+      const label = xcafDoc.addSubShape(partLabel, faceHandle);
+      faceLabelCache.set(faceIndex, label);
+      return label;
+    };
+
+    if (overrides !== undefined && overrides.length > 0) {
+      for (const faceSpec of overrides) {
+        const faceHandle = faces[faceSpec.faceIndex];
+        if (faceHandle === undefined) {
+          throw new RangeError(
+            `XCAF faceOverride faceIndex ${String(faceSpec.faceIndex)} out of bounds for shape "${node.name}" (faceCount=${String(faces.length)})`,
+          );
+        }
+        const label = xcafDoc.addSubShape(partLabel, faceHandle, {
+          ...(faceSpec.name !== undefined ? { name: faceSpec.name } : {}),
+          ...(faceSpec.color !== undefined
+            ? { color: this.#validateXcafColor(faceSpec.color) }
+            : {}),
+        });
+        faceLabelCache.set(faceSpec.faceIndex, label);
+      }
+    }
+
+    for (const datum of datums) {
+      const trimmedName = datum.name.trim();
+      const targetLabel =
+        datum.faceIndex !== undefined ? getOrCreateFaceLabel(datum.faceIndex) : partLabel;
+      const datumTag = xcafDoc.addDatum(
+        targetLabel,
+        trimmedName,
+        datum.description ?? '',
+        datum.identification ?? trimmedName,
+      );
+      datumByName.set(trimmedName, datumTag);
+    }
+
+    for (const tol of tolerances) {
+      const targetLabel =
+        tol.faceIndex !== undefined ? getOrCreateFaceLabel(tol.faceIndex) : partLabel;
+      const datumTags: OcctLabelTag[] = [];
+      for (const dName of tol.datumNames ?? []) {
+        const datumTag = datumByName.get(dName.trim());
+        if (datumTag === undefined) {
+          throw new RangeError(
+            `XCAF geomTolerance on "${node.name}" references unknown datum "${dName}"`,
+          );
+        }
+        datumTags.push(datumTag);
+      }
+      xcafDoc.addGeomTolerance(
+        targetLabel,
+        XCAF_GEOM_TOL_KIND_TO_CODE[tol.kind],
+        tol.valueMm,
+        datumTags,
+        tol.name ?? '',
+      );
     }
   }
 
@@ -5498,25 +5743,57 @@ class OcctWasmBRepKernel implements BRepKernel {
     xcafDoc: XCAFDocument,
     parentLabel: OcctLabelTag,
     children: readonly XcafExportNode[],
+    prototypeByKey: Map<string, OcctLabelTag>,
+    datumByName: Map<string, OcctLabelTag>,
   ): void {
     for (const child of children) {
+      const colorOpt =
+        child.color !== undefined ? { color: this.#validateXcafColor(child.color) } : {};
+      const protoKey = child.prototypeKey?.trim();
+      const existingProto = protoKey !== undefined ? prototypeByKey.get(protoKey) : undefined;
+
+      if (existingProto !== undefined) {
+        const matrix12 =
+          child.locationMatrix !== undefined
+            ? this.#validateXcafMatrix(child.locationMatrix)
+            : this.#locationToMatrix12(
+                child.location !== undefined ? this.#validateXcafLocation(child.location) : undefined,
+              );
+        xcafDoc.addChildRef(parentLabel, existingProto, matrix12, {
+          name: child.name,
+          ...colorOpt,
+        });
+        continue;
+      }
+
       const childHandle =
         child.shapeId !== undefined
           ? this.#resolveHandle(child.shapeId)
           : this.#occt.makeCompound([]);
-      const childTag = xcafDoc.addChild(parentLabel, childHandle, {
-        name: child.name,
-        ...(child.color !== undefined ? { color: this.#validateXcafColor(child.color) } : {}),
-        ...(child.location !== undefined
-          ? { location: this.#validateXcafLocation(child.location) }
-          : {}),
-      });
+      const childTag =
+        child.locationMatrix !== undefined
+          ? xcafDoc.addChildMatrix(
+              parentLabel,
+              childHandle,
+              this.#validateXcafMatrix(child.locationMatrix),
+              { name: child.name, ...colorOpt },
+            )
+          : xcafDoc.addChild(parentLabel, childHandle, {
+              name: child.name,
+              ...colorOpt,
+              ...(child.location !== undefined
+                ? { location: this.#validateXcafLocation(child.location) }
+                : {}),
+            });
       const prototypeLabel = xcafDoc.getReferredLabel(childTag) ?? childTag;
+      if (protoKey !== undefined) {
+        prototypeByKey.set(protoKey, prototypeLabel);
+      }
       if (child.shapeId !== undefined) {
-        this.#attachXcafFaceOverrides(xcafDoc, prototypeLabel, childHandle, child);
+        this.#attachXcafPartMetadata(xcafDoc, prototypeLabel, childHandle, child, datumByName);
       }
       if (child.children !== undefined && child.children.length > 0) {
-        this.#addXcafChildren(xcafDoc, prototypeLabel, child.children);
+        this.#addXcafChildren(xcafDoc, prototypeLabel, child.children, prototypeByKey, datumByName);
       }
     }
   }
@@ -5532,6 +5809,8 @@ class OcctWasmBRepKernel implements BRepKernel {
     let xcafDoc: XCAFDocument | null = null;
     try {
       xcafDoc = this.#occt.createXCAFDocument();
+      const prototypeByKey = new Map<string, OcctLabelTag>();
+      const datumByName = new Map<string, OcctLabelTag>();
       for (const node of nodes) {
         const isPureAssemblyRoot = node.shapeId === undefined;
         const shapeHandle = isPureAssemblyRoot
@@ -5542,11 +5821,14 @@ class OcctWasmBRepKernel implements BRepKernel {
           ...(isPureAssemblyRoot || node.assembly === true ? { assembly: true } : {}),
           ...(node.color !== undefined ? { color: this.#validateXcafColor(node.color) } : {}),
         });
+        if (node.prototypeKey !== undefined) {
+          prototypeByKey.set(node.prototypeKey.trim(), rootTag);
+        }
         if (!isPureAssemblyRoot) {
-          this.#attachXcafFaceOverrides(xcafDoc, rootTag, shapeHandle, node);
+          this.#attachXcafPartMetadata(xcafDoc, rootTag, shapeHandle, node, datumByName);
         }
         if (node.children !== undefined && node.children.length > 0) {
-          this.#addXcafChildren(xcafDoc, rootTag, node.children);
+          this.#addXcafChildren(xcafDoc, rootTag, node.children, prototypeByKey, datumByName);
         }
       }
       const stepText = xcafDoc.exportSTEP({
@@ -5666,9 +5948,18 @@ class OcctWasmBRepKernel implements BRepKernel {
       for (const rootTag of rootTags) {
         roots.push(this.#readXcafNode(xcafDoc, rootTag, allocatedShapeIds));
       }
+      const geomTolerances: XcafImportedGeomTolerance[] = xcafDoc
+        .getGeomTolerances()
+        .map((item) => ({
+          kind: XCAF_GEOM_TOL_CODE_TO_KIND[item.tolType] ?? 'none',
+          valueMm: item.value,
+          name: item.name,
+          datumNames: item.datumNames,
+        }));
       return {
         roots,
         shapeIds: allocatedShapeIds,
+        geomTolerances,
       };
     } catch (error) {
       for (const shapeId of allocatedShapeIds) {
@@ -6007,37 +6298,14 @@ class OcctWasmBRepKernel implements BRepKernel {
   }
 
   /**
-   * Decode OCCT `CurvatureData` into algebraically consistent `{ minCurvature, maxCurvature,
-   * gaussianCurvature, meanCurvature }`, self-healing `occt-wasm@5.18.1`'s empirical field
-   * permutation (`{ min: H, max: K, gaussian: kMax, mean: kMin }`) while remaining forward-
-   * compatible if a future `occt-wasm` release fixes the wrapper mapping.
+   * Decode OCCT `CurvatureData` directly from the patched `occt-wasm` wrapper
+   * (`{ min, max, gaussian, mean }`), adjusting principal/mean signs for reversed faces.
    */
   #decodeCurvatureSample(raw: OcctCurvatureData, isReversed: boolean): SurfaceCurvatureSample {
-    const stdErr =
-      Math.abs(0.5 * (raw.min + raw.max) - raw.mean) +
-      Math.abs(raw.min * raw.max - raw.gaussian) +
-      (raw.min > raw.max + 1e-12 ? 1e6 : 0);
-    const permErr =
-      Math.abs(0.5 * (raw.mean + raw.gaussian) - raw.min) +
-      Math.abs(raw.mean * raw.gaussian - raw.max) +
-      (raw.mean > raw.gaussian + 1e-12 ? 1e6 : 0);
-
-    let minCurvature: number;
-    let maxCurvature: number;
-    let gaussianCurvature: number;
-    let meanCurvature: number;
-
-    if (permErr + 1e-12 < stdErr) {
-      minCurvature = raw.mean;
-      maxCurvature = raw.gaussian;
-      meanCurvature = raw.min;
-      gaussianCurvature = raw.max;
-    } else {
-      minCurvature = raw.min;
-      maxCurvature = raw.max;
-      meanCurvature = raw.mean;
-      gaussianCurvature = raw.gaussian;
-    }
+    let minCurvature = raw.min;
+    let maxCurvature = raw.max;
+    let meanCurvature = raw.mean;
+    const gaussianCurvature = raw.gaussian;
 
     if (minCurvature > maxCurvature) {
       const tmp = minCurvature;
@@ -7176,10 +7444,58 @@ class OcctWasmBRepKernel implements BRepKernel {
   }
 }
 
+/**
+ * Under parallel Vitest worker processes, pre-allocating 6 Emscripten pthreads per
+ * test file causes severe CPU oversubscription (100+ Node worker_threads spinning up
+ * simultaneously across test files). Bounding `hardwareConcurrency` to `1` strictly
+ * during Vitest `OcctKernel.init()` avoids startup thread storms while keeping full
+ * multi-threaded pools active in production browsers, Web Workers, and Node benchmarks.
+ */
+function withVitestBoundedConcurrency<T>(fn: () => Promise<T>): Promise<T> {
+  const proc = (
+    globalThis as {
+      readonly process?: { readonly env?: Readonly<Record<string, string | undefined>> };
+    }
+  ).process;
+  if (proc?.env?.['VITEST'] !== 'true' || proc.env['SJCAD_WASM_VITEST_PTHREADS'] === 'full') {
+    return fn();
+  }
+  const nav = (globalThis as { readonly navigator?: object }).navigator;
+  if (nav === undefined || nav === null) {
+    return fn();
+  }
+  const ownDesc = Object.getOwnPropertyDescriptor(nav, 'hardwareConcurrency');
+  let patched = false;
+  try {
+    Object.defineProperty(nav, 'hardwareConcurrency', {
+      value: 1,
+      configurable: true,
+      enumerable: true,
+    });
+    patched = true;
+  } catch {
+    return fn();
+  }
+  return fn().finally(() => {
+    if (!patched) {
+      return;
+    }
+    try {
+      if (ownDesc !== undefined) {
+        Object.defineProperty(nav, 'hardwareConcurrency', ownDesc);
+      } else {
+        delete (nav as Record<string, unknown>)['hardwareConcurrency'];
+      }
+    } catch {
+      // Ignore non-configurable restore edge cases.
+    }
+  });
+}
+
 /** Initialize the headless OCCT WebAssembly kernel behind the SJ Cad BRepKernel port. */
 export async function createOcctWasmKernel(options?: OcctWasmKernelOptions): Promise<BRepKernel> {
   const initOptions: InitOptions | undefined =
     options?.wasm !== undefined ? { wasm: options.wasm } : undefined;
-  const occt = await OcctKernel.init(initOptions);
+  const occt = await withVitestBoundedConcurrency(() => OcctKernel.init(initOptions));
   return new OcctWasmBRepKernel(occt);
 }

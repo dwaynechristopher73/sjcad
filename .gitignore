@@ -12,5 +12,6 @@ test-results/
 packages/app/handson-artifacts/
 packages/app/perf-dist/
 .vite/
+.wasm-toolchain/
 *.tsbuildinfo
 .DS_Store

@@ -5,6 +5,10 @@ import { defineConfig } from 'vite';
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PERF_ROOT = path.join(APP_DIR, 'perf');
 const PERF_OUT_DIR = path.join(APP_DIR, 'perf-dist');
+const COOP_COEP_HEADERS = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+} as const;
 
 export default defineConfig({
   root: PERF_ROOT,
@@ -20,10 +24,12 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 4174,
     strictPort: true,
+    headers: COOP_COEP_HEADERS,
   },
   preview: {
     host: '127.0.0.1',
     port: 4174,
     strictPort: true,
+    headers: COOP_COEP_HEADERS,
   },
 });
