@@ -109,6 +109,7 @@ const DETERMINISTIC_INFRA_BENCH_2_SUITES = [
 ];
 
 const HIGHLIGHTED_SUMMARY_METRICS = new Set([
+  'K-07',
   'S-07',
   'F-02',
   'F-03',
@@ -116,6 +117,12 @@ const HIGHLIGHTED_SUMMARY_METRICS = new Set([
   'F-05',
   'U-07',
   'D-01',
+  'H-01',
+  'H-02',
+  'H-03',
+  'H-04',
+  'H-05',
+  'H-06',
   'X-03',
   'X-05',
   'X-13',
