@@ -9,15 +9,24 @@
 ## 1. Completed Deliverables
 - File-by-file summary of created/modified files and key exported APIs.
 
-## 2. Verification Gate Results (`@verifier` / ADR 009 3-Layer Gate)
-- **Layer 1 (`npm run verify` — Mandatory Headless Gate):**
+## 2. Dual Verification Gate Results (`@jay` 3-Layer QA + `@hamilton` Metrology & Conversion Gate)
+- **Layer 1 (`npm run verify` — Mandatory Headless Gate, `@jay`):**
   - `npm run typecheck`: `PASS` / `FAIL` (`<N>/<N>` tsconfigs)
+  - `npm run lint`: `PASS` / `FAIL` (`0` warnings)
   - `npm run test:unit`: `PASS` / `FAIL` (`<passed>` passed, `<failed>` failed, `<skipped>` skipped)
-  - `npm run build`: `PASS` / `FAIL`
+  - `npm run build` & `npm run check:bundle` (`P-18`): `PASS` / `FAIL` (`<JS bytes>` JS / `<WASM bytes>` WASM Brotli)
   - `npm run test:e2e`: `PASS` / `FAIL` (`<passed>` passed, 0 console/page/WebGL errors)
   - WASM Handle Leak Check (`getActiveShapeCount() === 0`): `PASS` / `FAIL`
-- **Layer 2 (Live Browser Playtest — UI-Touching Slices):** `PASS` (`<flows exercised>`, 0 console/page/WebGL errors, screenshot: `<path>`) | `N/A (kernel-only slice)` | `BLOCKED — <exact reason>`
-- **Layer 3 (GitHub Actions CI — PR Merge Gate):** `PASS` (`<run URL or ID>`) | `BLOCKED — <exact host reason>`
+- **Layer 2 (Live / Scripted Hands-On Visual QA — UI-Touching Slices, `@jay`):** `PASS` (`<flows exercised>`, 0 console/page/WebGL errors, report: `<path>`) | `N/A (kernel-only slice)` | `BLOCKED — <exact reason>`
+- **Layer 3 (GitHub Actions CI — PR Merge Gate, `@jay`):** `PASS` (`<run URL or ID>`) | `BLOCKED — <exact host reason>`
+- **`@jay` QA Verdict:** `CERTIFIED PASS` | `REJECTED — BLOCKING FINDINGS`
+- **Pillar 3 — End-User Metrology, Sub-Unit Accuracy & Physical Conversion Gate (`@hamilton` — Mandatory on Geometry, Export, CAM & UI Builds):**
+  - **Active Precision Profile(s) & Smallest-Unit Delta:** `<horology (1e-4 / 1e-6 mm) | machining (1e-3 / 1e-5 mm) | leather (5e-2 / 1e-4 mm)>` — measured max dimensional/volume/angle error: `<exact measured delta vs limit>`
+  - **UI-to-Kernel-to-Export Unit Parity (`mm`/`µm`/`in`):** `PASS` | `N/A (headless-only)` | `FAIL — <detail>`
+  - **3D Print / Casting Conversion (`STL`/`3MF`/DLP shrink/watertightness/`K-09`/`X-10`):** `PASS (<exact checks>)` | `N/A (not touched)` | `FAIL — <detail>`
+  - **CNC / CAM Conversion (`STEP AP214/AP242`/`K-08`/`X-01`/`X-02`/`X-09`/`X-13`/`H-06`, DRO `OR-04`, G-code `OR-08`):** `PASS (<exact checks>)` | `N/A (not touched)` | `FAIL — <detail>`
+  - **Laser / Plotter / Die Conversion (`SVG`/`DXF`/`HPGL` 1:1 scale `X-06`/`X-07`/`X-14`, kerf `X-08`, unroll `U-03`–`U-07`):** `PASS (<exact checks>)` | `N/A (not touched)` | `FAIL — <detail>`
+  - **`@hamilton` Metrology & Conversion Verdict:** `METROLOGY & CONVERSION CERTIFIED PASS` | `N/A (docs-only slice)` | `REJECTED — ACCURACY / CONVERSION DEFECT`
 
 ## 3. Architectural Notes, ADRs & Edge Cases Discovered
 - ADRs added/referenced: `docs/decisions/...`

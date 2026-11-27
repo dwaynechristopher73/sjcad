@@ -20,19 +20,19 @@ Use **Mode A** when you want a single Antigravity Coordinator chat to orchestrat
 2. Paste a Coordinator prompt pointing to `docs/prompts/waves/wave-N/WAVE-N-MANIFEST.md`:
    - Coordinator reads `NORTH-STAR.md`, `CURRENT-STATE.md`, and `WAVE-N-MANIFEST.md`.
    - Coordinator spawns **Washington's Continental Army** — one named builder worker per track with **`workspace: "share"`** (e.g., `washington-track-a`, `washington-track-b`, ..., `washington-track-e`, trained per `.agents/agents/continental-builder.md`) so each worker gets an isolated Git worktree and branch (`feat/wave-N-track-a`, etc.).
-   - Optionally attach **`hamilton-analyst`** (`workspace: "inherit"`) to monitor bundle (`P-18`), WASM/GPU profiling (`P-07`/`P-10`/`P-12`), and shop-hardware DFM constraints on demand.
-   - Each worker executes only its `track-*.md` brief, runs local verification (`npm run typecheck && npm run lint && npm run test:unit`), commits cleanly, writes `docs/handoffs/sessions/<YYYY-MM-DD>-wave-N-track-<letter>.md`, and reports branch + SHA to **`@jay`** (`verifier`) / `@coordinator`.
-   - Coordinator spawns independent **`jay-verifier`** (`workspace: "inherit"`) to audit boundary tests, file-ownership compliance (`git diff --name-only main..HEAD`), test counts, and ADR `011`/`013` exit gates.
-   - Coordinator runs the **Merge-Queue & Coordinator Protocol** below.
+   - **Mandatory:** Attach **`hamilton-analyst`** (`@hamilton`, `workspace: "inherit"`) alongside **`jay-verifier`** (`@jay`, `workspace: "inherit"`) on every geometry, export, CAM, and UI Wave to enforce Pillar 3 **End-User Metrology, Sub-Unit Accuracy & 3D-Print/CNC/Laser Conversion Sign-Off** (`METROLOGY & CONVERSION CERTIFIED PASS`), in addition to monitoring `P-18` bundle budgets, WASM/GPU profiling, and shop-hardware DFM constraints.
+   - Each worker executes only its `track-*.md` brief, runs local verification (`npm run typecheck && npm run lint && npm run test:unit`), commits cleanly, writes `docs/handoffs/sessions/<YYYY-MM-DD>-wave-N-track-<letter>.md`, and reports branch + SHA + measured dimensional/conversion deltas to **`@jay`**, **`@hamilton`**, and `@coordinator`.
+   - Coordinator runs independent **`jay-verifier`** (boundary tests, file-ownership compliance `git diff --name-only main..HEAD`, test counts, ADR `009`/`011`/`013` 3-layer QA) **AND** **`hamilton-analyst`** (sub-unit accuracy down to the active profile floor, UI-to-kernel-to-export parity, and 1:1 physical conversion fidelity across `STL`/`3MF`, `STEP`/DRO/G-code, and `SVG`/`DXF`/`HPGL`).
+   - Coordinator runs the **Merge-Queue & Coordinator Protocol** below only after both `@jay` (`CERTIFIED PASS`) and `@hamilton` (`METROLOGY & CONVERSION CERTIFIED PASS`) clear each geometry, export, CAM, or UI track.
 
 ### Sample Mega-Swarm Launch Prompt
 ```markdown
 Read `docs/architecture/NORTH-STAR.md`, `docs/handoffs/CURRENT-STATE.md`, and `docs/prompts/waves/wave-1/WAVE-1-MANIFEST.md`.
 Act as the Wave 1 Mega-Swarm Coordinator (ADR 012) off verified green `main` (`<BASE_MAIN_SHA>`):
-1. Spawn 5 disjoint Continental Army builder workers (`washington-track-a` through `washington-track-e`), each in `workspace: "share"`, assigned verbatim to its corresponding brief in `docs/prompts/waves/wave-1/track-*.md` (with optional `hamilton-analyst` on `workspace: "inherit"` for bundle/WASM/DFM checks).
+1. Spawn 5 disjoint Continental Army builder workers (`washington-track-a` through `washington-track-e`), each in `workspace: "share"`, assigned verbatim to its corresponding brief in `docs/prompts/waves/wave-1/track-*.md`, alongside mandatory `hamilton-analyst` (`@hamilton`) and `jay-verifier` (`@jay`) on `workspace: "inherit"`.
 2. Enforce the Disjoint File Ownership Matrix and Coordinator-Only Shared State Rule (no builder edits `CURRENT-STATE.md`, `SCORECARD.md`, `active-session.md`, `NORTH-STAR.md`, or unassigned root `src/index.ts` files).
 3. Keep every worker at <= 70% context; if any worker nears 70%, commit clean compiling WIP + track handoff report and stop cleanly.
-4. Spawn `jay-verifier` (`@jay`) to audit diffs, file boundaries, `npm run verify`, and ADR 011/013 gates; merge CI-green branches in manifest order, wire shared barrel re-exports, refresh `CURRENT-STATE.md` + `SCORECARD.md`, and emit the next-wave prompt.
+4. Require dual sign-off before merge: `jay-verifier` (`@jay`) audits diffs, file boundaries, `npm run verify`, and ADR 009/011/013 gates (`CERTIFIED PASS`) AND `hamilton-analyst` (`@hamilton`) certifies Pillar 3 end-user sub-unit accuracy and 1:1 physical conversion fidelity (`METROLOGY & CONVERSION CERTIFIED PASS`); merge CI-green branches in manifest order, wire shared barrel re-exports, refresh `CURRENT-STATE.md` + `SCORECARD.md`, and emit the next-wave prompt.
 ```
 
 ---
@@ -78,10 +78,11 @@ npm run wave:worktrees remove wave-1 track-e
 
 Builder tracks **never** edit shared state files. Once tracks finish and push their branches (`feat/wave-N-track-*`), one **Merge / Release Coordinator** session executes this deterministic sequence:
 
-1. **Ownership & Invariant Audit:** For every track PR, verify:
+1. **Dual Certification & Ownership Audit (`@jay` + `@hamilton`):** For every track PR, verify:
    - `git diff --name-only main..HEAD` contains **zero** files outside that track's manifest allowlist + its own `docs/handoffs/sessions/<YYYY-MM-DD>-wave-N-track-<letter>.md`.
    - `git diff main..HEAD -- docs/architecture/NORTH-STAR.md` is **empty**.
-   - GitHub Actions CI (`typecheck` across all 7 packages, `test:unit` across all 6 headless packages, `build`, `check:bundle` `P-18`, Playwright `test:e2e`) is **green**.
+   - GitHub Actions CI (`typecheck` across all 7 packages, `lint`, `test:unit` across all 7 packages, `build`, `check:bundle` `P-18`, Playwright `test:e2e`) is **green** and `@jay` issued **`CERTIFIED PASS`**.
+   - On every geometry, export, CAM, or UI track, `@hamilton` issued **`METROLOGY & CONVERSION CERTIFIED PASS`** (sub-unit dimensional accuracy, UI-to-kernel-to-export parity, and 1:1 conversion fidelity for 3D print, CNC, laser, plotter, and die files).
 2. **Ordered Merge:** Merge green PRs into `main` in the manifest's recommended order (any track touching `package-lock.json` merges first so subsequent tracks rebase cleanly if needed).
 3. **Post-Wave Integration Commit (Coordinator-Only):** On a short integration PR (`chore/wave-N-close`) off updated `main`:
    - Wire shared root barrel exports (`packages/interchange/src/index.ts`, `packages/kernel/src/index.ts`) for newly landed track modules.
