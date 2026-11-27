@@ -186,11 +186,19 @@ export {
   type TimelineReorderErrorOptions,
 };
 
+/** Optional per-body tessellation override hook evaluated against each body's bounding box. */
+export type DocumentTessellationResolver = (
+  bbox: BoundingBox,
+  precisionProfile: PrecisionProfileId,
+  base: TessellationOptions,
+) => TessellationOptions | undefined;
+
 /** Configuration options for creating a DocumentSession. */
 export interface DocumentSessionOptions {
   readonly documentName?: string | undefined;
   readonly precisionProfile?: PrecisionProfileId | undefined;
   readonly tessellationOptions?: TessellationOptions | undefined;
+  readonly tessellationResolver?: DocumentTessellationResolver | undefined;
   readonly parameters?: readonly UserParameterSpec[] | undefined;
   readonly parameterBindings?: readonly FeatureParameterBinding[] | undefined;
 }
@@ -967,6 +975,7 @@ export class DocumentSession {
   readonly #kernel: BRepKernel;
   readonly #sketchSolver: SketchSolver;
   readonly #tessellationOptions: TessellationOptions | undefined;
+  readonly #tessellationResolver: DocumentTessellationResolver | undefined;
   readonly #bodyCache = new Map<FeatureId, CachedBody>();
   readonly #sketchCache = new Map<FeatureId, CachedSketch>();
   readonly #datumPlaneCache = new Map<FeatureId, CachedDatumPlane>();
@@ -985,13 +994,14 @@ export class DocumentSession {
   static fromJSON(
     kernel: BRepKernel,
     json: string,
-    options?: Pick<DocumentSessionOptions, 'tessellationOptions'>,
+    options?: Pick<DocumentSessionOptions, 'tessellationOptions' | 'tessellationResolver'>,
   ): DocumentSession {
     const state = deserializeDocument(json);
     const session = new DocumentSession(kernel, [], {
       documentName: state.name,
       precisionProfile: state.precisionProfile,
       tessellationOptions: options?.tessellationOptions,
+      tessellationResolver: options?.tessellationResolver,
     });
     try {
       session.loadState(state);
@@ -1010,6 +1020,7 @@ export class DocumentSession {
     this.#kernel = kernel;
     this.#sketchSolver = createDoglegSketchSolver();
     this.#tessellationOptions = options?.tessellationOptions;
+    this.#tessellationResolver = options?.tessellationResolver;
 
     const documentName = options?.documentName?.trim();
     const precisionProfile: PrecisionProfileId =
@@ -4112,6 +4123,20 @@ export class DocumentSession {
     };
   }
 
+  #resolveTessellationOptionsForBody(
+    bbox: BoundingBox,
+    base: TessellationOptions,
+  ): TessellationOptions {
+    if (this.#tessellationResolver === undefined) {
+      return base;
+    }
+    return (
+      this.#tessellationResolver(cloneBoundingBox(bbox), this.#state.precisionProfile, {
+        ...base,
+      }) ?? base
+    );
+  }
+
   #buildEvaluation(lastAddedFeatureId: FeatureId | null): DocumentEvaluation {
     this.#syncCache();
 
@@ -4281,7 +4306,12 @@ export class DocumentSession {
 
         const isConsumed = this.#consumedTargets.has(cloned.id);
         const isActiveVisibleSolid = cloned.visible && !isConsumed;
-        mesh = isActiveVisibleSolid ? this.#getBodyMesh(cached, tessellationOptions) : null;
+        mesh = isActiveVisibleSolid
+          ? this.#getBodyMesh(
+              cached,
+              this.#resolveTessellationOptionsForBody(cached.boundingBox, tessellationOptions),
+            )
+          : null;
         vertexCount = mesh?.vertexCount ?? 0;
         triangleCount = mesh?.triangleCount ?? 0;
         volume = cached.volume;
@@ -4304,7 +4334,10 @@ export class DocumentSession {
         if (cached.splitFragments !== undefined) {
           evaluatedFragments = cached.splitFragments.map((frag) => {
             const fragMesh = isActiveVisibleSolid
-              ? this.#getSplitFragmentMesh(frag, tessellationOptions)
+              ? this.#getSplitFragmentMesh(
+                  frag,
+                  this.#resolveTessellationOptionsForBody(frag.boundingBox, tessellationOptions),
+                )
               : null;
             return {
               fragmentIndex: frag.fragmentIndex,
@@ -4841,7 +4874,14 @@ export class DocumentSession {
     if (cached === undefined) {
       throw new Error(`Unknown solid feature id for face-grouped tessellation: "${featureId}"`);
     }
-    return this.#getBodyMesh(cached, options ?? this.#resolveTessellationOptions());
+    return this.#getBodyMesh(
+      cached,
+      options ??
+        this.#resolveTessellationOptionsForBody(
+          cached.boundingBox,
+          this.#resolveTessellationOptions(),
+        ),
+    );
   }
 
   /** Apply a serializable document command, pushing the previous state onto the undo stack. */

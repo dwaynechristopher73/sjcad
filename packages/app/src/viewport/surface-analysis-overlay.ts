@@ -11,6 +11,7 @@
 
 import * as THREE from 'three';
 import type { BoundingBox, Vec3 } from '@sjcad/kernel';
+import { createPullArrowGroup } from './preview-geometry.js';
 
 export type SurfaceAnalysisMode = 'zebra' | 'curvature' | 'comb' | 'draft' | 'deviation';
 export type CurvatureMetricChannel = 'gaussian' | 'mean' | 'kMin' | 'kMax';
@@ -335,7 +336,7 @@ export class SurfaceAnalysisOverlayController {
                 Math.hypot(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]) * 0.4,
               )
             : 24;
-        const arrow = new THREE.ArrowHelper(dir, center, span, 0x38bdf8, span * 0.28, span * 0.14);
+        const arrow = createPullArrowGroup(dir, center, span, 0x38bdf8, span * 0.28, span * 0.14);
         arrow.renderOrder = 12;
         this.#analysisGroup.add(arrow);
       }

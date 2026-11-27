@@ -237,6 +237,7 @@ export {
   TimelineReorderError,
   validateFeatureReorder,
   type DocumentSessionOptions,
+  type DocumentTessellationResolver,
   type FeatureReorderValidation,
   type TimelineReorderErrorCode,
   type TimelineReorderErrorOptions,

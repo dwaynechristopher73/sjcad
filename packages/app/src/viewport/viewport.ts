@@ -56,6 +56,15 @@ import {
   type AssemblyPrototypeGroup,
   type AssemblyRenderStats,
 } from './assembly-renderer.js';
+import {
+  createBoxPreviewGeometry,
+  createExtrudePreviewGeometry,
+  createLathePreviewGeometry,
+  createShapePreviewGeometry,
+  createSpherePreviewGeometry,
+  createWireframePreviewGeometry,
+  type Vec2Point,
+} from './preview-geometry.js';
 
 export {
   edgeDescriptorToSelector,
@@ -193,7 +202,7 @@ interface SketchRenderGroup {
   readonly constructionLines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineDashedMaterial> | null;
   readonly profileMeshes: readonly {
     readonly profileId: SketchProfileId;
-    readonly mesh: THREE.Mesh<THREE.ShapeGeometry, THREE.MeshBasicMaterial>;
+    readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   }[];
 }
 
@@ -245,14 +254,19 @@ function frameToMatrix4(frame: SketchPlaneFrame): THREE.Matrix4 {
   return m;
 }
 
-function sampleProfileLoopPoints(loop: SketchProfileLoop): THREE.Vector2[] {
-  const pts: THREE.Vector2[] = [];
+interface SampledProfileLoops {
+  readonly outer: readonly Vec2Point[];
+  readonly holes: readonly (readonly Vec2Point[])[];
+}
+
+function sampleProfileLoopPoints(loop: SketchProfileLoop): Vec2Point[] {
+  const pts: Vec2Point[] = [];
   const pushPoint = (x: number, y: number): void => {
     const prev = pts[pts.length - 1];
     if (prev !== undefined && Math.hypot(prev.x - x, prev.y - y) < 1e-6) {
       return;
     }
-    pts.push(new THREE.Vector2(x, y));
+    pts.push({ x, y });
   };
 
   for (const seg of loop.segments) {
@@ -282,7 +296,7 @@ function sampleProfileLoopPoints(loop: SketchProfileLoop): THREE.Vector2[] {
     }
   }
 
-  // Drop duplicated closing vertex since THREE.Shape/Path closes automatically.
+  // Drop duplicated closing vertex since polygon builders close loops automatically.
   if (pts.length >= 2) {
     const first = pts[0]!;
     const last = pts[pts.length - 1]!;
@@ -293,19 +307,19 @@ function sampleProfileLoopPoints(loop: SketchProfileLoop): THREE.Vector2[] {
   return pts;
 }
 
-function buildThreeShapeFromRegion(region: SketchProfileRegion): THREE.Shape | null {
-  const outerPts = sampleProfileLoopPoints(region.outerLoop);
-  if (outerPts.length < 3) {
+function sampleProfileRegionLoops(region: SketchProfileRegion): SampledProfileLoops | null {
+  const outer = sampleProfileLoopPoints(region.outerLoop);
+  if (outer.length < 3) {
     return null;
   }
-  const shape = new THREE.Shape(outerPts);
+  const holes: Vec2Point[][] = [];
   for (const hole of region.holeLoops) {
     const holePts = sampleProfileLoopPoints(hole);
     if (holePts.length >= 3) {
-      shape.holes.push(new THREE.Path(holePts));
+      holes.push(holePts);
     }
   }
-  return shape;
+  return { outer, holes };
 }
 
 function ghostColorForOperation(operation: BooleanOperationKind): string {
@@ -1713,15 +1727,15 @@ export class CadViewport {
     const frameMat = frameToMatrix4(frame);
     const profileMeshes: {
       readonly profileId: SketchProfileId;
-      readonly mesh: THREE.Mesh<THREE.ShapeGeometry, THREE.MeshBasicMaterial>;
+      readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
     }[] = [];
 
     for (const region of feature.profiles) {
-      const shape = buildThreeShapeFromRegion(region);
-      if (shape === null) {
+      const sampled = sampleProfileRegionLoops(region);
+      if (sampled === null) {
         continue;
       }
-      const shapeGeom = new THREE.ShapeGeometry(shape, 16);
+      const shapeGeom = createShapePreviewGeometry(sampled.outer, sampled.holes);
       shapeGeom.applyMatrix4(frameMat);
       const shapeMat = new THREE.MeshBasicMaterial({
         color: '#38bdf8',
@@ -2393,7 +2407,7 @@ export class CadViewport {
 
     switch (preview.kind) {
       case 'box': {
-        const geom = new THREE.BoxGeometry(preview.width, preview.depth, preview.height);
+        const geom = createBoxPreviewGeometry(preview.width, preview.depth, preview.height);
         geom.translate(
           preview.origin[0] + preview.width * 0.5,
           preview.origin[1] + preview.depth * 0.5,
@@ -2415,7 +2429,7 @@ export class CadViewport {
         break;
       }
       case 'sphere': {
-        const geom = new THREE.SphereGeometry(preview.radius, 32, 20);
+        const geom = createSpherePreviewGeometry(preview.radius, 32, 20);
         geom.translate(preview.origin[0], preview.origin[1], preview.origin[2]);
         addGhostGeom(geom, '#fbbf24');
         break;
@@ -2425,15 +2439,11 @@ export class CadViewport {
         const frameMat = frameToMatrix4(preview.frame);
         const colorHex = ghostColorForOperation(preview.operation);
         for (const region of preview.profiles) {
-          const shape = buildThreeShapeFromRegion(region);
-          if (shape === null) {
+          const sampled = sampleProfileRegionLoops(region);
+          if (sampled === null) {
             continue;
           }
-          const geom = new THREE.ExtrudeGeometry(shape, {
-            depth,
-            bevelEnabled: false,
-            steps: 1,
-          });
+          const geom = createExtrudePreviewGeometry(sampled.outer, sampled.holes, depth);
           if (preview.direction === 'reverse') {
             geom.translate(0, 0, -depth);
           } else if (preview.direction === 'symmetric' || preview.direction === 'both') {
@@ -2488,17 +2498,17 @@ export class CadViewport {
             sumR += (p.x - ox) * rx + (p.y - oy) * ry;
           }
           const sign = sumR >= 0 ? 1 : -1;
-          const lathePts: THREE.Vector2[] = [];
+          const lathePts: Vec2Point[] = [];
           for (const p of loopPts) {
             const du = p.x - ox;
             const dv = p.y - oy;
             const r = Math.max(0, (du * rx + dv * ry) * sign);
             const zAxial = du * ax + dv * ay;
-            lathePts.push(new THREE.Vector2(r, zAxial));
+            lathePts.push({ x: r, y: zAxial });
           }
-          // Close the 2D profile loop for LatheGeometry
+          // Close the 2D profile loop for lathe sweep
           if (lathePts.length > 0) {
-            lathePts.push(lathePts[0]!.clone());
+            lathePts.push(lathePts[0]!);
           }
           const maxR = lathePts.reduce((acc, p) => Math.max(acc, p.x), 0);
           if (maxR < 1e-6) {
@@ -2516,7 +2526,7 @@ export class CadViewport {
           basis.makeBasis(tanWorld, axisWorld, radWorld);
           basis.setPosition(originWorld);
 
-          const geom = new THREE.LatheGeometry(lathePts, segments, phiStart, phiLength);
+          const geom = createLathePreviewGeometry(lathePts, segments, phiStart, phiLength);
           geom.applyMatrix4(basis);
           addGhostGeom(geom, colorHex);
         }
@@ -2587,7 +2597,7 @@ export class CadViewport {
     mesh.renderOrder = 4;
     group.add(mesh);
 
-    const wireGeom = new THREE.WireframeGeometry(geom);
+    const wireGeom = createWireframePreviewGeometry(geom);
     const wireMat = new THREE.LineBasicMaterial({
       color: '#0f172a',
       opacity: 0.28,

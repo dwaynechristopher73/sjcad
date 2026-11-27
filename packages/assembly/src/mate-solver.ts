@@ -2284,7 +2284,10 @@ export function solveAssemblyMatesV2(
     if (initialPoses[body.id] !== undefined) {
       throw new AssemblyMathError('INVALID_MATE_INPUT', `Duplicate body id "${body.id}".`);
     }
-    const seededPose = options.warmStartState?.poses[body.id] ?? body.initialPose;
+    const seededPose =
+      !body.grounded && options.warmStartState?.poses[body.id] !== undefined
+        ? options.warmStartState.poses[body.id]!
+        : body.initialPose;
     initialPoses[body.id] = cloneSE3(seededPose);
     if (body.grounded) {
       groundedSet.add(body.id);
