@@ -12,6 +12,7 @@ import {
   type ChamferDistance as OcctChamferDistance,
   type Color3 as OcctColor3,
   type CurvatureData as OcctCurvatureData,
+  type CurveData as OcctCurveData,
   type EvolutionData,
   type FillSurfaceBoundary as OcctFillSurfaceBoundary,
   type FillSurfaceOptions as OcctFillSurfaceOptions,
@@ -49,6 +50,11 @@ import {
   type ExactSurfaceGeometry,
   type FillSurfaceParams,
   type FilletEdgeSpec,
+  type HlrEdgeCategory,
+  type HlrProjectedCurve2D,
+  type HlrProjectedEdge,
+  type HlrProjectionOptions,
+  type HlrProjectionResult,
   type InertiaTensor3x3,
   type InterpolatedCurveOptions,
   type LoftOptions,
@@ -67,6 +73,7 @@ import {
   type SewShapesOptions,
   type ShapeId,
   type ShapeMaxTolerances,
+  type ShapeOverlapMetrics,
   type ShapeWithEvolution,
   type ShellJoinType,
   type ShellOptions,
@@ -312,6 +319,119 @@ const XY_SKETCH_FRAME: SketchPlaneFrame = {
   yAxis: [0, 1, 0],
   normal: [0, 0, 1],
 };
+
+const EMPTY_OVERLAP_METRICS: ShapeOverlapMetrics = {
+  hasOverlap: false,
+  volumeMm3: 0,
+  centroidMm: null,
+  boundingBoxMm: null,
+};
+const HLR_CATEGORIES: readonly HlrEdgeCategory[] = [
+  'visibleSharp',
+  'visibleOutline',
+  'visibleSmooth',
+  'hiddenSharp',
+  'hiddenOutline',
+  'hiddenSmooth',
+];
+
+function rethrowOcctAsTopoError(error: unknown): never {
+  if (error instanceof OcctError) {
+    throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
+  }
+  throw error;
+}
+
+function sampleHlrPolyline(
+  occt: OcctKernel,
+  edge: ShapeHandle,
+  first: number,
+  last: number,
+  deflection: number,
+): HlrProjectedCurve2D | null {
+  const len = occt.curveLength(edge);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || Math.abs(last - first) <= 1e-12 || !(len > 1e-12)) {
+    return null;
+  }
+  const n = Math.max(16, Math.min(256, Math.ceil(len / Math.max(Math.sqrt(deflection), 1e-3))));
+  const points: Vec2[] = [];
+  for (let i = 0; i <= n; i++) {
+    const p = occt.curvePointAtParam(edge, first + (i / n) * (last - first));
+    points.push([p.x, p.y]);
+  }
+  return { kind: 'polyline', points, closed: occt.curveIsClosed(edge) };
+}
+
+function convertHlrCurve(
+  occt: OcctKernel,
+  edge: ShapeHandle,
+  cd: OcctCurveData,
+  deflection: number,
+): HlrProjectedCurve2D | null {
+  const { first, last } = cd;
+  if (cd.kind === 'line') {
+    const start: Vec2 = [cd.point.x + first * cd.direction.x, cd.point.y + first * cd.direction.y];
+    const end: Vec2 = [cd.point.x + last * cd.direction.x, cd.point.y + last * cd.direction.y];
+    return Math.hypot(end[0] - start[0], end[1] - start[1]) > 1e-12 ? { kind: 'line', start, end } : null;
+  }
+  if (cd.kind === 'circle') {
+    // Rule 1 (R8 §4.2.2): normalize axis.z = +/-1 and rotated xDirection.
+    const sign = cd.axis.z >= 0 ? 1 : -1;
+    const sweepAngle = sign * (last - first);
+    if (!(cd.radius > 1e-12) || !(Math.abs(sweepAngle) > 1e-12)) return null;
+    const center: Vec2 = [cd.center.x, cd.center.y];
+    return Math.abs(sweepAngle) >= 2 * Math.PI - 1e-7
+      ? { kind: 'circle', center, radius: cd.radius }
+      : {
+          kind: 'arc',
+          center,
+          radius: cd.radius,
+          startAngle: Math.atan2(cd.xDirection.y, cd.xDirection.x) + sign * first,
+          sweepAngle,
+        };
+  }
+  if (cd.kind === 'ellipse') {
+    // Rule 3 (R8 §4.2.2): preserve exact analytic ellipse normalized for axis.z = +/-1.
+    const sign = cd.axis.z >= 0 ? 1 : -1;
+    const sweepParam = sign * (last - first);
+    if (!(cd.majorRadius > 1e-12) || !(cd.minorRadius > 1e-12) || !(Math.abs(sweepParam) > 1e-12)) {
+      return null;
+    }
+    return {
+      kind: 'ellipse',
+      center: [cd.center.x, cd.center.y],
+      majorRadius: cd.majorRadius,
+      minorRadius: cd.minorRadius,
+      rotationRad: Math.atan2(cd.majorDirection.y, cd.majorDirection.x),
+      startParam: sign * first,
+      sweepParam,
+    };
+  }
+  if (cd.kind !== 'hyperbola' && cd.kind !== 'parabola' && cd.bspline !== undefined && cd.bspline.poles.length >= 6) {
+    const bs = cd.bspline;
+    const count = Math.floor(bs.poles.length / 3);
+    const poles: Vec2[] = [];
+    for (let i = 0; i < count; i++) poles.push([bs.poles[3 * i]!, bs.poles[3 * i + 1]!]);
+    // Rule 2 (R8 §4.2.2): fold collinear degree-1 B-splines (edge-on arcs) into lines.
+    if (bs.degree === 1 && poles.every((p) => pointToLineSegmentDist2D(p, poles[0]!, poles[count - 1]!) <= 1e-7)) {
+      const s = occt.curvePointAtParam(edge, first);
+      const e = occt.curvePointAtParam(edge, last);
+      return Math.hypot(e.x - s.x, e.y - s.y) > 1e-12
+        ? { kind: 'line', start: [s.x, s.y], end: [e.x, e.y] }
+        : null;
+    }
+    return {
+      kind: 'bspline',
+      degree: bs.degree,
+      poles,
+      ...(bs.rational && bs.weights.length === count ? { weights: [...bs.weights] } : {}),
+      knots: [...bs.knots],
+      multiplicities: [...bs.multiplicities],
+      periodic: bs.periodic,
+    };
+  }
+  return sampleHlrPolyline(occt, edge, first, last, deflection);
+}
 
 function frameToWorldMatrix12(frame: SketchPlaneFrame): number[] {
   return [
@@ -1588,10 +1708,7 @@ class OcctWasmBRepKernel implements BRepKernel {
         inputFaceHashes,
       });
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
 
     try {
@@ -2362,10 +2479,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           );
           return { result: cutEvo.result, evo: normalizedEvo };
         } catch (error: unknown) {
-          if (error instanceof OcctError) {
-            throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-          }
-          throw error;
+          rethrowOcctAsTopoError(error);
         }
       };
 
@@ -2750,10 +2864,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           EVOLUTION_HASH_UPPER_BOUND,
         );
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
 
       let resultHandle = evo.result;
@@ -2885,10 +2996,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           inputFaceHashes,
         });
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
 
       const resultHandle = fuseEvo.result;
@@ -3020,10 +3128,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           inputFaceHashes,
         });
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
 
       const resultHandle = fuseEvo.result;
@@ -3148,10 +3253,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           vertices,
         );
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
 
       let resultHandle = evo.result;
@@ -3734,10 +3836,7 @@ class OcctWasmBRepKernel implements BRepKernel {
             occtNeutralPlane,
           );
         } catch (error: unknown) {
-          if (error instanceof OcctError) {
-            throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-          }
-          throw error;
+          rethrowOcctAsTopoError(error);
         }
         const res = evo.result;
         temps.push(res);
@@ -3893,10 +3992,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           );
         }
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(resultHandle);
 
@@ -3984,10 +4080,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           ...(params.phaseMm !== undefined ? { phase: params.phaseMm } : {}),
         });
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(grooveHandle);
 
@@ -4050,10 +4143,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       );
       return this.#registerHandle(handle);
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
   }
 
@@ -4076,10 +4166,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       finalHandle = wire;
       return this.#registerHandle(finalHandle);
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     } finally {
       this.#releaseHandles(temps, finalHandle);
     }
@@ -4136,10 +4223,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       try {
         offsetRaw = this.#occt.offsetWire2D(xyWire, offsetMm, occtJoin);
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(offsetRaw);
 
@@ -4218,10 +4302,7 @@ class OcctWasmBRepKernel implements BRepKernel {
         try {
           raw = this.#occt.offsetWire2D(baseXyWire, deltaMm, occtJoin);
         } catch (error: unknown) {
-          if (error instanceof OcctError) {
-            throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-          }
-          throw error;
+          rethrowOcctAsTopoError(error);
         }
         temps.push(raw);
         const wires = this.#extractWiresFromOffsetResult(raw, temps);
@@ -4610,10 +4691,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       try {
         splitResult = this.#occt.split(handle, toolHandles);
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(splitResult);
 
@@ -4721,10 +4799,7 @@ class OcctWasmBRepKernel implements BRepKernel {
         temps.push(finalHandle);
         return this.#registerHandle(finalHandle);
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
     } finally {
       this.#releaseHandles(temps, finalHandle);
@@ -4751,10 +4826,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           EVOLUTION_HASH_UPPER_BOUND,
         );
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       let resultHandle = evo.result;
       temps.push(resultHandle);
@@ -4813,10 +4885,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           EVOLUTION_HASH_UPPER_BOUND,
         );
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       let resultHandle = evo.result;
       temps.push(resultHandle);
@@ -4867,10 +4936,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       const locatedHandle = this.#occt.located(handle, [...matrix3x4]);
       return this.#registerHandle(locatedHandle);
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
   }
 
@@ -6381,10 +6447,7 @@ class OcctWasmBRepKernel implements BRepKernel {
         spec.periodic === true,
       );
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
     return this.#registerHandle(handle);
   }
@@ -6404,10 +6467,7 @@ class OcctWasmBRepKernel implements BRepKernel {
     try {
       handle = this.#occt.makeBezierEdge(occtPts);
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
     return this.#registerHandle(handle);
   }
@@ -6447,10 +6507,7 @@ class OcctWasmBRepKernel implements BRepKernel {
         handle = this.#occt.interpolatePoints(occtPts, options?.periodic === true);
       }
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
     return this.#registerHandle(handle);
   }
@@ -6465,10 +6522,7 @@ class OcctWasmBRepKernel implements BRepKernel {
     try {
       wireHandle = this.#occt.makeWire(edgeHandles);
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
     return this.#registerHandle(wireHandle);
   }
@@ -6517,10 +6571,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       try {
         return this.#convertOcctNurbsCurve(this.#occt.getNurbsCurveData(edgeHandle));
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
     } finally {
       this.#occt.releaseSince(mark);
@@ -6548,10 +6599,7 @@ class OcctWasmBRepKernel implements BRepKernel {
     try {
       handle = this.#occt.nurbsSurface(input);
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
     return this.#registerHandle(handle);
   }
@@ -6587,10 +6635,7 @@ class OcctWasmBRepKernel implements BRepKernel {
     try {
       handle = this.#occt.bsplineSurface(flat, rows, cols);
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
     return this.#registerHandle(handle);
   }
@@ -6667,10 +6712,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           result = this.#occt.loft(wires, isSolid, ruled);
         }
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(result);
       if (!this.#occt.isValid(result) || this.#occt.getSurfaceArea(result) <= 1e-12) {
@@ -6762,10 +6804,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       try {
         result = this.#occt.sweepFull(profileWire, spineWire, sweepOpts);
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(result);
       if (!this.#occt.isValid(result) || this.#occt.getSurfaceArea(result) <= 1e-12) {
@@ -6839,10 +6878,7 @@ class OcctWasmBRepKernel implements BRepKernel {
     try {
       result = this.#occt.fillSurface(occtBoundaries, opts);
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
     if (!this.#occt.isValid(result) || this.#occt.getSurfaceArea(result) <= 1e-12) {
       this.#occt.release(result);
@@ -6871,10 +6907,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       try {
         result = this.#occt.makeFaceOnSurface(baseFace, wireHandle);
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(result);
       if (!this.#occt.isValid(result) || this.#occt.getSurfaceArea(result) <= 1e-12) {
@@ -6924,10 +6957,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       try {
         edge = this.#occt.edgeOnSurface(baseFace, occtPts, toleranceMm, closed);
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(edge);
       finalHandle = edge;
@@ -6957,10 +6987,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       try {
         result = this.#occt.addHolesInFace(baseFace, holeWires);
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(result);
       if (!this.#occt.isValid(result) || this.#occt.getSurfaceArea(result) <= 1e-12) {
@@ -7001,10 +7028,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       try {
         result = this.#occt.removeHolesFromFace(baseFace, [...holeIndices]);
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(result);
       finalHandle = result;
@@ -7151,10 +7175,7 @@ class OcctWasmBRepKernel implements BRepKernel {
     try {
       result = this.#occt.thicken(handle, thicknessMm, toleranceMm);
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
     if (!this.#occt.isValid(result) || this.#occt.getVolume(result) <= 1e-12) {
       this.#occt.release(result);
@@ -7185,10 +7206,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           ? this.#occt.sewAndSolidify(handles, toleranceMm)
           : this.#occt.sew(handles, toleranceMm);
     } catch (error: unknown) {
-      if (error instanceof OcctError) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-      }
-      throw error;
+      rethrowOcctAsTopoError(error);
     }
     if (!this.#occt.isValid(result)) {
       this.#occt.release(result);
@@ -7213,10 +7231,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       try {
         splitRes = this.#occt.split(handle, toolHandles);
       } catch (error: unknown) {
-        if (error instanceof OcctError) {
-          throw new TopologyOperationError('INVALID_SOLID_OPERATION', error.message);
-        }
-        throw error;
+        rethrowOcctAsTopoError(error);
       }
       temps.push(splitRes);
 
@@ -7397,6 +7412,141 @@ class OcctWasmBRepKernel implements BRepKernel {
     }
   }
 
+  getMinimumDistance(aId: ShapeId, bId: ShapeId): number {
+    const hA = this.#resolveHandle(aId);
+    const hB = this.#resolveHandle(bId);
+    const mark = this.#occt.checkpoint();
+    try {
+      const dist = this.#occt.distanceBetween(hA, hB);
+      if (!Number.isFinite(dist)) {
+        throw new TopologyOperationError('INVALID_SOLID_OPERATION', 'Non-finite minimum distance');
+      }
+      return dist < 0 ? 0 : dist;
+    } catch (error: unknown) {
+      rethrowOcctAsTopoError(error);
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  measureOverlapVolume(
+    aId: ShapeId,
+    bId: ShapeId,
+    volumeThresholdMm3 = 0,
+  ): ShapeOverlapMetrics {
+    const hA = this.#resolveHandle(aId);
+    const hB = this.#resolveHandle(bId);
+    if (!Number.isFinite(volumeThresholdMm3) || volumeThresholdMm3 < 0) {
+      throw new RangeError(`Invalid volumeThresholdMm3: ${String(volumeThresholdMm3)}`);
+    }
+    const mark = this.#occt.checkpoint();
+    try {
+      const evo = this.#occt.booleanOp(BooleanOp.Common, [hA], [hB], { fuzzyValue: 0 });
+      if (
+        Number(evo.result) === 0 ||
+        this.#occt.isNull(evo.result) ||
+        this.#occt.subShapeCount(evo.result, 'solid') === 0
+      ) {
+        return EMPTY_OVERLAP_METRICS;
+      }
+      const vol = Math.abs(this.#occt.getVolume(evo.result));
+      if (!(vol > volumeThresholdMm3)) {
+        return EMPTY_OVERLAP_METRICS;
+      }
+      const com = this.#occt.getCenterOfMass(evo.result);
+      const b = this.#occt.getBoundingBox(evo.result, { precise: true });
+      return {
+        hasOverlap: true,
+        volumeMm3: vol,
+        centroidMm: [com.x, com.y, com.z],
+        boundingBoxMm: { min: [b.xmin, b.ymin, b.zmin], max: [b.xmax, b.ymax, b.zmax] },
+      };
+    } catch (error: unknown) {
+      rethrowOcctAsTopoError(error);
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  projectShapeHlr(shapeId: ShapeId, options: HlrProjectionOptions): HlrProjectionResult {
+    const handle = this.#resolveHandle(shapeId);
+    const viewOrigin: Vec3 = options.viewOrigin ?? [0, 0, 0];
+    validateVec3('viewOrigin', viewOrigin);
+    const viewDirection = vecNormalize('viewDirection', options.viewDirection);
+    let xAxis: Vec3;
+    if (options.xAxis !== undefined) {
+      validateVec3('xAxis', options.xAxis);
+      const projX = vecSub(options.xAxis, vecScale(viewDirection, vecDot(options.xAxis, viewDirection)));
+      if (vecNorm(projX) <= 1e-12) throw new RangeError('xAxis parallel to viewDirection');
+      xAxis = vecNormalize('xAxis', projX);
+    } else {
+      xAxis = Math.abs(viewDirection[2]) < 0.999999 ? vecNormalize('xAxis', vecCross([0, 0, 1], viewDirection)) : [1, 0, 0];
+    }
+    const yAxis = vecNormalize('yAxis', vecCross(viewDirection, xAxis));
+    const deflection = options.fallbackDeflectionMm ?? 1e-4;
+    if (!Number.isFinite(deflection) || deflection <= 0) {
+      throw new RangeError(`Invalid fallbackDeflectionMm: ${String(deflection)}`);
+    }
+
+    const mark = this.#occt.checkpoint();
+    try {
+      const proj = this.#occt.projectEdges(
+        handle,
+        toOcctVec3(viewOrigin),
+        toOcctVec3(viewDirection),
+        toOcctVec3(xAxis),
+      );
+      const catCount = options.includeHidden === false ? 3 : 6;
+      const edges: HlrProjectedEdge[] = [];
+      let minU = Infinity;
+      let minV = Infinity;
+      let maxU = -Infinity;
+      let maxV = -Infinity;
+
+      for (let ci = 0; ci < catCount; ci++) {
+        const category = HLR_CATEGORIES[ci]!;
+        const bucket = proj[category];
+        if (Number(bucket) === 0 || this.#occt.isNull(bucket)) continue;
+        const before = edges.length;
+        for (const edge of this.#occt.getSubShapes(bucket, 'edge')) {
+          let curve: HlrProjectedCurve2D | null = null;
+          try {
+            curve = convertHlrCurve(this.#occt, edge, this.#occt.curveData(edge), deflection);
+          } catch {
+            try {
+              const p = this.#occt.curveParameters(edge);
+              curve = sampleHlrPolyline(this.#occt, edge, p.first, p.last, deflection);
+            } catch {
+              curve = null;
+            }
+          }
+          if (curve !== null) edges.push({ category, curve });
+        }
+        if (edges.length > before) {
+          const b = this.#occt.getBoundingBox(bucket, { precise: true });
+          if (b.xmin < minU) minU = b.xmin;
+          if (b.xmax > maxU) maxU = b.xmax;
+          if (b.ymin < minV) minV = b.ymin;
+          if (b.ymax > maxV) maxV = b.ymax;
+        }
+      }
+      return {
+        viewOrigin,
+        viewDirection,
+        xAxis,
+        yAxis,
+        edges,
+        bounds2D: Number.isFinite(minU)
+          ? { min: [minU, minV], max: [maxU, maxV] }
+          : { min: [0, 0], max: [0, 0] },
+      };
+    } catch (error: unknown) {
+      rethrowOcctAsTopoError(error);
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
   releaseShape(shapeId: ShapeId): void {
     this.#assertActive();
     const handle = this.#handles.get(shapeId);
@@ -7452,34 +7602,22 @@ class OcctWasmBRepKernel implements BRepKernel {
  * multi-threaded pools active in production browsers, Web Workers, and Node benchmarks.
  */
 function withVitestBoundedConcurrency<T>(fn: () => Promise<T>): Promise<T> {
-  const proc = (
-    globalThis as {
-      readonly process?: { readonly env?: Readonly<Record<string, string | undefined>> };
-    }
-  ).process;
-  if (proc?.env?.['VITEST'] !== 'true' || proc.env['SJCAD_WASM_VITEST_PTHREADS'] === 'full') {
-    return fn();
-  }
-  const nav = (globalThis as { readonly navigator?: object }).navigator;
-  if (nav === undefined || nav === null) {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+  const nav = (globalThis as { navigator?: object }).navigator;
+  if (env?.['VITEST'] !== 'true' || env['SJCAD_WASM_VITEST_PTHREADS'] === 'full' || nav == null) {
     return fn();
   }
   const ownDesc = Object.getOwnPropertyDescriptor(nav, 'hardwareConcurrency');
-  let patched = false;
   try {
     Object.defineProperty(nav, 'hardwareConcurrency', {
       value: 1,
       configurable: true,
       enumerable: true,
     });
-    patched = true;
   } catch {
     return fn();
   }
   return fn().finally(() => {
-    if (!patched) {
-      return;
-    }
     try {
       if (ownDesc !== undefined) {
         Object.defineProperty(nav, 'hardwareConcurrency', ownDesc);

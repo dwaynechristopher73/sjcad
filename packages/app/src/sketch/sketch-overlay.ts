@@ -1,16 +1,15 @@
-import {
-  formatLength,
-  fromCanonicalMm,
-  type DisplayUnit,
-  type ExtendedSketchConstraint,
-  type ExtendedSketchEntity,
-  type SketchConstraintId,
-  type SketchEntityId,
-  type SketchPointEntity,
-  type SketchPointId,
-  type SketchProfileLoop,
-  type SketchProfileRegion,
-  type SketchSolveResult,
+import { formatLength, fromCanonicalMm } from '@sjcad/kernel/precision';
+import type {
+  DisplayUnit,
+  ExtendedSketchConstraint,
+  ExtendedSketchEntity,
+  SketchConstraintId,
+  SketchEntityId,
+  SketchPointEntity,
+  SketchPointId,
+  SketchProfileLoop,
+  SketchProfileRegion,
+  SketchSolveResult,
 } from '@sjcad/kernel';
 import type { CadViewport } from '../viewport/viewport.js';
 import { createEl } from '../ui/dom.js';

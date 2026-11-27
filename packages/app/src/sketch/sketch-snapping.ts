@@ -1,15 +1,14 @@
-import {
-  fromCanonicalMm,
-  toCanonicalMm,
-  type DisplayUnit,
-  type ExtendedSketchEntity,
-  type SketchArcEntity,
-  type SketchCircleEntity,
-  type SketchEntityId,
-  type SketchLineEntity,
-  type SketchPointEntity,
-  type SketchPointId,
-  type Vec2,
+import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
+import type {
+  DisplayUnit,
+  ExtendedSketchEntity,
+  SketchArcEntity,
+  SketchCircleEntity,
+  SketchEntityId,
+  SketchLineEntity,
+  SketchPointEntity,
+  SketchPointId,
+  Vec2,
 } from '@sjcad/kernel';
 
 export type SnapKind =

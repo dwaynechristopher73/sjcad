@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite';
+import { occtWasmBrowserOptimizePlugin } from './occt-wasm-vite-plugin.js';
 import { sjcadPwaSwPlugin } from './pwa-sw-plugin.js';
 
 const COOP_COEP_HEADERS = {
@@ -7,12 +8,16 @@ const COOP_COEP_HEADERS = {
 } as const;
 
 export default defineConfig({
-  plugins: [sjcadPwaSwPlugin()],
+  plugins: [occtWasmBrowserOptimizePlugin(), sjcadPwaSwPlugin()],
   optimizeDeps: {
     exclude: ['occt-wasm'],
   },
   worker: {
     format: 'es',
+    plugins: () => [occtWasmBrowserOptimizePlugin()],
+  },
+  esbuild: {
+    legalComments: 'none',
   },
   build: {
     target: 'esnext',
