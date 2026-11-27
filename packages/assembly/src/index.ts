@@ -84,3 +84,8 @@ export function getAssemblyPrecisionProfile(
 
 export * from './se3.js';
 export * from './mate-residuals.js';
+export * from './assembly-schema.js';
+export * from './assembly-dag.js';
+export * from './mass-properties.js';
+export * from './bom.js';
+export * from './assembly-benchmark.js';

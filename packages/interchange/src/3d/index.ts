@@ -103,3 +103,5 @@ export {
   type XcafStepImportedNode,
   type XcafStepImportResult,
 } from './step-roundtrip.js';
+
+export * from './xcaf-assembly.js';

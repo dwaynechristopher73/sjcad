@@ -117,6 +117,12 @@ const HIGHLIGHTED_SUMMARY_METRICS = new Set([
   'X-03',
   'X-05',
   'X-13',
+  'A-03',
+  'A-04',
+  'A-06',
+  'A-07',
+  'P-12',
+  'P-14',
   'P-18',
   'E-01',
   'E-02',
@@ -1129,6 +1135,37 @@ async function main() {
       if (typeof perfMod.runTimedPerfBenchmarks === 'function') {
         const perfResults = await perfMod.runTimedPerfBenchmarks();
         for (const result of perfResults) {
+          const spec = getMetricSpec(result.id);
+          if (spec === undefined) {
+            continue;
+          }
+          const unit = result.unit ?? spec.unit;
+          const pass =
+            typeof result.pass === 'boolean'
+              ? result.pass
+              : evaluateAgainstTarget(spec.comparator, result.value, spec.target);
+          resultsById.set(result.id, {
+            ...result,
+            unit,
+            pass,
+          });
+        }
+      }
+    }
+
+    // 2b. Dynamic M5.1 assembly benchmark module (`packages/assembly/src/assembly-benchmark.ts`: P-12, P-14, A-04)
+    const assemblyBenchPath = path.join(
+      REPO_ROOT,
+      'packages',
+      'assembly',
+      'src',
+      'assembly-benchmark.ts',
+    );
+    if (existsSync(assemblyBenchPath)) {
+      const asmBenchMod = await import(pathToFileURL(assemblyBenchPath).href);
+      if (typeof asmBenchMod.runM51AssemblyBenchmarks === 'function') {
+        const asmResults = await asmBenchMod.runM51AssemblyBenchmarks();
+        for (const result of asmResults) {
           const spec = getMetricSpec(result.id);
           if (spec === undefined) {
             continue;
