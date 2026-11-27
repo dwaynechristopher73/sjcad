@@ -23,6 +23,7 @@ export {
   type NeutralPlaneSpec,
   type Offset2DJoinType,
   type PatternMode,
+  type PlanarCurve2DSegment,
   type PlanarFaceInfo,
   type ProfileFaceWithEdges,
   type RibSideMode,

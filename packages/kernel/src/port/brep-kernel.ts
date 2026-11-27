@@ -724,6 +724,42 @@ export interface HlrProjectionResult {
   readonly bounds2D: { readonly min: Vec2; readonly max: Vec2 };
 }
 
+/**
+ * Exact 2D curve segment in a SketchPlaneFrame's local (u, v) plane (canonical mm)
+ * for constructing high-precision closed planar B-Rep wires and faces (M6.1 gears,
+ * watch wheels, cams, mainplates) inside a single arena-scoped kernel call.
+ */
+export type PlanarCurve2DSegment =
+  | {
+      readonly kind: 'line';
+      readonly start: Vec2;
+      readonly end: Vec2;
+    }
+  | {
+      readonly kind: 'arc';
+      readonly start: Vec2;
+      readonly mid: Vec2;
+      readonly end: Vec2;
+    }
+  | {
+      readonly kind: 'circle';
+      readonly center: Vec2;
+      readonly radius: number;
+      /** true = CCW (+normal outer boundary), false = CW (-normal hole boundary). */
+      readonly ccw: boolean;
+    }
+  | {
+      /**
+       * Exact C2 not-a-knot cubic B-spline through `points` via `occt.interpolatePoints(pts, periodic)`.
+       * NOTE (R9 Probe 3A): Never pass unit end-tangents for involute flanks — OCCT's
+       * `GeomAPI_Interpolate::Load(V1, V2, Scale=Standard_True)` introduces O(h^2) endpoint
+       * overshoot (`4.08e-3 * m` error vs `7.88e-7 * m` untangented at N=25 Chebyshev-roll).
+       */
+      readonly kind: 'interpolated';
+      readonly points: readonly Vec2[];
+      readonly periodic?: boolean | undefined;
+    };
+
 /** Headless B-Rep geometry kernel port owned by SJ Cad. */
 export interface BRepKernel {
   createBox(params: BoxParams): ShapeId;
@@ -969,6 +1005,28 @@ export interface BRepKernel {
    * with analytic `occt.curveData()` extraction, bracketed inside `checkpoint()`/`releaseSince()` (`P-13 = 0`).
    */
   projectShapeHlr(shapeId: ShapeId, options: HlrProjectionOptions): HlrProjectionResult;
+  /**
+   * Build one closed, healed 3D TopoDS_Wire lying on `frame` from ordered 2D curve segments.
+   * Executes inside `checkpoint()`/`releaseSince(mark)` (`P-13 = 0`); returns 1 caller-owned `ShapeId`.
+   * Feeds directly into existing `loftWiresShape(wires, { isSolid: true, ruled: false })` for helical gears.
+   */
+  createClosedWireFromCurves2D(
+    frame: SketchPlaneFrame,
+    segments: readonly PlanarCurve2DSegment[],
+    wireHealToleranceMm: number,
+  ): ShapeId;
+  /**
+   * Build one exact planar TopoDS_Face on `frame` from a CCW `outerLoop` and zero or more CW `holeLoops`
+   * (arbor bore, crossing-out spokes, internal ring teeth, jewel pockets).
+   * Executes inside `checkpoint()`/`releaseSince(mark)` (`P-13 = 0`); returns 1 caller-owned `ShapeId`.
+   * Feeds directly into existing `extrudeShape(faceId, [0, 0, thicknessMm])`.
+   */
+  createPlanarFaceFromCurveLoops(
+    frame: SketchPlaneFrame,
+    outerLoop: readonly PlanarCurve2DSegment[],
+    holeLoops: readonly (readonly PlanarCurve2DSegment[])[],
+    wireHealToleranceMm: number,
+  ): ShapeId;
   releaseShape(shapeId: ShapeId): void;
   getActiveShapeCount(): number;
   getWasmShapeCount(): number;

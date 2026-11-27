@@ -140,15 +140,15 @@ function makeSampleEvaluation(): DocumentEvaluation {
 }
 
 describe('Single-Side Worker Import Guard (P-18 & P-17)', () => {
-  it('forbids runtime imports from @sjcad/leather, @sjcad/interchange, and @sjcad/assembly outside cad.worker.ts', () => {
+  it('forbids runtime imports from @sjcad/leather, @sjcad/interchange, @sjcad/assembly, @sjcad/horology, and @sjcad/cam outside cad.worker.ts', () => {
     const files = walkTsFiles(APP_SRC_DIR);
     const violations: string[] = [];
 
     // Match static import declarations and dynamic import() calls (bounded to single statement)
     const staticImportRe =
-      /^\s*import\s+(?!type\b)[^;]*?from\s+['"](@sjcad\/(?:leather|interchange|assembly)(?:\/[^'"]*)?)['"]/gm;
+      /^\s*import\s+(?!type\b)[^;]*?from\s+['"](@sjcad\/(?:leather|interchange|assembly|horology|cam)(?:\/[^'"]*)?)['"]/gm;
     const dynamicImportRe =
-      /\bimport\s*\(\s*['"](@sjcad\/(?:leather|interchange|assembly)(?:\/[^'"]*)?)['"]\s*\)/g;
+      /\bimport\s*\(\s*['"](@sjcad\/(?:leather|interchange|assembly|horology|cam)(?:\/[^'"]*)?)['"]\s*\)/g;
 
     for (const file of files) {
       const rel = relative(APP_SRC_DIR, file).replace(/\\/g, '/');

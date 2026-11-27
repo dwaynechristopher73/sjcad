@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { occtWasmBrowserOptimizePlugin } from './occt-wasm-vite-plugin.js';
+import { threeBrowserVitePlugin } from './three-browser-vite-plugin.js';
 
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
 const PERF_ROOT = path.join(APP_DIR, 'perf');
@@ -13,7 +14,7 @@ const COOP_COEP_HEADERS = {
 
 export default defineConfig({
   root: PERF_ROOT,
-  plugins: [occtWasmBrowserOptimizePlugin()],
+  plugins: [threeBrowserVitePlugin(), occtWasmBrowserOptimizePlugin()],
   optimizeDeps: {
     exclude: ['occt-wasm'],
   },

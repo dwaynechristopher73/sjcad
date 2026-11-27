@@ -66,6 +66,7 @@ import {
   type OpenLoftOptions,
   type OpenSweepOptions,
   type PatternMode,
+  type PlanarCurve2DSegment,
   type PlanarFaceInfo,
   type PointFaceClassification,
   type ProfileFaceWithEdges,
@@ -7544,6 +7545,244 @@ class OcctWasmBRepKernel implements BRepKernel {
       rethrowOcctAsTopoError(error);
     } finally {
       this.#occt.releaseSince(mark);
+    }
+  }
+
+  #validateCurveLoopFrameAndTol(frame: SketchPlaneFrame, wireHealToleranceMm: number, opName: string): void {
+    this.#assertActive();
+    validateVec3('frame.origin', frame.origin);
+    validateVec3('frame.xAxis', frame.xAxis);
+    validateVec3('frame.yAxis', frame.yAxis);
+    validateVec3('frame.normal', frame.normal);
+    if (!Number.isFinite(wireHealToleranceMm) || wireHealToleranceMm <= 0) {
+      throw new RangeError(
+        `${opName} wireHealToleranceMm must be a positive finite number, received ${String(wireHealToleranceMm)}`,
+      );
+    }
+  }
+
+  #buildClosedWireFromCurves2D(
+    frame: SketchPlaneFrame,
+    segments: readonly PlanarCurve2DSegment[],
+    wireHealToleranceMm: number,
+    intermediates: ShapeHandle[],
+    opName: string,
+  ): ShapeHandle {
+    if (segments.length === 0) {
+      throw new RangeError(`${opName} requires at least one 2D curve segment`);
+    }
+    const edges: ShapeHandle[] = [];
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i]!;
+      if (seg.kind === 'line') {
+        if (
+          !Number.isFinite(seg.start[0]) ||
+          !Number.isFinite(seg.start[1]) ||
+          !Number.isFinite(seg.end[0]) ||
+          !Number.isFinite(seg.end[1])
+        ) {
+          throw new RangeError(`${opName} line segment[${String(i)}] contains non-finite coordinates`);
+        }
+        const du = seg.end[0] - seg.start[0];
+        const dv = seg.end[1] - seg.start[1];
+        if (Math.hypot(du, dv) <= 1e-12) {
+          throw new RangeError(`${opName} line segment[${String(i)}] has zero length`);
+        }
+        const p1 = point2DTo3D(frame, seg.start);
+        const p2 = point2DTo3D(frame, seg.end);
+        const edge = this.#occt.makeLineEdge(toOcctVec3(p1), toOcctVec3(p2));
+        intermediates.push(edge);
+        edges.push(edge);
+      } else if (seg.kind === 'arc') {
+        if (
+          !Number.isFinite(seg.start[0]) ||
+          !Number.isFinite(seg.start[1]) ||
+          !Number.isFinite(seg.mid[0]) ||
+          !Number.isFinite(seg.mid[1]) ||
+          !Number.isFinite(seg.end[0]) ||
+          !Number.isFinite(seg.end[1])
+        ) {
+          throw new RangeError(`${opName} arc segment[${String(i)}] contains non-finite coordinates`);
+        }
+        const pStart = point2DTo3D(frame, seg.start);
+        const pMid = point2DTo3D(frame, seg.mid);
+        const pEnd = point2DTo3D(frame, seg.end);
+        const edge = this.#occt.makeArcEdge(
+          toOcctVec3(pStart),
+          toOcctVec3(pMid),
+          toOcctVec3(pEnd),
+        );
+        intermediates.push(edge);
+        edges.push(edge);
+      } else if (seg.kind === 'circle') {
+        if (
+          !Number.isFinite(seg.center[0]) ||
+          !Number.isFinite(seg.center[1]) ||
+          !Number.isFinite(seg.radius) ||
+          seg.radius <= 0
+        ) {
+          throw new RangeError(`${opName} circle segment[${String(i)}] has invalid center or radius`);
+        }
+        const center3D = point2DTo3D(frame, seg.center);
+        const circleNormal = seg.ccw ? frame.normal : vecNegate(frame.normal);
+        const edge = this.#occt.makeCircleEdge(
+          toOcctVec3(center3D),
+          toOcctVec3(circleNormal),
+          seg.radius,
+        );
+        intermediates.push(edge);
+        edges.push(edge);
+      } else {
+        const periodic = seg.periodic === true;
+        const minPts = periodic ? 3 : 2;
+        if (seg.points.length < minPts) {
+          throw new RangeError(
+            `${opName} interpolated segment[${String(i)}] requires at least ${String(minPts)} points, received ${String(seg.points.length)}`,
+          );
+        }
+        const pts3: OcctVec3[] = [];
+        for (let pi = 0; pi < seg.points.length; pi++) {
+          const pt = seg.points[pi]!;
+          if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) {
+            throw new RangeError(
+              `${opName} interpolated segment[${String(i)}].points[${String(pi)}] contains non-finite coordinates`,
+            );
+          }
+          pts3.push(toOcctVec3(point2DTo3D(frame, pt)));
+        }
+        // R9 Probe 3A empirical lock: ALWAYS call interpolatePoints(pts3, periodic),
+        // NEVER interpolatePointsWithTangents (which overshoots H-01 by up to 4,084x).
+        const edge = this.#occt.interpolatePoints(pts3, periodic);
+        intermediates.push(edge);
+        edges.push(edge);
+      }
+    }
+
+    const rawWire = this.#occt.makeWire(edges);
+    intermediates.push(rawWire);
+    const healedWire = this.#occt.healWire(rawWire, wireHealToleranceMm);
+    intermediates.push(healedWire);
+    return healedWire;
+  }
+
+  createClosedWireFromCurves2D(
+    frame: SketchPlaneFrame,
+    segments: readonly PlanarCurve2DSegment[],
+    wireHealToleranceMm: number,
+  ): ShapeId {
+    this.#validateCurveLoopFrameAndTol(frame, wireHealToleranceMm, 'createClosedWireFromCurves2D');
+    if (segments.length === 0) {
+      throw new RangeError('createClosedWireFromCurves2D requires at least one 2D curve segment');
+    }
+    const mark = this.#occt.checkpoint();
+    const intermediates: ShapeHandle[] = [];
+    let finalWire: ShapeHandle | undefined;
+    try {
+      const healedWire = this.#buildClosedWireFromCurves2D(
+        frame,
+        segments,
+        wireHealToleranceMm,
+        intermediates,
+        'createClosedWireFromCurves2D',
+      );
+      if (!this.#occt.isValid(healedWire)) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'createClosedWireFromCurves2D produced an invalid B-Rep wire',
+        );
+      }
+      finalWire = healedWire;
+      return this.#registerHandle(finalWire);
+    } catch (error: unknown) {
+      finalWire = undefined;
+      this.#occt.releaseSince(mark);
+      return rethrowOcctAsTopoError(error);
+    } finally {
+      if (finalWire !== undefined) {
+        this.#releaseHandles(intermediates, finalWire);
+      }
+    }
+  }
+
+  createPlanarFaceFromCurveLoops(
+    frame: SketchPlaneFrame,
+    outerLoop: readonly PlanarCurve2DSegment[],
+    holeLoops: readonly (readonly PlanarCurve2DSegment[])[],
+    wireHealToleranceMm: number,
+  ): ShapeId {
+    this.#validateCurveLoopFrameAndTol(
+      frame,
+      wireHealToleranceMm,
+      'createPlanarFaceFromCurveLoops',
+    );
+    if (outerLoop.length === 0) {
+      throw new RangeError('createPlanarFaceFromCurveLoops requires a non-empty outerLoop');
+    }
+    for (let hi = 0; hi < holeLoops.length; hi++) {
+      if (holeLoops[hi]!.length === 0) {
+        throw new RangeError(
+          `createPlanarFaceFromCurveLoops holeLoops[${String(hi)}] must be non-empty`,
+        );
+      }
+    }
+    const mark = this.#occt.checkpoint();
+    const intermediates: ShapeHandle[] = [];
+    let finalFace: ShapeHandle | undefined;
+    try {
+      const outerWire = this.#buildClosedWireFromCurves2D(
+        frame,
+        outerLoop,
+        wireHealToleranceMm,
+        intermediates,
+        'createPlanarFaceFromCurveLoops(outer)',
+      );
+      const baseFace = this.#occt.makeFace(outerWire);
+      intermediates.push(baseFace);
+
+      let resultFace: ShapeHandle;
+      if (holeLoops.length === 0) {
+        resultFace = baseFace;
+      } else {
+        const holeWires: ShapeHandle[] = [];
+        for (let hi = 0; hi < holeLoops.length; hi++) {
+          holeWires.push(
+            this.#buildClosedWireFromCurves2D(
+              frame,
+              holeLoops[hi]!,
+              wireHealToleranceMm,
+              intermediates,
+              `createPlanarFaceFromCurveLoops(hole[${String(hi)}])`,
+            ),
+          );
+        }
+        const holedFace = this.#occt.addHolesInFace(baseFace, holeWires);
+        intermediates.push(holedFace);
+        resultFace = holedFace;
+      }
+
+      if (!this.#occt.isValid(resultFace)) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'createPlanarFaceFromCurveLoops produced an invalid planar face',
+        );
+      }
+      const area = Math.abs(this.#occt.getSurfaceArea(resultFace));
+      if (!Number.isFinite(area) || area <= 0) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'createPlanarFaceFromCurveLoops produced a zero-area planar face',
+        );
+      }
+      finalFace = resultFace;
+      return this.#registerHandle(finalFace);
+    } catch (error: unknown) {
+      finalFace = undefined;
+      this.#occt.releaseSince(mark);
+      return rethrowOcctAsTopoError(error);
+    } finally {
+      if (finalFace !== undefined) {
+        this.#releaseHandles(intermediates, finalFace);
+      }
     }
   }
 
