@@ -5,7 +5,7 @@ import type {
   XcafColor3,
   XcafLocation,
 } from '@sjcad/kernel';
-import { composeSE3, createSE3, identitySE3, type SE3Transform } from './se3.js';
+import { cloneSE3, composeSE3, createSE3, identitySE3, type SE3Transform } from './se3.js';
 import {
   AssemblyDagError,
   type AssemblyDocument,
@@ -585,5 +585,62 @@ export function instantiateAssemblyShapes(
     shapeIds: allocatedIds,
     releaseAll,
     [Symbol.dispose]: releaseAll,
+  };
+}
+
+/**
+ * Immutably apply solved `SE(3)` component poses to an `AssemblyDocument` node
+ * (defaulting to `doc.rootAssemblyId`), validating both the input document and
+ * every applied transform (`det(R) = +1`, orthonormal within `1e-9`) without
+ * mutating the input document or input pose objects (`F-07` deterministic undo/redo).
+ */
+export function applySolvedPosesToAssembly(
+  doc: AssemblyDocument,
+  solvedPoses: Readonly<Record<string, SE3Transform>>,
+  assemblyNodeId: AssemblyNodeId = doc.rootAssemblyId,
+): AssemblyDocument {
+  validateAssemblyDocument(doc);
+  if (!Object.prototype.hasOwnProperty.call(doc.assemblies, assemblyNodeId)) {
+    throw new AssemblyDagError(
+      'MISSING_REFERENCE',
+      `Target assembly node "${assemblyNodeId}" does not exist in AssemblyDocument.assemblies.`,
+      { assemblyNodeId },
+    );
+  }
+
+  const targetNode = doc.assemblies[assemblyNodeId]!;
+  let changed = false;
+  const nextChildren = targetNode.children.map((child) => {
+    if (!Object.prototype.hasOwnProperty.call(solvedPoses, child.id)) {
+      return child;
+    }
+    const pose = solvedPoses[child.id]!;
+    assertValidSE3Transform(
+      pose,
+      `solvedPoses["${child.id}"]`,
+    );
+    changed = true;
+    return {
+      ...child,
+      transform: cloneSE3(pose),
+    };
+  });
+
+  if (!changed) {
+    return {
+      ...doc,
+      assemblies: { ...doc.assemblies },
+    };
+  }
+
+  return {
+    ...doc,
+    assemblies: {
+      ...doc.assemblies,
+      [assemblyNodeId]: {
+        ...targetNode,
+        children: nextChildren,
+      },
+    },
   };
 }
