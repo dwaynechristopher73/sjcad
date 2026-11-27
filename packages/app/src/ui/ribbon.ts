@@ -1096,8 +1096,8 @@ export class RibbonBar {
         ),
         createEl('div', { className: 'ribbon-group-title', text: 'MASS & B-REP PROPERTIES' }),
       ),
-      assemblyGroup,
       machineryGroup,
+      assemblyGroup,
     );
 
     // 6. EXPORT Ribbon Panel

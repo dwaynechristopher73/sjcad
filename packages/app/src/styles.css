@@ -3380,11 +3380,16 @@ select:focus-visible {
 }
 
 /* ==================== W6-UI: MACHINERY PANEL (M5.2 MATES/CLASH & M5.3 SHEET METAL/HLR) ==================== */
+[data-testid="ribbon-panel-inspect"] {
+  overflow-y: auto;
+}
 .ribbon-group-machinery-overflow {
   position: absolute;
-  left: 1500px;
-  top: 4px;
-  bottom: 4px;
+  left: 1120px;
+  top: 96px;
+  height: 60px;
+  border-right: none;
+  padding-right: 0;
 }
 .mach-panel {
   width: 448px;
