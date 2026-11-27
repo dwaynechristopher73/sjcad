@@ -3,7 +3,7 @@
 > **Rule (`.agents/rules/04-next-chat-prompt.md`):** Side-Track sessions (injected research, doc/ADR amendments, bug reports, or ad-hoc changes) **NEVER** edit `docs/prompts/NEXT-CHAT.md` and **NEVER** emit a competing `Next Chat Prompt`. Instead, they append a 1-line note under **Pending Injected Notes** below. Every Primary Session launched from `docs/prompts/NEXT-CHAT.md` reads this file at startup, absorbs relevant notes from `main`, and moves handled items to **Processed Injected Notes** at close-out.
 
 ## Pending Injected Notes
-*(None — all ADR `013` Defect-Discovery items and `P-07` disposition have been processed and resolved on `main`.)*
+- `2026-11-26` | branch `chore/founding-fathers-agents` | `[informational / absorb in next slice]` Added **Alexander Hamilton (`@hamilton`)** Software & Hardware Analyst (`docs/prompts/04-hamilton-analyst-master.md`) and upgraded `.agents/agents/` to the SJ Cad–trained Founding Fathers Engineering Corps (`hamilton`, `adams`, `franklin`, `washington`, `continental-builder`, `jay`) with legacy `@planner`/`@researcher`/`@builder`/`@verifier` alias mapping in `AGENTS.md`, `.agents/rules/05-swarm-preference.md`, and `docs/prompts/`.
 
 ## Processed Injected Notes
 - `2026-11-24` | PR #20 (`a4fa5de`, `HARDEN-1`) | `[resolved in HARDEN-FIX-1 PR #29 e3ba23b]` **Defect #1 (ADR `013` Defect-Discovery Rule):** Replaced sparse `new Array<string | undefined>(len)` with `.fill(undefined)` at all 4 builder sites in `packages/kernel/src/topology/topology-naming.ts`, added 1-untagged & 3-untagged regression tests in `topology-naming.test.ts`, and marked resolved in `docs/benchmarks/mutation/surviving-mutants.md` §2.

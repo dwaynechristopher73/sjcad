@@ -1,6 +1,6 @@
-# Template — Bounded Builder Coding Session (`docs/prompts/active-session.md`)
+# Template — Bounded Builder Coding Session: Washington & Continental Army (`@washington` / `@continental-builder`)
 
-`@planner` instantiates this template into `docs/prompts/active-session.md` for every coding slice. Never run a coding session without explicit slice bounds, a feature branch name, and the 70% zero-compaction handoff rule.
+**Adams (`@adams`, Planner)** instantiates this template into `docs/prompts/active-session.md` for every Single-Slice coding session executed by **Washington (`@washington`)** or a **Continental Army Builder (`@continental-builder`)**. Consult **Hamilton (`@hamilton`)** for compute/bundle/DFM bottlenecks and certify every branch through **John Jay (`@jay`, Verifier)**. Never run a coding session without explicit slice bounds, a feature branch name, and the 70% zero-compaction handoff rule.
 
 ---
 

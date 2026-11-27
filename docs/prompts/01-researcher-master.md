@@ -1,6 +1,6 @@
-# Master Prompt — SJ Cad Deep-Dive Researcher (`@researcher`)
+# Master Prompt — SJ Cad Deep-Dive Researcher: Benjamin Franklin (`@franklin` / legacy `@researcher`)
 
-Use this Gemini-optimized prompt whenever you launch a dedicated research session (or pass a topic brief to `@researcher`). It follows `.agents/skills/prompt-optimization/SKILL.md` (context-first ordering, explicit anchor phrase, binary verification checks).
+Use this Gemini-optimized prompt whenever you launch a dedicated **Franklin (`@franklin`)** research session. Partner with **Hamilton (`@hamilton`)** whenever empirical WASM/GPU/bundle profiling or physical shop-machine constraints are needed. It follows `.agents/skills/prompt-optimization/SKILL.md` (context-first ordering, explicit anchor phrase, binary verification checks).
 
 ---
 

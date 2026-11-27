@@ -19,19 +19,20 @@ Use **Mode A** when you want a single Antigravity Coordinator chat to orchestrat
 1. Open one fresh chat on verified green `main` and activate `/teamwork` (optionally `/goal` for uninterrupted completion).
 2. Paste a Coordinator prompt pointing to `docs/prompts/waves/wave-N/WAVE-N-MANIFEST.md`:
    - Coordinator reads `NORTH-STAR.md`, `CURRENT-STATE.md`, and `WAVE-N-MANIFEST.md`.
-   - Coordinator spawns one named builder worker per track with **`workspace: "share"`** (e.g., `builder-track-a`, `builder-track-b`, ..., `builder-track-e`) so each worker gets an isolated Git worktree and branch (`feat/wave-N-track-a`, etc.).
-   - Each worker executes only its `track-*.md` brief, runs local verification (`npm run typecheck && npm run test:unit`), commits cleanly, writes `docs/handoffs/sessions/<YYYY-MM-DD>-wave-N-track-<letter>.md`, and reports branch + SHA to `@verifier` / `@coordinator`.
-   - Coordinator spawns an independent **`verifier`** worker to audit boundary tests, file-ownership compliance (`git diff --name-only main..HEAD`), test counts, and ADR `011` exit gates.
+   - Coordinator spawns **Washington's Continental Army** — one named builder worker per track with **`workspace: "share"`** (e.g., `washington-track-a`, `washington-track-b`, ..., `washington-track-e`, trained per `.agents/agents/continental-builder.md`) so each worker gets an isolated Git worktree and branch (`feat/wave-N-track-a`, etc.).
+   - Optionally attach **`hamilton-analyst`** (`workspace: "inherit"`) to monitor bundle (`P-18`), WASM/GPU profiling (`P-07`/`P-10`/`P-12`), and shop-hardware DFM constraints on demand.
+   - Each worker executes only its `track-*.md` brief, runs local verification (`npm run typecheck && npm run lint && npm run test:unit`), commits cleanly, writes `docs/handoffs/sessions/<YYYY-MM-DD>-wave-N-track-<letter>.md`, and reports branch + SHA to **`@jay`** (`verifier`) / `@coordinator`.
+   - Coordinator spawns independent **`jay-verifier`** (`workspace: "inherit"`) to audit boundary tests, file-ownership compliance (`git diff --name-only main..HEAD`), test counts, and ADR `011`/`013` exit gates.
    - Coordinator runs the **Merge-Queue & Coordinator Protocol** below.
 
 ### Sample Mega-Swarm Launch Prompt
 ```markdown
 Read `docs/architecture/NORTH-STAR.md`, `docs/handoffs/CURRENT-STATE.md`, and `docs/prompts/waves/wave-1/WAVE-1-MANIFEST.md`.
 Act as the Wave 1 Mega-Swarm Coordinator (ADR 012) off verified green `main` (`<BASE_MAIN_SHA>`):
-1. Spawn 5 disjoint builder workers (`builder-track-a` through `builder-track-e`), each in `workspace: "share"`, assigned verbatim to its corresponding brief in `docs/prompts/waves/wave-1/track-*.md`.
+1. Spawn 5 disjoint Continental Army builder workers (`washington-track-a` through `washington-track-e`), each in `workspace: "share"`, assigned verbatim to its corresponding brief in `docs/prompts/waves/wave-1/track-*.md` (with optional `hamilton-analyst` on `workspace: "inherit"` for bundle/WASM/DFM checks).
 2. Enforce the Disjoint File Ownership Matrix and Coordinator-Only Shared State Rule (no builder edits `CURRENT-STATE.md`, `SCORECARD.md`, `active-session.md`, `NORTH-STAR.md`, or unassigned root `src/index.ts` files).
 3. Keep every worker at <= 70% context; if any worker nears 70%, commit clean compiling WIP + track handoff report and stop cleanly.
-4. Spawn `verifier` to audit diffs, file boundaries, `npm run verify`, and ADR 011 gates; merge CI-green branches in manifest order, wire shared barrel re-exports, refresh `CURRENT-STATE.md` + `SCORECARD.md`, and emit the next-wave prompt.
+4. Spawn `jay-verifier` (`@jay`) to audit diffs, file boundaries, `npm run verify`, and ADR 011/013 gates; merge CI-green branches in manifest order, wire shared barrel re-exports, refresh `CURRENT-STATE.md` + `SCORECARD.md`, and emit the next-wave prompt.
 ```
 
 ---
@@ -93,7 +94,7 @@ Builder tracks **never** edit shared state files. Once tracks finish and push th
 ## Pipelined Wave Cadence & `run_workflow` Fan-Out Recipes
 
 ### Pipelined Research & Wave `N+1` Planning
-While Teams build Wave `N`, run a separate `@researcher` / `@planner` chat on a read-only or docs-only worktree (`npm run wave:worktrees create wave-2 planner`) to author `docs/research/` specs and `docs/prompts/waves/wave-2/` manifests so Wave `N+1` launches immediately when Wave `N` closes.
+While Washington's Army builds Wave `N`, run a separate `@franklin` / `@hamilton` / `@adams` chat on a read-only or docs-only worktree (`npm run wave:worktrees create wave-2 adams`) to author `docs/research/`, `docs/analysis/`, and `docs/prompts/waves/wave-2/` manifests so Wave `N+1` launches immediately when Wave `N` closes.
 
 ### Programmatic `run_workflow` Fan-Out Recipes
 Use Antigravity's `run_workflow` Python orchestration tool (see `.agents/skills` / `run-workflow` skill) when work is data-parallel rather than conversational:
