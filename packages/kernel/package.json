@@ -32,6 +32,10 @@
     "./sketch-project-text": {
       "types": "./src/sketch/sketch-project-text.ts",
       "import": "./src/sketch/sketch-project-text.ts"
+    },
+    "./sketch-spline": {
+      "types": "./src/sketch/sketch-spline.ts",
+      "import": "./src/sketch/sketch-spline.ts"
     }
   },
   "scripts": {

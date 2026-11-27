@@ -637,6 +637,93 @@ export interface SewShapesOptions {
   readonly solidify?: boolean | undefined;
 }
 
+/** Exact volumetric overlap metrics from fuzzyValue=0 B-Rep Common inside an arena checkpoint. */
+export interface ShapeOverlapMetrics {
+  /** True iff the intersection contains >= 1 solid with volumeMm3 > volumeThresholdMm3. */
+  readonly hasOverlap: boolean;
+  /** Exact intersection solid volume in mm^3 (`0` when disjoint or tangent-only). */
+  readonly volumeMm3: number;
+  /** Center of mass of the overlap solid in canonical world mm (`null` when !hasOverlap). */
+  readonly centroidMm: Vec3 | null;
+  /** Exact axis-aligned bounding box of the overlap solid (`null` when !hasOverlap). */
+  readonly boundingBoxMm: BoundingBox | null;
+}
+
+/** Visibility and smoothness classification emitted by OCCT HLRBRep (`projectEdges`). */
+export type HlrEdgeCategory =
+  | 'visibleSharp'
+  | 'visibleSmooth'
+  | 'visibleOutline'
+  | 'hiddenSharp'
+  | 'hiddenSmooth'
+  | 'hiddenOutline';
+
+/** Analytic 2D projected curve in view-plane coordinates (U right, V up, canonical mm). */
+export type HlrProjectedCurve2D =
+  | { readonly kind: 'line'; readonly start: Vec2; readonly end: Vec2 }
+  | {
+      readonly kind: 'arc';
+      readonly center: Vec2;
+      readonly radius: number;
+      /** Start angle in radians measured CCW from +U. */
+      readonly startAngle: number;
+      /** Signed sweep angle in radians (>0 CCW, <0 CW), |sweepAngle| <= 2*PI. */
+      readonly sweepAngle: number;
+    }
+  | { readonly kind: 'circle'; readonly center: Vec2; readonly radius: number }
+  | {
+      readonly kind: 'ellipse';
+      readonly center: Vec2;
+      readonly majorRadius: number;
+      readonly minorRadius: number;
+      /** Angle of major axis measured CCW from +U in radians. */
+      readonly rotationRad: number;
+      /** Start parameter in radians along ellipse frame. */
+      readonly startParam: number;
+      /** Signed sweep parameter in radians (>0 CCW, <0 CW). */
+      readonly sweepParam: number;
+    }
+  | {
+      readonly kind: 'bspline';
+      readonly degree: number;
+      readonly poles: readonly Vec2[];
+      readonly weights?: readonly number[] | undefined;
+      readonly knots: readonly number[];
+      readonly multiplicities: readonly number[];
+      readonly periodic: boolean;
+    }
+  | { readonly kind: 'polyline'; readonly points: readonly Vec2[]; readonly closed: boolean };
+
+/** Single projected 2D HLR edge tagged with OCCT visibility/smoothness category. */
+export interface HlrProjectedEdge {
+  readonly category: HlrEdgeCategory;
+  readonly curve: HlrProjectedCurve2D;
+}
+
+/** Input camera basis for orthographic/axonometric HLR projection. */
+export interface HlrProjectionOptions {
+  /** View-plane origin in world mm (default `[0, 0, 0]`). */
+  readonly viewOrigin?: Vec3 | undefined;
+  /** Unit normal pointing FROM the scene TOWARD the viewer (matches OCCT `gp_Ax2` +Z). */
+  readonly viewDirection: Vec3;
+  /** Unit screen-right (+U) vector orthogonal to `viewDirection` (screen-up +V = `viewDirection x xAxis`). */
+  readonly xAxis?: Vec3 | undefined;
+  /** Chord fallback deflection in mm for non-analytic/unconvertible curves (default `1e-4`). */
+  readonly fallbackDeflectionMm?: number | undefined;
+  /** Whether to extract hidden edges (default `true`). */
+  readonly includeHidden?: boolean | undefined;
+}
+
+/** Leak-free analytic HLR projection result (zero kernel ShapeHandles retained). */
+export interface HlrProjectionResult {
+  readonly viewOrigin: Vec3;
+  readonly viewDirection: Vec3;
+  readonly xAxis: Vec3;
+  readonly yAxis: Vec3;
+  readonly edges: readonly HlrProjectedEdge[];
+  readonly bounds2D: { readonly min: Vec2; readonly max: Vec2 };
+}
+
 /** Headless B-Rep geometry kernel port owned by SJ Cad. */
 export interface BRepKernel {
   createBox(params: BoxParams): ShapeId;
@@ -866,6 +953,22 @@ export interface BRepKernel {
     v: number,
     faceIndex?: number,
   ): PointFaceClassification;
+  /** Exact minimum Euclidean distance in mm via BRepExtrema_DistShapeShape (`occt.distanceBetween`). */
+  getMinimumDistance(aId: ShapeId, bId: ShapeId): number;
+  /**
+   * Exact B-Rep solid overlap metrics via `occt.booleanOp(Common, ..., { fuzzyValue: 0 })`
+   * (no history, no simplify) bracketed inside `checkpoint()`/`releaseSince()` (`P-13 = 0`).
+   */
+  measureOverlapVolume(
+    aId: ShapeId,
+    bId: ShapeId,
+    volumeThresholdMm3?: number,
+  ): ShapeOverlapMetrics;
+  /**
+   * Exact orthographic/axonometric HLR edge projection via retained `libTKHLR.a` (`occt.projectEdges`)
+   * with analytic `occt.curveData()` extraction, bracketed inside `checkpoint()`/`releaseSince()` (`P-13 = 0`).
+   */
+  projectShapeHlr(shapeId: ShapeId, options: HlrProjectionOptions): HlrProjectionResult;
   releaseShape(shapeId: ShapeId): void;
   getActiveShapeCount(): number;
   getWasmShapeCount(): number;

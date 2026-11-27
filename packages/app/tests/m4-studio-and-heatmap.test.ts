@@ -167,7 +167,7 @@ describe('Single-Side Worker Import Guard (P-18 & P-17)', () => {
     expect(violations).toEqual([]);
   });
 
-  it('forbids runtime imports from @sjcad/kernel root barrel outside cad.worker.ts and frozen src/sketch/**', () => {
+  it('forbids runtime imports from @sjcad/kernel root barrel outside cad.worker.ts', () => {
     const files = walkTsFiles(APP_SRC_DIR);
     const violations: string[] = [];
 
@@ -177,7 +177,7 @@ describe('Single-Side Worker Import Guard (P-18 & P-17)', () => {
 
     for (const file of files) {
       const rel = relative(APP_SRC_DIR, file).replace(/\\/g, '/');
-      if (rel === 'worker/cad.worker.ts' || rel.startsWith('sketch/')) {
+      if (rel === 'worker/cad.worker.ts') {
         continue;
       }
       const source = readFileSync(file, 'utf8');
