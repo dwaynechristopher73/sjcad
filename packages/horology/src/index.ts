@@ -73,3 +73,11 @@ export function getHorologyPrecisionProfile(
 export * from './iso-286.js';
 export * from './tolerance-stack.js';
 export * from './involute-gear.js';
+export * from './gears/watch-gear-profiles.js';
+export * from './gears/watch-gear-builder.js';
+export * from './gears/involute-gear-builder.js';
+export * from './horology-parts/movement-parts.js';
+export * from './quality/vda4955-report.js';
+export * from './jewels/jewel-bearings.js';
+export * from './jewels/micro-fasteners.js';
+export * from './jewels/horology-assembly-fits.js';
