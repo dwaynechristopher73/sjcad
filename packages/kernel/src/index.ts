@@ -251,6 +251,8 @@ export * from './parameters/index.js';
 export * from './features/index.js';
 export * from './surfacing/index.js';
 export * from './sketch/sketch-spline.js';
+export * from './sheet-metal/index.js';
+export * from './machinery/index.js';
 
 export {
   createFeatureExtensionRegistry,

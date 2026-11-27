@@ -174,3 +174,6 @@ export {
   type DxfImportOptions,
   type DxfImportResult,
 } from './dxf-importer.js';
+
+export * from './hlr-projection.js';
+export * from './sheet-metal-export.js';
