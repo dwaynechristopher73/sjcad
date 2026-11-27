@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import { occtWasmBrowserOptimizePlugin } from './occt-wasm-vite-plugin.js';
 import { sjcadPwaSwPlugin } from './pwa-sw-plugin.js';
+import { threeBrowserVitePlugin } from './three-browser-vite-plugin.js';
 
 const COOP_COEP_HEADERS = {
   'Cross-Origin-Opener-Policy': 'same-origin',
@@ -8,7 +9,7 @@ const COOP_COEP_HEADERS = {
 } as const;
 
 export default defineConfig({
-  plugins: [occtWasmBrowserOptimizePlugin(), sjcadPwaSwPlugin()],
+  plugins: [threeBrowserVitePlugin(), occtWasmBrowserOptimizePlugin(), sjcadPwaSwPlugin()],
   optimizeDeps: {
     exclude: ['occt-wasm'],
   },

@@ -68,6 +68,7 @@ export default defineConfig(
       'packages/app/perf/**/*.ts',
       'packages/app/pwa-sw-plugin.ts',
       'packages/app/occt-wasm-vite-plugin.ts',
+      'packages/app/three-browser-vite-plugin.ts',
       'packages/app/vite.perf.config.ts',
     ],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
@@ -116,7 +117,12 @@ export default defineConfig(
   ),
   typeAwareBlock(
     'sjcad/type-aware/app-src',
-    ['packages/app/src/**/*.ts', 'packages/app/pwa-sw-plugin.ts', 'packages/app/occt-wasm-vite-plugin.ts'],
+    [
+      'packages/app/src/**/*.ts',
+      'packages/app/pwa-sw-plugin.ts',
+      'packages/app/occt-wasm-vite-plugin.ts',
+      'packages/app/three-browser-vite-plugin.ts',
+    ],
     './packages/app/tsconfig.json',
   ),
   typeAwareBlock(

@@ -5,5 +5,10 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["perf/**/*.ts", "vite.perf.config.ts", "occt-wasm-vite-plugin.ts"]
+  "include": [
+    "perf/**/*.ts",
+    "vite.perf.config.ts",
+    "occt-wasm-vite-plugin.ts",
+    "three-browser-vite-plugin.ts"
+  ]
 }
