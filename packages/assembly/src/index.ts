@@ -89,3 +89,7 @@ export * from './assembly-dag.js';
 export * from './mass-properties.js';
 export * from './bom.js';
 export * from './assembly-benchmark.js';
+export * from './mate-schema.js';
+export * from './mate-solver.js';
+export * from './interference.js';
+export * from './interference-benchmark.js';

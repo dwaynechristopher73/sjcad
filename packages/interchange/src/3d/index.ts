@@ -66,13 +66,22 @@ export {
 } from './threemf-exporter.js';
 
 export {
+  BRIDGEPORT_SERIES_I_TRAVEL_MM,
   buildBridgeportDroTable,
   createManufacturingSetupSheet,
+  evaluateCastingFlaskFit,
+  findForbiddenCncCodeTokens,
+  PERFORATED_INVESTMENT_FLASKS,
   renderSetupSheetMarkdown,
   serializeSetupSheetJson,
   SETUP_SHEET_SCHEMA_VERSION,
+  type CastingFlaskFitAdvisory,
+  type DroBoltCircleSummary,
+  type DroGroupingMode,
   type DroHoleInput,
   type DroHoleTableEntry,
+  type DroToolPassSchedule,
+  type InvestmentFlaskSpec,
   type ManualKneeMillDroSection,
   type ManufacturingSetupSheet,
   type ManufacturingSetupSheetInput,
@@ -83,6 +92,8 @@ export {
   type SetupSheetToleranceCallout,
   type WorkCoordinateSystemCode,
 } from './setup-sheet.js';
+
+export * from './setup-package.js';
 
 export {
   auditStepSyntax,

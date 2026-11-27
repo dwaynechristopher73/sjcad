@@ -114,15 +114,21 @@ const HIGHLIGHTED_SUMMARY_METRICS = new Set([
   'F-03',
   'F-04',
   'F-05',
+  'U-07',
+  'D-01',
   'X-03',
   'X-05',
   'X-13',
+  'A-01',
+  'A-02',
   'A-03',
   'A-04',
+  'A-05',
   'A-06',
   'A-07',
   'P-12',
   'P-14',
+  'P-15',
   'P-18',
   'E-01',
   'E-02',
@@ -1166,6 +1172,37 @@ async function main() {
       if (typeof asmBenchMod.runM51AssemblyBenchmarks === 'function') {
         const asmResults = await asmBenchMod.runM51AssemblyBenchmarks();
         for (const result of asmResults) {
+          const spec = getMetricSpec(result.id);
+          if (spec === undefined) {
+            continue;
+          }
+          const unit = result.unit ?? spec.unit;
+          const pass =
+            typeof result.pass === 'boolean'
+              ? result.pass
+              : evaluateAgainstTarget(spec.comparator, result.value, spec.target);
+          resultsById.set(result.id, {
+            ...result,
+            unit,
+            pass,
+          });
+        }
+      }
+    }
+
+    // 2c. Dynamic M5.2 interference benchmark module (`packages/assembly/src/interference-benchmark.ts`: P-15)
+    const interferenceBenchPath = path.join(
+      REPO_ROOT,
+      'packages',
+      'assembly',
+      'src',
+      'interference-benchmark.ts',
+    );
+    if (existsSync(interferenceBenchPath)) {
+      const clashBenchMod = await import(pathToFileURL(interferenceBenchPath).href);
+      if (typeof clashBenchMod.runM52InterferenceBenchmarks === 'function') {
+        const clashResults = await clashBenchMod.runM52InterferenceBenchmarks();
+        for (const result of clashResults) {
           const spec = getMetricSpec(result.id);
           if (spec === undefined) {
             continue;
