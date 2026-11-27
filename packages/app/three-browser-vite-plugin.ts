@@ -2,6 +2,13 @@ import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
 
 const THREE_MODULE_SUFFIX = '/three/build/three.module.js';
+const THREE_CORE_SUFFIX = '/three/build/three.core.js';
+
+/**
+ * Exact count of browser-unused `toJSON` / `fromJSON` serialization methods in `three@0.175.0`
+ * `three.core.js` (ADR 017 / Analysis A3 Lever `1G`: 43 `toJSON` + 15 `fromJSON` = 58).
+ */
+const EXPECTED_CORE_JSON_METHOD_COUNT = 58;
 
 /**
  * 13 browser-unused ShaderLib material templates (26 vert/frag GLSL entries) in `three@0.175.0`.
@@ -137,6 +144,27 @@ interface SubsystemStubSpec {
  */
 const UNUSED_WEBGL_SUBSYSTEMS: readonly SubsystemStubSpec[] = [
   {
+    label: 'WebGLBackground',
+    header:
+      'function WebGLBackground( renderer, cubemaps, cubeuvmaps, state, objects, alpha, premultipliedAlpha ) {',
+    minOriginalChars: 5000,
+    replacement:
+      'function WebGLBackground( renderer, cubemaps, cubeuvmaps, state, objects, alpha, premultipliedAlpha ) { const clearColor = new Color( 0x000000 ); let clearAlpha = alpha === true ? 0 : 1; function setClear( color, a ) { color.getRGB( _rgb, getUnlitUniformColorSpace( renderer ) ); state.buffers.color.setClear( _rgb.r, _rgb.g, _rgb.b, a, premultipliedAlpha ); } return { getClearColor() { return clearColor; }, setClearColor( color, a = 1 ) { clearColor.set( color ); clearAlpha = a; setClear( clearColor, clearAlpha ); }, getClearAlpha() { return clearAlpha; }, setClearAlpha( a ) { clearAlpha = a; setClear( clearColor, clearAlpha ); }, render( scene ) { let forceClear = false; const bg = scene.isScene === true ? scene.background : null; if ( bg === null ) { setClear( clearColor, clearAlpha ); } else if ( bg && bg.isColor ) { setClear( bg, 1 ); forceClear = true; } if ( renderer.autoClear || forceClear ) { state.buffers.depth.setTest( true ); state.buffers.depth.setMask( true ); state.buffers.color.setMask( true ); renderer.clear( renderer.autoClearColor, renderer.autoClearDepth, renderer.autoClearStencil ); } }, addToRenderList() {}, dispose() {} }; }',
+  },
+  {
+    label: 'WebGLTextures',
+    header: 'function WebGLTextures( _gl, extensions, state, properties, capabilities, utils, info ) {',
+    minOriginalChars: 50000,
+    replacement:
+      'function WebGLTextures() { this.allocateTextureUnit = function () { return 0; }; this.resetTextureUnits = function () {}; this.setTexture2D = function () {}; this.setTexture2DArray = function () {}; this.setTexture3D = function () {}; this.setTextureCube = function () {}; this.rebindTextures = function () {}; this.setupRenderTarget = function () {}; this.updateRenderTargetMipmap = function () {}; this.updateMultisampleRenderTarget = function () {}; this.setupDepthRenderbuffer = function () {}; this.setupFrameBufferTexture = function () {}; this.useMultisampledRTT = function () { return false; }; }',
+  },
+  {
+    label: 'WebGLUniformsGroups',
+    header: 'function WebGLUniformsGroups( gl, info, capabilities, state ) {',
+    minOriginalChars: 6000,
+    replacement: 'function WebGLUniformsGroups() { return { bind() {}, update() {}, dispose() {} }; }',
+  },
+  {
     label: 'WebGLClipping',
     header: 'function WebGLClipping( properties ) {',
     minOriginalChars: 3000,
@@ -265,10 +293,10 @@ function assertSingleMatch(source: string, re: RegExp, label: string): RegExpExe
 }
 
 /**
- * Browser-bundle structural reclamation plugin for `three@0.175.0` (ADR 016 §1, Analysis A2 §2.2
- * Levers 1D & 1E). Runs strictly at `enforce: 'pre'` in `load(id)` for Vite browser builds with
- * exact-match build-time assertions so future Three.js upgrades fail loudly instead of silently
- * skipping replacements or corrupting shaders.
+ * Browser-bundle structural reclamation plugin for `three@0.175.0` (ADR 016 §1 / ADR 017 §2,
+ * Analysis A2 Levers 1D & 1E + Analysis A3 Levers 1G & 1H-ALL). Runs strictly at `enforce: 'pre'`
+ * in `load(id)` for Vite browser builds with exact-match build-time assertions so future Three.js
+ * upgrades fail loudly instead of silently skipping replacements or corrupting shaders.
  */
 export function threeBrowserVitePlugin(): Plugin {
   return {
@@ -276,6 +304,35 @@ export function threeBrowserVitePlugin(): Plugin {
     enforce: 'pre',
     load(id) {
       const cleanId = id.split('?')[0]!.replaceAll('\\', '/');
+
+      // Lever 1G: Strip all 58 browser-unused toJSON / fromJSON methods from three.core.js.
+      if (cleanId.endsWith(THREE_CORE_SUFFIX)) {
+        const source = readFileSync(cleanId, 'utf8');
+        const methodRe = /^\t(?:toJSON|fromJSON)\([^)]*\)\s*\{/gm;
+        const matches = [...source.matchAll(methodRe)];
+        if (matches.length !== EXPECTED_CORE_JSON_METHOD_COUNT) {
+          throw new Error(
+            `[sjcad-three-browser-optimize] Lever 1G three.core.js toJSON/fromJSON count mismatch: expected ${String(EXPECTED_CORE_JSON_METHOD_COUNT)}, found ${String(matches.length)} (check Three.js version upgrade)`,
+          );
+        }
+
+        const parts: string[] = [];
+        let cursor = 0;
+        for (const match of matches) {
+          const startIdx = match.index;
+          if (startIdx < cursor) {
+            throw new Error(
+              '[sjcad-three-browser-optimize] Lever 1G overlapping toJSON/fromJSON method block detected',
+            );
+          }
+          const endIdx = findMatchingBlockEnd(source, startIdx, `three.core.js ${match[0].trim()}`);
+          parts.push(source.slice(cursor, startIdx));
+          cursor = endIdx;
+        }
+        parts.push(source.slice(cursor));
+        return parts.join('');
+      }
+
       if (!cleanId.endsWith(THREE_MODULE_SUFFIX)) {
         return null;
       }
