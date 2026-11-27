@@ -1,22 +1,21 @@
-import {
-  fromCanonicalMm,
-  toCanonicalMm,
-  type BooleanFeatureParams,
-  type ChamferFeatureParams,
-  type ChamferMode,
-  type DisplayUnit,
-  type DocumentEvaluation,
-  type EvaluatedFeature,
-  type FeatureId,
-  type FilletFeatureParams,
-  type FilletRadiusSpec,
-  type ShellDirection,
-  type ShellFeatureParams,
-  type ShellJoinType,
-  type StandaloneBooleanOp,
-  type TopoEdgeSelector,
-  type TopoFaceSelector,
+import type {
+  BooleanFeatureParams,
+  ChamferFeatureParams,
+  ChamferMode,
+  DisplayUnit,
+  DocumentEvaluation,
+  EvaluatedFeature,
+  FeatureId,
+  FilletFeatureParams,
+  FilletRadiusSpec,
+  ShellDirection,
+  ShellFeatureParams,
+  ShellJoinType,
+  StandaloneBooleanOp,
+  TopoEdgeSelector,
+  TopoFaceSelector,
 } from '@sjcad/kernel';
+import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
 import type { DraftValidationResult } from './state.js';
 
 export type ChamferDraftMode = ChamferMode['kind'];

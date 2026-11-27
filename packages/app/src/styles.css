@@ -3117,3 +3117,109 @@ select:focus-visible {
   color: #fca5a5;
   background: rgba(248, 113, 113, 0.14);
 }
+
+/* Wave 4 Track C: M3.4c PM & M4.1/M5.1 Surface Analysis Panel */
+.pm-subgroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--border-subtle);
+}
+
+.pm-preset-row {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.pm-preset-btn {
+  appearance: none;
+  flex: 1;
+  padding: 4px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pm-preset-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+}
+
+.pm-dro-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #bae6fd;
+}
+
+.pm-dro-callout {
+  color: #fde68a;
+  font-weight: 600;
+}
+
+.sa-panel {
+  width: 340px;
+}
+
+.sa-panel .studio-row[hidden],
+.sa-panel .studio-hint-text[hidden] {
+  display: none;
+}
+
+.sa-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.sa-mode-btn.active {
+  border-color: var(--accent);
+  background: rgba(78, 161, 255, 0.22);
+  color: #ffffff;
+}
+
+.studio-section-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.studio-inline-toggle {
+  appearance: none;
+  border: 1px solid rgba(78, 161, 255, 0.45);
+  background: rgba(78, 161, 255, 0.14);
+  color: #93c5fd;
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  cursor: pointer;
+}
+
+.studio-inline-toggle:hover {
+  background: rgba(78, 161, 255, 0.26);
+  color: #ffffff;
+}
+
+.studio-m44-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.studio-m44-panel[hidden] {
+  display: none;
+}

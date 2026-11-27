@@ -35,6 +35,14 @@ export interface RibbonCallbacks {
   readonly onStartCreateCircularPattern: () => void;
   readonly onStartCreateLoft: () => void;
   readonly onStartCreateSweep: () => void;
+  readonly onStartCreateHole?: () => void;
+  readonly onStartCreateDraft?: () => void;
+  readonly onStartCreateRib?: () => void;
+  readonly onStartCreateSplitBody?: () => void;
+  readonly onStartCreateScaleBody?: () => void;
+  readonly onStartCreateMoveCopyBody?: () => void;
+  readonly onToggleSurfaceAnalysisPanel?: () => void;
+  readonly isSurfaceAnalysisPanelOpen?: () => boolean;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onExportStep: () => void;
@@ -130,6 +138,13 @@ export class RibbonBar {
   readonly #createCircularPatternBtn: HTMLButtonElement;
   readonly #createLoftBtn: HTMLButtonElement;
   readonly #createSweepBtn: HTMLButtonElement;
+  readonly #createHoleBtn: HTMLButtonElement;
+  readonly #createDraftBtn: HTMLButtonElement;
+  readonly #createRibBtn: HTMLButtonElement;
+  readonly #createSplitBodyBtn: HTMLButtonElement;
+  readonly #createScaleBodyBtn: HTMLButtonElement;
+  readonly #createMoveCopyBodyBtn: HTMLButtonElement;
+  readonly #openSurfaceAnalysisBtn: HTMLButtonElement;
   readonly #ribbonUndoBtn: HTMLButtonElement;
   readonly #ribbonRedoBtn: HTMLButtonElement;
 
@@ -531,6 +546,62 @@ export class RibbonBar {
       'compact',
       'Sweep a closed sketch profile along a sketch path or 3D solid edges',
     );
+    this.#createHoleBtn = makeRibbonBtn(
+      'circle',
+      'Hole',
+      'create-hole-btn',
+      () => callbacks.onStartCreateHole?.(),
+      'compact',
+      'Create parametric simple, counterbore, countersink, or ISO M3–M12 threaded hole (M3.4c)',
+    );
+    this.#createDraftBtn = makeRibbonBtn(
+      'chamfer',
+      'Draft',
+      'create-draft-btn',
+      () => callbacks.onStartCreateDraft?.(),
+      'compact',
+      'Apply casting/molding draft angle to solid faces (OR-03)',
+    );
+    this.#createRibBtn = makeRibbonBtn(
+      'extrude',
+      'Rib',
+      'create-rib-btn',
+      () => callbacks.onStartCreateRib?.(),
+      'compact',
+      'Build structural rib from open 2D sketch profile (M3.4c)',
+    );
+    this.#createSplitBodyBtn = makeRibbonBtn(
+      'plane',
+      'Split',
+      'create-split-body-btn',
+      () => callbacks.onStartCreateSplitBody?.(),
+      'compact',
+      'Split solid body by plane into fragments (M3.4c)',
+    );
+    this.#createScaleBodyBtn = makeRibbonBtn(
+      'box',
+      'Scale',
+      'create-scale-body-btn',
+      () => callbacks.onStartCreateScaleBody?.(),
+      'compact',
+      'Uniformly scale solid body about centroid, origin, or custom anchor (M3.4c)',
+    );
+    this.#createMoveCopyBodyBtn = makeRibbonBtn(
+      'mirror',
+      'Move/Copy',
+      'create-move-copy-body-btn',
+      () => callbacks.onStartCreateMoveCopyBody?.(),
+      'compact',
+      'Translate/rotate or copy solid body (M3.4c)',
+    );
+    this.#openSurfaceAnalysisBtn = makeRibbonBtn(
+      'inspect',
+      'Surface QA',
+      'open-surface-analysis-btn',
+      () => callbacks.onToggleSurfaceAnalysisPanel?.(),
+      'accent',
+      'Open M4.1 Surface & Analysis (Zebra, Curvature, Comb, Draft OR-03, Deviation) & M5.1 Instanced Preview',
+    );
     this.#ribbonUndoBtn = makeRibbonBtn('undo', 'Undo', 'ribbon-undo-btn', () =>
       callbacks.onUndo(),
     );
@@ -626,6 +697,33 @@ export class RibbonBar {
       createEl('div', { className: 'ribbon-group-title', text: 'HISTORY' }),
     );
 
+    const m34cSolidGroup = createEl(
+      'div',
+      { className: 'ribbon-group', testId: 'ribbon-group-m34c' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#createHoleBtn,
+        this.#createDraftBtn,
+        this.#createRibBtn,
+        this.#createSplitBodyBtn,
+        this.#createScaleBodyBtn,
+        this.#createMoveCopyBodyBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'SOLID TOOLS (M3.4c)' }),
+    );
+
+    const surfaceQaGroup = createEl(
+      'div',
+      { className: 'ribbon-group', testId: 'ribbon-group-surface-qa' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#openSurfaceAnalysisBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'SURFACE & M5.1' }),
+    );
+
     this.#solidPanel = createEl(
       'div',
       { className: 'ribbon-panel', testId: 'ribbon-panel-solid' },
@@ -636,6 +734,8 @@ export class RibbonBar {
       patternMirrorGroup,
       sweepLoftGroup,
       historyGroup,
+      m34cSolidGroup,
+      surfaceQaGroup,
     );
 
     // 4. SKETCH Ribbon Panel
@@ -1048,6 +1148,15 @@ export class RibbonBar {
     this.#createCircularPatternBtn.disabled = !allowSolidCreate;
     this.#createLoftBtn.disabled = !allowSolidCreate;
     this.#createSweepBtn.disabled = !allowSolidCreate;
+    this.#createHoleBtn.disabled = !allowSolidCreate;
+    this.#createDraftBtn.disabled = !allowSolidCreate;
+    this.#createRibBtn.disabled = !allowSolidCreate;
+    this.#createSplitBodyBtn.disabled = !allowSolidCreate;
+    this.#createScaleBodyBtn.disabled = !allowSolidCreate;
+    this.#createMoveCopyBodyBtn.disabled = !allowSolidCreate;
+    const saOpen = this.#callbacks.isSurfaceAnalysisPanelOpen?.() === true;
+    this.#openSurfaceAnalysisBtn.disabled = !allowSolidCreate;
+    this.#openSurfaceAnalysisBtn.classList.toggle('active', saOpen);
 
     const exporting = state.stepStatus.state === 'exporting';
     this.#quickExportBtn.disabled = !ready || exporting || editingSketch;

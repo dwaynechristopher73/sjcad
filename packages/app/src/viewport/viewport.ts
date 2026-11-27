@@ -1,27 +1,27 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { isPerfModeEnabled, recordPerfDuration } from '../perf-telemetry.js';
-import {
-  resolveOriginPlaneFrame,
-  type BooleanOperationKind,
-  type BoundingBox,
-  type DocumentEvaluation,
-  type EdgeDescriptor,
-  type EvaluatedFeature,
-  type FaceDescriptor,
-  type FeatureId,
-  type PlanarFaceInfo,
-  type PrecisionProfileId,
-  type SketchPlaneFrame,
-  type SketchPlaneRef,
-  type SketchPointEntity,
-  type SketchPointId,
-  type SketchProfileId,
-  type SketchProfileLoop,
-  type SketchProfileRegion,
-  type Vec2,
-  type Vec3,
+import type {
+  BooleanOperationKind,
+  BoundingBox,
+  DocumentEvaluation,
+  EdgeDescriptor,
+  EvaluatedFeature,
+  FaceDescriptor,
+  FeatureId,
+  PlanarFaceInfo,
+  PrecisionProfileId,
+  SketchPlaneFrame,
+  SketchPlaneRef,
+  SketchPointEntity,
+  SketchPointId,
+  SketchProfileId,
+  SketchProfileLoop,
+  SketchProfileRegion,
+  Vec2,
+  Vec3,
 } from '@sjcad/kernel';
+import { resolveOriginPlaneFrame } from '@sjcad/kernel/sketch-schema';
 import {
   computeBoundingFrame,
   computeCameraPose,
@@ -47,14 +47,26 @@ import {
   type StrainHeatmapChannel,
   type StrainHeatmapOverlayData,
 } from './strain-heatmap.js';
+import {
+  SurfaceAnalysisOverlayController,
+  type SurfaceAnalysisOverlayPayload,
+} from './surface-analysis-overlay.js';
+import {
+  AssemblyViewportRenderer,
+  type AssemblyPrototypeGroup,
+  type AssemblyRenderStats,
+} from './assembly-renderer.js';
 
 export {
   edgeDescriptorToSelector,
   faceDescriptorToSelector,
+  type AssemblyPrototypeGroup,
+  type AssemblyRenderStats,
   type DatumPlaneHit,
   type InspectableEdgeDescriptor,
   type StrainHeatmapChannel,
   type StrainHeatmapOverlayData,
+  type SurfaceAnalysisOverlayPayload,
 };
 
 export interface WorldScreenPoint {
@@ -439,6 +451,8 @@ export class CadViewport {
   #strainHeatmapData: StrainHeatmapOverlayData | null = null;
   #strainHeatmapChannel: StrainHeatmapChannel = 'areal';
   #strainHeatmapBounds: BoundingBox | null = null;
+  readonly #surfaceAnalysisOverlay = new SurfaceAnalysisOverlayController();
+  readonly #assemblyRenderer = new AssemblyViewportRenderer();
   #cameraChangeListener: ((pose: CameraPose) => void) | null = null;
   #featureSelectListener: ((featureId: FeatureId | null) => void) | null = null;
   #selectedFeatureId: FeatureId | null = null;
@@ -522,6 +536,8 @@ export class CadViewport {
     this.#faceHighlightMesh.frustumCulled = false;
     this.#scene.add(this.#faceHighlightMesh);
     this.#scene.add(this.#topologyPicker.root);
+    this.#scene.add(this.#surfaceAnalysisOverlay.group);
+    this.#scene.add(this.#assemblyRenderer.group);
 
     this.#project3DHelper = (pointOrX: Vec3 | number, y?: number, z?: number) => {
       if (typeof pointOrX === 'number') {
@@ -2627,25 +2643,88 @@ export class CadViewport {
     this.render();
   }
 
+  setNurbsPreviewSurface(
+    mesh: {
+      readonly positions: Float32Array;
+      readonly normals: Float32Array;
+      readonly indices: Uint32Array;
+      readonly boundingBox: BoundingBox | null;
+    } | null,
+    frameOverlay = false,
+  ): void {
+    this.#surfaceAnalysisOverlay.setNurbsPreviewSurface(mesh);
+    this.render();
+    if (frameOverlay && !this.#sketchModeActive) {
+      const merged = this.#mergeWithHeatmapBounds(this.#lastBoundingBox);
+      this.#snapCamera(getPresetDirection('iso'), merged);
+    }
+  }
+
+  setSurfaceAnalysisOverlay(
+    payload: SurfaceAnalysisOverlayPayload | null,
+    frameOverlay = false,
+  ): void {
+    this.#surfaceAnalysisOverlay.setOverlay(payload);
+    this.render();
+    if (frameOverlay && !this.#sketchModeActive) {
+      const merged = this.#mergeWithHeatmapBounds(this.#lastBoundingBox);
+      this.#snapCamera(getPresetDirection('iso'), merged);
+    }
+  }
+
+  clearSurfaceAnalysis(): void {
+    this.#surfaceAnalysisOverlay.clearAll();
+    this.render();
+  }
+
+  setAssemblyScene(
+    groups: readonly AssemblyPrototypeGroup[],
+    frameAssembly = true,
+  ): AssemblyRenderStats {
+    const stats = this.#assemblyRenderer.setAssemblyScene(groups);
+    this.#bodiesGroup.visible = stats.instanceCount === 0;
+    this.render();
+    if (frameAssembly && stats.boundingBox !== null && !this.#sketchModeActive) {
+      this.#snapCamera(getPresetDirection('iso'), stats.boundingBox);
+    }
+    return stats;
+  }
+
+  clearAssemblyScene(): void {
+    this.#assemblyRenderer.clear();
+    this.#bodiesGroup.visible = true;
+    this.render();
+    if (!this.#sketchModeActive && this.#lastBoundingBox !== null) {
+      this.#snapCamera(getPresetDirection('iso'), this.#lastBoundingBox);
+    }
+  }
+
   #mergeWithHeatmapBounds(base: BoundingBox | null): BoundingBox | null {
-    if (this.#strainHeatmapBounds === null) {
-      return base;
+    const extras: BoundingBox[] = [];
+    if (base !== null) extras.push(base);
+    if (this.#strainHeatmapBounds !== null) extras.push(this.#strainHeatmapBounds);
+    const saBounds = this.#surfaceAnalysisOverlay.getBounds();
+    if (saBounds !== null) extras.push(saBounds);
+    const asmBounds = this.#assemblyRenderer.getStats().boundingBox;
+    if (asmBounds !== null) extras.push(asmBounds);
+    if (extras.length === 0) {
+      return null;
     }
-    if (base === null) {
-      return this.#strainHeatmapBounds;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let minZ = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    let maxZ = Number.NEGATIVE_INFINITY;
+    for (const b of extras) {
+      if (b.min[0] < minX) minX = b.min[0];
+      if (b.min[1] < minY) minY = b.min[1];
+      if (b.min[2] < minZ) minZ = b.min[2];
+      if (b.max[0] > maxX) maxX = b.max[0];
+      if (b.max[1] > maxY) maxY = b.max[1];
+      if (b.max[2] > maxZ) maxZ = b.max[2];
     }
-    return {
-      min: [
-        Math.min(base.min[0], this.#strainHeatmapBounds.min[0]),
-        Math.min(base.min[1], this.#strainHeatmapBounds.min[1]),
-        Math.min(base.min[2], this.#strainHeatmapBounds.min[2]),
-      ],
-      max: [
-        Math.max(base.max[0], this.#strainHeatmapBounds.max[0]),
-        Math.max(base.max[1], this.#strainHeatmapBounds.max[1]),
-        Math.max(base.max[2], this.#strainHeatmapBounds.max[2]),
-      ],
-    };
+    return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
   }
 
   setPresetView(preset: CameraPreset): void {
@@ -2731,6 +2810,10 @@ export class CadViewport {
     this.#faceHighlightMesh.geometry.dispose();
     this.#faceHighlightMesh.material.dispose();
     this.#clearStrainHeatmap();
+    this.#scene.remove(this.#surfaceAnalysisOverlay.group);
+    this.#surfaceAnalysisOverlay.dispose();
+    this.#scene.remove(this.#assemblyRenderer.group);
+    this.#assemblyRenderer.dispose();
     this.#clearPreview();
     this.#reference.dispose();
     this.#renderer.dispose();

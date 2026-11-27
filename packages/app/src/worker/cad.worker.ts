@@ -1,19 +1,39 @@
 import {
+  computeCurvatureMap,
+  computeDraftAngleMap,
+  computeEdgeCurvatureComb,
+  computeNurbsCurvatureMap,
+  computeSurfaceToSurfaceDeviation,
+  computeZebraAnalysisOnMesh,
   createDoglegSketchSolver,
+  createLoftedSurface,
+  createNetworkSurface,
   createOcctWasmKernel,
+  createRuledSurface,
   CURRENT_DOCUMENT_SCHEMA_VERSION,
   deserializeDocument,
   DocumentMigrationError,
   DocumentSession,
+  evaluateParameterTable,
   extractSketchProfiles,
   getPrecisionProfile,
   getValidFeatureReorderRange,
+  interpolateNurbsCurve3D,
+  offsetSurface,
   ParameterError,
+  serializeDocument,
   TimelineReorderError,
   TopologyOperationError,
+  type AffineMatrix3x4,
+  type BoundingBox,
   type BRepKernel,
   type DocumentEvaluation,
   type DocumentStepExportOptions,
+  type EvaluatedParameter,
+  type FeatureId,
+  type NurbsCurveSpec,
+  type NurbsSurfaceSpec,
+  type ShapeId,
   type Vec2,
   type Vec3,
 } from '@sjcad/kernel';
@@ -52,26 +72,44 @@ import {
   computeDocumentBounds,
   createManufacturingSetupSheet,
   DEFAULT_CLICKER_PRESSES,
+  DEFAULT_HPGL_TOOL_SLOTS,
   DEFAULT_KERF_PRESETS,
   DEFAULT_LASER_BED_MM,
   exportClickerDie,
   exportStl,
   exportThreeMf,
   exportToDxf,
+  exportToHpgl,
   exportToSvg,
+  parseHpgl,
   polygonToContour2D,
   renderSetupSheetMarkdown,
   serializeSetupSheetJson,
+  validateClickerDieBatch,
+  type ClickerPressSpec,
   type Contour2D,
   type Export2DDocument,
   type Layer2D,
 } from '@sjcad/interchange';
+import {
+  divergingScalarToRgb,
+  draftZoneToRgb,
+  zebraIntensityToRgb,
+} from '../viewport/surface-analysis-overlay.js';
 import type {
+  ClickerDieBatchRequestParams,
+  ClickerDieBatchResultPayload,
+  InstancedPreviewPrototypePayload,
+  InstancedPreviewResultPayload,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
   LeatherPatternRequestParams,
   LeatherPatternResultPayload,
+  NurbsPreviewPreset,
+  NurbsPreviewResultPayload,
   StudioMetadataPayload,
+  SurfaceAnalysisRequestParams,
+  SurfaceAnalysisResultPayload,
   Tier1Export2DRequestParams,
   Tier1Export2DResultPayload,
   Tier1Export3DRequestParams,
@@ -79,6 +117,7 @@ import type {
   UnrollSquishRequestParams,
   UnrollSquishResultPayload,
   UnrollSurfacePreset,
+  WorkerEvaluatedParameterRow,
   WorkerMigrationErrorDetails,
   WorkerParameterErrorDetails,
   WorkerRequest,
@@ -142,17 +181,107 @@ function collectMeshTransferables(evaluation: DocumentEvaluation): Transferable[
   return transferables;
 }
 
+function formatCanonicalParam(param: EvaluatedParameter): string {
+  if (param.dimension === 'length') {
+    return `${param.value.toFixed(3).replace(/\.?0+$/, '')} mm`;
+  }
+  if (param.dimension === 'angle') {
+    const deg = (param.value * 180) / Math.PI;
+    return `${deg.toFixed(2).replace(/\.?0+$/, '')}° (${param.value.toFixed(4)} rad)`;
+  }
+  return param.value.toFixed(4).replace(/\.?0+$/, '');
+}
+
+function buildWorkerEvaluatedParameters(evaluation: DocumentEvaluation): {
+  readonly rows: readonly WorkerEvaluatedParameterRow[];
+  readonly tableError: string | null;
+} {
+  const specs = evaluation.state.parameters ?? [];
+  if (specs.length === 0) {
+    return { rows: [], tableError: null };
+  }
+  try {
+    const table = evaluateParameterTable(specs);
+    const rows: WorkerEvaluatedParameterRow[] = specs.map((spec) => {
+      const evaluated = table.values[spec.name];
+      if (evaluated === undefined) {
+        return {
+          name: spec.name,
+          expression: spec.expression,
+          unit: spec.unit,
+          evaluatedValue: null,
+          dimension: null,
+          formattedCanonical: '—',
+          error: 'Not evaluated',
+        };
+      }
+      return {
+        name: spec.name,
+        expression: spec.expression,
+        unit: spec.unit,
+        evaluatedValue: evaluated.value,
+        dimension: evaluated.dimension,
+        formattedCanonical: formatCanonicalParam(evaluated),
+        error: null,
+      };
+    });
+    return { rows, tableError: null };
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      rows: specs.map((spec) => ({
+        name: spec.name,
+        expression: spec.expression,
+        unit: spec.unit,
+        evaluatedValue: null,
+        dimension: null,
+        formattedCanonical: 'ERR',
+        error: message,
+      })),
+      tableError: message,
+    };
+  }
+}
+
+function buildWorkerReorderRanges(
+  evaluation: DocumentEvaluation,
+): Readonly<Record<FeatureId, readonly [number, number]>> {
+  const ranges: Record<FeatureId, readonly [number, number]> = {};
+  const features = evaluation.state.features;
+  for (const f of features) {
+    try {
+      ranges[f.id] = getValidFeatureReorderRange(features, f.id);
+    } catch {
+      // Ignore individual features whose reorder range cannot be resolved.
+    }
+  }
+  return ranges;
+}
+
 function postEvaluated(
   id: number,
   evaluation: DocumentEvaluation,
   wasmInitMs?: number,
 ): void {
+  let serializedDocumentJson: string | undefined;
+  try {
+    serializedDocumentJson = serializeDocument(evaluation.state);
+  } catch {
+    serializedDocumentJson = undefined;
+  }
+  const { rows: evaluatedParameters, tableError: parameterTableError } =
+    buildWorkerEvaluatedParameters(evaluation);
+  const reorderRangesByFeature = buildWorkerReorderRanges(evaluation);
   const response: WorkerResponse = {
     id,
     ok: true,
     type: 'EVALUATED',
     evaluation,
     ...(wasmInitMs !== undefined ? { wasmInitMs } : {}),
+    ...(serializedDocumentJson !== undefined ? { serializedDocumentJson } : {}),
+    evaluatedParameters,
+    parameterTableError,
+    reorderRangesByFeature,
   };
   workerScope.postMessage(response, collectMeshTransferables(evaluation));
 }
@@ -1084,6 +1213,745 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
         warnings: tiledBelt.tiled.diagnostics.map((d) => `${d.code}: ${d.message}`),
       };
     }
+
+    case 'hpgl': {
+      const knifeMode = params.hpglKnifeMode ?? 'drag';
+      const bladeOffsetMm =
+        params.hpglBladeOffsetMm !== undefined &&
+        Number.isFinite(params.hpglBladeOffsetMm) &&
+        params.hpglBladeOffsetMm > 0
+          ? params.hpglBladeOffsetMm
+          : 0.5;
+      const knifeCompensation =
+        knifeMode === 'drag'
+          ? { mode: 'drag' as const, bladeOffsetMm }
+          : knifeMode === 'tangential'
+            ? { mode: 'tangential' as const }
+            : undefined;
+      const hpglRes = exportToHpgl(doc, {
+        unitsPerMm: 40,
+        toolSlotMap: DEFAULT_HPGL_TOOL_SLOTS,
+        ...(knifeCompensation !== undefined ? { knifeCompensation } : {}),
+      });
+      const parsed = parseHpgl(hpglRes.content, { unitsPerMm: 40 });
+      const warningCodes = Array.from(new Set(hpglRes.diagnostics.map((d) => d.code)));
+      return {
+        format: 'hpgl',
+        filename: `${baseName}-${knifeMode}.plt`,
+        mimeType: hpglRes.mimeType,
+        payloadText: hpglRes.content,
+        bytes: hpglRes.content.length,
+        sourceLabel: label,
+        contourCount: hpglRes.stats.contourCount,
+        hpglSummary: {
+          unitsPerMm: 40,
+          penCount: parsed.penNumbersUsed.length,
+          strokeCount: parsed.strokes.length,
+          backPlotErrors: parsed.errors.length,
+          warningCodes,
+        },
+        warnings: hpglRes.diagnostics.map((d) => `${d.code}: ${d.message}`),
+      };
+    }
+  }
+}
+
+function handleValidateClickerDieBatch(
+  params: ClickerDieBatchRequestParams,
+): ClickerDieBatchResultPayload {
+  const patterns =
+    cachedStudioPatterns.length > 0
+      ? cachedStudioPatterns
+      : buildWalletPatterns({ style: 'bifold-turned' }).panels;
+  const docs: Export2DDocument[] = patterns.map((p) =>
+    leatherPatternToExport2DDocument([p], {
+      name: p.name,
+      precisionProfile: 'leather',
+    }),
+  );
+
+  const hasBed =
+    params.pressBedWidthMm !== undefined &&
+    params.pressBedWidthMm !== null &&
+    params.pressBedHeightMm !== undefined &&
+    params.pressBedHeightMm !== null &&
+    Number.isFinite(params.pressBedWidthMm) &&
+    params.pressBedWidthMm > 0 &&
+    Number.isFinite(params.pressBedHeightMm) &&
+    params.pressBedHeightMm > 0;
+
+  const presses: readonly ClickerPressSpec[] = hasBed
+    ? DEFAULT_CLICKER_PRESSES.map((press) => ({
+        ...press,
+        bedWidthMm: params.pressBedWidthMm!,
+        bedHeightMm: params.pressBedHeightMm!,
+      }))
+    : DEFAULT_CLICKER_PRESSES;
+
+  const hasFactor =
+    params.tonnageFactorTonsPerInch !== undefined &&
+    params.tonnageFactorTonsPerInch !== null &&
+    Number.isFinite(params.tonnageFactorTonsPerInch) &&
+    params.tonnageFactorTonsPerInch > 0;
+
+  const report = validateClickerDieBatch(docs, {
+    presses,
+    ...(hasFactor ? { tonnageFactorTonsPerInch: params.tonnageFactorTonsPerInch! } : {}),
+  });
+
+  return {
+    report,
+    sourceLabels: docs.map((d) => d.name),
+  };
+}
+
+function buildPresetNurbsSurfaceShape(
+  k: BRepKernel,
+  preset: NurbsPreviewPreset,
+): {
+  readonly shapeId: ShapeId;
+  readonly title: string;
+  readonly notes: string;
+  readonly nurbsSpec?: NurbsSurfaceSpec | undefined;
+} {
+  const temps: ShapeId[] = [];
+  let resultId: ShapeId | undefined;
+  try {
+    if (preset === 'ruled') {
+      const cA = interpolateNurbsCurve3D([
+        [0, 0, 48],
+        [15, 6, 54],
+        [32, 0, 50],
+      ]);
+      const cB = interpolateNurbsCurve3D([
+        [0, 28, 52],
+        [15, 22, 62],
+        [32, 28, 56],
+      ]);
+      const eA = k.createNurbsEdgeShape(cA);
+      const eB = k.createNurbsEdgeShape(cB);
+      const wA = k.createWireFromEdgesShape([eA]);
+      const wB = k.createWireFromEdgesShape([eB]);
+      temps.push(eA, eB, wA, wB);
+      resultId = createRuledSurface(k, wA, wB);
+      return {
+        shapeId: resultId,
+        title: 'NURBS Ruled Patch (M4.1)',
+        notes: 'Exact ruled B-Rep surface between two 3D cubic B-spline rails',
+      };
+    }
+
+    if (preset === 'lofted') {
+      const sections: readonly (readonly Vec3[])[] = [
+        [
+          [-4, 0, 46],
+          [12, -3, 52],
+          [28, 0, 46],
+        ],
+        [
+          [-4, 15, 50],
+          [12, 15, 64],
+          [28, 15, 52],
+        ],
+        [
+          [-4, 30, 48],
+          [12, 33, 56],
+          [28, 30, 48],
+        ],
+      ];
+      const sectionIds = sections.map((pts) => {
+        const edgeId = k.createNurbsEdgeShape(interpolateNurbsCurve3D(pts));
+        const wireId = k.createWireFromEdgesShape([edgeId]);
+        temps.push(edgeId, wireId);
+        return wireId;
+      });
+      resultId = createLoftedSurface(k, sectionIds, { isSolid: false, ruled: false });
+      return {
+        shapeId: resultId,
+        title: 'NURBS Lofted Surface (M4.1)',
+        notes: 'Smooth 3-section freeform NURBS loft',
+      };
+    }
+
+    // Gordon NetworkSrf (`createNetworkSurface`) over a symmetric 3x3 doubly-curved grid with arched boundaries
+    const evalPatch = (u: number, v: number): Vec3 => {
+      const x = -6 + u * 38;
+      const y = -4 + v * 38;
+      const archU = 6 * Math.sin(Math.PI * u);
+      const archV = 4 * Math.sin(Math.PI * v);
+      const hump = 8 * Math.sin(Math.PI * u) * Math.sin(Math.PI * v);
+      const z = 46 + archU + archV + hump;
+      return [x, y, z];
+    };
+    const uvVals = [0, 0.5, 1];
+    const sampleT = [0, 0.25, 0.5, 0.75, 1];
+    const uCurves: NurbsCurveSpec[] = uvVals.map((v) =>
+      interpolateNurbsCurve3D(sampleT.map((u) => evalPatch(u, v))),
+    );
+    const vCurves: NurbsCurveSpec[] = uvVals.map((u) =>
+      interpolateNurbsCurve3D(sampleT.map((v) => evalPatch(u, v))),
+    );
+    const net = createNetworkSurface(k, uCurves, vCurves, {
+      uParams: uvVals,
+      vParams: uvVals,
+      compatibilityToleranceMm: 0.05,
+    });
+    resultId = net.shapeId;
+    return {
+      shapeId: resultId,
+      title: 'NURBS Gordon NetworkSrf (M4.1)',
+      notes: `3×3 curve network (max gap ${net.maxNetworkGapMm.toFixed(5)} mm)`,
+      nurbsSpec: net.nurbs,
+    };
+  } finally {
+    for (const id of temps) {
+      if (id !== resultId) {
+        k.releaseShape(id);
+      }
+    }
+  }
+}
+
+function handlePreviewNurbsSurface(
+  preset: NurbsPreviewPreset,
+): { readonly payload: NurbsPreviewResultPayload; readonly transferables: Transferable[] } {
+  if (kernel === null) {
+    throw new Error('CAD kernel has not been initialized');
+  }
+  const built = buildPresetNurbsSurfaceShape(kernel, preset);
+  try {
+    const mesh = kernel.tessellate(built.shapeId, {
+      linearDeflection: 0.12,
+      angularDeflection: 0.18,
+    });
+    const bbox = kernel.getBoundingBox(built.shapeId);
+    const positions = new Float32Array(mesh.positions);
+    const normals = new Float32Array(mesh.normals);
+    const indices = new Uint32Array(mesh.indices);
+    return {
+      payload: {
+        preset,
+        title: built.title,
+        notes: built.notes,
+        vertexCount: mesh.vertexCount,
+        triangleCount: mesh.triangleCount,
+        positions,
+        normals,
+        indices,
+        boundingBox: bbox,
+      },
+      transferables: [positions.buffer, normals.buffer, indices.buffer],
+    };
+  } finally {
+    kernel.releaseShape(built.shapeId);
+  }
+}
+
+function handleRunSurfaceAnalysis(
+  params: SurfaceAnalysisRequestParams,
+): { readonly payload: SurfaceAnalysisResultPayload; readonly transferables: Transferable[] } {
+  if (kernel === null) {
+    throw new Error('CAD kernel has not been initialized');
+  }
+  const k = kernel;
+  const temps: ShapeId[] = [];
+
+  try {
+    let shapeId: ShapeId;
+    let sourceLabel: string;
+    let nurbsSpec: NurbsSurfaceSpec | undefined;
+
+    if (params.nurbsPreset !== undefined) {
+      const built = buildPresetNurbsSurfaceShape(k, params.nurbsPreset);
+      shapeId = built.shapeId;
+      sourceLabel = built.title;
+      nurbsSpec = built.nurbsSpec;
+      temps.push(shapeId);
+    } else {
+      const activeSession = requireSession();
+      const evaluation = activeSession.evaluate();
+      const visibleSolids = evaluation.features.filter(
+        (f) => f.mesh !== null && f.visible && !f.suppressed && !f.suppressedByDependency && !f.rolledBack,
+      );
+      const chosen =
+        (params.featureId !== undefined
+          ? visibleSolids.find((f) => f.id === params.featureId)
+          : undefined) ?? visibleSolids[visibleSolids.length - 1];
+      if (chosen === undefined) {
+        throw new Error('No visible solid body available for surface analysis.');
+      }
+      sourceLabel = chosen.name;
+      const stepText = activeSession.exportStep({ featureId: chosen.id, schema: 'AP214' });
+      shapeId = k.importStep(stepText);
+      temps.push(shapeId);
+    }
+
+    const bbox: BoundingBox = k.getBoundingBox(shapeId);
+    const mesh = k.tessellateWithFaces(shapeId, {
+      linearDeflection: 0.15,
+      angularDeflection: 0.2,
+    });
+    const positions = new Float32Array(mesh.positions);
+    const normals = new Float32Array(mesh.normals);
+    const indices = new Uint32Array(mesh.indices);
+
+    switch (params.mode) {
+      case 'zebra': {
+        const stripeCount = Math.max(2, params.stripeCount ?? 12);
+        const stripeAxis: Vec3 = params.stripeAxis ?? [0, 1, 0];
+        const zebra = computeZebraAnalysisOnMesh(mesh, {
+          viewDirection: [0.577, -0.577, 0.577],
+          stripeAxis,
+          stripeCount,
+        });
+        const colors = new Float32Array(mesh.vertexCount * 3);
+        for (let i = 0; i < mesh.vertexCount; i += 1) {
+          const [r, g, b] = zebraIntensityToRgb(zebra.stripeValues[i] ?? 0);
+          colors[i * 3] = r;
+          colors[i * 3 + 1] = g;
+          colors[i * 3 + 2] = b;
+        }
+        return {
+          payload: {
+            mode: 'zebra',
+            sourceLabel,
+            sampleCount: zebra.sampleCount,
+            summary: `Zebra (${sourceLabel}): ${String(stripeCount)} stripes across ${String(zebra.sampleCount)} vertices`,
+            positions,
+            normals,
+            indices,
+            colors,
+            boundingBox: bbox,
+          },
+          transferables: [positions.buffer, normals.buffer, indices.buffer, colors.buffer],
+        };
+      }
+
+      case 'curvature': {
+        const channel = params.curvatureChannel ?? 'gaussian';
+        const curv =
+          nurbsSpec !== undefined
+            ? computeNurbsCurvatureMap(nurbsSpec, { uSamples: 13, vSamples: 13 })
+            : computeCurvatureMap(k, shapeId, { faceIndex: 0, uSamples: 11, vSamples: 11 });
+        const pickScalar = (s: (typeof curv.samples)[number]): number =>
+          channel === 'gaussian'
+            ? s.gaussianCurvature
+            : channel === 'mean'
+              ? s.meanCurvature
+              : channel === 'kMin'
+                ? s.minCurvature
+                : s.maxCurvature;
+
+        let minVal = Number.POSITIVE_INFINITY;
+        let maxVal = Number.NEGATIVE_INFINITY;
+        for (const s of curv.samples) {
+          const v = pickScalar(s);
+          if (v < minVal) minVal = v;
+          if (v > maxVal) maxVal = v;
+        }
+        const maxAbs = Math.max(Math.abs(minVal), Math.abs(maxVal), 1e-4);
+
+        const samplePoints = new Float32Array(curv.samples.length * 3);
+        const samplePointColors = new Float32Array(curv.samples.length * 3);
+        for (let i = 0; i < curv.samples.length; i += 1) {
+          const s = curv.samples[i]!;
+          samplePoints[i * 3] = s.point[0];
+          samplePoints[i * 3 + 1] = s.point[1];
+          samplePoints[i * 3 + 2] = s.point[2];
+          const [r, g, b] = divergingScalarToRgb(pickScalar(s), maxAbs);
+          samplePointColors[i * 3] = r;
+          samplePointColors[i * 3 + 1] = g;
+          samplePointColors[i * 3 + 2] = b;
+        }
+
+        // Nearest-sample vertex coloring on the tessellated mesh for continuous surface shading
+        const colors = new Float32Array(mesh.vertexCount * 3);
+        for (let vi = 0; vi < mesh.vertexCount; vi += 1) {
+          const px = positions[vi * 3]!;
+          const py = positions[vi * 3 + 1]!;
+          const pz = positions[vi * 3 + 2]!;
+          let bestIdx = 0;
+          let bestD2 = Number.POSITIVE_INFINITY;
+          for (let si = 0; si < curv.samples.length; si += 1) {
+            const sp = curv.samples[si]!.point;
+            const dx = px - sp[0];
+            const dy = py - sp[1];
+            const dz = pz - sp[2];
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < bestD2) {
+              bestD2 = d2;
+              bestIdx = si;
+            }
+          }
+          colors[vi * 3] = samplePointColors[bestIdx * 3]!;
+          colors[vi * 3 + 1] = samplePointColors[bestIdx * 3 + 1]!;
+          colors[vi * 3 + 2] = samplePointColors[bestIdx * 3 + 2]!;
+        }
+
+        return {
+          payload: {
+            mode: 'curvature',
+            sourceLabel,
+            sampleCount: curv.sampleCount,
+            summary: `Curvature ${channel} (${sourceLabel}): [${minVal.toFixed(5)}, ${maxVal.toFixed(5)}] (${String(curv.sampleCount)} pts)`,
+            positions,
+            normals,
+            indices,
+            colors,
+            samplePoints,
+            samplePointColors,
+            boundingBox: bbox,
+          },
+          transferables: [
+            positions.buffer,
+            normals.buffer,
+            indices.buffer,
+            colors.buffer,
+            samplePoints.buffer,
+            samplePointColors.buffer,
+          ],
+        };
+      }
+
+      case 'comb': {
+        const scale = Math.max(1, params.combScale ?? 24);
+        const edges = k.getEdgeDescriptors(shapeId);
+        if (edges.length === 0) {
+          throw new Error('Selected shape has no edges for 3D curvature comb analysis.');
+        }
+        // Pick the longest curved (or longest overall) boundary edge for crisp comb visualization
+        const bestEdge =
+          [...edges]
+            .filter((e) => !e.isSeam)
+            .sort((a, b) => {
+              const aCurve = a.curveKind !== 'line' ? 1 : 0;
+              const bCurve = b.curveKind !== 'line' ? 1 : 0;
+              if (aCurve !== bCurve) return bCurve - aCurve;
+              return b.length - a.length;
+            })[0] ?? edges[0]!;
+
+        const comb = computeEdgeCurvatureComb(k, shapeId, bestEdge.edgeIndex, {
+          sampleCount: 36,
+          scale,
+        });
+        const combQuillSegments = new Float32Array(comb.samples.length * 6);
+        const combEnvelopePoints = new Float32Array(comb.samples.length * 3);
+        for (let i = 0; i < comb.samples.length; i += 1) {
+          const s = comb.samples[i]!;
+          combQuillSegments[i * 6] = s.point[0];
+          combQuillSegments[i * 6 + 1] = s.point[1];
+          combQuillSegments[i * 6 + 2] = s.point[2];
+          combQuillSegments[i * 6 + 3] = s.combTip[0];
+          combQuillSegments[i * 6 + 4] = s.combTip[1];
+          combQuillSegments[i * 6 + 5] = s.combTip[2];
+          combEnvelopePoints[i * 3] = s.combTip[0];
+          combEnvelopePoints[i * 3 + 1] = s.combTip[1];
+          combEnvelopePoints[i * 3 + 2] = s.combTip[2];
+        }
+        return {
+          payload: {
+            mode: 'comb',
+            sourceLabel,
+            sampleCount: comb.sampleCount,
+            summary: `3D Comb (${sourceLabel}, edge #${String(bestEdge.edgeIndex)}): κ ∈ [${comb.minCurvature.toFixed(4)}, ${comb.maxCurvature.toFixed(4)}] mm⁻¹ (scale ${String(scale)})`,
+            combQuillSegments,
+            combEnvelopePoints,
+            boundingBox: bbox,
+          },
+          transferables: [combQuillSegments.buffer, combEnvelopePoints.buffer],
+        };
+      }
+
+      case 'draft': {
+        const pullDirection: Vec3 = params.pullDirection ?? [0, 0, 1];
+        const minDraftAngleDeg = Math.max(0, params.minDraftAngleDeg ?? 2);
+        const minDraftAngleRad = (minDraftAngleDeg * Math.PI) / 180;
+        const draft = computeDraftAngleMap(k, shapeId, {
+          pullDirection,
+          minDraftAngleRad,
+          samplesPerAxis: 4,
+        });
+
+        const faceClassByIndex = new Map(
+          draft.faceSummaries.map((f) => [f.faceIndex, f.classification]),
+        );
+
+        // Color every triangle/vertex directly by its B-Rep face draft classification (or normal fallback)
+        const colors = new Float32Array(mesh.vertexCount * 3);
+        const lenPull = Math.hypot(pullDirection[0], pullDirection[1], pullDirection[2]) || 1;
+        const px = pullDirection[0] / lenPull;
+        const py = pullDirection[1] / lenPull;
+        const pz = pullDirection[2] / lenPull;
+
+        if (mesh.faceGroups.length >= 3) {
+          for (let g = 0; g + 2 < mesh.faceGroups.length; g += 3) {
+            const triStart = mesh.faceGroups[g]!;
+            const triCount = mesh.faceGroups[g + 1]!;
+            const fIdx = mesh.faceGroups[g + 2]!;
+            const cls = faceClassByIndex.get(fIdx) ?? 'neutral';
+            const [r, gCol, b] = draftZoneToRgb(cls);
+            for (let t = triStart; t < triStart + triCount; t += 1) {
+              for (let kIdx = 0; kIdx < 3; kIdx += 1) {
+                const vi = indices[t * 3 + kIdx]!;
+                colors[vi * 3] = r;
+                colors[vi * 3 + 1] = gCol;
+                colors[vi * 3 + 2] = b;
+              }
+            }
+          }
+        } else {
+          for (let vi = 0; vi < mesh.vertexCount; vi += 1) {
+            const nx = normals[vi * 3]!;
+            const ny = normals[vi * 3 + 1]!;
+            const nz = normals[vi * 3 + 2]!;
+            const dot = Math.max(-1, Math.min(1, nx * px + ny * py + nz * pz));
+            const ang = Math.asin(dot);
+            const cls =
+              ang < -1e-4 ? 'undercut' : ang >= minDraftAngleRad - 1e-4 ? 'positive' : 'neutral';
+            const [r, g, b] = draftZoneToRgb(cls);
+            colors[vi * 3] = r;
+            colors[vi * 3 + 1] = g;
+            colors[vi * 3 + 2] = b;
+          }
+        }
+
+        const undercutPoints = new Float32Array(draft.undercutSampleIndices.length * 3);
+        for (let i = 0; i < draft.undercutSampleIndices.length; i += 1) {
+          const sample = draft.samples[draft.undercutSampleIndices[i]!]!;
+          undercutPoints[i * 3] = sample.point[0];
+          undercutPoints[i * 3 + 1] = sample.point[1];
+          undercutPoints[i * 3 + 2] = sample.point[2];
+        }
+
+        const worstUndercutDeg =
+          draft.worstUndercutAngleRad !== null
+            ? (draft.worstUndercutAngleRad * 180) / Math.PI
+            : null;
+        return {
+          payload: {
+            mode: 'draft',
+            sourceLabel,
+            sampleCount: draft.sampleCount,
+            summary: `OR-03 Draft (${sourceLabel}, min ${minDraftAngleDeg.toFixed(1)}°): ${String(draft.positiveCount)} pos · ${String(draft.neutralCount)} neutral · ${String(draft.undercutCount)} undercut (${String(draft.undercutFaceIndices.length)} faces)${worstUndercutDeg !== null ? ` · worst ${worstUndercutDeg.toFixed(1)}°` : ''}`,
+            positions,
+            normals,
+            indices,
+            colors,
+            pullDirection: draft.pullDirection,
+            undercutPoints,
+            boundingBox: bbox,
+            draftStats: {
+              positiveCount: draft.positiveCount,
+              neutralCount: draft.neutralCount,
+              undercutCount: draft.undercutCount,
+              undercutFaceCount: draft.undercutFaceIndices.length,
+              hasUndercut: draft.hasUndercut,
+              worstUndercutDeg,
+            },
+          },
+          transferables: [
+            positions.buffer,
+            normals.buffer,
+            indices.buffer,
+            colors.buffer,
+            undercutPoints.buffer,
+          ],
+        };
+      }
+
+      case 'deviation': {
+        // Measure surface-to-surface deviation against a translated/offset reference surface (`+1.5 mm` Z)
+        const refId =
+          params.nurbsPreset !== undefined
+            ? offsetSurface(k, shapeId, 1.25)
+            : k.transformShape(shapeId, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1.25]).shapeId;
+        temps.push(refId);
+
+        const dev = computeSurfaceToSurfaceDeviation(k, shapeId, refId, {
+          sourceFaceIndex: 0,
+          targetFaceIndex: 0,
+          uSamples: 8,
+          vSamples: 8,
+        });
+        const maxAbs = Math.max(Math.abs(dev.signedMinMm), Math.abs(dev.signedMaxMm), dev.maxMm, 1e-4);
+        const samplePoints = new Float32Array(dev.samples.length * 3);
+        const samplePointColors = new Float32Array(dev.samples.length * 3);
+        for (let i = 0; i < dev.samples.length; i += 1) {
+          const s = dev.samples[i]!;
+          samplePoints[i * 3] = s.sourcePoint[0];
+          samplePoints[i * 3 + 1] = s.sourcePoint[1];
+          samplePoints[i * 3 + 2] = s.sourcePoint[2];
+          const [r, g, b] = divergingScalarToRgb(s.signedDistanceMm, maxAbs);
+          samplePointColors[i * 3] = r;
+          samplePointColors[i * 3 + 1] = g;
+          samplePointColors[i * 3 + 2] = b;
+        }
+        const colors = new Float32Array(mesh.vertexCount * 3);
+        for (let vi = 0; vi < mesh.vertexCount; vi += 1) {
+          const [r, g, b] = divergingScalarToRgb(dev.meanMm, maxAbs);
+          colors[vi * 3] = r;
+          colors[vi * 3 + 1] = g;
+          colors[vi * 3 + 2] = b;
+        }
+        return {
+          payload: {
+            mode: 'deviation',
+            sourceLabel,
+            sampleCount: dev.sampleCount,
+            summary: `Deviation (${sourceLabel}): min ${dev.minMm.toFixed(3)} · max ${dev.maxMm.toFixed(3)} · RMS ${dev.rmsMm.toFixed(3)} mm (${String(dev.sampleCount)} pts)`,
+            positions,
+            normals,
+            indices,
+            colors,
+            samplePoints,
+            samplePointColors,
+            boundingBox: bbox,
+            deviationStats: {
+              minMm: dev.minMm,
+              maxMm: dev.maxMm,
+              meanMm: dev.meanMm,
+              rmsMm: dev.rmsMm,
+            },
+          },
+          transferables: [
+            positions.buffer,
+            normals.buffer,
+            indices.buffer,
+            colors.buffer,
+            samplePoints.buffer,
+            samplePointColors.buffer,
+          ],
+        };
+      }
+      default: {
+        const exhaustive: never = params.mode;
+        throw new Error(`Unsupported surface analysis mode: ${String(exhaustive)}`);
+      }
+    }
+  } finally {
+    for (const id of temps) {
+      k.releaseShape(id);
+    }
+  }
+}
+
+function handleBuildInstancedPreview(
+  totalInstancesRequested: number,
+): { readonly payload: InstancedPreviewResultPayload; readonly transferables: Transferable[] } {
+  if (kernel === null) {
+    throw new Error('CAD kernel has not been initialized');
+  }
+  const k = kernel;
+  const totalInstances = Math.max(5, Math.min(500, Math.floor(totalInstancesRequested)));
+  const temps: ShapeId[] = [];
+  const transferables: Transferable[] = [];
+
+  try {
+    // 5 real OCCT-tessellated mechanical prototypes (P-13 = 0 leaks in finally)
+    const protoSpecs: readonly {
+      readonly partId: string;
+      readonly colorHex: string;
+      readonly build: () => ShapeId;
+    }[] = [
+      {
+        partId: 'housing-block',
+        colorHex: '#6b9be2',
+        build: () => k.createBox({ width: 9, depth: 9, height: 6, origin: [-4.5, -4.5, -3] }),
+      },
+      {
+        partId: 'precision-bushing',
+        colorHex: '#38bdf8',
+        build: () => k.createCylinder({ radius: 4.2, height: 8, origin: [0, 0, -4] }),
+      },
+      {
+        partId: 'bearing-ball',
+        colorHex: '#94a3b8',
+        build: () => k.createSphere({ radius: 4.0, origin: [0, 0, 0] }),
+      },
+      {
+        partId: 'taper-pin',
+        colorHex: '#f59e0b',
+        build: () =>
+          k.createCone({ bottomRadius: 4.2, topRadius: 2.0, height: 8, origin: [0, 0, -4] }),
+      },
+      {
+        partId: 'retainer-ring',
+        colorHex: '#34d399',
+        build: () => k.createTorus({ majorRadius: 3.6, minorRadius: 1.2, origin: [0, 0, 0] }),
+      },
+    ];
+
+    const prototypes: InstancedPreviewPrototypePayload[] = [];
+    const perProto = Math.floor(totalInstances / protoSpecs.length);
+    const nx = 10;
+    const ny = 10;
+    const spacing = 14;
+    let globalIdx = 0;
+    let totalTriangles = 0;
+
+    for (let pi = 0; pi < protoSpecs.length; pi += 1) {
+      const spec = protoSpecs[pi]!;
+      const shapeId = spec.build();
+      temps.push(shapeId);
+      const mesh = k.tessellate(shapeId, {
+        linearDeflection: 0.12,
+        angularDeflection: 0.22,
+      });
+      const positions = new Float32Array(mesh.positions);
+      const normals = new Float32Array(mesh.normals);
+      const indices = new Uint32Array(mesh.indices);
+      transferables.push(positions.buffer, normals.buffer, indices.buffer);
+
+      const count = pi === protoSpecs.length - 1 ? totalInstances - globalIdx : perProto;
+      const instances: {
+        readonly instanceId: string;
+        readonly matrix3x4: AffineMatrix3x4;
+      }[] = [];
+
+      for (let i = 0; i < count; i += 1) {
+        const ix = globalIdx % nx;
+        const iy = Math.floor(globalIdx / nx) % ny;
+        const iz = Math.floor(globalIdx / (nx * ny));
+        const tx = (ix - (nx - 1) * 0.5) * spacing;
+        const ty = (iy - (ny - 1) * 0.5) * spacing;
+        const tz = (iz - 2) * spacing;
+        const angle = (ix * 0.17 + iy * 0.23) % (Math.PI * 2);
+        const c = Math.cos(angle);
+        const s = Math.sin(angle);
+        instances.push({
+          instanceId: `${spec.partId}-${String(globalIdx)}`,
+          matrix3x4: [c, -s, 0, tx, s, c, 0, ty, 0, 0, 1, tz],
+        });
+        globalIdx += 1;
+      }
+
+      totalTriangles += mesh.triangleCount * count;
+      prototypes.push({
+        partId: spec.partId,
+        mesh: {
+          positions,
+          normals,
+          indices,
+          vertexCount: mesh.vertexCount,
+          triangleCount: mesh.triangleCount,
+        },
+        defaultColorHex: spec.colorHex,
+        instances,
+      });
+    }
+
+    return {
+      payload: {
+        prototypes,
+        totalInstances: globalIdx,
+        totalTriangles,
+      },
+      transferables,
+    };
+  } finally {
+    for (const id of temps) {
+      k.releaseShape(id);
+    }
   }
 }
 
@@ -1426,6 +2294,54 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           id: request.id,
           ok: true,
           type: 'TIER1_3D_EXPORTED',
+          result: payload,
+        };
+        workerScope.postMessage(response, transferables);
+        return;
+      }
+
+      case 'VALIDATE_CLICKER_DIE_BATCH': {
+        const result = handleValidateClickerDieBatch(request.params);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'CLICKER_DIE_BATCH_VALIDATED',
+          result,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'PREVIEW_NURBS_SURFACE': {
+        const { payload, transferables } = handlePreviewNurbsSurface(request.preset);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'NURBS_SURFACE_PREVIEWED',
+          result: payload,
+        };
+        workerScope.postMessage(response, transferables);
+        return;
+      }
+
+      case 'RUN_SURFACE_ANALYSIS': {
+        const { payload, transferables } = handleRunSurfaceAnalysis(request.params);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'SURFACE_ANALYSIS_RESULT',
+          result: payload,
+        };
+        workerScope.postMessage(response, transferables);
+        return;
+      }
+
+      case 'BUILD_INSTANCED_PREVIEW': {
+        const { payload, transferables } = handleBuildInstancedPreview(request.instanceCount ?? 500);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'INSTANCED_PREVIEW_BUILT',
           result: payload,
         };
         workerScope.postMessage(response, transferables);

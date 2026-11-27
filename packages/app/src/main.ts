@@ -1,22 +1,21 @@
 import './styles.css';
-import {
-  resolveOriginPlaneFrame,
-  serializeDocument,
-  type DisplayUnit,
-  type DocumentCommand,
-  type DocumentEvaluation,
-  type EdgeDescriptor,
-  type FaceDescriptor,
-  type FeatureId,
-  type FeatureInput,
-  type PrecisionProfileId,
-  type PrimitiveKind,
-  type SketchPlaneFrame,
-  type SketchPlaneRef,
-  type SketchProfileId,
-  type StepSchema,
-  type TopologyErrorCode,
+import type {
+  DisplayUnit,
+  DocumentCommand,
+  DocumentEvaluation,
+  EdgeDescriptor,
+  FaceDescriptor,
+  FeatureId,
+  FeatureInput,
+  PrecisionProfileId,
+  PrimitiveKind,
+  SketchPlaneFrame,
+  SketchPlaneRef,
+  SketchProfileId,
+  StepSchema,
+  TopologyErrorCode,
 } from '@sjcad/kernel';
+import { resolveOriginPlaneFrame } from '@sjcad/kernel/sketch-schema';
 import { isPerfModeEnabled, recordPerfMark } from './perf-telemetry.js';
 import { createAutosaveStore } from './persistence/autosave-store.js';
 import { registerServiceWorker } from './pwa/register-sw.js';
@@ -47,6 +46,10 @@ import { RibbonBar } from './ui/ribbon.js';
 import { SketchAdvancedPopover } from './ui/sketch-advanced-popover.js';
 import { StudioDrawer, type StudioDrawerRuntimeState } from './ui/studio-drawer.js';
 import type { StudioDrawerTab } from './ui/studio-state.js';
+import {
+  SurfaceAnalysisPanel,
+  type SurfaceAnalysisRuntimeState,
+} from './ui/surface-analysis-panel.js';
 import type { StrainHeatmapChannel } from './viewport/strain-heatmap.js';
 import {
   computeDefaultBooleanDraft,
@@ -55,13 +58,19 @@ import {
   computeDefaultDatumAxisDraft,
   computeDefaultDatumPlaneDraft,
   computeDefaultDraft,
+  computeDefaultDraftFeatureDraft,
   computeDefaultExtrudeDraft,
   computeDefaultFilletDraft,
+  computeDefaultHoleDraft,
   computeDefaultLinearPatternDraft,
   computeDefaultLoftDraft,
   computeDefaultMirrorDraft,
+  computeDefaultMoveCopyBodyDraft,
   computeDefaultRevolveDraft,
+  computeDefaultRibDraft,
+  computeDefaultScaleBodyDraft,
   computeDefaultShellDraft,
+  computeDefaultSplitBodyDraft,
   computeDefaultSweepDraft,
   createDraftFromFeature,
   listSketchFeatures,
@@ -70,6 +79,7 @@ import {
   type AutosaveState,
   type ConstructFeatureKind,
   type FeatureDraft,
+  type M34cFeatureKind,
   type RibbonTab,
   type StepExportScope,
   type WorkbenchState,
@@ -145,9 +155,37 @@ let studioState: StudioDrawerRuntimeState = {
   lastDxfExport: null,
   lastClickerExport: null,
   lastTiledExport: null,
+  lastHpglExport: null,
+  lastBatchReport: null,
   last3DExport: null,
   exportError: null,
 };
+
+let surfaceAnalysisState: SurfaceAnalysisRuntimeState = {
+  open: false,
+  busy: false,
+  activeSource: 'active-body',
+  activeMode: 'draft',
+  nurbsPreview: null,
+  analysisResult: null,
+  error: null,
+  instancedPreviewActive: false,
+  instancedSummary: null,
+};
+
+function setSurfaceAnalysisState(
+  updater: (prev: SurfaceAnalysisRuntimeState) => SurfaceAnalysisRuntimeState,
+): void {
+  surfaceAnalysisState = updater(surfaceAnalysisState);
+  renderAll();
+}
+
+function toggleSurfaceAnalysisPanel(): void {
+  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
+    return;
+  }
+  setSurfaceAnalysisState((prev) => ({ ...prev, open: !prev.open }));
+}
 
 function setStudioState(
   updater: (prev: StudioDrawerRuntimeState) => StudioDrawerRuntimeState,
@@ -318,6 +356,20 @@ function toggleDraftFaceFromViewport(face: FaceDescriptor): void {
         )
       : [...draft.facesToRemove, faceDescriptorToSelector(face)];
     nextDraft = { ...draft, facesToRemove: nextFaces };
+  } else if (draft.kind === 'draft') {
+    const exists = draft.faces.some(
+      (f) =>
+        f.faceIndex === face.faceIndex ||
+        (f.topoTag !== undefined && face.topoTag.length > 0 && f.topoTag === face.topoTag),
+    );
+    const nextFaces = exists
+      ? draft.faces.filter(
+          (f) =>
+            f.faceIndex !== face.faceIndex &&
+            !(f.topoTag !== undefined && face.topoTag.length > 0 && f.topoTag === face.topoTag),
+        )
+      : [...draft.faces, faceDescriptorToSelector(face)];
+    nextDraft = { ...draft, faces: nextFaces };
   } else if (draft.kind === 'chamfer' && draft.pickingRefFace) {
     nextDraft = {
       ...draft,
@@ -447,6 +499,15 @@ function updatePreviewForDraft(
       targetFeatureId: draft.targetFeatureId,
       multiSelect: true,
       selectedFaceIndices: new Set(draft.facesToRemove.map((f) => f.faceIndex)),
+      resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+      onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+    };
+  } else if (draft.kind === 'draft' && draft.targetFeatureId.length > 0) {
+    topoConfig = {
+      kind: 'face',
+      targetFeatureId: draft.targetFeatureId,
+      multiSelect: true,
+      selectedFaceIndices: new Set(draft.faces.map((f) => f.faceIndex)),
       resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
       onToggleFace: (face) => toggleDraftFaceFromViewport(face),
     };
@@ -726,6 +787,53 @@ function openCreateConstructPropertyManager(kind: ConstructFeatureKind): void {
       break;
     case 'sweep':
       draft = computeDefaultSweepDraft(state.evaluation, state.selectedFeatureId);
+      break;
+  }
+  const sessionKey = `create-${kind}-${String(pmSessionCounter++)}`;
+  viewport?.setFaultyEdgeHighlights(null, []);
+  updatePreviewForDraft(draft, null);
+  setState((prev) => ({
+    ...prev,
+    activeTab: 'solid',
+    leftPanel: {
+      kind: 'property-manager',
+      mode: 'create',
+      sessionKey,
+      featureId: null,
+      draft,
+      error: null,
+      errorCode: null,
+    },
+  }));
+}
+
+function openCreateM34cPropertyManager(kind: M34cFeatureKind): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode !== 'inactive') {
+    return;
+  }
+  let draft: FeatureDraft;
+  switch (kind) {
+    case 'hole':
+      draft = computeDefaultHoleDraft(state.evaluation, state.selectedFeatureId, state.displayUnit);
+      break;
+    case 'draft':
+      draft = computeDefaultDraftFeatureDraft(state.evaluation, state.selectedFeatureId);
+      break;
+    case 'rib':
+      draft = computeDefaultRibDraft(state.evaluation, state.selectedFeatureId, state.displayUnit);
+      break;
+    case 'splitBody':
+      draft = computeDefaultSplitBodyDraft(state.evaluation, state.selectedFeatureId, state.displayUnit);
+      break;
+    case 'scaleBody':
+      draft = computeDefaultScaleBodyDraft(state.evaluation, state.selectedFeatureId, state.displayUnit);
+      break;
+    case 'moveCopyBody':
+      draft = computeDefaultMoveCopyBodyDraft(
+        state.evaluation,
+        state.selectedFeatureId,
+        state.displayUnit,
+      );
       break;
   }
   const sessionKey = `create-${kind}-${String(pmSessionCounter++)}`;
@@ -1060,13 +1168,31 @@ function applyEvaluation(
 
   sketchSession.setPrecisionAndUnit(evaluation.state.precisionProfile, state.displayUnit);
 
+  const workerExtras = workerClient.getLastEvaluationExtras();
+  studioState = {
+    ...studioState,
+    ...(workerExtras.evaluatedParameters !== undefined
+      ? { evaluatedParameters: workerExtras.evaluatedParameters }
+      : {}),
+    ...(workerExtras.parameterTableError !== undefined
+      ? { parameterTableError: workerExtras.parameterTableError }
+      : {}),
+    ...(workerExtras.reorderRangesByFeature !== undefined
+      ? { reorderRangesByFeature: workerExtras.reorderRangesByFeature }
+      : {}),
+  };
+
   let nextAutosaveState: AutosaveState = options.autosaveState ?? state.autosaveState;
   if (options.persist === true) {
     try {
-      const json = serializeDocument(evaluation.state);
-      // Synchronous localStorage shadow writes before setState flips status-badge/autosave-status.
-      void autosaveStore.saveSyncAndAsync(json);
-      nextAutosaveState = options.autosaveState ?? 'saved';
+      const json = workerExtras.serializedDocumentJson;
+      if (json !== undefined && json.length > 0) {
+        // Synchronous localStorage shadow writes before setState flips status-badge/autosave-status.
+        void autosaveStore.saveSyncAndAsync(json);
+        nextAutosaveState = options.autosaveState ?? 'saved';
+      } else {
+        nextAutosaveState = 'error';
+      }
     } catch {
       nextAutosaveState = 'error';
     }
@@ -1537,6 +1663,14 @@ const ribbon = new RibbonBar({
   onStartCreateCircularPattern: () => openCreateConstructPropertyManager('circularPattern'),
   onStartCreateLoft: () => openCreateConstructPropertyManager('loft'),
   onStartCreateSweep: () => openCreateConstructPropertyManager('sweep'),
+  onStartCreateHole: () => openCreateM34cPropertyManager('hole'),
+  onStartCreateDraft: () => openCreateM34cPropertyManager('draft'),
+  onStartCreateRib: () => openCreateM34cPropertyManager('rib'),
+  onStartCreateSplitBody: () => openCreateM34cPropertyManager('splitBody'),
+  onStartCreateScaleBody: () => openCreateM34cPropertyManager('scaleBody'),
+  onStartCreateMoveCopyBody: () => openCreateM34cPropertyManager('moveCopyBody'),
+  onToggleSurfaceAnalysisPanel: () => toggleSurfaceAnalysisPanel(),
+  isSurfaceAnalysisPanelOpen: () => surfaceAnalysisState.open,
   onUndo: () => handleUndoAction(),
   onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
@@ -1702,6 +1836,25 @@ const studioDrawer = new StudioDrawer({
           ...(result.format === 'dxf' ? { lastDxfExport: result } : {}),
           ...(result.format === 'clicker-die' ? { lastClickerExport: result } : {}),
           ...(result.format === 'tiled-belt' ? { lastTiledExport: result } : {}),
+          ...(result.format === 'hpgl' ? { lastHpglExport: result } : {}),
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setStudioState((prev) => ({ ...prev, busy: false, exportError: message }));
+      });
+  },
+  onValidateClickerDieBatch: (params) => {
+    if (studioState.busy) return;
+    setStudioState((prev) => ({ ...prev, busy: true, exportError: null }));
+    void workerClient
+      .validateClickerDieBatch(params)
+      .then((result) => {
+        setStudioState((prev) => ({
+          ...prev,
+          busy: false,
+          exportError: null,
+          lastBatchReport: result,
         }));
       })
       .catch((error: unknown) => {
@@ -1730,6 +1883,123 @@ const studioDrawer = new StudioDrawer({
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
         setStudioState((prev) => ({ ...prev, busy: false, exportError: message }));
+      });
+  },
+});
+
+const surfaceAnalysisPanel = new SurfaceAnalysisPanel({
+  onClose: () => {
+    setSurfaceAnalysisState((prev) => ({ ...prev, open: false }));
+  },
+  onPreviewNurbs: (preset) => {
+    if (surfaceAnalysisState.busy) return;
+    setSurfaceAnalysisState((prev) => ({
+      ...prev,
+      busy: true,
+      activeSource: preset,
+      error: null,
+    }));
+    void workerClient
+      .previewNurbsSurface(preset)
+      .then((result) => {
+        viewport?.setNurbsPreviewSurface(
+          {
+            positions: result.positions,
+            normals: result.normals,
+            indices: result.indices,
+            boundingBox: result.boundingBox,
+          },
+          true,
+        );
+        setSurfaceAnalysisState((prev) => ({
+          ...prev,
+          busy: false,
+          nurbsPreview: result,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setSurfaceAnalysisState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onRunAnalysis: (params) => {
+    if (surfaceAnalysisState.busy) return;
+    setSurfaceAnalysisState((prev) => ({
+      ...prev,
+      busy: true,
+      activeMode: params.mode,
+      error: null,
+    }));
+    void workerClient
+      .runSurfaceAnalysis(params)
+      .then((result) => {
+        viewport?.setSurfaceAnalysisOverlay(
+          {
+            mode: result.mode,
+            positions: result.positions,
+            normals: result.normals,
+            indices: result.indices,
+            colors: result.colors,
+            combQuillSegments: result.combQuillSegments,
+            combEnvelopePoints: result.combEnvelopePoints,
+            samplePoints: result.samplePoints,
+            samplePointColors: result.samplePointColors,
+            pullDirection: result.pullDirection,
+            undercutPoints: result.undercutPoints,
+            boundingBox: result.boundingBox,
+          },
+          true,
+        );
+        setSurfaceAnalysisState((prev) => ({
+          ...prev,
+          busy: false,
+          analysisResult: result,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setSurfaceAnalysisState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onClearAnalysis: () => {
+    viewport?.clearSurfaceAnalysis();
+    setSurfaceAnalysisState((prev) => ({
+      ...prev,
+      nurbsPreview: null,
+      analysisResult: null,
+      error: null,
+    }));
+  },
+  onToggleInstancedPreview: (enable) => {
+    if (!enable) {
+      viewport?.clearAssemblyScene();
+      setSurfaceAnalysisState((prev) => ({
+        ...prev,
+        instancedPreviewActive: false,
+        instancedSummary: 'Instanced preview cleared.',
+        error: null,
+      }));
+      return;
+    }
+    if (surfaceAnalysisState.busy) return;
+    setSurfaceAnalysisState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .buildInstancedPreview(500)
+      .then((result) => {
+        const stats = viewport?.setAssemblyScene(result.prototypes, true);
+        setSurfaceAnalysisState((prev) => ({
+          ...prev,
+          busy: false,
+          instancedPreviewActive: true,
+          instancedSummary: `ACTIVE: ${String(stats?.prototypeCount ?? result.prototypes.length)} OCCT prototypes · ${String(stats?.instanceCount ?? result.totalInstances)} instances · ${(stats?.totalTriangleCount ?? result.totalTriangles).toLocaleString()} tris (THREE.InstancedMesh)`,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setSurfaceAnalysisState((prev) => ({ ...prev, busy: false, error: message }));
       });
   },
 });
@@ -1928,6 +2198,7 @@ viewportStage.append(
   sketchOverlay.statusToastElement,
   sketchAdvancedPopover.element,
   studioDrawer.element,
+  surfaceAnalysisPanel.element,
 );
 
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
@@ -1942,6 +2213,7 @@ function renderAll(): void {
   ribbon.render(state);
   sketchAdvancedPopover.render(state);
   studioDrawer.render(state, studioState);
+  surfaceAnalysisPanel.render(state, surfaceAnalysisState);
   const showingPm = state.leftPanel.kind === 'property-manager';
   featureTree.element.hidden = showingPm;
   propertyManager.element.hidden = !showingPm;
@@ -1981,6 +2253,11 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Escape') {
+    if (surfaceAnalysisState.open) {
+      event.preventDefault();
+      setSurfaceAnalysisState((prev) => ({ ...prev, open: false }));
+      return;
+    }
     if (studioState.open) {
       event.preventDefault();
       closeStudioDrawer();

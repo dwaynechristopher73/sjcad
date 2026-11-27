@@ -1,29 +1,27 @@
-import {
-  formatLength,
-  fromCanonicalMm,
-  toCanonicalMm,
-  type BooleanOperationKind,
-  type BoundingBox,
-  type DisplayUnit,
-  type DocumentEvaluation,
-  type EvaluatedFeature,
-  type ExtrudeExtent,
-  type ExtrudeFeatureParams,
-  type FeatureId,
-  type FeatureInput,
-  type FeatureUpdatePatch,
-  type PrimitiveKind,
-  type RevolveAxis,
-  type RevolveFeatureParams,
-  type SketchEntityId,
-  type SketchLineEntity,
-  type SketchPointEntity,
-  type SketchProfileId,
-  type StepSchema,
-  type TopologyErrorCode,
-  type Vec2,
-  type Vec3,
+import type {
+  BooleanOperationKind,
+  BoundingBox,
+  DisplayUnit,
+  DocumentEvaluation,
+  EvaluatedFeature,
+  ExtrudeExtent,
+  ExtrudeFeatureParams,
+  FeatureId,
+  FeatureInput,
+  FeatureUpdatePatch,
+  PrimitiveKind,
+  RevolveAxis,
+  RevolveFeatureParams,
+  SketchEntityId,
+  SketchLineEntity,
+  SketchPointEntity,
+  SketchProfileId,
+  StepSchema,
+  TopologyErrorCode,
+  Vec2,
+  Vec3,
 } from '@sjcad/kernel';
+import { formatLength, fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
 import type { SketchSessionSnapshot } from '../sketch/sketch-session.js';
 import type { DisplayMode, PreviewPrimitive, WebGlStatus } from '../viewport/viewport.js';
 import type { OriginPlaneVisibility } from '../viewport/reference-geometry.js';
@@ -74,6 +72,24 @@ import {
   type SweepDraft,
   type SweepLawDraftKind,
 } from './m3-construct-drafts.js';
+import {
+  computeDefaultDraftFeatureDraft,
+  computeDefaultHoleDraft,
+  computeDefaultMoveCopyBodyDraft,
+  computeDefaultRibDraft,
+  computeDefaultScaleBodyDraft,
+  computeDefaultSplitBodyDraft,
+  createM34cDraftFromFeature,
+  validateM34cDraft,
+  type DraftFeatureDraft,
+  type HoleDraft,
+  type M34cDraft,
+  type M34cFeatureKind,
+  type MoveCopyBodyDraft,
+  type RibDraft,
+  type ScaleBodyDraft,
+  type SplitBodyDraft,
+} from './m34c-drafts.js';
 
 export {
   computeDefaultBooleanDraft,
@@ -81,20 +97,28 @@ export {
   computeDefaultCircularPatternDraft,
   computeDefaultDatumAxisDraft,
   computeDefaultDatumPlaneDraft,
+  computeDefaultDraftFeatureDraft,
   computeDefaultFilletDraft,
+  computeDefaultHoleDraft,
   computeDefaultLinearPatternDraft,
   computeDefaultLoftDraft,
   computeDefaultMirrorDraft,
+  computeDefaultMoveCopyBodyDraft,
+  computeDefaultRibDraft,
+  computeDefaultScaleBodyDraft,
   computeDefaultShellDraft,
+  computeDefaultSplitBodyDraft,
   computeDefaultSweepDraft,
   createConstructDraftFromFeature,
   createDressingDraftFromFeature,
+  createM34cDraftFromFeature,
   listActiveDatumAxes,
   listActiveDatumPlanes,
   listActiveSolidFeatures,
   listPlaneRefChoices,
   validateConstructDraft,
   validateDressingDraft,
+  validateM34cDraft,
   type AxisDirPreset,
   type BooleanDraft,
   type ChamferDraft,
@@ -107,16 +131,24 @@ export {
   type DatumAxisDraftMode,
   type DatumPlaneDraft,
   type DatumPlaneDraftMode,
+  type DraftFeatureDraft,
   type DressingDraft,
   type EvaluatedDatumAxisFeature,
   type EvaluatedDatumPlaneFeature,
   type FilletDraft,
+  type HoleDraft,
   type LinearPatternDraft,
   type LoftDraft,
   type LoftSectionDraft,
+  type M34cDraft,
+  type M34cFeatureKind,
   type MirrorDraft,
+  type MoveCopyBodyDraft,
   type PlaneRefChoice,
+  type RibDraft,
+  type ScaleBodyDraft,
   type ShellDraft,
+  type SplitBodyDraft,
   type SweepDraft,
   type SweepLawDraftKind,
 };
@@ -199,7 +231,8 @@ export type FeatureDraft =
   | ExtrudeDraft
   | RevolveDraft
   | DressingDraft
-  | ConstructDraft;
+  | ConstructDraft
+  | M34cDraft;
 
 export type LeftPanelMode =
   | { readonly kind: 'tree' }
@@ -515,6 +548,16 @@ export function validateDraft(
     draft.kind === 'sweep'
   ) {
     return validateConstructDraft(draft, evaluation, displayUnit, editingFeatureId);
+  }
+  if (
+    draft.kind === 'hole' ||
+    draft.kind === 'draft' ||
+    draft.kind === 'rib' ||
+    draft.kind === 'splitBody' ||
+    draft.kind === 'scaleBody' ||
+    draft.kind === 'moveCopyBody'
+  ) {
+    return validateM34cDraft(draft, displayUnit);
   }
 
   const trimmedName = draft.name.trim();
@@ -938,6 +981,13 @@ export function createDraftFromFeature(
     case 'loft':
     case 'sweep':
       return createConstructDraftFromFeature(feature, displayUnit);
+    case 'hole':
+    case 'draft':
+    case 'rib':
+    case 'splitBody':
+    case 'scaleBody':
+    case 'moveCopyBody':
+      return createM34cDraftFromFeature(feature, displayUnit);
     case 'sketch':
       return null;
     default:
@@ -1033,6 +1083,22 @@ export function formatFeatureSummary(
       return `${String(feature.params.sections.length)} sections${feature.params.ruled === true ? ' (ruled)' : ''}`;
     case 'sweep':
       return `${feature.params.mode ?? 'fixed'} · ${feature.params.spine.kind}`;
+    case 'hole': {
+      const thr = feature.params.threadSpec?.designation;
+      return `${feature.params.holeKind} Ø${formatLength(feature.params.diameter, unit)}${thr !== undefined ? ` ${thr}` : ''}`;
+    }
+    case 'draft': {
+      const deg = ((feature.params.angleRad * 180) / Math.PI).toFixed(1);
+      return `${deg}° (${String(feature.params.faces.length)} face${feature.params.faces.length === 1 ? '' : 's'})`;
+    }
+    case 'rib':
+      return `${formatLength(feature.params.thickness, unit)} ${feature.params.directionMode}`;
+    case 'splitBody':
+      return `keep ${feature.params.keepSides ?? 'both'}`;
+    case 'scaleBody':
+      return `${String(feature.params.factor)}× uniform`;
+    case 'moveCopyBody':
+      return feature.params.copy ? 'copy body' : 'move body';
     default:
       return (feature as { readonly kind: string }).kind;
   }
