@@ -1317,10 +1317,11 @@ async function main() {
             if (
               !sweep36.passed ||
               sweep36.totalInterferenceSteps > 0 ||
-              hg3.staticInterference.clashCount > 0
+              typeof hg3.staticInterference.interferenceCount !== 'number' ||
+              hg3.staticInterference.interferenceCount > 0
             ) {
               throw new Error(
-                `HG-3 4x36 desktop sweep detected interference (static=${hg3.staticInterference.clashCount}, interferenceSteps=${sweep36.totalInterferenceSteps}, maxOverlap=${sweep36.maxOverlapVolumeMm3} mm^3)`,
+                `HG-3 4x36 desktop sweep detected interference (static=${String(hg3.staticInterference.interferenceCount)}, interferenceSteps=${sweep36.totalInterferenceSteps}, maxOverlap=${sweep36.maxOverlapVolumeMm3} mm^3)`,
               );
             }
             if (calReport !== null && (!calReport.passedA08 || calReport.maxLiftErrorMm > 1e-6)) {
