@@ -155,6 +155,32 @@ import {
   type WatchToothProfileMode,
 } from '@sjcad/horology';
 import {
+  assembleCamProgram,
+  backPlotAndVerifyPostOutput,
+  CamValidationError,
+  computeArcMoveGeometry,
+  computeMaterialFeedsAndSpeeds,
+  createHybridSurfaceModelFromBRep,
+  createZMapSimulator,
+  DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
+  DEFAULT_CNC_ENVELOPE_MM,
+  DEFAULT_MATERIAL_PRESETS,
+  DEFAULT_WCS_G54,
+  generate2DAdaptiveToolpath,
+  generate2DContourToolpath,
+  generate3DParallelToolpath,
+  generate5AxisSwarfToolpath,
+  generateTiltedWorkplane3Plus2Operation,
+  HolderCollisionDetector,
+  postProcessCamProgram,
+  TriDexelSimulator,
+  type CamFixtureKeepOutBox,
+  type CamOperationResult,
+  type CamProgram,
+  type CamSetupSpec,
+  type CamToolDefinition,
+} from '@sjcad/cam';
+import {
   createHorologyViewportTessellationResolver,
   HOROLOGY_FINE_DEFLECTION_MM,
   resolveHorologyViewportLinearDeflection,
@@ -173,6 +199,14 @@ import type {
   AssemblyScenePayload,
   AssemblyStepExportPayload,
   AssemblyTreeNodePayload,
+  CamGenerateRequestParams,
+  CamGenerateResultPayload,
+  CamPostRequestParams,
+  CamPostResultPayload,
+  CamSimRequestParams,
+  CamSimResultPayload,
+  CamStockPreviewPayload,
+  CamToolpathOverlayPayload,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
   HlrPackageExportFormat,
@@ -426,7 +460,12 @@ function buildWorkerEvaluatedParameters(evaluation: DocumentEvaluation): {
     });
     return { rows, tableError: null };
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message =
+      error instanceof CamValidationError
+        ? `[${error.code}] ${error.message}`
+        : error instanceof Error
+          ? error.message
+          : String(error);
     return {
       rows: specs.map((spec) => ({
         name: spec.name,
@@ -510,7 +549,12 @@ function handleSketchSolvePreview(
     };
     workerScope.postMessage(response);
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message =
+      error instanceof CamValidationError
+        ? `[${error.code}] ${error.message}`
+        : error instanceof Error
+          ? error.message
+          : String(error);
     const response: WorkerResponse = {
       id: request.id,
       ok: false,
@@ -4678,6 +4722,504 @@ function handleExportHg2Handoff(schema: StepSchema = 'AP242'): Hg2HandoffExportP
   };
 }
 
+interface ActiveCamSession {
+  readonly program: CamProgram;
+  readonly targetSurfaceFn: (xMm: number, yMm: number) => number;
+  readonly stockBoundsMm: BoundingBox;
+}
+
+let activeCamSession: ActiveCamSession | null = null;
+const disposeActiveCam = (): void => {
+  activeCamSession = null;
+};
+
+function buildRoundedRectContour2D(x0: number, y0: number, x1: number, y1: number, r: number): Contour2D {
+  const hp = Math.PI * 0.5;
+  return {
+    id: 'cam-part-contour',
+    role: 'outer',
+    closed: true,
+    nestingDepth: 0,
+    curves: [
+      { kind: 'line', start: [x0 + r, y0], end: [x1 - r, y0] },
+      { kind: 'arc', center: [x1 - r, y0 + r], radius: r, startAngle: -hp, sweepAngle: hp },
+      { kind: 'line', start: [x1, y0 + r], end: [x1, y1 - r] },
+      { kind: 'arc', center: [x1 - r, y1 - r], radius: r, startAngle: 0, sweepAngle: hp },
+      { kind: 'line', start: [x1 - r, y1], end: [x0 + r, y1] },
+      { kind: 'arc', center: [x0 + r, y1 - r], radius: r, startAngle: hp, sweepAngle: hp },
+      { kind: 'line', start: [x0, y1 - r], end: [x0, y0 + r] },
+      { kind: 'arc', center: [x0 + r, y0 + r], radius: r, startAngle: Math.PI, sweepAngle: hp },
+    ],
+  };
+}
+
+function isInsideRoundedRect(
+  x: number,
+  y: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  r: number,
+): boolean {
+  const m = 0.05;
+  const ax0 = x0 + m;
+  const ay0 = y0 + m;
+  const ax1 = x1 - m;
+  const ay1 = y1 - m;
+  if (x < ax0 || x > ax1 || y < ay0 || y > ay1) return false;
+  const cr = Math.max(0, r - m);
+  return Math.hypot(x - Math.max(ax0 + cr, Math.min(ax1 - cr, x)), y - Math.max(ay0 + cr, Math.min(ay1 - cr, y))) <= cr;
+}
+
+interface CamWpFrame {
+  readonly originMm: Vec3;
+  readonly xAxis: Vec3;
+  readonly yAxis: Vec3;
+  readonly zAxis: Vec3;
+}
+
+const camWpPt = (p: Vec3, wp: CamWpFrame | null): Vec3 =>
+  wp === null
+    ? p
+    : [
+        wp.originMm[0] + p[0] * wp.xAxis[0] + p[1] * wp.yAxis[0] + p[2] * wp.zAxis[0],
+        wp.originMm[1] + p[0] * wp.xAxis[1] + p[1] * wp.yAxis[1] + p[2] * wp.zAxis[1],
+        wp.originMm[2] + p[0] * wp.xAxis[2] + p[1] * wp.yAxis[2] + p[2] * wp.zAxis[2],
+      ];
+
+const camWpAx = (a: Vec3 | undefined, wp: CamWpFrame | null): Vec3 => {
+  const l: Vec3 = a ?? [0, 0, 1];
+  return wp === null
+    ? l
+    : [
+        l[0] * wp.xAxis[0] + l[1] * wp.yAxis[0] + l[2] * wp.zAxis[0],
+        l[0] * wp.xAxis[1] + l[1] * wp.yAxis[1] + l[2] * wp.zAxis[1],
+        l[0] * wp.xAxis[2] + l[1] * wp.yAxis[2] + l[2] * wp.zAxis[2],
+      ];
+};
+
+function buildCamToolpathOverlay(program: CamProgram): CamToolpathOverlayPayload {
+  const rapids: number[] = [];
+  const cuts: number[] = [];
+  const quills: number[] = [];
+  const bMin: [number, number, number] = [...program.setup.stock.boundingBoxMm.min];
+  const bMax: [number, number, number] = [...program.setup.stock.boundingBoxMm.max];
+  const grow = (p: Vec3): void => {
+    for (let i = 0; i < 3; i += 1) {
+      if (p[i]! < bMin[i]!) bMin[i] = p[i]!;
+      if (p[i]! > bMax[i]!) bMax[i] = p[i]!;
+    }
+  };
+
+  for (const op of program.operations) {
+    let posLocal: Vec3 | null = null;
+    let posWcs: Vec3 | null = null;
+    let wp: CamWpFrame | null = null;
+    const isMulti = op.axisTier === '4-axis-indexed' || op.axisTier === '5-axis-simultaneous';
+    const stride = Math.max(1, Math.floor(op.linearMoveCount / 48));
+    let lin = 0;
+
+    for (const m of op.moves) {
+      if (m.kind === 'workplane') {
+        wp = m.mode === 'activate' ? m : null;
+        posLocal = null;
+      } else if (m.kind === 'rapid' || m.kind === 'linear') {
+        const tgt = camWpPt(m.target, wp);
+        grow(tgt);
+        if (posWcs !== null) (m.kind === 'rapid' ? rapids : cuts).push(...posWcs, ...tgt);
+        if (m.kind === 'linear') {
+          const ax = camWpAx(m.toolAxis, wp);
+          if ((isMulti || Math.abs(ax[0]) > 1e-4 || Math.abs(ax[1]) > 1e-4) && lin % stride === 0) {
+            const top: Vec3 = [tgt[0] + ax[0] * 8, tgt[1] + ax[1] * 8, tgt[2] + ax[2] * 8];
+            grow(top);
+            quills.push(...tgt, ...top);
+          }
+          lin += 1;
+        }
+        posLocal = m.target;
+        posWcs = tgt;
+      } else if ((m.kind === 'arc-cw' || m.kind === 'arc-ccw') && posLocal !== null) {
+        const g = computeArcMoveGeometry(posLocal, m);
+        let prevWcs: Vec3 = posWcs ?? camWpPt(posLocal, wp);
+        for (let s = 1; s <= 16; s += 1) {
+          const t = s / 16;
+          const a = g.startAngleRad + g.sweepAngleRad * t;
+          const ca = g.radiusMm * Math.cos(a);
+          const sa = g.radiusMm * Math.sin(a);
+          const lp: Vec3 =
+            m.plane === 'XY'
+              ? [g.center[0] + ca, g.center[1] + sa, posLocal[2] + (m.target[2] - posLocal[2]) * t]
+              : m.plane === 'XZ'
+                ? [g.center[0] + ca, posLocal[1] + (m.target[1] - posLocal[1]) * t, g.center[2] + sa]
+                : [posLocal[0] + (m.target[0] - posLocal[0]) * t, g.center[1] + ca, g.center[2] + sa];
+          const cur = camWpPt(lp, wp);
+          grow(cur);
+          cuts.push(...prevWcs, ...cur);
+          prevWcs = cur;
+        }
+        posLocal = m.target;
+        posWcs = prevWcs;
+      }
+    }
+  }
+  return {
+    rapidSegments: new Float32Array(rapids),
+    cutSegments: new Float32Array(cuts),
+    axisTickSegments: new Float32Array(quills),
+    boundingBox: { min: bMin, max: bMax },
+  };
+}
+
+const CAM_ER20 = [{ heightMm: 22, diameterMm: 34 }, { heightMm: 30, diameterMm: 46 }] as const;
+const CAM_TOOLS: readonly (readonly [string, string, 'flat-endmill' | 'ball-endmill', number, number, number, number, number, number, number, string, number, number, number, 'mist' | 'flood'])[] = [
+  ['endmill-flat-3mm', '3.0 mm 3F Flat Carbide Endmill', 'flat-endmill', 1, 3, 0, 10, 3, 6, 20, 'ZrN', 10000, 900, 250, 'mist'],
+  ['endmill-flat-6mm', '6.0 mm 3F Flat Carbide Endmill', 'flat-endmill', 2, 6, 0, 18, 3, 6, 28, 'ZrN', 9500, 1140, 300, 'flood'],
+  ['endmill-flat-10mm', '10.0 mm 4F Flat Carbide Endmill (AlTiN)', 'flat-endmill', 3, 10, 0, 25, 4, 10, 36, 'AlTiN', 6400, 1020, 260, 'flood'],
+  ['endmill-ball-3mm', '3.0 mm 2F Ball Carbide Endmill', 'ball-endmill', 5, 3, 1.5, 10, 2, 6, 22, 'AlTiN', 10000, 700, 200, 'flood'],
+  ['endmill-ball-6mm', '6.0 mm 3F Ball Carbide Endmill', 'ball-endmill', 6, 6, 3, 18, 3, 6, 28, 'AlTiN', 9500, 1050, 260, 'flood'],
+];
+function resolveUiCamTool(id: string): CamToolDefinition {
+  const r = CAM_TOOLS.find((t) => t[0] === id) ?? CAM_TOOLS[1]!;
+  return {
+    id: r[0], name: r[1], kind: r[2], toolNumber: r[3], lengthOffsetRegister: r[3], diameterOffsetRegister: r[3],
+    diameterMm: r[4], cornerRadiusMm: r[5], fluteLengthMm: r[6], fluteCount: r[7], shankDiameterMm: r[8],
+    overallStickoutMm: r[9], holderProfile: CAM_ER20, coating: r[10], defaultSpindleRpm: r[11],
+    defaultFeedRateMmPerMin: r[12], defaultPlungeFeedMmPerMin: r[13], defaultCoolant: r[14], sourceTag: 'reference-default',
+  };
+}
+
+function handleGenerateCamToolpath(
+  params: CamGenerateRequestParams,
+): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[] } {
+  if (kernel === null) throw new Error('CAD kernel has not been initialized.');
+  const k = kernel;
+  if (!Number.isFinite(params.stepdownMm) || params.stepdownMm <= 0 || !Number.isFinite(params.stepoverMm) || params.stepoverMm <= 0 || !Number.isFinite(params.targetEngagementDeg) || params.targetEngagementDeg < 5) {
+    throw new RangeError('CAM stepdown, stepover (> 0) and engagement (>= 5 deg) must be valid.');
+  }
+
+  const tool: CamToolDefinition = resolveUiCamTool(params.toolId);
+  const matPreset = DEFAULT_MATERIAL_PRESETS[params.materialId];
+  const feeds = computeMaterialFeedsAndSpeeds(tool, params.materialId);
+  const b = session?.evaluate().boundingBox ?? null;
+  const x0 = b !== null ? b.min[0] : 0;
+  const y0 = b !== null ? b.min[1] : 0;
+  const z0 = b !== null ? b.min[2] : 0;
+  const x1 = b !== null ? Math.max(b.max[0], x0 + 24) : 40;
+  const y1 = b !== null ? Math.max(b.max[1], y0 + 24) : 30;
+  const z1 = b !== null ? Math.max(b.max[2], z0 + 10) : 20;
+  const pad = params.strategy === '2d-contour' ? tool.diameterMm + 4 : 2;
+  const stockBoundsMm: BoundingBox = { min: [x0 - pad, y0 - pad, z0], max: [x1 + pad, y1 + pad, z1] };
+  const clearanceZMm = z1 + 12;
+  const retractZMm = z1 + 4;
+  const is5x = params.strategy === '3plus2-positional' || params.strategy === '5-axis-swarf';
+
+  const setup: CamSetupSpec = {
+    id: `setup-${params.wcsOffset.toLowerCase()}`,
+    name: `${params.strategy} (${params.wcsOffset})`,
+    stock: { kind: 'box', boundingBoxMm: stockBoundsMm, materialId: params.materialId, sourceTag: 'reference-default' },
+    wcs: { ...DEFAULT_WCS_G54, gCodeOffset: params.wcsOffset },
+    clearanceZMm,
+    retractZMm,
+    machineEnvelope: DEFAULT_CNC_ENVELOPE_MM,
+    ...(is5x ? { kinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS } : {}),
+  };
+
+  let op: CamOperationResult;
+  let targetSurfaceFn: (xMm: number, yMm: number) => number = () => z0;
+  const commonFeeds = {
+    spindleRpm: feeds.spindleRpm,
+    feedRateMmPerMin: feeds.feedRateMmPerMin,
+    plungeFeedMmPerMin: feeds.plungeFeedMmPerMin,
+  };
+
+  if (params.strategy === '2d-contour') {
+    const r = Math.min(5, (x1 - x0) * 0.2, (y1 - y0) * 0.2);
+    const botZ = Math.max(z0, z1 - Math.min(10, (z1 - z0) * 0.5));
+    op = generate2DContourToolpath({
+      operationId: 'op-2d-contour',
+      name: '2D Contour',
+      tool,
+      contour: buildRoundedRectContour2D(x0, y0, x1, y1, r),
+      side: 'outside',
+      climbMilling: true,
+      topZMm: z1,
+      bottomZMm: botZ,
+      stepdownMm: params.stepdownMm,
+      clearanceZMm,
+      retractZMm,
+      leadInRadiusMm: 2,
+      leadOutRadiusMm: 2,
+      ...commonFeeds,
+    });
+    targetSurfaceFn = (x, y) => (isInsideRoundedRect(x, y, x0, y0, x1, y1, r) ? z1 : botZ);
+  } else if (params.strategy === '2d-adaptive') {
+    const px0 = x0 + 3;
+    const py0 = y0 + 3;
+    const px1 = Math.max(px0 + tool.diameterMm * 2.6, x1 - 3);
+    const py1 = Math.max(py0 + tool.diameterMm * 2.2, y1 - 3);
+    const botZ = Math.max(z0 + 2, z1 - Math.min(6, (z1 - z0) * 0.4));
+    op = generate2DAdaptiveToolpath({
+      operationId: 'op-2d-adaptive',
+      name: '2D Adaptive',
+      tool,
+      outerBoundary: [[px0, py0], [px1, py0], [px1, py1], [px0, py1]],
+      topZMm: z1,
+      bottomZMm: botZ,
+      stepdownMm: params.stepdownMm,
+      targetEngagementDeg: params.targetEngagementDeg,
+      clearanceZMm,
+      retractZMm,
+      ...commonFeeds,
+    });
+    targetSurfaceFn = (x, y) => (x >= px0 + 0.05 && x <= px1 - 0.05 && y >= py0 + 0.05 && y <= py1 - 0.05 ? botZ : z1);
+  } else if (params.strategy === '3d-parallel') {
+    let tid: ShapeId | null = null;
+    try {
+      tid = k.createBox({ width: x1 - x0, depth: y1 - y0, height: z1 - z0, origin: [x0, y0, z0] });
+      op = generate3DParallelToolpath(createHybridSurfaceModelFromBRep(k, tid, { linearDeflectionMm: 0.2 }), {
+        operationId: 'op-3d-parallel',
+        name: '3D Parallel',
+        tool,
+        stepoverMm: Math.max(1.5, params.stepoverMm),
+        toleranceMm: 0.05,
+        clearanceZMm,
+        retractZMm,
+        zigzag: true,
+        ...commonFeeds,
+      });
+      targetSurfaceFn = (x, y) => (x >= x0 + 0.05 && x <= x1 - 0.05 && y >= y0 + 0.05 && y <= y1 - 0.05 ? z1 : z0);
+    } finally {
+      if (tid !== null) k.releaseShape(tid);
+    }
+  } else if (params.strategy === '3plus2-positional') {
+    const t = (20 * Math.PI) / 180;
+    const localOp = generate2DContourToolpath({
+      operationId: 'op-3plus2-local',
+      tool,
+      contour: buildRoundedRectContour2D(-10, -8, 10, 8, 3),
+      side: 'outside',
+      climbMilling: true,
+      topZMm: 0,
+      bottomZMm: -Math.min(4, params.stepdownMm),
+      stepdownMm: params.stepdownMm,
+      clearanceZMm: 12,
+      retractZMm: 4,
+      ...commonFeeds,
+    });
+    op = generateTiltedWorkplane3Plus2Operation({
+      operationId: 'op-3plus2',
+      name: '3+2 Workplane',
+      tool,
+      setup,
+      kinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
+      workplaneFrame: {
+        originMm: [0.5 * (x0 + x1), 0.5 * (y0 + y1), z1],
+        xAxis: [1, 0, 0],
+        yAxis: [0, Math.cos(t), Math.sin(t)],
+        zAxis: [0, -Math.sin(t), Math.cos(t)],
+      },
+      localMoves: localOp.moves,
+    });
+  } else {
+    const cx = 0.5 * (x0 + x1);
+    const cy = 0.5 * (y0 + y1);
+    const rBot = Math.min(16, (x1 - x0) * 0.4);
+    const temps: ShapeId[] = [];
+    try {
+      const raw = k.createCone({ bottomRadius: rBot, topRadius: Math.max(4, rBot * 0.68), height: Math.max(12, z1 - z0), origin: [cx, cy, z0] });
+      temps.push(raw);
+      const tilted = k.rotateShape(raw, [cx, cy, z0], [0, 1, 0], (12 * Math.PI) / 180);
+      temps.push(tilted);
+      let faceIdx = 0;
+      const nFaces = k.getFaceDescriptors(tilted).length;
+      for (let i = 0; i < nFaces; i += 1) {
+        if (k.getFaceSurfaceData(tilted, i).kind === 'cone') { faceIdx = i; break; }
+      }
+      op = generate5AxisSwarfToolpath(k, tilted, [faceIdx], {
+        operationId: 'op-5axis-swarf',
+        name: '5-Axis Swarf',
+        tool,
+        setup,
+        kinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
+        rulingCount: 48,
+        maxAxisStepDeg: 1.0,
+        feedRateMmPerMin: feeds.feedRateMmPerMin,
+        tcpcEnabled: true,
+      });
+    } finally {
+      while (temps.length > 0) k.releaseShape(temps.pop()!);
+    }
+  }
+
+  const program = assembleCamProgram(`cam-${params.strategy}`, `SJ Cad ${params.strategy}`, setup, [op]);
+  activeCamSession = { program, targetSurfaceFn, stockBoundsMm };
+  const overlay = buildCamToolpathOverlay(program);
+  return {
+    payload: {
+      programId: program.id,
+      strategy: params.strategy,
+      axisTier: op.axisTier,
+      toolId: tool.id,
+      toolName: tool.name,
+      materialId: params.materialId,
+      materialName: matPreset.name,
+      wcsOffset: params.wcsOffset,
+      spindleRpm: feeds.spindleRpm,
+      feedRateMmPerMin: feeds.feedRateMmPerMin,
+      moveCount: op.moves.length,
+      linearMoveCount: program.linearMoveCount,
+      analyticArcCount: program.analyticArcCount,
+      totalCutLengthMm: program.totalCutLengthMm,
+      rapidLengthMm: program.rapidLengthMm,
+      estimatedTimeSec: program.estimatedTimeSec,
+      maxEngagementAngleDeg: program.maxEngagementAngleDeg,
+      maxAxisStepDeg: op.maxAxisStepDeg ?? 0,
+      sourceTag: 'reference-default',
+      warnings: [],
+      overlay,
+    },
+    transferables: [overlay.rapidSegments.buffer, overlay.cutSegments.buffer, overlay.axisTickSegments.buffer],
+  };
+}
+
+function handleRunCamSimulation(
+  params: CamSimRequestParams,
+): { readonly payload: CamSimResultPayload; readonly transferables: Transferable[] } {
+  if (activeCamSession === null) throw new Error('Generate a CAM toolpath first.');
+  if (!Number.isFinite(params.requestedPitchMm) || params.requestedPitchMm <= 0) {
+    throw new RangeError('Simulation pitch must be > 0 mm.');
+  }
+  const { program, targetSurfaceFn, stockBoundsMm } = activeCamSession;
+  const keepOutBoxes: CamFixtureKeepOutBox[] = [];
+  if (params.seedFixtureCollision) {
+    let mid: Vec3 = [0.5 * (stockBoundsMm.min[0] + stockBoundsMm.max[0]), 0.5 * (stockBoundsMm.min[1] + stockBoundsMm.max[1]), stockBoundsMm.max[2]];
+    outer: for (const op of program.operations) {
+      let wp: CamWpFrame | null = null;
+      for (const m of op.moves) {
+        if (m.kind === 'workplane') wp = m.mode === 'activate' ? m : null;
+        else if (m.kind === 'linear' && m.role === 'cut') { mid = camWpPt(m.target, wp); break outer; }
+      }
+    }
+    keepOutBoxes.push({
+      id: 'fixture-clamp-1',
+      label: 'Seeded Vise Clamp',
+      boundsMm: { min: [mid[0] - 6, mid[1] - 6, mid[2]], max: [mid[0] + 6, mid[1] + 6, mid[2] + 18] },
+    });
+  }
+
+  let effectivePitchMm = params.requestedPitchMm;
+  let memoryBytes = 0;
+  let wasAutoClamped = false;
+  let gougeCount = 0;
+  let maxGougeDepthMm = 0;
+  let stockPreview: CamStockPreviewPayload | null = null;
+  let triDexelRef: TriDexelSimulator | undefined;
+
+  if (params.engine === 'zmap') {
+    const sim = createZMapSimulator({ stockBoundsMm, requestedPitchMm: params.requestedPitchMm });
+    sim.simulateProgram(program);
+    const g = sim.verifyGouges(targetSurfaceFn, 0.05);
+    gougeCount = g.gougeCount;
+    maxGougeDepthMm = g.maxGougeDepthMm;
+    effectivePitchMm = Math.max(sim.pitchXMm, sim.pitchYMm);
+    memoryBytes = sim.memoryBytes;
+    wasAutoClamped = sim.wasAutoClamped;
+    if (params.includeStockPreview) {
+      const mesh = sim.buildPreviewMesh(128);
+      stockPreview = {
+        positions: mesh.positions,
+        normals: mesh.normals,
+        indices: mesh.indices,
+        triangleCount: mesh.triangleCount,
+        memoryBytes: mesh.positions.byteLength + mesh.normals.byteLength + mesh.indices.byteLength,
+      };
+    }
+  } else {
+    const sim = new TriDexelSimulator({ stockBoundsMm, requestedPitchMm: params.requestedPitchMm });
+    for (const op of program.operations) sim.simulateMoves(op.moves, op.tool);
+    triDexelRef = sim;
+    effectivePitchMm = sim.spec.pitchMm;
+    memoryBytes = sim.getMemoryBytes();
+    wasAutoClamped = sim.spec.wasAutoClamped;
+    if (params.includeStockPreview) {
+      const mesh = sim.buildPreviewMesh(96);
+      stockPreview = {
+        positions: mesh.positions,
+        normals: mesh.normals,
+        indices: mesh.indices,
+        triangleCount: mesh.triangleCount,
+        memoryBytes: mesh.memoryBytes,
+      };
+    }
+  }
+
+  const detector = new HolderCollisionDetector({
+    keepOutBoxes,
+    ...(triDexelRef !== undefined ? { triDexel: triDexelRef } : {}),
+  });
+  let collisionCount = 0;
+  let maxPenetrationMm = 0;
+  let checkedSampleCount = 0;
+  const collPts: number[] = [];
+  for (const op of program.operations) {
+    const rep = detector.checkMoves(op.moves, op.tool, 2.0);
+    collisionCount += rep.collisionCount;
+    checkedSampleCount += rep.checkedSampleCount;
+    if (rep.maxPenetrationMm > maxPenetrationMm) maxPenetrationMm = rep.maxPenetrationMm;
+    for (let i = 0; i < rep.events.length && collPts.length < 300; i += 1) {
+      collPts.push(...rep.events[i]!.tipPositionMm);
+    }
+  }
+  const collisionPoints = new Float32Array(collPts);
+  const transferables: Transferable[] = [collisionPoints.buffer];
+  if (stockPreview !== null) {
+    transferables.push(stockPreview.positions.buffer, stockPreview.normals.buffer, stockPreview.indices.buffer);
+  }
+  return {
+    payload: {
+      engine: params.engine,
+      effectivePitchMm,
+      memoryBytes,
+      wasAutoClamped,
+      gougeCount,
+      maxGougeDepthMm,
+      collisionCount,
+      maxPenetrationMm,
+      checkedSampleCount,
+      collisionSummary: collisionCount === 0 ? '0 hits' : `${String(collisionCount)} hit(s), max ${maxPenetrationMm.toFixed(2)} mm`,
+      collisionPoints,
+      stockPreview,
+    },
+    transferables,
+  };
+}
+
+function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResultPayload {
+  if (activeCamSession === null) throw new Error('Generate a CAM toolpath first.');
+  const { program } = activeCamSession;
+  const opts = {
+    dialect: params.dialect,
+    outputUnits: params.outputUnits ?? 'mm',
+    programNumber: params.programNumber ?? 1001,
+    ...(params.safeRetractMode !== undefined ? { safeRetractMode: params.safeRetractMode } : {}),
+  } as const;
+  const output = postProcessCamProgram(program, opts);
+  return {
+    dialect: output.dialect,
+    displayName: output.displayName,
+    fileExtension: output.fileExtension,
+    filename: `sjcad-${program.id}-${output.dialect}${output.fileExtension}`,
+    code: output.code,
+    lineCount: output.lineCount,
+    bytes: output.bytes,
+    sourceTag: output.sourceTag,
+    or08OwnerNote: output.or08OwnerNote,
+    warnings: output.warnings,
+    backPlot: backPlotAndVerifyPostOutput(program, output, opts),
+  };
+}
+
 async function handleRequest(request: WorkerRequest): Promise<void> {
   try {
     switch (request.type) {
@@ -4685,6 +5227,7 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         disposeActiveAssembly();
         disposeActiveSheetMetal();
         disposeActiveHorologyPreview();
+        disposeActiveCam();
         if (session !== null) {
           session.dispose(false);
           session = null;
@@ -4856,338 +5399,159 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
 
-      case 'BUILD_LEATHER_PATTERN': {
-        const result = handleBuildLeatherPattern(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'LEATHER_PATTERN_BUILT',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'BUILD_LEATHER_PATTERN':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'LEATHER_PATTERN_BUILT', result: handleBuildLeatherPattern(request.params) });
         return;
-      }
 
-      case 'RUN_LEATHER_NESTING': {
-        const result = handleRunLeatherNesting(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'LEATHER_NESTING_RESULT',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'RUN_LEATHER_NESTING':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'LEATHER_NESTING_RESULT', result: handleRunLeatherNesting(request.params) });
         return;
-      }
 
-      case 'EXPORT_TIER1_2D': {
-        const result = handleExportTier12D(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'TIER1_2D_EXPORTED',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'EXPORT_TIER1_2D':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'TIER1_2D_EXPORTED', result: handleExportTier12D(request.params) });
         return;
-      }
 
       case 'EXPORT_TIER1_3D': {
         const { payload, transferables } = handleExportTier13D(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'TIER1_3D_EXPORTED',
-          result: payload,
-        };
-        workerScope.postMessage(response, transferables);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'TIER1_3D_EXPORTED', result: payload }, transferables);
         return;
       }
 
-      case 'VALIDATE_CLICKER_DIE_BATCH': {
-        const result = handleValidateClickerDieBatch(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'CLICKER_DIE_BATCH_VALIDATED',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'VALIDATE_CLICKER_DIE_BATCH':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'CLICKER_DIE_BATCH_VALIDATED', result: handleValidateClickerDieBatch(request.params) });
         return;
-      }
 
       case 'PREVIEW_NURBS_SURFACE': {
         const { payload, transferables } = handlePreviewNurbsSurface(request.preset);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'NURBS_SURFACE_PREVIEWED',
-          result: payload,
-        };
-        workerScope.postMessage(response, transferables);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'NURBS_SURFACE_PREVIEWED', result: payload }, transferables);
         return;
       }
 
       case 'RUN_SURFACE_ANALYSIS': {
         const { payload, transferables } = handleRunSurfaceAnalysis(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'SURFACE_ANALYSIS_RESULT',
-          result: payload,
-        };
-        workerScope.postMessage(response, transferables);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'SURFACE_ANALYSIS_RESULT', result: payload }, transferables);
         return;
       }
 
       case 'BUILD_INSTANCED_PREVIEW': {
         const { payload, transferables } = handleBuildInstancedPreview(request.instanceCount ?? 500);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'INSTANCED_PREVIEW_BUILT',
-          result: payload,
-        };
-        workerScope.postMessage(response, transferables);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'INSTANCED_PREVIEW_BUILT', result: payload }, transferables);
         return;
       }
 
       case 'LOAD_ASSEMBLY_PRESET': {
-        const { payload, transferables } = handleLoadAssemblyPreset(
-          request.presetId ?? 'voron-3level-mini',
-        );
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'ASSEMBLY_UPDATED',
-          result: payload,
-        };
-        workerScope.postMessage(response, transferables);
+        const { payload, transferables } = handleLoadAssemblyPreset(request.presetId ?? 'voron-3level-mini');
+        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_UPDATED', result: payload }, transferables);
         return;
       }
 
       case 'UPDATE_ASSEMBLY_INSTANCE': {
-        const { payload, transferables } = handleUpdateAssemblyInstance(
-          request.parentAssemblyId,
-          request.instanceId,
-          request.visible,
-          request.suppressed,
-        );
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'ASSEMBLY_UPDATED',
-          result: payload,
-        };
-        workerScope.postMessage(response, transferables);
+        const { payload, transferables } = handleUpdateAssemblyInstance(request.parentAssemblyId, request.instanceId, request.visible, request.suppressed);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_UPDATED', result: payload }, transferables);
         return;
       }
 
-      case 'EXPORT_ASSEMBLY_STEP': {
-        const result = handleExportAssemblyStep(request.schema ?? 'AP242');
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'ASSEMBLY_STEP_EXPORTED',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'EXPORT_ASSEMBLY_STEP':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_STEP_EXPORTED', result: handleExportAssemblyStep(request.schema ?? 'AP242') });
         return;
-      }
 
-      case 'CLEAR_ASSEMBLY': {
+      case 'CLEAR_ASSEMBLY':
         disposeActiveAssembly();
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'ASSEMBLY_CLEARED',
-        };
-        workerScope.postMessage(response);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_CLEARED' });
         return;
-      }
 
       case 'SOLVE_ASSEMBLY_MATES': {
-        const { result, scene, transferables } = handleSolveAssemblyMates(
-          request.mates,
-          request.applySolvedPoses,
-        );
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'ASSEMBLY_MATES_SOLVED',
-          result,
-          scene,
-        };
-        workerScope.postMessage(response, transferables);
+        const { result, scene, transferables } = handleSolveAssemblyMates(request.mates, request.applySolvedPoses);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_MATES_SOLVED', result, scene }, transferables);
         return;
       }
 
-      case 'RUN_ASSEMBLY_INTERFERENCE': {
-        const result = handleRunAssemblyInterference(
-          request.clearanceLimitMm,
-          request.includeClearPairs,
-          request.seedDemoClash,
-        );
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'ASSEMBLY_INTERFERENCE_RESULT',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'RUN_ASSEMBLY_INTERFERENCE':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_INTERFERENCE_RESULT', result: handleRunAssemblyInterference(request.clearanceLimitMm, request.includeClearPairs, request.seedDemoClash) });
         return;
-      }
 
       case 'BUILD_SHEET_METAL_PREVIEW': {
         const { payload, transferables } = handleBuildSheetMetalPreview(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'SHEET_METAL_PREVIEW_BUILT',
-          result: payload,
-        };
-        workerScope.postMessage(response, transferables);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'SHEET_METAL_PREVIEW_BUILT', result: payload }, transferables);
         return;
       }
 
-      case 'CLEAR_SHEET_METAL_PREVIEW': {
+      case 'CLEAR_SHEET_METAL_PREVIEW':
         disposeActiveSheetMetal();
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'SHEET_METAL_PREVIEW_CLEARED',
-        };
-        workerScope.postMessage(response);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'SHEET_METAL_PREVIEW_CLEARED' });
         return;
-      }
 
-      case 'EXPORT_SHEET_METAL_FLAT': {
-        const result = handleExportSheetMetalFlat(
-          request.format,
-          request.includeBendTangents,
-          request.includeBendCallouts,
-        );
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'SHEET_METAL_FLAT_EXPORTED',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'EXPORT_SHEET_METAL_FLAT':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'SHEET_METAL_FLAT_EXPORTED', result: handleExportSheetMetalFlat(request.format, request.includeBendTangents, request.includeBendCallouts) });
         return;
-      }
 
-      case 'GENERATE_HLR_PREVIEW': {
-        const result = handleGenerateHlrPreview(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'HLR_PREVIEW_GENERATED',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'GENERATE_HLR_PREVIEW':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'HLR_PREVIEW_GENERATED', result: handleGenerateHlrPreview(request.params) });
         return;
-      }
 
-      case 'EXPORT_HLR_OR_SETUP_PACKAGE': {
-        const result = handleExportHlrOrSetupPackage(request.format, request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'HLR_PACKAGE_EXPORTED',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'EXPORT_HLR_OR_SETUP_PACKAGE':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'HLR_PACKAGE_EXPORTED', result: handleExportHlrOrSetupPackage(request.format, request.params) });
         return;
-      }
 
       case 'BUILD_HOROLOGY_PART': {
         const { payload, transferables } = handleBuildHorologyPart(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'HOROLOGY_PART_BUILT',
-          result: payload,
-        };
-        workerScope.postMessage(response, transferables);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'HOROLOGY_PART_BUILT', result: payload }, transferables);
         return;
       }
 
-      case 'CLEAR_HOROLOGY_PREVIEW': {
+      case 'CLEAR_HOROLOGY_PREVIEW':
         disposeActiveHorologyPreview();
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'HOROLOGY_PREVIEW_CLEARED',
-        };
-        workerScope.postMessage(response);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'HOROLOGY_PREVIEW_CLEARED' });
         return;
-      }
 
-      case 'EXPORT_HOROLOGY_STEP': {
-        const result = handleExportHorologyStep(request.schema ?? 'AP242');
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'HOROLOGY_STEP_EXPORTED',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'EXPORT_HOROLOGY_STEP':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'HOROLOGY_STEP_EXPORTED', result: handleExportHorologyStep(request.schema ?? 'AP242') });
         return;
-      }
 
-      case 'EVALUATE_HOROLOGY_FITS': {
-        const result = handleEvaluateHorologyFits(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'HOROLOGY_FITS_EVALUATED',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'EVALUATE_HOROLOGY_FITS':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'HOROLOGY_FITS_EVALUATED', result: handleEvaluateHorologyFits(request.params) });
         return;
-      }
 
       case 'BUILD_HG2_PAIR': {
         const { payload, transferables } = handleBuildHg2Pair(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'HG2_PAIR_BUILT',
-          result: payload,
-        };
-        workerScope.postMessage(response, transferables);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'HG2_PAIR_BUILT', result: payload }, transferables);
         return;
       }
 
-      case 'RUN_HG2_MESH_CYCLE': {
-        const result = handleRunHg2MeshCycle(request.steps ?? 12);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'HG2_MESH_CYCLE_RESULT',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'RUN_HG2_MESH_CYCLE':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'HG2_MESH_CYCLE_RESULT', result: handleRunHg2MeshCycle(request.steps ?? 12) });
+        return;
+
+      case 'EXPORT_HG2_HANDOFF':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'HG2_HANDOFF_EXPORTED', result: handleExportHg2Handoff(request.schema ?? 'AP242') });
+        return;
+
+      case 'GENERATE_CAM_TOOLPATH': {
+        const { payload, transferables } = handleGenerateCamToolpath(request.params);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'CAM_TOOLPATH_GENERATED', result: payload }, transferables);
         return;
       }
 
-      case 'EXPORT_HG2_HANDOFF': {
-        const result = handleExportHg2Handoff(request.schema ?? 'AP242');
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'HG2_HANDOFF_EXPORTED',
-          result,
-        };
-        workerScope.postMessage(response);
+      case 'RUN_CAM_SIMULATION': {
+        const { payload, transferables } = handleRunCamSimulation(request.params);
+        workerScope.postMessage({ id: request.id, ok: true, type: 'CAM_SIMULATION_COMPLETE', result: payload }, transferables);
         return;
       }
+
+      case 'POST_PROCESS_CAM_PROGRAM':
+        workerScope.postMessage({ id: request.id, ok: true, type: 'CAM_POST_PROCESSED', result: handlePostProcessCamProgram(request.params) });
+        return;
+
+      case 'CLEAR_CAM_OVERLAY':
+        disposeActiveCam();
+        workerScope.postMessage({ id: request.id, ok: true, type: 'CAM_OVERLAY_CLEARED' });
+        return;
 
       case 'DISPOSE': {
         disposeActiveAssembly();
         disposeActiveSheetMetal();
         disposeActiveHorologyPreview();
+        disposeActiveCam();
         if (session !== null) {
           session.dispose(true);
           session = null;
@@ -5206,7 +5570,12 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
       }
     }
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message =
+      error instanceof CamValidationError
+        ? `[${error.code}] ${error.message}`
+        : error instanceof Error
+          ? error.message
+          : String(error);
     let topologyError: WorkerTopologyErrorDetails | undefined;
     if (error instanceof TopologyOperationError) {
       topologyError = {

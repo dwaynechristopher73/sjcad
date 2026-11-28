@@ -1,0 +1,15 @@
+# Hands-On Visual Script `12`: Live Multi-Axis CAM Workbench (`M7.1 + M7.2 + M7.3`, `W8-UI-CAM`)
+
+- **Script ID:** `12-w8-cam-workbench`
+- **Driver:** `packages/app/handson/scripts/12-w8-cam-workbench.handson.ts`
+- **Goldens:** `docs/handson/goldens/12-w8-cam-workbench/12-01.png` .. `12-04.png`
+- **Input Policy (ADR 013 §6):** 100% real pointer clicks, dropdown selection, and keyboard input on `1280×720` headed Chromium. Zero `window.__*` test hooks or internal API calls.
+
+## Steps
+
+| Step ID | Action | Expected On-Screen View | Observable State Check |
+| :--- | :--- | :--- | :--- |
+| **`12-01`** | Switch to `INSPECT` ribbon -> scroll `ribbon-panel-inspect` down to `CAM` launcher (`open-cam-panel-btn`) -> open `CAM WORKBENCH (M7.1 / M7.2 / M7.3)` -> verify amber `reference-default` material badge -> generate default `2D Contour (C-03 Analytic Arcs)` toolpath on active part. | 3D viewport renders amber rapid lines and cyan cutting toolpath lines wrapping cleanly around Box 1; `Setup & Toolpaths` tab displays amber `reference-default` feeds/speeds badge and live toolpath metrics with `analyticArcCount > 0`. | `cam-panel` visible, `cam-material-badge` visible, `cam-toolpath-status[data-state="valid"][data-arcs > 0]`, `0` console/page/WebGL errors. |
+| **`12-02`** | Click `Sim & Collision` tab (`cam-tab-sim`) -> select `Tri-Dexel + BVH 5-Axis` at `0.5 mm` pitch -> check `Seed Fixture Keep-Out Clamp (C-08 demo)` and keep `3D Stock Preview Mesh` enabled -> click `Run Stock & Collision Sim`. | 3D viewport renders translucent steel-blue stock preview mesh alongside the cyan/amber toolpath and crimson fixture collision markers; `Sim & Collision` tab displays `RAM <= 64 MiB` cap badge, `C-05 gouges: 0`, and `C-08 collisions > 0`. | `cam-sim-status[data-state="valid"][data-gouges="0"][data-collisions > 0][data-has-preview="true"]`, `0` console/page/WebGL errors. |
+| **`12-03`** | Click `Post & Back-Plot` tab (`cam-tab-post`) -> verify amber `OR-08 reference-default (TODO-OWNER CNC)` badge -> post-process with **`OR-08` Priority #1 Haas NGC** -> verify `C-07` back-plot PASS -> also switch to **Priority #2 LinuxCNC / PathPilot** and post-process -> switch back to **Haas NGC** for clean golden capture. | `Post & Back-Plot` tab shows amber `OR-08 reference-default (TODO-OWNER CNC)` badge, green `C-07 BACK-PLOT PASS` + `safety 6/6 OK` badge, `.nc` file summary, and deterministic 4dp Haas NGC G-code preview (`%`, `O01001`, `G90 G94 G17 G40 G49 G80 G21`). | `cam-or08-badge` visible, `cam-post-status[data-state="valid"][data-dialect="haas-ngc"]`, `cam-backplot-badge[data-passed="true"][data-safe="true"]`, `0` console/page/WebGL errors. |
+| **`12-04`** | Switch to `Setup & Toolpaths` tab -> click `Clear Overlay` (`cam-clear-btn`) -> close `CAM Workbench` (`cam-close-btn`). | 3D viewport cleanly clears toolpath lines, crimson collision markers, and stock preview mesh, restoring default Box 1 with `CAM Workbench` drawer closed and `WebGL: OK (0)`. | `cam-panel` hidden, `0` console/page/WebGL errors. |

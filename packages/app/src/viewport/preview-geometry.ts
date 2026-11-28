@@ -475,6 +475,67 @@ export function createWireframePreviewGeometry(source: THREE.BufferGeometry): TH
   return geom;
 }
 
+/** Pure-TS centered XY quad `BufferGeometry` (`PlaneGeometry` replacement). */
+export function createPlanePreviewGeometry(width: number, height: number): THREE.BufferGeometry {
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-hw, hh, 0, hw, hh, 0, -hw, -hh, 0, hw, -hh, 0], 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+  g.setIndex([0, 2, 1, 2, 3, 1]);
+  return g;
+}
+
+/** Pure-TS Y-aligned capped frustum/cylinder/cone `BufferGeometry` (`CylinderGeometry`/`ConeGeometry` replacement). */
+export function createCylinderPreviewGeometry(
+  rTop: number,
+  rBot: number,
+  height: number,
+  radialSegments = 16,
+): THREE.BufferGeometry {
+  const segs = Math.max(3, Math.floor(radialSegments));
+  const hh = height * 0.5;
+  const pos: number[] = [];
+  const norm: number[] = [];
+  const idx: number[] = [];
+  const slope = (rBot - rTop) / (height || 1);
+  for (let iy = 0; iy <= 1; iy++) {
+    const y = iy === 0 ? hh : -hh;
+    const r = iy === 0 ? rTop : rBot;
+    for (let ix = 0; ix <= segs; ix++) {
+      const th = (ix / segs) * Math.PI * 2;
+      const s = Math.sin(th);
+      const c = Math.cos(th);
+      const nl = Math.hypot(s, slope, c) || 1;
+      pos.push(r * s, y, r * c);
+      norm.push(s / nl, slope / nl, c / nl);
+    }
+  }
+  const st = segs + 1;
+  for (let ix = 0; ix < segs; ix++) idx.push(ix, st + ix, ix + 1, st + ix, st + ix + 1, ix + 1);
+  for (const [top, r] of [[true, rTop], [false, rBot]] as const) {
+    if (r <= 0) continue;
+    const y = top ? hh : -hh;
+    const ny = top ? 1 : -1;
+    const ci = pos.length / 3;
+    pos.push(0, y, 0);
+    norm.push(0, ny, 0);
+    for (let ix = 0; ix <= segs; ix++) {
+      const th = (ix / segs) * Math.PI * 2;
+      pos.push(r * Math.sin(th), y, r * Math.cos(th));
+      norm.push(0, ny, 0);
+    }
+    for (let ix = 0; ix < segs; ix++) {
+      idx.push(top ? ci + 1 + ix : ci + 2 + ix, top ? ci + 2 + ix : ci + 1 + ix, ci);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+  g.setIndex(idx);
+  return g;
+}
+
 /**
  * Pure-TS 3D pull-direction arrow (`ArrowHelper` replacement preserving exact Three.js
  * `ArrowHelper` line + 5-sided cone geometry, orientation quaternion, and un-tonemapped color).
@@ -507,7 +568,7 @@ export function createPullArrowGroup(
   line.matrixAutoUpdate = false;
   group.add(line);
 
-  const coneGeom = new THREE.CylinderGeometry(0, 0.5, 1, 5, 1);
+  const coneGeom = createCylinderPreviewGeometry(0, 0.5, 1, 5);
   coneGeom.translate(0, -0.5, 0);
   const cone = new THREE.Mesh(coneGeom, new THREE.MeshBasicMaterial({ color, toneMapped: false }));
   cone.scale.set(headWidth, headLength, headWidth);

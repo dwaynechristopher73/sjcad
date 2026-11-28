@@ -22,6 +22,16 @@ import type {
   AssemblyPresetId,
   AssemblyScenePayload,
   AssemblyStepExportPayload,
+  CamGenerateRequestParams,
+  CamGenerateResultPayload,
+  CamPostRequestParams,
+  CamPostResultPayload,
+  CamSimEngineId,
+  CamSimRequestParams,
+  CamSimResultPayload,
+  CamStockPreviewPayload,
+  CamToolpathOverlayPayload,
+  CamUiStrategyId,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
   HlrPackageExportFormat,
@@ -76,6 +86,16 @@ export type {
   AssemblyPresetId,
   AssemblyScenePayload,
   AssemblyStepExportPayload,
+  CamGenerateRequestParams,
+  CamGenerateResultPayload,
+  CamPostRequestParams,
+  CamPostResultPayload,
+  CamSimEngineId,
+  CamSimRequestParams,
+  CamSimResultPayload,
+  CamStockPreviewPayload,
+  CamToolpathOverlayPayload,
+  CamUiStrategyId,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
   HlrPackageExportFormat,
@@ -324,26 +344,37 @@ export class CadWorkerClient {
       });
   }
 
+  async #expect<T extends WorkerSuccessResponse['type']>(
+    request: WorkerRequest,
+    expected: T,
+  ): Promise<Extract<WorkerSuccessResponse, { readonly type: T }>> {
+    const response = await this.#send(request);
+    if (response.type !== expected) {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response as Extract<WorkerSuccessResponse, { readonly type: T }>;
+  }
+
   async init(
     initialFeatures: readonly FeatureInput[] = [],
     documentName?: string,
     precisionProfile?: PrecisionProfileId,
     initialDocumentJson?: string,
   ): Promise<DocumentEvaluation> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'INIT',
-      ...(initialDocumentJson !== undefined
-        ? { initialDocumentJson }
-        : {
-            initialFeatures,
-            ...(documentName !== undefined ? { documentName } : {}),
-            ...(precisionProfile !== undefined ? { precisionProfile } : {}),
-          }),
-    });
-    if (response.type !== 'EVALUATED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
+    const response = await this.#expect(
+      {
+        id: this.#nextId++,
+        type: 'INIT',
+        ...(initialDocumentJson !== undefined
+          ? { initialDocumentJson }
+          : {
+              initialFeatures,
+              ...(documentName !== undefined ? { documentName } : {}),
+              ...(precisionProfile !== undefined ? { precisionProfile } : {}),
+            }),
+      },
+      'EVALUATED',
+    );
     this.#captureEvaluationExtras(response);
     if (response.wasmInitMs !== undefined) {
       recordPerfDuration('sjcad:worker-wasm-init', response.wasmInitMs);
@@ -352,272 +383,112 @@ export class CadWorkerClient {
   }
 
   async execute(command: DocumentCommand): Promise<DocumentEvaluation> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'EXECUTE',
-      command,
-    });
-    if (response.type !== 'EVALUATED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
+    const response = await this.#expect({ id: this.#nextId++, type: 'EXECUTE', command }, 'EVALUATED');
     this.#captureEvaluationExtras(response);
     return response.evaluation;
   }
 
   async undo(): Promise<DocumentEvaluation> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'UNDO',
-    });
-    if (response.type !== 'EVALUATED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
+    const response = await this.#expect({ id: this.#nextId++, type: 'UNDO' }, 'EVALUATED');
     this.#captureEvaluationExtras(response);
     return response.evaluation;
   }
 
   async redo(): Promise<DocumentEvaluation> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'REDO',
-    });
-    if (response.type !== 'EVALUATED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
+    const response = await this.#expect({ id: this.#nextId++, type: 'REDO' }, 'EVALUATED');
     this.#captureEvaluationExtras(response);
     return response.evaluation;
   }
 
   async serializeDocument(): Promise<{ readonly json: string; readonly schemaVersion: number }> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'SERIALIZE_DOCUMENT',
-    });
-    if (response.type !== 'DOCUMENT_SERIALIZED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return {
-      json: response.json,
-      schemaVersion: response.schemaVersion,
-    };
+    const r = await this.#expect({ id: this.#nextId++, type: 'SERIALIZE_DOCUMENT' }, 'DOCUMENT_SERIALIZED');
+    return { json: r.json, schemaVersion: r.schemaVersion };
   }
 
   async loadDocument(json: string): Promise<DocumentEvaluation> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'LOAD_DOCUMENT',
-      json,
-    });
-    if (response.type !== 'EVALUATED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
+    const response = await this.#expect({ id: this.#nextId++, type: 'LOAD_DOCUMENT', json }, 'EVALUATED');
     this.#captureEvaluationExtras(response);
     return response.evaluation;
   }
 
   async exportStep(options?: ClientStepExportOptions): Promise<string> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'EXPORT_STEP',
-      ...(options?.featureId !== undefined ? { featureId: options.featureId } : {}),
-      ...(options?.schema !== undefined ? { schema: options.schema } : {}),
-    });
-    if (response.type !== 'STEP_EXPORTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.stepText;
+    return (
+      await this.#expect(
+        {
+          id: this.#nextId++,
+          type: 'EXPORT_STEP',
+          ...(options?.featureId !== undefined ? { featureId: options.featureId } : {}),
+          ...(options?.schema !== undefined ? { schema: options.schema } : {}),
+        },
+        'STEP_EXPORTED',
+      )
+    ).stepText;
   }
 
   async inspectPlanarFaces(featureId: FeatureId): Promise<readonly PlanarFaceInfo[]> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'INSPECT_PLANAR_FACES',
-      featureId,
-    });
-    if (response.type !== 'PLANAR_FACES_INSPECTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.faces;
+    return (await this.#expect({ id: this.#nextId++, type: 'INSPECT_PLANAR_FACES', featureId }, 'PLANAR_FACES_INSPECTED')).faces;
   }
 
   async inspectEdges(featureId: FeatureId): Promise<readonly EdgeDescriptor[]> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'INSPECT_EDGES',
-      featureId,
-    });
-    if (response.type !== 'EDGES_INSPECTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.edges;
+    return (await this.#expect({ id: this.#nextId++, type: 'INSPECT_EDGES', featureId }, 'EDGES_INSPECTED')).edges;
   }
 
   async inspectFaces(featureId: FeatureId): Promise<readonly FaceDescriptor[]> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'INSPECT_FACES',
-      featureId,
-    });
-    if (response.type !== 'FACES_INSPECTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.faces;
+    return (await this.#expect({ id: this.#nextId++, type: 'INSPECT_FACES', featureId }, 'FACES_INSPECTED')).faces;
   }
 
   async getStudioMetadata(): Promise<StudioMetadataPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'GET_STUDIO_METADATA',
-    });
-    if (response.type !== 'STUDIO_METADATA') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.metadata;
+    return (await this.#expect({ id: this.#nextId++, type: 'GET_STUDIO_METADATA' }, 'STUDIO_METADATA')).metadata;
   }
 
   async getValidReorderRange(featureId: FeatureId): Promise<ValidReorderRangeResult> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'GET_VALID_REORDER_RANGE',
-      featureId,
-    });
-    if (response.type !== 'VALID_REORDER_RANGE') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
+    const r = await this.#expect({ id: this.#nextId++, type: 'GET_VALID_REORDER_RANGE', featureId }, 'VALID_REORDER_RANGE');
     return {
-      featureId: response.featureId,
-      currentIndex: response.currentIndex,
-      minTargetIndex: response.minTargetIndex,
-      maxTargetIndex: response.maxTargetIndex,
+      featureId: r.featureId,
+      currentIndex: r.currentIndex,
+      minTargetIndex: r.minTargetIndex,
+      maxTargetIndex: r.maxTargetIndex,
     };
   }
 
   async runUnrollSquish(params: UnrollSquishRequestParams): Promise<UnrollSquishResultPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'RUN_UNROLL_SQUISH',
-      params,
-    });
-    if (response.type !== 'UNROLL_SQUISH_RESULT') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'RUN_UNROLL_SQUISH', params }, 'UNROLL_SQUISH_RESULT')).result;
   }
 
-  async buildLeatherPattern(
-    params: LeatherPatternRequestParams,
-  ): Promise<LeatherPatternResultPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'BUILD_LEATHER_PATTERN',
-      params,
-    });
-    if (response.type !== 'LEATHER_PATTERN_BUILT') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+  async buildLeatherPattern(params: LeatherPatternRequestParams): Promise<LeatherPatternResultPayload> {
+    return (await this.#expect({ id: this.#nextId++, type: 'BUILD_LEATHER_PATTERN', params }, 'LEATHER_PATTERN_BUILT')).result;
   }
 
-  async runLeatherNesting(
-    params: LeatherNestingRequestParams,
-  ): Promise<LeatherNestingResultPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'RUN_LEATHER_NESTING',
-      params,
-    });
-    if (response.type !== 'LEATHER_NESTING_RESULT') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+  async runLeatherNesting(params: LeatherNestingRequestParams): Promise<LeatherNestingResultPayload> {
+    return (await this.#expect({ id: this.#nextId++, type: 'RUN_LEATHER_NESTING', params }, 'LEATHER_NESTING_RESULT')).result;
   }
 
   async exportTier12D(params: Tier1Export2DRequestParams): Promise<Tier1Export2DResultPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'EXPORT_TIER1_2D',
-      params,
-    });
-    if (response.type !== 'TIER1_2D_EXPORTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'EXPORT_TIER1_2D', params }, 'TIER1_2D_EXPORTED')).result;
   }
 
   async exportTier13D(params: Tier1Export3DRequestParams): Promise<Tier1Export3DResultPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'EXPORT_TIER1_3D',
-      params,
-    });
-    if (response.type !== 'TIER1_3D_EXPORTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'EXPORT_TIER1_3D', params }, 'TIER1_3D_EXPORTED')).result;
   }
 
-  async validateClickerDieBatch(
-    params: ClickerDieBatchRequestParams,
-  ): Promise<ClickerDieBatchResultPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'VALIDATE_CLICKER_DIE_BATCH',
-      params,
-    });
-    if (response.type !== 'CLICKER_DIE_BATCH_VALIDATED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+  async validateClickerDieBatch(params: ClickerDieBatchRequestParams): Promise<ClickerDieBatchResultPayload> {
+    return (await this.#expect({ id: this.#nextId++, type: 'VALIDATE_CLICKER_DIE_BATCH', params }, 'CLICKER_DIE_BATCH_VALIDATED')).result;
   }
 
   async previewNurbsSurface(preset: NurbsPreviewPreset): Promise<NurbsPreviewResultPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'PREVIEW_NURBS_SURFACE',
-      preset,
-    });
-    if (response.type !== 'NURBS_SURFACE_PREVIEWED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'PREVIEW_NURBS_SURFACE', preset }, 'NURBS_SURFACE_PREVIEWED')).result;
   }
 
-  async runSurfaceAnalysis(
-    params: SurfaceAnalysisRequestParams,
-  ): Promise<SurfaceAnalysisResultPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'RUN_SURFACE_ANALYSIS',
-      params,
-    });
-    if (response.type !== 'SURFACE_ANALYSIS_RESULT') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+  async runSurfaceAnalysis(params: SurfaceAnalysisRequestParams): Promise<SurfaceAnalysisResultPayload> {
+    return (await this.#expect({ id: this.#nextId++, type: 'RUN_SURFACE_ANALYSIS', params }, 'SURFACE_ANALYSIS_RESULT')).result;
   }
 
   async buildInstancedPreview(instanceCount = 500): Promise<InstancedPreviewResultPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'BUILD_INSTANCED_PREVIEW',
-      instanceCount,
-    });
-    if (response.type !== 'INSTANCED_PREVIEW_BUILT') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'BUILD_INSTANCED_PREVIEW', instanceCount }, 'INSTANCED_PREVIEW_BUILT')).result;
   }
 
   async loadAssemblyPreset(presetId?: AssemblyPresetId): Promise<AssemblyScenePayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'LOAD_ASSEMBLY_PRESET',
-      ...(presetId !== undefined ? { presetId } : {}),
-    });
-    if (response.type !== 'ASSEMBLY_UPDATED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'LOAD_ASSEMBLY_PRESET', ...(presetId !== undefined ? { presetId } : {}) }, 'ASSEMBLY_UPDATED')).result;
   }
 
   async updateAssemblyInstance(
@@ -625,58 +496,43 @@ export class CadWorkerClient {
     instanceId: string,
     patch: { readonly visible?: boolean; readonly suppressed?: boolean },
   ): Promise<AssemblyScenePayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'UPDATE_ASSEMBLY_INSTANCE',
-      parentAssemblyId,
-      instanceId,
-      ...(patch.visible !== undefined ? { visible: patch.visible } : {}),
-      ...(patch.suppressed !== undefined ? { suppressed: patch.suppressed } : {}),
-    });
-    if (response.type !== 'ASSEMBLY_UPDATED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (
+      await this.#expect(
+        {
+          id: this.#nextId++,
+          type: 'UPDATE_ASSEMBLY_INSTANCE',
+          parentAssemblyId,
+          instanceId,
+          ...(patch.visible !== undefined ? { visible: patch.visible } : {}),
+          ...(patch.suppressed !== undefined ? { suppressed: patch.suppressed } : {}),
+        },
+        'ASSEMBLY_UPDATED',
+      )
+    ).result;
   }
 
   async exportAssemblyStep(schema: StepSchema = 'AP242'): Promise<AssemblyStepExportPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'EXPORT_ASSEMBLY_STEP',
-      schema,
-    });
-    if (response.type !== 'ASSEMBLY_STEP_EXPORTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'EXPORT_ASSEMBLY_STEP', schema }, 'ASSEMBLY_STEP_EXPORTED')).result;
   }
 
   async clearAssembly(): Promise<void> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'CLEAR_ASSEMBLY',
-    });
-    if (response.type !== 'ASSEMBLY_CLEARED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
+    await this.#expect({ id: this.#nextId++, type: 'CLEAR_ASSEMBLY' }, 'ASSEMBLY_CLEARED');
   }
 
   async solveAssemblyMates(options?: {
     readonly mates?: readonly AssemblyMateSummaryInput[] | undefined;
     readonly applySolvedPoses?: boolean | undefined;
   }): Promise<{ readonly result: AssemblyMateSolvePayload; readonly scene: AssemblyScenePayload | null }> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'SOLVE_ASSEMBLY_MATES',
-      ...(options?.mates !== undefined ? { mates: options.mates } : {}),
-      ...(options?.applySolvedPoses !== undefined
-        ? { applySolvedPoses: options.applySolvedPoses }
-        : {}),
-    });
-    if (response.type !== 'ASSEMBLY_MATES_SOLVED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return { result: response.result, scene: response.scene };
+    const r = await this.#expect(
+      {
+        id: this.#nextId++,
+        type: 'SOLVE_ASSEMBLY_MATES',
+        ...(options?.mates !== undefined ? { mates: options.mates } : {}),
+        ...(options?.applySolvedPoses !== undefined ? { applySolvedPoses: options.applySolvedPoses } : {}),
+      },
+      'ASSEMBLY_MATES_SOLVED',
+    );
+    return { result: r.result, scene: r.scene };
   }
 
   async runAssemblyInterference(options?: {
@@ -684,45 +540,26 @@ export class CadWorkerClient {
     readonly includeClearPairs?: boolean | undefined;
     readonly seedDemoClash?: boolean | undefined;
   }): Promise<AssemblyInterferencePayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'RUN_ASSEMBLY_INTERFERENCE',
-      ...(options?.clearanceLimitMm !== undefined
-        ? { clearanceLimitMm: options.clearanceLimitMm }
-        : {}),
-      ...(options?.includeClearPairs !== undefined
-        ? { includeClearPairs: options.includeClearPairs }
-        : {}),
-      ...(options?.seedDemoClash !== undefined ? { seedDemoClash: options.seedDemoClash } : {}),
-    });
-    if (response.type !== 'ASSEMBLY_INTERFERENCE_RESULT') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (
+      await this.#expect(
+        {
+          id: this.#nextId++,
+          type: 'RUN_ASSEMBLY_INTERFERENCE',
+          ...(options?.clearanceLimitMm !== undefined ? { clearanceLimitMm: options.clearanceLimitMm } : {}),
+          ...(options?.includeClearPairs !== undefined ? { includeClearPairs: options.includeClearPairs } : {}),
+          ...(options?.seedDemoClash !== undefined ? { seedDemoClash: options.seedDemoClash } : {}),
+        },
+        'ASSEMBLY_INTERFERENCE_RESULT',
+      )
+    ).result;
   }
 
-  async buildSheetMetalPreview(
-    params: SheetMetalPreviewRequestParams,
-  ): Promise<SheetMetalPreviewPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'BUILD_SHEET_METAL_PREVIEW',
-      params,
-    });
-    if (response.type !== 'SHEET_METAL_PREVIEW_BUILT') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+  async buildSheetMetalPreview(params: SheetMetalPreviewRequestParams): Promise<SheetMetalPreviewPayload> {
+    return (await this.#expect({ id: this.#nextId++, type: 'BUILD_SHEET_METAL_PREVIEW', params }, 'SHEET_METAL_PREVIEW_BUILT')).result;
   }
 
   async clearSheetMetalPreview(): Promise<void> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'CLEAR_SHEET_METAL_PREVIEW',
-    });
-    if (response.type !== 'SHEET_METAL_PREVIEW_CLEARED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
+    await this.#expect({ id: this.#nextId++, type: 'CLEAR_SHEET_METAL_PREVIEW' }, 'SHEET_METAL_PREVIEW_CLEARED');
   }
 
   async exportSheetMetalFlat(
@@ -732,131 +569,70 @@ export class CadWorkerClient {
       readonly includeBendCallouts?: boolean | undefined;
     },
   ): Promise<SheetMetalFlatExportPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'EXPORT_SHEET_METAL_FLAT',
-      format,
-      ...(options?.includeBendTangents !== undefined
-        ? { includeBendTangents: options.includeBendTangents }
-        : {}),
-      ...(options?.includeBendCallouts !== undefined
-        ? { includeBendCallouts: options.includeBendCallouts }
-        : {}),
-    });
-    if (response.type !== 'SHEET_METAL_FLAT_EXPORTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (
+      await this.#expect(
+        {
+          id: this.#nextId++,
+          type: 'EXPORT_SHEET_METAL_FLAT',
+          format,
+          ...(options?.includeBendTangents !== undefined ? { includeBendTangents: options.includeBendTangents } : {}),
+          ...(options?.includeBendCallouts !== undefined ? { includeBendCallouts: options.includeBendCallouts } : {}),
+        },
+        'SHEET_METAL_FLAT_EXPORTED',
+      )
+    ).result;
   }
 
   async generateHlrPreview(params: HlrPreviewRequestParams): Promise<HlrPreviewPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'GENERATE_HLR_PREVIEW',
-      params,
-    });
-    if (response.type !== 'HLR_PREVIEW_GENERATED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'GENERATE_HLR_PREVIEW', params }, 'HLR_PREVIEW_GENERATED')).result;
   }
 
-  async exportHlrOrSetupPackage(
-    format: HlrPackageExportFormat,
-    params: HlrPreviewRequestParams,
-  ): Promise<HlrPackageExportPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'EXPORT_HLR_OR_SETUP_PACKAGE',
-      format,
-      params,
-    });
-    if (response.type !== 'HLR_PACKAGE_EXPORTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+  async exportHlrOrSetupPackage(format: HlrPackageExportFormat, params: HlrPreviewRequestParams): Promise<HlrPackageExportPayload> {
+    return (await this.#expect({ id: this.#nextId++, type: 'EXPORT_HLR_OR_SETUP_PACKAGE', format, params }, 'HLR_PACKAGE_EXPORTED')).result;
   }
 
   async buildHorologyPart(params: HorologyPartRequestParams): Promise<HorologyPartPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'BUILD_HOROLOGY_PART',
-      params,
-    });
-    if (response.type !== 'HOROLOGY_PART_BUILT') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'BUILD_HOROLOGY_PART', params }, 'HOROLOGY_PART_BUILT')).result;
   }
 
   async clearHorologyPreview(): Promise<void> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'CLEAR_HOROLOGY_PREVIEW',
-    });
-    if (response.type !== 'HOROLOGY_PREVIEW_CLEARED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
+    await this.#expect({ id: this.#nextId++, type: 'CLEAR_HOROLOGY_PREVIEW' }, 'HOROLOGY_PREVIEW_CLEARED');
   }
 
   async exportHorologyStep(schema: StepSchema = 'AP242'): Promise<HorologyStepExportPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'EXPORT_HOROLOGY_STEP',
-      schema,
-    });
-    if (response.type !== 'HOROLOGY_STEP_EXPORTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'EXPORT_HOROLOGY_STEP', schema }, 'HOROLOGY_STEP_EXPORTED')).result;
   }
 
   async evaluateHorologyFits(params: HorologyFitsRequestParams): Promise<HorologyFitsPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'EVALUATE_HOROLOGY_FITS',
-      params,
-    });
-    if (response.type !== 'HOROLOGY_FITS_EVALUATED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'EVALUATE_HOROLOGY_FITS', params }, 'HOROLOGY_FITS_EVALUATED')).result;
   }
 
   async buildHg2Pair(params?: Hg2PairRequestParams): Promise<Hg2PairPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'BUILD_HG2_PAIR',
-      ...(params !== undefined ? { params } : {}),
-    });
-    if (response.type !== 'HG2_PAIR_BUILT') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'BUILD_HG2_PAIR', ...(params !== undefined ? { params } : {}) }, 'HG2_PAIR_BUILT')).result;
   }
 
   async runHg2MeshCycle(steps = 12): Promise<Hg2MeshCyclePayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'RUN_HG2_MESH_CYCLE',
-      steps,
-    });
-    if (response.type !== 'HG2_MESH_CYCLE_RESULT') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'RUN_HG2_MESH_CYCLE', steps }, 'HG2_MESH_CYCLE_RESULT')).result;
   }
 
   async exportHg2Handoff(schema: StepSchema = 'AP242'): Promise<Hg2HandoffExportPayload> {
-    const response = await this.#send({
-      id: this.#nextId++,
-      type: 'EXPORT_HG2_HANDOFF',
-      schema,
-    });
-    if (response.type !== 'HG2_HANDOFF_EXPORTED') {
-      throw new Error(`Unexpected worker response type: ${response.type}`);
-    }
-    return response.result;
+    return (await this.#expect({ id: this.#nextId++, type: 'EXPORT_HG2_HANDOFF', schema }, 'HG2_HANDOFF_EXPORTED')).result;
+  }
+
+  async generateCamToolpath(params: CamGenerateRequestParams): Promise<CamGenerateResultPayload> {
+    return (await this.#expect({ id: this.#nextId++, type: 'GENERATE_CAM_TOOLPATH', params }, 'CAM_TOOLPATH_GENERATED')).result;
+  }
+
+  async runCamSimulation(params: CamSimRequestParams): Promise<CamSimResultPayload> {
+    return (await this.#expect({ id: this.#nextId++, type: 'RUN_CAM_SIMULATION', params }, 'CAM_SIMULATION_COMPLETE')).result;
+  }
+
+  async postProcessCamProgram(params: CamPostRequestParams): Promise<CamPostResultPayload> {
+    return (await this.#expect({ id: this.#nextId++, type: 'POST_PROCESS_CAM_PROGRAM', params }, 'CAM_POST_PROCESSED')).result;
+  }
+
+  async clearCamOverlay(): Promise<void> {
+    await this.#expect({ id: this.#nextId++, type: 'CLEAR_CAM_OVERLAY' }, 'CAM_OVERLAY_CLEARED');
   }
 
   /**

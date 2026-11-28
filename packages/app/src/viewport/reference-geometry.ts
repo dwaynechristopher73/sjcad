@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { OriginPlaneId as KernelOriginPlaneId } from '@sjcad/kernel';
+import { createPlanePreviewGeometry } from './preview-geometry.js';
 
 export type OriginPlaneId = 'front' | 'top' | 'right';
 
@@ -35,7 +36,7 @@ export function mapKernelOriginPlaneToViewport(plane: KernelOriginPlaneId): Orig
 
 interface OriginPlaneEntry {
   readonly group: THREE.Group;
-  readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  readonly mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   readonly border: THREE.LineSegments<THREE.EdgesGeometry, THREE.LineBasicMaterial>;
 }
 
@@ -115,7 +116,7 @@ function buildOriginPlane(
   const group = new THREE.Group();
   group.name = `origin-plane-${id}`;
 
-  const planeGeom = new THREE.PlaneGeometry(size, size);
+  const planeGeom = createPlanePreviewGeometry(size, size);
   const planeMat = new THREE.MeshBasicMaterial({
     color,
     transparent: true,

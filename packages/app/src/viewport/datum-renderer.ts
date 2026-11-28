@@ -6,6 +6,10 @@ import type {
   FeatureId,
   SketchPlaneFrame,
 } from '@sjcad/kernel';
+import {
+  createCylinderPreviewGeometry,
+  createPlanePreviewGeometry,
+} from './preview-geometry.js';
 
 /** Resolved hit payload when raycasting a 3D DatumPlane quad in Plane Pick Mode. */
 export interface DatumPlaneHit {
@@ -19,7 +23,7 @@ interface DatumPlaneEntry {
   readonly featureName: string;
   readonly frame: SketchPlaneFrame;
   readonly group: THREE.Group;
-  readonly quadMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  readonly quadMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   readonly borderLoop: THREE.LineLoop<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   readonly centerIndicator: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial>;
 }
@@ -30,8 +34,8 @@ interface DatumAxisEntry {
   readonly axis: DatumAxisFrame;
   readonly group: THREE.Group;
   readonly line: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
-  readonly cone: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
-  readonly hitbox: THREE.Mesh<THREE.CylinderGeometry, THREE.MeshBasicMaterial>;
+  readonly cone: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+  readonly hitbox: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
 }
 
 const MIN_DATUM_PLANE_SIZE = 60;
@@ -162,7 +166,7 @@ export class DatumRenderer {
     group.userData['featureName'] = featureName;
     group.userData['frame'] = frame;
 
-    const quadGeom = new THREE.PlaneGeometry(size, size);
+    const quadGeom = createPlanePreviewGeometry(size, size);
     const quadMat = new THREE.MeshBasicMaterial({
       color: DATUM_PLANE_DEFAULT_COLOR,
       transparent: true,
@@ -280,7 +284,7 @@ export class DatumRenderer {
 
     const coneHeight = THREE.MathUtils.clamp(span * 0.075, 3.5, 14);
     const coneRadius = coneHeight * 0.34;
-    const coneGeom = new THREE.ConeGeometry(coneRadius, coneHeight, 12);
+    const coneGeom = createCylinderPreviewGeometry(0, coneRadius, coneHeight, 12);
     const coneMat = new THREE.MeshBasicMaterial({
       color: DATUM_AXIS_DEFAULT_COLOR,
     });
@@ -291,7 +295,7 @@ export class DatumRenderer {
     applyDatumAxisUserData(cone, featureId, featureName, axis);
 
     const hitboxRadius = Math.max(MIN_AXIS_HITBOX_RADIUS, span * 0.025);
-    const hitboxGeom = new THREE.CylinderGeometry(hitboxRadius, hitboxRadius, span, 10, 1, false);
+    const hitboxGeom = createCylinderPreviewGeometry(hitboxRadius, hitboxRadius, span, 10);
     const hitboxMat = new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
