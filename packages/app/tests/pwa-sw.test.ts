@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildServiceWorkerSource,
@@ -14,8 +17,10 @@ import {
   type ServiceWorkerContainerLike,
 } from '../src/pwa/register-sw.js';
 
+const PUBLIC_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../public');
+
 describe('PWA precache Service Worker builder', () => {
-  it('collects core shell, JS/CSS/Worker/WASM assets deterministically and excludes external/map/sw files', () => {
+  it('collects core shell, PNG icons, JS/CSS/Worker/WASM assets deterministically and excludes external/map/sw files', () => {
     const urls = collectPrecacheUrls([
       'assets/occt-wasm-B2a1c3d4.wasm',
       'assets/index-Abc12345.js',
@@ -30,15 +35,21 @@ describe('PWA precache Service Worker builder', () => {
       'index.html',
       'manifest.json',
       'icon.svg',
+      'icon-192.png',
+      'icon-512.png',
+      'assets/extra-badge.png',
       'assets/index-Abc12345.js', // duplicate
     ]);
 
     expect(urls).toEqual([
       '/',
       '/assets/cad.worker-Def67890.js',
+      '/assets/extra-badge.png',
       '/assets/index-Abc12345.css',
       '/assets/index-Abc12345.js',
       '/assets/occt-wasm-B2a1c3d4.wasm',
+      '/icon-192.png',
+      '/icon-512.png',
       '/icon.svg',
       '/index.html',
       '/manifest.json',
@@ -46,6 +57,7 @@ describe('PWA precache Service Worker builder', () => {
 
     // Order-independent determinism
     const reversed = collectPrecacheUrls([
+      'assets/extra-badge.png',
       'assets/index-Abc12345.css',
       'assets/cad.worker-Def67890.js',
       'assets/index-Abc12345.js',
@@ -87,6 +99,55 @@ describe('PWA precache Service Worker builder', () => {
     expect(source).toContain('self.clients.claim()');
     expect(source).toContain('url.origin !== self.location.origin');
     expect(source).toContain('/assets/occt-wasm-9abc.wasm');
+    expect(source).toContain('/icon-192.png');
+    expect(source).toContain('/icon-512.png');
+  });
+
+  it('ships valid 192x192 & 512x512 PNG icons and manifest.json with id, maskable PNGs, and .sjcad.json file_handlers', () => {
+    const manifest = JSON.parse(readFileSync(path.join(PUBLIC_DIR, 'manifest.json'), 'utf8')) as {
+      id?: string;
+      description?: string;
+      icons?: Array<{ src?: string; sizes?: string; type?: string; purpose?: string }>;
+      file_handlers?: Array<{ action?: string; accept?: Record<string, string[]> }>;
+    };
+
+    expect(manifest.id).toBe('/');
+    expect(manifest.description && manifest.description.length > 20).toBe(true);
+    expect(manifest.icons).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ src: '/icon.svg', type: 'image/svg+xml' }),
+        expect.objectContaining({
+          src: '/icon-192.png',
+          sizes: '192x192',
+          type: 'image/png',
+          purpose: 'any maskable',
+        }),
+        expect.objectContaining({
+          src: '/icon-512.png',
+          sizes: '512x512',
+          type: 'image/png',
+          purpose: 'any maskable',
+        }),
+      ]),
+    );
+    expect(manifest.file_handlers).toEqual([
+      {
+        action: '/',
+        accept: { 'application/json': ['.sjcad.json'] },
+      },
+    ]);
+
+    for (const [filename, expectedSize] of [
+      ['icon-192.png', 192],
+      ['icon-512.png', 512],
+    ] as const) {
+      const buf = readFileSync(path.join(PUBLIC_DIR, filename));
+      // PNG signature: 89 50 4E 47 0D 0A 1A 0A
+      expect(Array.from(buf.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+      // IHDR width & height at byte offsets 16 and 20
+      expect(buf.readUInt32BE(16)).toBe(expectedSize);
+      expect(buf.readUInt32BE(20)).toBe(expectedSize);
+    }
   });
 });
 
