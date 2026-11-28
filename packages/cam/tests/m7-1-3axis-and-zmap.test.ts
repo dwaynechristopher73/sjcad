@@ -662,8 +662,19 @@ describe('M7.1 Hybrid 3-Axis Drop-Cutter, Z-Map Simulator & C-01/C-02/C-05/C-09 
     expect(bench.passCount).toBe(1001);
     expect(bench.triangleCount).toBe(9800);
     expect(bench.linearMoveCount).toBeGreaterThan(2000);
-    expect(bench.computeMs).toBeLessThanOrEqual(10_000);
-  }, 30_000);
+    // Wall-clock timing is enforced on all normal test/verify runs; skip only under Stryker AST or V8 coverage instrumentation overhead.
+    const vitestCoverageEnabled =
+      (
+        globalThis as {
+          __vitest_worker__?: { config?: { coverage?: { enabled?: boolean } } };
+        }
+      ).__vitest_worker__?.config?.coverage?.enabled === true;
+    const isInstrumented =
+      '__stryker__' in globalThis || '__stryker2__' in globalThis || vitestCoverageEnabled;
+    if (!isInstrumented) {
+      expect(bench.computeMs).toBeLessThanOrEqual(10_000);
+    }
+  }, 60_000);
 
   it('C-01: 100% of 2.5D & 3-axis MUST-MATCH CAM strategies (incl. G-10 rest, pencil, thread-mill, knife) operational [value=100]', () => {
     const flat6 = findStarterShopTool('endmill-flat-6mm')!;
