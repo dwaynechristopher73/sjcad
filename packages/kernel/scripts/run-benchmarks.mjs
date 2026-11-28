@@ -137,8 +137,11 @@ const HIGHLIGHTED_SUMMARY_METRICS = new Set([
   'C-01',
   'C-02',
   'C-03',
+  'C-04',
   'C-05',
   'C-06',
+  'C-07',
+  'C-08',
   'C-09',
   'C-10',
   'P-12',
@@ -1356,6 +1359,79 @@ async function main() {
           }
         } finally {
           hg3Kernel.dispose();
+        }
+      }
+    }
+
+    // 2e. Dynamic Wave 8 desktop high-res 5-axis benchmarks (`C-04` 0.25 mm / 360 rulings NAS 979 & S-piece + `C-08` 5-class BVH collision)
+    const camMultiaxisBenchPath = path.join(
+      REPO_ROOT,
+      'packages',
+      'cam',
+      'src',
+      'benchmarks',
+      'multiaxis-benchmarks.ts',
+    );
+    if (
+      existsSync(camMultiaxisBenchPath) &&
+      captureHostFingerprint(hostClassOverride).hostClass === 'desktop'
+    ) {
+      const [{ createOcctWasmKernel }, multiaxisBenchMod] = await Promise.all([
+        import('../src/adapter/occt-wasm-kernel.ts'),
+        import(pathToFileURL(camMultiaxisBenchPath).href),
+      ]);
+      if (
+        typeof createOcctWasmKernel === 'function' &&
+        typeof multiaxisBenchMod.runC04VirtualCutBenchmark === 'function' &&
+        typeof multiaxisBenchMod.runC08SeededCollisionSuite === 'function'
+      ) {
+        const m72Kernel = await createOcctWasmKernel();
+        try {
+          const c04 = multiaxisBenchMod.runC04VirtualCutBenchmark(m72Kernel, {
+            piece: 'both',
+            triDexelPitchMm: 0.25,
+            nasRulingCount: 360,
+            sPieceRulingCount: 360,
+            deviationToleranceMm: 0.05,
+          });
+          const c08 = multiaxisBenchMod.runC08SeededCollisionSuite(m72Kernel);
+          if (m72Kernel.getActiveShapeCount() !== 0 || m72Kernel.getWasmShapeCount() !== 0) {
+            throw new Error(
+              `Wave 8 desktop M7.2 benchmark leaked WASM handles (active=${m72Kernel.getActiveShapeCount()}, wasm=${m72Kernel.getWasmShapeCount()})`,
+            );
+          }
+
+          const c04Spec = getMetricSpec('C-04');
+          if (c04Spec !== undefined && c04.nas979 !== undefined && c04.sPiece !== undefined) {
+            const c04StepDeg = Number(c04.maxAxisStepDeg.toFixed(4));
+            resultsById.set('C-04', {
+              id: 'C-04',
+              value: c04StepDeg,
+              unit: c04Spec.unit,
+              pass:
+                c04.passed &&
+                evaluateAgainstTarget(c04Spec.comparator, c04StepDeg, c04Spec.target),
+              notes:
+                `desktop 0.25 mm Tri-Dexel / 360 rulings: ` +
+                `NAS 979 step=${c04.nas979.maxAxisStepDeg.toFixed(4)} deg, dev=${c04.nas979.deviationReport.maxDeviationMm.toFixed(4)} mm, gouges=${c04.nas979.deviationReport.gougeCount}, ram=${(c04.nas979.triDexelMemoryBytes / (1024 * 1024)).toFixed(2)} MiB; ` +
+                `S-piece step=${c04.sPiece.maxAxisStepDeg.toFixed(4)} deg, dev=${c04.sPiece.deviationReport.maxDeviationMm.toFixed(4)} mm, gouges=${c04.sPiece.deviationReport.gougeCount}, ram=${(c04.sPiece.triDexelMemoryBytes / (1024 * 1024)).toFixed(2)} MiB`,
+            });
+          }
+
+          const c08Spec = getMetricSpec('C-08');
+          if (c08Spec !== undefined) {
+            resultsById.set('C-08', {
+              id: 'C-08',
+              value: c08.catchRatePct,
+              unit: c08Spec.unit,
+              pass:
+                c08.passed &&
+                evaluateAgainstTarget(c08Spec.comparator, c08.catchRatePct, c08Spec.target),
+              notes: `5/5 seeded collision classes caught (${c08.catchRatePct}%), falsePositives=${c08.falsePositiveCount}, tiltAway=${c08.tiltAwayAngleDeg.toFixed(1)} deg (G-code Vericut sub-facet DECLARED-GAP)`,
+            });
+          }
+        } finally {
+          m72Kernel.dispose();
         }
       }
     }
