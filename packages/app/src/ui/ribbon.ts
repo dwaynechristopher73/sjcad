@@ -49,6 +49,8 @@ export interface RibbonCallbacks {
   readonly isMachineryPanelOpen?: () => boolean;
   readonly onToggleHorologyPanel?: () => void;
   readonly isHorologyPanelOpen?: () => boolean;
+  readonly onToggleCamPanel?: () => void;
+  readonly isCamPanelOpen?: () => boolean;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onExportStep: () => void;
@@ -154,6 +156,7 @@ export class RibbonBar {
   readonly #openAssemblyBtn: HTMLButtonElement;
   readonly #openMachineryBtn: HTMLButtonElement;
   readonly #openHorologyBtn: HTMLButtonElement;
+  readonly #openCamBtn: HTMLButtonElement;
   readonly #ribbonUndoBtn: HTMLButtonElement;
   readonly #ribbonRedoBtn: HTMLButtonElement;
 
@@ -638,6 +641,14 @@ export class RibbonBar {
       'accent',
       'Open M6.1/M6.2 Horology Workbench (Watch Gears, Jewels & Fits, HG-2 Pair & H-07 Handoff)',
     );
+    this.#openCamBtn = makeRibbonBtn(
+      'extrude',
+      'CAM',
+      'open-cam-panel-btn',
+      () => callbacks.onToggleCamPanel?.(),
+      'accent',
+      'Open M7.1/M7.2/M7.3 Multi-Axis CAM Workbench (Toolpaths, Z-Map/Tri-Dexel Sim & OR-08 8-Dialect Posts)',
+    );
     this.#ribbonUndoBtn = makeRibbonBtn('undo', 'Undo', 'ribbon-undo-btn', () =>
       callbacks.onUndo(),
     );
@@ -791,6 +802,17 @@ export class RibbonBar {
         this.#openHorologyBtn,
       ),
       createEl('div', { className: 'ribbon-group-title', text: 'HOROLOGY (M6.1/M6.2)' }),
+    );
+
+    const camGroup = createEl(
+      'div',
+      { className: 'ribbon-group ribbon-group-cam-overflow', testId: 'ribbon-group-cam' },
+      createEl(
+        'div',
+        { className: 'ribbon-group-actions' },
+        this.#openCamBtn,
+      ),
+      createEl('div', { className: 'ribbon-group-title', text: 'CAM (M7.1–M7.3)' }),
     );
 
     this.#solidPanel = createEl(
@@ -1120,6 +1142,7 @@ export class RibbonBar {
       ),
       machineryGroup,
       horologyGroup,
+      camGroup,
       assemblyGroup,
     );
 
@@ -1277,6 +1300,9 @@ export class RibbonBar {
     const horoOpen = this.#callbacks.isHorologyPanelOpen?.() === true;
     this.#openHorologyBtn.disabled = !allowSolidCreate;
     this.#openHorologyBtn.classList.toggle('active', horoOpen);
+    const camOpen = this.#callbacks.isCamPanelOpen?.() === true;
+    this.#openCamBtn.disabled = !allowSolidCreate;
+    this.#openCamBtn.classList.toggle('active', camOpen);
 
     const exporting = state.stepStatus.state === 'exporting';
     this.#quickExportBtn.disabled = !ready || exporting || editingSketch;

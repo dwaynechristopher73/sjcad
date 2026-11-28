@@ -51,6 +51,11 @@ import {
   SurfaceAnalysisOverlayController,
   type SurfaceAnalysisOverlayPayload,
 } from './surface-analysis-overlay.js';
+import { CamOverlayController } from './cam-overlay.js';
+import type {
+  CamStockPreviewPayload,
+  CamToolpathOverlayPayload,
+} from '../worker/protocol.js';
 import {
   AssemblyViewportRenderer,
   type AssemblyPrototypeGroup,
@@ -58,6 +63,7 @@ import {
 } from './assembly-renderer.js';
 import {
   createBoxPreviewGeometry,
+  createCylinderPreviewGeometry,
   createExtrudePreviewGeometry,
   createLathePreviewGeometry,
   createShapePreviewGeometry,
@@ -466,6 +472,7 @@ export class CadViewport {
   #strainHeatmapChannel: StrainHeatmapChannel = 'areal';
   #strainHeatmapBounds: BoundingBox | null = null;
   readonly #surfaceAnalysisOverlay = new SurfaceAnalysisOverlayController();
+  readonly #camOverlay = new CamOverlayController();
   readonly #assemblyRenderer = new AssemblyViewportRenderer();
   #assemblyInstanceSelectListener: ((instanceId: string | null) => void) | null = null;
   #cameraChangeListener: ((pose: CameraPose) => void) | null = null;
@@ -552,6 +559,7 @@ export class CadViewport {
     this.#scene.add(this.#faceHighlightMesh);
     this.#scene.add(this.#topologyPicker.root);
     this.#scene.add(this.#surfaceAnalysisOverlay.group);
+    this.#scene.add(this.#camOverlay.group);
     this.#scene.add(this.#assemblyRenderer.group);
 
     this.#project3DHelper = (pointOrX: Vec3 | number, y?: number, z?: number) => {
@@ -2417,8 +2425,8 @@ export class CadViewport {
         break;
       }
       case 'cylinder': {
-        // Three.js CylinderGeometry is Y-aligned; rotate +90deg around X to align with CAD +Z.
-        const geom = new THREE.CylinderGeometry(preview.radius, preview.radius, preview.height, 36);
+        // Cylinder preview is Y-aligned; rotate +90deg around X to align with CAD +Z.
+        const geom = createCylinderPreviewGeometry(preview.radius, preview.radius, preview.height, 36);
         geom.rotateX(Math.PI * 0.5);
         geom.translate(
           preview.origin[0],
@@ -2698,6 +2706,36 @@ export class CadViewport {
     this.render();
   }
 
+  setCamToolpathOverlay(
+    payload: CamToolpathOverlayPayload | null,
+    frameOverlay = false,
+  ): void {
+    this.#camOverlay.setToolpathOverlay(payload);
+    this.render();
+    if (frameOverlay && !this.#sketchModeActive) {
+      const merged = this.#mergeWithHeatmapBounds(this.#lastBoundingBox);
+      this.#snapCamera(getPresetDirection('iso'), merged);
+    }
+  }
+
+  setCamCollisionPoints(points: Float32Array | null): void {
+    this.#camOverlay.setCollisionPoints(points);
+    this.render();
+  }
+
+  setCamStockPreview(payload: CamStockPreviewPayload | null): void {
+    this.#camOverlay.setStockPreview(payload);
+    this.render();
+  }
+
+  clearCamOverlay(): void {
+    this.#camOverlay.clearAll();
+    this.render();
+    if (!this.#sketchModeActive && this.#lastBoundingBox !== null) {
+      this.#snapCamera(getPresetDirection('iso'), this.#lastBoundingBox);
+    }
+  }
+
   setAssemblyScene(
     groups: readonly AssemblyPrototypeGroup[],
     frameAssembly = true,
@@ -2735,6 +2773,8 @@ export class CadViewport {
     if (this.#strainHeatmapBounds !== null) extras.push(this.#strainHeatmapBounds);
     const saBounds = this.#surfaceAnalysisOverlay.getBounds();
     if (saBounds !== null) extras.push(saBounds);
+    const camBounds = this.#camOverlay.getBounds();
+    if (camBounds !== null) extras.push(camBounds);
     const asmBounds = this.#assemblyRenderer.getStats().boundingBox;
     if (asmBounds !== null) extras.push(asmBounds);
     if (extras.length === 0) {
@@ -2842,6 +2882,8 @@ export class CadViewport {
     this.#clearStrainHeatmap();
     this.#scene.remove(this.#surfaceAnalysisOverlay.group);
     this.#surfaceAnalysisOverlay.dispose();
+    this.#scene.remove(this.#camOverlay.group);
+    this.#camOverlay.dispose();
     this.#scene.remove(this.#assemblyRenderer.group);
     this.#assemblyRenderer.dispose();
     this.#clearPreview();

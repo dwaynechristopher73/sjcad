@@ -37,6 +37,15 @@ import type {
   WatchToothProfileMode,
 } from '@sjcad/horology';
 import type {
+  BackPlotVerificationReport,
+  CamAxisTier,
+  CamMaterialPresetId,
+  CamSourceTag,
+  CamWcsOffset,
+  PostDialectId,
+  PostProcessOutput,
+} from '@sjcad/cam';
+import type {
   BeltSizeSystem,
   BeltStylePreset,
   DevelopabilityClass,
@@ -767,6 +776,112 @@ export interface Hg2HandoffExportPayload {
   readonly summary: string;
 }
 
+export type CamUiStrategyId =
+  | '2d-contour'
+  | '2d-adaptive'
+  | '3d-parallel'
+  | '3plus2-positional'
+  | '5-axis-swarf';
+
+export type CamSimEngineId = 'zmap' | 'tridexel';
+
+export interface CamToolpathOverlayPayload {
+  /** Interleaved `[x0,y0,z0, x1,y1,z1, ...]` rapid moves (amber). */
+  readonly rapidSegments: Float32Array;
+  /** Interleaved `[x0,y0,z0, x1,y1,z1, ...]` cutting moves (cyan). */
+  readonly cutSegments: Float32Array;
+  /** Interleaved `[tipX,tipY,tipZ, tipX+L*i,tipY+L*j,tipZ+L*k, ...]` 5-axis orientation quills (emerald). */
+  readonly axisTickSegments: Float32Array;
+  /** Optional `[x,y,z, ...]` collision marker positions (crimson). */
+  readonly collisionPoints?: Float32Array | undefined;
+  readonly boundingBox: BoundingBox;
+}
+
+export interface CamStockPreviewPayload {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+  readonly triangleCount: number;
+  readonly memoryBytes: number;
+}
+
+export interface CamGenerateRequestParams {
+  readonly toolId: string;
+  readonly materialId: CamMaterialPresetId;
+  readonly strategy: CamUiStrategyId;
+  readonly wcsOffset: CamWcsOffset;
+  readonly stepdownMm: number;
+  readonly stepoverMm: number;
+  readonly targetEngagementDeg: number;
+}
+
+export interface CamGenerateResultPayload {
+  readonly programId: string;
+  readonly strategy: CamUiStrategyId;
+  readonly axisTier: CamAxisTier;
+  readonly toolId: string;
+  readonly toolName: string;
+  readonly materialId: CamMaterialPresetId;
+  readonly materialName: string;
+  readonly wcsOffset: CamWcsOffset;
+  readonly spindleRpm: number;
+  readonly feedRateMmPerMin: number;
+  readonly moveCount: number;
+  readonly linearMoveCount: number;
+  readonly analyticArcCount: number;
+  readonly totalCutLengthMm: number;
+  readonly rapidLengthMm: number;
+  readonly estimatedTimeSec: number;
+  readonly maxEngagementAngleDeg: number;
+  readonly maxAxisStepDeg: number;
+  readonly sourceTag: CamSourceTag;
+  readonly warnings: readonly string[];
+  readonly overlay: CamToolpathOverlayPayload;
+}
+
+export interface CamSimRequestParams {
+  readonly engine: CamSimEngineId;
+  readonly requestedPitchMm: number;
+  readonly seedFixtureCollision: boolean;
+  readonly includeStockPreview: boolean;
+}
+
+export interface CamSimResultPayload {
+  readonly engine: CamSimEngineId;
+  readonly effectivePitchMm: number;
+  readonly memoryBytes: number;
+  readonly wasAutoClamped: boolean;
+  readonly gougeCount: number;
+  readonly maxGougeDepthMm: number;
+  readonly collisionCount: number;
+  readonly maxPenetrationMm: number;
+  readonly checkedSampleCount: number;
+  readonly collisionSummary: string;
+  readonly collisionPoints: Float32Array;
+  readonly stockPreview: CamStockPreviewPayload | null;
+}
+
+export interface CamPostRequestParams {
+  readonly dialect: PostDialectId;
+  readonly outputUnits?: 'mm' | 'in' | undefined;
+  readonly programNumber?: number | undefined;
+  readonly safeRetractMode?: 'g53-z0' | 'g28-z0' | 'clearance-z' | undefined;
+}
+
+export interface CamPostResultPayload {
+  readonly dialect: PostDialectId;
+  readonly displayName: string;
+  readonly fileExtension: PostProcessOutput['fileExtension'];
+  readonly filename: string;
+  readonly code: string;
+  readonly lineCount: number;
+  readonly bytes: number;
+  readonly sourceTag: CamSourceTag;
+  readonly or08OwnerNote: string;
+  readonly warnings: readonly string[];
+  readonly backPlot: BackPlotVerificationReport;
+}
+
 export type WorkerRequest =
   | {
       readonly id: number;
@@ -977,6 +1092,25 @@ export type WorkerRequest =
       readonly id: number;
       readonly type: 'EXPORT_HG2_HANDOFF';
       readonly schema?: StepSchema | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'GENERATE_CAM_TOOLPATH';
+      readonly params: CamGenerateRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'RUN_CAM_SIMULATION';
+      readonly params: CamSimRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'POST_PROCESS_CAM_PROGRAM';
+      readonly params: CamPostRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'CLEAR_CAM_OVERLAY';
     }
   | {
       readonly id: number;
@@ -1226,6 +1360,29 @@ export type WorkerSuccessResponse =
       readonly ok: true;
       readonly type: 'HG2_HANDOFF_EXPORTED';
       readonly result: Hg2HandoffExportPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'CAM_TOOLPATH_GENERATED';
+      readonly result: CamGenerateResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'CAM_SIMULATION_COMPLETE';
+      readonly result: CamSimResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'CAM_POST_PROCESSED';
+      readonly result: CamPostResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'CAM_OVERLAY_CLEARED';
     }
   | {
       readonly id: number;

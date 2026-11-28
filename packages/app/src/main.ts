@@ -65,6 +65,12 @@ import {
   validateHorologyPartInput,
   type HorologyRuntimeState,
 } from './ui/horology-panel.js';
+import {
+  CamPanel,
+  validateCamGenerateInput,
+  validateCamSimInput,
+  type CamRuntimeState,
+} from './ui/cam-panel.js';
 import type { StrainHeatmapChannel } from './viewport/strain-heatmap.js';
 import {
   computeDefaultBooleanDraft,
@@ -254,6 +260,48 @@ function toggleHorologyPanel(): void {
     return;
   }
   setHorologyState((prev) => ({ ...prev, open: true, error: null }));
+}
+
+let camState: CamRuntimeState = {
+  open: false,
+  activeTab: 'toolpaths',
+  busy: false,
+  error: null,
+  toolpath: null,
+  sim: null,
+  showStockPreview: true,
+  post: null,
+};
+
+function setCamState(updater: (prev: CamRuntimeState) => CamRuntimeState): void {
+  camState = updater(camState);
+  renderAll();
+}
+
+function closeCamPanel(): void {
+  if (camState.toolpath !== null || camState.sim !== null) {
+    viewport?.clearCamOverlay();
+    void workerClient.clearCamOverlay().catch(() => {});
+  }
+  setCamState((prev) => ({
+    ...prev,
+    open: false,
+    toolpath: null,
+    sim: null,
+    post: null,
+    error: null,
+  }));
+}
+
+function toggleCamPanel(): void {
+  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
+    return;
+  }
+  if (camState.open) {
+    closeCamPanel();
+    return;
+  }
+  setCamState((prev) => ({ ...prev, open: true, error: null }));
 }
 
 let machineryState: MachineryRuntimeState = {
@@ -1815,6 +1863,8 @@ const ribbon = new RibbonBar({
   isMachineryPanelOpen: () => machineryState.open,
   onToggleHorologyPanel: () => toggleHorologyPanel(),
   isHorologyPanelOpen: () => horologyState.open,
+  onToggleCamPanel: () => toggleCamPanel(),
+  isCamPanelOpen: () => camState.open,
   onUndo: () => handleUndoAction(),
   onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
@@ -2661,6 +2711,79 @@ const horologyPanel = new HorologyPanel({
   },
 });
 
+function runCamTask<T>(
+  work: () => Promise<T>,
+  onSuccess: (res: T) => void,
+  resetPatch?: Partial<CamRuntimeState>,
+): void {
+  if (camState.busy) return;
+  setCamState((prev) => ({ ...prev, ...resetPatch, busy: true, error: null }));
+  void work()
+    .then(onSuccess)
+    .catch((err: unknown) => {
+      setCamState((prev) => ({ ...prev, busy: false, error: err instanceof Error ? err.message : String(err) }));
+    });
+}
+
+const camPanel = new CamPanel({
+  onClose: () => closeCamPanel(),
+  onSelectTab: (tab) => setCamState((prev) => ({ ...prev, activeTab: tab, error: null })),
+  onGenerateToolpath: (params) => {
+    const valid = validateCamGenerateInput(params);
+    if (!valid.ok) {
+      setCamState((prev) => ({ ...prev, error: valid.error }));
+      return;
+    }
+    runCamTask(
+      () => workerClient.generateCamToolpath(params),
+      (res) => {
+        viewport?.setCamStockPreview(null);
+        viewport?.setCamToolpathOverlay(res.overlay, true);
+        setCamState((prev) => ({ ...prev, busy: false, toolpath: res, error: null }));
+      },
+      { sim: null, post: null },
+    );
+  },
+  onRunSimulation: (params) => {
+    const valid = validateCamSimInput(params);
+    if (!valid.ok) {
+      setCamState((prev) => ({ ...prev, error: valid.error }));
+      return;
+    }
+    runCamTask(
+      () => workerClient.runCamSimulation(params),
+      (res) => {
+        viewport?.setCamCollisionPoints(res.collisionPoints.length >= 3 ? res.collisionPoints : null);
+        viewport?.setCamStockPreview(params.includeStockPreview ? res.stockPreview : null);
+        setCamState((prev) => ({ ...prev, busy: false, sim: res, showStockPreview: params.includeStockPreview, error: null }));
+      },
+    );
+  },
+  onToggleStockPreviewVisible: (visible) => {
+    viewport?.setCamStockPreview(visible ? (camState.sim?.stockPreview ?? null) : null);
+    setCamState((prev) => ({ ...prev, showStockPreview: visible }));
+  },
+  onPostProcess: (params) => {
+    runCamTask(
+      () => workerClient.postProcessCamProgram(params),
+      (res) => setCamState((prev) => ({ ...prev, busy: false, post: res, error: null })),
+    );
+  },
+  onDownloadPost: () => {
+    const p = camState.post;
+    if (p !== null) triggerFileDownload(p.filename, p.code, 'text/plain;charset=utf-8');
+  },
+  onClearOverlay: () => {
+    runCamTask(
+      () => workerClient.clearCamOverlay(),
+      () => {
+        viewport?.clearCamOverlay();
+        setCamState((prev) => ({ ...prev, busy: false, toolpath: null, sim: null, post: null, error: null }));
+      },
+    );
+  },
+});
+
 const sketchAdvancedPopover = new SketchAdvancedPopover({
   onClose: () => {
     sketchAdvancedPopover.setOpen(false);
@@ -2859,6 +2982,7 @@ viewportStage.append(
   assemblyPanel.element,
   machineryPanel.element,
   horologyPanel.element,
+  camPanel.element,
 );
 
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
@@ -2880,6 +3004,7 @@ function renderAll(): void {
   assemblyPanel.render(assemblyState);
   machineryPanel.render(machineryState);
   horologyPanel.render(horologyState);
+  camPanel.render(camState);
   const showingPm = state.leftPanel.kind === 'property-manager';
   featureTree.element.hidden = showingPm;
   propertyManager.element.hidden = !showingPm;
@@ -2919,6 +3044,11 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Escape') {
+    if (camState.open) {
+      event.preventDefault();
+      closeCamPanel();
+      return;
+    }
     if (horologyState.open) {
       event.preventDefault();
       closeHorologyPanel();

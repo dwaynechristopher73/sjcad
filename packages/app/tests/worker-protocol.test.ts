@@ -163,6 +163,14 @@ function describeRequestType(req: WorkerRequest): string {
       return `RUN_HG2_MESH_CYCLE:${String(req.steps ?? 12)}`;
     case 'EXPORT_HG2_HANDOFF':
       return `EXPORT_HG2_HANDOFF:${req.schema ?? 'AP242'}`;
+    case 'GENERATE_CAM_TOOLPATH':
+      return `GENERATE_CAM_TOOLPATH:${req.params.strategy}`;
+    case 'RUN_CAM_SIMULATION':
+      return `RUN_CAM_SIMULATION:${req.params.engine}`;
+    case 'POST_PROCESS_CAM_PROGRAM':
+      return `POST_PROCESS_CAM_PROGRAM:${req.params.dialect}`;
+    case 'CLEAR_CAM_OVERLAY':
+      return 'CLEAR_CAM_OVERLAY';
     case 'DISPOSE':
       return 'DISPOSE';
   }
@@ -240,6 +248,14 @@ function describeSuccessResponse(res: WorkerSuccessResponse): string {
       return `HG2_MESH_CYCLE_RESULT:${String(res.result.interferenceStepCount)}`;
     case 'HG2_HANDOFF_EXPORTED':
       return `HG2_HANDOFF_EXPORTED:${res.result.bundleFilename}`;
+    case 'CAM_TOOLPATH_GENERATED':
+      return `CAM_TOOLPATH_GENERATED:${res.result.strategy}`;
+    case 'CAM_SIMULATION_COMPLETE':
+      return `CAM_SIMULATION_COMPLETE:${res.result.engine}`;
+    case 'CAM_POST_PROCESSED':
+      return `CAM_POST_PROCESSED:${res.result.dialect}`;
+    case 'CAM_OVERLAY_CLEARED':
+      return 'CAM_OVERLAY_CLEARED';
     case 'DISPOSED':
       return 'DISPOSED';
   }

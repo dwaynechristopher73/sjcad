@@ -3559,3 +3559,13 @@ select:focus-visible {
   color: var(--text-secondary);
   white-space: pre-wrap;
 }
+
+/* ==================== W8-UI: MULTI-AXIS CAM WORKBENCH PANEL (M7.1 / M7.2 / M7.3) ==================== */
+.ribbon-group-cam-overflow {
+  position: absolute;
+  left: 1120px;
+  top: 280px;
+  height: 60px;
+  border-right: none;
+  padding-right: 0;
+}
