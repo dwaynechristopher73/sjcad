@@ -10,7 +10,7 @@ import {
   validatePositiveStep,
   type CamToolDefinition,
 } from '../library/tool-library.js';
-import type { CamFixtureKeepOutBox, ToolpathMove } from '../ir/cam-ir.js';
+import { computeArcMoveGeometry, type CamFixtureKeepOutBox, type ToolpathMove } from '../ir/cam-ir.js';
 import { normalizeUnitVec3, slerpUnitVec3 } from '../kinematics/multiaxis-kinematics.js';
 
 export const TRIDEXEL_DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
@@ -93,6 +93,35 @@ export interface TiltAwayResult {
 
 const SPAN_EPS = 1e-6;
 const OVERFLOW_FLAG = 255;
+
+interface ActiveWorkplaneFrame {
+  readonly originMm: Vec3;
+  readonly xAxis: Vec3;
+  readonly yAxis: Vec3;
+  readonly zAxis: Vec3;
+}
+
+function wpPointToWcs(p: Vec3, wp: ActiveWorkplaneFrame | null): Vec3 {
+  if (wp === null) return p;
+  return [
+    wp.originMm[0] + p[0] * wp.xAxis[0] + p[1] * wp.yAxis[0] + p[2] * wp.zAxis[0],
+    wp.originMm[1] + p[0] * wp.xAxis[1] + p[1] * wp.yAxis[1] + p[2] * wp.zAxis[1],
+    wp.originMm[2] + p[0] * wp.xAxis[2] + p[1] * wp.yAxis[2] + p[2] * wp.zAxis[2],
+  ];
+}
+
+function wpAxisToWcs(a: Vec3 | undefined, wp: ActiveWorkplaneFrame | null, fallback: Vec3): Vec3 {
+  if (wp === null) return a !== undefined ? normalizeUnitVec3(a, 'move.toolAxis') : fallback;
+  const loc = a !== undefined ? normalizeUnitVec3(a, 'move.toolAxis') : ([0, 0, 1] as Vec3);
+  return normalizeUnitVec3(
+    [
+      loc[0] * wp.xAxis[0] + loc[1] * wp.yAxis[0] + loc[2] * wp.zAxis[0],
+      loc[0] * wp.xAxis[1] + loc[1] * wp.yAxis[1] + loc[2] * wp.zAxis[1],
+      loc[0] * wp.xAxis[2] + loc[1] * wp.yAxis[2] + loc[2] * wp.zAxis[2],
+    ],
+    'wp.toolAxis',
+  );
+}
 
 /** Resolve memory-bounded Tri-Dexel grid dimensions BEFORE allocating TypedArrays. */
 export function resolveTriDexelGridSpec(options: TriDexelOptions): TriDexelGridSpec {
@@ -358,31 +387,64 @@ export class TriDexelSimulator {
   simulateMoves(moves: readonly ToolpathMove[], tool: CamToolDefinition): { readonly stampedPoseCount: number } {
     validateCamToolDefinition(tool);
     const stepMm = Math.max(0.05, this.spec.pitchMm * 0.5);
-    let pos: Vec3 | null = null;
+    let posWcs: Vec3 | null = null;
+    let posLocal: Vec3 | null = null;
     let axis: Vec3 = [0, 0, 1];
+    let wp: ActiveWorkplaneFrame | null = null;
     let stampedPoseCount = 0;
+
     for (const m of moves) {
-      if (m.kind === 'rapid') {
-        pos = m.target;
-        if (m.toolAxis !== undefined) axis = normalizeUnitVec3(m.toolAxis, 'rapid.toolAxis');
+      if (m.kind === 'workplane') {
+        wp = m.mode === 'activate' ? { originMm: m.originMm, xAxis: m.xAxis, yAxis: m.yAxis, zAxis: m.zAxis } : null;
+        posLocal = null;
+        if (wp !== null) axis = wp.zAxis;
+      } else if (m.kind === 'rapid') {
+        posLocal = m.target;
+        posWcs = wpPointToWcs(m.target, wp);
+        axis = wpAxisToWcs(m.toolAxis, wp, axis);
       } else if (m.kind === 'linear') {
-        const na = m.toolAxis !== undefined ? normalizeUnitVec3(m.toolAxis, 'linear.toolAxis') : axis;
-        const steps = pos === null ? 0 : Math.max(1, Math.ceil(Math.hypot(m.target[0] - pos[0], m.target[1] - pos[1], m.target[2] - pos[2]) / stepMm));
-        if (pos === null) { this.stampCutterPose(m.target, na, tool); stampedPoseCount += 1; }
-        else {
+        const tgtWcs = wpPointToWcs(m.target, wp);
+        const na = wpAxisToWcs(m.toolAxis, wp, axis);
+        if (posWcs === null) {
+          this.stampCutterPose(tgtWcs, na, tool);
+          stampedPoseCount += 1;
+        } else {
+          const steps = Math.max(1, Math.ceil(Math.hypot(tgtWcs[0] - posWcs[0], tgtWcs[1] - posWcs[1], tgtWcs[2] - posWcs[2]) / stepMm));
           for (let s = 0; s <= steps; s += 1) {
             const t = s / steps;
             this.stampCutterPose(
-              [pos[0] + (m.target[0] - pos[0]) * t, pos[1] + (m.target[1] - pos[1]) * t, pos[2] + (m.target[2] - pos[2]) * t],
+              [posWcs[0] + (tgtWcs[0] - posWcs[0]) * t, posWcs[1] + (tgtWcs[1] - posWcs[1]) * t, posWcs[2] + (tgtWcs[2] - posWcs[2]) * t],
               s === 0 ? axis : s === steps ? na : slerpUnitVec3(axis, na, t),
               tool,
             );
             stampedPoseCount += 1;
           }
         }
-        pos = m.target; axis = na;
-      } else if (m.kind === 'arc-cw' || m.kind === 'arc-ccw') pos = m.target;
-      else if (m.kind === 'drill-cycle') pos = [m.target[0], m.target[1], m.retractZMm];
+        posLocal = m.target; posWcs = tgtWcs; axis = na;
+      } else if (m.kind === 'arc-cw' || m.kind === 'arc-ccw') {
+        const startLoc = posLocal ?? m.target;
+        const geom = computeArcMoveGeometry(startLoc, m);
+        const na = wpAxisToWcs(undefined, wp, axis);
+        const steps = Math.max(2, Math.ceil(geom.arcLengthMm / stepMm));
+        for (let s = 0; s <= steps; s += 1) {
+          const t = s / steps;
+          const ang = geom.startAngleRad + geom.sweepAngleRad * t;
+          const u = geom.radiusMm * Math.cos(ang);
+          const v = geom.radiusMm * Math.sin(ang);
+          const locPt: Vec3 =
+            m.plane === 'XY'
+              ? [geom.center[0] + u, geom.center[1] + v, startLoc[2] + (m.target[2] - startLoc[2]) * t]
+              : m.plane === 'XZ'
+                ? [geom.center[0] + u, startLoc[1] + (m.target[1] - startLoc[1]) * t, geom.center[2] + v]
+                : [startLoc[0] + (m.target[0] - startLoc[0]) * t, geom.center[1] + u, geom.center[2] + v];
+          this.stampCutterPose(wpPointToWcs(locPt, wp), na, tool);
+          stampedPoseCount += 1;
+        }
+        posLocal = m.target; posWcs = wpPointToWcs(m.target, wp); axis = na;
+      } else if (m.kind === 'drill-cycle') {
+        posLocal = [m.target[0], m.target[1], m.retractZMm];
+        posWcs = wpPointToWcs(posLocal, wp);
+      }
     }
     return { stampedPoseCount };
   }
@@ -817,32 +879,47 @@ export class HolderCollisionDetector {
     let maxPen = 0, checked = 0;
     let pos: Vec3 | null = null;
     let axis: Vec3 = [0, 0, 1];
+    let wp: ActiveWorkplaneFrame | null = null;
     const record = (evList: readonly HolderCollisionEvent[]): void => {
       for (const e of evList) { events.push(e); if (e.penetrationMm > maxPen) maxPen = e.penetrationMm; }
     };
     for (let mi = 0; mi < moves.length; mi += 1) {
       const m = moves[mi]!;
+      if (m.kind === 'workplane') {
+        wp = m.mode === 'activate' ? { originMm: m.originMm, xAxis: m.xAxis, yAxis: m.yAxis, zAxis: m.zAxis } : null;
+        if (wp !== null) axis = wp.zAxis;
+        continue;
+      }
+      if (m.kind === 'arc-cw' || m.kind === 'arc-ccw') {
+        pos = wpPointToWcs(m.target, wp);
+        continue;
+      }
+      if (m.kind === 'drill-cycle') {
+        pos = wpPointToWcs([m.target[0], m.target[1], m.retractZMm], wp);
+        continue;
+      }
       if (m.kind !== 'rapid' && m.kind !== 'linear') continue;
       const isRapid = m.kind === 'rapid';
-      const na = m.toolAxis !== undefined ? normalizeUnitVec3(m.toolAxis, 'move.toolAxis') : axis;
+      const tgtWcs = wpPointToWcs(m.target, wp);
+      const na = wpAxisToWcs(m.toolAxis, wp, axis);
       if (pos === null) {
         checked += 1;
-        record(this.checkPose(m.target, na, tool, mi, 0, isRapid).events);
+        record(this.checkPose(tgtWcs, na, tool, mi, 0, isRapid).events);
       } else {
-        const steps = Math.max(1, Math.ceil(Math.hypot(m.target[0] - pos[0], m.target[1] - pos[1], m.target[2] - pos[2]) / sampleStepMm));
+        const steps = Math.max(1, Math.ceil(Math.hypot(tgtWcs[0] - pos[0], tgtWcs[1] - pos[1], tgtWcs[2] - pos[2]) / sampleStepMm));
         for (let s = 1; s <= steps; s += 1) {
           const t = s / steps;
           checked += 1;
           record(
             this.checkPose(
-              [pos[0] + (m.target[0] - pos[0]) * t, pos[1] + (m.target[1] - pos[1]) * t, pos[2] + (m.target[2] - pos[2]) * t],
+              [pos[0] + (tgtWcs[0] - pos[0]) * t, pos[1] + (tgtWcs[1] - pos[1]) * t, pos[2] + (tgtWcs[2] - pos[2]) * t],
               s === steps ? na : slerpUnitVec3(axis, na, t),
               tool, mi, s, isRapid,
             ).events,
           );
         }
       }
-      pos = m.target; axis = na;
+      pos = tgtWcs; axis = na;
     }
     return { collisionCount: events.length, maxPenetrationMm: maxPen, events, checkedSampleCount: checked };
   }

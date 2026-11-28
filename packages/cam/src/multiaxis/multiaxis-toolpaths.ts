@@ -53,22 +53,6 @@ function rotateVec(v: Vec3, k: Vec3, rad: number): Vec3 {
   ];
 }
 
-function toWcsPt(p: Vec3, f: Pick<CamWcsFrame, 'originMm' | 'xAxis' | 'yAxis' | 'zAxis'>): Vec3 {
-  return [
-    f.originMm[0] + p[0] * f.xAxis[0] + p[1] * f.yAxis[0] + p[2] * f.zAxis[0],
-    f.originMm[1] + p[0] * f.xAxis[1] + p[1] * f.yAxis[1] + p[2] * f.zAxis[1],
-    f.originMm[2] + p[0] * f.xAxis[2] + p[1] * f.yAxis[2] + p[2] * f.zAxis[2],
-  ];
-}
-
-function toWcsVec(v: Vec3, f: Pick<CamWcsFrame, 'xAxis' | 'yAxis' | 'zAxis'>): Vec3 {
-  return [
-    v[0] * f.xAxis[0] + v[1] * f.yAxis[0] + v[2] * f.zAxis[0],
-    v[0] * f.xAxis[1] + v[1] * f.yAxis[1] + v[2] * f.zAxis[1],
-    v[0] * f.xAxis[2] + v[1] * f.yAxis[2] + v[2] * f.zAxis[2],
-  ];
-}
-
 function preamble(comment: string, setup: CamSetupSpec, tool: CamToolDefinition): ToolpathMove[] {
   return [
     { kind: 'comment', text: comment },
@@ -98,11 +82,6 @@ function emitWorkplaneBracketedOperation(
   localMoves: readonly ToolpathMove[],
 ): CamOperationResult {
   const decomp = decomposeTiltedWorkplane(frame, kinematics);
-  const rotTag = {
-    ...(decomp.rotaryDeg.aDeg !== undefined ? { aDeg: decomp.rotaryDeg.aDeg } : {}),
-    ...(decomp.rotaryDeg.bDeg !== undefined ? { bDeg: decomp.rotaryDeg.bDeg } : {}),
-    ...(decomp.rotaryDeg.cDeg !== undefined ? { cAxisDeg: decomp.rotaryDeg.cDeg } : {}),
-  };
   const moves: ToolpathMove[] = [
     ...preamble(comment, setup, tool),
     { kind: 'rapid', target: [decomp.originMm[0], decomp.originMm[1], setup.clearanceZMm], toolAxis: [0, 0, 1] },
@@ -118,26 +97,21 @@ function emitWorkplaneBracketedOperation(
       rotaryDeg: decomp.rotaryDeg,
     },
   ];
+  // Keep child moves strictly in local workplane coordinates inside the active TWP bracket
+  // so native TWP controllers (G68.2/CYCLE800/PLANE SPATIAL), pre-transforming posts, and
+  // TriDexelSimulator transform each local move into WCS exactly once without arc distortion.
   for (const m of localMoves) {
     if (m.kind === 'rapid') {
-      moves.push({ kind: 'rapid', target: toWcsPt(m.target, decomp), toolAxis: decomp.zAxis, ...rotTag });
+      moves.push({ kind: 'rapid', target: [m.target[0], m.target[1], m.target[2]] });
     } else if (m.kind === 'linear') {
       moves.push({
         kind: 'linear',
-        target: toWcsPt(m.target, decomp),
+        target: [m.target[0], m.target[1], m.target[2]],
         feedMmPerMin: m.feedMmPerMin,
         role: m.role,
-        toolAxis: decomp.zAxis,
-        ...rotTag,
       });
-    } else if (m.kind === 'arc-cw' || m.kind === 'arc-ccw') {
-      moves.push({
-        ...m,
-        target: toWcsPt(m.target, decomp),
-        centerOffset: toWcsVec(m.centerOffset, decomp),
-      });
-    } else if (m.kind === 'drill-cycle') {
-      moves.push({ ...m, target: toWcsPt(m.target, decomp) });
+    } else if (m.kind === 'arc-cw' || m.kind === 'arc-ccw' || m.kind === 'drill-cycle') {
+      moves.push({ ...m });
     }
   }
   moves.push(
@@ -287,9 +261,10 @@ export function generate5AxisSwarfToolpath(
   const feed = options.feedRateMmPerMin ?? options.tool.defaultFeedRateMmPerMin;
   const rOff = options.tool.diameterMm * 0.5 + stockToLeaveMm;
 
+  const wantTcpc = options.tcpcEnabled ?? kin.supportsTcpc;
   const rawMoves: ToolpathMove[] = [
     ...preamble(`${options.name} (5-axis swarf)`, options.setup, options.tool),
-    { kind: 'rtcp', enabled: true, lengthOffsetRegister: options.tool.lengthOffsetRegister },
+    ...(wantTcpc ? [{ kind: 'rtcp' as const, enabled: true, lengthOffsetRegister: options.tool.lengthOffsetRegister }] : []),
   ];
   const diagnostics: string[] = [];
   let maxStraightErr = 0;
@@ -381,10 +356,13 @@ export function generate5AxisSwarfToolpath(
     }
   }
 
-  rawMoves.push({ kind: 'rtcp', enabled: false });
+  if (wantTcpc) rawMoves.push({ kind: 'rtcp', enabled: false });
+  // Keep emitted CamOperationResult targets strictly in canonical part WCS (never machine XYZ)
+  // so downstream post-processors and TriDexelSimulator consume canonical WCS IR cleanly.
   const solved = subdivideAndSolveFiveAxisMoves(rawMoves, kin, {
     maxAxisStepDeg: maxStep,
-    tcpcEnabled: options.tcpcEnabled ?? kin.supportsTcpc,
+    tcpcEnabled: true,
+    computeInverseTimeFeed: !wantTcpc && kin.supportsInverseTimeFeed,
   });
   return {
     operationId: options.operationId,
@@ -477,9 +455,10 @@ export function generate5AxisSurfaceToolpath(
   const maxStep = Math.min(options.maxAxisStepDeg ?? kin.maxAxisStepDeg, kin.maxAxisStepDeg);
   const feed = options.feedRateMmPerMin ?? options.tool.defaultFeedRateMmPerMin;
 
+  const wantTcpc = options.tcpcEnabled ?? kin.supportsTcpc;
   const rawMoves: ToolpathMove[] = [
     ...preamble(`${options.name} (5-axis simultaneous surface)`, options.setup, options.tool),
-    { kind: 'rtcp', enabled: true, lengthOffsetRegister: options.tool.lengthOffsetRegister },
+    ...(wantTcpc ? [{ kind: 'rtcp' as const, enabled: true, lengthOffsetRegister: options.tool.lengthOffsetRegister }] : []),
   ];
   let tiltAwayCount = 0;
   let maxContactErr = 0;
@@ -575,10 +554,13 @@ export function generate5AxisSurfaceToolpath(
     }
   }
 
-  rawMoves.push({ kind: 'rtcp', enabled: false });
+  if (wantTcpc) rawMoves.push({ kind: 'rtcp', enabled: false });
+  // Keep emitted CamOperationResult targets strictly in canonical part WCS (never machine XYZ)
+  // so downstream post-processors and TriDexelSimulator consume canonical WCS IR cleanly.
   const solved = subdivideAndSolveFiveAxisMoves(rawMoves, kin, {
     maxAxisStepDeg: maxStep,
-    tcpcEnabled: options.tcpcEnabled ?? kin.supportsTcpc,
+    tcpcEnabled: true,
+    computeInverseTimeFeed: !wantTcpc && kin.supportsInverseTimeFeed,
   });
   return {
     operationId: options.operationId,

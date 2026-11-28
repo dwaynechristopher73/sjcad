@@ -16,6 +16,7 @@ import {
 import { DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS } from '../src/kinematics/multiaxis-kinematics.js';
 import {
   generate5AxisSurfaceToolpath,
+  generate5AxisSwarfToolpath,
   generateIndexed4AxisOperation,
   generateTiltedWorkplane3Plus2Operation,
 } from '../src/multiaxis/multiaxis-toolpaths.js';
@@ -270,5 +271,103 @@ describe('M7.2 Multi-Axis Strategies, Tri-Dexel Memory & C-01 / C-04 / C-08 Gate
     expect(preview.gridY).toBeLessThanOrEqual(128);
     expect(preview.triangleCount).toBeLessThanOrEqual(128 * 128 * 2);
     expect(preview.memoryBytes).toBeLessThanOrEqual(900_000);
+  });
+
+  it('3+2 tilted XY-arc preserves exact local workplane coords, Tri-Dexel/BVH map TWP to WCS, and non-TCPC swarf keeps canonical WCS targets', () => {
+    const flat6 = findStarterShopTool('endmill-flat-6mm')!;
+    const stockBounds: BoundingBox = { min: [-30, -30, 0], max: [30, 30, 40] };
+    const setup = makeSetup(stockBounds);
+    const tiltRad = (25 * Math.PI) / 180;
+    const wpOrigin: Vec3 = [0, 0, 22];
+    const wpX: Vec3 = [Math.cos(tiltRad), 0, -Math.sin(tiltRad)];
+    const wpY: Vec3 = [0, 1, 0];
+    const wpZ: Vec3 = [Math.sin(tiltRad), 0, Math.cos(tiltRad)];
+
+    // Local 10 mm radius XY semicircle in the 25-deg tilted workplane
+    const localMoves: ToolpathMove[] = [
+      { kind: 'rapid', target: [10, 0, 12] },
+      { kind: 'linear', target: [10, 0, 0], feedMmPerMin: 300, role: 'plunge' },
+      { kind: 'arc-ccw', plane: 'XY', target: [-10, 0, 0], centerOffset: [-10, 0, 0], feedMmPerMin: 900, role: 'cut' },
+      { kind: 'linear', target: [10, 0, 0], feedMmPerMin: 900, role: 'cut' },
+    ];
+    const op32 = generateTiltedWorkplane3Plus2Operation({
+      operationId: 'op-3plus2-arc',
+      name: 'Tilted 25 deg R10 XY Arc',
+      tool: flat6,
+      setup,
+      workplaneFrame: { originMm: wpOrigin, xAxis: wpX, yAxis: wpY, zAxis: wpZ },
+      localMoves,
+    });
+
+    // 1. Inside workplane(activate)..workplane(cancel), moves stay strictly local (zero arc ellipse distortion, zero spurious WCS rotary tags)
+    const actIdx = op32.moves.findIndex((m) => m.kind === 'workplane' && m.mode === 'activate');
+    const canIdx = op32.moves.findIndex((m) => m.kind === 'workplane' && m.mode === 'cancel');
+    expect(actIdx).toBeGreaterThan(-1);
+    expect(canIdx).toBeGreaterThan(actIdx);
+
+    const innerMoves = op32.moves.slice(actIdx + 1, canIdx);
+    for (const m of innerMoves) {
+      if (m.kind === 'rapid' || m.kind === 'linear') {
+        expect(m.toolAxis).toBeUndefined();
+        expect(m.aDeg).toBeUndefined();
+        expect(m.bDeg).toBeUndefined();
+        expect(m.cAxisDeg).toBeUndefined();
+      }
+    }
+    const arcMove = innerMoves.find((m) => m.kind === 'arc-ccw');
+    expect(arcMove?.kind).toBe('arc-ccw');
+    if (arcMove?.kind === 'arc-ccw') {
+      // Start is [10, 0, 0], centerOffset is [-10, 0, 0] -> center [0, 0, 0], target [-10, 0, 0]
+      const rStart = Math.hypot(-arcMove.centerOffset[0], -arcMove.centerOffset[1]);
+      const rEnd = Math.hypot(arcMove.target[0] - (10 + arcMove.centerOffset[0]), arcMove.target[1] - arcMove.centerOffset[1]);
+      expect(Math.abs(rStart - 10)).toBeLessThan(1e-12);
+      expect(Math.abs(rStart - rEnd)).toBeLessThan(1e-12);
+    }
+
+    // 2. TriDexelSimulator maps local TWP moves & arcs into WCS and carves material along the 25-deg tilted plane
+    const sim = new TriDexelSimulator({ stockBoundsMm: stockBounds, requestedPitchMm: 0.5 });
+    const simRes = sim.simulateMoves(op32.moves, flat6);
+    expect(simRes.stampedPoseCount).toBeGreaterThan(40);
+    // Point on the tilted arc at local (0, 10, 0) -> WCS (0, 10, 22), local Z+2 above cut should be empty of stock
+    expect(sim.intersectsStock([0 + 4 * wpZ[0], 10 + 4 * wpZ[1], 22 + 4 * wpZ[2]], wpZ, 1.0, 4.0)).toBe(false);
+
+    // 3. HolderCollisionDetector maps local TWP moves into WCS and catches a WCS fixture positioned at local (0, 0, 0) -> WCS (0, 0, 22)
+    const detector = new HolderCollisionDetector({
+      keepOutBoxes: [{ id: 'twp-clamp', label: 'TWP Clamp', boundsMm: { min: [-3, -3, 20], max: [3, 3, 26] } }],
+    });
+    const colRep = detector.checkMoves(op32.moves, flat6, 1.0);
+    expect(colRep.collisionCount).toBeGreaterThan(0);
+
+    // 4. Non-TCPC 5-axis swarf preserves canonical part WCS target coordinates (never overwritten with machine XYZ)
+    const cylId = track(kernel.createCylinder({ radius: 15, height: 12, origin: [0, 0, 0] }));
+    const kinPivot = { ...DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS, pivotOffsetMm: [25, -15, -40] as Vec3, supportsTcpc: false };
+    const swarfTcpc = generate5AxisSwarfToolpath(kernel, cylId, [0], {
+      operationId: 'swarf-wcs-check-tcpc',
+      name: 'Swarf TCPC',
+      tool: flat6,
+      setup,
+      kinematics: kinPivot,
+      rulingCount: 16,
+      tcpcEnabled: true,
+    });
+    const swarfNoTcpc = generate5AxisSwarfToolpath(kernel, cylId, [0], {
+      operationId: 'swarf-wcs-check-notcpc',
+      name: 'Swarf Non-TCPC',
+      tool: flat6,
+      setup,
+      kinematics: kinPivot,
+      rulingCount: 16,
+      tcpcEnabled: false,
+    });
+    const cutsTcpc = swarfTcpc.moves.filter((m) => m.kind === 'linear' && m.role === 'cut');
+    const cutsNoTcpc = swarfNoTcpc.moves.filter((m) => m.kind === 'linear' && m.role === 'cut');
+    expect(cutsNoTcpc.length).toBe(cutsTcpc.length);
+    for (let i = 0; i < cutsTcpc.length; i += 1) {
+      const a = cutsTcpc[i]!;
+      const b = cutsNoTcpc[i]!;
+      if (a.kind === 'linear' && b.kind === 'linear') {
+        expect(Math.hypot(a.target[0] - b.target[0], a.target[1] - b.target[1], a.target[2] - b.target[2])).toBeLessThan(1e-9);
+      }
+    }
   });
 });
