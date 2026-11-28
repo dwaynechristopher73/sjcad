@@ -113,6 +113,7 @@ import {
   exportToDxf,
   exportToHpgl,
   exportToSvg,
+  findForbiddenCncCodeTokens,
   generateMultiViewHlrDrawing,
   parseHpgl,
   polygonToContour2D,
@@ -130,6 +131,34 @@ import {
   type SetupSheetMachineMode,
   type ShrinkScaleConfig,
 } from '@sjcad/interchange';
+import {
+  analyze3DToleranceStack,
+  analyzeVda4955SubThresholdFeatures,
+  analyzeWatchGearPairDepthing,
+  buildFrictionJewelSolid,
+  buildInvoluteGear3D,
+  buildMainspringBarrel,
+  buildWatchArbor,
+  buildWatchGear3D,
+  buildWatchMicroScrewSolid,
+  buildWatchPlateOrBridge,
+  evaluateBearingHousingHoleLimits,
+  evaluateIso286Fit,
+  evaluateJewelBearingFit,
+  getMicroScrewEnvelope,
+  toPlateScrewHoleSpec,
+  validateSteadyPinPattern,
+  verifyWatchGearPairMeshCycle,
+  type JewelBearingSpec,
+  type SubThresholdExportWarningReport,
+  type WatchGearPairDepthingAnalysis,
+  type WatchToothProfileMode,
+} from '@sjcad/horology';
+import {
+  createHorologyViewportTessellationResolver,
+  HOROLOGY_FINE_DEFLECTION_MM,
+  resolveHorologyViewportLinearDeflection,
+} from './horology-deflection.js';
 import {
   divergingScalarToRgb,
   draftZoneToRgb,
@@ -150,6 +179,16 @@ import type {
   HlrPackageExportPayload,
   HlrPreviewPayload,
   HlrPreviewRequestParams,
+  Hg2HandoffExportPayload,
+  Hg2MeshCyclePayload,
+  Hg2PairPayload,
+  Hg2PairRequestParams,
+  HorologyFitsPayload,
+  HorologyFitsRequestParams,
+  HorologyPartPayload,
+  HorologyPartRequestParams,
+  HorologyStepExportPayload,
+  HorologyVda4955Summary,
   InstancedPreviewPrototypePayload,
   InstancedPreviewResultPayload,
   LeatherNestingRequestParams,
@@ -182,10 +221,59 @@ import type {
 
 const workerScope: DedicatedWorkerGlobalScope = self as unknown as DedicatedWorkerGlobalScope;
 const sketchSolver = createDoglegSketchSolver();
+const horologyTessellationResolver = createHorologyViewportTessellationResolver();
 
 let kernel: BRepKernel | null = null;
 let session: DocumentSession | null = null;
 let operationQueue: Promise<void> = Promise.resolve();
+
+interface ActiveHorologySingleSession {
+  readonly kind: 'single';
+  readonly title: string;
+  readonly shapeId: ShapeId;
+  readonly vda4955: HorologyVda4955Summary;
+}
+
+interface ActiveHorologyHg2Session {
+  readonly kind: 'hg2';
+  readonly shapeIds: readonly ShapeId[];
+  readonly wheelShapeId: ShapeId;
+  readonly pinionShapeId: ShapeId;
+  readonly wheelArborId: ShapeId;
+  readonly pinionArborId: ShapeId;
+  readonly wheelJewelId: ShapeId;
+  readonly pinionJewelId: ShapeId;
+  readonly mainplateId: ShapeId;
+  readonly bridgeId: ShapeId;
+  readonly depthing: WatchGearPairDepthingAnalysis;
+  readonly wheelJewelSpec: JewelBearingSpec;
+  readonly pinionJewelSpec: JewelBearingSpec;
+  readonly wheelJewelReamedHoleMm: number;
+  readonly pinionJewelReamedHoleMm: number;
+  readonly vda4955: HorologyVda4955Summary;
+}
+
+type ActiveHorologyPreview = ActiveHorologySingleSession | ActiveHorologyHg2Session;
+
+let activeHorologyPreview: ActiveHorologyPreview | null = null;
+
+function disposeActiveHorologyPreview(): void {
+  if (activeHorologyPreview === null) return;
+  if (kernel !== null) {
+    const ids =
+      activeHorologyPreview.kind === 'single'
+        ? [activeHorologyPreview.shapeId]
+        : activeHorologyPreview.shapeIds;
+    for (const shapeId of ids) {
+      try {
+        kernel.releaseShape(shapeId);
+      } catch {
+        // Shape already released during kernel teardown
+      }
+    }
+  }
+  activeHorologyPreview = null;
+}
 
 interface ActiveAssemblySession {
   readonly presetId: AssemblyPresetId;
@@ -3605,12 +3693,998 @@ function handleExportTier13D(
   }
 }
 
+function toVdaSummary(report: SubThresholdExportWarningReport): HorologyVda4955Summary {
+  return {
+    thresholdMm: report.thresholdMm,
+    hasWarnings: report.hasWarnings,
+    subThresholdEdgeCount: report.subThresholdEdgeCount,
+    subThresholdFaceCount: report.subThresholdFaceCount,
+    minEdgeLengthMm: report.minEdgeLengthMm,
+    advisoryMessage: report.advisoryMessage,
+  };
+}
+
+function makeZAffine(angleRad: number, tx: number, ty: number, tz: number): AffineMatrix3x4 {
+  const c = Math.cos(angleRad);
+  const s = Math.sin(angleRad);
+  return [c, -s, 0, tx, s, c, 0, ty, 0, 0, 1, tz];
+}
+
+function mergeBbox(a: BoundingBox | null, b: BoundingBox): BoundingBox {
+  if (a === null) return b;
+  return {
+    min: [
+      Math.min(a.min[0], b.min[0]),
+      Math.min(a.min[1], b.min[1]),
+      Math.min(a.min[2], b.min[2]),
+    ],
+    max: [
+      Math.max(a.max[0], b.max[0]),
+      Math.max(a.max[1], b.max[1]),
+      Math.max(a.max[2], b.max[2]),
+    ],
+  };
+}
+
+function handleBuildHorologyPart(
+  params: HorologyPartRequestParams,
+): { readonly payload: HorologyPartPayload; readonly transferables: Transferable[] } {
+  if (kernel === null) {
+    throw new Error('CAD kernel has not been initialized.');
+  }
+  const k = kernel;
+  const toothMode: WatchToothProfileMode = params.toothMode ?? 'epicycloid';
+
+  if (
+    params.kind !== 'friction-jewel' &&
+    params.kind !== 'micro-screw' &&
+    params.kind !== 'stepped-arbor' &&
+    params.kind !== 'mainplate-blank' &&
+    params.kind !== 'mainspring-barrel'
+  ) {
+    if (!Number.isFinite(params.moduleMm) || params.moduleMm < 0.05 || params.moduleMm > 10) {
+      throw new RangeError('Gear module must be finite and within [0.05, 10.0] mm.');
+    }
+    if (!Number.isInteger(params.teeth) || params.teeth < 6 || params.teeth > 240) {
+      throw new RangeError('Tooth count must be an integer in [6, 240].');
+    }
+    if (!Number.isFinite(params.thicknessMm) || params.thicknessMm <= 0) {
+      throw new RangeError('Thickness / face width must be > 0 mm.');
+    }
+  }
+
+  let shapeId: ShapeId | null = null;
+  let title = '';
+  let colorHex = '#d4a84b';
+  let volumeMm3 = 0;
+  let isValid = false;
+  let maxToleranceMm = 0;
+  let provenance: HorologyPartPayload['provenance'] = 'analytic';
+  let normativelyVerified = true;
+  let provenanceNote = 'Exact parametric horological B-Rep geometry (horology precision profile).';
+  let depthingSummary: string | null = null;
+
+  try {
+    switch (params.kind) {
+      case 'watch-wheel':
+      case 'watch-pinion': {
+        const role = params.kind === 'watch-wheel' ? 'wheel' : 'pinion';
+        if (!Number.isInteger(params.matingTeeth) || params.matingTeeth < 6) {
+          throw new RangeError('Mating tooth count must be an integer >= 6.');
+        }
+        const depthing = analyzeWatchGearPairDepthing({
+          moduleMm: params.moduleMm,
+          wheelTeeth: role === 'wheel' ? params.teeth : params.matingTeeth,
+          pinionTeeth: role === 'wheel' ? params.matingTeeth : params.teeth,
+        });
+        const approxRootR =
+          0.5 * (role === 'wheel' ? depthing.wheelRootDiameterMm : depthing.pinionRootDiameterMm);
+        const boreDia = Math.max(0.12, Math.min(approxRootR * 0.42, approxRootR * 0.6));
+        const useSpokes = role === 'wheel' && params.spokesEnabled !== false && params.teeth >= 24 && approxRootR >= 0.6;
+        const spokes = useSpokes
+          ? {
+              count: 5,
+              hubDiameterMm: Math.max(boreDia + 0.18 * approxRootR, 0.56 * approxRootR),
+              rimWidthMm: Math.max(2 * params.moduleMm, 0.22 * approxRootR),
+              spokeWidthMm: Math.max(1.8 * params.moduleMm, 0.14 * approxRootR),
+            }
+          : undefined;
+        const built = buildWatchGear3D(k, {
+          mode: toothMode,
+          role,
+          moduleMm: params.moduleMm,
+          teeth: params.teeth,
+          matingTeeth: params.matingTeeth,
+          thicknessMm: params.thicknessMm,
+          boreDiameterMm: boreDia,
+          ...(spokes !== undefined ? { spokes } : {}),
+        });
+        shapeId = built.shapeId;
+        title = `Watch ${role === 'wheel' ? 'Wheel' : 'Pinion'} (${String(params.teeth)}T, m=${params.moduleMm}mm, ${toothMode})`;
+        colorHex = role === 'wheel' ? '#d4a84b' : '#9fb4cc';
+        volumeMm3 = built.volumeMm3;
+        isValid = built.isValid;
+        maxToleranceMm = built.maxToleranceMm;
+        provenance = built.provenance;
+        normativelyVerified = built.normativelyVerified;
+        provenanceNote = built.normativelyVerified
+          ? 'Owner-licensed watch gear standard table.'
+          : 'Classical Reference — normativelyVerified: false (OWNER-INPUTS §4)';
+        depthingSummary = `a_w=${depthing.operatingCenterDistanceMm.toFixed(4)} mm · ratio ${depthing.gearRatio.toFixed(3)}:1 · Øtip ${(2 * built.tipRadiusMm).toFixed(3)} mm · tipLand ${built.tipLandWidthMm.toFixed(4)} mm`;
+        break;
+      }
+
+      case 'involute-spur':
+      case 'involute-helical':
+      case 'involute-internal': {
+        const topology =
+          params.kind === 'involute-spur'
+            ? 'external_spur'
+            : params.kind === 'involute-helical'
+              ? 'external_helical'
+              : 'internal_ring';
+        const pitchDia = params.moduleMm * params.teeth;
+        const helixAngleDeg = params.kind === 'involute-helical' ? (params.helixAngleDeg ?? 15) : 0;
+        const built = buildInvoluteGear3D(k, {
+          topology,
+          moduleMm: params.moduleMm,
+          teeth: params.teeth,
+          pressureAngleDeg: 20,
+          helixAngleDeg,
+          faceWidthMm: params.thicknessMm,
+          ...(topology === 'internal_ring'
+            ? { outerRimDiameterMm: pitchDia + 5.5 * params.moduleMm }
+            : { boreDiameterMm: Math.max(0.2, pitchDia * 0.25) }),
+        });
+        shapeId = built.shapeId;
+        title = `Involute ${topology.replace('_', ' ')} (${String(params.teeth)}T, m=${params.moduleMm}mm)`;
+        colorHex = '#8fb4d8';
+        volumeMm3 = built.volumeMm3;
+        isValid = built.isValid;
+        maxToleranceMm = built.maxToleranceMm;
+        provenance = 'analytic';
+        normativelyVerified = true;
+        provenanceNote = 'ISO 53 / DIN 867 analytic involute (N=25 Chebyshev-roll BSpline flanks).';
+        depthingSummary = `Øp=${built.geometry.pitchDiameterMm.toFixed(3)} mm · Øtip=${built.geometry.tipDiameterMm.toFixed(3)} mm · Øroot=${built.geometry.rootDiameterMm.toFixed(3)} mm`;
+        break;
+      }
+
+      case 'mainspring-barrel': {
+        const od = Math.max(4, Math.min(24, Number.isFinite(params.moduleMm) && params.moduleMm >= 4 ? params.moduleMm : 11.5));
+        const built = buildMainspringBarrel(k, {
+          outerDiameterMm: od,
+          wallThicknessMm: 0.45,
+          internalHeightMm: Math.max(0.8, params.thicknessMm > 0.8 ? params.thicknessMm : 1.6),
+          floorThicknessMm: 0.35,
+          arborBoreDiameterMm: 2.2,
+        });
+        shapeId = built.shapeId;
+        title = `Mainspring Barrel (Ø${built.outerDiameterMm.toFixed(2)} mm)`;
+        colorHex = '#cfa24e';
+        volumeMm3 = built.volumeMm3;
+        isValid = built.isValid;
+        maxToleranceMm = built.maxToleranceMm;
+        depthingSummary = `ID=${built.internalDiameterMm.toFixed(2)} mm · H=${built.totalHeightMm.toFixed(2)} mm · arbor Ø${built.arborBoreDiameterMm.toFixed(2)} mm`;
+        break;
+      }
+
+      case 'stepped-arbor': {
+        const built = buildWatchArbor(k, {
+          steps: [
+            { id: 'lower-pivot', diameterMm: 0.14, lengthMm: 0.35, role: 'pivot' },
+            { id: 'lower-shoulder', diameterMm: 0.36, lengthMm: 0.65, role: 'shoulder' },
+            { id: 'wheel-seat', diameterMm: 0.48, lengthMm: 0.25, role: 'wheel_seat' },
+            { id: 'upper-shoulder', diameterMm: 0.36, lengthMm: 0.65, role: 'shoulder' },
+            { id: 'upper-pivot', diameterMm: 0.14, lengthMm: 0.35, role: 'pivot' },
+          ],
+        });
+        shapeId = built.shapeId;
+        title = `Stepped Watch Arbor (${String(built.stepCount)} steps, L=${built.totalLengthMm.toFixed(2)} mm)`;
+        colorHex = '#b4c5d8';
+        volumeMm3 = built.volumeMm3;
+        isValid = built.isValid;
+        maxToleranceMm = built.maxToleranceMm;
+        depthingSummary = `L=${built.totalLengthMm.toFixed(2)} mm · max Ø=${built.maxDiameterMm.toFixed(2)} mm · pivots Ø0.14 mm`;
+        break;
+      }
+
+      case 'mainplate-blank': {
+        const thick = Number.isFinite(params.thicknessMm) && params.thicknessMm >= 0.3 ? params.thicknessMm : 1.2;
+        const screwHoles = [
+          toPlateScrewHoleSpec({ id: 'scr-1', centerXY: [-4.5, 3.0], designation: 'S0.8', role: 'tapped' }),
+          toPlateScrewHoleSpec({ id: 'scr-2', centerXY: [4.5, -3.2], designation: 'S0.8', role: 'tapped' }),
+        ];
+        const built = buildWatchPlateOrBridge(k, {
+          kind: 'mainplate',
+          thicknessMm: thick,
+          outerLoop: [{ kind: 'circle', center: [0, 0], radius: 8.5, ccw: true }],
+          jewelHoles: [
+            { id: 'jwl-center', centerXY: [0, 0], boreDiameterMm: 1.19, sinkDiameterMm: 1.5, sinkDepthMm: 0.2 },
+            { id: 'jwl-train', centerXY: [3.2, 0], boreDiameterMm: 0.99 },
+          ],
+          steadyPins: [
+            { id: 'pin-1', centerXY: [-5.0, -2.5], diameterMm: 0.6, depthMm: 0.6 },
+            { id: 'pin-2', centerXY: [5.2, 3.1], diameterMm: 0.6, depthMm: 0.6 },
+          ],
+          screwHoles,
+        });
+        shapeId = built.shapeId;
+        title = `Watch Mainplate Blank (Ø17.0 × ${thick.toFixed(2)} mm)`;
+        colorHex = '#c5c1ae';
+        volumeMm3 = built.volumeMm3;
+        isValid = built.isValid;
+        maxToleranceMm = built.maxToleranceMm;
+        depthingSummary = `${String(built.jewelHoleCount)} jewel seats · ${String(built.steadyPinCount)} asymmetric pins · ${String(built.screwHoleCount)} S0.8 tapped holes`;
+        break;
+      }
+
+      case 'friction-jewel': {
+        const od = params.jewelOdMm ?? 1.2;
+        const bore = params.jewelHoleMm ?? 0.16;
+        const pivot = params.jewelPivotMm ?? 0.15;
+        const thick = params.jewelThicknessMm ?? 0.3;
+        const built = buildFrictionJewelSolid(k, {
+          id: 'preview-jewel',
+          jewelOdMm: od,
+          jewelThicknessMm: thick,
+          jewelHoleDiameterMm: bore,
+          pivotDiameterMm: pivot,
+          hasOilSink: true,
+        });
+        shapeId = built.shapeId;
+        title = `Synthetic Ruby Jewel (OD ${od.toFixed(2)} / Bore ${bore.toFixed(2)} mm)`;
+        colorHex = '#c81d4e';
+        volumeMm3 = built.volumeMm3;
+        isValid = built.isValid;
+        maxToleranceMm = built.maxToleranceMm;
+        provenance = 'reference-default';
+        normativelyVerified = false;
+        provenanceNote = 'reference-default (0.010 mm press-fit pending NIHS 04-04 / Seitz table)';
+        depthingSummary = `OD=${od.toFixed(3)} mm · Bore=${bore.toFixed(3)} mm · T=${thick.toFixed(3)} mm · oil sink`;
+        break;
+      }
+
+      case 'micro-screw': {
+        const desig = params.screwDesignation ?? 'S0.8';
+        const len = params.screwLengthMm ?? 1.8;
+        const built = buildWatchMicroScrewSolid(k, desig, len);
+        shapeId = built.shapeId;
+        title = `Watch Micro-Screw ${desig} × ${len.toFixed(2)} mm`;
+        colorHex = '#a8bdd4';
+        volumeMm3 = built.volumeMm3;
+        isValid = built.isValid;
+        maxToleranceMm = built.maxToleranceMm;
+        provenance = 'reference-default';
+        normativelyVerified = false;
+        provenanceNote = 'reference-default nominal envelope pending NIHS 06-10 (OWNER-INPUTS §4)';
+        depthingSummary = `Ømajor=${built.majorDiameterMm.toFixed(2)} mm · Øhead=${built.headDiameterMm.toFixed(2)} mm · L=${len.toFixed(2)} mm`;
+        break;
+      }
+    }
+
+    const bbox = k.getBoundingBox(shapeId);
+    const linearDeflectionMm = resolveHorologyViewportLinearDeflection(
+      bbox,
+      'horology',
+      HOROLOGY_FINE_DEFLECTION_MM,
+    );
+    const mesh = k.tessellate(shapeId, {
+      linearDeflection: linearDeflectionMm,
+      angularDeflection: 0.18,
+    });
+    const vda4955 = toVdaSummary(analyzeVda4955SubThresholdFeatures(k, shapeId));
+
+    disposeActiveHorologyPreview();
+    activeHorologyPreview = {
+      kind: 'single',
+      title,
+      shapeId,
+      vda4955,
+    };
+    const ownedId = shapeId;
+    shapeId = null;
+
+    const positions = new Float32Array(mesh.positions);
+    const normals = new Float32Array(mesh.normals);
+    const indices = new Uint32Array(mesh.indices);
+    return {
+      payload: {
+        partId: `horo-${params.kind}-${String(ownedId)}`,
+        title,
+        kind: params.kind,
+        colorHex,
+        positions,
+        normals,
+        indices,
+        vertexCount: mesh.vertexCount,
+        triangleCount: mesh.triangleCount,
+        boundingBox: bbox,
+        linearDeflectionMm,
+        volumeMm3,
+        isValid,
+        maxToleranceMm,
+        provenance,
+        normativelyVerified,
+        provenanceNote,
+        depthingSummary,
+        vda4955,
+      },
+      transferables: [positions.buffer, normals.buffer, indices.buffer],
+    };
+  } finally {
+    if (shapeId !== null) {
+      k.releaseShape(shapeId);
+    }
+  }
+}
+
+function handleExportHorologyStep(schema: StepSchema = 'AP242'): HorologyStepExportPayload {
+  if (kernel === null || activeHorologyPreview === null) {
+    throw new Error('Build a horology part or HG-2 pair before exporting STEP.');
+  }
+  const k = kernel;
+  if (activeHorologyPreview.kind === 'single') {
+    const stepText = k.exportStep(activeHorologyPreview.shapeId, { schema });
+    const slug = activeHorologyPreview.title.replace(/[^a-zA-Z0-9._-]+/g, '-').toLowerCase() || 'horology-part';
+    return {
+      filename: `${slug}-${schema.toLowerCase()}.step`,
+      mimeType: 'application/step;charset=utf-8',
+      stepText,
+      bytes: stepText.length,
+      schema,
+      vda4955: activeHorologyPreview.vda4955,
+    };
+  }
+  const xcaf = buildHg2XcafTree(activeHorologyPreview);
+  const res = exportAssemblyToXcafStep(k, xcaf, { schema });
+  return {
+    filename: `hg2-watch-gear-pair-${schema.toLowerCase()}.step`,
+    mimeType: 'application/step;charset=utf-8',
+    stepText: res.stepText,
+    bytes: res.stepText.length,
+    schema,
+    vda4955: activeHorologyPreview.vda4955,
+  };
+}
+
+function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): HorologyFitsPayload {
+  if (!Number.isFinite(params.jewelOdMm) || params.jewelOdMm <= 0) {
+    throw new RangeError('Jewel OD must be > 0 mm.');
+  }
+  if (!Number.isFinite(params.jewelHoleMm) || params.jewelHoleMm <= 0) {
+    throw new RangeError('Jewel bore must be > 0 mm.');
+  }
+  if (!Number.isFinite(params.pivotDiameterMm) || params.pivotDiameterMm <= 0) {
+    throw new RangeError('Pivot diameter must be > 0 mm.');
+  }
+  if (!Number.isFinite(params.isoNominalMm) || params.isoNominalMm <= 0 || params.isoNominalMm > 500) {
+    throw new RangeError('ISO 286 nominal diameter must be in (0, 500] mm.');
+  }
+
+  const jewelSpec: JewelBearingSpec = {
+    id: 'ui-jewel-fit',
+    jewelOdMm: params.jewelOdMm,
+    jewelThicknessMm: params.jewelThicknessMm ?? 0.3,
+    jewelHoleDiameterMm: params.jewelHoleMm,
+    pivotDiameterMm: params.pivotDiameterMm,
+    ...(params.pressFitInterferenceMm !== undefined
+      ? { pressFitInterferenceMm: params.pressFitInterferenceMm }
+      : {}),
+  };
+  const jewelReport = evaluateJewelBearingFit(jewelSpec, {
+    mainplateSeatZMm: 0.4,
+    mainplateSeatTolMm: [-0.002, 0.002],
+    bridgeStandHeightMm: 1.62,
+    bridgeStandTolMm: [-0.002, 0.002],
+    arborShoulderToShoulderMm: 1.9,
+    arborShoulderTolMm: [-0.002, 0.002],
+    lowerJewelProtrusionMm: 0.05,
+    lowerJewelTolMm: [-0.001, 0.001],
+    upperJewelProtrusionMm: 0.05,
+    upperJewelTolMm: [-0.001, 0.001],
+  });
+
+  const parts = params.isoFitDesignation.split('/');
+  const holeZone = parts[0]?.trim() || 'H7';
+  const shaftZone = parts[1]?.trim() || 'g6';
+  const isoFit = evaluateIso286Fit(params.isoNominalMm, holeZone, shaftZone);
+  const housing = evaluateBearingHousingHoleLimits(params.isoNominalMm, params.bearingHousingZone);
+  const screw = getMicroScrewEnvelope(params.screwDesignation);
+
+  const steadyPins = validateSteadyPinPattern({
+    pins: params.symmetricPinFaultDemo
+      ? [
+          { id: 'pin-a', centerXY: [-4.0, 0.0], diameterMm: 0.6, lengthMm: 1.2, fitDesignation: 'H7/m6' },
+          { id: 'pin-b', centerXY: [4.0, 0.0], diameterMm: 0.6, lengthMm: 1.2, fitDesignation: 'H7/m6' },
+        ]
+      : [
+          { id: 'pin-a', centerXY: [-4.2, -1.5], diameterMm: 0.6, lengthMm: 1.2, fitDesignation: 'H7/m6' },
+          { id: 'pin-b', centerXY: [4.2, 2.2], diameterMm: 0.6, lengthMm: 1.2, fitDesignation: 'H7/p6' },
+        ],
+    enforceAsymmetricFoolproof: true,
+    referenceCenterXY: [0, 0],
+  });
+
+  const stack3D = analyze3DToleranceStack({
+    gapUnitDirection: [0, 0, 1],
+    contributors: [
+      { id: 'mainplate', nominalMm: 0.4, lowerTolMm: -0.002, upperTolMm: 0.002, axisVector: [0, 0, 1] },
+      { id: 'bridge-stand', nominalMm: 1.62, lowerTolMm: -0.002, upperTolMm: 0.002, axisVector: [0, 0, 1] },
+      { id: 'arbor-body', nominalMm: 1.9, lowerTolMm: -0.002, upperTolMm: 0.002, axisVector: [0, 0, -1] },
+      { id: 'jewel-seats', nominalMm: 0.1, lowerTolMm: -0.0015, upperTolMm: 0.0015, axisVector: [0, 0, -1] },
+    ],
+    lslMm: 0.01,
+    uslMm: 0.03,
+  });
+
+  const endStack = jewelReport.endshakeStack!;
+  return {
+    jewel: {
+      sourceTag: jewelReport.sourceTag,
+      citationNote: jewelReport.citationNote,
+      reamedHoleMm: jewelReport.pressFit.holeDiameterMm,
+      interferenceUm: jewelReport.pressFit.interferenceUm,
+      pressFitMinUm: jewelReport.pressFitStack.worstCase.minMm * 1e3,
+      pressFitMaxUm: jewelReport.pressFitStack.worstCase.maxMm * 1e3,
+      sideshakeNominalUm: jewelReport.sideshakeStack.nominalMm * 1e3,
+      sideshakeWcMinUm: jewelReport.sideshakeStack.worstCase.minMm * 1e3,
+      sideshakeWcMaxUm: jewelReport.sideshakeStack.worstCase.maxMm * 1e3,
+      sideshakeRssMinUm: jewelReport.sideshakeStack.rss.minMm * 1e3,
+      sideshakeRssMaxUm: jewelReport.sideshakeStack.rss.maxMm * 1e3,
+      sideshakeCp: jewelReport.sideshakeStack.capability?.cp ?? null,
+      sideshakeCpk: jewelReport.sideshakeStack.capability?.cpk ?? null,
+      endshakeNominalUm: endStack.nominalMm * 1e3,
+      endshakeWcMinUm: endStack.worstCase.minMm * 1e3,
+      endshakeWcMaxUm: endStack.worstCase.maxMm * 1e3,
+      endshakeRssMinUm: endStack.rss.minMm * 1e3,
+      endshakeRssMaxUm: endStack.rss.maxMm * 1e3,
+      endshakeCp: endStack.capability?.cp ?? null,
+      endshakeCpk: endStack.capability?.cpk ?? null,
+      allWithinSpecRss: jewelReport.allWithinSpecRss,
+      allWithinSpecWorstCase: jewelReport.allWithinSpecWorstCase,
+      warnings: jewelReport.warnings,
+    },
+    iso286: {
+      designation: isoFit.designation,
+      nominalDiameterMm: isoFit.nominalDiameterMm,
+      classification: isoFit.classification,
+      holeZone: isoFit.hole.zone,
+      holeMinMm: isoFit.hole.minDiameterMm,
+      holeMaxMm: isoFit.hole.maxDiameterMm,
+      shaftZone: isoFit.shaft.zone,
+      shaftMinMm: isoFit.shaft.minDiameterMm,
+      shaftMaxMm: isoFit.shaft.maxDiameterMm,
+      minClearanceUm: isoFit.minClearanceUm,
+      maxClearanceUm: isoFit.maxClearanceUm,
+      minInterferenceUm: isoFit.minInterferenceUm,
+      maxInterferenceUm: isoFit.maxInterferenceUm,
+    },
+    bearingHousing: {
+      zone: housing.zone,
+      nominalDiameterMm: housing.nominalDiameterMm,
+      upperDeviationUm: housing.upperDeviationUm,
+      lowerDeviationUm: housing.lowerDeviationUm,
+      minDiameterMm: housing.minDiameterMm,
+      maxDiameterMm: housing.maxDiameterMm,
+      toleranceUm: housing.toleranceUm,
+    },
+    screw: {
+      designation: screw.designation,
+      majorDiameterMm: screw.majorDiameterMm,
+      pitchMm: screw.pitchMm,
+      headDiameterMm: screw.headDiameterMm,
+      headHeightMm: screw.headHeightMm,
+      tapDrillMm: screw.tapDrillMm,
+      clearanceHoleMm: screw.clearanceHoleMm,
+      counterboreDiameterMm: screw.counterboreDiameterMm,
+      sourceTag: screw.sourceTag,
+      citationNote: screw.citationNote,
+    },
+    steadyPins: {
+      valid: steadyPins.valid,
+      pinCount: steadyPins.pinCount,
+      is180DegSymmetric: steadyPins.is180DegSymmetric,
+      minCenterDistanceMm: steadyPins.minCenterDistanceMm,
+      minEdgeClearanceMm: steadyPins.minEdgeClearanceMm,
+      errors: steadyPins.errors,
+      warnings: steadyPins.warnings,
+    },
+    stack3D: {
+      nominalMm: stack3D.nominalMm,
+      worstCaseMinMm: stack3D.worstCase.minMm,
+      worstCaseMaxMm: stack3D.worstCase.maxMm,
+      rssMinMm: stack3D.rss.minMm,
+      rssMaxMm: stack3D.rss.maxMm,
+      cpk: stack3D.capability?.cpk ?? null,
+    },
+  };
+}
+
+function buildHg2XcafTree(hg2: ActiveHorologyHg2Session): {
+  readonly roots: readonly AssemblyXcafNode[];
+} {
+  const aW = hg2.depthing.operatingCenterDistanceMm;
+  const rows: readonly [string, ShapeId, number, number, number, XcafColor3][] = [
+    ['Wheel_60T_m005', hg2.wheelShapeId, 0, 0, 1.05, [0.83, 0.66, 0.29]],
+    ['Pinion_10T_m005', hg2.pinionShapeId, hg2.depthing.meshingPinionPhaseRad, aW, 0.99, [0.62, 0.71, 0.8]],
+    ['Wheel_Arbor', hg2.wheelArborId, 0, 0, 0.1, [0.71, 0.77, 0.85]],
+    ['Pinion_Arbor', hg2.pinionArborId, 0, aW, 0.1, [0.71, 0.77, 0.85]],
+    ['Wheel_Jewel_Lower', hg2.wheelJewelId, 0, 0, 0.12, [0.78, 0.11, 0.31]],
+    ['Wheel_Jewel_Upper', hg2.wheelJewelId, 0, 0, 2.08, [0.78, 0.11, 0.31]],
+    ['Pinion_Jewel_Lower', hg2.pinionJewelId, 0, aW, 0.12, [0.78, 0.11, 0.31]],
+    ['Pinion_Jewel_Upper', hg2.pinionJewelId, 0, aW, 2.08, [0.78, 0.11, 0.31]],
+    ['Mainplate', hg2.mainplateId, 0, 0, 0, [0.76, 0.75, 0.66]],
+    ['Train_Bridge', hg2.bridgeId, 0, 0, 2.04, [0.83, 0.85, 0.87]],
+  ];
+  return {
+    roots: [
+      {
+        name: 'HG-2 Watch Gear Pair & Jewel Subassembly',
+        assembly: true,
+        children: rows.map(([name, shapeId, ang, tx, tz, color]) => ({
+          name,
+          shapeId,
+          matrix3x4: makeZAffine(ang, tx, 0, tz),
+          color,
+        })),
+      },
+    ],
+  };
+}
+
+/**
+ * Compose the HG-2 Watch Gear Pair (m = 0.05 mm, 60T × 10T) + stepped arbors + ruby jewels +
+ * mainplate/bridge strictly from lean M6.1 + M6.2 primitives (ZERO monolith imports — saves +9,824 B Br11!).
+ */
+function handleBuildHg2Pair(
+  params?: Hg2PairRequestParams,
+): { readonly payload: Hg2PairPayload; readonly transferables: Transferable[] } {
+  if (kernel === null) {
+    throw new Error('CAD kernel has not been initialized.');
+  }
+  const k = kernel;
+  const moduleMm = params?.moduleMm ?? 0.05;
+  const wheelTeeth = params?.wheelTeeth ?? 60;
+  const pinionTeeth = params?.pinionTeeth ?? 10;
+  const toothMode: WatchToothProfileMode = params?.toothMode ?? 'epicycloid';
+
+  if (!Number.isFinite(moduleMm) || moduleMm < 0.05 || moduleMm > 2.0) {
+    throw new RangeError('HG-2 module must be within [0.05, 2.0] mm.');
+  }
+  if (!Number.isInteger(wheelTeeth) || wheelTeeth < 24 || !Number.isInteger(pinionTeeth) || pinionTeeth < 6) {
+    throw new RangeError('HG-2 requires integer wheelTeeth >= 24 and pinionTeeth >= 6.');
+  }
+
+  const depthing = analyzeWatchGearPairDepthing({ moduleMm, wheelTeeth, pinionTeeth });
+  const aW = depthing.operatingCenterDistanceMm;
+  const wheelJewelSpec: JewelBearingSpec = {
+    id: 'hg2-wheel-jewel',
+    jewelOdMm: 1.0,
+    jewelThicknessMm: 0.3,
+    jewelHoleDiameterMm: 0.15,
+    pivotDiameterMm: 0.14,
+    hasOilSink: true,
+  };
+  const pinionJewelSpec: JewelBearingSpec = {
+    id: 'hg2-pinion-jewel',
+    jewelOdMm: 0.8,
+    jewelThicknessMm: 0.3,
+    jewelHoleDiameterMm: 0.13,
+    pivotDiameterMm: 0.12,
+    hasOilSink: true,
+  };
+  const wheelJewelFit = evaluateJewelBearingFit(wheelJewelSpec);
+  const pinionJewelFit = evaluateJewelBearingFit(pinionJewelSpec);
+
+  const created: ShapeId[] = [];
+  let committed = false;
+
+  try {
+    const wheelRootR = 0.5 * depthing.wheelRootDiameterMm;
+    const wheelBore = Math.max(0.18, Math.min(0.44, 0.32 * wheelRootR));
+    const wheelRes = buildWatchGear3D(k, {
+      mode: toothMode,
+      role: 'wheel',
+      moduleMm,
+      teeth: wheelTeeth,
+      matingTeeth: pinionTeeth,
+      thicknessMm: 0.22,
+      boreDiameterMm: wheelBore,
+      spokes: {
+        count: 5,
+        hubDiameterMm: Math.max(wheelBore + 0.22 * wheelRootR, 0.58 * wheelRootR),
+        rimWidthMm: Math.max(2 * moduleMm, 0.22 * wheelRootR),
+        spokeWidthMm: Math.max(2 * moduleMm, 0.14 * wheelRootR),
+      },
+    });
+    created.push(wheelRes.shapeId);
+
+    const pinionRootR = 0.5 * depthing.pinionRootDiameterMm;
+    const pinionBore = Math.max(0.1, Math.min(0.16, 0.55 * pinionRootR));
+    const pinionRes = buildWatchGear3D(k, {
+      mode: toothMode,
+      role: 'pinion',
+      moduleMm,
+      teeth: pinionTeeth,
+      matingTeeth: wheelTeeth,
+      thicknessMm: 0.34,
+      boreDiameterMm: pinionBore,
+    });
+    created.push(pinionRes.shapeId);
+
+    const wheelArborRes = buildWatchArbor(k, {
+      steps: [
+        { id: 'w-piv-l', diameterMm: 0.14, lengthMm: 0.35, role: 'pivot' },
+        { id: 'w-shd-l', diameterMm: Math.min(0.34, wheelBore * 0.85), lengthMm: 0.6, role: 'shoulder' },
+        { id: 'w-seat', diameterMm: wheelBore, lengthMm: 0.22, role: 'wheel_seat' },
+        { id: 'w-shd-u', diameterMm: Math.min(0.34, wheelBore * 0.85), lengthMm: 0.78, role: 'shoulder' },
+        { id: 'w-piv-u', diameterMm: 0.14, lengthMm: 0.35, role: 'pivot' },
+      ],
+    });
+    created.push(wheelArborRes.shapeId);
+
+    const pinionArborRes = buildWatchArbor(k, {
+      steps: [
+        { id: 'p-piv-l', diameterMm: 0.12, lengthMm: 0.35, role: 'pivot' },
+        { id: 'p-seat', diameterMm: pinionBore, lengthMm: 1.6, role: 'pinion_body' },
+        { id: 'p-piv-u', diameterMm: 0.12, lengthMm: 0.35, role: 'pivot' },
+      ],
+    });
+    created.push(pinionArborRes.shapeId);
+
+    const wheelJewelRes = buildFrictionJewelSolid(k, wheelJewelSpec);
+    created.push(wheelJewelRes.shapeId);
+    const pinionJewelRes = buildFrictionJewelSolid(k, pinionJewelSpec);
+    created.push(pinionJewelRes.shapeId);
+
+    const plateCenterX = 0.5 * aW;
+    const plateRadius = Math.max(3.6, aW + 0.5 * depthing.wheelTipDiameterMm + 0.9);
+    const mainplateRes = buildWatchPlateOrBridge(k, {
+      kind: 'mainplate',
+      thicknessMm: 0.42,
+      outerLoop: [{ kind: 'circle', center: [plateCenterX, 0], radius: plateRadius, ccw: true }],
+      jewelHoles: [
+        { id: 'jwl-wheel', centerXY: [0, 0], boreDiameterMm: wheelJewelFit.pressFit.holeDiameterMm },
+        { id: 'jwl-pinion', centerXY: [aW, 0], boreDiameterMm: pinionJewelFit.pressFit.holeDiameterMm },
+      ],
+      steadyPins: [
+        { id: 'pin-1', centerXY: [plateCenterX - plateRadius * 0.62, -plateRadius * 0.42], diameterMm: 0.45, depthMm: 0.3 },
+        { id: 'pin-2', centerXY: [plateCenterX + plateRadius * 0.62, plateRadius * 0.48], diameterMm: 0.45, depthMm: 0.3 },
+      ],
+      screwHoles: [
+        toPlateScrewHoleSpec({ id: 'scr-1', centerXY: [plateCenterX - plateRadius * 0.6, plateRadius * 0.42], designation: 'S0.8', role: 'tapped' }),
+        toPlateScrewHoleSpec({ id: 'scr-2', centerXY: [plateCenterX + plateRadius * 0.6, -plateRadius * 0.46], designation: 'S0.8', role: 'tapped' }),
+      ],
+    });
+    created.push(mainplateRes.shapeId);
+
+    const bx0 = -0.68;
+    const bx1 = aW + 0.62;
+    const by = 0.66;
+    const bridgeRes = buildWatchPlateOrBridge(k, {
+      kind: 'bridge',
+      thicknessMm: 0.36,
+      outerLoop: [
+        { kind: 'line', start: [bx0, -by], end: [bx1, -by] },
+        { kind: 'line', start: [bx1, -by], end: [bx1, by] },
+        { kind: 'line', start: [bx1, by], end: [bx0, by] },
+        { kind: 'line', start: [bx0, by], end: [bx0, -by] },
+      ],
+      jewelHoles: [
+        { id: 'jwl-wheel-u', centerXY: [0, 0], boreDiameterMm: wheelJewelFit.pressFit.holeDiameterMm },
+        { id: 'jwl-pinion-u', centerXY: [aW, 0], boreDiameterMm: pinionJewelFit.pressFit.holeDiameterMm },
+      ],
+    });
+    created.push(bridgeRes.shapeId);
+
+    const vda4955 = toVdaSummary(analyzeVda4955SubThresholdFeatures(k, wheelRes.shapeId));
+
+    const protoDefs: readonly {
+      readonly partId: string;
+      readonly shapeId: ShapeId;
+      readonly colorHex: string;
+      readonly instances: readonly { readonly instanceId: string; readonly matrix3x4: AffineMatrix3x4 }[];
+    }[] = [
+      {
+        partId: 'hg2-wheel',
+        shapeId: wheelRes.shapeId,
+        colorHex: '#d4a84b',
+        instances: [{ instanceId: 'hg2-wheel-1', matrix3x4: makeZAffine(0, 0, 0, 1.05) }],
+      },
+      {
+        partId: 'hg2-pinion',
+        shapeId: pinionRes.shapeId,
+        colorHex: '#9fb4cc',
+        instances: [{ instanceId: 'hg2-pinion-1', matrix3x4: makeZAffine(depthing.meshingPinionPhaseRad, aW, 0, 0.99) }],
+      },
+      {
+        partId: 'hg2-wheel-arbor',
+        shapeId: wheelArborRes.shapeId,
+        colorHex: '#b4c5d8',
+        instances: [{ instanceId: 'hg2-wheel-arbor-1', matrix3x4: makeZAffine(0, 0, 0, 0.1) }],
+      },
+      {
+        partId: 'hg2-pinion-arbor',
+        shapeId: pinionArborRes.shapeId,
+        colorHex: '#b4c5d8',
+        instances: [{ instanceId: 'hg2-pinion-arbor-1', matrix3x4: makeZAffine(0, aW, 0, 0.1) }],
+      },
+      {
+        partId: 'hg2-wheel-jewel',
+        shapeId: wheelJewelRes.shapeId,
+        colorHex: '#c81d4e',
+        instances: [
+          { instanceId: 'hg2-wjewel-l', matrix3x4: makeZAffine(0, 0, 0, 0.12) },
+          { instanceId: 'hg2-wjewel-u', matrix3x4: makeZAffine(0, 0, 0, 2.08) },
+        ],
+      },
+      {
+        partId: 'hg2-pinion-jewel',
+        shapeId: pinionJewelRes.shapeId,
+        colorHex: '#c81d4e',
+        instances: [
+          { instanceId: 'hg2-pjewel-l', matrix3x4: makeZAffine(0, aW, 0, 0.12) },
+          { instanceId: 'hg2-pjewel-u', matrix3x4: makeZAffine(0, aW, 0, 2.08) },
+        ],
+      },
+      {
+        partId: 'hg2-mainplate',
+        shapeId: mainplateRes.shapeId,
+        colorHex: '#c5c1ae',
+        instances: [{ instanceId: 'hg2-mainplate-1', matrix3x4: makeZAffine(0, 0, 0, 0) }],
+      },
+      {
+        partId: 'hg2-bridge',
+        shapeId: bridgeRes.shapeId,
+        colorHex: '#d4d8df',
+        instances: [{ instanceId: 'hg2-bridge-1', matrix3x4: makeZAffine(0, 0, 0, 2.04) }],
+      },
+    ];
+
+    const prototypes: InstancedPreviewPrototypePayload[] = [];
+    const transferables: Transferable[] = [];
+    let totalInstances = 0;
+    let totalTriangles = 0;
+    let combinedBbox: BoundingBox | null = null;
+    let linearDeflectionMm = HOROLOGY_FINE_DEFLECTION_MM;
+
+    for (const def of protoDefs) {
+      const bbox = k.getBoundingBox(def.shapeId);
+      combinedBbox = mergeBbox(combinedBbox, bbox);
+      const defl = resolveHorologyViewportLinearDeflection(bbox, 'horology', HOROLOGY_FINE_DEFLECTION_MM);
+      linearDeflectionMm = Math.max(linearDeflectionMm, defl);
+      const mesh = k.tessellate(def.shapeId, {
+        linearDeflection: defl,
+        angularDeflection: 0.2,
+      });
+      const positions = new Float32Array(mesh.positions);
+      const normals = new Float32Array(mesh.normals);
+      const indices = new Uint32Array(mesh.indices);
+      transferables.push(positions.buffer, normals.buffer, indices.buffer);
+      totalInstances += def.instances.length;
+      totalTriangles += mesh.triangleCount * def.instances.length;
+      prototypes.push({
+        partId: def.partId,
+        mesh: {
+          positions,
+          normals,
+          indices,
+          vertexCount: mesh.vertexCount,
+          triangleCount: mesh.triangleCount,
+        },
+        defaultColorHex: def.colorHex,
+        instances: def.instances,
+      });
+    }
+
+    disposeActiveHorologyPreview();
+    activeHorologyPreview = {
+      kind: 'hg2',
+      shapeIds: created,
+      wheelShapeId: wheelRes.shapeId,
+      pinionShapeId: pinionRes.shapeId,
+      wheelArborId: wheelArborRes.shapeId,
+      pinionArborId: pinionArborRes.shapeId,
+      wheelJewelId: wheelJewelRes.shapeId,
+      pinionJewelId: pinionJewelRes.shapeId,
+      mainplateId: mainplateRes.shapeId,
+      bridgeId: bridgeRes.shapeId,
+      depthing,
+      wheelJewelSpec,
+      pinionJewelSpec,
+      wheelJewelReamedHoleMm: wheelJewelFit.pressFit.holeDiameterMm,
+      pinionJewelReamedHoleMm: pinionJewelFit.pressFit.holeDiameterMm,
+      vda4955,
+    };
+    committed = true;
+
+    return {
+      payload: {
+        prototypes,
+        totalInstances,
+        totalTriangles,
+        boundingBox: combinedBbox ?? { min: [-2, -2, 0], max: [4, 2, 2.5] },
+        linearDeflectionMm,
+        moduleMm,
+        wheelTeeth,
+        pinionTeeth,
+        centerDistanceMm: aW,
+        gearRatio: depthing.gearRatio,
+        depthingSummary: `${String(wheelTeeth)}T × ${String(pinionTeeth)}T (m=${moduleMm} mm) · a_w=${aW.toFixed(4)} mm · ratio ${depthing.gearRatio.toFixed(2)}:1`,
+        provenance: depthing.provenance,
+        normativelyVerified: depthing.normativelyVerified,
+        vda4955,
+        wheelJewelSummary: `Wheel Ruby OD 1.00 -> ream Ø${wheelJewelFit.pressFit.holeDiameterMm.toFixed(3)} mm (0.010 mm press-fit, sideshake ${(wheelJewelFit.sideshakeStack.nominalMm * 1e3).toFixed(1)} µm)`,
+        pinionJewelSummary: `Pinion Ruby OD 0.80 -> ream Ø${pinionJewelFit.pressFit.holeDiameterMm.toFixed(3)} mm (0.010 mm press-fit, sideshake ${(pinionJewelFit.sideshakeStack.nominalMm * 1e3).toFixed(1)} µm)`,
+      },
+      transferables,
+    };
+  } finally {
+    if (!committed) {
+      for (const id of created) {
+        try {
+          k.releaseShape(id);
+        } catch {
+          // Best-effort rollback on error
+        }
+      }
+    }
+  }
+}
+
+function handleRunHg2MeshCycle(steps = 12): Hg2MeshCyclePayload {
+  if (kernel === null || activeHorologyPreview === null || activeHorologyPreview.kind !== 'hg2') {
+    throw new Error('Build the HG-2 Watch Gear Pair before running the 12-step mesh check.');
+  }
+  const t0 = performance.now();
+  const hg2 = activeHorologyPreview;
+  const res = verifyWatchGearPairMeshCycle(kernel, hg2.wheelShapeId, hg2.pinionShapeId, {
+    wheelTeeth: hg2.depthing.wheelTeeth,
+    pinionTeeth: hg2.depthing.pinionTeeth,
+    centerDistanceMm: hg2.depthing.operatingCenterDistanceMm,
+    steps,
+    wheelInitialPhaseRad: 0,
+    pinionInitialPhaseRad: hg2.depthing.meshingPinionPhaseRad,
+  });
+  return {
+    steps: res.steps,
+    centerDistanceMm: res.centerDistanceMm,
+    gearRatio: res.gearRatio,
+    maxOverlapVolumeMm3: res.maxOverlapVolumeMm3,
+    interferenceStepCount: res.interferenceStepCount,
+    passed: res.passed,
+    durationMs: performance.now() - t0,
+  };
+}
+
+function handleExportHg2Handoff(schema: StepSchema = 'AP242'): Hg2HandoffExportPayload {
+  if (kernel === null || activeHorologyPreview === null || activeHorologyPreview.kind !== 'hg2') {
+    throw new Error('Build the HG-2 Watch Gear Pair before exporting AP242 + H-07 Handoff.');
+  }
+  const hg2 = activeHorologyPreview;
+  const xcaf = buildHg2XcafTree(hg2);
+  const stepRes = exportAssemblyToXcafStep(kernel, xcaf, { schema });
+
+  const sheet = createManufacturingSetupSheet({
+    documentTitle: 'HG-2 Horological Watch Gear Pair & Jewel Subassembly',
+    partName: `HG-2 ${String(hg2.depthing.wheelTeeth)}T×${String(hg2.depthing.pinionTeeth)}T (m=${hg2.depthing.moduleMm} mm)`,
+    xcafBodyName: 'Mainplate',
+    precisionProfileId: 'horology',
+    machineMode: 'turning-handoff',
+    rawStock: {
+      materialGrade: 'CuNi18Zn20 German Silver / 20AP Pivot Steel / CuZn39Pb3 Brass',
+      stockForm: 'round',
+      widthMm: 10.0,
+      depthMm: 10.0,
+      heightMm: 3.0,
+    },
+    datum: {
+      wcsCode: 'MANUAL-DRO-ZERO',
+      originMm: [0, 0, 0],
+      description: 'Wheel arbor rotational axis (X=0, Y=0); mainplate datum Z=0.',
+      xcafDatumFaceNames: ['Mainplate', 'Train_Bridge'],
+    },
+    criticalTolerances: [
+      {
+        id: 'TOL-JWL-WHEEL',
+        xcafTargetName: 'Mainplate',
+        featureDescription: `Wheel Jewel Pocket Ø${hg2.wheelJewelReamedHoleMm.toFixed(3)} mm (0.010 mm press-fit reference-default)`,
+        nominalMm: hg2.wheelJewelReamedHoleMm,
+        plusToleranceMm: 0.0015,
+        minusToleranceMm: -0.0015,
+        inspectionMethod: 'Seitz jewel gauge / optical comparator',
+      },
+      {
+        id: 'TOL-JWL-PINION',
+        xcafTargetName: 'Mainplate',
+        featureDescription: `Pinion Jewel Pocket Ø${hg2.pinionJewelReamedHoleMm.toFixed(3)} mm (0.010 mm press-fit reference-default)`,
+        nominalMm: hg2.pinionJewelReamedHoleMm,
+        plusToleranceMm: 0.0015,
+        minusToleranceMm: -0.0015,
+        inspectionMethod: 'Seitz jewel gauge / optical comparator',
+      },
+      {
+        id: 'TOL-DEPTHING',
+        xcafTargetName: 'Mainplate',
+        featureDescription: `Wheel-to-Pinion Center Distance a_w=${hg2.depthing.operatingCenterDistanceMm.toFixed(4)} mm`,
+        nominalMm: hg2.depthing.operatingCenterDistanceMm,
+        plusToleranceMm: 0.002,
+        minusToleranceMm: -0.002,
+        inspectionMethod: 'Optical CMM / depthing tool',
+      },
+    ],
+    operations: [
+      {
+        stepNumber: 1,
+        operationName: 'Swiss-type sliding-head turning of stepped arbors & pinion (H-07 DECLARED-GAP handoff)',
+        toolDescription: 'External Swiss-type lathe CAM + Jacot pivot burnishing',
+        notes:
+          'H-07 DECLARED-GAP: Native Swiss-type turning G-code CAM is intentionally omitted; hand off exact AP242 STEP + concentricity <= 0.002 mm TIR.',
+      },
+      {
+        stepNumber: 2,
+        operationName: 'Micro-EDM / hobbing of m=0.05 mm watch wheel & pinion',
+        toolDescription: 'Configure receiver STEP healing tolerance <= 0.001 mm (H-06 VDA 4955 advisory)',
+        notes: hg2.vda4955.advisoryMessage,
+      },
+      {
+        stepNumber: 3,
+        operationName: 'Ream jewel pockets & press ruby friction jewels (reference-default)',
+        toolDescription: 'Horia / Seitz micrometer jeweling press',
+        notes: '0.010 mm press-fit & sideshake/endshake bands tagged reference-default pending NIHS 04-04.',
+      },
+    ],
+    notes: [
+      'H-07 DECLARED-GAP: Swiss-type turning G-code is intentionally excluded; Tier-1 AP242 STEP + setup sheet is the authoritative vendor handoff.',
+      'Standards Hygiene (OWNER-INPUTS.md §4): Classical watch gear proportions (normativelyVerified: false), 0.010 mm jewel press-fit, and S0.8 screw envelopes are reference-default pending FH/NIHS procurement.',
+    ],
+  });
+  const setupSheetMarkdown = renderSetupSheetMarkdown(sheet);
+  const setupSheetJson = serializeSetupSheetJson(sheet);
+  const forbiddenTokens = findForbiddenCncCodeTokens(setupSheetMarkdown);
+
+  const stepFilename = `hg2-watch-gear-pair-${schema.toLowerCase()}.step`;
+  const setupFilename = 'hg2-h07-turning-setup-sheet.md';
+  const bundleFilename = 'hg2-ap242-h07-handoff-package.json';
+  const bundleJson = JSON.stringify(
+    {
+      schemaVersion: 1,
+      packageKind: 'hg2-horology-handoff-package',
+      schema,
+      h07DeclaredGap: true,
+      forbiddenTokenCount: forbiddenTokens.length,
+      vda4955: hg2.vda4955,
+      setupSheet: JSON.parse(setupSheetJson) as unknown,
+      setupSheetMarkdown,
+      stepFilename,
+      stepAp242: stepRes.stepText,
+    },
+    null,
+    2,
+  );
+
+  return {
+    stepFilename,
+    stepBytes: stepRes.stepText.length,
+    setupFilename,
+    setupSheetMarkdown,
+    bundleFilename,
+    bundleJson,
+    bundleBytes: bundleJson.length,
+    forbiddenTokenCount: forbiddenTokens.length,
+    forbiddenTokens,
+    vda4955: hg2.vda4955,
+    summary: `AP242 STEP (${String(stepRes.stepText.length)} B) + H-07 DECLARED-GAP Turning Handoff (${String(forbiddenTokens.length)} G-code tokens)`,
+  };
+}
+
 async function handleRequest(request: WorkerRequest): Promise<void> {
   try {
     switch (request.type) {
       case 'INIT': {
         disposeActiveAssembly();
         disposeActiveSheetMetal();
+        disposeActiveHorologyPreview();
         if (session !== null) {
           session.dispose(false);
           session = null;
@@ -3622,13 +4696,16 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
           wasmInitMs = performance.now() - wasmStartMs;
         }
         if (request.initialDocumentJson !== undefined) {
-          session = DocumentSession.fromJSON(kernel, request.initialDocumentJson);
+          session = DocumentSession.fromJSON(kernel, request.initialDocumentJson, {
+            tessellationResolver: horologyTessellationResolver,
+          });
         } else {
           session = new DocumentSession(kernel, request.initialFeatures ?? [], {
             ...(request.documentName !== undefined ? { documentName: request.documentName } : {}),
             ...(request.precisionProfile !== undefined
               ? { precisionProfile: request.precisionProfile }
               : {}),
+            tessellationResolver: horologyTessellationResolver,
           });
         }
         const evaluation = session.evaluate();
@@ -4024,9 +5101,93 @@ async function handleRequest(request: WorkerRequest): Promise<void> {
         return;
       }
 
+      case 'BUILD_HOROLOGY_PART': {
+        const { payload, transferables } = handleBuildHorologyPart(request.params);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'HOROLOGY_PART_BUILT',
+          result: payload,
+        };
+        workerScope.postMessage(response, transferables);
+        return;
+      }
+
+      case 'CLEAR_HOROLOGY_PREVIEW': {
+        disposeActiveHorologyPreview();
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'HOROLOGY_PREVIEW_CLEARED',
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'EXPORT_HOROLOGY_STEP': {
+        const result = handleExportHorologyStep(request.schema ?? 'AP242');
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'HOROLOGY_STEP_EXPORTED',
+          result,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'EVALUATE_HOROLOGY_FITS': {
+        const result = handleEvaluateHorologyFits(request.params);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'HOROLOGY_FITS_EVALUATED',
+          result,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'BUILD_HG2_PAIR': {
+        const { payload, transferables } = handleBuildHg2Pair(request.params);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'HG2_PAIR_BUILT',
+          result: payload,
+        };
+        workerScope.postMessage(response, transferables);
+        return;
+      }
+
+      case 'RUN_HG2_MESH_CYCLE': {
+        const result = handleRunHg2MeshCycle(request.steps ?? 12);
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'HG2_MESH_CYCLE_RESULT',
+          result,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
+      case 'EXPORT_HG2_HANDOFF': {
+        const result = handleExportHg2Handoff(request.schema ?? 'AP242');
+        const response: WorkerResponse = {
+          id: request.id,
+          ok: true,
+          type: 'HG2_HANDOFF_EXPORTED',
+          result,
+        };
+        workerScope.postMessage(response);
+        return;
+      }
+
       case 'DISPOSE': {
         disposeActiveAssembly();
         disposeActiveSheetMetal();
+        disposeActiveHorologyPreview();
         if (session !== null) {
           session.dispose(true);
           session = null;

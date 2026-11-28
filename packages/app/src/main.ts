@@ -59,6 +59,12 @@ import {
   validateHlrViewSelection,
   type MachineryRuntimeState,
 } from './ui/machinery-panel.js';
+import {
+  HorologyPanel,
+  validateHorologyFitsInput,
+  validateHorologyPartInput,
+  type HorologyRuntimeState,
+} from './ui/horology-panel.js';
 import type { StrainHeatmapChannel } from './viewport/strain-heatmap.js';
 import {
   computeDefaultBooleanDraft,
@@ -204,6 +210,50 @@ function toggleAssemblyPanel(): void {
     return;
   }
   setAssemblyState((prev) => ({ ...prev, open: !prev.open }));
+}
+
+let horologyState: HorologyRuntimeState = {
+  open: false,
+  activeTab: 'gears',
+  busy: false,
+  error: null,
+  partPreview: null,
+  lastStepExport: null,
+  fitsResult: null,
+  hg2Pair: null,
+  hg2MeshResult: null,
+  lastHg2Handoff: null,
+};
+
+function setHorologyState(
+  updater: (prev: HorologyRuntimeState) => HorologyRuntimeState,
+): void {
+  horologyState = updater(horologyState);
+  renderAll();
+}
+
+function closeHorologyPanel(): void {
+  if (horologyState.partPreview !== null || horologyState.hg2Pair !== null) {
+    viewport?.clearAssemblyScene();
+    void workerClient.clearHorologyPreview().catch(() => {});
+  }
+  setHorologyState((prev) => ({
+    ...prev,
+    open: false,
+    partPreview: null,
+    hg2Pair: null,
+  }));
+}
+
+function toggleHorologyPanel(): void {
+  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
+    return;
+  }
+  if (horologyState.open) {
+    closeHorologyPanel();
+    return;
+  }
+  setHorologyState((prev) => ({ ...prev, open: true, error: null }));
 }
 
 let machineryState: MachineryRuntimeState = {
@@ -1763,6 +1813,8 @@ const ribbon = new RibbonBar({
   isAssemblyPanelOpen: () => assemblyState.open,
   onToggleMachineryPanel: () => toggleMachineryPanel(),
   isMachineryPanelOpen: () => machineryState.open,
+  onToggleHorologyPanel: () => toggleHorologyPanel(),
+  isHorologyPanelOpen: () => horologyState.open,
   onUndo: () => handleUndoAction(),
   onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
@@ -2423,6 +2475,192 @@ const machineryPanel = new MachineryPanel({
   },
 });
 
+const horologyPanel = new HorologyPanel({
+  onClose: () => closeHorologyPanel(),
+  onSelectTab: (tab) => {
+    setHorologyState((prev) => ({ ...prev, activeTab: tab, error: null }));
+  },
+  onBuildPart: (params) => {
+    if (horologyState.busy) return;
+    const valid = validateHorologyPartInput(params);
+    if (!valid.ok) {
+      setHorologyState((prev) => ({ ...prev, error: valid.error }));
+      return;
+    }
+    setHorologyState((prev) => ({
+      ...prev,
+      busy: true,
+      error: null,
+      lastStepExport: null,
+    }));
+    void workerClient
+      .buildHorologyPart(params)
+      .then((result) => {
+        viewport?.setAssemblyScene(
+          [
+            {
+              partId: result.partId,
+              mesh: {
+                positions: result.positions,
+                normals: result.normals,
+                indices: result.indices,
+                vertexCount: result.vertexCount,
+                triangleCount: result.triangleCount,
+              },
+              defaultColorHex: result.colorHex,
+              instances: [
+                {
+                  instanceId: result.partId,
+                  matrix3x4: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                },
+              ],
+            },
+          ],
+          true,
+        );
+        setHorologyState((prev) => ({
+          ...prev,
+          busy: false,
+          partPreview: result,
+          hg2Pair: null,
+          hg2MeshResult: null,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onClearPreview: () => {
+    if (horologyState.busy) return;
+    setHorologyState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .clearHorologyPreview()
+      .then(() => {
+        viewport?.clearAssemblyScene();
+        viewport?.fitAll();
+        setHorologyState((prev) => ({
+          ...prev,
+          busy: false,
+          partPreview: null,
+          hg2Pair: null,
+          hg2MeshResult: null,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onExportStep: () => {
+    if (horologyState.busy) return;
+    setHorologyState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .exportHorologyStep('AP242')
+      .then((res) => {
+        triggerFileDownload(res.filename, res.stepText, res.mimeType);
+        setHorologyState((prev) => ({
+          ...prev,
+          busy: false,
+          lastStepExport: res,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onEvaluateFits: (params) => {
+    if (horologyState.busy) return;
+    const valid = validateHorologyFitsInput(params);
+    if (!valid.ok) {
+      setHorologyState((prev) => ({ ...prev, error: valid.error }));
+      return;
+    }
+    setHorologyState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .evaluateHorologyFits(params)
+      .then((res) => {
+        setHorologyState((prev) => ({
+          ...prev,
+          busy: false,
+          fitsResult: res,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onBuildHg2Pair: () => {
+    if (horologyState.busy) return;
+    setHorologyState((prev) => ({
+      ...prev,
+      busy: true,
+      error: null,
+      hg2MeshResult: null,
+      lastHg2Handoff: null,
+    }));
+    void workerClient
+      .buildHg2Pair({ moduleMm: 0.05, wheelTeeth: 60, pinionTeeth: 10, toothMode: 'epicycloid' })
+      .then((res) => {
+        viewport?.setAssemblyScene(res.prototypes, true);
+        setHorologyState((prev) => ({
+          ...prev,
+          busy: false,
+          partPreview: null,
+          hg2Pair: res,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onRunHg2MeshCycle: () => {
+    if (horologyState.busy) return;
+    setHorologyState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .runHg2MeshCycle(12)
+      .then((res) => {
+        setHorologyState((prev) => ({
+          ...prev,
+          busy: false,
+          hg2MeshResult: res,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+  onExportHg2Handoff: () => {
+    if (horologyState.busy) return;
+    setHorologyState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .exportHg2Handoff('AP242')
+      .then((res) => {
+        triggerFileDownload(res.bundleFilename, res.bundleJson, 'application/json;charset=utf-8');
+        setHorologyState((prev) => ({
+          ...prev,
+          busy: false,
+          lastHg2Handoff: res,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+});
+
 const sketchAdvancedPopover = new SketchAdvancedPopover({
   onClose: () => {
     sketchAdvancedPopover.setOpen(false);
@@ -2620,6 +2858,7 @@ viewportStage.append(
   surfaceAnalysisPanel.element,
   assemblyPanel.element,
   machineryPanel.element,
+  horologyPanel.element,
 );
 
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
@@ -2640,6 +2879,7 @@ function renderAll(): void {
   surfaceAnalysisPanel.render(state, surfaceAnalysisState);
   assemblyPanel.render(assemblyState);
   machineryPanel.render(machineryState);
+  horologyPanel.render(horologyState);
   const showingPm = state.leftPanel.kind === 'property-manager';
   featureTree.element.hidden = showingPm;
   propertyManager.element.hidden = !showingPm;
@@ -2679,6 +2919,11 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Escape') {
+    if (horologyState.open) {
+      event.preventDefault();
+      closeHorologyPanel();
+      return;
+    }
     if (machineryState.open) {
       event.preventDefault();
       if (machineryState.sheetMetalPreview !== null) {

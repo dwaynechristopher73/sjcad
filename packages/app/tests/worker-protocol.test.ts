@@ -149,6 +149,20 @@ function describeRequestType(req: WorkerRequest): string {
       return `GENERATE_HLR_PREVIEW:${req.params.convention}`;
     case 'EXPORT_HLR_OR_SETUP_PACKAGE':
       return `EXPORT_HLR_OR_SETUP_PACKAGE:${req.format}`;
+    case 'BUILD_HOROLOGY_PART':
+      return `BUILD_HOROLOGY_PART:${req.params.kind}`;
+    case 'CLEAR_HOROLOGY_PREVIEW':
+      return 'CLEAR_HOROLOGY_PREVIEW';
+    case 'EXPORT_HOROLOGY_STEP':
+      return `EXPORT_HOROLOGY_STEP:${req.schema ?? 'AP242'}`;
+    case 'EVALUATE_HOROLOGY_FITS':
+      return `EVALUATE_HOROLOGY_FITS:${req.params.screwDesignation}`;
+    case 'BUILD_HG2_PAIR':
+      return `BUILD_HG2_PAIR:${String(req.params?.moduleMm ?? 0.05)}`;
+    case 'RUN_HG2_MESH_CYCLE':
+      return `RUN_HG2_MESH_CYCLE:${String(req.steps ?? 12)}`;
+    case 'EXPORT_HG2_HANDOFF':
+      return `EXPORT_HG2_HANDOFF:${req.schema ?? 'AP242'}`;
     case 'DISPOSE':
       return 'DISPOSE';
   }
@@ -212,6 +226,20 @@ function describeSuccessResponse(res: WorkerSuccessResponse): string {
       return `HLR_PREVIEW_GENERATED:${String(res.result.views.length)}`;
     case 'HLR_PACKAGE_EXPORTED':
       return `HLR_PACKAGE_EXPORTED:${res.result.filename}`;
+    case 'HOROLOGY_PART_BUILT':
+      return `HOROLOGY_PART_BUILT:${res.result.kind}`;
+    case 'HOROLOGY_PREVIEW_CLEARED':
+      return 'HOROLOGY_PREVIEW_CLEARED';
+    case 'HOROLOGY_STEP_EXPORTED':
+      return `HOROLOGY_STEP_EXPORTED:${res.result.filename}`;
+    case 'HOROLOGY_FITS_EVALUATED':
+      return `HOROLOGY_FITS_EVALUATED:${res.result.screw.designation}`;
+    case 'HG2_PAIR_BUILT':
+      return `HG2_PAIR_BUILT:${String(res.result.totalInstances)}`;
+    case 'HG2_MESH_CYCLE_RESULT':
+      return `HG2_MESH_CYCLE_RESULT:${String(res.result.interferenceStepCount)}`;
+    case 'HG2_HANDOFF_EXPORTED':
+      return `HG2_HANDOFF_EXPORTED:${res.result.bundleFilename}`;
     case 'DISPOSED':
       return 'DISPOSED';
   }
