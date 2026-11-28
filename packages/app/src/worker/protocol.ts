@@ -32,6 +32,11 @@ import type {
   PairContactStatus,
 } from '@sjcad/assembly';
 import type {
+  BearingHousingHoleZone,
+  MicroScrewDesignation,
+  WatchToothProfileMode,
+} from '@sjcad/horology';
+import type {
   BeltSizeSystem,
   BeltStylePreset,
   DevelopabilityClass,
@@ -549,6 +554,219 @@ export interface Tier1Export3DResultPayload {
   readonly warnings?: readonly string[] | undefined;
 }
 
+export type HorologyPartKind =
+  | 'watch-wheel'
+  | 'watch-pinion'
+  | 'involute-spur'
+  | 'involute-helical'
+  | 'involute-internal'
+  | 'mainspring-barrel'
+  | 'stepped-arbor'
+  | 'mainplate-blank'
+  | 'friction-jewel'
+  | 'micro-screw';
+
+export interface HorologyPartRequestParams {
+  readonly kind: HorologyPartKind;
+  readonly toothMode?: WatchToothProfileMode | undefined;
+  readonly moduleMm: number;
+  readonly teeth: number;
+  readonly matingTeeth: number;
+  readonly thicknessMm: number;
+  readonly spokesEnabled?: boolean | undefined;
+  readonly helixAngleDeg?: number | undefined;
+  readonly jewelOdMm?: number | undefined;
+  readonly jewelHoleMm?: number | undefined;
+  readonly jewelPivotMm?: number | undefined;
+  readonly jewelThicknessMm?: number | undefined;
+  readonly screwDesignation?: MicroScrewDesignation | undefined;
+  readonly screwLengthMm?: number | undefined;
+}
+
+export interface HorologyVda4955Summary {
+  readonly thresholdMm: number;
+  readonly hasWarnings: boolean;
+  readonly subThresholdEdgeCount: number;
+  readonly subThresholdFaceCount: number;
+  readonly minEdgeLengthMm: number | null;
+  readonly advisoryMessage: string;
+}
+
+export interface HorologyPartPayload {
+  readonly partId: string;
+  readonly title: string;
+  readonly kind: HorologyPartKind;
+  readonly colorHex: string;
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+  readonly vertexCount: number;
+  readonly triangleCount: number;
+  readonly boundingBox: BoundingBox;
+  readonly linearDeflectionMm: number;
+  readonly volumeMm3: number;
+  readonly isValid: boolean;
+  readonly maxToleranceMm: number;
+  readonly provenance: 'classical-reference' | 'owner-licensed-table' | 'reference-default' | 'analytic';
+  readonly normativelyVerified: boolean;
+  readonly provenanceNote: string;
+  readonly depthingSummary: string | null;
+  readonly vda4955: HorologyVda4955Summary;
+}
+
+export interface HorologyStepExportPayload {
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly stepText: string;
+  readonly bytes: number;
+  readonly schema: StepSchema;
+  readonly vda4955: HorologyVda4955Summary;
+}
+
+export interface HorologyFitsRequestParams {
+  readonly jewelOdMm: number;
+  readonly jewelHoleMm: number;
+  readonly pivotDiameterMm: number;
+  readonly jewelThicknessMm?: number | undefined;
+  readonly pressFitInterferenceMm?: number | undefined;
+  readonly isoNominalMm: number;
+  readonly isoFitDesignation: string;
+  readonly bearingHousingZone: BearingHousingHoleZone;
+  readonly screwDesignation: MicroScrewDesignation;
+  readonly symmetricPinFaultDemo: boolean;
+}
+
+export interface HorologyFitsPayload {
+  readonly jewel: {
+    readonly sourceTag: 'reference-default' | 'owner-verified-nihs';
+    readonly citationNote: string;
+    readonly reamedHoleMm: number;
+    readonly interferenceUm: number;
+    readonly pressFitMinUm: number;
+    readonly pressFitMaxUm: number;
+    readonly sideshakeNominalUm: number;
+    readonly sideshakeWcMinUm: number;
+    readonly sideshakeWcMaxUm: number;
+    readonly sideshakeRssMinUm: number;
+    readonly sideshakeRssMaxUm: number;
+    readonly sideshakeCp: number | null;
+    readonly sideshakeCpk: number | null;
+    readonly endshakeNominalUm: number;
+    readonly endshakeWcMinUm: number;
+    readonly endshakeWcMaxUm: number;
+    readonly endshakeRssMinUm: number;
+    readonly endshakeRssMaxUm: number;
+    readonly endshakeCp: number | null;
+    readonly endshakeCpk: number | null;
+    readonly allWithinSpecRss: boolean;
+    readonly allWithinSpecWorstCase: boolean;
+    readonly warnings: readonly string[];
+  };
+  readonly iso286: {
+    readonly designation: string;
+    readonly nominalDiameterMm: number;
+    readonly classification: string;
+    readonly holeZone: string;
+    readonly holeMinMm: number;
+    readonly holeMaxMm: number;
+    readonly shaftZone: string;
+    readonly shaftMinMm: number;
+    readonly shaftMaxMm: number;
+    readonly minClearanceUm: number;
+    readonly maxClearanceUm: number;
+    readonly minInterferenceUm: number;
+    readonly maxInterferenceUm: number;
+  };
+  readonly bearingHousing: {
+    readonly zone: BearingHousingHoleZone;
+    readonly nominalDiameterMm: number;
+    readonly upperDeviationUm: number;
+    readonly lowerDeviationUm: number;
+    readonly minDiameterMm: number;
+    readonly maxDiameterMm: number;
+    readonly toleranceUm: number;
+  };
+  readonly screw: {
+    readonly designation: MicroScrewDesignation;
+    readonly majorDiameterMm: number;
+    readonly pitchMm: number;
+    readonly headDiameterMm: number;
+    readonly headHeightMm: number;
+    readonly tapDrillMm: number;
+    readonly clearanceHoleMm: number;
+    readonly counterboreDiameterMm: number;
+    readonly sourceTag: 'reference-default';
+    readonly citationNote: string;
+  };
+  readonly steadyPins: {
+    readonly valid: boolean;
+    readonly pinCount: number;
+    readonly is180DegSymmetric: boolean;
+    readonly minCenterDistanceMm: number | null;
+    readonly minEdgeClearanceMm: number | null;
+    readonly errors: readonly string[];
+    readonly warnings: readonly string[];
+  };
+  readonly stack3D: {
+    readonly nominalMm: number;
+    readonly worstCaseMinMm: number;
+    readonly worstCaseMaxMm: number;
+    readonly rssMinMm: number;
+    readonly rssMaxMm: number;
+    readonly cpk: number | null;
+  };
+}
+
+export interface Hg2PairRequestParams {
+  readonly moduleMm?: number | undefined;
+  readonly wheelTeeth?: number | undefined;
+  readonly pinionTeeth?: number | undefined;
+  readonly toothMode?: WatchToothProfileMode | undefined;
+}
+
+export interface Hg2PairPayload {
+  readonly prototypes: readonly InstancedPreviewPrototypePayload[];
+  readonly totalInstances: number;
+  readonly totalTriangles: number;
+  readonly boundingBox: BoundingBox;
+  readonly linearDeflectionMm: number;
+  readonly moduleMm: number;
+  readonly wheelTeeth: number;
+  readonly pinionTeeth: number;
+  readonly centerDistanceMm: number;
+  readonly gearRatio: number;
+  readonly depthingSummary: string;
+  readonly provenance: 'classical-reference' | 'owner-licensed-table';
+  readonly normativelyVerified: boolean;
+  readonly vda4955: HorologyVda4955Summary;
+  readonly wheelJewelSummary: string;
+  readonly pinionJewelSummary: string;
+}
+
+export interface Hg2MeshCyclePayload {
+  readonly steps: number;
+  readonly centerDistanceMm: number;
+  readonly gearRatio: number;
+  readonly maxOverlapVolumeMm3: number;
+  readonly interferenceStepCount: number;
+  readonly passed: boolean;
+  readonly durationMs: number;
+}
+
+export interface Hg2HandoffExportPayload {
+  readonly stepFilename: string;
+  readonly stepBytes: number;
+  readonly setupFilename: string;
+  readonly setupSheetMarkdown: string;
+  readonly bundleFilename: string;
+  readonly bundleJson: string;
+  readonly bundleBytes: number;
+  readonly forbiddenTokenCount: number;
+  readonly forbiddenTokens: readonly string[];
+  readonly vda4955: HorologyVda4955Summary;
+  readonly summary: string;
+}
+
 export type WorkerRequest =
   | {
       readonly id: number;
@@ -725,6 +943,40 @@ export type WorkerRequest =
       readonly type: 'EXPORT_HLR_OR_SETUP_PACKAGE';
       readonly format: HlrPackageExportFormat;
       readonly params: HlrPreviewRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'BUILD_HOROLOGY_PART';
+      readonly params: HorologyPartRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'CLEAR_HOROLOGY_PREVIEW';
+    }
+  | {
+      readonly id: number;
+      readonly type: 'EXPORT_HOROLOGY_STEP';
+      readonly schema?: StepSchema | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'EVALUATE_HOROLOGY_FITS';
+      readonly params: HorologyFitsRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'BUILD_HG2_PAIR';
+      readonly params?: Hg2PairRequestParams | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'RUN_HG2_MESH_CYCLE';
+      readonly steps?: number | undefined;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'EXPORT_HG2_HANDOFF';
+      readonly schema?: StepSchema | undefined;
     }
   | {
       readonly id: number;
@@ -933,6 +1185,47 @@ export type WorkerSuccessResponse =
       readonly ok: true;
       readonly type: 'HLR_PACKAGE_EXPORTED';
       readonly result: HlrPackageExportPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'HOROLOGY_PART_BUILT';
+      readonly result: HorologyPartPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'HOROLOGY_PREVIEW_CLEARED';
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'HOROLOGY_STEP_EXPORTED';
+      readonly result: HorologyStepExportPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'HOROLOGY_FITS_EVALUATED';
+      readonly result: HorologyFitsPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'HG2_PAIR_BUILT';
+      readonly result: Hg2PairPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'HG2_MESH_CYCLE_RESULT';
+      readonly result: Hg2MeshCyclePayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'HG2_HANDOFF_EXPORTED';
+      readonly result: Hg2HandoffExportPayload;
     }
   | {
       readonly id: number;

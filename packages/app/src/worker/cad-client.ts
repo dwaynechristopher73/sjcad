@@ -28,6 +28,17 @@ import type {
   HlrPackageExportPayload,
   HlrPreviewPayload,
   HlrPreviewRequestParams,
+  Hg2HandoffExportPayload,
+  Hg2MeshCyclePayload,
+  Hg2PairPayload,
+  Hg2PairRequestParams,
+  HorologyFitsPayload,
+  HorologyFitsRequestParams,
+  HorologyPartKind,
+  HorologyPartPayload,
+  HorologyPartRequestParams,
+  HorologyStepExportPayload,
+  HorologyVda4955Summary,
   InstancedPreviewResultPayload,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
@@ -71,6 +82,17 @@ export type {
   HlrPackageExportPayload,
   HlrPreviewPayload,
   HlrPreviewRequestParams,
+  Hg2HandoffExportPayload,
+  Hg2MeshCyclePayload,
+  Hg2PairPayload,
+  Hg2PairRequestParams,
+  HorologyFitsPayload,
+  HorologyFitsRequestParams,
+  HorologyPartKind,
+  HorologyPartPayload,
+  HorologyPartRequestParams,
+  HorologyStepExportPayload,
+  HorologyVda4955Summary,
   InstancedPreviewResultPayload,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
@@ -750,6 +772,88 @@ export class CadWorkerClient {
       params,
     });
     if (response.type !== 'HLR_PACKAGE_EXPORTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async buildHorologyPart(params: HorologyPartRequestParams): Promise<HorologyPartPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'BUILD_HOROLOGY_PART',
+      params,
+    });
+    if (response.type !== 'HOROLOGY_PART_BUILT') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async clearHorologyPreview(): Promise<void> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'CLEAR_HOROLOGY_PREVIEW',
+    });
+    if (response.type !== 'HOROLOGY_PREVIEW_CLEARED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+  }
+
+  async exportHorologyStep(schema: StepSchema = 'AP242'): Promise<HorologyStepExportPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'EXPORT_HOROLOGY_STEP',
+      schema,
+    });
+    if (response.type !== 'HOROLOGY_STEP_EXPORTED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async evaluateHorologyFits(params: HorologyFitsRequestParams): Promise<HorologyFitsPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'EVALUATE_HOROLOGY_FITS',
+      params,
+    });
+    if (response.type !== 'HOROLOGY_FITS_EVALUATED') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async buildHg2Pair(params?: Hg2PairRequestParams): Promise<Hg2PairPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'BUILD_HG2_PAIR',
+      ...(params !== undefined ? { params } : {}),
+    });
+    if (response.type !== 'HG2_PAIR_BUILT') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async runHg2MeshCycle(steps = 12): Promise<Hg2MeshCyclePayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'RUN_HG2_MESH_CYCLE',
+      steps,
+    });
+    if (response.type !== 'HG2_MESH_CYCLE_RESULT') {
+      throw new Error(`Unexpected worker response type: ${response.type}`);
+    }
+    return response.result;
+  }
+
+  async exportHg2Handoff(schema: StepSchema = 'AP242'): Promise<Hg2HandoffExportPayload> {
+    const response = await this.#send({
+      id: this.#nextId++,
+      type: 'EXPORT_HG2_HANDOFF',
+      schema,
+    });
+    if (response.type !== 'HG2_HANDOFF_EXPORTED') {
       throw new Error(`Unexpected worker response type: ${response.type}`);
     }
     return response.result;
