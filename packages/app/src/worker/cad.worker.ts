@@ -173,6 +173,7 @@ import {
   generateTiltedWorkplane3Plus2Operation,
   HolderCollisionDetector,
   postProcessCamProgram,
+  STARTER_SHOP_TOOL_LIBRARY,
   TriDexelSimulator,
   type CamFixtureKeepOutBox,
   type CamOperationResult,
@@ -253,7 +254,15 @@ import type {
   WorkerTopologyErrorDetails,
 } from './protocol.js';
 
-const workerScope: DedicatedWorkerGlobalScope = self as unknown as DedicatedWorkerGlobalScope;
+interface WorkerMessageScope {
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+  addEventListener(type: 'message', listener: (event: MessageEvent<WorkerRequest>) => void): void;
+}
+
+const workerScope: WorkerMessageScope | null =
+  typeof self !== 'undefined' && typeof self.postMessage === 'function'
+    ? (self as unknown as WorkerMessageScope)
+    : null;
 const sketchSolver = createDoglegSketchSolver();
 const horologyTessellationResolver = createHorologyViewportTessellationResolver();
 
@@ -389,6 +398,133 @@ function requireSession(): DocumentSession {
   return session;
 }
 
+function requireKernel(): BRepKernel {
+  if (kernel === null) {
+    throw new Error('CAD kernel has not been initialized.');
+  }
+  return kernel;
+}
+
+function formatErrorMessage(error: unknown): string {
+  if (error instanceof CamValidationError) {
+    return `[${error.code}] ${error.message}`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Allocate temporary OCCT shapes with guaranteed LIFO `releaseShape` cleanup in `finally` (`P-13 = 0`).
+ */
+export function withTempShapes<T>(
+  k: BRepKernel,
+  fn: (track: (id: ShapeId) => ShapeId) => T,
+): T {
+  const temps: ShapeId[] = [];
+  const track = (id: ShapeId): ShapeId => {
+    temps.push(id);
+    return id;
+  };
+  try {
+    return fn(track);
+  } finally {
+    while (temps.length > 0) {
+      k.releaseShape(temps.pop()!);
+    }
+  }
+}
+
+export interface ActiveSolidTarget {
+  readonly kernel: BRepKernel;
+  readonly shapeId: ShapeId;
+  readonly featureId: FeatureId;
+  readonly title: string;
+  readonly bbox: BoundingBox;
+  readonly evaluation: DocumentEvaluation;
+}
+
+/**
+ * Shared leak-free active document solid extractor (`R12` §3.2) unifying Surface Analysis,
+ * HLR projection, and Wave 9 active B-Rep CAM. Returns `null` when no visible solid exists
+ * and guarantees `releaseShape(tempShapeId)` in `finally` even when `fn` throws (`P-13 = 0`).
+ */
+export function withActiveDocumentSolidShape<T>(
+  fn: (target: ActiveSolidTarget) => T,
+  options?: {
+    readonly featureId?: FeatureId | undefined;
+    readonly kernel?: BRepKernel | undefined;
+    readonly session?: DocumentSession | undefined;
+  },
+): T | null {
+  const activeKernel = options?.kernel ?? kernel;
+  const activeSession = options?.session ?? session;
+  if (activeKernel === null || activeSession === null) return null;
+  const evaluation = activeSession.evaluate();
+  const visibleSolids = evaluation.features.filter(
+    (f) => f.mesh !== null && f.visible && !f.suppressed && !f.suppressedByDependency && !f.rolledBack,
+  );
+  const chosen =
+    (options?.featureId !== undefined
+      ? visibleSolids.find((f) => f.id === options.featureId)
+      : undefined) ?? visibleSolids[visibleSolids.length - 1];
+  if (chosen === undefined) return null;
+
+  const stepText = activeSession.exportStep({ featureId: chosen.id, schema: 'AP214' });
+  const tempShapeId = activeKernel.importStep(stepText);
+  try {
+    return fn({
+      kernel: activeKernel,
+      shapeId: tempShapeId,
+      featureId: chosen.id,
+      title: chosen.name,
+      bbox: activeKernel.getBoundingBox(tempShapeId),
+      evaluation,
+    });
+  } finally {
+    activeKernel.releaseShape(tempShapeId);
+  }
+}
+
+function packTessellatedMeshPayload(mesh: TessellatedMesh): {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+  readonly vertexCount: number;
+  readonly triangleCount: number;
+  readonly transferables: Transferable[];
+} {
+  const positions = new Float32Array(mesh.positions);
+  const normals = new Float32Array(mesh.normals);
+  const indices = new Uint32Array(mesh.indices);
+  return {
+    positions,
+    normals,
+    indices,
+    vertexCount: mesh.vertexCount,
+    triangleCount: mesh.triangleCount,
+    transferables: [positions.buffer, normals.buffer, indices.buffer],
+  };
+}
+
+function postWorkerResponse(response: WorkerResponse, transferables?: Transferable[]): void {
+  if (workerScope === null) return;
+  if (transferables !== undefined && transferables.length > 0) {
+    workerScope.postMessage(response, transferables);
+  } else {
+    workerScope.postMessage(response);
+  }
+}
+
+type WorkerOkResponseType = Extract<WorkerResponse, { readonly ok: true }>['type'];
+
+function respondTransferable(
+  id: number,
+  type: WorkerOkResponseType,
+  result: unknown,
+  transferables?: Transferable[],
+): void {
+  postWorkerResponse({ id, ok: true, type, result } as WorkerResponse, transferables);
+}
+
 function collectMeshTransferables(evaluation: DocumentEvaluation): Transferable[] {
   const seen = new Set<ArrayBuffer>();
   const transferables: Transferable[] = [];
@@ -460,12 +596,7 @@ function buildWorkerEvaluatedParameters(evaluation: DocumentEvaluation): {
     });
     return { rows, tableError: null };
   } catch (error: unknown) {
-    const message =
-      error instanceof CamValidationError
-        ? `[${error.code}] ${error.message}`
-        : error instanceof Error
-          ? error.message
-          : String(error);
+    const message = formatErrorMessage(error);
     return {
       rows: specs.map((spec) => ({
         name: spec.name,
@@ -521,7 +652,7 @@ function postEvaluated(
     parameterTableError,
     reorderRangesByFeature,
   };
-  workerScope.postMessage(response, collectMeshTransferables(evaluation));
+  postWorkerResponse(response, collectMeshTransferables(evaluation));
 }
 
 function handleSketchSolvePreview(
@@ -538,29 +669,20 @@ function handleSketchSolvePreview(
       request.extractProfiles === true
         ? extractSketchProfiles(solveResult.entities, profile.loopWeldToleranceMm)
         : null;
-    const durationMs = performance.now() - startMs;
-    const response: WorkerResponse = {
+    postWorkerResponse({
       id: request.id,
       ok: true,
       type: 'SKETCH_SOLVED',
       solveResult,
       profiles,
-      durationMs,
-    };
-    workerScope.postMessage(response);
+      durationMs: performance.now() - startMs,
+    });
   } catch (error: unknown) {
-    const message =
-      error instanceof CamValidationError
-        ? `[${error.code}] ${error.message}`
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    const response: WorkerResponse = {
+    postWorkerResponse({
       id: request.id,
       ok: false,
-      error: message,
-    };
-    workerScope.postMessage(response);
+      error: formatErrorMessage(error),
+    });
   }
 }
 
@@ -1658,85 +1780,49 @@ function buildPresetNurbsSurfaceShape(
 function handlePreviewNurbsSurface(
   preset: NurbsPreviewPreset,
 ): { readonly payload: NurbsPreviewResultPayload; readonly transferables: Transferable[] } {
-  if (kernel === null) {
-    throw new Error('CAD kernel has not been initialized');
-  }
-  const built = buildPresetNurbsSurfaceShape(kernel, preset);
-  try {
-    const mesh = kernel.tessellate(built.shapeId, {
+  const k = requireKernel();
+  return withTempShapes(k, (track) => {
+    const built = buildPresetNurbsSurfaceShape(k, preset);
+    track(built.shapeId);
+    const mesh = k.tessellate(built.shapeId, {
       linearDeflection: 0.12,
       angularDeflection: 0.18,
     });
-    const bbox = kernel.getBoundingBox(built.shapeId);
-    const positions = new Float32Array(mesh.positions);
-    const normals = new Float32Array(mesh.normals);
-    const indices = new Uint32Array(mesh.indices);
+    const packed = packTessellatedMeshPayload(mesh);
     return {
       payload: {
         preset,
         title: built.title,
         notes: built.notes,
-        vertexCount: mesh.vertexCount,
-        triangleCount: mesh.triangleCount,
-        positions,
-        normals,
-        indices,
-        boundingBox: bbox,
+        vertexCount: packed.vertexCount,
+        triangleCount: packed.triangleCount,
+        positions: packed.positions,
+        normals: packed.normals,
+        indices: packed.indices,
+        boundingBox: k.getBoundingBox(built.shapeId),
       },
-      transferables: [positions.buffer, normals.buffer, indices.buffer],
+      transferables: packed.transferables,
     };
-  } finally {
-    kernel.releaseShape(built.shapeId);
-  }
+  });
 }
 
 function handleRunSurfaceAnalysis(
   params: SurfaceAnalysisRequestParams,
 ): { readonly payload: SurfaceAnalysisResultPayload; readonly transferables: Transferable[] } {
-  if (kernel === null) {
-    throw new Error('CAD kernel has not been initialized');
-  }
-  const k = kernel;
-  const temps: ShapeId[] = [];
+  const k = requireKernel();
 
-  try {
-    let shapeId: ShapeId;
-    let sourceLabel: string;
-    let nurbsSpec: NurbsSurfaceSpec | undefined;
-
-    if (params.nurbsPreset !== undefined) {
-      const built = buildPresetNurbsSurfaceShape(k, params.nurbsPreset);
-      shapeId = built.shapeId;
-      sourceLabel = built.title;
-      nurbsSpec = built.nurbsSpec;
-      temps.push(shapeId);
-    } else {
-      const activeSession = requireSession();
-      const evaluation = activeSession.evaluate();
-      const visibleSolids = evaluation.features.filter(
-        (f) => f.mesh !== null && f.visible && !f.suppressed && !f.suppressedByDependency && !f.rolledBack,
-      );
-      const chosen =
-        (params.featureId !== undefined
-          ? visibleSolids.find((f) => f.id === params.featureId)
-          : undefined) ?? visibleSolids[visibleSolids.length - 1];
-      if (chosen === undefined) {
-        throw new Error('No visible solid body available for surface analysis.');
-      }
-      sourceLabel = chosen.name;
-      const stepText = activeSession.exportStep({ featureId: chosen.id, schema: 'AP214' });
-      shapeId = k.importStep(stepText);
-      temps.push(shapeId);
-    }
-
-    const bbox: BoundingBox = k.getBoundingBox(shapeId);
+  const analyzeShape = (
+    shapeId: ShapeId,
+    sourceLabel: string,
+    bbox: BoundingBox,
+    nurbsSpec?: NurbsSurfaceSpec,
+  ): { readonly payload: SurfaceAnalysisResultPayload; readonly transferables: Transferable[] } =>
+    withTempShapes(k, (track) => {
     const mesh = k.tessellateWithFaces(shapeId, {
       linearDeflection: 0.15,
       angularDeflection: 0.2,
     });
-    const positions = new Float32Array(mesh.positions);
-    const normals = new Float32Array(mesh.normals);
-    const indices = new Uint32Array(mesh.indices);
+    const { positions, normals, indices } = packTessellatedMeshPayload(mesh);
 
     switch (params.mode) {
       case 'zebra': {
@@ -2004,11 +2090,11 @@ function handleRunSurfaceAnalysis(
 
       case 'deviation': {
         // Measure surface-to-surface deviation against a translated/offset reference surface (`+1.5 mm` Z)
-        const refId =
+        const refId = track(
           params.nurbsPreset !== undefined
             ? offsetSurface(k, shapeId, 1.25)
-            : k.transformShape(shapeId, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1.25]).shapeId;
-        temps.push(refId);
+            : k.transformShape(shapeId, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1.25]).shapeId,
+        );
 
         const dev = computeSurfaceToSurfaceDeviation(k, shapeId, refId, {
           sourceFaceIndex: 0,
@@ -2071,25 +2157,36 @@ function handleRunSurfaceAnalysis(
         throw new Error(`Unsupported surface analysis mode: ${String(exhaustive)}`);
       }
     }
-  } finally {
-    for (const id of temps) {
-      k.releaseShape(id);
-    }
+  });
+
+  if (params.nurbsPreset !== undefined) {
+    const preset = params.nurbsPreset;
+    return withTempShapes(k, (track) => {
+      const built = buildPresetNurbsSurfaceShape(k, preset);
+      track(built.shapeId);
+      return analyzeShape(built.shapeId, built.title, k.getBoundingBox(built.shapeId), built.nurbsSpec);
+    });
   }
+
+  requireSession();
+  const result = withActiveDocumentSolidShape(
+    (target) => analyzeShape(target.shapeId, target.title, target.bbox),
+    { featureId: params.featureId },
+  );
+  if (result === null) {
+    throw new Error('No visible solid body available for surface analysis.');
+  }
+  return result;
 }
 
 function handleBuildInstancedPreview(
   totalInstancesRequested: number,
 ): { readonly payload: InstancedPreviewResultPayload; readonly transferables: Transferable[] } {
-  if (kernel === null) {
-    throw new Error('CAD kernel has not been initialized');
-  }
-  const k = kernel;
+  const k = requireKernel();
   const totalInstances = Math.max(5, Math.min(500, Math.floor(totalInstancesRequested)));
-  const temps: ShapeId[] = [];
   const transferables: Transferable[] = [];
 
-  try {
+  return withTempShapes(k, (track) => {
     // 5 real OCCT-tessellated mechanical prototypes (P-13 = 0 leaks in finally)
     const protoSpecs: readonly {
       readonly partId: string;
@@ -2134,16 +2231,14 @@ function handleBuildInstancedPreview(
 
     for (let pi = 0; pi < protoSpecs.length; pi += 1) {
       const spec = protoSpecs[pi]!;
-      const shapeId = spec.build();
-      temps.push(shapeId);
-      const mesh = k.tessellate(shapeId, {
-        linearDeflection: 0.12,
-        angularDeflection: 0.22,
-      });
-      const positions = new Float32Array(mesh.positions);
-      const normals = new Float32Array(mesh.normals);
-      const indices = new Uint32Array(mesh.indices);
-      transferables.push(positions.buffer, normals.buffer, indices.buffer);
+      const shapeId = track(spec.build());
+      const packed = packTessellatedMeshPayload(
+        k.tessellate(shapeId, {
+          linearDeflection: 0.12,
+          angularDeflection: 0.22,
+        }),
+      );
+      transferables.push(...packed.transferables);
 
       const count = pi === protoSpecs.length - 1 ? totalInstances - globalIdx : perProto;
       const instances: {
@@ -2168,15 +2263,15 @@ function handleBuildInstancedPreview(
         globalIdx += 1;
       }
 
-      totalTriangles += mesh.triangleCount * count;
+      totalTriangles += packed.triangleCount * count;
       prototypes.push({
         partId: spec.partId,
         mesh: {
-          positions,
-          normals,
-          indices,
-          vertexCount: mesh.vertexCount,
-          triangleCount: mesh.triangleCount,
+          positions: packed.positions,
+          normals: packed.normals,
+          indices: packed.indices,
+          vertexCount: packed.vertexCount,
+          triangleCount: packed.triangleCount,
         },
         defaultColorHex: spec.colorHex,
         instances,
@@ -2191,11 +2286,7 @@ function handleBuildInstancedPreview(
       },
       transferables,
     };
-  } finally {
-    for (const id of temps) {
-      k.releaseShape(id);
-    }
-  }
+  });
 }
 
 function buildAssemblyPresetDocAndShapes(
@@ -2411,20 +2502,18 @@ function buildAssemblySceneResponse(
   for (const [partId, instances] of byPart.entries()) {
     const cachedMesh = asm.prototypeMeshes.get(partId);
     if (cachedMesh === undefined || instances.length === 0) continue;
-    const positions = new Float32Array(cachedMesh.positions);
-    const normals = new Float32Array(cachedMesh.normals);
-    const indices = new Uint32Array(cachedMesh.indices);
-    transferables.push(positions.buffer, normals.buffer, indices.buffer);
-    totalTriangles += cachedMesh.triangleCount * instances.length;
+    const packed = packTessellatedMeshPayload(cachedMesh);
+    transferables.push(...packed.transferables);
+    totalTriangles += packed.triangleCount * instances.length;
     const partDef = asm.doc.parts[partId];
     prototypes.push({
       partId,
       mesh: {
-        positions,
-        normals,
-        indices,
-        vertexCount: cachedMesh.vertexCount,
-        triangleCount: cachedMesh.triangleCount,
+        positions: packed.positions,
+        normals: packed.normals,
+        indices: packed.indices,
+        vertexCount: packed.vertexCount,
+        triangleCount: packed.triangleCount,
       },
       defaultColorHex: srgbToHex(partDef?.material.colorSrgb),
       instances,
@@ -2481,11 +2570,8 @@ function buildAssemblySceneResponse(
 function handleLoadAssemblyPreset(
   presetId: AssemblyPresetId,
 ): { readonly payload: AssemblyScenePayload; readonly transferables: Transferable[] } {
-  if (kernel === null) {
-    throw new Error('CAD kernel has not been initialized.');
-  }
+  const k = requireKernel();
   disposeActiveAssembly();
-  const k = kernel;
   const { doc, prototypeShapes } = buildAssemblyPresetDocAndShapes(k, presetId);
   try {
     const prototypeMeshes = new Map<string, TessellatedMesh>();
@@ -3105,10 +3191,7 @@ function buildSheetMetalSpecFromParams(params: SheetMetalPreviewRequestParams): 
 function handleBuildSheetMetalPreview(
   params: SheetMetalPreviewRequestParams,
 ): { readonly payload: SheetMetalPreviewPayload; readonly transferables: Transferable[] } {
-  if (kernel === null) {
-    throw new Error('CAD kernel has not been initialized.');
-  }
-  const k = kernel;
+  const k = requireKernel();
   const spec = buildSheetMetalSpecFromParams(params);
   const presetInfo = SHEET_METAL_MATERIAL_PRESETS[params.materialPresetId]!;
   const built = buildSheetMetalPart(k, spec);
@@ -3140,9 +3223,7 @@ function handleBuildSheetMetalPreview(
       boundingBox: bbox,
     };
 
-    const positions = new Float32Array(mesh.positions);
-    const normals = new Float32Array(mesh.normals);
-    const indices = new Uint32Array(mesh.indices);
+    const packed = packTessellatedMeshPayload(mesh);
     const materialSource: 'reference-default' | 'shop-measured' =
       params.kFactorOverride !== undefined && params.kFactorOverride !== null
         ? 'shop-measured'
@@ -3157,11 +3238,11 @@ function handleBuildSheetMetalPreview(
         materialLabel: presetInfo.label,
         materialSource,
         thicknessMm: built.flatPattern.thicknessMm,
-        positions,
-        normals,
-        indices,
-        vertexCount: mesh.vertexCount,
-        triangleCount: mesh.triangleCount,
+        positions: packed.positions,
+        normals: packed.normals,
+        indices: packed.indices,
+        vertexCount: packed.vertexCount,
+        triangleCount: packed.triangleCount,
         boundingBox: bbox,
         flatPatternSvg: svgRes.content,
         bendTable: built.flatPattern.bendLines.map((b) => ({
@@ -3180,7 +3261,7 @@ function handleBuildSheetMetalPreview(
         holeCount: built.flatPattern.holeContours.length,
         dfmWarnings,
       },
-      transferables: [positions.buffer, normals.buffer, indices.buffer],
+      transferables: packed.transferables,
     };
   } catch (error) {
     k.releaseShape(built.bentSolidId);
@@ -3278,10 +3359,7 @@ function withHlrTargetShape<T>(
     readonly droHoles: readonly DroHoleInput[];
   }) => T,
 ): T {
-  if (kernel === null) {
-    throw new Error('CAD kernel has not been initialized.');
-  }
-  const k = kernel;
+  const k = requireKernel();
   if (source === 'active-sheet-metal') {
     if (activeSheetMetal === null) {
       throw new Error(
@@ -3307,32 +3385,21 @@ function withHlrTargetShape<T>(
     });
   }
 
-  const activeSession = requireSession();
-  const evaluation = activeSession.evaluate();
-  const visibleSolids = evaluation.features.filter(
-    (f) => f.mesh !== null && f.visible && !f.suppressed && !f.suppressedByDependency && !f.rolledBack,
-  );
-  const chosen = visibleSolids[visibleSolids.length - 1];
-  if (chosen === undefined) {
-    throw new Error('No visible solid body is available for HLR projection.');
-  }
-
-  const bbox = chosen.boundingBox ?? evaluation.boundingBox ?? { min: [0, 0, 0], max: [20, 30, 40] };
-  const droHoles = harvestDocumentDroHoles(evaluation, bbox);
-
-  const stepText = activeSession.exportStep({ featureId: chosen.id, schema: 'AP214' });
-  const tempShapeId = k.importStep(stepText);
-  try {
+  requireSession();
+  const result = withActiveDocumentSolidShape((target) => {
+    const droHoles = harvestDocumentDroHoles(target.evaluation, target.bbox);
     return fn({
-      kernel: k,
-      shapeId: tempShapeId,
-      title: chosen.name,
-      bbox: k.getBoundingBox(tempShapeId),
+      kernel: target.kernel,
+      shapeId: target.shapeId,
+      title: target.title,
+      bbox: target.bbox,
       droHoles,
     });
-  } finally {
-    k.releaseShape(tempShapeId);
+  });
+  if (result === null) {
+    throw new Error('No visible solid body is available for HLR projection.');
   }
+  return result;
 }
 
 function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPayload {
@@ -3773,10 +3840,7 @@ function mergeBbox(a: BoundingBox | null, b: BoundingBox): BoundingBox {
 function handleBuildHorologyPart(
   params: HorologyPartRequestParams,
 ): { readonly payload: HorologyPartPayload; readonly transferables: Transferable[] } {
-  if (kernel === null) {
-    throw new Error('CAD kernel has not been initialized.');
-  }
-  const k = kernel;
+  const k = requireKernel();
   const toothMode: WatchToothProfileMode = params.toothMode ?? 'epicycloid';
 
   if (
@@ -4028,20 +4092,18 @@ function handleBuildHorologyPart(
     const ownedId = shapeId;
     shapeId = null;
 
-    const positions = new Float32Array(mesh.positions);
-    const normals = new Float32Array(mesh.normals);
-    const indices = new Uint32Array(mesh.indices);
+    const packed = packTessellatedMeshPayload(mesh);
     return {
       payload: {
         partId: `horo-${params.kind}-${String(ownedId)}`,
         title,
         kind: params.kind,
         colorHex,
-        positions,
-        normals,
-        indices,
-        vertexCount: mesh.vertexCount,
-        triangleCount: mesh.triangleCount,
+        positions: packed.positions,
+        normals: packed.normals,
+        indices: packed.indices,
+        vertexCount: packed.vertexCount,
+        triangleCount: packed.triangleCount,
         boundingBox: bbox,
         linearDeflectionMm,
         volumeMm3,
@@ -4053,7 +4115,7 @@ function handleBuildHorologyPart(
         depthingSummary,
         vda4955,
       },
-      transferables: [positions.buffer, normals.buffer, indices.buffer],
+      transferables: packed.transferables,
     };
   } finally {
     if (shapeId !== null) {
@@ -4283,10 +4345,7 @@ function buildHg2XcafTree(hg2: ActiveHorologyHg2Session): {
 function handleBuildHg2Pair(
   params?: Hg2PairRequestParams,
 ): { readonly payload: Hg2PairPayload; readonly transferables: Transferable[] } {
-  if (kernel === null) {
-    throw new Error('CAD kernel has not been initialized.');
-  }
-  const k = kernel;
+  const k = requireKernel();
   const moduleMm = params?.moduleMm ?? 0.05;
   const wheelTeeth = params?.wheelTeeth ?? 60;
   const pinionTeeth = params?.pinionTeeth ?? 10;
@@ -4497,24 +4556,23 @@ function handleBuildHg2Pair(
       combinedBbox = mergeBbox(combinedBbox, bbox);
       const defl = resolveHorologyViewportLinearDeflection(bbox, 'horology', HOROLOGY_FINE_DEFLECTION_MM);
       linearDeflectionMm = Math.max(linearDeflectionMm, defl);
-      const mesh = k.tessellate(def.shapeId, {
-        linearDeflection: defl,
-        angularDeflection: 0.2,
-      });
-      const positions = new Float32Array(mesh.positions);
-      const normals = new Float32Array(mesh.normals);
-      const indices = new Uint32Array(mesh.indices);
-      transferables.push(positions.buffer, normals.buffer, indices.buffer);
+      const packed = packTessellatedMeshPayload(
+        k.tessellate(def.shapeId, {
+          linearDeflection: defl,
+          angularDeflection: 0.2,
+        }),
+      );
+      transferables.push(...packed.transferables);
       totalInstances += def.instances.length;
-      totalTriangles += mesh.triangleCount * def.instances.length;
+      totalTriangles += packed.triangleCount * def.instances.length;
       prototypes.push({
         partId: def.partId,
         mesh: {
-          positions,
-          normals,
-          indices,
-          vertexCount: mesh.vertexCount,
-          triangleCount: mesh.triangleCount,
+          positions: packed.positions,
+          normals: packed.normals,
+          indices: packed.indices,
+          vertexCount: packed.vertexCount,
+          triangleCount: packed.triangleCount,
         },
         defaultColorHex: def.colorHex,
         instances: def.instances,
@@ -4871,29 +4929,18 @@ function buildCamToolpathOverlay(program: CamProgram): CamToolpathOverlayPayload
   };
 }
 
-const CAM_ER20 = [{ heightMm: 22, diameterMm: 34 }, { heightMm: 30, diameterMm: 46 }] as const;
-const CAM_TOOLS: readonly (readonly [string, string, 'flat-endmill' | 'ball-endmill', number, number, number, number, number, number, number, string, number, number, number, 'mist' | 'flood'])[] = [
-  ['endmill-flat-3mm', '3.0 mm 3F Flat Carbide Endmill', 'flat-endmill', 1, 3, 0, 10, 3, 6, 20, 'ZrN', 10000, 900, 250, 'mist'],
-  ['endmill-flat-6mm', '6.0 mm 3F Flat Carbide Endmill', 'flat-endmill', 2, 6, 0, 18, 3, 6, 28, 'ZrN', 9500, 1140, 300, 'flood'],
-  ['endmill-flat-10mm', '10.0 mm 4F Flat Carbide Endmill (AlTiN)', 'flat-endmill', 3, 10, 0, 25, 4, 10, 36, 'AlTiN', 6400, 1020, 260, 'flood'],
-  ['endmill-ball-3mm', '3.0 mm 2F Ball Carbide Endmill', 'ball-endmill', 5, 3, 1.5, 10, 2, 6, 22, 'AlTiN', 10000, 700, 200, 'flood'],
-  ['endmill-ball-6mm', '6.0 mm 3F Ball Carbide Endmill', 'ball-endmill', 6, 6, 3, 18, 3, 6, 28, 'AlTiN', 9500, 1050, 260, 'flood'],
-];
 function resolveUiCamTool(id: string): CamToolDefinition {
-  const r = CAM_TOOLS.find((t) => t[0] === id) ?? CAM_TOOLS[1]!;
-  return {
-    id: r[0], name: r[1], kind: r[2], toolNumber: r[3], lengthOffsetRegister: r[3], diameterOffsetRegister: r[3],
-    diameterMm: r[4], cornerRadiusMm: r[5], fluteLengthMm: r[6], fluteCount: r[7], shankDiameterMm: r[8],
-    overallStickoutMm: r[9], holderProfile: CAM_ER20, coating: r[10], defaultSpindleRpm: r[11],
-    defaultFeedRateMmPerMin: r[12], defaultPlungeFeedMmPerMin: r[13], defaultCoolant: r[14], sourceTag: 'reference-default',
-  };
+  return (
+    STARTER_SHOP_TOOL_LIBRARY.find((t) => t.id === id) ??
+    STARTER_SHOP_TOOL_LIBRARY.find((t) => t.id === 'endmill-flat-6mm') ??
+    STARTER_SHOP_TOOL_LIBRARY[0]!
+  );
 }
 
 function handleGenerateCamToolpath(
   params: CamGenerateRequestParams,
 ): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[] } {
-  if (kernel === null) throw new Error('CAD kernel has not been initialized.');
-  const k = kernel;
+  const k = requireKernel();
   if (!Number.isFinite(params.stepdownMm) || params.stepdownMm <= 0 || !Number.isFinite(params.stepoverMm) || params.stepoverMm <= 0 || !Number.isFinite(params.targetEngagementDeg) || params.targetEngagementDeg < 5) {
     throw new RangeError('CAM stepdown, stepover (> 0) and engagement (>= 5 deg) must be valid.');
   }
@@ -4974,10 +5021,10 @@ function handleGenerateCamToolpath(
     });
     targetSurfaceFn = (x, y) => (x >= px0 + 0.05 && x <= px1 - 0.05 && y >= py0 + 0.05 && y <= py1 - 0.05 ? botZ : z1);
   } else if (params.strategy === '3d-parallel') {
-    let tid: ShapeId | null = null;
-    try {
-      tid = k.createBox({ width: x1 - x0, depth: y1 - y0, height: z1 - z0, origin: [x0, y0, z0] });
-      op = generate3DParallelToolpath(createHybridSurfaceModelFromBRep(k, tid, { linearDeflectionMm: 0.2 }), {
+    op = withTempShapes(k, (track) => {
+      const tid = track(k.createBox({ width: x1 - x0, depth: y1 - y0, height: z1 - z0, origin: [x0, y0, z0] }));
+      targetSurfaceFn = (x, y) => (x >= x0 + 0.05 && x <= x1 - 0.05 && y >= y0 + 0.05 && y <= y1 - 0.05 ? z1 : z0);
+      return generate3DParallelToolpath(createHybridSurfaceModelFromBRep(k, tid, { linearDeflectionMm: 0.2 }), {
         operationId: 'op-3d-parallel',
         name: '3D Parallel',
         tool,
@@ -4988,10 +5035,7 @@ function handleGenerateCamToolpath(
         zigzag: true,
         ...commonFeeds,
       });
-      targetSurfaceFn = (x, y) => (x >= x0 + 0.05 && x <= x1 - 0.05 && y >= y0 + 0.05 && y <= y1 - 0.05 ? z1 : z0);
-    } finally {
-      if (tid !== null) k.releaseShape(tid);
-    }
+    });
   } else if (params.strategy === '3plus2-positional') {
     const t = (20 * Math.PI) / 180;
     const localOp = generate2DContourToolpath({
@@ -5025,18 +5069,15 @@ function handleGenerateCamToolpath(
     const cx = 0.5 * (x0 + x1);
     const cy = 0.5 * (y0 + y1);
     const rBot = Math.min(16, (x1 - x0) * 0.4);
-    const temps: ShapeId[] = [];
-    try {
-      const raw = k.createCone({ bottomRadius: rBot, topRadius: Math.max(4, rBot * 0.68), height: Math.max(12, z1 - z0), origin: [cx, cy, z0] });
-      temps.push(raw);
-      const tilted = k.rotateShape(raw, [cx, cy, z0], [0, 1, 0], (12 * Math.PI) / 180);
-      temps.push(tilted);
+    op = withTempShapes(k, (track) => {
+      const raw = track(k.createCone({ bottomRadius: rBot, topRadius: Math.max(4, rBot * 0.68), height: Math.max(12, z1 - z0), origin: [cx, cy, z0] }));
+      const tilted = track(k.rotateShape(raw, [cx, cy, z0], [0, 1, 0], (12 * Math.PI) / 180));
       let faceIdx = 0;
       const nFaces = k.getFaceDescriptors(tilted).length;
       for (let i = 0; i < nFaces; i += 1) {
         if (k.getFaceSurfaceData(tilted, i).kind === 'cone') { faceIdx = i; break; }
       }
-      op = generate5AxisSwarfToolpath(k, tilted, [faceIdx], {
+      return generate5AxisSwarfToolpath(k, tilted, [faceIdx], {
         operationId: 'op-5axis-swarf',
         name: '5-Axis Swarf',
         tool,
@@ -5047,9 +5088,7 @@ function handleGenerateCamToolpath(
         feedRateMmPerMin: feeds.feedRateMmPerMin,
         tcpcEnabled: true,
       });
-    } finally {
-      while (temps.length > 0) k.releaseShape(temps.pop()!);
-    }
+    });
   }
 
   const program = assembleCamProgram(`cam-${params.strategy}`, `SJ Cad ${params.strategy}`, setup, [op]);
@@ -5220,425 +5259,220 @@ function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResul
   };
 }
 
+function disposeAllActivePreviews(): void {
+  disposeActiveAssembly();
+  disposeActiveSheetMetal();
+  disposeActiveHorologyPreview();
+  disposeActiveCam();
+}
+
+type RequestHandlerMap = {
+  readonly [K in WorkerRequest['type']]: (
+    req: Extract<WorkerRequest, { readonly type: K }>,
+  ) => Promise<void> | void;
+};
+
+function respondPayloadResult(
+  id: number,
+  type: WorkerOkResponseType,
+  res: { readonly payload: unknown; readonly transferables: Transferable[] },
+): void {
+  respondTransferable(id, type, res.payload, res.transferables);
+}
+
+const REQUEST_HANDLERS: RequestHandlerMap = {
+  INIT: async (r) => {
+    disposeAllActivePreviews();
+    if (session !== null) {
+      session.dispose(false);
+      session = null;
+    }
+    let wasmInitMs: number | undefined;
+    if (kernel === null) {
+      const wasmStartMs = performance.now();
+      kernel = await createOcctWasmKernel();
+      wasmInitMs = performance.now() - wasmStartMs;
+    }
+    session =
+      r.initialDocumentJson !== undefined
+        ? DocumentSession.fromJSON(kernel, r.initialDocumentJson, {
+            tessellationResolver: horologyTessellationResolver,
+          })
+        : new DocumentSession(kernel, r.initialFeatures ?? [], {
+            ...(r.documentName !== undefined ? { documentName: r.documentName } : {}),
+            ...(r.precisionProfile !== undefined ? { precisionProfile: r.precisionProfile } : {}),
+            tessellationResolver: horologyTessellationResolver,
+          });
+    postEvaluated(r.id, session.evaluate(), wasmInitMs);
+  },
+  EXECUTE: (r) => postEvaluated(r.id, requireSession().execute(r.command)),
+  UNDO: (r) => postEvaluated(r.id, requireSession().undo()),
+  REDO: (r) => postEvaluated(r.id, requireSession().redo()),
+  SERIALIZE_DOCUMENT: (r) =>
+    postWorkerResponse({
+      id: r.id,
+      ok: true,
+      type: 'DOCUMENT_SERIALIZED',
+      json: requireSession().toJSON(),
+      schemaVersion: CURRENT_DOCUMENT_SCHEMA_VERSION,
+    }),
+  LOAD_DOCUMENT: (r) => postEvaluated(r.id, requireSession().loadState(deserializeDocument(r.json))),
+  EXPORT_STEP: (r) => {
+    const opts: DocumentStepExportOptions = {
+      ...(r.featureId !== undefined ? { featureId: r.featureId } : {}),
+      ...(r.schema !== undefined ? { schema: r.schema } : {}),
+    };
+    postWorkerResponse({ id: r.id, ok: true, type: 'STEP_EXPORTED', stepText: requireSession().exportStep(opts) });
+  },
+  INSPECT_PLANAR_FACES: (r) =>
+    postWorkerResponse({ id: r.id, ok: true, type: 'PLANAR_FACES_INSPECTED', featureId: r.featureId, faces: requireSession().getFeaturePlanarFaces(r.featureId) }),
+  INSPECT_EDGES: (r) =>
+    postWorkerResponse({ id: r.id, ok: true, type: 'EDGES_INSPECTED', featureId: r.featureId, edges: requireSession().getFeatureEdges(r.featureId, { includeSamples: true }) }),
+  INSPECT_FACES: (r) =>
+    postWorkerResponse({ id: r.id, ok: true, type: 'FACES_INSPECTED', featureId: r.featureId, faces: requireSession().getFeatureFaces(r.featureId) }),
+  SOLVE_SKETCH_PREVIEW: (r) => handleSketchSolvePreview(r),
+  GET_STUDIO_METADATA: (r) =>
+    postWorkerResponse({ id: r.id, ok: true, type: 'STUDIO_METADATA', metadata: buildStudioMetadata() }),
+  GET_VALID_REORDER_RANGE: (r) => {
+    const features = requireSession().evaluate().state.features;
+    const [minTargetIndex, maxTargetIndex] = getValidFeatureReorderRange(features, r.featureId);
+    postWorkerResponse({
+      id: r.id,
+      ok: true,
+      type: 'VALID_REORDER_RANGE',
+      featureId: r.featureId,
+      currentIndex: features.findIndex((f) => f.id === r.featureId),
+      minTargetIndex,
+      maxTargetIndex,
+    });
+  },
+  RUN_UNROLL_SQUISH: (r) => respondPayloadResult(r.id, 'UNROLL_SQUISH_RESULT', handleRunUnrollSquish(r.params)),
+  BUILD_LEATHER_PATTERN: (r) => respondTransferable(r.id, 'LEATHER_PATTERN_BUILT', handleBuildLeatherPattern(r.params)),
+  RUN_LEATHER_NESTING: (r) => respondTransferable(r.id, 'LEATHER_NESTING_RESULT', handleRunLeatherNesting(r.params)),
+  EXPORT_TIER1_2D: (r) => respondTransferable(r.id, 'TIER1_2D_EXPORTED', handleExportTier12D(r.params)),
+  EXPORT_TIER1_3D: (r) => respondPayloadResult(r.id, 'TIER1_3D_EXPORTED', handleExportTier13D(r.params)),
+  VALIDATE_CLICKER_DIE_BATCH: (r) => respondTransferable(r.id, 'CLICKER_DIE_BATCH_VALIDATED', handleValidateClickerDieBatch(r.params)),
+  PREVIEW_NURBS_SURFACE: (r) => respondPayloadResult(r.id, 'NURBS_SURFACE_PREVIEWED', handlePreviewNurbsSurface(r.preset)),
+  RUN_SURFACE_ANALYSIS: (r) => respondPayloadResult(r.id, 'SURFACE_ANALYSIS_RESULT', handleRunSurfaceAnalysis(r.params)),
+  BUILD_INSTANCED_PREVIEW: (r) => respondPayloadResult(r.id, 'INSTANCED_PREVIEW_BUILT', handleBuildInstancedPreview(r.instanceCount ?? 500)),
+  LOAD_ASSEMBLY_PRESET: (r) => respondPayloadResult(r.id, 'ASSEMBLY_UPDATED', handleLoadAssemblyPreset(r.presetId ?? 'voron-3level-mini')),
+  UPDATE_ASSEMBLY_INSTANCE: (r) => respondPayloadResult(r.id, 'ASSEMBLY_UPDATED', handleUpdateAssemblyInstance(r.parentAssemblyId, r.instanceId, r.visible, r.suppressed)),
+  EXPORT_ASSEMBLY_STEP: (r) => respondTransferable(r.id, 'ASSEMBLY_STEP_EXPORTED', handleExportAssemblyStep(r.schema ?? 'AP242')),
+  CLEAR_ASSEMBLY: (r) => {
+    disposeActiveAssembly();
+    postWorkerResponse({ id: r.id, ok: true, type: 'ASSEMBLY_CLEARED' });
+  },
+  SOLVE_ASSEMBLY_MATES: (r) => {
+    const { result, scene, transferables } = handleSolveAssemblyMates(r.mates, r.applySolvedPoses);
+    postWorkerResponse({ id: r.id, ok: true, type: 'ASSEMBLY_MATES_SOLVED', result, scene }, transferables);
+  },
+  RUN_ASSEMBLY_INTERFERENCE: (r) =>
+    respondTransferable(r.id, 'ASSEMBLY_INTERFERENCE_RESULT', handleRunAssemblyInterference(r.clearanceLimitMm, r.includeClearPairs, r.seedDemoClash)),
+  BUILD_SHEET_METAL_PREVIEW: (r) => respondPayloadResult(r.id, 'SHEET_METAL_PREVIEW_BUILT', handleBuildSheetMetalPreview(r.params)),
+  CLEAR_SHEET_METAL_PREVIEW: (r) => {
+    disposeActiveSheetMetal();
+    postWorkerResponse({ id: r.id, ok: true, type: 'SHEET_METAL_PREVIEW_CLEARED' });
+  },
+  EXPORT_SHEET_METAL_FLAT: (r) =>
+    respondTransferable(r.id, 'SHEET_METAL_FLAT_EXPORTED', handleExportSheetMetalFlat(r.format, r.includeBendTangents, r.includeBendCallouts)),
+  GENERATE_HLR_PREVIEW: (r) => respondTransferable(r.id, 'HLR_PREVIEW_GENERATED', handleGenerateHlrPreview(r.params)),
+  EXPORT_HLR_OR_SETUP_PACKAGE: (r) => respondTransferable(r.id, 'HLR_PACKAGE_EXPORTED', handleExportHlrOrSetupPackage(r.format, r.params)),
+  BUILD_HOROLOGY_PART: (r) => respondPayloadResult(r.id, 'HOROLOGY_PART_BUILT', handleBuildHorologyPart(r.params)),
+  CLEAR_HOROLOGY_PREVIEW: (r) => {
+    disposeActiveHorologyPreview();
+    postWorkerResponse({ id: r.id, ok: true, type: 'HOROLOGY_PREVIEW_CLEARED' });
+  },
+  EXPORT_HOROLOGY_STEP: (r) => respondTransferable(r.id, 'HOROLOGY_STEP_EXPORTED', handleExportHorologyStep(r.schema ?? 'AP242')),
+  EVALUATE_HOROLOGY_FITS: (r) => respondTransferable(r.id, 'HOROLOGY_FITS_EVALUATED', handleEvaluateHorologyFits(r.params)),
+  BUILD_HG2_PAIR: (r) => respondPayloadResult(r.id, 'HG2_PAIR_BUILT', handleBuildHg2Pair(r.params)),
+  RUN_HG2_MESH_CYCLE: (r) => respondTransferable(r.id, 'HG2_MESH_CYCLE_RESULT', handleRunHg2MeshCycle(r.steps ?? 12)),
+  EXPORT_HG2_HANDOFF: (r) => respondTransferable(r.id, 'HG2_HANDOFF_EXPORTED', handleExportHg2Handoff(r.schema ?? 'AP242')),
+  GENERATE_CAM_TOOLPATH: (r) => respondPayloadResult(r.id, 'CAM_TOOLPATH_GENERATED', handleGenerateCamToolpath(r.params)),
+  RUN_CAM_SIMULATION: (r) => respondPayloadResult(r.id, 'CAM_SIMULATION_COMPLETE', handleRunCamSimulation(r.params)),
+  POST_PROCESS_CAM_PROGRAM: (r) => respondTransferable(r.id, 'CAM_POST_PROCESSED', handlePostProcessCamProgram(r.params)),
+  CLEAR_CAM_OVERLAY: (r) => {
+    disposeActiveCam();
+    postWorkerResponse({ id: r.id, ok: true, type: 'CAM_OVERLAY_CLEARED' });
+  },
+  DISPOSE: (r) => {
+    disposeAllActivePreviews();
+    if (session !== null) {
+      session.dispose(true);
+      session = null;
+      kernel = null;
+    } else if (kernel !== null) {
+      kernel.dispose();
+      kernel = null;
+    }
+    postWorkerResponse({ id: r.id, ok: true, type: 'DISPOSED' });
+  },
+};
+
+function buildWorkerErrorResponse(id: number, error: unknown): WorkerResponse {
+  let topologyError: WorkerTopologyErrorDetails | undefined;
+  if (error instanceof TopologyOperationError) {
+    topologyError = {
+      code: error.code,
+      ...(error.faultyEdgeIndices !== undefined ? { faultyEdgeIndices: [...error.faultyEdgeIndices] } : {}),
+      ...(error.faultyEdgeTags !== undefined ? { faultyEdgeTags: [...error.faultyEdgeTags] } : {}),
+      ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
+    };
+  }
+  let migrationError: WorkerMigrationErrorDetails | undefined;
+  if (error instanceof DocumentMigrationError) {
+    migrationError = {
+      code: error.code,
+      ...(error.sourceVersion !== undefined ? { sourceVersion: error.sourceVersion } : {}),
+      ...(error.targetVersion !== undefined ? { targetVersion: error.targetVersion } : {}),
+    };
+  }
+  let parameterError: WorkerParameterErrorDetails | undefined;
+  if (error instanceof ParameterError) {
+    parameterError = {
+      code: error.code,
+      ...(error.parameterName !== undefined ? { parameterName: error.parameterName } : {}),
+      ...(error.cyclePath !== undefined ? { cyclePath: [...error.cyclePath] } : {}),
+      ...(error.referencingItems !== undefined ? { referencingItems: [...error.referencingItems] } : {}),
+    };
+  }
+  let timelineReorderError: WorkerTimelineReorderErrorDetails | undefined;
+  if (error instanceof TimelineReorderError) {
+    timelineReorderError = {
+      code: error.code,
+      ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
+      ...(error.targetIndex !== undefined ? { targetIndex: error.targetIndex } : {}),
+      ...(error.blockingFeatureIds.length > 0 ? { blockingFeatureIds: [...error.blockingFeatureIds] } : {}),
+      ...(error.validRange !== undefined ? { validRange: error.validRange } : {}),
+    };
+  }
+  return {
+    id,
+    ok: false,
+    error: formatErrorMessage(error),
+    ...(topologyError !== undefined ? { topologyError } : {}),
+    ...(migrationError !== undefined ? { migrationError } : {}),
+    ...(parameterError !== undefined ? { parameterError } : {}),
+    ...(timelineReorderError !== undefined ? { timelineReorderError } : {}),
+  };
+}
+
 async function handleRequest(request: WorkerRequest): Promise<void> {
   try {
-    switch (request.type) {
-      case 'INIT': {
-        disposeActiveAssembly();
-        disposeActiveSheetMetal();
-        disposeActiveHorologyPreview();
-        disposeActiveCam();
-        if (session !== null) {
-          session.dispose(false);
-          session = null;
-        }
-        let wasmInitMs: number | undefined;
-        if (kernel === null) {
-          const wasmStartMs = performance.now();
-          kernel = await createOcctWasmKernel();
-          wasmInitMs = performance.now() - wasmStartMs;
-        }
-        if (request.initialDocumentJson !== undefined) {
-          session = DocumentSession.fromJSON(kernel, request.initialDocumentJson, {
-            tessellationResolver: horologyTessellationResolver,
-          });
-        } else {
-          session = new DocumentSession(kernel, request.initialFeatures ?? [], {
-            ...(request.documentName !== undefined ? { documentName: request.documentName } : {}),
-            ...(request.precisionProfile !== undefined
-              ? { precisionProfile: request.precisionProfile }
-              : {}),
-            tessellationResolver: horologyTessellationResolver,
-          });
-        }
-        const evaluation = session.evaluate();
-        postEvaluated(request.id, evaluation, wasmInitMs);
-        return;
-      }
-
-      case 'EXECUTE': {
-        const evaluation = requireSession().execute(request.command);
-        postEvaluated(request.id, evaluation);
-        return;
-      }
-
-      case 'UNDO': {
-        const evaluation = requireSession().undo();
-        postEvaluated(request.id, evaluation);
-        return;
-      }
-
-      case 'REDO': {
-        const evaluation = requireSession().redo();
-        postEvaluated(request.id, evaluation);
-        return;
-      }
-
-      case 'SERIALIZE_DOCUMENT': {
-        const json = requireSession().toJSON();
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'DOCUMENT_SERIALIZED',
-          json,
-          schemaVersion: CURRENT_DOCUMENT_SCHEMA_VERSION,
-        };
-        workerScope.postMessage(response);
-        return;
-      }
-
-      case 'LOAD_DOCUMENT': {
-        const state = deserializeDocument(request.json);
-        const evaluation = requireSession().loadState(state);
-        postEvaluated(request.id, evaluation);
-        return;
-      }
-
-      case 'EXPORT_STEP': {
-        const exportOptions: DocumentStepExportOptions = {
-          ...(request.featureId !== undefined ? { featureId: request.featureId } : {}),
-          ...(request.schema !== undefined ? { schema: request.schema } : {}),
-        };
-        const stepText = requireSession().exportStep(exportOptions);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'STEP_EXPORTED',
-          stepText,
-        };
-        workerScope.postMessage(response);
-        return;
-      }
-
-      case 'INSPECT_PLANAR_FACES': {
-        const faces = requireSession().getFeaturePlanarFaces(request.featureId);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'PLANAR_FACES_INSPECTED',
-          featureId: request.featureId,
-          faces,
-        };
-        workerScope.postMessage(response);
-        return;
-      }
-
-      case 'INSPECT_EDGES': {
-        const edges = requireSession().getFeatureEdges(request.featureId, {
-          includeSamples: true,
-        });
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'EDGES_INSPECTED',
-          featureId: request.featureId,
-          edges,
-        };
-        workerScope.postMessage(response);
-        return;
-      }
-
-      case 'INSPECT_FACES': {
-        const faces = requireSession().getFeatureFaces(request.featureId);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'FACES_INSPECTED',
-          featureId: request.featureId,
-          faces,
-        };
-        workerScope.postMessage(response);
-        return;
-      }
-
-      case 'SOLVE_SKETCH_PREVIEW': {
-        handleSketchSolvePreview(request);
-        return;
-      }
-
-      case 'GET_STUDIO_METADATA': {
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'STUDIO_METADATA',
-          metadata: buildStudioMetadata(),
-        };
-        workerScope.postMessage(response);
-        return;
-      }
-
-      case 'GET_VALID_REORDER_RANGE': {
-        const docState = requireSession().evaluate().state;
-        const currentIndex = docState.features.findIndex((f) => f.id === request.featureId);
-        const [minTargetIndex, maxTargetIndex] = getValidFeatureReorderRange(
-          docState.features,
-          request.featureId,
-        );
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'VALID_REORDER_RANGE',
-          featureId: request.featureId,
-          currentIndex,
-          minTargetIndex,
-          maxTargetIndex,
-        };
-        workerScope.postMessage(response);
-        return;
-      }
-
-      case 'RUN_UNROLL_SQUISH': {
-        const { payload, transferables } = handleRunUnrollSquish(request.params);
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'UNROLL_SQUISH_RESULT',
-          result: payload,
-        };
-        workerScope.postMessage(response, transferables);
-        return;
-      }
-
-      case 'BUILD_LEATHER_PATTERN':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'LEATHER_PATTERN_BUILT', result: handleBuildLeatherPattern(request.params) });
-        return;
-
-      case 'RUN_LEATHER_NESTING':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'LEATHER_NESTING_RESULT', result: handleRunLeatherNesting(request.params) });
-        return;
-
-      case 'EXPORT_TIER1_2D':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'TIER1_2D_EXPORTED', result: handleExportTier12D(request.params) });
-        return;
-
-      case 'EXPORT_TIER1_3D': {
-        const { payload, transferables } = handleExportTier13D(request.params);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'TIER1_3D_EXPORTED', result: payload }, transferables);
-        return;
-      }
-
-      case 'VALIDATE_CLICKER_DIE_BATCH':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'CLICKER_DIE_BATCH_VALIDATED', result: handleValidateClickerDieBatch(request.params) });
-        return;
-
-      case 'PREVIEW_NURBS_SURFACE': {
-        const { payload, transferables } = handlePreviewNurbsSurface(request.preset);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'NURBS_SURFACE_PREVIEWED', result: payload }, transferables);
-        return;
-      }
-
-      case 'RUN_SURFACE_ANALYSIS': {
-        const { payload, transferables } = handleRunSurfaceAnalysis(request.params);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'SURFACE_ANALYSIS_RESULT', result: payload }, transferables);
-        return;
-      }
-
-      case 'BUILD_INSTANCED_PREVIEW': {
-        const { payload, transferables } = handleBuildInstancedPreview(request.instanceCount ?? 500);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'INSTANCED_PREVIEW_BUILT', result: payload }, transferables);
-        return;
-      }
-
-      case 'LOAD_ASSEMBLY_PRESET': {
-        const { payload, transferables } = handleLoadAssemblyPreset(request.presetId ?? 'voron-3level-mini');
-        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_UPDATED', result: payload }, transferables);
-        return;
-      }
-
-      case 'UPDATE_ASSEMBLY_INSTANCE': {
-        const { payload, transferables } = handleUpdateAssemblyInstance(request.parentAssemblyId, request.instanceId, request.visible, request.suppressed);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_UPDATED', result: payload }, transferables);
-        return;
-      }
-
-      case 'EXPORT_ASSEMBLY_STEP':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_STEP_EXPORTED', result: handleExportAssemblyStep(request.schema ?? 'AP242') });
-        return;
-
-      case 'CLEAR_ASSEMBLY':
-        disposeActiveAssembly();
-        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_CLEARED' });
-        return;
-
-      case 'SOLVE_ASSEMBLY_MATES': {
-        const { result, scene, transferables } = handleSolveAssemblyMates(request.mates, request.applySolvedPoses);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_MATES_SOLVED', result, scene }, transferables);
-        return;
-      }
-
-      case 'RUN_ASSEMBLY_INTERFERENCE':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'ASSEMBLY_INTERFERENCE_RESULT', result: handleRunAssemblyInterference(request.clearanceLimitMm, request.includeClearPairs, request.seedDemoClash) });
-        return;
-
-      case 'BUILD_SHEET_METAL_PREVIEW': {
-        const { payload, transferables } = handleBuildSheetMetalPreview(request.params);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'SHEET_METAL_PREVIEW_BUILT', result: payload }, transferables);
-        return;
-      }
-
-      case 'CLEAR_SHEET_METAL_PREVIEW':
-        disposeActiveSheetMetal();
-        workerScope.postMessage({ id: request.id, ok: true, type: 'SHEET_METAL_PREVIEW_CLEARED' });
-        return;
-
-      case 'EXPORT_SHEET_METAL_FLAT':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'SHEET_METAL_FLAT_EXPORTED', result: handleExportSheetMetalFlat(request.format, request.includeBendTangents, request.includeBendCallouts) });
-        return;
-
-      case 'GENERATE_HLR_PREVIEW':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'HLR_PREVIEW_GENERATED', result: handleGenerateHlrPreview(request.params) });
-        return;
-
-      case 'EXPORT_HLR_OR_SETUP_PACKAGE':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'HLR_PACKAGE_EXPORTED', result: handleExportHlrOrSetupPackage(request.format, request.params) });
-        return;
-
-      case 'BUILD_HOROLOGY_PART': {
-        const { payload, transferables } = handleBuildHorologyPart(request.params);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'HOROLOGY_PART_BUILT', result: payload }, transferables);
-        return;
-      }
-
-      case 'CLEAR_HOROLOGY_PREVIEW':
-        disposeActiveHorologyPreview();
-        workerScope.postMessage({ id: request.id, ok: true, type: 'HOROLOGY_PREVIEW_CLEARED' });
-        return;
-
-      case 'EXPORT_HOROLOGY_STEP':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'HOROLOGY_STEP_EXPORTED', result: handleExportHorologyStep(request.schema ?? 'AP242') });
-        return;
-
-      case 'EVALUATE_HOROLOGY_FITS':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'HOROLOGY_FITS_EVALUATED', result: handleEvaluateHorologyFits(request.params) });
-        return;
-
-      case 'BUILD_HG2_PAIR': {
-        const { payload, transferables } = handleBuildHg2Pair(request.params);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'HG2_PAIR_BUILT', result: payload }, transferables);
-        return;
-      }
-
-      case 'RUN_HG2_MESH_CYCLE':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'HG2_MESH_CYCLE_RESULT', result: handleRunHg2MeshCycle(request.steps ?? 12) });
-        return;
-
-      case 'EXPORT_HG2_HANDOFF':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'HG2_HANDOFF_EXPORTED', result: handleExportHg2Handoff(request.schema ?? 'AP242') });
-        return;
-
-      case 'GENERATE_CAM_TOOLPATH': {
-        const { payload, transferables } = handleGenerateCamToolpath(request.params);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'CAM_TOOLPATH_GENERATED', result: payload }, transferables);
-        return;
-      }
-
-      case 'RUN_CAM_SIMULATION': {
-        const { payload, transferables } = handleRunCamSimulation(request.params);
-        workerScope.postMessage({ id: request.id, ok: true, type: 'CAM_SIMULATION_COMPLETE', result: payload }, transferables);
-        return;
-      }
-
-      case 'POST_PROCESS_CAM_PROGRAM':
-        workerScope.postMessage({ id: request.id, ok: true, type: 'CAM_POST_PROCESSED', result: handlePostProcessCamProgram(request.params) });
-        return;
-
-      case 'CLEAR_CAM_OVERLAY':
-        disposeActiveCam();
-        workerScope.postMessage({ id: request.id, ok: true, type: 'CAM_OVERLAY_CLEARED' });
-        return;
-
-      case 'DISPOSE': {
-        disposeActiveAssembly();
-        disposeActiveSheetMetal();
-        disposeActiveHorologyPreview();
-        disposeActiveCam();
-        if (session !== null) {
-          session.dispose(true);
-          session = null;
-          kernel = null;
-        } else if (kernel !== null) {
-          kernel.dispose();
-          kernel = null;
-        }
-        const response: WorkerResponse = {
-          id: request.id,
-          ok: true,
-          type: 'DISPOSED',
-        };
-        workerScope.postMessage(response);
-        return;
-      }
-    }
+    const handler = REQUEST_HANDLERS[request.type] as (req: WorkerRequest) => Promise<void> | void;
+    await handler(request);
   } catch (error: unknown) {
-    const message =
-      error instanceof CamValidationError
-        ? `[${error.code}] ${error.message}`
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    let topologyError: WorkerTopologyErrorDetails | undefined;
-    if (error instanceof TopologyOperationError) {
-      topologyError = {
-        code: error.code,
-        ...(error.faultyEdgeIndices !== undefined
-          ? { faultyEdgeIndices: [...error.faultyEdgeIndices] }
-          : {}),
-        ...(error.faultyEdgeTags !== undefined
-          ? { faultyEdgeTags: [...error.faultyEdgeTags] }
-          : {}),
-        ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
-      };
-    }
-    let migrationError: WorkerMigrationErrorDetails | undefined;
-    if (error instanceof DocumentMigrationError) {
-      migrationError = {
-        code: error.code,
-        ...(error.sourceVersion !== undefined ? { sourceVersion: error.sourceVersion } : {}),
-        ...(error.targetVersion !== undefined ? { targetVersion: error.targetVersion } : {}),
-      };
-    }
-    let parameterError: WorkerParameterErrorDetails | undefined;
-    if (error instanceof ParameterError) {
-      parameterError = {
-        code: error.code,
-        ...(error.parameterName !== undefined ? { parameterName: error.parameterName } : {}),
-        ...(error.cyclePath !== undefined ? { cyclePath: [...error.cyclePath] } : {}),
-        ...(error.referencingItems !== undefined
-          ? { referencingItems: [...error.referencingItems] }
-          : {}),
-      };
-    }
-    let timelineReorderError: WorkerTimelineReorderErrorDetails | undefined;
-    if (error instanceof TimelineReorderError) {
-      timelineReorderError = {
-        code: error.code,
-        ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
-        ...(error.targetIndex !== undefined ? { targetIndex: error.targetIndex } : {}),
-        ...(error.blockingFeatureIds.length > 0
-          ? { blockingFeatureIds: [...error.blockingFeatureIds] }
-          : {}),
-        ...(error.validRange !== undefined ? { validRange: error.validRange } : {}),
-      };
-    }
-    const response: WorkerResponse = {
-      id: request.id,
-      ok: false,
-      error: message,
-      ...(topologyError !== undefined ? { topologyError } : {}),
-      ...(migrationError !== undefined ? { migrationError } : {}),
-      ...(parameterError !== undefined ? { parameterError } : {}),
-      ...(timelineReorderError !== undefined ? { timelineReorderError } : {}),
-    };
-    workerScope.postMessage(response);
+    postWorkerResponse(buildWorkerErrorResponse(request.id, error));
   }
 }
 
-workerScope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
-  const request = event.data;
-  if (request.type === 'SOLVE_SKETCH_PREVIEW') {
-    // Fast path: pure-TS stateless sketch solve never touches OCCT or DocumentSession.
-    handleSketchSolvePreview(request);
-    return;
-  }
-  operationQueue = operationQueue.then(() => handleRequest(request));
-});
+if (workerScope !== null) {
+  workerScope.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
+    const request = event.data;
+    if (request.type === 'SOLVE_SKETCH_PREVIEW') {
+      // Fast path: pure-TS stateless sketch solve never touches OCCT or DocumentSession.
+      handleSketchSolvePreview(request);
+      return;
+    }
+    operationQueue = operationQueue.then(() => handleRequest(request));
+  });
+}

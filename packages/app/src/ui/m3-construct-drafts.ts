@@ -31,6 +31,7 @@ import type {
 } from '@sjcad/kernel';
 import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
 import { listActiveSolidFeatures } from './m3-dressing-drafts.js';
+import { parseFiniteNumber, parsePositiveNumber as parsePositive } from './panel-helpers.js';
 import type { DraftValidationResult, EvaluatedSketchFeature } from './state.js';
 
 export type EvaluatedDatumPlaneFeature = Extract<
@@ -328,26 +329,8 @@ function formatNum(value: number, decimals = 4): string {
 }
 
 function parseFinite(label: string, raw: string): number | string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return `${label} is required`;
-  }
-  const value = Number(trimmed);
-  if (!Number.isFinite(value)) {
-    return `${label} must be a finite number`;
-  }
-  return value;
-}
-
-function parsePositive(label: string, raw: string): number | string {
-  const value = parseFinite(label, raw);
-  if (typeof value === 'string') {
-    return value;
-  }
-  if (value <= 0) {
-    return `${label} must be a positive number`;
-  }
-  return value;
+  const res = parseFiniteNumber(raw, label, '');
+  return res.ok ? res.value : res.error;
 }
 
 function parseIntegerInRange(

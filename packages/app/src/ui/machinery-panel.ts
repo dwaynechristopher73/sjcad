@@ -12,9 +12,12 @@ import type { SheetMetalMaterialPresetId } from '@sjcad/kernel';
 import type { ProjectionAngleConvention, StandardViewName } from '@sjcad/interchange';
 import { createEl } from './dom.js';
 import {
+  createActionButton,
   createDrawerHeader,
   createNumberField,
+  createPanelSection,
   createSelectField,
+  createStatusBanner,
   createTabStrip,
   formatByteCount,
 } from './panel-helpers.js';
@@ -249,12 +252,7 @@ export class MachineryPanel {
       () => callbacks.onClose(),
     );
 
-    this.#errorEl = createEl('div', {
-      className: 'studio-alert',
-      testId: 'mach-error',
-      attrs: { role: 'alert' },
-    });
-    this.#errorEl.hidden = true;
+    this.#errorEl = createStatusBanner('mach-error');
 
     this.#tabStrip = createTabStrip<MachineryTab>(
       [
@@ -275,22 +273,13 @@ export class MachineryPanel {
         { value: 'voron-3level-mini', label: 'Voron 3-Level Subassembly' },
       ],
     });
-    this.#asmLoadBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent',
-      text: 'Load Assembly',
-      testId: 'mach-asm-load-btn',
-      attrs: { type: 'button' },
-    });
-    this.#asmLoadBtn.addEventListener('click', () => {
-      callbacks.onLoadAssembly(this.#asmPresetSelect.value as AssemblyPresetId);
-    });
-    this.#asmClearBtn = createEl('button', {
-      className: 'studio-btn',
-      text: 'Clear',
-      testId: 'mach-asm-clear-btn',
-      attrs: { type: 'button' },
-    });
-    this.#asmClearBtn.addEventListener('click', () => callbacks.onClearAssembly());
+    this.#asmLoadBtn = createActionButton(
+      'Load Assembly',
+      'mach-asm-load-btn',
+      () => callbacks.onLoadAssembly(this.#asmPresetSelect.value as AssemblyPresetId),
+      'studio-btn studio-btn-accent',
+    );
+    this.#asmClearBtn = createActionButton('Clear', 'mach-asm-clear-btn', () => callbacks.onClearAssembly());
 
     this.#mateListEl = createEl('div', { className: 'mach-list', testId: 'mach-mate-list' });
     this.#quickMateKindSelect = createSelectField<QuickAddMateKind>({
@@ -312,24 +301,13 @@ export class MachineryPanel {
       step: '1',
       className: 'studio-input mach-num-sm',
     });
-    this.#addMateBtn = createEl('button', {
-      className: 'studio-btn',
-      text: '+ Mate',
-      testId: 'mach-add-mate-btn',
-      attrs: { type: 'button' },
-    });
-    this.#addMateBtn.addEventListener('click', () => this.#handleAddQuickMate());
-
-    this.#solveMatesBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Solve Mates (SE3)',
-      testId: 'mach-solve-mates-btn',
-      attrs: { type: 'button' },
-    });
-    this.#solveMatesBtn.addEventListener('click', () => {
-      callbacks.onSolveMates(this.#localMates.length > 0 ? this.#localMates : undefined);
-    });
-
+    this.#addMateBtn = createActionButton('+ Mate', 'mach-add-mate-btn', () => this.#handleAddQuickMate());
+    this.#solveMatesBtn = createActionButton(
+      'Solve Mates (SE3)',
+      'mach-solve-mates-btn',
+      () => callbacks.onSolveMates(this.#localMates.length > 0 ? this.#localMates : undefined),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
     this.#mateStatusEl = createEl('div', {
       className: 'studio-status-line',
       text: 'Load an assembly and click Solve Mates (SE3).',
@@ -348,19 +326,16 @@ export class MachineryPanel {
       testId: 'mach-seed-clash-checkbox',
       attrs: { type: 'checkbox' },
     });
-    this.#runInterferenceBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Run Exact B-Rep Clash Check',
-      testId: 'mach-run-interference-btn',
-      attrs: { type: 'button' },
-    });
-    this.#runInterferenceBtn.addEventListener('click', () => {
-      callbacks.onRunInterference({
-        clearanceLimitMm: Number(this.#clearanceInput.value),
-        seedDemoClash: this.#seedClashCheckbox.checked,
-      });
-    });
-
+    this.#runInterferenceBtn = createActionButton(
+      'Run Exact B-Rep Clash Check',
+      'mach-run-interference-btn',
+      () =>
+        callbacks.onRunInterference({
+          clearanceLimitMm: Number(this.#clearanceInput.value),
+          seedDemoClash: this.#seedClashCheckbox.checked,
+        }),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
     this.#interferenceStatusEl = createEl('div', {
       className: 'studio-status-line',
       text: 'SAP broad-phase + lazy OCCT distance + exact Common overlap volume.',
@@ -371,48 +346,25 @@ export class MachineryPanel {
     this.#matesPane = createEl(
       'div',
       { className: 'mach-pane', testId: 'mach-mates-clash-pane' },
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'ASSEMBLY SESSION' }),
-        createEl(
-          'div',
-          { className: 'studio-row' },
-          this.#asmPresetSelect,
-          this.#asmLoadBtn,
-          this.#asmClearBtn,
-        ),
+      createPanelSection(
+        'ASSEMBLY SESSION',
+        createEl('div', { className: 'studio-row' }, this.#asmPresetSelect, this.#asmLoadBtn, this.#asmClearBtn),
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: '3D MATES & SE(3) SOLVER (M5.2)' }),
+      createPanelSection(
+        '3D MATES & SE(3) SOLVER (M5.2)',
         this.#mateListEl,
-        createEl(
-          'div',
-          { className: 'studio-row' },
-          this.#quickMateKindSelect,
-          this.#quickMateValueInput,
-          this.#addMateBtn,
-        ),
+        createEl('div', { className: 'studio-row' }, this.#quickMateKindSelect, this.#quickMateValueInput, this.#addMateBtn),
         createEl('div', { className: 'studio-row' }, this.#solveMatesBtn),
         this.#mateStatusEl,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'EXACT B-REP INTERFERENCE (A-05)' }),
+      createPanelSection(
+        'EXACT B-REP INTERFERENCE (A-05)',
         createEl(
           'div',
           { className: 'studio-row' },
           createEl('span', { className: 'studio-hint-text', text: 'Clearance (mm)' }),
           this.#clearanceInput,
-          createEl(
-            'label',
-            { className: 'mach-check-label' },
-            this.#seedClashCheckbox,
-            'Seed Clash Demo',
-          ),
+          createEl('label', { className: 'mach-check-label' }, this.#seedClashCheckbox, 'Seed Clash Demo'),
         ),
         createEl('div', { className: 'studio-row' }, this.#runInterferenceBtn),
         this.#interferenceStatusEl,
@@ -483,89 +435,57 @@ export class MachineryPanel {
       className: 'studio-input mach-num-sm',
     });
 
-    this.#smBuildBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Build 3D + Flat Pattern',
-      testId: 'mach-sm-build-btn',
-      attrs: { type: 'button' },
-    });
-    this.#smBuildBtn.addEventListener('click', () => {
-      callbacks.onBuildSheetMetal({
-        preset: this.#smPresetSelect.value as SheetMetalPresetId,
-        materialPresetId: this.#smMaterialSelect.value as SheetMetalMaterialPresetId,
-        thicknessMm: Number(this.#smThicknessInput.value),
-        insideBendRadiusMm: Number(this.#smRadiusInput.value),
-        bendAngleDeg: Number(this.#smAngleInput.value),
-        flangeLengthMm: Number(this.#smFlangeLenInput.value),
-      });
-    });
-    this.#smClearBtn = createEl('button', {
-      className: 'studio-btn',
-      text: 'Clear 3D',
-      testId: 'mach-sm-clear-btn',
-      attrs: { type: 'button' },
-    });
-    this.#smClearBtn.addEventListener('click', () => callbacks.onClearSheetMetal());
+    this.#smBuildBtn = createActionButton(
+      'Build 3D + Flat Pattern',
+      'mach-sm-build-btn',
+      () =>
+        callbacks.onBuildSheetMetal({
+          preset: this.#smPresetSelect.value as SheetMetalPresetId,
+          materialPresetId: this.#smMaterialSelect.value as SheetMetalMaterialPresetId,
+          thicknessMm: Number(this.#smThicknessInput.value),
+          insideBendRadiusMm: Number(this.#smRadiusInput.value),
+          bendAngleDeg: Number(this.#smAngleInput.value),
+          flangeLengthMm: Number(this.#smFlangeLenInput.value),
+        }),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#smClearBtn = createActionButton('Clear 3D', 'mach-sm-clear-btn', () => callbacks.onClearSheetMetal());
 
     this.#smStatusEl = createEl('div', {
       className: 'studio-status-line',
       text: 'Configure sheet parameters and build 3D solid + 1:1 flat pattern.',
       testId: 'mach-sm-status',
     });
-    this.#smSvgEl = createEl('div', {
-      className: 'mach-svg-preview',
-      testId: 'mach-sm-svg-preview',
-    });
+    this.#smSvgEl = createEl('div', { className: 'mach-svg-preview', testId: 'mach-sm-svg-preview' });
 
     this.#smBendBodyEl = createEl('tbody');
     const bendTable = createEl(
       'table',
       { className: 'asm-bom-table', testId: 'mach-sm-bend-table' },
-      createEl(
-        'thead',
-        {},
-        createEl(
-          'tr',
-          {},
-          createEl('th', { text: 'Bend' }),
-          createEl('th', { text: 'Dir' }),
-          createEl('th', { text: 'Deg' }),
-          createEl('th', { text: 'BA' }),
-          createEl('th', { text: 'OSSB' }),
-          createEl('th', { text: 'BD' }),
-        ),
-      ),
+      createEl('thead', {}, createEl('tr', {}, ...['Bend', 'Dir', 'Deg', 'BA', 'OSSB', 'BD'].map((t) => createEl('th', { text: t })))),
       this.#smBendBodyEl,
     );
     this.#smDfmListEl = createEl('div', { className: 'mach-dfm-list', testId: 'mach-sm-dfm-list' });
 
-    this.#smExportSvgBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Export Flat SVG',
-      testId: 'mach-sm-export-svg-btn',
-      attrs: { type: 'button' },
-    });
-    this.#smExportSvgBtn.addEventListener('click', () => callbacks.onExportSheetMetalFlat('svg'));
-    this.#smExportDxfBtn = createEl('button', {
-      className: 'studio-btn studio-input-grow',
-      text: 'Export Flat DXF',
-      testId: 'mach-sm-export-dxf-btn',
-      attrs: { type: 'button' },
-    });
-    this.#smExportDxfBtn.addEventListener('click', () => callbacks.onExportSheetMetalFlat('dxf'));
-    this.#smExportStatusEl = createEl('div', {
-      className: 'studio-hint-text',
-      text: '',
-      testId: 'mach-sm-export-status',
-    });
+    this.#smExportSvgBtn = createActionButton(
+      'Export Flat SVG',
+      'mach-sm-export-svg-btn',
+      () => callbacks.onExportSheetMetalFlat('svg'),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#smExportDxfBtn = createActionButton(
+      'Export Flat DXF',
+      'mach-sm-export-dxf-btn',
+      () => callbacks.onExportSheetMetalFlat('dxf'),
+      'studio-btn studio-input-grow',
+    );
+    this.#smExportStatusEl = createEl('div', { className: 'studio-hint-text', text: '', testId: 'mach-sm-export-status' });
 
     this.#sheetMetalPane = createEl(
       'div',
       { className: 'mach-pane', testId: 'mach-sheet-metal-pane' },
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'SHEET METAL PRESET & ALLOY (U-07)' }),
+      createPanelSection(
+        'SHEET METAL PRESET & ALLOY (U-07)',
         createEl('div', { className: 'studio-row' }, this.#smPresetSelect, this.#smMaterialSelect),
         this.#smRefBadgeEl,
         createEl(
@@ -579,10 +499,8 @@ export class MachineryPanel {
         createEl('div', { className: 'studio-row' }, this.#smBuildBtn, this.#smClearBtn),
         this.#smStatusEl,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: '1:1 FLAT PATTERN & BEND TABLE' }),
+      createPanelSection(
+        '1:1 FLAT PATTERN & BEND TABLE',
         this.#smSvgEl,
         bendTable,
         this.#smDfmListEl,
@@ -611,10 +529,7 @@ export class MachineryPanel {
     });
 
     const makeViewCb = (v: 'front' | 'top' | 'right' | 'iso'): HTMLInputElement => {
-      const cb = createEl('input', {
-        testId: `mach-hlr-view-${v}`,
-        attrs: { type: 'checkbox' },
-      });
+      const cb = createEl('input', { testId: `mach-hlr-view-${v}`, attrs: { type: 'checkbox' } });
       cb.checked = true;
       return cb;
     };
@@ -624,72 +539,47 @@ export class MachineryPanel {
       right: makeViewCb('right'),
       iso: makeViewCb('iso'),
     };
-    this.#hlrHiddenCheckbox = createEl('input', {
-      testId: 'mach-hlr-hidden-checkbox',
-      attrs: { type: 'checkbox' },
-    });
+    this.#hlrHiddenCheckbox = createEl('input', { testId: 'mach-hlr-hidden-checkbox', attrs: { type: 'checkbox' } });
     this.#hlrHiddenCheckbox.checked = true;
 
-    this.#hlrGenerateBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Generate Orthographic HLR',
-      testId: 'mach-hlr-generate-btn',
-      attrs: { type: 'button' },
-    });
-    this.#hlrGenerateBtn.addEventListener('click', () => {
-      callbacks.onGenerateHlr(this.#collectHlrParams());
-    });
-
+    this.#hlrGenerateBtn = createActionButton(
+      'Generate Orthographic HLR',
+      'mach-hlr-generate-btn',
+      () => callbacks.onGenerateHlr(this.#collectHlrParams()),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
     this.#hlrStatusEl = createEl('div', {
       className: 'studio-status-line',
       text: 'Select source and views to generate analytic 1:1 orthographic HLR.',
       testId: 'mach-hlr-status',
     });
-    this.#hlrSvgEl = createEl('div', {
-      className: 'mach-svg-preview mach-hlr-preview',
-      testId: 'mach-hlr-svg-preview',
-    });
+    this.#hlrSvgEl = createEl('div', { className: 'mach-svg-preview mach-hlr-preview', testId: 'mach-hlr-svg-preview' });
 
-    this.#hlrExportDxfBtn = createEl('button', {
-      className: 'studio-btn studio-input-grow',
-      text: 'Export HLR DXF',
-      testId: 'mach-hlr-export-dxf-btn',
-      attrs: { type: 'button' },
-    });
-    this.#hlrExportDxfBtn.addEventListener('click', () => {
-      callbacks.onExportHlrOrPackage('hlr-dxf', this.#collectHlrParams());
-    });
-    this.#hlrExportSvgBtn = createEl('button', {
-      className: 'studio-btn studio-input-grow',
-      text: 'Export HLR SVG',
-      testId: 'mach-hlr-export-svg-btn',
-      attrs: { type: 'button' },
-    });
-    this.#hlrExportSvgBtn.addEventListener('click', () => {
-      callbacks.onExportHlrOrPackage('hlr-svg', this.#collectHlrParams());
-    });
-    this.#hlrExportPkgBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Export Bridgeport DRO Setup Package',
-      testId: 'mach-hlr-export-package-btn',
-      attrs: { type: 'button' },
-    });
-    this.#hlrExportPkgBtn.addEventListener('click', () => {
-      callbacks.onExportHlrOrPackage('machining-setup-package', this.#collectHlrParams());
-    });
-    this.#hlrExportStatusEl = createEl('div', {
-      className: 'studio-hint-text',
-      text: '',
-      testId: 'mach-hlr-export-status',
-    });
+    this.#hlrExportDxfBtn = createActionButton(
+      'Export HLR DXF',
+      'mach-hlr-export-dxf-btn',
+      () => callbacks.onExportHlrOrPackage('hlr-dxf', this.#collectHlrParams()),
+      'studio-btn studio-input-grow',
+    );
+    this.#hlrExportSvgBtn = createActionButton(
+      'Export HLR SVG',
+      'mach-hlr-export-svg-btn',
+      () => callbacks.onExportHlrOrPackage('hlr-svg', this.#collectHlrParams()),
+      'studio-btn studio-input-grow',
+    );
+    this.#hlrExportPkgBtn = createActionButton(
+      'Export Bridgeport DRO Setup Package',
+      'mach-hlr-export-package-btn',
+      () => callbacks.onExportHlrOrPackage('machining-setup-package', this.#collectHlrParams()),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#hlrExportStatusEl = createEl('div', { className: 'studio-hint-text', text: '', testId: 'mach-hlr-export-status' });
 
     this.#hlrPane = createEl(
       'div',
       { className: 'mach-pane', testId: 'mach-hlr-pane' },
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'ANALYTIC ORTHOGRAPHIC HLR (D-01)' }),
+      createPanelSection(
+        'ANALYTIC ORTHOGRAPHIC HLR (D-01)',
         createEl('div', { className: 'studio-row' }, this.#hlrSourceSelect),
         createEl('div', { className: 'studio-row' }, this.#hlrConventionSelect),
         createEl(
@@ -704,10 +594,8 @@ export class MachineryPanel {
         createEl('div', { className: 'studio-row' }, this.#hlrGenerateBtn),
         this.#hlrStatusEl,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: '1:1 MULTI-VIEW DRAWING & DRO PACKAGE' }),
+      createPanelSection(
+        '1:1 MULTI-VIEW DRAWING & DRO PACKAGE',
         this.#hlrSvgEl,
         createEl('div', { className: 'studio-row' }, this.#hlrExportDxfBtn, this.#hlrExportSvgBtn),
         createEl('div', { className: 'studio-row' }, this.#hlrExportPkgBtn),

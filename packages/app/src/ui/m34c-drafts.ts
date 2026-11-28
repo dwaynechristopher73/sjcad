@@ -33,6 +33,10 @@ import type {
 import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
 import { listActiveSolidFeatures } from './m3-dressing-drafts.js';
 import type { PlaneRefChoice } from './m3-construct-drafts.js';
+import {
+  parseDisplayLengthMm as parseDisplayLengthToMm,
+  parseFiniteNumber,
+} from './panel-helpers.js';
 import type { DraftValidationResult, EvaluatedSketchFeature } from './state.js';
 
 export type M34cFeatureKind =
@@ -185,42 +189,6 @@ function formatEditableMm(mm: number, unit: DisplayUnit): string {
   const val = fromCanonicalMm(mm, unit);
   const digits = unit === 'in' ? 4 : unit === 'um' ? 1 : 3;
   return String(Number(val.toFixed(digits)));
-}
-
-function parseDisplayLengthToMm(
-  raw: string,
-  unit: DisplayUnit,
-  label: string,
-  requirePositive: boolean,
-): { readonly ok: true; readonly mm: number } | { readonly ok: false; readonly error: string } {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return { ok: false, error: `${label} is required.` };
-  }
-  const num = Number(trimmed);
-  if (!Number.isFinite(num)) {
-    return { ok: false, error: `${label} must be a finite number.` };
-  }
-  const mm = toCanonicalMm(num, unit);
-  if (requirePositive && mm <= 0) {
-    return { ok: false, error: `${label} must be greater than 0.` };
-  }
-  return { ok: true, mm };
-}
-
-function parseFiniteNumber(
-  raw: string,
-  label: string,
-): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly error: string } {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return { ok: false, error: `${label} is required.` };
-  }
-  const value = Number(trimmed);
-  if (!Number.isFinite(value)) {
-    return { ok: false, error: `${label} must be a finite number.` };
-  }
-  return { ok: true, value };
 }
 
 function resolveAxisPresetVector(

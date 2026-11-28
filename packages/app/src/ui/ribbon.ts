@@ -656,164 +656,38 @@ export class RibbonBar {
       callbacks.onRedo(),
     );
 
-    const sketchFeatureGroup = createEl(
-      'div',
-      { className: 'ribbon-group' },
+    const makeGroup = (
+      title: string,
+      actions: readonly (Node | string | null | undefined)[],
+      opts?: { readonly className?: string; readonly testId?: string },
+    ): HTMLDivElement =>
       createEl(
         'div',
-        { className: 'ribbon-group-actions' },
-        this.#createExtrudeBtn,
-        this.#createRevolveBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'SKETCH FEATURES' }),
-    );
+        {
+          className: opts?.className !== undefined ? `ribbon-group ${opts.className}` : 'ribbon-group',
+          ...(opts?.testId !== undefined ? { testId: opts.testId } : {}),
+        },
+        createEl('div', { className: 'ribbon-group-actions' }, ...actions),
+        createEl('div', { className: 'ribbon-group-title', text: title }),
+      );
 
-    const createGroup = createEl(
-      'div',
-      { className: 'ribbon-group' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#createBoxBtn,
-        this.#createCylinderBtn,
-        this.#createSphereBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'CREATE PRIMITIVE' }),
+    const sketchFeatureGroup = makeGroup('SKETCH FEATURES', [this.#createExtrudeBtn, this.#createRevolveBtn]);
+    const createGroup = makeGroup('CREATE PRIMITIVE', [this.#createBoxBtn, this.#createCylinderBtn, this.#createSphereBtn]);
+    const modifyGroup = makeGroup('MODIFY', [this.#createFilletBtn, this.#createChamferBtn, this.#createShellBtn, this.#createBooleanBtn]);
+    const constructGroup = makeGroup('CONSTRUCT', [this.#createDatumPlaneBtn, this.#createDatumAxisBtn]);
+    const patternMirrorGroup = makeGroup('PATTERN & MIRROR', [this.#createMirrorBtn, this.#createLinearPatternBtn, this.#createCircularPatternBtn]);
+    const sweepLoftGroup = makeGroup('SWEEP & LOFT', [this.#createLoftBtn, this.#createSweepBtn]);
+    const historyGroup = makeGroup('HISTORY', [this.#ribbonUndoBtn, this.#ribbonRedoBtn]);
+    const m34cSolidGroup = makeGroup(
+      'SOLID TOOLS (M3.4c)',
+      [this.#createHoleBtn, this.#createDraftBtn, this.#createRibBtn, this.#createSplitBodyBtn, this.#createScaleBodyBtn, this.#createMoveCopyBodyBtn],
+      { testId: 'ribbon-group-m34c' },
     );
-
-    const modifyGroup = createEl(
-      'div',
-      { className: 'ribbon-group' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#createFilletBtn,
-        this.#createChamferBtn,
-        this.#createShellBtn,
-        this.#createBooleanBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'MODIFY' }),
-    );
-
-    const constructGroup = createEl(
-      'div',
-      { className: 'ribbon-group' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#createDatumPlaneBtn,
-        this.#createDatumAxisBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'CONSTRUCT' }),
-    );
-
-    const patternMirrorGroup = createEl(
-      'div',
-      { className: 'ribbon-group' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#createMirrorBtn,
-        this.#createLinearPatternBtn,
-        this.#createCircularPatternBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'PATTERN & MIRROR' }),
-    );
-
-    const sweepLoftGroup = createEl(
-      'div',
-      { className: 'ribbon-group' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#createLoftBtn,
-        this.#createSweepBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'SWEEP & LOFT' }),
-    );
-
-    const historyGroup = createEl(
-      'div',
-      { className: 'ribbon-group' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#ribbonUndoBtn,
-        this.#ribbonRedoBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'HISTORY' }),
-    );
-
-    const m34cSolidGroup = createEl(
-      'div',
-      { className: 'ribbon-group', testId: 'ribbon-group-m34c' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#createHoleBtn,
-        this.#createDraftBtn,
-        this.#createRibBtn,
-        this.#createSplitBodyBtn,
-        this.#createScaleBodyBtn,
-        this.#createMoveCopyBodyBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'SOLID TOOLS (M3.4c)' }),
-    );
-
-    const surfaceQaGroup = createEl(
-      'div',
-      { className: 'ribbon-group', testId: 'ribbon-group-surface-qa' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#openSurfaceAnalysisBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'SURFACE & M5.1' }),
-    );
-
-    const assemblyGroup = createEl(
-      'div',
-      { className: 'ribbon-group ribbon-group-inspect-overflow', testId: 'ribbon-group-assembly' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#openAssemblyBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'ASSEMBLY (M5.1)' }),
-    );
-
-    const machineryGroup = createEl(
-      'div',
-      { className: 'ribbon-group ribbon-group-machinery-overflow', testId: 'ribbon-group-machinery' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#openMachineryBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'MACHINERY (M5.2/M5.3)' }),
-    );
-
-    const horologyGroup = createEl(
-      'div',
-      { className: 'ribbon-group ribbon-group-horology-overflow', testId: 'ribbon-group-horology' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#openHorologyBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'HOROLOGY (M6.1/M6.2)' }),
-    );
-
-    const camGroup = createEl(
-      'div',
-      { className: 'ribbon-group ribbon-group-cam-overflow', testId: 'ribbon-group-cam' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#openCamBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'CAM (M7.1–M7.3)' }),
-    );
+    const surfaceQaGroup = makeGroup('SURFACE & M5.1', [this.#openSurfaceAnalysisBtn], { testId: 'ribbon-group-surface-qa' });
+    const assemblyGroup = makeGroup('ASSEMBLY (M5.1)', [this.#openAssemblyBtn], { className: 'ribbon-group-inspect-overflow', testId: 'ribbon-group-assembly' });
+    const machineryGroup = makeGroup('MACHINERY (M5.2/M5.3)', [this.#openMachineryBtn], { className: 'ribbon-group-machinery-overflow', testId: 'ribbon-group-machinery' });
+    const horologyGroup = makeGroup('HOROLOGY (M6.1/M6.2)', [this.#openHorologyBtn], { className: 'ribbon-group-horology-overflow', testId: 'ribbon-group-horology' });
+    const camGroup = makeGroup('CAM (M7.1–M7.3)', [this.#openCamBtn], { className: 'ribbon-group-cam-overflow', testId: 'ribbon-group-cam' });
 
     this.#solidPanel = createEl(
       'div',

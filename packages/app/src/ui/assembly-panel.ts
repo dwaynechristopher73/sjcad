@@ -7,6 +7,13 @@
  */
 
 import { createEl } from './dom.js';
+import {
+  createActionButton,
+  createDrawerHeader,
+  createPanelSection,
+  createSelectField,
+  createStatusBanner,
+} from './panel-helpers.js';
 import type {
   AssemblyBomRowPayload,
   AssemblyMassSummaryPayload,
@@ -99,64 +106,36 @@ export class AssemblyWorkbenchPanel {
   constructor(callbacks: AssemblyPanelCallbacks) {
     this.#callbacks = callbacks;
 
-    const closeBtn = createEl('button', {
-      className: 'studio-close-btn',
-      text: '×',
-      title: 'Close Assembly Workbench (Esc)',
-      testId: 'asm-close-btn',
-      attrs: { type: 'button', 'aria-label': 'Close Assembly Workbench' },
-    });
-    closeBtn.addEventListener('click', () => callbacks.onClose());
-
-    const header = createEl(
-      'div',
-      { className: 'studio-drawer-header' },
-      createEl('span', { className: 'studio-drawer-title', text: 'ASSEMBLY WORKBENCH (M5.1)' }),
-      closeBtn,
+    const header = createDrawerHeader(
+      'ASSEMBLY WORKBENCH (M5.1)',
+      'asm-close-btn',
+      'Close Assembly Workbench (Esc)',
+      () => callbacks.onClose(),
     );
 
-    this.#errorEl = createEl('div', {
-      className: 'studio-alert',
-      testId: 'asm-error',
-      attrs: { role: 'alert' },
-    });
-    this.#errorEl.hidden = true;
+    this.#errorEl = createStatusBanner('asm-error');
 
-    this.#presetSelect = createEl(
-      'select',
-      {
-        className: 'studio-select studio-input-grow',
-        testId: 'asm-preset-select',
-        attrs: { 'aria-label': 'Assembly Preset' },
-      },
-      createEl('option', { text: 'Voron 3-Level Subassembly', attrs: { value: 'voron-3level-mini' } }),
-      createEl('option', { text: 'Gearbox Subassembly', attrs: { value: 'gearbox-subassembly' } }),
+    this.#presetSelect = createSelectField<AssemblyPresetId>({
+      testId: 'asm-preset-select',
+      ariaLabel: 'Assembly Preset',
+      items: [
+        { value: 'voron-3level-mini', label: 'Voron 3-Level Subassembly' },
+        { value: 'gearbox-subassembly', label: 'Gearbox Subassembly' },
+      ],
+    });
+    this.#loadBtn = createActionButton(
+      'Load',
+      'asm-load-btn',
+      () => callbacks.onLoadPreset(this.#presetSelect.value as AssemblyPresetId),
+      'studio-btn studio-btn-accent',
     );
-    this.#loadBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent',
-      text: 'Load',
-      testId: 'asm-load-btn',
-      attrs: { type: 'button' },
-    });
-    this.#loadBtn.addEventListener('click', () => {
-      callbacks.onLoadPreset(this.#presetSelect.value as AssemblyPresetId);
-    });
-
-    this.#exportStepBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Export AP242 XCAF STEP',
-      testId: 'asm-export-step-btn',
-      attrs: { type: 'button' },
-    });
-    this.#exportStepBtn.addEventListener('click', () => callbacks.onExportStep());
-
-    this.#clearBtn = createEl('button', {
-      className: 'studio-btn',
-      text: 'Clear',
-      testId: 'asm-clear-btn',
-      attrs: { type: 'button' },
-    });
-    this.#clearBtn.addEventListener('click', () => callbacks.onClear());
+    this.#exportStepBtn = createActionButton(
+      'Export AP242 XCAF STEP',
+      'asm-export-step-btn',
+      () => callbacks.onExportStep(),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#clearBtn = createActionButton('Clear', 'asm-clear-btn', () => callbacks.onClear());
 
     this.#treeEl = createEl('div', { className: 'asm-tree', testId: 'asm-tree' });
     this.#massEl = createEl('div', {
@@ -180,11 +159,7 @@ export class AssemblyWorkbenchPanel {
         createEl(
           'tr',
           {},
-          createEl('th', { text: 'P/N' }),
-          createEl('th', { text: 'Part' }),
-          createEl('th', { text: 'Qty' }),
-          createEl('th', { text: 'Unit g' }),
-          createEl('th', { text: 'Total g' }),
+          ...['P/N', 'Part', 'Qty', 'Unit g', 'Total g'].map((t) => createEl('th', { text: t })),
         ),
       ),
       this.#bomBodyEl,
@@ -200,33 +175,15 @@ export class AssemblyWorkbenchPanel {
       'div',
       { className: 'studio-drawer-body' },
       this.#errorEl,
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'MULTI-LEVEL ASSEMBLY SESSION' }),
+      createPanelSection(
+        'MULTI-LEVEL ASSEMBLY SESSION',
         createEl('div', { className: 'studio-row' }, this.#presetSelect, this.#loadBtn, this.#clearBtn),
         createEl('div', { className: 'studio-row' }, this.#exportStepBtn),
         this.#stepStatusEl,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'ASSEMBLY TREE (EXPAND / VISIBILITY / SUPPRESS)' }),
-        this.#treeEl,
-      ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'MASS & PARALLEL-AXIS INERTIA (A-06)' }),
-        this.#massEl,
-        this.#inertiaEl,
-      ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'BILL OF MATERIALS (A-07)' }),
-        bomTable,
-      ),
+      createPanelSection('ASSEMBLY TREE (EXPAND / VISIBILITY / SUPPRESS)', this.#treeEl),
+      createPanelSection('MASS & PARALLEL-AXIS INERTIA (A-06)', this.#massEl, this.#inertiaEl),
+      createPanelSection('BILL OF MATERIALS (A-07)', bomTable),
     );
 
     this.element = createEl(

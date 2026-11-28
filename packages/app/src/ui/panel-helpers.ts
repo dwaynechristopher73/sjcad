@@ -1,9 +1,11 @@
 /**
- * Compact shared DOM panel builders for Wave 6–7 workbench drawers (`W6-UI`, `A2` §2.2 Lever 2).
+ * Compact shared DOM panel builders & draft numeric validators for SJ Cad workbench drawers
+ * and PropertyManagers (`W6-UI` / Wave 9 Stage 0 Lever P1).
  *
  * Strictly zero runtime imports from `@sjcad/*` (`P-18` Single-Side Worker Import Guard).
  */
 
+import type { DisplayUnit } from '@sjcad/kernel';
 import { createEl } from './dom.js';
 
 export interface SelectOptionItem<T extends string = string> {
@@ -15,6 +17,23 @@ export interface TabDefinition<T extends string = string> {
   readonly id: T;
   readonly label: string;
   readonly testId: string;
+}
+
+export interface PmInputRow {
+  readonly row: HTMLLabelElement;
+  readonly labelEl: HTMLSpanElement;
+  readonly input: HTMLInputElement;
+  readonly unitEl: HTMLSpanElement | null;
+}
+
+export interface PmSelectRow {
+  readonly row: HTMLLabelElement;
+  readonly select: HTMLSelectElement;
+}
+
+export interface PmCheckboxRow {
+  readonly row: HTMLLabelElement;
+  readonly input: HTMLInputElement;
 }
 
 /** Build a standard drawer header with title and close button. */
@@ -144,4 +163,308 @@ export function formatByteCount(bytes: number): string {
   if (bytes < 1024) return `${String(Math.round(bytes))} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+/** Build a labeled `<label>` field wrapping a control element. */
+export function createLabeledField(
+  label: string,
+  control: HTMLElement,
+  className = 'studio-field',
+  labelClassName?: string,
+): HTMLLabelElement {
+  return createEl(
+    'label',
+    { className },
+    createEl('span', labelClassName !== undefined ? { className: labelClassName, text: label } : { text: label }),
+    control,
+  );
+}
+
+/** Build a horizontal inline labeled row (`<div class="studio-row">`). */
+export function createLabeledRow(
+  label: string,
+  ...controls: readonly (Node | string | null | undefined)[]
+): HTMLDivElement {
+  return createEl(
+    'div',
+    { className: 'studio-row' },
+    createEl('span', { className: 'studio-inline-label', text: label }),
+    ...controls,
+  );
+}
+
+/** Build a standard `<button type="button">` wired to a click callback. */
+export function createActionButton(
+  text: string,
+  testId: string,
+  onClick: () => void,
+  className = 'studio-btn',
+  title?: string,
+): HTMLButtonElement {
+  const btn = createEl('button', {
+    className,
+    text,
+    testId,
+    ...(title !== undefined ? { title } : {}),
+    attrs: { type: 'button' },
+  });
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+/** Build a flex row of buttons (`studio-btn-row` or `studio-row`). */
+export function createButtonRow(
+  className: string,
+  ...buttons: readonly (Node | string | null | undefined)[]
+): HTMLDivElement {
+  return createEl('div', { className }, ...buttons);
+}
+
+/** Build a status or alert banner element (defaults to hidden `studio-alert` with `role="alert"`). */
+export function createStatusBanner(
+  testId: string,
+  options?: {
+    readonly className?: string | undefined;
+    readonly text?: string | undefined;
+    readonly role?: string | undefined;
+    readonly hidden?: boolean | undefined;
+    readonly dataset?: Readonly<Record<string, string>> | undefined;
+  },
+): HTMLDivElement {
+  const className = options?.className ?? 'studio-alert';
+  const role = options?.role ?? (className === 'studio-alert' ? 'alert' : undefined);
+  const el = createEl('div', {
+    className,
+    testId,
+    ...(options?.text !== undefined ? { text: options.text } : {}),
+    ...(role !== undefined ? { attrs: { role } } : {}),
+    ...(options?.dataset !== undefined ? { dataset: options.dataset } : {}),
+  });
+  if (options?.hidden ?? className === 'studio-alert') {
+    el.hidden = true;
+  }
+  return el;
+}
+
+/** Build a titled drawer section (`<section class="studio-section">`). */
+export function createPanelSection(
+  title: string,
+  ...children: readonly (Node | string | null | undefined)[]
+): HTMLElement {
+  return createEl(
+    'section',
+    { className: 'studio-section' },
+    createEl('div', { className: 'studio-section-title', text: title }),
+    ...children,
+  );
+}
+
+/** Build a labeled checkbox pair. */
+export function createLabeledCheckbox(
+  label: string,
+  testId: string,
+  checked: boolean,
+  onChange?: (checked: boolean) => void,
+  labelClassName = 'studio-checkbox-label',
+  inputClassName?: string,
+): { readonly row: HTMLLabelElement; readonly checkbox: HTMLInputElement } {
+  const checkbox = createEl('input', {
+    ...(inputClassName !== undefined ? { className: inputClassName } : {}),
+    testId,
+    attrs: checked ? { type: 'checkbox', checked: 'true' } : { type: 'checkbox' },
+  });
+  checkbox.checked = checked;
+  if (onChange !== undefined) {
+    checkbox.addEventListener('change', () => onChange(checkbox.checked));
+  }
+  const row = createEl('label', { className: labelClassName }, checkbox, createEl('span', { text: label }));
+  return { row, checkbox };
+}
+
+/** Populate `<select>` options without unnecessary DOM churn, selecting `currentValue`. */
+export function populateSelectOptions(
+  select: HTMLSelectElement,
+  options: readonly SelectOptionItem[],
+  currentValue: string,
+  fallbackToFirst = false,
+): void {
+  const prevKey = Array.from(select.options)
+    .map((o) => `${o.value}:${o.textContent ?? ''}`)
+    .join('|');
+  const nextKey = options.map((o) => `${o.value}:${o.label}`).join('|');
+  if (prevKey !== nextKey) {
+    select.replaceChildren();
+    for (const opt of options) {
+      select.append(createEl('option', { text: opt.label, attrs: { value: opt.value } }));
+    }
+  }
+  if (fallbackToFirst) {
+    if (options.some((o) => o.value === currentValue)) {
+      select.value = currentValue;
+    } else if (options[0] !== undefined) {
+      select.value = options[0].value;
+    }
+  } else if (select.value !== currentValue) {
+    select.value = currentValue;
+  }
+}
+
+/** Sync a PropertyManager `<input>` value without clobbering active user focus. */
+export function syncInputValue(input: HTMLInputElement, value: string): void {
+  if (document.activeElement !== input && input.value !== value) {
+    input.value = value;
+  }
+}
+
+/** Shared PropertyManager labeled input row (`pm-field` + `pm-input-wrap` + optional `pm-unit`). */
+export function createPmInputRow(
+  label: string,
+  value: string,
+  testId: string,
+  onInput: (value: string) => void,
+  unit?: string,
+  isText = false,
+): PmInputRow {
+  const input = createEl('input', {
+    className: 'pm-input',
+    testId,
+    attrs: isText
+      ? { type: 'text', autocomplete: 'off', 'aria-label': label }
+      : { type: 'number', step: 'any', inputmode: 'decimal', 'aria-label': label },
+  });
+  input.value = value;
+  input.addEventListener('input', () => onInput(input.value));
+  const unitEl =
+    unit !== undefined ? createEl('span', { className: 'pm-unit', text: unit }) : null;
+  const labelEl = createEl('span', { className: 'pm-field-label', text: label });
+  const row = createEl(
+    'label',
+    { className: 'pm-field' },
+    labelEl,
+    createEl('div', { className: 'pm-input-wrap' }, input, unitEl),
+  );
+  return { row, labelEl, input, unitEl };
+}
+
+/** Shared PropertyManager labeled select row (`pm-field` + `pm-select`). */
+export function createPmSelectRow(
+  label: string,
+  testId: string,
+  onChange: (value: string) => void,
+): PmSelectRow {
+  const select = createEl('select', {
+    className: 'pm-select',
+    testId,
+    attrs: { 'aria-label': label },
+  });
+  select.addEventListener('change', () => onChange(select.value));
+  const row = createEl(
+    'label',
+    { className: 'pm-field' },
+    createEl('span', { className: 'pm-field-label', text: label }),
+    select,
+  );
+  return { row, select };
+}
+
+/** Shared PropertyManager labeled checkbox row (`pm-checkbox-field` + `pm-checkbox`). */
+export function createPmCheckboxRow(
+  label: string,
+  checked: boolean,
+  testId: string,
+  onChange: (checked: boolean) => void,
+): PmCheckboxRow {
+  const input = createEl('input', {
+    className: 'pm-checkbox',
+    testId,
+    attrs: { type: 'checkbox' },
+  });
+  input.checked = checked;
+  input.addEventListener('change', () => onChange(input.checked));
+  const row = createEl(
+    'label',
+    { className: 'pm-checkbox-field' },
+    input,
+    createEl('span', { className: 'pm-checkbox-label', text: label }),
+  );
+  return { row, input };
+}
+
+/** Shared PropertyManager `<fieldset class="pm-section">` builder. */
+export function createPmFieldSet(
+  legend: string,
+  ...children: readonly (Node | string | null | undefined)[]
+): HTMLFieldSetElement {
+  return createEl(
+    'fieldset',
+    { className: 'pm-section' },
+    createEl('legend', { className: 'pm-section-title', text: legend }),
+    ...children,
+  );
+}
+
+const DISPLAY_UNIT_TO_MM: Readonly<Record<DisplayUnit, number>> = {
+  mm: 1,
+  um: 1e-3,
+  in: 25.4,
+};
+
+/** Parse a finite number string (pure, Node-testable). */
+export function parseFiniteNumber(
+  raw: string,
+  label: string,
+  period = '.',
+): { readonly ok: true; readonly value: number } | { readonly ok: false; readonly error: string } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, error: `${label} is required${period}` };
+  }
+  const value = Number(trimmed);
+  if (!Number.isFinite(value)) {
+    return { ok: false, error: `${label} must be a finite number${period}` };
+  }
+  return { ok: true, value };
+}
+
+/** Parse a positive length string in `unit` and convert to canonical IEEE-754 mm (pure, Node-testable). */
+export function parsePositiveLengthMm(
+  raw: string,
+  label: string,
+  unit: DisplayUnit = 'mm',
+): { readonly ok: true; readonly mm: number } | { readonly ok: false; readonly error: string } {
+  return parseDisplayLengthMm(raw, unit, label, true);
+}
+
+/** Parse a finite (optionally strictly positive) length string in `unit` into canonical mm. */
+export function parseDisplayLengthMm(
+  raw: string,
+  unit: DisplayUnit,
+  label: string,
+  requirePositive: boolean,
+): { readonly ok: true; readonly mm: number } | { readonly ok: false; readonly error: string } {
+  const parsed = parseFiniteNumber(raw, label, '.');
+  if (!parsed.ok) return parsed;
+  const mm = parsed.value * DISPLAY_UNIT_TO_MM[unit];
+  if (requirePositive && mm <= 0) {
+    return { ok: false, error: `${label} must be greater than 0.` };
+  }
+  return { ok: true, mm };
+}
+
+/** Parse a strictly positive finite number, returning the value or an error string. */
+export function parsePositiveNumber(label: string, raw: string): number | string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return `${label} is required`;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value <= 0) return `${label} must be a positive number`;
+  return value;
+}
+
+/** Parse a non-negative finite number, returning the value or an error string. */
+export function parseNonNegativeNumber(label: string, raw: string): number | string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return `${label} is required`;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || value < 0) return `${label} must be a non-negative number`;
+  return value;
 }
