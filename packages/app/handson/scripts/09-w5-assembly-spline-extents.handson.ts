@@ -32,10 +32,7 @@ export const handsonScript: HandsOnScript = {
       actionSummary: 'Open Assembly Workbench, load Voron 3-Level Subassembly, hide a subassembly, highlight a leaf instance, export AP242 XCAF STEP',
       expectedView: '3D viewport showing multi-level color-coded THREE.InstancedMesh Voron gantry with amber-gold highlighted instance; Assembly panel showing expanded tree, parallel-axis mass/CoM/inertia, BOM table, and PASS AP242 XCAF STEP',
       run: async () => {
-        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-inspect'));
-        const openAsmBtn = page.getByTestId('open-assembly-panel-btn');
-        await openAsmBtn.scrollIntoViewIfNeeded();
-        await smoothMoveAndClick(page, openAsmBtn);
+        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-assembly'));
         await page.getByTestId('assembly-panel').waitFor({ state: 'visible' });
 
         await smoothMoveAndClick(page, page.getByTestId('asm-load-btn'));
@@ -236,7 +233,7 @@ export const handsonScript: HandsOnScript = {
       actionSummary: 'Open StudioDrawer -> Tier-1 Export, expand Casting Shrink / Bridgeport DRO panel, select C83600 + Manual Knee Mill (Bridgeport DRO), run Setup MD export',
       expectedView: 'StudioDrawer displaying expanded OR-03/OR-04 panel with amber Uncalibrated Reference Default warning badge and PASS Bridgeport DRO setup-sheet status noting MANUAL-DRO-ZERO (0 G-code tokens)',
       run: async () => {
-        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-inspect'));
+        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-export'));
         await smoothMoveAndClick(page, page.getByTestId('inspect-open-export2d-btn'));
         await page.getByTestId('studio-drawer').waitFor({ state: 'visible' });
 

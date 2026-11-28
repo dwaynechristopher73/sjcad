@@ -207,6 +207,12 @@ select:focus-visible {
   height: 30px;
   background: #161b24;
   border-bottom: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ribbon-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .ribbon-tab {
@@ -215,13 +221,15 @@ select:focus-visible {
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  padding: 0 14px;
+  padding: 0 12px;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -3224,22 +3232,13 @@ select:focus-visible {
   display: none;
 }
 
-/* ==================== W5-UI: ASSEMBLY, SHOP-READINESS, SPLINE & PM DETAILS ==================== */
+/* ==================== ASSEMBLY, SHOP-READINESS, SPLINE & PM DETAILS ==================== */
 .ribbon-panel-sketch-hidden-scroll {
   position: relative;
   scrollbar-width: none;
 }
 .ribbon-panel-sketch-hidden-scroll::-webkit-scrollbar {
   display: none;
-}
-.ribbon-group-sketch-overflow {
-  margin-left: 340px;
-}
-.ribbon-group-inspect-overflow {
-  position: absolute;
-  left: 1320px;
-  top: 4px;
-  bottom: 4px;
 }
 .studio-inline-toggle-group {
   display: inline-flex;
@@ -3379,18 +3378,7 @@ select:focus-visible {
   font-weight: 600;
 }
 
-/* ==================== W6-UI: MACHINERY PANEL (M5.2 MATES/CLASH & M5.3 SHEET METAL/HLR) ==================== */
-[data-testid="ribbon-panel-inspect"] {
-  overflow-y: auto;
-}
-.ribbon-group-machinery-overflow {
-  position: absolute;
-  left: 1120px;
-  top: 96px;
-  height: 60px;
-  border-right: none;
-  padding-right: 0;
-}
+/* ==================== MACHINERY PANEL (MATES/CLASH & SHEET METAL/HLR) ==================== */
 .mach-panel {
   width: 448px;
 }
@@ -3528,15 +3516,7 @@ select:focus-visible {
   align-items: center;
 }
 
-/* ==================== W7-UI: HOROLOGY WORKBENCH PANEL (M6.1 / M6.2) ==================== */
-.ribbon-group-horology-overflow {
-  position: absolute;
-  left: 1120px;
-  top: 184px;
-  height: 60px;
-  border-right: none;
-  padding-right: 0;
-}
+/* ==================== HOROLOGY WORKBENCH PANEL ==================== */
 .horo-ok-badge {
   font-size: 10.5px;
   font-weight: 600;
@@ -3558,14 +3538,4 @@ select:focus-visible {
   border-radius: 4px;
   color: var(--text-secondary);
   white-space: pre-wrap;
-}
-
-/* ==================== W8-UI: MULTI-AXIS CAM WORKBENCH PANEL (M7.1 / M7.2 / M7.3) ==================== */
-.ribbon-group-cam-overflow {
-  position: absolute;
-  left: 1120px;
-  top: 280px;
-  height: 60px;
-  border-right: none;
-  padding-right: 0;
 }

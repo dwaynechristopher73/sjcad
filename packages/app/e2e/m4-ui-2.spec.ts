@@ -80,8 +80,8 @@ test.describe('Wave 4 Track C (M4-UI-2): M3.4c PMs, M4.1 Overlays, M4.4 HPGL/Bat
       timeout: 30_000,
     });
 
+    await page.getByTestId('ribbon-tab-inspect').click();
     const openSaBtn = page.getByTestId('open-surface-analysis-btn');
-    await openSaBtn.scrollIntoViewIfNeeded();
     await openSaBtn.click();
     await expect(page.getByTestId('surface-analysis-panel')).toBeVisible();
 
@@ -135,7 +135,7 @@ test.describe('Wave 4 Track C (M4-UI-2): M3.4c PMs, M4.1 Overlays, M4.4 HPGL/Bat
       timeout: 30_000,
     });
 
-    await page.getByTestId('ribbon-tab-inspect').click();
+    await page.getByTestId('ribbon-tab-export').click();
     await page.getByTestId('inspect-open-export2d-btn').click();
     await expect(page.getByTestId('studio-drawer')).toBeVisible();
 

@@ -25,10 +25,7 @@ export const handsonScript: HandsOnScript = {
       expectedView:
         '3D viewport showing color-coded instanced Gearbox Subassembly; Machinery panel Mates & Clash tab showing 6 active mates and SOLVED status with <= 1e-6 residuals',
       run: async () => {
-        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-inspect'));
-        const openBtn = page.getByTestId('open-machinery-panel-btn');
-        await openBtn.scrollIntoViewIfNeeded();
-        await smoothMoveAndClick(page, openBtn);
+        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-machinery'));
         await page.getByTestId('machinery-panel').waitFor({ state: 'visible' });
 
         await selectDropdownOption(page, page.getByTestId('mach-asm-preset'), 'gearbox-subassembly');

@@ -19,10 +19,8 @@ async function attachErrorCollectors(page: Page): Promise<{
 }
 
 async function openMachineryPanel(page: Page): Promise<void> {
-  await page.getByTestId('ribbon-tab-inspect').click();
-  const btn = page.getByTestId('open-machinery-panel-btn');
-  await btn.scrollIntoViewIfNeeded();
-  await btn.click();
+  await page.getByTestId('ribbon-tab-machinery').click();
+  await expect(page.getByTestId('open-machinery-panel-btn')).toBeVisible();
   await expect(page.getByTestId('machinery-panel')).toBeVisible();
 }
 

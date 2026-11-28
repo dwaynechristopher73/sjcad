@@ -157,7 +157,27 @@ export {
 
 export type AppStatus = 'loading' | 'ready' | 'error';
 export type AutosaveState = 'idle' | 'saving' | 'saved' | 'recovered' | 'error';
-export type RibbonTab = 'solid' | 'sketch' | 'inspect' | 'export';
+export type RibbonTab =
+  | 'solid'
+  | 'sketch'
+  | 'leather'
+  | 'assembly'
+  | 'machinery'
+  | 'horology'
+  | 'cam'
+  | 'inspect'
+  | 'export';
+export const RIBBON_TABS: readonly RibbonTab[] = [
+  'solid',
+  'sketch',
+  'leather',
+  'assembly',
+  'machinery',
+  'horology',
+  'cam',
+  'inspect',
+  'export',
+];
 export type StepExportScope = 'visible' | 'selected';
 export type SketchWorkbenchMode = 'inactive' | 'picking-plane' | 'editing';
 

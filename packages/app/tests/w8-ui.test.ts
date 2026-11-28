@@ -252,10 +252,13 @@ describe('W8-UI-CAM: CamOverlayController <= 5 Draw Calls & Monolith Bans (P-18)
     expect(workerSource).not.toContain('buildIso10791SPiece');
   });
 
-  it('places open-cam-panel-btn in vertical overflow CSS preventing 01-11 golden drift', () => {
+  it('promotes open-cam-panel-btn to first-class CAM ribbon tab with zero off-screen overflow CSS', () => {
     const css = readFileSync(resolve(APP_SRC_DIR, 'styles.css'), 'utf8');
-    expect(css).toContain('.ribbon-group-cam-overflow');
-    expect(css).toContain('left: 1120px;');
-    expect(css).toContain('top: 280px;');
+    const ribbonSource = readFileSync(resolve(APP_SRC_DIR, 'ui/ribbon.ts'), 'utf8');
+    expect(ribbonSource).toContain("tab: 'cam'");
+    expect(ribbonSource).toContain('open-cam-panel-btn');
+    expect(css).not.toContain('.ribbon-group-cam-overflow');
+    expect(css).not.toContain('left: 1120px;');
+    expect(css).not.toContain('left: 1320px;');
   });
 });

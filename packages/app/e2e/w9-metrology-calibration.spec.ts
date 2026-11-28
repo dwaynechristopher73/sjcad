@@ -28,10 +28,7 @@ test.describe('Wave 9 Phase 9A Track A (W9-METROLOGY-CALIBRATION): Live Metrolog
     });
 
     // 1. MachineryPanel Tab 2: zero M* tags + Test 5 kFactorOverride flips amber -> green badge & changes flat pattern
-    await page.getByTestId('ribbon-tab-inspect').click();
-    const machOpenBtn = page.getByTestId('open-machinery-panel-btn');
-    await machOpenBtn.scrollIntoViewIfNeeded();
-    await machOpenBtn.click();
+    await page.getByTestId('ribbon-tab-machinery').click();
     await expect(page.getByTestId('machinery-panel')).toBeVisible();
     await expect(page.getByTestId('machinery-panel')).not.toContainText('M5.2');
     await expect(page.getByTestId('machinery-panel')).not.toContainText('M5.3');
@@ -60,18 +57,14 @@ test.describe('Wave 9 Phase 9A Track A (W9-METROLOGY-CALIBRATION): Live Metrolog
     await page.getByTestId('mach-close-btn').click();
 
     // 2. HorologyPanel: zero M6.1 / M6.2 tags
-    const horoOpenBtn = page.getByTestId('open-horology-panel-btn');
-    await horoOpenBtn.scrollIntoViewIfNeeded();
-    await horoOpenBtn.click();
+    await page.getByTestId('ribbon-tab-horology').click();
     await expect(page.getByTestId('horology-panel')).toBeVisible();
     await expect(page.getByTestId('horology-panel')).not.toContainText('M6.1');
     await expect(page.getByTestId('horology-panel')).not.toContainText('M6.2');
     await page.getByTestId('horo-close-btn').click();
 
     // 3. CamPanel: Defect #1 ('T6: 6mm 3F Ball'), zero M7.* tags, verbatim 0.50 mm 3d-parallel on active Box 1, 5-axis demo fallback on Box 1
-    const camOpenBtn = page.getByTestId('open-cam-panel-btn');
-    await camOpenBtn.scrollIntoViewIfNeeded();
-    await camOpenBtn.click();
+    await page.getByTestId('ribbon-tab-cam').click();
     await expect(page.getByTestId('cam-panel')).toBeVisible();
     await expect(page.getByTestId('cam-panel')).not.toContainText('M7.1');
     await expect(page.getByTestId('cam-panel')).not.toContainText('M7.2');

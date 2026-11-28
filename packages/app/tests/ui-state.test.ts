@@ -13,6 +13,7 @@ import type {
   TopoFaceSelector,
 } from '@sjcad/kernel';
 import {
+  RIBBON_TABS,
   computeDefaultDraft,
   computeDefaultExtrudeDraft,
   computeDefaultRevolveDraft,
@@ -225,10 +226,21 @@ function makeEval(
 
 describe('ui/state', () => {
   describe('display units & formatting helpers', () => {
-    it('returns display unit labels for mm, um, and in', () => {
+    it('returns display unit labels for mm, um, and in and exposes all 9 first-class ribbon tabs', () => {
       expect(displayUnitLabel('mm')).toBe('mm');
       expect(displayUnitLabel('um')).toBe('µm');
       expect(displayUnitLabel('in')).toBe('in');
+      expect(RIBBON_TABS).toEqual([
+        'solid',
+        'sketch',
+        'leather',
+        'assembly',
+        'machinery',
+        'horology',
+        'cam',
+        'inspect',
+        'export',
+      ]);
     });
 
     it('formats volumes in mm³, µm³ (fixed & exponential thresholds), and in³', () => {

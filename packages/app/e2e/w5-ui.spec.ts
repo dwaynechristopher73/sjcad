@@ -44,10 +44,8 @@ test.describe('Wave 5 Track C (W5-UI): M5.1 Assembly, 2D Sketch Spline/G2, Widen
       timeout: 30_000,
     });
 
-    await page.getByTestId('ribbon-tab-inspect').click();
-    const openAsmBtn = page.getByTestId('open-assembly-panel-btn');
-    await openAsmBtn.scrollIntoViewIfNeeded();
-    await openAsmBtn.click();
+    await page.getByTestId('ribbon-tab-assembly').click();
+    await expect(page.getByTestId('open-assembly-panel-btn')).toBeVisible();
     await expect(page.getByTestId('assembly-panel')).toBeVisible();
 
     await page.getByTestId('asm-load-btn').click();
@@ -257,7 +255,7 @@ test.describe('Wave 5 Track C (W5-UI): M5.1 Assembly, 2D Sketch Spline/G2, Widen
       timeout: 30_000,
     });
 
-    await page.getByTestId('ribbon-tab-inspect').click();
+    await page.getByTestId('ribbon-tab-export').click();
     await page.getByTestId('inspect-open-export2d-btn').click();
     await expect(page.getByTestId('studio-drawer')).toBeVisible();
 
@@ -313,7 +311,7 @@ test.describe('Wave 5 Track C (W5-UI): M5.1 Assembly, 2D Sketch Spline/G2, Widen
     await page.getByTestId('pm-ok-btn').click();
     await expect(page.getByTestId('timeline-chip-feat-2')).toBeVisible({ timeout: 20_000 });
 
-    await page.getByTestId('ribbon-tab-inspect').click();
+    await page.getByTestId('ribbon-tab-export').click();
     await page.getByTestId('inspect-open-export2d-btn').click();
     const droWithHolePromise = page.waitForEvent('download');
     await page.getByTestId('tier1-export-setup-md-btn').click();
