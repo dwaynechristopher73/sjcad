@@ -218,13 +218,27 @@ describe('M7.1 Tool Library, Stock/WCS IR & OR-08 Non-Lock-In', () => {
     }
   });
 
-  it('enforces OR-08 non-lock-in: zero G-code text strings or post-processor emitters in M7.1 modules', () => {
-    const newModules = collectTsFiles(CAM_SRC_DIR).filter((p) => !p.endsWith('src/index.ts'));
-    expect(newModules.length).toBe(6);
+  it('enforces OR-08 non-lock-in: zero G-code text strings or post-processor emitters in non-post CAM modules', () => {
+    const allModules = collectTsFiles(CAM_SRC_DIR).filter((p) => !p.endsWith('src/index.ts'));
+    const m71ModuleSuffixes = [
+      'src/ir/cam-ir.ts',
+      'src/library/tool-library.ts',
+      'src/sim/zmap-simulator.ts',
+      'src/toolpaths/drop-cutter-3axis.ts',
+      'src/toolpaths/knife-cam-adapter.ts',
+      'src/toolpaths/milling-25d.ts',
+    ];
+    const m71Modules = allModules.filter((p) =>
+      m71ModuleSuffixes.some((suffix) => p.replaceAll('\\', '/').endsWith(suffix)),
+    );
+    expect(m71Modules.length).toBe(6);
 
-    // Check no formatted G-code command strings or post-processor dialect writers exist in M7.1 code
+    // Check no formatted G-code command strings or post-processor dialect writers exist in M7.1/M7.2 (non-post) code
+    const nonPostModules = allModules.filter(
+      (p) => !p.replaceAll('\\', '/').includes('/src/posts/'),
+    );
     const forbiddenGcodeLine = /['"`]\s*(?:G0?0|G0?1|G0?2|G0?3|G81|G83|G84|M0?3|M0?5|M0?8|M30)\s+[XYZFS]/;
-    for (const filePath of newModules) {
+    for (const filePath of nonPostModules) {
       const content = readFileSync(filePath, 'utf8');
       expect(forbiddenGcodeLine.test(content), `Forbidden G-code text in ${filePath}`).toBe(false);
     }
