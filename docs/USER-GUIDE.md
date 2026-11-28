@@ -1,0 +1,158 @@
+# SJ Cad User Guide (`v1.0.0-rc.1`)
+
+Welcome to **SJ Cad**, a local-first parametric 3D CAD/CAM workbench designed for daily shop use across **Leathercraft**, **Industrial Machinery**, and **Mechanical Horology**. Everything runs directly in your browser with zero cloud account required.
+
+---
+
+## 1. Launching, Offline PWA & Local File Workflows
+
+### Running Locally
+After installing dependencies (`npm install`) and building (`npm run build`), start the zero-dependency local server:
+
+```bash
+node scripts/serve-dist.mjs
+# Optional flags:
+#   --port 4173        (default: 4173)
+#   --host 127.0.0.1   (default: 127.0.0.1 loopback)
+#   --open             (open default browser automatically)
+```
+
+> **Security & Cross-Origin Isolation:** SJ Cad uses `SharedArrayBuffer`, a dedicated Web Worker, and a Service Worker. These browser features require a **Secure Context** (`http://127.0.0.1`, `http://localhost`, or `https://`). If you bind to a LAN IP such as `--host 0.0.0.0`, the server prints a warning — terminate HTTPS with a local reverse proxy, Tailscale HTTPS, or `mkcert` before opening remotely.
+
+### Installing as an Offline Desktop App (PWA)
+1. Open `http://127.0.0.1:4173/` in Chromium (Chrome, Brave, Edge, or Ungoogled Chromium).
+2. Click the **Install** icon in the address bar.
+3. SJ Cad precaches the HTML shell, JS bundles, OCCT WASM kernel, and `192×192` / `512×512` icons in local `CacheStorage`. You can disconnect from the internet, reload, model parts, and export shop files 100% offline.
+
+### Native File Workflows (`Ctrl+S`, Shop Output Folder & Drag-and-Drop)
+- **Open & In-Place Save (`Ctrl+S` / `Cmd+S`):** On Chromium browsers supporting the File System Access (FSA) API, opening or saving a `.sjcad.json` document remembers its file handle so subsequent `Ctrl+S` presses overwrite the file directly on disk. Clicking **New** clears the remembered handle so you never accidentally overwrite the previous project.
+- **Shop Output Folder:** In the **`EXPORT`** tab, click **Shop Output Folder** to choose a local destination directory (for example `~/shop/lightburn/` or `~/shop/cnc/`). Once write permission is granted, exported SVG, DXF, HPGL, STEP, STL, 3MF, Setup Sheets, and G-code files save directly into that folder with byte-for-byte deterministic fidelity (`K-08`). If permission is revoked or you are on Firefox/Safari, SJ Cad automatically falls back to standard browser downloads.
+- **Drag-and-Drop & OS File Launch:** Drag any `.sjcad.json` document onto the 3D viewport to open it immediately (dropping unsupported non-JSON files displays a non-crashing alert banner). When installed as a PWA on supported OSes, double-clicking a `.sjcad.json` file opens it directly in SJ Cad.
+- **Crash-Safe Autosave:** Document changes automatically persist to browser storage (`localStorage` + IndexedDB) so unexpected tab closures recover cleanly on reload.
+
+---
+
+## 2. Workbench Tour (All 9 Tabs)
+
+SJ Cad organizes modeling and manufacturing tools across **9 top-level ribbon tabs**:
+
+1. **`SOLID`** — Core parametric 3D modeling: sketch-driven Extrude/Revolve/Cut, primitives (Box, Cylinder, Sphere, Cone, Torus), Modify (Fillet, Chamfer, Shell, Boolean Union/Subtract/Intersect), Construct (Datum Planes & Axes), Linear/Circular Patterns & Mirror, Loft & Sweep with guide curves, Solid Tools, and History Undo/Redo.
+2. **`SKETCH`** — 2D parametric sketcher with 21 geometric/dimensional constraints (including symmetric, collinear, and G2 spline continuity), drawing tools (Line, Rectangle, Circle, Arc, Ellipse, Slot, Polygon, Control/Fit Splines, Text), modify tools (Offset, Trim, Extend, Fillet, Mirror, Pattern, Project), and live DOF/redundancy diagnostics.
+3. **`LEATHER`** — Direct access to **Leather Studio** (belts, wallets, watch straps, gussets, stitch lines, seam allowances, hide nesting) and **Unroll / Squish** 3D-to-2D surface flattening.
+4. **`ASSEMBLY`** — Multi-body instance tree, Bill of Materials (BOM), parallel-axis mass/CoM/inertia rollup, and XCAF STEP AP242 assembly export/import.
+5. **`MACHINERY`** — 19 3D `SE(3)` mates & joints, exact B-Rep interference/clash detection, parametric sheet-metal bends & flat patterns (with empirical K-factor override), and exact orthographic HLR 2D projections.
+6. **`HOROLOGY`** — Watch gear & pinion generators (involute and NIHS-20-02 epicycloidal), jewel bearing press-fit seats, ISO 286 limits/fits, tolerance stack-up (`WC`/`RSS`/`Cp`/`Cpk`), gear-train kinematics, and turning/Swiss-type handoff packages.
+7. **`CAM`** — Multi-axis toolpath generation (2.5D, 3-axis parallel/adaptive/rest/pencil, `3+2` indexed, 5-axis swarf & surfacing), volumetric Tri-Dexel stock & collision simulation, and 8-dialect CNC post-processing.
+8. **`INSPECT`** — User Parameters & Equations (`fx`), **Shop Calibration Profile** (Tests 1–6), Surface QA (zebra stripes, curvature map, curvature comb, draft angle, deviation), and live Volume / Bounding Box / Mesh / Feature readouts.
+9. **`EXPORT`** — ISO-10303-21 STEP (`AP203`/`AP214`/`AP242`) export, Tier-1 2D/3D Production Interchange (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheets, Bridgeport DRO), and Shop Output Folder selection.
+
+### FeatureManager Tree & Timeline Rollback
+- Use the left **FeatureManager** tree to select, edit, or toggle suppression on individual features.
+- Drag or click the **Timeline Rollback Bar** to inspect earlier history states or insert features mid-tree without losing downstream steps.
+
+---
+
+## 3. Precision Profiles & Unit Switching
+
+Canonical geometry is always computed in right-handed Z-up **IEEE-754 double-precision millimeters (`mm`)**. You can switch the global display unit selector freely between **`mm`**, **`µm`**, and **`in`** (`1 in = 25.4 mm` exact) at any time:
+
+| Profile | B-Rep Modeling Tolerance | 2D/3D Solver Tolerance | Recommended For |
+| :--- | :---: | :---: | :--- |
+| **`horology`** | `1e-4 mm` (`0.1 µm`) | `1e-6 mm` | Watch wheels, pinions, escapements, mainplates, jewel seats |
+| **`machining`** | `1e-3 mm` (`1 µm`) | `1e-5 mm` | CNC machined parts, assemblies, sheet metal, fixtures |
+| **`leather`** | `5e-2 mm` (`0.05 mm`) | `1e-4 mm` | Bags, holsters, belts, straps, unrolled leather patterns |
+
+> **CAM Post Output Units:** Changing the viewport display unit updates Machinery, Horology, and CAM toolpath/simulation inputs automatically without rounding drift, while **CAM Tab 3 (`G21 mm` / `G20 in`)** stays an explicit, independent machine-controller output switch so you never post inch code to a metric setup by mistake.
+
+---
+
+## 4. Vertical Shop Workflows
+
+### A. Leathercraft (Surfacing, Unrolling, Stitching & Cutting)
+1. **Parametric Goods & Stitch Lines (`LEATHER` -> Leather Studio):** Generate belts, bifolds/wallets, watch straps, and gussets with configurable pricking-iron pitch, hole geometry/slant, edge margins, corner redistribution, and seam allowances.
+2. **3D-to-2D Flattening (`LEATHER` -> Unroll / Squish):**
+   - Use **`UnrollSrf`** for developable surfaces (cylinders, cones, ruled gussets) with exact area & per-edge length error reports.
+   - Use **`Squish`** for double-curved molded leather (holsters, wet-formed cases) with anisotropic along-backbone (`0°`) vs across-backbone (`90°`) material bias presets and a red/amber strain heatmap calibrated against Test 4.
+3. **Hide Nesting:** Pack pattern pieces inside real hide outlines with defect-zone avoidance and grain-angle locking (`±1°`).
+4. **Shop Cutting Exports (`EXPORT` -> Tier-1 Export):**
+   - **LightBurn / CO2 Laser (`SVG`):** True 1:1 `mm` `viewBox`, closed paths, semantic operation colors (`cut`, `score`, `engrave`, `stitch`, `crease`), and calibrated kerf compensation (Test 1).
+   - **Clicker-Die Makers (`DXF`):** Clean `R12`/`R2000` true-arc/biarc DXF with named blade layers.
+   - **Drag-Knife / Pen Plotters (`HPGL/PLT`):** Exact `40 plu/mm` coordinates with blade-offset swivel compensation.
+
+### B. Industrial Machinery (Assemblies, Sheet Metal, HLR, DRO & Casting)
+1. **Multi-Body Assemblies (`ASSEMBLY`):** Build instanced subassemblies, inspect BOM quantities and parallel-axis mass/CoM/inertia rollups, and exchange full hierarchy + colors via **XCAF STEP AP242**.
+2. **Mates & B-Rep Clash (`MACHINERY`):** Solve up to 19 `SE(3)` mate types (coincident, concentric, distance, angle, tangent, rigid, planar, ball, slot, limits, rack-pinion, screw, and more) and run exact B-Rep interference checks (`0` false clashes at tangent contact).
+3. **Sheet Metal & K-Factor (`MACHINERY`):** Create bent sheet-metal parts and flat patterns (`SVG`/`DXF`) with bend tangents and callouts. Enter your measured press-brake K-factor (Test 5) in the **K-Factor Override** field or your Shop Calibration Profile to clear the amber `reference-default` warning.
+4. **Orthographic HLR & Bridgeport DRO (`MACHINERY` / `EXPORT`):** Export exact hidden-line-removed orthographic 2D views (`SVG`/`DXF`, `<= 1e-4 mm` accuracy) and machine-ready Bridgeport DRO coordinate tables (`mm`/`in`) for manual milling.
+5. **Resin Print & Investment Casting (`EXPORT`):** Export watertight `STL` or `3MF` meshes with fine chord tolerance (`<= 0.005 mm`) and apply your alloy's calibrated total linear scale factor `S_total` (Test 2) so finished metal castings hit nominal dimensions.
+
+### C. Mechanical Horology (Gears, Jewels, ISO 286 & Turning Handoff)
+1. **Watch Gears & Pinions (`HOROLOGY`):** Generate true involute (`<= 1e-5 mm` flank deviation) or NIHS-20-02 epicycloidal wheels and pinions down to `m = 0.05 mm`.
+   - *Standards Notice:* Built-in epicycloidal parameters use open public approximations (`reference-default`) until you load a licensed normative table (`NIHSG-20-30` / `AFNOR NF S80-525`) at runtime in your local calibration settings.
+2. **VDA 4955 Sub-Threshold Warnings (`H-06`):** Exports automatically inspect geometry and warn whenever features fall below `0.020 mm` (critical for watch tooth tips and micro-fillets sent to external CAD/CAM systems).
+3. **Jewels, Fits & Tolerance Stacks (`HOROLOGY`):** Size jewel press-fit pockets (`0.010 mm` default interference), look up normative **ISO 286** hole/shaft limits (`H7`, `g6`, `f7`, `p6`, `1–500 mm`), and evaluate worst-case, RSS, `Cp`, and `Cpk` stack-ups.
+4. **Gear-Train Kinematics & Turning Handoff (`H-07`):** Sweep multi-stage gear trains and cam followers to verify exact ratios and zero overlap. Because native lathe/Swiss-type turning CAM is a declared gap (`H-07`), export arbors, pinions, and screws using the **Turning Handoff Bundle** (exact STEP AP242 + JSON/Markdown setup sheet with datums and ISO 286 tolerances).
+
+### D. Multi-Axis CAM & Mandatory Machine Safety
+1. **Active Document Geometry vs Demo Fallback (`CAM`):**
+   - `3d-parallel` and `5-axis-swarf` machine your **active visible document solid** directly.
+   - If the document is empty — or if `5-axis-swarf` finds no conical, cylindrical, ruled-NURBS, or drafted flank faces on your solid — SJ Cad displays an explicit amber **Demo Fallback** badge rather than silently substituting geometry.
+   - User-entered `stepover` values are honored directly up to the interactive pass-count cap; if a finer value would exceed the cap, an explicit warning and the effective stepover are shown.
+2. **Stock, Gouge & Holder Collision Simulation (`CAM` Tab 2):** Inspect volumetric Tri-Dexel stock removal, verify `0` gouges, and check 5-axis holder/fixture clearances before posting code.
+3. **8-Dialect Post-Processing (`CAM` Tab 3):** Post to **Haas NGC**, **LinuxCNC/PathPilot**, **GRBL**, **Mach3/4**, **Fanuc**, **Siemens Sinumerik**, **Heidenhain TNC**, or **HPGL/PLT**. Every program runs through an independent forward-kinematic back-plot check (`C-07`, verifying startup safety block, Z-first retracts, and tip-path parity).
+4. **Mandatory 3-Stage CNC Commissioning Checklist (Before Cutting Metal):**
+   - Never run freshly posted G-code straight into metal on an uncalibrated `reference-default` machine profile.
+   - **Stage A (Spindle OFF):** Confirm `C-07` Back-Plot PASS in SJ Cad, load the `.nc`/`.ngc` file in controller Graphics preview, and verify `G54` work zero, `H<n>` tool length offsets, and soft-limit travel bounds.
+   - **Stage B (Elevated Air-Cut):** Shift `G54` Z upward by `+50.00 mm` (or remove stock), engage `25%` rapid override, and step through header, tool change, helical entry, and first pass in **Single Block** with hand on Feed Hold / E-Stop.
+   - **Stage C (Verification Coupon):** Run Measurement Kit **Test 6** (`50.00 × 50.00 mm` Al 6061-T6 boss + `Ø20.00 mm` bore) and confirm all four measured errors are **`<= 0.05 mm`** before marking your CNC profile `owner-calibrated`.
+
+---
+
+## 5. Shop Calibration Profile & Measurement Kit (Tests 1–6)
+
+Open **`INSPECT` -> Shop Calibration** to manage your local `ShopCalibrationProfile` (`schemaVersion: '1.0.0'`). Profiles are stored locally in canonical `mm`, support 1-click JSON export/import for shop backups, never leak timestamps into deterministic manufacturing exports (`K-08`), and flip domain badges from amber `reference-default` to green `owner-calibrated` independently per domain.
+
+Full step-by-step procedures and recording tables live in **[docs/architecture/MEASUREMENT-KIT.md](./architecture/MEASUREMENT-KIT.md)**:
+
+| Test | Domain | Specimen & Instrument | Formula / Pass Criterion |
+| :---: | :--- | :--- | :--- |
+| **Test 1** | **Laser Kerf** | `3×` `50.00 × 50.00 mm` square plug (`P`) & cutout (`H`) cut at `0.00 mm` kerf; `0.01 mm` caliper | `K = (H - P) / 2`; per-side CAD offset = `K_avg / 2` (check `\|K_x - K_y\| <= 0.04 mm`) |
+| **Test 2** | **Casting Scale Factor** | `2×` stepped `50.00 × 12.00 mm` test bar (`Ø6.00 mm` bore, `2°` draft) printed in castable resin & cast in target alloy | `S_total = L_cad / L_metal` (applied at STL/3MF export; bounded `[0.5, 2.0]`) |
+| **Test 3** | **Leather Working Stretch** | `25 × 250 mm` strips (`150.00 mm` gauge marks) cut along (`0°`) & across (`90°`) backbone; `5/10/20 kg` load for `60 s` | `Stretch % = ((G_load - G_0) / G_0) × 100`; `Permanent Set % = ((G_set - G_0) / G_0) × 100` |
+| **Test 4** | **Wet-Molding Limit** | `150 × 150 mm` veg-tan swatch with `10.00 × 10.00 mm` grid wet-formed over buck; `5×` loupe | `Safe Stretch % = ((d_max - d_0) / d_0) × 100` (sets `Squish` red/amber strain thresholds) |
+| **Test 5** | **Sheet-Metal K-Factor** | `3×` `100.00 × 40.00 mm` blanks air-bent to `90.0° ± 0.5°`; caliper, radius gauges, angle finder | `BD = L_1 + L_2 - L_flat`; `BA = 2(R_in + T) - BD`; `K = ((BA / (π/2)) - R_in) / T` (`0.30–0.50` typical) |
+| **Test 6** | **CNC Air-Cut & Al 6061 Coupon** | `65 × 65 × 15 mm` 6061-T6 billet: `50.00 × 50.00 mm` boss (`R = 3 mm`) + `Ø20.00 mm` bore; `0.001 mm` micrometer & bore gauge | Stage B air-cut `PASS` + `max(\|Boss err\|, \|Bore err\|) <= 0.05 mm` required to unlock `owner-calibrated` CNC status |
+
+---
+
+## 6. Keyboard Shortcuts & Troubleshooting
+
+### Global Shortcuts
+| Shortcut | Action |
+| :--- | :--- |
+| **`Ctrl+S` / `Cmd+S`** | Save `.sjcad.json` document (in-place overwrite when opened/saved via FSA) |
+| **`Ctrl+Z` / `Cmd+Z`** | Undo last command |
+| **`Ctrl+Y` / `Cmd+Shift+Z`** | Redo command |
+| **`Escape`** | Close active workbench drawer / PropertyManager / cancel active sketch tool |
+
+### Active 2D Sketch Shortcuts
+| Key | Tool / Action |
+| :--- | :--- |
+| **`S`** | Select |
+| **`L`** | Line |
+| **`R`** | Rectangle |
+| **`C`** | Circle |
+| **`A`** | Arc |
+| **`P`** | Point |
+| **`D`** | Dimension |
+| **`X`** | Toggle construction geometry |
+| **`N`** | Align camera normal to sketch plane |
+| **`Enter`** | Commit active spline |
+| **`Delete` / `Backspace`** | Delete selected sketch entities |
+
+### Troubleshooting
+- **"SharedArrayBuffer is not defined" or Offline PWA won't install:** Make sure you opened SJ Cad via `http://127.0.0.1:4173/` (or `https://`) served by `scripts/serve-dist.mjs` (or `npm run dev`), which sends `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`. Opening `index.html` via `file://` or plain HTTP over a LAN IP is blocked by browser security rules.
+- **Missing production build error when starting `scripts/serve-dist.mjs`:** Run `npm run build` first so `packages/app/dist/index.html` exists.
+- **Stale cached version after upgrading:** Reload once while online; the content-hashed Service Worker (`sjcad-precache-<hash>`) activates automatically and purges previous caches.
+- **Autosave recovery notice on startup:** If browser storage contained a corrupted draft, SJ Cad clears the corrupted autosave automatically, loads a clean starter document, and displays a non-crashing alert banner.
+- **WebGL status warning or blank viewport:** Ensure hardware acceleration (WebGL2) is enabled in Chromium (`chrome://gpu`) and that no browser extension blocks WebGL contexts.

@@ -3,8 +3,15 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import path from 'node:path';
 import type { Plugin, ResolvedConfig } from 'vite';
 
-const CORE_PRECACHE_URLS = ['/', '/index.html', '/manifest.json', '/icon.svg'] as const;
-const PRECACHE_EXTENSIONS = new Set(['.js', '.css', '.wasm']);
+const CORE_PRECACHE_URLS = [
+  '/',
+  '/index.html',
+  '/manifest.json',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+] as const;
+const PRECACHE_EXTENSIONS = new Set(['.js', '.css', '.wasm', '.png']);
 const EXTERNAL_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 
 function normalizeLocalPrecachePath(rawPath: string): string | null {
@@ -25,8 +32,9 @@ function normalizeLocalPrecachePath(rawPath: string): string | null {
 
 /**
  * Build a deterministic, sorted list of same-origin URLs to precache in the SJ Cad Service Worker.
- * Always includes `/`, `/index.html`, `/manifest.json`, `/icon.svg`, plus all local JS/CSS/WASM
- * build outputs (excluding source maps, `sw.js`, and external URLs).
+ * Always includes `/`, `/index.html`, `/manifest.json`, `/icon.svg`, `/icon-192.png`,
+ * `/icon-512.png`, plus all local JS/CSS/WASM/PNG build outputs (excluding source maps, `sw.js`,
+ * and external URLs).
  */
 export function collectPrecacheUrls(distFiles: readonly string[]): readonly string[] {
   const urls = new Set<string>(CORE_PRECACHE_URLS);

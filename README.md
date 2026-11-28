@@ -1,0 +1,114 @@
+# SJ Cad (`v1.0.0-rc.1`)
+
+**SJ Cad** is a local-first, browser-based parametric 3D CAD/CAM platform powered by Open CASCADE Technology (`occt-wasm`), running entirely client-side with zero required cloud account and full offline PWA support. It is engineered for real-world manufacturing across three demanding shop verticals:
+
+1. **Leathercraft & Soft Goods** — NURBS surfacing, developable `UnrollSrf` and double-curved `Squish` flattening with strain maps, parametric belts/wallets/straps/gussets, stitch lines, seam allowances, hide library, and 2D irregular nesting.
+2. **Industrial Machinery** — Parametric multi-body parts, hierarchical assemblies, 19 3D mate/joint types, exact B-Rep interference checking, sheet-metal bend-allowance flat patterns, orthographic HLR projections, Bridgeport DRO coordinate sheets, and casting shrink-scaled STL/3MF export.
+3. **Mechanical Horology** — Micron-precision (`0.1 µm` kernel / `1 µm` manufacturing) watch gears (NIHS-20-02 epicycloidal & true involute), ISO 286 limits/fits, jewel bearing seats, tolerance stack-up (`WC`/`RSS`/`Cp`/`Cpk`), kinematic gear trains, and turning/Swiss-type STEP AP242 handoff bundles.
+
+For day-to-day shop operation, calibration tests, and shortcuts, see **[docs/USER-GUIDE.md](./docs/USER-GUIDE.md)**.
+
+---
+
+## Quickstart
+
+**Prerequisites:** Node.js `>= 22.0.0` and a modern WebGL2 browser (Chromium recommended for native File System Access API and installable PWA file handlers).
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Build the production browser workbench
+npm run build
+
+# 3. Serve locally with mandatory COOP/COEP isolation headers (default http://127.0.0.1:4173/)
+node scripts/serve-dist.mjs
+# (Once v1.0.0-rc.1 release close wires root "start", `npm run start` runs the same command.)
+# Optional flags: --port 4173 --host 127.0.0.1 --open
+```
+
+For live hot-reload development:
+
+```bash
+npm run dev
+```
+
+### Offline PWA Installation
+1. Open `http://127.0.0.1:4173/` in Chromium.
+2. Click the browser address-bar **Install SJ Cad** icon to install as a standalone desktop app.
+3. Once installed, the built-in Service Worker precaches the application shell, Web Worker, OCCT WASM kernel, and raster icons so SJ Cad runs and exports manufacturing files 100% offline with zero external network requests.
+
+> **LAN / Remote Access Note:** Plain HTTP over non-loopback LAN IPs (for example `--host 0.0.0.0`) is not a Chromium Secure Context; Service Worker, `SharedArrayBuffer`, and File System Access API require `127.0.0.1`/`localhost` or HTTPS (reverse proxy, Tailscale HTTPS, or `mkcert`).
+
+---
+
+## Workbench Overview (9 Tabs)
+
+| Tab | Capabilities |
+| :--- | :--- |
+| **`SOLID`** | Parametric primitives, extrude/revolve/cut, fillet/chamfer/shell/boolean, datum planes & axes, linear/circular patterns, mirror, loft & sweep with guide curves, solid tools, deterministic undo/redo |
+| **`SKETCH`** | 2D parametric constraint sketcher (21 constraint types including symmetric, collinear, G2 continuity), lines/arcs/circles/ellipses/slots/polygons/splines, offset/trim/extend/fillet/mirror/pattern/project/text, sparse Dogleg solver, DCEL profile detection |
+| **`LEATHER`** | Leather Studio (belts, wallets, watch straps, gussets, stitch lines, seam allowances, hide nesting) and 3D-to-2D Unroll / Squish flattening with anisotropic stretch presets and strain heatmaps |
+| **`ASSEMBLY`** | Multi-body instance hierarchy, BOM rollup, parallel-axis mass/CoM/inertia properties, XCAF STEP AP242 export/import, 500-part instanced rendering |
+| **`MACHINERY`** | 19 3D `SE(3)` mates & joints, exact B-Rep clash detection, sheet-metal bend/flat patterns with custom K-factor override, exact orthographic HLR 2D projections |
+| **`HOROLOGY`** | Watch gear generators (`m = 0.05–10 mm` involute & NIHS-20-02 epicycloidal), VDA 4955 `< 0.020 mm` sub-threshold warnings, jewel bearing seats & ISO 286 limits/fits, tolerance stack-up, gear-train kinematics, `H-07` turning handoff |
+| **`CAM`** | Native 2.5D, 3-axis parallel/adaptive/rest/pencil, `3+2` indexed, and 5-axis simultaneous swarf/surfacing toolpaths on active document solids, volumetric Tri-Dexel stock & holder collision simulation, 8-dialect CNC post-processors with FK back-plot |
+| **`INSPECT`** | User parameters & equations (`fx`), Shop Calibration Profile (`MEASUREMENT-KIT.md` Tests 1–6), Surface QA (zebra, curvature, comb, draft, deviation), and live mass/B-Rep properties |
+| **`EXPORT`** | Exact ISO-10303-21 STEP (`AP203`/`AP214`/`AP242`), Tier-1 2D/3D production interchange (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheets, Bridgeport DRO), and Shop Output Folder selection |
+
+---
+
+## Shop-Ready Manufacturing Outputs
+
+| Format / Output | Target Equipment & Software | Key Standards & Features |
+| :--- | :--- | :--- |
+| **SVG (1:1 true scale)** | LightBurn, RDWorks, Inkscape, laser cutters | Real-world `mm` `viewBox`, closed paths, color/layer-coded operations (`cut`, `score`, `engrave`, `stitch`, `pen`, `knife`, `crease`), kerf compensation |
+| **DXF (`R2000` / `R12`)** | Steel-rule clicker die makers, plasma/waterjet, plotters, CAD | True arcs/circles/polylines/biarcs, named operation layers, clicker-die blade rules, kerf offset |
+| **HPGL / PLT (`40 plu/mm`)** | Drag-knife & pen plotters | Exact `40 plu/mm` scale, drag-knife blade-offset corner overcut/swivel compensation |
+| **STEP (`AP203`/`AP214`/`AP242`)** | Fusion 360, Mastercam, FreeCAD, SolidCAM, CNC & Swiss turners | Exact B-Rep solids, XCAF assembly hierarchy, CAx-IF geometric validation properties, canonical deterministic bytes (`K-08`), companion setup sheets (`JSON`/`MD`) |
+| **STL & 3MF** | DLP/MSLA resin printers, FDM/SLS, investment casting | Watertight chord-tolerance mesh control, alloy total casting shrinkage scale factor (`S_total`) |
+| **Bridgeport DRO Setup Sheet** | Manual knee mills & rotary tables | Hole/feature coordinate tables (`mm`/`in`), WCS datums, tooling & tolerance notes |
+| **CNC G-Code (8 Dialects)** | **Haas NGC**, **LinuxCNC/PathPilot**, GRBL, Mach3/4, Fanuc, Siemens Sinumerik, Heidenhain TNC, HPGL/PLT | Safe startup headers, Z-first retracts, true `G2`/`G3` arcs, `4dp` formatting, independent FK back-plot safety audit |
+
+---
+
+## Domain Precision Profiles
+
+Canonical kernel geometry is stored strictly in right-handed Z-up **IEEE-754 double-precision millimeters (`mm`)**. Viewports, panels, and exports switch cleanly between `mm`, `µm`, and `in` (`25.4 mm/in` exact) without rewriting canonical storage.
+
+| Profile | B-Rep Modeling Tolerance | 2D/3D Solver Tolerance | Primary Use Case |
+| :--- | :---: | :---: | :--- |
+| **`horology`** | `1e-4 mm` (`0.1 µm` kernel / `1 µm` shop) | `1e-6 mm` | Mechanical watch movements, gears, escapements, jewel seats |
+| **`machining`** | `1e-3 mm` (`1 µm` kernel / `10 µm` shop) | `1e-5 mm` | Industrial machinery, fixtures, multi-axis CNC parts |
+| **`leather`** | `5e-2 mm` (`0.05 mm`) | `1e-4 mm` | 3D leather goods, unrolled 2D patterns, stitch & cut lines |
+
+---
+
+## Verification, Benchmarks & Known Limits
+
+```bash
+# Full verification: 7-package typecheck, ESLint, unit/property tests, build, Brotli bundle gate, Playwright E2E
+npm run verify
+
+# Desktop benchmark suite & regression check
+npm run bench -- --check-regression
+
+# Headed Chromium hands-on visual verification (requires desktop display)
+npm run test:handson
+```
+
+- **Verified Scorecard (`docs/benchmarks/SCORECARD.md`):** **`97 / 112`** metrics measured (**`97/97 PASS`**, **`72/79`** Parity, **`24/25`** Lead, `0` failures).
+- **Bundle Budget (`P-18`):** Strictly `<= 500 KB` Brotli `q=11` application JavaScript across `3` `.js` assets and `<= 5.0 MB` Brotli `q=11` OCCT WASM (`dist/sw.js < 5 KB`).
+- **Shop Calibration Defaults (`reference-default`):** Out-of-the-box laser kerf, investment-casting scale factors, leather stretch limits, sheet-metal K-factors, and CNC machine envelopes are conservative reference defaults until measured on your physical shop equipment using **[docs/architecture/MEASUREMENT-KIT.md](./docs/architecture/MEASUREMENT-KIT.md)** (Tests 1–6) and saved in the local Shop Calibration Profile.
+- **Honest Declared Gaps (`DECLARED-GAP`):** 1,000-variable dense sketches (`S-06`), 2,000–10,000 part assemblies under browser `wasm32` memory caps (`A-04`), rigid-body physics dynamics (`A-09`), native turning/Swiss-type CAM (`H-07` — supported via STEP AP242 + turning handoff), embedded STEP PMI/GD&T (`X-04` — supported via companion setup sheets), proprietary formats such as SLDPRT/F3D/Parasolid/DWG (`X-12`), physical shop cut accuracy (`C-11` — verified via Measurement Kit Test 6), and full dimensioned 2D drafting sheets (`D-02` — exact orthographic HLR DXF/SVG `D-01` is included).
+
+---
+
+## License
+
+**No public open-source license has been declared for SJ Cad yet — all rights are reserved to the repository owner until an SPDX license is selected.**
+
+Third-party runtime dependencies retain their respective upstream licenses:
+- **`occt-wasm` / Open CASCADE Technology (OCCT):** `LGPL-2.1-only` with the Open CASCADE Exception
+- **`Three.js`:** `MIT`
+- **`clipper2-ts`:** `BSL-1.0`
