@@ -1,15 +1,17 @@
 /**
- * Hidden-by-default 3-tab Machinery Workbench Panel (`W6-UI`):
- *  1. `Mates & Clash (M5.2)` — SE(3) 19-mate solver + 3-stage exact B-Rep interference
- *  2. `Sheet Metal (M5.3)` — Live 3D bent solid + 1:1 flat-pattern SVG/DXF + Test 5 badge
- *  3. `HLR 2D Drawing (M5.3)` — Analytic orthographic HLR preview + DXF/SVG + Bridgeport DRO package
+ * Hidden-by-default 3-tab Machinery Workbench Panel:
+ *  1. `Mates & Clash` — SE(3) 19-mate solver + 3-stage exact B-Rep interference
+ *  2. `Sheet Metal` — Live 3D bent solid + 1:1 flat-pattern SVG/DXF + Test 5 K-factor calibration
+ *  3. `HLR 2D Drawing` — Analytic orthographic HLR preview + DXF/SVG + Bridgeport DRO package
  *
- * Strictly zero runtime imports from `@sjcad/*` (`P-18` Single-Side Worker Import Guard).
- * `assembly-panel.ts` remains 100% untouched (`0.0000%` golden drift on `01`–`09`).
+ * Strictly zero runtime imports from `@sjcad/{interchange,leather,horology,assembly,cam}` or
+ * `@sjcad/kernel` root barrel (`P-18` Single-Side Worker Import Guard).
  */
 
 import type { SheetMetalMaterialPresetId } from '@sjcad/kernel';
+import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import type { ProjectionAngleConvention, StandardViewName } from '@sjcad/interchange';
+import type { CalibrationSourceTag } from '../persistence/shop-calibration-store.js';
 import { createEl } from './dom.js';
 import {
   createActionButton,
@@ -44,6 +46,7 @@ export type MachineryTab = 'mates-clash' | 'sheet-metal' | 'hlr';
 
 export const TEST5_REFERENCE_BADGE_TEXT =
   'Uncalibrated Reference Default — run MEASUREMENT-KIT Test 5';
+export const TEST5_CALIBRATED_BADGE_TEXT = 'Owner-Calibrated K-Factor (Test 5)';
 
 export interface MachineryPanelCallbacks {
   readonly onClose: () => void;
@@ -81,6 +84,32 @@ export interface MachineryRuntimeState {
   readonly lastSheetMetalExport: SheetMetalFlatExportPayload | null;
   readonly hlrPreview: HlrPreviewPayload | null;
   readonly lastHlrExport: HlrPackageExportPayload | null;
+  readonly displayUnit?: DisplayUnit | undefined;
+  readonly calibratedAlloyKFactors?:
+    | Readonly<Record<string, { readonly kFactor: number; readonly sourceTag: CalibrationSourceTag }>>
+    | undefined;
+}
+
+function unitSuffix(u: DisplayUnit): string {
+  return u === 'um' ? 'µm' : u;
+}
+
+function fmtUnitVal(mm: number, u: DisplayUnit): string {
+  const dec = u === 'in' ? 4 : u === 'um' ? 1 : 4;
+  return String(Number(fromCanonicalMm(mm, u).toFixed(dec)));
+}
+
+/** Pure parser for optional Test 5 K-factor override input `(0.05, 0.95]` (Node-testable). */
+export function parseKFactorOverrideInput(
+  raw: string,
+): { readonly ok: true; readonly kFactor: number | undefined } | { readonly ok: false; readonly error: string } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { ok: true, kFactor: undefined };
+  const val = Number(trimmed);
+  if (!Number.isFinite(val) || val <= 0.05 || val > 0.95) {
+    return { ok: false, error: 'K-factor override must be in (0.05, 0.95].' };
+  }
+  return { ok: true, kFactor: val };
 }
 
 /** Pure preset defaults for Sheet Metal tab (Node-testable). */
@@ -100,18 +129,34 @@ export function getSheetMetalPresetDefaults(preset: SheetMetalPresetId): {
   }
 }
 
-/** Return the Test 5 reference-default warning text unless a shop-measured K-factor override is active. */
+/** Return the Test 5 reference-default warning text unless a valid shop-measured K-factor is active. */
 export function getSheetMetalMaterialWarning(
   _materialPresetId: SheetMetalMaterialPresetId,
   kFactorOverride?: number | null,
+  profileCalibratedKFactor?: number | null,
 ): string | null {
-  if (kFactorOverride !== undefined && kFactorOverride !== null && Number.isFinite(kFactorOverride)) {
+  if (
+    kFactorOverride !== undefined &&
+    kFactorOverride !== null &&
+    Number.isFinite(kFactorOverride) &&
+    kFactorOverride > 0.05 &&
+    kFactorOverride <= 0.95
+  ) {
+    return null;
+  }
+  if (
+    profileCalibratedKFactor !== undefined &&
+    profileCalibratedKFactor !== null &&
+    Number.isFinite(profileCalibratedKFactor) &&
+    profileCalibratedKFactor > 0.05 &&
+    profileCalibratedKFactor <= 0.95
+  ) {
     return null;
   }
   return TEST5_REFERENCE_BADGE_TEXT;
 }
 
-/** Pure formatter for M5.2 mate solve status readout (Node-testable). */
+/** Pure formatter for mate solve status readout (Node-testable). */
 export function formatMateSolveSummary(res: AssemblyMateSolvePayload): string {
   const lin = res.maxLinearResidualMm.toExponential(2);
   const ang = res.maxAngularResidualRad.toExponential(2);
@@ -130,7 +175,7 @@ export function formatMateSolveSummary(res: AssemblyMateSolvePayload): string {
   return parts.join(' · ');
 }
 
-/** Pure formatter for M5.2 exact B-Rep interference summary (Node-testable). */
+/** Pure formatter for exact B-Rep interference summary (Node-testable). */
 export function formatInterferenceSummary(res: AssemblyInterferencePayload): string {
   const minClr =
     res.minClearanceMm !== null ? `${res.minClearanceMm.toFixed(3)} mm` : 'n/a';
@@ -198,6 +243,7 @@ export class MachineryPanel {
   readonly #addMateBtn: HTMLButtonElement;
   readonly #solveMatesBtn: HTMLButtonElement;
   readonly #mateStatusEl: HTMLDivElement;
+  readonly #clearanceLabelEl: HTMLSpanElement;
   readonly #clearanceInput: HTMLInputElement;
   readonly #seedClashCheckbox: HTMLInputElement;
   readonly #runInterferenceBtn: HTMLButtonElement;
@@ -208,10 +254,14 @@ export class MachineryPanel {
   readonly #smPresetSelect: HTMLSelectElement;
   readonly #smMaterialSelect: HTMLSelectElement;
   readonly #smRefBadgeEl: HTMLDivElement;
+  readonly #smThicknessLbl: HTMLLabelElement;
+  readonly #smRadiusLbl: HTMLLabelElement;
+  readonly #smFlangeLenLbl: HTMLLabelElement;
   readonly #smThicknessInput: HTMLInputElement;
   readonly #smRadiusInput: HTMLInputElement;
   readonly #smAngleInput: HTMLInputElement;
   readonly #smFlangeLenInput: HTMLInputElement;
+  readonly #smKFactorInput: HTMLInputElement;
   readonly #smBuildBtn: HTMLButtonElement;
   readonly #smClearBtn: HTMLButtonElement;
   readonly #smStatusEl: HTMLDivElement;
@@ -235,6 +285,16 @@ export class MachineryPanel {
   readonly #hlrExportPkgBtn: HTMLButtonElement;
   readonly #hlrExportStatusEl: HTMLDivElement;
 
+  #displayUnit: DisplayUnit = 'mm';
+  #clearanceMm = 0;
+  #quickMateVal = 15;
+  #smThicknessMm = 2;
+  #smRadiusMm = 2;
+  #smFlangeLenMm = 45;
+  #calibratedAlloyKFactors:
+    | Readonly<Record<string, { readonly kFactor: number; readonly sourceTag: CalibrationSourceTag }>>
+    | undefined;
+
   #localMates: AssemblyMateSummaryInput[] = [];
   #quickMateSeq = 1;
   #lastMateRenderSig = '';
@@ -246,7 +306,7 @@ export class MachineryPanel {
     this.#callbacks = callbacks;
 
     const header = createDrawerHeader(
-      'MACHINERY WORKBENCH (M5.2 / M5.3)',
+      'MACHINERY WORKBENCH',
       'mach-close-btn',
       'Close Machinery Workbench (Esc)',
       () => callbacks.onClose(),
@@ -264,7 +324,16 @@ export class MachineryPanel {
       'Machinery Workbench Tabs',
     );
 
-    // ===== TAB 1: MATES & CLASH (M5.2) =====
+    const bindLen = (input: HTMLInputElement, setMm: (mm: number) => void): void => {
+      const sync = (): void => {
+        const raw = Number(input.value);
+        setMm(input.value.trim().length > 0 && Number.isFinite(raw) ? toCanonicalMm(raw, this.#displayUnit) : Number.NaN);
+      };
+      input.addEventListener('input', sync);
+      input.addEventListener('change', sync);
+    };
+
+    // ===== TAB 1: MATES & CLASH =====
     this.#asmPresetSelect = createSelectField<AssemblyPresetId>({
       testId: 'mach-asm-preset',
       ariaLabel: 'Machinery Assembly Preset',
@@ -288,10 +357,10 @@ export class MachineryPanel {
       items: [
         { value: 'coincident', label: 'Coincident' },
         { value: 'concentric', label: 'Concentric' },
-        { value: 'distance', label: 'Distance (mm)' },
+        { value: 'distance', label: 'Distance' },
         { value: 'revolute', label: 'Revolute' },
         { value: 'gear_ratio', label: 'Gear Ratio' },
-        { value: 'limits', label: 'Limits (mm)' },
+        { value: 'limits', label: 'Limits' },
       ],
     });
     this.#quickMateValueInput = createNumberField({
@@ -301,6 +370,20 @@ export class MachineryPanel {
       step: '1',
       className: 'studio-input mach-num-sm',
     });
+    const syncQuickVal = (): void => {
+      const raw = Number(this.#quickMateValueInput.value);
+      const kind = this.#quickMateKindSelect.value as QuickAddMateKind;
+      if (!Number.isFinite(raw)) {
+        this.#quickMateVal = Number.NaN;
+      } else if (kind === 'distance' || kind === 'limits') {
+        this.#quickMateVal = toCanonicalMm(raw, this.#displayUnit);
+      } else {
+        this.#quickMateVal = raw;
+      }
+    };
+    this.#quickMateValueInput.addEventListener('input', syncQuickVal);
+    this.#quickMateValueInput.addEventListener('change', syncQuickVal);
+
     this.#addMateBtn = createActionButton('+ Mate', 'mach-add-mate-btn', () => this.#handleAddQuickMate());
     this.#solveMatesBtn = createActionButton(
       'Solve Mates (SE3)',
@@ -314,13 +397,17 @@ export class MachineryPanel {
       testId: 'mach-mate-status',
     });
 
+    this.#clearanceLabelEl = createEl('span', { className: 'studio-hint-text', text: 'Clearance (mm)' });
     this.#clearanceInput = createNumberField({
       testId: 'mach-clearance-input',
-      ariaLabel: 'Clearance Limit (mm)',
+      ariaLabel: 'Clearance Limit',
       value: 0,
       min: '0',
       step: '0.5',
       className: 'studio-input mach-num-sm',
+    });
+    bindLen(this.#clearanceInput, (mm) => {
+      this.#clearanceMm = mm;
     });
     this.#seedClashCheckbox = createEl('input', {
       testId: 'mach-seed-clash-checkbox',
@@ -331,7 +418,7 @@ export class MachineryPanel {
       'mach-run-interference-btn',
       () =>
         callbacks.onRunInterference({
-          clearanceLimitMm: Number(this.#clearanceInput.value),
+          clearanceLimitMm: this.#clearanceMm,
           seedDemoClash: this.#seedClashCheckbox.checked,
         }),
       'studio-btn studio-btn-accent studio-input-grow',
@@ -351,7 +438,7 @@ export class MachineryPanel {
         createEl('div', { className: 'studio-row' }, this.#asmPresetSelect, this.#asmLoadBtn, this.#asmClearBtn),
       ),
       createPanelSection(
-        '3D MATES & SE(3) SOLVER (M5.2)',
+        '3D MATES & SE(3) SOLVER',
         this.#mateListEl,
         createEl('div', { className: 'studio-row' }, this.#quickMateKindSelect, this.#quickMateValueInput, this.#addMateBtn),
         createEl('div', { className: 'studio-row' }, this.#solveMatesBtn),
@@ -362,7 +449,7 @@ export class MachineryPanel {
         createEl(
           'div',
           { className: 'studio-row' },
-          createEl('span', { className: 'studio-hint-text', text: 'Clearance (mm)' }),
+          this.#clearanceLabelEl,
           this.#clearanceInput,
           createEl('label', { className: 'mach-check-label' }, this.#seedClashCheckbox, 'Seed Clash Demo'),
         ),
@@ -372,7 +459,7 @@ export class MachineryPanel {
       ),
     );
 
-    // ===== TAB 2: SHEET METAL (M5.3) =====
+    // ===== TAB 2: SHEET METAL =====
     this.#smPresetSelect = createSelectField<SheetMetalPresetId>({
       testId: 'mach-sm-preset',
       ariaLabel: 'Sheet Metal Preset',
@@ -383,10 +470,13 @@ export class MachineryPanel {
       ],
       onChange: (preset) => {
         const d = getSheetMetalPresetDefaults(preset);
-        this.#smThicknessInput.value = String(d.thicknessMm);
-        this.#smRadiusInput.value = String(d.insideBendRadiusMm);
+        this.#smThicknessMm = d.thicknessMm;
+        this.#smRadiusMm = d.insideBendRadiusMm;
+        this.#smFlangeLenMm = d.flangeLengthMm;
+        this.#smThicknessInput.value = fmtUnitVal(this.#smThicknessMm, this.#displayUnit);
+        this.#smRadiusInput.value = fmtUnitVal(this.#smRadiusMm, this.#displayUnit);
         this.#smAngleInput.value = String(d.bendAngleDeg);
-        this.#smFlangeLenInput.value = String(d.flangeLengthMm);
+        this.#smFlangeLenInput.value = fmtUnitVal(this.#smFlangeLenMm, this.#displayUnit);
       },
     });
     this.#smMaterialSelect = createSelectField<SheetMetalMaterialPresetId>({
@@ -398,24 +488,25 @@ export class MachineryPanel {
         { value: 'aluminum_5052_h32', label: '5052-H32 Aluminum' },
         { value: 'aluminum_6061_t6', label: '6061-T6 Aluminum' },
       ],
-      onChange: (mat) => this.#updateMaterialBadge(mat),
+      onChange: () => this.#updateMaterialBadge(),
     });
     this.#smRefBadgeEl = createEl('div', {
       className: 'studio-badge-warn',
       text: TEST5_REFERENCE_BADGE_TEXT,
       testId: 'mach-sm-ref-badge',
+      dataset: { calibrated: 'false' },
     });
 
     this.#smThicknessInput = createNumberField({
       testId: 'mach-sm-thickness',
-      ariaLabel: 'Thickness (mm)',
+      ariaLabel: 'Thickness',
       value: 2,
       step: '0.5',
       className: 'studio-input mach-num-sm',
     });
     this.#smRadiusInput = createNumberField({
       testId: 'mach-sm-radius',
-      ariaLabel: 'Inside Bend Radius (mm)',
+      ariaLabel: 'Inside Bend Radius',
       value: 2,
       step: '0.5',
       className: 'studio-input mach-num-sm',
@@ -429,24 +520,63 @@ export class MachineryPanel {
     });
     this.#smFlangeLenInput = createNumberField({
       testId: 'mach-sm-flange-len',
-      ariaLabel: 'Flange Length (mm)',
+      ariaLabel: 'Flange Length',
       value: 45,
       step: '5',
       className: 'studio-input mach-num-sm',
     });
+    this.#smKFactorInput = createEl('input', {
+      className: 'studio-input mach-num-sm',
+      testId: 'mach-sm-kfactor-override',
+      attrs: {
+        type: 'number',
+        step: '0.01',
+        min: '0.05',
+        max: '0.95',
+        placeholder: 'Auto (preset K)',
+        'aria-label': 'K-Factor Override (Test 5)',
+      },
+    });
+    this.#smKFactorInput.addEventListener('input', () => this.#updateMaterialBadge());
+    this.#smKFactorInput.addEventListener('change', () => this.#updateMaterialBadge());
+
+    bindLen(this.#smThicknessInput, (mm) => {
+      this.#smThicknessMm = mm;
+    });
+    bindLen(this.#smRadiusInput, (mm) => {
+      this.#smRadiusMm = mm;
+    });
+    bindLen(this.#smFlangeLenInput, (mm) => {
+      this.#smFlangeLenMm = mm;
+    });
+
+    this.#smThicknessLbl = createEl('label', { className: 'mach-field-lbl', text: 'Thick (mm)' }, this.#smThicknessInput);
+    this.#smRadiusLbl = createEl('label', { className: 'mach-field-lbl', text: 'Inside R' }, this.#smRadiusInput);
+    this.#smFlangeLenLbl = createEl('label', { className: 'mach-field-lbl', text: 'Flange L' }, this.#smFlangeLenInput);
 
     this.#smBuildBtn = createActionButton(
       'Build 3D + Flat Pattern',
       'mach-sm-build-btn',
-      () =>
+      () => {
+        const materialPresetId = this.#smMaterialSelect.value as SheetMetalMaterialPresetId;
+        const rawKf = this.#smKFactorInput.value.trim();
+        let kFactorOverride: number | undefined;
+        if (rawKf.length > 0) {
+          kFactorOverride = Number(rawKf);
+        } else {
+          const cal = this.#getCalibratedProfileKFactor(materialPresetId);
+          if (cal !== null) kFactorOverride = cal;
+        }
         callbacks.onBuildSheetMetal({
           preset: this.#smPresetSelect.value as SheetMetalPresetId,
-          materialPresetId: this.#smMaterialSelect.value as SheetMetalMaterialPresetId,
-          thicknessMm: Number(this.#smThicknessInput.value),
-          insideBendRadiusMm: Number(this.#smRadiusInput.value),
+          materialPresetId,
+          thicknessMm: this.#smThicknessMm,
+          insideBendRadiusMm: this.#smRadiusMm,
           bendAngleDeg: Number(this.#smAngleInput.value),
-          flangeLengthMm: Number(this.#smFlangeLenInput.value),
-        }),
+          flangeLengthMm: this.#smFlangeLenMm,
+          ...(kFactorOverride !== undefined ? { kFactorOverride } : {}),
+        });
+      },
       'studio-btn studio-btn-accent studio-input-grow',
     );
     this.#smClearBtn = createActionButton('Clear 3D', 'mach-sm-clear-btn', () => callbacks.onClearSheetMetal());
@@ -491,10 +621,15 @@ export class MachineryPanel {
         createEl(
           'div',
           { className: 'mach-param-grid' },
-          createEl('label', { className: 'mach-field-lbl', text: 'Thick (mm)' }, this.#smThicknessInput),
-          createEl('label', { className: 'mach-field-lbl', text: 'Inside R' }, this.#smRadiusInput),
+          this.#smThicknessLbl,
+          this.#smRadiusLbl,
           createEl('label', { className: 'mach-field-lbl', text: 'Angle (°)' }, this.#smAngleInput),
-          createEl('label', { className: 'mach-field-lbl', text: 'Flange L' }, this.#smFlangeLenInput),
+          this.#smFlangeLenLbl,
+        ),
+        createEl(
+          'div',
+          { className: 'studio-row' },
+          createEl('label', { className: 'mach-field-lbl', text: 'K-Factor Override' }, this.#smKFactorInput),
         ),
         createEl('div', { className: 'studio-row' }, this.#smBuildBtn, this.#smClearBtn),
         this.#smStatusEl,
@@ -510,7 +645,7 @@ export class MachineryPanel {
     );
     this.#sheetMetalPane.hidden = true;
 
-    // ===== TAB 3: HLR 2D DRAWING (M5.3) =====
+    // ===== TAB 3: HLR 2D DRAWING =====
     this.#hlrSourceSelect = createSelectField<HlrSourceKind>({
       testId: 'mach-hlr-source',
       ariaLabel: 'HLR Source Solid',
@@ -618,7 +753,7 @@ export class MachineryPanel {
       {
         className: 'studio-drawer mach-panel',
         testId: 'machinery-panel',
-        attrs: { 'aria-label': 'M5.2 and M5.3 Machinery Workbench Panel' },
+        attrs: { 'aria-label': 'Machinery Workbench Panel' },
       },
       header,
       this.#tabStrip.container,
@@ -626,6 +761,37 @@ export class MachineryPanel {
     );
     this.element.hidden = true;
     this.element.addEventListener('pointerdown', (e) => e.stopPropagation());
+  }
+
+  #getCalibratedProfileKFactor(materialPresetId: SheetMetalMaterialPresetId): number | null {
+    const entry = this.#calibratedAlloyKFactors?.[materialPresetId];
+    if (entry === undefined || entry.sourceTag !== 'owner-calibrated') return null;
+    return Number.isFinite(entry.kFactor) && entry.kFactor > 0.05 && entry.kFactor <= 0.95 ? entry.kFactor : null;
+  }
+
+  #applyDisplayUnit(nextUnit: DisplayUnit): void {
+    this.#displayUnit = nextUnit;
+    const s = unitSuffix(nextUnit);
+    const isMm = nextUnit === 'mm';
+    this.#clearanceLabelEl.textContent = `Clearance (${s})`;
+    this.#smThicknessLbl.firstChild!.textContent = `Thick (${s})`;
+    this.#smRadiusLbl.firstChild!.textContent = isMm ? 'Inside R' : `Inside R (${s})`;
+    this.#smFlangeLenLbl.firstChild!.textContent = isMm ? 'Flange L' : `Flange L (${s})`;
+
+    this.#clearanceInput.step = isMm ? '0.5' : 'any';
+    this.#smThicknessInput.step = isMm ? '0.5' : 'any';
+    this.#smRadiusInput.step = isMm ? '0.5' : 'any';
+    this.#smFlangeLenInput.step = isMm ? '5' : 'any';
+    this.#quickMateValueInput.step = isMm ? '1' : 'any';
+
+    if (Number.isFinite(this.#clearanceMm)) this.#clearanceInput.value = fmtUnitVal(this.#clearanceMm, nextUnit);
+    if (Number.isFinite(this.#smThicknessMm)) this.#smThicknessInput.value = fmtUnitVal(this.#smThicknessMm, nextUnit);
+    if (Number.isFinite(this.#smRadiusMm)) this.#smRadiusInput.value = fmtUnitVal(this.#smRadiusMm, nextUnit);
+    if (Number.isFinite(this.#smFlangeLenMm)) this.#smFlangeLenInput.value = fmtUnitVal(this.#smFlangeLenMm, nextUnit);
+    const kind = this.#quickMateKindSelect.value as QuickAddMateKind;
+    if ((kind === 'distance' || kind === 'limits') && Number.isFinite(this.#quickMateVal)) {
+      this.#quickMateValueInput.value = fmtUnitVal(this.#quickMateVal, nextUnit);
+    }
   }
 
   #collectHlrParams(): HlrPreviewRequestParams {
@@ -643,15 +809,27 @@ export class MachineryPanel {
     };
   }
 
-  #updateMaterialBadge(materialPresetId: SheetMetalMaterialPresetId): void {
-    const warn = getSheetMetalMaterialWarning(materialPresetId);
-    this.#smRefBadgeEl.hidden = warn === null;
-    this.#smRefBadgeEl.textContent = warn ?? '';
+  #updateMaterialBadge(): void {
+    const mat = this.#smMaterialSelect.value as SheetMetalMaterialPresetId;
+    const parsedOverride = parseKFactorOverrideInput(this.#smKFactorInput.value);
+    const explicitK = parsedOverride.ok ? parsedOverride.kFactor : undefined;
+    const profileK = this.#getCalibratedProfileKFactor(mat);
+    const warn = getSheetMetalMaterialWarning(mat, explicitK, profileK);
+    if (warn === null) {
+      this.#smRefBadgeEl.className = 'horo-ok-badge';
+      this.#smRefBadgeEl.textContent = TEST5_CALIBRATED_BADGE_TEXT;
+      this.#smRefBadgeEl.dataset['calibrated'] = 'true';
+    } else {
+      this.#smRefBadgeEl.className = 'studio-badge-warn';
+      this.#smRefBadgeEl.textContent = warn;
+      this.#smRefBadgeEl.dataset['calibrated'] = 'false';
+    }
+    this.#smRefBadgeEl.hidden = false;
   }
 
   #handleAddQuickMate(): void {
     const kind = this.#quickMateKindSelect.value as QuickAddMateKind;
-    const val = Number(this.#quickMateValueInput.value);
+    const val = this.#quickMateVal;
     const preset = this.#asmPresetSelect.value as AssemblyPresetId;
     const isGearbox = preset === 'gearbox-subassembly';
     const bodyA = isGearbox
@@ -678,7 +856,13 @@ export class MachineryPanel {
     this.#callbacks.onSolveMates(this.#localMates);
   }
 
-  render(st: MachineryRuntimeState): void {
+  render(st: MachineryRuntimeState, displayUnit?: DisplayUnit): void {
+    const nextUnit = displayUnit ?? st.displayUnit ?? 'mm';
+    if (nextUnit !== this.#displayUnit) {
+      this.#applyDisplayUnit(nextUnit);
+    }
+    this.#calibratedAlloyKFactors = st.calibratedAlloyKFactors;
+
     this.element.hidden = !st.open;
     if (!st.open) return;
 
@@ -686,6 +870,7 @@ export class MachineryPanel {
     this.#matesPane.hidden = st.activeTab !== 'mates-clash';
     this.#sheetMetalPane.hidden = st.activeTab !== 'sheet-metal';
     this.#hlrPane.hidden = st.activeTab !== 'hlr';
+    this.#updateMaterialBadge();
 
     if (st.error !== null) {
       this.#errorEl.hidden = false;
@@ -839,6 +1024,10 @@ export class MachineryPanel {
       this.#smStatusEl.dataset['state'] = 'valid';
       this.#smStatusEl.dataset['bendCount'] = String(sm.bendTable.length);
       this.#smStatusEl.dataset['areaMm2'] = sm.areaMm2.toFixed(1);
+      this.#smStatusEl.dataset['materialSource'] = sm.materialSource;
+      if (sm.bendTable[0] !== undefined) {
+        this.#smStatusEl.dataset['kFactor'] = String(sm.bendTable[0].kFactor);
+      }
       this.#smStatusEl.textContent =
         `${sm.partName} · Flat ${sm.totalFlatLengthXMm.toFixed(1)}×${sm.totalFlatWidthYMm.toFixed(1)} mm · ` +
         `Area ${sm.areaMm2.toFixed(0)} mm² · ${String(sm.bendTable.length)} bends · ${String(sm.holeCount)} holes`;
@@ -877,6 +1066,8 @@ export class MachineryPanel {
       delete this.#smStatusEl.dataset['state'];
       delete this.#smStatusEl.dataset['bendCount'];
       delete this.#smStatusEl.dataset['areaMm2'];
+      delete this.#smStatusEl.dataset['materialSource'];
+      delete this.#smStatusEl.dataset['kFactor'];
       this.#smStatusEl.textContent = 'Configure sheet parameters and build 3D solid + 1:1 flat pattern.';
       if (this.#lastSmSvgSig !== '') {
         this.#lastSmSvgSig = '';
