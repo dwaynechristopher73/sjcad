@@ -559,13 +559,14 @@ export function runPostProcessor(program: CamProgram, options: PostProcessOption
         }
         case 'rapid': {
           restoreG94();
+          const inNativeTwp = activeWp !== null && nativeTwp;
           let out = m.target;
-          let rOut = resolveMoveRotary(m, kin, curRot);
+          let rOut = inNativeTwp ? null : resolveMoveRotary(m, kin, curRot);
           if (activeWp !== null && !nativeTwp) {
             const wcs = wpToWcs(activeWp, m.target);
             rOut = rOut ?? activeWp.rotaryDeg;
             out = tcpcActive ? wcs : wcsToMachineXyz(wcs, rOut, kin);
-          } else if (rOut !== null && !tcpcActive && kin.topology !== '3-axis') out = wcsToMachineXyz(m.target, rOut, kin);
+          } else if (!inNativeTwp && rOut !== null && !tcpcActive && kin.topology !== '3-axis') out = wcsToMachineXyz(m.target, rOut, kin);
           const rp = rOut !== null && fRot(rOut).length > 0 ? ` ${fRot(rOut)}` : '';
           push(isHH ? `L X${fL(out[0])} Y${fL(out[1])} Z${fL(out[2])}${rp} R0 FMAX` : `G0 X${fL(out[0])} Y${fL(out[1])} Z${fL(out[2])}${rp}`);
           curPos = m.target;
@@ -573,20 +574,21 @@ export function runPostProcessor(program: CamProgram, options: PostProcessOption
           break;
         }
         case 'linear': {
+          const inNativeTwp = activeWp !== null && nativeTwp;
           let out = m.target;
-          let rOut = resolveMoveRotary(m, kin, curRot);
+          let rOut = inNativeTwp ? null : resolveMoveRotary(m, kin, curRot);
           if (activeWp !== null && !nativeTwp) {
             const wcs = wpToWcs(activeWp, m.target);
             rOut = rOut ?? activeWp.rotaryDeg;
             out = tcpcActive ? wcs : wcsToMachineXyz(wcs, rOut, kin);
-          } else if (rOut !== null && !tcpcActive && kin.topology !== '3-axis') out = wcsToMachineXyz(m.target, rOut, kin);
-          const maxRotD = Math.max(
+          } else if (!inNativeTwp && rOut !== null && !tcpcActive && kin.topology !== '3-axis') out = wcsToMachineXyz(m.target, rOut, kin);
+          const maxRotD = inNativeTwp ? 0 : Math.max(
             Math.abs((rOut?.aDeg ?? curRot.aDeg ?? 0) - (curRot.aDeg ?? 0)),
             Math.abs((rOut?.bDeg ?? curRot.bDeg ?? 0) - (curRot.bDeg ?? 0)),
             Math.abs((rOut?.cDeg ?? curRot.cDeg ?? 0) - (curRot.cDeg ?? 0)),
           );
           const dist3d = Math.hypot(m.target[0] - curPos[0], m.target[1] - curPos[1], m.target[2] - curPos[2]);
-          const needsG93 = !isHH && kin.supportsInverseTimeFeed && (feedMode === 'G93' || m.inverseTimeFeedPerMin !== undefined || (!tcpcActive && maxRotD > 1e-6 && kin.topology !== '3-axis'));
+          const needsG93 = !isHH && !inNativeTwp && kin.supportsInverseTimeFeed && (feedMode === 'G93' || m.inverseTimeFeedPerMin !== undefined || (!tcpcActive && maxRotD > 1e-6 && kin.topology !== '3-axis'));
           if (needsG93 && feedMode !== 'G93') { push('G93'); feedMode = 'G93'; }
           let fw = '';
           if (feedMode === 'G93') {

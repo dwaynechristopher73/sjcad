@@ -422,4 +422,65 @@ describe('M7.3 OR-08 Priority #1 Haas NGC, Priority #2 LinuxCNC/PathPilot & 7 CN
     expect(repG93.safetyChecks.hasBalancedTcpcAndWorkplaneCancel).toBe(true);
     expect(repG93.safetyChecks.hasSafeZFirstRetractBeforeToolChange).toBe(true);
   });
+
+  it('keeps local tilted-workplane moves in local coordinates without A/B/C or G93 even when IR moves carry toolAxis/rotary tags (Hamilton Brief H4 regression)', () => {
+    const mill = findStarterShopTool('endmill-flat-6mm')!;
+    const aRad = (30 * Math.PI) / 180;
+    const xAxis: Vec3 = [1, 0, 0];
+    const yAxis: Vec3 = [0, Math.cos(aRad), Math.sin(aRad)];
+    const zAxis: Vec3 = [0, -Math.sin(aRad), Math.cos(aRad)];
+    const kin: CamMachineKinematicsConfig = {
+      topology: '5-axis-ac-trunnion',
+      primaryAxis: 'A',
+      secondaryAxis: 'C',
+      primaryLimitsDeg: [-110, 110],
+      pivotToGaugeLengthMm: 150,
+      pivotOffsetMm: [0, 0, -150],
+      maxRapidMmPerMin: 12_000,
+      maxAxisStepDeg: 1.0,
+      supportsTcpc: false,
+      supportsTiltedWorkPlane: true,
+      supportsInverseTimeFeed: true,
+      supportsArcPlanes: true,
+      sourceTag: 'reference-default',
+    };
+    const moves: readonly ToolpathMove[] = [
+      { kind: 'wcs', gCodeOffset: 'G54' },
+      { kind: 'tool-change', toolNumber: mill.toolNumber, lengthOffsetRegister: mill.lengthOffsetRegister, diameterOffsetRegister: mill.diameterOffsetRegister, toolName: mill.name },
+      { kind: 'spindle', state: 'cw', rpm: 8000 },
+      { kind: 'coolant', mode: 'flood' },
+      { kind: 'workplane', mode: 'activate', originMm: [20, 15, -5], xAxis, yAxis, zAxis, rotaryDeg: { aDeg: -30, cDeg: 0 } },
+      { kind: 'rapid', target: [0, 0, 10], toolAxis: zAxis, aDeg: -30, cAxisDeg: 0 },
+      { kind: 'linear', target: [0, 0, -2], feedMmPerMin: 250, role: 'plunge', toolAxis: zAxis, aDeg: -30, cAxisDeg: 0 },
+      { kind: 'linear', target: [25, 0, -2], feedMmPerMin: 900, role: 'cut', toolAxis: [0, 0, 1], aDeg: -30, cAxisDeg: 0 },
+      { kind: 'arc-ccw', plane: 'XY', target: [30, 5, -2], centerOffset: [0, 5, 0], feedMmPerMin: 900, role: 'cut' },
+      { kind: 'rapid', target: [30, 5, 10], toolAxis: zAxis, aDeg: -30, cAxisDeg: 0 },
+      { kind: 'workplane', mode: 'cancel', originMm: [0, 0, 0], xAxis: [1, 0, 0], yAxis: [0, 1, 0], zAxis: [0, 0, 1] },
+    ];
+    const prog = assembleCamProgram('TWP_TAGGED', 'Tilted Workplane Tagged Moves', makeSetup(kin), [{
+      operationId: 'op-twp-tagged', name: '3+2 Tagged', strategy: '3plus2-positional', axisTier: '5-axis-simultaneous',
+      tool: mill, moves, ...computeToolpathMetrics(moves), maxEngagementAngleDeg: 30, diagnostics: [],
+    }]);
+
+    for (const dialect of ['haas-ngc', 'fanuc', 'siemens-sinumerik', 'heidenhain-tnc'] as const) {
+      const out = postProcessCamProgram(prog, { dialect, kinematics: kin });
+      const rep = backPlotAndVerifyPostOutput(prog, out, { dialect, kinematics: kin });
+      expect(rep.parseErrors, `${dialect} parseErrors`).toEqual([]);
+      expect(rep.passed, `${dialect} pass`).toBe(true);
+      expect(rep.maxTipErrorMm, `${dialect} tip err`).toBeLessThanOrEqual(1e-4);
+      expect(rep.maxAxisErrorDeg, `${dialect} axis err`).toBeLessThanOrEqual(1e-3);
+      expect(rep.maxArcRadiusErrorMm, `${dialect} arc err`).toBeLessThanOrEqual(1e-4);
+      expect(Object.values(rep.safetyChecks).every(Boolean), `${dialect} safety`).toBe(true);
+
+      // Extract motion lines strictly inside the TWP bracket and verify zero spurious A/B/C or G93
+      const lines = out.code.split('\n');
+      const startIdx = lines.findIndex((l) => /G68\.2|CYCLE800\(1|PLANE SPATIAL/.test(l));
+      const endIdx = lines.findIndex((l, i) => i > startIdx && /G69|CYCLE800\(\)|PLANE RESET/.test(l));
+      expect(startIdx).toBeGreaterThan(-1);
+      expect(endIdx).toBeGreaterThan(startIdx);
+      const inside = lines.slice(startIdx + 1, endIdx).join('\n');
+      expect(inside, `${dialect} no A/B/C inside TWP`).not.toMatch(/\b[ABC][+-]?\d/);
+      expect(inside, `${dialect} no G93 inside TWP`).not.toContain('G93');
+    }
+  });
 });

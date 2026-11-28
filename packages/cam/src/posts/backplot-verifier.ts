@@ -126,7 +126,7 @@ function extractExpected(program: CamProgram): ExpectedTarget[] {
           wpZ = norm3(m.zAxis);
         } else { wpO = null; wpM = null; wpZ = [0, 0, 1]; }
       } else if (m.kind === 'rapid' || m.kind === 'linear') {
-        out.push({ kind: m.kind, startWcsMm: toWcs(cur), tipWcsMm: toWcs(m.target), axisWcs: m.toolAxis !== undefined ? norm3(m.toolAxis) : wpZ });
+        out.push({ kind: m.kind, startWcsMm: toWcs(cur), tipWcsMm: toWcs(m.target), axisWcs: wpM !== null ? wpZ : m.toolAxis !== undefined ? norm3(m.toolAxis) : wpZ });
         cur = m.target;
       } else if (m.kind === 'arc-cw' || m.kind === 'arc-ccw') {
         const g = computeArcMoveGeometry(cur, m);
