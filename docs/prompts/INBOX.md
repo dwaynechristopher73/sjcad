@@ -3,7 +3,7 @@
 > **Rule (`.agents/rules/04-next-chat-prompt.md`):** Side-Track sessions (injected research, doc/ADR amendments, bug reports, or ad-hoc changes) **NEVER** edit `docs/prompts/NEXT-CHAT.md` and **NEVER** emit a competing `Next Chat Prompt`. Instead, they append a 1-line note under **Pending Injected Notes** below. Every Primary Session launched from `docs/prompts/NEXT-CHAT.md` reads this file at startup, absorbs relevant notes from `main`, and moves handled items to **Processed Injected Notes** at close-out.
 
 ## Pending Injected Notes
-*(None — all prior injected notes resolved/absorbed through Pre-Wave 8 Seam Prep PR #77 `f4fd9c9`.)*
+- `2026-11-28` | PR #82 (`92046ed` -> `db5a069`, `feat/wave-8-track-c`) | `[informational / absorb in next UI polish]` **Hamilton Non-Blocking Cosmetic Label Note (`@hamilton` #27):** `packages/app/src/ui/cam-panel.ts:38` displays `'2F Ball'` in the starter tool dropdown while `cad.worker.ts` / `STARTER_SHOP_TOOL_LIBRARY` `endmill-ball-6mm` uses `3` flutes (`3F`, geometry/feeds 100% consistent). Update label text `'2F Ball' -> '3F Ball'` in the next UI polish slice.
 
 ## Processed Injected Notes
 - `2026-11-27` | PR #73 (`a7a0c76` -> `d84c4bb`, `feat/wave-7-track-b`) | `[resolved in Pre-Wave 8 Seam Prep PR #77 3be2ed6 -> f4fd9c9]` **Hamilton Non-Blocking CAM Note (`@hamilton` #23):** Added eroded Clipper2 multi-region helical entries with strict Z-first `clearanceZMm` inter-lobe transitions in `packages/cam/src/toolpaths/milling-25d.ts`, raising blocking-island adaptive clearance from `36.4%` to `95.81%` bitmap / `95.95–96.28%` Z-Map (`44.00° <= 47.00°`, `0` gouges; adversarial 2-island 3-bay `96.19%` / `0` gouges; `wave-8-seam-prep.test.ts`).
