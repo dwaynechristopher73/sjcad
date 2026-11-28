@@ -48,6 +48,50 @@ export interface CamFixtureKeepOutBox {
   readonly boundsMm: BoundingBox;
 }
 
+/** Supported CNC/plotter machining axis tiers. */
+export type CamAxisTier =
+  | '2.5-axis'
+  | '3-axis'
+  | '4-axis-indexed'
+  | '5-axis-simultaneous';
+
+/** Supported multi-axis CNC rotary kinematics topologies (`M7.2`, `R11` §3.1). */
+export type CamMachineRotaryTopology =
+  | '3-axis'
+  | '4-axis-a'
+  | '4-axis-b'
+  | '4-axis-c'
+  | '5-axis-ac-trunnion'
+  | '5-axis-bc-trunnion'
+  | '5-axis-bc-head-table'
+  | '5-axis-ab-head-head';
+
+/** Canonical CNC rotary axis letter identifier. */
+export type CamRotaryAxisName = 'A' | 'B' | 'C';
+
+/** Controller-agnostic multi-axis machine kinematics specification (`M7.2`/`M7.3`). */
+export interface CamMachineKinematicsConfig {
+  readonly topology: CamMachineRotaryTopology;
+  readonly primaryAxis?: CamRotaryAxisName | undefined;
+  readonly secondaryAxis?: CamRotaryAxisName | undefined;
+  /** Inclusive travel limits `[minDeg, maxDeg]` for primary tilt/rotary axis (e.g. `[-110, 110]` on trunnion). */
+  readonly primaryLimitsDeg?: readonly [number, number] | undefined;
+  /** Inclusive travel limits `[minDeg, maxDeg]` for secondary rotary axis (undefined = continuous unwrapped). */
+  readonly secondaryLimitsDeg?: readonly [number, number] | undefined;
+  /** Distance from rotary pivot center to tool gauge line / tip in mm (used for non-TCPC pre-transform & FK). */
+  readonly pivotToGaugeLengthMm?: number | undefined;
+  /** Pivot center offset relative to setup WCS origin in mm (default `[0, 0, 0]`). */
+  readonly pivotOffsetMm?: Vec3 | undefined;
+  readonly maxRapidMmPerMin: number;
+  /** Max allowed rotary/tool-axis angular change per move in degrees (default `1.0`, `C-04`). */
+  readonly maxAxisStepDeg: number;
+  readonly supportsTcpc: boolean;
+  readonly supportsTiltedWorkPlane: boolean;
+  readonly supportsInverseTimeFeed: boolean;
+  readonly supportsArcPlanes: boolean;
+  readonly sourceTag: CamSourceTag;
+}
+
 /** Complete CAM setup contract pairing raw stock, WCS, safe planes, and fixture keep-outs. */
 export interface CamSetupSpec {
   readonly id: string;
@@ -58,9 +102,10 @@ export interface CamSetupSpec {
   readonly retractZMm: number;
   readonly keepOutBoxes?: readonly CamFixtureKeepOutBox[] | undefined;
   readonly machineEnvelope?: CamMachineEnvelopePreset | undefined;
+  readonly kinematics?: CamMachineKinematicsConfig | undefined;
 }
 
-/** Supported 2.5D, knife/laser, and 3-axis CAM operation strategy kinds (`M7.1`, `C-01`, `G-10`). */
+/** Supported 2.5D, knife/laser, 3-axis, and multi-axis CAM operation strategy kinds (`M7.1`/`M7.2`, `C-01`, `G-10`). */
 export type CamStrategyKind =
   | '2d-contour'
   | '2d-face'
@@ -80,7 +125,18 @@ export type CamStrategyKind =
   | '3d-waterline'
   | '3d-scallop'
   | '3d-pencil'
-  | '3d-rest';
+  | '3d-rest'
+  | '4-axis-indexed'
+  | '3plus2-positional'
+  | '5-axis-swarf'
+  | '5-axis-surface';
+
+/** Pre-solved rotary coordinates attached optionally to indexed/simultaneous IR moves. */
+export interface CamRotaryAnglesDeg {
+  readonly aDeg?: number | undefined;
+  readonly bDeg?: number | undefined;
+  readonly cDeg?: number | undefined;
+}
 
 /** Semantic motion role carried by linear toolpath moves. */
 export type LinearMoveRole =
@@ -103,6 +159,28 @@ export type ToolpathMove =
   | { readonly kind: 'comment'; readonly text: string }
   | { readonly kind: 'wcs'; readonly gCodeOffset: CamWcsOffset }
   | {
+      readonly kind: 'workplane';
+      readonly mode: 'activate' | 'cancel';
+      readonly originMm: Vec3;
+      readonly xAxis: Vec3;
+      readonly yAxis: Vec3;
+      readonly zAxis: Vec3;
+      /** Intrinsic Z-Y-Z Euler angles `[I, J, K]` in degrees for Fanuc/Haas `G68.2`. */
+      readonly eulerZYZDeg?: readonly [number, number, number] | undefined;
+      /** Spatial X-Y-Z angles `[SPA, SPB, SPC]` in degrees for Heidenhain `PLANE SPATIAL` / Siemens `CYCLE800`. */
+      readonly eulerXYZDeg?: readonly [number, number, number] | undefined;
+      readonly rotaryDeg?: CamRotaryAnglesDeg | undefined;
+    }
+  | {
+      readonly kind: 'rtcp';
+      readonly enabled: boolean;
+      readonly lengthOffsetRegister?: number | undefined;
+    }
+  | {
+      readonly kind: 'feed-mode';
+      readonly mode: 'units-per-min' | 'inverse-time';
+    }
+  | {
       readonly kind: 'tool-change';
       readonly toolNumber: number;
       readonly lengthOffsetRegister: number;
@@ -114,6 +192,10 @@ export type ToolpathMove =
   | {
       readonly kind: 'rapid';
       readonly target: Vec3;
+      /** Unit tool-axis vector `[i, j, k]` pointing from tool tip toward spindle nose (default `[0, 0, 1]`). */
+      readonly toolAxis?: Vec3 | undefined;
+      readonly aDeg?: number | undefined;
+      readonly bDeg?: number | undefined;
       readonly cAxisDeg?: number | undefined;
     }
   | {
@@ -121,7 +203,12 @@ export type ToolpathMove =
       readonly target: Vec3;
       readonly feedMmPerMin: number;
       readonly role: LinearMoveRole;
+      readonly toolAxis?: Vec3 | undefined;
+      readonly aDeg?: number | undefined;
+      readonly bDeg?: number | undefined;
       readonly cAxisDeg?: number | undefined;
+      /** Inverse-time feed rate (`1/min` = `feedMmPerMin / segmentLengthMm`) for `G93` moves. */
+      readonly inverseTimeFeedPerMin?: number | undefined;
     }
   | {
       readonly kind: 'arc-cw' | 'arc-ccw';
@@ -150,7 +237,7 @@ export interface CamOperationResult {
   readonly operationId: string;
   readonly name: string;
   readonly strategy: CamStrategyKind;
-  readonly axisTier: '2.5-axis' | '3-axis';
+  readonly axisTier: CamAxisTier;
   readonly tool: CamToolDefinition;
   readonly moves: readonly ToolpathMove[];
   readonly estimatedTimeSec: number;
@@ -160,6 +247,7 @@ export interface CamOperationResult {
   readonly linearMoveCount: number;
   readonly drillCycleCount: number;
   readonly maxEngagementAngleDeg: number;
+  readonly maxAxisStepDeg?: number | undefined;
   readonly cutterCompensation?: CutterCompensationMode | undefined;
   readonly diagnostics: readonly string[];
 }
@@ -466,6 +554,9 @@ export function computeToolpathMetrics(
       }
       case 'comment':
       case 'wcs':
+      case 'workplane':
+      case 'rtcp':
+      case 'feed-mode':
       case 'tool-change':
       case 'spindle':
       case 'coolant':

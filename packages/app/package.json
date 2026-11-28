@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@sjcad/assembly": "*",
+    "@sjcad/cam": "*",
     "@sjcad/horology": "*",
     "@sjcad/interchange": "*",
     "@sjcad/kernel": "*",
