@@ -37,6 +37,7 @@ import {
   generateKnifeCamOperation,
   generateKnifeCamProgram,
 } from '../src/toolpaths/knife-cam-adapter.js';
+import { createZMapSimulator } from '../src/sim/zmap-simulator.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const CAM_SRC_DIR = resolve(THIS_DIR, '../src');
@@ -353,6 +354,43 @@ describe('M7.1 2.5D Milling & Knife CAM Bridge', () => {
     const emittedAnalyticArcs = bossCutArcs.length + boreCutArcs.length + rrCutArcs.length;
     const preservedPct = (emittedAnalyticArcs / expectedAnalyticArcs) * 100;
     expect(preservedPct).toBe(100);
+
+    // Z-Map gouge check across all 3 C-03 contours proving lead-in/out arcs stay on air side (0 gouges!)
+    const bossSim = createZMapSimulator({
+      stockBoundsMm: { min: [-5, -10, -5], max: [65, 60, 0] },
+      requestedPitchMm: 0.25,
+    });
+    bossSim.simulateOperation(bossOp);
+    const bossGouge = bossSim.verifyGouges(
+      (x, y) => (Math.hypot(x - 30, y - 25) < 20 - 1e-4 ? 0 : -3),
+      0.015,
+    );
+    expect(bossGouge.gougeCount).toBe(0);
+
+    const boreSim = createZMapSimulator({
+      stockBoundsMm: { min: [0, 0, -6], max: [60, 50, 0] },
+      requestedPitchMm: 0.25,
+    });
+    boreSim.simulateOperation(boreOp);
+    const boreGouge = boreSim.verifyGouges(
+      (x, y) => (Math.hypot(x - 30, y - 25) > 12 + 1e-4 ? 0 : -5),
+      0.015,
+    );
+    expect(boreGouge.gougeCount).toBe(0);
+
+    const rrSim = createZMapSimulator({
+      stockBoundsMm: { min: [-10, -10, -5], max: [70, 50, 0] },
+      requestedPitchMm: 0.25,
+    });
+    rrSim.simulateOperation(roundedOp);
+    const rrGouge = rrSim.verifyGouges((x, y) => {
+      // Signed distance to 60x40 rounded rectangle (R=8)
+      const qx = Math.abs(x - 30) - (30 - 8);
+      const qy = Math.abs(y - 20) - (20 - 8);
+      const sd = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 8;
+      return sd < -1e-4 ? 0 : -4;
+    }, 0.015);
+    expect(rrGouge.gougeCount).toBe(0);
   });
 
   it('generates multi-island 2.5D pocket via Clipper2PolygonKernel with zero island intrusion', () => {
@@ -441,6 +479,33 @@ describe('M7.1 2.5D Milling & Knife CAM Bridge', () => {
     });
     expect(ssAdaptive.engagementOvershootDeg).toBeLessThanOrEqual(1.5);
     expect(ssAdaptive.maxEngagementAngleDeg).toBeLessThanOrEqual(36 + 2.0);
+
+    // Test 3: Adaptive pocket WITH central island (50x36 mm pocket, 10x12 mm island) -> 0 Z-Map gouges + C-06 PASS
+    const islandPoly = makeRectPoly(20, 12, 30, 24, false);
+    const islandAdaptive = generate2DAdaptiveToolpath({
+      operationId: 'adaptive-island-45',
+      tool,
+      outerBoundary: pocketPoly,
+      islands: [islandPoly],
+      topZMm: 0,
+      bottomZMm: -5,
+      stepdownMm: 5,
+      targetEngagementDeg: 45,
+      clearanceZMm: 15,
+      retractZMm: 5,
+    });
+    expect(islandAdaptive.maxEngagementAngleDeg).toBeLessThanOrEqual(45 + 2.0);
+    const islandSim = createZMapSimulator({
+      stockBoundsMm: { min: [-2, -2, -6], max: [52, 38, 0] },
+      requestedPitchMm: 0.25,
+    });
+    islandSim.simulateOperation(islandAdaptive);
+    const islandGouge = islandSim.verifyGouges((x, y) => {
+      const inOuter = x >= -1e-4 && x <= 50 + 1e-4 && y >= -1e-4 && y <= 36 + 1e-4;
+      const inIsl = x > 20 + 1e-4 && x < 30 - 1e-4 && y > 12 + 1e-4 && y < 24 - 1e-4;
+      return inOuter && !inIsl ? -5 : 0;
+    }, 0.015);
+    expect(islandGouge.gougeCount).toBe(0);
 
     // Analytic formula cross-check
     expect(computeAnalyticEngagementDeg(3 * (1 - Math.cos(Math.PI / 4)), 3)).toBeCloseTo(45, 9);

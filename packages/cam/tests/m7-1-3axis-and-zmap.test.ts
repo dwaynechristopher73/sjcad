@@ -215,30 +215,124 @@ describe('M7.1 Hybrid 3-Axis Drop-Cutter, Z-Map Simulator & C-01/C-02/C-05/C-09 
     });
     expect(bsplineModel.freeformFaceCount).toBe(1);
 
-    // Verify ball endmill contact distance to exact OCCT B-Rep surface == R within <= 1e-4 mm (<< 1e-3 mm C-02!)
-    let maxFreeformErr = 0;
+    // Verify ALL 3 cutters (ball6, flat6, bull6) against exact OCCT B-Rep surface within <= 1e-4 mm (<< 1e-3 mm C-02!)
+    let maxFreeformBallErr = 0;
+    let maxFreeformFlatErr = 0;
+    let maxFreeformBullErr = 0;
     const ballR = ball6.diameterMm * 0.5;
-    for (const [x, y] of [
+    const probePoints: readonly (readonly [number, number])[] = [
       [0, 0],
       [4, 2],
       [-5, 3],
       [6, -4],
       [-3, -6],
-    ] as const) {
-      const sample = bsplineModel.dropCutterAt(x, y, ball6, 0, true);
-      expect(sample.hit).toBe(true);
-      const center: Vec3 = [x, y, sample.tipZMm + ballR];
+    ];
+
+    // Exact vertical B-Rep surface height helper on face 0 for independent ground-truth disk optimization
+    const exactBRepZAt = (qx: number, qy: number, refineSteps = 2): number => {
+      let z = 8 - 0.015 * (qx * qx + qy * qy);
+      for (let k = 0; k < refineSteps; k += 1) {
+        const p = kernel.projectPointOnFace(bsplineId, [qx, qy, z], 0);
+        const uv = kernel.getFaceUvFromPoint(bsplineId, p, 0);
+        const n = kernel.getFaceSurfaceNormal(bsplineId, uv[0], uv[1], 0);
+        const len = Math.hypot(n[0], n[1], n[2]);
+        let nx = n[0] / len;
+        let ny = n[1] / len;
+        let nz = n[2] / len;
+        if (nz < 0) {
+          nx = -nx;
+          ny = -ny;
+          nz = -nz;
+        }
+        z = p[2] - (nx * (qx - p[0]) + ny * (qy - p[1])) / nz;
+      }
+      return z;
+    };
+
+    const referenceCutterTipZ = (cx: number, cy: number, tool: CamToolDefinition): number => {
+      const r = tool.diameterMm * 0.5;
+      const r2 = tool.kind === 'bull-nose' ? tool.cornerRadiusMm : 0;
+      const r1 = r - r2;
+      let best = exactBRepZAt(cx, cy, 2);
+      // Fast coarse polar grid (6x24 = 144 samples, 1-step projection) + exact 2-step local refinement
+      const radialSteps = 6;
+      const angSteps = 24;
+      let bestR = 0;
+      let bestAng = 0;
+      for (let ir = 1; ir <= radialSteps; ir += 1) {
+        const rad = (r * ir) / radialSteps;
+        const offZ =
+          r2 > 0 && rad > r1
+            ? r2 - Math.sqrt(Math.max(0, r2 * r2 - (rad - r1) * (rad - r1)))
+            : 0;
+        for (let ia = 0; ia < angSteps; ia += 1) {
+          const ang = (2 * Math.PI * ia) / angSteps;
+          const val = exactBRepZAt(cx + rad * Math.cos(ang), cy + rad * Math.sin(ang), 1) - offZ;
+          if (val > best) {
+            best = val;
+            bestR = rad;
+            bestAng = ang;
+          }
+        }
+      }
+      // Fine local search around winning polar point with exact 2-step vertical projection
+      let dr = r / radialSteps;
+      let da = (2 * Math.PI) / angSteps;
+      for (let iter = 0; iter < 8; iter += 1) {
+        for (const sr of [-1, 0, 1]) {
+          const rad = Math.max(0, Math.min(r, bestR + sr * dr));
+          const offZ =
+            r2 > 0 && rad > r1
+              ? r2 - Math.sqrt(Math.max(0, r2 * r2 - (rad - r1) * (rad - r1)))
+              : 0;
+          for (const sa of [-1, 0, 1]) {
+            const ang = bestAng + sa * da;
+            const val = exactBRepZAt(cx + rad * Math.cos(ang), cy + rad * Math.sin(ang), 2) - offZ;
+            if (val > best) {
+              best = val;
+              bestR = rad;
+              bestAng = ang;
+            }
+          }
+        }
+        dr *= 0.5;
+        da *= 0.5;
+      }
+      return best;
+    };
+
+    for (const [x, y] of probePoints) {
+      // Ball endmill exact distance check
+      const ballSample = bsplineModel.dropCutterAt(x, y, ball6, 0, true);
+      expect(ballSample.hit).toBe(true);
+      const center: Vec3 = [x, y, ballSample.tipZMm + ballR];
       const closest = kernel.projectPointOnFace(bsplineId, center, 0);
       const actualDist = Math.hypot(
         center[0] - closest[0],
         center[1] - closest[1],
         center[2] - closest[2],
       );
-      const err = Math.abs(actualDist - ballR);
-      if (err > maxFreeformErr) maxFreeformErr = err;
+      maxFreeformBallErr = Math.max(maxFreeformBallErr, Math.abs(actualDist - ballR));
+
+      // Flat endmill exact B-Rep footprint check
+      const flatSample = bsplineModel.dropCutterAt(x, y, flat6, 0, true);
+      expect(flatSample.hit).toBe(true);
+      const flatRef = referenceCutterTipZ(x, y, flat6);
+      maxFreeformFlatErr = Math.max(maxFreeformFlatErr, Math.abs(flatSample.tipZMm - flatRef));
+
+      // Bull-nose endmill exact B-Rep footprint check
+      const bullSample = bsplineModel.dropCutterAt(x, y, bull6, 0, true);
+      expect(bullSample.hit).toBe(true);
+      const bullRef = referenceCutterTipZ(x, y, bull6);
+      maxFreeformBullErr = Math.max(maxFreeformBullErr, Math.abs(bullSample.tipZMm - bullRef));
     }
-    expect(maxFreeformErr).toBeLessThanOrEqual(1e-4);
-    expect(Math.max(maxSphereErr, maxTorusErr, maxFreeformErr)).toBeLessThanOrEqual(1e-3);
+
+    expect(maxFreeformBallErr).toBeLessThanOrEqual(1e-4);
+    expect(maxFreeformFlatErr).toBeLessThanOrEqual(1e-4);
+    expect(maxFreeformBullErr).toBeLessThanOrEqual(1e-4);
+    expect(
+      Math.max(maxSphereErr, maxTorusErr, maxFreeformBallErr, maxFreeformFlatErr, maxFreeformBullErr),
+    ).toBeLessThanOrEqual(1e-3);
   }, 30_000);
 
   it('exercises all five 3-axis strategies: parallel, waterline, constant-scallop, G-10 pencil, and G-10 rest', () => {

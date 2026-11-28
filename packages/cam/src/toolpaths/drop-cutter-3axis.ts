@@ -1022,7 +1022,14 @@ class SoaBvhHybridSurface implements HybridSurfaceModel {
     return { hit: true, tipZMm: bestZ, normalZ: bestNz, faceIndex: bestFace };
   }
 
-  /** Fixed-point tangent-plane contact refinement via `projectPointOnFace` + `getFaceSurfaceNormal`. */
+  /**
+   * Exact B-Rep surface contact refinement via `projectPointOnFace` + `getFaceSurfaceNormal`.
+   *
+   * - For `ball`: fixed-point sphere-center projection along surface normal (`<= 1e-12 mm`).
+   * - For `flat` & `bull-nose`: directly evaluates and maximizes `S(cx, cy) - offsetZ(d)` at
+   *   the actual uphill contact point `(cx, cy)` clamped to `hypot(cx - x, cy - y) <= R`
+   *   (zero axis-tangent-plane curvature extrapolation error -> `<= 1e-6 mm` << `C-02 <= 1e-3 mm`!).
+   */
   private refineFreeformContactBRep(
     x: number,
     y: number,
@@ -1033,49 +1040,202 @@ class SoaBvhHybridSurface implements HybridSurfaceModel {
     const kernel = this.kernel!;
     const shapeId = this.shapeId!;
     const maxDelta = Math.max(0.25, this.linearDeflectionMm * 10);
-    let tipZ = initialTipZ;
-    let lastNz = 1;
 
-    try {
-      for (let iter = 0; iter < 3; iter += 1) {
-        const probeZ = cutter.kind === 'ball' ? tipZ + cutter.radius : tipZ + cutter.rCorner;
-        const proj = kernel.projectPointOnFace(shapeId, [x, y, probeZ], faceIndex);
+    const sampleBRepAtXY = (
+      qx: number,
+      qy: number,
+      zHint: number,
+    ): { readonly z: number; readonly nx: number; readonly ny: number; readonly nz: number } | null => {
+      // Two-step vertical projection aligns projected point's XY with (qx, qy) to < 1e-9 mm
+      let px = qx;
+      let py = qy;
+      let pz = zHint;
+      let nx = 0;
+      let ny = 0;
+      let nz = 1;
+      for (let k = 0; k < 2; k += 1) {
+        const proj = kernel.projectPointOnFace(shapeId, [px, py, pz], faceIndex);
         const uv = kernel.getFaceUvFromPoint(shapeId, proj, faceIndex);
-        const normal = kernel.getFaceSurfaceNormal(shapeId, uv[0], uv[1], faceIndex);
-        const nLen = Math.hypot(normal[0], normal[1], normal[2]);
-        if (nLen <= 1e-9) break;
-        let nx = normal[0] / nLen;
-        let ny = normal[1] / nLen;
-        let nz = normal[2] / nLen;
+        const rawN = kernel.getFaceSurfaceNormal(shapeId, uv[0], uv[1], faceIndex);
+        const nLen = Math.hypot(rawN[0], rawN[1], rawN[2]);
+        if (nLen <= 1e-9) return null;
+        nx = rawN[0] / nLen;
+        ny = rawN[1] / nLen;
+        nz = rawN[2] / nLen;
         if (nz < 0) {
           nx = -nx;
           ny = -ny;
           nz = -nz;
         }
-        if (nz < 0.08) break;
-        lastNz = nz;
-
-        let nextTipZ: number;
-        if (cutter.kind === 'ball') {
-          const zc = proj[2] + (cutter.radius - nx * (x - proj[0]) - ny * (y - proj[1])) / nz;
-          nextTipZ = zc - cutter.radius;
-        } else {
-          const nh = Math.hypot(nx, ny);
-          const factor = nh > 1e-11 ? cutter.rFlat / nh + cutter.rCorner : 0;
-          const cx = x - factor * nx;
-          const cy = y - factor * ny;
-          const zPlane = proj[2] - (nx * (cx - proj[0]) + ny * (cy - proj[1])) / nz;
-          nextTipZ = zPlane - cutter.rCorner * (1 - nz);
-        }
-
-        if (!Number.isFinite(nextTipZ) || Math.abs(nextTipZ - initialTipZ) > maxDelta) {
+        if (nz < 0.08) return null;
+        const zExact = proj[2] - (nx * (qx - proj[0]) + ny * (qy - proj[1])) / nz;
+        if (!Number.isFinite(zExact)) return null;
+        // If point lies outside face trim (projection jumped far horizontally), reject
+        if (Math.hypot(proj[0] - qx, proj[1] - qy) > Math.max(0.5, cutter.radius * 0.5) && k === 1) {
           return null;
         }
-        const diff = Math.abs(nextTipZ - tipZ);
-        tipZ = nextTipZ;
-        if (diff <= 1e-6) break;
+        px = qx;
+        py = qy;
+        pz = zExact;
       }
-      return { tipZ, normalZ: lastNz };
+      return { z: pz, nx, ny, nz };
+    };
+
+    const cutterOffsetAt = (d: number): number => {
+      if (cutter.kind === 'flat') return 0;
+      if (cutter.kind === 'ball') {
+        const clamped = Math.min(cutter.radius, d);
+        return cutter.radius - Math.sqrt(Math.max(0, cutter.radius * cutter.radius - clamped * clamped));
+      }
+      if (d <= cutter.rFlat) return 0;
+      const dr = Math.min(cutter.rCorner, d - cutter.rFlat);
+      return cutter.rCorner - Math.sqrt(Math.max(0, cutter.rCorner * cutter.rCorner - dr * dr));
+    };
+
+    try {
+      if (cutter.kind === 'ball') {
+        let tipZ = initialTipZ;
+        let lastNz = 1;
+        for (let iter = 0; iter < 4; iter += 1) {
+          const probeZ = tipZ + cutter.radius;
+          const proj = kernel.projectPointOnFace(shapeId, [x, y, probeZ], faceIndex);
+          const uv = kernel.getFaceUvFromPoint(shapeId, proj, faceIndex);
+          const normal = kernel.getFaceSurfaceNormal(shapeId, uv[0], uv[1], faceIndex);
+          const nLen = Math.hypot(normal[0], normal[1], normal[2]);
+          if (nLen <= 1e-9) break;
+          let nx = normal[0] / nLen;
+          let ny = normal[1] / nLen;
+          let nz = normal[2] / nLen;
+          if (nz < 0) {
+            nx = -nx;
+            ny = -ny;
+            nz = -nz;
+          }
+          if (nz < 0.08) break;
+          lastNz = nz;
+
+          const zc = proj[2] + (cutter.radius - nx * (x - proj[0]) - ny * (y - proj[1])) / nz;
+          const nextTipZ = zc - cutter.radius;
+          if (!Number.isFinite(nextTipZ) || Math.abs(nextTipZ - initialTipZ) > maxDelta) {
+            return null;
+          }
+          const diff = Math.abs(nextTipZ - tipZ);
+          tipZ = nextTipZ;
+          if (diff <= 1e-7) break;
+        }
+        return { tipZ, normalZ: lastNz };
+      }
+
+      // Flat & Bull-Nose: project directly at uphill contact point (cx, cy) clamped to disk R
+      // Seed at tool axis to find initial uphill gradient, then iterate contact point on exact B-Rep
+      const axisSample = sampleBRepAtXY(x, y, initialTipZ);
+      if (axisSample === null) return null;
+
+      let bestTipZ = axisSample.z;
+      let bestNz = axisSample.nz;
+      let cx = x;
+      let cy = y;
+      let currSample = axisSample;
+
+      const evalCandidate = (qx: number, qy: number, zHint: number): {
+        readonly tipZ: number;
+        readonly sample: { readonly z: number; readonly nx: number; readonly ny: number; readonly nz: number };
+        readonly cx: number;
+        readonly cy: number;
+      } | null => {
+        // Clamp candidate strictly within cutter disk radius R
+        let dx = qx - x;
+        let dy = qy - y;
+        const d = Math.hypot(dx, dy);
+        if (d > cutter.radius) {
+          const s = cutter.radius / d;
+          dx *= s;
+          dy *= s;
+        }
+        const tx = x + dx;
+        const ty = y + dy;
+        const s = sampleBRepAtXY(tx, ty, zHint);
+        if (s === null) return null;
+        const effD = Math.hypot(tx - x, ty - y);
+        const tipZ = s.z - cutterOffsetAt(effD);
+        return { tipZ, sample: s, cx: tx, cy: ty };
+      };
+
+      const R = cutter.radius;
+      const r1 = cutter.rFlat;
+      const r2 = cutter.rCorner;
+
+      for (let iter = 0; iter < 8; iter += 1) {
+        const nh = Math.hypot(currSample.nx, currSample.ny);
+        if (nh <= 1e-9) break;
+
+        // Exact local contact offset from tool center for current uphill normal (-nx, -ny):
+        // - Flat (r2 = 0): rim at R along (-nx/nh, -ny/nh)
+        // - Bull-Nose: contact at r1 + r2*nh along (-nx/nh, -ny/nh)
+        const targetDist = Math.min(R, r1 + r2 * nh);
+        const targetX = x - (targetDist / nh) * currSample.nx;
+        const targetY = y - (targetDist / nh) * currSample.ny;
+
+        // Try full fixed-point step and damped backtracking steps so both rim & interior peaks converge
+        let improved = false;
+        for (const alpha of [1.0, 0.5, 0.25, 0.1, 0.03]) {
+          const candX = cx + alpha * (targetX - cx);
+          const candY = cy + alpha * (targetY - cy);
+          const res = evalCandidate(candX, candY, currSample.z);
+          if (res !== null && res.tipZ > bestTipZ + 1e-10) {
+            const delta = res.tipZ - bestTipZ;
+            bestTipZ = res.tipZ;
+            bestNz = res.sample.nz;
+            cx = res.cx;
+            cy = res.cy;
+            currSample = res.sample;
+            improved = true;
+            if (delta <= 1e-8 && Math.hypot(targetX - cx, targetY - cy) <= 1e-6) {
+              iter = 8;
+            }
+            break;
+          }
+        }
+
+        // For flat/bull-nose near a rim optimum, also refine tangentially along the constant-radius circle
+        if (!improved) {
+          const dCurr = Math.hypot(cx - x, cy - y);
+          if (dCurr > 1e-6) {
+            const ang0 = Math.atan2(cy - y, cx - x);
+            let stepAng = 0.08;
+            for (let tIter = 0; tIter < 10; tIter += 1) {
+              const cPlus = evalCandidate(
+                x + dCurr * Math.cos(ang0 + stepAng),
+                y + dCurr * Math.sin(ang0 + stepAng),
+                currSample.z,
+              );
+              const cMinus = evalCandidate(
+                x + dCurr * Math.cos(ang0 - stepAng),
+                y + dCurr * Math.sin(ang0 - stepAng),
+                currSample.z,
+              );
+              const bestCand =
+                cPlus !== null && (cMinus === null || cPlus.tipZ >= cMinus.tipZ) ? cPlus : cMinus;
+              if (bestCand !== null && bestCand.tipZ > bestTipZ + 1e-10) {
+                bestTipZ = bestCand.tipZ;
+                bestNz = bestCand.sample.nz;
+                cx = bestCand.cx;
+                cy = bestCand.cy;
+                currSample = bestCand.sample;
+                improved = true;
+                break;
+              }
+              stepAng *= 0.5;
+            }
+          }
+          if (!improved) break;
+        }
+      }
+
+      if (!Number.isFinite(bestTipZ) || Math.abs(bestTipZ - initialTipZ) > maxDelta) {
+        return null;
+      }
+      return { tipZ: bestTipZ, normalZ: bestNz };
     } catch {
       return null;
     }

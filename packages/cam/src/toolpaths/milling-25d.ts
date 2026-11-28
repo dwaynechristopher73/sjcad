@@ -622,8 +622,10 @@ export function generate2DContourToolpath(options: Contour2DOperationOptions): C
         ? [-Math.sin(firstSeg.startAngle), Math.cos(firstSeg.startAngle)]
         : [Math.sin(firstSeg.startAngle), -Math.cos(firstSeg.startAngle)];
     }
-    // Lead-in center lies on the air side of the contour (left of CW outside, right of CCW inside)
-    const airNormalSign = side === 'outside' ? (wantCw ? -1 : 1) : wantCw ? 1 : -1;
+    // Lead-in center lies on the air side of the contour:
+    // left normal [-ty, tx] is +1 -> left of CW outside (+1), right of CCW outside (-1),
+    // left of CCW inside (+1), right of CW inside (-1).
+    const airNormalSign = side === 'outside' ? (wantCw ? 1 : -1) : wantCw ? -1 : 1;
     const airNormal: Vec2 = [-initTan[1] * airNormalSign, initTan[0] * airNormalSign];
 
     for (let zIdx = 0; zIdx < zLevels.length; zIdx += 1) {
@@ -1602,6 +1604,38 @@ export function generate2DAdaptiveToolpath(
         return peak;
       };
 
+      const isSegmentInsideSafe = (a: Vec2, b: Vec2): boolean => {
+        const len = dist2(a, b);
+        const steps = Math.max(2, Math.ceil(len / 0.35));
+        for (let s = 0; s <= steps; s += 1) {
+          const t = s / steps;
+          if (!isInsideSafe([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])) {
+            return false;
+          }
+        }
+        return true;
+      };
+
+      const splitIntoSafeSubRuns = (rawPts: readonly Vec2[]): Vec2[][] => {
+        const runs: Vec2[][] = [];
+        let active: Vec2[] = [];
+        for (const pt of rawPts) {
+          if (isInsideSafe(pt)) {
+            if (active.length > 0 && !isSegmentInsideSafe(active[active.length - 1]!, pt)) {
+              if (active.length >= 2) runs.push(active);
+              active = [pt];
+            } else {
+              active.push(pt);
+            }
+          } else {
+            if (active.length >= 2) runs.push(active);
+            active = [];
+          }
+        }
+        if (active.length >= 2) runs.push(active);
+        return runs;
+      };
+
       const emitTrochoidalPeelSlice = (pts: readonly Vec2[], airBackoff: Vec2): void => {
         if (pts.length < 2) return;
         let cutting = false;
@@ -1630,10 +1664,16 @@ export function generate2DAdaptiveToolpath(
             let targetIdx = i;
             let accum = d;
             while (targetIdx + 1 < pts.length && accum < leadAhead) {
-              accum += dist2(pts[targetIdx]!, pts[targetIdx + 1]!);
+              const candidatePt = pts[targetIdx + 1]!;
+              if (!isSegmentInsideSafe(pAir, candidatePt)) break;
+              accum += dist2(pts[targetIdx]!, candidatePt);
               targetIdx += 1;
             }
             const targetPt = pts[targetIdx]!;
+
+            if (!isSegmentInsideSafe(pAir, targetPt)) {
+              continue;
+            }
 
             const entryEng = segmentMaxEngagementDeg(pAir, targetPt);
             if (entryEng > maxAllowedEng) {
@@ -1641,24 +1681,42 @@ export function generate2DAdaptiveToolpath(
             }
 
             if (dist2(currentXY, pAir) > 0.05) {
-              moves.push({
-                kind: 'linear',
-                target: [currentXY[0], currentXY[1], z + microLiftMm],
-                feedMmPerMin: feedRate * 2,
-                role: 'trochoid-return',
-              });
-              moves.push({
-                kind: 'linear',
-                target: [pAir[0], pAir[1], z + microLiftMm],
-                feedMmPerMin: feedRate * 2,
-                role: 'trochoid-return',
-              });
-              moves.push({
-                kind: 'linear',
-                target: [pAir[0], pAir[1], z],
-                feedMmPerMin: feedRate,
-                role: 'lead-in',
-              });
+              // Retract above stock if reposition chord crosses an island or unsafe pocket peninsula
+              if (isSegmentInsideSafe(currentXY, pAir)) {
+                moves.push({
+                  kind: 'linear',
+                  target: [currentXY[0], currentXY[1], z + microLiftMm],
+                  feedMmPerMin: feedRate * 2,
+                  role: 'trochoid-return',
+                });
+                moves.push({
+                  kind: 'linear',
+                  target: [pAir[0], pAir[1], z + microLiftMm],
+                  feedMmPerMin: feedRate * 2,
+                  role: 'trochoid-return',
+                });
+                moves.push({
+                  kind: 'linear',
+                  target: [pAir[0], pAir[1], z],
+                  feedMmPerMin: feedRate,
+                  role: 'lead-in',
+                });
+              } else {
+                moves.push({
+                  kind: 'rapid',
+                  target: [currentXY[0], currentXY[1], options.retractZMm],
+                });
+                moves.push({
+                  kind: 'rapid',
+                  target: [pAir[0], pAir[1], options.retractZMm],
+                });
+                moves.push({
+                  kind: 'linear',
+                  target: [pAir[0], pAir[1], z],
+                  feedMmPerMin: plungeFeed,
+                  role: 'lead-in',
+                });
+              }
               trochoidReturnCount += 1;
               currentXY = pAir;
             }
@@ -1673,6 +1731,11 @@ export function generate2DAdaptiveToolpath(
             currentXY = targetPt;
             i = targetIdx;
             cutting = true;
+            continue;
+          }
+
+          if (!isSegmentInsideSafe(currentXY, p1)) {
+            cutting = false;
             continue;
           }
 
@@ -1697,46 +1760,46 @@ export function generate2DAdaptiveToolpath(
         }
       };
 
+      const emitSafeRuns = (rawPts: readonly Vec2[], backoff: Vec2): void => {
+        const runs = splitIntoSafeSubRuns(rawPts);
+        for (const run of runs) {
+          emitTrochoidalPeelSlice(run, backoff);
+          emitTrochoidalPeelSlice([...run].reverse(), backoff);
+        }
+      };
+
       // Phase 3a: Peel +Y and -Y across center band so full Y-height is open at entry X
       for (const y of yRowsUp) {
-        const pts: Vec2[] = [];
+        const rawPts: Vec2[] = [];
         for (let x = centerBandStart; x <= centerBandEnd + 1e-6; x += sampleStep) {
-          const pt: Vec2 = [Math.min(centerBandEnd, x), y];
-          if (isInsideSafe(pt)) pts.push(pt);
+          rawPts.push([Math.min(centerBandEnd, x), y]);
         }
-        emitTrochoidalPeelSlice(pts, [0, -1]);
-        // Reverse pass clears the entry ramp corner cleanly
-        emitTrochoidalPeelSlice([...pts].reverse(), [0, -1]);
+        emitSafeRuns(rawPts, [0, -1]);
       }
       for (const y of yRowsDown) {
-        const pts: Vec2[] = [];
+        const rawPts: Vec2[] = [];
         for (let x = centerBandEnd; x >= centerBandStart - 1e-6; x -= sampleStep) {
-          const pt: Vec2 = [Math.max(centerBandStart, x), y];
-          if (isInsideSafe(pt)) pts.push(pt);
+          rawPts.push([Math.max(centerBandStart, x), y]);
         }
-        emitTrochoidalPeelSlice(pts, [0, 1]);
-        emitTrochoidalPeelSlice([...pts].reverse(), [0, 1]);
+        emitSafeRuns(rawPts, [0, 1]);
       }
 
       // Phase 3b: Peel +X and -X columns marching monotonically outward from cleared core
-      // Alternating reverse pass cleans each tangent lead-in corner at <= targetEngagementDeg
+      // Each column is split into contiguous island-free sub-runs so zero moves cross any island
       for (const x of xCols) {
         const isRight = x >= entryCenter[0];
         const backoff: Vec2 = isRight ? [-1, 0] : [1, 0];
-        const pts: Vec2[] = [];
+        const rawPts: Vec2[] = [];
         if (isRight) {
           for (let y = yMin; y <= yMax + 1e-6; y += sampleStep) {
-            const pt: Vec2 = [x, Math.min(yMax, y)];
-            if (isInsideSafe(pt)) pts.push(pt);
+            rawPts.push([x, Math.min(yMax, y)]);
           }
         } else {
           for (let y = yMax; y >= yMin - 1e-6; y -= sampleStep) {
-            const pt: Vec2 = [x, Math.max(yMin, y)];
-            if (isInsideSafe(pt)) pts.push(pt);
+            rawPts.push([x, Math.max(yMin, y)]);
           }
         }
-        emitTrochoidalPeelSlice(pts, backoff);
-        emitTrochoidalPeelSlice([...pts].reverse(), backoff);
+        emitSafeRuns(rawPts, backoff);
       }
 
       // Phase 3c: Bounded-engagement perimeter cleanup pass along safeBoundary
@@ -1754,7 +1817,9 @@ export function generate2DAdaptiveToolpath(
             }
           }
           if (dense.length > 0) dense.push(dense[0]!);
-          emitTrochoidalPeelSlice(dense, [0, 0]);
+          for (const run of splitIntoSafeSubRuns(dense)) {
+            emitTrochoidalPeelSlice(run, [0, 0]);
+          }
         }
       }
     }
