@@ -88,3 +88,9 @@ export * from './toolpaths/milling-25d.js';
 export * from './toolpaths/knife-cam-adapter.js';
 export * from './toolpaths/drop-cutter-3axis.js';
 export * from './sim/zmap-simulator.js';
+export * from './kinematics/multiaxis-kinematics.js';
+export * from './multiaxis/multiaxis-toolpaths.js';
+export * from './sim/tridexel-collision.js';
+export * from './posts/index.js';
+// NOTE (ADR 018): `./benchmarks/multiaxis-benchmarks.js` is intentionally omitted from the
+// runtime barrel so `cad.worker.ts` can never transitively bundle clean-room benchmark fixtures.
