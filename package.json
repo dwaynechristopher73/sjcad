@@ -1,6 +1,6 @@
 {
   "name": "sjcad",
-  "version": "0.0.1",
+  "version": "1.0.0-rc.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -24,6 +24,7 @@
     "build": "npm run build --workspace=@sjcad/app",
     "check:bundle": "node scripts/check-bundle-size.mjs",
     "dev": "npm run dev --workspace=@sjcad/app",
+    "start": "node scripts/serve-dist.mjs",
     "bench": "node packages/kernel/scripts/run-benchmarks.mjs",
     "bench:browser": "node packages/app/perf/run-browser-perf.ts",
     "bench:fetch-corpora": "node packages/kernel/scripts/fetch-corpora.mjs",
