@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createOcctWasmKernel, type BRepKernel } from '@sjcad/kernel';
+import { flattenAssemblyInstances, se3ToAffineMatrix3x4 } from '@sjcad/assembly';
 import { exportAssemblyToXcafStep } from '@sjcad/interchange';
 import {
   buildHg3MovementAssembly,
@@ -77,11 +78,45 @@ describe('M6.3 Clean-Room HG-3 Hand-Wound Movement & Out-of-Git OM10/ML01 Specim
         expect(v.is180DegSymmetric).toBe(false);
       }
 
-      // Zero static B-Rep clashes across mainplate, 3 bridges, arbors, 17 jewels, pins, screws & banking pins
+      // Zero static B-Rep clashes across mainplate, 3 bridges, arbors, 17 jewels, pins, screws, escape wheel, pallet fork, roller & banking pins
       expect(hg3.staticInterference.interferenceCount).toBe(0);
       expect(hg3.bom.totalInstanceCount).toBeGreaterThanOrEqual(50);
       expect(hg3.massProperties.volumeMm3).toBeGreaterThan(0);
       expect(hg3.massProperties.massGrams).toBeGreaterThan(0);
+
+      // Direct world-space Common(fuzzy=0) overlap check on all 4 placed HG-3 gear-train stages & escapement
+      // (certifying the exact placed transforms exported in AP242 STEP have 0.000000 mm³ overlap!)
+      const flatByPath = new Map(
+        flattenAssemblyInstances(hg3.document).map((inst) => [inst.pathKey, inst]),
+      );
+      const worldPairs: readonly [string, string][] = [
+        ['sub-train/barrel-80t', 'sub-train/center-pinion-12t'],
+        ['sub-train/center-wheel-64t', 'sub-train/third-pinion-8t'],
+        ['sub-train/third-wheel-75t', 'sub-train/fourth-pinion-10t'],
+        ['sub-train/fourth-wheel-80t', 'sub-train/escape-pinion-8t'],
+        ['sub-escapement/escape-wheel-15t', 'sub-escapement/pallet-fork'],
+        ['sub-escapement/pallet-fork', 'sub-escapement/double-roller'],
+      ];
+      for (const [pathA, pathB] of worldPairs) {
+        const instA = flatByPath.get(pathA)!;
+        const instB = flatByPath.get(pathB)!;
+        const locA = kernel.locateShape(
+          hg3.prototypeShapes.get(instA.partDefinitionId)!,
+          se3ToAffineMatrix3x4(instA.worldTransform),
+        );
+        const locB = kernel.locateShape(
+          hg3.prototypeShapes.get(instB.partDefinitionId)!,
+          se3ToAffineMatrix3x4(instB.worldTransform),
+        );
+        try {
+          const ov = kernel.measureOverlapVolume(locA, locB, 1e-9);
+          expect(ov.hasOverlap, `World-space overlap on ${pathA} vs ${pathB}`).toBe(false);
+          expect(ov.volumeMm3, `World-space volume on ${pathA} vs ${pathB}`).toBe(0);
+        } finally {
+          kernel.releaseShape(locB);
+          kernel.releaseShape(locA);
+        }
+      }
     },
     45_000,
   );

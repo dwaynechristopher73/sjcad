@@ -653,28 +653,61 @@ export function buildSwissLeverEscapement3D(
     );
     createdIds.push(escapeWheel.shapeId);
 
-    // 2. Pallet fork in pallet-local coordinates (pivot at (0,0), stones toward -X, fork stem toward +X)
-    const armR = Math.min(
-      analysis.centerDistanceEscapeToPalletMm - cfg.escapeRootRadiusMm * 0.92,
-      1.85,
-    );
+    // 2. Pallet fork in pallet-local coordinates (pivot at (0,0), stones toward -X at exact
+    //    tangent-circle angle pi ± (pi/2 - spanHalf) and radius R_tip * tan(spanHalf), fork stem toward +X)
     const spanHalf = 0.5 * analysis.palletSpanAngleDeg * DEG_TO_RAD;
-    const forkTipX = cfg.forkLengthMm;
+    const tangentArmLen = cfg.escapeTipRadiusMm * Math.tan(spanHalf);
+    const palletPivotArmAngle = 0.5 * Math.PI - spanHalf; // ∠EPS in right triangle △ESP (60° for 15T 2.5-pitch span)
+    const restClearMm = 0.03;
+    const forkTipX = Math.max(0.6, cfg.forkLengthMm - 0.04);
     const stemHalfW = 0.22;
-    const hornHalfW = 0.42;
+    const hornHalfW = 0.4;
     const slotHalfW = 0.16;
-    const slotDepth = 0.45;
-    const bossR = 0.48;
+    const slotDepth = Math.min(0.45, 0.22 * forkTipX);
 
-    // CCW contour starting at upper entry stone tip, tracing around hub, fork stem, horns, and exit stone
-    const entryOuter = polar(armR, Math.PI - spanHalf);
-    const entryInner = polar(armR - 0.32, Math.PI - spanHalf + 0.08);
-    const exitInner = polar(armR - 0.32, Math.PI + spanHalf - 0.08);
-    const exitOuter = polar(armR, Math.PI + spanHalf);
+    // Hub radius clamped strictly inside (d_ep - R_tip - 0.04) so pallet body clears escape tips at all angles
+    const hubClearMax = Math.max(
+      0.22,
+      analysis.centerDistanceEscapeToPalletMm - cfg.escapeTipRadiusMm - 0.04,
+    );
+    const palletBoreR = Math.min(0.14, 0.55 * hubClearMax);
+    const bossR = Math.min(0.42, Math.max(palletBoreR + 0.08, hubClearMax));
+    const armHalfWidth = Math.min(0.14, 0.12 * tangentArmLen);
+
+    // Exact tangent points S_entry / S_exit on the escape tip circle, offset outward along the
+    // escape-center radial normal by +restClearMm for non-interpenetrating static rest clearance
+    const entryDirAngle = Math.PI - palletPivotArmAngle; // 120° for 15T
+    const exitDirAngle = Math.PI + palletPivotArmAngle; // 240° for 15T
+    const nOutX = Math.cos(spanHalf);
+    const nOutY = Math.sin(spanHalf);
+
+    const entryS = polar(tangentArmLen, entryDirAngle);
+    const entryOuter: Vec2 = [entryS[0] + restClearMm * nOutX, entryS[1] + restClearMm * nOutY];
+    const entryBack = polar(Math.max(bossR + 0.05, tangentArmLen - 0.28), entryDirAngle - 0.14);
+    const entryInner: Vec2 = [
+      entryOuter[0] + armHalfWidth * nOutX,
+      entryOuter[1] + armHalfWidth * nOutY,
+    ];
+    const entryShoulder: Vec2 = [
+      entryBack[0] + armHalfWidth * nOutX,
+      entryBack[1] + armHalfWidth * nOutY,
+    ];
+
+    const exitS = polar(tangentArmLen, exitDirAngle);
+    const exitOuter: Vec2 = [exitS[0] + restClearMm * nOutX, exitS[1] - restClearMm * nOutY];
+    const exitBack = polar(Math.max(bossR + 0.05, tangentArmLen - 0.28), exitDirAngle + 0.14);
+    const exitInner: Vec2 = [
+      exitOuter[0] + armHalfWidth * nOutX,
+      exitOuter[1] - armHalfWidth * nOutY,
+    ];
+    const exitShoulder: Vec2 = [
+      exitBack[0] + armHalfWidth * nOutX,
+      exitBack[1] - armHalfWidth * nOutY,
+    ];
 
     const palletPts: Vec2[] = [
-      [-bossR * 0.4, bossR],
-      [bossR * 0.4, stemHalfW],
+      [bossR * 0.35, bossR * 0.95],
+      [bossR * 0.65, stemHalfW],
       [forkTipX - slotDepth, stemHalfW],
       [forkTipX - 0.18, hornHalfW],
       [forkTipX, hornHalfW],
@@ -685,21 +718,25 @@ export function buildSwissLeverEscapement3D(
       [forkTipX, -hornHalfW],
       [forkTipX - 0.18, -hornHalfW],
       [forkTipX - slotDepth, -stemHalfW],
-      [bossR * 0.4, -stemHalfW],
-      [-bossR * 0.4, -bossR],
-      exitOuter,
+      [bossR * 0.65, -stemHalfW],
+      [bossR * 0.35, -bossR * 0.95],
+      exitShoulder,
       exitInner,
-      [-bossR * 0.72, -bossR * 0.45],
-      [-bossR * 0.72, bossR * 0.45],
-      entryInner,
+      exitOuter,
+      exitBack,
+      [-bossR * 0.85, -bossR * 0.35],
+      [-bossR * 0.85, bossR * 0.35],
+      entryBack,
       entryOuter,
+      entryInner,
+      entryShoulder,
     ];
     // Reverse to ensure strict CCW winding
     palletPts.reverse();
     const palletFork = extrudePlanarLoop(
       kernel,
       polygonToCCWLoop(palletPts),
-      [[{ kind: 'circle', center: [0, 0], radius: 0.15, ccw: false }]],
+      [[{ kind: 'circle', center: [0, 0], radius: palletBoreR, ccw: false }]],
       cfg.thicknessMm,
     );
     createdIds.push(palletFork.shapeId);

@@ -71,6 +71,31 @@ describe('M6.3 Mechanical Escapement Architectures & 3D B-Rep Builders (Swiss Le
         expect(built.palletFork.volumeMm3).toBeGreaterThan(0);
         expect(built.doubleRoller.volumeMm3).toBeGreaterThan(0);
 
+        // Verify true tangent-circle pallet geometry clears escape wheel at rest (0.000000 mm³ overlap)
+        const dEp = built.analysis.centerDistanceEscapeToPalletMm;
+        const dPb = built.analysis.centerDistancePalletToBalanceMm;
+        const locEsc = kernel.locateShape(built.escapeWheel.shapeId, [
+          1, 0, 0, -dEp, 0, 1, 0, 0, 0, 0, 1, 0,
+        ]);
+        const locRoller = kernel.locateShape(built.doubleRoller.shapeId, [
+          1, 0, 0, dPb, 0, 1, 0, 0, 0, 0, 1, 0,
+        ]);
+        try {
+          const escPalletOv = kernel.measureOverlapVolume(locEsc, built.palletFork.shapeId, 1e-9);
+          expect(escPalletOv.hasOverlap).toBe(false);
+          expect(escPalletOv.volumeMm3).toBe(0);
+          const palletRollerOv = kernel.measureOverlapVolume(
+            built.palletFork.shapeId,
+            locRoller,
+            1e-9,
+          );
+          expect(palletRollerOv.hasOverlap).toBe(false);
+          expect(palletRollerOv.volumeMm3).toBe(0);
+        } finally {
+          kernel.releaseShape(locRoller);
+          kernel.releaseShape(locEsc);
+        }
+
         const cleanSweep = verifySwissLeverBankingPinClearance(kernel, built, { steps: 36 });
         expect(cleanSweep.passed).toBe(true);
         expect(cleanSweep.clashStepCount).toBe(0);

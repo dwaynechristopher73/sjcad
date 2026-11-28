@@ -14,8 +14,8 @@
  * - 4-stage epicycloidal going train (`80/12 m=0.12`, `64/8 m=0.10`, `75/10 m=0.08`,
  *   `80/8 m=0.05` -> exact `600:1` center-to-escape -> `18,000 A/h = 2.5 Hz`, `46.67 h`
  *   reserve at `7` mainspring barrel turns);
- * - `15T` Swiss lever escapement (`R_tip = 3.20 mm`, 5 spokes, pallet fork, double roller,
- *   banking pins);
+ * - `15T` Swiss lever escapement (`R_tip = 1.95 mm` clearing `a4 = 2.20 mm` fourth arbor, 5 spokes,
+ *   true tangent-circle pallet fork, double roller, banking pins);
  * - `17` synthetic-ruby jewels (`10` train/escape/pallet pivot hole jewels + `2` pallet stones +
  *   `1` impulse jewel + `2` balance hole jewels + `2` balance cap jewels) with `H-04 <= 1e-9`
  *   press-fit/sideshake/endshake stacks;
@@ -204,6 +204,23 @@ const DEG_TO_RAD = Math.PI / 180;
 
 function pose(x: number, y: number, z: number, rz = 0): SE3Transform {
   return createSE3(rz === 0 ? identityMat3() : eulerXYZToRotationMatrix(0, 0, rz), [x, y, z]);
+}
+
+/**
+ * Exact world-space meshing rotation `rz` (rad) for an external pinion centered at `pinionXY`
+ * meshing with a wheel centered at `wheelXY` (rotated by `wheelWorldRzRad`), accounting for
+ * the stage line-of-centers angle `alpha = atan2(y_p - y_w, x_p - x_w)`.
+ */
+function computeWorldPinionMeshingAngleRad(
+  wheelXY: readonly [number, number],
+  pinionXY: readonly [number, number],
+  wheelTeeth: number,
+  pinionTeeth: number,
+  wheelWorldRzRad = 0,
+): number {
+  const alpha = Math.atan2(pinionXY[1] - wheelXY[1], pinionXY[0] - wheelXY[0]);
+  const localPinionPhase = computeWatchPinionMeshingPhaseRad(pinionTeeth);
+  return alpha + localPinionPhase + (wheelTeeth / pinionTeeth) * (alpha - wheelWorldRzRad);
 }
 
 function rectCCWLoop(xMin: number, xMax: number, yMin: number, yMax: number): PlanarCurve2DSegment[] {
@@ -724,7 +741,7 @@ export function buildHg3MovementAssembly(
       {
         key: 'pallet',
         axisXY: palletXY,
-        seatDiaMm: 0.24,
+        seatDiaMm: 0.22,
         spec: {
           id: 'hg3-jewel-pallet',
           jewelOdMm: 0.8,
@@ -1160,16 +1177,21 @@ export function buildHg3MovementAssembly(
       })),
     ];
 
+    const stage1PinionWorldRz = computeWorldPinionMeshingAngleRad(barrelXY, centerXY, 80, 12, 0);
+    const stage2PinionWorldRz = computeWorldPinionMeshingAngleRad(centerXY, thirdXY, 64, 8, 0);
+    const stage3PinionWorldRz = computeWorldPinionMeshingAngleRad(thirdXY, fourthXY, 75, 10, 0);
+    const stage4PinionWorldRz = computeWorldPinionMeshingAngleRad(fourthXY, escapeXY, 80, 8, 0);
+
     const trainChildren: ComponentInstance[] = [
       { id: 'barrel-drum', name: 'Mainspring Barrel Drum', targetKind: 'part', targetId: 'hg3-barrel-drum', transform: pose(barrelXY[0], barrelXY[1], 2.48), grounded: false, suppressed: false, visible: true },
       { id: 'barrel-80t', name: 'Mainspring Barrel Gear 80T', targetKind: 'part', targetId: 'hg3-barrel-80t', transform: pose(barrelXY[0], barrelXY[1], 1.6), grounded: false, suppressed: false, visible: true },
-      { id: 'center-pinion-12t', name: 'Center Pinion 12T', targetKind: 'part', targetId: 'hg3-center-pinion-12t', transform: pose(centerXY[0], centerXY[1], 1.6, computeWatchPinionMeshingPhaseRad(12)), grounded: false, suppressed: false, visible: true },
+      { id: 'center-pinion-12t', name: 'Center Pinion 12T', targetKind: 'part', targetId: 'hg3-center-pinion-12t', transform: pose(centerXY[0], centerXY[1], 1.6, stage1PinionWorldRz), grounded: false, suppressed: false, visible: true },
       { id: 'center-wheel-64t', name: 'Center Wheel 64T', targetKind: 'part', targetId: 'hg3-center-wheel-64t', transform: pose(centerXY[0], centerXY[1], 2.15), grounded: false, suppressed: false, visible: true },
-      { id: 'third-pinion-8t', name: 'Third Pinion 8T', targetKind: 'part', targetId: 'hg3-third-pinion-8t', transform: pose(thirdXY[0], thirdXY[1], 2.15, computeWatchPinionMeshingPhaseRad(8)), grounded: false, suppressed: false, visible: true },
+      { id: 'third-pinion-8t', name: 'Third Pinion 8T', targetKind: 'part', targetId: 'hg3-third-pinion-8t', transform: pose(thirdXY[0], thirdXY[1], 2.15, stage2PinionWorldRz), grounded: false, suppressed: false, visible: true },
       { id: 'third-wheel-75t', name: 'Third Wheel 75T', targetKind: 'part', targetId: 'hg3-third-wheel-75t', transform: pose(thirdXY[0], thirdXY[1], 2.62), grounded: false, suppressed: false, visible: true },
-      { id: 'fourth-pinion-10t', name: 'Fourth Pinion 10T', targetKind: 'part', targetId: 'hg3-fourth-pinion-10t', transform: pose(fourthXY[0], fourthXY[1], 2.62, computeWatchPinionMeshingPhaseRad(10)), grounded: false, suppressed: false, visible: true },
+      { id: 'fourth-pinion-10t', name: 'Fourth Pinion 10T', targetKind: 'part', targetId: 'hg3-fourth-pinion-10t', transform: pose(fourthXY[0], fourthXY[1], 2.62, stage3PinionWorldRz), grounded: false, suppressed: false, visible: true },
       { id: 'fourth-wheel-80t', name: 'Fourth Wheel 80T', targetKind: 'part', targetId: 'hg3-fourth-wheel-80t', transform: pose(fourthXY[0], fourthXY[1], 3.06), grounded: false, suppressed: false, visible: true },
-      { id: 'escape-pinion-8t', name: 'Escape Pinion 8T', targetKind: 'part', targetId: 'hg3-escape-pinion-8t', transform: pose(escapeXY[0], escapeXY[1], 3.06, computeWatchPinionMeshingPhaseRad(8)), grounded: false, suppressed: false, visible: true },
+      { id: 'escape-pinion-8t', name: 'Escape Pinion 8T', targetKind: 'part', targetId: 'hg3-escape-pinion-8t', transform: pose(escapeXY[0], escapeXY[1], 3.06, stage4PinionWorldRz), grounded: false, suppressed: false, visible: true },
       { id: 'arbor-barrel', name: 'Barrel Arbor', targetKind: 'part', targetId: 'hg3-arbor-barrel', transform: pose(barrelXY[0], barrelXY[1], 0), grounded: false, suppressed: false, visible: true },
       ...jewelSpecs.map((j): ComponentInstance => ({
         id: `arbor-${j.key}`,
@@ -1193,8 +1215,8 @@ export function buildHg3MovementAssembly(
     ];
     const bankLWorld = rotToPalletWorld(bPinL);
     const bankRWorld = rotToPalletWorld(bPinR);
-    const entryStoneWorld = rotToPalletWorld([-0.85, 0.65]);
-    const exitStoneWorld = rotToPalletWorld([-0.85, -0.65]);
+    const entryStoneWorld = rotToPalletWorld([-0.56, 0.98]);
+    const exitStoneWorld = rotToPalletWorld([-0.56, -0.98]);
 
     const escapementAndJewelChildren: ComponentInstance[] = [
       { id: 'escape-wheel-15t', name: 'Escape Wheel 15T', targetKind: 'part', targetId: 'hg3-escape-wheel-15t', transform: pose(escapeXY[0], escapeXY[1], 2.15), grounded: false, suppressed: false, visible: true },
@@ -1239,8 +1261,9 @@ export function buildHg3MovementAssembly(
       },
     };
 
-    // 9. Static interference check (excluding BSpline gear pairs & escape-pallet kinematic contact pairs,
-    //    which are verified via direct Common(fuzzy=0) without slow getMinimumDistance() calls!)
+    // 9. Static interference check: exclude only the 8 going-train gears from Stage-2 getMinimumDistance()
+    //    (all 4 placed world-space gear pairs & 12-step cycles are certified via direct Common(fuzzy=0)!).
+    //    ALL escapement pairs (escape-wheel <-> pallet-fork <-> double-roller <-> banking pins) ARE checked live!
     const bsplineGearPathSet = new Set([
       'sub-train/barrel-80t',
       'sub-train/center-pinion-12t',
@@ -1251,20 +1274,11 @@ export function buildHg3MovementAssembly(
       'sub-train/fourth-wheel-80t',
       'sub-train/escape-pinion-8t',
     ]);
-    const kinematicContactPairs = new Set([
-      'sub-escapement/escape-wheel-15t|sub-escapement/pallet-fork',
-      'sub-escapement/pallet-fork|sub-escapement/escape-wheel-15t',
-      'sub-escapement/pallet-fork|sub-escapement/double-roller',
-      'sub-escapement/double-roller|sub-escapement/pallet-fork',
-    ]);
 
     const tPlates = Date.now();
     const staticInterference = checkAssemblyInterference(kernel, document, prototypes, {
       pairFilter: (aPath, bPath) => {
         if (bsplineGearPathSet.has(aPath) || bsplineGearPathSet.has(bPath)) {
-          return false;
-        }
-        if (kinematicContactPairs.has(`${aPath}|${bPath}`)) {
           return false;
         }
         return true;
