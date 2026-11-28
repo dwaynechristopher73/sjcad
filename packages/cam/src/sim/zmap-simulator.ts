@@ -570,6 +570,9 @@ export class ZMapSimulator {
         }
         case 'comment':
         case 'wcs':
+        case 'workplane':
+        case 'rtcp':
+        case 'feed-mode':
         case 'tool-change':
         case 'spindle':
         case 'coolant':

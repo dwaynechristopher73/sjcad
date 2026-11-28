@@ -11,6 +11,12 @@ const THREE_CORE_SUFFIX = '/three/build/three.core.js';
 const EXPECTED_CORE_JSON_METHOD_COUNT = 58;
 
 /**
+ * Exact count of dead conditional `#define` lines pruned from `WebGLProgram` in `three@0.175.0`
+ * (ADR 018 / Analysis A4 Lever `1Q`: 149 conditional `#define` lines minus 17 live viewport lines).
+ */
+const EXPECTED_WEBGL_PROGRAM_DEAD_DEFINE_COUNT = 132;
+
+/**
  * 13 browser-unused ShaderLib material templates (26 vert/frag GLSL entries) in `three@0.175.0`.
  * SJ Cad uses strictly 5 Three.js materials (`MeshStandardMaterial`, `MeshBasicMaterial`,
  * `LineBasicMaterial`, `LineDashedMaterial`, `PointsMaterial`), so `meshbasic`, `meshphysical`
@@ -46,11 +52,30 @@ const UNUSED_SHADER_LIB_KEYS = [
 ] as const;
 
 /**
+ * 13 already-blanked `ShaderLib` entries whose uniform merges are dead in SJ Cad (Lever `1N`).
+ * `basic`, `standard`, `points`, and `dashed` remain 100% untouched.
+ */
+const UNUSED_SHADER_LIB_OBJECT_KEYS = [
+  'lambert',
+  'phong',
+  'toon',
+  'matcap',
+  'depth',
+  'normal',
+  'sprite',
+  'background',
+  'backgroundCube',
+  'cube',
+  'equirect',
+  'distanceRGBA',
+  'shadow',
+] as const;
+
+/**
  * Browser-unused `ShaderChunk` GLSL string vars in `three@0.175.0` (A2 §2.2 Lever 1D + verified
- * `#ifdef`-only dead texture/clipping/logdepthbuf/dithering chunks).
- * Every entry is either referenced exclusively by the 13 blanked `ShaderLib` templates or
- * completely wrapped inside `#ifdef USE_*` / `#if NUM_CLIPPING_PLANES > 0` guards that are
- * never enabled by SJ Cad's viewport (0 textures, 0 clipping planes, 0 logdepthbuf, 0 fog/XR/shadows).
+ * `#ifdef`-only dead texture/clipping/logdepthbuf/dithering chunks + A4 Lever 1H-d `tonemapping_pars_fragment`).
+ * Verified `common` independently defines `#define saturate(a) clamp(a,0.0,1.0)` and SJ Cad uses
+ * `NoToneMapping` default across all viewports.
  */
 const UNUSED_SHADER_CHUNK_VARS = [
   'alphahash_fragment',
@@ -122,12 +147,121 @@ const UNUSED_SHADER_CHUNK_VARS = [
   'skinning_vertex',
   'skinnormal_vertex',
   'specularmap_pars_fragment',
+  'tonemapping_pars_fragment',
   'transmission_fragment',
   'transmission_pars_fragment',
   'uv_pars_fragment',
   'uv_pars_vertex',
   'uv_vertex',
 ] as const;
+
+/**
+ * 7 browser-unused `WebGLMaterials` refresh helpers (ADR 018 / Analysis A4 Lever `1H-d`).
+ */
+const UNUSED_MATERIAL_REFRESHERS = [
+  { name: 'refreshUniformsPhysical', minOriginalChars: 4000 },
+  { name: 'refreshUniformsSprites', minOriginalChars: 400 },
+  { name: 'refreshUniformsPhong', minOriginalChars: 150 },
+  { name: 'refreshUniformsToon', minOriginalChars: 100 },
+  { name: 'refreshUniformsMatcap', minOriginalChars: 100 },
+  { name: 'refreshUniformsDistance', minOriginalChars: 200 },
+  { name: 'refreshFogUniforms', minOriginalChars: 250 },
+] as const;
+
+/**
+ * Dead GLSL `#ifdef` / `#if` blocks stripped inside active PBR light chunks (Lever `1H-d`).
+ * Preserves `#else` branches (e.g., `USE_ANISOTROPY` and `USE_IRIDESCENCE` fallbacks).
+ */
+const GLSL_DEAD_BLOCK_SPECS = [
+  {
+    chunkVar: 'lights_physical_pars_fragment',
+    expectedStrippedBlocks: 18,
+    deadTokens: [
+      'USE_CLEARCOAT',
+      'USE_IRIDESCENCE',
+      'USE_SHEEN',
+      'USE_TRANSMISSION',
+      'USE_ANISOTROPY',
+      'NUM_RECT_AREA_LIGHTS',
+    ],
+  },
+  {
+    chunkVar: 'lights_fragment_begin',
+    expectedStrippedBlocks: 8,
+    deadTokens: [
+      'USE_CLEARCOAT',
+      'USE_IRIDESCENCE',
+      'NUM_POINT_LIGHTS',
+      'NUM_SPOT_LIGHTS',
+      'NUM_RECT_AREA_LIGHTS',
+      'USE_LIGHT_PROBES',
+      'USE_SHADOWMAP',
+    ],
+  },
+  {
+    chunkVar: 'lights_pars_begin',
+    expectedStrippedBlocks: 4,
+    deadTokens: [
+      'USE_LIGHT_PROBES',
+      'NUM_POINT_LIGHTS',
+      'NUM_SPOT_LIGHTS',
+      'NUM_RECT_AREA_LIGHTS',
+    ],
+  },
+] as const;
+
+/**
+ * 6 dead `WebGLState` texture upload wrappers (Lever `1N`).
+ */
+const UNUSED_WEBGL_STATE_TEX_HELPERS = [
+  'compressedTexImage2D',
+  'compressedTexImage3D',
+  'texSubImage2D',
+  'texSubImage3D',
+  'texImage2D',
+  'texImage3D',
+] as const;
+
+/**
+ * Dead `UniformsLib` groups (Lever `1Q`): `fog`, `sprite`, `gradientmap`, and the 10 guarded
+ * texture-map groups (verified every reference in `refreshUniformsCommon`/`refreshUniformsStandard`
+ * is guarded behind `if ( material.<map> )` or `if ( envMap )`).
+ */
+const UNUSED_UNIFORMS_LIB_KEYS = [
+  'specularmap',
+  'envmap',
+  'aomap',
+  'lightmap',
+  'bumpmap',
+  'normalmap',
+  'displacementmap',
+  'emissivemap',
+  'metalnessmap',
+  'roughnessmap',
+  'gradientmap',
+  'fog',
+  'sprite',
+] as const;
+
+/**
+ * Live conditional `#define` lines retained inside `WebGLProgram` (Lever `1Q`).
+ * Every other conditional `#define ... : ''` line is dead in SJ Cad's viewport.
+ */
+const LIVE_WEBGL_PROGRAM_DEFINE_LINES = new Set<string>([
+  "parameters.instancing ? '#define USE_INSTANCING' : '',",
+  "parameters.instancingColor ? '#define USE_INSTANCING_COLOR' : '',",
+  "parameters.vertexColors ? '#define USE_COLOR' : '',",
+  "parameters.vertexColors || parameters.instancingColor || parameters.batchingColor ? '#define USE_COLOR' : '',",
+  "parameters.vertexAlphas ? '#define USE_COLOR_ALPHA' : '',",
+  "parameters.flatShading ? '#define FLAT_SHADED' : '',",
+  "parameters.doubleSided ? '#define DOUBLE_SIDED' : '',",
+  "parameters.flipSided ? '#define FLIP_SIDED' : '',",
+  "parameters.sizeAttenuation ? '#define USE_SIZEATTENUATION' : '',",
+  "parameters.alphaToCoverage ? '#define ALPHA_TO_COVERAGE' : '',",
+  "parameters.alphaTest ? '#define USE_ALPHATEST' : '',",
+  "parameters.premultipliedAlpha ? '#define PREMULTIPLIED_ALPHA' : '',",
+  "parameters.opaque ? '#define OPAQUE' : '',",
+]);
 
 interface SubsystemStubSpec {
   readonly label: string;
@@ -137,10 +271,42 @@ interface SubsystemStubSpec {
 }
 
 /**
- * Browser-unused WebGLRenderer subsystems stubbed with exact property contracts (A2 §2.2 Lever 1E
- * plus `WebGLClipping` & `WebGLCubeMaps`, both 0-reference in SJ Cad's viewport).
- * Stubbing `WebXRManager` also enables Rollup to tree-shake `WebXRController` from `three.core.js`,
- * and stubbing `WebGLCubeMaps` enables Rollup to tree-shake `WebGLCubeRenderTarget` / `CubeCamera`.
+ * Browser-unused `three.core.js` classes stubbed with exact property/method contracts (Lever `1M`).
+ */
+const UNUSED_CORE_CLASSES: readonly SubsystemStubSpec[] = [
+  {
+    label: 'Texture',
+    header: 'class Texture extends EventDispatcher {',
+    minOriginalChars: 10000,
+    replacement:
+      'class Texture extends EventDispatcher { constructor( image = Texture.DEFAULT_IMAGE ) { super(); this.isTexture = true; Object.defineProperty( this, \'id\', { value: _textureId ++ } ); this.uuid = generateUUID(); this.image = image; this.matrix = new Matrix3(); this.matrixAutoUpdate = true; this.source = null; } dispose() {} copy() { return this; } clone() { return new this.constructor().copy( this ); } }',
+  },
+  {
+    label: 'RenderTarget',
+    header: 'class RenderTarget extends EventDispatcher {',
+    minOriginalChars: 6000,
+    replacement:
+      'class RenderTarget extends EventDispatcher { constructor( width = 1, height = 1 ) { super(); this.isRenderTarget = true; this.width = width; this.height = height; this.depth = 1; this.textures = []; } get texture() { return this.textures[ 0 ]; } dispose() {} copy() { return this; } clone() { return new this.constructor().copy( this ); } }',
+  },
+  {
+    label: 'DataArrayTexture',
+    header: 'class DataArrayTexture extends Texture {',
+    minOriginalChars: 2000,
+    replacement:
+      'class DataArrayTexture extends Texture { constructor( data = null, width = 1, height = 1, depth = 1 ) { super( { data, width, height, depth } ); this.isDataArrayTexture = true; } }',
+  },
+  {
+    label: 'LightShadow',
+    header: 'class LightShadow {',
+    minOriginalChars: 5000,
+    replacement:
+      'class LightShadow { constructor( camera ) { this.camera = camera; this.intensity = 1; this.bias = 0; this.normalBias = 0; this.radius = 1; this.blurSamples = 8; this.mapSize = new Vector2( 512, 512 ); this.map = null; this.mapPass = null; this.matrix = new Matrix4(); this.autoUpdate = true; this.needsUpdate = false; } dispose() {} copy() { return this; } clone() { return new this.constructor().copy( this ); } }',
+  },
+];
+
+/**
+ * Browser-unused WebGLRenderer subsystems & helpers stubbed with exact property contracts
+ * (A2 §2.2 Lever `1E`, A4 §2.3 Levers `1J`, `1O`, `1N`, `1Q`).
  */
 const UNUSED_WEBGL_SUBSYSTEMS: readonly SubsystemStubSpec[] = [
   {
@@ -219,6 +385,103 @@ const UNUSED_WEBGL_SUBSYSTEMS: readonly SubsystemStubSpec[] = [
     replacement:
       'class WebXRManager extends EventDispatcher { constructor() { super(); this.cameraAutoUpdate = true; this.enabled = false; this.isPresenting = false; } getCamera() { return null; } getDepthSensingMesh() { return null; } getEnvironmentBlendMode() { return undefined; } hasDepthSensing() { return false; } updateCamera() {} setAnimationLoop() {} dispose() {} }',
   },
+  // Lever 1J: Minimal 8-type scalar converter WebGLUtils (0 compressed textures in SJ Cad).
+  {
+    label: 'WebGLUtils',
+    header: 'function WebGLUtils( gl, extensions ) {',
+    minOriginalChars: 7000,
+    replacement:
+      'function WebGLUtils( gl ) { function convert( p ) { if ( p === UnsignedByteType ) return gl.UNSIGNED_BYTE; if ( p === ByteType ) return gl.BYTE; if ( p === ShortType ) return gl.SHORT; if ( p === UnsignedShortType ) return gl.UNSIGNED_SHORT; if ( p === IntType ) return gl.INT; if ( p === UnsignedIntType ) return gl.UNSIGNED_INT; if ( p === FloatType ) return gl.FLOAT; if ( p === HalfFloatType ) return gl.HALF_FLOAT; return null; } return { convert }; }',
+  },
+  // Lever 1N: Stub ShadowUniformsCache (0 castShadow lights).
+  {
+    label: 'ShadowUniformsCache',
+    header: 'function ShadowUniformsCache() {',
+    minOriginalChars: 600,
+    replacement: 'function ShadowUniformsCache() { return { get() { return {}; } }; }',
+  },
+  // Lever 1O: Exact-contract DirectionalLight + HemisphereLight + AmbientLight WebGLLights.
+  {
+    label: 'WebGLLights',
+    header: 'function WebGLLights( extensions ) {',
+    minOriginalChars: 8000,
+    replacement:
+      'function WebGLLights() { const cache = new UniformsCache(); const state = { version: 0, hash: { directionalLength: - 1, pointLength: - 1, spotLength: - 1, rectAreaLength: - 1, hemiLength: - 1, numDirectionalShadows: - 1, numPointShadows: - 1, numSpotShadows: - 1, numSpotMaps: - 1, numLightProbes: - 1 }, ambient: [ 0, 0, 0 ], probe: [], directional: [], directionalShadow: [], directionalShadowMap: [], directionalShadowMatrix: [], spot: [], spotLightMap: [], spotShadow: [], spotShadowMap: [], spotLightMatrix: [], rectArea: [], rectAreaLTC1: null, rectAreaLTC2: null, point: [], pointShadow: [], pointShadowMap: [], pointShadowMatrix: [], hemi: [], numSpotLightShadowsWithMaps: 0, numLightProbes: 0 }; for ( let i = 0; i < 9; i ++ ) state.probe.push( new Vector3() ); const vector3 = new Vector3(); function setup( lights ) { let r = 0, g = 0, b = 0, directionalLength = 0, hemiLength = 0; for ( let i = 0, l = lights.length; i < l; i ++ ) { const light = lights[ i ]; const color = light.color; const intensity = light.intensity; if ( light.isAmbientLight ) { r += color.r * intensity; g += color.g * intensity; b += color.b * intensity; } else if ( light.isDirectionalLight ) { const uniforms = cache.get( light ); uniforms.color.copy( color ).multiplyScalar( intensity ); state.directional[ directionalLength ++ ] = uniforms; } else if ( light.isHemisphereLight ) { const uniforms = cache.get( light ); uniforms.skyColor.copy( color ).multiplyScalar( intensity ); uniforms.groundColor.copy( light.groundColor ).multiplyScalar( intensity ); state.hemi[ hemiLength ++ ] = uniforms; } } state.ambient[ 0 ] = r; state.ambient[ 1 ] = g; state.ambient[ 2 ] = b; const hash = state.hash; if ( hash.directionalLength !== directionalLength || hash.hemiLength !== hemiLength || hash.pointLength !== 0 || hash.spotLength !== 0 || hash.rectAreaLength !== 0 || hash.numDirectionalShadows !== 0 || hash.numPointShadows !== 0 || hash.numSpotShadows !== 0 || hash.numSpotMaps !== 0 || hash.numLightProbes !== 0 ) { state.directional.length = directionalLength; state.hemi.length = hemiLength; hash.directionalLength = directionalLength; hash.hemiLength = hemiLength; hash.pointLength = 0; hash.spotLength = 0; hash.rectAreaLength = 0; hash.numDirectionalShadows = 0; hash.numPointShadows = 0; hash.numSpotShadows = 0; hash.numSpotMaps = 0; hash.numLightProbes = 0; state.version = nextVersion ++; } } function setupView( lights, camera ) { let directionalLength = 0, hemiLength = 0; const viewMatrix = camera.matrixWorldInverse; for ( let i = 0, l = lights.length; i < l; i ++ ) { const light = lights[ i ]; if ( light.isDirectionalLight ) { const uniforms = state.directional[ directionalLength ++ ]; uniforms.direction.setFromMatrixPosition( light.matrixWorld ); vector3.setFromMatrixPosition( light.target.matrixWorld ); uniforms.direction.sub( vector3 ).transformDirection( viewMatrix ); } else if ( light.isHemisphereLight ) { const uniforms = state.hemi[ hemiLength ++ ]; uniforms.direction.setFromMatrixPosition( light.matrixWorld ).transformDirection( viewMatrix ); } } } return { setup, setupView, state }; }',
+  },
+  // Lever 1Q: Stub getToneMappingFunction & getShaderErrors.
+  {
+    label: 'getToneMappingFunction',
+    header: 'function getToneMappingFunction( functionName, toneMapping ) {',
+    minOriginalChars: 600,
+    replacement: "function getToneMappingFunction() { return ''; }",
+  },
+  {
+    label: 'getShaderErrors',
+    header: 'function getShaderErrors( gl, shader, type ) {',
+    minOriginalChars: 400,
+    replacement: "function getShaderErrors() { return ''; }",
+  },
+];
+
+/**
+ * 8 dead `WebGLRenderer` methods stubbed with exact canvas-only contracts (Lever `1I`).
+ */
+const UNUSED_RENDERER_METHODS: readonly SubsystemStubSpec[] = [
+  {
+    label: 'WebGLRenderer.copyTextureToTexture',
+    header:
+      '\t\tthis.copyTextureToTexture = function ( srcTexture, dstTexture, srcRegion = null, dstPosition = null, srcLevel = 0, dstLevel = null ) {',
+    minOriginalChars: 6000,
+    replacement: '\t\tthis.copyTextureToTexture = function () {}',
+  },
+  {
+    label: 'WebGLRenderer.copyFramebufferToTexture',
+    header:
+      '\t\tthis.copyFramebufferToTexture = function ( texture, position = null, level = 0 ) {',
+    minOriginalChars: 400,
+    replacement: '\t\tthis.copyFramebufferToTexture = function () {}',
+  },
+  {
+    label: 'WebGLRenderer.readRenderTargetPixels',
+    header:
+      '\t\tthis.readRenderTargetPixels = function ( renderTarget, x, y, width, height, buffer, activeCubeFaceIndex ) {',
+    minOriginalChars: 1200,
+    replacement: '\t\tthis.readRenderTargetPixels = function () {}',
+  },
+  {
+    label: 'WebGLRenderer.setRenderTargetTextures',
+    header:
+      '\t\tthis.setRenderTargetTextures = function ( renderTarget, colorTexture, depthTexture ) {',
+    minOriginalChars: 600,
+    replacement: '\t\tthis.setRenderTargetTextures = function () {}',
+  },
+  {
+    label: 'WebGLRenderer.renderTransmissionPass',
+    header:
+      '\t\tfunction renderTransmissionPass( opaqueObjects, transmissiveObjects, scene, camera ) {',
+    minOriginalChars: 3000,
+    replacement: '\t\tfunction renderTransmissionPass() {}',
+  },
+  {
+    label: 'WebGLRenderer.compile',
+    header: '\t\tthis.compile = function ( scene, camera, targetScene = null ) {',
+    minOriginalChars: 1200,
+    replacement: '\t\tthis.compile = function () { return new Set(); }',
+  },
+  {
+    label: 'WebGLRenderer.compileAsync',
+    header: '\t\tthis.compileAsync = function ( scene, camera, targetScene = null ) {',
+    minOriginalChars: 1000,
+    replacement: '\t\tthis.compileAsync = function () { return Promise.resolve( new Set() ); }',
+  },
+  {
+    label: 'WebGLRenderer.setRenderTarget',
+    header:
+      '\t\tthis.setRenderTarget = function ( renderTarget, activeCubeFace = 0, activeMipmapLevel = 0 ) {',
+    minOriginalChars: 4000,
+    replacement:
+      '\t\tthis.setRenderTarget = function ( renderTarget = null ) { _currentRenderTarget = renderTarget; _currentActiveCubeFace = 0; _currentActiveMipmapLevel = 0; _currentViewport.copy( _viewport ).multiplyScalar( _pixelRatio ).floor(); _currentScissor.copy( _scissor ).multiplyScalar( _pixelRatio ).floor(); _currentScissorTest = _scissorTest; state.bindFramebuffer( _gl.FRAMEBUFFER, null ); state.viewport( _currentViewport ); state.scissor( _currentScissor ); state.setScissorTest( _currentScissorTest ); _currentMaterialId = - 1; }',
+  },
 ];
 
 function escapeRegExp(literal: string): string {
@@ -226,7 +489,7 @@ function escapeRegExp(literal: string): string {
 }
 
 /**
- * Find the matching closing brace index for a top-level JS class/function block starting at
+ * Find the matching closing brace index for a top-level JS class/function/object block starting at
  * `startIndex` (which must contain an opening `{`). Handles single/double/template strings
  * and line/block comments so braces inside literals never skew depth.
  */
@@ -292,10 +555,121 @@ function assertSingleMatch(source: string, re: RegExp, label: string): RegExpExe
   return matches[0]!;
 }
 
+function replaceBlockSpecs(
+  code: string,
+  specs: readonly SubsystemStubSpec[],
+  leverLabel: string,
+): string {
+  let out = code;
+  let replaced = 0;
+  for (const spec of specs) {
+    const headerRe = new RegExp(`^${escapeRegExp(spec.header)}`, 'm');
+    const match = assertSingleMatch(out, headerRe, `${leverLabel} ${spec.label}`);
+    const startIdx = match.index;
+    const endIdx = findMatchingBlockEnd(out, startIdx, spec.label);
+    const originalLen = endIdx - startIdx;
+    if (originalLen < spec.minOriginalChars) {
+      throw new Error(
+        `[sjcad-three-browser-optimize] ${leverLabel} ${spec.label} block unexpectedly small (${String(originalLen)} < ${String(spec.minOriginalChars)})`,
+      );
+    }
+    out = `${out.slice(0, startIdx)}${spec.replacement}${out.slice(endIdx)}`;
+    replaced++;
+  }
+  if (replaced !== specs.length) {
+    throw new Error(
+      `[sjcad-three-browser-optimize] ${leverLabel} count mismatch: ${String(replaced)} !== ${String(specs.length)}`,
+    );
+  }
+  return out;
+}
+
 /**
- * Browser-bundle structural reclamation plugin for `three@0.175.0` (ADR 016 §1 / ADR 017 §2,
- * Analysis A2 Levers 1D & 1E + Analysis A3 Levers 1G & 1H-ALL). Runs strictly at `enforce: 'pre'`
- * in `load(id)` for Vite browser builds with exact-match build-time assertions so future Three.js
+ * Strip dead GLSL `#ifdef` / `#if` blocks whose guard matches any token in `deadTokens`,
+ * preserving `#else` fallback branches verbatim and asserting exact stripped block count.
+ */
+function stripDeadGlslBlocks(
+  glsl: string,
+  deadTokens: readonly string[],
+  expectedBlocks: number,
+  chunkVar: string,
+): string {
+  const lines = glsl.split('\n');
+  const out: string[] = [];
+  interface Frame {
+    readonly dead: boolean;
+    inElse: boolean;
+  }
+  const stack: Frame[] = [];
+  let strippedCount = 0;
+
+  const isOutputActive = (): boolean => {
+    for (const frame of stack) {
+      if (frame.dead && !frame.inElse) return false;
+    }
+    return true;
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^#(?:ifdef|ifndef|if)\b/.test(trimmed)) {
+      const parentActive = isOutputActive();
+      const isDead =
+        parentActive &&
+        !trimmed.startsWith('#ifndef') &&
+        deadTokens.some((tok) => trimmed.includes(tok));
+      if (isDead) {
+        strippedCount++;
+        stack.push({ dead: true, inElse: false });
+      } else {
+        stack.push({ dead: false, inElse: false });
+        if (parentActive) out.push(line);
+      }
+      continue;
+    }
+    if (/^#else\b/.test(trimmed)) {
+      const top = stack[stack.length - 1];
+      if (!top) {
+        throw new Error(`[sjcad-three-browser-optimize] Unbalanced #else in ${chunkVar}`);
+      }
+      if (top.dead) {
+        top.inElse = true;
+      } else if (isOutputActive()) {
+        out.push(line);
+      }
+      continue;
+    }
+    if (/^#endif\b/.test(trimmed)) {
+      const top = stack.pop();
+      if (!top) {
+        throw new Error(`[sjcad-three-browser-optimize] Unbalanced #endif in ${chunkVar}`);
+      }
+      if (!top.dead && isOutputActive()) {
+        out.push(line);
+      }
+      continue;
+    }
+    if (isOutputActive()) {
+      out.push(line);
+    }
+  }
+
+  if (stack.length !== 0) {
+    throw new Error(`[sjcad-three-browser-optimize] Unclosed #if stack in ${chunkVar}`);
+  }
+  if (strippedCount !== expectedBlocks) {
+    throw new Error(
+      `[sjcad-three-browser-optimize] Lever 1H-d ${chunkVar} dead block count mismatch: expected ${String(expectedBlocks)}, found ${String(strippedCount)}`,
+    );
+  }
+  return out.join('\n');
+}
+
+/**
+ * Browser-bundle structural reclamation plugin for `three@0.175.0` (ADR 016 §1 / ADR 017 §2 /
+ * ADR 018 §1, Analysis A2 Levers 1D & 1E + Analysis A3 Lever 1G + Analysis A4 `TIER-C-MAX`
+ * Levers `1H-d`, `1I`, `1J`, `1M`, `1O`, `1N`, `1Q`). Runs strictly at `enforce: 'pre'` in
+ * `load(id)` for Vite browser builds with exact-match build-time assertions so future Three.js
  * upgrades fail loudly instead of silently skipping replacements or corrupting shaders.
  */
 export function threeBrowserVitePlugin(): Plugin {
@@ -305,7 +679,7 @@ export function threeBrowserVitePlugin(): Plugin {
     load(id) {
       const cleanId = id.split('?')[0]!.replaceAll('\\', '/');
 
-      // Lever 1G: Strip all 58 browser-unused toJSON / fromJSON methods from three.core.js.
+      // Levers 1G + 1M: Strip 58 toJSON/fromJSON methods and stub 4 unused classes in three.core.js.
       if (cleanId.endsWith(THREE_CORE_SUFFIX)) {
         const source = readFileSync(cleanId, 'utf8');
         const methodRe = /^\t(?:toJSON|fromJSON)\([^)]*\)\s*\{/gm;
@@ -330,7 +704,11 @@ export function threeBrowserVitePlugin(): Plugin {
           cursor = endIdx;
         }
         parts.push(source.slice(cursor));
-        return parts.join('');
+        let coreCode = parts.join('');
+
+        // Lever 1M: Stub Texture, RenderTarget, DataArrayTexture, and LightShadow with exact contracts.
+        coreCode = replaceBlockSpecs(coreCode, UNUSED_CORE_CLASSES, 'Lever 1M');
+        return coreCode;
       }
 
       if (!cleanId.endsWith(THREE_MODULE_SUFFIX)) {
@@ -368,7 +746,7 @@ export function threeBrowserVitePlugin(): Plugin {
         );
       }
 
-      // Lever 1D-b: Blank 47 unused ShaderChunk GLSL string declarations.
+      // Lever 1D-b + 1H-d: Blank unused ShaderChunk GLSL string declarations (incl. tonemapping_pars_fragment).
       let blankedChunks = 0;
       for (const chunkName of UNUSED_SHADER_CHUNK_VARS) {
         const declRe = new RegExp(
@@ -385,27 +763,126 @@ export function threeBrowserVitePlugin(): Plugin {
         );
       }
 
-      // Lever 1E: Replace 6 unused WebGLRenderer subsystems with exact-contract stubs.
-      let stubbedSubsystems = 0;
-      for (const spec of UNUSED_WEBGL_SUBSYSTEMS) {
-        const headerRe = new RegExp(`^${escapeRegExp(spec.header)}`, 'm');
-        const match = assertSingleMatch(code, headerRe, `WebGL subsystem ${spec.label}`);
+      // Lever 1H-d1: Stub 7 dead WebGLMaterials refreshers.
+      let stubbedRefreshers = 0;
+      for (const spec of UNUSED_MATERIAL_REFRESHERS) {
+        const fnRe = new RegExp(`^\\tfunction ${escapeRegExp(spec.name)}\\([^)]*\\) \\{`, 'm');
+        const match = assertSingleMatch(code, fnRe, `Lever 1H-d ${spec.name}`);
         const startIdx = match.index;
-        const endIdx = findMatchingBlockEnd(code, startIdx, spec.label);
+        const endIdx = findMatchingBlockEnd(code, startIdx, spec.name);
         const originalLen = endIdx - startIdx;
         if (originalLen < spec.minOriginalChars) {
           throw new Error(
-            `[sjcad-three-browser-optimize] Lever 1E ${spec.label} block unexpectedly small (${String(originalLen)} < ${String(spec.minOriginalChars)})`,
+            `[sjcad-three-browser-optimize] Lever 1H-d ${spec.name} block unexpectedly small (${String(originalLen)} < ${String(spec.minOriginalChars)})`,
           );
         }
-        code = `${code.slice(0, startIdx)}${spec.replacement}${code.slice(endIdx)}`;
-        stubbedSubsystems++;
+        code = `${code.slice(0, startIdx)}\tfunction ${spec.name}() {}${code.slice(endIdx)}`;
+        stubbedRefreshers++;
       }
-      if (stubbedSubsystems !== UNUSED_WEBGL_SUBSYSTEMS.length) {
+      if (stubbedRefreshers !== UNUSED_MATERIAL_REFRESHERS.length) {
         throw new Error(
-          `[sjcad-three-browser-optimize] Lever 1E subsystem count mismatch: ${String(stubbedSubsystems)} !== ${String(UNUSED_WEBGL_SUBSYSTEMS.length)}`,
+          `[sjcad-three-browser-optimize] Lever 1H-d refresher count mismatch: ${String(stubbedRefreshers)} !== ${String(UNUSED_MATERIAL_REFRESHERS.length)}`,
         );
       }
+
+      // Lever 1H-d2: Strip dead #ifdef/#if blocks inside active PBR light GLSL chunks.
+      for (const spec of GLSL_DEAD_BLOCK_SPECS) {
+        const declRe = new RegExp(
+          `^var ${escapeRegExp(spec.chunkVar)} = ("(?:[^"\\\\]|\\\\.)*");$`,
+          'm',
+        );
+        const match = assertSingleMatch(code, declRe, `Lever 1H-d ${spec.chunkVar}`);
+        const originalGlsl = JSON.parse(match[1]!) as string;
+        const strippedGlsl = stripDeadGlslBlocks(
+          originalGlsl,
+          spec.deadTokens,
+          spec.expectedStrippedBlocks,
+          spec.chunkVar,
+        );
+        code = `${code.slice(0, match.index)}var ${spec.chunkVar} = ${JSON.stringify(strippedGlsl)};${code.slice(match.index + match[0].length)}`;
+      }
+
+      // Levers 1E + 1J + 1N (ShadowUniformsCache) + 1O (WebGLLights) + 1Q (toneMapping/shaderErrors).
+      code = replaceBlockSpecs(code, UNUSED_WEBGL_SUBSYSTEMS, 'Lever 1E/1J/1N/1O/1Q');
+
+      // Lever 1I: Stub 8 dead WebGLRenderer methods with canvas-only setRenderTarget(null).
+      code = replaceBlockSpecs(code, UNUSED_RENDERER_METHODS, 'Lever 1I');
+
+      // Lever 1N-a: Blank dead uniform merges on the 13 already-blanked ShaderLib entries.
+      const shaderLibMatch = assertSingleMatch(code, /^const ShaderLib = \{/m, 'Lever 1N ShaderLib');
+      const shaderLibStart = shaderLibMatch.index;
+      const shaderLibEnd = findMatchingBlockEnd(code, shaderLibStart, 'ShaderLib');
+      let shaderLibSrc = code.slice(shaderLibStart, shaderLibEnd);
+      for (const key of UNUSED_SHADER_LIB_OBJECT_KEYS) {
+        const keyMatch = assertSingleMatch(
+          shaderLibSrc,
+          new RegExp(`^\\t${escapeRegExp(key)}: \\{`, 'm'),
+          `Lever 1N ShaderLib.${key}`,
+        );
+        const entryStart = keyMatch.index;
+        const entryEnd = findMatchingBlockEnd(shaderLibSrc, entryStart, `ShaderLib.${key}`);
+        shaderLibSrc = `${shaderLibSrc.slice(0, entryStart)}\t${key}: { uniforms: {}, vertexShader: "", fragmentShader: "" }${shaderLibSrc.slice(entryEnd)}`;
+      }
+      code = `${code.slice(0, shaderLibStart)}${shaderLibSrc}${code.slice(shaderLibEnd)}`;
+
+      // Lever 1N-b: Stub 6 dead WebGLState texImage*/compressedTexImage* helpers.
+      for (const fnName of UNUSED_WEBGL_STATE_TEX_HELPERS) {
+        const fnRe = new RegExp(`^\\tfunction ${escapeRegExp(fnName)}\\([^)]*\\) \\{`, 'm');
+        const match = assertSingleMatch(code, fnRe, `Lever 1N WebGLState.${fnName}`);
+        const startIdx = match.index;
+        const endIdx = findMatchingBlockEnd(code, startIdx, `WebGLState.${fnName}`);
+        code = `${code.slice(0, startIdx)}\tfunction ${fnName}() {}${code.slice(endIdx)}`;
+      }
+
+      // Lever 1Q-a: Blank dead UniformsLib groups (fog, sprite, gradientmap, guarded texture maps).
+      const uniformsLibMatch = assertSingleMatch(
+        code,
+        /^const UniformsLib = \{/m,
+        'Lever 1Q UniformsLib',
+      );
+      const uniformsLibStart = uniformsLibMatch.index;
+      const uniformsLibEnd = findMatchingBlockEnd(code, uniformsLibStart, 'UniformsLib');
+      let uniformsLibSrc = code.slice(uniformsLibStart, uniformsLibEnd);
+      for (const key of UNUSED_UNIFORMS_LIB_KEYS) {
+        const keyMatch = assertSingleMatch(
+          uniformsLibSrc,
+          new RegExp(`^\\t${escapeRegExp(key)}: \\{`, 'm'),
+          `Lever 1Q UniformsLib.${key}`,
+        );
+        const entryStart = keyMatch.index;
+        const entryEnd = findMatchingBlockEnd(uniformsLibSrc, entryStart, `UniformsLib.${key}`);
+        uniformsLibSrc = `${uniformsLibSrc.slice(0, entryStart)}\t${key}: {}${uniformsLibSrc.slice(entryEnd)}`;
+      }
+      code = `${code.slice(0, uniformsLibStart)}${uniformsLibSrc}${code.slice(uniformsLibEnd)}`;
+
+      // Lever 1Q-b: Strip dead conditional `#define` lines inside WebGLProgram.
+      const programMatch = assertSingleMatch(
+        code,
+        /^function WebGLProgram\([^)]*\) \{/m,
+        'Lever 1Q WebGLProgram',
+      );
+      const programStart = programMatch.index;
+      const programEnd = findMatchingBlockEnd(code, programStart, 'WebGLProgram');
+      const programSrc = code.slice(programStart, programEnd);
+      let strippedDefines = 0;
+      const condDefineRe = /^\s+.*(?:#define.*\?|\?.*#define).*:\s*'',?\s*$/;
+      const prunedProgramLines: string[] = [];
+      for (const line of programSrc.split('\n')) {
+        if (condDefineRe.test(line)) {
+          const trimmed = line.trim();
+          if (!LIVE_WEBGL_PROGRAM_DEFINE_LINES.has(trimmed)) {
+            strippedDefines++;
+            continue;
+          }
+        }
+        prunedProgramLines.push(line);
+      }
+      if (strippedDefines !== EXPECTED_WEBGL_PROGRAM_DEAD_DEFINE_COUNT) {
+        throw new Error(
+          `[sjcad-three-browser-optimize] Lever 1Q WebGLProgram dead #define count mismatch: expected ${String(EXPECTED_WEBGL_PROGRAM_DEAD_DEFINE_COUNT)}, found ${String(strippedDefines)} (check Three.js version upgrade)`,
+        );
+      }
+      code = `${code.slice(0, programStart)}${prunedProgramLines.join('\n')}${code.slice(programEnd)}`;
 
       return code;
     },

@@ -6,8 +6,7 @@ import {
 
 export type { PrecisionProfile, PrecisionProfileId };
 
-/** Supported CNC/plotter machining axis tiers. */
-export type CamAxisTier = '2.5-axis' | '3-axis' | '4-axis-indexed' | '5-axis-simultaneous';
+import type { CamAxisTier } from './ir/cam-ir.js';
 
 /** Supported CNC/laser/plotter post-processor controller dialects. */
 export type PostProcessorDialect =

@@ -1464,345 +1464,406 @@ export function generate2DAdaptiveToolpath(
     currLvl = next.paths;
   }
 
-  // Locate best helical entry center inside the deepest ring
-  const deepestLevel = ringsLevels[ringsLevels.length - 1]!;
-  let entryCenter: Vec2 = polygonCentroid(deepestLevel[0]!);
-  let bestEntryClearance = -1;
-  for (const ring of deepestLevel) {
-    const c = polygonCentroid(ring);
-    const clr = minDistanceToPolygons(c, safeBoundary.paths);
-    if (clr > bestEntryClearance) {
-      bestEntryClearance = clr;
-      entryCenter = c;
+  const isInsideSafe = (pt: Vec2): boolean => {
+    // Inside (or within 1e-3 mm of) at least one outer safe ring and outside all inner safe island rings
+    let insideAnyOuter = false;
+    for (const ring of safeBoundary.paths) {
+      const area = signedPolygonArea(ring);
+      const inside = pointInPolygonRayCast(pt[0], pt[1], ring);
+      const onEdge = minDistanceToPolygons(pt, [ring]) <= 1e-3;
+      if (area > 0 && (inside || onEdge)) insideAnyOuter = true;
+      if (area < 0 && inside && !onEdge) return false;
+    }
+    return insideAnyOuter;
+  };
+
+  const isSegmentInsideSafe = (a: Vec2, b: Vec2): boolean => {
+    const len = dist2(a, b);
+    const steps = Math.max(2, Math.ceil(len / 0.35));
+    for (let s = 0; s <= steps; s += 1) {
+      const t = s / steps;
+      if (!isInsideSafe([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // Multi-region helical entry discovery (INBOX @hamilton #23, R11 §4.1.5):
+  // Walk ringsLevels from deepest upward to level 1, collecting up to 16 disjoint positive-area
+  // lobe centroids with >= 0.25 mm clearance to safeBoundary.paths ordered by descending clearance.
+  interface AdaptiveEntryLobe {
+    readonly center: Vec2;
+    readonly clearance: number;
+  }
+  const candidateLobes: AdaptiveEntryLobe[] = [];
+  const minScanLevel = ringsLevels.length > 1 ? 1 : 0;
+  for (let lvl = ringsLevels.length - 1; lvl >= minScanLevel; lvl -= 1) {
+    const rings = ringsLevels[lvl]!;
+    for (const ring of rings) {
+      if (signedPolygonArea(ring) <= 0) continue;
+      const c = polygonCentroid(ring);
+      if (!isInsideSafe(c)) continue;
+      const clr = minDistanceToPolygons(c, safeBoundary.paths);
+      if (clr < 0.25) continue;
+      const coveredByExisting = candidateLobes.some(
+        (prev) =>
+          dist2(c, prev.center) < Math.max(prev.clearance, clr) &&
+          isSegmentInsideSafe(c, prev.center),
+      );
+      if (!coveredByExisting) {
+        candidateLobes.push({ center: c, clearance: clr });
+      }
     }
   }
-  const helixRadius = Math.max(0.2, Math.min(toolR * 0.35, Math.max(0.2, bestEntryClearance * 0.5)));
+  candidateLobes.sort((a, b) => b.clearance - a.clearance);
+  if (candidateLobes.length > 16) {
+    candidateLobes.length = 16;
+  }
+  if (candidateLobes.length === 0) {
+    const deepestLevel = ringsLevels[ringsLevels.length - 1]!;
+    let fallbackCenter: Vec2 = polygonCentroid(deepestLevel[0]!);
+    let fallbackClearance = -1;
+    for (const ring of deepestLevel) {
+      const c = polygonCentroid(ring);
+      const clr = minDistanceToPolygons(c, safeBoundary.paths);
+      if (clr > fallbackClearance) {
+        fallbackClearance = clr;
+        fallbackCenter = c;
+      }
+    }
+    candidateLobes.push({ center: fallbackCenter, clearance: Math.max(0, fallbackClearance) });
+  }
+
+  const safeBounds = computePolygonsBounds(safeBoundary.paths);
+  const peelStep = Math.max(0.12, nominalAe * 0.65);
+  const sampleStep = Math.max(0.25, Math.min(0.6, toolR * 0.25));
 
   for (let zIdx = 0; zIdx < zLevels.length; zIdx += 1) {
     const z = zLevels[zIdx]!;
     const prevZ = zIdx === 0 ? options.topZMm : zLevels[zIdx - 1]!;
     const bm = createStockBitmap(outerCCW, islandsCW, toolR);
 
-    // 1. Helical entry bore at deepest interior center
-    const helixStart: Vec2 = [entryCenter[0] + helixRadius, entryCenter[1]];
-    moves.push({ kind: 'rapid', target: [helixStart[0], helixStart[1], options.clearanceZMm] });
-    moves.push({ kind: 'rapid', target: [helixStart[0], helixStart[1], options.retractZMm] });
-    moves.push({
-      kind: 'linear',
-      target: [helixStart[0], helixStart[1], prevZ],
-      feedMmPerMin: plungeFeed,
-      role: 'plunge',
-    });
-    emitHelicalRampMoves(moves, entryCenter, helixRadius, prevZ, z, rampDeg, plungeFeed);
-    clearDiskInBitmap(bm, entryCenter[0], entryCenter[1], toolR + helixRadius);
+    let currentXY: Vec2 = candidateLobes[0]!.center;
+    let hasEnteredLobe = false;
 
-    let currentXY: Vec2 = helixStart;
-
-    // 2. Concave-compensated Law-of-Cosines spiral outward up to inscribed disk clearance:
-    //    dr(r) = 0.65 * ae / (1 + R / r) strictly bounds true circular engagement <= targetEngagementDeg!
-    let rCurr = helixRadius;
-    const maxSpiralR = Math.max(helixRadius, bestEntryClearance - 0.05);
-    while (rCurr + 0.02 < maxSpiralR) {
-      const concaveFactor = 1 + toolR / Math.max(rCurr, 0.25 * toolR);
-      const dr = Math.min(maxSpiralR - rCurr, (nominalAe * 0.65) / concaveFactor);
-      const rNext = rCurr + dr;
-      const segsPerTurn = Math.max(36, Math.ceil((2 * Math.PI * rNext) / 0.4));
-      for (let s = 1; s <= segsPerTurn; s += 1) {
-        const t = s / segsPerTurn;
-        const rInterp = rCurr + t * dr;
-        const ang = 2 * Math.PI * t;
-        const nextPt: Vec2 = [
-          entryCenter[0] + rInterp * Math.cos(ang),
-          entryCenter[1] + rInterp * Math.sin(ang),
-        ];
-        moves.push({
-          kind: 'linear',
-          target: [nextPt[0], nextPt[1], z],
-          feedMmPerMin: feedRate,
-          role: 'cut',
-        });
-        clearSegmentInBitmap(bm, currentXY, nextPt, toolR);
-        currentXY = nextPt;
+    const segmentMaxEngagementDeg = (a: Vec2, b: Vec2): number => {
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy);
+      if (len <= 1e-6) return 0;
+      const fx = dx / len;
+      const fy = dy / len;
+      const steps = Math.max(1, Math.ceil(len / Math.max(bm.cellMm * 0.8, 0.15)));
+      let peak = 0;
+      for (let s = 1; s <= steps; s += 1) {
+        const t = s / steps;
+        const eng = measureInstantEngagementDeg(bm, a[0] + t * dx, a[1] + t * dy, fx, fy, toolR);
+        if (eng > peak) peak = eng;
       }
-      rCurr = rNext;
-    }
+      return peak;
+    };
 
-    // 3. Wavefront trochoidal engagement-checked peel passes across remaining pocket wings & corners
-    //    Uses the inscribed square `[cx - s, cx + s] x [cy - s, cy + s]` inside the already-cleared
-    //    spiral cavity so every +Y/-Y corridor slice and subsequent +X/-X column peels strictly <= 0.75 * ae!
-    const safeBounds = computePolygonsBounds(safeBoundary.paths);
-    if (safeBounds !== null) {
-      const peelStep = Math.max(0.12, nominalAe * 0.65);
-      const sampleStep = Math.max(0.25, Math.min(0.6, toolR * 0.25));
-      const xMin = safeBounds.min[0];
-      const xMax = safeBounds.max[0];
-      const yMin = safeBounds.min[1];
-      const yMax = safeBounds.max[1];
-
-      const halfInscribed = Math.max(peelStep, maxSpiralR * 0.7);
-      const centerBandStart = Math.max(xMin, entryCenter[0] - halfInscribed);
-      const centerBandEnd = Math.min(xMax, entryCenter[0] + halfInscribed);
-
-      const yRowsUp: number[] = [];
-      for (let y = entryCenter[1] + halfInscribed; y <= yMax + 1e-6; y += peelStep) {
-        yRowsUp.push(Math.min(yMax, y));
-      }
-      if (yRowsUp.length === 0 || yRowsUp[yRowsUp.length - 1]! < yMax - 1e-4) {
-        yRowsUp.push(yMax);
-      }
-      const yRowsDown: number[] = [];
-      for (let y = entryCenter[1] - halfInscribed; y >= yMin - 1e-6; y -= peelStep) {
-        yRowsDown.push(Math.max(yMin, y));
-      }
-      if (yRowsDown.length === 0 || yRowsDown[yRowsDown.length - 1]! > yMin + 1e-4) {
-        yRowsDown.push(yMin);
-      }
-
-      const xColsRight: number[] = [];
-      for (let x = centerBandEnd + peelStep; x <= xMax + 1e-6; x += peelStep) {
-        xColsRight.push(Math.min(xMax, x));
-      }
-      if (centerBandEnd < xMax - 1e-4 && (xColsRight.length === 0 || xColsRight[xColsRight.length - 1]! < xMax - 1e-4)) {
-        xColsRight.push(xMax);
-      }
-      const xColsLeft: number[] = [];
-      for (let x = centerBandStart - peelStep; x >= xMin - 1e-6; x -= peelStep) {
-        xColsLeft.push(Math.max(xMin, x));
-      }
-      if (centerBandStart > xMin + 1e-4 && (xColsLeft.length === 0 || xColsLeft[xColsLeft.length - 1]! > xMin + 1e-4)) {
-        xColsLeft.push(xMin);
-      }
-      const xCols = [...xColsRight, ...xColsLeft];
-
-      const isInsideSafe = (pt: Vec2): boolean => {
-        // Inside (or within 1e-3 mm of) at least one outer safe ring and outside all inner safe island rings
-        let insideAnyOuter = false;
-        for (const ring of safeBoundary.paths) {
-          const area = signedPolygonArea(ring);
-          const inside = pointInPolygonRayCast(pt[0], pt[1], ring);
-          const onEdge = minDistanceToPolygons(pt, [ring]) <= 1e-3;
-          if (area > 0 && (inside || onEdge)) insideAnyOuter = true;
-          if (area < 0 && inside && !onEdge) return false;
-        }
-        return insideAnyOuter;
-      };
-
-      const segmentMaxEngagementDeg = (a: Vec2, b: Vec2): number => {
-        const dx = b[0] - a[0];
-        const dy = b[1] - a[1];
-        const len = Math.hypot(dx, dy);
-        if (len <= 1e-6) return 0;
-        const fx = dx / len;
-        const fy = dy / len;
-        const steps = Math.max(1, Math.ceil(len / Math.max(bm.cellMm * 0.8, 0.15)));
-        let peak = 0;
-        for (let s = 1; s <= steps; s += 1) {
-          const t = s / steps;
-          const eng = measureInstantEngagementDeg(bm, a[0] + t * dx, a[1] + t * dy, fx, fy, toolR);
-          if (eng > peak) peak = eng;
-        }
-        return peak;
-      };
-
-      const isSegmentInsideSafe = (a: Vec2, b: Vec2): boolean => {
-        const len = dist2(a, b);
-        const steps = Math.max(2, Math.ceil(len / 0.35));
-        for (let s = 0; s <= steps; s += 1) {
-          const t = s / steps;
-          if (!isInsideSafe([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])) {
-            return false;
-          }
-        }
-        return true;
-      };
-
-      const splitIntoSafeSubRuns = (rawPts: readonly Vec2[]): Vec2[][] => {
-        const runs: Vec2[][] = [];
-        let active: Vec2[] = [];
-        for (const pt of rawPts) {
-          if (isInsideSafe(pt)) {
-            if (active.length > 0 && !isSegmentInsideSafe(active[active.length - 1]!, pt)) {
-              if (active.length >= 2) runs.push(active);
-              active = [pt];
-            } else {
-              active.push(pt);
-            }
-          } else {
+    const splitIntoSafeSubRuns = (rawPts: readonly Vec2[]): Vec2[][] => {
+      const runs: Vec2[][] = [];
+      let active: Vec2[] = [];
+      for (const pt of rawPts) {
+        if (isInsideSafe(pt)) {
+          if (active.length > 0 && !isSegmentInsideSafe(active[active.length - 1]!, pt)) {
             if (active.length >= 2) runs.push(active);
-            active = [];
+            active = [pt];
+          } else {
+            active.push(pt);
           }
+        } else {
+          if (active.length >= 2) runs.push(active);
+          active = [];
         }
-        if (active.length >= 2) runs.push(active);
-        return runs;
-      };
+      }
+      if (active.length >= 2) runs.push(active);
+      return runs;
+    };
 
-      const emitTrochoidalPeelSlice = (pts: readonly Vec2[], airBackoff: Vec2): void => {
-        if (pts.length < 2) return;
-        let cutting = false;
-        const maxAllowedEng = options.targetEngagementDeg + 0.5;
+    const emitTrochoidalPeelSlice = (pts: readonly Vec2[], airBackoff: Vec2): void => {
+      if (pts.length < 2) return;
+      let cutting = false;
+      const maxAllowedEng = options.targetEngagementDeg + 0.5;
 
-        for (let i = 1; i < pts.length; i += 1) {
-          const p0 = pts[i - 1]!;
-          const p1 = pts[i]!;
-          const d = dist2(p0, p1);
-          if (d <= 1e-6) continue;
+      for (let i = 1; i < pts.length; i += 1) {
+        const p0 = pts[i - 1]!;
+        const p1 = pts[i]!;
+        const d = dist2(p0, p1);
+        if (d <= 1e-6) continue;
 
-          if (!cutting) {
-            // Only start a cut if there is actual uncut stock ahead
-            const rawEng = segmentMaxEngagementDeg(p0, p1);
-            if (rawEng < 1.0) continue;
+        if (!cutting) {
+          // Only start a cut if there is actual uncut stock ahead
+          const rawEng = segmentMaxEngagementDeg(p0, p1);
+          if (rawEng < 1.0) continue;
 
-            // Back off strictly into already-cleared stock for air-plunge + shallow tangent entry (phi <= 7.1 deg)
-            const backoffDist = peelStep * 1.05;
-            const pAirCandidate: Vec2 = [
-              p0[0] + airBackoff[0] * backoffDist,
-              p0[1] + airBackoff[1] * backoffDist,
-            ];
-            const pAir = isInsideSafe(pAirCandidate) ? pAirCandidate : p0;
-            // Shallow tangent-entry target (L = 8 * peelStep -> approach angle <= 7.1 deg, so theta + phi <= target!)
-            const leadAhead = peelStep * 8.0;
-            let targetIdx = i;
-            let accum = d;
-            while (targetIdx + 1 < pts.length && accum < leadAhead) {
-              const candidatePt = pts[targetIdx + 1]!;
-              if (!isSegmentInsideSafe(pAir, candidatePt)) break;
-              accum += dist2(pts[targetIdx]!, candidatePt);
-              targetIdx += 1;
-            }
-            const targetPt = pts[targetIdx]!;
+          // Back off strictly into already-cleared stock for air-plunge + shallow tangent entry (phi <= 7.1 deg)
+          const backoffDist = peelStep * 1.05;
+          const pAirCandidate: Vec2 = [
+            p0[0] + airBackoff[0] * backoffDist,
+            p0[1] + airBackoff[1] * backoffDist,
+          ];
+          const pAir = isInsideSafe(pAirCandidate) ? pAirCandidate : p0;
+          // Shallow tangent-entry target (L = 8 * peelStep -> approach angle <= 7.1 deg, so theta + phi <= target!)
+          const leadAhead = peelStep * 8.0;
+          let targetIdx = i;
+          let accum = d;
+          while (targetIdx + 1 < pts.length && accum < leadAhead) {
+            const candidatePt = pts[targetIdx + 1]!;
+            if (!isSegmentInsideSafe(pAir, candidatePt)) break;
+            accum += dist2(pts[targetIdx]!, candidatePt);
+            targetIdx += 1;
+          }
+          const targetPt = pts[targetIdx]!;
 
-            if (!isSegmentInsideSafe(pAir, targetPt)) {
-              continue;
-            }
-
-            const entryEng = segmentMaxEngagementDeg(pAir, targetPt);
-            if (entryEng > maxAllowedEng) {
-              continue;
-            }
-
-            if (dist2(currentXY, pAir) > 0.05) {
-              // Retract above stock if reposition chord crosses an island or unsafe pocket peninsula
-              if (isSegmentInsideSafe(currentXY, pAir)) {
-                moves.push({
-                  kind: 'linear',
-                  target: [currentXY[0], currentXY[1], z + microLiftMm],
-                  feedMmPerMin: feedRate * 2,
-                  role: 'trochoid-return',
-                });
-                moves.push({
-                  kind: 'linear',
-                  target: [pAir[0], pAir[1], z + microLiftMm],
-                  feedMmPerMin: feedRate * 2,
-                  role: 'trochoid-return',
-                });
-                moves.push({
-                  kind: 'linear',
-                  target: [pAir[0], pAir[1], z],
-                  feedMmPerMin: feedRate,
-                  role: 'lead-in',
-                });
-              } else {
-                moves.push({
-                  kind: 'rapid',
-                  target: [currentXY[0], currentXY[1], options.retractZMm],
-                });
-                moves.push({
-                  kind: 'rapid',
-                  target: [pAir[0], pAir[1], options.retractZMm],
-                });
-                moves.push({
-                  kind: 'linear',
-                  target: [pAir[0], pAir[1], z],
-                  feedMmPerMin: plungeFeed,
-                  role: 'lead-in',
-                });
-              }
-              trochoidReturnCount += 1;
-              currentXY = pAir;
-            }
-
-            moves.push({
-              kind: 'linear',
-              target: [targetPt[0], targetPt[1], z],
-              feedMmPerMin: feedRate,
-              role: 'cut',
-            });
-            clearSegmentInBitmap(bm, currentXY, targetPt, toolR);
-            currentXY = targetPt;
-            i = targetIdx;
-            cutting = true;
+          if (!isSegmentInsideSafe(pAir, targetPt)) {
             continue;
           }
 
-          if (!isSegmentInsideSafe(currentXY, p1)) {
-            cutting = false;
+          const entryEng = segmentMaxEngagementDeg(pAir, targetPt);
+          if (entryEng > maxAllowedEng) {
             continue;
           }
 
-          const segEng = segmentMaxEngagementDeg(currentXY, p1);
-          if (segEng < 0.5) {
-            cutting = false;
-            continue;
-          }
-          if (segEng > maxAllowedEng) {
-            cutting = false;
-            continue;
+          if (dist2(currentXY, pAir) > 0.05) {
+            // Retract above stock if reposition chord crosses an island or unsafe pocket peninsula
+            if (isSegmentInsideSafe(currentXY, pAir)) {
+              moves.push({
+                kind: 'linear',
+                target: [currentXY[0], currentXY[1], z + microLiftMm],
+                feedMmPerMin: feedRate * 2,
+                role: 'trochoid-return',
+              });
+              moves.push({
+                kind: 'linear',
+                target: [pAir[0], pAir[1], z + microLiftMm],
+                feedMmPerMin: feedRate * 2,
+                role: 'trochoid-return',
+              });
+              moves.push({
+                kind: 'linear',
+                target: [pAir[0], pAir[1], z],
+                feedMmPerMin: feedRate,
+                role: 'lead-in',
+              });
+            } else {
+              moves.push({
+                kind: 'rapid',
+                target: [currentXY[0], currentXY[1], options.retractZMm],
+              });
+              moves.push({
+                kind: 'rapid',
+                target: [pAir[0], pAir[1], options.retractZMm],
+              });
+              moves.push({
+                kind: 'linear',
+                target: [pAir[0], pAir[1], z],
+                feedMmPerMin: plungeFeed,
+                role: 'lead-in',
+              });
+            }
+            trochoidReturnCount += 1;
+            currentXY = pAir;
           }
 
           moves.push({
             kind: 'linear',
-            target: [p1[0], p1[1], z],
+            target: [targetPt[0], targetPt[1], z],
             feedMmPerMin: feedRate,
             role: 'cut',
           });
-          clearSegmentInBitmap(bm, currentXY, p1, toolR);
-          currentXY = p1;
+          clearSegmentInBitmap(bm, currentXY, targetPt, toolR);
+          currentXY = targetPt;
+          i = targetIdx;
+          cutting = true;
+          continue;
         }
-      };
 
-      const emitSafeRuns = (rawPts: readonly Vec2[], backoff: Vec2): void => {
-        const runs = splitIntoSafeSubRuns(rawPts);
-        for (const run of runs) {
-          emitTrochoidalPeelSlice(run, backoff);
-          emitTrochoidalPeelSlice([...run].reverse(), backoff);
+        if (!isSegmentInsideSafe(currentXY, p1)) {
+          cutting = false;
+          continue;
         }
-      };
 
-      // Phase 3a: Peel +Y and -Y across center band so full Y-height is open at entry X
-      for (const y of yRowsUp) {
-        const rawPts: Vec2[] = [];
-        for (let x = centerBandStart; x <= centerBandEnd + 1e-6; x += sampleStep) {
-          rawPts.push([Math.min(centerBandEnd, x), y]);
+        const segEng = segmentMaxEngagementDeg(currentXY, p1);
+        if (segEng < 0.5) {
+          cutting = false;
+          continue;
         }
-        emitSafeRuns(rawPts, [0, -1]);
+        if (segEng > maxAllowedEng) {
+          cutting = false;
+          continue;
+        }
+
+        moves.push({
+          kind: 'linear',
+          target: [p1[0], p1[1], z],
+          feedMmPerMin: feedRate,
+          role: 'cut',
+        });
+        clearSegmentInBitmap(bm, currentXY, p1, toolR);
+        currentXY = p1;
       }
-      for (const y of yRowsDown) {
-        const rawPts: Vec2[] = [];
-        for (let x = centerBandEnd; x >= centerBandStart - 1e-6; x -= sampleStep) {
-          rawPts.push([Math.max(centerBandStart, x), y]);
-        }
-        emitSafeRuns(rawPts, [0, 1]);
+    };
+
+    const emitSafeRuns = (rawPts: readonly Vec2[], backoff: Vec2): void => {
+      const runs = splitIntoSafeSubRuns(rawPts);
+      for (const run of runs) {
+        emitTrochoidalPeelSlice(run, backoff);
+        emitTrochoidalPeelSlice([...run].reverse(), backoff);
+      }
+    };
+
+    for (const lobe of candidateLobes) {
+      const entryCenter = lobe.center;
+      const bestEntryClearance = lobe.clearance;
+      const lobeHelixR = Math.max(
+        0.2,
+        Math.min(toolR * 0.35, Math.max(0.2, bestEntryClearance * 0.5)),
+      );
+
+      // Skip lobes already cleared by an earlier lobe's spiral/wavefront expansion
+      if (hasEnteredLobe && sampleBitmap(bm, entryCenter[0], entryCenter[1]) === 0) {
+        continue;
       }
 
-      // Phase 3b: Peel +X and -X columns marching monotonically outward from cleared core
-      // Each column is split into contiguous island-free sub-runs so zero moves cross any island
-      for (const x of xCols) {
-        const isRight = x >= entryCenter[0];
-        const backoff: Vec2 = isRight ? [-1, 0] : [1, 0];
-        const rawPts: Vec2[] = [];
-        if (isRight) {
-          for (let y = yMin; y <= yMax + 1e-6; y += sampleStep) {
-            rawPts.push([x, Math.min(yMax, y)]);
+      // Safe clearanceZMm inter-lobe transition before descending into the next lobe
+      if (hasEnteredLobe) {
+        moves.push({ kind: 'rapid', target: [currentXY[0], currentXY[1], options.clearanceZMm] });
+      }
+
+      // 1. Helical entry bore at interior lobe center
+      const helixStart: Vec2 = [entryCenter[0] + lobeHelixR, entryCenter[1]];
+      moves.push({ kind: 'rapid', target: [helixStart[0], helixStart[1], options.clearanceZMm] });
+      moves.push({ kind: 'rapid', target: [helixStart[0], helixStart[1], options.retractZMm] });
+      moves.push({
+        kind: 'linear',
+        target: [helixStart[0], helixStart[1], prevZ],
+        feedMmPerMin: plungeFeed,
+        role: 'plunge',
+      });
+      emitHelicalRampMoves(moves, entryCenter, lobeHelixR, prevZ, z, rampDeg, plungeFeed);
+      clearDiskInBitmap(bm, entryCenter[0], entryCenter[1], toolR + lobeHelixR);
+
+      currentXY = helixStart;
+      hasEnteredLobe = true;
+
+      // 2. Concave-compensated Law-of-Cosines spiral outward up to inscribed disk clearance:
+      //    dr(r) = 0.65 * ae / (1 + R / r) strictly bounds true circular engagement <= targetEngagementDeg!
+      let rCurr = lobeHelixR;
+      const maxSpiralR = Math.max(lobeHelixR, bestEntryClearance - 0.05);
+      while (rCurr + 0.02 < maxSpiralR) {
+        const concaveFactor = 1 + toolR / Math.max(rCurr, 0.25 * toolR);
+        const dr = Math.min(maxSpiralR - rCurr, (nominalAe * 0.65) / concaveFactor);
+        const rNext = rCurr + dr;
+        const segsPerTurn = Math.max(36, Math.ceil((2 * Math.PI * rNext) / 0.4));
+        for (let s = 1; s <= segsPerTurn; s += 1) {
+          const t = s / segsPerTurn;
+          const rInterp = rCurr + t * dr;
+          const ang = 2 * Math.PI * t;
+          const nextPt: Vec2 = [
+            entryCenter[0] + rInterp * Math.cos(ang),
+            entryCenter[1] + rInterp * Math.sin(ang),
+          ];
+          moves.push({
+            kind: 'linear',
+            target: [nextPt[0], nextPt[1], z],
+            feedMmPerMin: feedRate,
+            role: 'cut',
+          });
+          clearSegmentInBitmap(bm, currentXY, nextPt, toolR);
+          currentXY = nextPt;
+        }
+        rCurr = rNext;
+      }
+
+      // 3. Wavefront trochoidal engagement-checked peel passes across remaining pocket wings & corners
+      if (safeBounds !== null) {
+        const xMin = safeBounds.min[0];
+        const xMax = safeBounds.max[0];
+        const yMin = safeBounds.min[1];
+        const yMax = safeBounds.max[1];
+
+        const halfInscribed = Math.max(peelStep, maxSpiralR * 0.7);
+        const centerBandStart = Math.max(xMin, entryCenter[0] - halfInscribed);
+        const centerBandEnd = Math.min(xMax, entryCenter[0] + halfInscribed);
+
+        const yRowsUp: number[] = [];
+        for (let y = entryCenter[1] + halfInscribed; y <= yMax + 1e-6; y += peelStep) {
+          yRowsUp.push(Math.min(yMax, y));
+        }
+        if (yRowsUp.length === 0 || yRowsUp[yRowsUp.length - 1]! < yMax - 1e-4) {
+          yRowsUp.push(yMax);
+        }
+        const yRowsDown: number[] = [];
+        for (let y = entryCenter[1] - halfInscribed; y >= yMin - 1e-6; y -= peelStep) {
+          yRowsDown.push(Math.max(yMin, y));
+        }
+        if (yRowsDown.length === 0 || yRowsDown[yRowsDown.length - 1]! > yMin + 1e-4) {
+          yRowsDown.push(yMin);
+        }
+
+        const xColsRight: number[] = [];
+        for (let x = centerBandEnd + peelStep; x <= xMax + 1e-6; x += peelStep) {
+          xColsRight.push(Math.min(xMax, x));
+        }
+        if (
+          centerBandEnd < xMax - 1e-4 &&
+          (xColsRight.length === 0 || xColsRight[xColsRight.length - 1]! < xMax - 1e-4)
+        ) {
+          xColsRight.push(xMax);
+        }
+        const xColsLeft: number[] = [];
+        for (let x = centerBandStart - peelStep; x >= xMin - 1e-6; x -= peelStep) {
+          xColsLeft.push(Math.max(xMin, x));
+        }
+        if (
+          centerBandStart > xMin + 1e-4 &&
+          (xColsLeft.length === 0 || xColsLeft[xColsLeft.length - 1]! > xMin + 1e-4)
+        ) {
+          xColsLeft.push(xMin);
+        }
+        const xCols = [...xColsRight, ...xColsLeft];
+
+        // Phase 3a: Peel +Y and -Y across center band so full Y-height is open at entry X
+        for (const y of yRowsUp) {
+          const rawPts: Vec2[] = [];
+          for (let x = centerBandStart; x <= centerBandEnd + 1e-6; x += sampleStep) {
+            rawPts.push([Math.min(centerBandEnd, x), y]);
           }
-        } else {
-          for (let y = yMax; y >= yMin - 1e-6; y -= sampleStep) {
-            rawPts.push([x, Math.max(yMin, y)]);
-          }
+          emitSafeRuns(rawPts, [0, -1]);
         }
-        emitSafeRuns(rawPts, backoff);
-      }
+        for (const y of yRowsDown) {
+          const rawPts: Vec2[] = [];
+          for (let x = centerBandEnd; x >= centerBandStart - 1e-6; x -= sampleStep) {
+            rawPts.push([Math.max(centerBandStart, x), y]);
+          }
+          emitSafeRuns(rawPts, [0, 1]);
+        }
 
-      // Phase 3c: Bounded-engagement perimeter cleanup pass along safeBoundary
+        // Phase 3b: Peel +X and -X columns marching monotonically outward from cleared core
+        for (const x of xCols) {
+          const isRight = x >= entryCenter[0];
+          const backoff: Vec2 = isRight ? [-1, 0] : [1, 0];
+          const rawPts: Vec2[] = [];
+          if (isRight) {
+            for (let y = yMin; y <= yMax + 1e-6; y += sampleStep) {
+              rawPts.push([x, Math.min(yMax, y)]);
+            }
+          } else {
+            for (let y = yMax; y >= yMin - 1e-6; y -= sampleStep) {
+              rawPts.push([x, Math.max(yMin, y)]);
+            }
+          }
+          emitSafeRuns(rawPts, backoff);
+        }
+      }
+    }
+
+    // Phase 3c: Bounded-engagement perimeter cleanup pass along safeBoundary
+    if (safeBounds !== null) {
       for (let pass = 0; pass < 2; pass += 1) {
         for (const ring of safeBoundary.paths) {
           const dense: Vec2[] = [];

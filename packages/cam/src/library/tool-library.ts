@@ -19,7 +19,11 @@ export type CamValidationErrorCode =
   | 'EMPTY_OFFSET_COLLAPSE'
   | 'ZMAP_MEMORY_LIMIT_EXCEEDED'
   | 'INVALID_OPERATION'
-  | 'INVALID_SURFACE';
+  | 'INVALID_SURFACE'
+  | 'UNSUPPORTED_DIALECT_FEATURE'
+  | 'KINEMATICS_LIMIT_EXCEEDED'
+  | 'TRIDEXEL_MEMORY_LIMIT_EXCEEDED'
+  | 'POST_BACKPLOT_MISMATCH';
 
 /** Structured validation error thrown by all headless `@sjcad/cam` validators and kernels. */
 export class CamValidationError extends Error {
