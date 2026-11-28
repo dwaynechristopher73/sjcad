@@ -120,7 +120,7 @@ describe('M6.3 Driven N-Stage Gear-Train Kinematics & 48-Month Perpetual Calenda
     ).toThrowError(HorologyMathError);
   });
 
-  it('A-08: 48-month perpetual calendar cam_follower lift error <= 1e-6 mm across all dwell & ramp transitions [value=1e-8]', () => {
+  it('48-month perpetual calendar cam_follower lift error <= 1e-6 mm across all dwell & ramp transitions (A-08 lift gate)', () => {
     const profileBundle = buildPerpetualCalendarCamProfile();
     expect(profileBundle.months).toHaveLength(PERPETUAL_CALENDAR_MONTH_COUNT);
     expect(profileBundle.camProfile.segments).toHaveLength(96);

@@ -81,3 +81,8 @@ export * from './quality/vda4955-report.js';
 export * from './jewels/jewel-bearings.js';
 export * from './jewels/micro-fasteners.js';
 export * from './jewels/horology-assembly-fits.js';
+export * from './kinematics/gear-train-kinematics.js';
+export * from './kinematics/escapements.js';
+export * from './kinematics/perpetual-calendar.js';
+export * from './kinematics/hg3-movement.js';
+export * from './kinematics/external-movement-specimens.js';

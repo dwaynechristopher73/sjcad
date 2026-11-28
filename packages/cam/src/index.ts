@@ -82,3 +82,10 @@ export function getCamPrecisionProfile(
 ): PrecisionProfile {
   return getPrecisionProfile(profileId);
 }
+
+export * from './library/tool-library.js';
+export * from './ir/cam-ir.js';
+export * from './toolpaths/milling-25d.js';
+export * from './toolpaths/knife-cam-adapter.js';
+export * from './toolpaths/drop-cutter-3axis.js';
+export * from './sim/zmap-simulator.js';

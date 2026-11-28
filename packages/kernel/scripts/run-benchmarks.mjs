@@ -133,6 +133,14 @@ const HIGHLIGHTED_SUMMARY_METRICS = new Set([
   'A-05',
   'A-06',
   'A-07',
+  'A-08',
+  'C-01',
+  'C-02',
+  'C-03',
+  'C-05',
+  'C-06',
+  'C-09',
+  'C-10',
   'P-12',
   'P-14',
   'P-15',
@@ -1224,6 +1232,130 @@ async function main() {
             unit,
             pass,
           });
+        }
+      }
+    }
+
+    // 2d. Dynamic Wave 7 desktop benchmarks (`C-09` 100x100 @ 0.1 mm 51,200 tris & `HG-3` 4x36 full sweep)
+    const camDropCutterPath = path.join(
+      REPO_ROOT,
+      'packages',
+      'cam',
+      'src',
+      'toolpaths',
+      'drop-cutter-3axis.ts',
+    );
+    if (existsSync(camDropCutterPath)) {
+      const camDropMod = await import(pathToFileURL(camDropCutterPath).href);
+      if (typeof camDropMod.runC09ParallelFinishBenchmark === 'function') {
+        const currentHostClass = captureHostFingerprint(hostClassOverride).hostClass;
+        const c09GridRes = currentHostClass === 'desktop' ? 161 : 71;
+        const c09Spec = getMetricSpec('C-09');
+        // 1 warm-up + 5 measured runs (ADR 011 median discipline)
+        camDropMod.runC09ParallelFinishBenchmark({ gridRes: c09GridRes });
+        const c09Samples = [];
+        let lastC09 = null;
+        for (let runIdx = 0; runIdx < 5; runIdx += 1) {
+          lastC09 = camDropMod.runC09ParallelFinishBenchmark({ gridRes: c09GridRes });
+          c09Samples.push(lastC09.computeMs);
+        }
+        const c09MedianMs = Number(computeMedian(c09Samples).toFixed(3));
+        if (c09Spec !== undefined && lastC09 !== null) {
+          resultsById.set('C-09', {
+            id: 'C-09',
+            value: c09MedianMs,
+            unit: c09Spec.unit,
+            pass: evaluateAgainstTarget(c09Spec.comparator, c09MedianMs, c09Spec.target),
+            notes: `100x100 @ 0.1 mm (${lastC09.triangleCount} tris, ${lastC09.passCount} passes, BVH ${lastC09.bvhBuildMs.toFixed(1)} ms, 1 warm-up + 5 runs median)`,
+          });
+        }
+      }
+    }
+
+    const hg3MovementPath = path.join(
+      REPO_ROOT,
+      'packages',
+      'horology',
+      'src',
+      'kinematics',
+      'hg3-movement.ts',
+    );
+    if (
+      existsSync(hg3MovementPath) &&
+      captureHostFingerprint(hostClassOverride).hostClass === 'desktop'
+    ) {
+      const calPath = path.join(
+        REPO_ROOT,
+        'packages',
+        'horology',
+        'src',
+        'kinematics',
+        'perpetual-calendar.ts',
+      );
+      const [{ createOcctWasmKernel }, hg3Mod, calMod] = await Promise.all([
+        import('../src/adapter/occt-wasm-kernel.ts'),
+        import(pathToFileURL(hg3MovementPath).href),
+        import(pathToFileURL(calPath).href),
+      ]);
+      if (
+        typeof createOcctWasmKernel === 'function' &&
+        typeof hg3Mod.buildHg3MovementAssembly === 'function'
+      ) {
+        const hg3Kernel = await createOcctWasmKernel();
+        try {
+          const hg3 = hg3Mod.buildHg3MovementAssembly(hg3Kernel, {
+            kinematicSteps: 36,
+            includeStepExport: false,
+            primaryStagesMode: 'epicycloid',
+          });
+          try {
+            const sweep36 = hg3.verifyStageMeshes({ stepsPerStage: 36 });
+            const calReport =
+              typeof calMod.simulatePerpetualCalendarKinematics === 'function'
+                ? calMod.simulatePerpetualCalendarKinematics()
+                : null;
+            if (
+              !sweep36.passed ||
+              sweep36.totalInterferenceSteps > 0 ||
+              typeof hg3.staticInterference.interferenceCount !== 'number' ||
+              hg3.staticInterference.interferenceCount > 0
+            ) {
+              throw new Error(
+                `HG-3 4x36 desktop sweep detected interference (static=${String(hg3.staticInterference.interferenceCount)}, interferenceSteps=${sweep36.totalInterferenceSteps}, maxOverlap=${sweep36.maxOverlapVolumeMm3} mm^3)`,
+              );
+            }
+            if (calReport !== null && (!calReport.passedA08 || calReport.maxLiftErrorMm > 1e-6)) {
+              throw new Error(
+                `48-month perpetual calendar lift exceeded 1e-6 mm (${calReport.maxLiftErrorMm} mm)`,
+              );
+            }
+            const a08Spec = getMetricSpec('A-08');
+            if (a08Spec !== undefined) {
+              const ratioErr = hg3.goingTrainKinematics.maxRatioRelativeError;
+              const calNote =
+                calReport !== null
+                  ? `; 48-mo calendar maxLiftErr=${calReport.maxLiftErrorMm.toExponential(2)} mm (<=1e-6 mm)`
+                  : '';
+              resultsById.set('A-08', {
+                id: 'A-08',
+                value: Number(ratioErr.toPrecision(4)),
+                unit: a08Spec.unit,
+                pass:
+                  evaluateAgainstTarget(a08Spec.comparator, ratioErr, a08Spec.target) &&
+                  (calReport === null || calReport.passedA08),
+                notes: `4-stage 4,000:1 going train ratioErr=${ratioErr.toExponential(2)} (<=1e-9)${calNote}; HG-3 4x36 all-epicycloid Common(fuzzy=0): ${sweep36.totalInterferenceSteps}/${sweep36.totalStepsChecked} overlap`,
+              });
+            }
+          } finally {
+            hg3.releaseAll();
+          }
+          if (hg3Kernel.getActiveShapeCount() !== 0 || hg3Kernel.getWasmShapeCount() !== 0) {
+            throw new Error(
+              `HG-3 desktop sweep leaked WASM handles (active=${hg3Kernel.getActiveShapeCount()}, wasm=${hg3Kernel.getWasmShapeCount()})`,
+            );
+          }
+        } finally {
+          hg3Kernel.dispose();
         }
       }
     }
