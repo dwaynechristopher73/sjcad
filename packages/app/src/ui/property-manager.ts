@@ -14,6 +14,7 @@ import type {
 } from '@sjcad/kernel';
 import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
+import { createPmInputRow, createPmSelectRow } from './panel-helpers.js';
 import { ConstructPropertyManagerController } from './property-manager-construct.js';
 import { M34cPropertyManagerController } from './property-manager-m34c.js';
 import {
@@ -335,62 +336,8 @@ export class PropertyManagerPanel {
     this.#emitDraft(nextDraft);
   }
 
-  #buildInputRow(
-    label: string,
-    value: string,
-    testId: string,
-    onInput: (value: string) => void,
-    unit?: string,
-    isText = false,
-  ): {
-    readonly row: HTMLLabelElement;
-    readonly labelEl: HTMLSpanElement;
-    readonly input: HTMLInputElement;
-    readonly unitEl: HTMLSpanElement | null;
-  } {
-    const input = createEl('input', {
-      className: 'pm-input',
-      testId,
-      attrs: isText
-        ? { type: 'text', autocomplete: 'off' }
-        : { type: 'number', step: 'any', inputmode: 'decimal' },
-    });
-    input.value = value;
-    input.addEventListener('input', () => {
-      onInput(input.value);
-    });
-
-    const control = createEl('div', { className: 'pm-input-wrap' }, input);
-    let unitEl: HTMLSpanElement | null = null;
-    if (unit !== undefined) {
-      unitEl = createEl('span', { className: 'pm-unit', text: unit });
-      control.append(unitEl);
-    }
-
-    const labelEl = createEl('span', { className: 'pm-field-label', text: label });
-    const row = createEl('label', { className: 'pm-field' }, labelEl, control);
-    return { row, labelEl, input, unitEl };
-  }
-
-  #buildSelectRow(
-    label: string,
-    testId: string,
-    onChange: (value: string) => void,
-  ): { readonly row: HTMLLabelElement; readonly select: HTMLSelectElement } {
-    const select = createEl('select', {
-      className: 'pm-select',
-      testId,
-      attrs: { 'aria-label': label },
-    });
-    select.addEventListener('change', () => onChange(select.value));
-    const row = createEl(
-      'label',
-      { className: 'pm-field' },
-      createEl('span', { className: 'pm-field-label', text: label }),
-      select,
-    );
-    return { row, select };
-  }
+  #buildInputRow = createPmInputRow;
+  #buildSelectRow = createPmSelectRow;
 
   #toggleProfileSelection(profileId: SketchProfileId): void {
     const draft = this.#currentDraft;

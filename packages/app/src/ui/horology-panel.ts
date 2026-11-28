@@ -14,9 +14,12 @@ import type {
 } from '@sjcad/horology';
 import { createEl } from './dom.js';
 import {
+  createActionButton,
   createDrawerHeader,
   createNumberField,
+  createPanelSection,
   createSelectField,
+  createStatusBanner,
   createTabStrip,
   formatByteCount,
 } from './panel-helpers.js';
@@ -239,12 +242,7 @@ export class HorologyPanel {
       () => callbacks.onClose(),
     );
 
-    this.#errorEl = createEl('div', {
-      className: 'studio-alert',
-      testId: 'horo-error',
-      attrs: { role: 'alert' },
-    });
-    this.#errorEl.hidden = true;
+    this.#errorEl = createStatusBanner('horo-error');
 
     this.#tabStrip = createTabStrip<HorologyTab>(
       [
@@ -329,39 +327,28 @@ export class HorologyPanel {
       testId: 'horo-classical-badge',
     });
 
-    this.#buildPartBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Build Part',
-      testId: 'horo-build-part-btn',
-      attrs: { type: 'button' },
-    });
-    this.#buildPartBtn.addEventListener('click', () => {
-      callbacks.onBuildPart({
-        kind: this.#partKindSelect.value as HorologyPartKind,
-        toothMode: this.#toothModeSelect.value as WatchToothProfileMode,
-        moduleMm: Number(this.#moduleInput.value),
-        teeth: Number(this.#teethInput.value),
-        matingTeeth: Number(this.#matingTeethInput.value),
-        thicknessMm: Number(this.#thicknessInput.value),
-        spokesEnabled: this.#spokesCheckbox.checked,
-      });
-    });
-
-    this.#clearPreviewBtn = createEl('button', {
-      className: 'studio-btn',
-      text: 'Clear 3D',
-      testId: 'horo-clear-btn',
-      attrs: { type: 'button' },
-    });
-    this.#clearPreviewBtn.addEventListener('click', () => callbacks.onClearPreview());
-
-    this.#exportStepBtn = createEl('button', {
-      className: 'studio-btn studio-input-grow',
-      text: 'Export AP242 STEP',
-      testId: 'horo-export-step-btn',
-      attrs: { type: 'button' },
-    });
-    this.#exportStepBtn.addEventListener('click', () => callbacks.onExportStep());
+    this.#buildPartBtn = createActionButton(
+      'Build Part',
+      'horo-build-part-btn',
+      () =>
+        callbacks.onBuildPart({
+          kind: this.#partKindSelect.value as HorologyPartKind,
+          toothMode: this.#toothModeSelect.value as WatchToothProfileMode,
+          moduleMm: Number(this.#moduleInput.value),
+          teeth: Number(this.#teethInput.value),
+          matingTeeth: Number(this.#matingTeethInput.value),
+          thicknessMm: Number(this.#thicknessInput.value),
+          spokesEnabled: this.#spokesCheckbox.checked,
+        }),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#clearPreviewBtn = createActionButton('Clear 3D', 'horo-clear-btn', () => callbacks.onClearPreview());
+    this.#exportStepBtn = createActionButton(
+      'Export AP242 STEP',
+      'horo-export-step-btn',
+      () => callbacks.onExportStep(),
+      'studio-btn studio-input-grow',
+    );
 
     this.#partStatusEl = createEl('div', {
       className: 'studio-status-line',
@@ -373,19 +360,13 @@ export class HorologyPanel {
       text: 'H-06 VDA 4955 (<0.020 mm): waiting for B-Rep build.',
       testId: 'horo-vda-readout',
     });
-    this.#stepExportStatusEl = createEl('div', {
-      className: 'studio-hint-text',
-      text: '',
-      testId: 'horo-step-export-status',
-    });
+    this.#stepExportStatusEl = createEl('div', { className: 'studio-hint-text', text: '', testId: 'horo-step-export-status' });
 
     this.#gearsPane = createEl(
       'div',
       { className: 'mach-pane', testId: 'horo-gears-pane' },
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'HOROLOGY GEAR & BLANK GENERATOR (M6.1)' }),
+      createPanelSection(
+        'HOROLOGY GEAR & BLANK GENERATOR (M6.1)',
         createEl('div', { className: 'studio-row' }, this.#partKindSelect, this.#toothModeSelect),
         this.#classicalBadgeEl,
         createEl(
@@ -405,10 +386,8 @@ export class HorologyPanel {
         ),
         this.#partStatusEl,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'H-06 VDA 4955 & AP242 STEP EXPORT' }),
+      createPanelSection(
+        'H-06 VDA 4955 & AP242 STEP EXPORT',
         this.#vdaReadoutEl,
         createEl('div', { className: 'studio-row' }, this.#exportStepBtn),
         this.#stepExportStatusEl,
@@ -483,23 +462,13 @@ export class HorologyPanel {
       attrs: { type: 'checkbox' },
     });
 
-    this.#evalFitsBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Evaluate Fits & Stack-Up',
-      testId: 'horo-eval-fits-btn',
-      attrs: { type: 'button' },
-    });
-    this.#evalFitsBtn.addEventListener('click', () => {
-      callbacks.onEvaluateFits(this.#collectFitsParams());
-    });
-
-    this.#previewJewelBtn = createEl('button', {
-      className: 'studio-btn',
-      text: '3D Jewel',
-      testId: 'horo-preview-jewel-btn',
-      attrs: { type: 'button' },
-    });
-    this.#previewJewelBtn.addEventListener('click', () => {
+    this.#evalFitsBtn = createActionButton(
+      'Evaluate Fits & Stack-Up',
+      'horo-eval-fits-btn',
+      () => callbacks.onEvaluateFits(this.#collectFitsParams()),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#previewJewelBtn = createActionButton('3D Jewel', 'horo-preview-jewel-btn', () => {
       callbacks.onBuildPart({
         kind: 'friction-jewel',
         moduleMm: 0.05,
@@ -512,14 +481,7 @@ export class HorologyPanel {
         jewelThicknessMm: 0.3,
       });
     });
-
-    this.#previewScrewBtn = createEl('button', {
-      className: 'studio-btn',
-      text: '3D Screw',
-      testId: 'horo-preview-screw-btn',
-      attrs: { type: 'button' },
-    });
-    this.#previewScrewBtn.addEventListener('click', () => {
+    this.#previewScrewBtn = createActionButton('3D Screw', 'horo-preview-screw-btn', () => {
       callbacks.onBuildPart({
         kind: 'micro-screw',
         moduleMm: 0.05,
@@ -555,15 +517,9 @@ export class HorologyPanel {
     this.#jewelsPane = createEl(
       'div',
       { className: 'mach-pane', testId: 'horo-jewels-pane' },
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'FRICTION JEWELS, ISO 286 & MICRO-FASTENERS (M6.2)' }),
-        createEl('div', {
-          className: 'studio-badge-warn',
-          text: HOROLOGY_REFERENCE_DEFAULT_BADGE_TEXT,
-          testId: 'horo-ref-default-badge',
-        }),
+      createPanelSection(
+        'FRICTION JEWELS, ISO 286 & MICRO-FASTENERS (M6.2)',
+        createEl('div', { className: 'studio-badge-warn', text: HOROLOGY_REFERENCE_DEFAULT_BADGE_TEXT, testId: 'horo-ref-default-badge' }),
         createEl(
           'div',
           { className: 'mach-param-grid' },
@@ -572,32 +528,12 @@ export class HorologyPanel {
           createEl('label', { className: 'mach-field-lbl', text: 'Pivot (mm)' }, this.#jewelPivotInput),
           createEl('label', { className: 'mach-field-lbl', text: 'Interf.' }, this.#jewelInterfInput),
         ),
-        createEl(
-          'div',
-          { className: 'studio-row' },
-          createEl('span', { className: 'studio-hint-text', text: 'ISO Ø' }),
-          this.#isoNominalInput,
-          this.#isoFitSelect,
-          this.#housingZoneSelect,
-        ),
-        createEl(
-          'div',
-          { className: 'studio-row' },
-          this.#screwSelect,
-          createEl('label', { className: 'mach-check-label' }, this.#pinFaultCheckbox, 'Symmetric Pin Fault'),
-        ),
-        createEl(
-          'div',
-          { className: 'studio-row' },
-          this.#evalFitsBtn,
-          this.#previewJewelBtn,
-          this.#previewScrewBtn,
-        ),
+        createEl('div', { className: 'studio-row' }, createEl('span', { className: 'studio-hint-text', text: 'ISO Ø' }), this.#isoNominalInput, this.#isoFitSelect, this.#housingZoneSelect),
+        createEl('div', { className: 'studio-row' }, this.#screwSelect, createEl('label', { className: 'mach-check-label' }, this.#pinFaultCheckbox, 'Symmetric Pin Fault')),
+        createEl('div', { className: 'studio-row' }, this.#evalFitsBtn, this.#previewJewelBtn, this.#previewScrewBtn),
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'H-04 / H-05 FIT & STEADY-PIN DIAGNOSTICS' }),
+      createPanelSection(
+        'H-04 / H-05 FIT & STEADY-PIN DIAGNOSTICS',
         this.#jewelFitStatusEl,
         this.#isoStatusEl,
         this.#screwStatusEl,
@@ -607,37 +543,25 @@ export class HorologyPanel {
     this.#jewelsPane.hidden = true;
 
     // ===== TAB 3: HG-2 PAIR & H-07 HANDOFF =====
-    this.#hg2BuildBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Build HG-2 Pair (60T × 10T, m = 0.05 mm)',
-      testId: 'horo-hg2-build-btn',
-      attrs: { type: 'button' },
-    });
-    this.#hg2BuildBtn.addEventListener('click', () => callbacks.onBuildHg2Pair());
-
-    this.#hg2ClearBtn = createEl('button', {
-      className: 'studio-btn',
-      text: 'Clear',
-      testId: 'horo-hg2-clear-btn',
-      attrs: { type: 'button' },
-    });
-    this.#hg2ClearBtn.addEventListener('click', () => callbacks.onClearPreview());
-
-    this.#hg2MeshBtn = createEl('button', {
-      className: 'studio-btn studio-input-grow',
-      text: 'Run 12-Step Mesh Check',
-      testId: 'horo-hg2-mesh-btn',
-      attrs: { type: 'button' },
-    });
-    this.#hg2MeshBtn.addEventListener('click', () => callbacks.onRunHg2MeshCycle());
-
-    this.#hg2ExportBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Export HG-2 AP242 + H-07 Handoff',
-      testId: 'horo-hg2-export-btn',
-      attrs: { type: 'button' },
-    });
-    this.#hg2ExportBtn.addEventListener('click', () => callbacks.onExportHg2Handoff());
+    this.#hg2BuildBtn = createActionButton(
+      'Build HG-2 Pair (60T × 10T, m = 0.05 mm)',
+      'horo-hg2-build-btn',
+      () => callbacks.onBuildHg2Pair(),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#hg2ClearBtn = createActionButton('Clear', 'horo-hg2-clear-btn', () => callbacks.onClearPreview());
+    this.#hg2MeshBtn = createActionButton(
+      'Run 12-Step Mesh Check',
+      'horo-hg2-mesh-btn',
+      () => callbacks.onRunHg2MeshCycle(),
+      'studio-btn studio-input-grow',
+    );
+    this.#hg2ExportBtn = createActionButton(
+      'Export HG-2 AP242 + H-07 Handoff',
+      'horo-hg2-export-btn',
+      () => callbacks.onExportHg2Handoff(),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
 
     this.#hg2StatusEl = createEl('div', {
       className: 'studio-status-line',
@@ -664,35 +588,23 @@ export class HorologyPanel {
       text: 'Exports AP242 XCAF STEP + H-07 turning setup sheet (0 G-code tokens).',
       testId: 'horo-hg2-handoff-status',
     });
-    this.#hg2SheetPreviewEl = createEl('pre', {
-      className: 'horo-sheet-pre',
-      text: '',
-      testId: 'horo-hg2-sheet-preview',
-    });
+    this.#hg2SheetPreviewEl = createEl('pre', { className: 'horo-sheet-pre', text: '', testId: 'horo-hg2-sheet-preview' });
     this.#hg2SheetPreviewEl.hidden = true;
 
     this.#hg2Pane = createEl(
       'div',
       { className: 'mach-pane', testId: 'horo-hg2-pane' },
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'HG-2 WATCH GEAR PAIR MICRO-ASSEMBLY' }),
-        createEl('div', {
-          className: 'studio-badge-warn',
-          text: CLASSICAL_REFERENCE_BADGE_TEXT,
-          testId: 'horo-hg2-ref-badge',
-        }),
+      createPanelSection(
+        'HG-2 WATCH GEAR PAIR MICRO-ASSEMBLY',
+        createEl('div', { className: 'studio-badge-warn', text: CLASSICAL_REFERENCE_BADGE_TEXT, testId: 'horo-hg2-ref-badge' }),
         createEl('div', { className: 'studio-row' }, this.#hg2BuildBtn, this.#hg2ClearBtn),
         this.#hg2StatusEl,
         this.#hg2VdaStatusEl,
         createEl('div', { className: 'studio-row' }, this.#hg2MeshBtn),
         this.#hg2MeshStatusEl,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'AP242 XCAF STEP & H-07 TURNING HANDOFF' }),
+      createPanelSection(
+        'AP242 XCAF STEP & H-07 TURNING HANDOFF',
         createEl('div', { className: 'studio-row' }, this.#hg2ExportBtn),
         this.#hg2H07BadgeEl,
         this.#hg2HandoffStatusEl,

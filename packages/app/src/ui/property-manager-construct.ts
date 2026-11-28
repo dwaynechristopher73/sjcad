@@ -16,6 +16,14 @@ import type {
 import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
 import {
+  createPmCheckboxRow as buildCheckboxRow,
+  createPmInputRow as buildInputRow,
+  createPmSelectRow as buildSelectRow,
+  populateSelectOptions as populateSelect,
+  syncInputValue as syncInput,
+  type SelectOptionItem as SelectOption,
+} from './panel-helpers.js';
+import {
   displayUnitLabel,
   listActiveDatumAxes,
   listActiveSolidFeatures,
@@ -48,27 +56,6 @@ export interface ConstructPmHost {
   readonly getDisplayUnit: () => DisplayUnit;
 }
 
-interface SelectOption {
-  readonly value: string;
-  readonly label: string;
-}
-
-interface InputRow {
-  readonly row: HTMLLabelElement;
-  readonly input: HTMLInputElement;
-  readonly unitEl: HTMLSpanElement | null;
-}
-
-interface SelectRow {
-  readonly row: HTMLLabelElement;
-  readonly select: HTMLSelectElement;
-}
-
-interface CheckboxRow {
-  readonly row: HTMLLabelElement;
-  readonly input: HTMLInputElement;
-}
-
 interface Vec3Controls {
   readonly wrap: HTMLDivElement;
   readonly x: HTMLInputElement;
@@ -82,107 +69,6 @@ interface PlanarFacePickerControls {
   readonly targetSelect: HTMLSelectElement;
   readonly pickBtn: HTMLButtonElement;
   readonly chipEl: HTMLDivElement;
-}
-
-function populateSelect(
-  select: HTMLSelectElement,
-  options: readonly SelectOption[],
-  currentValue: string,
-): void {
-  const prevKey = Array.from(select.options)
-    .map((o) => `${o.value}:${o.textContent ?? ''}`)
-    .join('|');
-  const nextKey = options.map((o) => `${o.value}:${o.label}`).join('|');
-  if (prevKey !== nextKey) {
-    select.replaceChildren();
-    for (const opt of options) {
-      select.append(createEl('option', { text: opt.label, attrs: { value: opt.value } }));
-    }
-  }
-  if (select.value !== currentValue) {
-    select.value = currentValue;
-  }
-}
-
-function syncInput(input: HTMLInputElement, value: string): void {
-  if (document.activeElement !== input && input.value !== value) {
-    input.value = value;
-  }
-}
-
-function buildInputRow(
-  label: string,
-  value: string,
-  testId: string,
-  onInput: (value: string) => void,
-  unit?: string,
-  isText = false,
-): InputRow {
-  const input = createEl('input', {
-    className: 'pm-input',
-    testId,
-    attrs: isText
-      ? { type: 'text', autocomplete: 'off' }
-      : { type: 'number', step: 'any', inputmode: 'decimal' },
-  });
-  input.value = value;
-  input.addEventListener('input', () => onInput(input.value));
-
-  const control = createEl('div', { className: 'pm-input-wrap' }, input);
-  let unitEl: HTMLSpanElement | null = null;
-  if (unit !== undefined) {
-    unitEl = createEl('span', { className: 'pm-unit', text: unit });
-    control.append(unitEl);
-  }
-  const row = createEl(
-    'label',
-    { className: 'pm-field' },
-    createEl('span', { className: 'pm-field-label', text: label }),
-    control,
-  );
-  return { row, input, unitEl };
-}
-
-function buildSelectRow(
-  label: string,
-  testId: string,
-  onChange: (value: string) => void,
-): SelectRow {
-  const select = createEl('select', {
-    className: 'pm-select',
-    testId,
-    attrs: { 'aria-label': label },
-  });
-  select.addEventListener('change', () => onChange(select.value));
-  const row = createEl(
-    'label',
-    { className: 'pm-field' },
-    createEl('span', { className: 'pm-field-label', text: label }),
-    select,
-  );
-  return { row, select };
-}
-
-function buildCheckboxRow(
-  label: string,
-  checked: boolean,
-  testId: string,
-  onChange: (checked: boolean) => void,
-): CheckboxRow {
-  const input = createEl('input', {
-    className: 'pm-checkbox',
-    testId,
-    attrs: { type: 'checkbox' },
-  });
-  input.checked = checked;
-  input.addEventListener('change', () => onChange(input.checked));
-  const row = createEl(
-    'label',
-    { className: 'pm-checkbox-field' },
-    input,
-    createEl('span', { className: 'pm-checkbox-label', text: label }),
-  );
-  return { row, input };
 }
 
 function buildVec3Row(

@@ -8,6 +8,15 @@
 
 import type { FeatureId } from '@sjcad/kernel';
 import { createEl } from './dom.js';
+import {
+  createActionButton,
+  createDrawerHeader,
+  createLabeledRow,
+  createNumberField,
+  createPanelSection,
+  createSelectField,
+  createStatusBanner,
+} from './panel-helpers.js';
 import type { WorkbenchState } from './state.js';
 import type {
   CurvatureMetricChannel,
@@ -79,49 +88,27 @@ export class SurfaceAnalysisPanel {
   constructor(callbacks: SurfaceAnalysisPanelCallbacks) {
     this.#callbacks = callbacks;
 
-    const closeBtn = createEl('button', {
-      className: 'studio-close-btn',
-      text: '×',
-      title: 'Close Surface & Analysis Panel (Esc)',
-      testId: 'surface-analysis-close-btn',
-      attrs: { type: 'button', 'aria-label': 'Close Surface & Analysis Panel' },
-    });
-    closeBtn.addEventListener('click', () => callbacks.onClose());
-
-    const header = createEl(
-      'div',
-      { className: 'studio-drawer-header' },
-      createEl('span', { className: 'studio-drawer-title', text: 'SURFACE & ANALYSIS (M4.1 / M5.1)' }),
-      closeBtn,
+    const header = createDrawerHeader(
+      'SURFACE & ANALYSIS (M4.1 / M5.1)',
+      'surface-analysis-close-btn',
+      'Close Surface & Analysis Panel (Esc)',
+      () => callbacks.onClose(),
     );
 
-    this.#errorEl = createEl('div', {
-      className: 'studio-alert',
-      testId: 'sa-error',
-      attrs: { role: 'alert' },
-    });
-    this.#errorEl.hidden = true;
+    this.#errorEl = createStatusBanner('sa-error');
 
     // Section 1: Source & NURBS Preview
-    this.#sourceSelect = createEl(
-      'select',
-      {
-        className: 'studio-select studio-input-grow',
-        testId: 'sa-source-select',
-        attrs: { 'aria-label': 'Analysis surface source' },
-      },
-      createEl('option', { text: 'Active 3D Solid Body', attrs: { value: 'active-body' } }),
-      createEl('option', { text: 'NURBS Gordon NetworkSrf (M4.1)', attrs: { value: 'network' } }),
-      createEl('option', { text: 'NURBS Lofted Patch (M4.1)', attrs: { value: 'lofted' } }),
-      createEl('option', { text: 'NURBS Ruled Patch (M4.1)', attrs: { value: 'ruled' } }),
-    );
-    this.#previewNurbsBtn = createEl('button', {
-      className: 'studio-btn',
-      text: 'Preview Patch',
-      testId: 'sa-preview-nurbs-btn',
-      attrs: { type: 'button' },
+    this.#sourceSelect = createSelectField({
+      testId: 'sa-source-select',
+      ariaLabel: 'Analysis surface source',
+      items: [
+        { value: 'active-body', label: 'Active 3D Solid Body' },
+        { value: 'network', label: 'NURBS Gordon NetworkSrf (M4.1)' },
+        { value: 'lofted', label: 'NURBS Lofted Patch (M4.1)' },
+        { value: 'ruled', label: 'NURBS Ruled Patch (M4.1)' },
+      ],
     });
-    this.#previewNurbsBtn.addEventListener('click', () => {
+    this.#previewNurbsBtn = createActionButton('Preview Patch', 'sa-preview-nurbs-btn', () => {
       const val = this.#sourceSelect.value;
       const preset: NurbsPreviewPreset =
         val === 'ruled' || val === 'lofted' || val === 'network' ? val : 'network';
@@ -135,19 +122,11 @@ export class SurfaceAnalysisPanel {
     });
 
     // Section 2: 5 U-02 Analysis Modes
-    const makeModeBtn = (mode: SurfaceAnalysisMode, label: string): HTMLButtonElement => {
-      const btn = createEl('button', {
-        className: 'studio-btn sa-mode-btn',
-        text: label,
-        testId: `sa-mode-${mode}`,
-        attrs: { type: 'button' },
-      });
-      btn.addEventListener('click', () => {
+    const makeModeBtn = (mode: SurfaceAnalysisMode, label: string): HTMLButtonElement =>
+      createActionButton(label, `sa-mode-${mode}`, () => {
         this.#selectedMode = mode;
         this.#syncModeVisibility();
-      });
-      return btn;
-    };
+      }, 'studio-btn sa-mode-btn');
 
     this.#modeButtons = {
       zebra: makeModeBtn('zebra', 'Zebra'),
@@ -157,98 +136,82 @@ export class SurfaceAnalysisPanel {
       deviation: makeModeBtn('deviation', 'Deviation'),
     };
 
-    this.#zebraStripesInput = createEl('input', {
+    this.#zebraStripesInput = createNumberField({
       className: 'studio-input studio-input-narrow',
       testId: 'sa-zebra-stripes',
-      attrs: { type: 'number', value: '12', min: '2', max: '48', 'aria-label': 'Zebra stripe count' },
+      ariaLabel: 'Zebra stripe count',
+      value: 12,
+      min: '2',
+      max: '48',
     });
-    this.#zebraAxisSelect = createEl(
-      'select',
-      { className: 'studio-select', testId: 'sa-zebra-axis', attrs: { 'aria-label': 'Zebra stripe axis' } },
-      createEl('option', { text: 'Y Axis', attrs: { value: 'Y' } }),
-      createEl('option', { text: 'X Axis', attrs: { value: 'X' } }),
-      createEl('option', { text: 'Z Axis', attrs: { value: 'Z' } }),
-    );
-    this.#zebraOptsRow = createEl(
-      'div',
-      { className: 'studio-row' },
-      createEl('span', { className: 'studio-inline-label', text: 'Stripes' }),
-      this.#zebraStripesInput,
-      this.#zebraAxisSelect,
-    );
+    this.#zebraAxisSelect = createSelectField({
+      className: 'studio-select',
+      testId: 'sa-zebra-axis',
+      ariaLabel: 'Zebra stripe axis',
+      items: [
+        { value: 'Y', label: 'Y Axis' },
+        { value: 'X', label: 'X Axis' },
+        { value: 'Z', label: 'Z Axis' },
+      ],
+    });
+    this.#zebraOptsRow = createLabeledRow('Stripes', this.#zebraStripesInput, this.#zebraAxisSelect);
 
-    this.#curvatureChannelSelect = createEl(
-      'select',
-      {
-        className: 'studio-select studio-input-grow',
-        testId: 'sa-curvature-channel',
-        attrs: { 'aria-label': 'Curvature channel' },
-      },
-      createEl('option', { text: 'Gaussian Curvature (K)', attrs: { value: 'gaussian' } }),
-      createEl('option', { text: 'Mean Curvature (H)', attrs: { value: 'mean' } }),
-      createEl('option', { text: 'Min Principal (kMin)', attrs: { value: 'kMin' } }),
-      createEl('option', { text: 'Max Principal (kMax)', attrs: { value: 'kMax' } }),
-    );
-    this.#curvatureOptsRow = createEl(
-      'div',
-      { className: 'studio-row' },
-      createEl('span', { className: 'studio-inline-label', text: 'Metric' }),
-      this.#curvatureChannelSelect,
-    );
+    this.#curvatureChannelSelect = createSelectField({
+      testId: 'sa-curvature-channel',
+      ariaLabel: 'Curvature channel',
+      items: [
+        { value: 'gaussian', label: 'Gaussian Curvature (K)' },
+        { value: 'mean', label: 'Mean Curvature (H)' },
+        { value: 'kMin', label: 'Min Principal (kMin)' },
+        { value: 'kMax', label: 'Max Principal (kMax)' },
+      ],
+    });
+    this.#curvatureOptsRow = createLabeledRow('Metric', this.#curvatureChannelSelect);
 
-    this.#combScaleInput = createEl('input', {
+    this.#combScaleInput = createNumberField({
       className: 'studio-input studio-input-narrow',
       testId: 'sa-comb-scale',
-      attrs: { type: 'number', value: '160', min: '1', max: '500', 'aria-label': 'Curvature comb scale' },
+      ariaLabel: 'Curvature comb scale',
+      value: 160,
+      min: '1',
+      max: '500',
     });
-    this.#combOptsRow = createEl(
-      'div',
-      { className: 'studio-row' },
-      createEl('span', { className: 'studio-inline-label', text: 'Quill Scale' }),
-      this.#combScaleInput,
-    );
+    this.#combOptsRow = createLabeledRow('Quill Scale', this.#combScaleInput);
 
-    this.#draftMinDegInput = createEl('input', {
+    this.#draftMinDegInput = createNumberField({
       className: 'studio-input studio-input-narrow',
       testId: 'sa-draft-min-deg',
-      attrs: { type: 'number', value: '2', step: '0.5', min: '0', max: '44', 'aria-label': 'Minimum draft angle deg' },
+      ariaLabel: 'Minimum draft angle deg',
+      value: 2,
+      step: '0.5',
+      min: '0',
+      max: '44',
     });
-    this.#draftPullSelect = createEl(
-      'select',
-      { className: 'studio-select', testId: 'sa-draft-pull', attrs: { 'aria-label': 'Pull direction' } },
-      createEl('option', { text: '+Z Pull', attrs: { value: '+Z' } }),
-      createEl('option', { text: '-Z Pull', attrs: { value: '-Z' } }),
-      createEl('option', { text: '+Y Pull', attrs: { value: '+Y' } }),
-      createEl('option', { text: '+X Pull', attrs: { value: '+X' } }),
-    );
-    this.#draftOptsRow = createEl(
-      'div',
-      { className: 'studio-row' },
-      createEl('span', { className: 'studio-inline-label', text: 'Min Draft°' }),
-      this.#draftMinDegInput,
-      this.#draftPullSelect,
-    );
+    this.#draftPullSelect = createSelectField({
+      className: 'studio-select',
+      testId: 'sa-draft-pull',
+      ariaLabel: 'Pull direction',
+      items: [
+        { value: '+Z', label: '+Z Pull' },
+        { value: '-Z', label: '-Z Pull' },
+        { value: '+Y', label: '+Y Pull' },
+        { value: '+X', label: '+X Pull' },
+      ],
+    });
+    this.#draftOptsRow = createLabeledRow('Min Draft°', this.#draftMinDegInput, this.#draftPullSelect);
 
     this.#deviationHintEl = createEl('div', {
       className: 'studio-hint-text',
       text: 'Measures signed/unsigned deviation against offset reference surface (min/max/RMS mm).',
     });
 
-    this.#runBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: 'Run Surface Analysis',
-      testId: 'sa-run-btn',
-      attrs: { type: 'button' },
-    });
-    this.#runBtn.addEventListener('click', () => this.#triggerAnalysis());
-
-    this.#clearBtn = createEl('button', {
-      className: 'studio-btn',
-      text: 'Clear',
-      testId: 'sa-clear-btn',
-      attrs: { type: 'button' },
-    });
-    this.#clearBtn.addEventListener('click', () => callbacks.onClearAnalysis());
+    this.#runBtn = createActionButton(
+      'Run Surface Analysis',
+      'sa-run-btn',
+      () => this.#triggerAnalysis(),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#clearBtn = createActionButton('Clear', 'sa-clear-btn', () => callbacks.onClearAnalysis());
 
     this.#summaryReadout = createEl('div', {
       className: 'studio-status-line',
@@ -262,15 +225,12 @@ export class SurfaceAnalysisPanel {
     });
 
     // Section 3: M5.1 Instanced Assembly Viewport Preview
-    this.#instancedToggleBtn = createEl('button', {
-      className: 'studio-btn studio-btn-accent studio-input-grow',
-      text: '500-Part Instanced Preview',
-      testId: 'sa-instanced-preview-btn',
-      attrs: { type: 'button' },
-    });
-    this.#instancedToggleBtn.addEventListener('click', () => {
-      callbacks.onToggleInstancedPreview(!this.#instancedActive);
-    });
+    this.#instancedToggleBtn = createActionButton(
+      '500-Part Instanced Preview',
+      'sa-instanced-preview-btn',
+      () => callbacks.onToggleInstancedPreview(!this.#instancedActive),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
     this.#instancedStatusEl = createEl('div', {
       className: 'studio-status-line',
       text: 'Renders 500 SE(3) instances across OCCT-tessellated prototypes via THREE.InstancedMesh.',
@@ -281,17 +241,13 @@ export class SurfaceAnalysisPanel {
       'div',
       { className: 'studio-drawer-body' },
       this.#errorEl,
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'TARGET & NURBS SURFACE PRESETS (M4.1)' }),
+      createPanelSection(
+        'TARGET & NURBS SURFACE PRESETS (M4.1)',
         createEl('div', { className: 'studio-row' }, this.#sourceSelect, this.#previewNurbsBtn),
         this.#nurbsStatusEl,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: '5 U-02 SURFACE ANALYSIS TOOLS' }),
+      createPanelSection(
+        '5 U-02 SURFACE ANALYSIS TOOLS',
         createEl(
           'div',
           { className: 'sa-mode-grid' },
@@ -315,10 +271,8 @@ export class SurfaceAnalysisPanel {
         ),
         this.#summaryReadout,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'M5.1 THREE.INSTANCEDMESH VIEWPORT (A-03 / P-10)' }),
+      createPanelSection(
+        'M5.1 THREE.INSTANCEDMESH VIEWPORT (A-03 / P-10)',
         createEl('div', { className: 'studio-row' }, this.#instancedToggleBtn),
         this.#instancedStatusEl,
       ),

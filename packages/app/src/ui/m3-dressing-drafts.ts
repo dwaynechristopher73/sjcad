@@ -16,6 +16,10 @@ import type {
   TopoFaceSelector,
 } from '@sjcad/kernel';
 import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
+import {
+  parseNonNegativeNumber as parseNonNegative,
+  parsePositiveNumber as parsePositive,
+} from './panel-helpers.js';
 import type { DraftValidationResult } from './state.js';
 
 export type ChamferDraftMode = ChamferMode['kind'];
@@ -194,30 +198,6 @@ export function listActiveSolidFeatures(
 function formatEditableLength(mm: number, unit: DisplayUnit): string {
   const decimals = unit === 'um' ? 1 : 3;
   return String(Number(fromCanonicalMm(mm, unit).toFixed(decimals)));
-}
-
-function parsePositive(label: string, raw: string): number | string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return `${label} is required`;
-  }
-  const value = Number(trimmed);
-  if (!Number.isFinite(value) || value <= 0) {
-    return `${label} must be a positive number`;
-  }
-  return value;
-}
-
-function parseNonNegative(label: string, raw: string): number | string {
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    return `${label} is required`;
-  }
-  const value = Number(trimmed);
-  if (!Number.isFinite(value) || value < 0) {
-    return `${label} must be a non-negative number`;
-  }
-  return value;
 }
 
 function pickDefaultSolidTargetId(

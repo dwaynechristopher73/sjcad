@@ -6,9 +6,13 @@
 import type { CamMaterialPresetId, CamWcsOffset, PostDialectId } from '@sjcad/cam';
 import { createEl } from './dom.js';
 import {
+  createActionButton,
+  createButtonRow,
   createDrawerHeader,
+  createLabeledField,
   createNumberField,
   createSelectField,
+  createStatusBanner,
   createTabStrip,
   formatByteCount,
   type SelectOptionItem,
@@ -173,16 +177,11 @@ export class CamPanel {
   readonly #preEl: HTMLPreElement;
 
   constructor(cb: CamPanelCallbacks) {
-    const mkF = (t: string, el: HTMLElement): HTMLLabelElement =>
-      createEl('label', { className: 'studio-field' }, createEl('span', { text: t }), el);
-    const mkB = (cls: string, text: string, testId: string, fn: () => void): HTMLButtonElement => {
-      const b = createEl('button', { className: cls, text, testId, attrs: { type: 'button' } });
-      b.addEventListener('click', fn);
-      return b;
-    };
+    const mkF = (t: string, el: HTMLElement): HTMLLabelElement => createLabeledField(t, el);
+    const mkB = (cls: string, text: string, testId: string, fn: () => void): HTMLButtonElement =>
+      createActionButton(text, testId, fn, cls);
 
-    this.#errorEl = createEl('div', { className: 'studio-alert', testId: 'cam-error', attrs: { role: 'alert' } });
-    this.#errorEl.hidden = true;
+    this.#errorEl = createStatusBanner('cam-error');
     this.#tabStrip = createTabStrip<CamTab>(
       [
         { id: 'toolpaths', label: 'Setup & Toolpaths', testId: 'cam-tab-toolpaths' },
@@ -223,7 +222,7 @@ export class CamPanel {
       mkF('Tool', this.#toolSel),
       createEl('div', { className: 'studio-grid-2' }, mkF('Material', this.#matSel), mkF('WCS', this.#wcsSel)),
       createEl('div', { className: 'studio-grid-3' }, mkF('Stepdown', this.#sdIn), mkF('Stepover', this.#soIn), mkF('Engage °', this.#engIn)),
-      createEl('div', { className: 'studio-btn-row' }, this.#genBtn, this.#clrBtn),
+      createButtonRow('studio-btn-row', this.#genBtn, this.#clrBtn),
       this.#tpStat,
       this.#metEl,
     );
@@ -286,7 +285,7 @@ export class CamPanel {
       createEl('div', { className: 'mach-dfm-item', text: CAM_OR08_BADGE_TEXT, testId: 'cam-or08-badge' }),
       mkF('Dialect (OR-08)', this.#diaSel),
       mkF('Units', this.#unitSel),
-      createEl('div', { className: 'studio-btn-row' }, this.#postBtn, this.#dlBtn),
+      createButtonRow('studio-btn-row', this.#postBtn, this.#dlBtn),
       this.#bpEl,
       this.#postStat,
       this.#preEl,
