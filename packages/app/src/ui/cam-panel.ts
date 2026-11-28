@@ -1,9 +1,11 @@
 /**
- * Hidden-by-default 3-tab Multi-Axis CAM Workbench Panel (`W8-UI-CAM`, `M7.1 + M7.2 + M7.3`).
- * Strictly zero runtime imports from `@sjcad/*` (`P-18` Single-Side Worker Import Guard).
+ * Hidden-by-default 3-tab Multi-Axis CAM Workbench Panel.
+ * Strictly zero runtime imports from `@sjcad/{interchange,leather,horology,assembly,cam}` or
+ * `@sjcad/kernel` root barrel (`P-18` Single-Side Worker Import Guard).
  */
 
 import type { CamMaterialPresetId, CamWcsOffset, PostDialectId } from '@sjcad/cam';
+import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
   createActionButton,
@@ -39,7 +41,7 @@ export const CAM_TOOL_OPTIONS: readonly SelectOptionItem[] = Object.freeze([
   { value: 'endmill-flat-6mm', label: 'T2: 6mm 3F Flat' },
   { value: 'endmill-flat-3mm', label: 'T1: 3mm 3F Flat' },
   { value: 'endmill-flat-10mm', label: 'T3: 10mm 4F Flat' },
-  { value: 'endmill-ball-6mm', label: 'T6: 6mm 2F Ball' },
+  { value: 'endmill-ball-6mm', label: 'T6: 6mm 3F Ball' },
   { value: 'endmill-ball-3mm', label: 'T5: 3mm 2F Ball' },
 ]);
 
@@ -53,8 +55,8 @@ export const CAM_STRATEGY_OPTIONS: readonly SelectOptionItem<CamUiStrategyId>[] 
   { value: '2d-contour', label: '2D Contour (C-03)' },
   { value: '2d-adaptive', label: '2D Adaptive (C-06)' },
   { value: '3d-parallel', label: '3D Parallel (C-02)' },
-  { value: '3plus2-positional', label: '3+2 Indexed (M7.2)' },
-  { value: '5-axis-swarf', label: '5-Axis Swarf (M7.2)' },
+  { value: '3plus2-positional', label: '3+2 Indexed' },
+  { value: '5-axis-swarf', label: '5-Axis Swarf' },
 ]);
 
 export const CAM_WCS_OPTIONS: readonly SelectOptionItem<CamWcsOffset>[] = Object.freeze(
@@ -93,6 +95,16 @@ export interface CamRuntimeState {
   readonly sim: CamSimResultPayload | null;
   readonly showStockPreview: boolean;
   readonly post: CamPostResultPayload | null;
+  readonly displayUnit?: DisplayUnit | undefined;
+}
+
+function unitSuffix(u: DisplayUnit): string {
+  return u === 'um' ? 'µm' : u;
+}
+
+function fmtUnitVal(mm: number, u: DisplayUnit): string {
+  const dec = u === 'in' ? 4 : u === 'um' ? 1 : 4;
+  return String(Number(fromCanonicalMm(mm, u).toFixed(dec)));
 }
 
 export function validateCamGenerateInput(
@@ -157,12 +169,17 @@ export class CamPanel {
   readonly #sdIn: HTMLInputElement;
   readonly #soIn: HTMLInputElement;
   readonly #engIn: HTMLInputElement;
+  readonly #sdLbl: HTMLLabelElement;
+  readonly #soLbl: HTMLLabelElement;
   readonly #genBtn: HTMLButtonElement;
   readonly #clrBtn: HTMLButtonElement;
   readonly #tpStat: HTMLDivElement;
   readonly #metEl: HTMLDivElement;
+  readonly #geomBadgeEl: HTMLDivElement;
+  readonly #warningsEl: HTMLDivElement;
   readonly #engSel: HTMLSelectElement;
   readonly #pitchIn: HTMLInputElement;
+  readonly #pitchLbl: HTMLLabelElement;
   readonly #fixChk: HTMLInputElement;
   readonly #prevChk: HTMLInputElement;
   readonly #simBtn: HTMLButtonElement;
@@ -175,6 +192,11 @@ export class CamPanel {
   readonly #bpEl: HTMLDivElement;
   readonly #postStat: HTMLDivElement;
   readonly #preEl: HTMLPreElement;
+
+  #displayUnit: DisplayUnit = 'mm';
+  #stepdownMm = 2.5;
+  #stepoverMm = 2.0;
+  #pitchMm = 0.5;
 
   constructor(cb: CamPanelCallbacks) {
     const mkF = (t: string, el: HTMLElement): HTMLLabelElement => createLabeledField(t, el);
@@ -197,22 +219,49 @@ export class CamPanel {
     this.#stratSel = createSelectField({ testId: 'cam-strategy-select', ariaLabel: 'Strategy', items: CAM_STRATEGY_OPTIONS });
     this.#wcsSel = createSelectField({ testId: 'cam-wcs-select', ariaLabel: 'WCS', items: CAM_WCS_OPTIONS });
     this.#sdIn = createNumberField({ testId: 'cam-stepdown', ariaLabel: 'Stepdown', value: 2.5, step: '0.5', min: '0.1', max: '50' });
-    this.#soIn = createNumberField({ testId: 'cam-stepover', ariaLabel: 'Stepover', value: 2.0, step: '0.25', min: '0.1', max: '50' });
+    this.#soIn = createNumberField({ testId: 'cam-stepover', ariaLabel: 'Stepover', value: 2.0, step: '0.25', min: '0.05', max: '50' });
     this.#engIn = createNumberField({ testId: 'cam-engagement', ariaLabel: 'Engagement', value: 45, step: '1', min: '5', max: '175' });
+
+    const bindLen = (input: HTMLInputElement, setMm: (mm: number) => void): void => {
+      const update = (): void => {
+        const raw = Number(input.value);
+        setMm(input.value.trim().length > 0 && Number.isFinite(raw) ? toCanonicalMm(raw, this.#displayUnit) : Number.NaN);
+      };
+      input.addEventListener('input', update);
+      input.addEventListener('change', update);
+    };
+    bindLen(this.#sdIn, (mm) => {
+      this.#stepdownMm = mm;
+    });
+    bindLen(this.#soIn, (mm) => {
+      this.#stepoverMm = mm;
+    });
+
+    this.#sdLbl = mkF('Stepdown', this.#sdIn);
+    this.#soLbl = mkF('Stepover', this.#soIn);
+
     this.#genBtn = mkB('studio-primary-btn', 'Generate Toolpath', 'cam-generate-btn', () =>
       cb.onGenerateToolpath({
         toolId: this.#toolSel.value,
         materialId: this.#matSel.value as CamMaterialPresetId,
         strategy: this.#stratSel.value as CamUiStrategyId,
         wcsOffset: this.#wcsSel.value as CamWcsOffset,
-        stepdownMm: Number(this.#sdIn.value),
-        stepoverMm: Number(this.#soIn.value),
+        stepdownMm: this.#stepdownMm,
+        stepoverMm: this.#stepoverMm,
         targetEngagementDeg: Number(this.#engIn.value),
       }),
     );
     this.#clrBtn = mkB('studio-secondary-btn', 'Clear Overlay', 'cam-clear-btn', () => cb.onClearOverlay());
     this.#tpStat = createEl('div', { className: 'studio-result-box', testId: 'cam-toolpath-status', dataset: { state: 'idle' } });
     this.#metEl = createEl('div', { className: 'studio-hint', testId: 'cam-metrics-readout' });
+    this.#geomBadgeEl = createEl('div', {
+      className: 'studio-badge-warn',
+      testId: 'cam-geometry-source-badge',
+      dataset: { geometrySource: 'idle' },
+    });
+    this.#geomBadgeEl.hidden = true;
+    this.#warningsEl = createEl('div', { className: 'mach-dfm-item', testId: 'cam-warnings' });
+    this.#warningsEl.hidden = true;
 
     const tpPane = createEl(
       'div',
@@ -221,10 +270,12 @@ export class CamPanel {
       mkF('Strategy', this.#stratSel),
       mkF('Tool', this.#toolSel),
       createEl('div', { className: 'studio-grid-2' }, mkF('Material', this.#matSel), mkF('WCS', this.#wcsSel)),
-      createEl('div', { className: 'studio-grid-3' }, mkF('Stepdown', this.#sdIn), mkF('Stepover', this.#soIn), mkF('Engage °', this.#engIn)),
+      createEl('div', { className: 'studio-grid-3' }, this.#sdLbl, this.#soLbl, mkF('Engage °', this.#engIn)),
       createButtonRow('studio-btn-row', this.#genBtn, this.#clrBtn),
       this.#tpStat,
       this.#metEl,
+      this.#geomBadgeEl,
+      this.#warningsEl,
     );
 
     this.#engSel = createSelectField<CamSimEngineId>({
@@ -236,6 +287,10 @@ export class CamPanel {
       ],
     });
     this.#pitchIn = createNumberField({ testId: 'cam-sim-pitch', ariaLabel: 'Pitch', value: 0.5, step: '0.1', min: '0.01', max: '10' });
+    bindLen(this.#pitchIn, (mm) => {
+      this.#pitchMm = mm;
+    });
+    this.#pitchLbl = mkF('Pitch (mm)', this.#pitchIn);
     this.#fixChk = createEl('input', { testId: 'cam-sim-fixture-checkbox', attrs: { type: 'checkbox' } });
     this.#prevChk = createEl('input', { testId: 'cam-sim-preview-checkbox', attrs: { type: 'checkbox', checked: 'true' } });
     this.#prevChk.checked = true;
@@ -243,7 +298,7 @@ export class CamPanel {
     this.#simBtn = mkB('studio-primary-btn', 'Run Stock & Collision Sim', 'cam-run-sim-btn', () =>
       cb.onRunSimulation({
         engine: this.#engSel.value as CamSimEngineId,
-        requestedPitchMm: Number(this.#pitchIn.value),
+        requestedPitchMm: this.#pitchMm,
         seedFixtureCollision: this.#fixChk.checked,
         includeStockPreview: this.#prevChk.checked,
       }),
@@ -254,7 +309,7 @@ export class CamPanel {
     const simPane = createEl(
       'div',
       { className: 'studio-pane', testId: 'cam-sim-pane' },
-      createEl('div', { className: 'studio-grid-2' }, mkF('Engine', this.#engSel), mkF('Pitch (mm)', this.#pitchIn)),
+      createEl('div', { className: 'studio-grid-2' }, mkF('Engine', this.#engSel), this.#pitchLbl),
       createEl('label', { className: 'studio-checkbox-label' }, this.#fixChk, createEl('span', { text: 'Seed Fixture Clamp Keep-Out (C-08)' })),
       createEl('label', { className: 'studio-checkbox-label' }, this.#prevChk, createEl('span', { text: '3D Stock Preview Mesh' })),
       this.#simBtn,
@@ -295,7 +350,7 @@ export class CamPanel {
     this.element = createEl(
       'aside',
       { className: 'studio-drawer', testId: 'cam-panel', attrs: { 'aria-label': 'CAM Workbench' } },
-      createDrawerHeader('CAM WORKBENCH (M7.1–M7.3)', 'cam-close-btn', 'Close CAM Workbench (Esc)', () => cb.onClose()),
+      createDrawerHeader('CAM WORKBENCH', 'cam-close-btn', 'Close CAM Workbench (Esc)', () => cb.onClose()),
       this.#errorEl,
       this.#tabStrip.container,
       tpPane,
@@ -305,7 +360,33 @@ export class CamPanel {
     this.element.hidden = true;
   }
 
-  render(state: CamRuntimeState): void {
+  #applyDisplayUnit(nextUnit: DisplayUnit): void {
+    this.#displayUnit = nextUnit;
+    const s = unitSuffix(nextUnit);
+    this.#sdLbl.firstElementChild!.textContent = nextUnit === 'mm' ? 'Stepdown' : `Stepdown (${s})`;
+    this.#soLbl.firstElementChild!.textContent = nextUnit === 'mm' ? 'Stepover' : `Stepover (${s})`;
+    this.#pitchLbl.firstElementChild!.textContent = `Pitch (${s})`;
+    const isMm = nextUnit === 'mm';
+    this.#sdIn.step = isMm ? '0.5' : 'any';
+    this.#soIn.step = isMm ? '0.25' : 'any';
+    this.#pitchIn.step = isMm ? '0.1' : 'any';
+    this.#sdIn.removeAttribute('min');
+    this.#sdIn.removeAttribute('max');
+    this.#soIn.removeAttribute('min');
+    this.#soIn.removeAttribute('max');
+    this.#pitchIn.removeAttribute('min');
+    this.#pitchIn.removeAttribute('max');
+    if (Number.isFinite(this.#stepdownMm)) this.#sdIn.value = fmtUnitVal(this.#stepdownMm, nextUnit);
+    if (Number.isFinite(this.#stepoverMm)) this.#soIn.value = fmtUnitVal(this.#stepoverMm, nextUnit);
+    if (Number.isFinite(this.#pitchMm)) this.#pitchIn.value = fmtUnitVal(this.#pitchMm, nextUnit);
+  }
+
+  render(state: CamRuntimeState, displayUnit?: DisplayUnit): void {
+    const nextUnit = displayUnit ?? state.displayUnit ?? 'mm';
+    if (nextUnit !== this.#displayUnit) {
+      this.#applyDisplayUnit(nextUnit);
+    }
+
     this.element.hidden = !state.open;
     if (!state.open) return;
 
@@ -326,6 +407,7 @@ export class CamPanel {
 
     if (state.toolpath !== null) {
       const t = state.toolpath;
+      const src = t.geometrySource ?? 'active-document';
       Object.assign(this.#tpStat.dataset, {
         state: 'valid',
         strategy: t.strategy,
@@ -333,13 +415,30 @@ export class CamPanel {
         arcs: String(t.analyticArcCount),
         moves: String(t.moveCount),
         maxAxisStep: t.maxAxisStepDeg.toFixed(3),
+        geometrySource: src,
+        ...(t.effectiveStepoverMm !== undefined ? { effectiveStepoverMm: String(t.effectiveStepoverMm) } : {}),
       });
       this.#tpStat.textContent = `${t.strategy} (${t.axisTier}) · ${t.wcsOffset} · ${t.toolName} · S${String(t.spindleRpm)} F${String(Math.round(t.feedRateMmPerMin))}`;
       this.#metEl.textContent = formatCamToolpathMetrics(t);
+      const showFallback = src === 'demo-fallback';
+      this.#geomBadgeEl.hidden = !showFallback;
+      this.#geomBadgeEl.dataset['geometrySource'] = src;
+      this.#geomBadgeEl.textContent = showFallback
+        ? (t.geometrySourceLabel ?? 'Demo Proxy Geometry — create/select a solid to machine your part')
+        : '';
+      this.#warningsEl.hidden = t.warnings.length === 0;
+      this.#warningsEl.textContent = t.warnings.join(' | ');
     } else {
       this.#tpStat.dataset['state'] = 'idle';
+      delete this.#tpStat.dataset['geometrySource'];
+      delete this.#tpStat.dataset['effectiveStepoverMm'];
       this.#tpStat.textContent = 'Select strategy and click Generate Toolpath.';
       this.#metEl.textContent = 'Metrics: —';
+      this.#geomBadgeEl.hidden = true;
+      this.#geomBadgeEl.dataset['geometrySource'] = 'idle';
+      this.#geomBadgeEl.textContent = '';
+      this.#warningsEl.hidden = true;
+      this.#warningsEl.textContent = '';
     }
 
     if (state.sim !== null) {

@@ -202,6 +202,7 @@ import type {
   AssemblyTreeNodePayload,
   CamGenerateRequestParams,
   CamGenerateResultPayload,
+  CamGeometrySource,
   CamPostRequestParams,
   CamPostResultPayload,
   CamSimRequestParams,
@@ -3026,7 +3027,7 @@ function handleRunAssemblyInterference(
   };
 }
 
-function buildSheetMetalSpecFromParams(params: SheetMetalPreviewRequestParams): SheetMetalPartSpec {
+export function buildSheetMetalSpecFromParams(params: SheetMetalPreviewRequestParams): SheetMetalPartSpec {
   const presetInfo = SHEET_METAL_MATERIAL_PRESETS[params.materialPresetId];
   if (presetInfo === undefined) {
     throw new RangeError(`Unknown sheet-metal material preset "${String(params.materialPresetId)}".`);
@@ -3043,12 +3044,10 @@ function buildSheetMetalSpecFromParams(params: SheetMetalPreviewRequestParams): 
   if (!Number.isFinite(params.flangeLengthMm) || params.flangeLengthMm <= 0) {
     throw new RangeError('Flange length must be > 0 mm.');
   }
-  const kFactor =
-    params.kFactorOverride !== undefined && params.kFactorOverride !== null
-      ? params.kFactorOverride
-      : presetInfo.defaultKFactor;
-  if (!Number.isFinite(kFactor) || kFactor <= 0 || kFactor >= 1) {
-    throw new RangeError('K-factor must be strictly in (0, 1).');
+  const hasOverride = params.kFactorOverride !== undefined && params.kFactorOverride !== null;
+  const kFactor = hasOverride ? params.kFactorOverride : presetInfo.defaultKFactor;
+  if (!Number.isFinite(kFactor) || kFactor <= 0.05 || kFactor > 0.95) {
+    throw new RangeError('K-factor override must be in (0.05, 0.95].');
   }
 
   const bendAngleRad = (params.bendAngleDeg * Math.PI) / 180;
@@ -4937,43 +4936,149 @@ function resolveUiCamTool(id: string): CamToolDefinition {
   );
 }
 
-function handleGenerateCamToolpath(
+export function computeSafeMinStepoverMm(spanYMm: number, maxPasses = 400): number {
+  const safeSpan = Number.isFinite(spanYMm) && spanYMm > 0 ? spanYMm : 0;
+  return Math.max(0.05, Math.ceil(((safeSpan / maxPasses) * 100)) / 100);
+}
+
+export function resolveCamStepoverMm(
+  requestedStepoverMm: number,
+  spanYMm: number,
+  maxPasses = 400,
+): {
+  readonly effectiveStepoverMm: number;
+  readonly safeMinStepoverMm: number;
+  readonly warning: string | null;
+} {
+  if (!Number.isFinite(requestedStepoverMm) || requestedStepoverMm <= 0) {
+    throw new RangeError('CAM stepover must be a positive finite number.');
+  }
+  const safeMinStepoverMm = computeSafeMinStepoverMm(spanYMm, maxPasses);
+  if (requestedStepoverMm >= safeMinStepoverMm) {
+    return { effectiveStepoverMm: requestedStepoverMm, safeMinStepoverMm, warning: null };
+  }
+  return {
+    effectiveStepoverMm: safeMinStepoverMm,
+    safeMinStepoverMm,
+    warning: `Stepover clamped from ${requestedStepoverMm.toFixed(2)} mm to ${safeMinStepoverMm.toFixed(2)} mm (${String(maxPasses)}-pass interactive cap; reduce stock Y span for finer finish).`,
+  };
+}
+
+/**
+ * Deterministic 3-tier swarf-eligible face selector (`R12` §3.2):
+ * Tier 1: cone/cylinder with vertical ruling >= 1.0 mm
+ * Tier 2: ruled bspline with straightness <= 0.02 mm and vertical ruling >= 1.0 mm
+ * Tier 3: drafted tilted planar walls (0.02 < |nz| < 0.98), excluding flat vertical walls & caps
+ */
+export function selectSwarfEligibleFaces(k: BRepKernel, shapeId: ShapeId): number[] {
+  const faceCount = k.getFaceDescriptors(shapeId).length;
+  const tier1: number[] = [];
+  const tier2: number[] = [];
+  const tier3: number[] = [];
+  const dist3 = (a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const lineErr = (a: Vec3, q: Vec3, m: Vec3, b: Vec3): number =>
+    dist3(m, [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1]), 0.5 * (a[2] + b[2])]) +
+    dist3(q, [0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1], 0.75 * a[2] + 0.25 * b[2]]);
+
+  for (let i = 0; i < faceCount; i += 1) {
+    let surf: ReturnType<BRepKernel['getFaceSurfaceData']>;
+    let uv: ReturnType<BRepKernel['getFaceUvBounds']>;
+    try {
+      surf = k.getFaceSurfaceData(shapeId, i);
+      uv = k.getFaceUvBounds(shapeId, i);
+    } catch {
+      continue;
+    }
+    const uM = 0.5 * (uv.uMin + uv.uMax);
+    const vM = 0.5 * (uv.vMin + uv.vMax);
+    const pV0 = k.getFacePointOnSurface(shapeId, uM, uv.vMin, i);
+    const pV1 = k.getFacePointOnSurface(shapeId, uM, uv.vMax, i);
+    const pU0 = k.getFacePointOnSurface(shapeId, uv.uMin, vM, i);
+    const pU1 = k.getFacePointOnSurface(shapeId, uv.uMax, vM, i);
+    const pMid = k.getFacePointOnSurface(shapeId, uM, vM, i);
+    const errV = lineErr(pV0, k.getFacePointOnSurface(shapeId, uM, uv.vMin + 0.25 * (uv.vMax - uv.vMin), i), pMid, pV1);
+    const errU = lineErr(pU0, k.getFacePointOnSurface(shapeId, uv.uMin + 0.25 * (uv.uMax - uv.uMin), vM, i), pMid, pU1);
+    const isV = errV <= errU;
+    const r0 = isV ? pV0 : pU0;
+    const r1 = isV ? pV1 : pU1;
+    const h = dist3(r0, r1);
+    const rulingZ = Math.abs(r1[2] - r0[2]);
+    const axZ = h > 1e-9 ? rulingZ / h : 0;
+
+    if (surf.kind === 'cone' || surf.kind === 'cylinder') {
+      if (rulingZ >= 1.0 && axZ >= 0.2) tier1.push(i);
+    } else if (surf.kind === 'bspline') {
+      if (Math.min(errV, errU) <= 0.02 && rulingZ >= 1.0 && axZ >= 0.2) tier2.push(i);
+    } else if (surf.kind === 'plane') {
+      const n = surf.normal;
+      const nLen = Math.hypot(n[0], n[1], n[2]);
+      const absNz = nLen > 1e-9 ? Math.abs(n[2]) / nLen : 0;
+      if (absNz > 0.02 && absNz < 0.98 && rulingZ >= 1.0 && axZ >= 0.2) tier3.push(i);
+    }
+  }
+  return [...tier1, ...tier2, ...tier3].slice(0, 4);
+}
+
+export function generateCamToolpathForContext(
   params: CamGenerateRequestParams,
-): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[] } {
-  const k = requireKernel();
-  if (!Number.isFinite(params.stepdownMm) || params.stepdownMm <= 0 || !Number.isFinite(params.stepoverMm) || params.stepoverMm <= 0 || !Number.isFinite(params.targetEngagementDeg) || params.targetEngagementDeg < 5) {
+  ctx: { readonly kernel: BRepKernel; readonly session: DocumentSession | null },
+): {
+  readonly payload: CamGenerateResultPayload;
+  readonly transferables: Transferable[];
+  readonly sessionState: {
+    readonly program: CamProgram;
+    readonly targetSurfaceFn: (xMm: number, yMm: number) => number;
+    readonly stockBoundsMm: BoundingBox;
+  };
+} {
+  const k = ctx.kernel;
+  const activeSession = ctx.session;
+  if (
+    !Number.isFinite(params.stepdownMm) ||
+    params.stepdownMm <= 0 ||
+    !Number.isFinite(params.stepoverMm) ||
+    params.stepoverMm <= 0 ||
+    !Number.isFinite(params.targetEngagementDeg) ||
+    params.targetEngagementDeg < 5
+  ) {
     throw new RangeError('CAM stepdown, stepover (> 0) and engagement (>= 5 deg) must be valid.');
   }
 
   const tool: CamToolDefinition = resolveUiCamTool(params.toolId);
   const matPreset = DEFAULT_MATERIAL_PRESETS[params.materialId];
   const feeds = computeMaterialFeedsAndSpeeds(tool, params.materialId);
-  const b = session?.evaluate().boundingBox ?? null;
-  const x0 = b !== null ? b.min[0] : 0;
-  const y0 = b !== null ? b.min[1] : 0;
-  const z0 = b !== null ? b.min[2] : 0;
-  const x1 = b !== null ? Math.max(b.max[0], x0 + 24) : 40;
-  const y1 = b !== null ? Math.max(b.max[1], y0 + 24) : 30;
-  const z1 = b !== null ? Math.max(b.max[2], z0 + 10) : 20;
+  const b = activeSession?.evaluate().boundingBox ?? null;
+  let x0 = b !== null ? b.min[0] : 0;
+  let y0 = b !== null ? b.min[1] : 0;
+  let z0 = b !== null ? b.min[2] : 0;
+  let x1 = b !== null ? Math.max(b.max[0], x0 + 24) : 40;
+  let y1 = b !== null ? Math.max(b.max[1], y0 + 24) : 30;
+  let z1 = b !== null ? Math.max(b.max[2], z0 + 10) : 20;
   const pad = params.strategy === '2d-contour' ? tool.diameterMm + 4 : 2;
-  const stockBoundsMm: BoundingBox = { min: [x0 - pad, y0 - pad, z0], max: [x1 + pad, y1 + pad, z1] };
-  const clearanceZMm = z1 + 12;
-  const retractZMm = z1 + 4;
+  let stockBoundsMm: BoundingBox = { min: [x0 - pad, y0 - pad, z0], max: [x1 + pad, y1 + pad, z1] };
+  let clearanceZMm = z1 + 12;
+  let retractZMm = z1 + 4;
   const is5x = params.strategy === '3plus2-positional' || params.strategy === '5-axis-swarf';
 
-  const setup: CamSetupSpec = {
+  const makeSetup = (bounds: BoundingBox, clrZ: number, retZ: number): CamSetupSpec => ({
     id: `setup-${params.wcsOffset.toLowerCase()}`,
     name: `${params.strategy} (${params.wcsOffset})`,
-    stock: { kind: 'box', boundingBoxMm: stockBoundsMm, materialId: params.materialId, sourceTag: 'reference-default' },
+    stock: { kind: 'box', boundingBoxMm: bounds, materialId: params.materialId, sourceTag: 'reference-default' },
     wcs: { ...DEFAULT_WCS_G54, gCodeOffset: params.wcsOffset },
-    clearanceZMm,
-    retractZMm,
+    clearanceZMm: clrZ,
+    retractZMm: retZ,
     machineEnvelope: DEFAULT_CNC_ENVELOPE_MM,
     ...(is5x ? { kinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS } : {}),
-  };
+  });
 
+  let setup = makeSetup(stockBoundsMm, clearanceZMm, retractZMm);
   let op: CamOperationResult;
   let targetSurfaceFn: (xMm: number, yMm: number) => number = () => z0;
+  let geometrySource: CamGeometrySource = b !== null ? 'active-document' : 'demo-fallback';
+  let geometrySourceLabel =
+    b !== null ? 'Active document solid' : 'Demo Proxy Geometry — empty document (40×30×20 mm block)';
+  let effectiveStepoverMm = params.stepoverMm;
+  const warnings: string[] = [];
   const commonFeeds = {
     spindleRpm: feeds.spindleRpm,
     feedRateMmPerMin: feeds.feedRateMmPerMin,
@@ -4981,6 +5086,9 @@ function handleGenerateCamToolpath(
   };
 
   if (params.strategy === '2d-contour') {
+    if (b === null) {
+      warnings.push('No visible solid in active document — showing labeled 40×30×20 mm demo block.');
+    }
     const r = Math.min(5, (x1 - x0) * 0.2, (y1 - y0) * 0.2);
     const botZ = Math.max(z0, z1 - Math.min(10, (z1 - z0) * 0.5));
     op = generate2DContourToolpath({
@@ -5001,6 +5109,9 @@ function handleGenerateCamToolpath(
     });
     targetSurfaceFn = (x, y) => (isInsideRoundedRect(x, y, x0, y0, x1, y1, r) ? z1 : botZ);
   } else if (params.strategy === '2d-adaptive') {
+    if (b === null) {
+      warnings.push('No visible solid in active document — showing labeled 40×30×20 mm demo block.');
+    }
     const px0 = x0 + 3;
     const py0 = y0 + 3;
     const px1 = Math.max(px0 + tool.diameterMm * 2.6, x1 - 3);
@@ -5019,24 +5130,98 @@ function handleGenerateCamToolpath(
       retractZMm,
       ...commonFeeds,
     });
-    targetSurfaceFn = (x, y) => (x >= px0 + 0.05 && x <= px1 - 0.05 && y >= py0 + 0.05 && y <= py1 - 0.05 ? botZ : z1);
+    targetSurfaceFn = (x, y) =>
+      x >= px0 + 0.05 && x <= px1 - 0.05 && y >= py0 + 0.05 && y <= py1 - 0.05 ? botZ : z1;
   } else if (params.strategy === '3d-parallel') {
-    op = withTempShapes(k, (track) => {
-      const tid = track(k.createBox({ width: x1 - x0, depth: y1 - y0, height: z1 - z0, origin: [x0, y0, z0] }));
-      targetSurfaceFn = (x, y) => (x >= x0 + 0.05 && x <= x1 - 0.05 && y >= y0 + 0.05 && y <= y1 - 0.05 ? z1 : z0);
-      return generate3DParallelToolpath(createHybridSurfaceModelFromBRep(k, tid, { linearDeflectionMm: 0.2 }), {
-        operationId: 'op-3d-parallel',
-        name: '3D Parallel',
-        tool,
-        stepoverMm: Math.max(1.5, params.stepoverMm),
-        toleranceMm: 0.05,
-        clearanceZMm,
-        retractZMm,
-        zigzag: true,
-        ...commonFeeds,
+    const activeResult =
+      activeSession !== null
+        ? withActiveDocumentSolidShape(
+            (target) => {
+              const tb = target.bbox;
+              x0 = tb.min[0];
+              y0 = tb.min[1];
+              z0 = tb.min[2];
+              x1 = tb.max[0];
+              y1 = tb.max[1];
+              z1 = tb.max[2];
+              stockBoundsMm = { min: [x0 - 2, y0 - 2, z0], max: [x1 + 2, y1 + 2, z1] };
+              clearanceZMm = z1 + 12;
+              retractZMm = z1 + 4;
+              setup = makeSetup(stockBoundsMm, clearanceZMm, retractZMm);
+
+              const resolved = resolveCamStepoverMm(params.stepoverMm, Math.max(1e-3, y1 - y0));
+              effectiveStepoverMm = resolved.effectiveStepoverMm;
+              if (resolved.warning !== null) warnings.push(resolved.warning);
+
+              const prof = getPrecisionProfile(target.evaluation.state.precisionProfile);
+              const linDefl = Math.min(
+                0.1,
+                resolveHorologyViewportLinearDeflection(
+                  tb,
+                  target.evaluation.state.precisionProfile,
+                  prof.defaultTessellation.linearDeflectionMm,
+                ),
+              );
+              const surfaceModel = createHybridSurfaceModelFromBRep(target.kernel, target.shapeId, {
+                linearDeflectionMm: linDefl,
+              });
+              const floorZ = z0;
+              targetSurfaceFn = (x, y) => {
+                const z = surfaceModel.evaluateSurfaceZ(x, y);
+                return Number.isFinite(z) ? z : floorZ;
+              };
+              const faceCount = target.kernel.getFaceDescriptors(target.shapeId).length;
+              geometrySource = 'active-document';
+              geometrySourceLabel = `Active solid: ${target.title} (${String(faceCount)} faces)`;
+              return generate3DParallelToolpath(surfaceModel, {
+                operationId: 'op-3d-parallel',
+                name: '3D Parallel',
+                tool,
+                stepoverMm: effectiveStepoverMm,
+                toleranceMm: 0.05,
+                clearanceZMm,
+                retractZMm,
+                zigzag: true,
+                ...commonFeeds,
+              });
+            },
+            { kernel: k, session: activeSession },
+          )
+        : null;
+
+    if (activeResult !== null) {
+      op = activeResult;
+    } else {
+      const resolved = resolveCamStepoverMm(params.stepoverMm, Math.max(1e-3, y1 - y0));
+      effectiveStepoverMm = resolved.effectiveStepoverMm;
+      if (resolved.warning !== null) warnings.push(resolved.warning);
+      geometrySource = 'demo-fallback';
+      geometrySourceLabel = 'Demo Proxy Geometry — empty document (40×30×20 mm reference block)';
+      warnings.push('No visible solid in active document — showing labeled 40×30×20 mm demo block.');
+      op = withTempShapes(k, (track) => {
+        const tid = track(k.createBox({ width: x1 - x0, depth: y1 - y0, height: z1 - z0, origin: [x0, y0, z0] }));
+        const surfaceModel = createHybridSurfaceModelFromBRep(k, tid, { linearDeflectionMm: 0.1 });
+        targetSurfaceFn = (x, y) => {
+          const z = surfaceModel.evaluateSurfaceZ(x, y);
+          return Number.isFinite(z) ? z : z0;
+        };
+        return generate3DParallelToolpath(surfaceModel, {
+          operationId: 'op-3d-parallel',
+          name: '3D Parallel',
+          tool,
+          stepoverMm: effectiveStepoverMm,
+          toleranceMm: 0.05,
+          clearanceZMm,
+          retractZMm,
+          zigzag: true,
+          ...commonFeeds,
+        });
       });
-    });
+    }
   } else if (params.strategy === '3plus2-positional') {
+    if (b === null) {
+      warnings.push('No visible solid in active document — showing labeled 40×30×20 mm demo workplane.');
+    }
     const t = (20 * Math.PI) / 180;
     const localOp = generate2DContourToolpath({
       operationId: 'op-3plus2-local',
@@ -5066,35 +5251,96 @@ function handleGenerateCamToolpath(
       localMoves: localOp.moves,
     });
   } else {
-    const cx = 0.5 * (x0 + x1);
-    const cy = 0.5 * (y0 + y1);
-    const rBot = Math.min(16, (x1 - x0) * 0.4);
-    op = withTempShapes(k, (track) => {
-      const raw = track(k.createCone({ bottomRadius: rBot, topRadius: Math.max(4, rBot * 0.68), height: Math.max(12, z1 - z0), origin: [cx, cy, z0] }));
-      const tilted = track(k.rotateShape(raw, [cx, cy, z0], [0, 1, 0], (12 * Math.PI) / 180));
-      let faceIdx = 0;
-      const nFaces = k.getFaceDescriptors(tilted).length;
-      for (let i = 0; i < nFaces; i += 1) {
-        if (k.getFaceSurfaceData(tilted, i).kind === 'cone') { faceIdx = i; break; }
-      }
-      return generate5AxisSwarfToolpath(k, tilted, [faceIdx], {
-        operationId: 'op-5axis-swarf',
-        name: '5-Axis Swarf',
-        tool,
-        setup,
-        kinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
-        rulingCount: 48,
-        maxAxisStepDeg: 1.0,
-        feedRateMmPerMin: feeds.feedRateMmPerMin,
-        tcpcEnabled: true,
+    let activeSolidTitle: string | null = null;
+    const activeSwarf =
+      activeSession !== null
+        ? withActiveDocumentSolidShape(
+            (target) => {
+              activeSolidTitle = target.title;
+              const eligible = selectSwarfEligibleFaces(target.kernel, target.shapeId);
+              if (eligible.length === 0) return null;
+              const tb = target.bbox;
+              x0 = tb.min[0];
+              y0 = tb.min[1];
+              z0 = tb.min[2];
+              x1 = tb.max[0];
+              y1 = tb.max[1];
+              z1 = tb.max[2];
+              stockBoundsMm = { min: [x0 - 2, y0 - 2, z0], max: [x1 + 2, y1 + 2, z1] };
+              clearanceZMm = z1 + 12;
+              retractZMm = z1 + 4;
+              setup = makeSetup(stockBoundsMm, clearanceZMm, retractZMm);
+              geometrySource = 'active-document';
+              geometrySourceLabel = `Active solid: ${target.title} (${String(eligible.length)} swarf face${eligible.length === 1 ? '' : 's'})`;
+              return generate5AxisSwarfToolpath(target.kernel, target.shapeId, eligible, {
+                operationId: 'op-5axis-swarf',
+                name: '5-Axis Swarf',
+                tool,
+                setup,
+                kinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
+                rulingCount: 48,
+                maxAxisStepDeg: 1.0,
+                feedRateMmPerMin: feeds.feedRateMmPerMin,
+                tcpcEnabled: true,
+              });
+            },
+            { kernel: k, session: activeSession },
+          )
+        : null;
+
+    if (activeSwarf !== null) {
+      op = activeSwarf;
+    } else {
+      geometrySource = 'demo-fallback';
+      geometrySourceLabel =
+        activeSolidTitle !== null
+          ? `Demo Proxy Geometry — "${activeSolidTitle}" has no ruled/drafted swarf face`
+          : 'Demo Proxy Geometry — empty document (tilted cone 5-axis demo)';
+      warnings.push(
+        activeSolidTitle !== null
+          ? `Active solid "${activeSolidTitle}" has no conical, cylindrical, ruled-NURBS, or drafted swarf face — showing labeled tilted-cone 5-axis demo.`
+          : 'No visible solid in active document — showing labeled tilted-cone 5-axis demo.',
+      );
+      const cx = 0.5 * (x0 + x1);
+      const cy = 0.5 * (y0 + y1);
+      const rBot = Math.min(16, (x1 - x0) * 0.4);
+      op = withTempShapes(k, (track) => {
+        const raw = track(
+          k.createCone({
+            bottomRadius: rBot,
+            topRadius: Math.max(4, rBot * 0.68),
+            height: Math.max(12, z1 - z0),
+            origin: [cx, cy, z0],
+          }),
+        );
+        const tilted = track(k.rotateShape(raw, [cx, cy, z0], [0, 1, 0], (12 * Math.PI) / 180));
+        let faceIdx = 0;
+        const nFaces = k.getFaceDescriptors(tilted).length;
+        for (let i = 0; i < nFaces; i += 1) {
+          if (k.getFaceSurfaceData(tilted, i).kind === 'cone') {
+            faceIdx = i;
+            break;
+          }
+        }
+        return generate5AxisSwarfToolpath(k, tilted, [faceIdx], {
+          operationId: 'op-5axis-swarf',
+          name: '5-Axis Swarf',
+          tool,
+          setup,
+          kinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
+          rulingCount: 48,
+          maxAxisStepDeg: 1.0,
+          feedRateMmPerMin: feeds.feedRateMmPerMin,
+          tcpcEnabled: true,
+        });
       });
-    });
+    }
   }
 
   const program = assembleCamProgram(`cam-${params.strategy}`, `SJ Cad ${params.strategy}`, setup, [op]);
-  activeCamSession = { program, targetSurfaceFn, stockBoundsMm };
   const overlay = buildCamToolpathOverlay(program);
   return {
+    sessionState: { program, targetSurfaceFn, stockBoundsMm },
     payload: {
       programId: program.id,
       strategy: params.strategy,
@@ -5115,11 +5361,22 @@ function handleGenerateCamToolpath(
       maxEngagementAngleDeg: program.maxEngagementAngleDeg,
       maxAxisStepDeg: op.maxAxisStepDeg ?? 0,
       sourceTag: 'reference-default',
-      warnings: [],
+      warnings,
       overlay,
+      geometrySource,
+      geometrySourceLabel,
+      effectiveStepoverMm,
     },
     transferables: [overlay.rapidSegments.buffer, overlay.cutSegments.buffer, overlay.axisTickSegments.buffer],
   };
+}
+
+function handleGenerateCamToolpath(
+  params: CamGenerateRequestParams,
+): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[] } {
+  const res = generateCamToolpathForContext(params, { kernel: requireKernel(), session });
+  activeCamSession = res.sessionState;
+  return { payload: res.payload, transferables: res.transferables };
 }
 
 function handleRunCamSimulation(

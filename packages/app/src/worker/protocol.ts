@@ -815,6 +815,8 @@ export interface CamGenerateRequestParams {
   readonly targetEngagementDeg: number;
 }
 
+export type CamGeometrySource = 'active-document' | 'demo-fallback';
+
 export interface CamGenerateResultPayload {
   readonly programId: string;
   readonly strategy: CamUiStrategyId;
@@ -837,6 +839,9 @@ export interface CamGenerateResultPayload {
   readonly sourceTag: CamSourceTag;
   readonly warnings: readonly string[];
   readonly overlay: CamToolpathOverlayPayload;
+  readonly geometrySource?: CamGeometrySource | undefined;
+  readonly geometrySourceLabel?: string | undefined;
+  readonly effectiveStepoverMm?: number | undefined;
 }
 
 export interface CamSimRequestParams {
