@@ -3,7 +3,7 @@
 > **Rule (`.agents/rules/04-next-chat-prompt.md`):** Side-Track sessions (injected research, doc/ADR amendments, bug reports, or ad-hoc changes) **NEVER** edit `docs/prompts/NEXT-CHAT.md` and **NEVER** emit a competing `Next Chat Prompt`. Instead, they append a 1-line note under **Pending Injected Notes** below. Every Primary Session launched from `docs/prompts/NEXT-CHAT.md` reads this file at startup, absorbs relevant notes from `main`, and moves handled items to **Processed Injected Notes** at close-out.
 
 ## Pending Injected Notes
-*(None)*
+- `2026-11-27` | PR #73 (`a7a0c76` -> `d84c4bb`, `feat/wave-7-track-b`) | `[needs @planner triage for Wave 8 M7.2]` **Hamilton Non-Blocking CAM Note (`@hamilton` #23):** Multi-island adaptive clearing (`packages/cam/src/toolpaths/milling-25d.ts`) is 100% gouge-free (`0` Z-Map gouges, `44.0° <= 47.0°` `C-06`), with `99.1%` clearance on plain pockets and `36.4%` clearance behind blocking islands; consider adding multi-region helical entries in `M7.2` to clear separated sub-regions behind large islands.
 
 ## Processed Injected Notes
 - `2026-11-27` | PR #69 (`87c5dab` -> `8d6ad4d`, `chore/hamilton-metrology-build-gate`) | `[processed in Wave 7 Planning PR #70 ff7acd2 & Pre-Wave 7 Seam Prep PR #71 fe88480]` Upgraded **Alexander Hamilton (`@hamilton`)** to **Principal Software & Hardware Engineer Analyst** with mandatory per-build **Pillar 3 — End-User Metrology, Sub-Unit Accuracy & Physical Conversion Gate** (`METROLOGY & CONVERSION CERTIFIED PASS` alongside `@jay` on every geometry, export, CAM, and UI build); embedded mandatory Dual Sign-Off (`@jay` + `@hamilton` Brief `H4`) across `ADR 017`, `WAVE-7-MANIFEST.md`, and all 3 Wave 7 Track Briefs, and enforced it on Pre-Wave 7 Seam Prep PR #71.
