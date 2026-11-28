@@ -241,11 +241,11 @@ Third-party files are downloaded at test time by pinned version and are never co
 
 ## 8. Open items
 
-| # | Item | Owner of the decision | Blocks |
+| # | Item | Owner of the decision | Status / Impact |
 | :---: | :--- | :--- | :--- |
-| 1 | NIHS 20-02 status (`fhs.swiss/file/34/normes_disponibles.pdf` 404'd 2026-11-23; draft email ready in §4). If withdrawn, `NORTH-STAR.md` §1 names a standard that can no longer be bought — changing that wording needs an owner-approved ADR amendment. | Owner (send email in §4) | `M6.1` |
-| 2 | Remaining machine makes, models, controllers and envelopes (§2): Cobra Class 4, Bridgeport Series I w/ DRO, 20-ton + Herman Schwabe 40-ton clickers, and casting flasks closed `2026-11-23`; laser, CNC mill, resin printer models, clicker bed sizes, and named die maker remain `TODO-OWNER` (class defaults confirmed) | Owner | `M3.2`, `M7.x` ordering |
-| 3 | Measured kerf table (§3.4), casting shrink factors (§3.5), leather stretch & wet-molding limit (§3.1) — test protocols ready in `docs/architecture/MEASUREMENT-KIT.md` | Owner (shop tests) | `X-08`, `OR-03`, `M4.2` |
+| 1 | NIHS 20-02 status (`fhs.swiss/file/34/normes_disponibles.pdf` 404'd 2026-11-23; draft email ready in §4). If withdrawn, `NORTH-STAR.md` §1 names a standard that can no longer be bought — changing that wording needs an owner-approved ADR amendment. | Owner (send email in §4) | Post-M7 Shop Calibration (`M6.1`–`M6.3` shipped with pluggable `registerWatchGearProfileTable` + `ShopCalibrationProfileV1`; zero code edits needed once acquired) |
+| 2 | Remaining machine makes, models, controllers and envelopes (§2): Cobra Class 4, Bridgeport Series I w/ DRO, 20-ton + Herman Schwabe 40-ton clickers, and casting flasks closed `2026-11-23`; laser, CNC mill, resin printer models, clicker bed sizes, and named die maker remain `TODO-OWNER` (class defaults confirmed) | Owner | Post-M7 Shop Calibration (`M3.2`, `M7.1`–`M7.3` shipped with `reference-default` Haas NGC / LinuxCNC defaults; drop in anytime via `ShopCalibrationProfileV1`) |
+| 3 | Measured kerf table (§3.4), casting shrink factors (§3.5), leather stretch & wet-molding limit (§3.1), sheet-metal K-factor (Test 5), and CNC air-cut/coupon (Test 6) — test protocols ready in `docs/architecture/MEASUREMENT-KIT.md` (Tests 1–6) | Owner (shop tests) | Post-M7 Shop Calibration (`X-08`, `OR-03`, `M4.2`, `M5.3`, `M7.x` shipped on defaults; load measured shop values directly in `INSPECT -> Shop Calibration`) |
 | 4 | Belt hole pitch, tip length, spi and edge margins (§3.2, §3.3) — **CLOSED (`OWNER`, 2026-11-23)**; only individual stocked-buckle fold table remains `TODO-OWNER` | Closed (per-buckle SKU table optional) | `LG-1` unblocked |
 | 5 | Confirm or replace the golden projects (§5) — **CLOSED (`OWNER`, 2026-11-23: all 13 confirmed as written)** | Closed | Milestone acceptance unblocked |
 | 6 | Benchmark desktop specification (below) — **CLOSED (`machine-reported`, 2026-11-23)** (`chrome://gpu` status block optional paste) | Closed | R6 group `P` unblocked |

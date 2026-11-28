@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0.0",
+  "platform": "linux",
+  "os": "Linux 7.0.0-44-generic (linux x64)",
+  "browser": "Chromium 159.0.0.0",
+  "nodeVersion": "v26.13.1",
+  "commit": "a1f049d",
+  "fixtureId": "default-box-20x30x40-machining-v1",
+  "stepAp214Sha256": "265356385ffb7eb92899c79edecbae3e20b9148a7b7a71f9dcfd1bfefe0ab753",
+  "stepAp242Sha256": "cd89678028b575acbf48a6b9e852b04a603d2ca453a0603ad2f392082371da66",
+  "chromiumRunsIdentical": true,
+  "matchesNodeKernel": true
+}
