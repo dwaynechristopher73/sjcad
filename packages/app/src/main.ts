@@ -18,6 +18,18 @@ import type {
 import { resolveOriginPlaneFrame } from '@sjcad/kernel/sketch-schema';
 import { isPerfModeEnabled, recordPerfMark } from './perf-telemetry.js';
 import { createAutosaveStore } from './persistence/autosave-store.js';
+import {
+  attachDocumentDropZone,
+  attachLaunchQueueConsumer,
+  createLocalFileIoController,
+  type FileSystemFileHandleLike,
+  type OpenedDocumentFile,
+} from './persistence/file-io.js';
+import {
+  SHOP_CALIBRATION_EXPORT_FILENAME,
+  createDefaultShopCalibrationProfile,
+  createShopCalibrationStore,
+} from './persistence/shop-calibration-store.js';
 import { registerServiceWorker } from './pwa/register-sw.js';
 import {
   CadViewport,
@@ -71,6 +83,10 @@ import {
   validateCamSimInput,
   type CamRuntimeState,
 } from './ui/cam-panel.js';
+import {
+  CalibrationPanel,
+  type CalibrationPanelState,
+} from './ui/calibration-panel.js';
 import type { StrainHeatmapChannel } from './viewport/strain-heatmap.js';
 import {
   computeDefaultBooleanDraft,
@@ -204,6 +220,121 @@ let assemblyState: AssemblyRuntimeState = {
   error: null,
 };
 
+const autosaveStore = createAutosaveStore();
+const calibrationStore = createShopCalibrationStore();
+const fileIo = createLocalFileIoController();
+const workerClient = new CadWorkerClient();
+let viewport: CadViewport | null = null;
+let sketchOverlay: SketchOverlayLayer | null = null;
+let pendingLaunchFile: OpenedDocumentFile | null = null;
+
+let calibrationState: CalibrationPanelState = {
+  open: false,
+  profile: calibrationStore.loadSync() ?? createDefaultShopCalibrationProfile(),
+  error: null,
+  statusMessage: null,
+};
+
+type RightDrawerId =
+  | 'studio'
+  | 'surface'
+  | 'assembly'
+  | 'machinery'
+  | 'horology'
+  | 'cam'
+  | 'calibration';
+
+function closeOtherRightDrawers(except: RightDrawerId | null): void {
+  if (except !== 'studio' && studioState.open) {
+    studioState = { ...studioState, open: false };
+  }
+  if (except !== 'surface' && surfaceAnalysisState.open) {
+    surfaceAnalysisState = { ...surfaceAnalysisState, open: false };
+  }
+  if (except !== 'assembly' && assemblyState.open) {
+    assemblyState = { ...assemblyState, open: false };
+  }
+  if (except !== 'machinery' && machineryState.open) {
+    if (machineryState.sheetMetalPreview !== null) {
+      viewport?.clearAssemblyScene();
+      void workerClient.clearSheetMetalPreview().catch(() => {});
+    }
+    machineryState = { ...machineryState, open: false, sheetMetalPreview: null };
+  }
+  if (except !== 'horology' && horologyState.open) {
+    if (horologyState.partPreview !== null || horologyState.hg2Pair !== null) {
+      viewport?.clearAssemblyScene();
+      void workerClient.clearHorologyPreview().catch(() => {});
+    }
+    horologyState = { ...horologyState, open: false, partPreview: null, hg2Pair: null };
+  }
+  if (except !== 'cam' && camState.open) {
+    if (camState.toolpath !== null || camState.sim !== null) {
+      viewport?.clearCamOverlay();
+      void workerClient.clearCamOverlay().catch(() => {});
+    }
+    camState = { ...camState, open: false, toolpath: null, sim: null, post: null, error: null };
+  }
+  if (except !== 'calibration' && calibrationState.open) {
+    calibrationState = { ...calibrationState, open: false };
+  }
+}
+
+function setCalibrationState(
+  updater: (prev: CalibrationPanelState) => CalibrationPanelState,
+): void {
+  calibrationState = updater(calibrationState);
+  renderAll();
+}
+
+function toggleCalibrationPanel(): void {
+  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
+    return;
+  }
+  if (calibrationState.open) {
+    setCalibrationState((prev) => ({ ...prev, open: false }));
+    return;
+  }
+  closeOtherRightDrawers('calibration');
+  setCalibrationState((prev) => ({ ...prev, open: true, error: null }));
+}
+
+function handleSelectTab(tab: RibbonTab): void {
+  if (state.appStatus === 'ready' && state.sketchMode !== 'editing') {
+    if (tab === 'leather') {
+      if (
+        !studioState.open ||
+        (studioState.activeTab !== 'leather' && studioState.activeTab !== 'unroll')
+      ) {
+        closeOtherRightDrawers('studio');
+        ensureStudioMetadataLoaded();
+        studioState = { ...studioState, open: true, activeTab: 'leather' };
+      }
+    } else if (tab === 'assembly') {
+      if (!assemblyState.open) {
+        closeOtherRightDrawers('assembly');
+        assemblyState = { ...assemblyState, open: true, error: null };
+      }
+    } else if (tab === 'machinery') {
+      if (!machineryState.open) {
+        closeOtherRightDrawers('machinery');
+        machineryState = { ...machineryState, open: true, error: null };
+      }
+    } else if (tab === 'horology') {
+      if (!horologyState.open) {
+        closeOtherRightDrawers('horology');
+        horologyState = { ...horologyState, open: true, error: null };
+      }
+    } else if (tab === 'cam') {
+      if (!camState.open) {
+        closeOtherRightDrawers('cam');
+        camState = { ...camState, open: true, error: null };
+      }
+    }
+  }
+  setState((prev) => ({ ...prev, activeTab: tab }));
+}
+
 function setAssemblyState(
   updater: (prev: AssemblyRuntimeState) => AssemblyRuntimeState,
 ): void {
@@ -214,6 +345,9 @@ function setAssemblyState(
 function toggleAssemblyPanel(): void {
   if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
     return;
+  }
+  if (!assemblyState.open) {
+    closeOtherRightDrawers('assembly');
   }
   setAssemblyState((prev) => ({ ...prev, open: !prev.open }));
 }
@@ -259,6 +393,7 @@ function toggleHorologyPanel(): void {
     closeHorologyPanel();
     return;
   }
+  closeOtherRightDrawers('horology');
   setHorologyState((prev) => ({ ...prev, open: true, error: null }));
 }
 
@@ -301,6 +436,7 @@ function toggleCamPanel(): void {
     closeCamPanel();
     return;
   }
+  closeOtherRightDrawers('cam');
   setCamState((prev) => ({ ...prev, open: true, error: null }));
 }
 
@@ -332,6 +468,9 @@ function toggleMachineryPanel(): void {
   if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
     return;
   }
+  if (!machineryState.open) {
+    closeOtherRightDrawers('machinery');
+  }
   setMachineryState((prev) => ({ ...prev, open: !prev.open }));
 }
 
@@ -345,6 +484,9 @@ function setSurfaceAnalysisState(
 function toggleSurfaceAnalysisPanel(): void {
   if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
     return;
+  }
+  if (!surfaceAnalysisState.open) {
+    closeOtherRightDrawers('surface');
   }
   setSurfaceAnalysisState((prev) => ({ ...prev, open: !prev.open }));
 }
@@ -374,9 +516,12 @@ function openStudioDrawer(tab: StudioDrawerTab): void {
   if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
     return;
   }
+  closeOtherRightDrawers('studio');
   ensureStudioMetadataLoaded();
   studioState = { ...studioState, open: true, activeTab: tab };
-  setState((prev) => ({ ...prev, activeTab: 'inspect' }));
+  const targetTab: RibbonTab =
+    tab === 'leather' || tab === 'unroll' ? 'leather' : tab === 'export2d' ? 'export' : 'inspect';
+  setState((prev) => ({ ...prev, activeTab: targetTab }));
 }
 
 function closeStudioDrawer(): void {
@@ -385,11 +530,6 @@ function closeStudioDrawer(): void {
   }
   setStudioState((prev) => ({ ...prev, open: false }));
 }
-
-const autosaveStore = createAutosaveStore();
-const workerClient = new CadWorkerClient();
-let viewport: CadViewport | null = null;
-let sketchOverlay: SketchOverlayLayer | null = null;
 
 function activePrecisionProfile(): PrecisionProfileId {
   return state.evaluation?.state.precisionProfile ?? 'machining';
@@ -1516,23 +1656,10 @@ function dispatchCommand(command: DocumentCommand, closePmOnSuccess = false): vo
   void runWorkerEvaluation(() => workerClient.execute(command), closePmOnSuccess);
 }
 
-function triggerBinaryDownload(filename: string, bytes: Uint8Array, mimeType: string): void {
-  try {
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const blob = new Blob([copy.buffer], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.style.display = 'none';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch {
+function exportArtifact(filename: string, payload: string | Uint8Array, mimeType: string): void {
+  void fileIo.writeExportArtifact(filename, payload, mimeType).catch(() => {
     // Non-fatal in constrained contexts.
-  }
+  });
 }
 
 function handleConfirmPropertyManager(): void {
@@ -1579,27 +1706,6 @@ function sanitizeFilename(name: string): string {
   return cleaned.length > 0 ? cleaned : 'Part1';
 }
 
-function triggerFileDownload(filename: string, text: string, mimeType: string): void {
-  try {
-    const blob = new Blob([text], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    link.style.display = 'none';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  } catch {
-    // Non-fatal in constrained contexts.
-  }
-}
-
-function triggerStepDownload(filename: string, stepText: string): void {
-  triggerFileDownload(filename, stepText, 'application/step;charset=utf-8');
-}
-
 function handleSaveDocument(): void {
   if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
     return;
@@ -1608,13 +1714,17 @@ function handleSaveDocument(): void {
   setState((prev) => ({ ...prev, busy: true, autosaveState: 'saving' }));
   void workerClient
     .serializeDocument()
-    .then(({ json }) => {
+    .then(async ({ json }) => {
       const partName = state.evaluation?.state.name ?? 'Part1';
-      triggerFileDownload(
-        `${sanitizeFilename(partName)}.sjcad.json`,
-        json,
-        'application/json;charset=utf-8',
-      );
+      const result = await fileIo.saveDocument(`${sanitizeFilename(partName)}.sjcad.json`, json);
+      if (result.method === 'cancelled') {
+        setState((prev) => ({
+          ...prev,
+          busy: false,
+          autosaveState: prevAutosaveState,
+        }));
+        return;
+      }
       void autosaveStore.saveSyncAndAsync(json);
       setState((prev) => ({
         ...prev,
@@ -1637,6 +1747,7 @@ function handleNewDocument(): void {
   if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
     return;
   }
+  fileIo.clearActiveFileHandle();
   if (state.sketchMode === 'picking-plane') {
     viewport?.setPlanePickMode(false, null);
   }
@@ -1670,7 +1781,10 @@ function handleNewDocument(): void {
     });
 }
 
-function handleOpenDocumentFile(file: File): void {
+function loadDocumentFromText(
+  jsonText: string,
+  handle: FileSystemFileHandleLike | null,
+): void {
   if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
     return;
   }
@@ -1685,10 +1799,10 @@ function handleOpenDocumentFile(file: File): void {
     autosaveState: 'saving',
   }));
 
-  void file
-    .text()
-    .then((jsonText) => workerClient.loadDocument(jsonText))
+  void workerClient
+    .loadDocument(jsonText)
     .then((evaluation) => {
+      fileIo.setActiveFileHandle(handle);
       updatePreviewForDraft(null);
       state = { ...state, leftPanel: { kind: 'tree' }, documentAlert: null };
       applyEvaluation(evaluation, {
@@ -1709,6 +1823,82 @@ function handleOpenDocumentFile(file: File): void {
         busy: false,
         autosaveState: prevAutosaveState,
         documentAlert: { code, message },
+      }));
+    });
+}
+
+function handleOpenedDocumentFile(opened: OpenedDocumentFile): void {
+  if (state.appStatus !== 'ready') {
+    pendingLaunchFile = opened;
+    return;
+  }
+  loadDocumentFromText(opened.text, opened.handle);
+}
+
+function handleOpenDocumentFile(file: File): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
+    return;
+  }
+  void file
+    .text()
+    .then((jsonText) => loadDocumentFromText(jsonText, null))
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      setState((prev) => ({
+        ...prev,
+        documentAlert: { code: 'OPEN_FAILED', message },
+      }));
+    });
+}
+
+function handleOpenDocumentRequest(): boolean {
+  if (!fileIo.supportsFsaFilePickers) {
+    return false;
+  }
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
+    return true;
+  }
+  void fileIo
+    .openDocument()
+    .then((opened) => {
+      if (opened !== null) {
+        loadDocumentFromText(opened.text, opened.handle);
+      }
+    })
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      setState((prev) => ({
+        ...prev,
+        documentAlert: { code: 'OPEN_FAILED', message },
+      }));
+    });
+  return true;
+}
+
+function handleSelectShopOutputFolder(): void {
+  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
+    return;
+  }
+  if (!fileIo.supportsFsaDirectoryPicker) {
+    setState((prev) => ({
+      ...prev,
+      documentAlert: {
+        code: 'FSA_UNAVAILABLE',
+        message: 'Shop Output Folder requires Chromium File System Access API; exports use browser downloads.',
+      },
+    }));
+    return;
+  }
+  void fileIo
+    .selectShopOutputFolder()
+    .then(() => {
+      renderAll();
+    })
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      setState((prev) => ({
+        ...prev,
+        documentAlert: { code: 'SHOP_FOLDER_FAILED', message },
       }));
     });
 }
@@ -1747,7 +1937,7 @@ function handleExportStep(switchToExportTab = false): void {
         throw new Error('Worker returned invalid ISO-10303-21 STEP output');
       }
       const partName = state.evaluation?.state.name ?? 'Part1';
-      triggerStepDownload(`${partName}.step`, stepText);
+      exportArtifact(`${partName}.step`, stepText, 'application/step;charset=utf-8');
       setState((prev) => ({
         ...prev,
         stepStatus: {
@@ -1831,10 +2021,13 @@ function handleChangeDisplayUnit(unit: DisplayUnit): void {
 
 // Instantiate UI Components
 const ribbon = new RibbonBar({
-  onSelectTab: (tab: RibbonTab) => setState((prev) => ({ ...prev, activeTab: tab })),
+  onSelectTab: (tab: RibbonTab) => handleSelectTab(tab),
   onNewDocument: () => handleNewDocument(),
   onOpenDocumentFile: (file: File) => handleOpenDocumentFile(file),
+  onOpenDocumentRequest: () => handleOpenDocumentRequest(),
   onSaveDocument: () => handleSaveDocument(),
+  onSelectShopOutputFolder: () => handleSelectShopOutputFolder(),
+  getShopOutputFolderName: () => fileIo.getShopOutputFolderName(),
   onStartCreate: (kind: PrimitiveKind) => openCreatePropertyManager(kind),
   onStartCreateExtrude: () => openCreateExtrudePropertyManager(),
   onStartCreateRevolve: () => openCreateRevolvePropertyManager(),
@@ -1865,6 +2058,8 @@ const ribbon = new RibbonBar({
   isHorologyPanelOpen: () => horologyState.open,
   onToggleCamPanel: () => toggleCamPanel(),
   isCamPanelOpen: () => camState.open,
+  onToggleCalibrationPanel: () => toggleCalibrationPanel(),
+  isCalibrationPanelOpen: () => calibrationState.open,
   onUndo: () => handleUndoAction(),
   onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
@@ -2020,7 +2215,7 @@ const studioDrawer = new StudioDrawer({
       .exportTier12D(params)
       .then((result) => {
         if (result.payloadText.length > 0) {
-          triggerFileDownload(result.filename, result.payloadText, result.mimeType);
+          exportArtifact(result.filename, result.payloadText, result.mimeType);
         }
         setStudioState((prev) => ({
           ...prev,
@@ -2063,9 +2258,9 @@ const studioDrawer = new StudioDrawer({
       .exportTier13D(params)
       .then((result) => {
         if (result.payloadBytes !== undefined) {
-          triggerBinaryDownload(result.filename, result.payloadBytes, result.mimeType);
+          exportArtifact(result.filename, result.payloadBytes, result.mimeType);
         } else if (result.payloadText !== undefined) {
-          triggerFileDownload(result.filename, result.payloadText, result.mimeType);
+          exportArtifact(result.filename, result.payloadText, result.mimeType);
         }
         setStudioState((prev) => ({
           ...prev,
@@ -2249,7 +2444,7 @@ const assemblyPanel = new AssemblyWorkbenchPanel({
     void workerClient
       .exportAssemblyStep('AP242')
       .then((res) => {
-        triggerFileDownload(res.filename, res.stepText, 'application/step');
+        exportArtifact(res.filename, res.stepText, 'application/step');
         setAssemblyState((prev) => ({ ...prev, busy: false, lastStepExport: res, error: null }));
       })
       .catch((error: unknown) => {
@@ -2463,7 +2658,7 @@ const machineryPanel = new MachineryPanel({
     void workerClient
       .exportSheetMetalFlat(format, { includeBendTangents: true, includeBendCallouts: true })
       .then((res) => {
-        triggerFileDownload(res.filename, res.payloadText, res.mimeType);
+        exportArtifact(res.filename, res.payloadText, res.mimeType);
         setMachineryState((prev) => ({
           ...prev,
           busy: false,
@@ -2510,7 +2705,7 @@ const machineryPanel = new MachineryPanel({
     void workerClient
       .exportHlrOrSetupPackage(format, params)
       .then((res) => {
-        triggerFileDownload(res.filename, res.payloadText, res.mimeType);
+        exportArtifact(res.filename, res.payloadText, res.mimeType);
         setMachineryState((prev) => ({
           ...prev,
           busy: false,
@@ -2610,7 +2805,7 @@ const horologyPanel = new HorologyPanel({
     void workerClient
       .exportHorologyStep('AP242')
       .then((res) => {
-        triggerFileDownload(res.filename, res.stepText, res.mimeType);
+        exportArtifact(res.filename, res.stepText, res.mimeType);
         setHorologyState((prev) => ({
           ...prev,
           busy: false,
@@ -2696,7 +2891,7 @@ const horologyPanel = new HorologyPanel({
     void workerClient
       .exportHg2Handoff('AP242')
       .then((res) => {
-        triggerFileDownload(res.bundleFilename, res.bundleJson, 'application/json;charset=utf-8');
+        exportArtifact(res.bundleFilename, res.bundleJson, 'application/json;charset=utf-8');
         setHorologyState((prev) => ({
           ...prev,
           busy: false,
@@ -2771,7 +2966,7 @@ const camPanel = new CamPanel({
   },
   onDownloadPost: () => {
     const p = camState.post;
-    if (p !== null) triggerFileDownload(p.filename, p.code, 'text/plain;charset=utf-8');
+    if (p !== null) exportArtifact(p.filename, p.code, 'text/plain;charset=utf-8');
   },
   onClearOverlay: () => {
     runCamTask(
@@ -2781,6 +2976,64 @@ const camPanel = new CamPanel({
         setCamState((prev) => ({ ...prev, busy: false, toolpath: null, sim: null, post: null, error: null }));
       },
     );
+  },
+});
+
+const calibrationPanel = new CalibrationPanel({
+  onClose: () => setCalibrationState((prev) => ({ ...prev, open: false })),
+  onSaveProfile: (profile) => {
+    void calibrationStore.save(profile).then((res) => {
+      if (!res.ok) {
+        setCalibrationState((prev) => ({ ...prev, error: res.errors.join(' ') }));
+        return;
+      }
+      setCalibrationState((prev) => ({
+        ...prev,
+        profile: res.profile,
+        error: null,
+        statusMessage: 'Saved shop calibration profile locally.',
+      }));
+    });
+  },
+  onExportProfile: (profile) => {
+    try {
+      const json = calibrationStore.exportJson(profile);
+      exportArtifact(SHOP_CALIBRATION_EXPORT_FILENAME, json, 'application/json;charset=utf-8');
+      setCalibrationState((prev) => ({
+        ...prev,
+        error: null,
+        statusMessage: `Exported ${SHOP_CALIBRATION_EXPORT_FILENAME}.`,
+      }));
+    } catch (error: unknown) {
+      setCalibrationState((prev) => ({
+        ...prev,
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  },
+  onImportProfileJson: (json) => {
+    void calibrationStore.importJson(json).then((res) => {
+      if (!res.ok) {
+        setCalibrationState((prev) => ({ ...prev, error: res.errors.join(' ') }));
+        return;
+      }
+      setCalibrationState((prev) => ({
+        ...prev,
+        profile: res.profile,
+        error: null,
+        statusMessage: 'Imported shop calibration profile.',
+      }));
+    });
+  },
+  onResetProfile: () => {
+    void calibrationStore.reset().then((profile) => {
+      setCalibrationState((prev) => ({
+        ...prev,
+        profile,
+        error: null,
+        statusMessage: 'Reset shop calibration profile to reference defaults.',
+      }));
+    });
   },
 });
 
@@ -2983,7 +3236,19 @@ viewportStage.append(
   machineryPanel.element,
   horologyPanel.element,
   camPanel.element,
+  calibrationPanel.element,
 );
+
+const detachDropZone = attachDocumentDropZone(viewportStage, {
+  onFile: (opened) => handleOpenedDocumentFile(opened),
+  onInvalidFile: (_filename, reason) => {
+    setState((prev) => ({
+      ...prev,
+      documentAlert: { code: 'UNSUPPORTED_DROP_FILE', message: reason },
+    }));
+  },
+});
+attachLaunchQueueConsumer((opened) => handleOpenedDocumentFile(opened));
 
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
 viewport.onSketchViewChange(() => sketchOverlay?.refreshProjection());
@@ -3002,9 +3267,16 @@ function renderAll(): void {
   studioDrawer.render(state, studioState);
   surfaceAnalysisPanel.render(state, surfaceAnalysisState);
   assemblyPanel.render(assemblyState);
-  machineryPanel.render(machineryState);
-  horologyPanel.render(horologyState);
-  camPanel.render(camState);
+  machineryPanel.render(
+    {
+      ...machineryState,
+      calibratedAlloyKFactors: calibrationState.profile.sheetMetal?.alloyKFactors,
+    },
+    state.displayUnit,
+  );
+  horologyPanel.render(horologyState, state.displayUnit);
+  camPanel.render(camState, state.displayUnit);
+  calibrationPanel.render(calibrationState, state.displayUnit);
   const showingPm = state.leftPanel.kind === 'property-manager';
   featureTree.element.hidden = showingPm;
   propertyManager.element.hidden = !showingPm;
@@ -3044,6 +3316,11 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Escape') {
+    if (calibrationState.open) {
+      event.preventDefault();
+      setCalibrationState((prev) => ({ ...prev, open: false }));
+      return;
+    }
     if (camState.open) {
       event.preventDefault();
       closeCamPanel();
@@ -3164,12 +3441,26 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
 
 async function bootstrap(): Promise<void> {
   renderAll();
+  void calibrationStore
+    .load()
+    .then((profile) => {
+      calibrationState = { ...calibrationState, profile };
+      renderAll();
+    })
+    .catch(() => {
+      // Keep default calibration profile if IndexedDB is unavailable.
+    });
   try {
     const savedJson = await autosaveStore.load();
     if (savedJson !== null) {
       try {
         const evaluation = await workerClient.init([], undefined, undefined, savedJson);
         applyEvaluation(evaluation, { persist: false, autosaveState: 'recovered' });
+        if (pendingLaunchFile !== null) {
+          const queued = pendingLaunchFile;
+          pendingLaunchFile = null;
+          loadDocumentFromText(queued.text, queued.handle);
+        }
         return;
       } catch (recoveryError: unknown) {
         await autosaveStore.clear();
@@ -3190,6 +3481,11 @@ async function bootstrap(): Promise<void> {
 
     const evaluation = await workerClient.init(INITIAL_FEATURES, 'Part1');
     applyEvaluation(evaluation, { persist: false, autosaveState: 'idle' });
+    if (pendingLaunchFile !== null) {
+      const queued = pendingLaunchFile;
+      pendingLaunchFile = null;
+      loadDocumentFromText(queued.text, queued.handle);
+    }
   } catch (error: unknown) {
     const webglStatus = viewport?.getWebGlStatus() ?? {
       ok: false,
@@ -3207,6 +3503,7 @@ async function bootstrap(): Promise<void> {
 }
 
 window.addEventListener('beforeunload', () => {
+  detachDropZone();
   sketchOverlay?.dispose();
   viewport?.dispose();
   void workerClient.dispose();

@@ -24,10 +24,7 @@ export const handsonScript: HandsOnScript = {
       expectedView:
         '3D viewport showing amber rapid lines and cyan 2D contour cutting arcs around Box 1; CAM panel showing amber reference-default badge and analyticArcCount > 0',
       run: async () => {
-        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-inspect'));
-        const openBtn = page.getByTestId('open-cam-panel-btn');
-        await openBtn.scrollIntoViewIfNeeded();
-        await smoothMoveAndClick(page, openBtn);
+        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-cam'));
         await page.getByTestId('cam-panel').waitFor({ state: 'visible' });
         await page.getByTestId('cam-material-badge').waitFor({ state: 'visible' });
 

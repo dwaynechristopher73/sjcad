@@ -100,7 +100,7 @@ export class SketchAdvancedPopover {
     const header = createEl(
       'div',
       { className: 'sketch-adv-header' },
-      createEl('span', { className: 'sketch-adv-title', text: 'ADVANCED SKETCH TOOLS (M3.4a)' }),
+      createEl('span', { className: 'sketch-adv-title', text: 'ADVANCED SKETCH TOOLS' }),
       closeBtn,
     );
 

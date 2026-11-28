@@ -101,8 +101,8 @@ export const handsonScript: HandsOnScript = {
       actionSummary: 'Open Surface QA panel, run OR-03 Draft-Angle Map on drafted + holed body -> verify 3-zone color map, 3D pull arrow & undercut badge',
       expectedView: '3D viewport showing green/amber/red 3-zone draft shading, cyan +Z pull arrow, and red undercut markers; Surface QA panel showing UNDERCUT badge',
       run: async () => {
+        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-inspect'));
         const saBtn = page.getByTestId('open-surface-analysis-btn');
-        await saBtn.scrollIntoViewIfNeeded();
         await smoothMoveAndClick(page, saBtn);
         await page.getByTestId('surface-analysis-panel').waitFor({ state: 'visible' });
 
@@ -161,7 +161,7 @@ export const handsonScript: HandsOnScript = {
       run: async () => {
         await smoothMoveAndClick(page, page.getByTestId('sa-clear-btn'));
         await smoothMoveAndClick(page, page.getByTestId('surface-analysis-close-btn'));
-        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-inspect'));
+        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-export'));
         await smoothMoveAndClick(page, page.getByTestId('inspect-open-export2d-btn'));
         await page.getByTestId('studio-drawer').waitFor({ state: 'visible' });
 
@@ -198,9 +198,8 @@ export const handsonScript: HandsOnScript = {
       expectedView: '3D viewport rendering 500 instanced OCCT-tessellated mechanical parts across 5 color-coded prototypes; Surface QA panel showing ACTIVE 500 instances',
       run: async () => {
         await smoothMoveAndClick(page, page.getByTestId('studio-drawer-close-btn'));
-        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-solid'));
+        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-inspect'));
         const saBtn = page.getByTestId('open-surface-analysis-btn');
-        await saBtn.scrollIntoViewIfNeeded();
         await smoothMoveAndClick(page, saBtn);
         await page.getByTestId('surface-analysis-panel').waitFor({ state: 'visible' });
 

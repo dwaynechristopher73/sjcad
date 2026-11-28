@@ -19,10 +19,8 @@ async function attachErrorCollectors(page: Page): Promise<{
 }
 
 async function openCamPanel(page: Page): Promise<void> {
-  await page.getByTestId('ribbon-tab-inspect').click();
-  const btn = page.getByTestId('open-cam-panel-btn');
-  await btn.scrollIntoViewIfNeeded();
-  await btn.click();
+  await page.getByTestId('ribbon-tab-cam').click();
+  await expect(page.getByTestId('open-cam-panel-btn')).toBeVisible();
   await expect(page.getByTestId('cam-panel')).toBeVisible();
 }
 

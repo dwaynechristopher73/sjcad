@@ -89,7 +89,7 @@ export class SurfaceAnalysisPanel {
     this.#callbacks = callbacks;
 
     const header = createDrawerHeader(
-      'SURFACE & ANALYSIS (M4.1 / M5.1)',
+      'SURFACE & ANALYSIS',
       'surface-analysis-close-btn',
       'Close Surface & Analysis Panel (Esc)',
       () => callbacks.onClose(),
@@ -103,9 +103,9 @@ export class SurfaceAnalysisPanel {
       ariaLabel: 'Analysis surface source',
       items: [
         { value: 'active-body', label: 'Active 3D Solid Body' },
-        { value: 'network', label: 'NURBS Gordon NetworkSrf (M4.1)' },
-        { value: 'lofted', label: 'NURBS Lofted Patch (M4.1)' },
-        { value: 'ruled', label: 'NURBS Ruled Patch (M4.1)' },
+        { value: 'network', label: 'NURBS Gordon NetworkSrf' },
+        { value: 'lofted', label: 'NURBS Lofted Patch' },
+        { value: 'ruled', label: 'NURBS Ruled Patch' },
       ],
     });
     this.#previewNurbsBtn = createActionButton('Preview Patch', 'sa-preview-nurbs-btn', () => {
@@ -117,7 +117,7 @@ export class SurfaceAnalysisPanel {
     });
     this.#nurbsStatusEl = createEl('div', {
       className: 'studio-hint-text',
-      text: 'Inspect active solid or preview an exact M4.1 NURBS patch.',
+      text: 'Inspect active solid or preview an exact NURBS patch.',
       testId: 'sa-nurbs-status',
     });
 
@@ -242,7 +242,7 @@ export class SurfaceAnalysisPanel {
       { className: 'studio-drawer-body' },
       this.#errorEl,
       createPanelSection(
-        'TARGET & NURBS SURFACE PRESETS (M4.1)',
+        'TARGET & NURBS SURFACE PRESETS',
         createEl('div', { className: 'studio-row' }, this.#sourceSelect, this.#previewNurbsBtn),
         this.#nurbsStatusEl,
       ),
@@ -272,7 +272,7 @@ export class SurfaceAnalysisPanel {
         this.#summaryReadout,
       ),
       createPanelSection(
-        'M5.1 THREE.INSTANCEDMESH VIEWPORT (A-03 / P-10)',
+        'THREE.INSTANCEDMESH VIEWPORT (A-03 / P-10)',
         createEl('div', { className: 'studio-row' }, this.#instancedToggleBtn),
         this.#instancedStatusEl,
       ),

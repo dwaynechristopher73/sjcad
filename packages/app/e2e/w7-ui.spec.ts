@@ -19,10 +19,8 @@ async function attachErrorCollectors(page: Page): Promise<{
 }
 
 async function openHorologyPanel(page: Page): Promise<void> {
-  await page.getByTestId('ribbon-tab-inspect').click();
-  const btn = page.getByTestId('open-horology-panel-btn');
-  await btn.scrollIntoViewIfNeeded();
-  await btn.click();
+  await page.getByTestId('ribbon-tab-horology').click();
+  await expect(page.getByTestId('open-horology-panel-btn')).toBeVisible();
   await expect(page.getByTestId('horology-panel')).toBeVisible();
 }
 

@@ -24,10 +24,7 @@ export const handsonScript: HandsOnScript = {
       expectedView:
         '3D viewport showing brass 5-spoke 60T epicycloidal watch wheel at 5e-4 mm deflection; Horology panel showing amber Classical Reference badge and H-06 VDA 4955 < 0.020 mm edge count > 0',
       run: async () => {
-        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-inspect'));
-        const openBtn = page.getByTestId('open-horology-panel-btn');
-        await openBtn.scrollIntoViewIfNeeded();
-        await smoothMoveAndClick(page, openBtn);
+        await smoothMoveAndClick(page, page.getByTestId('ribbon-tab-horology'));
         await page.getByTestId('horology-panel').waitFor({ state: 'visible' });
         await page.getByTestId('horo-classical-badge').waitFor({ state: 'visible' });
 

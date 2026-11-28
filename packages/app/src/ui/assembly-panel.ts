@@ -107,7 +107,7 @@ export class AssemblyWorkbenchPanel {
     this.#callbacks = callbacks;
 
     const header = createDrawerHeader(
-      'ASSEMBLY WORKBENCH (M5.1)',
+      'ASSEMBLY WORKBENCH',
       'asm-close-btn',
       'Close Assembly Workbench (Esc)',
       () => callbacks.onClose(),
@@ -191,7 +191,7 @@ export class AssemblyWorkbenchPanel {
       {
         className: 'studio-drawer asm-panel',
         testId: 'assembly-panel',
-        attrs: { 'aria-label': 'M5.1 Assembly Workbench Panel' },
+        attrs: { 'aria-label': 'Assembly Workbench Panel' },
       },
       header,
       body,

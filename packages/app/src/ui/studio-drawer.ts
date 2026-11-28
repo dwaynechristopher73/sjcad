@@ -264,7 +264,7 @@ export class StudioDrawer {
     this.#callbacks = callbacks;
 
     const header = createDrawerHeader(
-      'SJ CAD STUDIO (M4)',
+      'SJ CAD STUDIO',
       'studio-drawer-close-btn',
       'Close Studio Drawer (Esc)',
       () => callbacks.onClose(),
@@ -428,7 +428,7 @@ export class StudioDrawer {
       { className: 'studio-pane', testId: 'studio-pane-params' },
       this.#paramsAlertEl,
       createPanelSection(
-        'USER PARAMETERS & EQUATIONS (M3.4b)',
+        'USER PARAMETERS & EQUATIONS',
         createEl('div', { className: 'studio-row' }, this.#paramNameInput, this.#paramExprInput, this.#paramUnitSelect, this.#paramSaveBtn),
         paramTable,
       ),
@@ -539,7 +539,7 @@ export class StudioDrawer {
       { className: 'studio-pane', testId: 'studio-pane-unroll' },
       this.#unrollErrorEl,
       createPanelSection(
-        '3D SURFACE FLATTENING & STRAIN (M4.2)',
+        '3D SURFACE FLATTENING & STRAIN',
         createLabeledRow('Surface', this.#unrollSurfaceSelect),
         createLabeledRow('Preset', this.#unrollPresetSelect),
         createLabeledRow('Hide', this.#unrollHideSelect),
@@ -770,7 +770,7 @@ export class StudioDrawer {
       { className: 'studio-pane', testId: 'studio-pane-leather' },
       this.#leatherErrorEl,
       createPanelSection(
-        'LEATHERCRAFT TEMPLATES & HIDE LIBRARY (M4.3)',
+        'LEATHERCRAFT TEMPLATES & HIDE LIBRARY',
         createEl('div', { className: 'studio-row' }, this.#leatherTemplateSelect, this.#leatherBuildBtn),
         this.#beltOptionsRow,
         this.#walletOptionsRow,
@@ -1135,7 +1135,7 @@ export class StudioDrawer {
       createEl(
         'section',
         { className: 'studio-section', testId: 'tier1-hpgl-section' },
-        createEl('div', { className: 'studio-section-title', text: 'HPGL / PLT PLOTTER & KNIFE KINEMATICS (M4.4)' }),
+        createEl('div', { className: 'studio-section-title', text: 'HPGL / PLT PLOTTER & KNIFE KINEMATICS' }),
         createEl('div', { className: 'studio-row' }, this.#tier1HpglKnifeModeSelect),
         createEl(
           'div',
@@ -1168,7 +1168,7 @@ export class StudioDrawer {
     const m44ToggleBtn = createEl('button', {
       className: 'studio-inline-toggle',
       text: 'HPGL / Batch ▸',
-      title: 'Reveal M4.4 HPGL/PLT Plotter & Multi-Die Batch Validation',
+      title: 'Reveal HPGL/PLT Plotter & Multi-Die Batch Validation',
       testId: 'tier1-m44-toggle-btn',
       attrs: { type: 'button', 'aria-expanded': 'false' },
     });
@@ -1256,7 +1256,7 @@ export class StudioDrawer {
       {
         className: 'studio-drawer',
         testId: 'studio-drawer',
-        attrs: { 'aria-label': 'M4 Studio Workbench Drawer' },
+        attrs: { 'aria-label': 'Studio Workbench Drawer' },
       },
       header,
       tabStrip,
