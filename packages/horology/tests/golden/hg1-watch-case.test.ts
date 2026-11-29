@@ -821,7 +821,7 @@ describe('W10 Track B — HG-1 Multi-Part Watch Case (horology profile, blank Do
         expect(draftMap.undercutCount).toBe(0);
         expect(draftMap.undercutFaceIndices).toEqual([]);
         expect(draftMap.minDraftAngleObservedRad).toBeGreaterThanOrEqual(
-          CASTING_DRAFT_PRESETS_RAD.investmentBrassHardware - 1e-3,
+          CASTING_DRAFT_PRESETS_RAD.investmentBrassHardware - 1e-6,
         );
       } finally {
         if (castId !== null) kernel.releaseShape(castId);
@@ -910,16 +910,29 @@ describe('W10 Track B — HG-1 Multi-Part Watch Case (horology profile, blank Do
           expect(stl1.watertightness.nonManifoldEdgeCount).toBe(0);
           expect(stl1.shrink.scale).toEqual([expectedScale, expectedScale, expectedScale]);
 
-          // Reparse binary STL and verify watertightness + scaled bbox parity <= 1e-5 mm
+          // Reparse binary STL and verify watertightness + reparsed vertex bbox parity <= 1e-5 mm
           const parsed = parseBinaryStl(stl1.payload as Uint8Array);
           const parsedAudit = auditMeshWatertightness(parsed);
           expect(parsedAudit.isWatertight).toBe(true);
           expect(parsedAudit.openBoundaryEdgeCount).toBe(0);
           expect(parsedAudit.nonManifoldEdgeCount).toBe(0);
+          const pMin: [number, number, number] = [Infinity, Infinity, Infinity];
+          const pMax: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+          for (let i = 0; i < parsed.positions.length; i += 3) {
+            for (let a = 0; a < 3; a += 1) {
+              const v = parsed.positions[i + a]!;
+              if (v < pMin[a]!) pMin[a] = v;
+              if (v > pMax[a]!) pMax[a] = v;
+            }
+          }
 
           for (let axis = 0; axis < 3; axis += 1) {
             const stlSpan = stl1.boundsMaxMm[axis]! - stl1.boundsMinMm[axis]!;
+            const parsedSpan = pMax[axis]! - pMin[axis]!;
             expect(Math.abs(stlSpan - meshSpan[axis]! * expectedScale)).toBeLessThanOrEqual(
+              SHRINK_PARITY_TOL_MM,
+            );
+            expect(Math.abs(parsedSpan - meshSpan[axis]! * expectedScale)).toBeLessThanOrEqual(
               SHRINK_PARITY_TOL_MM,
             );
           }
@@ -936,16 +949,32 @@ describe('W10 Track B — HG-1 Multi-Part Watch Case (horology profile, blank Do
           expect(mf1.payload).toEqual(mf2.payload); // K-08 byte deterministic
           expect(mf1.watertightnessReports[0]!.isWatertight).toBe(true);
           expect(mf1.watertightnessReports[0]!.openBoundaryEdgeCount).toBe(0);
-          for (let axis = 0; axis < 3; axis += 1) {
-            const mfSpan = mf1.boundsMaxMm[axis]! - mf1.boundsMinMm[axis]!;
-            expect(Math.abs(mfSpan - meshSpan[axis]! * expectedScale)).toBeLessThanOrEqual(
-              SHRINK_PARITY_TOL_MM,
-            );
-          }
           const zipEntries = readStoredZip(mf1.payload);
           const modelXml = decodeUtf8(zipEntries.find((e) => e.path === '3D/3dmodel.model')!.data);
           expect(modelXml).toContain('<model unit="millimeter"');
           expect(modelXml).toContain(`<metadata name="SJCad.ShrinkPreset">${presetId}</metadata>`);
+          const xmlMin: [number, number, number] = [Infinity, Infinity, Infinity];
+          const xmlMax: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+          let xmlVertCount = 0;
+          for (const m of modelXml.matchAll(/<vertex x="([^"]+)" y="([^"]+)" z="([^"]+)"/g)) {
+            const coords = [Number(m[1]), Number(m[2]), Number(m[3])];
+            for (let a = 0; a < 3; a += 1) {
+              if (coords[a]! < xmlMin[a]!) xmlMin[a] = coords[a]!;
+              if (coords[a]! > xmlMax[a]!) xmlMax[a] = coords[a]!;
+            }
+            xmlVertCount += 1;
+          }
+          expect(xmlVertCount).toBe(mf1.totalVertexCount);
+          for (let axis = 0; axis < 3; axis += 1) {
+            const mfSpan = mf1.boundsMaxMm[axis]! - mf1.boundsMinMm[axis]!;
+            const xmlSpan = xmlMax[axis]! - xmlMin[axis]!;
+            expect(Math.abs(mfSpan - meshSpan[axis]! * expectedScale)).toBeLessThanOrEqual(
+              SHRINK_PARITY_TOL_MM,
+            );
+            expect(Math.abs(xmlSpan - meshSpan[axis]! * expectedScale)).toBeLessThanOrEqual(
+              SHRINK_PARITY_TOL_MM,
+            );
+          }
         }
       } finally {
         if (castId !== null) kernel.releaseShape(castId);
