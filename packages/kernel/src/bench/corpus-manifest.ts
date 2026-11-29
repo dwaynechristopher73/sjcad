@@ -1,7 +1,12 @@
 import type { MetricSpec } from './metric-registry.js';
 
-/** Canonical identifiers for external out-of-git benchmark corpora (ADR 011 §6). */
-export const CORPUS_IDS = ['fusion360-gallery', 'nist-mbe-pmi', 'abc-step-1000'] as const;
+/** Canonical identifiers for external out-of-git benchmark corpora (ADR 011 §6, ADR 020 §4). */
+export const CORPUS_IDS = [
+  'fusion360-gallery',
+  'nist-mbe-pmi',
+  'abc-step-1000',
+  'voron-2.4',
+] as const;
 
 /** Union of supported external benchmark corpus identifiers. */
 export type CorpusId = (typeof CORPUS_IDS)[number];
@@ -188,6 +193,28 @@ export const CORPUS_MANIFEST: readonly CorpusDescriptor[] = [
     },
     sha256Checksums: {
       'abc_0000_step_v00.7z': PENDING_SHA256_PIN,
+    },
+  },
+  {
+    id: 'voron-2.4',
+    name: 'Voron 2.4r2 Real Multi-Part 3D Printer Assembly (MG-5)',
+    description:
+      'Pinned VoronDesign Voron 2.4r2 STEP assembly archive for MG-5 real large-assembly import latency (P-14), peak memory (P-12), viewport FPS (A-03 / P-10), and zero-leak (P-13) benchmarking.',
+    license: 'GPL-3.0-only',
+    licenseUrl: 'https://github.com/VoronDesign/Voron-2/blob/V2.4r2/LICENSE',
+    licenseNotice:
+      'Voron 2.4 CAD files are licensed under GPL-3.0-only. Redistribution in Git is strictly prohibited; download into local ignored .corpus-cache/voron-2.4/ only after explicit --accept-licenses.',
+    redistributionAllowed: false,
+    pinnedRef: 'VoronDesign/Voron-2@45128487e8e8e4aa113bb2cbfdf5bf6752d242d3',
+    cacheSubdir: 'voron-2.4',
+    expectedModelCount: 1,
+    metricIds: ['A-03', 'P-10', 'P-12', 'P-14'],
+    downloadUrls: {
+      'VORON2.4_Assembly.step.zip':
+        'https://raw.githubusercontent.com/VoronDesign/Voron-2/45128487e8e8e4aa113bb2cbfdf5bf6752d242d3/CAD/VORON2.4_Assembly.step.zip',
+    },
+    sha256Checksums: {
+      'VORON2.4_Assembly.step.zip': PENDING_SHA256_PIN,
     },
   },
 ] as const;

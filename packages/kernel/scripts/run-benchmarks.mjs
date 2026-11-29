@@ -8,7 +8,7 @@
  *      (`packages/kernel`, `packages/interchange`, `packages/leather`, `packages/horology`,
  *      `packages/assembly`, `packages/cam`), including `INFRA-BENCH-2` robustness & PDQ suites
  *      and Wave 1 domain/interchange/sketch ADR 011 suites
- *   2. Timed performance benchmark suite (`tests/bench-perf.ts`: S-05, P-02 Node, P-03..P-08, P-16)
+ *   2. Timed performance benchmark suite (`tests/bench-perf.ts`: S-05, S-06, P-02 Node, P-03..P-08, P-16)
  *      plus any optional Vitest `.bench.ts` files
  *   3. Optional `P-18` Brotli q=11 bundle-size ingestion (`scripts/check-bundle-size.mjs --json`)
  *      when both the script and `packages/app/dist/assets/` are present

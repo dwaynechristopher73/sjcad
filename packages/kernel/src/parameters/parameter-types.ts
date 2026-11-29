@@ -18,7 +18,10 @@ export type ParameterErrorCode =
   | 'DIVIDE_BY_ZERO'
   | 'NON_FINITE_RESULT'
   | 'PARAMETER_IN_USE'
-  | 'INVALID_BINDING_TARGET';
+  | 'INVALID_BINDING_TARGET'
+  | 'UNKNOWN_CONFIGURATION'
+  | 'DUPLICATE_CONFIGURATION'
+  | 'INVALID_CONFIGURATION_CSV';
 
 /** Optional structured metadata carried on a ParameterError. */
 export interface ParameterErrorOptions {

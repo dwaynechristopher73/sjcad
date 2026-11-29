@@ -177,23 +177,53 @@ function buildCoupledTrussSketch(targetVars: number): {
   return { entities, constraints, tipPointId, tipInitialX, tipInitialY };
 }
 
+function countTrussBranchFlips(entities: readonly SketchEntity[]): number {
+  const pts = new Map<string, SketchPointEntity>();
+  for (const ent of entities) {
+    if (ent.kind === 'point') {
+      pts.set(ent.id, ent);
+    }
+  }
+  let flips = 0;
+  let i = 0;
+  while (true) {
+    const b0 = pts.get(`b_${i}`);
+    const b1 = pts.get(`b_${i + 1}`);
+    const t0 = pts.get(`t_${i}`);
+    if (b0 === undefined || b1 === undefined || t0 === undefined) {
+      break;
+    }
+    const cross = (b1.x - b0.x) * (t0.y - b0.y) - (b1.y - b0.y) * (t0.x - b0.x);
+    if (cross <= 0) {
+      flips += 1;
+    }
+    i += 1;
+  }
+  return flips;
+}
+
 function measureDragSolve(
   targetVars: number,
   warmupRuns: number,
   measuredRuns: number,
+  profileId: 'machining' | 'horology' = 'machining',
 ): {
   readonly samples: readonly number[];
   readonly median: number;
   readonly p95: number;
+  readonly maxResidual: number;
+  readonly branchFlips: number;
 } {
   const solver = createDoglegSketchSolver();
-  const profile = getPrecisionProfile('machining');
+  const profile = getPrecisionProfile(profileId);
   const truss = buildCoupledTrussSketch(targetVars);
   const radius = truss.tipInitialX;
 
   let currentEntities: readonly SketchEntity[] = truss.entities;
   const samples: number[] = [];
   const totalRuns = warmupRuns + measuredRuns;
+  let maxResidual = 0;
+  let branchFlips = 0;
 
   const dTheta = 1.0 / radius; // Realistic ~1 mm tip displacement per drag frame.
 
@@ -215,18 +245,22 @@ function measureDragSolve(
 
     if (!solved.converged) {
       throw new Error(
-        `S-05 (${targetVars}-var) drag solve failed to converge at run ${run}: status=${solved.status}, residual=${solved.maxResidual}`,
+        `Drag solve (${targetVars}-var, ${profileId}) failed to converge at run ${run}: status=${solved.status}, residual=${solved.maxResidual}`,
       );
     }
     if (solved.variableCount !== targetVars) {
       throw new Error(
-        `S-05 expected ${targetVars} variables, solver reported ${solved.variableCount}`,
+        `Drag solve expected ${targetVars} variables, solver reported ${solved.variableCount}`,
       );
     }
 
     currentEntities = solved.entities;
     if (run >= warmupRuns) {
       samples.push(roundMs(elapsedMs));
+      if (solved.maxResidual > maxResidual) {
+        maxResidual = solved.maxResidual;
+      }
+      branchFlips += countTrussBranchFlips(solved.entities);
     }
   }
 
@@ -234,6 +268,8 @@ function measureDragSolve(
     samples,
     median: roundMs(computeMedian(samples)),
     p95: roundMs(computePercentile(samples, 0.95)),
+    maxResidual,
+    branchFlips,
   };
 }
 
@@ -242,8 +278,8 @@ function measureDragSolve(
  * Targets (ADR 011): <= 4 ms at 150; <= 16 ms at 400.
  */
 function benchmarkS05DragSolve(): MetricResult {
-  const res150 = measureDragSolve(150, 1, 5);
-  const res400 = measureDragSolve(400, 1, 5);
+  const res150 = measureDragSolve(150, 1, 5, 'machining');
+  const res400 = measureDragSolve(400, 1, 5, 'machining');
 
   const value = res400.p95;
   const pass = res150.p95 <= 4 && res400.p95 <= 16;
@@ -255,6 +291,35 @@ function benchmarkS05DragSolve(): MetricResult {
     unit: 'ms',
     samples: res400.samples,
     notes: `stat=p95; 150-var p95=${res150.p95}ms med=${res150.median}ms (<=4ms); 400-var p95=${res400.p95}ms med=${res400.median}ms (<=16ms)`,
+  };
+}
+
+/**
+ * S-06: Large sketch 1,000 coupled variables drag-solve latency (p95, sparse pure-TS LDL^T).
+ * Targets (ADR 020): p95 <= 50 ms at 1,000 coupled vars, residual <= 1e-6 mm, 0 branch flips.
+ */
+export function benchmarkS06LargeSketch(): MetricResult {
+  const machining = measureDragSolve(1000, 1, 5, 'machining');
+  const horology = measureDragSolve(1000, 1, 5, 'horology');
+
+  const value = Math.max(machining.p95, horology.p95);
+  const worstResidual = Math.max(machining.maxResidual, horology.maxResidual);
+  const totalBranchFlips = machining.branchFlips + horology.branchFlips;
+  const pass =
+    evaluateSpecTarget('S-06', value) &&
+    worstResidual <= 1e-6 &&
+    totalBranchFlips === 0;
+
+  return {
+    id: 'S-06',
+    value,
+    pass,
+    unit: 'ms',
+    samples: horology.samples,
+    notes:
+      `stat=p95; 1000-var machining p95=${machining.p95}ms med=${machining.median}ms res=${machining.maxResidual.toExponential(2)}mm; ` +
+      `horology p95=${horology.p95}ms med=${horology.median}ms res=${horology.maxResidual.toExponential(2)}mm; ` +
+      `branchFlips=${totalBranchFlips}`,
   };
 }
 
@@ -1031,7 +1096,7 @@ function benchmarkP16WarmUndoRedo(kernel: BRepKernel): MetricResult {
 }
 
 /**
- * Execute all INFRA-BENCH-1b timed performance benchmarks (S-05, P-02 Node, P-03..P-08, P-16).
+ * Execute all timed performance benchmarks (S-05, S-06, P-02 Node, P-03..P-08, P-16).
  * Enforces 1 warm-up + >= 5 measured runs and P-13 zero shape-handle leaks on teardown.
  */
 export async function runTimedPerfBenchmarks(): Promise<readonly MetricResult[]> {
@@ -1039,6 +1104,7 @@ export async function runTimedPerfBenchmarks(): Promise<readonly MetricResult[]>
 
   // 1. Pure-TS 2D sketch solver drag latency (no WASM kernel needed)
   results.push(benchmarkS05DragSolve());
+  results.push(benchmarkS06LargeSketch());
 
   // 2. Cold WASM initialization in isolated Node child processes
   results.push(benchmarkP02NodeColdInit());

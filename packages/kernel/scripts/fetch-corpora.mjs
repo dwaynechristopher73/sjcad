@@ -16,12 +16,14 @@
  *   node packages/kernel/scripts/fetch-corpora.mjs --corpus=all --accept-licenses --cache-dir=.corpus-cache
  */
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   createReadStream,
   createWriteStream,
   existsSync,
   mkdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -30,6 +32,7 @@ import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { inflateRawSync } from 'node:zlib';
 
 // Allow Node's native TypeScript execution to resolve TS modules imported with `.js` specifiers.
 const TS_HOOK_KEY = Symbol.for('sjcad.tsJsResolveHookRegistered');
@@ -364,6 +367,106 @@ async function downloadVerifiedFile({
 }
 
 /**
+ * Zero-dependency ZIP archive extractor supporting stored (method 0) and deflate (method 8)
+ * entries via Node built-in `zlib.inflateRawSync`, with `unzip -o` fallback for unsupported
+ * ZIP variants. Enforces strict Zip-Slip path containment inside `targetDir`.
+ */
+export function extractZipArchive(zipPath, targetDir) {
+  const buf = readFileSync(zipPath);
+  const extracted = [];
+
+  // Locate End of Central Directory (EOCD) signature 0x06054b50 from end of archive.
+  const minEocdOffset = Math.max(0, buf.length - 65557);
+  let eocdOffset = -1;
+  for (let off = buf.length - 22; off >= minEocdOffset; off -= 1) {
+    if (buf.readUInt32LE(off) === 0x06054b50) {
+      eocdOffset = off;
+      break;
+    }
+  }
+
+  const runUnzipFallback = () => {
+    const res = spawnSync('unzip', ['-o', '-q', zipPath, '-d', targetDir], { encoding: 'utf8' });
+    if (res.status !== 0) {
+      throw new Error(
+        `Failed to extract ZIP "${path.basename(zipPath)}" via unzip fallback: ${res.stderr || res.error?.message || `exit ${String(res.status)}`}`,
+      );
+    }
+    return extracted;
+  };
+
+  if (eocdOffset === -1) {
+    return runUnzipFallback();
+  }
+
+  const entryCount = buf.readUInt16LE(eocdOffset + 10);
+  const cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  if (entryCount === 0xffff || cdOffset === 0xffffffff) {
+    // ZIP64 archive -> delegate to system unzip fallback
+    return runUnzipFallback();
+  }
+
+  let cursor = cdOffset;
+  for (let idx = 0; idx < entryCount; idx += 1) {
+    if (cursor + 46 > buf.length || buf.readUInt32LE(cursor) !== 0x02014b50) {
+      return runUnzipFallback();
+    }
+    const method = buf.readUInt16LE(cursor + 10);
+    const compressedSize = buf.readUInt32LE(cursor + 20);
+    const nameLen = buf.readUInt16LE(cursor + 28);
+    const extraLen = buf.readUInt16LE(cursor + 30);
+    const commentLen = buf.readUInt16LE(cursor + 32);
+    const localHeaderOffset = buf.readUInt32LE(cursor + 42);
+    const entryName = buf.subarray(cursor + 46, cursor + 46 + nameLen).toString('utf8');
+    cursor += 46 + nameLen + extraLen + commentLen;
+
+    if (entryName.endsWith('/')) {
+      continue;
+    }
+
+    const safeDestPath = resolveSafeCachePath(targetDir, entryName);
+    if (
+      localHeaderOffset + 30 > buf.length ||
+      buf.readUInt32LE(localHeaderOffset) !== 0x04034b50
+    ) {
+      return runUnzipFallback();
+    }
+    const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > buf.length) {
+      return runUnzipFallback();
+    }
+    const rawSlice = buf.subarray(dataStart, dataEnd);
+
+    let payload;
+    if (method === 0) {
+      payload = rawSlice;
+    } else if (method === 8) {
+      payload = inflateRawSync(rawSlice);
+    } else {
+      return runUnzipFallback();
+    }
+
+    mkdirSync(path.dirname(safeDestPath), { recursive: true });
+    const tmpPath = `${safeDestPath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      writeFileSync(tmpPath, payload);
+      renameSync(tmpPath, safeDestPath);
+    } catch (error) {
+      if (existsSync(tmpPath)) {
+        rmSync(tmpPath, { force: true });
+      }
+      throw error;
+    }
+    extracted.push(safeDestPath);
+  }
+
+  return extracted;
+}
+
+/**
  * Execute the corpus fetcher (dry-run by default when `--accept-licenses` is omitted).
  */
 export async function fetchCorpora(
@@ -448,6 +551,15 @@ export async function fetchCorpora(
     };
     atomicWriteTextFile(corpus.licenseAckPath, `${JSON.stringify(licenseAck, null, 2)}\n`);
     stdout.write(`  [license-ack] wrote ${corpus.licenseAckPath}\n`);
+
+    for (const file of corpus.files) {
+      if (file.filename.toLowerCase().endsWith('.zip') && existsSync(file.destPath)) {
+        const extractedFiles = extractZipArchive(file.destPath, corpus.targetDir);
+        stdout.write(
+          `  [extracted] ${file.filename} -> ${extractedFiles.length} file(s) in ${corpus.targetDir}\n`,
+        );
+      }
+    }
   }
 
   return {

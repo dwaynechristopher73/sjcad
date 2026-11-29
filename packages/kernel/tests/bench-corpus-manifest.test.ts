@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { deflateRawSync } from 'node:zlib';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   computeRelativeError,
@@ -58,6 +59,10 @@ interface ReplayCorporaModule {
     readonly kernel?: BRepKernel;
     readonly maxModels?: number;
   }) => Promise<ReplayEntry>;
+  readonly replayVoron24Assembly: (options?: {
+    readonly cacheDir?: string;
+    readonly kernel?: BRepKernel;
+  }) => Promise<ReplayEntry>;
   readonly replayAllCachedCorpora: (options?: {
     readonly corpus?: string;
     readonly cacheDir?: string;
@@ -66,6 +71,7 @@ interface ReplayCorporaModule {
 }
 
 interface FetchCorporaModule {
+  readonly extractZipArchive: (zipPath: string, targetDir: string) => readonly string[];
   readonly parseFetchArgs: (
     argv: readonly string[],
     defaultCacheDir?: string,
@@ -199,14 +205,19 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
     kernel.dispose();
   });
 
-  it('defines pinned license-annotated descriptors for all 3 external corpora', () => {
+  it('defines pinned license-annotated descriptors for all 4 external corpora (incl. GPL-3.0-only voron-2.4)', () => {
     expect(DEFAULT_CORPUS_CACHE_DIR).toBe('.corpus-cache');
     expect(LICENSE_ACK_FILENAME).toBe('.license-ack.json');
-    expect(CORPUS_IDS).toEqual(['fusion360-gallery', 'nist-mbe-pmi', 'abc-step-1000']);
-    expect(CORPUS_MANIFEST).toHaveLength(3);
+    expect(CORPUS_IDS).toEqual([
+      'fusion360-gallery',
+      'nist-mbe-pmi',
+      'abc-step-1000',
+      'voron-2.4',
+    ]);
+    expect(CORPUS_MANIFEST).toHaveLength(4);
 
     const uniqueIds = new Set(CORPUS_MANIFEST.map((c) => c.id));
-    expect(uniqueIds.size).toBe(3);
+    expect(uniqueIds.size).toBe(4);
 
     for (const descriptor of CORPUS_MANIFEST) {
       expect(getCorpusDescriptor(descriptor.id)).toBe(descriptor);
@@ -253,6 +264,17 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
     expect(abc?.redistributionAllowed).toBe(false);
     expect(abc?.license).toContain('MIT');
     expect(abc?.license).toContain('Onshape');
+
+    const voron = getCorpusDescriptor('voron-2.4');
+    expect(voron?.license).toBe('GPL-3.0-only');
+    expect(voron?.redistributionAllowed).toBe(false);
+    expect(voron?.pinnedRef).toBe('VoronDesign/Voron-2@45128487e8e8e4aa113bb2cbfdf5bf6752d242d3');
+    expect(voron?.cacheSubdir).toBe('voron-2.4');
+    expect(voron?.metricIds).toEqual(['A-03', 'P-10', 'P-12', 'P-14']);
+    expect(voron?.downloadUrls['VORON2.4_Assembly.step.zip']).toBe(
+      'https://raw.githubusercontent.com/VoronDesign/Voron-2/45128487e8e8e4aa113bb2cbfdf5bf6752d242d3/CAD/VORON2.4_Assembly.step.zip',
+    );
+    expect(voron?.sha256Checksums['VORON2.4_Assembly.step.zip']).toBe(PENDING_SHA256_PIN);
   });
 
   it('validates cache SHA-256 checksums (match, mismatch, missing, unpinned) and license-ack metadata', () => {
@@ -448,7 +470,7 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
 
     expect(summary.verifyFailed).toBe(false);
     expect(summary.results).toEqual([]);
-    expect(summary.entries).toHaveLength(3);
+    expect(summary.entries).toHaveLength(4);
 
     for (const entry of summary.entries) {
       expect(entry.status).toBe('skipped');
@@ -557,6 +579,34 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
     expect(abcPass.result?.pass).toBe(true);
     expect(abcPass.result?.value).toBe(100);
 
+    // 5. Synthetic cached Voron 2.4 MG-5 fixture: skipped without license ack, measured with license ack + P-13 = 0
+    const voronDir = path.join(cacheDir, 'voron-2.4');
+    mkdirSync(voronDir, { recursive: true });
+    writeFileSync(path.join(voronDir, 'VORON2.4_Assembly.step'), baseStep, 'utf8');
+
+    const voronNoAck = await replayMod.replayVoron24Assembly({ cacheDir, kernel });
+    expect(voronNoAck.status).toBe('skipped');
+    expect(voronNoAck.result).toBeNull();
+    expect(voronNoAck.leakedHandles).toBe(0);
+
+    const voronDesc = getCorpusDescriptor('voron-2.4')!;
+    const voronAck: LicenseAckRecord = {
+      corpusId: 'voron-2.4',
+      license: voronDesc.license,
+      pinnedRef: voronDesc.pinnedRef,
+      accepted: true,
+      acceptedAtIso: '2026-11-28T18:00:00.000Z',
+    };
+    writeFileSync(path.join(voronDir, LICENSE_ACK_FILENAME), JSON.stringify(voronAck), 'utf8');
+
+    const voronPass = await replayMod.replayVoron24Assembly({ cacheDir, kernel });
+    expect(voronPass.corpusId).toBe('voron-2.4');
+    expect(voronPass.status).toBe('measured');
+    expect(voronPass.leakedHandles).toBe(0);
+    expect(voronPass.result?.id).toBe('P-14');
+    expect(voronPass.result?.pass).toBe(true);
+    expect(voronPass.result?.notes).toContain('1 solid bodies');
+
     expect(kernel.getActiveShapeCount()).toBe(0);
     expect(kernel.getWasmShapeCount()).toBe(0);
   });
@@ -628,7 +678,7 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
       acceptedAtIso: '2026-11-24T15:00:00.000Z',
     });
 
-    // CLI invocation with --dry-run exits 0 cleanly and prints all 3 corpora
+    // CLI invocation with --dry-run exits 0 cleanly and prints all 4 corpora
     const cli = spawnSync(process.execPath, [FETCH_SCRIPT_PATH, '--dry-run'], {
       encoding: 'utf8',
     });
@@ -636,5 +686,49 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
     expect(cli.stdout).toContain('fusion360-gallery');
     expect(cli.stdout).toContain('nist-mbe-pmi');
     expect(cli.stdout).toContain('abc-step-1000');
+    expect(cli.stdout).toContain('voron-2.4');
+    expect(cli.stdout).toContain('GPL-3.0-only');
+
+    // Zero-dep deflate ZIP extraction test (verifies .step.zip handling offline)
+    const zipDir = createTempDir('sjcad-zip-extract-');
+    const stepPayload = Buffer.from('ISO-10303-21;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n', 'utf8');
+    const deflated = deflateRawSync(stepPayload);
+    const entryNameBuf = Buffer.from('VORON2.4_Assembly.step', 'utf8');
+    const localHdr = Buffer.alloc(30);
+    localHdr.writeUInt32LE(0x04034b50, 0);
+    localHdr.writeUInt16LE(20, 4);
+    localHdr.writeUInt16LE(8, 8); // deflate
+    localHdr.writeUInt32LE(deflated.length, 18);
+    localHdr.writeUInt32LE(stepPayload.length, 22);
+    localHdr.writeUInt16LE(entryNameBuf.length, 26);
+
+    const cdOffset = localHdr.length + entryNameBuf.length + deflated.length;
+    const cdHdr = Buffer.alloc(46);
+    cdHdr.writeUInt32LE(0x02014b50, 0);
+    cdHdr.writeUInt16LE(20, 4);
+    cdHdr.writeUInt16LE(20, 6);
+    cdHdr.writeUInt16LE(8, 10); // deflate
+    cdHdr.writeUInt32LE(deflated.length, 20);
+    cdHdr.writeUInt32LE(stepPayload.length, 24);
+    cdHdr.writeUInt16LE(entryNameBuf.length, 28);
+    cdHdr.writeUInt32LE(0, 42);
+
+    const cdSize = cdHdr.length + entryNameBuf.length;
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(1, 8);
+    eocd.writeUInt16LE(1, 10);
+    eocd.writeUInt32LE(cdSize, 12);
+    eocd.writeUInt32LE(cdOffset, 16);
+
+    const zipBytes = Buffer.concat([localHdr, entryNameBuf, deflated, cdHdr, entryNameBuf, eocd]);
+    const zipPath = path.join(zipDir, 'VORON2.4_Assembly.step.zip');
+    writeFileSync(zipPath, zipBytes);
+
+    const extracted = fetchMod.extractZipArchive(zipPath, zipDir);
+    expect(extracted).toHaveLength(1);
+    expect(readFileSync(path.join(zipDir, 'VORON2.4_Assembly.step'), 'utf8')).toBe(
+      stepPayload.toString('utf8'),
+    );
   });
 });

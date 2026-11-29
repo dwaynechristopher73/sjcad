@@ -795,4 +795,122 @@ describe('sparse-linear-algebra', () => {
       }
     }
   });
+
+  it('S-06 Phase 3 guardrail (DENSE_DIAGNOSTIC_MAX_VARS = 256): diagnoses 1,000-var redundant & conflicting sketches in < 50 ms without dense SVD stall', () => {
+    const solver = createDoglegSketchSolver();
+    const machining = getPrecisionProfile('machining');
+    const horology = getPrecisionProfile('horology');
+
+    const buildLargeTruss = (
+      targetVars: number,
+    ): {
+      readonly entities: readonly SketchEntity[];
+      readonly constraints: readonly SketchConstraint[];
+      readonly tipId: string;
+    } => {
+      const totalPts = targetVars / 2;
+      const bottomCount = Math.ceil(totalPts / 2);
+      const topCount = totalPts - bottomCount;
+      const pitch = 10;
+      const height = 10;
+      const diagLen = Math.hypot(pitch / 2, height);
+      const entities: SketchEntity[] = [];
+      const constraints: SketchConstraint[] = [];
+      for (let i = 0; i < bottomCount; i++) {
+        entities.push({
+          id: `b_${i}`,
+          kind: 'point',
+          x: i * pitch,
+          y: 0,
+          construction: false,
+          ...(i === 0 ? { fixed: true } : {}),
+        });
+      }
+      for (let i = 0; i < topCount; i++) {
+        entities.push({
+          id: `t_${i}`,
+          kind: 'point',
+          x: i * pitch + pitch / 2,
+          y: height,
+          construction: false,
+        });
+      }
+      let seq = 0;
+      const addDist = (a: string, b: string, val: number): void => {
+        seq += 1;
+        constraints.push({
+          id: `d_${seq}`,
+          kind: 'distance',
+          driving: true,
+          pointAId: a,
+          targetKind: 'point',
+          targetId: b,
+          value: val,
+        });
+      };
+      for (let i = 0; i < bottomCount - 1; i++) addDist(`b_${i}`, `b_${i + 1}`, pitch);
+      for (let i = 0; i < topCount - 1; i++) addDist(`t_${i}`, `t_${i + 1}`, pitch);
+      for (let i = 0; i < topCount; i++) {
+        addDist(`b_${i}`, `t_${i}`, diagLen);
+        if (i + 1 < bottomCount) addDist(`t_${i}`, `b_${i + 1}`, diagLen);
+      }
+      return { entities, constraints, tipId: `b_${bottomCount - 1}` };
+    };
+
+    const truss1000 = buildLargeTruss(1000);
+    // Warm up JIT + symbolic cache on clean 1,000-var truss
+    const warm = solver.solve(truss1000.entities, truss1000.constraints, { profile: horology });
+    expect(warm.converged).toBe(true);
+    expect(warm.variableCount).toBe(1000);
+    expect(warm.dof).toBe(1);
+    expect(warm.maxResidual).toBeLessThanOrEqual(horology.solverToleranceMm);
+
+    // (a) 1,000-var sketch with 1 redundant bar -> must finish in < 50 ms (no O(n^3) dense SVD!)
+    const redundant1000: SketchConstraint[] = [
+      ...truss1000.constraints,
+      {
+        id: 'c_redundant_1000',
+        kind: 'distance',
+        driving: true,
+        pointAId: 'b_0',
+        targetKind: 'point',
+        targetId: 'b_1',
+        value: 10,
+      },
+    ];
+    // 1 warm-up + measured run to eliminate one-time V8 compilation jitter
+    solver.solve(truss1000.entities, redundant1000, { profile: machining });
+    const tRed0 = performance.now();
+    const redRes = solver.solve(truss1000.entities, redundant1000, { profile: machining });
+    const redMs = performance.now() - tRed0;
+
+    expect(redRes.converged).toBe(true);
+    expect(redRes.status).toBe('over_constrained_redundant');
+    expect(redRes.redundantConstraintIds).toContain('c_redundant_1000');
+    expect(redMs).toBeLessThan(50);
+
+    // (b) 1,000-var sketch with 1 conflicting bar -> must finish in < 50 ms (no O(n^3) dense SVD!)
+    const conflicting1000: SketchConstraint[] = [
+      ...truss1000.constraints,
+      {
+        id: 'c_conflict_1000',
+        kind: 'distance',
+        driving: true,
+        pointAId: 'b_0',
+        targetKind: 'point',
+        targetId: 'b_1',
+        value: 14,
+      },
+    ];
+    solver.solve(truss1000.entities, conflicting1000, { profile: machining });
+    const tConf0 = performance.now();
+    const confRes = solver.solve(truss1000.entities, conflicting1000, { profile: machining });
+    const confMs = performance.now() - tConf0;
+
+    expect(confRes.converged).toBe(false);
+    expect(confRes.status).toBe('over_constrained_conflicting');
+    expect(confRes.conflictingConstraintIds).toContain('c_conflict_1000');
+    expect(confRes.conflictingConstraintIds).toContain('d_1');
+    expect(confMs).toBeLessThan(50);
+  });
 });

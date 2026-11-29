@@ -85,8 +85,23 @@ test.describe('Wave 4 Track C (M4-UI-2): M3.4c PMs, M4.1 Overlays, M4.4 HPGL/Bat
     await openSaBtn.click();
     await expect(page.getByTestId('surface-analysis-panel')).toBeVisible();
 
-    // 1. OR-03 Draft-Angle Map on active Box 1: +Z pull is CLEAR (vertical walls neutral), -Z pull detects UNDERCUT
+    // 1. OR-03 Draft-Angle Map on closed Box 1: +Z pull detects true bottom-face (-Z) undercut
     await page.getByTestId('sa-mode-draft').click();
+    await page.getByTestId('sa-run-btn').click();
+    await expect(page.getByTestId('sa-undercut-badge')).toHaveAttribute('data-has-undercut', 'true', {
+      timeout: 20_000,
+    });
+
+    // 2. NURBS Gordon NetworkSrf Preview (+Z-facing open surface): +Z pull is CLEAR, -Z pull detects UNDERCUT;
+    //    then exercise Zebra + Curvature + Comb + Deviation overlays
+    await page.getByTestId('sa-source-select').selectOption('network');
+    await page.getByTestId('sa-preview-nurbs-btn').click();
+    await expect(page.getByTestId('sa-nurbs-status')).toContainText('NetworkSrf', {
+      timeout: 20_000,
+    });
+
+    await page.getByTestId('sa-mode-draft').click();
+    await page.getByTestId('sa-draft-pull').selectOption('+Z');
     await page.getByTestId('sa-run-btn').click();
     await expect(page.getByTestId('sa-undercut-badge')).toHaveAttribute('data-has-undercut', 'false', {
       timeout: 20_000,
@@ -94,13 +109,6 @@ test.describe('Wave 4 Track C (M4-UI-2): M3.4c PMs, M4.1 Overlays, M4.4 HPGL/Bat
     await page.getByTestId('sa-draft-pull').selectOption('-Z');
     await page.getByTestId('sa-run-btn').click();
     await expect(page.getByTestId('sa-undercut-badge')).toHaveAttribute('data-has-undercut', 'true', {
-      timeout: 20_000,
-    });
-
-    // 2. NURBS Gordon NetworkSrf Preview + Zebra + Curvature + Comb + Deviation
-    await page.getByTestId('sa-source-select').selectOption('network');
-    await page.getByTestId('sa-preview-nurbs-btn').click();
-    await expect(page.getByTestId('sa-nurbs-status')).toContainText('NetworkSrf', {
       timeout: 20_000,
     });
 

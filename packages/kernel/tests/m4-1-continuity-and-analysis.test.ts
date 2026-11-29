@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createOcctWasmKernel } from '../src/adapter/occt-wasm-kernel.js';
+import { buildDraftFeature } from '../src/features/index.js';
 import type {
   BRepKernel,
   NurbsCurveSpec,
@@ -525,6 +526,81 @@ describe('M4.1 Patch Continuity (U-01) & All 5 Surface Analysis Tools (U-02 / OR
       verifiedToolCount += 1;
 
       expect(verifiedToolCount).toBe(5);
+    } finally {
+      for (const id of temps) {
+        k.releaseShape(id);
+      }
+    }
+  });
+
+  it('U-02 regression: getFaceSurfaceNormal & getFaceDescriptors honor TopAbs_REVERSED without double-flip (box, pipe bore, +2.5 deg drafted box)', async () => {
+    const k = await getKernel();
+    const temps: ShapeId[] = [];
+    try {
+      // 1. All 6 faces of a box: getFaceSurfaceNormal must match outward descriptor normals
+      const box = k.createBox({ width: 20, depth: 20, height: 10 });
+      temps.push(box);
+      const boxDescs = k.getFaceDescriptors(box);
+      expect(boxDescs).toHaveLength(6);
+      for (const desc of boxDescs) {
+        const uv = k.getFaceUvBounds(box, desc.faceIndex);
+        const uMid = 0.5 * (uv.uMin + uv.uMax);
+        const vMid = 0.5 * (uv.vMin + uv.vMax);
+        const n = k.getFaceSurfaceNormal(box, uMid, vMid, desc.faceIndex);
+        const dot =
+          n[0] * desc.normal[0] + n[1] * desc.normal[1] + n[2] * desc.normal[2];
+        expect(dot).toBeGreaterThan(0.999999);
+        // Outward from box center (10, 10, 5)
+        const toFace: Vec3 = [desc.centroid[0] - 10, desc.centroid[1] - 10, desc.centroid[2] - 5];
+        expect(n[0] * toFace[0] + n[1] * toFace[1] + n[2] * toFace[2]).toBeGreaterThan(0);
+      }
+
+      // 2. Hollow pipe inner bore (TopAbs_REVERSED cylinder): outward normal points TOWARD axis (0,0,z)
+      const outer = k.createCylinder({ radius: 10, height: 20 });
+      const inner = k.createCylinder({ radius: 4, height: 20 });
+      temps.push(outer, inner);
+      const pipe = k.booleanCut(outer, [inner], 1e-4);
+      temps.push(pipe);
+      const cylFaces = k.getFaceDescriptors(pipe).filter((d) => d.surfaceKind === 'cylinder');
+      expect(cylFaces).toHaveLength(2);
+      const innerFace = cylFaces.find((d) => d.area < Math.PI * 2 * 7 * 20)!;
+      expect(innerFace).toBeDefined();
+      const boreUv = k.getFaceUvBounds(pipe, innerFace.faceIndex);
+      const uMid = 0.5 * (boreUv.uMin + boreUv.uMax);
+      const vMid = 0.5 * (boreUv.vMin + boreUv.vMax);
+      const borePt = k.getFacePointOnSurface(pipe, uMid, vMid, innerFace.faceIndex);
+      const boreNormal = k.getFaceSurfaceNormal(pipe, uMid, vMid, innerFace.faceIndex);
+      // Radial vector from Z-axis to bore point is (borePt.x, borePt.y, 0); outward normal from solid points inward (-radial)
+      const radialDot = boreNormal[0] * borePt[0] + boreNormal[1] * borePt[1];
+      expect(radialDot).toBeLessThan(-3.9);
+
+      // 3. +2.5 deg drafted box (pull +Z, neutral Z=0): 0 undercuts across all 4 side walls
+      const sideFaceIndices = boxDescs
+        .filter((d) => Math.abs(d.normal[2]) < 0.1)
+        .map((d) => d.faceIndex);
+      const drafted = buildDraftFeature(k, box, {
+        faceIndices: sideFaceIndices,
+        pullDirection: [0, 0, 1],
+        neutralPlane: { origin: [0, 0, 0], normal: [0, 0, 1] },
+        angleRad: (2.5 * Math.PI) / 180,
+      });
+      temps.push(drafted.shapeId);
+      const draftedSideIndices = k
+        .getFaceDescriptors(drafted.shapeId)
+        .filter((d) => Math.abs(d.normal[2]) < 0.5)
+        .map((d) => d.faceIndex);
+      expect(draftedSideIndices).toHaveLength(4);
+
+      const draftMap = computeDraftAngleMap(k, drafted.shapeId, {
+        pullDirection: [0, 0, 1],
+        minDraftAngleRad: (2.0 * Math.PI) / 180,
+        faceIndices: draftedSideIndices,
+        samplesPerAxis: 5,
+      });
+      expect(draftMap.hasUndercut).toBe(false);
+      expect(draftMap.undercutCount).toBe(0);
+      expect(draftMap.undercutFaceIndices).toEqual([]);
+      expect(draftMap.faceSummaries.every((f) => f.classification === 'positive' && f.meetsMinDraft)).toBe(true);
     } finally {
       for (const id of temps) {
         k.releaseShape(id);
