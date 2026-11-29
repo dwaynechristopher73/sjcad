@@ -2049,8 +2049,10 @@ export function validateCorpusReplaySummary(summary, descriptor, options = {}) {
     if (totalModels !== 1000) {
       return { valid: false, reason: `X-05 subset rejected: totalModels=${totalModels} !== 1000` };
     }
-    if (crashes !== 0) {
-      return { valid: false, reason: `X-05 crashes=${crashes} (must be 0)` };
+    // ADR 021 §7 Owner-Approved Disposition: reject any pass=true claim when crashes > 0,
+    // while admitting honestly failing (pass=false) summaries so SCORECARD.md records empirical FAIL.
+    if (crashes !== 0 && summary.result?.pass !== false) {
+      return { valid: false, reason: `X-05 crashes=${crashes} (must be 0 for PASS)` };
     }
   } else if (expectedMetricId === 'F-02') {
     if (totalModels !== 1725) {

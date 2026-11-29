@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0.0",
+  "corpusId": "nist-mbe-pmi",
+  "metricId": "X-03",
+  "pinnedRef": "nist-mbe-pmi-ap242-ctc-ftc-stc-v1",
+  "manifestChecksumsPinned": true,
+  "licenseAccepted": true,
+  "commit": "c80cb16",
+  "generatedAtIso": "2026-11-29T14:12:34.796Z",
+  "hostClass": "desktop",
+  "totalModels": 5,
+  "passedModels": 5,
+  "crashes": 0,
+  "leakedHandles": 0,
+  "result": {
+    "id": "X-03",
+    "value": 8.41903e-7,
+    "pass": true,
+    "unit": "ratio",
+    "testCount": 5,
+    "passedTestCount": 5,
+    "notes": "5/5 valid NIST STEP models; max vol rel 8.42e-7; max area rel 4.40e-7; max centroid 1.18e-3 mm; 0 leaked handles"
+  }
+}

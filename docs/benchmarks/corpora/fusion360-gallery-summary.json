@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0.0",
+  "corpusId": "fusion360-gallery",
+  "metricId": "F-02",
+  "pinnedRef": "AutodeskAILab/Fusion360GalleryDataset@r1.0.1-test-1725",
+  "manifestChecksumsPinned": true,
+  "licenseAccepted": true,
+  "commit": "c80cb16",
+  "generatedAtIso": "2026-11-29T14:13:36.674Z",
+  "hostClass": "desktop",
+  "totalModels": 1725,
+  "passedModels": 1577,
+  "crashes": 0,
+  "leakedHandles": 0,
+  "result": {
+    "id": "F-02",
+    "value": 91.42,
+    "pass": false,
+    "unit": "pct",
+    "testCount": 1725,
+    "passedTestCount": 1577,
+    "notes": "1577/1725 Fusion designs replayed & valid (91.42%; replayed=1671; max vol rel 7.53e+1; 0 crashes; peakRSS=0.564GB; 0 leaked handles)"
+  }
+}
