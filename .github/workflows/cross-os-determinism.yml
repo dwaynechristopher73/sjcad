@@ -1,0 +1,134 @@
+name: SJ Cad Cross-OS Determinism (E-02)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'packages/kernel/src/**'
+      - 'packages/interchange/src/**'
+      - 'packages/app/src/**'
+      - 'packages/app/perf/emit-e02-determinism.ts'
+      - 'package-lock.json'
+      - '.github/workflows/cross-os-determinism.yml'
+    tags:
+      - 'v*'
+  pull_request:
+    types: [labeled, synchronize, reopened]
+    branches: [main, master]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emit:
+    name: Emit E-02 Determinism (${{ matrix.platform }})
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-e02')
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            playwright_cache: ~/.cache/ms-playwright
+          - os: macos-latest
+            platform: darwin
+            playwright_cache: ~/Library/Caches/ms-playwright
+          - os: windows-latest
+            platform: win32
+            playwright_cache: ~/AppData/Local/ms-playwright
+    steps:
+      - name: Disable Git CRLF translation on Windows
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Cache Playwright Chromium
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ matrix.playwright_cache }}
+          key: ${{ runner.os }}-playwright-chromium-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Linux Chromium system dependencies
+        if: runner.os == 'Linux'
+        run: npx playwright install-deps chromium
+
+      - name: Install Playwright Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Emit E-02 schema 1.1.0 determinism artifact
+        run: node packages/app/perf/emit-e02-determinism.ts --out=e02-artifact/e02-determinism-${{ matrix.platform }}.json
+
+      - name: Upload per-OS E-02 artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e02-${{ matrix.platform }}
+          path: e02-artifact/e02-determinism-${{ matrix.platform }}.json
+          retention-days: 30
+
+  verify-3os-parity:
+    name: Verify 3-OS Byte Parity (E-02)
+    needs: emit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download all 3 OS E-02 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: e02-*
+          path: e02-artifacts
+
+      - name: Verify 3-OS parity and emit CrossOsDeterminismSummaryV1
+        id: verify
+        run: |
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          node packages/kernel/scripts/verify-e02-summary.mjs \
+            --in-dir=e02-artifacts \
+            --out="e02-summary/e02-summary-${SHORT_SHA}.json" \
+            --markdown-out="e02-summary/e02-summary-${SHORT_SHA}.md" \
+            --expected-commit="${SHORT_SHA}"
+
+      - name: Publish 3-OS comparison table to Step Summary
+        if: always()
+        run: |
+          SUMMARY_MD="e02-summary/e02-summary-${{ steps.verify.outputs.short_sha }}.md"
+          if [ -f "$SUMMARY_MD" ]; then
+            cat "$SUMMARY_MD" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload verified 3-OS E-02 summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e02-summary-${{ steps.verify.outputs.short_sha }}
+          path: e02-summary/e02-summary-${{ steps.verify.outputs.short_sha }}.json
+          retention-days: 30
