@@ -2341,10 +2341,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           const uMid = 0.5 * (bounds.uMin + bounds.uMax);
           const vMid = 0.5 * (bounds.vMin + bounds.vMax);
           const pt = fromOcctVec3(this.#occt.pointOnSurface(face, uMid, vMid));
-          let normal = vecNormalizeSafe(fromOcctVec3(this.#occt.surfaceNormal(face, uMid, vMid)));
-          if (this.#occt.shapeOrientation(face) === 'reversed') {
-            normal = vecNegate(normal);
-          }
+          const normal = vecNormalizeSafe(fromOcctVec3(this.#occt.surfaceNormal(face, uMid, vMid)));
           const rel = vecSub(pt, fromOcctVec3(data.location));
           const radial =
             data.kind === 'cylinder'
@@ -5077,6 +5074,9 @@ class OcctWasmBRepKernel implements BRepKernel {
           const data = this.#occt.surfaceData(face);
           if (data.kind === 'plane') {
             normal = vecNormalizeSafe(fromOcctVec3(data.normal));
+            if (isReversed) {
+              normal = vecNegate(normal);
+            }
           }
         } else {
           try {
@@ -5098,10 +5098,6 @@ class OcctWasmBRepKernel implements BRepKernel {
               normal = [0, 0, 1];
             }
           }
-        }
-
-        if (isReversed) {
-          normal = vecNegate(normal);
         }
 
         results.push({
@@ -7108,7 +7104,7 @@ class OcctWasmBRepKernel implements BRepKernel {
         try {
           const origCentroid = fromOcctVec3(this.#occt.getSurfaceCenterOfMass(handle));
           const origBounds = this.#occt.uvBounds(handle);
-          let origNormal = vecNormalizeSafe(
+          const origNormal = vecNormalizeSafe(
             fromOcctVec3(
               this.#occt.surfaceNormal(
                 handle,
@@ -7117,9 +7113,6 @@ class OcctWasmBRepKernel implements BRepKernel {
               ),
             ),
           );
-          if (this.#occt.shapeOrientation(handle) === 'reversed') {
-            origNormal = vecNegate(origNormal);
-          }
           const hashes = this.#occt.subShapeHashes(handle, 'face', EVOLUTION_HASH_UPPER_BOUND);
           const evo = this.#occt.thickenWithHistory(
             handle,
@@ -7329,11 +7322,7 @@ class OcctWasmBRepKernel implements BRepKernel {
     const mark = this.#occt.checkpoint();
     try {
       const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceSurfaceNormal');
-      let normal = vecNormalizeSafe(fromOcctVec3(this.#occt.surfaceNormal(face, u, v)));
-      if (this.#occt.shapeOrientation(face) === 'reversed') {
-        normal = vecNegate(normal);
-      }
-      return normal;
+      return vecNormalizeSafe(fromOcctVec3(this.#occt.surfaceNormal(face, u, v)));
     } finally {
       this.#occt.releaseSince(mark);
     }

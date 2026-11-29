@@ -60,8 +60,8 @@ export interface RegistryCounts {
 }
 
 /**
- * Canonical 112-metric competitive benchmark registry locked in ADR 011 §8 and ADR 013 §9
- * (79 MUST_MATCH | 25 BEAT | 8 DECLARED_GAP; 74 verify | 26 bench | 12 report_only).
+ * Canonical 112-metric competitive benchmark registry locked in ADR 011 §8, ADR 013 §9, and ADR 020 §3
+ * (80 MUST_MATCH | 25 BEAT | 7 DECLARED_GAP; 74 verify | 26 bench | 12 report_only).
  */
 export const METRIC_REGISTRY: readonly MetricSpec[] = [
   // ---------------------------------------------------------------------------
@@ -312,20 +312,17 @@ export const METRIC_REGISTRY: readonly MetricSpec[] = [
   },
   {
     id: 'S-06',
-    title:
-      'Large sketch: 1,000 coupled variables (dense TS SVD limit until optional planegcs adapter)',
+    title: 'Large sketch: 1,000 coupled variables drag-solve latency (p95, sparse pure-TS LDL^T)',
     unit: 'ms',
     comparator: 'lte',
-    target: 100,
-    targetSummary: '<= 100 ms (deferred)',
-    tier: 'DECLARED_GAP',
+    target: 50,
+    targetSummary: '<= 50 ms (p95) at 1,000 coupled vars, residual <= 1e-6 mm, 0 branch flips',
+    tier: 'MUST_MATCH',
     gate: 'bench',
     hostClass: 'desktop',
     competitorBaseline: 'Sparse commercial 2D constraint solver [B] Unverified — needs spike',
     source: 'B',
-    milestone: 'M4+',
-    gapReason:
-      'Dense pure-TS Jacobi SVD is O(mn^2); optional @salusoft89/planegcs sparse adapter deferred to M4+ per ADR 005.',
+    milestone: 'Wave 10',
   },
   {
     id: 'S-07',

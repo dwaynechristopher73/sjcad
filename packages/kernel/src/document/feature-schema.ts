@@ -64,8 +64,11 @@ import type {
   TopoFaceSelector,
 } from '../topology/topology-naming.js';
 import {
+  cloneConfigurationTable,
   normalizeFeatureParameterBinding,
   normalizeUserParameterSpec,
+  type DocumentConfigurationRow,
+  type DocumentConfigurationTable,
   type FeatureParameterBinding,
   type UserParameterSpec,
 } from '../parameters/index.js';
@@ -1000,6 +1003,8 @@ export interface DocumentState {
   readonly parameters?: readonly UserParameterSpec[] | undefined;
   /** Optional expression bindings mapping parameter expressions onto numeric feature fields. */
   readonly parameterBindings?: readonly FeatureParameterBinding[] | undefined;
+  /** Optional named configurations & design table (Wave 10 additive v1, omitted when empty/null). */
+  readonly configurations?: DocumentConfigurationTable | undefined;
 }
 
 /** Serializable command union for deterministic document mutations. */
@@ -1059,6 +1064,24 @@ export type DocumentCommand =
       readonly type: 'REORDER_FEATURE';
       readonly featureId: FeatureId;
       readonly targetIndex: number;
+    }
+  | {
+      readonly type: 'SET_ACTIVE_CONFIGURATION';
+      readonly configurationId: string | null;
+    }
+  | {
+      readonly type: 'UPSERT_CONFIGURATION';
+      readonly row: DocumentConfigurationRow;
+    }
+  | {
+      readonly type: 'DELETE_CONFIGURATION';
+      readonly configurationId: string;
+    }
+  | {
+      readonly type: 'IMPORT_CONFIGURATION_TABLE';
+      readonly rows: readonly DocumentConfigurationRow[];
+      readonly mode: 'replace' | 'merge';
+      readonly activeConfigurationId?: string | null | undefined;
     };
 
 /** Evaluated B-Rep / sketch metrics and optional tessellation for a single feature node. */
@@ -3067,6 +3090,7 @@ export function cloneDocumentState(state: DocumentState): DocumentState {
     state.parameterBindings !== undefined && state.parameterBindings.length > 0
       ? state.parameterBindings.map(normalizeFeatureParameterBinding)
       : undefined;
+  const configurations = cloneConfigurationTable(state.configurations);
 
   return {
     schemaVersion: state.schemaVersion ?? CURRENT_DOCUMENT_SCHEMA_VERSION,
@@ -3108,6 +3132,7 @@ export function cloneDocumentState(state: DocumentState): DocumentState {
     },
     ...(parameters !== undefined ? { parameters } : {}),
     ...(parameterBindings !== undefined ? { parameterBindings } : {}),
+    ...(configurations !== undefined ? { configurations } : {}),
   };
 }
 

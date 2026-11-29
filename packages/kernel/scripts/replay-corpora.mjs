@@ -21,6 +21,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const TS_HOOK_KEY = Symbol.for('sjcad.tsJsResolveHookRegistered');
@@ -51,6 +52,7 @@ if (typeof registerHooks === 'function' && !globalThis[TS_HOOK_KEY]) {
 const {
   CORPUS_IDS,
   DEFAULT_CORPUS_CACHE_DIR,
+  LICENSE_ACK_FILENAME,
   computeRelativeError,
   getCorpusDescriptor,
   parseStepValidationProperties,
@@ -70,8 +72,30 @@ const F02_MAX_VOL_REL_ERROR = 1e-5;
 const F02_MIN_PASS_PCT = 99;
 const X05_MIN_PASS_PCT = 99;
 const X05_DEFAULT_MAX_MODELS = 1000;
+const VORON_MAX_IMPORT_MS = 60_000;
+const VORON_MAX_RSS_BYTES = Math.round(2.5 * 1024 * 1024 * 1024);
 const BOOLEAN_FUZZY_TOL_MM = 1e-3;
 const PROFILE_WIRE_TOL_MM = 1e-3;
+
+function hasValidLicenseAck(corpusDir, descriptor) {
+  const ackPath = path.join(corpusDir, LICENSE_ACK_FILENAME);
+  if (!existsSync(ackPath)) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(ackPath, 'utf8'));
+    return (
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      parsed.accepted === true &&
+      parsed.corpusId === descriptor.id &&
+      parsed.license === descriptor.license &&
+      parsed.pinnedRef === descriptor.pinnedRef
+    );
+  } catch {
+    return false;
+  }
+}
 
 /** Recursively collect files with matching lowercase extensions, sorted deterministically. */
 function collectFilesByExtensions(rootDir, extensions) {
@@ -637,6 +661,137 @@ export async function replayAbcStep1000(options = {}) {
 }
 
 /**
+ * MG-5 Evaluator: Real out-of-git `GPL-3.0-only` Voron 2.4r2 STEP assembly import benchmark.
+ * Self-contained inside `packages/kernel` (zero cross-package imports, zero network calls).
+ * When `.corpus-cache/voron-2.4/` is absent or lacks a valid `.license-ack.json`, returns
+ * honest `status: 'skipped'` (`result: null`, `leakedHandles: 0`).
+ */
+export async function replayVoron24Assembly(options = {}) {
+  const cacheDir = path.resolve(options.cacheDir ?? path.join(REPO_ROOT, DEFAULT_CORPUS_CACHE_DIR));
+  const descriptor = getCorpusDescriptor('voron-2.4');
+  const corpusDir = path.join(cacheDir, descriptor.cacheSubdir);
+  const stepFiles = collectFilesByExtensions(corpusDir, STEP_EXTENSIONS);
+
+  if (stepFiles.length === 0 || !hasValidLicenseAck(corpusDir, descriptor)) {
+    return makeSkippedEntry('voron-2.4', 'P-14');
+  }
+
+  const ownedKernel = options.kernel === undefined;
+  const kernel = options.kernel ?? (await initKernel());
+  const details = [];
+  let totalImportMs = 0;
+  let peakRssBytes = process.memoryUsage().rss;
+  let allValid = true;
+  let oomOrBudgetExceeded = false;
+  let totalPartCount = 0;
+  let totalTriangles = 0;
+
+  try {
+    for (const filePath of stepFiles) {
+      const relPath = path.relative(corpusDir, filePath).replaceAll('\\', '/');
+      const stepText = readFileSync(filePath, 'utf8');
+      const partCount = countStepSolidBodies(stepText);
+      totalPartCount += partCount;
+
+      let shapeId = null;
+      const t0 = performance.now();
+      try {
+        shapeId = kernel.importStep(stepText);
+        const importMs = performance.now() - t0;
+        totalImportMs += importMs;
+
+        const valid = kernel.isValidShape(shapeId);
+        const mesh = kernel.tessellate(shapeId, {
+          linearDeflection: 0.1,
+          angularDeflection: 0.5,
+        });
+        const triangleCount = mesh.triangleCount;
+        totalTriangles += triangleCount;
+
+        const rssNow = process.memoryUsage().rss;
+        if (rssNow > peakRssBytes) {
+          peakRssBytes = rssNow;
+        }
+        const exceedsRss = rssNow > VORON_MAX_RSS_BYTES;
+        if (exceedsRss) {
+          oomOrBudgetExceeded = true;
+        }
+        if (!valid || triangleCount === 0 || exceedsRss) {
+          allValid = false;
+        }
+
+        details.push({
+          file: relPath,
+          partCount,
+          valid,
+          importMs: Number(importMs.toFixed(3)),
+          triangleCount,
+          peakRssBytes: rssNow,
+          pass: valid && triangleCount > 0 && importMs <= VORON_MAX_IMPORT_MS && !exceedsRss,
+        });
+      } catch (error) {
+        const importMs = performance.now() - t0;
+        totalImportMs += importMs;
+        allValid = false;
+        const msg = error instanceof Error ? error.message : String(error);
+        if (/out of memory|oom|memory access out of bounds|allocation failed/i.test(msg)) {
+          oomOrBudgetExceeded = true;
+        }
+        details.push({
+          file: relPath,
+          partCount,
+          valid: false,
+          importMs: Number(importMs.toFixed(3)),
+          triangleCount: 0,
+          peakRssBytes: process.memoryUsage().rss,
+          pass: false,
+          error: msg,
+        });
+      } finally {
+        if (shapeId !== null) {
+          kernel.releaseShape(shapeId);
+        }
+      }
+    }
+
+    const leakedHandles = measureLeakedHandles(kernel);
+    const reportedMs = Number(totalImportMs.toFixed(3));
+    const peakRssGb = Number((peakRssBytes / (1024 * 1024 * 1024)).toFixed(3));
+    const pass =
+      stepFiles.length > 0 &&
+      allValid &&
+      !oomOrBudgetExceeded &&
+      reportedMs <= VORON_MAX_IMPORT_MS &&
+      peakRssBytes <= VORON_MAX_RSS_BYTES &&
+      leakedHandles === 0;
+
+    const spec = getMetricSpec('P-14');
+    const result = {
+      id: 'P-14',
+      value: reportedMs,
+      pass,
+      unit: spec?.unit ?? 'ms',
+      testCount: stepFiles.length,
+      passedTestCount: details.filter((d) => d.pass).length,
+      notes: `MG-5 Voron 2.4: ${totalPartCount} solid bodies, ${totalTriangles} tris, import=${reportedMs}ms (<=60000ms), peakRSS=${peakRssGb}GB (<=2.5GB), ${leakedHandles} leaked handles`,
+    };
+
+    return {
+      corpusId: 'voron-2.4',
+      metricId: 'P-14',
+      status: 'measured',
+      result,
+      leakedHandles,
+      details,
+    };
+  } finally {
+    if (ownedKernel) {
+      kernel.dispose();
+    }
+  }
+}
+
+/**
  * Run replay evaluators across selected corpora (`all` by default).
  *
  * Guarantees Zero-Fabrication: uncached corpora are recorded strictly as `skipped`
@@ -655,6 +810,7 @@ export async function replayAllCachedCorpora(options = {}) {
     { id: 'fusion360-gallery', fn: replayFusion360Gallery },
     { id: 'nist-mbe-pmi', fn: replayNistMbePmi },
     { id: 'abc-step-1000', fn: replayAbcStep1000 },
+    { id: 'voron-2.4', fn: replayVoron24Assembly },
   ].filter((runner) => targetCorpus === 'all' || runner.id === targetCorpus);
 
   const entries = [];

@@ -152,11 +152,18 @@ import {
   serializeDocument,
 } from './document-persistence.js';
 import {
+  cloneConfigurationTable,
   evaluateParameterTable,
   extractExpressionDependencies,
+  getActiveConfigurationRow,
+  normalizeConfigurationRow,
   normalizeFeatureParameterBinding,
   normalizeUserParameterSpec,
   ParameterError,
+  resolveEffectiveParameters,
+  validateConfigurationRow,
+  type DocumentConfigurationRow,
+  type DocumentConfigurationTable,
   type EvaluatedParameter,
   type FeatureParameterBinding,
   type ParameterTableEvaluation,
@@ -981,6 +988,7 @@ export class DocumentSession {
   readonly #datumPlaneCache = new Map<FeatureId, CachedDatumPlane>();
   readonly #datumAxisCache = new Map<FeatureId, CachedDatumAxis>();
   #consumedTargets = new Set<FeatureId>();
+  #configSuppressedIds = new Set<FeatureId>();
   #suppressedByDep = new Set<FeatureId>();
   #rolledBackIds = new Set<FeatureId>();
   #evaluatedParameters: ParameterTableEvaluation = { values: {}, evaluationOrder: [] };
@@ -2977,6 +2985,8 @@ export class DocumentSession {
     }
 
     const rolledBackIds = new Set<FeatureId>();
+    const activeConfigRow = getActiveConfigurationRow(this.#state.configurations);
+    const configSuppressedIds = new Set<FeatureId>(activeConfigRow?.suppressedFeatureIds ?? []);
     const suppressedByDep = new Set<FeatureId>();
     const inactiveIds = new Set<FeatureId>();
 
@@ -2996,7 +3006,7 @@ export class DocumentSession {
         inactiveIds.add(feature.id);
         continue;
       }
-      if (feature.suppressed === true) {
+      if (feature.suppressed === true || configSuppressedIds.has(feature.id)) {
         inactiveIds.add(feature.id);
         continue;
       }
@@ -3030,9 +3040,10 @@ export class DocumentSession {
       }
     }
 
+    const effectiveParameters = resolveEffectiveParameters(this.#state.parameters, activeConfigRow);
     const evaluatedParameters: ParameterTableEvaluation =
-      this.#state.parameters !== undefined && this.#state.parameters.length > 0
-        ? evaluateParameterTable(this.#state.parameters)
+      effectiveParameters.length > 0
+        ? evaluateParameterTable(effectiveParameters)
         : { values: {}, evaluationOrder: [] };
 
     const bindingsByFeature = new Map<FeatureId, FeatureParameterBinding[]>();
@@ -4090,6 +4101,7 @@ export class DocumentSession {
     }
 
     this.#consumedTargets = consumedTargets;
+    this.#configSuppressedIds = configSuppressedIds;
     this.#suppressedByDep = suppressedByDep;
     this.#rolledBackIds = rolledBackIds;
     this.#evaluatedParameters = evaluatedParameters;
@@ -4105,10 +4117,37 @@ export class DocumentSession {
     this.#datumPlaneCache.clear();
     this.#datumAxisCache.clear();
     this.#consumedTargets.clear();
+    this.#configSuppressedIds.clear();
     this.#suppressedByDep.clear();
     this.#rolledBackIds.clear();
     this.#resolvedFeatures.clear();
     this.#evaluatedParameters = { values: {}, evaluationOrder: [] };
+  }
+
+  #validateConfigurationRows(
+    rows: readonly DocumentConfigurationRow[],
+    parameters: readonly UserParameterSpec[] | undefined,
+    bindings: readonly FeatureParameterBinding[] | undefined,
+  ): void {
+    const featureById =
+      bindings !== undefined && bindings.length > 0
+        ? new Map<FeatureId, FeatureNode>(this.#state.features.map((f) => [f.id, f]))
+        : null;
+    for (const row of rows) {
+      const rowEval = validateConfigurationRow(row, parameters);
+      if (featureById !== null && bindings !== undefined) {
+        const suppressedSet = new Set<string>(row.suppressedFeatureIds ?? []);
+        for (const binding of bindings) {
+          if (suppressedSet.has(binding.featureId)) {
+            continue;
+          }
+          const target = featureById.get(binding.featureId);
+          if (target !== undefined) {
+            validateFeatureParameterBinding(target, binding, rowEval.values);
+          }
+        }
+      }
+    }
   }
 
   #resolveTessellationOptions(): TessellationOptions {
@@ -4151,7 +4190,7 @@ export class DocumentSession {
     for (const feature of this.#state.features) {
       const effectiveFeature = this.#resolvedFeatures.get(feature.id) ?? feature;
       const cloned = cloneFeatureNode(effectiveFeature);
-      const suppressed = cloned.suppressed === true;
+      const suppressed = cloned.suppressed === true || this.#configSuppressedIds.has(cloned.id);
       const suppressedByDependency = this.#suppressedByDep.has(cloned.id);
       const rolledBack = this.#rolledBackIds.has(cloned.id);
       const isInactive = suppressed || suppressedByDependency || rolledBack;
@@ -5022,6 +5061,26 @@ export class DocumentSession {
                 .map(normalizeFeatureParameterBinding)
             : [];
         const base = cloneDocumentState(this.#state);
+        const prunedConfigs =
+          base.configurations !== undefined
+            ? cloneConfigurationTable({
+                activeConfigurationId: base.configurations.activeConfigurationId,
+                rows: base.configurations.rows.map((row) => {
+                  const nextSuppressed = row.suppressedFeatureIds?.filter(
+                    (fid) => fid !== command.featureId,
+                  );
+                  return {
+                    id: row.id,
+                    name: row.name,
+                    parameterOverrides: row.parameterOverrides,
+                    ...(nextSuppressed !== undefined && nextSuppressed.length > 0
+                      ? { suppressedFeatureIds: nextSuppressed }
+                      : {}),
+                    ...(row.description !== undefined ? { description: row.description } : {}),
+                  };
+                }),
+              })
+            : undefined;
         nextState = {
           schemaVersion: base.schemaVersion,
           name: base.name,
@@ -5034,6 +5093,7 @@ export class DocumentSession {
             ? { parameters: base.parameters }
             : {}),
           ...(remainingBindings.length > 0 ? { parameterBindings: remainingBindings } : {}),
+          ...(prunedConfigs !== undefined ? { configurations: prunedConfigs } : {}),
         };
         break;
       }
@@ -5114,7 +5174,7 @@ export class DocumentSession {
             ? currentParams.map((p, i) => (i === existingIdx ? normalized : p))
             : [...currentParams, normalized];
 
-        // Atomically validate the full parameter DAG and all existing feature bindings before mutating state.
+        // Atomically validate the full parameter DAG, feature bindings, and configuration rows before mutating state.
         const evaluatedNext = evaluateParameterTable(nextParams);
         if (this.#state.parameterBindings !== undefined && this.#state.parameterBindings.length > 0) {
           const featureById = new Map<FeatureId, FeatureNode>(
@@ -5126,6 +5186,13 @@ export class DocumentSession {
               validateFeatureParameterBinding(target, binding, evaluatedNext.values);
             }
           }
+        }
+        if (this.#state.configurations !== undefined) {
+          this.#validateConfigurationRows(
+            this.#state.configurations.rows,
+            nextParams,
+            this.#state.parameterBindings,
+          );
         }
 
         nextState = {
@@ -5173,10 +5240,27 @@ export class DocumentSession {
           }
         }
 
+        const referencingConfigs: string[] = [];
+        if (this.#state.configurations !== undefined) {
+          for (const row of this.#state.configurations.rows) {
+            for (const [overrideKey, overrideExpr] of Object.entries(row.parameterOverrides)) {
+              if (
+                overrideKey === targetName ||
+                extractExpressionDependencies(overrideExpr, `${row.id}.${overrideKey}`).includes(
+                  targetName,
+                )
+              ) {
+                referencingConfigs.push(`config:${row.id}.${overrideKey}`);
+              }
+            }
+          }
+        }
+
         if (referencingParams.length > 0) {
           const allRefs = [
             ...referencingParams,
             ...referencingBindings.map((b) => `${b.featureId}.${b.targetPath}`),
+            ...referencingConfigs,
           ];
           throw new ParameterError(
             'PARAMETER_IN_USE',
@@ -5185,17 +5269,54 @@ export class DocumentSession {
           );
         }
 
-        if (referencingBindings.length > 0 && command.unbindReferences !== true) {
-          const bindingRefs = referencingBindings.map((b) => `${b.featureId}.${b.targetPath}`);
+        if (
+          (referencingBindings.length > 0 || referencingConfigs.length > 0) &&
+          command.unbindReferences !== true
+        ) {
+          const refs = [
+            ...referencingBindings.map((b) => `${b.featureId}.${b.targetPath}`),
+            ...referencingConfigs,
+          ];
           throw new ParameterError(
             'PARAMETER_IN_USE',
-            `Cannot delete parameter "${targetName}": still referenced by feature binding(s) ${bindingRefs.join(', ')}`,
-            { parameterName: targetName, referencingItems: bindingRefs },
+            `Cannot delete parameter "${targetName}": still referenced by ${refs.join(', ')}`,
+            { parameterName: targetName, referencingItems: refs },
           );
         }
 
         const nextBindings = command.unbindReferences === true ? keptBindings : currentBindings;
         const base = cloneDocumentState(this.#state);
+        let nextConfigs = base.configurations;
+        if (nextConfigs !== undefined && referencingConfigs.length > 0) {
+          nextConfigs = cloneConfigurationTable({
+            activeConfigurationId: nextConfigs.activeConfigurationId,
+            rows: nextConfigs.rows.map((row) => {
+              const cleanedOverrides: Record<string, string> = {};
+              for (const [overrideKey, overrideExpr] of Object.entries(row.parameterOverrides)) {
+                if (
+                  overrideKey !== targetName &&
+                  !extractExpressionDependencies(overrideExpr, `${row.id}.${overrideKey}`).includes(
+                    targetName,
+                  )
+                ) {
+                  cleanedOverrides[overrideKey] = overrideExpr;
+                }
+              }
+              return {
+                id: row.id,
+                name: row.name,
+                parameterOverrides: cleanedOverrides,
+                ...(row.suppressedFeatureIds !== undefined
+                  ? { suppressedFeatureIds: row.suppressedFeatureIds }
+                  : {}),
+                ...(row.description !== undefined ? { description: row.description } : {}),
+              };
+            }),
+          });
+          if (nextConfigs !== undefined) {
+            this.#validateConfigurationRows(nextConfigs.rows, remainingParams, nextBindings);
+          }
+        }
         nextState = {
           schemaVersion: base.schemaVersion,
           name: base.name,
@@ -5206,6 +5327,7 @@ export class DocumentSession {
           nextKindSequence: base.nextKindSequence,
           ...(remainingParams.length > 0 ? { parameters: remainingParams } : {}),
           ...(nextBindings.length > 0 ? { parameterBindings: nextBindings } : {}),
+          ...(nextConfigs !== undefined ? { configurations: nextConfigs } : {}),
         };
         break;
       }
@@ -5224,6 +5346,13 @@ export class DocumentSession {
             ? evaluateParameterTable(this.#state.parameters)
             : { values: {}, evaluationOrder: [] };
         validateFeatureParameterBinding(targetFeature, normalized, evaluatedParams.values);
+        if (this.#state.configurations !== undefined) {
+          this.#validateConfigurationRows(
+            this.#state.configurations.rows,
+            this.#state.parameters,
+            [normalized],
+          );
+        }
 
         const currentBindings = (this.#state.parameterBindings ?? []).map(
           normalizeFeatureParameterBinding,
@@ -5264,6 +5393,7 @@ export class DocumentSession {
             ? { parameters: base.parameters }
             : {}),
           ...(nextBindings.length > 0 ? { parameterBindings: nextBindings } : {}),
+          ...(base.configurations !== undefined ? { configurations: base.configurations } : {}),
         };
         break;
       }
@@ -5277,6 +5407,180 @@ export class DocumentSession {
         nextState = {
           ...cloneDocumentState(this.#state),
           features: validation.reorderedFeatures,
+        };
+        break;
+      }
+
+      case 'SET_ACTIVE_CONFIGURATION': {
+        const base = cloneDocumentState(this.#state);
+        const current = base.configurations;
+        if (command.configurationId === null) {
+          const nextConfigs =
+            current !== undefined && current.rows.length > 0
+              ? { activeConfigurationId: null, rows: current.rows }
+              : undefined;
+          nextState = {
+            schemaVersion: base.schemaVersion,
+            name: base.name,
+            precisionProfile: base.precisionProfile,
+            features: base.features,
+            rollbackFeatureId: base.rollbackFeatureId,
+            nextFeatureSequence: base.nextFeatureSequence,
+            nextKindSequence: base.nextKindSequence,
+            ...(base.parameters !== undefined ? { parameters: base.parameters } : {}),
+            ...(base.parameterBindings !== undefined
+              ? { parameterBindings: base.parameterBindings }
+              : {}),
+            ...(nextConfigs !== undefined ? { configurations: nextConfigs } : {}),
+          };
+          break;
+        }
+
+        const targetRow = current?.rows.find((r) => r.id === command.configurationId);
+        if (current === undefined || targetRow === undefined) {
+          throw new ParameterError(
+            'UNKNOWN_CONFIGURATION',
+            `Unknown configuration id "${command.configurationId}"`,
+          );
+        }
+        this.#validateConfigurationRows([targetRow], base.parameters, base.parameterBindings);
+        nextState = {
+          ...base,
+          configurations: {
+            activeConfigurationId: targetRow.id,
+            rows: current.rows,
+          },
+        };
+        break;
+      }
+
+      case 'UPSERT_CONFIGURATION': {
+        const normalizedRow = normalizeConfigurationRow(command.row);
+        this.#validateConfigurationRows(
+          [normalizedRow],
+          this.#state.parameters,
+          this.#state.parameterBindings,
+        );
+        const base = cloneDocumentState(this.#state);
+        const currentRows = base.configurations?.rows ?? [];
+        const existingIdx = currentRows.findIndex((r) => r.id === normalizedRow.id);
+        const nextRows =
+          existingIdx >= 0
+            ? currentRows.map((r, i) => (i === existingIdx ? normalizedRow : r))
+            : [...currentRows, normalizedRow];
+        const nextConfigs: DocumentConfigurationTable = {
+          activeConfigurationId: base.configurations?.activeConfigurationId ?? null,
+          rows: nextRows,
+        };
+        nextState = {
+          ...base,
+          configurations: nextConfigs,
+        };
+        break;
+      }
+
+      case 'DELETE_CONFIGURATION': {
+        const base = cloneDocumentState(this.#state);
+        const current = base.configurations;
+        if (current === undefined || !current.rows.some((r) => r.id === command.configurationId)) {
+          throw new ParameterError(
+            'UNKNOWN_CONFIGURATION',
+            `Cannot delete unknown configuration "${command.configurationId}"`,
+          );
+        }
+        const remainingRows = current.rows.filter((r) => r.id !== command.configurationId);
+        const nextActiveId =
+          current.activeConfigurationId === command.configurationId
+            ? null
+            : current.activeConfigurationId;
+        const nextConfigs = cloneConfigurationTable({
+          activeConfigurationId: nextActiveId,
+          rows: remainingRows,
+        });
+        nextState = {
+          schemaVersion: base.schemaVersion,
+          name: base.name,
+          precisionProfile: base.precisionProfile,
+          features: base.features,
+          rollbackFeatureId: base.rollbackFeatureId,
+          nextFeatureSequence: base.nextFeatureSequence,
+          nextKindSequence: base.nextKindSequence,
+          ...(base.parameters !== undefined ? { parameters: base.parameters } : {}),
+          ...(base.parameterBindings !== undefined
+            ? { parameterBindings: base.parameterBindings }
+            : {}),
+          ...(nextConfigs !== undefined ? { configurations: nextConfigs } : {}),
+        };
+        break;
+      }
+
+      case 'IMPORT_CONFIGURATION_TABLE': {
+        const seenIncoming = new Set<string>();
+        const normalizedIncoming: DocumentConfigurationRow[] = [];
+        for (const rawRow of command.rows) {
+          const normalized = normalizeConfigurationRow(rawRow);
+          if (seenIncoming.has(normalized.id)) {
+            throw new ParameterError(
+              'DUPLICATE_CONFIGURATION',
+              `Duplicate configuration id "${normalized.id}" in import table`,
+            );
+          }
+          seenIncoming.add(normalized.id);
+          normalizedIncoming.push(normalized);
+        }
+
+        const base = cloneDocumentState(this.#state);
+        let mergedRows: DocumentConfigurationRow[];
+        if (command.mode === 'replace') {
+          mergedRows = normalizedIncoming;
+        } else {
+          mergedRows = [...(base.configurations?.rows ?? [])];
+          for (const incoming of normalizedIncoming) {
+            const idx = mergedRows.findIndex((r) => r.id === incoming.id);
+            if (idx >= 0) {
+              mergedRows[idx] = incoming;
+            } else {
+              mergedRows.push(incoming);
+            }
+          }
+        }
+
+        let nextActiveId: string | null;
+        if (command.activeConfigurationId !== undefined) {
+          if (
+            command.activeConfigurationId !== null &&
+            !mergedRows.some((r) => r.id === command.activeConfigurationId)
+          ) {
+            throw new ParameterError(
+              'UNKNOWN_CONFIGURATION',
+              `Active configuration id "${command.activeConfigurationId}" not found in imported table`,
+            );
+          }
+          nextActiveId = command.activeConfigurationId;
+        } else {
+          const prevActive = base.configurations?.activeConfigurationId ?? null;
+          nextActiveId =
+            prevActive !== null && mergedRows.some((r) => r.id === prevActive) ? prevActive : null;
+        }
+
+        this.#validateConfigurationRows(mergedRows, base.parameters, base.parameterBindings);
+        const nextConfigs = cloneConfigurationTable({
+          activeConfigurationId: nextActiveId,
+          rows: mergedRows,
+        });
+        nextState = {
+          schemaVersion: base.schemaVersion,
+          name: base.name,
+          precisionProfile: base.precisionProfile,
+          features: base.features,
+          rollbackFeatureId: base.rollbackFeatureId,
+          nextFeatureSequence: base.nextFeatureSequence,
+          nextKindSequence: base.nextKindSequence,
+          ...(base.parameters !== undefined ? { parameters: base.parameters } : {}),
+          ...(base.parameterBindings !== undefined
+            ? { parameterBindings: base.parameterBindings }
+            : {}),
+          ...(nextConfigs !== undefined ? { configurations: nextConfigs } : {}),
         };
         break;
       }

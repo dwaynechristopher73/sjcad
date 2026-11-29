@@ -51,10 +51,14 @@ import {
 } from './feature-schema.js';
 import type { BoxParams, CylinderParams, SphereParams } from '../port/brep-kernel.js';
 import {
+  cloneConfigurationTable,
   evaluateParameterTable,
   isParameterUnit,
   normalizeFeatureParameterBinding,
   normalizeUserParameterSpec,
+  validateConfigurationRow,
+  type DocumentConfigurationRow,
+  type DocumentConfigurationTable,
   type FeatureParameterBinding,
   type ParameterTableEvaluation,
   type ParameterUnit,
@@ -1553,6 +1557,129 @@ function validateAndNormalizeDocumentState(
     }
   }
 
+  let configurations: DocumentConfigurationTable | undefined;
+  const rawConfigs = rawDoc['configurations'];
+  if (rawConfigs !== undefined) {
+    if (!isPlainRecord(rawConfigs)) {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        'Document configurations must be an object when provided',
+        { sourceVersion, targetVersion: expectedVersion },
+      );
+    }
+    const rawActiveId = rawConfigs['activeConfigurationId'];
+    if (rawActiveId !== null && typeof rawActiveId !== 'string') {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        'Document configurations.activeConfigurationId must be a string or null',
+        { sourceVersion, targetVersion: expectedVersion },
+      );
+    }
+    const rawRows = rawConfigs['rows'];
+    if (!Array.isArray(rawRows)) {
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        'Document configurations.rows must be an array',
+        { sourceVersion, targetVersion: expectedVersion },
+      );
+    }
+
+    const parsedRows: DocumentConfigurationRow[] = [];
+    for (let idx = 0; idx < rawRows.length; idx++) {
+      const entry: unknown = rawRows[idx];
+      if (!isPlainRecord(entry)) {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document configuration row at index ${String(idx)} must be an object`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+      const rawOverrides = entry['parameterOverrides'];
+      if (
+        typeof entry['id'] !== 'string' ||
+        typeof entry['name'] !== 'string' ||
+        !isPlainRecord(rawOverrides)
+      ) {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document configuration row at index ${String(idx)} requires string id, string name, and object parameterOverrides`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+      const parameterOverrides: Record<string, string> = {};
+      for (const [k, v] of Object.entries(rawOverrides)) {
+        if (typeof v !== 'string') {
+          throw new DocumentMigrationError(
+            'INVALID_SCHEMA',
+            `Document configuration row "${entry['id']}" override "${k}" must be a string`,
+            { sourceVersion, targetVersion: expectedVersion },
+          );
+        }
+        parameterOverrides[k] = v;
+      }
+      let suppressedFeatureIds: string[] | undefined;
+      if (entry['suppressedFeatureIds'] !== undefined) {
+        if (
+          !Array.isArray(entry['suppressedFeatureIds']) ||
+          entry['suppressedFeatureIds'].some((item: unknown) => typeof item !== 'string')
+        ) {
+          throw new DocumentMigrationError(
+            'INVALID_SCHEMA',
+            `Document configuration row "${entry['id']}" suppressedFeatureIds must be an array of strings`,
+            { sourceVersion, targetVersion: expectedVersion },
+          );
+        }
+        suppressedFeatureIds = entry['suppressedFeatureIds'] as string[];
+      }
+      if (entry['description'] !== undefined && typeof entry['description'] !== 'string') {
+        throw new DocumentMigrationError(
+          'INVALID_SCHEMA',
+          `Document configuration row "${entry['id']}" description must be a string`,
+          { sourceVersion, targetVersion: expectedVersion },
+        );
+      }
+      parsedRows.push({
+        id: entry['id'],
+        name: entry['name'],
+        parameterOverrides,
+        ...(suppressedFeatureIds !== undefined ? { suppressedFeatureIds } : {}),
+        ...(entry['description'] !== undefined ? { description: entry['description'] } : {}),
+      });
+    }
+
+    try {
+      configurations = cloneConfigurationTable({
+        activeConfigurationId: rawActiveId,
+        rows: parsedRows,
+      });
+      if (configurations !== undefined) {
+        const featureById = new Map<string, FeatureNode>(features.map((f) => [f.id, f]));
+        for (const row of configurations.rows) {
+          const rowEval = validateConfigurationRow(row, parameters);
+          if (parameterBindings !== undefined && parameterBindings.length > 0) {
+            const suppressedSet = new Set<string>(row.suppressedFeatureIds ?? []);
+            for (const binding of parameterBindings) {
+              if (suppressedSet.has(binding.featureId)) {
+                continue;
+              }
+              const target = featureById.get(binding.featureId);
+              if (target !== undefined) {
+                validateFeatureParameterBinding(target, binding, rowEval.values);
+              }
+            }
+          }
+        }
+      }
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new DocumentMigrationError(
+        'INVALID_SCHEMA',
+        `Document configurations validation failed: ${detail}`,
+        { sourceVersion, targetVersion: expectedVersion, cause: error },
+      );
+    }
+  }
+
   return {
     schemaVersion,
     name: rawName,
@@ -1563,6 +1690,7 @@ function validateAndNormalizeDocumentState(
     nextKindSequence,
     ...(parameters !== undefined ? { parameters } : {}),
     ...(parameterBindings !== undefined ? { parameterBindings } : {}),
+    ...(configurations !== undefined ? { configurations } : {}),
   };
 }
 

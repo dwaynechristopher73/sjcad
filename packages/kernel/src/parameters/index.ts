@@ -33,3 +33,22 @@ export {
   normalizeUserParameterSpec,
   validateParameterName,
 } from './parameter-evaluator.js';
+
+export {
+  BELT_FAMILY_EU_SIZES_CM,
+  BELT_FAMILY_US_SIZES_IN,
+  cloneConfigurationTable,
+  CONFIGURATION_ID_PATTERN,
+  exportConfigurationsToCsv,
+  generateBeltSizeFamilyConfigurations,
+  getActiveConfigurationRow,
+  normalizeConfigurationRow,
+  parseConfigurationsFromCsv,
+  resolveConfigurationParameters,
+  resolveEffectiveParameters,
+  validateConfigurationId,
+  validateConfigurationRow,
+  type BeltSizeFamilyConfigOptions,
+  type DocumentConfigurationRow,
+  type DocumentConfigurationTable,
+} from './configurations.js';

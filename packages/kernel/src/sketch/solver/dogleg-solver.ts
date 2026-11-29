@@ -31,6 +31,8 @@ import type {
 
 /** Minimum coupled variable count in a component to route through the sparse LDL^T solver. */
 const SPARSE_COMPONENT_MIN_VARS = 24;
+/** Upper bound on variable count for dense Jacobi SVD + Column-Pivoted QR Phase 3 diagnostics (ADR 020). */
+const DENSE_DIAGNOSTIC_MAX_VARS = 256;
 /** Pivot threshold for exact unregularized LDL^T on unit-diagonal equilibrated normal equations. */
 const SPARSE_EXACT_PIVOT_TOL = 1e-13;
 
@@ -1258,6 +1260,145 @@ class SparseComponentWorkspace {
 
     return { rank: this.mc, dof };
   }
+
+  /**
+   * O(nnz) sparse Phase 3 diagnostic fallback for large components (`nc > DENSE_DIAGNOSTIC_MAX_VARS`)
+   * when `analyzeConvergedFullRank()` returns `null` or the component has non-zero residual.
+   * Never allocates dense `mc * nc` matrices or invokes `O(n^3)` Jacobi SVD.
+   */
+  analyzeLargeFallback(
+    rSparse: Float64Array,
+    solverTol: number,
+    compMaxRes: number,
+    varNullNormSqOut: Float64Array,
+    redundantSet: Set<SketchConstraintId>,
+    conflictingSet: Set<SketchConstraintId>,
+  ): { readonly rank: number; readonly dof: number; readonly hasConflict: boolean } {
+    const mc = this.mc;
+    const nc = this.nc;
+    const rowPtr = this.jCsr.rowPtr;
+    const colIdx = this.jCsr.colIdx;
+    const vals = this.jCsr.values;
+
+    if (compMaxRes > solverTol) {
+      let activeRows = 0;
+      for (let row = 0; row < mc; row++) {
+        const start = rowPtr[row]!;
+        const end = rowPtr[row + 1]!;
+        let normSq = 0;
+        for (let p = start; p < end; p++) {
+          const v = vals[p]!;
+          normSq += v * v;
+        }
+        if (normSq > 1e-24) {
+          activeRows += 1;
+        }
+        if (Math.abs(rSparse[row]!) > solverTol) {
+          const owner = this.comp.equations[row]!.ownerConstraintId;
+          if (owner !== null) {
+            conflictingSet.add(owner);
+          }
+        }
+      }
+      const rank = Math.min(nc, activeRows);
+      const dof = Math.max(0, nc - rank);
+      if (dof > 0) {
+        const compVars = this.comp.varIndices;
+        for (let j = 0; j < nc; j++) {
+          varNullNormSqOut[compVars[j]!] = 1;
+        }
+      }
+      return {
+        rank,
+        dof,
+        hasConflict: conflictingSet.size > 0 || mc > nc,
+      };
+    }
+
+    // Converged (`compMaxRes <= solverTol`) but rank-deficient or `mc > nc`:
+    // O(nnz) zero-row and canonical collinear-row redundancy scan (internal equations pinned first).
+    const isRedundantRow = new Uint8Array(mc);
+    let redundantCount = 0;
+    const buckets = new Map<string, number[]>();
+    const rowInvNorm = new Float64Array(mc);
+
+    for (let row = 0; row < mc; row++) {
+      const start = rowPtr[row]!;
+      const end = rowPtr[row + 1]!;
+      let normSq = 0;
+      for (let p = start; p < end; p++) {
+        const v = vals[p]!;
+        normSq += v * v;
+      }
+      if (normSq <= 1e-24) {
+        isRedundantRow[row] = 1;
+        redundantCount += 1;
+        continue;
+      }
+      const invNorm = 1 / Math.sqrt(normSq);
+      rowInvNorm[row] = invNorm;
+
+      let key = '';
+      for (let p = start; p < end; p++) {
+        key += p === start ? String(colIdx[p]!) : `,${String(colIdx[p]!)}`;
+      }
+      const priorRows = buckets.get(key);
+      if (priorRows === undefined) {
+        buckets.set(key, [row]);
+        continue;
+      }
+
+      let isCollinear = false;
+      for (let bi = 0; bi < priorRows.length; bi++) {
+        const prev = priorRows[bi]!;
+        const pStart = rowPtr[prev]!;
+        const len = end - start;
+        let dotVal = 0;
+        for (let k = 0; k < len; k++) {
+          dotVal += vals[start + k]! * vals[pStart + k]!;
+        }
+        const cosAbs = Math.abs(dotVal * invNorm * rowInvNorm[prev]!);
+        if (cosAbs >= 1 - 1e-10) {
+          isCollinear = true;
+          break;
+        }
+      }
+
+      if (isCollinear) {
+        isRedundantRow[row] = 1;
+        redundantCount += 1;
+      } else {
+        priorRows.push(row);
+      }
+    }
+
+    // Flag trailing unflagged user-owned rows if excess rows remain or multi-row linear dependence occurred.
+    const minRedundantNeeded = Math.max(1, mc - nc);
+    for (let row = mc - 1; row >= this.comp.internalCount && redundantCount < minRedundantNeeded; row--) {
+      if (isRedundantRow[row] === 0 && this.comp.equations[row]!.ownerConstraintId !== null) {
+        isRedundantRow[row] = 1;
+        redundantCount += 1;
+      }
+    }
+
+    for (let row = 0; row < mc; row++) {
+      if (isRedundantRow[row] === 1) {
+        const owner = this.comp.equations[row]!.ownerConstraintId;
+        if (owner !== null) {
+          redundantSet.add(owner);
+        }
+      }
+    }
+
+    const rank = Math.min(nc, Math.max(0, mc - redundantCount));
+    const dof = Math.max(0, nc - rank);
+    const compVars = this.comp.varIndices;
+    for (let j = 0; j < nc; j++) {
+      varNullNormSqOut[compVars[j]!] = dof > 0 ? 1 : 0;
+    }
+
+    return { rank, dof, hasConflict: false };
+  }
 }
 
 function runSparseDogleg(
@@ -2015,6 +2156,22 @@ class DoglegSketchSolver implements SketchSolver {
             totalDof += sparseDiag.dof;
             continue;
           }
+        }
+        if (nc > DENSE_DIAGNOSTIC_MAX_VARS) {
+          const fallback = sparseWs.analyzeLargeFallback(
+            rSparse,
+            solverTol,
+            compMaxRes,
+            varNullNormSq,
+            redundantSet,
+            conflictingSet,
+          );
+          totalRank += fallback.rank;
+          totalDof += fallback.dof;
+          if (fallback.hasConflict) {
+            hasLeftNullspaceConflict = true;
+          }
+          continue;
         }
       }
 
