@@ -20,7 +20,7 @@ $$\tilde{K}_{\max} = \max(|K|) \cdot A_{\text{surface}} < \mathbf{10^{-3}} \impl
   where non-obtuse triangles contribute $\frac{1}{8}(l_{01}^2\cot\theta_2 + l_{20}^2\cot\theta_1)$ and obtuse triangles fall back to $0.5\,A_{\text{tri}}$ at the obtuse vertex and $0.25\,A_{\text{tri}}$ at the other two. Degenerate triangles ($2A \le 10^{-12}$) or non-manifold edges ($>2$ incident faces) throw structured `UnrollError`s.
 
 ### B. Tier 1 (Analytic) & Tier 2 (Ruled-Strip Rigid Hinge) (`EQ-LEATH-002`)
-- **Provenance:** `exact-analytical` (ADR 011 `U-02`, `U-03`)
+- **Provenance:** `exact-analytical` (ADR 011 `U-03`)
 - **Source:** `packages/leather/src/unroll/{analytic-unroll,ruled-unroll}.ts` (`createConeFrustumInput`, `unrollAnalyticSurface`, `unrollRuledSurface`)
 - **Tier 1 Closed-Form Isometric Maps ($0.000\text{ mm}$ area and edge-length error):**
   - **Plane:** $(x, y) = ((p - O)\cdot\hat{e}_x,\; (p - O)\cdot\hat{e}_y)$.

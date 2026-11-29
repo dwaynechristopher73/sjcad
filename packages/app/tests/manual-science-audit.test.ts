@@ -7,8 +7,11 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_ASSEMBLY_MATE_KINDS_V2,
   DEFAULT_INTERFERENCE_VOLUME_THRESHOLDS,
+  computeAssemblyMassProperties,
+  createSE3,
   expSE3,
   expSO3,
+  identityMat3,
   logSE3,
   logSO3,
 } from '@sjcad/assembly';
@@ -19,8 +22,10 @@ import {
   STARTER_SHOP_TOOL_LIBRARY,
   computeAnalyticEngagementDeg,
   computeMaterialFeedsAndSpeeds,
+  createHybridSurfaceModelFromMesh,
   cutterTipOffsetZ,
   format4dp,
+  generate3DScallopToolpath,
   solveForwardKinematics,
   solveInverseKinematics,
 } from '@sjcad/cam';
@@ -58,9 +63,12 @@ import {
   VDA_4955_DEFAULT_THRESHOLD_MM,
   computeBendParameters,
   computeTwoFlangeFlatLength,
+  createDoglegSketchSolver,
   evaluateNurbsCurve,
+  evaluateNurbsSurface,
   evaluateParameterTable,
   fromCanonicalMm,
+  getMetricSpec,
   getPdqThresholdMm,
   getPdqToleranceLimitMm,
   toCanonicalMm,
@@ -181,6 +189,15 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 021)', () => {
           `Missing verification test ${relTest} for ${entry.id}`,
         ).toBe(true);
       }
+
+      for (const benchId of entry.benchmarkIds) {
+        const spec = getMetricSpec(benchId);
+        expect(spec, `Unknown ADR 011 benchmark ID "${benchId}" on ${entry.id}`).toBeDefined();
+        expect(
+          spec!.tier,
+          `DECLARED_GAP benchmark "${benchId}" must not be cited as an implemented formula benchmark on ${entry.id}`,
+        ).not.toBe('DECLARED_GAP');
+      }
     }
   });
 
@@ -253,7 +270,37 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(getPdqToleranceLimitMm('leather')).toBe(0.02);
   });
 
-  it('EQ-SURF-001: verifies rational NURBS circular arc curvature kappa = 1/R', () => {
+  it('EQ-SKETCH-001..002 & EQ-SURF-001: verifies 2D sketch solver convergence, NURBS circular arc curvature & cylindrical K, H', () => {
+    // EQ-SKETCH-001 / EQ-SKETCH-002: 3-4-5 right triangle solved to <= 1e-6 mm with 0 DOF
+    const solver = createDoglegSketchSolver();
+    const solved = solver.solve(
+      [
+        { id: 'p0', kind: 'point', x: 0, y: 0, fixed: true, construction: false },
+        { id: 'p1', kind: 'point', x: 2.2, y: 0.4, construction: false },
+        { id: 'p2', kind: 'point', x: 0.3, y: 3.1, construction: false },
+        { id: 'l1', kind: 'line', startPointId: 'p0', endPointId: 'p1', construction: false },
+        { id: 'l2', kind: 'line', startPointId: 'p0', endPointId: 'p2', construction: false },
+        { id: 'l3', kind: 'line', startPointId: 'p1', endPointId: 'p2', construction: false },
+      ],
+      [
+        { id: 'c1', kind: 'horizontal', entityId: 'l1', driving: true },
+        { id: 'c2', kind: 'vertical', entityId: 'l2', driving: true },
+        { id: 'c3', kind: 'horizontalDistance', pointAId: 'p0', pointBId: 'p1', value: 3, signed: true, driving: true },
+        { id: 'c4', kind: 'verticalDistance', pointAId: 'p0', pointBId: 'p2', value: 4, signed: true, driving: true },
+      ],
+      { profile: PRECISION_PROFILES.horology },
+    );
+    expect(solved.status).toBe('fully_constrained');
+    expect(solved.dof).toBe(0);
+    expect(solved.maxResidual).toBeLessThanOrEqual(PRECISION_PROFILES.horology.solverToleranceMm);
+    const p1 = solved.entities.find((e) => e.id === 'p1' && e.kind === 'point');
+    const p2 = solved.entities.find((e) => e.id === 'p2' && e.kind === 'point');
+    expect(p1 && p1.kind === 'point' && p2 && p2.kind === 'point').toBe(true);
+    if (p1?.kind === 'point' && p2?.kind === 'point') {
+      expect(Math.hypot(p2.x - p1.x, p2.y - p1.y)).toBeCloseTo(5.0, 9);
+    }
+
+    // EQ-SURF-001: rational NURBS circular arc kappa = 1/R
     const r = 10;
     const w = Math.SQRT1_2;
     const sample = evaluateNurbsCurve(
@@ -273,6 +320,41 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(Math.hypot(sample.point[0], sample.point[1])).toBeCloseTo(r, 12);
     expect(sample.curvature).toBeCloseTo(1 / r, 12);
     expect(sample.radiusOfCurvature).toBeCloseTo(r, 12);
+
+    // EQ-SURF-001: degree-(2,1) rational cylindrical NURBS patch -> K = 0, |H| = 1/(2R)
+    const surfSample = evaluateNurbsSurface(
+      {
+        degreeU: 2,
+        degreeV: 1,
+        poles: [
+          [
+            [r, 0, 0],
+            [r, 0, 20],
+          ],
+          [
+            [r, r, 0],
+            [r, r, 20],
+          ],
+          [
+            [0, r, 0],
+            [0, r, 20],
+          ],
+        ],
+        weights: [
+          [1, 1],
+          [w, w],
+          [1, 1],
+        ],
+        knotsU: [0, 1],
+        knotsV: [0, 1],
+        multiplicitiesU: [3, 3],
+        multiplicitiesV: [2, 2],
+      },
+      0.5,
+      0.5,
+    );
+    expect(Math.abs(surfSample.gaussianCurvature)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(surfSample.meanCurvature)).toBeCloseTo(1 / (2 * r), 12);
   });
 
   it('EQ-LEATH-001..005: verifies developability threshold, analytic cylinder/cone unroll, SPI pitch, oz->mm, and thickness stacks', () => {
@@ -344,6 +426,68 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     for (let i = 0; i < 6; i += 1) {
       expect(twistOut[i]).toBeCloseTo(twist[i]!, 11);
     }
+
+    // EQ-ASSY-003: Steiner parallel-axis rollup for two 10g bodies at x = +/- 20 mm
+    const massDoc = {
+      id: 'audit-asm',
+      name: 'Audit Steiner',
+      precisionProfile: 'machining' as const,
+      rootAssemblyId: 'root',
+      parts: {
+        p1: {
+          id: 'p1',
+          name: 'Block',
+          partNumber: 'BLK-1',
+          material: { id: 'steel', name: 'Steel', densityGPerCm3: 8.0, colorSrgb: [0.5, 0.5, 0.5] as [number, number, number] },
+          prototypeRef: { kind: 'inline' as const, shapeKey: 's1' },
+        },
+      },
+      assemblies: {
+        root: {
+          id: 'root',
+          name: 'Root',
+          children: [
+            {
+              id: 'i1',
+              name: 'Left',
+              targetKind: 'part' as const,
+              targetId: 'p1',
+              transform: createSE3(identityMat3(), [-20, 0, 0]),
+              grounded: true,
+              suppressed: false,
+              visible: true,
+            },
+            {
+              id: 'i2',
+              name: 'Right',
+              targetKind: 'part' as const,
+              targetId: 'p1',
+              transform: createSE3(identityMat3(), [20, 0, 0]),
+              grounded: false,
+              suppressed: false,
+              visible: true,
+            },
+          ],
+        },
+      },
+    };
+    const rollup = computeAssemblyMassProperties(massDoc, {
+      p1: {
+        partDefinitionId: 'p1',
+        densityGPerCm3: 8.0,
+        volumeMm3: 1250,
+        surfaceAreaMm2: 600,
+        massGrams: 10,
+        centerOfMassMm: [0, 0, 0],
+        inertiaTensorGmm2: [100, 0, 0, 0, 100, 0, 0, 0, 100],
+      },
+    });
+    expect(rollup.massGrams).toBeCloseTo(20, 12);
+    expect(rollup.centerOfMassMm[0]).toBeCloseTo(0, 12);
+    // I_zz = 2 * (100 + 10 * 20^2) = 8200 g*mm^2
+    expect(rollup.inertiaTensorGmm2[8]).toBeCloseTo(8200, 9);
+    // I_xx = 2 * 100 = 200 g*mm^2 (offset strictly along X adds 0 to I_xx)
+    expect(rollup.inertiaTensorGmm2[0]).toBeCloseTo(200, 9);
 
     // Sheet-metal 90° bend OSSB, BA, BD, L_flat & exact K-factor inversion
     const bend = computeBendParameters({
@@ -483,6 +627,28 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(cutterTipOffsetZ(0, t6)).toBe(0);
     expect(cutterTipOffsetZ(3, t6)).toBeCloseTo(3, 12);
     expect(format4dp(-0.00001)).toBe('0.0000');
+
+    // EQ-CAM-003: flat-plane constant-scallop stepover s_flat = 2*sqrt(2*R*h - h^2)
+    const flatMesh = createHybridSurfaceModelFromMesh({
+      positions: new Float32Array([0, 0, 0, 20, 0, 0, 20, 20, 0, 0, 20, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+      vertexCount: 4,
+      triangleCount: 2,
+    });
+    const targetH = 0.05;
+    const scallopRes = generate3DScallopToolpath(flatMesh, {
+      operationId: 'audit-scallop',
+      tool: t6,
+      targetScallopHeightMm: targetH,
+      toleranceMm: 0.01,
+      machiningBoundsXY: { min: [2, 2], max: [18, 18] },
+      clearanceZMm: 15,
+      retractZMm: 5,
+    });
+    const expectedFlatStepover = 2 * Math.sqrt(2 * 3 * targetH - targetH * targetH);
+    expect(scallopRes.maxEstimatedScallopMm).toBeLessThanOrEqual(targetH + 1e-6);
+    expect(scallopRes.passCount).toBe(Math.max(1, Math.ceil((18 - 2) / expectedFlatStepover) + 1));
 
     // 5-axis A/C trunnion FK/IK round-trip
     const targetAxis: [number, number, number] = [0.25, -0.35, Math.sqrt(1 - 0.25 ** 2 - 0.35 ** 2)];

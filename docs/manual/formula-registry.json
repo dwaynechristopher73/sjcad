@@ -134,7 +134,7 @@
         "packages/app/tests/manual-science-audit.test.ts"
       ],
       "benchmarkIds": [
-        "F-06"
+        "F-09"
       ],
       "calibrationTests": []
     },
@@ -212,7 +212,7 @@
       ],
       "benchmarkIds": [
         "S-01",
-        "S-08"
+        "S-02"
       ],
       "calibrationTests": []
     },
@@ -301,7 +301,8 @@
         "packages/app/tests/manual-science-audit.test.ts"
       ],
       "benchmarkIds": [
-        "U-01"
+        "U-01",
+        "U-02"
       ],
       "calibrationTests": []
     },
@@ -327,7 +328,7 @@
         "packages/app/tests/manual-science-audit.test.ts"
       ],
       "benchmarkIds": [
-        "U-02"
+        "U-03"
       ],
       "calibrationTests": []
     },
@@ -354,7 +355,6 @@
         "packages/app/tests/manual-science-audit.test.ts"
       ],
       "benchmarkIds": [
-        "U-02",
         "U-03"
       ],
       "calibrationTests": []
@@ -388,7 +388,8 @@
       ],
       "benchmarkIds": [
         "U-04",
-        "U-05"
+        "U-05",
+        "U-06"
       ],
       "calibrationTests": [
         "Test 3",
@@ -546,9 +547,7 @@
       ],
       "benchmarkIds": [
         "A-01",
-        "A-02",
-        "A-03",
-        "A-04"
+        "A-02"
       ],
       "calibrationTests": []
     },
@@ -670,7 +669,7 @@
       "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
       "domain": "horology",
       "provenance": "normative",
-      "formula": "inv(a) = tan(a) - a; r_p = 0.5*m_t*z; r_b = r_p*cos(a_t); x(t) = r_b*(cos(phi) + t*sin(phi)); z_min = 2*h_a*cos(beta)/sin^2(a_t); eps_a = (sqrt(ra1^2-rb1^2)+sqrt(ra2^2-rb2^2)-a_w*sin(a_w))/p_b",
+      "formula": "inv(a) = tan(a) - a; r_p = 0.5*m_t*z; r_b = r_p*cos(a_t); x(t) = r_b*(cos(phi) + t*sin(phi)); z_min = 2*h_a*cos(beta)/sin^2(a_t); eps_a = (sqrt(ra1^2-rb1^2)+sqrt(ra2^2-rb2^2)-a_w*sin(alpha_w))/p_b",
       "units": "mm, rad, dimensionless",
       "toleranceOrBound": "H-01 flank deviation <= 1e-5 mm down to m = 0.05 mm; inverseInvolute tol = 1e-13 rad",
       "sourceFiles": [
@@ -952,8 +951,8 @@
         "packages/app/tests/manual-science-audit.test.ts"
       ],
       "benchmarkIds": [
-        "X-09",
-        "X-10"
+        "X-06",
+        "X-14"
       ],
       "calibrationTests": []
     },
@@ -981,7 +980,8 @@
         "packages/app/tests/manual-science-audit.test.ts"
       ],
       "benchmarkIds": [
-        "C-10"
+        "C-10",
+        "X-14"
       ],
       "calibrationTests": []
     },
@@ -1009,7 +1009,8 @@
         "packages/app/tests/manual-science-audit.test.ts"
       ],
       "benchmarkIds": [
-        "X-09"
+        "X-06",
+        "X-07"
       ],
       "calibrationTests": []
     },
@@ -1041,7 +1042,11 @@
         "packages/app/tests/manual-science-audit.test.ts"
       ],
       "benchmarkIds": [
-        "X-12",
+        "X-01",
+        "X-02",
+        "X-09",
+        "X-10",
+        "D-01",
         "K-08"
       ],
       "calibrationTests": [
@@ -1258,7 +1263,7 @@
       "benchmarkIds": [
         "X-08",
         "U-07",
-        "C-11"
+        "C-07"
       ],
       "calibrationTests": [
         "Test 1",

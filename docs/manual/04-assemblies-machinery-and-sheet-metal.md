@@ -24,7 +24,7 @@ This chapter details the Lie-group rigid-body kinematics behind SJ Cad's 19-mate
 
 ## 2. 19-Mate Residuals & Active-Set KKT Damped LM Solver (`EQ-ASSY-002`)
 
-- **Provenance:** `exact-analytical` (ADR 011 `A-01`..`A-04`, ADR 015)
+- **Provenance:** `exact-analytical` (ADR 011 `A-01`, `A-02`, ADR 015)
 - **Source:** `packages/assembly/src/{mate-schema,mate-residuals,mate-solver}.ts` (`ALL_ASSEMBLY_MATE_KINDS_V2`, `evaluateCamLiftLaw`, `evaluateMateSystemV2`, `solveAssemblyMatesV2`)
 - **Hemisphere-Safe 2-Row Axis Alignment:** To avoid the false local minimum at $180^\circ$ antiparallel orientation ($u_a \times u_b = 0$), SJ Cad uses:
   $$c = s(u_a \cdot u_b), \quad g = \sqrt{\max\!\left(10^{-6},\; \frac{1+c}{2}\right)}, \quad r_1 = \frac{s(u_b \cdot x_a)}{g}, \quad r_2 = \frac{s(u_b \cdot y_a)}{g}$$
