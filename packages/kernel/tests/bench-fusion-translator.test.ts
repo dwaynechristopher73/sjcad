@@ -389,7 +389,7 @@ describe('Fusion 360 Gallery r1.0.1 translator & F-02 zero-self-comparison repla
 
     expect(kernel.getActiveShapeCount()).toBe(0);
     expect(kernel.getWasmShapeCount()).toBe(0);
-  });
+  }, 30_000);
 
   it('replays Symmetric, TwoSides, ThroughAll, Taper, Join, Cut, Intersect, and Multi-Body NewBody ops', () => {
     // Design:

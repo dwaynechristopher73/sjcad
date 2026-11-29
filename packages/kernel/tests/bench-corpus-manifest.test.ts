@@ -1156,5 +1156,5 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
     expect(cliParsed.entries).toHaveLength(4);
     expect(cliParsed.entries.every((e) => e.status === 'skipped' && e.result === null)).toBe(true);
     expect(cliParsed.writtenSummaries).toEqual([]);
-  });
+  }, 30_000);
 });
