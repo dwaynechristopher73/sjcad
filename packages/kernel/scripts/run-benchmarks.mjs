@@ -2604,6 +2604,10 @@ async function main() {
     }
 
     const resultsById = aggregateVitestRunResults(vitestJsons);
+    // Dedicated Wave 11 ingestion gates must never be accidentally scraped from Vitest describe/it titles.
+    for (const dedicatedId of ['Q-01', 'Q-02', 'Q-04', 'Q-05', 'E-02', 'X-03', 'X-05', 'F-02']) {
+      resultsById.delete(dedicatedId);
+    }
     auditDeterministicBench2Suites(resultsById);
 
     // 2. Timed performance benchmark module (`tests/bench-perf.ts`)

@@ -11,7 +11,7 @@ import {
   type Page,
 } from '@playwright/test';
 import type { CrossOsDeterminismArtifact } from '../../kernel/src/bench/cross-os-determinism.ts';
-import { measureE02DeterminismOnPage, runStandaloneE02Emitter } from './emit-e02-determinism.ts';
+import { runStandaloneE02Emitter } from './emit-e02-determinism.ts';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(THIS_DIR, '..');
@@ -1108,20 +1108,6 @@ async function measureP17LongTasks(
   };
 }
 
-async function measureE02Determinism(
-  page: Page,
-  browserName: string,
-  noWrite: boolean,
-  jsonMode: boolean,
-): Promise<CrossOsDeterminismArtifact> {
-  return measureE02DeterminismOnPage(page, {
-    appUrl: APP_URL,
-    browserName,
-    noWrite,
-    jsonMode,
-  });
-}
-
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   if (options.onlyE02) {
@@ -1291,22 +1277,22 @@ async function main(): Promise<void> {
     }
 
     // 7. E-02 Cross-OS Chromium Determinism Report Artifact
+    // Tear down the perf browser/preview servers first and delegate to the canonical
+    // standalone E-02 emitter (isolated headless Chromium + clean XDG profile).
     if (!options.skipE02) {
-      const e02Context = await browser.newContext({
-        viewport: { width: 1280, height: 720 },
-        acceptDownloads: true,
-      });
-      try {
-        const e02Page = await e02Context.newPage();
-        e02Artifact = await measureE02Determinism(
-          e02Page,
-          detectedBrowser,
-          options.noWrite,
-          options.json,
-        );
-      } finally {
-        await e02Context.close();
+      await browser.close();
+      browser = null;
+      if (perfServer !== null) {
+        await perfServer.stop();
+        perfServer = null;
       }
+      await appServer.stop();
+      appServer = null;
+      e02Artifact = await runStandaloneE02Emitter({
+        port: APP_PORT,
+        noWrite: options.noWrite,
+        jsonMode: options.json,
+      });
     }
 
     const payload: BrowserPerfPayload = {

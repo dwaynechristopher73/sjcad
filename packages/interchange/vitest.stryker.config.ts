@@ -8,7 +8,6 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
-    testTimeout: 60_000,
     include: [
       'tests/2d/clicker-die-and-tiling.test.ts',
       'tests/2d/dxf-exporter.test.ts',

@@ -13,7 +13,7 @@
   "checkers": ["typescript"],
   "tsconfigFile": "tsconfig.json",
   "dryRunTimeoutMinutes": 15,
-  "timeoutMS": 30000,
+  "timeoutMS": 15000,
   "timeoutFactor": 2.5,
   "mutate": [
     "src/ir/cam-ir.ts",
