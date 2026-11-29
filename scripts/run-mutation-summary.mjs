@@ -17,7 +17,7 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/kernel',
     dir: 'packages/kernel',
     phase: 'phase-1',
-    shards: Object.freeze(['kernel-solver-topo', 'kernel-document']),
+    shards: Object.freeze(['kernel-solver-topo', 'kernel-document', 'kernel-document-schema']),
   }),
   Object.freeze({
     id: 'interchange',
@@ -31,7 +31,7 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/leather',
     dir: 'packages/leather',
     phase: 'phase-2a',
-    shards: Object.freeze(['leather-patterns', 'leather-unroll-nest']),
+    shards: Object.freeze(['leather-patterns', 'leather-unroll-nest', 'leather-unroll']),
   }),
   Object.freeze({
     id: 'horology',
@@ -52,7 +52,7 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/cam',
     dir: 'packages/cam',
     phase: 'phase-2a',
-    shards: Object.freeze(['cam-pure']),
+    shards: Object.freeze(['cam-pure', 'cam-zmap', 'cam-milling-25d']),
   }),
 ]);
 

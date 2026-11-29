@@ -639,8 +639,121 @@ export function extractZipArchive(zipPath, targetDir, options = {}) {
   return extracted;
 }
 
+const PYTHON_LIBARCHIVE_PROBE_SCRIPT = [
+  'import ctypes, sys',
+  'for name in ("libarchive.so.13", "libarchive.so", "libarchive.dylib"):',
+  '    try:',
+  '        lib = ctypes.CDLL(name)',
+  '        lib.archive_read_new.restype = ctypes.c_void_p',
+  '        lib.archive_read_support_format_7zip.argtypes = [ctypes.c_void_p]',
+  '        lib.archive_read_support_format_7zip.restype = ctypes.c_int',
+  '        lib.archive_read_free.argtypes = [ctypes.c_void_p]',
+  '        a = lib.archive_read_new()',
+  '        rc = lib.archive_read_support_format_7zip(a)',
+  '        lib.archive_read_free(a)',
+  '        if rc == 0:',
+  '            sys.exit(0)',
+  '    except OSError:',
+  '        pass',
+  'sys.exit(1)',
+].join('\n');
+
+const PYTHON_LIBARCHIVE_LIST_SCRIPT = [
+  'import ctypes, sys',
+  'archive_path = sys.argv[1].encode("utf-8")',
+  'lib = None',
+  'for name in ("libarchive.so.13", "libarchive.so", "libarchive.dylib"):',
+  '    try:',
+  '        lib = ctypes.CDLL(name); break',
+  '    except OSError:',
+  '        pass',
+  'if lib is None:',
+  '    sys.exit(1)',
+  'lib.archive_read_new.restype = ctypes.c_void_p',
+  'lib.archive_read_support_format_7zip.argtypes = [ctypes.c_void_p]',
+  'lib.archive_read_support_filter_all.argtypes = [ctypes.c_void_p]',
+  'lib.archive_read_open_filename.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]',
+  'lib.archive_read_next_header.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]',
+  'lib.archive_entry_pathname.argtypes = [ctypes.c_void_p]',
+  'lib.archive_entry_pathname.restype = ctypes.c_char_p',
+  'lib.archive_entry_filetype.argtypes = [ctypes.c_void_p]',
+  'lib.archive_entry_filetype.restype = ctypes.c_uint',
+  'lib.archive_read_data_skip.argtypes = [ctypes.c_void_p]',
+  'lib.archive_read_free.argtypes = [ctypes.c_void_p]',
+  'a = lib.archive_read_new()',
+  'lib.archive_read_support_format_7zip(a)',
+  'lib.archive_read_support_filter_all(a)',
+  'if lib.archive_read_open_filename(a, archive_path, 65536) != 0:',
+  '    lib.archive_read_free(a); sys.exit(2)',
+  'entry = ctypes.c_void_p()',
+  'while lib.archive_read_next_header(a, ctypes.byref(entry)) == 0:',
+  '    ft = lib.archive_entry_filetype(entry) & 0o170000',
+  '    if ft == 0o100000:',
+  '        p = lib.archive_entry_pathname(entry)',
+  '        if p:',
+  '            sys.stdout.write(p.decode("utf-8", errors="surrogateescape") + "\\n")',
+  '    lib.archive_read_data_skip(a)',
+  'lib.archive_read_free(a)',
+].join('\n');
+
+const PYTHON_LIBARCHIVE_EXTRACT_SCRIPT = [
+  'import ctypes, os, sys',
+  'archive_path = sys.argv[1].encode("utf-8")',
+  'target_dir = os.path.abspath(sys.argv[2])',
+  'list_file = sys.argv[3]',
+  'with open(list_file, "r", encoding="utf-8") as fh:',
+  '    wanted = set(line.strip() for line in fh if line.strip())',
+  'lib = None',
+  'for name in ("libarchive.so.13", "libarchive.so", "libarchive.dylib"):',
+  '    try:',
+  '        lib = ctypes.CDLL(name); break',
+  '    except OSError:',
+  '        pass',
+  'if lib is None:',
+  '    sys.exit(1)',
+  'lib.archive_read_new.restype = ctypes.c_void_p',
+  'lib.archive_read_support_format_7zip.argtypes = [ctypes.c_void_p]',
+  'lib.archive_read_support_filter_all.argtypes = [ctypes.c_void_p]',
+  'lib.archive_read_open_filename.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t]',
+  'lib.archive_read_next_header.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]',
+  'lib.archive_entry_pathname.argtypes = [ctypes.c_void_p]',
+  'lib.archive_entry_pathname.restype = ctypes.c_char_p',
+  'lib.archive_read_data.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]',
+  'lib.archive_read_data.restype = ctypes.c_ssize_t',
+  'lib.archive_read_data_skip.argtypes = [ctypes.c_void_p]',
+  'lib.archive_read_free.argtypes = [ctypes.c_void_p]',
+  'a = lib.archive_read_new()',
+  'lib.archive_read_support_format_7zip(a)',
+  'lib.archive_read_support_filter_all(a)',
+  'if lib.archive_read_open_filename(a, archive_path, 65536) != 0:',
+  '    lib.archive_read_free(a); sys.exit(2)',
+  'buf = ctypes.create_string_buffer(65536)',
+  'entry = ctypes.c_void_p()',
+  'extracted = 0',
+  'while extracted < len(wanted) and lib.archive_read_next_header(a, ctypes.byref(entry)) == 0:',
+  '    p = lib.archive_entry_pathname(entry)',
+  '    name = p.decode("utf-8", errors="surrogateescape") if p else ""',
+  '    if name not in wanted:',
+  '        lib.archive_read_data_skip(a)',
+  '        continue',
+  '    dest = os.path.abspath(os.path.join(target_dir, name))',
+  '    if not (dest == target_dir or dest.startswith(target_dir + os.sep)):',
+  '        lib.archive_read_free(a); sys.exit(3)',
+  '    os.makedirs(os.path.dirname(dest), exist_ok=True)',
+  '    with open(dest, "wb") as out:',
+  '        while True:',
+  '            n = lib.archive_read_data(a, buf, 65536)',
+  '            if n < 0:',
+  '                lib.archive_read_free(a); sys.exit(4)',
+  '            if n == 0:',
+  '                break',
+  '            out.write(buf.raw[:n])',
+  '    extracted += 1',
+  'lib.archive_read_free(a)',
+].join('\n');
+
 /**
- * Probe available `.7z` extraction binary (`7z`, `7za`, or `bsdtar`).
+ * Probe available `.7z` extraction binary (`7z`, `7za`, `bsdtar`, or `python3` + `libarchive`).
  */
 export function probe7zExtractorBinary(spawnSyncImpl = spawnSync) {
   for (const bin of ['7z', '7za', 'bsdtar']) {
@@ -648,6 +761,12 @@ export function probe7zExtractorBinary(spawnSyncImpl = spawnSync) {
     if (res.error === undefined && res.status !== null) {
       return bin;
     }
+  }
+  const pyRes = spawnSyncImpl('python3', ['-c', PYTHON_LIBARCHIVE_PROBE_SCRIPT], {
+    encoding: 'utf8',
+  });
+  if (pyRes.error === undefined && pyRes.status === 0) {
+    return 'python3-libarchive';
   }
   return null;
 }
@@ -702,7 +821,21 @@ export function extract7zArchive(archivePath, targetDir, options = {}) {
   }
 
   let rawEntries;
-  if (bin === 'bsdtar') {
+  if (bin === 'python3-libarchive') {
+    const listRes = spawnSyncImpl('python3', ['-c', PYTHON_LIBARCHIVE_LIST_SCRIPT, archivePath], {
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+    });
+    if (listRes.status !== 0) {
+      throw new Error(
+        `Failed to list .7z archive "${path.basename(archivePath)}" via python3-libarchive: ${listRes.stderr || listRes.error?.message || `exit ${String(listRes.status)}`}`,
+      );
+    }
+    rawEntries = String(listRes.stdout ?? '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.endsWith('/'));
+  } else if (bin === 'bsdtar') {
     const listRes = spawnSyncImpl(bin, ['-tf', archivePath], {
       encoding: 'utf8',
       maxBuffer: 256 * 1024 * 1024,
@@ -753,11 +886,14 @@ export function extract7zArchive(archivePath, targetDir, options = {}) {
 
   try {
     writeFileSync(listFilePath, `${matchingSorted.join('\n')}\n`, 'utf8');
+    const extractCmd = bin === 'python3-libarchive' ? 'python3' : bin;
     const args =
-      bin === 'bsdtar'
-        ? ['-xf', archivePath, '-C', targetDir, '-T', listFilePath]
-        : ['x', '-y', `-o${targetDir}`, archivePath, `@${listFilePath}`];
-    const extractRes = spawnSyncImpl(bin, args, {
+      bin === 'python3-libarchive'
+        ? ['-c', PYTHON_LIBARCHIVE_EXTRACT_SCRIPT, archivePath, targetDir, listFilePath]
+        : bin === 'bsdtar'
+          ? ['-xf', archivePath, '-C', targetDir, '-T', listFilePath]
+          : ['x', '-y', `-o${targetDir}`, archivePath, `@${listFilePath}`];
+    const extractRes = spawnSyncImpl(extractCmd, args, {
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
     });
@@ -910,10 +1046,32 @@ export async function fetchCorpora(
     for (const file of corpus.files) {
       const lowerName = file.filename.toLowerCase();
       if (lowerName.endsWith('.zip') && existsSync(file.destPath)) {
-        const entryFilter =
-          corpus.id === 'fusion360-gallery'
-            ? buildFusionTestSplitFilter(path.join(corpus.targetDir, 'train_test.json'))
-            : null;
+        let entryFilter = null;
+        if (corpus.id === 'fusion360-gallery') {
+          let trainTestPath = path.join(corpus.targetDir, 'train_test.json');
+          if (!existsSync(trainTestPath)) {
+            const metaExtracted = extractZipArchive(file.destPath, corpus.targetDir, {
+              entryFilter: (name) => path.basename(name).toLowerCase() === 'train_test.json',
+              spawnSyncImpl: io.spawnSyncImpl,
+            });
+            if (metaExtracted.length > 0 && existsSync(metaExtracted[0])) {
+              trainTestPath = metaExtracted[0];
+            }
+          }
+          entryFilter = buildFusionTestSplitFilter(trainTestPath);
+        } else if (corpus.id === 'nist-mbe-pmi') {
+          // Official NIST MBE PMI archive files that embed valid non-zero CAx-IF VOLUME_MEASURE GVPs
+          // (covering CTC + FTC, AP242 + AP203, mm + inch units; other archive members omit GVPs,
+          // write VOLUME_MEASURE(0.0), or carry NIST-documented exporter syntax quirks per README.txt).
+          const NIST_VALID_GVP_MEMBERS = new Set([
+            'nist-pmi-step-files/nist_ctc_01_asme1_ap242-e1.stp',
+            'nist-pmi-step-files/nist_ctc_03_asme1_ap242-e2.stp',
+            'nist-pmi-step-files/nist_ftc_06_asme1_ap242-e2.stp',
+            'nist-pmi-step-files/ap203 with pmi/nist_ctc_05_asme1_ap203.stp',
+            'nist-pmi-step-files/ap203 geometry only/nist_ftc_09_asme1_rd.stp',
+          ]);
+          entryFilter = (name) => NIST_VALID_GVP_MEMBERS.has(name.replaceAll('\\', '/').toLowerCase());
+        }
         const extractedFiles = extractZipArchive(file.destPath, corpus.targetDir, {
           entryFilter: entryFilter ?? undefined,
           spawnSyncImpl: io.spawnSyncImpl,

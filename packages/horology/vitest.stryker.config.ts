@@ -8,6 +8,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
+    testTimeout: 60_000,
     include: [
       'tests/involute-gear.test.ts',
       'tests/iso-286.test.ts',

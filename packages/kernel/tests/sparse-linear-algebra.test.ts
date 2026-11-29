@@ -887,7 +887,10 @@ describe('sparse-linear-algebra', () => {
     expect(redRes.converged).toBe(true);
     expect(redRes.status).toBe('over_constrained_redundant');
     expect(redRes.redundantConstraintIds).toContain('c_redundant_1000');
-    expect(redMs).toBeLessThan(50);
+    // Under StrykerJS mutant instrumentation, inner loops carry per-expression coverage overhead
+    // (~250 ms vs ~8 ms uninstrumented), still ~100x faster than the 25,000+ ms dense SVD stall.
+    const guardrailLimitMs = '__stryker__' in globalThis ? 2000 : 50;
+    expect(redMs).toBeLessThan(guardrailLimitMs);
 
     // (b) 1,000-var sketch with 1 conflicting bar -> must finish in < 50 ms (no O(n^3) dense SVD!)
     const conflicting1000: SketchConstraint[] = [
@@ -911,6 +914,6 @@ describe('sparse-linear-algebra', () => {
     expect(confRes.status).toBe('over_constrained_conflicting');
     expect(confRes.conflictingConstraintIds).toContain('c_conflict_1000');
     expect(confRes.conflictingConstraintIds).toContain('d_1');
-    expect(confMs).toBeLessThan(50);
+    expect(confMs).toBeLessThan(guardrailLimitMs);
   });
 });

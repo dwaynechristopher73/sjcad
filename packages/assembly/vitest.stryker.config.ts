@@ -7,6 +7,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
+    testTimeout: 60_000,
     include: [
       'tests/se3.test.ts',
       'tests/mate-residuals.test.ts',

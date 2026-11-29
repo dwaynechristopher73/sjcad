@@ -155,14 +155,12 @@ export const CORPUS_MANIFEST: readonly CorpusDescriptor[] = [
     expectedModelCount: 1725,
     metricIds: ['F-02'],
     downloadUrls: {
-      'train_test.json':
-        'https://fusion-360-gallery-dataset.s3-us-west-2.amazonaws.com/reconstruction/r1.0.1/train_test.json',
       'r1.0.1.zip':
-        'https://fusion-360-gallery-dataset.s3-us-west-2.amazonaws.com/reconstruction/r1.0.1/r1.0.1.zip',
+        'https://fusion-360-gallery-dataset.s3.us-west-2.amazonaws.com/reconstruction/r1.0.1/r1.0.1.zip',
     },
     sha256Checksums: {
-      'train_test.json': PENDING_SHA256_PIN,
-      'r1.0.1.zip': PENDING_SHA256_PIN,
+      'r1.0.1.zip':
+        '485601de3d23e25a5d63a75588ca780fa7881d7a0bea1ab6c24dbcefa57ad5c9',
     },
   },
   {
@@ -181,23 +179,12 @@ export const CORPUS_MANIFEST: readonly CorpusDescriptor[] = [
     expectedModelCount: 5,
     metricIds: ['X-03'],
     downloadUrls: {
-      'nist_ctc_01_asme1_ap242.stp':
-        'https://raw.githubusercontent.com/usnistgov/SFA/master/test_files/nist_ctc_01_asme1_ap242.stp',
-      'nist_ctc_02_asme1_ap242.stp':
-        'https://raw.githubusercontent.com/usnistgov/SFA/master/test_files/nist_ctc_02_asme1_ap242.stp',
-      'nist_ctc_03_asme1_ap242.stp':
-        'https://raw.githubusercontent.com/usnistgov/SFA/master/test_files/nist_ctc_03_asme1_ap242.stp',
-      'nist_ftc_06_asme1_ap242.stp':
-        'https://raw.githubusercontent.com/usnistgov/SFA/master/test_files/nist_ftc_06_asme1_ap242.stp',
-      'nist_stc_06_asme1_ap242.stp':
-        'https://raw.githubusercontent.com/usnistgov/SFA/master/test_files/nist_stc_06_asme1_ap242.stp',
+      'NIST-PMI-STEP-Files.zip':
+        'https://www.nist.gov/system/files/documents/noindex/2024/06/19/NIST-PMI-STEP-Files.zip',
     },
     sha256Checksums: {
-      'nist_ctc_01_asme1_ap242.stp': PENDING_SHA256_PIN,
-      'nist_ctc_02_asme1_ap242.stp': PENDING_SHA256_PIN,
-      'nist_ctc_03_asme1_ap242.stp': PENDING_SHA256_PIN,
-      'nist_ftc_06_asme1_ap242.stp': PENDING_SHA256_PIN,
-      'nist_stc_06_asme1_ap242.stp': PENDING_SHA256_PIN,
+      'NIST-PMI-STEP-Files.zip':
+        '8fa78429e6d8d9b0d7681d223b6aa9ec98c3772185c55b1a0e3679b21c181911',
     },
   },
   {
@@ -216,10 +203,11 @@ export const CORPUS_MANIFEST: readonly CorpusDescriptor[] = [
     metricIds: ['X-05'],
     downloadUrls: {
       'abc_0000_step_v00.7z':
-        'https://archive.nyu.edu/bitstream/2451/43778/2/abc_0000_step_v00.7z',
+        'https://archive.nyu.edu/bitstream/2451/44309/3/abc_0000_step_v00.7z',
     },
     sha256Checksums: {
-      'abc_0000_step_v00.7z': PENDING_SHA256_PIN,
+      'abc_0000_step_v00.7z':
+        '52e6dd1b6fa38e3cd99af59b662370829129540030975919c3e256dce6ad1dbe',
     },
   },
   {
@@ -241,7 +229,8 @@ export const CORPUS_MANIFEST: readonly CorpusDescriptor[] = [
         'https://raw.githubusercontent.com/VoronDesign/Voron-2/45128487e8e8e4aa113bb2cbfdf5bf6752d242d3/CAD/VORON2.4_Assembly.step.zip',
     },
     sha256Checksums: {
-      'VORON2.4_Assembly.step.zip': PENDING_SHA256_PIN,
+      'VORON2.4_Assembly.step.zip':
+        '272afb5ce860ffb76c7d379cd42ccf9f99afd5f3ab6a8ba8abe4c85f366fbde8',
     },
   },
 ] as const;
