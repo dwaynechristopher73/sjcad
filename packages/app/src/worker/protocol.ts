@@ -59,6 +59,8 @@ import type {
   WatchStrapStyleKind,
 } from '@sjcad/leather';
 import type {
+  BatchExportFormat,
+  BatchExportManifest,
   CastingShrinkPresetId,
   ClickerDieBatchReport,
   ClickerDieReport,
@@ -887,6 +889,39 @@ export interface CamPostResultPayload {
   readonly backPlot: BackPlotVerificationReport;
 }
 
+export interface ConfigurationCsvImportRequestParams {
+  readonly csvText?: string | undefined;
+  readonly mode?: 'replace' | 'merge' | undefined;
+  readonly preset?: 'belt-family-31' | undefined;
+}
+
+export interface ConfigurationCsvExportPayload {
+  readonly filename: string;
+  readonly csvText: string;
+  readonly rowCount: number;
+}
+
+export interface BatchExportRequestParams {
+  readonly formats: readonly BatchExportFormat[];
+  readonly includeIndividualArtifacts?: boolean | undefined;
+  readonly configurationIds?: readonly string[] | undefined;
+  readonly shrinkPresetId?: CastingShrinkPresetId | undefined;
+}
+
+export interface BatchExportArtifactTransfer {
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly bytes: ArrayBuffer;
+}
+
+export interface BatchExportResultPayload {
+  readonly zipFilename: string;
+  readonly zipBytes: ArrayBuffer | null;
+  readonly manifest: BatchExportManifest;
+  readonly manifestJson: string;
+  readonly artifacts?: readonly BatchExportArtifactTransfer[] | undefined;
+}
+
 export type WorkerRequest =
   | {
       readonly id: number;
@@ -1116,6 +1151,20 @@ export type WorkerRequest =
   | {
       readonly id: number;
       readonly type: 'CLEAR_CAM_OVERLAY';
+    }
+  | {
+      readonly id: number;
+      readonly type: 'IMPORT_CONFIGURATION_CSV';
+      readonly params: ConfigurationCsvImportRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'EXPORT_CONFIGURATION_CSV';
+    }
+  | {
+      readonly id: number;
+      readonly type: 'BATCH_EXPORT_CONFIGURATIONS';
+      readonly params: BatchExportRequestParams;
     }
   | {
       readonly id: number;
@@ -1388,6 +1437,18 @@ export type WorkerSuccessResponse =
       readonly id: number;
       readonly ok: true;
       readonly type: 'CAM_OVERLAY_CLEARED';
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'CONFIGURATION_CSV_EXPORTED';
+      readonly result: ConfigurationCsvExportPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'CONFIGURATIONS_BATCH_EXPORTED';
+      readonly result: BatchExportResultPayload;
     }
   | {
       readonly id: number;

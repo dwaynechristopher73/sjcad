@@ -56,7 +56,11 @@ import { FeatureTreePanel } from './ui/feature-tree.js';
 import { PropertyManagerPanel } from './ui/property-manager.js';
 import { RibbonBar } from './ui/ribbon.js';
 import { SketchAdvancedPopover } from './ui/sketch-advanced-popover.js';
-import { StudioDrawer, type StudioDrawerRuntimeState } from './ui/studio-drawer.js';
+import {
+  deliverBatchExportResult,
+  StudioDrawer,
+  type StudioDrawerRuntimeState,
+} from './ui/studio-drawer.js';
 import type { StudioDrawerTab } from './ui/studio-state.js';
 import {
   SurfaceAnalysisPanel,
@@ -194,6 +198,7 @@ let studioState: StudioDrawerRuntimeState = {
   lastTiledExport: null,
   lastHpglExport: null,
   lastBatchReport: null,
+  lastBatchConfigExport: null,
   last3DExport: null,
   exportError: null,
 };
@@ -1649,7 +1654,11 @@ function dispatchCommand(command: DocumentCommand, closePmOnSuccess = false): vo
     command.type === 'DELETE_PARAMETER' ||
     command.type === 'SET_FEATURE_PARAMETER_BINDING' ||
     command.type === 'CLEAR_FEATURE_PARAMETER_BINDING' ||
-    command.type === 'REORDER_FEATURE'
+    command.type === 'REORDER_FEATURE' ||
+    command.type === 'SET_ACTIVE_CONFIGURATION' ||
+    command.type === 'UPSERT_CONFIGURATION' ||
+    command.type === 'DELETE_CONFIGURATION' ||
+    command.type === 'IMPORT_CONFIGURATION_TABLE'
   ) {
     studioState = { ...studioState, paramsAlert: null };
   }
@@ -2132,6 +2141,77 @@ const studioDrawer = new StudioDrawer({
       featureId,
       targetIndex,
     });
+  },
+  onSetActiveConfiguration: (configurationId) => {
+    dispatchCommand({ type: 'SET_ACTIVE_CONFIGURATION', configurationId });
+  },
+  onUpsertConfiguration: (row) => {
+    dispatchCommand({ type: 'UPSERT_CONFIGURATION', row });
+  },
+  onDeleteConfiguration: (configurationId) => {
+    dispatchCommand({ type: 'DELETE_CONFIGURATION', configurationId });
+  },
+  onImportConfigurationCsv: (csvText) => {
+    studioState = { ...studioState, paramsAlert: null };
+    void runWorkerEvaluation(() => workerClient.importConfigurationCsv({ csvText, mode: 'replace' }));
+  },
+  onExportConfigurationCsv: () => {
+    if (studioState.busy) return;
+    setStudioState((prev) => ({ ...prev, busy: true, paramsAlert: null }));
+    void workerClient
+      .exportConfigurationCsv()
+      .then((res) => {
+        exportArtifact(res.filename, res.csvText, 'text/csv;charset=utf-8');
+        setStudioState((prev) => ({ ...prev, busy: false }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setStudioState((prev) => ({
+          ...prev,
+          busy: false,
+          paramsAlert: { code: 'INVALID_CONFIGURATION_CSV', message },
+        }));
+      });
+  },
+  onLoadBeltFamilyPreset: () => {
+    studioState = { ...studioState, paramsAlert: null };
+    void runWorkerEvaluation(() =>
+      workerClient.importConfigurationCsv({ preset: 'belt-family-31' }),
+    );
+  },
+  onBatchExportConfigurations: (format) => {
+    if (studioState.busy) return;
+    const includeIndividualArtifacts = fileIo.getShopOutputFolderName() !== null;
+    setStudioState((prev) => ({ ...prev, busy: true, exportError: null }));
+    void workerClient
+      .batchExportConfigurations({
+        formats: [format],
+        includeIndividualArtifacts,
+      })
+      .then(async (result) => {
+        const delivery = await deliverBatchExportResult(fileIo, result);
+        setStudioState((prev) => ({
+          ...prev,
+          busy: false,
+          exportError: null,
+          lastBatchConfigExport: {
+            state: 'valid',
+            message: delivery.summary,
+            deliveryMode: delivery.mode,
+            filename: result.zipFilename,
+            artifactCount: result.manifest.artifactCount,
+          },
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setStudioState((prev) => ({
+          ...prev,
+          busy: false,
+          exportError: message,
+          lastBatchConfigExport: { state: 'error', message },
+        }));
+      });
   },
   onRunUnrollSquish: (params) => {
     if (studioState.busy) return;

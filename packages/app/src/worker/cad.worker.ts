@@ -16,13 +16,18 @@ import {
   DocumentMigrationError,
   DocumentSession,
   evaluateParameterTable,
+  exportConfigurationsToCsv,
   extractHoleDroMetadata,
   extractSketchProfiles,
+  generateBeltSizeFamilyConfigurations,
+  getActiveConfigurationRow,
   getPrecisionProfile,
   getValidFeatureReorderRange,
   interpolateNurbsCurve3D,
   offsetSurface,
   ParameterError,
+  parseConfigurationsFromCsv,
+  resolveEffectiveParameters,
   serializeDocument,
   SHEET_METAL_MATERIAL_PRESETS,
   TimelineReorderError,
@@ -106,8 +111,10 @@ import {
   DEFAULT_HPGL_TOOL_SLOTS,
   DEFAULT_KERF_PRESETS,
   DEFAULT_LASER_BED_MM,
+  encodeUtf8,
   exportAssemblyToXcafStep,
   exportClickerDie,
+  exportConfigurationsBatch,
   exportStl,
   exportThreeMf,
   exportToDxf,
@@ -200,6 +207,9 @@ import type {
   AssemblyScenePayload,
   AssemblyStepExportPayload,
   AssemblyTreeNodePayload,
+  BatchExportArtifactTransfer,
+  BatchExportRequestParams,
+  BatchExportResultPayload,
   CamGenerateRequestParams,
   CamGenerateResultPayload,
   CamGeometrySource,
@@ -211,6 +221,8 @@ import type {
   CamToolpathOverlayPayload,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
+  ConfigurationCsvExportPayload,
+  ConfigurationCsvImportRequestParams,
   HlrPackageExportFormat,
   HlrPackageExportPayload,
   HlrPreviewPayload,
@@ -566,11 +578,14 @@ function buildWorkerEvaluatedParameters(evaluation: DocumentEvaluation): {
   readonly rows: readonly WorkerEvaluatedParameterRow[];
   readonly tableError: string | null;
 } {
-  const specs = evaluation.state.parameters ?? [];
-  if (specs.length === 0) {
+  const baseSpecs = evaluation.state.parameters ?? [];
+  if (baseSpecs.length === 0) {
     return { rows: [], tableError: null };
   }
+  const activeRow = getActiveConfigurationRow(evaluation.state.configurations);
+  let specs = baseSpecs;
   try {
+    specs = resolveEffectiveParameters(baseSpecs, activeRow);
     const table = evaluateParameterTable(specs);
     const rows: WorkerEvaluatedParameterRow[] = specs.map((spec) => {
       const evaluated = table.values[spec.name];
@@ -5516,6 +5531,153 @@ function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResul
   };
 }
 
+function handleImportConfigurationCsv(
+  params: ConfigurationCsvImportRequestParams,
+): DocumentEvaluation {
+  const activeSession = requireSession();
+  if (params.preset === 'belt-family-31') {
+    const existing = new Set((activeSession.evaluate().state.parameters ?? []).map((p) => p.name));
+    const defaults: readonly (readonly [string, string])[] = [
+      ['waistSize', '36 in'],
+      ['beltWidth', '38.1 mm'],
+      ['buckleFold', '50.8 mm'],
+      ['tipLength', '139.7 mm'],
+    ];
+    for (const [name, expression] of defaults) {
+      if (!existing.has(name)) {
+        activeSession.execute({
+          type: 'SET_PARAMETER',
+          parameter: { name, expression, unit: 'mm' },
+        });
+      }
+    }
+    const beltTable = generateBeltSizeFamilyConfigurations({
+      systems: ['US', 'EU'],
+      waistSizeParameterName: 'waistSize',
+      beltWidthParameterName: 'beltWidth',
+      beltWidthMm: 38.1,
+      buckleFoldParameterName: 'buckleFold',
+      tipLengthParameterName: 'tipLength',
+      styleLabel: 'Heavy',
+    });
+    return activeSession.execute({
+      type: 'IMPORT_CONFIGURATION_TABLE',
+      mode: 'replace',
+      activeConfigurationId: beltTable.activeConfigurationId,
+      rows: beltTable.rows,
+    });
+  }
+  const rows = parseConfigurationsFromCsv(
+    params.csvText ?? '',
+    activeSession.evaluate().state.parameters,
+  );
+  return activeSession.execute({
+    type: 'IMPORT_CONFIGURATION_TABLE',
+    mode: params.mode ?? 'replace',
+    rows,
+  });
+}
+
+function handleExportConfigurationCsv(): ConfigurationCsvExportPayload {
+  const state = requireSession().evaluate().state;
+  const baseName = (state.name || 'Part1').replace(/[^a-zA-Z0-9._-]+/g, '-') || 'Part1';
+  const csvText = exportConfigurationsToCsv(state.configurations, state.parameters);
+  return {
+    filename: `${baseName}-configurations.csv`,
+    csvText,
+    rowCount: state.configurations?.rows.length ?? 0,
+  };
+}
+
+function handleBatchExportConfigurations(params: BatchExportRequestParams): {
+  readonly payload: BatchExportResultPayload;
+  readonly transferables: Transferable[];
+} {
+  const activeSession = requireSession();
+  const activeKernel = requireKernel();
+  const shrink: ShrinkScaleConfig | undefined =
+    params.shrinkPresetId !== undefined && params.shrinkPresetId !== 'none'
+      ? { presetId: params.shrinkPresetId }
+      : undefined;
+  const wantFiles = params.includeIndividualArtifacts === true;
+  const batch = exportConfigurationsBatch({
+    session: activeSession,
+    kernel: activeKernel,
+    formats: params.formats,
+    ...(params.configurationIds !== undefined ? { configurationIds: params.configurationIds } : {}),
+    ...(shrink !== undefined ? { shrink } : {}),
+    packZip: !wantFiles,
+    render2dForConfiguration: ({ configuration, resolvedParameters }) => {
+      const waistMm = resolvedParameters['waistSize'];
+      if (waistMm !== undefined && Number.isFinite(waistMm) && waistMm > 0) {
+        const isUs = configuration.id.startsWith('us-');
+        const sizeSystem = isUs ? ('US' as const) : ('EU' as const);
+        const sizeValue = isUs ? Math.round(waistMm / 25.4) : Math.round(waistMm / 10);
+        const belt = buildBeltPattern({
+          id: configuration.id,
+          name: configuration.name,
+          sizeSystem,
+          sizeValue,
+          widthMm: resolvedParameters['beltWidth'] ?? cachedLastBeltSpec.widthMm,
+          stylePreset: cachedLastBeltSpec.stylePreset,
+          ...(resolvedParameters['buckleFold'] !== undefined
+            ? { buckleFoldAllowanceMm: resolvedParameters['buckleFold'] }
+            : {}),
+          ...(resolvedParameters['tipLength'] !== undefined
+            ? { tipLengthMm: resolvedParameters['tipLength'] }
+            : {}),
+        });
+        return [
+          leatherPatternToExport2DDocument([belt.primaryPattern], {
+            name: belt.primaryPattern.name,
+            precisionProfile: 'leather',
+          }),
+        ];
+      }
+      return [getOrCreateActive2DDocument().doc];
+    },
+  });
+
+  const transferables: Transferable[] = [];
+  let zipBytes: ArrayBuffer | null = null;
+  if (batch.zipBytes !== null) {
+    const copied = new Uint8Array(batch.zipBytes);
+    zipBytes = copied.buffer;
+    transferables.push(zipBytes);
+  }
+
+  let artifacts: BatchExportArtifactTransfer[] | undefined;
+  if (wantFiles) {
+    artifacts = [];
+    for (const art of batch.artifacts) {
+      const bytes =
+        typeof art.data === 'string' ? encodeUtf8(art.data) : new Uint8Array(art.data);
+      const buf = bytes.buffer as ArrayBuffer;
+      transferables.push(buf);
+      artifacts.push({ filename: art.filename, mimeType: art.mimeType, bytes: buf });
+    }
+    const manifestBytes = encodeUtf8(batch.manifestJson);
+    const manifestBuf = manifestBytes.buffer as ArrayBuffer;
+    transferables.push(manifestBuf);
+    artifacts.push({
+      filename: 'batch-manifest.json',
+      mimeType: 'application/json;charset=utf-8',
+      bytes: manifestBuf,
+    });
+  }
+
+  return {
+    payload: {
+      zipFilename: batch.zipFilename,
+      zipBytes,
+      manifest: batch.manifest,
+      manifestJson: batch.manifestJson,
+      ...(artifacts !== undefined ? { artifacts } : {}),
+    },
+    transferables,
+  };
+}
+
 function disposeAllActivePreviews(): void {
   disposeActiveAssembly();
   disposeActiveSheetMetal();
@@ -5651,6 +5813,11 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
     disposeActiveCam();
     postWorkerResponse({ id: r.id, ok: true, type: 'CAM_OVERLAY_CLEARED' });
   },
+  IMPORT_CONFIGURATION_CSV: (r) => postEvaluated(r.id, handleImportConfigurationCsv(r.params)),
+  EXPORT_CONFIGURATION_CSV: (r) =>
+    respondTransferable(r.id, 'CONFIGURATION_CSV_EXPORTED', handleExportConfigurationCsv()),
+  BATCH_EXPORT_CONFIGURATIONS: (r) =>
+    respondPayloadResult(r.id, 'CONFIGURATIONS_BATCH_EXPORTED', handleBatchExportConfigurations(r.params)),
   DISPOSE: (r) => {
     disposeAllActivePreviews();
     if (session !== null) {

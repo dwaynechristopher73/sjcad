@@ -1,4 +1,5 @@
 import type {
+  DocumentConfigurationRow,
   FeatureId,
   ParameterUnit,
 } from '@sjcad/kernel';
@@ -12,12 +13,14 @@ import type {
   WatchStrapStyleKind,
 } from '@sjcad/leather';
 import type {
+  BatchExportFormat,
   CastingShrinkPresetId,
   DxfVersion,
   LaserPalettePreset,
   ResinPrinterPresetId,
 } from '@sjcad/interchange';
 import type {
+  BatchExportResultPayload,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
   HpglKnifeMode,
@@ -40,12 +43,15 @@ import type { StrainHeatmapChannel } from '../viewport/strain-heatmap.js';
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createButtonRow,
   createDrawerHeader,
   createLabeledRow,
   createNumberField,
   createPanelSection,
   createSelectField,
   createStatusBanner,
+  formatByteCount,
+  populateSelectOptions,
 } from './panel-helpers.js';
 import {
   computeReciprocalShrinkFactor,
@@ -67,6 +73,82 @@ import {
   type StudioDrawerTab,
 } from './studio-state.js';
 
+export interface StudioBatchConfigStatus {
+  readonly state: 'valid' | 'error';
+  readonly message: string;
+  readonly deliveryMode?: 'shop-folder' | 'zip' | undefined;
+  readonly filename?: string | undefined;
+  readonly artifactCount?: number | undefined;
+}
+
+export interface BatchExportDeliveryFileIo {
+  getShopOutputFolderName(): string | null;
+  writeExportArtifact(
+    filename: string,
+    payload: string | Uint8Array,
+    mimeType: string,
+  ): Promise<{ readonly method: string; readonly filename: string }>;
+}
+
+/** Parse semicolon/comma-separated `param=expr` configuration overrides (pure, Node-testable). */
+export function parseConfigurationOverridesInput(
+  raw: string,
+): { readonly ok: true; readonly overrides: Record<string, string> } | { readonly ok: false; readonly error: string } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return { ok: true, overrides: {} };
+  const overrides: Record<string, string> = {};
+  for (const part of trimmed.split(/[;,]/)) {
+    const item = part.trim();
+    if (item.length === 0) continue;
+    const eqIdx = item.indexOf('=');
+    if (eqIdx <= 0 || eqIdx === item.length - 1) {
+      return {
+        ok: false,
+        error: `Invalid override "${item}". Use "paramName=expression" separated by ";".`,
+      };
+    }
+    const key = item.slice(0, eqIdx).trim();
+    const expr = item.slice(eqIdx + 1).trim();
+    if (key.length === 0 || expr.length === 0) {
+      return { ok: false, error: `Invalid override "${item}".` };
+    }
+    overrides[key] = expr;
+  }
+  return { ok: true, overrides };
+}
+
+/** Route batch export payload through FSA Shop Output Folder (sequential writes) or deterministic ZIP download. */
+export async function deliverBatchExportResult(
+  fileIo: BatchExportDeliveryFileIo,
+  result: BatchExportResultPayload,
+): Promise<{ readonly mode: 'shop-folder' | 'zip'; readonly summary: string; readonly writtenCount: number }> {
+  const folderName = fileIo.getShopOutputFolderName();
+  if (folderName !== null && result.artifacts !== undefined && result.artifacts.length > 0) {
+    let writtenCount = 0;
+    for (const art of result.artifacts) {
+      const flatName = art.filename.replaceAll('/', '-');
+      await fileIo.writeExportArtifact(flatName, new Uint8Array(art.bytes), art.mimeType);
+      writtenCount += 1;
+    }
+    return {
+      mode: 'shop-folder',
+      writtenCount,
+      summary: `Batch PASS (${String(result.manifest.configurationCount)} configs, ${String(writtenCount)} files -> Shop Folder "${folderName}")`,
+    };
+  }
+
+  if (result.zipBytes === null) {
+    throw new Error('Batch export did not return a ZIP archive payload.');
+  }
+  const zipArr = new Uint8Array(result.zipBytes);
+  await fileIo.writeExportArtifact(result.zipFilename, zipArr, 'application/zip');
+  return {
+    mode: 'zip',
+    writtenCount: 1,
+    summary: `Batch PASS: ${result.zipFilename} (${String(result.manifest.configurationCount)} configs, ${String(result.manifest.artifactCount)} files, ${formatByteCount(zipArr.byteLength)})`,
+  };
+}
+
 export interface StudioDrawerCallbacks {
   readonly onClose: () => void;
   readonly onSelectTab: (tab: StudioDrawerTab) => void;
@@ -75,6 +157,13 @@ export interface StudioDrawerCallbacks {
   readonly onSetBinding: (featureId: FeatureId, targetPath: string, expression: string) => void;
   readonly onClearBinding: (featureId: FeatureId, targetPath: string) => void;
   readonly onReorderFeature: (featureId: FeatureId, targetIndex: number) => void;
+  readonly onSetActiveConfiguration?: (configurationId: string | null) => void;
+  readonly onUpsertConfiguration?: (row: DocumentConfigurationRow) => void;
+  readonly onDeleteConfiguration?: (configurationId: string) => void;
+  readonly onImportConfigurationCsv?: (csvText: string) => void;
+  readonly onExportConfigurationCsv?: () => void;
+  readonly onLoadBeltFamilyPreset?: () => void;
+  readonly onBatchExportConfigurations?: (format: BatchExportFormat) => void;
   readonly onRunUnrollSquish: (params: UnrollSquishRequestParams) => void;
   readonly onChangeHeatmapChannel: (channel: StrainHeatmapChannel) => void;
   readonly onClearHeatmap: () => void;
@@ -108,6 +197,7 @@ export interface StudioDrawerRuntimeState {
   readonly lastTiledExport: Tier1Export2DResultPayload | null;
   readonly lastHpglExport?: Tier1Export2DResultPayload | null | undefined;
   readonly lastBatchReport?: ClickerDieBatchResultPayload | null | undefined;
+  readonly lastBatchConfigExport?: StudioBatchConfigStatus | null | undefined;
   readonly last3DExport: Tier1Export3DResultPayload | null;
   readonly exportError: string | null;
 }
@@ -171,6 +261,15 @@ export class StudioDrawer {
   readonly #reorderLaterBtn: HTMLButtonElement;
   readonly #reorderTargetInput: HTMLInputElement;
   readonly #reorderMoveToBtn: HTMLButtonElement;
+  readonly #configActiveSelect: HTMLSelectElement;
+  readonly #configIdInput: HTMLInputElement;
+  readonly #configOverridesInput: HTMLInputElement;
+  readonly #configSaveBtn: HTMLButtonElement;
+  readonly #configImportCsvBtn: HTMLButtonElement;
+  readonly #configCsvFileInput: HTMLInputElement;
+  readonly #configExportCsvBtn: HTMLButtonElement;
+  readonly #configBeltPresetBtn: HTMLButtonElement;
+  readonly #configTableBody: HTMLTableSectionElement;
 
   // Tab 2: Unroll / Squish
   readonly #unrollSurfaceSelect: HTMLSelectElement;
@@ -253,6 +352,9 @@ export class StudioDrawer {
   readonly #tier1BatchValidateBtn: HTMLButtonElement;
   readonly #tier1BatchStatus: HTMLDivElement;
   readonly #tier1BatchPresses: HTMLDivElement;
+  readonly #batchExportFormatSelect: HTMLSelectElement;
+  readonly #batchExportRunBtn: HTMLButtonElement;
+  readonly #batchExportStatus: HTMLDivElement;
 
   #lastFeatureOptionKey = '';
   #lastBindingFieldKey = '';
@@ -423,6 +525,103 @@ export class StudioDrawer {
       attrs: { type: 'button' },
     });
 
+    this.#configActiveSelect = createSelectField({
+      testId: 'config-active-select',
+      ariaLabel: 'Active configuration',
+      items: [{ value: '', label: 'Base Document (No Overrides)' }],
+      onChange: (val) => callbacks.onSetActiveConfiguration?.(val.length > 0 ? val : null),
+    });
+    this.#configIdInput = createEl('input', {
+      className: 'studio-input studio-input-narrow',
+      testId: 'config-id-input',
+      attrs: { type: 'text', placeholder: 'ID (e.g. us-36)', 'aria-label': 'Configuration ID' },
+    });
+    this.#configOverridesInput = createEl('input', {
+      className: 'studio-input studio-input-grow',
+      testId: 'config-overrides-input',
+      attrs: {
+        type: 'text',
+        placeholder: 'Overrides (e.g. W=40 mm; H=50 mm)',
+        'aria-label': 'Configuration parameter overrides',
+      },
+    });
+    this.#configSaveBtn = createActionButton(
+      'Save',
+      'config-save-btn',
+      () => {
+        const id = this.#configIdInput.value.trim();
+        if (id.length === 0) {
+          this.#showLocalParamError('INVALID_NAME', 'Enter a configuration ID (e.g. us-36).');
+          return;
+        }
+        const parsed = parseConfigurationOverridesInput(this.#configOverridesInput.value);
+        if (!parsed.ok) {
+          this.#showLocalParamError('INVALID_SYNTAX', parsed.error);
+          return;
+        }
+        callbacks.onUpsertConfiguration?.({
+          id,
+          name: id,
+          parameterOverrides: parsed.overrides,
+        });
+      },
+      'studio-btn studio-btn-accent',
+    );
+    this.#configCsvFileInput = createEl('input', {
+      testId: 'config-csv-file-input',
+      attrs: { type: 'file', accept: '.csv,text/csv', hidden: 'true' },
+    });
+    this.#configCsvFileInput.addEventListener('change', () => {
+      const file = this.#configCsvFileInput.files?.[0];
+      this.#configCsvFileInput.value = '';
+      if (file === undefined) return;
+      void file.text().then((txt) => callbacks.onImportConfigurationCsv?.(txt));
+    });
+    this.#configImportCsvBtn = createActionButton('Import CSV', 'config-import-csv-btn', () => {
+      this.#configCsvFileInput.click();
+    });
+    this.#configExportCsvBtn = createActionButton('Export CSV', 'config-export-csv-btn', () => {
+      callbacks.onExportConfigurationCsv?.();
+    });
+    this.#configBeltPresetBtn = createActionButton(
+      'Belt Family (31)',
+      'config-belt-preset-btn',
+      () => callbacks.onLoadBeltFamilyPreset?.(),
+      'studio-btn studio-btn-accent',
+      'Load 31-size US (26–60 in) + EU (70–130 cm) belt design table',
+    );
+    this.#configTableBody = createEl('tbody');
+    const configTable = createEl(
+      'div',
+      { className: 'studio-config-table-wrap' },
+      createEl(
+        'table',
+        { className: 'studio-table', testId: 'config-table' },
+        createEl(
+          'thead',
+          {},
+          createEl('tr', {}, ...['ID', 'Overrides', ''].map((t) => createEl('th', { text: t }))),
+        ),
+        this.#configTableBody,
+      ),
+    );
+
+    const configSection = createEl(
+      'details',
+      { className: 'studio-section', testId: 'config-section', attrs: { open: 'true' } },
+      createEl('summary', { className: 'studio-section-title', text: 'CONFIGURATIONS & DESIGN TABLE' }),
+      createLabeledRow('Active', this.#configActiveSelect),
+      createButtonRow('studio-row', this.#configIdInput, this.#configOverridesInput, this.#configSaveBtn),
+      createButtonRow(
+        'studio-row',
+        this.#configImportCsvBtn,
+        this.#configExportCsvBtn,
+        this.#configBeltPresetBtn,
+        this.#configCsvFileInput,
+      ),
+      configTable,
+    );
+
     const paramsPane = createEl(
       'div',
       { className: 'studio-pane', testId: 'studio-pane-params' },
@@ -438,6 +637,7 @@ export class StudioDrawer {
         createEl('div', { className: 'studio-row' }, this.#bindingExprInput, this.#bindingApplyBtn),
         this.#bindingListEl,
       ),
+      configSection,
       createPanelSection(
         'TIMELINE REORDER (DEPENDENCY-SAFE)',
         createEl('div', { className: 'studio-row' }, this.#reorderFeatureSelect),
@@ -1182,11 +1382,45 @@ export class StudioDrawer {
       }
     });
 
+    this.#batchExportFormatSelect = createSelectField<BatchExportFormat>({
+      testId: 'batch-export-format-select',
+      ariaLabel: 'Batch export format',
+      items: [
+        { value: 'svg-tiled-belt', label: 'Tiled Laser SVG (OR-10)' },
+        { value: 'svg-laser', label: 'Laser SVG (1:1)' },
+        { value: 'dxf-ac1015', label: 'Production DXF (AC1015)' },
+        { value: 'dxf-clicker-die', label: 'Clicker-Die DXF (0 Kerf)' },
+        { value: 'hpgl', label: 'HPGL / PLT Plotter' },
+        { value: 'step-ap242', label: 'STEP AP242 (3D B-Rep)' },
+        { value: 'stl-binary', label: 'Binary STL (3D)' },
+        { value: '3mf', label: '3MF (3D)' },
+      ],
+    });
+    this.#batchExportRunBtn = createActionButton(
+      'Batch Export',
+      'batch-export-run-btn',
+      () =>
+        callbacks.onBatchExportConfigurations?.(
+          this.#batchExportFormatSelect.value as BatchExportFormat,
+        ),
+      'studio-btn studio-btn-accent',
+    );
+    this.#batchExportStatus = createStatusBanner('batch-export-status', {
+      className: 'studio-status-line',
+      text: 'Export all configurations to Shop Folder or deterministic .zip.',
+      hidden: false,
+    });
+
     const exportPane = createEl(
       'div',
       { className: 'studio-pane', testId: 'studio-pane-export2d' },
       this.#tier1SourceLabel,
       this.#tier1ErrorEl,
+      createPanelSection(
+        'BATCH EXPORT CONFIGURATIONS',
+        createButtonRow('studio-row', this.#batchExportFormatSelect, this.#batchExportRunBtn),
+        this.#batchExportStatus,
+      ),
       createEl(
         'section',
         { className: 'studio-section' },
@@ -1571,6 +1805,70 @@ export class StudioDrawer {
     }
     this.#renderReorderSection(wb);
 
+    // Configurations & Design Table
+    const configTable = wb.evaluation?.state.configurations;
+    const configRows = configTable?.rows ?? [];
+    const activeConfigId = configTable?.activeConfigurationId ?? '';
+    populateSelectOptions(
+      this.#configActiveSelect,
+      [
+        { value: '', label: 'Base Document (No Overrides)' },
+        ...configRows.map((r) => ({ value: r.id, label: `${r.id} — ${r.name}` })),
+      ],
+      activeConfigId ?? '',
+    );
+    this.#configActiveSelect.disabled = disableActions || configRows.length === 0;
+    this.#configSaveBtn.disabled = disableActions;
+    this.#configImportCsvBtn.disabled = disableActions;
+    this.#configExportCsvBtn.disabled = disableActions || configRows.length === 0;
+    this.#configBeltPresetBtn.disabled = disableActions;
+
+    this.#configTableBody.replaceChildren();
+    if (configRows.length === 0) {
+      this.#configTableBody.append(
+        createEl(
+          'tr',
+          {},
+          createEl('td', {
+            className: 'studio-table-empty',
+            text: 'No configurations yet. Add a row or click Belt Family (31).',
+            attrs: { colspan: '3' },
+          }),
+        ),
+      );
+    } else {
+      for (const row of configRows) {
+        const isActive = row.id === activeConfigId;
+        const overrideTxt =
+          Object.entries(row.parameterOverrides)
+            .map(([k, v]) => `${k}=${v}`)
+            .join('; ') || '—';
+        const delBtn = createActionButton(
+          '×',
+          `config-delete-${row.id}`,
+          () => this.#callbacks.onDeleteConfiguration?.(row.id),
+          'studio-mini-btn studio-mini-btn-danger',
+          `Delete configuration ${row.id}`,
+        );
+        delBtn.disabled = disableActions;
+        this.#configTableBody.append(
+          createEl(
+            'tr',
+            {
+              testId: `config-row-${row.id}`,
+              dataset: { active: String(isActive) },
+            },
+            createEl('td', {
+              className: 'studio-mono',
+              text: isActive ? `● ${row.id}` : row.id,
+            }),
+            createEl('td', { className: 'studio-mono', text: overrideTxt }),
+            createEl('td', {}, delBtn),
+          ),
+        );
+      }
+    }
+
     // 2. Unroll / Squish Pane
     this.#unrollRunBtn.disabled = disableActions;
     this.#unrollClearBtn.disabled = disableActions || studio.unrollResult === null;
@@ -1671,6 +1969,15 @@ export class StudioDrawer {
     this.#tier1ExportSetupJsonBtn.disabled = disableActions;
     this.#tier1ExportHpglBtn.disabled = disableActions;
     this.#tier1BatchValidateBtn.disabled = disableActions;
+    this.#batchExportRunBtn.disabled = disableActions || configRows.length === 0;
+    if (studio.lastBatchConfigExport !== undefined && studio.lastBatchConfigExport !== null) {
+      const bc = studio.lastBatchConfigExport;
+      this.#batchExportStatus.textContent = bc.message;
+      this.#batchExportStatus.dataset['state'] = bc.state;
+      if (bc.deliveryMode !== undefined) {
+        this.#batchExportStatus.dataset['deliveryMode'] = bc.deliveryMode;
+      }
+    }
 
     if (studio.lastSvgExport !== null) {
       const s = studio.lastSvgExport;

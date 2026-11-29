@@ -171,6 +171,12 @@ function describeRequestType(req: WorkerRequest): string {
       return `POST_PROCESS_CAM_PROGRAM:${req.params.dialect}`;
     case 'CLEAR_CAM_OVERLAY':
       return 'CLEAR_CAM_OVERLAY';
+    case 'IMPORT_CONFIGURATION_CSV':
+      return `IMPORT_CONFIGURATION_CSV:${req.params.preset ?? req.params.mode ?? 'replace'}`;
+    case 'EXPORT_CONFIGURATION_CSV':
+      return 'EXPORT_CONFIGURATION_CSV';
+    case 'BATCH_EXPORT_CONFIGURATIONS':
+      return `BATCH_EXPORT_CONFIGURATIONS:${req.params.formats.join(',')}`;
     case 'DISPOSE':
       return 'DISPOSE';
   }
@@ -256,6 +262,10 @@ function describeSuccessResponse(res: WorkerSuccessResponse): string {
       return `CAM_POST_PROCESSED:${res.result.dialect}`;
     case 'CAM_OVERLAY_CLEARED':
       return 'CAM_OVERLAY_CLEARED';
+    case 'CONFIGURATION_CSV_EXPORTED':
+      return `CONFIGURATION_CSV_EXPORTED:${res.result.filename}`;
+    case 'CONFIGURATIONS_BATCH_EXPORTED':
+      return `CONFIGURATIONS_BATCH_EXPORTED:${res.result.zipFilename}`;
     case 'DISPOSED':
       return 'DISPOSED';
   }
