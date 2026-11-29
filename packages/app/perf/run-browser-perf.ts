@@ -1,6 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,9 +8,10 @@ import {
   chromium,
   type Browser,
   type BrowserContext,
-  type Download,
   type Page,
 } from '@playwright/test';
+import type { CrossOsDeterminismArtifact } from '../../kernel/src/bench/cross-os-determinism.ts';
+import { measureE02DeterminismOnPage, runStandaloneE02Emitter } from './emit-e02-determinism.ts';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(THIS_DIR, '..');
@@ -20,7 +20,6 @@ const APP_PORT = 4173;
 const PERF_PORT = 4174;
 const APP_URL = `http://127.0.0.1:${String(APP_PORT)}`;
 const PERF_URL = `http://127.0.0.1:${String(PERF_PORT)}`;
-const E02_FIXTURE_ID = 'default-box-20x30x40-machining-v1';
 const SOFTWARE_GPU_RE = /swiftshader|llvmpipe|software|mesa offscreen|lavapipe/i;
 
 // Allow native Node TS execution to resolve `.js` relative specifiers inside `packages/kernel/src/**`.
@@ -51,7 +50,6 @@ if (typeof registerHooks === 'function' && !globalRegistry[TS_HOOK_KEY]) {
 }
 
 type HostClass = 'desktop' | 'ci';
-type DeterminismPlatform = 'linux' | 'darwin' | 'win32';
 
 interface CliOptions {
   readonly json: boolean;
@@ -60,6 +58,7 @@ interface CliOptions {
   readonly noWrite: boolean;
   readonly skipGpu: boolean;
   readonly skipE02: boolean;
+  readonly onlyE02: boolean;
 }
 
 interface MetricResultOutput {
@@ -74,20 +73,6 @@ interface MetricResultOutput {
 interface SkippedMetricOutput {
   readonly id: string;
   readonly reason: string;
-}
-
-interface CrossOsDeterminismArtifact {
-  readonly schemaVersion: '1.0.0';
-  readonly platform: DeterminismPlatform;
-  readonly os: string;
-  readonly browser: string;
-  readonly nodeVersion: string;
-  readonly commit: string;
-  readonly fixtureId: string;
-  readonly stepAp214Sha256: string;
-  readonly stepAp242Sha256: string;
-  readonly chromiumRunsIdentical: boolean;
-  readonly matchesNodeKernel: boolean;
 }
 
 interface BrowserPerfPayload {
@@ -109,6 +94,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
   let noWrite = false;
   let skipGpu = false;
   let skipE02 = false;
+  let onlyE02 = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] ?? '';
@@ -120,6 +106,8 @@ function parseArgs(argv: readonly string[]): CliOptions {
       skipGpu = true;
     } else if (arg === '--skip-e02') {
       skipE02 = true;
+    } else if (arg === '--only-e02') {
+      onlyE02 = true;
     } else if (arg.startsWith('--out=')) {
       outPath = arg.slice('--out='.length).trim() || null;
     } else if (arg === '--out' && i + 1 < argv.length) {
@@ -134,13 +122,13 @@ function parseArgs(argv: readonly string[]): CliOptions {
       }
     } else if (arg === '--help' || arg === '-h') {
       process.stdout.write(
-        'Usage: node packages/app/perf/run-browser-perf.ts [--json] [--out=<path>] [--host-class=desktop|ci] [--no-write] [--skip-gpu] [--skip-e02]\n',
+        'Usage: node packages/app/perf/run-browser-perf.ts [--json] [--out=<path>] [--host-class=desktop|ci] [--no-write] [--skip-gpu] [--skip-e02] [--only-e02]\n',
       );
       process.exit(0);
     }
   }
 
-  return { json, outPath, hostClass, noWrite, skipGpu, skipE02 };
+  return { json, outPath, hostClass, noWrite, skipGpu, skipE02, onlyE02 };
 }
 
 function logInfo(message: string, jsonMode: boolean): void {
@@ -193,22 +181,6 @@ function round3(value: number): number {
 
 function round2(value: number): number {
   return Number(value.toFixed(2));
-}
-
-function sha256Hex(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex');
-}
-
-function getShortCommitSha(): string {
-  try {
-    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-  } catch {
-    return 'unknown';
-  }
 }
 
 function hasDesktopDisplay(): boolean {
@@ -1136,126 +1108,38 @@ async function measureP17LongTasks(
   };
 }
 
-async function readDownloadText(download: Download): Promise<string> {
-  const filePath = await download.path();
-  if (filePath === null) {
-    throw new Error(`Download "${download.suggestedFilename()}" did not produce a file path`);
-  }
-  return readFileSync(filePath, 'utf8');
-}
-
 async function measureE02Determinism(
   page: Page,
   browserName: string,
   noWrite: boolean,
   jsonMode: boolean,
 ): Promise<CrossOsDeterminismArtifact> {
-  await page.goto(`${APP_URL}/`, { waitUntil: 'load' });
-  await waitForAppReady(page);
-  await page.getByTestId('ribbon-tab-export').click();
-
-  const exportThree = async (schema: 'AP214' | 'AP242'): Promise<readonly string[]> => {
-    await page.getByTestId('export-schema-select').selectOption(schema);
-    const hashes: string[] = [];
-    for (let i = 0; i < 3; i += 1) {
-      const dlPromise = page.waitForEvent('download');
-      await page.getByTestId('export-step-btn').click();
-      const dl = await dlPromise;
-      await page
-        .locator('[data-testid="step-status"][data-step-valid="true"]')
-        .waitFor({ state: 'visible', timeout: 15_000 });
-      const text = await readDownloadText(dl);
-      if (!text.trimStart().startsWith('ISO-10303-21;')) {
-        throw new Error(`E-02 Chromium ${schema} run ${String(i)} returned invalid STEP`);
-      }
-      hashes.push(sha256Hex(text));
-    }
-    return hashes;
-  };
-
-  const browserAp214Hashes = await exportThree('AP214');
-  const browserAp242Hashes = await exportThree('AP242');
-
-  const chromiumRunsIdentical =
-    browserAp214Hashes.every((h) => h === browserAp214Hashes[0]) &&
-    browserAp242Hashes.every((h) => h === browserAp242Hashes[0]);
-
-  // Compare against headless Node @sjcad/kernel exportStep on the exact same fixture
-  const { createOcctWasmKernel, DocumentSession } = await loadKernelModule();
-  const kernel = await createOcctWasmKernel();
-  let nodeAp214Sha256 = '';
-  let nodeAp242Sha256 = '';
-  let nodeLeaks = 0;
-  try {
-    const session = new DocumentSession(
-      kernel,
-      [
-        {
-          kind: 'box',
-          name: 'Box 1',
-          params: { width: 20, depth: 30, height: 40, origin: [0, 0, 0] },
-        },
-      ],
-      { documentName: 'Part1', precisionProfile: 'machining' },
-    );
-    try {
-      session.evaluate();
-      nodeAp214Sha256 = sha256Hex(session.exportStep({ schema: 'AP214' }));
-      nodeAp242Sha256 = sha256Hex(session.exportStep({ schema: 'AP242' }));
-    } finally {
-      session.dispose(false);
-    }
-  } finally {
-    nodeLeaks = kernel.getActiveShapeCount() + kernel.getWasmShapeCount();
-    kernel.dispose();
-  }
-  if (nodeLeaks !== 0) {
-    throw new Error(`E-02 Node kernel reference leaked ${String(nodeLeaks)} shape handles`);
-  }
-
-  const matchesNodeKernel =
-    browserAp214Hashes[0] === nodeAp214Sha256 && browserAp242Hashes[0] === nodeAp242Sha256;
-
-  const rawPlatform = os.platform();
-  const platform: DeterminismPlatform =
-    rawPlatform === 'darwin' || rawPlatform === 'win32' ? rawPlatform : 'linux';
-  const commit = getShortCommitSha();
-
-  const artifact: CrossOsDeterminismArtifact = {
-    schemaVersion: '1.0.0',
-    platform,
-    os: `${os.type()} ${os.release()} (${os.platform()} ${os.arch()})`,
-    browser: browserName,
-    nodeVersion: process.version,
-    commit,
-    fixtureId: E02_FIXTURE_ID,
-    stepAp214Sha256: browserAp214Hashes[0]!,
-    stepAp242Sha256: browserAp242Hashes[0]!,
-    chromiumRunsIdentical,
-    matchesNodeKernel,
-  };
-
-  if (!noWrite) {
-    const crossOsDir = path.join(REPO_ROOT, 'docs', 'benchmarks', 'cross-os');
-    mkdirSync(crossOsDir, { recursive: true });
-    const outFile = path.join(crossOsDir, `e02-determinism-${platform}-${commit}.json`);
-    writeFileSync(outFile, `${JSON.stringify(artifact, null, 2)}\n`, 'utf8');
-    logInfo(
-      `E-02 artifact written: ${path.relative(REPO_ROOT, outFile)} (3/3 identical=${String(chromiumRunsIdentical)}, matchesNode=${String(matchesNodeKernel)})`,
-      jsonMode,
-    );
-  } else {
-    logInfo(
-      `E-02 (--no-write): 3/3 identical=${String(chromiumRunsIdentical)}, matchesNode=${String(matchesNodeKernel)}, AP214=${artifact.stepAp214Sha256.slice(0, 12)}`,
-      jsonMode,
-    );
-  }
-
-  return artifact;
+  return measureE02DeterminismOnPage(page, {
+    appUrl: APP_URL,
+    browserName,
+    noWrite,
+    jsonMode,
+  });
 }
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
+  if (options.onlyE02) {
+    const artifact = await runStandaloneE02Emitter({
+      outPath: options.outPath,
+      port: APP_PORT,
+      noWrite: options.noWrite,
+      jsonMode: options.json,
+    });
+    if (options.json) {
+      process.stdout.write(`${JSON.stringify(artifact, null, 2)}\n`);
+    }
+    if (!artifact.chromiumRunsIdentical || !artifact.matchesNodeKernel) {
+      process.exitCode = 1;
+    }
+    return;
+  }
+
   const distIndex = path.join(APP_DIR, 'dist', 'index.html');
   if (!existsSync(distIndex)) {
     throw new Error(
