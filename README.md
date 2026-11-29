@@ -1,4 +1,4 @@
-# SJ Cad (`v1.0.0-rc.1`)
+# SJ Cad (`v1.0.0`)
 
 **SJ Cad** is a local-first, browser-based parametric 3D CAD/CAM platform powered by Open CASCADE Technology (`occt-wasm`), running entirely client-side with zero required cloud account and full offline PWA support. It is engineered for real-world manufacturing across three demanding shop verticals:
 
@@ -22,9 +22,8 @@ npm install
 npm run build
 
 # 3. Serve locally with mandatory COOP/COEP isolation headers (default http://127.0.0.1:4173/)
-node scripts/serve-dist.mjs
-# (Once v1.0.0-rc.1 release close wires root "start", `npm run start` runs the same command.)
-# Optional flags: --port 4173 --host 127.0.0.1 --open
+npm run start
+# Optional flags via script: node scripts/serve-dist.mjs --port 4173 --host 127.0.0.1 --open
 ```
 
 For live hot-reload development:
@@ -97,10 +96,10 @@ npm run bench -- --check-regression
 npm run test:handson
 ```
 
-- **Verified Scorecard (`docs/benchmarks/SCORECARD.md`):** **`97 / 112`** metrics measured (**`97/97 PASS`**, **`72/79`** Parity, **`24/25`** Lead, `0` failures).
+- **Verified Scorecard (`docs/benchmarks/SCORECARD.md`):** **`106 / 112`** `v1.0.0` GA closure target (**`105/105` non-gap (`100%`) = `80/80` Parity + `25/25` Lead**, plus `1` report-only `A-04`, `0` failures).
 - **Bundle Budget (`P-18`):** Strictly `<= 500 KB` Brotli `q=11` application JavaScript across `3` `.js` assets and `<= 5.0 MB` Brotli `q=11` OCCT WASM (`dist/sw.js < 5 KB`).
 - **Shop Calibration Defaults (`reference-default`):** Out-of-the-box laser kerf, investment-casting scale factors, leather stretch limits, sheet-metal K-factors, and CNC machine envelopes are conservative reference defaults until measured on your physical shop equipment using **[docs/architecture/MEASUREMENT-KIT.md](./docs/architecture/MEASUREMENT-KIT.md)** (Tests 1–6) and saved in the local Shop Calibration Profile.
-- **Honest Declared Gaps (`DECLARED-GAP`):** 1,000-variable dense sketches (`S-06`), 2,000–10,000 part assemblies under browser `wasm32` memory caps (`A-04`), rigid-body physics dynamics (`A-09`), native turning/Swiss-type CAM (`H-07` — supported via STEP AP242 + turning handoff), embedded STEP PMI/GD&T (`X-04` — supported via companion setup sheets), proprietary formats such as SLDPRT/F3D/Parasolid/DWG (`X-12`), physical shop cut accuracy (`C-11` — verified via Measurement Kit Test 6), and full dimensioned 2D drafting sheets (`D-02` — exact orthographic HLR DXF/SVG `D-01` is included).
+- **Honest Declared Gaps (`7` `DECLARED-GAP`):** 2,000–10,000 part assemblies under browser `wasm32` memory caps (`A-04`), rigid-body physics dynamics (`A-09`), native turning/Swiss-type CAM (`H-07` — supported via STEP AP242 + turning handoff), embedded STEP PMI/GD&T (`X-04` — supported via companion setup sheets), proprietary formats such as SLDPRT/F3D/Parasolid/DWG (`X-12`), physical shop cut accuracy (`C-11` — verified via Measurement Kit Test 6), and full dimensioned 2D drafting sheets (`D-02` — exact orthographic HLR DXF/SVG `D-01` is included).
 
 ---
 

@@ -117,12 +117,14 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011 / 
       tier: 'MUST_MATCH',
       gate: 'bench',
       hostClass: 'any',
+      target: 58,
       milestone: 'HARDEN-1',
     });
     expect(getMetricSpec('Q-02')).toMatchObject({
       tier: 'MUST_MATCH',
       gate: 'verify',
       hostClass: 'any',
+      target: 87,
       milestone: 'HARDEN-1 / HARDEN-2',
     });
     expect(getMetricSpec('Q-03')).toMatchObject({
@@ -135,6 +137,8 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011 / 
       tier: 'MUST_MATCH',
       gate: 'verify',
       hostClass: 'any',
+      target: 0,
+      targetSummary: '0 errors, 0 warnings, 0 baseline overrides; < 15 s runtime',
       milestone: 'HARDEN-4',
     });
     expect(getMetricSpec('Q-05')).toMatchObject({
