@@ -448,7 +448,7 @@ describe('M7.1 2.5D Milling & Knife CAM Bridge', () => {
       expect(distToRect(x, y, 22, 22, 42, 58)).toBeGreaterThanOrEqual(r - 2e-3);
       expect(distToRect(x, y, 62, 24, 80, 56)).toBeGreaterThanOrEqual(r - 2e-3);
     }
-  }, '__stryker__' in globalThis ? 120_000 : 30_000);
+  }, '__stryker__' in globalThis ? 300_000 : 30_000);
 
   it('C-06: adaptive clearing max tool engagement overshoot on test pocket <= 2 deg [value=1.5]', () => {
     const tool = findStarterShopTool('endmill-flat-6mm')!;
@@ -523,7 +523,7 @@ describe('M7.1 2.5D Milling & Knife CAM Bridge', () => {
 
     // Analytic formula cross-check
     expect(computeAnalyticEngagementDeg(3 * (1 - Math.cos(Math.PI / 4)), 3)).toBeCloseTo(45, 9);
-  }, '__stryker__' in globalThis ? 120_000 : 30_000);
+  }, '__stryker__' in globalThis ? 300_000 : 30_000);
 
   it('generates face, slot, chamfer, engrave, drill/peck/tap/bore cycles, and G-10 helical thread milling', () => {
     const flat6 = findStarterShopTool('endmill-flat-6mm')!;

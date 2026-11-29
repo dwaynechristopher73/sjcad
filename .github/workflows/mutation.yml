@@ -20,8 +20,8 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.shard || 'all' }}
+  cancel-in-progress: false
 
 jobs:
   mutation:

@@ -280,7 +280,7 @@ describe('Pre-Wave 8 Seam Prep — Additive Multi-Axis CamProgram IR & INBOX #23
     }
     const zmapClearedFraction = clearedCells / pocketCells;
     expect(zmapClearedFraction).toBeGreaterThanOrEqual(0.85);
-  }, '__stryker__' in globalThis ? 180_000 : 30_000);
+  }, '__stryker__' in globalThis ? 300_000 : 30_000);
 
   it('rejects pocket narrower than cutter with structured EMPTY_OFFSET_COLLAPSE', () => {
     const tool12 = findStarterShopTool('endmill-flat-12mm')!;
