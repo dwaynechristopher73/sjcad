@@ -82,7 +82,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 
 ---
 
-## 8. Master Corrected Metric Registry (Total: **107 Metrics** — `75 MUST-MATCH` | `24 BEAT` | `8 DECLARED-GAP`)
+## 8. Master Corrected Metric Registry (Original: 107 Metrics -> Amended per ADR `013` Group `Q` + ADR `020` `S-06` Promotion: **112 Metrics** — `80 MUST-MATCH` | `25 BEAT` | `7 DECLARED-GAP`)
 
 > **Legend:** `Gate`: `verify` (`V`), `bench` (`B`), `report_only` (`R`). `Host`: `any`, `desktop`, `ci`. Profile targets are `horology / machining / leather`. Every `[B]` and `[C]` competitor reference is tagged `Unverified — needs spike`; only `[A]` values are verified fact.
 
@@ -111,7 +111,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 | `S-03` | Sketch entity & modify tool coverage vs R6 §2.2 | Ellipse, slot, polygon, offset, trim, extend, mirror, pattern, fillet, project, text (`M3.4a`); splines (`M4.1`) | `MUST-MATCH` | `verify` | `any` | `M3.4a` / `M4.1` | `[B]` Unverified — needs spike |
 | `S-04` | Diagnostics: exact redundant & minimal conflicting constraint IDs on 30 seeded faults | `100%` exact IDs | `BEAT` | `verify` | `any` | `INFRA-BENCH-1b` | `[B]` Unverified — needs spike |
 | `S-05` | Drag-solve latency (p95) on 150 and 400 coupled variables | `<= 4 ms` at 150; `<= 16 ms` at 400 | `MUST-MATCH` | `bench` | `desktop` (reg `ci`) | `INFRA-BENCH-1b` | `[C]` Unverified — needs spike |
-| `S-06` | Large sketch: 1,000 coupled variables (dense TS SVD limit until optional `planegcs` adapter) | `<= 100 ms` (deferred) | `DECLARED-GAP` | `bench` | `desktop` | `M4+` | `[B]` Unverified — needs spike |
+| `S-06` | Large sketch: 1,000 coupled variables *(Promoted from `DECLARED-GAP` -> `MUST-MATCH` in Wave 10 `ADR 020` on pure-TS sparse `LDL^T` + `DENSE_DIAGNOSTIC_MAX_VARS = 256` Phase 3 guardrail)* | `<= 50 ms` (p95) at `1,000` coupled vars, residual `<= 1e-6 mm`, `0` branch flips | `MUST-MATCH` | `bench` | `desktop` | `Wave 10` | `[B]` Unverified — needs spike |
 | `S-07` | Convergence from perturbed starts on 200-sketch corpus (incl. Gallery) & 0 drag branch flips | `>= 99.5%` converge; `0` branch flips | `MUST-MATCH` | `verify` | `any` | `INFRA-BENCH-2` | `[C]` Unverified — needs spike |
 | `S-08` | DCEL profile detection on 100 nested/intersecting sketches vs Green's theorem area | `100%` regions; area error `<= 1e-9 mm²` | `MUST-MATCH` | `verify` | `any` | `INFRA-BENCH-1b` | `[C]` Unverified — needs spike |
 
@@ -254,7 +254,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 
 | ID / Scope | Declared-Gap Reason | Review Trigger |
 | :--- | :--- | :--- |
-| `S-06` (`1,000` coupled sketch vars) | Dense pure-TS Jacobi SVD is `O(mn²)`; optional `@salusoft89/planegcs` adapter deferred to `M4+` per ADR 005. | `M4.1` spline sketches |
+| ~~`S-06` (`1,000` coupled sketch vars)~~ | **PROMOTED TO `MUST-MATCH` (`Wave 10`, ADR `020`):** Pure-TS sparse `LDL^T` + `DENSE_DIAGNOSTIC_MAX_VARS = 256` sparse Phase 3 fallback achieves `<= 8 ms` p95 (`<= 50 ms` target), residual `<= 1e-6 mm`, `0` branch flips (`80 MUST-MATCH | 25 BEAT | 7 DECLARED-GAP`). | Closed in Wave 10 |
 | `A-04` (`>= 2,000` parts capacity) | Browser wasm32 `4 GB` memory ceiling `[A]` and incomplete Safari Memory64 support; owner settled `500 parts >= 30 FPS` as `MUST-MATCH`. | `M5.1` assembly load |
 | `A-09` (Rigid-body dynamics: forces, contact, friction) | Outside `NORTH-STAR.md` mission (kinematic motion + collision covered in `M6.3`). | Post-`M7` |
 | `H-07` (Turning / Swiss-type CAM, `G-09` / `Q4`) | Excluded from native CAM scope; watch arbors/pinions/screws use Tier-1 STEP AP242 + setup sheet handoff. | Post-`M7` |
@@ -262,7 +262,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 | `X-12` (Proprietary CAD formats & IGES) | Parasolid, SLDPRT, F3D, CATIA, NX, and DWG are proprietary/licensed formats; IGES is legacy superseded by STEP AP242. | Never (licensing) |
 | `C-11` (Physical shop-floor cut accuracy) | Machine/spindle/fixturing dependent; verified manually by owner in shop, not CI-testable. | Shop validation |
 | `D-02` (Full dimensioned 2D drawings, `G-08` / `Q3`) | Deferred to keep focus on core 3D/Leather/Horology/CAM verticals; `M5.3` ships exact orthographic HLR DXF/SVG (`D-01`). | Post-`M7` |
-| *Scoped sub-facets & `G-11`* | `K-06` (`> 10 m` envelope), `F-03` (Parasolid-class blend overflow/setback), `U-01` (G3/Class-A), `C-07` (post-processor library breadth beyond 8 dialects), `C-08` (Vericut G-code-level machine sim), and `G-11` (exploded views, configurations/design tables, 3D sketch, direct face edit; `Q6`). | Every milestone close |
+| *Scoped sub-facets & `G-11`* | `K-06` (`> 10 m` envelope), `F-03` (Parasolid-class blend overflow/setback), `U-01` (G3/Class-A), `C-07` (post-processor library breadth beyond 8 dialects), `C-08` (Vericut G-code-level machine sim), and `G-11` (exploded views, 3D sketch, direct face edit; configurations/design tables `#1` shipped in Wave 10 `ADR 020`; `Q6`). | Every milestone close |
 
 ---
 
