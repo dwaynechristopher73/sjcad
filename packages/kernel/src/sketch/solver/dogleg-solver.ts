@@ -945,28 +945,37 @@ class SparseComponentWorkspace {
   /**
    * Compute minimum-norm Gauss-Newton step `pOut = -J^+ r` via sparse LDL^T on normal equations,
    * automatically falling back to guaranteed-descent damped normal equations if rank-deficient.
+   * Returns `'exact'` when unregularized equilibrated LDL^T succeeded, `'damped'` on regularized
+   * fallback, or `'none'` if no descent step could be computed.
    */
-  computeMinimumNormStep(r: Float64Array, g: Float64Array, pOut: Float64Array): boolean {
+  computeMinimumNormStep(
+    r: Float64Array,
+    g: Float64Array,
+    pOut: Float64Array,
+    preferDamped = false,
+  ): 'exact' | 'damped' | 'none' {
     this.#hasExactRowEquilibratedFactor = false;
     if (this.mc <= this.nc) {
       const jjt = this.#getJjtSolver();
-      const hasZeroRow = this.#computeRowWeights();
+      if (!preferDamped) {
+        const hasZeroRow = this.#computeRowWeights();
 
-      if (!hasZeroRow) {
-        jjt.assemble(this.jCsr.values, this.#rowWeights);
-        if (
-          jjt.factor(null, SPARSE_EXACT_PIVOT_TOL) &&
-          this.#solveRefinedRowEquilibrated(jjt, r, true, pOut) &&
-          dot(g, pOut) < 0
-        ) {
-          return true;
+        if (!hasZeroRow) {
+          jjt.assemble(this.jCsr.values, this.#rowWeights);
+          if (
+            jjt.factor(null, SPARSE_EXACT_PIVOT_TOL) &&
+            this.#solveRefinedRowEquilibrated(jjt, r, true, pOut) &&
+            dot(g, pOut) < 0
+          ) {
+            return 'exact';
+          }
         }
       }
 
       // Rank-deficient / near-singular fallback: unscaled (J J^T + lambda I) y = -r, p = J^T y.
       const maxDiag = jjt.assemble(this.jCsr.values, null);
       if (maxDiag <= 1e-30) {
-        return false;
+        return 'none';
       }
       for (let i = 0; i < this.mc; i++) {
         this.#rhsM[i] = -r[i]!;
@@ -979,48 +988,50 @@ class SparseComponentWorkspace {
         ) {
           csrTransVecMul(this.jCsr, this.#yM, pOut);
           if (isAllFinite(pOut) && dot(g, pOut) < 0) {
-            return true;
+            return 'damped';
           }
         }
         lambda *= 10;
       }
-      return false;
+      return 'none';
     }
 
     // Over-constrained (mc > nc): solve J^T J p = -g with column equilibration + damped fallback.
     const { solver: jtj, jtValues } = this.#getJtjSolver();
-    const jtRowPtr = this.#jtPattern!.rowPtr;
-    const colWeights = this.#colWeights;
-    let hasZeroCol = false;
+    if (!preferDamped) {
+      const jtRowPtr = this.#jtPattern!.rowPtr;
+      const colWeights = this.#colWeights;
+      let hasZeroCol = false;
 
-    for (let c = 0; c < this.nc; c++) {
-      let sumSq = 0;
-      const end = jtRowPtr[c + 1]!;
-      for (let p = jtRowPtr[c]!; p < end; p++) {
-        const v = jtValues[p]!;
-        sumSq += v * v;
-      }
-      const norm = Math.sqrt(sumSq);
-      if (norm > 1e-15) {
-        colWeights[c] = 1 / norm;
-      } else {
-        colWeights[c] = 0;
-        hasZeroCol = true;
-      }
-    }
-
-    if (!hasZeroCol) {
-      jtj.assemble(jtValues, colWeights);
-      if (jtj.factor(null, SPARSE_EXACT_PIVOT_TOL)) {
-        for (let c = 0; c < this.nc; c++) {
-          this.#rhsN[c] = -colWeights[c]! * g[c]!;
+      for (let c = 0; c < this.nc; c++) {
+        let sumSq = 0;
+        const end = jtRowPtr[c + 1]!;
+        for (let p = jtRowPtr[c]!; p < end; p++) {
+          const v = jtValues[p]!;
+          sumSq += v * v;
         }
-        if (jtj.solveInto(this.#rhsN, this.#solN)) {
+        const norm = Math.sqrt(sumSq);
+        if (norm > 1e-15) {
+          colWeights[c] = 1 / norm;
+        } else {
+          colWeights[c] = 0;
+          hasZeroCol = true;
+        }
+      }
+
+      if (!hasZeroCol) {
+        jtj.assemble(jtValues, colWeights);
+        if (jtj.factor(null, SPARSE_EXACT_PIVOT_TOL)) {
           for (let c = 0; c < this.nc; c++) {
-            pOut[c] = colWeights[c]! * this.#solN[c]!;
+            this.#rhsN[c] = -colWeights[c]! * g[c]!;
           }
-          if (isAllFinite(pOut) && dot(g, pOut) < 0) {
-            return true;
+          if (jtj.solveInto(this.#rhsN, this.#solN)) {
+            for (let c = 0; c < this.nc; c++) {
+              pOut[c] = colWeights[c]! * this.#solN[c]!;
+            }
+            if (isAllFinite(pOut) && dot(g, pOut) < 0) {
+              return 'exact';
+            }
           }
         }
       }
@@ -1028,7 +1039,7 @@ class SparseComponentWorkspace {
 
     const maxDiag = jtj.assemble(jtValues, null);
     if (maxDiag <= 1e-30) {
-      return false;
+      return 'none';
     }
     for (let c = 0; c < this.nc; c++) {
       this.#d2N[c] = Math.max(jtj.getDiagonal(c), 1e-12);
@@ -1045,11 +1056,11 @@ class SparseComponentWorkspace {
         isAllFinite(pOut) &&
         dot(g, pOut) < 0
       ) {
-        return true;
+        return 'damped';
       }
       lambda *= 10;
     }
-    return false;
+    return 'none';
   }
 
   /**
@@ -1401,15 +1412,18 @@ class SparseComponentWorkspace {
   }
 }
 
+const SPARSE_REL_COST_TOL = 1e-12;
+
 function runSparseDogleg(
   ws: SparseComponentWorkspace,
   xLocal: Float64Array,
   localRadiusIndices: readonly number[],
   charScale: number,
+  solverTol: number,
   stopTol: number,
   minRadius: number,
   maxIterations: number,
-): { iterations: number; maxResidual: number; gradInf: number } {
+): { iterations: number; maxResidual: number; gradInf: number; stationary: boolean } {
   const mc = ws.mc;
   const nc = ws.nc;
   const r = ws.dlR;
@@ -1426,7 +1440,7 @@ function runSparseDogleg(
   ws.evaluateResiduals(xLocal, r);
   let maxRes = infNorm(r);
   if (maxRes <= stopTol) {
-    return { iterations: 0, maxResidual: maxRes, gradInf: 0 };
+    return { iterations: 0, maxResidual: maxRes, gradInf: 0, stationary: false };
   }
 
   ws.evaluateJacobian(xLocal, r);
@@ -1435,8 +1449,11 @@ function runSparseDogleg(
   let delta = 0.5 * charScale;
   let iterations = 0;
   let gradInf = 0;
+  let exactFailStreak = 0;
+  let lastExactFailRes = Infinity;
 
   const minDelta = 1e-14 * Math.max(1, charScale);
+  const gradScaleTol = Math.min(solverTol, 1e-4);
 
   for (let iter = 0; iter < maxIterations; iter++) {
     if (maxRes <= stopTol) {
@@ -1446,7 +1463,7 @@ function runSparseDogleg(
     csrTransVecMul(ws.jCsr, r, g);
     gradInf = infNorm(g);
     if (gradInf <= 1e-15) {
-      break;
+      return { iterations, maxResidual: maxRes, gradInf, stationary: true };
     }
 
     // Cauchy step: p_u = -(||g||^2 / ||J g||^2) * g
@@ -1458,7 +1475,16 @@ function runSparseDogleg(
       pU[col] = -alpha * g[col]!;
     }
 
-    const hasGn = ws.computeMinimumNormStep(r, g, pGn);
+    const preferDamped = exactFailStreak >= 2 && maxRes > 0.1 * lastExactFailRes;
+    const gnMode = ws.computeMinimumNormStep(r, g, pGn, preferDamped);
+    const hasGn = gnMode !== 'none';
+    if (gnMode === 'exact') {
+      exactFailStreak = 0;
+      lastExactFailRes = Infinity;
+    } else if (!preferDamped) {
+      exactFailStreak += 1;
+      lastExactFailRes = maxRes;
+    }
     if (!hasGn) {
       pGn.set(pU);
     }
@@ -1468,6 +1494,7 @@ function runSparseDogleg(
 
     let accepted = false;
     while (delta >= minDelta) {
+      const isFullGn = hasGn && gnNorm <= delta;
       if (gnNorm <= delta) {
         p.set(pGn);
       } else if (uNorm >= delta) {
@@ -1496,7 +1523,7 @@ function runSparseDogleg(
       const pNorm = norm2(p);
       const pInf = infNorm(p);
       if (pInf <= 1e-13 && gradInf <= 1e-12) {
-        return { iterations, maxResidual: maxRes, gradInf };
+        return { iterations, maxResidual: maxRes, gradInf, stationary: true };
       }
 
       for (let col = 0; col < nc; col++) {
@@ -1516,6 +1543,9 @@ function runSparseDogleg(
       const predRed = phi - 0.5 * modelNormSq;
       const rho = predRed > 1e-30 ? actRed / predRed : actRed > 0 ? 1 : -1;
 
+      const relCostBound = SPARSE_REL_COST_TOL * phi;
+      const gradStationary = gradInf <= gradScaleTol * Math.sqrt(phi);
+
       if (actRed > 0) {
         xLocal.set(xTrial);
         r.set(rTrial);
@@ -1523,17 +1553,37 @@ function runSparseDogleg(
         maxRes = infNorm(r);
         iterations += 1;
 
+        if (maxRes <= stopTol) {
+          accepted = true;
+          break;
+        }
+
+        // Certified non-zero least-squares stationary point (MINPACK ftol + scaled gradient):
+        // full unconstrained Gauss-Newton step yields <= 1e-12 relative cost reduction in both
+        // actual and linearized models with first-order gradient within profile tolerance.
+        if (
+          isFullGn &&
+          actRed <= relCostBound &&
+          predRed <= relCostBound &&
+          rho <= 2 &&
+          gradStationary
+        ) {
+          return { iterations, maxResidual: maxRes, gradInf, stationary: true };
+        }
+
         if (rho > 0.75) {
           delta = Math.max(delta, 2 * pNorm);
         } else if (rho < 0.25) {
           delta = Math.max(minDelta, 0.25 * pNorm);
         }
 
-        if (maxRes > stopTol) {
-          ws.evaluateJacobian(xLocal, r);
-        }
+        ws.evaluateJacobian(xLocal, r);
         accepted = true;
         break;
+      }
+
+      if (isFullGn && predRed <= relCostBound && gradStationary) {
+        return { iterations, maxResidual: maxRes, gradInf, stationary: true };
       }
 
       delta = 0.25 * Math.min(delta, pNorm);
@@ -1547,13 +1597,14 @@ function runSparseDogleg(
     }
   }
 
-  return { iterations, maxResidual: maxRes, gradInf };
+  return { iterations, maxResidual: maxRes, gradInf, stationary: false };
 }
 
 function runSparseLevenbergMarquardt(
   ws: SparseComponentWorkspace,
   xLocal: Float64Array,
   localRadiusIndices: readonly number[],
+  solverTol: number,
   stopTol: number,
   minRadius: number,
   maxIterations: number,
@@ -1574,6 +1625,7 @@ function runSparseLevenbergMarquardt(
   let lambda = 1e-3;
   let iterations = 0;
   let gradInf = 0;
+  const gradScaleTol = Math.min(solverTol, 1e-4);
 
   for (let iter = 0; iter < maxIterations; iter++) {
     if (maxRes <= stopTol) {
@@ -1589,6 +1641,7 @@ function runSparseLevenbergMarquardt(
       negG[i] = -g[i]!;
     }
 
+    const xInf = infNorm(xLocal);
     const { solver: jtj, d2 } = ws.assembleJtjForLm();
 
     let accepted = false;
@@ -1604,7 +1657,8 @@ function runSparseLevenbergMarquardt(
 
       enforceRadiusFloor(xLocal, p, localRadiusIndices, minRadius);
 
-      if (infNorm(p) <= 1e-12 && gradInf <= 1e-10) {
+      const pInf = infNorm(p);
+      if (pInf <= 1e-12 && gradInf <= 1e-10) {
         return { iterations, maxResidual: maxRes, gradInf };
       }
 
@@ -1614,21 +1668,31 @@ function runSparseLevenbergMarquardt(
 
       ws.evaluateResiduals(xTrial, rTrial);
       const phiTrial = 0.5 * dot(rTrial, rTrial);
-      if (phiTrial < phi) {
-        const improvement = phi - phiTrial;
+      const actRed = phi - phiTrial;
+      if (actRed > 0) {
+        const prevPhi = phi;
         xLocal.set(xTrial);
         r.set(rTrial);
         phi = phiTrial;
         maxRes = infNorm(r);
         lambda = Math.max(1e-12, lambda * 0.3);
         iterations += 1;
-        if (maxRes > stopTol) {
-          ws.evaluateJacobian(xLocal, r);
+        if (maxRes <= stopTol) {
+          accepted = true;
+          break;
         }
-        accepted = true;
-        if (improvement <= 1e-14 * Math.max(1, phi)) {
+        if (
+          actRed <= SPARSE_REL_COST_TOL * prevPhi &&
+          gradInf <= gradScaleTol * Math.sqrt(phi)
+        ) {
           return { iterations, maxResidual: maxRes, gradInf };
         }
+        ws.evaluateJacobian(xLocal, r);
+        accepted = true;
+        break;
+      }
+
+      if (pInf <= 1e-14 * Math.max(1, xInf)) {
         break;
       }
 
@@ -1658,11 +1722,12 @@ function solveSparseComponent(
     xLocal,
     localRadiusIndices,
     charScale,
+    solverTol,
     stopTol,
     minRadius,
     maxIterations,
   );
-  if (doglegRes.maxResidual <= solverTol || doglegRes.gradInf <= 1e-12) {
+  if (doglegRes.maxResidual <= solverTol || doglegRes.gradInf <= 1e-12 || doglegRes.stationary) {
     return doglegRes;
   }
 
@@ -1670,6 +1735,7 @@ function solveSparseComponent(
     ws,
     xLocal,
     localRadiusIndices,
+    solverTol,
     stopTol,
     minRadius,
     Math.min(100, maxIterations),
