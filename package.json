@@ -22,6 +22,8 @@
     "test:handson:prove-failure": "node packages/app/handson/harness.ts --prove-failure",
     "test": "npm run test:unit && npm run test:e2e",
     "build": "npm run build --workspace=@sjcad/app",
+    "manual:build": "node scripts/build-manual.mjs",
+    "manual:audit": "npm run test --workspace=@sjcad/app -- tests/manual-science-audit.test.ts",
     "check:bundle": "node scripts/check-bundle-size.mjs",
     "dev": "npm run dev --workspace=@sjcad/app",
     "start": "node scripts/serve-dist.mjs",

@@ -1,0 +1,1273 @@
+{
+  "schemaVersion": "1.0.0",
+  "platformVersion": "1.0.0-rc.1",
+  "adr": "docs/decisions/021-platform-science-manual-and-calculation-audit.md",
+  "provenanceValues": [
+    "exact-analytical",
+    "normative",
+    "empirical-calibrated",
+    "reference-default"
+  ],
+  "chapters": [
+    {
+      "id": "00",
+      "file": "docs/manual/README.md",
+      "title": "Master Index & Accuracy Audit Guide"
+    },
+    {
+      "id": "01",
+      "file": "docs/manual/01-platform-architecture-and-precision.md",
+      "title": "Platform Architecture, Precision Profiles, Units & Persistence"
+    },
+    {
+      "id": "02",
+      "file": "docs/manual/02-workbench-and-3d-modeling.md",
+      "title": "9-Tab Workbench, 2D Parametric Sketch Solver, 3D B-Rep & NURBS Surfacing"
+    },
+    {
+      "id": "03",
+      "file": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "title": "Leathercraft Engineering, Surface Unrolling/Squish & 2D Nesting"
+    },
+    {
+      "id": "04",
+      "file": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "title": "Assemblies (SE(3)), Mass Properties, Sheet Metal & Machinery Standards"
+    },
+    {
+      "id": "05",
+      "file": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "title": "Mechanical Horology: Watch Gears, ISO 286 Fits, Tolerance Stacks & Escapements"
+    },
+    {
+      "id": "06",
+      "file": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "title": "Tier-1 Production Interchange & 1:1 Physical Conversion Fidelity"
+    },
+    {
+      "id": "07",
+      "file": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "title": "Tier-2 Multi-Axis CAM, Volumetric Stock Simulation & 8-Dialect Posts"
+    },
+    {
+      "id": "08",
+      "file": "docs/manual/08-calibration-accuracy-audit-and-diagnostics.md",
+      "title": "Shop Calibration (Tests 1-6), Accuracy Audit & Root-Cause Playbook"
+    }
+  ],
+  "formulas": [
+    {
+      "id": "EQ-CORE-001",
+      "title": "Canonical Millimeter & Display Unit Conversions",
+      "chapter": "docs/manual/01-platform-architecture-and-precision.md",
+      "domain": "core",
+      "provenance": "exact-analytical",
+      "formula": "v_um = v_mm * 1000; v_in = v_mm / 25.4; v_mm = v_in * 25.4 = v_um / 1000",
+      "units": "mm, um, in",
+      "toleranceOrBound": "IEEE-754 double round-trip <= 1e-12 mm",
+      "sourceFiles": [
+        "packages/kernel/src/precision/precision-profile.ts"
+      ],
+      "exportedSymbols": [
+        "fromCanonicalMm",
+        "toCanonicalMm",
+        "formatLength",
+        "PRECISION_PROFILES"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/precision-profile.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "K-01"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-CORE-002",
+      "title": "Domain Precision Profile Tolerance Hierarchy",
+      "chapter": "docs/manual/01-platform-architecture-and-precision.md",
+      "domain": "core",
+      "provenance": "normative",
+      "formula": "horology(brep=1e-4, solver=1e-6, stop=1e-8) < machining(1e-3, 1e-5, 1e-7) < leather(5e-2, 1e-4, 1e-6) mm",
+      "units": "mm, rad",
+      "toleranceOrBound": "solverInternalStopMm = 0.01 * solverToleranceMm across all 3 profiles",
+      "sourceFiles": [
+        "packages/kernel/src/precision/precision-profile.ts"
+      ],
+      "exportedSymbols": [
+        "PRECISION_PROFILES",
+        "getPrecisionProfile"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/precision-profile.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "K-01",
+        "K-10"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-CORE-003",
+      "title": "Parameter Dimensional Exponent Algebra & DAG Cycle Detection",
+      "chapter": "docs/manual/01-platform-architecture-and-precision.md",
+      "domain": "core",
+      "provenance": "exact-analytical",
+      "formula": "(L1,A1)*(L2,A2) = (L1+L2, A1+A2); (L1,A1)/(L2,A2) = (L1-L2, A1-A2); sqrt(L,A) requires even L,A; top-level in {(0,0),(1,0),(0,1)}",
+      "units": "mm, cm, m, in, um, deg, rad, scalar",
+      "toleranceOrBound": "Zero eval(); MAX_EXPRESSION_LENGTH=4096, MAX_PARSE_DEPTH=128; 3-color DFS rejects cycles",
+      "sourceFiles": [
+        "packages/kernel/src/parameters/parameter-types.ts",
+        "packages/kernel/src/parameters/expression-parser.ts",
+        "packages/kernel/src/parameters/parameter-evaluator.ts"
+      ],
+      "exportedSymbols": [
+        "PARAMETER_UNIT_DEFINITIONS",
+        "parseParameterExpression",
+        "evaluateParameterExpression",
+        "evaluateParameterTable"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/parameters-evaluator.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "F-06"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-CORE-004",
+      "title": "Product Data Quality (PDQ) Profile-Scaled Thresholds",
+      "chapter": "docs/manual/01-platform-architecture-and-precision.md",
+      "domain": "core",
+      "provenance": "normative",
+      "formula": "L_min = (horology ? 0.001 : 0.020) mm; A_sliver = L_min^2; tolLimit = min(brepToleranceMm, 0.020) mm",
+      "units": "mm, mm^2",
+      "toleranceOrBound": "VDA 4955 default 0.020 mm; horology micro-feature floor 0.001 mm; pole epsilon 1e-12 mm",
+      "sourceFiles": [
+        "packages/kernel/src/quality/pdq-checker.ts"
+      ],
+      "exportedSymbols": [
+        "VDA_4955_DEFAULT_THRESHOLD_MM",
+        "getPdqThresholdMm",
+        "getPdqToleranceLimitMm",
+        "checkShapePdq"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/bench-group-x-pdq.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-13"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-CORE-005",
+      "title": "Spherical Face Tessellation Chord Compensation (K-09)",
+      "chapter": "docs/manual/01-platform-architecture-and-precision.md",
+      "domain": "core",
+      "provenance": "exact-analytical",
+      "formula": "linearDeflection_occt = hasSphericalFace ? 0.4 * linearDeflection : linearDeflection",
+      "units": "mm",
+      "toleranceOrBound": "Compensates OCCT BRepMesh_SphereRangeSplitter ~2.1x UV diagonal overshoot so chord error <= linearDeflection",
+      "sourceFiles": [
+        "packages/kernel/src/adapter/occt-wasm-kernel.ts"
+      ],
+      "exportedSymbols": [
+        "createOcctWasmKernel"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/bench-group-k.test.ts"
+      ],
+      "benchmarkIds": [
+        "K-09"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-SKETCH-001",
+      "title": "2D Sketch Constraint Residuals & Characteristic Length Scaling",
+      "chapter": "docs/manual/02-workbench-and-3d-modeling.md",
+      "domain": "sketch",
+      "provenance": "exact-analytical",
+      "formula": "L_char = clamp(bboxDiag, 0.05, 1000.0); r_par = L_char*(u_hat x v_hat); r_ang = L_char*atan2((R(theta)u_hat) x v_hat, (R(theta)u_hat) . v_hat); r_g2 = L_char^2*(kappa_A - kappa_B)",
+      "units": "mm, rad",
+      "toleranceOrBound": "21 user constraint kinds; residual units harmonized to canonical mm",
+      "sourceFiles": [
+        "packages/kernel/src/sketch/solver/constraints.ts"
+      ],
+      "exportedSymbols": [
+        "compileSketchSystem",
+        "evaluateCompiledSystem",
+        "evaluateDrivenValues"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/sketch-solver.test.ts",
+        "packages/kernel/tests/sketch-jacobian.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "S-01",
+        "S-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-SKETCH-002",
+      "title": "Hybrid Powell Dogleg / LM Trust-Region & Sparse LDL^T Sketch Solver",
+      "chapter": "docs/manual/02-workbench-and-3d-modeling.md",
+      "domain": "sketch",
+      "provenance": "exact-analytical",
+      "formula": "phi(x) = 0.5*||r(x)||_2^2; p_u = -(||g||^2 / ||J g||^2) g; ||p_u + tau(p_gn - p_u)||_2 = delta; sparse p = J^T W (W J J^T W)^{-1} W b for nc >= 24",
+      "units": "mm",
+      "toleranceOrBound": "stopTol = profile.solverInternalStopMm; SPARSE_COMPONENT_MIN_VARS = 24; 1-step iterative refinement; LM fallback on residual > solverTol",
+      "sourceFiles": [
+        "packages/kernel/src/sketch/solver/dogleg-solver.ts",
+        "packages/kernel/src/sketch/solver/sparse-linear-algebra.ts",
+        "packages/kernel/src/sketch/solver/linear-algebra.ts"
+      ],
+      "exportedSymbols": [
+        "createDoglegSketchSolver",
+        "SparseGramSolver",
+        "computeRcmOrdering",
+        "computeSvd",
+        "computeColumnPivotedQr"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/sparse-linear-algebra.test.ts",
+        "packages/kernel/tests/property/sketch-solver.prop.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "S-04",
+        "S-05",
+        "S-07"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-SURF-001",
+      "title": "Rational NURBS Curve & Surface Fundamental Forms and Curvatures",
+      "chapter": "docs/manual/02-workbench-and-3d-modeling.md",
+      "domain": "surfacing",
+      "provenance": "exact-analytical",
+      "formula": "kappa = ||C' x C''|| / ||C'||^3; K = (L*N_II - M^2)/(E*G - F^2); H = (E*N_II - 2*F*M + G*L)/(2*(E*G - F^2)); kappa_{min,max} = H -/+ sqrt(max(0, H^2 - K))",
+      "units": "mm, mm^-1, mm^-2",
+      "toleranceOrBound": "Piegl & Tiller A2.1/A2.3/A5.1/A9.1; detI > 1e-24 guard",
+      "sourceFiles": [
+        "packages/kernel/src/surfacing/nurbs-eval.ts"
+      ],
+      "exportedSymbols": [
+        "evaluateNurbsCurve",
+        "evaluateNurbsSurface",
+        "evaluateNurbsSurfaceWithKnots",
+        "computeDirectionalNormalCurvature"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/m4-1-nurbs-surfacing.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "U-01"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-SURF-002",
+      "title": "G0/G1/G2 Patch Continuity, Zebra Reflection & Draft-Angle Analysis",
+      "chapter": "docs/manual/02-workbench-and-3d-modeling.md",
+      "domain": "surfacing",
+      "provenance": "exact-analytical",
+      "formula": "G0 <= brepTol; G1 <= 0.05 deg; G2: 100*|kappa_A - kappa_B|/max(|kappa_A|,|kappa_B|,1e-6) <= 1.0%; R = 2(N.V)N - V; draftAngle = asin(clamp(N.pullDir, -1, 1))",
+      "units": "mm, deg, %, rad",
+      "toleranceOrBound": "U-01 defaults: G0=brepToleranceMm (1e-3), G1=0.05 deg, G2=1.0%; neutralDraftTol=1e-4 rad",
+      "sourceFiles": [
+        "packages/kernel/src/surfacing/continuity.ts",
+        "packages/kernel/src/surfacing/surface-analysis.ts"
+      ],
+      "exportedSymbols": [
+        "checkNurbsPatchContinuity",
+        "computeZebraAnalysisOnMesh",
+        "computeDraftAngleMap",
+        "computeCurveCurvatureComb",
+        "computePointToSurfaceDeviation"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/m4-1-continuity-and-analysis.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "U-01"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-001",
+      "title": "Dimensionless Developability Classifier (Gaussian Curvature Gate)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "K_tilde_max = max(|K|) * A < 1e-3 => developable-ruled; |K_ruled| = (A' . (d x d'))^2 / (E*G - F^2)^2; |K_mesh,i| = |2*pi - sum(theta_ij)| / A_mixed,i",
+      "units": "dimensionless, mm^-2, mm^2",
+      "toleranceOrBound": "DEVELOPABLE_CURVATURE_THRESHOLD = 1e-3; SINGULAR_METRIC_DET_EPS = 1e-10",
+      "sourceFiles": [
+        "packages/leather/src/unroll/developability.ts"
+      ],
+      "exportedSymbols": [
+        "DEVELOPABLE_CURVATURE_THRESHOLD",
+        "classifyTriangleMesh",
+        "classifyDevelopability"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/unroll/unroll-analytic-ruled.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "U-02"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-002",
+      "title": "Exact Analytic Cylinder/Cone Unrolling & Ruled-Strip Rigid Hinge",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "Cylinder: (x,y)=(R*(u-u0), v-v0); Cone: rho=R_ref/sin(alpha)+v, theta=(u-u0)*sin(alpha), (x,y)=(rho*cos(theta), rho*sin(theta)); Hinge: x=(l_ab^2+l_ac^2-l_bc^2)/(2*l_ab), y=sqrt(max(0,l_ac^2-x^2))",
+      "units": "mm, rad",
+      "toleranceOrBound": "Analytic 0.000 mm area/edge error; ruled sagitta <= min(0.005, profile.unrollMaxEdgeErrorMm/10)",
+      "sourceFiles": [
+        "packages/leather/src/unroll/analytic-unroll.ts",
+        "packages/leather/src/unroll/ruled-unroll.ts"
+      ],
+      "exportedSymbols": [
+        "createConeFrustumInput",
+        "unrollAnalyticSurface",
+        "unrollRuledSurface"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/unroll/unroll-analytic-ruled.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "U-02",
+        "U-03"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-003",
+      "title": "Doubly-Curved Squish (LSCM + Asymmetric ARAP) & Principal Strain Metrics",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "empirical-calibrated",
+      "formula": "sigma_hat = max(0.25, 1 + (sigma > 1 ? w_c : w_s)/(w_s + w_c) * (sigma - 1)); eps_1 = sigma_1 - 1; eps_2 = sigma_2 - 1; eps_A = sigma_1*sigma_2 - 1",
+      "units": "dimensionless, %",
+      "toleranceOrBound": "SIGMA_FLOOR=0.25; MIN_COTANGENT_WEIGHT=1e-4; convergenceDeltaMm=1e-4; invertedTriangleCount===0; calibrated by Tests 3 & 4",
+      "sourceFiles": [
+        "packages/leather/src/unroll/squish-solver.ts",
+        "packages/leather/src/unroll/unroll-schema.ts",
+        "packages/leather/src/unroll/unroll-math.ts",
+        "packages/leather/src/unroll/squish-back.ts"
+      ],
+      "exportedSymbols": [
+        "squishSurface",
+        "SQUISH_ELASTICITY_PRESETS",
+        "svd2x2Signed",
+        "computeMeshStrainSummary",
+        "squishBackPoint"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/unroll/squish-and-presets.test.ts",
+        "packages/leather/tests/unroll/squish-back-and-errors.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "U-04",
+        "U-05"
+      ],
+      "calibrationTests": [
+        "Test 3",
+        "Test 4"
+      ]
+    },
+    {
+      "id": "EQ-LEATH-004",
+      "title": "Stitch-Line SPI Pitch Conversion & Corner Redistribution",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "pitch_mm = 25.4 / SPI (3 <= SPI <= 22); N = max(1, round(L_span / p_target)); p_eff = L_span / N",
+      "units": "mm, spi",
+      "toleranceOrBound": "Cobra Class 4 bounds [3, 22] SPI; corner angle threshold 25 deg; pitch drift warning > 8%",
+      "sourceFiles": [
+        "packages/leather/src/stitch-line.ts"
+      ],
+      "exportedSymbols": [
+        "COBRA_CLASS_4_SPI_MIN",
+        "COBRA_CLASS_4_SPI_MAX",
+        "PRICKING_IRON_PITCHES_MM",
+        "spiToPitchMm",
+        "pitchMmToSpi",
+        "generateStitchLine"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/stitch-line.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-01"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-005",
+      "title": "Leather Weight (oz -> mm), Tolerance Bands, Gusset Bend & Laminate Core Clearance",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "normative",
+      "formula": "t_mm = oz * (25.4 / 64); Delta_WC = sum(delta_i); Delta_RSS = sqrt(sum(delta_i^2)); L_gusset_bend = Theta_total * k * t; coreInset - stitchMargin >= 1.5 mm",
+      "units": "oz, mm, rad",
+      "toleranceOrBound": "Split +-0.2 mm (+-0.5 oz), unsplit +-0.4 mm (+-1.0 oz); gusset k in [0.35, 0.55] (default 0.5)",
+      "sourceFiles": [
+        "packages/leather/src/hide-library.ts",
+        "packages/leather/src/patterns/gusset-builder.ts",
+        "packages/leather/src/patterns/laminated-layers.ts"
+      ],
+      "exportedSymbols": [
+        "LEATHER_OZ_TO_MM",
+        "ozToMm",
+        "mmToOz",
+        "computeStackThicknessBand",
+        "buildGussetPattern",
+        "buildLaminatedPatternStack"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/hide-library.test.ts",
+        "packages/leather/tests/patterns/l05-gusset-builder.test.ts",
+        "packages/leather/tests/patterns/or-templates-and-laminates.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-02",
+        "L-05"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-006",
+      "title": "Exact Minkowski No-Fit Polygon (NFP), IFP & Hide Nesting Utilization",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "NFP(A,B) = A (+) (-B); F_i = IFP(H_usable, P_i) \\ U_{j<i} NFP(P_j, P_i); U_mat = sum(A_placed)/(N_sheets * A_usable)",
+      "units": "mm, mm^2, dimensionless",
+      "toleranceOrBound": "Post-verified Clipper2 overlap <= 1e-5 mm^2 & containment error <= 1e-5 mm^2; pre-inflation delta = 0.5*(spacing+kerf)+1e-3 mm",
+      "sourceFiles": [
+        "packages/leather/src/nesting/nfp.ts",
+        "packages/leather/src/nesting/nester.ts",
+        "packages/leather/src/nesting/geometry-2d.ts"
+      ],
+      "exportedSymbols": [
+        "computeExactNfp",
+        "computeExactIfp",
+        "nestLeatherPatterns",
+        "convexMinkowskiSum"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/nesting/l03-nesting-bench.test.ts",
+        "packages/leather/tests/nesting/l04-hide-nesting.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-03",
+        "L-04"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-ASSY-001",
+      "title": "SO(3) & SE(3) Lie Algebra Exponential, Logarithm & Left Jacobian",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "assembly",
+      "provenance": "exact-analytical",
+      "formula": "exp_SO3(w) = I + (sin(t)/t)[w]_x + ((1-cos(t))/t^2)[w]_x^2; exp_SE3(w,v) = (exp_SO3(w), J_l(w)*v); J_l^{-1}(w) = I - 0.5[w]_x + ((1 - (t/2)cot(t/2))/t^2)[w]_x^2",
+      "units": "rad, mm",
+      "toleranceOrBound": "Taylor series for theta < 1e-6; symmetric rank-1 axis recovery for theta > pi - 1e-5; orthonormality <= 1e-9",
+      "sourceFiles": [
+        "packages/assembly/src/se3.ts"
+      ],
+      "exportedSymbols": [
+        "expSO3",
+        "logSO3",
+        "leftJacobianSO3",
+        "leftJacobianInverseSO3",
+        "expSE3",
+        "logSE3",
+        "verifyJacobianSE3"
+      ],
+      "verificationTests": [
+        "packages/assembly/tests/se3.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "A-02"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-ASSY-002",
+      "title": "19-Mate Hemisphere-Safe Residuals & KKT Active-Set Damped LM Solver",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "assembly",
+      "provenance": "exact-analytical",
+      "formula": "r_align = s*(u_b . {x_a, y_a}) / sqrt(max(1e-6, 0.5*(1 + s*u_a.u_b))); (H + lambda*diag(max(1,H_ii)) + 1e-12*I) d_xi = -J^T r; T <- T * exp_SE3(d_xi)",
+      "units": "mm, rad",
+      "toleranceOrBound": "Default linearTolMm=1e-6, angularTolRad=1e-6; sparse LDL^T for nCols >= 24; 19 mate kinds incl. limits/cam/screw/rack_pinion",
+      "sourceFiles": [
+        "packages/assembly/src/mate-schema.ts",
+        "packages/assembly/src/mate-residuals.ts",
+        "packages/assembly/src/mate-solver.ts"
+      ],
+      "exportedSymbols": [
+        "ALL_ASSEMBLY_MATE_KINDS_V2",
+        "evaluateCamLiftLaw",
+        "evaluateMateSystemV2",
+        "solveAssemblyMatesV2"
+      ],
+      "verificationTests": [
+        "packages/assembly/tests/mate-residuals.test.ts",
+        "packages/assembly/tests/m5-2-mates-and-solver.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "A-01",
+        "A-02",
+        "A-03",
+        "A-04"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-ASSY-003",
+      "title": "Parallel-Axis (Steiner) Assembly Mass, Center of Mass & Inertia Tensor Rollup",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "assembly",
+      "provenance": "exact-analytical",
+      "formula": "M_k = rho_k*V_k; c_asm = sum(M_k*c_Wk)/sum(M_k); I_asm = sum(R_k*I_Lk*R_k^T + M_k*(||d_k||^2*I_3 - d_k*d_k^T)), d_k = c_Wk - c_asm",
+      "units": "g, mm, g*mm^2, g/cm^3",
+      "toleranceOrBound": "Exact 1e-3 g/cm^3 -> g/mm^3 conversion; symmetric 3x3 tensor; verified vs exact analytic solid rollup",
+      "sourceFiles": [
+        "packages/assembly/src/mass-properties.ts"
+      ],
+      "exportedSymbols": [
+        "computePartMassProperties",
+        "computeAssemblyMassProperties"
+      ],
+      "verificationTests": [
+        "packages/assembly/tests/m5-1-dag-mass-bom.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "A-06"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-ASSY-004",
+      "title": "3-Stage B-Rep Interference & Tangent-Contact Classification",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "assembly",
+      "provenance": "exact-analytical",
+      "formula": "clash <=> minDist <= min(brepTol, 1e-5) AND vol(Common(A,B,fuzzy=0)) > V_thresh(profile)",
+      "units": "mm, mm^3",
+      "toleranceOrBound": "V_thresh: horology=1e-9, machining=1e-7, leather=1e-5 mm^3; 0 false clashes at tangent contact",
+      "sourceFiles": [
+        "packages/assembly/src/interference.ts"
+      ],
+      "exportedSymbols": [
+        "DEFAULT_INTERFERENCE_VOLUME_THRESHOLDS",
+        "sweepAndPrunePairs",
+        "checkAssemblyInterference"
+      ],
+      "verificationTests": [
+        "packages/assembly/tests/m5-2-interference.test.ts"
+      ],
+      "benchmarkIds": [
+        "A-05"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-SM-001",
+      "title": "Sheet-Metal Neutral-Axis Bend Allowance, Setback, Deduction & K-Factor",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "sheet-metal",
+      "provenance": "empirical-calibrated",
+      "formula": "OSSB = tan(theta/2)*(R_i + t); ISSB = tan(theta/2)*R_i; BA = theta*(R_i + K*t); BD = 2*OSSB - BA; L_flat = L_1 + L_2 - BD; K = (BA/theta - R_i)/t",
+      "units": "mm, rad, dimensionless",
+      "toleranceOrBound": "K in (0,1); U-07 flat length <= 1e-6 mm; reference defaults 0.40/0.44/0.45 overridden by Test 5 measurement",
+      "sourceFiles": [
+        "packages/kernel/src/sheet-metal/bend-math.ts",
+        "packages/kernel/src/sheet-metal/sheet-metal-schema.ts"
+      ],
+      "exportedSymbols": [
+        "computeBendParameters",
+        "computeTwoFlangeFlatLength",
+        "resolvePresetKFactor",
+        "computeHemParameters",
+        "evaluateSheetMetalDfm",
+        "SHEET_METAL_MATERIAL_PRESETS"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/m5-3-sheet-metal.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "U-07"
+      ],
+      "calibrationTests": [
+        "Test 5"
+      ]
+    },
+    {
+      "id": "EQ-MACH-001",
+      "title": "ISO 68-1 / ISO 724 Metric Screw Thread Profile & Bearing Revolution Volume",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "machinery",
+      "provenance": "normative",
+      "formula": "H = (sqrt(3)/2)*P; d_2 = d - 0.75*H; d_1 = d - 1.25*H; A_hex = (sqrt(3)/2)*s^2; V_rev = |(pi/3)*sum((r0^2+r0*r1+r1^2)*(z1-z0))|",
+      "units": "mm, mm^2, mm^3",
+      "toleranceOrBound": "16 ISO metric threads M1.6-M24; 20 ISO deep-groove bearings 608/6000/6200/6300",
+      "sourceFiles": [
+        "packages/kernel/src/features/hole-thread-builder.ts",
+        "packages/kernel/src/machinery/fasteners.ts",
+        "packages/kernel/src/machinery/bearings.ts",
+        "packages/kernel/src/machinery/structural-profiles.ts"
+      ],
+      "exportedSymbols": [
+        "ISO_METRIC_THREADS",
+        "ISO_FASTENER_ENVELOPES",
+        "ISO_DEEP_GROOVE_BEARINGS",
+        "buildIsoFastener",
+        "buildDeepGrooveBearing",
+        "buildStructuralProfile"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/m5-3-machinery.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-001",
+      "title": "ISO 53 / DIN 867 Involute Gear Flank, Undercut & Contact Ratio",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "normative",
+      "formula": "inv(a) = tan(a) - a; r_p = 0.5*m_t*z; r_b = r_p*cos(a_t); x(t) = r_b*(cos(phi) + t*sin(phi)); z_min = 2*h_a*cos(beta)/sin^2(a_t); eps_a = (sqrt(ra1^2-rb1^2)+sqrt(ra2^2-rb2^2)-a_w*sin(a_w))/p_b",
+      "units": "mm, rad, dimensionless",
+      "toleranceOrBound": "H-01 flank deviation <= 1e-5 mm down to m = 0.05 mm; inverseInvolute tol = 1e-13 rad",
+      "sourceFiles": [
+        "packages/horology/src/involute-gear.ts",
+        "packages/horology/src/gears/involute-gear-builder.ts"
+      ],
+      "exportedSymbols": [
+        "involute",
+        "inverseInvolute",
+        "computeInvoluteGearGeometry",
+        "analyzeInvoluteGearPair",
+        "evaluateInvolutePointAtRadius",
+        "sampleInvoluteFlank",
+        "buildInvoluteGear3D"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/involute-gear.test.ts",
+        "packages/horology/tests/m6-1-involute-3d-gears.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-01"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-002",
+      "title": "Epicycloidal & Ogival Watch-Gear Flanks & Normative Table Provenance Gate",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "reference-default",
+      "formula": "x(t) = (r_p+r_r)*cos(t) - r_r*cos(((r_p+r_r)/r_r)*t); y(t) = (r_p+r_r)*sin(t) - r_r*sin(((r_p+r_r)/r_r)*t); sagitta = rho - sqrt(rho^2 - (chord/2)^2)",
+      "units": "mm, rad",
+      "toleranceOrBound": "NIHS_20_02_CLASSICAL_REFERENCE (normativelyVerified=false) until owner registers licensed NIHSG-20-30 / AFNOR NF S80-525 table",
+      "sourceFiles": [
+        "packages/horology/src/gears/watch-gear-profiles.ts",
+        "packages/horology/src/gears/watch-gear-builder.ts"
+      ],
+      "exportedSymbols": [
+        "NIHS_20_02_CLASSICAL_REFERENCE",
+        "registerWatchGearProfileTable",
+        "analyzeWatchGearPairDepthing",
+        "buildSpokeCutoutHoleLoops"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/m6-1-watch-gears-and-mesh.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-02",
+        "H-03"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-003",
+      "title": "Normative ISO 286-1/286-2 Tolerance Factor, Zone Limits & Bearing Housing Mirror Rule",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "normative",
+      "formula": "D = sqrt(D_min * D_max); i = 0.45*D^(1/3) + 0.001*D (um); IT12..18 = 10*IT(g-5); maxClearance = ES - ei; minClearance = EI - es; K7/M7: ES = -ei + (D>3 ? IT7-IT6 : 0)",
+      "units": "mm, um",
+      "toleranceOrBound": "Normative ISO 286-1:2010 Tables 1-3 across (0, 500] mm, IT5-IT18; H-05 exact 0 um error",
+      "sourceFiles": [
+        "packages/horology/src/iso-286.ts",
+        "packages/horology/src/jewels/horology-assembly-fits.ts"
+      ],
+      "exportedSymbols": [
+        "ISO_286_MAIN_STEPS",
+        "getIso286DiameterStep",
+        "getIso286StandardToleranceUm",
+        "getIso286ZoneLimits",
+        "evaluateIso286Fit",
+        "evaluateBearingHousingHoleLimits"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/iso-286.test.ts",
+        "packages/horology/tests/m6-2-assembly-fits-mg2-hg2.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-05"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-004",
+      "title": "Friction-Jewel Press-Fit Reaming Rule, Sideshake & Axial Endshake",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "reference-default",
+      "formula": "D_hole = D_jewel_OD - 0.010 mm; sideshake = D_jewel_hole - D_pivot in [0.005, 0.015] mm; endshake in [0.010, 0.030] mm",
+      "units": "mm, um",
+      "toleranceOrBound": "Default interference 0.010 mm (configurable in [0.002, 0.050] mm) pending NIHS 04-04 / Seitz table",
+      "sourceFiles": [
+        "packages/horology/src/iso-286.ts",
+        "packages/horology/src/jewels/jewel-bearings.ts"
+      ],
+      "exportedSymbols": [
+        "DEFAULT_FRICTION_JEWEL_INTERFERENCE_MM",
+        "computeFrictionJewelPressFit",
+        "DEFAULT_JEWEL_SIDESHAKE_BOUNDS_MM",
+        "DEFAULT_JEWEL_ENDSHAKE_BOUNDS_MM",
+        "evaluateJewelBearingFit"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/m6-2-jewels-and-fasteners.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-05"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-005",
+      "title": "1D & 3D Tolerance Stack-Up (WC, RSS, Modified RSS, Cp & Cpk)",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "exact-analytical",
+      "formula": "mu = sum(s_i*(n_i + delta_i)); T_WC = sum(|s_i|*t_i); sigma_asm = sqrt(sum((s_i*sigma_i)^2)); T_RSS = z*sigma_asm; T_MRSS = k*T_RSS; Cp = (USL-LSL)/(6*sigma_asm); Cpk = min((USL-mu)/(3*sigma_asm), (mu-LSL)/(3*sigma_asm))",
+      "units": "mm, dimensionless",
+      "toleranceOrBound": "H-04 analytical accuracy <= 1e-9 mm; Bender k=1.5 default; 3D projection dG/dx_i = scale*(a_i . g_hat)",
+      "sourceFiles": [
+        "packages/horology/src/tolerance-stack.ts",
+        "packages/horology/src/jewels/horology-assembly-fits.ts"
+      ],
+      "exportedSymbols": [
+        "analyzeToleranceStack",
+        "project3DToleranceContributors",
+        "analyze3DToleranceStack"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/tolerance-stack.test.ts",
+        "packages/horology/tests/m6-2-assembly-fits-mg2-hg2.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-04"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-006",
+      "title": "N-Stage Going Train Ratio, Torque Efficiency & Beat Rate (VPH)",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "exact-analytical",
+      "formula": "r_i = s_mesh*(Z_driver/Z_driven); R_tot = prod(r_i); VPH = 2 * Z_escape * |R_{center->escape}|; tau_net = (tau_in / |R_tot|) * prod(eta_i)",
+      "units": "dimensionless, A/h (vph), N*mm",
+      "toleranceOrBound": "A-08 relative ratio accuracy <= 1e-9 on 4000:1 trains; HG-3: (-8)(-7.5)(-10)=-600 -> 18,000 A/h exact",
+      "sourceFiles": [
+        "packages/horology/src/kinematics/gear-train-kinematics.ts",
+        "packages/horology/src/kinematics/hg3-movement.ts"
+      ],
+      "exportedSymbols": [
+        "simulateGearTrainKinematics",
+        "HG3_ENVELOPE_SPECS",
+        "createHg3GoingTrainSpec"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/m6-3-gear-train-and-calendar.test.ts",
+        "packages/horology/tests/m6-3-hg3-and-specimens.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "A-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-007",
+      "title": "Escapement Lift/Lock/Drop/Draw Geometry & 48-Month Perpetual Calendar Cam",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "exact-analytical",
+      "formula": "d_ep = R_tip / cos(theta_span / 2); drawMargin = theta_draw - atan(mu) > 0; theta_sector = 2*pi/48 = 7.5 deg; extraJumps = 31 - daysInMonth (1461 days / 4 yr)",
+      "units": "mm, deg, rad",
+      "toleranceOrBound": "Ruby-steel mu = 0.12 (atan(mu) = 6.8428 deg); 48-month cam follower maxLiftErrorMm <= 1e-6 mm",
+      "sourceFiles": [
+        "packages/horology/src/kinematics/escapements.ts",
+        "packages/horology/src/kinematics/perpetual-calendar.ts"
+      ],
+      "exportedSymbols": [
+        "analyzeSwissLeverEscapement",
+        "analyzeCoAxialEscapement",
+        "analyzeChronometerDetentEscapement",
+        "PERPETUAL_CALENDAR_MONTH_COUNT",
+        "buildPerpetualCalendarCamProfile"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/m6-3-escapements.test.ts",
+        "packages/horology/tests/m6-3-gear-train-and-calendar.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "A-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-008",
+      "title": "VDA 4955 Sub-Threshold Micro-Feature Export Advisory",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "normative",
+      "formula": "warnEdge <=> 1e-12 < L_edge < 0.020 mm; warnFace <=> A_face < 4e-4 mm^2",
+      "units": "mm, mm^2",
+      "toleranceOrBound": "H-06 non-blocking advisory for external CAD/CAM receivers; distinct from horology 0.001 mm X-13 floor",
+      "sourceFiles": [
+        "packages/horology/src/quality/vda4955-report.ts"
+      ],
+      "exportedSymbols": [
+        "analyzeVda4955SubThresholdFeatures"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/m6-1-mixed-scale-and-vda4955.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-06"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-INT-001",
+      "title": "1:1 SVG True-Scale ViewBox, Y-Flip & Laser Half-Kerf Compensation",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "empirical-calibrated",
+      "formula": "(x_svg, y_svg) = (x - x_min + m, y_max - y + m); K = (H - P)/2; delta_outer = +K/2, delta_hole = -K/2",
+      "units": "mm",
+      "toleranceOrBound": "Zero <g transform>; Clipper2 CLIPPER_SCALE=1e6 (1 nm); default CO2 leather kerf 0.14 mm calibrated via Test 1",
+      "sourceFiles": [
+        "packages/interchange/src/2d/svg-exporter.ts",
+        "packages/interchange/src/2d/kerf-library.ts"
+      ],
+      "exportedSymbols": [
+        "exportToSvg",
+        "computeKerfFromCoupon",
+        "applyKerfCompensation",
+        "DEFAULT_KERF_PRESETS"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/2d/svg-exporter.test.ts",
+        "packages/interchange/tests/2d/kerf-library.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-07",
+        "X-08"
+      ],
+      "calibrationTests": [
+        "Test 1"
+      ]
+    },
+    {
+      "id": "EQ-INT-002",
+      "title": "DXF Polyline Bulge & HPGL 40 plu/mm Quantization",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "normative",
+      "formula": "bulge = tan(Delta_theta / 4); q_plu = round((x_mm - x_0) * 40) (1 plu = 0.025 mm, max quantization error <= 0.0125 mm)",
+      "units": "mm, plu, rad",
+      "toleranceOrBound": "DXF AC1015/AC1009 ($INSUNITS=4 mm / 1 in); HPGL 40 plu/mm = 1016 plu/in exact",
+      "sourceFiles": [
+        "packages/interchange/src/2d/dxf-exporter.ts",
+        "packages/interchange/src/2d/hpgl-exporter.ts"
+      ],
+      "exportedSymbols": [
+        "exportToDxf",
+        "auditDxf",
+        "DEFAULT_HPGL_UNITS_PER_MM",
+        "exportToHpgl",
+        "parseHpgl"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/2d/dxf-exporter.test.ts",
+        "packages/interchange/tests/2d/hpgl-exporter.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-09",
+        "X-10"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-INT-003",
+      "title": "Drag-Knife Spindle Lead Offset, Arc Radius & Corner Swivel Kinematics",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "exact-analytical",
+      "formula": "C(s) = p(s) + r_b*t_hat(s); R_spindle = sqrt(R^2 + r_b^2); alpha_lead = atan2(r_b, R); T_{k+1} = C_{k+1} - r_b*(C_{k+1} - T_k)/||C_{k+1} - T_k||",
+      "units": "mm, rad, deg",
+      "toleranceOrBound": "C-10 <= 0.05 mm; corner overcut 0.15 mm, swivel > 10 deg in <= 5 deg steps; tight-radius warning R < 1.5*r_b",
+      "sourceFiles": [
+        "packages/interchange/src/2d/knife-kinematics.ts"
+      ],
+      "exportedSymbols": [
+        "computeDragKnifeArcCompensation",
+        "compensateDragKnifeContour",
+        "simulateDragKnifeTip",
+        "compensateTangentialKnifeContour",
+        "DRAG_KNIFE_TIGHT_RADIUS_FACTOR"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/2d/knife-kinematics.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-10"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-INT-004",
+      "title": "Clicker-Die Zero-Kerf Enforcement, Rule Length, Press Tonnage & Tiled Pass-Through",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "empirical-calibrated",
+      "formula": "kerf = 0.00 mm; L_in = L_mm / 25.4; F_req = L_in * k_tons_per_in; U = W_bed - 2*m_tile; N_tiles = 1 + ceil((span - U)/(U - overlap))",
+      "units": "mm, in, tons",
+      "toleranceOrBound": "Rejects open cut contours; tonnage requires owner k_tons_per_in (Zero-Fabrication); default bed 1016x610 mm",
+      "sourceFiles": [
+        "packages/interchange/src/2d/clicker-die.ts",
+        "packages/interchange/src/2d/tiled-export.ts"
+      ],
+      "exportedSymbols": [
+        "DEFAULT_CLICKER_PRESSES",
+        "exportClickerDie",
+        "DEFAULT_LASER_BED_MM",
+        "exportTiled2D"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/2d/clicker-die-and-tiling.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-09"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-INT-005",
+      "title": "Watertight Mesh Volume, Casting Shrink Scale & Bridgeport DRO Datum Transform",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "empirical-calibrated",
+      "formula": "V = (1/6)*sum(a_t . (b_t x c_t)) > 0; p' = o + (p - o) (*) s; x_dro = round4(x_w - d_x); x_in = round4(x_dro / 25.4)",
+      "units": "mm, mm^3, in",
+      "toleranceOrBound": "0 open/non-manifold/inconsistent edges; S_total in [0.5, 2.0] via Test 2; Bridgeport 0 G/M CNC tokens",
+      "sourceFiles": [
+        "packages/interchange/src/3d/mesh-watertight.ts",
+        "packages/interchange/src/3d/shrink-presets.ts",
+        "packages/interchange/src/3d/setup-sheet.ts"
+      ],
+      "exportedSymbols": [
+        "weldAndScaleMesh",
+        "auditMeshWatertightness",
+        "CASTING_SHRINK_PRESETS",
+        "resolveShrinkScale",
+        "buildBridgeportDroTable",
+        "evaluateCastingFlaskFit"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/3d/stl-3mf-shrink.test.ts",
+        "packages/interchange/tests/3d/setup-sheet.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-12",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 2"
+      ]
+    },
+    {
+      "id": "EQ-CAM-001",
+      "title": "CNC Spindle Speed, Chip-Load Feed Rate & Adaptive Stepover Presets",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "reference-default",
+      "formula": "N = round(clamp(1000*V_c/(pi*D), N_min, N_max)); f_z = max(f_z_min, f_z_0*clamp(D/6, 0.5, 1.25)); F = round(N*Z*f_z); F_plunge = max(50, round(0.25*F))",
+      "units": "m/min, mm, rpm, mm/min",
+      "toleranceOrBound": "DEFAULT_CNC_ENVELOPE_MM 406x279x254 mm, 500-10000 rpm; reference-default until Test 6 calibration",
+      "sourceFiles": [
+        "packages/cam/src/library/tool-library.ts"
+      ],
+      "exportedSymbols": [
+        "DEFAULT_CNC_ENVELOPE_MM",
+        "DEFAULT_MATERIAL_PRESETS",
+        "STARTER_SHOP_TOOL_LIBRARY",
+        "computeMaterialFeedsAndSpeeds"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/m7-1-ir-and-25d.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-01"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
+    },
+    {
+      "id": "EQ-CAM-002",
+      "title": "2.5D Adaptive Radial Engagement Angle, Helical Ramp & Thread-Mill Orbit",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "exact-analytical",
+      "formula": "theta_eng = acos(clamp(1 - min(2R, a_e)/R, -1, 1)) * 180/pi; dz_max = max(0.05, 2*pi*r_h*tan(alpha_ramp)); R_orbit = (D_maj -/+ D_tool)/2",
+      "units": "mm, deg",
+      "toleranceOrBound": "C-06 max engagement <= target + 2 deg; C-03 100% native G2/G3 arc preservation",
+      "sourceFiles": [
+        "packages/cam/src/toolpaths/milling-25d.ts"
+      ],
+      "exportedSymbols": [
+        "computeAnalyticEngagementDeg",
+        "generate2DAdaptiveToolpath",
+        "generate2DPocketToolpath",
+        "generateHelicalThreadMillToolpath"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/m7-1-ir-and-25d.test.ts",
+        "packages/cam/tests/wave-8-seam-prep.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-03",
+        "C-06"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-CAM-003",
+      "title": "3-Axis Hybrid Drop-Cutter Contact & Constant-Scallop Stepover",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "exact-analytical",
+      "formula": "s_flat = 2*sqrt(2*R_eff*h - h^2); s_adapted = clamp(s_flat * max(0.25, min(n_z)), s_min, s_max); h_est = R_eff - sqrt(max(0, R_eff^2 - 0.25*(s/cos(a))^2))",
+      "units": "mm",
+      "toleranceOrBound": "C-02 analytic/B-Rep drop-cutter <= 1e-3 mm (analytic <= 1e-12 mm); C-09 100x100 mm <= 10,000 ms",
+      "sourceFiles": [
+        "packages/cam/src/toolpaths/drop-cutter-3axis.ts"
+      ],
+      "exportedSymbols": [
+        "generate3DParallelToolpath",
+        "generate3DScallopToolpath",
+        "generate3DWaterlineToolpath",
+        "generate3DPencilToolpath",
+        "generate3DRestToolpath"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/m7-1-3axis-and-zmap.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-02",
+        "C-09"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-CAM-004",
+      "title": "5-Axis Rotary Kinematics (FK/IK), Dual-Branch Unwind, TWP & G93 Inverse-Time Feed",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "exact-analytical",
+      "formula": "a_wcs = R_T^T * R_H * e_z; A/C trunnion: t0 = acos(k), C0 = atan2(i, j), branches {(t0,C0),(-t0,C0+180)}; F_inv = clamp(1 / max(ds/F, dtheta/3600, 1e-4/F), 0.01, 9999.999)",
+      "units": "mm, deg, 1/min",
+      "toleranceOrBound": "C-04 maxAxisStepDeg <= 1.0 deg; pole guard xy < 1e-9; FK/IK round-trip <= 1e-9 deg",
+      "sourceFiles": [
+        "packages/cam/src/kinematics/multiaxis-kinematics.ts",
+        "packages/cam/src/multiaxis/multiaxis-toolpaths.ts"
+      ],
+      "exportedSymbols": [
+        "DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS",
+        "solveForwardKinematics",
+        "solveInverseKinematics",
+        "decomposeTiltedWorkplane",
+        "subdivideAndSolveFiveAxisMoves",
+        "generate5AxisSwarfToolpath",
+        "generate5AxisSurfaceToolpath"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/m7-2-kinematics.test.ts",
+        "packages/cam/tests/m7-2-multiaxis-and-tridexel.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-04"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-CAM-005",
+      "title": "Z-Map & Tri-Dexel Volumetric Stock, Gouge & Holder Collision Verification",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "exact-analytical",
+      "formula": "gouge = targetZ - simZ > tol; z_ball(d) = R - sqrt(max(0, R^2 - d^2)); collision <=> dist(seg, obstacle) < r_seg + clearance - 1e-6",
+      "units": "mm, bytes",
+      "toleranceOrBound": "Z-Map hard cap 25M cells (100 MiB); Tri-Dexel hard cap 6.1M rays (128 MiB); C-05 0 gouges; C-08 0 missed collisions",
+      "sourceFiles": [
+        "packages/cam/src/sim/zmap-simulator.ts",
+        "packages/cam/src/sim/tridexel-collision.ts"
+      ],
+      "exportedSymbols": [
+        "ZMAP_HARD_MAX_CELLS",
+        "cutterTipOffsetZ",
+        "ZMapSimulator",
+        "TRIDEXEL_HARD_MAX_BYTES",
+        "TriDexelSimulator",
+        "HolderCollisionDetector"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/m7-1-3axis-and-zmap.test.ts",
+        "packages/cam/tests/m7-2-multiaxis-and-tridexel.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-05",
+        "C-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-CAM-006",
+      "title": "8-Dialect G-Code Scaling & Independent Forward-Kinematic C-07 Back-Plot Gate",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "normative",
+      "formula": "uScale = (in ? 1/25.4 : 1); |r_start - r_end| <= 1e-4 mm; C-07 pass <=> maxTipErr <= 1e-4 mm (TCPC) / 1e-3 mm (non-TCPC), maxAxisErr <= 1e-3 deg, 6/6 safetyChecks",
+      "units": "mm, in, deg",
+      "toleranceOrBound": "8 dialects (Haas NGC, LinuxCNC, GRBL, Mach3/4, Fanuc, Siemens, Heidenhain, HPGL); zero R-word arcs; Z-first safe retracts",
+      "sourceFiles": [
+        "packages/cam/src/posts/index.ts",
+        "packages/cam/src/posts/gcode-core.ts",
+        "packages/cam/src/posts/dialects.ts",
+        "packages/cam/src/posts/backplot-verifier.ts"
+      ],
+      "exportedSymbols": [
+        "POST_DIALECT_ORDER",
+        "postProcessCamProgram",
+        "backPlotAndVerifyPostOutput",
+        "format4dp"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/m7-3-posts-or08.test.ts",
+        "packages/cam/tests/m7-3-posts-all-dialects.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-07"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
+    },
+    {
+      "id": "EQ-CAL-001",
+      "title": "Shop Calibration Tests 1-6 Equations & Safety Gate Bounds",
+      "chapter": "docs/manual/08-calibration-accuracy-audit-and-diagnostics.md",
+      "domain": "calibration",
+      "provenance": "empirical-calibrated",
+      "formula": "T1: K=(H-P)/2 (|Kx-Ky|<=0.04); T2: S_total=L_cad/L_metal in [0.5,2.0]; T3/4: %=((G-G0)/G0)*100; T5: K=(BA/(pi/2)-R_in)/T in (0.05,0.95]; T6: airCutVerified && max(|Boss|,|Bore|)<=0.05 mm",
+      "units": "mm, %, dimensionless",
+      "toleranceOrBound": "ShopCalibrationProfileV1 schemaVersion='1.0.0'; CNC owner-calibrated blocked unless Stage B PASS & coupon <= 0.05 mm",
+      "sourceFiles": [
+        "packages/app/src/persistence/shop-calibration-store.ts"
+      ],
+      "exportedSymbols": [
+        "SHOP_CALIBRATION_SCHEMA_VERSION",
+        "createDefaultShopCalibrationProfile",
+        "validateShopCalibrationProfile",
+        "getShopCalibrationDomainStatuses",
+        "getOwnerCalibratedAlloyKFactor"
+      ],
+      "verificationTests": [
+        "packages/app/tests/w9-metrology-calibration.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-08",
+        "U-07",
+        "C-11"
+      ],
+      "calibrationTests": [
+        "Test 1",
+        "Test 2",
+        "Test 3",
+        "Test 4",
+        "Test 5",
+        "Test 6"
+      ]
+    }
+  ]
+}

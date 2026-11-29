@@ -1,0 +1,107 @@
+# Chapter 5 — Mechanical Horology: Watch Gears, ISO 286 Fits, Tolerance Stacks & Escapements
+
+This chapter documents the micron-scale horological mathematics in `@sjcad/horology`: ISO 53 involute gears, NIHS-20-02 epicycloidal/ogival watch gears (with strict standards provenance locks), normative ISO 286-1:2010 limits and fits, friction jewel press-fits, 1D/3D tolerance stack-up (`WC`/`RSS`/`MRSS`/`Cp`/`Cpk`), N-stage gear trains, three mechanical escapement architectures, the 48-month perpetual calendar cam, and VDA 4955 sub-threshold export advisories.
+
+---
+
+## 1. ISO 53 / DIN 867 Involute Gear Mathematics (`EQ-HORO-001`)
+
+- **Provenance:** `normative` (ISO 53 / DIN 867; ADR 011 `H-01 <= 1e-5 mm` down to $m = 0.05\text{ mm}$)
+- **Source:** `packages/horology/src/involute-gear.ts`, `packages/horology/src/gears/involute-gear-builder.ts` (`involute`, `inverseInvolute`, `computeInvoluteGearGeometry`, `analyzeInvoluteGearPair`, `evaluateInvolutePointAtRadius`, `sampleInvoluteFlank`, `buildInvoluteGear3D`)
+- **Involute Function & Inverse:**
+  $$\operatorname{inv}(\alpha) = \tan\alpha - \alpha \quad \left(\alpha \in [0, \tfrac{\pi}{2} - 10^{-9})\right)$$
+  `inverseInvolute(y)` solves $\tan\alpha - \alpha = y$ via Newton-Raphson ($f'(\alpha) = \tan^2\alpha$) to **`1e-13 rad`** (max 64 iterations).
+- **Transverse Geometry & Radii** (normal module $m_n \ge 0.05\text{ mm}$, teeth $z \ge 4$, normal pressure angle $\alpha_n = 20^\circ$, helix angle $\beta$, profile shift $x$, addendum $h_a^* = 1.0$, clearance $c^* = 0.25$, tip shortening $k$, backlash $j_t$):
+  $$m_t = \frac{m_n}{\cos\beta}, \qquad \alpha_t = \arctan\!\left(\frac{\tan\alpha_n}{\cos\beta}\right)$$
+  $$r_p = \frac{1}{2}m_t z, \qquad r_b = r_p\cos\alpha_t, \qquad r_a = r_p + m_n(h_a^* + x - k), \qquad r_f = r_p - m_n(h_a^* + c^* - x)$$
+  $$p = \pi m_t, \qquad p_b = p\cos\alpha_t, \qquad s_p = m_t\left(\frac{\pi}{2} + 2x\tan\alpha_n\right) - j_t, \qquad \psi_b = \frac{s_p}{2r_p} + \operatorname{inv}(\alpha_t)$$
+- **Undercut Threshold:**
+  $$z_{\min} = \frac{2 h_a^* \cos\beta}{\sin^2\alpha_t} \quad (\approx 17.097\text{ for }\alpha=20^\circ,\beta=0), \qquad x_{\min} = h_a^* - \frac{z\sin^2\alpha_t}{2\cos\beta}$$
+  Flags `hasUndercut` whenever $x < x_{\min} - 10^{-12}$.
+- **Gear Pair Operating Center Distance & Contact Ratio:**
+  $$\operatorname{inv}(\alpha_w) = \operatorname{inv}(\alpha_t) + \frac{2(x_1+x_2)\tan\alpha_n}{z_1+z_2}, \qquad a_0 = \frac{1}{2}m_t(z_1+z_2), \qquad a_w = a_0\frac{\cos\alpha_t}{\cos\alpha_w}$$
+  $$\varepsilon_\alpha = \frac{\sqrt{r_{a1}^2 - r_{b1}^2} + \sqrt{r_{a2}^2 - r_{b2}^2} - a_w\sin\alpha_w}{p_b} \qquad (\text{warns if }\varepsilon_\alpha < 1.2)$$
+- **Parametric Flank & Chebyshev BSpline Sampling:** At radius $r \ge r_b$, roll angle $t = \sqrt{(r/r_b)^2 - 1}$ and $\phi = t - \psi_b$:
+  $$(x, y) = r_b\big(\cos\phi + t\sin\phi,\; \sin\phi - t\cos\phi\big)$$
+  3D builder uses `25`-point Chebyshev-roll BSpline interpolation (`<= 7.88e-6 mm` max flank error at $m = 10\text{ mm}$), collapses tip arcs $< 10^{-3}\text{ mm}$ cleanly to apex points, and lofts external helical teeth across $K = \max(5, \lceil|\Delta\theta_{\text{twist}}|/0.15\rceil + 3)$ sections where $\Delta\theta_{\text{twist}} = b\tan\beta / r_p$.
+
+---
+
+## 2. Epicycloidal & Ogival Watch Gears & Standards Provenance (`EQ-HORO-002`)
+
+- **Provenance:** `reference-default` (open classical reference until owner registers licensed `NIHSG-20-30` / `AFNOR NF S80-525` table at runtime — zero copyrighted FH tables committed to Git per ADR 016)
+- **Source:** `packages/horology/src/gears/{watch-gear-profiles,watch-gear-builder}.ts` (`NIHS_20_02_CLASSICAL_REFERENCE`, `registerWatchGearProfileTable`, `analyzeWatchGearPairDepthing`, `buildSpokeCutoutHoleLoops`)
+- **Exact Epicycloid Flank Equations** (rolling circle radius $r_r$ outside pitch circle $r_p$, $k = (r_p + r_r)/r_r$):
+  $$x(t) = (r_p + r_r)\cos t - r_r\cos(k t), \qquad y(t) = (r_p + r_r)\sin t - r_r\sin(k t)$$
+  Exact roll angle $t$ reaching target radius $r$ solved analytically via the law of cosines:
+  $$\phi_c = \arccos\!\left(\operatorname{clamp}\!\left(\frac{(r_p+r_r)^2 + r_r^2 - r^2}{2(r_p+r_r)r_r},\; -1,\; 1\right)\right), \qquad t = \frac{\phi_c\,r_r}{r_p}$$
+- **Ogival Circular-Arc Flank:** Convex 3-point arc midpoint displaced outward along the flank normal by sagitta $s = \rho - \sqrt{\max(0, \rho^2 - (\text{chord}/2)^2)}$ (`19`-point BSpline interpolation in epicycloid mode; exact OCCT circular arc in ogival mode).
+- **Classical Reference Tooth Factors (`NIHS_20_02_CLASSICAL_REFERENCE`, `normativelyVerified: false`):**
+  - Wheel addendum $h_{a,w}^*(z_p)$: `1.20` ($z_p \le 6$), `1.25` ($7$), `1.32` ($\le 9$), `1.40` ($\le 11$), `1.45` ($\ge 12$); dedendum $h_{f,w}^* = h_{a,p}^* + 0.40$; tooth thickness ratio `0.46`.
+  - Pinion addendum $h_{a,p}^*(z_p)$: `0.55` semicircular ($\le 7$), `0.70` one-third ogive ($\le 10$), `0.82` full ogive ($\ge 11$); dedendum $h_{f,p}^* = h_{a,w}^* + 0.25$; tooth thickness ratio `0.34 / 0.36 / 0.38`.
+  - Meshing pinion phase: $\pi / z_p$ if $z_p$ is even, `0` if $z_p$ is odd.
+  - **Runtime Normative Override:** Calling `registerWatchGearProfileTable()` with a licensed table flips `provenance` to `'owner-licensed-table'` and `normativelyVerified` to `true` (the invariant forbids `'classical-reference'` from claiming `normativelyVerified: true`).
+
+---
+
+## 3. Normative ISO 286-1/286-2 Limits & Fits (`EQ-HORO-003`)
+
+- **Provenance:** `normative` (ISO 286-1:2010 Tables 1–3; ADR 011 `H-05` exact `0 µm` error across `(0, 500] mm`)
+- **Source:** `packages/horology/src/iso-286.ts`, `packages/horology/src/jewels/horology-assembly-fits.ts` (`ISO_286_MAIN_STEPS`, `getIso286DiameterStep`, `getIso286StandardToleranceUm`, `getIso286ZoneLimits`, `evaluateIso286Fit`, `evaluateBearingHousingHoleLimits`)
+- **Nominal Size Steps & Standard Tolerance Factor $i$:** Across the 13 main steps `(0,3], (3,6], (6,10], ..., (400,500] mm` (with $D_{\min}=1\text{ mm}$ for `(0, 3]` per ISO 286-1 Annex A):
+  $$D = \sqrt{D_{\min} D_{\max}}, \qquad i = 0.45\,\sqrt[3]{D} + 0.001\,D \quad (\mu\text{m})$$
+- **Tolerance Grades `IT5`–`IT18`:** `IT5`–`IT11` come directly from normative ISO 286-1 Table 1; exact decade scaling governs `IT12`–`IT18`: $\text{IT}_g = 10 \times \text{IT}_{g-5}$.
+- **Hole & Shaft Zone Deviations:**
+  - Hole `H`: $EI = 0,\; ES = +\text{IT}$.
+  - Shafts `f, g, h`: upper $es$ from Table 2, $ei = es - \text{IT}$.
+  - Shaft `js`: symmetric $\pm \text{IT}/2$ (for odd IT in `IT7`–`IT11`, rounded down to integer $\mu\text{m}$ per ISO 286-1).
+  - Shafts `k, m, n, p, s`: lower $ei$ from Table 2 (22 sub-steps for `s`), $es = ei + \text{IT}$.
+  - **Bearing Housing Hole Mirror Rule (`K7`, `M7`):** Per ISO 286-1 Table 3, $\Delta = (\text{IT7} - \text{IT6})$ for $D > 3\text{ mm}$ (else `0`), $ES = -ei_{\text{shaft}} + \Delta$, $EI = ES - \text{IT7}$.
+- **Fit Evaluation (`evaluateIso286Fit`):**
+  $$C_{\max} = ES - ei, \qquad C_{\min} = EI - es, \qquad I_{\max} = \max(0, -C_{\min}), \qquad I_{\min} = \max(0, -C_{\max})$$
+  Classified `'clearance'` ($C_{\min} \ge 0$), `'interference'` ($C_{\max} \le 0$), or `'transition'`.
+
+---
+
+## 4. Friction Jewels, Micro-Fasteners & Tolerance Stack-Up (`EQ-HORO-004`, `EQ-HORO-005`)
+
+### A. Friction-Jewel Press-Fit & Shakes (`EQ-HORO-004`)
+- **Provenance:** `reference-default` (per `OWNER-INPUTS.md §3.6`, pending per-diameter NIHS 04-04 / Seitz tables)
+- **Source:** `packages/horology/src/iso-286.ts`, `packages/horology/src/jewels/{jewel-bearings,micro-fasteners}.ts` (`DEFAULT_FRICTION_JEWEL_INTERFERENCE_MM = 0.01`, `computeFrictionJewelPressFit`, `evaluateJewelBearingFit`, `validateSteadyPinPattern`)
+- **Equations & Bounds:**
+  $$D_{\text{hole}} = D_{\text{jewel,OD}} - 0.010\text{ mm} \quad (\text{configurable in } [0.002, 0.050]\text{ mm})$$
+  - Diametral sideshake: $D_{\text{jewel,hole}} - D_{\text{pivot}} \in [0.005, 0.015]\text{ mm}$.
+  - Axial endshake: $z_{\text{mainplateSeat}} + h_{\text{bridgeStand}} - L_{\text{shoulder}} - p_{\text{lower}} - p_{\text{upper}} \in [0.010, 0.030]\text{ mm}$.
+  - Oil sink frustum: depth $\min(0.30\,t, 0.40\,w_{\text{radial}})$.
+  - **Steady-Pin Foolproof Asymmetry (`validateSteadyPinPattern`):** Default `H7/m6`, min edge clearance `0.20 mm`, exact $180^\circ$ point-reflection check ($2\,\text{pivot} - p$) verifying plates cannot be assembled reversed (`asymmetryToleranceMm = 0.05 mm`).
+
+### B. 1D & 3D Tolerance Stack-Up & Process Capability (`EQ-HORO-005`)
+- **Provenance:** `exact-analytical` (ADR 011 `H-04 <= 1e-9 mm`)
+- **Source:** `packages/horology/src/tolerance-stack.ts`, `packages/horology/src/jewels/horology-assembly-fits.ts` (`analyzeToleranceStack`, `project3DToleranceContributors`, `analyze3DToleranceStack`)
+- For each contributor $i$ with signed sensitivity $s_i = d_i m_i$ (in 3D: $s_i = \text{scale}_i\,(\hat{a}_i \cdot \hat{g})$), nominal $n_i$, upper/lower bilateral deviations $(U_i, L_i)$, midpoint shift $\delta_i = \frac{1}{2}(U_i + L_i)$, half-band $t_i = \frac{1}{2}(U_i - L_i)$, and standard deviation $\sigma_i = t_i / p_{\sigma,i}$ (`normal`, default $p_\sigma = 3$) or $\sigma_i = t_i / \sqrt{3}$ (`uniform`):
+  $$G_{\text{nom}} = \sum s_i n_i, \qquad \mu = \sum s_i (n_i + \delta_i), \qquad T_{\text{WC}} = \sum |s_i|\,t_i$$
+  $$\sigma_{\text{asm}} = \sqrt{\sum (s_i \sigma_i)^2}, \qquad T_{\text{RSS}} = z_{\text{asm}}\,\sigma_{\text{asm}}, \qquad T_{\text{MRSS}} = k_{\text{Bender}}\,T_{\text{RSS}} \quad (k = 1.5\text{ default})$$
+  $$C_p = \frac{\text{USL} - \text{LSL}}{6\sigma_{\text{asm}}}, \qquad C_{pu} = \frac{\text{USL} - \mu}{3\sigma_{\text{asm}}}, \qquad C_{pl} = \frac{\mu - \text{LSL}}{3\sigma_{\text{asm}}}, \qquad C_{pk} = \min(C_{pu}, C_{pl})$$
+
+---
+
+## 5. Going Trains, Escapements, Perpetual Calendar & VDA 4955 (`EQ-HORO-006`..`EQ-HORO-008`)
+
+### A. N-Stage Going Train & `HG-3` Beat Rate (`EQ-HORO-006`)
+- **Provenance:** `exact-analytical` (ADR 011 `A-08 <= 1e-9` relative ratio error)
+- **Source:** `packages/horology/src/kinematics/{gear-train-kinematics,hg3-movement}.ts` (`simulateGearTrainKinematics`, `HG3_ENVELOPE_SPECS`, `createHg3GoingTrainSpec`)
+- Stage signed ratio $r_i = s_{\text{mesh}}(Z_{\text{driver}}/Z_{\text{driven}})$ ($s_{\text{mesh}} = -1$ external, $+1$ internal), cumulative $R_k = \prod_{j\le k} r_j$, net output torque $\tau_{\text{net}} = (\tau_{\text{in}}/|R_{\text{tot}}|)\prod\eta_i$ (default $\eta_i = 0.92$), and beat rate (with center wheel at $1\text{ rev/h}$):
+  $$\text{VPH (A/h)} = 2 \cdot Z_{\text{escape}} \cdot \left|R_{\text{center}\to\text{escape}}\right|$$
+- **Clean-Room `HG-3` (`SJ-HG3-16.5L`, Ø`36.6 × 4.5 mm`, 17 jewels, 46.67 h power reserve):** Barrel `80T -> 12T` (`-20/3`), Center `64T -> 8T` (`-8`), Third `75T -> 10T` (`-7.5`), Fourth `80T -> 8T` (`-10`) $\Rightarrow R_{\text{center}\to\text{escape}} = -600$, $R_{\text{barrel}\to\text{escape}} = +4000$, beat rate $= 2 \times 15 \times 600 = \mathbf{18{,}000\text{ A/h}}$ ($2.5\text{ Hz}$) exact.
+
+### B. Three Escapement Architectures & 48-Month Perpetual Calendar (`EQ-HORO-007`)
+- **Provenance:** `exact-analytical`
+- **Source:** `packages/horology/src/kinematics/{escapements,perpetual-calendar}.ts` (`analyzeSwissLeverEscapement`, `analyzeCoAxialEscapement`, `analyzeChronometerDetentEscapement`, `buildPerpetualCalendarCamProfile`)
+- **Ruby-Steel Friction:** $\mu = 0.12 \Rightarrow \phi_{\text{friction}} = \arctan(0.12) \approx 6.8428^\circ$; positive draw requires $\theta_{\text{draw}} - \arctan(\mu) > 0$.
+- **Swiss Lever (`15T`, `2.5T` span $\theta_{\text{span}} = 60^\circ$):** Escape-to-pallet center distance $d_{ep} = R_{\text{tip}} / \cos(\theta_{\text{span}}/2)$, half-beat $180^\circ/Z_e = 12^\circ$, escape impulse $12^\circ - \theta_{\text{drop}} = 10.5^\circ$, total pallet lift $10^\circ$, banking pin angular limits $[-5^\circ, +5^\circ]$ verified via `solveAssemblyMatesV2`. Also models **Co-Axial** (`8T`, `22.5°` half-beat, CW direct-radial vs CCW indirect-tangential impulse) and **Chronometer Detent** (`15T`, `24°` single-beat, `0°` return-swing impulse).
+- **48-Month Perpetual Calendar Cam:** Exact 4-year Gregorian cycle (`1,461` days: Year 0 Feb `29`, Years 1–3 Feb `28`), sector angle $2\pi/48 = 7.5^\circ$ (`80%` dwell `6.0°` + `20%` cycloidal ramp `1.5°`), extra date-star jumps $= 31 - \text{daysInMonth} \in \{0,1,2,3\}$ mapped to lifts `{0.0, 0.3, 0.6, 0.9} mm` (`maxLiftErrorMm <= 1e-6 mm` across all 96 probes).
+
+### C. VDA 4955 Micro-Feature Advisory & `H-07` Turning Handoff (`EQ-HORO-008`)
+- **Provenance:** `normative` (`VDA 4955` = `0.020 mm`; ADR 011 `H-06`, `H-07`)
+- **Source:** `packages/horology/src/quality/vda4955-report.ts` (`analyzeVda4955SubThresholdFeatures`)
+- Flags non-pole edges with $10^{-12} < L < 0.020\text{ mm}$ and faces with $A < 4 \times 10^{-4}\text{ mm}^2$ as non-blocking advisories when exporting micro-scale watch gears (e.g., `m = 0.05 mm` tooth tip lands `~0.0136 mm`) to external CAD/CAM systems. Native lathe/Swiss turning CAM is a declared gap (`H-07`); arbors, pinions, and screws export via the **Turning Handoff Bundle** (exact AP242 STEP + JSON/Markdown setup sheet with datums and ISO 286 fits).

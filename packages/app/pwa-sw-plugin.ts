@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -11,6 +12,7 @@ const CORE_PRECACHE_URLS = [
   '/icon-192.png',
   '/icon-512.png',
 ] as const;
+const OPTIONAL_HTML_PRECACHE_URLS = new Set(['/manual.html']);
 const PRECACHE_EXTENSIONS = new Set(['.js', '.css', '.wasm', '.png']);
 const EXTERNAL_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 
@@ -45,7 +47,11 @@ export function collectPrecacheUrls(distFiles: readonly string[]): readonly stri
       continue;
     }
     const ext = path.posix.extname(candidate).toLowerCase();
-    if (PRECACHE_EXTENSIONS.has(ext) || urls.has(candidate)) {
+    if (
+      PRECACHE_EXTENSIONS.has(ext) ||
+      urls.has(candidate) ||
+      OPTIONAL_HTML_PRECACHE_URLS.has(candidate)
+    ) {
       urls.add(candidate);
     }
   }
@@ -142,19 +148,23 @@ self.addEventListener('fetch', (event) => {
   };
 
   if (request.mode === 'navigate') {
+    const navTarget =
+      url.pathname === '/manual.html' && PRECACHE_SET.has('/manual.html')
+        ? '/manual.html'
+        : '/index.html';
     event.respondWith(
-      caches.match('/index.html').then((cached) => {
+      caches.match(navTarget).then((cached) => {
         if (cached) {
           return withIso(cached);
         }
         return fetch(request)
           .then(withIso)
           .catch(async () => {
-            const fallback = await caches.match('/index.html');
+            const fallback = await caches.match(navTarget);
             if (fallback) {
               return withIso(fallback);
             }
-            throw new Error('Offline and /index.html not cached');
+            throw new Error('Offline and ' + navTarget + ' not cached');
           });
       }),
     );
@@ -209,6 +219,13 @@ export function sjcadPwaSwPlugin(): Plugin {
     closeBundle() {
       if (!isBuild || !existsSync(outDir) || !statSync(outDir).isDirectory()) {
         return;
+      }
+      const manualScript = path.resolve(rootDir, '../../scripts/build-manual.mjs');
+      const registryPath = path.resolve(rootDir, '../../docs/manual/formula-registry.json');
+      if (existsSync(manualScript) && existsSync(registryPath)) {
+        execFileSync(process.execPath, [manualScript, '--out', path.join(outDir, 'manual.html')], {
+          stdio: 'pipe',
+        });
       }
       const distFiles = collectDistFilesRecursive(outDir);
       const precacheUrls = collectPrecacheUrls(distFiles);

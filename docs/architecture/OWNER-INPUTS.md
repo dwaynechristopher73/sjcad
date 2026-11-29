@@ -236,6 +236,7 @@ Third-party files are downloaded at test time by pinned version and are never co
 | `OR-11` | Clicker-die DXF cutting-rule total length report (`mm`/`in`) + press-tonnage check against owner's `20-ton` and `40-ton` Herman Schwabe presses | §2 (`OWNER`, 2026-11-23), `REFERENCE-SPECS.md` §4.2 | ADR 008 | `M3.2` / `M4.4` |
 | `OR-12` | Multi-style parameterized wallet (turned-edge bifold, minimalist raw-edge slim, custom) and watch-strap (standard dress `115/75 mm` & heavy/tool `4–5 mm`) templates | §3.1a (`OWNER`, 2026-11-23) | `M4.3` spec | `M4.3` (`LG-2`, `LG-5`) |
 | `OR-13` | Hide material & tannage library (Horween, Wickett & Craig, Tasman, WYNY; veg-tan & veg-retan; `±0.2 mm` split / `±0.4 mm` unsplit tolerance bands) feeding flatten presets & gusset/seam clearances | §3.1 (`OWNER`, 2026-11-23) | ADR 006 | `M4.2` / `M4.3` |
+| `OR-15` | Comprehensive Platform & Science Manual (`docs/manual/` + offline PWA `/manual.html`, `+0 B` `P-18`) documenting every platform feature, governing mathematical/physical derivations (`EQ-*` provenance ledger), physical troubleshooting playbooks, and executable CI Vitest calculation audit (`ADR 021`) | Owner (`2026-11-28`, side-track `feat/platform-science-manual`) | `USER-GUIDE.md` quickstart only | Cross-cutting (`ADR 021`; note `OR-14` reserved for PR #90) |
 
 ---
 
