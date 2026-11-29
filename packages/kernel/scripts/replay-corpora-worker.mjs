@@ -1,0 +1,851 @@
+#!/usr/bin/env node
+
+/**
+ * SJ Cad Subprocess Chunk Worker for Out-of-Git External Corpora Replay
+ * (ADR 021 §4, R14 §3.3–3.4, A7 §4.2)
+ *
+ * Processes a bounded chunk (`CHUNK_SIZE = 50` models) of `abc-step-1000` (`X-05`) or
+ * `fusion360-gallery` (`F-02`) models inside an isolated Node child process with:
+ *   - Line-delimited JSON (NDJSON) per-model heartbeats (`start` / `done` / `recycle` / `chunk_done`)
+ *   - Per-model `P-13 = 0` (`getActiveShapeCount() === 0 && getWasmShapeCount() === 0`) enforcement
+ *   - Early RSS recycle watermark (`1.5 GB`) and hard RSS cap (`<= 2.5 GB`)
+ *   - Real Fusion 360 Gallery `r1.0.1` `{ sequence, entities }` geometry replay (`replayedShapeId !== refShapeId`)
+ */
+
+import { existsSync, readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const TS_HOOK_KEY = Symbol.for('sjcad.tsJsResolveHookRegistered');
+if (typeof registerHooks === 'function' && !globalThis[TS_HOOK_KEY]) {
+  globalThis[TS_HOOK_KEY] = true;
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (
+        (specifier.startsWith('./') || specifier.startsWith('../')) &&
+        specifier.endsWith('.js') &&
+        typeof context.parentURL === 'string' &&
+        context.parentURL.startsWith('file://')
+      ) {
+        const parentDir = path.dirname(fileURLToPath(context.parentURL));
+        const tsCandidate = path.resolve(parentDir, `${specifier.slice(0, -3)}.ts`);
+        if (existsSync(tsCandidate)) {
+          return {
+            url: pathToFileURL(tsCandidate).href,
+            shortCircuit: true,
+          };
+        }
+      }
+      return nextResolve(specifier, context);
+    },
+  });
+}
+
+const { computeRelativeError } = await import('../src/bench/corpus-manifest.ts');
+const { isFusionGalleryDesignJson, translateFusionGalleryDesign } = await import(
+  '../src/bench/fusion-gallery-translator.ts'
+);
+
+const SCRIPT_PATH = fileURLToPath(import.meta.url);
+
+export const F02_MAX_VOL_REL_ERROR = 1e-5;
+export const RSS_RECYCLE_WATERMARK_BYTES = Math.round(1.5 * 1024 * 1024 * 1024);
+export const RSS_HARD_CAP_BYTES = Math.round(2.5 * 1024 * 1024 * 1024);
+
+const BOOLEAN_FUZZY_TOL_MM = 1e-3;
+const PROFILE_WIRE_TOL_MM = 1e-4;
+const SYNTHETIC_WIRE_TOL_MM = 1e-3;
+const AABB_OVERLAP_TOL_MM = 1e-2;
+const THROUGH_ALL_MARGIN_MM = 10;
+
+/** Count `MANIFOLD_SOLID_BREP` solid bodies declared in ISO 10303-21 STEP text. */
+export function countStepSolidBodies(stepText) {
+  const matches = stepText.match(/\bMANIFOLD_SOLID_BREP\s*\(/gi);
+  return matches !== null ? matches.length : 0;
+}
+
+/** Measure active JS/WASM B-Rep shape handle count (`P-13`). */
+export function measureLeakedHandles(kernel) {
+  return Math.max(kernel.getActiveShapeCount(), kernel.getWasmShapeCount());
+}
+
+/**
+ * Build a valid `SketchProfileRegion` from a simple closed 2D polygon loop `[[x, y], ...]`
+ * (for explicit offline synthetic `operations[]` fixtures).
+ */
+function buildPolygonProfileRegion(points2d) {
+  let signedArea2 = 0;
+  for (let i = 0; i < points2d.length; i += 1) {
+    const a = points2d[i];
+    const b = points2d[(i + 1) % points2d.length];
+    signedArea2 += a[0] * b[1] - b[0] * a[1];
+  }
+  const ordered = signedArea2 >= 0 ? points2d : [...points2d].reverse();
+  const signedArea = Math.abs(signedArea2) * 0.5;
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  const segments = [];
+  for (let i = 0; i < ordered.length; i += 1) {
+    const start = ordered[i];
+    const end = ordered[(i + 1) % ordered.length];
+    if (start[0] < minX) minX = start[0];
+    if (start[1] < minY) minY = start[1];
+    if (start[0] > maxX) maxX = start[0];
+    if (start[1] > maxY) maxY = start[1];
+    segments.push({
+      kind: 'line',
+      sourceEntityId: `f360_seg_${i}`,
+      start: [start[0], start[1]],
+      end: [end[0], end[1]],
+    });
+  }
+
+  return {
+    id: 'f360_profile',
+    outerLoop: {
+      id: 'f360_outer',
+      segments,
+      signedArea,
+      boundingBox2D: {
+        min: [minX, minY],
+        max: [maxX, maxY],
+      },
+    },
+    holeLoops: [],
+    area: signedArea,
+    depth: 0,
+  };
+}
+
+/**
+ * Replay an explicit synthetic `{ operations: [...] }` fixture (retained for offline unit fixtures).
+ * Always creates brand-new OCCT geometry (`shapeId !== refShapeId`). Caller MUST release `shapeId`.
+ */
+export function replaySyntheticFusionOperations(kernel, operations) {
+  if (!Array.isArray(operations) || operations.length === 0) {
+    return null;
+  }
+
+  let currentShapeId = null;
+  let bodyCount = 0;
+
+  try {
+    for (const op of operations) {
+      let toolShapeId = null;
+      if (op.kind === 'box') {
+        toolShapeId = kernel.createBox({
+          width: op.width,
+          depth: op.depth,
+          height: op.height,
+          origin: op.origin,
+        });
+      } else if (op.kind === 'cylinder') {
+        toolShapeId = kernel.createCylinder({
+          radius: op.radius,
+          height: op.height,
+          origin: op.origin,
+        });
+      } else if (op.kind === 'extrude' && Array.isArray(op.polygon) && op.polygon.length >= 3) {
+        const frame = op.frame ?? {
+          origin: [0, 0, 0],
+          normal: [0, 0, 1],
+          xAxis: [1, 0, 0],
+          yAxis: [0, 1, 0],
+        };
+        const region = buildPolygonProfileRegion(op.polygon);
+        const faceId = kernel.createPlanarFaceFromProfile(frame, region, SYNTHETIC_WIRE_TOL_MM);
+        try {
+          const dist = Number(op.distance);
+          const dir = frame.normal;
+          toolShapeId = kernel.extrudeShape(faceId, [
+            dir[0] * dist,
+            dir[1] * dist,
+            dir[2] * dist,
+          ]);
+        } finally {
+          kernel.releaseShape(faceId);
+        }
+      } else {
+        throw new Error(`Unsupported synthetic Fusion replay operation kind: "${String(op?.kind)}"`);
+      }
+
+      const mode = op.booleanOp ?? 'newBody';
+      if (currentShapeId === null) {
+        currentShapeId = toolShapeId;
+        bodyCount = 1;
+      } else if (mode === 'join' || mode === 'union') {
+        const nextId = kernel.booleanFuse(currentShapeId, [toolShapeId], BOOLEAN_FUZZY_TOL_MM);
+        kernel.releaseShape(currentShapeId);
+        kernel.releaseShape(toolShapeId);
+        currentShapeId = nextId;
+      } else if (mode === 'cut' || mode === 'subtract') {
+        const nextId = kernel.booleanCut(currentShapeId, [toolShapeId], BOOLEAN_FUZZY_TOL_MM);
+        kernel.releaseShape(currentShapeId);
+        kernel.releaseShape(toolShapeId);
+        currentShapeId = nextId;
+      } else if (mode === 'intersect') {
+        const nextId = kernel.booleanIntersect(currentShapeId, [toolShapeId], BOOLEAN_FUZZY_TOL_MM);
+        kernel.releaseShape(currentShapeId);
+        kernel.releaseShape(toolShapeId);
+        currentShapeId = nextId;
+      } else {
+        const nextId = kernel.makeCompound([currentShapeId, toolShapeId]);
+        kernel.releaseShape(currentShapeId);
+        kernel.releaseShape(toolShapeId);
+        currentShapeId = nextId;
+        bodyCount += 1;
+      }
+    }
+
+    if (currentShapeId === null) {
+      return null;
+    }
+
+    const exportedStep = kernel.exportStep(currentShapeId);
+    const stepSolidCount = countStepSolidBodies(exportedStep);
+    return {
+      shapeId: currentShapeId,
+      bodyCount: stepSolidCount > 0 ? stepSolidCount : bodyCount,
+    };
+  } catch (error) {
+    if (currentShapeId !== null) {
+      kernel.releaseShape(currentShapeId);
+    }
+    throw error;
+  }
+}
+
+function aabbOverlaps(a, b, tol = AABB_OVERLAP_TOL_MM) {
+  return (
+    a.min[0] <= b.max[0] + tol &&
+    a.max[0] >= b.min[0] - tol &&
+    a.min[1] <= b.max[1] + tol &&
+    a.max[1] >= b.min[1] - tol &&
+    a.min[2] <= b.max[2] + tol &&
+    a.max[2] >= b.min[2] - tol
+  );
+}
+
+function computeThroughAllSpans(kernel, activeBodies, planeOrigin, planeNormal) {
+  if (activeBodies.length === 0) {
+    return { pos: 100, neg: 100 };
+  }
+  let minProj = Number.POSITIVE_INFINITY;
+  let maxProj = Number.NEGATIVE_INFINITY;
+  for (const bodyId of activeBodies) {
+    const bb = kernel.getBoundingBox(bodyId);
+    const xs = [bb.min[0], bb.max[0]];
+    const ys = [bb.min[1], bb.max[1]];
+    const zs = [bb.min[2], bb.max[2]];
+    for (const x of xs) {
+      for (const y of ys) {
+        for (const z of zs) {
+          const proj =
+            (x - planeOrigin[0]) * planeNormal[0] +
+            (y - planeOrigin[1]) * planeNormal[1] +
+            (z - planeOrigin[2]) * planeNormal[2];
+          if (proj < minProj) minProj = proj;
+          if (proj > maxProj) maxProj = proj;
+        }
+      }
+    }
+  }
+  const pos = Math.max(maxProj, 0) + THROUGH_ALL_MARGIN_MM;
+  const neg = Math.max(-minProj, 0) + THROUGH_ALL_MARGIN_MM;
+  return { pos, neg };
+}
+
+function extrudeFaceWithOptionalTaper(kernel, faceId, normal, signedDistMm, taperRad) {
+  if (!Number.isFinite(signedDistMm) || Math.abs(signedDistMm) <= 1e-7) {
+    return null;
+  }
+  const vec = [
+    normal[0] * signedDistMm,
+    normal[1] * signedDistMm,
+    normal[2] * signedDistMm,
+  ];
+  if (Number.isFinite(taperRad) && Math.abs(taperRad) > 1e-9) {
+    return kernel.draftPrismShape(faceId, vec, taperRad);
+  }
+  return kernel.extrudeShape(faceId, vec);
+}
+
+/**
+ * Execute translated Autodesk Fusion 360 Gallery `TranslatedFusionExtrudeOp[]` against `kernel`,
+ * returning a newly constructed `{ shapeId, bodyCount }` (caller MUST release `shapeId`).
+ * Strictly releases all temporary handles in `finally` (`P-13 = 0`).
+ */
+export function executeTranslatedFusionOps(kernel, ops) {
+  if (!Array.isArray(ops) || ops.length === 0) {
+    return null;
+  }
+
+  let activeBodies = [];
+
+  const releaseList = (ids) => {
+    for (const id of ids) {
+      if (id !== null && id !== undefined) {
+        kernel.releaseShape(id);
+      }
+    }
+  };
+
+  try {
+    for (const op of ops) {
+      const toolSolids = [];
+      try {
+        for (const profile of op.profiles) {
+          const { frame, region } = profile;
+          const n = frame.normal;
+          const shiftedOrigin = [
+            frame.origin[0] + n[0] * op.startOffsetMm,
+            frame.origin[1] + n[1] * op.startOffsetMm,
+            frame.origin[2] + n[2] * op.startOffsetMm,
+          ];
+          const shiftedFrame = {
+            origin: shiftedOrigin,
+            xAxis: frame.xAxis,
+            yAxis: frame.yAxis,
+            normal: frame.normal,
+          };
+
+          const spans =
+            op.extentOneKind === 'throughAll' || op.extentTwoKind === 'throughAll'
+              ? computeThroughAllSpans(kernel, activeBodies, shiftedOrigin, n)
+              : { pos: 0, neg: 0 };
+
+          const faceId = kernel.createPlanarFaceFromProfile(
+            shiftedFrame,
+            region,
+            PROFILE_WIRE_TOL_MM,
+          );
+
+          let profileSolidId = null;
+          try {
+            if (op.extentType === 'oneSide') {
+              const dist1 = op.extentOneKind === 'throughAll' ? spans.pos : op.distanceOneMm;
+              profileSolidId = extrudeFaceWithOptionalTaper(kernel, faceId, n, dist1, op.taperOneRad);
+            } else if (op.extentType === 'symmetric') {
+              const halfDist =
+                op.extentOneKind === 'throughAll'
+                  ? Math.max(spans.pos, spans.neg)
+                  : op.symmetricWholeLength
+                    ? op.distanceOneMm * 0.5
+                    : op.distanceOneMm;
+              if (Math.abs(op.taperOneRad) > 1e-9) {
+                const posSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, halfDist, op.taperOneRad);
+                let negSolid = null;
+                try {
+                  negSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, -halfDist, op.taperOneRad);
+                  if (posSolid !== null && negSolid !== null) {
+                    profileSolidId = kernel.booleanFuse(posSolid, [negSolid], BOOLEAN_FUZZY_TOL_MM);
+                  } else {
+                    profileSolidId = posSolid ?? negSolid;
+                  }
+                } finally {
+                  if (posSolid !== null && posSolid !== profileSolidId) kernel.releaseShape(posSolid);
+                  if (negSolid !== null && negSolid !== profileSolidId) kernel.releaseShape(negSolid);
+                }
+              } else if (Math.abs(halfDist) > 1e-7) {
+                const shiftedFaceId = kernel.translateShape(faceId, [
+                  -n[0] * halfDist,
+                  -n[1] * halfDist,
+                  -n[2] * halfDist,
+                ]);
+                try {
+                  profileSolidId = kernel.extrudeShape(shiftedFaceId, [
+                    n[0] * (2 * halfDist),
+                    n[1] * (2 * halfDist),
+                    n[2] * (2 * halfDist),
+                  ]);
+                } finally {
+                  kernel.releaseShape(shiftedFaceId);
+                }
+              }
+            } else if (op.extentType === 'twoSides') {
+              const dist1 = op.extentOneKind === 'throughAll' ? spans.pos : op.distanceOneMm;
+              const dist2 = op.extentTwoKind === 'throughAll' ? spans.neg : op.distanceTwoMm;
+              const s1 = extrudeFaceWithOptionalTaper(kernel, faceId, n, dist1, op.taperOneRad);
+              let s2 = null;
+              try {
+                s2 = extrudeFaceWithOptionalTaper(kernel, faceId, n, -dist2, op.taperTwoRad);
+                if (s1 !== null && s2 !== null) {
+                  profileSolidId = kernel.booleanFuse(s1, [s2], BOOLEAN_FUZZY_TOL_MM);
+                } else {
+                  profileSolidId = s1 ?? s2;
+                }
+              } finally {
+                if (s1 !== null && s1 !== profileSolidId) kernel.releaseShape(s1);
+                if (s2 !== null && s2 !== profileSolidId) kernel.releaseShape(s2);
+              }
+            }
+          } finally {
+            kernel.releaseShape(faceId);
+          }
+
+          if (profileSolidId !== null) {
+            toolSolids.push(profileSolidId);
+          }
+        }
+
+        if (toolSolids.length === 0) {
+          continue;
+        }
+
+        // Apply boolean operation against activeBodies
+        if (op.operation === 'newBody' || (activeBodies.length === 0 && op.operation === 'join')) {
+          if (op.operation === 'join' && toolSolids.length > 1) {
+            const fused = kernel.booleanFuse(toolSolids[0], toolSolids.slice(1), BOOLEAN_FUZZY_TOL_MM);
+            releaseList(toolSolids);
+            toolSolids.length = 0;
+            activeBodies.push(fused);
+          } else {
+            activeBodies.push(...toolSolids);
+            toolSolids.length = 0;
+          }
+        } else if (op.operation === 'join') {
+          const toolBbs = toolSolids.map((id) => kernel.getBoundingBox(id));
+          const overlapping = [];
+          const untouched = [];
+          for (const bodyId of activeBodies) {
+            const bbb = kernel.getBoundingBox(bodyId);
+            if (toolBbs.some((tbb) => aabbOverlaps(bbb, tbb))) {
+              overlapping.push(bodyId);
+            } else {
+              untouched.push(bodyId);
+            }
+          }
+          if (overlapping.length > 0) {
+            const base = overlapping[0];
+            const others = [...overlapping.slice(1), ...toolSolids];
+            const fused = kernel.booleanFuse(base, others, BOOLEAN_FUZZY_TOL_MM);
+            releaseList(overlapping);
+            releaseList(toolSolids);
+            toolSolids.length = 0;
+            activeBodies = [...untouched, fused];
+          } else if (activeBodies.length === 1) {
+            const fused = kernel.booleanFuse(activeBodies[0], toolSolids, BOOLEAN_FUZZY_TOL_MM);
+            releaseList(activeBodies);
+            releaseList(toolSolids);
+            toolSolids.length = 0;
+            activeBodies = [fused];
+          } else {
+            activeBodies.push(...toolSolids);
+            toolSolids.length = 0;
+          }
+        } else if (op.operation === 'cut') {
+          const toolBbs = toolSolids.map((id) => kernel.getBoundingBox(id));
+          const nextBodies = [];
+          for (const bodyId of activeBodies) {
+            const bbb = kernel.getBoundingBox(bodyId);
+            if (!toolBbs.some((tbb) => aabbOverlaps(bbb, tbb))) {
+              nextBodies.push(bodyId);
+              continue;
+            }
+            const cutId = kernel.booleanCut(bodyId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
+            kernel.releaseShape(bodyId);
+            if (kernel.isValidShape(cutId) && kernel.getVolume(cutId) > 1e-9) {
+              const unwrapped = kernel.unwrapSolids(cutId);
+              if (unwrapped.length > 0) {
+                kernel.releaseShape(cutId);
+                nextBodies.push(...unwrapped);
+              } else {
+                nextBodies.push(cutId);
+              }
+            } else {
+              kernel.releaseShape(cutId);
+            }
+          }
+          releaseList(toolSolids);
+          toolSolids.length = 0;
+          activeBodies = nextBodies;
+        } else if (op.operation === 'intersect') {
+          const toolBbs = toolSolids.map((id) => kernel.getBoundingBox(id));
+          const nextBodies = [];
+          for (const bodyId of activeBodies) {
+            const bbb = kernel.getBoundingBox(bodyId);
+            if (!toolBbs.some((tbb) => aabbOverlaps(bbb, tbb))) {
+              kernel.releaseShape(bodyId);
+              continue;
+            }
+            const intId = kernel.booleanIntersect(bodyId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
+            kernel.releaseShape(bodyId);
+            if (kernel.isValidShape(intId) && kernel.getVolume(intId) > 1e-9) {
+              const unwrapped = kernel.unwrapSolids(intId);
+              if (unwrapped.length > 0) {
+                kernel.releaseShape(intId);
+                nextBodies.push(...unwrapped);
+              } else {
+                nextBodies.push(intId);
+              }
+            } else {
+              kernel.releaseShape(intId);
+            }
+          }
+          releaseList(toolSolids);
+          toolSolids.length = 0;
+          activeBodies = nextBodies;
+        }
+      } catch (error) {
+        releaseList(toolSolids);
+        throw error;
+      }
+    }
+
+    if (activeBodies.length === 0) {
+      return null;
+    }
+
+    let finalShapeId;
+    if (activeBodies.length === 1) {
+      finalShapeId = activeBodies[0];
+      activeBodies = [];
+    } else {
+      finalShapeId = kernel.makeCompound(activeBodies);
+      releaseList(activeBodies);
+      activeBodies = [];
+    }
+
+    const exportedStep = kernel.exportStep(finalShapeId);
+    const stepSolidCount = countStepSolidBodies(exportedStep);
+    return {
+      shapeId: finalShapeId,
+      bodyCount: stepSolidCount > 0 ? stepSolidCount : 1,
+    };
+  } catch (error) {
+    releaseList(activeBodies);
+    throw error;
+  }
+}
+
+/**
+ * Evaluate a single Fusion 360 Gallery STEP + JSON design pair (`F-02`).
+ * Strictly bans self-comparison (`replayedShapeId !== refShapeId`) and enforces `P-13 = 0`.
+ */
+export function evaluateSingleFusionDesign(kernel, stepPath, corpusDir, options = {}) {
+  const relPath = path.relative(corpusDir, stepPath).replaceAll('\\', '/');
+  const stem = stepPath.slice(0, -path.extname(stepPath).length);
+  const companionJsonPath = `${stem}.json`;
+  const refStepText = readFileSync(stepPath, 'utf8');
+
+  let refShapeId = null;
+  let replayedShapeId = null;
+  let detail;
+
+  try {
+    refShapeId = kernel.importStep(refStepText);
+    const refValid = kernel.isValidShape(refShapeId);
+    const refVolume = kernel.getVolume(refShapeId);
+    const refBodyCount = Math.max(countStepSolidBodies(refStepText), refVolume > 0 ? 1 : 0);
+
+    if (!existsSync(companionJsonPath)) {
+      detail = {
+        file: relPath,
+        valid: false,
+        replayed: false,
+        expectedBodyCount: refBodyCount,
+        expectedVolume: refVolume,
+        pass: false,
+        error: 'Missing companion Fusion design JSON (self-comparison forbidden)',
+      };
+    } else {
+      const designJson = JSON.parse(readFileSync(companionJsonPath, 'utf8'));
+      let replayed = null;
+
+      if (isFusionGalleryDesignJson(designJson)) {
+        const translated = translateFusionGalleryDesign(designJson, {
+          unitScaleToMm: options.unitScaleToMm ?? 10,
+          coordinateSpace: options.coordinateSpace ?? 'auto',
+          symmetricDistanceMode: options.symmetricDistanceMode ?? 'halfLength',
+        });
+        if (!translated.ok || translated.ops.length === 0) {
+          detail = {
+            file: relPath,
+            valid: false,
+            replayed: false,
+            expectedBodyCount: refBodyCount,
+            expectedVolume: refVolume,
+            unsupportedReasons: translated.unsupportedReasons,
+            pass: false,
+            error:
+              translated.unsupportedReasons.join('; ') ||
+              'Fusion translator produced zero extrude operations',
+          };
+        } else {
+          replayed = executeTranslatedFusionOps(kernel, translated.ops);
+          if (replayed === null) {
+            detail = {
+              file: relPath,
+              valid: false,
+              replayed: false,
+              expectedBodyCount: refBodyCount,
+              expectedVolume: refVolume,
+              pass: false,
+              error: 'Translated Fusion replay produced no solid body',
+            };
+          }
+        }
+      } else if (Array.isArray(designJson?.operations) && designJson.operations.length > 0) {
+        replayed = replaySyntheticFusionOperations(kernel, designJson.operations);
+        if (replayed === null) {
+          detail = {
+            file: relPath,
+            valid: false,
+            replayed: false,
+            expectedBodyCount: refBodyCount,
+            expectedVolume: refVolume,
+            pass: false,
+            error: 'Synthetic Fusion replay returned no solid body',
+          };
+        }
+      } else {
+        detail = {
+          file: relPath,
+          valid: false,
+          replayed: false,
+          expectedBodyCount: refBodyCount,
+          expectedVolume: refVolume,
+          pass: false,
+          error:
+            'Unrecognized or empty Fusion design JSON — requires real { sequence, entities } or operations[] (self-comparison forbidden)',
+        };
+      }
+
+      if (replayed !== null && detail === undefined) {
+        replayedShapeId = replayed.shapeId;
+        if (replayedShapeId === refShapeId) {
+          throw new Error('Anti-gaming violation: replayedShapeId must never equal refShapeId');
+        }
+        const replayedValid = kernel.isValidShape(replayedShapeId);
+        const replayedVolume = kernel.getVolume(replayedShapeId);
+        const replayedBodyCount = replayed.bodyCount;
+        const volRel = computeRelativeError(replayedVolume, refVolume);
+        const modelPass =
+          refValid &&
+          replayedValid &&
+          replayedShapeId !== refShapeId &&
+          replayedBodyCount === refBodyCount &&
+          volRel <= F02_MAX_VOL_REL_ERROR;
+
+        detail = {
+          file: relPath,
+          valid: replayedValid,
+          replayed: true,
+          bodyCount: replayedBodyCount,
+          expectedBodyCount: refBodyCount,
+          volume: replayedVolume,
+          expectedVolume: refVolume,
+          volumeRelError: volRel,
+          pass: modelPass,
+        };
+      }
+    }
+  } catch (error) {
+    detail = {
+      file: relPath,
+      valid: false,
+      replayed: false,
+      pass: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  } finally {
+    if (replayedShapeId !== null) {
+      kernel.releaseShape(replayedShapeId);
+    }
+    if (refShapeId !== null) {
+      kernel.releaseShape(refShapeId);
+    }
+  }
+
+  const leakedHandles = measureLeakedHandles(kernel);
+  if (leakedHandles > 0) {
+    detail = {
+      ...detail,
+      pass: false,
+      leakedHandles,
+      error: detail.error
+        ? `${detail.error}; P-13 leak: ${leakedHandles} handle(s)`
+        : `P-13 handle leak: ${leakedHandles} handle(s)`,
+    };
+  }
+
+  return { detail, leakedHandles };
+}
+
+/**
+ * Evaluate a single ABC STEP model (`X-05`): `importStep` + `isValidShape` + `tessellate` + `P-13 = 0`.
+ */
+export function evaluateSingleAbcModel(kernel, filePath, corpusDir) {
+  const relPath = path.relative(corpusDir, filePath).replaceAll('\\', '/');
+  const stepText = readFileSync(filePath, 'utf8');
+
+  let shapeId = null;
+  let detail;
+  let crash = false;
+
+  try {
+    shapeId = kernel.importStep(stepText);
+    const valid = kernel.isValidShape(shapeId);
+    const mesh = kernel.tessellate(shapeId, { linearDeflection: 0.05 });
+    const tessellated = mesh.triangleCount > 0 && mesh.vertexCount > 0;
+    const modelPass = valid && tessellated;
+    detail = {
+      file: relPath,
+      valid,
+      triangleCount: mesh.triangleCount,
+      pass: modelPass,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/abort|unreachable|out of memory|wasm/i.test(message)) {
+      crash = true;
+    }
+    detail = {
+      file: relPath,
+      valid: false,
+      triangleCount: 0,
+      pass: false,
+      error: message,
+    };
+  } finally {
+    if (shapeId !== null) {
+      kernel.releaseShape(shapeId);
+    }
+  }
+
+  const leakedHandles = measureLeakedHandles(kernel);
+  if (leakedHandles > 0) {
+    detail = {
+      ...detail,
+      pass: false,
+      leakedHandles,
+      error: detail.error
+        ? `${detail.error}; P-13 leak: ${leakedHandles} handle(s)`
+        : `P-13 handle leak: ${leakedHandles} handle(s)`,
+    };
+  }
+
+  return { detail, leakedHandles, crash };
+}
+
+function writeNdjson(payload) {
+  process.stdout.write(`${JSON.stringify(payload)}\n`);
+}
+
+async function readStdinText() {
+  const chunks = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function runWorkerMain() {
+  const jobRaw = await readStdinText();
+  const job = JSON.parse(jobRaw);
+  const mode = job.mode;
+  const corpusDir = job.corpusDir;
+  const files = Array.isArray(job.files) ? job.files : [];
+  const startOffset = typeof job.startOffset === 'number' ? job.startOffset : 0;
+  const rssRecycleBytes =
+    typeof job.rssRecycleBytes === 'number' ? job.rssRecycleBytes : RSS_RECYCLE_WATERMARK_BYTES;
+  const rssHardCapBytes =
+    typeof job.rssHardCapBytes === 'number' ? job.rssHardCapBytes : RSS_HARD_CAP_BYTES;
+
+  const { createOcctWasmKernel } = await import('../src/adapter/occt-wasm-kernel.ts');
+  const kernel = await createOcctWasmKernel();
+
+  let peakRssBytes = process.memoryUsage().rss;
+  let processed = 0;
+
+  try {
+    for (let i = startOffset; i < files.length; i += 1) {
+      const filePath = files[i];
+      const relPath = path.relative(corpusDir, filePath).replaceAll('\\', '/');
+      writeNdjson({ event: 'start', index: i, file: relPath });
+
+      let outcome;
+      if (mode === 'abc') {
+        outcome = evaluateSingleAbcModel(kernel, filePath, corpusDir);
+      } else if (mode === 'fusion') {
+        outcome = evaluateSingleFusionDesign(kernel, filePath, corpusDir, {
+          unitScaleToMm: job.unitScaleToMm,
+          coordinateSpace: job.coordinateSpace,
+          symmetricDistanceMode: job.symmetricDistanceMode,
+        });
+      } else {
+        throw new Error(`Unknown worker mode "${String(mode)}"`);
+      }
+
+      processed += 1;
+      const rssBytes = process.memoryUsage().rss;
+      const wasmHeapBytes = typeof kernel.getWasmHeapBytes === 'function' ? kernel.getWasmHeapBytes() : 0;
+      if (rssBytes > peakRssBytes) {
+        peakRssBytes = rssBytes;
+      }
+
+      const rssCapExceeded = rssBytes > rssHardCapBytes;
+      writeNdjson({
+        event: 'done',
+        index: i,
+        file: relPath,
+        detail: outcome.detail,
+        leakedHandles: outcome.leakedHandles,
+        crash: outcome.crash === true,
+        rssBytes,
+        wasmHeapBytes,
+        rssCapExceeded,
+      });
+
+      if (outcome.leakedHandles > 0) {
+        writeNdjson({
+          event: 'recycle',
+          reason: 'LEAKED_HANDLES',
+          nextIndex: i + 1,
+          leakedHandles: outcome.leakedHandles,
+          rssBytes,
+          wasmHeapBytes,
+        });
+        break;
+      }
+
+      if (rssCapExceeded || rssBytes > rssRecycleBytes || wasmHeapBytes > rssRecycleBytes) {
+        writeNdjson({
+          event: 'recycle',
+          reason: rssCapExceeded ? 'RSS_HARD_CAP' : 'RSS_WATERMARK',
+          nextIndex: i + 1,
+          rssBytes,
+          wasmHeapBytes,
+          rssCapExceeded,
+        });
+        break;
+      }
+    }
+
+    writeNdjson({
+      event: 'chunk_done',
+      processed,
+      peakRssBytes,
+    });
+  } finally {
+    kernel.dispose();
+  }
+}
+
+const isMainModule =
+  typeof process.argv[1] === 'string' && path.resolve(process.argv[1]) === SCRIPT_PATH;
+
+if (isMainModule) {
+  try {
+    await runWorkerMain();
+  } catch (error) {
+    process.stderr.write(
+      `[replay-corpora-worker] ERROR: ${error instanceof Error ? error.message : String(error)}\n`,
+    );
+    process.exit(1);
+  }
+}

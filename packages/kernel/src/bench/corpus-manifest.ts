@@ -1,4 +1,5 @@
 import type { MetricSpec } from './metric-registry.js';
+import type { MetricResult } from './report-schema.js';
 
 /** Canonical identifiers for external out-of-git benchmark corpora (ADR 011 §6, ADR 020 §4). */
 export const CORPUS_IDS = [
@@ -82,7 +83,25 @@ export interface ValidateCorpusCacheOptions {
 }
 
 /** Length unit detected from ISO 10303-21 STEP unit declarations. */
-export type StepLengthUnit = 'mm' | 'm' | 'in' | 'unknown';
+export type StepLengthUnit = 'mm' | 'cm' | 'm' | 'in' | 'unknown';
+
+/** Compact zero-CAD-asset aggregate summary emitted by `replay-corpora.mjs --write-summary`. */
+export interface CorpusReplaySummaryV1 {
+  readonly schemaVersion: '1.0.0';
+  readonly corpusId: CorpusId;
+  readonly metricId: 'F-02' | 'X-03' | 'X-05' | 'P-14';
+  readonly pinnedRef: string;
+  readonly manifestChecksumsPinned: boolean;
+  readonly licenseAccepted: boolean;
+  readonly commit: string;
+  readonly generatedAtIso: string;
+  readonly hostClass: 'desktop' | 'ci';
+  readonly totalModels: number;
+  readonly passedModels: number;
+  readonly crashes: number;
+  readonly leakedHandles: number;
+  readonly result: MetricResult;
+}
 
 /** Parsed CAx-IF geometric validation properties extracted from STEP AP214/AP242 text. */
 export interface StepValidationProperties {
@@ -94,10 +113,18 @@ export interface StepValidationProperties {
   readonly centroid: readonly [number, number, number] | null;
   /** Detected length unit from STEP `SI_UNIT` / `CONVERSION_BASED_UNIT` entities. */
   readonly lengthUnit: StepLengthUnit;
-  /** Volume converted to canonical SJ Cad cubic millimeters (`mm^3`). */
+  /** Effective volume converted to canonical SJ Cad cubic millimeters (`mm^3`). */
   readonly volumeMm3: number | null;
-  /** Surface area converted to canonical SJ Cad square millimeters (`mm^2`). */
+  /** Primary (part-level or first solid) GVP volume in canonical `mm^3`. */
+  readonly primaryVolumeMm3: number | null;
+  /** Aggregated total GVP volume across all solid bodies in canonical `mm^3`. */
+  readonly totalVolumeMm3: number | null;
+  /** All distinct GVP volume entries parsed from the STEP file in canonical `mm^3`. */
+  readonly volumesMm3: readonly number[];
+  /** Effective surface area converted to canonical SJ Cad square millimeters (`mm^2`). */
   readonly surfaceAreaMm2: number | null;
+  /** All distinct GVP surface area entries parsed from the STEP file in canonical `mm^2`. */
+  readonly surfaceAreasMm2: readonly number[];
   /** Centroid converted to canonical SJ Cad millimeters (`mm`). */
   readonly centroidMm: readonly [number, number, number] | null;
   /** Descriptive validation-property strings found in `DESCRIPTIVE_REPRESENTATION_ITEM`. */
@@ -151,7 +178,7 @@ export const CORPUS_MANIFEST: readonly CorpusDescriptor[] = [
     redistributionAllowed: true,
     pinnedRef: 'nist-mbe-pmi-ap242-ctc-ftc-stc-v1',
     cacheSubdir: 'nist-mbe-pmi',
-    expectedModelCount: 15,
+    expectedModelCount: 5,
     metricIds: ['X-03'],
     downloadUrls: {
       'nist_ctc_01_asme1_ap242.stp':
@@ -219,13 +246,20 @@ export const CORPUS_MANIFEST: readonly CorpusDescriptor[] = [
   },
 ] as const;
 
-const CORPUS_BY_ID = new Map<string, CorpusDescriptor>(
-  CORPUS_MANIFEST.map((descriptor) => [descriptor.id, descriptor]),
-);
+let cachedCorpusById: ReadonlyMap<string, CorpusDescriptor> | null = null;
+
+function getCorpusByIdMap(): ReadonlyMap<string, CorpusDescriptor> {
+  if (cachedCorpusById === null) {
+    cachedCorpusById = new Map<string, CorpusDescriptor>(
+      CORPUS_MANIFEST.map((descriptor) => [descriptor.id, descriptor]),
+    );
+  }
+  return cachedCorpusById;
+}
 
 /** Look up a pinned corpus descriptor by canonical CorpusId. */
 export function getCorpusDescriptor(id: string): CorpusDescriptor | undefined {
-  return CORPUS_BY_ID.get(id);
+  return getCorpusByIdMap().get(id);
 }
 
 /** Check whether a string is a valid 64-character hexadecimal SHA-256 digest. */
@@ -528,6 +562,9 @@ function detectStepLengthUnit(entities: ReadonlyMap<number, ParsedStepEntity>): 
       if (upper.includes('.MILLI.')) {
         return 'mm';
       }
+      if (upper.includes('.CENTI.')) {
+        return 'cm';
+      }
       if (/\bSI_UNIT\s*\(\s*\$\s*,\s*\.METRE\.\s*\)/.test(upper)) {
         return 'm';
       }
@@ -544,6 +581,9 @@ function detectStepLengthUnit(entities: ReadonlyMap<number, ParsedStepEntity>): 
       if (upper.includes('.MILLI.')) {
         return 'mm';
       }
+      if (upper.includes('.CENTI.')) {
+        return 'cm';
+      }
       if (/\(\s*\$\s*,\s*\.METRE\.\s*\)/.test(upper)) {
         return 'm';
       }
@@ -558,11 +598,190 @@ function getLengthScaleToMm(unit: StepLengthUnit): number {
     case 'mm':
     case 'unknown':
       return 1;
+    case 'cm':
+      return 10;
     case 'm':
       return 1000;
     case 'in':
       return 25.4;
   }
+}
+
+interface ComplexEntityPart {
+  readonly type: string;
+  readonly argsRaw: string;
+}
+
+/**
+ * Parse sub-instances inside a STEP Part 21 complex entity body:
+ * `( MEASURE_REPRESENTATION_ITEM() MEASURE_WITH_UNIT(VOLUME_MEASURE(12500), #10) REPRESENTATION_ITEM('volume') )`
+ */
+function parseComplexEntityParts(argsRaw: string): ComplexEntityPart[] {
+  const parts: ComplexEntityPart[] = [];
+  let i = 0;
+  const len = argsRaw.length;
+  while (i < len) {
+    while (i < len && /\s/.test(argsRaw[i]!)) {
+      i += 1;
+    }
+    if (i >= len) {
+      break;
+    }
+    const nameStart = i;
+    while (i < len && /[A-Za-z0-9_]/.test(argsRaw[i]!)) {
+      i += 1;
+    }
+    const type = argsRaw.slice(nameStart, i).toUpperCase();
+    while (i < len && /\s/.test(argsRaw[i]!)) {
+      i += 1;
+    }
+    if (type.length === 0 || i >= len || argsRaw[i] !== '(') {
+      i += 1;
+      continue;
+    }
+    const argsStart = i + 1;
+    let depth = 1;
+    let inString = false;
+    i += 1;
+    while (i < len && depth > 0) {
+      const ch = argsRaw[i]!;
+      if (ch === "'") {
+        if (inString && i + 1 < len && argsRaw[i + 1] === "'") {
+          i += 2;
+          continue;
+        }
+        inString = !inString;
+      } else if (!inString) {
+        if (ch === '(') {
+          depth += 1;
+        } else if (ch === ')') {
+          depth -= 1;
+        }
+      }
+      i += 1;
+    }
+    const subArgsRaw = argsRaw.slice(argsStart, Math.max(argsStart, i - 1)).trim();
+    parts.push({ type, argsRaw: subArgsRaw });
+  }
+  return parts;
+}
+
+/**
+ * Resolve an explicit STEP `#unitRef` entity to a linear length scale factor into millimeters.
+ * Supports `SI_UNIT`, `CONVERSION_BASED_UNIT`, `DERIVED_UNIT`/`DERIVED_UNIT_ELEMENT`,
+ * and complex unit combinations (`LENGTH_UNIT`, `AREA_UNIT`, `VOLUME_UNIT`).
+ */
+function resolveUnitLengthScaleToMm(
+  unitRef: number | null,
+  entities: ReadonlyMap<number, ParsedStepEntity>,
+  defaultUnit: StepLengthUnit,
+  depth = 0,
+): number {
+  if (unitRef === null || depth > 6) {
+    return getLengthScaleToMm(defaultUnit);
+  }
+  const unitEntity = entities.get(unitRef);
+  if (unitEntity === undefined) {
+    return getLengthScaleToMm(defaultUnit);
+  }
+
+  const upper = unitEntity.raw.toUpperCase();
+
+  if (upper.includes('CONVERSION_BASED_UNIT')) {
+    if (
+      upper.includes("'INCH'") ||
+      upper.includes("'INCHES'") ||
+      upper.includes("'CUBIC INCH'") ||
+      upper.includes("'CUBIC_INCH'") ||
+      upper.includes("'SQUARE INCH'") ||
+      upper.includes("'SQUARE_INCH'") ||
+      upper.includes("'IN'")
+    ) {
+      return 25.4;
+    }
+    if (upper.includes("'FOOT'") || upper.includes("'FEET'") || upper.includes("'FT'")) {
+      return 304.8;
+    }
+    if (upper.includes("'MILLIMETRE'") || upper.includes("'MILLIMETER'") || upper.includes("'MM'")) {
+      return 1;
+    }
+    if (upper.includes("'CENTIMETRE'") || upper.includes("'CENTIMETER'") || upper.includes("'CM'")) {
+      return 10;
+    }
+    if (upper.includes("'METRE'") || upper.includes("'METER'")) {
+      return 1000;
+    }
+    // Check explicit conversion factor MEASURE_WITH_UNIT reference inside CONVERSION_BASED_UNIT(name, #factor)
+    const convParts =
+      unitEntity.type === 'COMPLEX_ENTITY'
+        ? parseComplexEntityParts(unitEntity.argsRaw)
+        : [{ type: unitEntity.type, argsRaw: unitEntity.argsRaw }];
+    for (const part of convParts) {
+      if (part.type === 'CONVERSION_BASED_UNIT') {
+        const cArgs = splitTopLevelStepArgs(part.argsRaw);
+        const factorRef = parseStepEntityRef(cArgs[1]);
+        if (factorRef !== null) {
+          const factorEntity = entities.get(factorRef);
+          if (factorEntity !== undefined) {
+            const factorParts =
+              factorEntity.type === 'COMPLEX_ENTITY'
+                ? parseComplexEntityParts(factorEntity.argsRaw)
+                : [{ type: factorEntity.type, argsRaw: factorEntity.argsRaw }];
+            for (const fp of factorParts) {
+              if (fp.type === 'MEASURE_WITH_UNIT' || fp.type === 'LENGTH_MEASURE_WITH_UNIT') {
+                const fArgs = splitTopLevelStepArgs(fp.argsRaw);
+                const typed = parseTypedMeasureValue(fArgs[0]);
+                const baseRef = parseStepEntityRef(fArgs[1]);
+                if (typed !== null && typed.value > 0) {
+                  const baseScale = resolveUnitLengthScaleToMm(
+                    baseRef,
+                    entities,
+                    defaultUnit,
+                    depth + 1,
+                  );
+                  return typed.value * baseScale;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (upper.includes('SI_UNIT') && upper.includes('.METRE.')) {
+    if (upper.includes('.MILLI.')) {
+      return 1;
+    }
+    if (upper.includes('.CENTI.')) {
+      return 10;
+    }
+    if (upper.includes('.DECI.')) {
+      return 100;
+    }
+    if (upper.includes('.MICRO.')) {
+      return 0.001;
+    }
+    if (/\bSI_UNIT\s*\(\s*\$\s*,\s*\.METRE\.\s*\)/.test(upper)) {
+      return 1000;
+    }
+  }
+
+  if (unitEntity.type === 'DERIVED_UNIT' || upper.includes('DERIVED_UNIT(')) {
+    const elemRefs = parseStepRefList(unitEntity.argsRaw);
+    for (const elemRef of elemRefs) {
+      const elem = entities.get(elemRef);
+      if (elem !== undefined && elem.type === 'DERIVED_UNIT_ELEMENT') {
+        const eArgs = splitTopLevelStepArgs(elem.argsRaw);
+        const baseUnitRef = parseStepEntityRef(eArgs[0]);
+        if (baseUnitRef !== null) {
+          return resolveUnitLengthScaleToMm(baseUnitRef, entities, defaultUnit, depth + 1);
+        }
+      }
+    }
+  }
+
+  return getLengthScaleToMm(defaultUnit);
 }
 
 function parseCartesianPointCoords(argsRaw: string): {
@@ -616,6 +835,8 @@ const VOLUME_CENTROID_LABEL_RE =
 
 const SURFACE_CENTROID_LABEL_RE = /cent(?:re|er)\s+of\s+(?:surface|area)/i;
 
+type GvpScopeKind = 'part' | 'solid' | 'unknown';
+
 /**
  * Parse NIST / CAx-IF geometric validation properties (`volume`, `surfaceArea`, `centroid`)
  * from ISO 10303-21 STEP AP214/AP242 text without any DOM, Node, or OCCT dependencies.
@@ -623,14 +844,16 @@ const SURFACE_CENTROID_LABEL_RE = /cent(?:re|er)\s+of\s+(?:surface|area)/i;
  * Recognizes standard CAx-IF GVP structures (`PROPERTY_DEFINITION`,
  * `PROPERTY_DEFINITION_REPRESENTATION`, `REPRESENTATION`,
  * `DESCRIPTIVE_REPRESENTATION_ITEM`, `MEASURE_REPRESENTATION_ITEM`,
- * `VALUE_REPRESENTATION_ITEM`, `VOLUME_MEASURE`, `AREA_MEASURE`, and `CARTESIAN_POINT`).
+ * `VALUE_REPRESENTATION_ITEM`, `COMPLEX_ENTITY` GVP items with `MEASURE_WITH_UNIT`,
+ * explicit `#unitRef` scaling, multi-body GVP aggregation, `VOLUME_MEASURE`,
+ * `AREA_MEASURE`, and `CARTESIAN_POINT`).
  */
 export function parseStepValidationProperties(stepText: string): StepValidationProperties {
   const entities = parseStepEntities(stepText);
   const lengthUnit = detectStepLengthUnit(entities);
 
   // 1. Collect entity IDs referenced by validation-property PROPERTY_DEFINITION / REPRESENTATION chains.
-  const validationPropDefIds = new Set<number>();
+  const validationPropDefScopes = new Map<number, GvpScopeKind>();
   for (const entity of entities.values()) {
     if (entity.type !== 'PROPERTY_DEFINITION') {
       continue;
@@ -639,11 +862,26 @@ export function parseStepValidationProperties(stepText: string): StepValidationP
     const name = unquoteStepString(args[0]);
     const desc = unquoteStepString(args[1]);
     if (VALIDATION_PROP_LABEL_RE.test(name) || VALIDATION_PROP_LABEL_RE.test(desc)) {
-      validationPropDefIds.add(entity.id);
+      const targetRef = parseStepEntityRef(args[2]);
+      const targetEntity = targetRef !== null ? entities.get(targetRef) : undefined;
+      let scope: GvpScopeKind = 'unknown';
+      if (targetEntity !== undefined) {
+        if (targetEntity.type === 'PRODUCT_DEFINITION_SHAPE') {
+          scope = 'part';
+        } else if (
+          targetEntity.type === 'SHAPE_ASPECT' ||
+          targetEntity.type === 'MANIFOLD_SOLID_BREP' ||
+          targetEntity.type === 'BREP_WITH_VOIDS' ||
+          targetEntity.type === 'FACETED_BREP'
+        ) {
+          scope = 'solid';
+        }
+      }
+      validationPropDefScopes.set(entity.id, scope);
     }
   }
 
-  const validationRepIds = new Set<number>();
+  const validationRepScopes = new Map<number, GvpScopeKind>();
   for (const entity of entities.values()) {
     if (entity.type !== 'PROPERTY_DEFINITION_REPRESENTATION') {
       continue;
@@ -651,8 +889,10 @@ export function parseStepValidationProperties(stepText: string): StepValidationP
     const args = splitTopLevelStepArgs(entity.argsRaw);
     const propDefRef = parseStepEntityRef(args[0]);
     const repRef = parseStepEntityRef(args[1]);
-    if (repRef !== null && (propDefRef === null || validationPropDefIds.has(propDefRef))) {
-      validationRepIds.add(repRef);
+    if (repRef !== null && (propDefRef === null || validationPropDefScopes.has(propDefRef))) {
+      const scope =
+        propDefRef !== null ? (validationPropDefScopes.get(propDefRef) ?? 'unknown') : 'unknown';
+      validationRepScopes.set(repRef, scope);
     }
   }
 
@@ -667,13 +907,13 @@ export function parseStepValidationProperties(stepText: string): StepValidationP
     }
     const args = splitTopLevelStepArgs(entity.argsRaw);
     const repName = unquoteStepString(args[0]);
-    if (VALIDATION_PROP_LABEL_RE.test(repName)) {
-      validationRepIds.add(entity.id);
+    if (VALIDATION_PROP_LABEL_RE.test(repName) && !validationRepScopes.has(entity.id)) {
+      validationRepScopes.set(entity.id, 'unknown');
     }
   }
 
-  const validationItemIds = new Set<number>();
-  for (const repId of validationRepIds) {
+  const validationItemScopes = new Map<number, GvpScopeKind>();
+  for (const [repId, scope] of validationRepScopes.entries()) {
     const rep = entities.get(repId);
     if (rep === undefined) {
       continue;
@@ -681,18 +921,159 @@ export function parseStepValidationProperties(stepText: string): StepValidationP
     const args = splitTopLevelStepArgs(rep.argsRaw);
     const itemRefs = parseStepRefList(args[1]);
     for (const ref of itemRefs) {
-      validationItemIds.add(ref);
+      const existing = validationItemScopes.get(ref);
+      if (existing === undefined || (existing === 'unknown' && scope !== 'unknown')) {
+        validationItemScopes.set(ref, scope);
+      }
     }
   }
 
-  let volume: number | null = null;
-  let surfaceArea: number | null = null;
+  let firstVolumeRaw: number | null = null;
+  let firstSurfaceAreaRaw: number | null = null;
+  const partVolumesMm3: number[] = [];
+  const solidVolumesMm3: number[] = [];
+  const allVolumesMm3: number[] = [];
+  const partAreasMm2: number[] = [];
+  const solidAreasMm2: number[] = [];
+  const allAreasMm2: number[] = [];
+
   let volumeCentroid: readonly [number, number, number] | null = null;
   let surfaceCentroid: readonly [number, number, number] | null = null;
   let fallbackRepCentroid: readonly [number, number, number] | null = null;
   const descriptions: string[] = [];
 
-  const inspectItem = (entity: ParsedStepEntity, inValidationRep: boolean): void => {
+  const recordMeasure = (
+    name: string,
+    measure: { readonly measureType: string; readonly value: number },
+    unitRef: number | null,
+    scope: GvpScopeKind,
+  ): void => {
+    const itemScale = resolveUnitLengthScaleToMm(unitRef, entities, lengthUnit);
+    if (measure.measureType === 'VOLUME_MEASURE' || /\bvolume\b/i.test(name)) {
+      const volMm3 = measure.value * itemScale * itemScale * itemScale;
+      if (firstVolumeRaw === null) {
+        firstVolumeRaw = measure.value;
+      }
+      allVolumesMm3.push(volMm3);
+      if (scope === 'part') {
+        partVolumesMm3.push(volMm3);
+      } else if (scope === 'solid') {
+        solidVolumesMm3.push(volMm3);
+      }
+    } else if (measure.measureType === 'AREA_MEASURE' || /\barea\b/i.test(name)) {
+      const areaMm2 = measure.value * itemScale * itemScale;
+      if (firstSurfaceAreaRaw === null) {
+        firstSurfaceAreaRaw = measure.value;
+      }
+      allAreasMm2.push(areaMm2);
+      if (scope === 'part') {
+        partAreasMm2.push(areaMm2);
+      } else if (scope === 'solid') {
+        solidAreasMm2.push(areaMm2);
+      }
+    }
+  };
+
+  const inspectComplexEntity = (
+    entity: ParsedStepEntity,
+    inValidationRep: boolean,
+    scope: GvpScopeKind,
+  ): void => {
+    const parts = parseComplexEntityParts(entity.argsRaw);
+    if (parts.length === 0) {
+      return;
+    }
+    let hasMeasureItem = false;
+    let hasDescriptiveItem = false;
+    let label = '';
+    let descText = '';
+    let parsedMeasure: { readonly measureType: string; readonly value: number } | null = null;
+    let unitRef: number | null = null;
+
+    for (const part of parts) {
+      if (part.type === 'REPRESENTATION_ITEM') {
+        const args = splitTopLevelStepArgs(part.argsRaw);
+        const itemLabel = unquoteStepString(args[0]);
+        if (itemLabel.length > 0) {
+          label = itemLabel;
+        }
+      } else if (part.type === 'DESCRIPTIVE_REPRESENTATION_ITEM') {
+        hasDescriptiveItem = true;
+        const args = splitTopLevelStepArgs(part.argsRaw);
+        if (args.length >= 2) {
+          const n = unquoteStepString(args[0]);
+          const d = unquoteStepString(args[1]);
+          if (n.length > 0 && label.length === 0) label = n;
+          if (d.length > 0) descText = d;
+        } else if (args.length === 1) {
+          const d = unquoteStepString(args[0]);
+          if (d.length > 0) descText = d;
+        }
+      } else if (
+        part.type === 'MEASURE_REPRESENTATION_ITEM' ||
+        part.type === 'VALUE_REPRESENTATION_ITEM' ||
+        part.type === 'MEASURE_WITH_UNIT' ||
+        part.type === 'VOLUME_MEASURE_WITH_UNIT' ||
+        part.type === 'AREA_MEASURE_WITH_UNIT' ||
+        part.type === 'LENGTH_MEASURE_WITH_UNIT'
+      ) {
+        hasMeasureItem = true;
+        const args = splitTopLevelStepArgs(part.argsRaw);
+        for (const arg of args) {
+          if (parsedMeasure === null) {
+            const candidate = parseTypedMeasureValue(arg);
+            if (candidate !== null) {
+              parsedMeasure = candidate;
+              continue;
+            }
+          }
+          if (unitRef === null) {
+            const refCandidate = parseStepEntityRef(arg);
+            if (refCandidate !== null) {
+              unitRef = refCandidate;
+              continue;
+            }
+          }
+          if (label.length === 0 && arg.startsWith("'") && arg.endsWith("'")) {
+            label = unquoteStepString(arg);
+          }
+        }
+      }
+    }
+
+    if (hasDescriptiveItem && (inValidationRep || VALIDATION_PROP_LABEL_RE.test(entity.argsRaw))) {
+      const entry =
+        descText.length > 0 && descText !== label
+          ? label.length > 0
+            ? `${label}: ${descText}`
+            : descText
+          : label || descText;
+      if (entry.length > 0 && !descriptions.includes(entry)) {
+        descriptions.push(entry);
+      }
+    }
+
+    if (hasMeasureItem && parsedMeasure !== null) {
+      const isVolumeOrArea =
+        parsedMeasure.measureType === 'VOLUME_MEASURE' ||
+        parsedMeasure.measureType === 'AREA_MEASURE' ||
+        /\b(?:volume|area)\b/i.test(label);
+      if (isVolumeOrArea && (inValidationRep || VALIDATION_PROP_LABEL_RE.test(label) || parsedMeasure.measureType === 'VOLUME_MEASURE' || parsedMeasure.measureType === 'AREA_MEASURE')) {
+        recordMeasure(label, parsedMeasure, unitRef, scope);
+      }
+    }
+  };
+
+  const inspectItem = (
+    entity: ParsedStepEntity,
+    inValidationRep: boolean,
+    scope: GvpScopeKind,
+  ): void => {
+    if (entity.type === 'COMPLEX_ENTITY') {
+      inspectComplexEntity(entity, inValidationRep, scope);
+      return;
+    }
+
     if (entity.type === 'DESCRIPTIVE_REPRESENTATION_ITEM') {
       if (!inValidationRep && !VALIDATION_PROP_LABEL_RE.test(entity.argsRaw)) {
         return;
@@ -717,15 +1098,8 @@ export function parseStepValidationProperties(stepText: string): StepValidationP
       if (measure === null) {
         return;
       }
-      if (measure.measureType === 'VOLUME_MEASURE' || /\bvolume\b/i.test(name)) {
-        if (volume === null || inValidationRep) {
-          volume = measure.value;
-        }
-      } else if (measure.measureType === 'AREA_MEASURE' || /\barea\b/i.test(name)) {
-        if (surfaceArea === null || inValidationRep) {
-          surfaceArea = measure.value;
-        }
-      }
+      const unitRef = parseStepEntityRef(args[2]);
+      recordMeasure(name, measure, unitRef, scope);
       return;
     }
 
@@ -749,38 +1123,103 @@ export function parseStepValidationProperties(stepText: string): StepValidationP
   };
 
   // First inspect entities linked from validation representations (highest authority).
-  for (const itemId of validationItemIds) {
+  for (const [itemId, scope] of validationItemScopes.entries()) {
     const entity = entities.get(itemId);
     if (entity !== undefined) {
-      inspectItem(entity, true);
+      inspectItem(entity, true, scope);
     }
   }
 
   // Second pass: catch direct validation items in partial/standalone STEP files.
+  const hasValidationVolumes = allVolumesMm3.length > 0;
+  const hasValidationAreas = allAreasMm2.length > 0;
   for (const entity of entities.values()) {
-    if (validationItemIds.has(entity.id)) {
+    if (validationItemScopes.has(entity.id)) {
       continue;
     }
     if (
       entity.type === 'MEASURE_REPRESENTATION_ITEM' ||
       entity.type === 'VALUE_REPRESENTATION_ITEM' ||
-      entity.type === 'DESCRIPTIVE_REPRESENTATION_ITEM' ||
-      entity.type === 'CARTESIAN_POINT'
+      entity.type === 'COMPLEX_ENTITY'
     ) {
-      inspectItem(entity, false);
+      if (hasValidationVolumes && hasValidationAreas) {
+        continue;
+      }
+      const upper = entity.raw.toUpperCase();
+      const mentionsVol = upper.includes('VOLUME_MEASURE');
+      const mentionsArea = upper.includes('AREA_MEASURE');
+      if (
+        (mentionsVol && !hasValidationVolumes) ||
+        (mentionsArea && !hasValidationAreas)
+      ) {
+        inspectItem(entity, false, 'unknown');
+      }
+      continue;
+    }
+    if (entity.type === 'DESCRIPTIVE_REPRESENTATION_ITEM' || entity.type === 'CARTESIAN_POINT') {
+      inspectItem(entity, false, 'unknown');
     }
   }
 
+  const sumNumbers = (values: readonly number[]): number =>
+    values.reduce((acc, v) => acc + v, 0);
+
+  const primaryVolumeMm3 =
+    partVolumesMm3.length > 0
+      ? partVolumesMm3[0]!
+      : allVolumesMm3.length > 0
+        ? allVolumesMm3[0]!
+        : null;
+
+  const totalVolumeMm3 =
+    solidVolumesMm3.length > 0
+      ? sumNumbers(solidVolumesMm3)
+      : allVolumesMm3.length > 0
+        ? sumNumbers(allVolumesMm3)
+        : null;
+
+  const effectiveVolumeMm3 =
+    partVolumesMm3.length > 0 ? sumNumbers(partVolumesMm3) : totalVolumeMm3;
+
+  const effectiveSurfaceAreaMm2 =
+    partAreasMm2.length > 0
+      ? sumNumbers(partAreasMm2)
+      : solidAreasMm2.length > 0
+        ? sumNumbers(solidAreasMm2)
+        : allAreasMm2.length > 0
+          ? sumNumbers(allAreasMm2)
+          : null;
+
   const centroid = volumeCentroid ?? surfaceCentroid ?? fallbackRepCentroid;
   const scale = getLengthScaleToMm(lengthUnit);
+  const volFactor = scale * scale * scale;
+  const areaFactor = scale * scale;
+
+  const volume =
+    effectiveVolumeMm3 !== null
+      ? allVolumesMm3.length === 1 && firstVolumeRaw !== null
+        ? firstVolumeRaw
+        : effectiveVolumeMm3 / volFactor
+      : null;
+
+  const surfaceArea =
+    effectiveSurfaceAreaMm2 !== null
+      ? allAreasMm2.length === 1 && firstSurfaceAreaRaw !== null
+        ? firstSurfaceAreaRaw
+        : effectiveSurfaceAreaMm2 / areaFactor
+      : null;
 
   return {
     volume,
     surfaceArea,
     centroid,
     lengthUnit,
-    volumeMm3: volume !== null ? volume * scale * scale * scale : null,
-    surfaceAreaMm2: surfaceArea !== null ? surfaceArea * scale * scale : null,
+    volumeMm3: effectiveVolumeMm3,
+    primaryVolumeMm3,
+    totalVolumeMm3,
+    volumesMm3: allVolumesMm3,
+    surfaceAreaMm2: effectiveSurfaceAreaMm2,
+    surfaceAreasMm2: allAreasMm2,
     centroidMm:
       centroid !== null
         ? [centroid[0] * scale, centroid[1] * scale, centroid[2] * scale]

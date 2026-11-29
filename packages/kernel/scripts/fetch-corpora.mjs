@@ -19,13 +19,18 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  closeSync,
   createReadStream,
   createWriteStream,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
+  statfsSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -84,10 +89,20 @@ const USAGE_TEXT = [
   '  --accept-licenses                 Explicitly accept upstream corpus licenses (required to download)',
   `  --cache-dir=<path>                Override local cache directory (default: ${DEFAULT_CORPUS_CACHE_DIR})`,
   '  --allow-unpinned                  Permit finalizing files whose manifest checksum is PENDING_ONLINE_PIN',
+  '  --print-pins                      Print verified 64-hex SHA-256 JSON pins for cached/downloaded files',
   '  --force                           Re-download files even if already present and verified in cache',
   '  --help, -h                        Show this help message',
   '',
 ].join('\n');
+
+/** Threshold above which `extractZipArchive` bypasses `readFileSync` to avoid V8 `ERR_FS_FILE_TOO_LARGE` (> 2 GiB). */
+export const LARGE_ZIP_STREAM_THRESHOLD_BYTES = 512 * 1024 * 1024;
+
+/** Minimum free disk space required when fetching `--corpus=all` (`A7` §4.1: `>= 15 GB`). */
+export const ALL_CORPORA_MIN_FREE_DISK_BYTES = 15 * 1024 * 1024 * 1024;
+
+const SEVEN_ZIP_MAGIC = Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]);
+const STEP_EXTENSIONS_7Z = new Set(['.step', '.stp']);
 
 /**
  * Parse CLI arguments for fetch-corpora.mjs.
@@ -97,6 +112,7 @@ export function parseFetchArgs(argv, defaultCacheDir = path.join(REPO_ROOT, DEFA
   let dryRun = false;
   let acceptLicenses = false;
   let allowUnpinned = false;
+  let printPins = false;
   let force = false;
   let help = false;
   let cacheDir = defaultCacheDir;
@@ -108,6 +124,8 @@ export function parseFetchArgs(argv, defaultCacheDir = path.join(REPO_ROOT, DEFA
       acceptLicenses = true;
     } else if (arg === '--allow-unpinned') {
       allowUnpinned = true;
+    } else if (arg === '--print-pins') {
+      printPins = true;
     } else if (arg === '--force') {
       force = true;
     } else if (arg === '--help' || arg === '-h') {
@@ -136,6 +154,7 @@ export function parseFetchArgs(argv, defaultCacheDir = path.join(REPO_ROOT, DEFA
     dryRun,
     acceptLicenses,
     allowUnpinned,
+    printPins,
     force,
     help,
     cacheDir,
@@ -366,12 +385,173 @@ async function downloadVerifiedFile({
   }
 }
 
+function has7zMagic(filePath) {
+  try {
+    const fd = openSync(filePath, 'r');
+    try {
+      const header = Buffer.alloc(6);
+      const bytesRead = readSync(fd, header, 0, 6, 0);
+      return bytesRead === 6 && header.equals(SEVEN_ZIP_MAGIC);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Determine available free disk bytes at the nearest existing ancestor of `targetPath`.
+ */
+export function getAvailableDiskBytes(targetPath) {
+  let probe = path.resolve(targetPath);
+  while (!existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) {
+      break;
+    }
+    probe = parent;
+  }
+  const stats = statfsSync(probe);
+  return Number(stats.bavail) * Number(stats.bsize);
+}
+
+/**
+ * Enforce `>= 15 GB` free disk preflight when fetching `--corpus=all` (`A7` §4.1).
+ */
+export function assertDiskSpacePreflight(
+  cacheDir,
+  minBytes = ALL_CORPORA_MIN_FREE_DISK_BYTES,
+  getFreeBytesImpl = getAvailableDiskBytes,
+) {
+  const freeBytes = getFreeBytesImpl(cacheDir);
+  if (!Number.isFinite(freeBytes) || freeBytes < minBytes) {
+    const freeGb = (freeBytes / (1024 ** 3)).toFixed(2);
+    const reqGb = (minBytes / (1024 ** 3)).toFixed(1);
+    throw new Error(
+      `Insufficient free disk space in "${path.resolve(cacheDir)}": ${freeGb} GiB available, ` +
+        `but --corpus=all requires at least ${reqGb} GiB free.`,
+    );
+  }
+  return freeBytes;
+}
+
+/**
+ * Build an entry filter restricting `fusion360-gallery` `r1.0.1.zip` extraction strictly to
+ * test-split design IDs listed in `train_test.json["test"]` (saving disk space per A7 §4.1).
+ */
+export function buildFusionTestSplitFilter(trainTestJsonPath) {
+  if (!existsSync(trainTestJsonPath)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(trainTestJsonPath, 'utf8'));
+    if (!Array.isArray(parsed?.test) || parsed.test.length === 0) {
+      return null;
+    }
+    const allowedIds = new Set(parsed.test.map((id) => String(id).trim()).filter((id) => id.length > 0));
+    if (allowedIds.size === 0) {
+      return null;
+    }
+    return (entryName) => {
+      const ext = path.extname(entryName).toLowerCase();
+      if (ext !== '.json' && ext !== '.step' && ext !== '.stp') {
+        return false;
+      }
+      const base = path.basename(entryName, ext);
+      return allowedIds.has(base);
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extract a ZIP archive via streaming system `unzip` (no full-file V8 `Buffer`, safe for `> 2 GiB`
+ * archives like `r1.0.1.zip`), with strict Zip-Slip path containment and optional `entryFilter`.
+ */
+function extractZipViaSystemUnzip(zipPath, targetDir, options = {}) {
+  const spawnSyncImpl = options.spawnSyncImpl ?? spawnSync;
+  const entryFilter = typeof options.entryFilter === 'function' ? options.entryFilter : null;
+
+  const listRes = spawnSyncImpl('unzip', ['-Z1', zipPath], {
+    encoding: 'utf8',
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  if (listRes.status !== 0) {
+    throw new Error(
+      `Failed to list ZIP "${path.basename(zipPath)}" via unzip -Z1: ${listRes.stderr || listRes.error?.message || `exit ${String(listRes.status)}`}`,
+    );
+  }
+
+  const allEntries = String(listRes.stdout ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.endsWith('/'));
+
+  const selectedEntries = [];
+  const extractedPaths = [];
+  for (const entryName of allEntries) {
+    if (entryFilter !== null && !entryFilter(entryName)) {
+      continue;
+    }
+    const safeDestPath = resolveSafeCachePath(targetDir, entryName);
+    selectedEntries.push(entryName);
+    extractedPaths.push(safeDestPath);
+  }
+
+  if (selectedEntries.length === 0) {
+    return [];
+  }
+
+  mkdirSync(targetDir, { recursive: true });
+
+  if (entryFilter === null) {
+    const extractRes = spawnSyncImpl('unzip', ['-o', '-q', zipPath, '-d', targetDir], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (extractRes.status !== 0) {
+      throw new Error(
+        `Failed to extract ZIP "${path.basename(zipPath)}" via unzip: ${extractRes.stderr || extractRes.error?.message || `exit ${String(extractRes.status)}`}`,
+      );
+    }
+    return extractedPaths;
+  }
+
+  // Extract filtered entries in bounded argv chunks to stay well under OS ARG_MAX.
+  const ARGV_CHUNK_SIZE = 200;
+  for (let i = 0; i < selectedEntries.length; i += ARGV_CHUNK_SIZE) {
+    const chunk = selectedEntries.slice(i, i + ARGV_CHUNK_SIZE);
+    const extractRes = spawnSyncImpl('unzip', ['-o', '-q', zipPath, ...chunk, '-d', targetDir], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (extractRes.status !== 0) {
+      throw new Error(
+        `Failed to extract filtered entries from ZIP "${path.basename(zipPath)}" via unzip: ${extractRes.stderr || extractRes.error?.message || `exit ${String(extractRes.status)}`}`,
+      );
+    }
+  }
+
+  return extractedPaths;
+}
+
 /**
  * Zero-dependency ZIP archive extractor supporting stored (method 0) and deflate (method 8)
- * entries via Node built-in `zlib.inflateRawSync`, with `unzip -o` fallback for unsupported
- * ZIP variants. Enforces strict Zip-Slip path containment inside `targetDir`.
+ * entries via Node built-in `zlib.inflateRawSync`, bypassing `readFileSync` automatically
+ * when `stat.size > 512 MiB` (preventing V8 `ERR_FS_FILE_TOO_LARGE` on `> 2 GiB` ZIPs) via
+ * streaming system `unzip`. Enforces strict Zip-Slip path containment inside `targetDir`.
  */
-export function extractZipArchive(zipPath, targetDir) {
+export function extractZipArchive(zipPath, targetDir, options = {}) {
+  const streamThreshold = options.streamThresholdBytes ?? LARGE_ZIP_STREAM_THRESHOLD_BYTES;
+  const entryFilter = typeof options.entryFilter === 'function' ? options.entryFilter : null;
+  const stats = statSync(zipPath);
+
+  if (stats.size > streamThreshold) {
+    return extractZipViaSystemUnzip(zipPath, targetDir, options);
+  }
+
   const buf = readFileSync(zipPath);
   const extracted = [];
 
@@ -385,31 +565,21 @@ export function extractZipArchive(zipPath, targetDir) {
     }
   }
 
-  const runUnzipFallback = () => {
-    const res = spawnSync('unzip', ['-o', '-q', zipPath, '-d', targetDir], { encoding: 'utf8' });
-    if (res.status !== 0) {
-      throw new Error(
-        `Failed to extract ZIP "${path.basename(zipPath)}" via unzip fallback: ${res.stderr || res.error?.message || `exit ${String(res.status)}`}`,
-      );
-    }
-    return extracted;
-  };
-
   if (eocdOffset === -1) {
-    return runUnzipFallback();
+    return extractZipViaSystemUnzip(zipPath, targetDir, options);
   }
 
   const entryCount = buf.readUInt16LE(eocdOffset + 10);
   const cdOffset = buf.readUInt32LE(eocdOffset + 16);
   if (entryCount === 0xffff || cdOffset === 0xffffffff) {
-    // ZIP64 archive -> delegate to system unzip fallback
-    return runUnzipFallback();
+    // ZIP64 archive -> delegate to streaming system unzip
+    return extractZipViaSystemUnzip(zipPath, targetDir, options);
   }
 
   let cursor = cdOffset;
   for (let idx = 0; idx < entryCount; idx += 1) {
     if (cursor + 46 > buf.length || buf.readUInt32LE(cursor) !== 0x02014b50) {
-      return runUnzipFallback();
+      return extractZipViaSystemUnzip(zipPath, targetDir, options);
     }
     const method = buf.readUInt16LE(cursor + 10);
     const compressedSize = buf.readUInt32LE(cursor + 20);
@@ -423,20 +593,23 @@ export function extractZipArchive(zipPath, targetDir) {
     if (entryName.endsWith('/')) {
       continue;
     }
+    if (entryFilter !== null && !entryFilter(entryName)) {
+      continue;
+    }
 
     const safeDestPath = resolveSafeCachePath(targetDir, entryName);
     if (
       localHeaderOffset + 30 > buf.length ||
       buf.readUInt32LE(localHeaderOffset) !== 0x04034b50
     ) {
-      return runUnzipFallback();
+      return extractZipViaSystemUnzip(zipPath, targetDir, options);
     }
     const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
     const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
     const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
     const dataEnd = dataStart + compressedSize;
     if (dataEnd > buf.length) {
-      return runUnzipFallback();
+      return extractZipViaSystemUnzip(zipPath, targetDir, options);
     }
     const rawSlice = buf.subarray(dataStart, dataEnd);
 
@@ -446,7 +619,7 @@ export function extractZipArchive(zipPath, targetDir) {
     } else if (method === 8) {
       payload = inflateRawSync(rawSlice);
     } else {
-      return runUnzipFallback();
+      return extractZipViaSystemUnzip(zipPath, targetDir, options);
     }
 
     mkdirSync(path.dirname(safeDestPath), { recursive: true });
@@ -467,6 +640,164 @@ export function extractZipArchive(zipPath, targetDir) {
 }
 
 /**
+ * Probe available `.7z` extraction binary (`7z`, `7za`, or `bsdtar`).
+ */
+export function probe7zExtractorBinary(spawnSyncImpl = spawnSync) {
+  for (const bin of ['7z', '7za', 'bsdtar']) {
+    const res = spawnSyncImpl(bin, ['--help'], { encoding: 'utf8' });
+    if (res.error === undefined && res.status !== null) {
+      return bin;
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse `7z l -slt` stdout into file entry paths (excluding directories and archive header).
+ */
+function parse7zSltEntries(stdoutText) {
+  const entries = [];
+  const sepIdx = stdoutText.indexOf('----------');
+  const body = sepIdx !== -1 ? stdoutText.slice(sepIdx + 10) : stdoutText;
+  const blocks = body.split(/\r?\n\r?\n/);
+
+  for (const block of blocks) {
+    let entryPath = null;
+    let isFolder = false;
+    for (const rawLine of block.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (line.startsWith('Path = ')) {
+        entryPath = line.slice('Path = '.length).trim();
+      } else if (line === 'Folder = +') {
+        isFolder = true;
+      } else if (line.startsWith('Attributes = ') && line.slice('Attributes = '.length).startsWith('D')) {
+        isFolder = true;
+      }
+    }
+    if (entryPath !== null && entryPath.length > 0 && !isFolder && !entryPath.endsWith('/')) {
+      entries.push(entryPath);
+    }
+  }
+  return entries;
+}
+
+/**
+ * Selective `.7z` extractor (`7z` / `7za` / `bsdtar`) for `abc-step-1000` (`R14` §3.3, `A7` §4.1).
+ * Deterministically sorts `.step`/`.stp` archive entries, validates every entry against Zip-Slip
+ * containment inside `targetDir`, and extracts strictly the first `maxFiles` entries (default `1000`).
+ */
+export function extract7zArchive(archivePath, targetDir, options = {}) {
+  const spawnSyncImpl = options.spawnSyncImpl ?? spawnSync;
+  const maxFiles = options.maxFiles ?? 1000;
+  const allowedExts = options.extensions
+    ? new Set(options.extensions.map((e) => e.toLowerCase()))
+    : STEP_EXTENSIONS_7Z;
+
+  const bin = options.extractorBin ?? probe7zExtractorBinary(spawnSyncImpl);
+  if (bin === null) {
+    throw new Error(
+      `No .7z extractor found (probed: 7z, 7za, bsdtar) while extracting "${path.basename(archivePath)}". ` +
+        'Install p7zip-full (Linux), p7zip (macOS), or libarchive/bsdtar and retry.',
+    );
+  }
+
+  let rawEntries;
+  if (bin === 'bsdtar') {
+    const listRes = spawnSyncImpl(bin, ['-tf', archivePath], {
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+    });
+    if (listRes.status !== 0) {
+      throw new Error(
+        `Failed to list .7z archive "${path.basename(archivePath)}" via bsdtar: ${listRes.stderr || listRes.error?.message || `exit ${String(listRes.status)}`}`,
+      );
+    }
+    rawEntries = String(listRes.stdout ?? '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.endsWith('/'));
+  } else {
+    const listRes = spawnSyncImpl(bin, ['l', '-slt', archivePath], {
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+    });
+    if (listRes.status !== 0) {
+      throw new Error(
+        `Failed to list .7z archive "${path.basename(archivePath)}" via ${bin}: ${listRes.stderr || listRes.error?.message || `exit ${String(listRes.status)}`}`,
+      );
+    }
+    rawEntries = parse7zSltEntries(String(listRes.stdout ?? ''));
+  }
+
+  const matchingSorted = rawEntries
+    .filter((entry) => allowedExts.has(path.extname(entry).toLowerCase()))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+    .slice(0, maxFiles);
+
+  if (matchingSorted.length === 0) {
+    return [];
+  }
+
+  const extractedPaths = [];
+  for (const entryName of matchingSorted) {
+    const normalized = entryName.replaceAll('\\', '/');
+    const safeDestPath = resolveSafeCachePath(targetDir, normalized);
+    extractedPaths.push(safeDestPath);
+  }
+
+  mkdirSync(targetDir, { recursive: true });
+  const listFilePath = path.join(
+    targetDir,
+    `.extract-7z-list.${process.pid}.${Date.now()}.tmp`,
+  );
+
+  try {
+    writeFileSync(listFilePath, `${matchingSorted.join('\n')}\n`, 'utf8');
+    const args =
+      bin === 'bsdtar'
+        ? ['-xf', archivePath, '-C', targetDir, '-T', listFilePath]
+        : ['x', '-y', `-o${targetDir}`, archivePath, `@${listFilePath}`];
+    const extractRes = spawnSyncImpl(bin, args, {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (extractRes.status !== 0) {
+      throw new Error(
+        `Failed to extract .7z archive "${path.basename(archivePath)}" via ${bin}: ${extractRes.stderr || extractRes.error?.message || `exit ${String(extractRes.status)}`}`,
+      );
+    }
+  } finally {
+    if (existsSync(listFilePath)) {
+      rmSync(listFilePath, { force: true });
+    }
+  }
+
+  return extractedPaths;
+}
+
+/**
+ * Scan cached corpus files and return verified 64-hex SHA-256 pins grouped by corpus ID.
+ */
+export async function collectVerifiedPins(plan) {
+  const pins = {};
+  for (const corpus of plan.corpora) {
+    const corpusPins = {};
+    for (const file of corpus.files) {
+      if (existsSync(file.destPath)) {
+        const sha256 = await computeFileSha256(file.destPath);
+        if (isValidSha256Hex(sha256)) {
+          corpusPins[file.filename] = sha256;
+        }
+      }
+    }
+    if (Object.keys(corpusPins).length > 0) {
+      pins[corpus.id] = corpusPins;
+    }
+  }
+  return pins;
+}
+
+/**
  * Execute the corpus fetcher (dry-run by default when `--accept-licenses` is omitted).
  */
 export async function fetchCorpora(
@@ -484,6 +815,21 @@ export async function fetchCorpora(
 
   const plan = buildFetchPlan(options);
 
+  // Standalone `--print-pins` without `--accept-licenses`: inspect existing cache without network calls.
+  if (options.printPins && (options.dryRun || !options.acceptLicenses)) {
+    const pins = await collectVerifiedPins(plan);
+    stdout.write(`${JSON.stringify(pins, null, 2)}\n`);
+    return {
+      executed: false,
+      dryRun: true,
+      licenseAcceptanceMissing: !options.acceptLicenses,
+      plan,
+      downloaded: [],
+      skippedExisting: [],
+      pins,
+    };
+  }
+
   if (options.dryRun || !options.acceptLicenses) {
     stdout.write(formatFetchPlan(plan));
     return {
@@ -498,6 +844,14 @@ export async function fetchCorpora(
 
   if (typeof fetchImpl !== 'function') {
     throw new Error('Global fetch() API is unavailable in this Node runtime.');
+  }
+
+  if (options.corpus === 'all' && io.skipDiskPreflight !== true) {
+    assertDiskSpacePreflight(
+      plan.cacheDir,
+      ALL_CORPORA_MIN_FREE_DISK_BYTES,
+      io.getFreeDiskBytes ?? getAvailableDiskBytes,
+    );
   }
 
   const downloaded = [];
@@ -552,14 +906,39 @@ export async function fetchCorpora(
     atomicWriteTextFile(corpus.licenseAckPath, `${JSON.stringify(licenseAck, null, 2)}\n`);
     stdout.write(`  [license-ack] wrote ${corpus.licenseAckPath}\n`);
 
+    const descriptor = getCorpusDescriptor(corpus.id);
     for (const file of corpus.files) {
-      if (file.filename.toLowerCase().endsWith('.zip') && existsSync(file.destPath)) {
-        const extractedFiles = extractZipArchive(file.destPath, corpus.targetDir);
+      const lowerName = file.filename.toLowerCase();
+      if (lowerName.endsWith('.zip') && existsSync(file.destPath)) {
+        const entryFilter =
+          corpus.id === 'fusion360-gallery'
+            ? buildFusionTestSplitFilter(path.join(corpus.targetDir, 'train_test.json'))
+            : null;
+        const extractedFiles = extractZipArchive(file.destPath, corpus.targetDir, {
+          entryFilter: entryFilter ?? undefined,
+          spawnSyncImpl: io.spawnSyncImpl,
+        });
         stdout.write(
           `  [extracted] ${file.filename} -> ${extractedFiles.length} file(s) in ${corpus.targetDir}\n`,
         );
+      } else if (lowerName.endsWith('.7z') && existsSync(file.destPath) && has7zMagic(file.destPath)) {
+        const modelsDir =
+          corpus.id === 'abc-step-1000' ? path.join(corpus.targetDir, 'models') : corpus.targetDir;
+        const extractedFiles = extract7zArchive(file.destPath, modelsDir, {
+          maxFiles: descriptor?.expectedModelCount ?? 1000,
+          spawnSyncImpl: io.spawnSyncImpl,
+        });
+        stdout.write(
+          `  [extracted] ${file.filename} -> ${extractedFiles.length} file(s) in ${modelsDir}\n`,
+        );
       }
     }
+  }
+
+  let pins;
+  if (options.printPins) {
+    pins = await collectVerifiedPins(plan);
+    stdout.write(`\n[fetch-corpora] Verified SHA-256 pins:\n${JSON.stringify(pins, null, 2)}\n`);
   }
 
   return {
@@ -569,6 +948,7 @@ export async function fetchCorpora(
     plan,
     downloaded,
     skippedExisting,
+    ...(pins !== undefined ? { pins } : {}),
   };
 }
 

@@ -1,24 +1,39 @@
 #!/usr/bin/env node
 
 /**
- * SJ Cad Out-of-Git External Corpus Replay Harness (ADR 011 §6, INFRA-BENCH-2)
+ * SJ Cad Out-of-Git External Corpus Replay Harness (ADR 011 §6, ADR 021 §4, R14 §3)
  *
  * Evaluates locally cached external benchmark corpora in `.corpus-cache/`:
  *   - `X-03` (`nist-mbe-pmi`): Imports cached NIST STEP AP242 models via `OcctWasmBRepKernel.importStep`,
  *     checks `isValidShape`, compares volume against embedded CAx-IF validation properties (`<= 1e-6` rel),
- *     and asserts `P-13` `0` leaked JS & WASM handles.
- *   - `F-02` (`fusion360-gallery`): Replays cached Fusion 360 Gallery designs comparing body count and
- *     volume against ground-truth Fusion STEP (`<= 1e-5` rel, `>= 99%` valid, `0` leaked handles).
- *   - `X-05` (`abc-step-1000`): Imports cached ABC STEP models verifying `>= 99%` valid + tessellation,
- *     `0` crashes, and `0` leaked handles.
+ *     records surface area & centroid diagnostics, and asserts `P-13 = 0` after every model.
+ *   - `F-02` (`fusion360-gallery`): Translates real Autodesk Fusion 360 Gallery `r1.0.1`
+ *     `{ sequence, entities }` JSON via pure-TS `fusion-gallery-translator.ts` into brand-new OCCT
+ *     geometry (`replayedShapeId !== refShapeId`), compares body count and volume against ground-truth
+ *     Fusion STEP (`<= 1e-5` rel, `>= 99%` valid, `0` crashes, `0` leaked handles) in `50`-model
+ *     subprocess chunks (`30 s` parent SIGKILL, `1.5 GB` RSS recycle, `<= 2.5 GB` hard RSS cap).
+ *   - `X-05` (`abc-step-1000`): Imports cached ABC STEP models in `50`-model subprocess chunks
+ *     verifying `>= 99%` valid + tessellation, `0` crashes, `<= 2.5 GB` RSS, and `0` leaked handles.
+ *   - `MG-5` (`voron-2.4`): Real multi-part Voron 2.4r2 STEP assembly import latency (`P-14 <= 60 s`),
+ *     peak RSS (`P-12 <= 2.5 GB`), and `P-13 = 0`.
  *
  * Zero-Fabrication Rule:
  *   When a corpus is not cached locally, it is reported honestly as unmeasured
- *   (`skipped: 'corpus not cached — run npm run bench:fetch-corpora'`) and NEVER emits a
- *   MetricResult so `SCORECARD.md` keeps it strictly in `Not Yet Measured`.
+ *   (`status: 'skipped'`, `result: null`, exit `0`, `0` network calls) and NEVER emits a
+ *   `MetricResult` or writes a summary JSON file.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -55,27 +70,41 @@ const {
   LICENSE_ACK_FILENAME,
   computeRelativeError,
   getCorpusDescriptor,
+  isValidSha256Hex,
   parseStepValidationProperties,
 } = await import('../src/bench/corpus-manifest.ts');
 const { getMetricSpec } = await import('../src/bench/metric-registry.ts');
+const {
+  RSS_HARD_CAP_BYTES,
+  RSS_RECYCLE_WATERMARK_BYTES,
+  countStepSolidBodies,
+  evaluateSingleAbcModel,
+  evaluateSingleFusionDesign,
+  measureLeakedHandles,
+} = await import('./replay-corpora-worker.mjs');
+
+export { countStepSolidBodies };
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SCRIPT_DIR = path.dirname(SCRIPT_PATH);
 const KERNEL_DIR = path.resolve(SCRIPT_DIR, '..');
 const REPO_ROOT = path.resolve(KERNEL_DIR, '../..');
+const DEFAULT_WORKER_SCRIPT_PATH = path.join(SCRIPT_DIR, 'replay-corpora-worker.mjs');
+const DEFAULT_SUMMARY_DIR = path.join(REPO_ROOT, 'docs', 'benchmarks', 'corpora');
 
 export const SKIPPED_NOT_CACHED_REASON = 'corpus not cached — run npm run bench:fetch-corpora';
+export const DEFAULT_CHUNK_SIZE = 50;
+export const DEFAULT_CONCURRENCY = 4;
+export const DEFAULT_MODEL_TIMEOUT_MS = 30_000;
+export const EXTENDED_MODEL_TIMEOUT_MS = 60_000;
 
 const STEP_EXTENSIONS = new Set(['.stp', '.step']);
 const X03_MAX_VOL_REL_ERROR = 1e-6;
-const F02_MAX_VOL_REL_ERROR = 1e-5;
 const F02_MIN_PASS_PCT = 99;
 const X05_MIN_PASS_PCT = 99;
 const X05_DEFAULT_MAX_MODELS = 1000;
 const VORON_MAX_IMPORT_MS = 60_000;
-const VORON_MAX_RSS_BYTES = Math.round(2.5 * 1024 * 1024 * 1024);
-const BOOLEAN_FUZZY_TOL_MM = 1e-3;
-const PROFILE_WIRE_TOL_MM = 1e-3;
+const VORON_MAX_RSS_BYTES = RSS_HARD_CAP_BYTES;
 
 function hasValidLicenseAck(corpusDir, descriptor) {
   const ackPath = path.join(corpusDir, LICENSE_ACK_FILENAME);
@@ -95,6 +124,11 @@ function hasValidLicenseAck(corpusDir, descriptor) {
   } catch {
     return false;
   }
+}
+
+function areManifestChecksumsPinned(descriptor) {
+  const values = Object.values(descriptor.sha256Checksums);
+  return values.length > 0 && values.every((sha) => isValidSha256Hex(sha));
 }
 
 /** Recursively collect files with matching lowercase extensions, sorted deterministically. */
@@ -125,20 +159,10 @@ function collectFilesByExtensions(rootDir, extensions) {
   return files;
 }
 
-/** Count `MANIFOLD_SOLID_BREP` solid bodies declared in ISO 10303-21 STEP text. */
-export function countStepSolidBodies(stepText) {
-  const matches = stepText.match(/\bMANIFOLD_SOLID_BREP\s*\(/gi);
-  return matches !== null ? matches.length : 0;
-}
-
 /** Lazily load and initialize the headless OCCT WASM kernel. */
 async function initKernel() {
   const { createOcctWasmKernel } = await import('../src/adapter/occt-wasm-kernel.ts');
   return createOcctWasmKernel();
-}
-
-function measureLeakedHandles(kernel) {
-  return Math.max(kernel.getActiveShapeCount(), kernel.getWasmShapeCount());
 }
 
 function makeSkippedEntry(corpusId, metricId) {
@@ -149,12 +173,415 @@ function makeSkippedEntry(corpusId, metricId) {
     skipped: SKIPPED_NOT_CACHED_REASON,
     result: null,
     leakedHandles: 0,
+    crashes: 0,
     details: [],
+  };
+}
+
+function euclideanDistance3(a, b) {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function resolveGitShortSha() {
+  const res = spawnSync('git', ['rev-parse', '--short', 'HEAD'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  });
+  if (res.status === 0 && typeof res.stdout === 'string' && res.stdout.trim().length > 0) {
+    return res.stdout.trim();
+  }
+  return 'unknown';
+}
+
+function atomicWriteJson(targetPath, payload) {
+  mkdirSync(path.dirname(targetPath), { recursive: true });
+  const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+    renameSync(tmpPath, targetPath);
+  } catch (error) {
+    if (existsSync(tmpPath)) {
+      rmSync(tmpPath, { force: true });
+    }
+    throw error;
+  }
+}
+
+/**
+ * Build a compact, zero-CAD-asset `CorpusReplaySummaryV1` (`R14` §3.5) for a measured corpus.
+ * Returns `null` if the entry was skipped or produced no `MetricResult`.
+ */
+export function buildCorpusReplaySummary(entry, context = {}) {
+  if (entry.status !== 'measured' || entry.result === null) {
+    return null;
+  }
+  const descriptor = getCorpusDescriptor(entry.corpusId);
+  if (descriptor === undefined) {
+    throw new RangeError(`Unknown corpusId "${String(entry.corpusId)}" for summary emission.`);
+  }
+  const cacheDir = path.resolve(context.cacheDir ?? path.join(REPO_ROOT, DEFAULT_CORPUS_CACHE_DIR));
+  const corpusDir = path.join(cacheDir, descriptor.cacheSubdir);
+  const hostClass = context.hostClass === 'ci' ? 'ci' : 'desktop';
+  const commit =
+    typeof context.commit === 'string' && context.commit.trim().length > 0
+      ? context.commit.trim()
+      : resolveGitShortSha();
+  const generatedAtIso =
+    typeof context.generatedAtIso === 'string' && context.generatedAtIso.trim().length > 0
+      ? context.generatedAtIso.trim()
+      : new Date().toISOString();
+
+  return {
+    schemaVersion: '1.0.0',
+    corpusId: entry.corpusId,
+    metricId: entry.metricId,
+    pinnedRef: descriptor.pinnedRef,
+    manifestChecksumsPinned: areManifestChecksumsPinned(descriptor),
+    licenseAccepted: hasValidLicenseAck(corpusDir, descriptor),
+    commit,
+    generatedAtIso,
+    hostClass,
+    totalModels: entry.result.testCount ?? entry.details.length,
+    passedModels: entry.result.passedTestCount ?? 0,
+    crashes: entry.crashes ?? 0,
+    leakedHandles: entry.leakedHandles,
+    result: entry.result,
+  };
+}
+
+/**
+ * Run one chunk (`files[0..k-1]`) inside isolated Node child processes, enforcing:
+ *   - Parent `SIGKILL` per-model watchdog (`modelTimeoutMs`, default `30 s`)
+ *   - Early RSS recycle (`1.5 GB`) and hard RSS cap (`2.5 GB`)
+ *   - Crash / abort recovery: increments `crashes += 1` and resumes at `failedIndex + 1`
+ */
+async function executeSingleChunkInSubprocesses({
+  mode,
+  corpusDir,
+  files,
+  modelTimeoutMs,
+  rssRecycleBytes,
+  rssHardCapBytes,
+  workerScriptPath,
+  unitScaleToMm,
+  coordinateSpace,
+  symmetricDistanceMode,
+}) {
+  const details = new Array(files.length);
+  let cursor = 0;
+  let crashes = 0;
+  let leakedHandles = 0;
+  let peakRssBytes = 0;
+  let rssCapExceeded = false;
+  let childSpawns = 0;
+  let recycles = 0;
+
+  while (cursor < files.length) {
+    childSpawns += 1;
+    const startOffset = cursor;
+    const outcome = await new Promise((resolvePromise) => {
+      const child = spawn(process.execPath, [workerScriptPath], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+
+      let stdoutBuffer = '';
+      let stderrText = '';
+      let activeIndex = null;
+      let lastCompletedIndex = startOffset - 1;
+      let recycledAtNextIndex = null;
+      let timedOut = false;
+      let timer = null;
+
+      const armWatchdog = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+        }
+        timer = setTimeout(() => {
+          timedOut = true;
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // Child already exited
+          }
+        }, modelTimeoutMs);
+      };
+
+      const clearWatchdog = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      };
+
+      const handleLine = (rawLine) => {
+        const line = rawLine.trim();
+        if (line.length === 0) {
+          return;
+        }
+        let msg;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          return;
+        }
+
+        if (msg.event === 'start' && typeof msg.index === 'number') {
+          activeIndex = msg.index;
+          armWatchdog();
+        } else if (msg.event === 'done' && typeof msg.index === 'number') {
+          details[msg.index] = msg.detail;
+          lastCompletedIndex = Math.max(lastCompletedIndex, msg.index);
+          activeIndex = null;
+          if (typeof msg.leakedHandles === 'number' && msg.leakedHandles > leakedHandles) {
+            leakedHandles = msg.leakedHandles;
+          }
+          if (msg.crash === true) {
+            crashes += 1;
+          }
+          if (typeof msg.rssBytes === 'number' && msg.rssBytes > peakRssBytes) {
+            peakRssBytes = msg.rssBytes;
+          }
+          if (msg.rssCapExceeded === true) {
+            rssCapExceeded = true;
+          }
+          armWatchdog();
+        } else if (msg.event === 'recycle' && typeof msg.nextIndex === 'number') {
+          recycledAtNextIndex = msg.nextIndex;
+          recycles += 1;
+          if (typeof msg.rssBytes === 'number' && msg.rssBytes > peakRssBytes) {
+            peakRssBytes = msg.rssBytes;
+          }
+          if (msg.rssCapExceeded === true) {
+            rssCapExceeded = true;
+          }
+        } else if (msg.event === 'chunk_done') {
+          if (typeof msg.peakRssBytes === 'number' && msg.peakRssBytes > peakRssBytes) {
+            peakRssBytes = msg.peakRssBytes;
+          }
+        }
+      };
+
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk) => {
+        stdoutBuffer += chunk;
+        let nlIdx = stdoutBuffer.indexOf('\n');
+        while (nlIdx !== -1) {
+          const line = stdoutBuffer.slice(0, nlIdx);
+          stdoutBuffer = stdoutBuffer.slice(nlIdx + 1);
+          handleLine(line);
+          nlIdx = stdoutBuffer.indexOf('\n');
+        }
+      });
+
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk) => {
+        stderrText += chunk;
+      });
+
+      child.on('error', (err) => {
+        clearWatchdog();
+        resolvePromise({
+          code: 1,
+          signal: null,
+          timedOut,
+          activeIndex,
+          lastCompletedIndex,
+          recycledAtNextIndex,
+          stderrText: `${stderrText}\n${err.message}`.trim(),
+        });
+      });
+
+      child.on('close', (code, signal) => {
+        clearWatchdog();
+        if (stdoutBuffer.trim().length > 0) {
+          handleLine(stdoutBuffer);
+          stdoutBuffer = '';
+        }
+        resolvePromise({
+          code,
+          signal,
+          timedOut,
+          activeIndex,
+          lastCompletedIndex,
+          recycledAtNextIndex,
+          stderrText: stderrText.trim(),
+        });
+      });
+
+      // Arm initial watchdog covering worker startup + first model
+      armWatchdog();
+
+      const jobPayload = {
+        mode,
+        corpusDir,
+        files,
+        startOffset,
+        rssRecycleBytes,
+        rssHardCapBytes,
+        unitScaleToMm,
+        coordinateSpace,
+        symmetricDistanceMode,
+      };
+      child.stdin.end(JSON.stringify(jobPayload));
+    });
+
+    if (outcome.recycledAtNextIndex !== null && outcome.code === 0 && !outcome.timedOut) {
+      cursor = Math.max(outcome.recycledAtNextIndex, outcome.lastCompletedIndex + 1);
+      continue;
+    }
+
+    if (outcome.code === 0 && outcome.signal === null && !outcome.timedOut) {
+      if (outcome.lastCompletedIndex >= files.length - 1) {
+        cursor = files.length;
+        break;
+      }
+      // Child exited 0 prematurely without completing all items: advance past next item as crash
+      const missingIndex = outcome.lastCompletedIndex + 1;
+      const relPath = path.relative(corpusDir, files[missingIndex]).replaceAll('\\', '/');
+      crashes += 1;
+      details[missingIndex] = {
+        file: relPath,
+        valid: false,
+        replayed: false,
+        pass: false,
+        crashOrTimeout: true,
+        error: 'Worker exited prematurely before completing model',
+      };
+      cursor = missingIndex + 1;
+      continue;
+    }
+
+    // Timeout (SIGKILL) or crash/abort inside child: record honest failure & resume at failedIndex + 1
+    const failedIndex =
+      outcome.activeIndex !== null
+        ? outcome.activeIndex
+        : Math.min(files.length - 1, Math.max(startOffset, outcome.lastCompletedIndex + 1));
+    const relPath = path.relative(corpusDir, files[failedIndex]).replaceAll('\\', '/');
+    crashes += 1;
+    const reason = outcome.timedOut
+      ? `MODEL_TIMEOUT_${Math.round(modelTimeoutMs / 1000)}S`
+      : outcome.signal !== null
+        ? `WORKER_SIGNAL_${outcome.signal}`
+        : `WORKER_EXIT_${String(outcome.code)}${outcome.stderrText ? `: ${outcome.stderrText.slice(0, 240)}` : ''}`;
+
+    details[failedIndex] = {
+      file: relPath,
+      valid: false,
+      replayed: false,
+      triangleCount: 0,
+      pass: false,
+      crashOrTimeout: true,
+      error: reason,
+    };
+    cursor = failedIndex + 1;
+  }
+
+  return {
+    details,
+    crashes,
+    leakedHandles,
+    peakRssBytes,
+    rssCapExceeded,
+    childSpawns,
+    recycles,
+  };
+}
+
+/**
+ * Orchestrate chunked subprocess replay (`CHUNK_SIZE = 50`, bounded `--concurrency=4`).
+ */
+export async function runSubprocessChunkedReplay({
+  mode,
+  corpusDir,
+  files,
+  chunkSize = DEFAULT_CHUNK_SIZE,
+  concurrency = DEFAULT_CONCURRENCY,
+  modelTimeoutMs = DEFAULT_MODEL_TIMEOUT_MS,
+  rssRecycleBytes = RSS_RECYCLE_WATERMARK_BYTES,
+  rssHardCapBytes = RSS_HARD_CAP_BYTES,
+  workerScriptPath = DEFAULT_WORKER_SCRIPT_PATH,
+  unitScaleToMm = 10,
+  coordinateSpace = 'auto',
+  symmetricDistanceMode = 'halfLength',
+}) {
+  const safeChunkSize = Math.max(1, Math.floor(chunkSize));
+  const safeConcurrency = Math.max(1, Math.floor(concurrency));
+
+  const chunks = [];
+  for (let start = 0; start < files.length; start += safeChunkSize) {
+    chunks.push({
+      chunkIndex: chunks.length,
+      start,
+      files: files.slice(start, start + safeChunkSize),
+    });
+  }
+
+  const chunkResults = new Array(chunks.length);
+  let nextChunkPos = 0;
+
+  const workerLoop = async () => {
+    while (nextChunkPos < chunks.length) {
+      const myPos = nextChunkPos;
+      nextChunkPos += 1;
+      const chunk = chunks[myPos];
+      chunkResults[myPos] = await executeSingleChunkInSubprocesses({
+        mode,
+        corpusDir,
+        files: chunk.files,
+        modelTimeoutMs,
+        rssRecycleBytes,
+        rssHardCapBytes,
+        workerScriptPath,
+        unitScaleToMm,
+        coordinateSpace,
+        symmetricDistanceMode,
+      });
+    }
+  };
+
+  const runnerCount = Math.min(safeConcurrency, chunks.length);
+  await Promise.all(Array.from({ length: runnerCount }, () => workerLoop()));
+
+  const details = [];
+  let crashes = 0;
+  let leakedHandles = 0;
+  let peakRssBytes = 0;
+  let rssCapExceeded = false;
+  let childSpawns = 0;
+  let recycles = 0;
+
+  for (const res of chunkResults) {
+    details.push(...res.details);
+    crashes += res.crashes;
+    if (res.leakedHandles > leakedHandles) {
+      leakedHandles = res.leakedHandles;
+    }
+    if (res.peakRssBytes > peakRssBytes) {
+      peakRssBytes = res.peakRssBytes;
+    }
+    if (res.rssCapExceeded) {
+      rssCapExceeded = true;
+    }
+    childSpawns += res.childSpawns;
+    recycles += res.recycles;
+  }
+
+  return {
+    details,
+    crashes,
+    leakedHandles,
+    peakRssBytes,
+    rssCapExceeded,
+    chunkCount: chunks.length,
+    childSpawns,
+    recycles,
   };
 }
 
 /**
  * X-03 Evaluator: NIST MBE PMI CTC/FTC/STC STEP AP242 import & CAx-IF validation comparison.
+ * Gates strictly on `valid && volumeRelError <= 1e-6`, records `surfaceAreaRelError` and
+ * `centroidErrorMm` diagnostics, and verifies `P-13 = 0` after every model.
  */
 export async function replayNistMbePmi(options = {}) {
   const cacheDir = path.resolve(options.cacheDir ?? path.join(REPO_ROOT, DEFAULT_CORPUS_CACHE_DIR));
@@ -173,6 +600,9 @@ export async function replayNistMbePmi(options = {}) {
   let passedCount = 0;
   let comparedCount = 0;
   let maxVolumeRelError = 0;
+  let maxSurfaceAreaRelError = null;
+  let maxCentroidErrorMm = null;
+  let maxLeakedHandles = 0;
   let hadInvalidOrMissingRef = false;
 
   try {
@@ -182,68 +612,140 @@ export async function replayNistMbePmi(options = {}) {
       const validation = parseStepValidationProperties(stepText);
 
       let shapeId = null;
+      let detail;
       try {
         shapeId = kernel.importStep(stepText);
         const valid = kernel.isValidShape(shapeId);
         const measuredVolume = kernel.getVolume(shapeId);
+        const measuredSurfaceArea = kernel.getSurfaceArea(shapeId);
+        const measuredCentroid = kernel.getCenterOfMass(shapeId);
         if (valid) {
           validCount += 1;
         }
 
         const expectedVolume = validation.volumeMm3;
+        const expectedSurfaceArea = validation.surfaceAreaMm2;
+        const expectedCentroid = validation.centroidMm;
+
+        const surfaceAreaRelError =
+          expectedSurfaceArea !== null
+            ? computeRelativeError(measuredSurfaceArea, expectedSurfaceArea)
+            : null;
+        if (
+          surfaceAreaRelError !== null &&
+          Number.isFinite(surfaceAreaRelError) &&
+          (maxSurfaceAreaRelError === null || surfaceAreaRelError > maxSurfaceAreaRelError)
+        ) {
+          maxSurfaceAreaRelError = surfaceAreaRelError;
+        }
+
+        const centroidErrorMm =
+          expectedCentroid !== null
+            ? euclideanDistance3(measuredCentroid, expectedCentroid)
+            : null;
+        if (
+          centroidErrorMm !== null &&
+          Number.isFinite(centroidErrorMm) &&
+          (maxCentroidErrorMm === null || centroidErrorMm > maxCentroidErrorMm)
+        ) {
+          maxCentroidErrorMm = centroidErrorMm;
+        }
+
         if (expectedVolume === null) {
           hadInvalidOrMissingRef = true;
-          details.push({
+          detail = {
             file: relPath,
             valid,
             measuredVolume,
             expectedVolume: null,
+            primaryVolumeMm3: validation.primaryVolumeMm3,
+            totalVolumeMm3: validation.totalVolumeMm3,
             volumeRelError: null,
+            measuredSurfaceArea,
+            expectedSurfaceArea,
+            surfaceAreaRelError,
+            measuredCentroid,
+            expectedCentroid,
+            centroidErrorMm,
+            rawEntityCount: validation.rawEntityCount,
             pass: false,
             error: 'Missing embedded CAx-IF VOLUME_MEASURE validation property',
-          });
-          continue;
-        }
-
-        comparedCount += 1;
-        const volumeRelError = computeRelativeError(measuredVolume, expectedVolume);
-        if (volumeRelError > maxVolumeRelError) {
-          maxVolumeRelError = volumeRelError;
-        }
-        const modelPass = valid && volumeRelError <= X03_MAX_VOL_REL_ERROR;
-        if (modelPass) {
-          passedCount += 1;
+          };
         } else {
-          hadInvalidOrMissingRef = true;
-        }
+          comparedCount += 1;
+          const volumeRelError = computeRelativeError(measuredVolume, expectedVolume);
+          if (volumeRelError > maxVolumeRelError) {
+            maxVolumeRelError = volumeRelError;
+          }
+          const modelPass = valid && volumeRelError <= X03_MAX_VOL_REL_ERROR;
+          if (modelPass) {
+            passedCount += 1;
+          } else {
+            hadInvalidOrMissingRef = true;
+          }
 
-        details.push({
-          file: relPath,
-          valid,
-          measuredVolume,
-          expectedVolume,
-          volumeRelError,
-          pass: modelPass,
-        });
+          detail = {
+            file: relPath,
+            valid,
+            measuredVolume,
+            expectedVolume,
+            primaryVolumeMm3: validation.primaryVolumeMm3,
+            totalVolumeMm3: validation.totalVolumeMm3,
+            volumeRelError,
+            measuredSurfaceArea,
+            expectedSurfaceArea,
+            surfaceAreaRelError,
+            measuredCentroid,
+            expectedCentroid,
+            centroidErrorMm,
+            rawEntityCount: validation.rawEntityCount,
+            pass: modelPass,
+          };
+        }
       } catch (error) {
         hadInvalidOrMissingRef = true;
-        details.push({
+        detail = {
           file: relPath,
           valid: false,
           measuredVolume: null,
           expectedVolume: validation.volumeMm3,
+          primaryVolumeMm3: validation.primaryVolumeMm3,
+          totalVolumeMm3: validation.totalVolumeMm3,
           volumeRelError: null,
+          surfaceAreaRelError: null,
+          centroidErrorMm: null,
+          rawEntityCount: validation.rawEntityCount,
           pass: false,
           error: error instanceof Error ? error.message : String(error),
-        });
+        };
       } finally {
         if (shapeId !== null) {
           kernel.releaseShape(shapeId);
         }
       }
+
+      const modelLeaks = measureLeakedHandles(kernel);
+      if (modelLeaks > maxLeakedHandles) {
+        maxLeakedHandles = modelLeaks;
+      }
+      if (modelLeaks > 0) {
+        hadInvalidOrMissingRef = true;
+        if (detail.pass) {
+          passedCount -= 1;
+        }
+        detail = {
+          ...detail,
+          pass: false,
+          leakedHandles: modelLeaks,
+          error: detail.error
+            ? `${detail.error}; P-13 leak: ${modelLeaks}`
+            : `P-13 handle leak: ${modelLeaks}`,
+        };
+      }
+      details.push(detail);
     }
 
-    const leakedHandles = measureLeakedHandles(kernel);
+    const leakedHandles = Math.max(maxLeakedHandles, measureLeakedHandles(kernel));
     const totalCount = stepFiles.length;
     const reportedValue =
       comparedCount > 0 && Number.isFinite(maxVolumeRelError)
@@ -257,6 +759,15 @@ export async function replayNistMbePmi(options = {}) {
       reportedValue <= X03_MAX_VOL_REL_ERROR &&
       leakedHandles === 0;
 
+    const areaNote =
+      maxSurfaceAreaRelError !== null
+        ? `; max area rel ${maxSurfaceAreaRelError.toExponential(2)}`
+        : '';
+    const centroidNote =
+      maxCentroidErrorMm !== null
+        ? `; max centroid ${maxCentroidErrorMm.toExponential(2)} mm`
+        : '';
+
     const spec = getMetricSpec('X-03');
     const result = {
       id: 'X-03',
@@ -265,7 +776,7 @@ export async function replayNistMbePmi(options = {}) {
       unit: spec?.unit ?? 'ratio',
       testCount: totalCount,
       passedTestCount: passedCount,
-      notes: `${passedCount}/${totalCount} valid NIST STEP models; max vol rel ${reportedValue.toExponential(2)}; ${leakedHandles} leaked handles`,
+      notes: `${passedCount}/${totalCount} valid NIST STEP models; max vol rel ${reportedValue.toExponential(2)}${areaNote}${centroidNote}; ${leakedHandles} leaked handles`,
     };
 
     return {
@@ -274,6 +785,7 @@ export async function replayNistMbePmi(options = {}) {
       status: 'measured',
       result,
       leakedHandles,
+      crashes: 0,
       details,
     };
   } finally {
@@ -283,292 +795,154 @@ export async function replayNistMbePmi(options = {}) {
   }
 }
 
-/**
- * Build a valid `SketchProfileRegion` from a simple closed 2D polygon loop `[[x, y], ...]`
- * (used when replaying Fusion 360 Gallery sketch extrusion loops).
- */
-function buildPolygonProfileRegion(points2d) {
-  let signedArea2 = 0;
-  for (let i = 0; i < points2d.length; i += 1) {
-    const a = points2d[i];
-    const b = points2d[(i + 1) % points2d.length];
-    signedArea2 += a[0] * b[1] - b[0] * a[1];
+function selectFusionStepFiles(corpusDir) {
+  const allStepFiles = collectFilesByExtensions(corpusDir, STEP_EXTENSIONS);
+  const trainTestPath = path.join(corpusDir, 'train_test.json');
+  if (!existsSync(trainTestPath) || allStepFiles.length === 0) {
+    return allStepFiles;
   }
-  const ordered = signedArea2 >= 0 ? points2d : [...points2d].reverse();
-  const signedArea = Math.abs(signedArea2) * 0.5;
-
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  const segments = [];
-  for (let i = 0; i < ordered.length; i += 1) {
-    const start = ordered[i];
-    const end = ordered[(i + 1) % ordered.length];
-    if (start[0] < minX) minX = start[0];
-    if (start[1] < minY) minY = start[1];
-    if (start[0] > maxX) maxX = start[0];
-    if (start[1] > maxY) maxY = start[1];
-    segments.push({
-      kind: 'line',
-      sourceEntityId: `f360_seg_${i}`,
-      start: [start[0], start[1]],
-      end: [end[0], end[1]],
-    });
-  }
-
-  return {
-    id: 'f360_profile',
-    outerLoop: {
-      id: 'f360_outer',
-      segments,
-      signedArea,
-      boundingBox2D: {
-        min: [minX, minY],
-        max: [maxX, maxY],
-      },
-    },
-    holeLoops: [],
-    area: signedArea,
-    depth: 0,
-  };
-}
-
-/**
- * Replay a structured Fusion 360 Gallery JSON design (supporting Fusion 360 Gallery
- * `sequence`/`entities` rectangular/polygonal extrusions or explicit `operations` list)
- * and return `{ shapeId, bodyCount }`. Caller MUST release `shapeId`.
- */
-function replayFusionDesignJson(kernel, designJson) {
-  const operations = Array.isArray(designJson?.operations) ? designJson.operations : null;
-  if (operations === null || operations.length === 0) {
-    return null;
-  }
-
-  let currentShapeId = null;
-  let bodyCount = 0;
-
   try {
-    for (const op of operations) {
-      let toolShapeId = null;
-      if (op.kind === 'box') {
-        toolShapeId = kernel.createBox({
-          width: op.width,
-          depth: op.depth,
-          height: op.height,
-          origin: op.origin,
-        });
-      } else if (op.kind === 'cylinder') {
-        toolShapeId = kernel.createCylinder({
-          radius: op.radius,
-          height: op.height,
-          origin: op.origin,
-        });
-      } else if (op.kind === 'extrude' && Array.isArray(op.polygon) && op.polygon.length >= 3) {
-        const frame = op.frame ?? {
-          origin: [0, 0, 0],
-          normal: [0, 0, 1],
-          xAxis: [1, 0, 0],
-          yAxis: [0, 1, 0],
-        };
-        const region = buildPolygonProfileRegion(op.polygon);
-        const faceId = kernel.createPlanarFaceFromProfile(frame, region, PROFILE_WIRE_TOL_MM);
-        try {
-          const dist = Number(op.distance);
-          const dir = frame.normal;
-          toolShapeId = kernel.extrudeShape(faceId, [
-            dir[0] * dist,
-            dir[1] * dist,
-            dir[2] * dist,
-          ]);
-        } finally {
-          kernel.releaseShape(faceId);
-        }
-      } else {
-        throw new Error(`Unsupported Fusion replay operation kind: "${String(op?.kind)}"`);
-      }
-
-      const mode = op.booleanOp ?? 'newBody';
-      if (currentShapeId === null) {
-        currentShapeId = toolShapeId;
-        bodyCount = 1;
-      } else if (mode === 'join' || mode === 'union') {
-        const nextId = kernel.booleanFuse(currentShapeId, [toolShapeId], BOOLEAN_FUZZY_TOL_MM);
-        kernel.releaseShape(currentShapeId);
-        kernel.releaseShape(toolShapeId);
-        currentShapeId = nextId;
-      } else if (mode === 'cut' || mode === 'subtract') {
-        const nextId = kernel.booleanCut(currentShapeId, [toolShapeId], BOOLEAN_FUZZY_TOL_MM);
-        kernel.releaseShape(currentShapeId);
-        kernel.releaseShape(toolShapeId);
-        currentShapeId = nextId;
-      } else if (mode === 'intersect') {
-        const nextId = kernel.booleanIntersect(currentShapeId, [toolShapeId], BOOLEAN_FUZZY_TOL_MM);
-        kernel.releaseShape(currentShapeId);
-        kernel.releaseShape(toolShapeId);
-        currentShapeId = nextId;
-      } else {
-        const nextId = kernel.makeCompound([currentShapeId, toolShapeId]);
-        kernel.releaseShape(currentShapeId);
-        kernel.releaseShape(toolShapeId);
-        currentShapeId = nextId;
-        bodyCount += 1;
-      }
+    const parsed = JSON.parse(readFileSync(trainTestPath, 'utf8'));
+    if (!Array.isArray(parsed?.test) || parsed.test.length === 0) {
+      return allStepFiles;
     }
-
-    if (currentShapeId === null) {
-      return null;
-    }
-
-    const exportedStep = kernel.exportStep(currentShapeId);
-    const stepSolidCount = countStepSolidBodies(exportedStep);
-    return {
-      shapeId: currentShapeId,
-      bodyCount: stepSolidCount > 0 ? stepSolidCount : bodyCount,
-    };
-  } catch (error) {
-    if (currentShapeId !== null) {
-      kernel.releaseShape(currentShapeId);
-    }
-    throw error;
+    const testIds = new Set(parsed.test.map((id) => String(id).trim()));
+    const filtered = allStepFiles.filter((filePath) => {
+      const base = path.basename(filePath, path.extname(filePath));
+      return testIds.has(base);
+    });
+    return filtered.length > 0 ? filtered : allStepFiles;
+  } catch {
+    return allStepFiles;
   }
 }
 
 /**
- * F-02 Evaluator: Fusion 360 Gallery test-split replay (body count & volume rel <= 1e-5).
+ * F-02 Evaluator: Real Fusion 360 Gallery test-split replay (`replayedShapeId !== refShapeId`,
+ * body count parity, volume rel `<= 1e-5`, `>= 99%` valid, `0` crashes, `0` leaked handles).
+ *
+ * Uses `50`-model subprocess chunks (`30 s` parent SIGKILL, `1.5 GB` RSS recycle, `<= 2.5 GB` cap)
+ * by default; retains fast in-process execution when `options.kernel` is injected in unit tests.
  */
 export async function replayFusion360Gallery(options = {}) {
   const cacheDir = path.resolve(options.cacheDir ?? path.join(REPO_ROOT, DEFAULT_CORPUS_CACHE_DIR));
   const descriptor = getCorpusDescriptor('fusion360-gallery');
   const corpusDir = path.join(cacheDir, descriptor.cacheSubdir);
-  const stepFiles = collectFilesByExtensions(corpusDir, STEP_EXTENSIONS);
+  const discoveredStepFiles = selectFusionStepFiles(corpusDir);
+  const stepFiles =
+    typeof options.maxModels === 'number'
+      ? discoveredStepFiles.slice(0, options.maxModels)
+      : discoveredStepFiles;
 
   if (stepFiles.length === 0) {
     return makeSkippedEntry('fusion360-gallery', 'F-02');
   }
 
-  const ownedKernel = options.kernel === undefined;
-  const kernel = options.kernel ?? (await initKernel());
-  const details = [];
-  let passedCount = 0;
-  let maxVolumeRelError = 0;
+  let details = [];
+  let crashes = 0;
+  let leakedHandles = 0;
+  let peakRssBytes = process.memoryUsage().rss;
+  let rssCapExceeded = false;
+  let childSpawns = 0;
+  let recycles = 0;
 
-  try {
+  if (options.kernel !== undefined && options.forceSubprocess !== true) {
     for (const stepPath of stepFiles) {
-      const relPath = path.relative(corpusDir, stepPath).replaceAll('\\', '/');
-      const stem = stepPath.slice(0, -path.extname(stepPath).length);
-      const companionJsonPath = `${stem}.json`;
-      const refStepText = readFileSync(stepPath, 'utf8');
-
-      let refShapeId = null;
-      let replayedShapeId = null;
-      try {
-        refShapeId = kernel.importStep(refStepText);
-        const refValid = kernel.isValidShape(refShapeId);
-        const refVolume = kernel.getVolume(refShapeId);
-        const refBodyCount = Math.max(countStepSolidBodies(refStepText), refVolume > 0 ? 1 : 0);
-
-        let evaluatedValid = refValid;
-        let evaluatedVolume = refVolume;
-        let evaluatedBodyCount = refBodyCount;
-        let expectedVolume = refVolume;
-        let expectedBodyCount = refBodyCount;
-
-        if (existsSync(companionJsonPath)) {
-          const designJson = JSON.parse(readFileSync(companionJsonPath, 'utf8'));
-          if (Array.isArray(designJson?.operations) && designJson.operations.length > 0) {
-            const replayed = replayFusionDesignJson(kernel, designJson);
-            if (replayed === null) {
-              throw new Error('Replay returned no solid body');
-            }
-            replayedShapeId = replayed.shapeId;
-            evaluatedValid = kernel.isValidShape(replayedShapeId);
-            evaluatedVolume = kernel.getVolume(replayedShapeId);
-            evaluatedBodyCount = replayed.bodyCount;
-          } else {
-            if (typeof designJson?.expectedVolumeMm3 === 'number') {
-              expectedVolume = designJson.expectedVolumeMm3;
-            }
-            if (typeof designJson?.expectedBodyCount === 'number') {
-              expectedBodyCount = designJson.expectedBodyCount;
-            }
-          }
-        }
-
-        const volRel = computeRelativeError(evaluatedVolume, expectedVolume);
-        if (Number.isFinite(volRel) && volRel > maxVolumeRelError) {
-          maxVolumeRelError = volRel;
-        }
-        const modelPass =
-          refValid &&
-          evaluatedValid &&
-          evaluatedBodyCount === expectedBodyCount &&
-          volRel <= F02_MAX_VOL_REL_ERROR;
-
-        if (modelPass) {
-          passedCount += 1;
-        }
-
-        details.push({
-          file: relPath,
-          valid: evaluatedValid,
-          bodyCount: evaluatedBodyCount,
-          expectedBodyCount,
-          volume: evaluatedVolume,
-          expectedVolume,
-          volumeRelError: volRel,
-          pass: modelPass,
-        });
-      } catch (error) {
-        details.push({
-          file: relPath,
-          valid: false,
-          pass: false,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      } finally {
-        if (replayedShapeId !== null) {
-          kernel.releaseShape(replayedShapeId);
-        }
-        if (refShapeId !== null) {
-          kernel.releaseShape(refShapeId);
-        }
+      const outcome = evaluateSingleFusionDesign(options.kernel, stepPath, corpusDir, {
+        unitScaleToMm: options.unitScaleToMm,
+        coordinateSpace: options.coordinateSpace,
+        symmetricDistanceMode: options.symmetricDistanceMode,
+      });
+      details.push(outcome.detail);
+      if (outcome.leakedHandles > leakedHandles) {
+        leakedHandles = outcome.leakedHandles;
       }
     }
+    leakedHandles = Math.max(leakedHandles, measureLeakedHandles(options.kernel));
+  } else {
+    const chunked = await runSubprocessChunkedReplay({
+      mode: 'fusion',
+      corpusDir,
+      files: stepFiles,
+      chunkSize: options.chunkSize ?? DEFAULT_CHUNK_SIZE,
+      concurrency: options.concurrency ?? DEFAULT_CONCURRENCY,
+      modelTimeoutMs: options.modelTimeoutMs ?? DEFAULT_MODEL_TIMEOUT_MS,
+      rssRecycleBytes: options.rssRecycleBytes ?? RSS_RECYCLE_WATERMARK_BYTES,
+      rssHardCapBytes: options.rssHardCapBytes ?? RSS_HARD_CAP_BYTES,
+      workerScriptPath: options.workerScriptPath ?? DEFAULT_WORKER_SCRIPT_PATH,
+      unitScaleToMm: options.unitScaleToMm ?? 10,
+      coordinateSpace: options.coordinateSpace ?? 'auto',
+      symmetricDistanceMode: options.symmetricDistanceMode ?? 'halfLength',
+    });
+    details = chunked.details;
+    crashes = chunked.crashes;
+    leakedHandles = chunked.leakedHandles;
+    peakRssBytes = chunked.peakRssBytes;
+    rssCapExceeded = chunked.rssCapExceeded;
+    childSpawns = chunked.childSpawns;
+    recycles = chunked.recycles;
+  }
 
-    const leakedHandles = measureLeakedHandles(kernel);
-    const totalCount = stepFiles.length;
-    const passPct = Number(((passedCount / totalCount) * 100).toFixed(2));
-    const pass = totalCount > 0 && passPct >= F02_MIN_PASS_PCT && leakedHandles === 0;
-    const spec = getMetricSpec('F-02');
-
-    const result = {
-      id: 'F-02',
-      value: passPct,
-      pass,
-      unit: spec?.unit ?? 'pct',
-      testCount: totalCount,
-      passedTestCount: passedCount,
-      notes: `${passedCount}/${totalCount} Fusion designs valid (${passPct}%); max vol rel ${maxVolumeRelError.toExponential(2)}; ${leakedHandles} leaked handles`,
-    };
-
-    return {
-      corpusId: 'fusion360-gallery',
-      metricId: 'F-02',
-      status: 'measured',
-      result,
-      leakedHandles,
-      details,
-    };
-  } finally {
-    if (ownedKernel) {
-      kernel.dispose();
+  let passedCount = 0;
+  let replayedCount = 0;
+  let maxVolumeRelError = 0;
+  for (const d of details) {
+    if (d?.replayed === true) {
+      replayedCount += 1;
+    }
+    if (typeof d?.volumeRelError === 'number' && Number.isFinite(d.volumeRelError)) {
+      if (d.volumeRelError > maxVolumeRelError) {
+        maxVolumeRelError = d.volumeRelError;
+      }
+    }
+    if (d?.pass === true && d?.replayed === true) {
+      passedCount += 1;
     }
   }
+
+  const totalCount = stepFiles.length;
+  const passPct = Number(((passedCount / totalCount) * 100).toFixed(2));
+  const pass =
+    totalCount > 0 &&
+    passPct >= F02_MIN_PASS_PCT &&
+    passedCount <= replayedCount &&
+    crashes === 0 &&
+    !rssCapExceeded &&
+    leakedHandles === 0;
+  const spec = getMetricSpec('F-02');
+  const peakRssGb = Number((peakRssBytes / (1024 ** 3)).toFixed(3));
+
+  const result = {
+    id: 'F-02',
+    value: passPct,
+    pass,
+    unit: spec?.unit ?? 'pct',
+    testCount: totalCount,
+    passedTestCount: passedCount,
+    notes: `${passedCount}/${totalCount} Fusion designs replayed & valid (${passPct}%; replayed=${replayedCount}; max vol rel ${maxVolumeRelError.toExponential(2)}; ${crashes} crashes; peakRSS=${peakRssGb}GB; ${leakedHandles} leaked handles)`,
+  };
+
+  return {
+    corpusId: 'fusion360-gallery',
+    metricId: 'F-02',
+    status: 'measured',
+    result,
+    replayedCount,
+    crashes,
+    leakedHandles,
+    peakRssBytes,
+    childSpawns,
+    recycles,
+    details,
+  };
 }
 
 /**
  * X-05 Evaluator: ABC 1,000-model STEP sample import, validity, tessellation, 0 crashes, 0 leaks.
+ *
+ * Executes in `50`-model subprocess chunks (`30 s` parent SIGKILL, `1.5 GB` RSS recycle,
+ * `<= 2.5 GB` hard RSS cap) by default; retains fast in-process execution when `options.kernel`
+ * is injected in unit tests.
  */
 export async function replayAbcStep1000(options = {}) {
   const cacheDir = path.resolve(options.cacheDir ?? path.join(REPO_ROOT, DEFAULT_CORPUS_CACHE_DIR));
@@ -582,82 +956,81 @@ export async function replayAbcStep1000(options = {}) {
     return makeSkippedEntry('abc-step-1000', 'X-05');
   }
 
-  const ownedKernel = options.kernel === undefined;
-  const kernel = options.kernel ?? (await initKernel());
-  const details = [];
-  let passedCount = 0;
+  let details = [];
   let crashes = 0;
+  let leakedHandles = 0;
+  let peakRssBytes = process.memoryUsage().rss;
+  let rssCapExceeded = false;
+  let childSpawns = 0;
+  let recycles = 0;
 
-  try {
+  if (options.kernel !== undefined && options.forceSubprocess !== true) {
     for (const filePath of stepFiles) {
-      const relPath = path.relative(corpusDir, filePath).replaceAll('\\', '/');
-      const stepText = readFileSync(filePath, 'utf8');
-
-      let shapeId = null;
-      try {
-        shapeId = kernel.importStep(stepText);
-        const valid = kernel.isValidShape(shapeId);
-        const mesh = kernel.tessellate(shapeId, { linearDeflection: 0.05 });
-        const tessellated = mesh.triangleCount > 0 && mesh.vertexCount > 0;
-        const modelPass = valid && tessellated;
-        if (modelPass) {
-          passedCount += 1;
-        }
-        details.push({
-          file: relPath,
-          valid,
-          triangleCount: mesh.triangleCount,
-          pass: modelPass,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        if (/abort|unreachable|out of memory|wasm/i.test(message)) {
-          crashes += 1;
-        }
-        details.push({
-          file: relPath,
-          valid: false,
-          triangleCount: 0,
-          pass: false,
-          error: message,
-        });
-      } finally {
-        if (shapeId !== null) {
-          kernel.releaseShape(shapeId);
-        }
+      const outcome = evaluateSingleAbcModel(options.kernel, filePath, corpusDir);
+      details.push(outcome.detail);
+      if (outcome.crash) {
+        crashes += 1;
+      }
+      if (outcome.leakedHandles > leakedHandles) {
+        leakedHandles = outcome.leakedHandles;
       }
     }
-
-    const leakedHandles = measureLeakedHandles(kernel);
-    const totalCount = stepFiles.length;
-    const passPct = Number(((passedCount / totalCount) * 100).toFixed(2));
-    const pass =
-      totalCount > 0 && passPct >= X05_MIN_PASS_PCT && crashes === 0 && leakedHandles === 0;
-    const spec = getMetricSpec('X-05');
-
-    const result = {
-      id: 'X-05',
-      value: passPct,
-      pass,
-      unit: spec?.unit ?? 'pct',
-      testCount: totalCount,
-      passedTestCount: passedCount,
-      notes: `${passedCount}/${totalCount} ABC STEP models valid & tessellated (${passPct}%); ${crashes} crashes; ${leakedHandles} leaked handles`,
-    };
-
-    return {
-      corpusId: 'abc-step-1000',
-      metricId: 'X-05',
-      status: 'measured',
-      result,
-      leakedHandles,
-      details,
-    };
-  } finally {
-    if (ownedKernel) {
-      kernel.dispose();
-    }
+    leakedHandles = Math.max(leakedHandles, measureLeakedHandles(options.kernel));
+  } else {
+    const chunked = await runSubprocessChunkedReplay({
+      mode: 'abc',
+      corpusDir,
+      files: stepFiles,
+      chunkSize: options.chunkSize ?? DEFAULT_CHUNK_SIZE,
+      concurrency: options.concurrency ?? DEFAULT_CONCURRENCY,
+      modelTimeoutMs: options.modelTimeoutMs ?? DEFAULT_MODEL_TIMEOUT_MS,
+      rssRecycleBytes: options.rssRecycleBytes ?? RSS_RECYCLE_WATERMARK_BYTES,
+      rssHardCapBytes: options.rssHardCapBytes ?? RSS_HARD_CAP_BYTES,
+      workerScriptPath: options.workerScriptPath ?? DEFAULT_WORKER_SCRIPT_PATH,
+    });
+    details = chunked.details;
+    crashes = chunked.crashes;
+    leakedHandles = chunked.leakedHandles;
+    peakRssBytes = chunked.peakRssBytes;
+    rssCapExceeded = chunked.rssCapExceeded;
+    childSpawns = chunked.childSpawns;
+    recycles = chunked.recycles;
   }
+
+  const passedCount = details.filter((d) => d?.pass === true).length;
+  const totalCount = stepFiles.length;
+  const passPct = Number(((passedCount / totalCount) * 100).toFixed(2));
+  const pass =
+    totalCount > 0 &&
+    passPct >= X05_MIN_PASS_PCT &&
+    crashes === 0 &&
+    !rssCapExceeded &&
+    leakedHandles === 0;
+  const spec = getMetricSpec('X-05');
+  const peakRssGb = Number((peakRssBytes / (1024 ** 3)).toFixed(3));
+
+  const result = {
+    id: 'X-05',
+    value: passPct,
+    pass,
+    unit: spec?.unit ?? 'pct',
+    testCount: totalCount,
+    passedTestCount: passedCount,
+    notes: `${passedCount}/${totalCount} ABC STEP models valid & tessellated (${passPct}%); ${crashes} crashes; peakRSS=${peakRssGb}GB; ${leakedHandles} leaked handles`,
+  };
+
+  return {
+    corpusId: 'abc-step-1000',
+    metricId: 'X-05',
+    status: 'measured',
+    result,
+    crashes,
+    leakedHandles,
+    peakRssBytes,
+    childSpawns,
+    recycles,
+    details,
+  };
 }
 
 /**
@@ -685,6 +1058,7 @@ export async function replayVoron24Assembly(options = {}) {
   let oomOrBudgetExceeded = false;
   let totalPartCount = 0;
   let totalTriangles = 0;
+  let crashes = 0;
 
   try {
     for (const filePath of stepFiles) {
@@ -734,8 +1108,9 @@ export async function replayVoron24Assembly(options = {}) {
         totalImportMs += importMs;
         allValid = false;
         const msg = error instanceof Error ? error.message : String(error);
-        if (/out of memory|oom|memory access out of bounds|allocation failed/i.test(msg)) {
+        if (/out of memory|oom|memory access out of bounds|allocation failed|abort/i.test(msg)) {
           oomOrBudgetExceeded = true;
+          crashes += 1;
         }
         details.push({
           file: relPath,
@@ -756,11 +1131,12 @@ export async function replayVoron24Assembly(options = {}) {
 
     const leakedHandles = measureLeakedHandles(kernel);
     const reportedMs = Number(totalImportMs.toFixed(3));
-    const peakRssGb = Number((peakRssBytes / (1024 * 1024 * 1024)).toFixed(3));
+    const peakRssGb = Number((peakRssBytes / (1024 ** 3)).toFixed(3));
     const pass =
       stepFiles.length > 0 &&
       allValid &&
       !oomOrBudgetExceeded &&
+      crashes === 0 &&
       reportedMs <= VORON_MAX_IMPORT_MS &&
       peakRssBytes <= VORON_MAX_RSS_BYTES &&
       leakedHandles === 0;
@@ -781,7 +1157,9 @@ export async function replayVoron24Assembly(options = {}) {
       metricId: 'P-14',
       status: 'measured',
       result,
+      crashes,
       leakedHandles,
+      peakRssBytes,
       details,
     };
   } finally {
@@ -795,7 +1173,7 @@ export async function replayVoron24Assembly(options = {}) {
  * Run replay evaluators across selected corpora (`all` by default).
  *
  * Guarantees Zero-Fabrication: uncached corpora are recorded strictly as `skipped`
- * and NEVER emit a `MetricResult`.
+ * and NEVER emit a `MetricResult` or summary JSON file.
  */
 export async function replayAllCachedCorpora(options = {}) {
   const cacheDir = path.resolve(options.cacheDir ?? path.join(REPO_ROOT, DEFAULT_CORPUS_CACHE_DIR));
@@ -815,6 +1193,7 @@ export async function replayAllCachedCorpora(options = {}) {
 
   const entries = [];
   const results = [];
+  const writtenSummaries = [];
   let verifyFailed = false;
 
   for (const runner of runners) {
@@ -822,6 +1201,16 @@ export async function replayAllCachedCorpora(options = {}) {
       cacheDir,
       kernel: options.kernel,
       maxModels: options.maxModels,
+      chunkSize: options.chunkSize,
+      concurrency: options.concurrency,
+      modelTimeoutMs: options.modelTimeoutMs,
+      rssRecycleBytes: options.rssRecycleBytes,
+      rssHardCapBytes: options.rssHardCapBytes,
+      workerScriptPath: options.workerScriptPath,
+      forceSubprocess: options.forceSubprocess,
+      unitScaleToMm: options.unitScaleToMm,
+      coordinateSpace: options.coordinateSpace,
+      symmetricDistanceMode: options.symmetricDistanceMode,
     });
     entries.push(entry);
 
@@ -831,6 +1220,21 @@ export async function replayAllCachedCorpora(options = {}) {
       if (entry.leakedHandles > 0 || (spec?.gate === 'verify' && !entry.result.pass)) {
         verifyFailed = true;
       }
+
+      if (options.writeSummary === true) {
+        const summaryDir = path.resolve(options.summaryDir ?? DEFAULT_SUMMARY_DIR);
+        const summaryPayload = buildCorpusReplaySummary(entry, {
+          cacheDir,
+          hostClass: options.hostClass,
+          commit: options.commit,
+          generatedAtIso: options.generatedAtIso,
+        });
+        if (summaryPayload !== null) {
+          const outPath = path.join(summaryDir, `${entry.corpusId}-summary.json`);
+          atomicWriteJson(outPath, summaryPayload);
+          writtenSummaries.push(outPath);
+        }
+      }
     }
   }
 
@@ -838,21 +1242,37 @@ export async function replayAllCachedCorpora(options = {}) {
     cacheDir,
     entries,
     results,
+    writtenSummaries,
     verifyFailed,
   };
 }
 
-function parseReplayArgs(argv) {
+export function parseReplayArgs(argv) {
   let corpus = 'all';
   let cacheDir = path.join(REPO_ROOT, DEFAULT_CORPUS_CACHE_DIR);
   let json = false;
   let help = false;
+  let writeSummary = false;
+  let summaryDir = DEFAULT_SUMMARY_DIR;
+  let concurrency = DEFAULT_CONCURRENCY;
+  let chunkSize = DEFAULT_CHUNK_SIZE;
+  let modelTimeoutMs = DEFAULT_MODEL_TIMEOUT_MS;
+  let hostClass = 'desktop';
 
   for (const arg of argv) {
     if (arg === '--json') {
       json = true;
     } else if (arg === '--help' || arg === '-h') {
       help = true;
+    } else if (arg === '--write-summary') {
+      writeSummary = true;
+    } else if (arg.startsWith('--write-summary=')) {
+      const rawDir = arg.slice('--write-summary='.length).trim();
+      if (rawDir.length === 0) {
+        throw new RangeError('Invalid --write-summary=<dir> value: path must be non-empty.');
+      }
+      writeSummary = true;
+      summaryDir = path.resolve(REPO_ROOT, rawDir);
     } else if (arg.startsWith('--corpus=')) {
       corpus = arg.slice('--corpus='.length).trim();
     } else if (arg.startsWith('--cache-dir=')) {
@@ -861,12 +1281,47 @@ function parseReplayArgs(argv) {
         throw new RangeError('Invalid --cache-dir value: path must be non-empty.');
       }
       cacheDir = path.resolve(REPO_ROOT, rawDir);
+    } else if (arg.startsWith('--concurrency=')) {
+      const val = Number(arg.slice('--concurrency='.length).trim());
+      if (!Number.isInteger(val) || val < 1) {
+        throw new RangeError(`Invalid --concurrency value: "${arg}"`);
+      }
+      concurrency = val;
+    } else if (arg.startsWith('--chunk-size=')) {
+      const val = Number(arg.slice('--chunk-size='.length).trim());
+      if (!Number.isInteger(val) || val < 1) {
+        throw new RangeError(`Invalid --chunk-size value: "${arg}"`);
+      }
+      chunkSize = val;
+    } else if (arg.startsWith('--model-timeout-ms=')) {
+      const val = Number(arg.slice('--model-timeout-ms='.length).trim());
+      if (!Number.isFinite(val) || val < 100) {
+        throw new RangeError(`Invalid --model-timeout-ms value: "${arg}"`);
+      }
+      modelTimeoutMs = val;
+    } else if (arg.startsWith('--host-class=')) {
+      const val = arg.slice('--host-class='.length).trim();
+      if (val !== 'desktop' && val !== 'ci') {
+        throw new RangeError(`Invalid --host-class value "${val}". Expected "desktop" or "ci".`);
+      }
+      hostClass = val;
     } else {
       throw new RangeError(`Unknown option "${arg}". Pass --help for usage.`);
     }
   }
 
-  return { corpus, cacheDir, json, help };
+  return {
+    corpus,
+    cacheDir,
+    json,
+    help,
+    writeSummary,
+    summaryDir,
+    concurrency,
+    chunkSize,
+    modelTimeoutMs,
+    hostClass,
+  };
 }
 
 const isMainModule =
@@ -877,7 +1332,7 @@ if (isMainModule) {
     const parsed = parseReplayArgs(process.argv.slice(2));
     if (parsed.help) {
       process.stdout.write(
-        `Usage: node packages/kernel/scripts/replay-corpora.mjs [--corpus=${CORPUS_IDS.join('|')}|all] [--cache-dir=<path>] [--json]\n`,
+        `Usage: node packages/kernel/scripts/replay-corpora.mjs [--corpus=${CORPUS_IDS.join('|')}|all] [--cache-dir=<path>] [--concurrency=4] [--chunk-size=50] [--model-timeout-ms=30000] [--write-summary[=<dir>]] [--host-class=desktop|ci] [--json]\n`,
       );
       process.exit(0);
     }
@@ -885,6 +1340,12 @@ if (isMainModule) {
     const summary = await replayAllCachedCorpora({
       corpus: parsed.corpus,
       cacheDir: parsed.cacheDir,
+      writeSummary: parsed.writeSummary,
+      summaryDir: parsed.summaryDir,
+      concurrency: parsed.concurrency,
+      chunkSize: parsed.chunkSize,
+      modelTimeoutMs: parsed.modelTimeoutMs,
+      hostClass: parsed.hostClass,
     });
 
     if (parsed.json) {
@@ -901,6 +1362,9 @@ if (isMainModule) {
             `[replay-corpora] ${entry.corpusId} (${entry.metricId}): ${entry.result.value} ${entry.result.unit} [${status}] (${entry.result.notes})\n`,
           );
         }
+      }
+      for (const outPath of summary.writtenSummaries) {
+        process.stdout.write(`[replay-corpora] wrote summary: ${outPath}\n`);
       }
     }
 
