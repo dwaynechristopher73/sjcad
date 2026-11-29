@@ -1,12 +1,20 @@
 # Swarm-First Parallel Execution Preference (Owner Memory Rule)
 
-> **Owner Directive (`2026-11-26`):** Default to using Antigravity **Swarms** whenever work can be cleanly decomposed into parallel roles or disjoint tracks.
+> **Owner Directives (`2026-11-26`, updated `2026-11-28` for Google AI Ultra):** Default to using Antigravity **Swarms** whenever work can be cleanly decomposed into parallel roles or disjoint tracks, using **cross-family adversarial model routing** and **pipelined wave planning** to maximize Ultra frontier capacity.
 
 1. **Default to Native Swarm Mode:** Whenever a session involves multi-track implementation (Wave Mode, ADR `012`), multi-file brief/doc authoring, parallel research + analysis + planning, or implementation paired with mandatory independent `@jay` (`verifier`) QA + `@hamilton` (`analyst`) metrology/conversion sign-off, launch a native Swarm with named Founding Fathers role workers visible on the Swarm board (`adams-planner`, `franklin-researcher`, `hamilton-analyst`, `washington` / `washington-track-*` Continental Builders, and `jay-verifier`).
    - On every geometry, export, CAM, or UI build Swarm (Single-Slice or Wave Mode), **`hamilton-analyst` is mandatory alongside `jay-verifier`** (not optional) to certify end-user sub-unit dimensional accuracy and 1:1 physical conversion fidelity (`STL`/`3MF`, `STEP`/DRO/G-code, `SVG`/`DXF`/`HPGL`) before PR merge.
-2. **Workspace Isolation Discipline:**
+2. **Cross-Family Adversarial Model Routing (Ultra Policy):**
+   - At Swarm startup, query `swarm` `action: "models"` to resolve the exact canonical model IDs for **Gemini 4 Carbon** and **Opus 5.5** (or the top available frontier model from each distinct family).
+   - **Builders vs. Gatekeepers Split:** Pin parallel implementation builders (`washington`, `washington-track-*`) to one frontier model family (Gemini 4 Carbon or Opus 5.5) and pin independent gatekeepers (`jay-verifier` and `hamilton-analyst`) to the **opposite** frontier model family so geometry math, test strength, Layer 2 PNG visuals, and 1:1 manufacturing conversions receive true cross-family adversarial review.
+   - **Frontier Reasoning Floor:** Never downgrade `jay-verifier`, `hamilton-analyst`, `adams-planner`, or `franklin-researcher` to `flash` or `flash_lite`.
+   - **Capacity Switching:** If a pinned worker hits transient capacity or quota limits, switch it with `swarm` `action: "model"` (preserving its conversation and recording why) rather than killing and respawning it.
+3. **Pipelined Wave Execution (ADR `012` §6 — Default On):**
+   - While **Wave `N`** builders execute in isolated `workspace: "share"` worktrees, run **Wave `N+1` research & planning** (`franklin-researcher`, `hamilton-analyst`, `adams-planner` drafting `docs/research/`, `docs/analysis/`, `ADR`, and `docs/prompts/waves/wave-(N+1)/`) concurrently on a disjoint docs branch against verified `main`, eliminating inter-wave idle time while preserving disjoint ownership and the Coordinator-Only Shared State Rule.
+   - For data-driven batch verification (e.g., Phase 2A StrykerJS mutant killing across packages, torture-corpus sweeps, or multi-file audits), prefer programmatic `run_workflow` fan-outs.
+4. **Workspace Isolation Discipline:**
    - Give parallel authors editing overlapping repositories/builds (`washington-track-*`) **`workspace: "share"`** (isolated Git worktrees) so builds, tests, and branches never collide.
    - Give read-only researchers (`franklin-*`), systems/hardware analysts (`hamilton-*`), plan auditors (`adams-*`), and independent verifiers (`jay-*`) **`workspace: "inherit"`** (or read-only inspection of pushed/local branches).
-3. **Swarm UI Overview Hygiene:** Before adding workers, load the `swarm_pane` skill, set a concise Swarm `title`, and write `<appDataDir>/brain/<conversation-id>/.system_generated/swarm/plan.json` grouping workers by deliverable threads.
-4. **Wave Mode Default:** For Multi-Team Waves (`docs/prompts/waves/wave-N/`), **Mode A (Mega-Swarm)** is the default execution path in `WAVE-N-MANIFEST.md` and `docs/prompts/NEXT-CHAT.md` (with Mode B `npm run wave:worktrees` preserved as an optional multi-chat alternative).
-5. **When Not to Spawn a Swarm:** Skip Swarm overhead only for trivial 1–2 tool lookups or tightly serialized single-file edits where spawning workers would create file contention or zero parallelism.
+5. **Swarm UI Overview Hygiene:** Before adding workers, load the `swarm_pane` skill, set a concise Swarm `title`, and write `<appDataDir>/brain/<conversation-id>/.system_generated/swarm/plan.json` grouping workers by deliverable threads.
+6. **Wave Mode Default:** For Multi-Team Waves (`docs/prompts/waves/wave-N/`), **Mode A (Mega-Swarm)** is the default execution path in `WAVE-N-MANIFEST.md` and `docs/prompts/NEXT-CHAT.md` (with Mode B `npm run wave:worktrees` preserved as an optional multi-chat alternative).
+7. **When Not to Spawn a Swarm:** Skip Swarm overhead only for trivial 1–2 tool lookups or tightly serialized single-file edits where spawning workers would create file contention or zero parallelism.

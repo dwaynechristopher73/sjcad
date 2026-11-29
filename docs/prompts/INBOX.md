@@ -3,7 +3,7 @@
 > **Rule (`.agents/rules/04-next-chat-prompt.md`):** Side-Track sessions (injected research, doc/ADR amendments, bug reports, or ad-hoc changes) **NEVER** edit `docs/prompts/NEXT-CHAT.md` and **NEVER** emit a competing `Next Chat Prompt`. Instead, they append a 1-line note under **Pending Injected Notes** below. Every Primary Session launched from `docs/prompts/NEXT-CHAT.md` reads this file at startup, absorbs relevant notes from `main`, and moves handled items to **Processed Injected Notes** at close-out.
 
 ## Pending Injected Notes
-*(Empty — all injected notes processed through Wave 9 Close `v1.0.0-rc.1`.)*
+- `2026-11-28` | branch `chore/ultra-swarm-policy` | `.agents/rules/05-swarm-preference.md` | `[absorb in next slice]` **Google AI Ultra Swarm Policy:** Codified cross-family adversarial model routing (Builders on Gemini 4 Carbon or Opus 5.5, independent `@jay` + `@hamilton` gatekeepers on the opposite frontier family) and default-on ADR `012` §6 Pipelined Wave Execution (Wave `N+1` planning concurrent with Wave `N` execution).
 
 ## Processed Injected Notes
 - `2026-11-28` | PR #82 (`92046ed` -> `db5a069`, `feat/wave-8-track-c`) | `[resolved in Wave 9 Track A PR #87 ab83dc4 -> 6db8cc2 & Wave 9 Track C PR #88 a1f049d]` **Hamilton Non-Blocking Cosmetic Label Note (`@hamilton` #27):** Updated `packages/app/src/ui/cam-panel.ts` `'T6: 6mm 2F Ball' -> 'T6: 6mm 3F Ball'` matching `STARTER_SHOP_TOOL_LIBRARY` (`fluteCount: 3`) and added automated 1:1 `CAM_TOOL_OPTIONS` vs `STARTER_SHOP_TOOL_LIBRARY` contract test in `packages/app/tests/w9-metrology-calibration.test.ts` (verified live in Layer 2 `13-02.png`).
