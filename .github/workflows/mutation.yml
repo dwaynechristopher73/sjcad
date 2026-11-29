@@ -1,12 +1,20 @@
-name: SJ Cad Nightly Kernel Mutation Testing
+name: SJ Cad StrykerJS Mutation Testing (9-Shard Phase 1 + 2A)
 
 on:
   schedule:
-    - cron: '0 6 * * *'
+    - cron: '0 6 * * 0'
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
+      shard:
+        description: 'Optional single shard to run (empty = all 9 parallel shards)'
+        required: false
+        default: ''
+        type: string
       mutate:
-        description: 'Optional comma-separated glob(s) relative to packages/kernel to mutate (empty = full Phase 1 config)'
+        description: 'Optional comma-separated glob override (used only when shard is set)'
         required: false
         default: ''
         type: string
@@ -17,9 +25,166 @@ concurrency:
 
 jobs:
   mutation:
-    name: StrykerJS Pure-TS Kernel Mutation Testing
+    name: StrykerJS (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: kernel-solver-topo
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/sketch/solver/**/*.ts,src/sketch/profile-extractor.ts,src/topology/topology-naming.ts,src/datum/datum-geometry.ts,src/precision/**/*.ts'
+          - shard: kernel-document
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/**/*.ts'
+          - shard: interchange-2d
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/2d/clicker-die.ts,src/2d/clipper2-polygon-kernel.ts,src/2d/dxf-exporter.ts,src/2d/dxf-importer.ts,src/2d/export-2d-ir.ts,src/2d/hpgl-exporter.ts,src/2d/kerf-library.ts,src/2d/knife-kinematics.ts,src/2d/polygon-kernel.ts,src/2d/sheet-metal-export.ts,src/2d/svg-exporter.ts,src/2d/tiled-export.ts'
+          - shard: interchange-3d
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/3d/cax-if-postprocessor.ts,src/3d/mesh-watertight.ts,src/3d/setup-sheet.ts,src/3d/shrink-presets.ts,src/3d/stl-exporter.ts,src/3d/threemf-exporter.ts,src/3d/zip-writer.ts'
+          - shard: leather-patterns
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/hide-library.ts,src/stitch-line.ts,src/patterns/belt-template.ts,src/patterns/gusset-builder.ts,src/patterns/laminated-layers.ts,src/patterns/pattern-schema.ts,src/patterns/seam-allowance.ts,src/patterns/skiving-and-hardware.ts,src/patterns/wallet-template.ts,src/patterns/watch-strap-template.ts'
+          - shard: leather-unroll-nest
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/nesting/geometry-2d.ts,src/nesting/nester.ts,src/nesting/nesting-schema.ts,src/nesting/nfp.ts,src/unroll/analytic-unroll.ts,src/unroll/developability.ts,src/unroll/hide-flatten-preset.ts,src/unroll/ruled-unroll.ts,src/unroll/sparse-ldl.ts,src/unroll/squish-back.ts,src/unroll/squish-solver.ts,src/unroll/unroll-math.ts,src/unroll/unroll-schema.ts'
+          - shard: horology-pure
+            pkg: horology
+            workspace: '@sjcad/horology'
+            multi_shard: false
+            mutate: ''
+          - shard: assembly-pure
+            pkg: assembly
+            workspace: '@sjcad/assembly'
+            multi_shard: false
+            mutate: ''
+          - shard: cam-pure
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: false
+            mutate: ''
+    steps:
+      - name: Skip unselected shard on manual dispatch
+        id: filter
+        run: |
+          if [ -n "${{ inputs.shard }}" ] && [ "${{ inputs.shard }}" != "${{ matrix.shard }}" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.filter.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        if: steps.filter.outputs.skip != 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.filter.outputs.skip != 'true'
+        run: npm ci
+
+      - name: Run StrykerJS shard (${{ matrix.shard }})
+        if: steps.filter.outputs.skip != 'true'
+        env:
+          SHARD_NAME: ${{ matrix.shard }}
+          PKG_DIR: packages/${{ matrix.pkg }}
+          WORKSPACE_NAME: ${{ matrix.workspace }}
+          MULTI_SHARD: ${{ matrix.multi_shard }}
+          SHARD_MUTATE: ${{ matrix.mutate }}
+          INPUT_MUTATE: ${{ inputs.mutate }}
+        run: |
+          TARGET_MUTATE="$SHARD_MUTATE"
+          if [ -n "$INPUT_MUTATE" ]; then
+            TARGET_MUTATE="$INPUT_MUTATE"
+          fi
+
+          if [ "$MULTI_SHARD" = "true" ] || [ -n "$TARGET_MUTATE" ]; then
+            TARGET_MUTATE="$TARGET_MUTATE" node -e '
+              const fs = require("node:fs");
+              const path = require("node:path");
+              const pkgDir = process.env.PKG_DIR;
+              const baseCfg = JSON.parse(fs.readFileSync(path.join(pkgDir, "stryker.config.json"), "utf8"));
+              const mutateArg = (process.env.TARGET_MUTATE || "").split(",").map((s) => s.trim()).filter(Boolean);
+              if (mutateArg.length > 0) {
+                baseCfg.mutate = mutateArg;
+              }
+              // Defer package-level thresholds.break enforcement to the summarize job after merging shards.
+              baseCfg.thresholds = { ...(baseCfg.thresholds || {}), break: 0 };
+              fs.writeFileSync(path.join(pkgDir, "stryker.shard.tmp.json"), JSON.stringify(baseCfg, null, 2));
+            '
+            trap 'rm -f "$PKG_DIR/stryker.shard.tmp.json"' EXIT
+            npm run test:mutation --workspace="$WORKSPACE_NAME" -- stryker.shard.tmp.json
+          else
+            npm run test:mutation --workspace="$WORKSPACE_NAME"
+          fi
+
+      - name: Validate shard JSON integrity and runtimeError === 0
+        if: steps.filter.outputs.skip != 'true'
+        env:
+          REPORT_PATH: packages/${{ matrix.pkg }}/reports/mutation/mutation.json
+          SHARD_NAME: ${{ matrix.shard }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const reportPath = process.env.REPORT_PATH;
+            if (!fs.existsSync(reportPath)) {
+              console.error(`[mutation] Missing JSON report at ${reportPath}`);
+              process.exit(1);
+            }
+            const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+            if (!report || typeof report.files !== "object") {
+              console.error(`[mutation] Invalid Stryker JSON report at ${reportPath}`);
+              process.exit(1);
+            }
+            let runtimeErrors = 0;
+            let totalMutants = 0;
+            for (const fileData of Object.values(report.files)) {
+              for (const m of fileData.mutants || []) {
+                totalMutants += 1;
+                if (m.status === "RuntimeError") runtimeErrors += 1;
+              }
+            }
+            console.log(`[mutation] Shard ${process.env.SHARD_NAME}: totalMutants=${totalMutants}, runtimeErrors=${runtimeErrors}`);
+            if (runtimeErrors > 0) {
+              console.error(`[mutation] FAIL: shard ${process.env.SHARD_NAME} produced ${runtimeErrors} RuntimeError mutant(s).`);
+              process.exit(1);
+            }
+          '
+
+      - name: Upload shard mutation report artifact
+        if: always() && steps.filter.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report-${{ matrix.shard }}
+          path: packages/${{ matrix.pkg }}/reports/mutation/mutation.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  summarize:
+    name: Merge 9 Shards & Enforce Package Thresholds
+    needs: mutation
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -28,93 +193,36 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
-      - name: Install dependencies
-        run: npm ci
+      - name: Download all shard mutation reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mutation-report-*
+          path: mutation-artifacts
 
-      - name: Run StrykerJS kernel mutation suite
+      - name: Aggregate multi-shard reports and enforce package thresholds
         env:
-          MUTATE_TARGET: ${{ inputs.mutate }}
+          INPUT_SHARD: ${{ inputs.shard }}
         run: |
-          if [ -n "$MUTATE_TARGET" ]; then
-            npm run test:mutation -- -- --mutate "$MUTATE_TARGET"
-          else
-            npm run test:mutation
+          REQUIRE_ALL=""
+          if [ -z "$INPUT_SHARD" ]; then
+            REQUIRE_ALL="--require-all-packages"
           fi
+          node scripts/run-mutation-summary.mjs \
+            --in-dir=mutation-artifacts \
+            --out=mutation-artifacts/mutation-summary.json \
+            --markdown-out=mutation-artifacts/mutation-summary.md \
+            --host-class=ci \
+            --github-summary \
+            $REQUIRE_ALL
 
-      - name: Upload mutation report artifact
+      - name: Upload aggregated MutationSummaryReportV1 artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: kernel-mutation-report
-          path: packages/kernel/reports/mutation/mutation.json
+          name: mutation-summary-report
+          path: |
+            mutation-artifacts/mutation-summary.json
+            mutation-artifacts/mutation-summary.md
           retention-days: 14
           if-no-files-found: warn
-
-      - name: Publish mutation summary to GitHub Step Summary
-        if: always()
-        run: |
-          node -e '
-            const fs = require("node:fs");
-            const summaryPath = process.env.GITHUB_STEP_SUMMARY;
-            const reportPath = "packages/kernel/reports/mutation/mutation.json";
-
-            const writeSummary = (text) => {
-              if (summaryPath) {
-                fs.appendFileSync(summaryPath, text, "utf8");
-              }
-              process.stdout.write(text);
-            };
-
-            if (!fs.existsSync(reportPath)) {
-              writeSummary("## Kernel Mutation Testing Summary\n\n> Mutation report not found at `" + reportPath + "` (run may have been cancelled or failed before report generation).\n");
-              process.exit(0);
-            }
-
-            const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
-            const files = report.files ?? {};
-            const counts = () => ({
-              Killed: 0,
-              Timeout: 0,
-              Survived: 0,
-              NoCoverage: 0,
-              CompileError: 0,
-              RuntimeError: 0,
-              Ignored: 0,
-              Pending: 0,
-            });
-            const total = counts();
-            const rows = [];
-
-            const formatScore = (c) => {
-              const detected = c.Killed + c.Timeout;
-              const undetected = c.Survived + c.NoCoverage;
-              const valid = detected + undetected;
-              return valid === 0 ? "N/A" : `${((detected / valid) * 100).toFixed(2)}%`;
-            };
-
-            for (const fileName of Object.keys(files).sort()) {
-              const fileCounts = counts();
-              for (const mutant of files[fileName].mutants ?? []) {
-                if (mutant.status in fileCounts) {
-                  fileCounts[mutant.status] += 1;
-                  total[mutant.status] += 1;
-                }
-              }
-              rows.push(
-                `| \`${fileName}\` | ${formatScore(fileCounts)} | ${fileCounts.Killed} | ${fileCounts.Timeout} | ${fileCounts.Survived} | ${fileCounts.NoCoverage} | ${fileCounts.CompileError + fileCounts.RuntimeError} | ${fileCounts.Ignored} |`
-              );
-            }
-
-            const lines = [
-              "## Kernel Mutation Testing Summary",
-              "",
-              `| File | Score | Killed | Timeout | Survived | NoCoverage | Error | Ignored |`,
-              `| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |`,
-              ...rows,
-              `| **All Mutated Files** | **${formatScore(total)}** | **${total.Killed}** | **${total.Timeout}** | **${total.Survived}** | **${total.NoCoverage}** | **${total.CompileError + total.RuntimeError}** | **${total.Ignored}** |`,
-              "",
-            ];
-            writeSummary(lines.join("\n"));
-          '

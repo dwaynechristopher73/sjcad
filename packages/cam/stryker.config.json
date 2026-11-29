@@ -1,0 +1,34 @@
+{
+  "$schema": "../../node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "coverageAnalysis": "perTest",
+  "reporters": ["json", "clear-text", "progress"],
+  "jsonReporter": {
+    "fileName": "reports/mutation/mutation.json"
+  },
+  "vitest": {
+    "configFile": "vitest.stryker.config.ts",
+    "related": true
+  },
+  "checkers": ["typescript"],
+  "tsconfigFile": "tsconfig.json",
+  "timeoutMS": 15000,
+  "timeoutFactor": 2.5,
+  "mutate": [
+    "src/ir/cam-ir.ts",
+    "src/kinematics/multiaxis-kinematics.ts",
+    "src/library/tool-library.ts",
+    "src/posts/backplot-verifier.ts",
+    "src/posts/dialects.ts",
+    "src/posts/gcode-core.ts",
+    "src/sim/tridexel-collision.ts",
+    "src/sim/zmap-simulator.ts",
+    "src/toolpaths/knife-cam-adapter.ts",
+    "src/toolpaths/milling-25d.ts"
+  ],
+  "thresholds": {
+    "high": 80,
+    "low": 60,
+    "break": 0
+  }
+}

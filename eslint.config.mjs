@@ -1,7 +1,6 @@
 import js from '@eslint/js';
 import { defineConfig } from 'eslint/config';
 import tseslint from 'typescript-eslint';
-import { eslintBaselineOverrides } from './eslint.baseline.mjs';
 
 const NODE_GLOBALS = {
   AbortController: 'readonly',
@@ -156,7 +155,6 @@ export default defineConfig(
       'scripts/**/*.mjs',
       'packages/kernel/scripts/**/*.mjs',
       'eslint.config.mjs',
-      'eslint.baseline.mjs',
     ],
     extends: [js.configs.recommended],
     languageOptions: {
@@ -177,5 +175,4 @@ export default defineConfig(
       ],
     },
   },
-  ...eslintBaselineOverrides,
 );

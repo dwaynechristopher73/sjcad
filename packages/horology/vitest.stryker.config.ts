@@ -1,0 +1,18 @@
+import { defineConfig } from 'vitest/config';
+
+/**
+ * Pure-TS Vitest configuration used exclusively by StrykerJS Phase 2A mutation testing
+ * (`packages/horology/stryker.config.json`). Excludes all 12 OCCT-WASM gear/jewel/kinematic
+ * 3D builder test files.
+ */
+export default defineConfig({
+  test: {
+    environment: 'node',
+    include: [
+      'tests/involute-gear.test.ts',
+      'tests/iso-286.test.ts',
+      'tests/tolerance-stack.test.ts',
+      'tests/smoke.test.ts',
+    ],
+  },
+});

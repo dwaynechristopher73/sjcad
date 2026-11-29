@@ -189,7 +189,7 @@ describe('BRepKernel parametric primitives (Box, Cylinder, Sphere) & STEP export
     const boxId = kernel.createBox({ width: 10, depth: 10, height: 10 });
     const cylId = kernel.createCylinder({ radius: 5, height: 15, origin: [25, 0, 0] });
     const sphId = kernel.createSphere({ radius: 6, origin: [50, 0, 6] });
-    let compoundId = kernel.makeCompound([boxId, cylId, sphId]);
+    const compoundId = kernel.makeCompound([boxId, cylId, sphId]);
     try {
       const step = kernel.exportStep(compoundId, { schema: 'AP214' });
       assertValidStepDocument(step);

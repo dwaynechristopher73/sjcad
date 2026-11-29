@@ -11,10 +11,11 @@
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspace=@sjcad/kernel && npm run typecheck --workspace=@sjcad/interchange && npm run typecheck --workspace=@sjcad/leather && npm run typecheck --workspace=@sjcad/horology && npm run typecheck --workspace=@sjcad/assembly && npm run typecheck --workspace=@sjcad/cam && npm run typecheck --workspace=@sjcad/app",
-    "lint": "eslint packages/kernel scripts eslint.config.mjs eslint.baseline.mjs --max-warnings=0 && eslint packages/interchange packages/leather packages/horology packages/assembly packages/cam --max-warnings=0 && eslint packages/app --max-warnings=0",
+    "lint": "node scripts/run-lint.mjs",
     "test:unit": "npm run test --workspace=@sjcad/kernel && npm run test --workspace=@sjcad/interchange && npm run test --workspace=@sjcad/leather && npm run test --workspace=@sjcad/horology && npm run test --workspace=@sjcad/assembly && npm run test --workspace=@sjcad/cam && npm run test --workspace=@sjcad/app",
     "test:coverage": "node scripts/run-coverage.mjs",
     "test:mutation": "npm run test:mutation --workspace=@sjcad/kernel",
+    "test:mutation:summary": "node scripts/run-mutation-summary.mjs",
     "test:e2e": "npm run test:e2e --workspace=@sjcad/app",
     "test:e2e:watch": "npm run test:e2e:watch --workspace=@sjcad/app",
     "test:e2e:ui": "npm run test:e2e:ui --workspace=@sjcad/app",

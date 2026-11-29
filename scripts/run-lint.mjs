@@ -1,0 +1,125 @@
+#!/usr/bin/env node
+
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
+
+/**
+ * Exact 3 disjoint workspace ESLint groups (preserving all 12 `typeAwareBlock` configs
+ * and `--max-warnings=0` enforcement across the entire repository).
+ */
+export const LINT_GROUPS = Object.freeze([
+  Object.freeze({
+    id: 'kernel-and-scripts',
+    args: Object.freeze(['packages/kernel', 'scripts', 'eslint.config.mjs', '--max-warnings=0']),
+  }),
+  Object.freeze({
+    id: 'domain-packages',
+    args: Object.freeze([
+      'packages/interchange',
+      'packages/leather',
+      'packages/horology',
+      'packages/assembly',
+      'packages/cam',
+      '--max-warnings=0',
+    ]),
+  }),
+  Object.freeze({
+    id: 'app',
+    args: Object.freeze(['packages/app', '--max-warnings=0']),
+  }),
+]);
+
+/**
+ * Execute one ESLint group as a child process and buffer its output for deterministic reporting.
+ *
+ * @param {{ readonly id: string; readonly args: readonly string[] }} group
+ * @param {string} eslintBin
+ * @param {readonly string[]} extraArgs
+ * @returns {Promise<{ id: string; code: number; stdout: string; stderr: string; durationMs: number }>}
+ */
+function runGroup(group, eslintBin, extraArgs) {
+  return new Promise((resolve) => {
+    const start = performance.now();
+    const args = [...group.args, ...extraArgs];
+    const child = spawn(process.execPath, [eslintBin, ...args], {
+      cwd: REPO_ROOT,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+    });
+
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', (chunk) => {
+      stdout += String(chunk);
+    });
+    child.stderr?.on('data', (chunk) => {
+      stderr += String(chunk);
+    });
+    child.on('error', (err) => {
+      resolve({
+        id: group.id,
+        code: 1,
+        stdout,
+        stderr: `${stderr}\n[lint] Failed to launch eslint for ${group.id}: ${err.message}\n`,
+        durationMs: performance.now() - start,
+      });
+    });
+    child.on('close', (code) => {
+      resolve({
+        id: group.id,
+        code: code ?? 1,
+        stdout,
+        stderr,
+        durationMs: performance.now() - start,
+      });
+    });
+  });
+}
+
+/**
+ * Run all 3 disjoint ESLint groups in parallel.
+ *
+ * @param {readonly string[]} [extraArgs]
+ */
+export async function runParallelLint(extraArgs = []) {
+  const eslintBin = path.join(REPO_ROOT, 'node_modules', 'eslint', 'bin', 'eslint.js');
+  if (!existsSync(eslintBin)) {
+    throw new Error(`ESLint binary not found at ${eslintBin}. Run npm ci first.`);
+  }
+  const results = await Promise.all(
+    LINT_GROUPS.map((group) => runGroup(group, eslintBin, extraArgs)),
+  );
+  let exitCode = 0;
+  for (const res of results) {
+    if (res.stdout.length > 0) {
+      process.stdout.write(res.stdout);
+    }
+    if (res.stderr.length > 0) {
+      process.stderr.write(res.stderr);
+    }
+    if (res.code !== 0) {
+      exitCode = res.code;
+    }
+  }
+  return { exitCode, results };
+}
+
+const isEntrypoint =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isEntrypoint) {
+  const extraArgs = process.argv.slice(2);
+  runParallelLint(extraArgs)
+    .then(({ exitCode }) => {
+      process.exit(exitCode);
+    })
+    .catch((err) => {
+      console.error('[lint] FATAL:', err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    });
+}

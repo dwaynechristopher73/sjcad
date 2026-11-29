@@ -8,18 +8,18 @@ import { fileURLToPath } from 'node:url';
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
-const HEADLESS_PACKAGES = [
-  { name: '@sjcad/kernel', dir: 'packages/kernel' },
-  { name: '@sjcad/interchange', dir: 'packages/interchange' },
-  { name: '@sjcad/leather', dir: 'packages/leather' },
-  { name: '@sjcad/horology', dir: 'packages/horology' },
-  { name: '@sjcad/assembly', dir: 'packages/assembly' },
-  { name: '@sjcad/cam', dir: 'packages/cam' },
-];
+export const HEADLESS_PACKAGES = Object.freeze([
+  Object.freeze({ name: '@sjcad/kernel', dir: 'packages/kernel' }),
+  Object.freeze({ name: '@sjcad/interchange', dir: 'packages/interchange' }),
+  Object.freeze({ name: '@sjcad/leather', dir: 'packages/leather' }),
+  Object.freeze({ name: '@sjcad/horology', dir: 'packages/horology' }),
+  Object.freeze({ name: '@sjcad/assembly', dir: 'packages/assembly' }),
+  Object.freeze({ name: '@sjcad/cam', dir: 'packages/cam' }),
+]);
 
 const APP_PACKAGE = { name: '@sjcad/app', dir: 'packages/app' };
 
-const APP_TIER_A_FILES = [
+export const APP_TIER_A_FILES = Object.freeze([
   'packages/app/src/ui/state.ts',
   'packages/app/src/sketch/sketch-session.ts',
   'packages/app/src/sketch/sketch-snapping.ts',
@@ -29,9 +29,153 @@ const APP_TIER_A_FILES = [
   'packages/app/src/viewport/camera-views.ts',
   'packages/app/src/ui/m3-construct-drafts.ts',
   'packages/app/src/ui/m3-dressing-drafts.ts',
-];
+]);
+
+export const TYPE_ONLY_APP_TIER_A_FILES = Object.freeze([
+  'packages/app/src/worker/protocol.ts',
+]);
+
+export const NON_TYPE_ONLY_APP_TIER_A_FILES = Object.freeze(
+  APP_TIER_A_FILES.filter((file) => !TYPE_ONLY_APP_TIER_A_FILES.includes(file)),
+);
+
+/**
+ * Locked post-Wave-10 Q-02 coverage ratchet floors (ADR 021 §2, R14 §1.3, A7 §3.3/§5).
+ * Ratchet-upward-only: never lower these floors.
+ */
+export const COVERAGE_FLOORS = Object.freeze({
+  headlessCombined: Object.freeze({
+    lines: 87.0,
+    branches: 76.0,
+    functions: 95.0,
+  }),
+  packages: Object.freeze({
+    '@sjcad/kernel': Object.freeze({ lines: 84.0 }),
+    '@sjcad/interchange': Object.freeze({ lines: 90.0 }),
+    '@sjcad/leather': Object.freeze({ lines: 89.0 }),
+    '@sjcad/horology': Object.freeze({ lines: 89.0 }),
+    '@sjcad/assembly': Object.freeze({ lines: 91.0 }),
+    '@sjcad/cam': Object.freeze({ lines: 91.0 }),
+  }),
+  appTierA: Object.freeze({
+    lines: 93.0,
+    branches: 86.0,
+    functions: 88.0,
+  }),
+});
 
 const METRICS = ['lines', 'statements', 'functions', 'branches'];
+
+/**
+ * Resolve current short Git commit SHA (best effort).
+ *
+ * @returns {string}
+ */
+function resolveShortGitSha() {
+  const res = spawnSync('git', ['rev-parse', '--short', 'HEAD'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  });
+  if (res.status === 0 && typeof res.stdout === 'string' && res.stdout.trim().length > 0) {
+    return res.stdout.trim();
+  }
+  return 'unknown';
+}
+
+/**
+ * Evaluate locked Q-02 coverage floors and 0/0 empty-module/package illusion guards.
+ *
+ * @param {any} report
+ * @param {typeof COVERAGE_FLOORS} [floors]
+ * @returns {{ passed: boolean; violations: Array<{ scope: string; metric: string; actual: number; required: number; reason: string }>; thresholds: typeof COVERAGE_FLOORS }}
+ */
+export function evaluateCoverageFloors(report, floors = COVERAGE_FLOORS) {
+  /** @type {Array<{ scope: string; metric: string; actual: number; required: number; reason: string }>} */
+  const violations = [];
+
+  const checkMin = (scope, metric, block, required) => {
+    const entry = block?.[metric];
+    const total = Number(entry?.total ?? 0);
+    const pct = Number(entry?.pct ?? 0);
+    if (!Number.isFinite(total) || total <= 0) {
+      violations.push({
+        scope,
+        metric,
+        actual: total,
+        required: 1,
+        reason: `0/0 illusion guard: ${scope} has ${metric}.total === ${total} (must be > 0)`,
+      });
+      return;
+    }
+    if (!Number.isFinite(pct) || pct < required) {
+      violations.push({
+        scope,
+        metric,
+        actual: pct,
+        required,
+        reason: `${scope} ${metric} ${pct.toFixed(2)}% < floor ${required.toFixed(2)}%`,
+      });
+    }
+  };
+
+  // 1. Combined headless floors + non-zero line count guard
+  checkMin('combined-headless', 'lines', report?.total, floors.headlessCombined.lines);
+  checkMin('combined-headless', 'branches', report?.total, floors.headlessCombined.branches);
+  checkMin('combined-headless', 'functions', report?.total, floors.headlessCombined.functions);
+
+  // 2. Per-package headless line floors + 0/0 guard on all 6 headless packages
+  for (const pkg of HEADLESS_PACKAGES) {
+    const pkgBlock = report?.packages?.[pkg.name]?.total;
+    const pkgFloor = floors.packages[pkg.name];
+    if (!pkgBlock) {
+      violations.push({
+        scope: pkg.name,
+        metric: 'lines',
+        actual: 0,
+        required: pkgFloor.lines,
+        reason: `Missing coverage summary for headless package ${pkg.name}`,
+      });
+      continue;
+    }
+    checkMin(pkg.name, 'lines', pkgBlock, pkgFloor.lines);
+  }
+
+  // 3. @sjcad/app Tier-A subtotal floors + 0/0 guard on all 8 non-type-only Tier-A modules
+  const tierATotal = report?.app?.tierATotal;
+  if (!tierATotal) {
+    violations.push({
+      scope: '@sjcad/app (Tier-A)',
+      metric: 'lines',
+      actual: 0,
+      required: floors.appTierA.lines,
+      reason: 'Missing @sjcad/app Tier-A subtotal in coverage report',
+    });
+  } else {
+    checkMin('@sjcad/app (Tier-A)', 'lines', tierATotal, floors.appTierA.lines);
+    checkMin('@sjcad/app (Tier-A)', 'branches', tierATotal, floors.appTierA.branches);
+    checkMin('@sjcad/app (Tier-A)', 'functions', tierATotal, floors.appTierA.functions);
+  }
+
+  for (const relPath of NON_TYPE_ONLY_APP_TIER_A_FILES) {
+    const modBlock = report?.app?.tierAFiles?.[relPath];
+    const lineTotal = Number(modBlock?.lines?.total ?? 0);
+    if (!modBlock || !Number.isFinite(lineTotal) || lineTotal <= 0) {
+      violations.push({
+        scope: relPath,
+        metric: 'lines',
+        actual: lineTotal,
+        required: 1,
+        reason: `0/0 illusion guard: non-type-only Tier-A module ${relPath} has lines.total === ${lineTotal} (must be > 0)`,
+      });
+    }
+  }
+
+  return {
+    passed: violations.length === 0,
+    violations,
+    thresholds: floors,
+  };
+}
 
 /**
  * Compute coverage percentage rounded to two decimal places (Istanbul convention: 0/0 = 100%).
@@ -263,10 +407,51 @@ function renderMarkdown(report) {
     );
   }
 
+  if (report.floors) {
+    const statusLabel = report.floors.passed
+      ? 'PASS'
+      : `FAIL (${report.floors.violations.length} violation(s))`;
+    lines.push(
+      '',
+      '## Q-02 Floor Enforcement',
+      '',
+      `- **Status:** **${statusLabel}**`,
+      `- **Commit:** \`${report.commit ?? 'unknown'}\` | **Generated:** \`${report.generatedAtIso ?? 'unknown'}\``,
+      `- **Combined Headless Floors:** lines \`>= ${COVERAGE_FLOORS.headlessCombined.lines.toFixed(1)}%\` (actual \`${report.total.lines.pct.toFixed(2)}%\`), branches \`>= ${COVERAGE_FLOORS.headlessCombined.branches.toFixed(1)}%\` (actual \`${report.total.branches.pct.toFixed(2)}%\`), functions \`>= ${COVERAGE_FLOORS.headlessCombined.functions.toFixed(1)}%\` (actual \`${report.total.functions.pct.toFixed(2)}%\`)`,
+      `- **\`@sjcad/app\` Tier-A Floors:** lines \`>= ${COVERAGE_FLOORS.appTierA.lines.toFixed(1)}%\` (actual \`${report.app?.tierATotal?.lines?.pct?.toFixed(2) ?? 'N/A'}%\`), branches \`>= ${COVERAGE_FLOORS.appTierA.branches.toFixed(1)}%\` (actual \`${report.app?.tierATotal?.branches?.pct?.toFixed(2) ?? 'N/A'}%\`), functions \`>= ${COVERAGE_FLOORS.appTierA.functions.toFixed(1)}%\` (actual \`${report.app?.tierATotal?.functions?.pct?.toFixed(2) ?? 'N/A'}%\`)`,
+      `- **\`0/0\` Illusion Guard:** Verified non-zero line totals across all \`${HEADLESS_PACKAGES.length}\` headless packages and \`${NON_TYPE_ONLY_APP_TIER_A_FILES.length}\` non-type-only Tier-A modules.`,
+    );
+    if (!report.floors.passed) {
+      lines.push('', '### Floor Violations', '');
+      for (const v of report.floors.violations) {
+        lines.push(`- \`${v.scope}\` (${v.metric}): ${v.reason}`);
+      }
+    }
+  }
+
   return `${lines.join('\n')}\n`;
 }
 
 function main() {
+  const checkArg = process.argv.slice(2).find((arg) => arg.startsWith('--check-summary='));
+  if (checkArg !== undefined) {
+    const summaryPath = path.resolve(checkArg.slice('--check-summary='.length));
+    if (!existsSync(summaryPath)) {
+      console.error(`[coverage] Summary file not found: ${summaryPath}`);
+      process.exit(1);
+    }
+    const parsed = JSON.parse(readFileSync(summaryPath, 'utf8'));
+    const result = evaluateCoverageFloors(parsed);
+    if (!result.passed) {
+      for (const v of result.violations) {
+        console.error(`[coverage] Q-02 FLOOR VIOLATION: ${v.reason}`);
+      }
+      process.exit(1);
+    }
+    process.stdout.write('[coverage] Q-02 floor check PASS.\n');
+    process.exit(0);
+  }
+
   const combinedAccum = createAccum();
 
   /** @type {Record<string, { path: string; total: ReturnType<typeof normalizeSummaryBlock>; tierATotal?: ReturnType<typeof normalizeSummaryBlock> }>} */
@@ -316,7 +501,11 @@ function main() {
     tierATotal: appTierATotal,
   };
 
-  const report = {
+  const commit = resolveShortGitSha();
+  const generatedAtIso = new Date().toISOString();
+  const baseReport = {
+    commit,
+    generatedAtIso,
     total: combinedTotal,
     packages: packagesSummary,
     kernelFiles,
@@ -325,6 +514,18 @@ function main() {
       fullTotal: appFullTotal,
       tierAFiles: appTierAFiles,
       allFiles: appAllFiles,
+    },
+  };
+
+  const floorCheck = evaluateCoverageFloors(baseReport);
+  const report = {
+    ...baseReport,
+    floors: {
+      passed: floorCheck.passed,
+      violations: floorCheck.violations,
+      commit,
+      generatedAtIso,
+      thresholds: floorCheck.thresholds,
     },
   };
 
@@ -339,6 +540,18 @@ function main() {
   writeFileSync(outMdPath, markdown, 'utf8');
 
   process.stdout.write(`\n${markdown}`);
+
+  if (!report.floors.passed) {
+    for (const v of report.floors.violations) {
+      console.error(`[coverage] Q-02 FLOOR VIOLATION: ${v.reason}`);
+    }
+    process.exit(1);
+  }
 }
 
-main();
+const isEntrypoint =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isEntrypoint) {
+  main();
+}
