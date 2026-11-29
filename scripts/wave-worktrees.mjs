@@ -41,6 +41,22 @@ export function validateSlug(value, label = 'slug') {
 }
 
 /**
+ * Check whether a string contains any ASCII control character (`0x00`–`0x1F` or `0x7F`).
+ *
+ * @param {string} value
+ * @returns {boolean}
+ */
+export function hasAsciiControlChar(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Validate a Git branch or ref name against git-check-ref-format safety rules.
  *
  * @param {string} ref
@@ -62,7 +78,8 @@ export function validateGitRef(ref, label = 'git ref') {
     ref.includes('//') ||
     ref.includes('@{') ||
     ref.includes('\\') ||
-    /[\s~^:?*[\]\x00-\x1f\x7f]/.test(ref)
+    /[\s~^:?*[\]]/.test(ref) ||
+    hasAsciiControlChar(ref)
   ) {
     throw new Error(`Invalid ${label} "${ref}": unsafe or malformed Git ref name.`);
   }

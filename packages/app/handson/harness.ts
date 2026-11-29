@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import {
   existsSync,
   mkdirSync,
@@ -91,6 +91,42 @@ export interface HandsOnScript {
   run(ctx: HandsOnStepContext): Promise<void>;
 }
 
+export interface HandsOnProveFailureProof {
+  readonly commit: string;
+  readonly verifiedAtIso: string;
+  readonly scriptIds: readonly string[];
+  readonly provedFailCount: number;
+  readonly totalSteps: number;
+}
+
+export interface HandsOnSummaryV1 {
+  readonly schemaVersion: '1.0.0';
+  readonly generatedAtIso: string;
+  readonly commit: string;
+  readonly hostClass: 'desktop' | 'ci';
+  readonly status: 'PASS' | 'FAIL' | 'PROVED_FAIL' | 'BLOCKED';
+  readonly reason?: string | undefined;
+  readonly mode: 'normal' | 'prove-failure' | 'blocked';
+  readonly threshold: number;
+  readonly maxDiffPixelRatio: number;
+  readonly slowMoMs: number;
+  readonly scriptsDiscovered: number;
+  readonly scriptsExecuted: number;
+  readonly zeroHookGuardPassed: boolean;
+  readonly zeroHookViolations: number;
+  readonly totalSteps: number;
+  readonly passCount: number;
+  readonly provedFailCount: number;
+  readonly newCount: number;
+  readonly failCount: number;
+  readonly consoleErrorCount: number;
+  readonly pageErrorCount: number;
+  readonly webglErrorCount: number;
+  readonly maxObservedDiffRatio: number;
+  readonly proveFailureProof?: HandsOnProveFailureProof | undefined;
+  readonly runs: readonly ScriptRunResult[];
+}
+
 interface CliOptions {
   readonly proveFailure: boolean;
   readonly fast: boolean;
@@ -98,6 +134,7 @@ interface CliOptions {
   readonly video: boolean;
   readonly scriptFilters: readonly string[];
   readonly reportOut: string | null;
+  readonly jsonOut: string | null;
 }
 
 interface PixelComparison {
@@ -334,6 +371,7 @@ function parseCliArgs(argv: readonly string[]): CliOptions {
   let trace = false;
   let video = false;
   let reportOut: string | null = null;
+  let jsonOut: string | null = null;
   const scriptFilters: string[] = [];
 
   for (let i = 0; i < argv.length; i++) {
@@ -368,10 +406,15 @@ function parseCliArgs(argv: readonly string[]): CliOptions {
     } else if (arg === '--report-out' && i + 1 < argv.length) {
       i++;
       reportOut = (argv[i] ?? '').trim() || null;
+    } else if (arg.startsWith('--json-out=')) {
+      jsonOut = arg.slice('--json-out='.length).trim() || null;
+    } else if (arg === '--json-out' && i + 1 < argv.length) {
+      i++;
+      jsonOut = (argv[i] ?? '').trim() || null;
     }
   }
 
-  return { proveFailure, fast, trace, video, scriptFilters, reportOut };
+  return { proveFailure, fast, trace, video, scriptFilters, reportOut, jsonOut };
 }
 
 function hasDesktopDisplay(): boolean {
@@ -878,12 +921,132 @@ async function runSingleScript(
   };
 }
 
+function resolveShortCommitSha(): string {
+  const res = spawnSync('git', ['rev-parse', '--short', 'HEAD'], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  });
+  if (res.status === 0 && typeof res.stdout === 'string' && res.stdout.trim().length > 0) {
+    return res.stdout.trim();
+  }
+  return 'unknown';
+}
+
+export function buildHandsOnSummaryV1(params: {
+  readonly mode: 'normal' | 'prove-failure' | 'blocked';
+  readonly commit: string;
+  readonly hostClass: 'desktop' | 'ci';
+  readonly slowMoMs: number;
+  readonly scriptsDiscovered: number;
+  readonly zeroHookGuardPassed: boolean;
+  readonly zeroHookViolations: number;
+  readonly runs: readonly ScriptRunResult[];
+  readonly reason?: string | undefined;
+  readonly proveFailureProof?: HandsOnProveFailureProof | undefined;
+  readonly generatedAtIso?: string | undefined;
+}): HandsOnSummaryV1 {
+  const generatedAtIso = params.generatedAtIso ?? new Date().toISOString();
+  const allSteps = params.runs.flatMap((r) => r.steps);
+  const passCount = allSteps.filter((s) => s.status === 'PASS').length;
+  const provedFailCount = allSteps.filter((s) => s.status === 'PROVED_FAIL').length;
+  const newCount = allSteps.filter((s) => s.status === 'NEW').length;
+  const failCount = allSteps.filter((s) => s.status === 'FAIL').length;
+  const consoleErrorCount = allSteps.reduce((acc, s) => acc + s.consoleErrors.length, 0);
+  const pageErrorCount = allSteps.reduce((acc, s) => acc + s.pageErrors.length, 0);
+  const webglErrorCount = allSteps.filter((s) => s.webglStatus !== 'OK (0)').length;
+  const maxObservedDiffRatio = allSteps.reduce(
+    (max, s) => (Number.isFinite(s.diffRatio) && s.diffRatio > max ? s.diffRatio : max),
+    0,
+  );
+
+  let status: HandsOnSummaryV1['status'];
+  if (params.mode === 'blocked') {
+    status = 'BLOCKED';
+  } else if (params.mode === 'prove-failure') {
+    status =
+      allSteps.length > 0 && failCount === 0 && provedFailCount === allSteps.length
+        ? 'PROVED_FAIL'
+        : 'FAIL';
+  } else {
+    status =
+      allSteps.length > 0 && failCount === 0 && newCount === 0 && passCount === allSteps.length
+        ? 'PASS'
+        : 'FAIL';
+  }
+
+  let proveFailureProof = params.proveFailureProof;
+  if (params.mode === 'prove-failure' && status === 'PROVED_FAIL' && proveFailureProof === undefined) {
+    proveFailureProof = {
+      commit: params.commit,
+      verifiedAtIso: generatedAtIso,
+      scriptIds: params.runs.map((r) => r.scriptId),
+      provedFailCount,
+      totalSteps: allSteps.length,
+    };
+  }
+
+  return {
+    schemaVersion: '1.0.0',
+    generatedAtIso,
+    commit: params.commit,
+    hostClass: params.hostClass,
+    status,
+    ...(params.reason !== undefined ? { reason: params.reason } : {}),
+    mode: params.mode,
+    threshold: PIXEL_THRESHOLD,
+    maxDiffPixelRatio: MAX_DIFF_PIXEL_RATIO,
+    slowMoMs: params.slowMoMs,
+    scriptsDiscovered: params.scriptsDiscovered,
+    scriptsExecuted: params.runs.length,
+    zeroHookGuardPassed: params.zeroHookGuardPassed,
+    zeroHookViolations: params.zeroHookViolations,
+    totalSteps: allSteps.length,
+    passCount,
+    provedFailCount,
+    newCount,
+    failCount,
+    consoleErrorCount,
+    pageErrorCount,
+    webglErrorCount,
+    maxObservedDiffRatio,
+    ...(proveFailureProof !== undefined ? { proveFailureProof } : {}),
+    runs: params.runs,
+  };
+}
+
+function readMatchingProveFailureProof(commit: string): HandsOnProveFailureProof | undefined {
+  const pfPath = join(ARTIFACTS_DIR, 'latest-prove-failure.json');
+  if (!existsSync(pfPath)) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(pfPath, 'utf8')) as Partial<HandsOnSummaryV1>;
+    if (
+      parsed.schemaVersion === '1.0.0' &&
+      parsed.status === 'PROVED_FAIL' &&
+      parsed.commit === commit &&
+      parsed.proveFailureProof !== undefined
+    ) {
+      return parsed.proveFailureProof;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function writeJsonFile(filePath: string, data: unknown): void {
+  mkdirSync(dirname(filePath), { recursive: true });
+  writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
+}
+
 async function main(): Promise<void> {
   const cli = parseCliArgs(process.argv.slice(2));
   const slowMoMs = cli.fast
     ? 0
     : parseNonNegativeInt(process.env['SJCAD_HANDSON_SLOWMO'], DEFAULT_SLOWMO_MS);
   const pauseMs = parseNonNegativeInt(process.env['SJCAD_HANDSON_PAUSE_MS'], 0);
+  const commit = resolveShortCommitSha();
 
   mkdirSync(ARTIFACTS_DIR, { recursive: true });
 
@@ -898,12 +1061,23 @@ async function main(): Promise<void> {
     console.log('[handson] BLOCKED (ci host: no desktop display) — neither WAYLAND_DISPLAY nor DISPLAY is set.');
     const blockedMd = buildMarkdownReport([], { mode: 'blocked', slowMoMs });
     const outPath = cli.reportOut ?? join(ARTIFACTS_DIR, 'latest-report.md');
+    mkdirSync(dirname(outPath), { recursive: true });
     writeFileSync(outPath, blockedMd, 'utf8');
-    writeFileSync(
-      join(ARTIFACTS_DIR, 'latest-results.json'),
-      JSON.stringify({ status: 'BLOCKED', reason: 'no desktop display', runs: [] }, null, 2),
-      'utf8',
-    );
+    const blockedSummary = buildHandsOnSummaryV1({
+      mode: 'blocked',
+      commit,
+      hostClass: 'ci',
+      slowMoMs,
+      scriptsDiscovered: discoveredFiles.length,
+      zeroHookGuardPassed: true,
+      zeroHookViolations: 0,
+      runs: [],
+      reason: 'ci host: no desktop display',
+    });
+    writeJsonFile(join(ARTIFACTS_DIR, 'latest-results.json'), blockedSummary);
+    if (cli.jsonOut !== null) {
+      writeJsonFile(resolve(cli.jsonOut), blockedSummary);
+    }
     process.exit(0);
   }
 
@@ -973,33 +1147,40 @@ async function main(): Promise<void> {
     await server.stop();
   }
 
+  const runMode = cli.proveFailure ? 'prove-failure' : 'normal';
   const md = buildMarkdownReport(runs, {
-    mode: cli.proveFailure ? 'prove-failure' : 'normal',
+    mode: runMode,
     slowMoMs,
   });
   const reportPath = cli.reportOut ?? join(ARTIFACTS_DIR, 'latest-report.md');
+  mkdirSync(dirname(reportPath), { recursive: true });
   writeFileSync(reportPath, md, 'utf8');
-  writeFileSync(
-    join(ARTIFACTS_DIR, 'latest-results.json'),
-    JSON.stringify(
-      {
-        mode: cli.proveFailure ? 'prove-failure' : 'normal',
-        threshold: PIXEL_THRESHOLD,
-        maxDiffPixelRatio: MAX_DIFF_PIXEL_RATIO,
-        slowMoMs,
-        runs,
-      },
-      null,
-      2,
-    ),
-    'utf8',
-  );
+
+  const summary = buildHandsOnSummaryV1({
+    mode: runMode,
+    commit,
+    hostClass: process.env['GITHUB_ACTIONS'] === 'true' ? 'ci' : 'desktop',
+    slowMoMs,
+    scriptsDiscovered: discoveredFiles.length,
+    zeroHookGuardPassed: true,
+    zeroHookViolations: 0,
+    runs,
+    ...(runMode === 'normal' ? { proveFailureProof: readMatchingProveFailureProof(commit) } : {}),
+  });
+
+  writeJsonFile(join(ARTIFACTS_DIR, 'latest-results.json'), summary);
+  if (runMode === 'prove-failure' && summary.status === 'PROVED_FAIL') {
+    writeJsonFile(join(ARTIFACTS_DIR, 'latest-prove-failure.json'), summary);
+  }
+  if (cli.jsonOut !== null) {
+    writeJsonFile(resolve(cli.jsonOut), summary);
+  }
 
   const allSteps = runs.flatMap((r) => r.steps);
-  const passCount = allSteps.filter((s) => s.status === 'PASS').length;
-  const provedFailCount = allSteps.filter((s) => s.status === 'PROVED_FAIL').length;
-  const newCount = allSteps.filter((s) => s.status === 'NEW').length;
-  const failCount = allSteps.filter((s) => s.status === 'FAIL').length;
+  const passCount = summary.passCount;
+  const provedFailCount = summary.provedFailCount;
+  const newCount = summary.newCount;
+  const failCount = summary.failCount;
 
   console.log('');
   console.log(

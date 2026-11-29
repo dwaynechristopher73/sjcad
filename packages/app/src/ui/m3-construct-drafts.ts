@@ -699,111 +699,123 @@ export function computeDefaultSweepDraft(
   };
 }
 
+function datumPlaneFeatureToDraft(
+  feature: EvaluatedDatumPlaneFeature,
+  displayUnit: DisplayUnit,
+): DatumPlaneDraft {
+  const base = computeDefaultDatumPlaneDraft(null, null, displayUnit);
+  const def = feature.params.definition;
+  switch (def.kind) {
+    case 'offsetFromPlane': {
+      const mapped = planeRefToChoice(def.basePlane);
+      return {
+        ...base,
+        name: feature.name,
+        mode: 'offsetFromPlane',
+        basePlaneChoice: mapped.choice,
+        baseFaceSourceFeatureId: mapped.sourceFeatureId,
+        baseFace: mapped.face,
+        offset: formatEditableLength(def.offset, displayUnit),
+        flipNormal: def.flipNormal === true,
+      };
+    }
+    case 'throughThreePoints':
+      return {
+        ...base,
+        name: feature.name,
+        mode: 'throughThreePoints',
+        p1x: formatEditableLength(def.p1[0], displayUnit),
+        p1y: formatEditableLength(def.p1[1], displayUnit),
+        p1z: formatEditableLength(def.p1[2], displayUnit),
+        p2x: formatEditableLength(def.p2[0], displayUnit),
+        p2y: formatEditableLength(def.p2[1], displayUnit),
+        p2z: formatEditableLength(def.p2[2], displayUnit),
+        p3x: formatEditableLength(def.p3[0], displayUnit),
+        p3y: formatEditableLength(def.p3[1], displayUnit),
+        p3z: formatEditableLength(def.p3[2], displayUnit),
+      };
+    case 'midPlane': {
+      const mapA = planeRefToChoice(def.planeA);
+      const mapB = planeRefToChoice(def.planeB);
+      return {
+        ...base,
+        name: feature.name,
+        mode: 'midPlane',
+        planeAChoice: mapA.choice,
+        planeAFaceSourceFeatureId: mapA.sourceFeatureId,
+        planeAFace: mapA.face,
+        planeBChoice: mapB.choice,
+        planeBFaceSourceFeatureId: mapB.sourceFeatureId,
+        planeBFace: mapB.face,
+      };
+    }
+    case 'normalToEdgeAtParam':
+      return {
+        ...base,
+        name: feature.name,
+        mode: 'normalToEdgeAtParam',
+        edgeSourceFeatureId: def.sourceFeatureId,
+        edge: def.edge,
+        normalizedParam: formatNum(def.normalizedParam, 4),
+      };
+  }
+}
+
+function datumAxisFeatureToDraft(
+  feature: EvaluatedDatumAxisFeature,
+  displayUnit: DisplayUnit,
+): DatumAxisDraft {
+  const base = computeDefaultDatumAxisDraft(null, null, displayUnit);
+  const def = feature.params.definition;
+  switch (def.kind) {
+    case 'twoPoints':
+      return {
+        ...base,
+        name: feature.name,
+        mode: 'twoPoints',
+        startX: formatEditableLength(def.start[0], displayUnit),
+        startY: formatEditableLength(def.start[1], displayUnit),
+        startZ: formatEditableLength(def.start[2], displayUnit),
+        endX: formatEditableLength(def.end[0], displayUnit),
+        endY: formatEditableLength(def.end[1], displayUnit),
+        endZ: formatEditableLength(def.end[2], displayUnit),
+      };
+    case 'cylinderFaceAxis':
+      return {
+        ...base,
+        name: feature.name,
+        mode: 'cylinderFaceAxis',
+        faceSourceFeatureId: def.sourceFeatureId,
+        face: def.face,
+      };
+    case 'planeIntersection': {
+      const mapA = planeRefToChoice(def.planeA);
+      const mapB = planeRefToChoice(def.planeB);
+      return {
+        ...base,
+        name: feature.name,
+        mode: 'planeIntersection',
+        planeAChoice: mapA.choice,
+        planeAFaceSourceFeatureId: mapA.sourceFeatureId,
+        planeAFace: mapA.face,
+        planeBChoice: mapB.choice,
+        planeBFaceSourceFeatureId: mapB.sourceFeatureId,
+        planeBFace: mapB.face,
+      };
+    }
+  }
+}
+
 export function createConstructDraftFromFeature(
   feature: EvaluatedFeature,
   displayUnit: DisplayUnit = 'mm',
 ): ConstructDraft | null {
   switch (feature.kind) {
-    case 'datumPlane': {
-      const base = computeDefaultDatumPlaneDraft(null, null, displayUnit);
-      const def = feature.params.definition;
-      switch (def.kind) {
-        case 'offsetFromPlane': {
-          const mapped = planeRefToChoice(def.basePlane);
-          return {
-            ...base,
-            name: feature.name,
-            mode: 'offsetFromPlane',
-            basePlaneChoice: mapped.choice,
-            baseFaceSourceFeatureId: mapped.sourceFeatureId,
-            baseFace: mapped.face,
-            offset: formatEditableLength(def.offset, displayUnit),
-            flipNormal: def.flipNormal === true,
-          };
-        }
-        case 'throughThreePoints':
-          return {
-            ...base,
-            name: feature.name,
-            mode: 'throughThreePoints',
-            p1x: formatEditableLength(def.p1[0], displayUnit),
-            p1y: formatEditableLength(def.p1[1], displayUnit),
-            p1z: formatEditableLength(def.p1[2], displayUnit),
-            p2x: formatEditableLength(def.p2[0], displayUnit),
-            p2y: formatEditableLength(def.p2[1], displayUnit),
-            p2z: formatEditableLength(def.p2[2], displayUnit),
-            p3x: formatEditableLength(def.p3[0], displayUnit),
-            p3y: formatEditableLength(def.p3[1], displayUnit),
-            p3z: formatEditableLength(def.p3[2], displayUnit),
-          };
-        case 'midPlane': {
-          const mapA = planeRefToChoice(def.planeA);
-          const mapB = planeRefToChoice(def.planeB);
-          return {
-            ...base,
-            name: feature.name,
-            mode: 'midPlane',
-            planeAChoice: mapA.choice,
-            planeAFaceSourceFeatureId: mapA.sourceFeatureId,
-            planeAFace: mapA.face,
-            planeBChoice: mapB.choice,
-            planeBFaceSourceFeatureId: mapB.sourceFeatureId,
-            planeBFace: mapB.face,
-          };
-        }
-        case 'normalToEdgeAtParam':
-          return {
-            ...base,
-            name: feature.name,
-            mode: 'normalToEdgeAtParam',
-            edgeSourceFeatureId: def.sourceFeatureId,
-            edge: def.edge,
-            normalizedParam: formatNum(def.normalizedParam, 4),
-          };
-      }
-    }
+    case 'datumPlane':
+      return datumPlaneFeatureToDraft(feature, displayUnit);
 
-    case 'datumAxis': {
-      const base = computeDefaultDatumAxisDraft(null, null, displayUnit);
-      const def = feature.params.definition;
-      switch (def.kind) {
-        case 'twoPoints':
-          return {
-            ...base,
-            name: feature.name,
-            mode: 'twoPoints',
-            startX: formatEditableLength(def.start[0], displayUnit),
-            startY: formatEditableLength(def.start[1], displayUnit),
-            startZ: formatEditableLength(def.start[2], displayUnit),
-            endX: formatEditableLength(def.end[0], displayUnit),
-            endY: formatEditableLength(def.end[1], displayUnit),
-            endZ: formatEditableLength(def.end[2], displayUnit),
-          };
-        case 'cylinderFaceAxis':
-          return {
-            ...base,
-            name: feature.name,
-            mode: 'cylinderFaceAxis',
-            faceSourceFeatureId: def.sourceFeatureId,
-            face: def.face,
-          };
-        case 'planeIntersection': {
-          const mapA = planeRefToChoice(def.planeA);
-          const mapB = planeRefToChoice(def.planeB);
-          return {
-            ...base,
-            name: feature.name,
-            mode: 'planeIntersection',
-            planeAChoice: mapA.choice,
-            planeAFaceSourceFeatureId: mapA.sourceFeatureId,
-            planeAFace: mapA.face,
-            planeBChoice: mapB.choice,
-            planeBFaceSourceFeatureId: mapB.sourceFeatureId,
-            planeBFace: mapB.face,
-          };
-        }
-      }
-    }
+    case 'datumAxis':
+      return datumAxisFeatureToDraft(feature, displayUnit);
 
     case 'mirror': {
       const mapped = planeRefToChoice(feature.params.plane);

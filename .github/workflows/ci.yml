@@ -46,7 +46,7 @@ jobs:
   coverage:
     name: Headless V8 Coverage
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

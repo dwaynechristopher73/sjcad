@@ -1263,10 +1263,16 @@ describe('m3-construct-drafts', () => {
         validateConstructDraft({ ...base, spineKind: 'solidEdges', spineEdges: [] }, evaluation),
       ).toEqual({ ok: false, error: 'Pick at least one spine edge in the 3D viewport' });
 
-      // fixedUp & law validation errors
+      // fixedUp, auxSpine, twistAngle & law validation errors
       expect(
         validateConstructDraft({ ...base, mode: 'fixedUp', upX: '0', upY: '0', upZ: '0' }, evaluation),
       ).toEqual({ ok: false, error: 'Up Vector vector must have non-zero length' });
+      expect(
+        validateConstructDraft({ ...base, mode: 'auxiliary', auxSpineSketchFeatureId: 'sk-missing' }, evaluation),
+      ).toEqual({ ok: false, error: 'Selected auxiliary guide sketch is inactive or unavailable' });
+      expect(
+        validateConstructDraft({ ...base, twistAngleDeg: 'not-a-number' }, evaluation),
+      ).toEqual({ ok: false, error: 'Sweep twist angle must be a finite number' });
       expect(
         validateConstructDraft({ ...base, lawKind: 'constant', lawStartFactor: '0' }, evaluation),
       ).toEqual({ ok: false, error: 'Start Scale must be a positive number' });

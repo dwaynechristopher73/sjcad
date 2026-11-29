@@ -1,0 +1,18 @@
+import { defineConfig } from 'vitest/config';
+
+/**
+ * Pure-TS Vitest configuration used exclusively by StrykerJS Phase 2A mutation testing
+ * (`packages/cam/stryker.config.json`). Excludes OCCT-WASM 3-axis/5-axis/dialect BRep tests.
+ */
+export default defineConfig({
+  test: {
+    environment: 'node',
+    include: [
+      'tests/m7-1-ir-and-25d.test.ts',
+      'tests/m7-2-kinematics.test.ts',
+      'tests/m7-3-posts-or08.test.ts',
+      'tests/wave-8-seam-prep.test.ts',
+      'tests/smoke.test.ts',
+    ],
+  },
+});

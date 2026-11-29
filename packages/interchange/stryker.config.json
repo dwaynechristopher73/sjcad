@@ -1,0 +1,43 @@
+{
+  "$schema": "../../node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "coverageAnalysis": "perTest",
+  "reporters": ["json", "clear-text", "progress"],
+  "jsonReporter": {
+    "fileName": "reports/mutation/mutation.json"
+  },
+  "vitest": {
+    "configFile": "vitest.stryker.config.ts",
+    "related": true
+  },
+  "checkers": ["typescript"],
+  "tsconfigFile": "tsconfig.json",
+  "timeoutMS": 15000,
+  "timeoutFactor": 2.5,
+  "mutate": [
+    "src/2d/clicker-die.ts",
+    "src/2d/clipper2-polygon-kernel.ts",
+    "src/2d/dxf-exporter.ts",
+    "src/2d/dxf-importer.ts",
+    "src/2d/export-2d-ir.ts",
+    "src/2d/hpgl-exporter.ts",
+    "src/2d/kerf-library.ts",
+    "src/2d/knife-kinematics.ts",
+    "src/2d/polygon-kernel.ts",
+    "src/2d/sheet-metal-export.ts",
+    "src/2d/svg-exporter.ts",
+    "src/2d/tiled-export.ts",
+    "src/3d/cax-if-postprocessor.ts",
+    "src/3d/mesh-watertight.ts",
+    "src/3d/setup-sheet.ts",
+    "src/3d/shrink-presets.ts",
+    "src/3d/stl-exporter.ts",
+    "src/3d/threemf-exporter.ts",
+    "src/3d/zip-writer.ts"
+  ],
+  "thresholds": {
+    "high": 80,
+    "low": 60,
+    "break": 0
+  }
+}

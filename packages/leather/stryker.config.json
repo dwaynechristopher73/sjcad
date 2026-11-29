@@ -1,0 +1,47 @@
+{
+  "$schema": "../../node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "vitest",
+  "coverageAnalysis": "perTest",
+  "reporters": ["json", "clear-text", "progress"],
+  "jsonReporter": {
+    "fileName": "reports/mutation/mutation.json"
+  },
+  "vitest": {
+    "configFile": "vitest.stryker.config.ts",
+    "related": true
+  },
+  "checkers": ["typescript"],
+  "tsconfigFile": "tsconfig.json",
+  "timeoutMS": 15000,
+  "timeoutFactor": 2.5,
+  "mutate": [
+    "src/hide-library.ts",
+    "src/stitch-line.ts",
+    "src/nesting/geometry-2d.ts",
+    "src/nesting/nester.ts",
+    "src/nesting/nesting-schema.ts",
+    "src/nesting/nfp.ts",
+    "src/patterns/belt-template.ts",
+    "src/patterns/gusset-builder.ts",
+    "src/patterns/laminated-layers.ts",
+    "src/patterns/pattern-schema.ts",
+    "src/patterns/seam-allowance.ts",
+    "src/patterns/skiving-and-hardware.ts",
+    "src/patterns/wallet-template.ts",
+    "src/patterns/watch-strap-template.ts",
+    "src/unroll/analytic-unroll.ts",
+    "src/unroll/developability.ts",
+    "src/unroll/hide-flatten-preset.ts",
+    "src/unroll/ruled-unroll.ts",
+    "src/unroll/sparse-ldl.ts",
+    "src/unroll/squish-back.ts",
+    "src/unroll/squish-solver.ts",
+    "src/unroll/unroll-math.ts",
+    "src/unroll/unroll-schema.ts"
+  ],
+  "thresholds": {
+    "high": 80,
+    "low": 60,
+    "break": 0
+  }
+}
