@@ -2808,6 +2808,15 @@ select:focus-visible {
   color: var(--text-muted);
 }
 
+summary.studio-section-title {
+  cursor: pointer;
+}
+
+.studio-config-table-wrap {
+  max-height: 150px;
+  overflow-y: auto;
+}
+
 .studio-row {
   display: flex;
   align-items: center;

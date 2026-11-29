@@ -22,6 +22,9 @@ import type {
   AssemblyPresetId,
   AssemblyScenePayload,
   AssemblyStepExportPayload,
+  BatchExportArtifactTransfer,
+  BatchExportRequestParams,
+  BatchExportResultPayload,
   CamGenerateRequestParams,
   CamGenerateResultPayload,
   CamGeometrySource,
@@ -35,6 +38,8 @@ import type {
   CamUiStrategyId,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
+  ConfigurationCsvExportPayload,
+  ConfigurationCsvImportRequestParams,
   HlrPackageExportFormat,
   HlrPackageExportPayload,
   HlrPreviewPayload,
@@ -87,6 +92,9 @@ export type {
   AssemblyPresetId,
   AssemblyScenePayload,
   AssemblyStepExportPayload,
+  BatchExportArtifactTransfer,
+  BatchExportRequestParams,
+  BatchExportResultPayload,
   CamGenerateRequestParams,
   CamGenerateResultPayload,
   CamGeometrySource,
@@ -100,6 +108,8 @@ export type {
   CamUiStrategyId,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
+  ConfigurationCsvExportPayload,
+  ConfigurationCsvImportRequestParams,
   HlrPackageExportFormat,
   HlrPackageExportPayload,
   HlrPreviewPayload,
@@ -635,6 +645,28 @@ export class CadWorkerClient {
 
   async clearCamOverlay(): Promise<void> {
     await this.#expect({ id: this.#nextId++, type: 'CLEAR_CAM_OVERLAY' }, 'CAM_OVERLAY_CLEARED');
+  }
+
+  async importConfigurationCsv(params: ConfigurationCsvImportRequestParams): Promise<DocumentEvaluation> {
+    const response = await this.#expect(
+      { id: this.#nextId++, type: 'IMPORT_CONFIGURATION_CSV', params },
+      'EVALUATED',
+    );
+    this.#captureEvaluationExtras(response);
+    return response.evaluation;
+  }
+
+  async exportConfigurationCsv(): Promise<ConfigurationCsvExportPayload> {
+    return (await this.#expect({ id: this.#nextId++, type: 'EXPORT_CONFIGURATION_CSV' }, 'CONFIGURATION_CSV_EXPORTED')).result;
+  }
+
+  async batchExportConfigurations(params: BatchExportRequestParams): Promise<BatchExportResultPayload> {
+    return (
+      await this.#expect(
+        { id: this.#nextId++, type: 'BATCH_EXPORT_CONFIGURATIONS', params },
+        'CONFIGURATIONS_BATCH_EXPORTED',
+      )
+    ).result;
   }
 
   /**
