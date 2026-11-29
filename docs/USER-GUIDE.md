@@ -1,4 +1,4 @@
-# SJ Cad User Guide (`v1.0.0-rc.1`)
+# SJ Cad User Guide (`v1.0.0`)
 
 Welcome to **SJ Cad**, a local-first parametric 3D CAD/CAM workbench designed for daily shop use across **Leathercraft**, **Industrial Machinery**, and **Mechanical Horology**. Everything runs directly in your browser with zero cloud account required.
 
@@ -10,11 +10,9 @@ Welcome to **SJ Cad**, a local-first parametric 3D CAD/CAM workbench designed fo
 After installing dependencies (`npm install`) and building (`npm run build`), start the zero-dependency local server:
 
 ```bash
-node scripts/serve-dist.mjs
-# Optional flags:
-#   --port 4173        (default: 4173)
-#   --host 127.0.0.1   (default: 127.0.0.1 loopback)
-#   --open             (open default browser automatically)
+npm run start
+# Or invoke directly with optional flags:
+#   node scripts/serve-dist.mjs --port 4173 --host 127.0.0.1 --open
 ```
 
 > **Security & Cross-Origin Isolation:** SJ Cad uses `SharedArrayBuffer`, a dedicated Web Worker, and a Service Worker. These browser features require a **Secure Context** (`http://127.0.0.1`, `http://localhost`, or `https://`). If you bind to a LAN IP such as `--host 0.0.0.0`, the server prints a warning — terminate HTTPS with a local reverse proxy, Tailscale HTTPS, or `mkcert` before opening remotely.
@@ -49,6 +47,11 @@ SJ Cad organizes modeling and manufacturing tools across **9 top-level ribbon ta
 ### FeatureManager Tree & Timeline Rollback
 - Use the left **FeatureManager** tree to select, edit, or toggle suppression on individual features.
 - Drag or click the **Timeline Rollback Bar** to inspect earlier history states or insert features mid-tree without losing downstream steps.
+
+### Configurations, Design Tables & 31-Size Batch Export (`OR-05`)
+- **Parametric Configuration Rows:** Open the **Configurations** tab inside the studio drawer to define named rows that override user parameters (for example waist size, buckle width, alloy shrink factor, or watch lug width) with full deterministic undo/redo and `.sjcad.json` persistence (`E-04`).
+- **CSV Design Table Import/Export (`K-08`):** Import or export configuration tables as deterministic RFC 4180 LF-only CSV files so sizing spreadsheets round-trip cleanly with zero manual re-entry.
+- **One-Click Multi-Size Batch Export:** Generate complete product families — such as the **31-size belt range** (US `26–60` + EU `70–130`, with automatic `1016 × 610 mm` laser tiling on oversized sizes `OR-10`, `0.00 mm` kerf clicker-die DXF `OR-02`, and hide nesting `L-04`) — in one off-thread worker pass (`P-13 = 0` leaks, `P-17 = 0` UI freezes). When a **Shop Output Folder** is connected (Chromium FSA), files write sequentially into the folder; otherwise SJ Cad downloads a single byte-deterministic `.zip` archive (`<= 256 MiB`).
 
 ---
 
