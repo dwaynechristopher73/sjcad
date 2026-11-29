@@ -1604,6 +1604,10 @@ function runSparseLevenbergMarquardt(
 
       enforceRadiusFloor(xLocal, p, localRadiusIndices, minRadius);
 
+      if (infNorm(p) <= 1e-12 && gradInf <= 1e-10) {
+        return { iterations, maxResidual: maxRes, gradInf };
+      }
+
       for (let i = 0; i < nc; i++) {
         xTrial[i] = xLocal[i]! + p[i]!;
       }
@@ -1611,6 +1615,7 @@ function runSparseLevenbergMarquardt(
       ws.evaluateResiduals(xTrial, rTrial);
       const phiTrial = 0.5 * dot(rTrial, rTrial);
       if (phiTrial < phi) {
+        const improvement = phi - phiTrial;
         xLocal.set(xTrial);
         r.set(rTrial);
         phi = phiTrial;
@@ -1621,6 +1626,9 @@ function runSparseLevenbergMarquardt(
           ws.evaluateJacobian(xLocal, r);
         }
         accepted = true;
+        if (improvement <= 1e-14 * Math.max(1, phi)) {
+          return { iterations, maxResidual: maxRes, gradInf };
+        }
         break;
       }
 
@@ -1654,7 +1662,7 @@ function solveSparseComponent(
     minRadius,
     maxIterations,
   );
-  if (doglegRes.maxResidual <= solverTol) {
+  if (doglegRes.maxResidual <= solverTol || doglegRes.gradInf <= 1e-12) {
     return doglegRes;
   }
 
