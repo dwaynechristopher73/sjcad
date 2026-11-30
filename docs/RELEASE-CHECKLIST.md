@@ -75,9 +75,9 @@
 
 ## 7. Mandatory Dual Sign-Off & Annotated Release Tagging (Coordinator Stage Close Only)
 
-- [ ] **Layer 3 GitHub Actions CI Green on `chore/wave-11-close` PR & `main`:** `verify`, `coverage`, and `cross-os-determinism` (`46330665712`) green.
-- [ ] **`@jay-verifier` Sign-Off:** `CERTIFIED PASS` recorded in `docs/handoffs/sessions/2026-11-30-wave-11-close.md`.
-- [ ] **`@hamilton-analyst` Sign-Off (`Brief H7`):** `METROLOGY & CONVERSION CERTIFIED PASS` recorded in `docs/handoffs/sessions/2026-11-30-wave-11-close.md`.
+- [ ] **Layer 3 GitHub Actions CI Green on `chore/wave-11-close` PR #106 & `main`:** `verify`, `coverage`, and `cross-os-determinism` (`46330665712`) green.
+- [x] **`@jay-verifier` Sign-Off:** **`CERTIFIED PASS`** recorded in `docs/handoffs/sessions/2026-11-30-wave-11-close.md`.
+- [x] **`@hamilton-analyst` Sign-Off (`Brief H7`):** **`METROLOGY & CONVERSION CERTIFIED PASS`** recorded in `docs/handoffs/sessions/2026-11-30-wave-11-close.md`.
 - [ ] **Create & Push Annotated Release Tag (Strictly After All Gates Above Pass):**
   ```bash
   git checkout main && git pull --ff-only origin main
