@@ -13,6 +13,7 @@ export default defineConfig({
       'tests/golden/lg1-belt-batch-export.test.ts',
       'tests/golden/lg-full-acceptance.test.ts',
       'tests/nesting/l03-nesting-bench.test.ts',
+      'tests/patterns/belt-and-buckle-3d.test.ts',
     ],
   },
 });
