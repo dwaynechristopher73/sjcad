@@ -223,17 +223,139 @@ function computeWorldPinionMeshingAngleRad(
   return alpha + localPinionPhase + (wheelTeeth / pinionTeeth) * (alpha - wheelWorldRzRad);
 }
 
-function rectCCWLoop(xMin: number, xMax: number, yMin: number, yMax: number): PlanarCurve2DSegment[] {
-  const p0: Vec2 = [xMin, yMin];
-  const p1: Vec2 = [xMax, yMin];
-  const p2: Vec2 = [xMax, yMax];
-  const p3: Vec2 = [xMin, yMax];
+/**
+ * Build a sculpted curved horological watchmaker bridge contour (smooth circular corner fillets
+ * + gracefully bowed outer arc hugging the Ø36.60 mm movement perimeter — zero plain rectangles!).
+ */
+function sculptedBridgeCCWLoop(
+  xMin: number,
+  xMax: number,
+  yMin: number,
+  yMax: number,
+  cornerRadiusMm: number,
+  arcBulge?: { readonly side: 'top' | 'bottom' | 'left' | 'right'; readonly bulgeMm: number },
+): PlanarCurve2DSegment[] {
+  const r = Math.max(
+    0.8,
+    Math.min(cornerRadiusMm, (xMax - xMin) * 0.35, (yMax - yMin) * 0.35),
+  );
+  const k = Math.SQRT1_2;
+  const xMid = (xMin + xMax) * 0.5;
+  const yMid = (yMin + yMax) * 0.5;
+  const b = arcBulge?.bulgeMm ?? 0;
+
+  const bottomSeg: PlanarCurve2DSegment =
+    arcBulge?.side === 'bottom' && b > 0.05
+      ? { kind: 'arc', start: [xMin + r, yMin], mid: [xMid, yMin - b], end: [xMax - r, yMin] }
+      : { kind: 'line', start: [xMin + r, yMin], end: [xMax - r, yMin] };
+
+  const rightSeg: PlanarCurve2DSegment =
+    arcBulge?.side === 'right' && b > 0.05
+      ? { kind: 'arc', start: [xMax, yMin + r], mid: [xMax + b, yMid], end: [xMax, yMax - r] }
+      : { kind: 'line', start: [xMax, yMin + r], end: [xMax, yMax - r] };
+
+  const topSeg: PlanarCurve2DSegment =
+    arcBulge?.side === 'top' && b > 0.05
+      ? { kind: 'arc', start: [xMax - r, yMax], mid: [xMid, yMax + b], end: [xMin + r, yMax] }
+      : { kind: 'line', start: [xMax - r, yMax], end: [xMin + r, yMax] };
+
+  const leftSeg: PlanarCurve2DSegment =
+    arcBulge?.side === 'left' && b > 0.05
+      ? { kind: 'arc', start: [xMin, yMax - r], mid: [xMin - b, yMid], end: [xMin, yMin + r] }
+      : { kind: 'line', start: [xMin, yMax - r], end: [xMin, yMin + r] };
+
   return [
-    { kind: 'line', start: p0, end: p1 },
-    { kind: 'line', start: p1, end: p2 },
-    { kind: 'line', start: p2, end: p3 },
-    { kind: 'line', start: p3, end: p0 },
+    bottomSeg,
+    {
+      kind: 'arc',
+      start: [xMax - r, yMin],
+      mid: [xMax - r + r * k, yMin + r - r * k],
+      end: [xMax, yMin + r],
+    },
+    rightSeg,
+    {
+      kind: 'arc',
+      start: [xMax, yMax - r],
+      mid: [xMax - r + r * k, yMax - r + r * k],
+      end: [xMax - r, yMax],
+    },
+    topSeg,
+    {
+      kind: 'arc',
+      start: [xMin + r, yMax],
+      mid: [xMin + r - r * k, yMax - r + r * k],
+      end: [xMin, yMax - r],
+    },
+    leftSeg,
+    {
+      kind: 'arc',
+      start: [xMin, yMin + r],
+      mid: [xMin + r - r * k, yMin + r - r * k],
+      end: [xMin + r, yMin],
+    },
   ];
+}
+
+/**
+ * Build a genuine 3-spoke circular mechanical watch Balance Wheel solid (`outerR`, `rimInnerR`,
+ * `hubR`, `boreR`, `thicknessMm`) with 3 curved sector cutouts (zero rectangular primitives).
+ */
+function buildBalanceWheelSolid(
+  kernel: BRepKernel,
+  outerRadiusMm: number,
+  rimInnerRadiusMm: number,
+  hubRadiusMm: number,
+  boreRadiusMm: number,
+  thicknessMm: number,
+): ShapeId {
+  const outerLoop: PlanarCurve2DSegment[] = [
+    { kind: 'circle', center: [0, 0], radius: outerRadiusMm, ccw: true },
+  ];
+  const holeLoops: PlanarCurve2DSegment[][] = [
+    [{ kind: 'circle', center: [0, 0], radius: boreRadiusMm, ccw: false }],
+  ];
+
+  // 3 CW sector windows between 3 radial spokes
+  const spokeCount = 3;
+  const spokeHalfAngleHub = Math.asin(Math.min(0.45, 0.14 / hubRadiusMm));
+  const spokeHalfAngleRim = Math.asin(Math.min(0.45, 0.14 / rimInnerRadiusMm));
+  const sectorStep = (2 * Math.PI) / spokeCount;
+
+  for (let i = 0; i < spokeCount; i += 1) {
+    const baseA = i * sectorStep;
+    const aStartHub = baseA + spokeHalfAngleHub;
+    const aEndHub = baseA + sectorStep - spokeHalfAngleHub;
+    const aStartRim = baseA + spokeHalfAngleRim;
+    const aEndRim = baseA + sectorStep - spokeHalfAngleRim;
+    const aMid = baseA + sectorStep * 0.5;
+
+    const pRimEnd: Vec2 = [rimInnerRadiusMm * Math.cos(aEndRim), rimInnerRadiusMm * Math.sin(aEndRim)];
+    const pRimMid: Vec2 = [rimInnerRadiusMm * Math.cos(aMid), rimInnerRadiusMm * Math.sin(aMid)];
+    const pRimStart: Vec2 = [rimInnerRadiusMm * Math.cos(aStartRim), rimInnerRadiusMm * Math.sin(aStartRim)];
+    const pHubStart: Vec2 = [hubRadiusMm * Math.cos(aStartHub), hubRadiusMm * Math.sin(aStartHub)];
+    const pHubMid: Vec2 = [hubRadiusMm * Math.cos(aMid), hubRadiusMm * Math.sin(aMid)];
+    const pHubEnd: Vec2 = [hubRadiusMm * Math.cos(aEndHub), hubRadiusMm * Math.sin(aEndHub)];
+
+    // CW hole loop: outer arc CW (end -> mid -> start), spoke inward, inner arc CCW (start -> mid -> end), spoke outward
+    holeLoops.push([
+      { kind: 'arc', start: pRimEnd, mid: pRimMid, end: pRimStart },
+      { kind: 'line', start: pRimStart, end: pHubStart },
+      { kind: 'arc', start: pHubStart, mid: pHubMid, end: pHubEnd },
+      { kind: 'line', start: pHubEnd, end: pRimEnd },
+    ]);
+  }
+
+  const face = kernel.createPlanarFaceFromCurveLoops(
+    { origin: [0, 0, 0], xAxis: [1, 0, 0], yAxis: [0, 1, 0], normal: [0, 0, 1] },
+    outerLoop,
+    holeLoops,
+    1e-4,
+  );
+  try {
+    return kernel.extrudeShape(face, [0, 0, thicknessMm]);
+  } finally {
+    kernel.releaseShape(face);
+  }
 }
 
 /**
@@ -1010,7 +1132,7 @@ export function buildHg3MovementAssembly(
     const barrelBridge = buildWatchPlateOrBridge(kernel, {
       kind: 'bridge',
       thicknessMm: HG3_ENVELOPE_SPECS.bridgeThicknessMm,
-      outerLoop: rectCCWLoop(-13.5, 1.8, -3.2, 7.6),
+      outerLoop: sculptedBridgeCCWLoop(-13.5, 1.8, -3.2, 7.6, 1.2, { side: 'top', bulgeMm: 1.8 }),
       jewelHoles: [
         { id: 'barrel-upper-bearing', centerXY: barrelXY, boreDiameterMm: 1.8 },
         { id: 'center-upper-jewel', centerXY: centerXY, boreDiameterMm: 1.22 },
@@ -1033,7 +1155,7 @@ export function buildHg3MovementAssembly(
     const trainBridge = buildWatchPlateOrBridge(kernel, {
       kind: 'bridge',
       thicknessMm: HG3_ENVELOPE_SPECS.bridgeThicknessMm,
-      outerLoop: rectCCWLoop(2.4, 13.6, -3.1, 6.8),
+      outerLoop: sculptedBridgeCCWLoop(2.4, 13.6, -3.1, 6.8, 1.2, { side: 'right', bulgeMm: 1.6 }),
       jewelHoles: [
         { id: 'third-upper-jewel', centerXY: thirdXY, boreDiameterMm: 1.02 },
         { id: 'fourth-upper-jewel', centerXY: fourthXY, boreDiameterMm: 1.02 },
@@ -1057,7 +1179,7 @@ export function buildHg3MovementAssembly(
     const balanceCock = buildWatchPlateOrBridge(kernel, {
       kind: 'cock',
       thicknessMm: HG3_ENVELOPE_SPECS.bridgeThicknessMm,
-      outerLoop: rectCCWLoop(-5.5, 8.8, -13.5, -3.6),
+      outerLoop: sculptedBridgeCCWLoop(-5.5, 8.8, -13.5, -3.6, 1.2, { side: 'bottom', bulgeMm: 1.5 }),
       jewelHoles: [
         { id: 'pallet-upper-jewel', centerXY: palletXY, boreDiameterMm: 0.82 },
         { id: 'balance-upper-jewel', centerXY: balanceXY, boreDiameterMm: 1.12 },
@@ -1075,6 +1197,23 @@ export function buildHg3MovementAssembly(
       balanceCock.shapeId,
       balanceCock.isValid,
       balanceCock.maxToleranceMm,
+    );
+
+    // 7b. Sculpted 3-spoke circular Balance Wheel sized strictly inside pallet-arbor clearance (Z = 3.12..3.36 mm)
+    const balanceOuterR = Math.min(2.25, Math.max(1.4, dPb - 0.45));
+    const balanceWheelId = buildBalanceWheelSolid(
+      kernel,
+      balanceOuterR,
+      balanceOuterR - 0.42,
+      0.42,
+      0.16,
+      0.24,
+    );
+    trackShape(
+      'hg3-balance-wheel',
+      balanceWheelId,
+      kernel.isValidShape(balanceWheelId),
+      kernel.getShapeMaxTolerances(balanceWheelId).maxToleranceMm,
     );
 
     // 8. Compose hierarchical @sjcad/assembly document
@@ -1116,6 +1255,7 @@ export function buildHg3MovementAssembly(
       'hg3-escape-wheel-15t': { id: 'hg3-escape-wheel-15t', name: 'Swiss Lever Escape Wheel 15T', partNumber: 'HG3-ESC-015', material: matSteel },
       'hg3-pallet-fork': { id: 'hg3-pallet-fork', name: 'Swiss Lever Pallet Fork', partNumber: 'HG3-ESC-PFK', material: matSteel },
       'hg3-double-roller': { id: 'hg3-double-roller', name: 'Balance Double Roller', partNumber: 'HG3-ESC-RLR', material: matSteel },
+      'hg3-balance-wheel': { id: 'hg3-balance-wheel', name: '3-Spoke Oscillating Balance Wheel', partNumber: 'HG3-BAL-WHL', material: matBrass },
       'hg3-banking-pin-l': { id: 'hg3-banking-pin-l', name: 'Banking Pin Left', partNumber: 'HG3-ESC-BPL', material: matSteel },
       'hg3-banking-pin-r': { id: 'hg3-banking-pin-r', name: 'Banking Pin Right', partNumber: 'HG3-ESC-BPR', material: matSteel },
       'hg3-arbor-barrel': { id: 'hg3-arbor-barrel', name: 'Barrel Arbor', partNumber: 'HG3-ARB-000', material: matSteel },
@@ -1222,6 +1362,7 @@ export function buildHg3MovementAssembly(
       { id: 'escape-wheel-15t', name: 'Escape Wheel 15T', targetKind: 'part', targetId: 'hg3-escape-wheel-15t', transform: pose(escapeXY[0], escapeXY[1], 2.15), grounded: false, suppressed: false, visible: true },
       { id: 'pallet-fork', name: 'Pallet Fork', targetKind: 'part', targetId: 'hg3-pallet-fork', transform: pose(palletXY[0], palletXY[1], 2.15, escDirRad), grounded: false, suppressed: false, visible: true },
       { id: 'double-roller', name: 'Balance Double Roller', targetKind: 'part', targetId: 'hg3-double-roller', transform: pose(balanceXY[0], balanceXY[1], 2.15, escDirRad), grounded: false, suppressed: false, visible: true },
+      { id: 'balance-wheel', name: '3-Spoke Balance Wheel', targetKind: 'part', targetId: 'hg3-balance-wheel', transform: pose(balanceXY[0], balanceXY[1], 3.12, escDirRad), grounded: false, suppressed: false, visible: true },
       { id: 'banking-pin-left', name: 'Banking Pin Left', targetKind: 'part', targetId: 'hg3-banking-pin-l', transform: pose(bankLWorld[0], bankLWorld[1], 2.15), grounded: false, suppressed: false, visible: true },
       { id: 'banking-pin-right', name: 'Banking Pin Right', targetKind: 'part', targetId: 'hg3-banking-pin-r', transform: pose(bankRWorld[0], bankRWorld[1], 2.15), grounded: false, suppressed: false, visible: true },
       // 12 hole jewels (6 lower in mainplate + 6 upper in bridges)
