@@ -134,7 +134,7 @@ describe('Drag-Knife & Tangential-Knife Kinematics (C-10, R4 §4.2.2–§4.2.3)'
     );
     expect(worstMeasured).toBeLessThanOrEqual(0.015);
     expect(worstMeasured).toBeLessThanOrEqual(0.05);
-  }, '__stryker__' in globalThis ? 15_000 : 10_000);
+  }, '__stryker__' in globalThis ? 60_000 : 10_000);
 
   it('verifies exact Pythagorean circular arc compensation, swivel constant-radius invariant, and DRAG_KNIFE_TIGHT_RADIUS diagnostic', () => {
     const rB = 1.5;

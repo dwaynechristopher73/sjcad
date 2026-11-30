@@ -434,9 +434,10 @@ describe('Wave 11 Pillar 2B Anti-Gaming Benchmark Ingestion (ADR 021)', () => {
       expect(outcome.ingested).toBe(true);
       const q01 = resultsById.get('Q-01');
       expect(q01).toBeDefined();
-      expect(q01?.value).toBe(61.49);
+      expect(q01?.value).toBe(60.28);
       expect(q01?.pass).toBe(true);
       expect(q01?.notes).toContain('@sjcad/kernel=60.28%');
+      expect(q01?.notes).toContain('combined=61.49%');
       expect(q01?.notes).toContain('@sjcad/horology=75.41%');
     });
 

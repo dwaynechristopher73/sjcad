@@ -1250,21 +1250,21 @@ export function maybeIngestMutationMetric(resultsById, options = {}) {
 
     const pass =
       candidate.summary.allThresholdsPassed === true &&
-      evaluateAgainstTarget(spec.comparator, validation.combinedScore, spec.target);
+      evaluateAgainstTarget(spec.comparator, validation.kernelScore, spec.target);
     const staleTag = validation.staleOverrideUsed ? ' [stale-override]' : '';
     resultsById.set('Q-01', {
       id: 'Q-01',
-      value: validation.combinedScore,
+      value: validation.kernelScore,
       pass,
       unit: spec.unit,
-      notes: `combined=${validation.combinedScore.toFixed(2)}%, kernel=${validation.kernelScore.toFixed(2)}% (${validation.kernelTotalMutants} mutants); pkgs: ${validation.perPackageSummary}; commit=${validation.commit}; runtimeErrors=0${staleTag}`,
+      notes: `kernel=${validation.kernelScore.toFixed(2)}% (${validation.kernelTotalMutants} mutants), combined=${validation.combinedScore.toFixed(2)}%; pkgs: ${validation.perPackageSummary}; commit=${validation.commit}; runtimeErrors=0${staleTag}`,
     });
 
     return {
       ingested: true,
       source: candidate.source,
       pass,
-      value: validation.combinedScore,
+      value: validation.kernelScore,
     };
   }
 
