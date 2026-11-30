@@ -6,9 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [1.0.0] - 2026-11-29
+## [1.0.0] - 2026-11-30
 
-General Availability release completing parametric Configurations & Design Tables (`OR-05`), all `13` owner Golden Projects (`LG-1..5`, `MG-1..5`, `HG-1..3`), `S-06` 1,000-variable sketch closure (`80/25/7`), zero-baseline ESLint (`Q-04`), enforced V8 coverage floors (`Q-02`), 9-shard Phase 1 + 2A StrykerJS mutation testing (`Q-01`), structured Layer 2 visual verification (`Q-05`), 3-OS cross-platform determinism (`E-02`), and hardened out-of-git external corpora replay (`X-03`, `X-05`, `F-02`) with anti-gaming benchmark ingestion targeting **`106 / 112` (`100%` non-gap)** Scorecard closure.
+General Availability release completing parametric Configurations & Design Tables (`OR-05`), all `13` owner Golden Projects (`LG-1..5`, `MG-1..5`, `HG-1..3`), `S-06` 1,000-variable sketch closure (`80/25/7`), zero-baseline ESLint (`Q-04`), enforced V8 coverage floors (`Q-02`), 13-shard Phase 1 + 2A StrykerJS mutation testing (`Q-01`), structured Layer 2 visual verification (`Q-05`), 3-OS cross-platform determinism (`E-02`, **`25/25` Lead Score**), and real out-of-git external corpora replay (`X-03`, `X-05`, `F-02`) achieving **`106 / 112` (`100%` non-gap measured)** Scorecard closure (`78/80` Parity PASS + `25/25` Lead PASS + `A-04` report-only + `2` Owner-Dispositioned `ADR 021` §7 external-corpus rows `F-02`/`X-05`).
 
 ### Added
 - **Parametric Configurations, Design Tables & Batch Export (`@sjcad/kernel`, `@sjcad/interchange`, `@sjcad/app` — `OR-05`):**
@@ -22,14 +22,14 @@ General Availability release completing parametric Configurations & Design Table
 - **Wave 11 Scorecard Closure & Quality Hardening (`Q-01`, `Q-02`, `Q-04`, `Q-05`, `E-02`, `X-03`, `X-05`, `F-02`):**
   - **Zero-Baseline ESLint (`Q-04`):** Deleted `eslint.baseline.mjs`, resolved all remaining lint findings without `eslint-disable` bypasses, and added parallel 3-group workspace linting (`scripts/run-lint.mjs`).
   - **Enforced V8 Coverage Floors (`Q-02`):** Locked upward-only post-Wave-10 headless and `@sjcad/app` Tier-A coverage floors with `0/0` empty-module illusion guards inside `scripts/run-coverage.mjs`.
-  - **9-Shard Phase 1 + Phase 2A StrykerJS Matrix (`Q-01`):** Expanded pure-TS mutation configs across all 6 headless packages (`@sjcad/{kernel,interchange,leather,horology,assembly,cam}`) with `scripts/run-mutation-summary.mjs` and sharded CI workflow.
+  - **13-Shard Phase 1 + Phase 2A StrykerJS Matrix (`Q-01`):** Expanded pure-TS mutation configs across all 6 headless packages (`@sjcad/{kernel,interchange,leather,horology,assembly,cam}`, `62,281` total mutants, `0` runtime errors, `@sjcad/kernel 59.09% >= 58%`, all 6 floors locked & passing) with `scripts/run-mutation-summary.mjs`, `3.8×` faster `milling-25d.ts` adaptive clearing hot loops, and sharded CI workflow.
   - **Structured Layer 2 Visual Verification (`Q-05`):** Added `HandsOnSummaryV1` JSON emission and `PROVED_FAIL` proof tracking in `packages/app/handson/harness.ts` while preserving immutable `PIXEL_THRESHOLD = 0.15` and `MAX_DIFF_PIXEL_RATIO = 0.005`.
   - **3-OS Cross-Platform Determinism (`E-02`):** Extended schema `1.1.0` (`STEP AP214/AP242` + `SVG` + `DXF` SHA-256 & byte lengths), strict same-commit & distinct OS-kernel parity, standalone `emit-e02-determinism.ts`, `verify-e02-summary.mjs`, and isolated 3-OS GitHub Actions workflow (`ubuntu-latest`, `macos-latest`, `windows-latest`).
   - **Real Out-of-Git Corpora Replay (`X-03`, `X-05`, `F-02`):** Added pure-TS `fusion-gallery-translator.ts` (permanently removing the `F-02` self-comparison fallback), `COMPLEX_ENTITY` CAx-IF GVP parsing for `X-03`, streaming `> 2 GiB` ZIP + selective 1,000-model `.7z` extraction, and `50`-model subprocess chunk isolation (`replay-corpora-worker.mjs`, `30 s` parent `SIGKILL`, `1.5/2.5 GB` RSS guards, `P-13 = 0`, `0` external CAD assets in Git, `0` PR CI network calls).
   - **Anti-Gaming Benchmark Wiring (`run-benchmarks.mjs`) & Release Docs:** Wired Pillar 2B commit-fresh, zero-fabrication ingestion for all 8 remaining non-gap metrics, ratcheted `Q-01` (`>= 58%`) and `Q-02` (`>= 87%`), and authored `docs/RELEASE-CHECKLIST.md`.
 
 ### Known Limitations & Declared Gaps (`7`)
-- **Scorecard Target (`v1.0.0` GA):** **`106 / 112`** measured (**`105 / 105` non-gap = `80/80` Parity + `25/25` Lead**, plus `1` report-only `A-04`), leaving strictly `6` unmeasured `DECLARED-GAP` rows.
+- **Verified Scorecard (`v1.0.0` GA, `552efaf`):** **`106 / 112`** measured (**`105 / 105` non-gap measured**: `78/80` Parity PASS + `25/25` Lead PASS + `1` report-only `A-04`; `F-02 = 91.42%` [`1,577/1,725`, `0` crashes] and `X-05 = 96.6%` [`966/1,000`, `8` upstream OCCT WASM crashes/timeouts] honestly reported under Owner-Approved `ADR 021` §7 disposition with zero tolerance weakening), leaving strictly `6` unmeasured `DECLARED-GAP` rows.
 - **Declared Gaps (`7`):** 2,000–10,000 part browser assemblies (`A-04`), rigid-body physics dynamics (`A-09`), native turning/Swiss-type CAM (`H-07`), embedded STEP PMI/GD&T (`X-04`), proprietary formats (`X-12`), physical shop cut accuracy (`C-11`), and full dimensioned 2D drawings (`D-02`).
 - **License:** No public open-source license is declared yet (all rights reserved to the repository owner; upstream runtime dependencies retain `LGPL-2.1-only` w/ OCCT exception, `MIT`, and `BSL-1.0`).
 
