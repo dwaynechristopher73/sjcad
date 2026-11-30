@@ -1,9 +1,12 @@
 import type { Vec3 } from '../port/brep-kernel.js';
 import type {
+  BRepProfileSegment,
   SketchProfileLoop,
   SketchProfileRegion,
-  SketchProfileSegment,
 } from '../sketch/profile-extractor.js';
+
+type FusionLoop = SketchProfileLoop<BRepProfileSegment>;
+type FusionRegion = SketchProfileRegion<BRepProfileSegment>;
 import type { SketchPlaneFrame, Vec2 } from '../sketch/sketch-schema.js';
 
 /**
@@ -85,6 +88,11 @@ export interface FusionExtrudeProfileRef {
   readonly profile: string;
 }
 
+export interface FusionBodyMeta {
+  readonly index?: number | undefined;
+  readonly name?: string | undefined;
+}
+
 export interface FusionEntity {
   readonly type: string;
   readonly name?: string | undefined;
@@ -96,6 +104,8 @@ export interface FusionEntity {
   readonly extent_two?: FusionExtentDefinition | undefined;
   readonly start_extent?: FusionStartExtentDefinition | undefined;
   readonly symmetric_measurement?: string | undefined;
+  readonly extrude_bodies?: readonly string[] | undefined;
+  readonly bodies?: Readonly<Record<string, FusionBodyMeta>> | undefined;
 }
 
 export interface FusionSequenceItem {
@@ -123,7 +133,7 @@ export interface TranslatedFusionProfile {
   readonly sketchId: string;
   readonly profileId: string;
   readonly frame: SketchPlaneFrame;
-  readonly region: SketchProfileRegion;
+  readonly region: FusionRegion;
 }
 
 export interface TranslatedFusionExtrudeOp {
@@ -141,6 +151,10 @@ export interface TranslatedFusionExtrudeOp {
   readonly taperOneRad: number;
   readonly taperTwoRad: number;
   readonly startOffsetMm: number;
+  /** Exact Fusion body UUIDs participating in / affected by this ExtrudeFeature (`entity.extrude_bodies`). */
+  readonly affectedBodyIds: readonly string[];
+  /** Surviving body UUIDs declared on this ExtrudeFeature (`entity.bodies`, sorted by `index`). */
+  readonly resultBodyIds: readonly string[];
 }
 
 export interface FusionTranslationOptions {
@@ -177,8 +191,12 @@ const TWO_PI = 2 * Math.PI;
 const DEFAULT_UNIT_SCALE_TO_MM = 10;
 const DEFAULT_CURVE_CHORD_TOL_MM = 5e-4;
 const LOOP_CONNECT_TOL_MM = 1e-2;
+const EXTENDED_CONNECT_TOL_MM = 5e-2;
+const MAX_BRIDGE_PERIMETER_RATIO = 0.005;
+const SLIT_BRIDGE_TOL_MM = 1e-4;
 const ZERO_LENGTH_TOL_MM = 1e-7;
 const MAX_NURBS_SUBDIV_DEPTH = 8;
+const MAX_OCCT_BSPLINE_DEGREE = 25;
 
 /** Type guard identifying real Autodesk Fusion 360 Gallery `{ sequence, entities }` JSON. */
 export function isFusionGalleryDesignJson(value: unknown): value is FusionGalleryDesignJson {
@@ -327,32 +345,42 @@ function resolveSketchFrame(
   };
 }
 
-function collectProfileSamplePoints(profile: FusionSketchProfile): Vec3[] {
+function collectSketchSamplePointsAndNormals(
+  sketchProfiles: Readonly<Record<string, FusionSketchProfile>> | null,
+  fallbackProfile: FusionSketchProfile,
+): { readonly pts: readonly Vec3[]; readonly normals: readonly Vec3[] } {
   const pts: Vec3[] = [];
-  for (const loop of profile.loops ?? []) {
-    for (const curve of loop.profile_curves ?? []) {
-      if (isFiniteVec3(curve.start_point)) pts.push(toVec3(curve.start_point));
-      if (isFiniteVec3(curve.end_point)) pts.push(toVec3(curve.end_point));
-      if (isFiniteVec3(curve.center_point)) pts.push(toVec3(curve.center_point));
-      if (Array.isArray(curve.control_points)) {
-        for (const cp of curve.control_points) {
-          if (isFiniteVec3(cp)) pts.push(toVec3(cp));
+  const normals: Vec3[] = [];
+  const profiles: readonly FusionSketchProfile[] =
+    sketchProfiles !== null ? Object.values(sketchProfiles) : [fallbackProfile];
+  for (const profile of profiles) {
+    for (const loop of profile.loops ?? []) {
+      for (const curve of loop.profile_curves ?? []) {
+        if (isFiniteVec3(curve.start_point)) pts.push(toVec3(curve.start_point));
+        if (isFiniteVec3(curve.end_point)) pts.push(toVec3(curve.end_point));
+        if (isFiniteVec3(curve.center_point)) pts.push(toVec3(curve.center_point));
+        if (isFiniteVec3(curve.normal)) normals.push(toVec3(curve.normal));
+        if (Array.isArray(curve.control_points)) {
+          for (const cp of curve.control_points) {
+            if (isFiniteVec3(cp)) pts.push(toVec3(cp));
+          }
         }
       }
     }
   }
-  return pts;
+  return { pts, normals };
 }
 
 function detectCoordinateMode(
-  profile: FusionSketchProfile,
+  sketchProfiles: Readonly<Record<string, FusionSketchProfile>> | null,
+  fallbackProfile: FusionSketchProfile,
   resolved: ResolvedSketchFrame,
   preference: 'auto' | 'local' | 'world',
 ): 'local' | 'world' {
   if (preference === 'local' || preference === 'world') {
     return preference;
   }
-  const pts = collectProfileSamplePoints(profile);
+  const { pts, normals } = collectSketchSamplePointsAndNormals(sketchProfiles, fallbackProfile);
   if (pts.length === 0) {
     return 'local';
   }
@@ -364,11 +392,25 @@ function detectCoordinateMode(
     const planeDist = Math.abs(dot3(sub3(pt, resolved.rawOrigin), resolved.frame.normal));
     if (planeDist > maxPlaneDist) maxPlaneDist = planeDist;
   }
-  if (maxAbsZ <= 1e-5) {
-    return 'local';
-  }
-  if (maxPlaneDist <= 1e-4) {
+  if (maxAbsZ > 1e-5 && maxPlaneDist <= 1e-4) {
     return 'world';
+  }
+  if (maxAbsZ <= 1e-5) {
+    // Disambiguate sketches whose plane intersects z=0 with non-Z normal using curve normals across the sketch
+    if (maxPlaneDist <= 1e-4 && Math.abs(resolved.frame.normal[2]) < 0.99 && normals.length > 0) {
+      let localAlign = 0;
+      let worldAlign = 0;
+      for (const nv of normals) {
+        const u = normalize3(nv);
+        if (u === null) continue;
+        localAlign += Math.abs(u[2]);
+        worldAlign += Math.abs(dot3(u, resolved.frame.normal));
+      }
+      if (worldAlign > localAlign + 0.1 * normals.length) {
+        return 'world';
+      }
+    }
+    return 'local';
   }
   return 'local';
 }
@@ -501,22 +543,62 @@ function pointToSegmentDistance(pt: Vec2, a: Vec2, b: Vec2): number {
   return Math.hypot(pt[0] - (a[0] + t * dx), pt[1] - (a[1] + t * dy));
 }
 
-function discretizeEllipseCurve(
+function expandKnotsFromUnique(
+  uniqueKnots: readonly number[],
+  multiplicities: readonly number[],
+): number[] {
+  const flat: number[] = [];
+  for (let i = 0; i < uniqueKnots.length; i += 1) {
+    const k = uniqueKnots[i]!;
+    const m = multiplicities[i]!;
+    for (let j = 0; j < m; j += 1) {
+      flat.push(k);
+    }
+  }
+  return flat;
+}
+
+function collapseKnotsToUnique(flatKnots: readonly number[]): {
+  readonly uniqueKnots: number[];
+  readonly multiplicities: number[];
+} {
+  const uniqueKnots: number[] = [];
+  const multiplicities: number[] = [];
+  for (const kv of flatKnots) {
+    if (
+      uniqueKnots.length === 0 ||
+      kv > uniqueKnots[uniqueKnots.length - 1]! + 1e-12
+    ) {
+      uniqueKnots.push(kv);
+      multiplicities.push(1);
+    } else {
+      multiplicities[multiplicities.length - 1] = multiplicities[multiplicities.length - 1]! + 1;
+    }
+  }
+  return { uniqueKnots, multiplicities };
+}
+
+function translateEllipseCurve(
   curve: FusionProfileCurve,
   resolved: ResolvedSketchFrame,
   coordMode: 'local' | 'world',
   unitScaleToMm: number,
-  chordTolMm: number,
+  isOuter: boolean,
   sourceEntityId: string,
-): { readonly segments: readonly SketchProfileSegment[]; readonly error?: string } {
+): { readonly segments: readonly BRepProfileSegment[]; readonly error?: string } {
   if (!isFiniteVec3(curve.center_point)) {
     return { segments: [], error: `Ellipse3D "${sourceEntityId}" missing center_point` };
   }
   const rawMajorR = curve.major_radius ?? curve.major_axis_radius ?? 0;
   const rawMinorR = curve.minor_radius ?? curve.minor_axis_radius ?? 0;
-  const majorR = rawMajorR * unitScaleToMm;
-  const minorR = rawMinorR * unitScaleToMm;
-  if (!Number.isFinite(majorR) || !Number.isFinite(minorR) || majorR <= ZERO_LENGTH_TOL_MM || minorR <= ZERO_LENGTH_TOL_MM) {
+  let majorR = rawMajorR * unitScaleToMm;
+  let minorR = rawMinorR * unitScaleToMm;
+  if (
+    !Number.isFinite(majorR) ||
+    !Number.isFinite(minorR) ||
+    majorR <= ZERO_LENGTH_TOL_MM ||
+    minorR <= ZERO_LENGTH_TOL_MM
+  ) {
     return { segments: [], error: `Ellipse3D "${sourceEntityId}" has non-positive radii` };
   }
 
@@ -528,20 +610,30 @@ function discretizeEllipseCurve(
   if (majorLen <= 1e-12) {
     return { segments: [], error: `Ellipse3D "${sourceEntityId}" has degenerate major_axis` };
   }
-  const ux = majorRaw[0] / majorLen;
-  const uy = majorRaw[1] / majorLen;
+  let ux = majorRaw[0] / majorLen;
+  let uy = majorRaw[1] / majorLen;
   const normalSign = getNormalDotZ(curve.normal, resolved, coordMode) >= 0 ? 1 : -1;
-  const vx = -uy * normalSign;
-  const vy = ux * normalSign;
+  let ccw = normalSign >= 0;
 
-  const evalEllipse = (theta: number): Vec2 =>
-    cleanVec2(
-      center[0] + majorR * Math.cos(theta) * ux + minorR * Math.sin(theta) * vx,
-      center[1] + majorR * Math.cos(theta) * uy + minorR * Math.sin(theta) * vy,
-    );
+  const makeEval = (
+    uDir: Vec2,
+    isCcw: boolean,
+    a: number,
+    b: number,
+  ): ((theta: number) => Vec2) => {
+    const vx = isCcw ? -uDir[1] : uDir[1];
+    const vy = isCcw ? uDir[0] : -uDir[0];
+    return (theta: number): Vec2 =>
+      cleanVec2(
+        center[0] + a * Math.cos(theta) * uDir[0] + b * Math.sin(theta) * vx,
+        center[1] + a * Math.cos(theta) * uDir[1] + b * Math.sin(theta) * vy,
+      );
+  };
 
   let startAngle = 0;
   let endAngle = TWO_PI;
+  let isFull = true;
+
   if (
     typeof curve.start_angle === 'number' &&
     typeof curve.end_angle === 'number' &&
@@ -551,61 +643,282 @@ function discretizeEllipseCurve(
   ) {
     startAngle = curve.start_angle;
     endAngle = curve.end_angle;
+    isFull = Math.abs(endAngle - startAngle) >= TWO_PI - 1e-6;
   } else if (isFiniteVec3(curve.start_point) && isFiniteVec3(curve.end_point)) {
     const sp = projectPointTo2dMm(toVec3(curve.start_point), resolved, coordMode, unitScaleToMm);
     const ep = projectPointTo2dMm(toVec3(curve.end_point), resolved, coordMode, unitScaleToMm);
     if (dist2(sp, ep) > ZERO_LENGTH_TOL_MM) {
+      const vx = ccw ? -uy : uy;
+      const vy = ccw ? ux : -ux;
       const toParam = (p: Vec2): number => {
         const rx = p[0] - center[0];
         const ry = p[1] - center[1];
-        const lx = (rx * ux + ry * uy) / majorR;
-        const ly = (rx * vx + ry * vy) / minorR;
-        return Math.atan2(ly, lx);
+        return Math.atan2((rx * vx + ry * vy) / minorR, (rx * ux + ry * uy) / majorR);
       };
       startAngle = toParam(sp);
       endAngle = toParam(ep);
       if (endAngle <= startAngle) {
         endAngle += TWO_PI;
       }
+      isFull = Math.abs(endAngle - startAngle) >= TWO_PI - 1e-6;
     }
   }
 
-  const sweep = endAngle - startAngle;
-  const maxR = Math.max(majorR, minorR);
-  const ratio = Math.max(0, Math.min(1, 1 - chordTolMm / maxR));
-  const maxStepAngle = ratio < 1 ? 2 * Math.acos(ratio) : 0.1;
-  const rawSteps = Math.ceil(Math.abs(sweep) / Math.max(1e-4, maxStepAngle));
-  const steps = Math.max(16, Math.min(2048, rawSteps));
+  // Canonicalize sweep to strictly positive (endAngle > startAngle) by flipping ccw if negative
+  if (endAngle < startAngle) {
+    const absSweep = startAngle - endAngle;
+    ccw = !ccw;
+    startAngle = mod2Pi(-startAngle);
+    endAngle = startAngle + absSweep;
+  }
 
-  const segments: SketchProfileSegment[] = [];
-  let prev = evalEllipse(startAngle);
-  for (let i = 1; i <= steps; i += 1) {
-    const t = i === steps ? endAngle : startAngle + (sweep * i) / steps;
-    const next = i === steps && Math.abs(Math.abs(sweep) - TWO_PI) <= 1e-9
-      ? evalEllipse(startAngle)
-      : evalEllipse(t);
-    if (dist2(prev, next) > ZERO_LENGTH_TOL_MM) {
-      segments.push({
-        kind: 'line',
-        sourceEntityId: `${sourceEntityId}_e${i}`,
-        start: prev,
-        end: next,
-      });
-      prev = next;
+  // Enforce majorR >= minorR in canonical frame (exact 90° axis swap, identical curve)
+  if (minorR > majorR) {
+    const tmp = majorR;
+    majorR = minorR;
+    minorR = tmp;
+    const prevUx = ux;
+    ux = ccw ? -uy : uy;
+    uy = ccw ? prevUx : -prevUx;
+    startAngle -= 0.5 * Math.PI;
+    endAngle -= 0.5 * Math.PI;
+  }
+
+  if (isFull) {
+    ccw = isOuter;
+    startAngle = 0;
+    endAngle = TWO_PI;
+  } else {
+    const sweep = endAngle - startAngle;
+    startAngle = mod2Pi(startAngle);
+    endAngle = startAngle + sweep;
+  }
+
+  const evalEllipse = makeEval([ux, uy], ccw, majorR, minorR);
+  let start = evalEllipse(startAngle);
+  let end = isFull ? start : evalEllipse(endAngle);
+
+  // If explicit start_point/end_point exist on a partial elliptical arc, check reversed orientation
+  if (!isFull && isFiniteVec3(curve.start_point) && isFiniteVec3(curve.end_point)) {
+    const sp = projectPointTo2dMm(toVec3(curve.start_point), resolved, coordMode, unitScaleToMm);
+    const ep = projectPointTo2dMm(toVec3(curve.end_point), resolved, coordMode, unitScaleToMm);
+    const directErr = dist2(start, sp) + dist2(end, ep);
+    const revErr = dist2(start, ep) + dist2(end, sp);
+    if (revErr + 1e-4 < directErr && revErr <= 2 * EXTENDED_CONNECT_TOL_MM) {
+      const sweep = endAngle - startAngle;
+      ccw = !ccw;
+      startAngle = mod2Pi(-endAngle);
+      endAngle = startAngle + sweep;
+      const evalRev = makeEval([ux, uy], ccw, majorR, minorR);
+      start = evalRev(startAngle);
+      end = evalRev(endAngle);
     }
   }
 
-  return { segments };
+  return {
+    segments: [
+      {
+        kind: 'ellipse',
+        sourceEntityId,
+        center,
+        majorAxisDir: cleanVec2(ux, uy),
+        majorRadius: majorR,
+        minorRadius: minorR,
+        startAngle,
+        endAngle,
+        ccw,
+        start,
+        end,
+      },
+    ],
+  };
 }
 
-function discretizeNurbsCurve(
+function discretizeNurbsPointsToLines(
+  degree: number,
+  controlPoints: readonly Vec2[],
+  flatKnots: readonly number[],
+  weights: readonly number[] | null,
+  chordTolMm: number,
+  sourceEntityId: string,
+  snapStart?: Vec2,
+  snapEnd?: Vec2,
+): readonly BRepProfileSegment[] {
+  const n = controlPoints.length;
+  const uMin = flatKnots[degree]!;
+  const uMax = flatKnots[n]!;
+  if (!(uMax > uMin)) {
+    return [];
+  }
+
+  const uniqueKnots: number[] = [uMin];
+  for (let i = degree + 1; i <= n; i += 1) {
+    const kv = flatKnots[i]!;
+    if (kv > uniqueKnots[uniqueKnots.length - 1]! + 1e-12 && kv <= uMax + 1e-12) {
+      uniqueKnots.push(Math.min(kv, uMax));
+    }
+  }
+  if (uniqueKnots[uniqueKnots.length - 1]! < uMax - 1e-12) {
+    uniqueKnots.push(uMax);
+  }
+
+  const sampledPoints: Vec2[] = [evaluateNurbs2D(degree, controlPoints, flatKnots, weights, uMin)];
+
+  const subdivide = (u0: number, p0: Vec2, u1: number, p1: Vec2, depth: number): void => {
+    const um = 0.5 * (u0 + u1);
+    const pm = evaluateNurbs2D(degree, controlPoints, flatKnots, weights, um);
+    const q1 = evaluateNurbs2D(degree, controlPoints, flatKnots, weights, 0.25 * u0 + 0.75 * u1);
+    const q3 = evaluateNurbs2D(degree, controlPoints, flatKnots, weights, 0.75 * u0 + 0.25 * u1);
+    const maxDev = Math.max(
+      pointToSegmentDistance(pm, p0, p1),
+      pointToSegmentDistance(q1, p0, p1),
+      pointToSegmentDistance(q3, p0, p1),
+    );
+    if (depth < MAX_NURBS_SUBDIV_DEPTH && (maxDev > chordTolMm || depth === 0)) {
+      subdivide(u0, p0, um, pm, depth + 1);
+      subdivide(um, pm, u1, p1, depth + 1);
+    } else {
+      sampledPoints.push(p1);
+    }
+  };
+
+  for (let i = 0; i < uniqueKnots.length - 1; i += 1) {
+    const ua = uniqueKnots[i]!;
+    const ub = uniqueKnots[i + 1]!;
+    const pa = sampledPoints[sampledPoints.length - 1]!;
+    const pb = evaluateNurbs2D(degree, controlPoints, flatKnots, weights, ub);
+    subdivide(ua, pa, ub, pb, 0);
+  }
+
+  if (snapStart !== undefined && dist2(sampledPoints[0]!, snapStart) <= EXTENDED_CONNECT_TOL_MM) {
+    sampledPoints[0] = snapStart;
+  }
+  if (
+    snapEnd !== undefined &&
+    dist2(sampledPoints[sampledPoints.length - 1]!, snapEnd) <= EXTENDED_CONNECT_TOL_MM
+  ) {
+    sampledPoints[sampledPoints.length - 1] = snapEnd;
+  }
+
+  const segments: BRepProfileSegment[] = [];
+  for (let i = 0; i < sampledPoints.length - 1; i += 1) {
+    const a = sampledPoints[i]!;
+    const b = sampledPoints[i + 1]!;
+    if (dist2(a, b) > ZERO_LENGTH_TOL_MM) {
+      segments.push({
+        kind: 'line',
+        sourceEntityId: `${sourceEntityId}_n${i}`,
+        start: a,
+        end: b,
+      });
+    }
+  }
+  return segments;
+}
+
+/**
+ * Fallback helper converting a `'bspline'` segment to an adaptive Cox-de Boor polyline
+ * if OCCT rejects an upstream malformed/cusped spline during wire/face construction.
+ */
+export function discretizeBSplineSegmentToLines(
+  seg: Extract<BRepProfileSegment, { readonly kind: 'bspline' }>,
+  chordTolMm = DEFAULT_CURVE_CHORD_TOL_MM,
+): readonly BRepProfileSegment[] {
+  const flatKnots = expandKnotsFromUnique(seg.knots, seg.multiplicities);
+  if (flatKnots.length !== seg.controlPoints.length + seg.degree + 1) {
+    // Periodic or non-standard knot layout: sample control polygon fallback cleanly
+    const lines: BRepProfileSegment[] = [];
+    for (let i = 0; i < seg.controlPoints.length - 1; i += 1) {
+      const a = seg.controlPoints[i]!;
+      const b = seg.controlPoints[i + 1]!;
+      if (dist2(a, b) > ZERO_LENGTH_TOL_MM) {
+        lines.push({ kind: 'line', sourceEntityId: `${seg.sourceEntityId}_cp${i}`, start: a, end: b });
+      }
+    }
+    return lines;
+  }
+  return discretizeNurbsPointsToLines(
+    seg.degree,
+    seg.controlPoints,
+    flatKnots,
+    seg.weights,
+    chordTolMm,
+    seg.sourceEntityId,
+    seg.start,
+    seg.end,
+  );
+}
+
+/** Replace any `'bspline'` segments in a `SketchProfileRegion` with adaptive polylines (fallback only). */
+export function discretizeRegionBSplinesFallback(
+  region: FusionRegion,
+  chordTolMm = DEFAULT_CURVE_CHORD_TOL_MM,
+): FusionRegion {
+  const convertLoop = (loop: FusionLoop): FusionLoop => {
+    const segs: BRepProfileSegment[] = [];
+    for (const seg of loop.segments) {
+      if (seg.kind === 'bspline') {
+        segs.push(...discretizeBSplineSegmentToLines(seg, chordTolMm));
+      } else {
+        segs.push(seg);
+      }
+    }
+    return {
+      ...loop,
+      segments: segs,
+    };
+  };
+  return {
+    ...region,
+    outerLoop: convertLoop(region.outerLoop),
+    holeLoops: region.holeLoops.map(convertLoop),
+  };
+}
+
+function isValidOcctBSpline(
+  n: number,
+  degree: number,
+  uniqueKnots: readonly number[],
+  multiplicities: readonly number[],
+  periodic: boolean,
+): boolean {
+  if (degree < 1 || degree > MAX_OCCT_BSPLINE_DEGREE || n < degree + 1 || uniqueKnots.length < 2) {
+    return false;
+  }
+  for (let i = 1; i < uniqueKnots.length; i += 1) {
+    if (!(uniqueKnots[i]! > uniqueKnots[i - 1]! + 1e-12)) {
+      return false;
+    }
+  }
+  let multSum = 0;
+  for (let i = 0; i < multiplicities.length; i += 1) {
+    const m = multiplicities[i]!;
+    if (!Number.isInteger(m) || m < 1) return false;
+    const isEnd = i === 0 || i === multiplicities.length - 1;
+    if (periodic) {
+      if (m > degree) return false;
+    } else if (isEnd ? m > degree + 1 : m > degree) {
+      return false;
+    }
+    multSum += m;
+  }
+  if (periodic) {
+    return (
+      multiplicities[0] === multiplicities[multiplicities.length - 1] &&
+      multSum - multiplicities[0]! === n
+    );
+  }
+  return multSum === n + degree + 1;
+}
+
+function translateNurbsCurve(
   curve: FusionProfileCurve,
   resolved: ResolvedSketchFrame,
   coordMode: 'local' | 'world',
   unitScaleToMm: number,
   chordTolMm: number,
   sourceEntityId: string,
-): { readonly segments: readonly SketchProfileSegment[]; readonly error?: string } {
+): { readonly segments: readonly BRepProfileSegment[]; readonly error?: string } {
   if (!Array.isArray(curve.control_points) || curve.control_points.length < 2) {
     return { segments: [], error: `NurbsCurve3D "${sourceEntityId}" missing control_points` };
   }
@@ -654,7 +967,11 @@ function discretizeNurbsCurve(
     if (!curve.weights.every((w) => typeof w === 'number' && Number.isFinite(w) && w > 0)) {
       return { segments: [], error: `NurbsCurve3D "${sourceEntityId}" has invalid weights` };
     }
-    weights = curve.weights;
+    // Keep null when all weights are uniform (non-rational)
+    const w0 = curve.weights[0]!;
+    if (curve.weights.some((w) => Math.abs(w - w0) > 1e-12)) {
+      weights = [...curve.weights];
+    }
   }
 
   const uMin = knots[degree]!;
@@ -663,75 +980,77 @@ function discretizeNurbsCurve(
     return { segments: [], error: `NurbsCurve3D "${sourceEntityId}" has degenerate parameter domain` };
   }
 
-  // Collect unique knot spans inside [uMin, uMax]
-  const uniqueKnots: number[] = [uMin];
-  for (let i = degree + 1; i <= n; i += 1) {
-    const kv = knots[i]!;
-    if (kv > uniqueKnots[uniqueKnots.length - 1]! + 1e-12 && kv <= uMax + 1e-12) {
-      uniqueKnots.push(Math.min(kv, uMax));
-    }
+  const startEval = evaluateNurbs2D(degree, controlPoints, knots, weights, uMin);
+  const endEval = evaluateNurbs2D(degree, controlPoints, knots, weights, uMax);
+
+  // Check curve has non-zero extent (avoid zero-length degenerate splines)
+  let maxSpread = dist2(startEval, endEval);
+  for (const cp of controlPoints) {
+    const d = dist2(startEval, cp);
+    if (d > maxSpread) maxSpread = d;
   }
-  if (uniqueKnots[uniqueKnots.length - 1]! < uMax - 1e-12) {
-    uniqueKnots.push(uMax);
+  if (maxSpread <= ZERO_LENGTH_TOL_MM) {
+    return { segments: [] };
   }
 
-  const sampledPoints: Vec2[] = [evaluateNurbs2D(degree, controlPoints, knots, weights, uMin)];
+  const { uniqueKnots, multiplicities } = collapseKnotsToUnique(knots);
+  // Fusion exports clamped knots of length n+p+1 even on closed/periodic splines;
+  // pass periodic=true ONLY when knots strictly follow OCCT periodic multiplicity convention.
+  const isOcctPeriodic =
+    curve.periodic === true &&
+    isValidOcctBSpline(n, degree, uniqueKnots, multiplicities, true);
+  const isOcctNonPeriodic =
+    !isOcctPeriodic &&
+    isValidOcctBSpline(n, degree, uniqueKnots, multiplicities, false);
 
-  const subdivide = (u0: number, p0: Vec2, u1: number, p1: Vec2, depth: number): void => {
-    const um = 0.5 * (u0 + u1);
-    const pm = evaluateNurbs2D(degree, controlPoints, knots, weights, um);
-    const q1 = evaluateNurbs2D(degree, controlPoints, knots, weights, 0.25 * u0 + 0.75 * u1);
-    const q3 = evaluateNurbs2D(degree, controlPoints, knots, weights, 0.75 * u0 + 0.25 * u1);
-    const maxDev = Math.max(
-      pointToSegmentDistance(pm, p0, p1),
-      pointToSegmentDistance(q1, p0, p1),
-      pointToSegmentDistance(q3, p0, p1),
-    );
-    if (depth < MAX_NURBS_SUBDIV_DEPTH && (maxDev > chordTolMm || depth === 0)) {
-      subdivide(u0, p0, um, pm, depth + 1);
-      subdivide(um, pm, u1, p1, depth + 1);
-    } else {
-      sampledPoints.push(p1);
-    }
+  if (isOcctPeriodic || isOcctNonPeriodic) {
+    const sp = isFiniteVec3(curve.start_point)
+      ? projectPointTo2dMm(toVec3(curve.start_point), resolved, coordMode, unitScaleToMm)
+      : undefined;
+    const ep = isFiniteVec3(curve.end_point)
+      ? projectPointTo2dMm(toVec3(curve.end_point), resolved, coordMode, unitScaleToMm)
+      : undefined;
+    const start = sp !== undefined && dist2(startEval, sp) <= LOOP_CONNECT_TOL_MM ? sp : startEval;
+    const end = ep !== undefined && dist2(endEval, ep) <= LOOP_CONNECT_TOL_MM ? ep : endEval;
+
+    // Emit exact native OCCT BSpline segment
+    return {
+      segments: [
+        {
+          kind: 'bspline',
+          sourceEntityId,
+          degree,
+          controlPoints,
+          weights,
+          knots: uniqueKnots,
+          multiplicities,
+          periodic: isOcctPeriodic,
+          start,
+          end,
+        },
+      ],
+    };
+  }
+
+  // Malformed upstream spline: retain adaptive polyline fallback
+  const sp = isFiniteVec3(curve.start_point)
+    ? projectPointTo2dMm(toVec3(curve.start_point), resolved, coordMode, unitScaleToMm)
+    : undefined;
+  const ep = isFiniteVec3(curve.end_point)
+    ? projectPointTo2dMm(toVec3(curve.end_point), resolved, coordMode, unitScaleToMm)
+    : undefined;
+  return {
+    segments: discretizeNurbsPointsToLines(
+      degree,
+      controlPoints,
+      knots,
+      weights,
+      chordTolMm,
+      sourceEntityId,
+      sp,
+      ep,
+    ),
   };
-
-  for (let i = 0; i < uniqueKnots.length - 1; i += 1) {
-    const ua = uniqueKnots[i]!;
-    const ub = uniqueKnots[i + 1]!;
-    const pa = sampledPoints[sampledPoints.length - 1]!;
-    const pb = evaluateNurbs2D(degree, controlPoints, knots, weights, ub);
-    subdivide(ua, pa, ub, pb, 0);
-  }
-
-  // Snap start/end exactly to start_point/end_point when provided and within tolerance
-  if (isFiniteVec3(curve.start_point)) {
-    const sp = projectPointTo2dMm(toVec3(curve.start_point), resolved, coordMode, unitScaleToMm);
-    if (dist2(sampledPoints[0]!, sp) <= LOOP_CONNECT_TOL_MM) {
-      sampledPoints[0] = sp;
-    }
-  }
-  if (isFiniteVec3(curve.end_point)) {
-    const ep = projectPointTo2dMm(toVec3(curve.end_point), resolved, coordMode, unitScaleToMm);
-    if (dist2(sampledPoints[sampledPoints.length - 1]!, ep) <= LOOP_CONNECT_TOL_MM) {
-      sampledPoints[sampledPoints.length - 1] = ep;
-    }
-  }
-
-  const segments: SketchProfileSegment[] = [];
-  for (let i = 0; i < sampledPoints.length - 1; i += 1) {
-    const a = sampledPoints[i]!;
-    const b = sampledPoints[i + 1]!;
-    if (dist2(a, b) > ZERO_LENGTH_TOL_MM) {
-      segments.push({
-        kind: 'line',
-        sourceEntityId: `${sourceEntityId}_n${i}`,
-        start: a,
-        end: b,
-      });
-    }
-  }
-
-  return { segments };
 }
 
 function translateArcCurve(
@@ -741,7 +1060,7 @@ function translateArcCurve(
   unitScaleToMm: number,
   isOuter: boolean,
   sourceEntityId: string,
-): { readonly segment?: SketchProfileSegment; readonly error?: string } {
+): { readonly segment?: BRepProfileSegment; readonly error?: string } {
   if (!isFiniteVec3(curve.center_point)) {
     return { error: `Arc3D "${sourceEntityId}" missing center_point` };
   }
@@ -874,7 +1193,7 @@ function translateArcCurve(
   };
 }
 
-function reverseSegment(seg: SketchProfileSegment): SketchProfileSegment {
+function reverseSegment(seg: BRepProfileSegment): BRepProfileSegment {
   if (seg.kind === 'circle') {
     return { ...seg, ccw: !seg.ccw };
   }
@@ -882,6 +1201,32 @@ function reverseSegment(seg: SketchProfileSegment): SketchProfileSegment {
     return {
       kind: 'line',
       sourceEntityId: seg.sourceEntityId,
+      start: seg.end,
+      end: seg.start,
+    };
+  }
+  if (seg.kind === 'ellipse') {
+    const sweep = seg.endAngle - seg.startAngle;
+    const isFull = Math.abs(sweep) >= TWO_PI - 1e-6;
+    const newStart = isFull ? 0 : mod2Pi(-seg.endAngle);
+    return {
+      ...seg,
+      ccw: !seg.ccw,
+      startAngle: newStart,
+      endAngle: newStart + sweep,
+      start: seg.end,
+      end: seg.start,
+    };
+  }
+  if (seg.kind === 'bspline') {
+    const kMin = seg.knots[0] ?? 0;
+    const kMax = seg.knots[seg.knots.length - 1] ?? 1;
+    return {
+      ...seg,
+      controlPoints: [...seg.controlPoints].reverse(),
+      weights: seg.weights !== null ? [...seg.weights].reverse() : null,
+      knots: [...seg.knots].reverse().map((k) => kMin + kMax - k),
+      multiplicities: [...seg.multiplicities].reverse(),
       start: seg.end,
       end: seg.start,
     };
@@ -900,50 +1245,86 @@ function reverseSegment(seg: SketchProfileSegment): SketchProfileSegment {
   };
 }
 
-function segmentStart(seg: SketchProfileSegment): Vec2 | null {
-  return seg.kind === 'circle' ? null : seg.start;
+function isFullEllipseSegment(seg: BRepProfileSegment): boolean {
+  return seg.kind === 'ellipse' && Math.abs(seg.endAngle - seg.startAngle) >= TWO_PI - 1e-6;
 }
 
-function segmentEnd(seg: SketchProfileSegment): Vec2 | null {
-  return seg.kind === 'circle' ? null : seg.end;
+function isClosedSingleSegment(seg: BRepProfileSegment): boolean {
+  if (seg.kind === 'circle' || isFullEllipseSegment(seg)) {
+    return true;
+  }
+  if (seg.kind === 'bspline') {
+    return seg.periodic || dist2(seg.start, seg.end) <= LOOP_CONNECT_TOL_MM;
+  }
+  return false;
 }
 
-/**
- * Chain open segments (`line`/`arc`) into a single continuous head-to-tail closed loop,
- * orienting individual reversed segments cleanly when needed.
- */
-function chainSegmentsIntoClosedLoop(
-  segments: readonly SketchProfileSegment[],
-): { readonly ordered: readonly SketchProfileSegment[]; readonly error?: string } {
-  if (segments.length === 0) {
-    return { ordered: [], error: 'Empty profile loop' };
-  }
-  if (segments.length === 1 && segments[0]!.kind === 'circle') {
-    return { ordered: segments };
-  }
-  if (segments.some((s) => s.kind === 'circle')) {
-    return { ordered: [], error: 'Circle segment mixed with open curve segments in one loop' };
-  }
+function segmentStart(seg: BRepProfileSegment): Vec2 | null {
+  return seg.kind === 'circle' || isFullEllipseSegment(seg) ? null : seg.start;
+}
 
+function segmentEnd(seg: BRepProfileSegment): Vec2 | null {
+  return seg.kind === 'circle' || isFullEllipseSegment(seg) ? null : seg.end;
+}
+
+function estimateSegmentLength(seg: BRepProfileSegment): number {
+  if (seg.kind === 'circle') {
+    return TWO_PI * seg.radius;
+  }
+  if (seg.kind === 'line') {
+    return dist2(seg.start, seg.end);
+  }
+  if (seg.kind === 'arc') {
+    return seg.radius * Math.abs(seg.sweepAngle);
+  }
+  if (seg.kind === 'ellipse') {
+    const sweep = Math.abs(seg.endAngle - seg.startAngle);
+    return 0.5 * (seg.majorRadius + seg.minorRadius) * sweep;
+  }
+  let len = 0;
+  for (let i = 0; i < seg.controlPoints.length - 1; i += 1) {
+    len += dist2(seg.controlPoints[i]!, seg.controlPoints[i + 1]!);
+  }
+  return Math.max(len, dist2(seg.start, seg.end));
+}
+
+function estimateLoopPerimeter(segments: readonly BRepProfileSegment[]): number {
+  let sum = 0;
+  for (const s of segments) {
+    sum += estimateSegmentLength(s);
+  }
+  return sum;
+}
+
+function tryChainSegmentsAtTolerance(
+  segments: readonly BRepProfileSegment[],
+  connectTolMm: number,
+  maxBridgeGapMm: number,
+  bridgePrefix: string,
+): { readonly ordered: readonly BRepProfileSegment[]; readonly error?: string } {
   const remaining = [...segments];
-  const ordered: SketchProfileSegment[] = [remaining.shift()!];
+  const ordered: BRepProfileSegment[] = [remaining.shift()!];
 
-  // If the first segment needs to be flipped to connect to the second segment, check after chaining or upfront
   if (remaining.length > 0) {
     const first = ordered[0]!;
     const fStart = segmentStart(first)!;
     const fEnd = segmentEnd(first)!;
     const endMatchesAny = remaining.some(
-      (s) => dist2(fEnd, segmentStart(s)!) <= LOOP_CONNECT_TOL_MM || dist2(fEnd, segmentEnd(s)!) <= LOOP_CONNECT_TOL_MM,
+      (s) =>
+        dist2(fEnd, segmentStart(s)!) <= connectTolMm ||
+        dist2(fEnd, segmentEnd(s)!) <= connectTolMm,
     );
     const startMatchesAny = remaining.some(
-      (s) => dist2(fStart, segmentStart(s)!) <= LOOP_CONNECT_TOL_MM || dist2(fStart, segmentEnd(s)!) <= LOOP_CONNECT_TOL_MM,
+      (s) =>
+        dist2(fStart, segmentStart(s)!) <= connectTolMm ||
+        dist2(fStart, segmentEnd(s)!) <= connectTolMm,
     );
     if (!endMatchesAny && startMatchesAny) {
       ordered[0] = reverseSegment(first);
     }
   }
 
+  let bridgeIdx = 0;
   while (remaining.length > 0) {
     const tip = segmentEnd(ordered[ordered.length - 1]!)!;
     let bestIdx = -1;
@@ -966,28 +1347,135 @@ function chainSegmentsIntoClosedLoop(
       }
     }
 
-    if (bestIdx === -1 || bestDist > LOOP_CONNECT_TOL_MM) {
+    if (bestIdx === -1 || bestDist > connectTolMm) {
       return {
         ordered: [],
-        error: `Profile loop gap ${bestDist.toExponential(2)} mm exceeds ${LOOP_CONNECT_TOL_MM} mm tolerance`,
+        error: `Profile loop gap ${bestDist.toExponential(2)} mm exceeds ${connectTolMm} mm tolerance`,
       };
     }
 
     const picked = remaining.splice(bestIdx, 1)[0]!;
-    ordered.push(bestReverse ? reverseSegment(picked) : picked);
+    const oriented = bestReverse ? reverseSegment(picked) : picked;
+    if (bestDist > LOOP_CONNECT_TOL_MM) {
+      if (bestDist > maxBridgeGapMm) {
+        return {
+          ordered: [],
+          error: `Profile loop gap ${bestDist.toExponential(2)} mm exceeds 0.5% perimeter micro-bridge bound`,
+        };
+      }
+      ordered.push({
+        kind: 'line',
+        sourceEntityId: `${bridgePrefix}_bridge_${bridgeIdx++}`,
+        start: tip,
+        end: segmentStart(oriented)!,
+      });
+    }
+    ordered.push(oriented);
   }
 
   const loopStart = segmentStart(ordered[0]!)!;
   const loopEnd = segmentEnd(ordered[ordered.length - 1]!)!;
   const closureDist = dist2(loopStart, loopEnd);
-  if (closureDist > LOOP_CONNECT_TOL_MM) {
+  if (closureDist > connectTolMm) {
     return {
       ordered: [],
       error: `Profile loop is open by ${closureDist.toExponential(2)} mm`,
     };
   }
+  if (closureDist > LOOP_CONNECT_TOL_MM) {
+    if (closureDist > maxBridgeGapMm) {
+      return {
+        ordered: [],
+        error: `Profile loop closure gap ${closureDist.toExponential(2)} mm exceeds 0.5% perimeter micro-bridge bound`,
+      };
+    }
+    ordered.push({
+      kind: 'line',
+      sourceEntityId: `${bridgePrefix}_bridge_${bridgeIdx}`,
+      start: loopEnd,
+      end: loopStart,
+    });
+  }
 
   return { ordered };
+}
+
+/**
+ * Chain segments into a single continuous head-to-tail closed loop with staged
+ * `1e-2 -> 5e-2 mm` endpoint snap + micro-bridge (`< 0.5%` loop perimeter).
+ */
+function chainSegmentsIntoClosedLoop(
+  segments: readonly BRepProfileSegment[],
+  loopId = 'loop',
+): { readonly ordered: readonly BRepProfileSegment[]; readonly error?: string } {
+  if (segments.length === 0) {
+    return { ordered: [], error: 'Empty profile loop' };
+  }
+  if (segments.length === 1) {
+    const only = segments[0]!;
+    if (isClosedSingleSegment(only)) {
+      return { ordered: segments };
+    }
+    if (only.kind === 'bspline') {
+      const gap = dist2(only.start, only.end);
+      const perim = estimateSegmentLength(only);
+      if (gap <= EXTENDED_CONNECT_TOL_MM && gap < MAX_BRIDGE_PERIMETER_RATIO * perim) {
+        return {
+          ordered: [
+            only,
+            {
+              kind: 'line',
+              sourceEntityId: `${loopId}_bridge_0`,
+              start: only.end,
+              end: only.start,
+            },
+          ],
+        };
+      }
+    }
+    return { ordered: [], error: 'Single non-closed segment cannot form a profile loop' };
+  }
+  if (segments.some((s) => s.kind === 'circle' || isFullEllipseSegment(s))) {
+    return { ordered: [], error: 'Closed circle/ellipse segment mixed with open curve segments in one loop' };
+  }
+
+  // Stage 1: strict 1e-2 mm tolerance (leaves all existing valid loops 100% unchanged)
+  const strict = tryChainSegmentsAtTolerance(segments, LOOP_CONNECT_TOL_MM, LOOP_CONNECT_TOL_MM, loopId);
+  if (strict.error === undefined && strict.ordered.length > 0) {
+    return strict;
+  }
+
+  // Stage 2: staged 5e-2 mm snap + explicit micro-bridge ONLY when gap < 0.5% loop perimeter
+  const perimeterMm = estimateLoopPerimeter(segments);
+  const maxBridgeGapMm = Math.min(EXTENDED_CONNECT_TOL_MM, MAX_BRIDGE_PERIMETER_RATIO * perimeterMm);
+  if (maxBridgeGapMm <= LOOP_CONNECT_TOL_MM) {
+    return strict;
+  }
+  const bridged = tryChainSegmentsAtTolerance(segments, maxBridgeGapMm, maxBridgeGapMm, loopId);
+  return bridged.error === undefined && bridged.ordered.length > 0 ? bridged : strict;
+}
+
+function sampleBSplineSegmentPoints(
+  seg: Extract<BRepProfileSegment, { readonly kind: 'bspline' }>,
+  samplesPerSpan = 32,
+): Vec2[] {
+  const flatKnots = expandKnotsFromUnique(seg.knots, seg.multiplicities);
+  if (flatKnots.length !== seg.controlPoints.length + seg.degree + 1) {
+    return [...seg.controlPoints];
+  }
+  const pts: Vec2[] = [];
+  for (let i = 0; i < seg.knots.length - 1; i += 1) {
+    const ua = seg.knots[i]!;
+    const ub = seg.knots[i + 1]!;
+    if (!(ub > ua + 1e-12)) continue;
+    const steps = Math.max(8, samplesPerSpan);
+    for (let j = 0; j < steps; j += 1) {
+      const u = ua + ((ub - ua) * j) / steps;
+      pts.push(evaluateNurbs2D(seg.degree, seg.controlPoints, flatKnots, seg.weights, u));
+    }
+  }
+  pts.push(seg.end);
+  return pts;
 }
 
 /**
@@ -995,8 +1483,10 @@ function chainSegmentsIntoClosedLoop(
  *   - Lines: `0.5 * (x0*y1 - x1*y0)`
  *   - Arcs: chord term `0.5 * (x0*y1 - x1*y0)` + exact circular segment `0.5 * r^2 * (sweep - sin(sweep))`
  *   - Circles: `ccw ? +π*r^2 : -π*r^2`
+ *   - Ellipses: exact Green's theorem `0.5 * (sign * a * b * sweep + cx*(y1-y0) - cy*(x1-x0))`
+ *   - BSplines: high-order Cox-de Boor Green's theorem line integral
  */
-export function computeAnalyticalLoopSignedArea(segments: readonly SketchProfileSegment[]): number {
+export function computeAnalyticalLoopSignedArea(segments: readonly BRepProfileSegment[]): number {
   if (segments.length === 1 && segments[0]!.kind === 'circle') {
     const c = segments[0]!;
     const area = Math.PI * c.radius * c.radius;
@@ -1014,6 +1504,21 @@ export function computeAnalyticalLoopSignedArea(segments: readonly SketchProfile
     } else if (seg.kind === 'circle') {
       const cArea = Math.PI * seg.radius * seg.radius;
       area += seg.ccw ? cArea : -cArea;
+    } else if (seg.kind === 'ellipse') {
+      const sweep = seg.endAngle - seg.startAngle;
+      const sign = seg.ccw ? 1 : -1;
+      area +=
+        0.5 *
+        (sign * seg.majorRadius * seg.minorRadius * sweep +
+          seg.center[0] * (seg.end[1] - seg.start[1]) -
+          seg.center[1] * (seg.end[0] - seg.start[0]));
+    } else if (seg.kind === 'bspline') {
+      const pts = sampleBSplineSegmentPoints(seg, 32);
+      for (let i = 0; i < pts.length - 1; i += 1) {
+        const a = pts[i]!;
+        const b = pts[i + 1]!;
+        area += 0.5 * (a[0] * b[1] - b[0] * a[1]);
+      }
     }
   }
   return area;
@@ -1028,7 +1533,20 @@ function isAngleInsideSweep(angle: number, startAngle: number, sweepAngle: numbe
   return delta <= -sweepAngle + 1e-9;
 }
 
-function computeLoopBoundingBox2D(segments: readonly SketchProfileSegment[]): {
+function evalEllipsePoint(
+  seg: Extract<BRepProfileSegment, { readonly kind: 'ellipse' }>,
+  theta: number,
+): Vec2 {
+  const [ux, uy] = seg.majorAxisDir;
+  const vx = seg.ccw ? -uy : uy;
+  const vy = seg.ccw ? ux : -ux;
+  return cleanVec2(
+    seg.center[0] + seg.majorRadius * Math.cos(theta) * ux + seg.minorRadius * Math.sin(theta) * vx,
+    seg.center[1] + seg.majorRadius * Math.cos(theta) * uy + seg.minorRadius * Math.sin(theta) * vy,
+  );
+}
+
+function computeLoopBoundingBox2D(segments: readonly BRepProfileSegment[]): {
   readonly min: Vec2;
   readonly max: Vec2;
 } {
@@ -1051,6 +1569,24 @@ function computeLoopBoundingBox2D(segments: readonly SketchProfileSegment[]): {
     } else if (seg.kind === 'circle') {
       includePt([seg.center[0] - seg.radius, seg.center[1] - seg.radius]);
       includePt([seg.center[0] + seg.radius, seg.center[1] + seg.radius]);
+    } else if (seg.kind === 'ellipse') {
+      includePt(seg.start);
+      includePt(seg.end);
+      const [ux, uy] = seg.majorAxisDir;
+      const vx = seg.ccw ? -uy : uy;
+      const vy = seg.ccw ? ux : -ux;
+      const sweep = seg.endAngle - seg.startAngle;
+      const tx = Math.atan2(seg.minorRadius * vx, seg.majorRadius * ux);
+      const ty = Math.atan2(seg.minorRadius * vy, seg.majorRadius * uy);
+      for (const base of [tx, tx + Math.PI, ty, ty + Math.PI]) {
+        if (isFullEllipseSegment(seg) || isAngleInsideSweep(mod2Pi(base), seg.startAngle, sweep)) {
+          includePt(evalEllipsePoint(seg, base));
+        }
+      }
+    } else if (seg.kind === 'bspline') {
+      for (const p of sampleBSplineSegmentPoints(seg, 16)) {
+        includePt(p);
+      }
     } else {
       includePt(seg.start);
       includePt(seg.mid);
@@ -1072,6 +1608,357 @@ function computeLoopBoundingBox2D(segments: readonly SketchProfileSegment[]): {
   };
 }
 
+/** Sample a closed loop into a 2D polygon for robust point-in-loop containment tests. */
+function sampleLoopPolygon2D(loop: FusionLoop): Vec2[] {
+  const pts: Vec2[] = [];
+  for (const seg of loop.segments) {
+    if (seg.kind === 'line') {
+      pts.push(seg.start);
+    } else if (seg.kind === 'circle') {
+      const steps = 64;
+      for (let i = 0; i < steps; i += 1) {
+        const a = (TWO_PI * i) / steps;
+        pts.push([
+          seg.center[0] + seg.radius * Math.cos(a),
+          seg.center[1] + seg.radius * Math.sin(a),
+        ]);
+      }
+    } else if (seg.kind === 'arc') {
+      const steps = Math.max(8, Math.ceil(Math.abs(seg.sweepAngle) / (Math.PI / 16)));
+      for (let i = 0; i < steps; i += 1) {
+        const a = seg.startAngle + (seg.sweepAngle * i) / steps;
+        pts.push([
+          seg.center[0] + seg.radius * Math.cos(a),
+          seg.center[1] + seg.radius * Math.sin(a),
+        ]);
+      }
+    } else if (seg.kind === 'ellipse') {
+      const sweep = seg.endAngle - seg.startAngle;
+      const steps = Math.max(16, Math.ceil(Math.abs(sweep) / (Math.PI / 16)));
+      for (let i = 0; i < steps; i += 1) {
+        pts.push(evalEllipsePoint(seg, seg.startAngle + (sweep * i) / steps));
+      }
+    } else if (seg.kind === 'bspline') {
+      const sp = sampleBSplineSegmentPoints(seg, 16);
+      for (let i = 0; i < sp.length - 1; i += 1) {
+        pts.push(sp[i]!);
+      }
+    }
+  }
+  return pts;
+}
+
+function isPointInsideLoop2D(pt: Vec2, outer: FusionLoop): boolean {
+  const [px, py] = pt;
+  if (
+    px < outer.boundingBox2D.min[0] - 1e-4 ||
+    px > outer.boundingBox2D.max[0] + 1e-4 ||
+    py < outer.boundingBox2D.min[1] - 1e-4 ||
+    py > outer.boundingBox2D.max[1] + 1e-4
+  ) {
+    return false;
+  }
+  if (outer.segments.length === 1 && outer.segments[0]!.kind === 'circle') {
+    const c = outer.segments[0]!;
+    return dist2(pt, c.center) < c.radius;
+  }
+  const poly = sampleLoopPolygon2D(outer);
+  if (poly.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const xi = poly[i]![0];
+    const yi = poly[i]![1];
+    const xj = poly[j]![0];
+    const yj = poly[j]![1];
+    if ((yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function pickLoopSamplePoint2D(loop: FusionLoop): Vec2 {
+  const first = loop.segments[0];
+  if (first !== undefined) {
+    if (first.kind === 'circle') return first.center;
+    if (first.kind === 'ellipse' && isFullEllipseSegment(first)) return first.center;
+  }
+  const poly = sampleLoopPolygon2D(loop);
+  if (poly.length > 0) {
+    return poly[0]!;
+  }
+  return [
+    0.5 * (loop.boundingBox2D.min[0] + loop.boundingBox2D.max[0]),
+    0.5 * (loop.boundingBox2D.min[1] + loop.boundingBox2D.max[1]),
+  ];
+}
+
+function orientProfileLoop(lp: FusionLoop, wantCcw: boolean): FusionLoop {
+  const needsRev = (wantCcw && lp.signedArea < 0) || (!wantCcw && lp.signedArea > 0);
+  if (!needsRev) return lp;
+  return {
+    ...lp,
+    segments: [...lp.segments].reverse().map(reverseSegment),
+    signedArea: -lp.signedArea,
+  };
+}
+
+/**
+ * Extract one or more closed connected sub-loops from open segments (`line`/`arc`/partial `ellipse`/`bspline`),
+ * ignoring solitary dangling slit-bridge lines that do not participate in any closed cycle.
+ */
+function extractClosedSubLoopsFromOpenSegments(
+  openSegs: readonly BRepProfileSegment[],
+  loopId: string,
+): FusionLoop[] {
+  const subLoops: FusionLoop[] = [];
+  const pool = [...openSegs];
+  let subIdx = 0;
+
+  while (pool.length > 0) {
+    const seed = pool.shift()!;
+    if (isClosedSingleSegment(seed)) {
+      const area = computeAnalyticalLoopSignedArea([seed]);
+      if (Math.abs(area) > 1e-9) {
+        subLoops.push({
+          id: `${loopId}_sub_${subIdx++}`,
+          segments: [seed],
+          signedArea: area,
+          boundingBox2D: computeLoopBoundingBox2D([seed]),
+        });
+      }
+      continue;
+    }
+
+    const chain: BRepProfileSegment[] = [seed];
+    // Orient seed if its start connects to pool while its end does not
+    if (pool.length > 0) {
+      const fS = segmentStart(seed);
+      const fE = segmentEnd(seed);
+      if (fS !== null && fE !== null) {
+        const endMatches = pool.some((c) => {
+          const cs = segmentStart(c);
+          const ce = segmentEnd(c);
+          return (
+            (cs !== null && dist2(fE, cs) <= EXTENDED_CONNECT_TOL_MM) ||
+            (ce !== null && dist2(fE, ce) <= EXTENDED_CONNECT_TOL_MM)
+          );
+        });
+        const startMatches = pool.some((c) => {
+          const cs = segmentStart(c);
+          const ce = segmentEnd(c);
+          return (
+            (cs !== null && dist2(fS, cs) <= EXTENDED_CONNECT_TOL_MM) ||
+            (ce !== null && dist2(fS, ce) <= EXTENDED_CONNECT_TOL_MM)
+          );
+        });
+        if (!endMatches && startMatches) {
+          chain[0] = reverseSegment(seed);
+        }
+      }
+    }
+    let closed = false;
+    while (pool.length > 0) {
+      const tip = segmentEnd(chain[chain.length - 1]!)!;
+      const startPt = segmentStart(chain[0]!)!;
+      if (chain.length >= 2 && dist2(tip, startPt) <= LOOP_CONNECT_TOL_MM) {
+        closed = true;
+        break;
+      }
+      let bestIdx = -1;
+      let bestDist = Number.POSITIVE_INFINITY;
+      let bestRev = false;
+      for (let i = 0; i < pool.length; i += 1) {
+        const cand = pool[i]!;
+        const cs = segmentStart(cand);
+        const ce = segmentEnd(cand);
+        if (cs === null || ce === null) continue;
+        const dS = dist2(tip, cs);
+        if (dS < bestDist) {
+          bestDist = dS;
+          bestIdx = i;
+          bestRev = false;
+        }
+        const dE = dist2(tip, ce);
+        if (dE < bestDist) {
+          bestDist = dE;
+          bestIdx = i;
+          bestRev = true;
+        }
+      }
+      if (bestIdx === -1 || bestDist > EXTENDED_CONNECT_TOL_MM) {
+        break;
+      }
+      const picked = pool.splice(bestIdx, 1)[0]!;
+      chain.push(bestRev ? reverseSegment(picked) : picked);
+    }
+
+    if (closed) {
+      const area = computeAnalyticalLoopSignedArea(chain);
+      if (Math.abs(area) > 1e-9) {
+        subLoops.push({
+          id: `${loopId}_sub_${subIdx++}`,
+          segments: chain,
+          signedArea: area,
+          boundingBox2D: computeLoopBoundingBox2D(chain),
+        });
+      }
+    } else if (chain.length >= 2) {
+      const chained = chainSegmentsIntoClosedLoop(chain, `${loopId}_sub_${subIdx}`);
+      if (chained.error === undefined && chained.ordered.length > 0) {
+        const area = computeAnalyticalLoopSignedArea(chained.ordered);
+        if (Math.abs(area) > 1e-9) {
+          subLoops.push({
+            id: `${loopId}_sub_${subIdx++}`,
+            segments: chained.ordered,
+            signedArea: area,
+            boundingBox2D: computeLoopBoundingBox2D(chained.ordered),
+          });
+        }
+      }
+    }
+    // Single dangling line segment (e.g. a solitary radial slit connector) is skipped cleanly
+  }
+  return subLoops;
+}
+
+/**
+ * Strip back-and-forth zero-area slit-bridge Line3D pairs (`A->B` and `B->A` within `1e-4 mm`)
+ * and partition the remaining arbitrary-curve segments into `>= 2` closed sub-loops.
+ */
+function trySplitArbitraryCurveSlitLoop(
+  rawSegments: readonly BRepProfileSegment[],
+  loopId: string,
+): { readonly outerLoop: FusionLoop; readonly holeLoops: readonly FusionLoop[] } | null {
+  const removed = new Set<number>();
+  for (let i = 0; i < rawSegments.length; i += 1) {
+    if (removed.has(i)) continue;
+    const a = rawSegments[i]!;
+    if (a.kind !== 'line') continue;
+    for (let j = i + 1; j < rawSegments.length; j += 1) {
+      if (removed.has(j)) continue;
+      const b = rawSegments[j]!;
+      if (b.kind !== 'line') continue;
+      const isReversedPair =
+        dist2(a.start, b.end) <= SLIT_BRIDGE_TOL_MM && dist2(a.end, b.start) <= SLIT_BRIDGE_TOL_MM;
+      const isDuplicatePair =
+        dist2(a.start, b.start) <= SLIT_BRIDGE_TOL_MM && dist2(a.end, b.end) <= SLIT_BRIDGE_TOL_MM;
+      if (isReversedPair || isDuplicatePair) {
+        removed.add(i);
+        removed.add(j);
+        break;
+      }
+    }
+  }
+  if (removed.size === 0) {
+    return null;
+  }
+
+  const remaining = rawSegments.filter((_, idx) => !removed.has(idx));
+  if (remaining.length < 2) {
+    return null;
+  }
+
+  const subLoops = extractClosedSubLoopsFromOpenSegments(remaining, `${loopId}_slit`);
+  if (subLoops.length < 2) {
+    return null;
+  }
+
+  subLoops.sort((a, b) => Math.abs(b.signedArea) - Math.abs(a.signedArea));
+  const outerLoop = orientProfileLoop(subLoops[0]!, true);
+  const holeLoops = subLoops.slice(1).map((h) => orientProfileLoop(h, false));
+  return { outerLoop, holeLoops };
+}
+
+/**
+ * Decompose a FusionProfileLoop that packs closed single-curve segments (`Circle3D` / full `Ellipse3D`)
+ * alongside other closed rings or open-curve loops (e.g., `HOLE { Circle3D: 2, Line3D: 4, Arc3D: 6 }`
+ * or `OUTER` annular ring with radial slit connector).
+ */
+function tryDecomposeMixedClosedAndOpenLoops(
+  rawSegments: readonly BRepProfileSegment[],
+  loopId: string,
+  isOuter: boolean,
+): { readonly loop: FusionLoop; readonly extraHoleLoops: readonly FusionLoop[] } | null {
+  const closedRingSegs = rawSegments.filter((s) => s.kind === 'circle' || isFullEllipseSegment(s));
+  const openSegs = rawSegments.filter((s) => !(s.kind === 'circle' || isFullEllipseSegment(s)));
+  if (closedRingSegs.length === 0) {
+    return null;
+  }
+  if (closedRingSegs.length === 1 && openSegs.length === 0) {
+    return null;
+  }
+
+  const allLoops: FusionLoop[] = [];
+  for (let i = 0; i < closedRingSegs.length; i += 1) {
+    const seg = closedRingSegs[i]!;
+    const area = computeAnalyticalLoopSignedArea([seg]);
+    if (Math.abs(area) <= 1e-9) return null;
+    allLoops.push({
+      id: `${loopId}_ring_${i}`,
+      segments: [seg],
+      signedArea: area,
+      boundingBox2D: computeLoopBoundingBox2D([seg]),
+    });
+  }
+
+  if (openSegs.length > 0) {
+    // Strip any reversed slit-bridge line pairs before extracting closed open-curve sub-loops
+    const stripSet = new Set<number>();
+    for (let i = 0; i < openSegs.length; i += 1) {
+      if (stripSet.has(i)) continue;
+      const a = openSegs[i]!;
+      if (a.kind !== 'line') continue;
+      for (let j = i + 1; j < openSegs.length; j += 1) {
+        if (stripSet.has(j)) continue;
+        const b = openSegs[j]!;
+        if (b.kind !== 'line') continue;
+        if (
+          (dist2(a.start, b.end) <= SLIT_BRIDGE_TOL_MM && dist2(a.end, b.start) <= SLIT_BRIDGE_TOL_MM) ||
+          (dist2(a.start, b.start) <= SLIT_BRIDGE_TOL_MM && dist2(a.end, b.end) <= SLIT_BRIDGE_TOL_MM)
+        ) {
+          stripSet.add(i);
+          stripSet.add(j);
+          break;
+        }
+      }
+    }
+    const cleanedOpen = openSegs.filter((_, idx) => !stripSet.has(idx));
+    if (cleanedOpen.length > 0) {
+      const openSubLoops = extractClosedSubLoopsFromOpenSegments(cleanedOpen, `${loopId}_open`);
+      const consumedCount = openSubLoops.reduce((acc, lp) => acc + lp.segments.length, 0);
+      const allCleanedAreLines = cleanedOpen.every((s) => s.kind === 'line');
+      // Only accept if every open segment formed a closed sub-loop, or unconsumed segments are purely slit lines
+      if (consumedCount < cleanedOpen.length && !allCleanedAreLines) {
+        return null;
+      }
+      allLoops.push(...openSubLoops);
+    }
+  }
+
+  if (allLoops.length === 0) {
+    return null;
+  }
+
+  if (!isOuter) {
+    const cwLoops = allLoops.map((lp) => orientProfileLoop(lp, false));
+    return {
+      loop: cwLoops[0]!,
+      extraHoleLoops: cwLoops.slice(1),
+    };
+  }
+
+  if (allLoops.length < 2) {
+    return null;
+  }
+
+  allLoops.sort((a, b) => Math.abs(b.signedArea) - Math.abs(a.signedArea));
+  return {
+    loop: orientProfileLoop(allLoops[0]!, true),
+    extraHoleLoops: allLoops.slice(1).map((lp) => orientProfileLoop(lp, false)),
+  };
+}
+
 function translateProfileLoop(
   loop: FusionProfileLoop,
   loopId: string,
@@ -1081,8 +1968,8 @@ function translateProfileLoop(
   chordTolMm: number,
   unsupportedReasons: string[],
 ): {
-  readonly loop?: SketchProfileLoop;
-  readonly extraHoleLoops?: readonly SketchProfileLoop[];
+  readonly loop?: FusionLoop;
+  readonly extraHoleLoops?: readonly FusionLoop[];
   readonly isOuter: boolean;
 } {
   const isOuter = loop.is_outer !== false;
@@ -1092,7 +1979,7 @@ function translateProfileLoop(
     return { isOuter };
   }
 
-  const rawSegments: SketchProfileSegment[] = [];
+  const rawSegments: BRepProfileSegment[] = [];
   for (let i = 0; i < curves.length; i += 1) {
     const curve = curves[i]!;
     const sourceId = curve.curve ?? `${loopId}_c${i}`;
@@ -1133,21 +2020,21 @@ function translateProfileLoop(
       }
       rawSegments.push(arcRes.segment);
     } else if (curve.type === 'Ellipse3D' || curve.type === 'EllipticalArc3D') {
-      const ellRes = discretizeEllipseCurve(
+      const ellRes = translateEllipseCurve(
         curve,
         resolved,
         coordMode,
         unitScaleToMm,
-        chordTolMm,
+        isOuter,
         sourceId,
       );
       if (ellRes.error !== undefined || ellRes.segments.length === 0) {
-        unsupportedReasons.push(ellRes.error ?? `Ellipse3D "${sourceId}" failed to discretize`);
+        unsupportedReasons.push(ellRes.error ?? `Ellipse3D "${sourceId}" failed to translate`);
         return { isOuter };
       }
       rawSegments.push(...ellRes.segments);
     } else if (curve.type === 'NurbsCurve3D') {
-      const nurbsRes = discretizeNurbsCurve(
+      const nurbsRes = translateNurbsCurve(
         curve,
         resolved,
         coordMode,
@@ -1155,8 +2042,8 @@ function translateProfileLoop(
         chordTolMm,
         sourceId,
       );
-      if (nurbsRes.error !== undefined || nurbsRes.segments.length === 0) {
-        unsupportedReasons.push(nurbsRes.error ?? `NurbsCurve3D "${sourceId}" failed to discretize`);
+      if (nurbsRes.error !== undefined) {
+        unsupportedReasons.push(nurbsRes.error);
         return { isOuter };
       }
       rawSegments.push(...nurbsRes.segments);
@@ -1166,45 +2053,30 @@ function translateProfileLoop(
     }
   }
 
-  // Fusion 360 represents annular ring profiles cut by a radial slit line as a single loop
-  // containing 2 nested Circle3D curves plus slit Line3D connector(s). Decompose into exact
-  // CCW outer circle + CW inner hole circle.
-  const circleSegs = rawSegments.filter((s) => s.kind === 'circle');
-  const nonCircleSegs = rawSegments.filter((s) => s.kind !== 'circle');
-  if (
-    isOuter &&
-    circleSegs.length === 2 &&
-    nonCircleSegs.length >= 1 &&
-    nonCircleSegs.every((s) => s.kind === 'line')
-  ) {
-    const sortedCircles = [...circleSegs].sort((a, b) => b.radius - a.radius);
-    const outerCircle = sortedCircles[0]!;
-    const innerCircle = sortedCircles[1]!;
-    const centerDist = dist2(outerCircle.center, innerCircle.center);
-    if (centerDist + innerCircle.radius < outerCircle.radius - ZERO_LENGTH_TOL_MM) {
-      const outerSeg: SketchProfileSegment = { ...outerCircle, ccw: true };
-      const innerSeg: SketchProfileSegment = { ...innerCircle, ccw: false };
+  // Decompose mixed closed-ring (Circle3D / full Ellipse3D) + open-curve or multi-ring loops
+  // (covers annular slit rings, packed multi-hole loops, and outer+inner mixed loops).
+  const mixedDecomp = tryDecomposeMixedClosedAndOpenLoops(rawSegments, loopId, isOuter);
+  if (mixedDecomp !== null) {
+    return {
+      isOuter,
+      loop: mixedDecomp.loop,
+      ...(mixedDecomp.extraHoleLoops.length > 0 ? { extraHoleLoops: mixedDecomp.extraHoleLoops } : {}),
+    };
+  }
+
+  // Generalize back-and-forth zero-area slit-bridge splitting to arbitrary-curve loops
+  if (isOuter && rawSegments.length >= 4) {
+    const splitSlit = trySplitArbitraryCurveSlitLoop(rawSegments, loopId);
+    if (splitSlit !== null) {
       return {
         isOuter: true,
-        loop: {
-          id: loopId,
-          segments: [outerSeg],
-          signedArea: Math.PI * outerSeg.radius * outerSeg.radius,
-          boundingBox2D: computeLoopBoundingBox2D([outerSeg]),
-        },
-        extraHoleLoops: [
-          {
-            id: `${loopId}_annular_hole`,
-            segments: [innerSeg],
-            signedArea: -Math.PI * innerSeg.radius * innerSeg.radius,
-            boundingBox2D: computeLoopBoundingBox2D([innerSeg]),
-          },
-        ],
+        loop: splitSlit.outerLoop,
+        extraHoleLoops: splitSlit.holeLoops,
       };
     }
   }
 
-  const chained = chainSegmentsIntoClosedLoop(rawSegments);
+  const chained = chainSegmentsIntoClosedLoop(rawSegments, loopId);
   if (chained.error !== undefined || chained.ordered.length === 0) {
     unsupportedReasons.push(chained.error ?? `Failed to chain loop "${loopId}"`);
     return { isOuter };
@@ -1466,7 +2338,7 @@ export function translateFusionGalleryDesign(
         break;
       }
 
-      const coordMode = detectCoordinateMode(rawProfile, resolvedFrame, coordPref);
+      const coordMode = detectCoordinateMode(sketchProfiles, rawProfile, resolvedFrame, coordPref);
       const rawLoops = rawProfile.loops ?? [];
       if (rawLoops.length === 0) {
         unsupportedReasons.push(`Profile "${ref.profile}" in sketch "${ref.sketch}" has no loops`);
@@ -1474,8 +2346,8 @@ export function translateFusionGalleryDesign(
         break;
       }
 
-      const outerLoops: SketchProfileLoop[] = [];
-      const holeLoops: SketchProfileLoop[] = [];
+      const outerLoops: FusionLoop[] = [];
+      const holeLoops: FusionLoop[] = [];
 
       for (let lIdx = 0; lIdx < rawLoops.length; lIdx += 1) {
         const rawLoop = rawLoops[lIdx]!;
@@ -1507,39 +2379,86 @@ export function translateFusionGalleryDesign(
         break;
       }
 
-      if (outerLoops.length !== 1) {
+      if (outerLoops.length === 0) {
         unsupportedReasons.push(
-          `Profile "${ref.profile}" in sketch "${ref.sketch}" has ${outerLoops.length} outer loops (expected 1)`,
+          `Profile "${ref.profile}" in sketch "${ref.sketch}" has 0 outer loops (expected >= 1)`,
         );
         profileFailed = true;
         break;
       }
 
-      const outerLoop = outerLoops[0]!;
-      const netArea =
-        outerLoop.signedArea + holeLoops.reduce((acc, h) => acc + h.signedArea, 0);
-      if (netArea <= 1e-9) {
-        unsupportedReasons.push(
-          `Profile "${ref.profile}" in sketch "${ref.sketch}" has non-positive net area (${netArea})`,
-        );
-        profileFailed = true;
-        break;
+      // Support outerLoops.length >= 1: emit one SketchProfileRegion per outer loop,
+      // assigning each hole loop to its smallest-area containing outer loop via 2D containment.
+      const holesByOuter: FusionLoop[][] = outerLoops.map(() => []);
+      if (outerLoops.length === 1) {
+        holesByOuter[0]!.push(...holeLoops);
+      } else {
+        for (const hole of holeLoops) {
+          const samplePt = pickLoopSamplePoint2D(hole);
+          let bestOuterIdx = -1;
+          let bestOuterArea = Number.POSITIVE_INFINITY;
+          for (let oi = 0; oi < outerLoops.length; oi += 1) {
+            const cand = outerLoops[oi]!;
+            if (
+              cand.signedArea > Math.abs(hole.signedArea) &&
+              isPointInsideLoop2D(samplePt, cand) &&
+              cand.signedArea < bestOuterArea
+            ) {
+              bestOuterArea = cand.signedArea;
+              bestOuterIdx = oi;
+            }
+          }
+          if (bestOuterIdx !== -1) {
+            holesByOuter[bestOuterIdx]!.push(hole);
+          } else {
+            // Fallback: assign to outer loop with closest bbox center
+            let nearestIdx = 0;
+            let nearestDist = Number.POSITIVE_INFINITY;
+            for (let oi = 0; oi < outerLoops.length; oi += 1) {
+              const ob = outerLoops[oi]!.boundingBox2D;
+              const oc: Vec2 = [0.5 * (ob.min[0] + ob.max[0]), 0.5 * (ob.min[1] + ob.max[1])];
+              const d = dist2(samplePt, oc);
+              if (d < nearestDist) {
+                nearestDist = d;
+                nearestIdx = oi;
+              }
+            }
+            holesByOuter[nearestIdx]!.push(hole);
+          }
+        }
       }
 
-      const region: SketchProfileRegion = {
-        id: `${ref.sketch}_${ref.profile}`,
-        outerLoop,
-        holeLoops,
-        area: netArea,
-        depth: 0,
-      };
+      for (let oi = 0; oi < outerLoops.length; oi += 1) {
+        const outerLoop = outerLoops[oi]!;
+        const assignedHoles = holesByOuter[oi]!;
+        const netArea =
+          outerLoop.signedArea + assignedHoles.reduce((acc, h) => acc + h.signedArea, 0);
+        if (netArea <= 1e-9) {
+          unsupportedReasons.push(
+            `Profile "${ref.profile}" in sketch "${ref.sketch}" region ${oi} has non-positive net area (${netArea})`,
+          );
+          profileFailed = true;
+          break;
+        }
 
-      translatedProfiles.push({
-        sketchId: ref.sketch,
-        profileId: ref.profile,
-        frame: resolvedFrame.frame,
-        region,
-      });
+        const region: FusionRegion = {
+          id: outerLoops.length === 1 ? `${ref.sketch}_${ref.profile}` : `${ref.sketch}_${ref.profile}_r${oi}`,
+          outerLoop,
+          holeLoops: assignedHoles,
+          area: netArea,
+          depth: 0,
+        };
+
+        translatedProfiles.push({
+          sketchId: ref.sketch,
+          profileId: outerLoops.length === 1 ? ref.profile : `${ref.profile}_r${oi}`,
+          frame: resolvedFrame.frame,
+          region,
+        });
+      }
+      if (profileFailed) {
+        break;
+      }
     }
 
     if (profileFailed || translatedProfiles.length === 0) {
@@ -1555,6 +2474,20 @@ export function translateFusionGalleryDesign(
         entity.extent_one?.measurement === 'WholeLength' ||
         defaultSymMode === 'wholeLength');
 
+    const affectedBodyIds: string[] = Array.isArray(entity.extrude_bodies)
+      ? entity.extrude_bodies.filter((id): id is string => typeof id === 'string' && id.length > 0)
+      : [];
+    const resultBodyIds: string[] =
+      entity.bodies !== undefined && entity.bodies !== null && typeof entity.bodies === 'object'
+        ? Object.entries(entity.bodies)
+            .sort(([idA, metaA], [idB, metaB]) => {
+              const iA = typeof metaA?.index === 'number' ? metaA.index : Number.POSITIVE_INFINITY;
+              const iB = typeof metaB?.index === 'number' ? metaB.index : Number.POSITIVE_INFINITY;
+              return iA !== iB ? iA - iB : idA.localeCompare(idB);
+            })
+            .map(([id]) => id)
+        : [];
+
     ops.push({
       index: seqIndex,
       entityId: item.entity,
@@ -1569,6 +2502,8 @@ export function translateFusionGalleryDesign(
       taperOneRad: extOne.taperRad,
       taperTwoRad: extTwo.taperRad,
       startOffsetMm: startOffsetMm * handednessSign,
+      affectedBodyIds,
+      resultBodyIds,
     });
   }
 

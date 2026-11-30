@@ -51,10 +51,51 @@ export type SketchProfileSegment =
       readonly ccw: boolean;
     };
 
+/** Additive exact native OCCT ellipse/elliptical-arc profile segment (`F-02` / `BRepKernel`). */
+export interface SketchProfileEllipseSegment {
+  readonly kind: 'ellipse';
+  readonly sourceEntityId: SketchEntityId;
+  readonly center: Vec2;
+  /** Unit 2D vector along the ellipse major radius in sketch coordinates. */
+  readonly majorAxisDir: Vec2;
+  readonly majorRadius: number;
+  readonly minorRadius: number;
+  /** Start parameter angle in radians in the ellipse local frame. */
+  readonly startAngle: number;
+  /** End parameter angle in radians (`endAngle > startAngle`; `endAngle - startAngle === 2π` for full ellipse). */
+  readonly endAngle: number;
+  /** True if local minor axis is +90° CCW from `majorAxisDir`; false if -90° CW. */
+  readonly ccw: boolean;
+  readonly start: Vec2;
+  readonly end: Vec2;
+}
+
+/** Additive exact native OCCT B-spline profile segment (`F-02` / `BRepKernel`). */
+export interface SketchProfileBSplineSegment {
+  readonly kind: 'bspline';
+  readonly sourceEntityId: SketchEntityId;
+  readonly degree: number;
+  readonly controlPoints: readonly Vec2[];
+  readonly weights: readonly number[] | null;
+  /** Strictly increasing unique knot vector matching `multiplicities`. */
+  readonly knots: readonly number[];
+  /** OCCT knot multiplicity vector matching `knots`. */
+  readonly multiplicities: readonly number[];
+  readonly periodic: boolean;
+  readonly start: Vec2;
+  readonly end: Vec2;
+}
+
+/** Extended profile segment union supporting exact native OCCT ellipse & BSpline edges alongside line/arc/circle. */
+export type BRepProfileSegment =
+  | SketchProfileSegment
+  | SketchProfileEllipseSegment
+  | SketchProfileBSplineSegment;
+
 /** Single closed planar contour in sketch 2D coordinates. */
-export interface SketchProfileLoop {
+export interface SketchProfileLoop<TSeg extends BRepProfileSegment = SketchProfileSegment> {
   readonly id: string;
-  readonly segments: readonly SketchProfileSegment[];
+  readonly segments: readonly TSeg[];
   /** Exact analytical signed area in mm^2 (> 0 CCW outer, < 0 CW hole). */
   readonly signedArea: number;
   readonly boundingBox2D: {
@@ -64,12 +105,12 @@ export interface SketchProfileLoop {
 }
 
 /** A closed planar region ready for OCCT makeFace + addHolesInFace. */
-export interface SketchProfileRegion {
+export interface SketchProfileRegion<TSeg extends BRepProfileSegment = SketchProfileSegment> {
   readonly id: SketchProfileId;
   /** Strictly CCW outer boundary loop (signedArea > 0). */
-  readonly outerLoop: SketchProfileLoop;
+  readonly outerLoop: SketchProfileLoop<TSeg>;
   /** Strictly CW direct inner hole loops (each signedArea < 0). */
-  readonly holeLoops: readonly SketchProfileLoop[];
+  readonly holeLoops: readonly SketchProfileLoop<TSeg>[];
   /** Net analytical planar area = outerLoop.signedArea + sum(holeLoops.signedArea) > 0. */
   readonly area: number;
   /** Nesting depth in the sketch containment tree (0 = outermost, 2 = island inside hole). */

@@ -998,6 +998,8 @@ export async function replayAbcStep1000(options = {}) {
   }
 
   const passedCount = details.filter((d) => d?.pass === true).length;
+  const healedCount = details.filter((d) => d?.healed === true && d?.pass === true).length;
+  const relativeTessCount = details.filter((d) => d?.usedRelativeTessellation === true).length;
   const totalCount = stepFiles.length;
   const passPct = Number(((passedCount / totalCount) * 100).toFixed(2));
   const pass =
@@ -1016,7 +1018,7 @@ export async function replayAbcStep1000(options = {}) {
     unit: spec?.unit ?? 'pct',
     testCount: totalCount,
     passedTestCount: passedCount,
-    notes: `${passedCount}/${totalCount} ABC STEP models valid & tessellated (${passPct}%); ${crashes} crashes; peakRSS=${peakRssGb}GB; ${leakedHandles} leaked handles`,
+    notes: `${passedCount}/${totalCount} ABC STEP models valid & tessellated (${passPct}%; healed=${healedCount}; relativeTess=${relativeTessCount}); ${crashes} crashes; peakRSS=${peakRssGb}GB; ${leakedHandles} leaked handles`,
   };
 
   return {

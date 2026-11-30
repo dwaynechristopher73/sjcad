@@ -5,7 +5,7 @@ import type {
   SketchPlaneFrame,
   Vec2,
 } from '../sketch/sketch-schema.js';
-import type { SketchProfileRegion } from '../sketch/profile-extractor.js';
+import type { BRepProfileSegment, SketchProfileRegion } from '../sketch/profile-extractor.js';
 import type {
   BRepEvolution,
   RawEdgeDescriptor,
@@ -92,6 +92,24 @@ export interface BoundingBox {
 export interface TessellationOptions {
   readonly linearDeflection?: number | undefined;
   readonly angularDeflection?: number | undefined;
+  /** When true, routes to OCCT `tessellateRelative` (deflection relative to edge/face size). */
+  readonly relative?: boolean | undefined;
+}
+
+/** Options for opt-in multi-stage B-Rep shape healing (`healImportedShape`). */
+export interface HealImportedShapeOptions {
+  /** Primary solid healing tolerance in mm (defaults to `1e-4`, escalating to `1e-3`). */
+  readonly toleranceMm?: number | undefined;
+}
+
+/** Result of opt-in B-Rep shape healing (`healImportedShape`). */
+export interface HealImportedShapeResult {
+  /** Original `shapeId` on fast-path or unhealable failure; new caller-owned `ShapeId` when healed. */
+  readonly shapeId: ShapeId;
+  /** True iff a new healed shape handle was produced (caller must release it separately from input). */
+  readonly healed: boolean;
+  /** True iff the returned shape passes strict `BRepCheck_Analyzer`. */
+  readonly isValid: boolean;
 }
 
 /** Standalone typed-array triangle mesh safe for zero-copy Worker transfer. */
@@ -770,12 +788,12 @@ export interface BRepKernel {
   makeCompound(shapeIds: readonly ShapeId[]): ShapeId;
   createPlanarFaceFromProfile(
     frame: SketchPlaneFrame,
-    region: SketchProfileRegion,
+    region: SketchProfileRegion<BRepProfileSegment>,
     toleranceMm: number,
   ): ShapeId;
   createPlanarFaceFromProfileWithEdges(
     frame: SketchPlaneFrame,
-    region: SketchProfileRegion,
+    region: SketchProfileRegion<BRepProfileSegment>,
     toleranceMm: number,
   ): ProfileFaceWithEdges;
   extrudeShape(shapeId: ShapeId, vector: Vec3): ShapeId;
@@ -938,6 +956,16 @@ export interface BRepKernel {
   tessellateWithFaces(shapeId: ShapeId, options?: TessellationOptions): TessellatedMeshWithFaces;
   exportStep(shapeId: ShapeId, options?: StepExportOptions): string;
   importStep(stepText: string): ShapeId;
+  /** Opt-in multi-stage B-Rep healing (`fixShape` -> `removeDegenerateEdges`/`fixFaceOrientations` -> `healSolid`). */
+  healImportedShape(
+    shapeId: ShapeId,
+    options?: HealImportedShapeOptions,
+  ): HealImportedShapeResult;
+  /** O(1) sub-shape count without materializing per-sub-shape WASM handles. */
+  getSubShapeCount(
+    shapeId: ShapeId,
+    type: 'vertex' | 'edge' | 'wire' | 'face' | 'shell' | 'solid',
+  ): number;
   exportXcafStep(nodes: readonly XcafExportNode[], options?: XcafStepExportOptions): string;
   importXcafStep(stepText: string): XcafImportResult;
   // M4.1 strictly additive NURBS & freeform surfacing primitives & queries

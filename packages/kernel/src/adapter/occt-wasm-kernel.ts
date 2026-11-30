@@ -58,6 +58,8 @@ import {
   type InertiaTensor3x3,
   type InterpolatedCurveOptions,
   type LoftOptions,
+  type HealImportedShapeOptions,
+  type HealImportedShapeResult,
   type LoftSectionInput,
   type NeutralPlaneSpec,
   type NurbsCurveSpec,
@@ -117,9 +119,9 @@ import type {
   Vec2,
 } from '../sketch/sketch-schema.js';
 import type {
+  BRepProfileSegment,
   SketchProfileLoop,
   SketchProfileRegion,
-  SketchProfileSegment,
 } from '../sketch/profile-extractor.js';
 import {
   compareVec3Lex,
@@ -270,13 +272,35 @@ function normalizeAnglePositive(angle: number): number {
   return mod < 0 ? mod + twoPi : mod;
 }
 
-function distanceToProfileSegment2D(pt: Vec2, seg: SketchProfileSegment): number {
+function distanceToProfileSegment2D(pt: Vec2, seg: BRepProfileSegment): number {
   if (seg.kind === 'line') {
     return pointToLineSegmentDist2D(pt, seg.start, seg.end);
   }
   if (seg.kind === 'circle') {
     const r = Math.hypot(pt[0] - seg.center[0], pt[1] - seg.center[1]);
     return Math.abs(r - seg.radius);
+  }
+  if (seg.kind === 'ellipse') {
+    const dx = pt[0] - seg.center[0];
+    const dy = pt[1] - seg.center[1];
+    const [ux, uy] = seg.majorAxisDir;
+    const vx = seg.ccw ? -uy : uy;
+    const vy = seg.ccw ? ux : -ux;
+    const lx = (dx * ux + dy * uy) / seg.majorRadius;
+    const ly = (dx * vx + dy * vy) / seg.minorRadius;
+    const n = Math.hypot(lx, ly);
+    return Math.abs(n - 1) * Math.min(seg.majorRadius, seg.minorRadius);
+  }
+  if (seg.kind === 'bspline') {
+    let best = Math.min(
+      Math.hypot(pt[0] - seg.start[0], pt[1] - seg.start[1]),
+      Math.hypot(pt[0] - seg.end[0], pt[1] - seg.end[1]),
+    );
+    for (const cp of seg.controlPoints) {
+      const d = Math.hypot(pt[0] - cp[0], pt[1] - cp[1]);
+      if (d < best) best = d;
+    }
+    return best;
   }
   const dx = pt[0] - seg.center[0];
   const dy = pt[1] - seg.center[1];
@@ -541,16 +565,19 @@ function rotationMatrix12(origin: Vec3, unitAxis: Vec3, angleRad: number): numbe
   return [r00, r01, r02, tx, r10, r11, r12, ty, r20, r21, r22, tz];
 }
 
-function computeLoopCentroid3D(loop: SketchProfileLoop, frame: SketchPlaneFrame): Vec3 {
+function computeLoopCentroid3D(
+  loop: SketchProfileLoop<BRepProfileSegment>,
+  frame: SketchPlaneFrame,
+): Vec3 {
   let sx = 0;
   let sy = 0;
   let count = 0;
   for (const seg of loop.segments) {
-    if (seg.kind === 'circle') {
+    if (seg.kind === 'circle' || seg.kind === 'ellipse') {
       sx += seg.center[0];
       sy += seg.center[1];
       count += 1;
-    } else if (seg.kind === 'line') {
+    } else if (seg.kind === 'line' || seg.kind === 'bspline') {
       sx += seg.start[0];
       sy += seg.start[1];
       count += 1;
@@ -1108,7 +1135,7 @@ class OcctWasmBRepKernel implements BRepKernel {
   }
 
   #buildWireFromLoop(
-    loop: SketchProfileLoop,
+    loop: SketchProfileLoop<BRepProfileSegment>,
     frame: SketchPlaneFrame,
     toleranceMm: number,
     intermediates: ShapeHandle[],
@@ -1132,6 +1159,61 @@ class OcctWasmBRepKernel implements BRepKernel {
           toOcctVec3(center3D),
           toOcctVec3(circleNormal),
           seg.radius,
+        );
+        intermediates.push(edge);
+        edges.push(edge);
+      } else if (seg.kind === 'ellipse') {
+        const center3D = point2DTo3D(frame, seg.center);
+        const normal3D = seg.ccw ? frame.normal : vecNegate(frame.normal);
+        let majorR = seg.majorRadius;
+        let minorR = seg.minorRadius;
+        let ux = seg.majorAxisDir[0];
+        let uy = seg.majorAxisDir[1];
+        let sAng = seg.startAngle;
+        let eAng = seg.endAngle;
+        if (minorR > majorR) {
+          [majorR, minorR] = [minorR, majorR];
+          [ux, uy] = seg.ccw ? [-uy, ux] : [uy, -ux];
+          sAng -= 0.5 * Math.PI;
+          eAng -= 0.5 * Math.PI;
+        }
+        const sweep = eAng - sAng;
+        const normStart = normalizeAnglePositive(sAng);
+        const xDir3D: Vec3 = [
+          ux * frame.xAxis[0] + uy * frame.yAxis[0],
+          ux * frame.xAxis[1] + uy * frame.yAxis[1],
+          ux * frame.xAxis[2] + uy * frame.yAxis[2],
+        ];
+        // Split sweeps > π/2 into <= 4 exact Geom_Ellipse arcs (avoids 0..2π seam degeneracy & BRepGProp quadrature drift)
+        const nSub = Math.max(1, Math.ceil(Math.abs(sweep) / (0.5 * Math.PI + 1e-9)));
+        for (let k = 0; k < nSub; k++) {
+          const edge = this.#occt.makeEllipseArc(
+            toOcctVec3(center3D),
+            toOcctVec3(normal3D),
+            majorR,
+            minorR,
+            normStart + (sweep * k) / nSub,
+            normStart + (sweep * (k + 1)) / nSub,
+            toOcctVec3(xDir3D),
+          );
+          intermediates.push(edge);
+          edges.push(edge);
+        }
+      } else if (seg.kind === 'bspline') {
+        const poles3D: number[] = [];
+        for (const cp of seg.controlPoints) {
+          const p3 = point2DTo3D(frame, cp);
+          poles3D.push(p3[0], p3[1], p3[2]);
+        }
+        const weights =
+          seg.weights !== null ? [...seg.weights] : seg.controlPoints.map(() => 1.0);
+        const edge = this.#occt.makeBSplineEdge(
+          poles3D,
+          weights,
+          [...seg.knots],
+          [...seg.multiplicities],
+          seg.degree,
+          seg.periodic,
         );
         intermediates.push(edge);
         edges.push(edge);
@@ -1307,7 +1389,7 @@ class OcctWasmBRepKernel implements BRepKernel {
 
   createPlanarFaceFromProfile(
     frame: SketchPlaneFrame,
-    region: SketchProfileRegion,
+    region: SketchProfileRegion<BRepProfileSegment>,
     toleranceMm: number,
   ): ShapeId {
     return this.createPlanarFaceFromProfileWithEdges(frame, region, toleranceMm).shapeId;
@@ -1315,7 +1397,7 @@ class OcctWasmBRepKernel implements BRepKernel {
 
   #buildPlanarFaceWithEdges(
     frame: SketchPlaneFrame,
-    region: SketchProfileRegion,
+    region: SketchProfileRegion<BRepProfileSegment>,
     toleranceMm: number,
     intermediates: ShapeHandle[],
   ): { readonly faceHandle: ShapeHandle; readonly edgeEntityIds: readonly string[] } {
@@ -1343,7 +1425,7 @@ class OcctWasmBRepKernel implements BRepKernel {
 
     // R5 §2.1 critical edge-indexing rule: inspect getSubShapes(face, 'edge') AFTER
     // makeFace/addHolesInFace so indices align 1:1 with extrudeWithHistory/revolveWithHistory/sweepWithHistory.
-    const allSegments: SketchProfileSegment[] = [
+    const allSegments: BRepProfileSegment[] = [
       ...region.outerLoop.segments,
       ...region.holeLoops.flatMap((loop) => loop.segments),
     ];
@@ -1364,7 +1446,9 @@ class OcctWasmBRepKernel implements BRepKernel {
         let dist = distanceToProfileSegment2D(mid2D, seg);
         const kindMatches =
           (curveKind === 'line' && seg.kind === 'line') ||
-          (curveKind === 'circle' && (seg.kind === 'circle' || seg.kind === 'arc'));
+          (curveKind === 'circle' && (seg.kind === 'circle' || seg.kind === 'arc')) ||
+          (curveKind === 'ellipse' && seg.kind === 'ellipse') ||
+          (curveKind === 'bspline' && seg.kind === 'bspline');
         if (!kindMatches) {
           dist += 1e-3;
         }
@@ -1496,7 +1580,7 @@ class OcctWasmBRepKernel implements BRepKernel {
 
   createPlanarFaceFromProfileWithEdges(
     frame: SketchPlaneFrame,
-    region: SketchProfileRegion,
+    region: SketchProfileRegion<BRepProfileSegment>,
     toleranceMm: number,
   ): ProfileFaceWithEdges {
     this.#assertActive();
@@ -5356,9 +5440,11 @@ class OcctWasmBRepKernel implements BRepKernel {
   #resolveOcctTessellationOptions(
     handle: ShapeHandle,
     options?: TessellationOptions,
-  ): { readonly linearDeflection?: number; readonly angularDeflection?: number } {
+  ): { readonly linearDeflection?: number; readonly angularDeflection?: number; readonly relative?: boolean } {
     const linearDeflection =
-      options?.linearDeflection !== undefined && this.#hasSphericalFace(handle)
+      options?.linearDeflection !== undefined &&
+      options.relative !== true &&
+      this.#hasSphericalFace(handle)
         ? options.linearDeflection * 0.4
         : options?.linearDeflection;
     return {
@@ -5366,6 +5452,7 @@ class OcctWasmBRepKernel implements BRepKernel {
       ...(options?.angularDeflection !== undefined
         ? { angularDeflection: options.angularDeflection }
         : {}),
+      ...(options?.relative === true ? { relative: true } : {}),
     };
   }
 
@@ -5511,6 +5598,90 @@ class OcctWasmBRepKernel implements BRepKernel {
     }
     const handle = this.#occt.importStep(stepText);
     return this.#registerHandle(handle);
+  }
+
+  getSubShapeCount(
+    shapeId: ShapeId,
+    type: 'vertex' | 'edge' | 'wire' | 'face' | 'shell' | 'solid',
+  ): number {
+    return this.#occt.subShapeCount(this.#resolveHandle(shapeId), type);
+  }
+
+  healImportedShape(
+    shapeId: ShapeId,
+    options?: HealImportedShapeOptions,
+  ): HealImportedShapeResult {
+    const handle = this.#resolveHandle(shapeId);
+    if (this.#occt.isValid(handle)) {
+      return { shapeId, healed: false, isValid: true };
+    }
+    const primaryTol = options?.toleranceMm ?? 1e-4;
+    if (!Number.isFinite(primaryTol) || primaryTol <= 0) {
+      throw new RangeError(`healImportedShape toleranceMm must be > 0, received ${String(primaryTol)}`);
+    }
+
+    const temps: ShapeHandle[] = [];
+    let bestHandle: ShapeHandle | null = null;
+    let bestValid = false;
+    const releaseTemps = (keep: ShapeHandle | null): void => {
+      for (const t of temps) {
+        if (t !== keep) this.#occt.release(t);
+      }
+    };
+    const tryStep = (fn: () => ShapeHandle): ShapeHandle | null => {
+      try {
+        const out = fn();
+        temps.push(out);
+        return out;
+      } catch {
+        return null;
+      }
+    };
+
+    try {
+      // Stage 1: ShapeFix_Shape
+      const s1 = tryStep(() => this.#occt.fixShape(handle));
+      if (s1 !== null) {
+        bestHandle = s1;
+        bestValid = this.#occt.isValid(s1);
+      }
+      // Stage 2: removeDegenerateEdges -> fixFaceOrientations -> fixShape
+      if (!bestValid) {
+        const b2 = s1 ?? handle;
+        const s2 = tryStep(() => this.#occt.removeDegenerateEdges(b2)) ?? b2;
+        const s3 = tryStep(() => this.#occt.fixFaceOrientations(s2)) ?? s2;
+        const s4 = tryStep(() => this.#occt.fixShape(s3));
+        if (s4 !== null) {
+          bestHandle = s4;
+          bestValid = this.#occt.isValid(s4);
+        }
+      }
+      // Stage 3: healSolid (primaryTol -> 1e-3 mm)
+      if (!bestValid) {
+        const b3 = bestHandle ?? handle;
+        const tols = primaryTol < 1e-3 ? [primaryTol, 1e-3] : [primaryTol];
+        for (const tol of tols) {
+          const s5 = tryStep(() => this.#occt.healSolid(b3, tol));
+          if (s5 !== null) {
+            bestHandle = s5;
+            if (this.#occt.isValid(s5)) {
+              bestValid = true;
+              break;
+            }
+          }
+        }
+      }
+      if (bestHandle === null) {
+        releaseTemps(null);
+        return { shapeId, healed: false, isValid: false };
+      }
+      const healedId = this.#registerHandle(bestHandle);
+      releaseTemps(bestHandle);
+      return { shapeId: healedId, healed: true, isValid: bestValid };
+    } catch (error: unknown) {
+      releaseTemps(null);
+      throw error;
+    }
   }
 
   #validateXcafColor(color: XcafColor3): OcctColor3 {

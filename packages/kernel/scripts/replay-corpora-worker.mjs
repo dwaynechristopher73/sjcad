@@ -43,15 +43,22 @@ if (typeof registerHooks === 'function' && !globalThis[TS_HOOK_KEY]) {
 }
 
 const { computeRelativeError } = await import('../src/bench/corpus-manifest.ts');
-const { isFusionGalleryDesignJson, translateFusionGalleryDesign } = await import(
-  '../src/bench/fusion-gallery-translator.ts'
-);
+const {
+  discretizeRegionBSplinesFallback,
+  isFusionGalleryDesignJson,
+  translateFusionGalleryDesign,
+} = await import('../src/bench/fusion-gallery-translator.ts');
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 
 export const F02_MAX_VOL_REL_ERROR = 1e-5;
 export const RSS_RECYCLE_WATERMARK_BYTES = Math.round(1.5 * 1024 * 1024 * 1024);
 export const RSS_HARD_CAP_BYTES = Math.round(2.5 * 1024 * 1024 * 1024);
+export const ABC_COMPACT_MAX_DIAG_MM = 500;
+export const ABC_COMPACT_MAX_FACES = 500;
+export const ABC_COMPACT_LINEAR_DEFLECTION = 0.05;
+export const ABC_RELATIVE_LINEAR_DEFLECTION = 0.002;
+export const ABC_ANGULAR_DEFLECTION = 0.5;
 
 const BOOLEAN_FUZZY_TOL_MM = 1e-3;
 const PROFILE_WIRE_TOL_MM = 1e-4;
@@ -274,6 +281,57 @@ function extrudeFaceWithOptionalTaper(kernel, faceId, normal, signedDistMm, tape
   return kernel.extrudeShape(faceId, vec);
 }
 
+function regionContainsBSpline(region) {
+  if (region.outerLoop.segments.some((s) => s.kind === 'bspline')) {
+    return true;
+  }
+  return region.holeLoops.some((loop) => loop.segments.some((s) => s.kind === 'bspline'));
+}
+
+function createProfileFaceWithBSplineFallback(kernel, frame, region, tolMm) {
+  try {
+    return kernel.createPlanarFaceFromProfile(frame, region, tolMm);
+  } catch (error) {
+    if (!regionContainsBSpline(region)) {
+      throw error;
+    }
+    const fallbackRegion = discretizeRegionBSplinesFallback(region);
+    return kernel.createPlanarFaceFromProfile(frame, fallbackRegion, tolMm);
+  }
+}
+
+function healAndUnwrapResultSolids(kernel, rawShapeId) {
+  let shapeId = rawShapeId;
+  let valid = kernel.isValidShape(shapeId);
+  if (!valid && typeof kernel.healImportedShape === 'function') {
+    const healRes = kernel.healImportedShape(shapeId);
+    if (healRes.shapeId !== shapeId) {
+      kernel.releaseShape(shapeId);
+      shapeId = healRes.shapeId;
+    }
+    valid = healRes.isValid;
+  }
+  if (!valid || kernel.getVolume(shapeId) <= 1e-9) {
+    kernel.releaseShape(shapeId);
+    return [];
+  }
+  const unwrapped = kernel.unwrapSolids(shapeId);
+  if (unwrapped.length > 0) {
+    kernel.releaseShape(shapeId);
+    return [...unwrapped];
+  }
+  return [shapeId];
+}
+
+function unwrapOrKeepSolids(kernel, fusedId) {
+  const unwrapped = kernel.unwrapSolids(fusedId);
+  if (unwrapped.length > 0) {
+    kernel.releaseShape(fusedId);
+    return [...unwrapped];
+  }
+  return [fusedId];
+}
+
 /**
  * Execute translated Autodesk Fusion 360 Gallery `TranslatedFusionExtrudeOp[]` against `kernel`,
  * returning a newly constructed `{ shapeId, bodyCount }` (caller MUST release `shapeId`).
@@ -284,7 +342,8 @@ export function executeTranslatedFusionOps(kernel, ops) {
     return null;
   }
 
-  let activeBodies = [];
+  /** @type {Array<{ uuid: string | null, shapeId: any }>} */
+  let activeEntries = [];
 
   const releaseList = (ids) => {
     for (const id of ids) {
@@ -294,8 +353,23 @@ export function executeTranslatedFusionOps(kernel, ops) {
     }
   };
 
+  const releaseEntries = (entries) => {
+    for (const e of entries) {
+      if (e !== null && e !== undefined && e.shapeId !== null && e.shapeId !== undefined) {
+        kernel.releaseShape(e.shapeId);
+      }
+    }
+  };
+
   try {
     for (const op of ops) {
+      const affectedIds = Array.isArray(op.affectedBodyIds) ? op.affectedBodyIds : [];
+      const resultIds = Array.isArray(op.resultBodyIds) ? op.resultBodyIds : [];
+      const affectedSet = new Set(affectedIds);
+      const resultSet = new Set(resultIds);
+      const hasUuidTracking = affectedIds.length > 0 && activeEntries.some((e) => e.uuid !== null);
+      const activeShapeIds = activeEntries.map((e) => e.shapeId);
+
       const toolSolids = [];
       try {
         for (const profile of op.profiles) {
@@ -315,10 +389,11 @@ export function executeTranslatedFusionOps(kernel, ops) {
 
           const spans =
             op.extentOneKind === 'throughAll' || op.extentTwoKind === 'throughAll'
-              ? computeThroughAllSpans(kernel, activeBodies, shiftedOrigin, n)
+              ? computeThroughAllSpans(kernel, activeShapeIds, shiftedOrigin, n)
               : { pos: 0, neg: 0 };
 
-          const faceId = kernel.createPlanarFaceFromProfile(
+          const faceId = createProfileFaceWithBSplineFallback(
+            kernel,
             shiftedFrame,
             region,
             PROFILE_WIRE_TOL_MM,
@@ -369,18 +444,75 @@ export function executeTranslatedFusionOps(kernel, ops) {
             } else if (op.extentType === 'twoSides') {
               const dist1 = op.extentOneKind === 'throughAll' ? spans.pos : op.distanceOneMm;
               const dist2 = op.extentTwoKind === 'throughAll' ? spans.neg : op.distanceTwoMm;
-              const s1 = extrudeFaceWithOptionalTaper(kernel, faceId, n, dist1, op.taperOneRad);
-              let s2 = null;
-              try {
-                s2 = extrudeFaceWithOptionalTaper(kernel, faceId, n, -dist2, op.taperTwoRad);
-                if (s1 !== null && s2 !== null) {
-                  profileSolidId = kernel.booleanFuse(s1, [s2], BOOLEAN_FUZZY_TOL_MM);
-                } else {
-                  profileSolidId = s1 ?? s2;
+              const z1 = dist1;
+              const z2 = -dist2;
+              const hasTaper =
+                (Number.isFinite(op.taperOneRad) && Math.abs(op.taperOneRad) > 1e-9) ||
+                (Number.isFinite(op.taperTwoRad) && Math.abs(op.taperTwoRad) > 1e-9);
+
+              if (!hasTaper) {
+                // Exact signed interval [min(z1, z2), max(z1, z2)] in a single extrusion
+                const zMin = Math.min(z1, z2);
+                const zMax = Math.max(z1, z2);
+                const span = zMax - zMin;
+                if (span > 1e-7) {
+                  if (Math.abs(zMin) > 1e-7) {
+                    const shiftedFaceId = kernel.translateShape(faceId, [
+                      n[0] * zMin,
+                      n[1] * zMin,
+                      n[2] * zMin,
+                    ]);
+                    try {
+                      profileSolidId = kernel.extrudeShape(shiftedFaceId, [
+                        n[0] * span,
+                        n[1] * span,
+                        n[2] * span,
+                      ]);
+                    } finally {
+                      kernel.releaseShape(shiftedFaceId);
+                    }
+                  } else {
+                    profileSolidId = kernel.extrudeShape(faceId, [
+                      n[0] * span,
+                      n[1] * span,
+                      n[2] * span,
+                    ]);
+                  }
                 }
-              } finally {
-                if (s1 !== null && s1 !== profileSolidId) kernel.releaseShape(s1);
-                if (s2 !== null && s2 !== profileSolidId) kernel.releaseShape(s2);
+              } else if (z1 * z2 > 0) {
+                // Same-side tapered prisms: subtract smaller-magnitude prism from larger-magnitude prism
+                const bigIsOne = Math.abs(z1) >= Math.abs(z2);
+                const bigDist = bigIsOne ? z1 : z2;
+                const bigTaper = bigIsOne ? op.taperOneRad : op.taperTwoRad;
+                const smallDist = bigIsOne ? z2 : z1;
+                const smallTaper = bigIsOne ? op.taperTwoRad : op.taperOneRad;
+                const bigSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, bigDist, bigTaper);
+                let smallSolid = null;
+                try {
+                  smallSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, smallDist, smallTaper);
+                  if (bigSolid !== null && smallSolid !== null) {
+                    profileSolidId = kernel.booleanCut(bigSolid, [smallSolid], BOOLEAN_FUZZY_TOL_MM);
+                  } else {
+                    profileSolidId = bigSolid ?? smallSolid;
+                  }
+                } finally {
+                  if (bigSolid !== null && bigSolid !== profileSolidId) kernel.releaseShape(bigSolid);
+                  if (smallSolid !== null && smallSolid !== profileSolidId) kernel.releaseShape(smallSolid);
+                }
+              } else {
+                const s1 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z1, op.taperOneRad);
+                let s2 = null;
+                try {
+                  s2 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z2, op.taperTwoRad);
+                  if (s1 !== null && s2 !== null) {
+                    profileSolidId = kernel.booleanFuse(s1, [s2], BOOLEAN_FUZZY_TOL_MM);
+                  } else {
+                    profileSolidId = s1 ?? s2;
+                  }
+                } finally {
+                  if (s1 !== null && s1 !== profileSolidId) kernel.releaseShape(s1);
+                  if (s2 !== null && s2 !== profileSolidId) kernel.releaseShape(s2);
+                }
               }
             }
           } finally {
@@ -396,107 +528,195 @@ export function executeTranslatedFusionOps(kernel, ops) {
           continue;
         }
 
-        // Apply boolean operation against activeBodies
-        if (op.operation === 'newBody' || (activeBodies.length === 0 && op.operation === 'join')) {
-          // Fusion 360 automatically merges touching/overlapping profiles extruded together
-          // in a single NewBody or Join ExtrudeFeature while keeping disjoint profiles separate.
-          if (toolSolids.length > 1) {
+        // Apply boolean operation against activeEntries with exact Fusion extrude_bodies UUID scoping
+        if (op.operation === 'newBody' || (activeEntries.length === 0 && op.operation === 'join')) {
+          const existingUuids = new Set(activeEntries.map((e) => e.uuid).filter((u) => u !== null));
+          const newUuids = affectedIds.filter((u) => !existingUuids.has(u));
+          const bindUuids = newUuids.length > 0 ? newUuids : affectedIds;
+
+          // Fuse touching multi-profile solids whenever Fusion declares fewer body UUIDs than profiles
+          // (or no UUID metadata); preserve distinct solids when bindUuids.length >= toolSolids.length
+          // (prevents false body-count collapse on tangent-touching distinct bodies).
+          let createdSolids;
+          if (toolSolids.length > 1 && (bindUuids.length === 0 || bindUuids.length < toolSolids.length)) {
             const fused = kernel.booleanFuse(toolSolids[0], toolSolids.slice(1), BOOLEAN_FUZZY_TOL_MM);
             releaseList(toolSolids);
             toolSolids.length = 0;
-            const unwrapped = kernel.unwrapSolids(fused);
-            if (unwrapped.length > 0) {
-              kernel.releaseShape(fused);
-              activeBodies.push(...unwrapped);
-            } else {
-              activeBodies.push(fused);
-            }
+            createdSolids = unwrapOrKeepSolids(kernel, fused);
           } else {
-            activeBodies.push(...toolSolids);
+            createdSolids = [...toolSolids];
             toolSolids.length = 0;
+          }
+
+          for (let i = 0; i < createdSolids.length; i += 1) {
+            const uuid =
+              bindUuids.length === 0
+                ? null
+                : i < bindUuids.length
+                  ? bindUuids[i]
+                  : bindUuids[bindUuids.length - 1];
+            activeEntries.push({ uuid, shapeId: createdSolids[i] });
           }
         } else if (op.operation === 'join') {
-          const toolBbs = toolSolids.map((id) => kernel.getBoundingBox(id));
-          const overlapping = [];
-          const untouched = [];
-          for (const bodyId of activeBodies) {
-            const bbb = kernel.getBoundingBox(bodyId);
-            if (toolBbs.some((tbb) => aabbOverlaps(bbb, tbb))) {
-              overlapping.push(bodyId);
-            } else {
-              untouched.push(bodyId);
+          let targets = [];
+          let untouched = [];
+
+          if (hasUuidTracking) {
+            for (const entry of activeEntries) {
+              const disappearedIntoJoin =
+                resultIds.length > 0 && entry.uuid !== null && !resultSet.has(entry.uuid);
+              if (entry.uuid !== null && (affectedSet.has(entry.uuid) || disappearedIntoJoin)) {
+                targets.push(entry);
+              } else {
+                untouched.push(entry);
+              }
+            }
+            if (targets.length === 0) {
+              // Spatial AABB fallback if UUID was renamed/absent
+              const toolBbs = toolSolids.map((id) => kernel.getBoundingBox(id));
+              for (const entry of activeEntries) {
+                const bbb = kernel.getBoundingBox(entry.shapeId);
+                if (toolBbs.some((tbb) => aabbOverlaps(bbb, tbb))) {
+                  targets.push(entry);
+                } else {
+                  untouched.push(entry);
+                }
+              }
+              untouched = activeEntries.filter((e) => !targets.includes(e));
+            }
+          } else {
+            const toolBbs = toolSolids.map((id) => kernel.getBoundingBox(id));
+            for (const entry of activeEntries) {
+              const bbb = kernel.getBoundingBox(entry.shapeId);
+              if (toolBbs.some((tbb) => aabbOverlaps(bbb, tbb))) {
+                targets.push(entry);
+              } else {
+                untouched.push(entry);
+              }
             }
           }
-          if (overlapping.length > 0) {
-            const base = overlapping[0];
-            const others = [...overlapping.slice(1), ...toolSolids];
+
+          const survivingJoinUuids = affectedIds.filter((u) => resultIds.length === 0 || resultSet.has(u));
+          const joinUuid =
+            survivingJoinUuids[0] ?? affectedIds[0] ?? targets[0]?.uuid ?? null;
+
+          if (targets.length > 0) {
+            const base = targets[0].shapeId;
+            const others = [...targets.slice(1).map((e) => e.shapeId), ...toolSolids];
             const fused = kernel.booleanFuse(base, others, BOOLEAN_FUZZY_TOL_MM);
-            releaseList(overlapping);
+            releaseEntries(targets);
             releaseList(toolSolids);
             toolSolids.length = 0;
-            activeBodies = [...untouched, fused];
-          } else if (activeBodies.length === 1) {
-            const fused = kernel.booleanFuse(activeBodies[0], toolSolids, BOOLEAN_FUZZY_TOL_MM);
-            releaseList(activeBodies);
+            const unwrapped = unwrapOrKeepSolids(kernel, fused);
+            const joinedEntries = unwrapped.map((sid, idx) => ({
+              uuid:
+                survivingJoinUuids.length > idx
+                  ? survivingJoinUuids[idx]
+                  : joinUuid,
+              shapeId: sid,
+            }));
+            activeEntries = [...untouched, ...joinedEntries];
+          } else if (activeEntries.length === 1 && !hasUuidTracking) {
+            const prevUuid = activeEntries[0].uuid;
+            const fused = kernel.booleanFuse(activeEntries[0].shapeId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
+            releaseEntries(activeEntries);
             releaseList(toolSolids);
             toolSolids.length = 0;
-            activeBodies = [fused];
+            const unwrapped = unwrapOrKeepSolids(kernel, fused);
+            activeEntries = unwrapped.map((sid) => ({ uuid: prevUuid, shapeId: sid }));
           } else {
-            activeBodies.push(...toolSolids);
-            toolSolids.length = 0;
+            // Disjoint Join creating new body(ies): fuse touching profiles when fewer UUIDs than profiles
+            let createdSolids;
+            if (toolSolids.length > 1 && (affectedIds.length === 0 || affectedIds.length < toolSolids.length)) {
+              const fused = kernel.booleanFuse(toolSolids[0], toolSolids.slice(1), BOOLEAN_FUZZY_TOL_MM);
+              releaseList(toolSolids);
+              toolSolids.length = 0;
+              createdSolids = unwrapOrKeepSolids(kernel, fused);
+            } else {
+              createdSolids = [...toolSolids];
+              toolSolids.length = 0;
+            }
+            for (let i = 0; i < createdSolids.length; i += 1) {
+              const uuid = affectedIds[i] ?? joinUuid;
+              activeEntries.push({ uuid, shapeId: createdSolids[i] });
+            }
           }
         } else if (op.operation === 'cut') {
-          const toolBbs = toolSolids.map((id) => kernel.getBoundingBox(id));
-          const nextBodies = [];
-          for (const bodyId of activeBodies) {
-            const bbb = kernel.getBoundingBox(bodyId);
-            if (!toolBbs.some((tbb) => aabbOverlaps(bbb, tbb))) {
-              nextBodies.push(bodyId);
+          const priorUuids = new Set(activeEntries.map((e) => e.uuid).filter((u) => u !== null));
+          const splitNewUuids = resultIds.filter((u) => !priorUuids.has(u));
+          let splitUuidCursor = 0;
+
+          const toolBbs = hasUuidTracking ? null : toolSolids.map((id) => kernel.getBoundingBox(id));
+          const matchedAnyByUuid =
+            hasUuidTracking && activeEntries.some((e) => e.uuid !== null && affectedSet.has(e.uuid));
+          const useUuidForCut = matchedAnyByUuid;
+          const fallbackBbs = useUuidForCut ? null : (toolBbs ?? toolSolids.map((id) => kernel.getBoundingBox(id)));
+
+          const nextEntries = [];
+          for (const entry of activeEntries) {
+            const isTarget = useUuidForCut
+              ? entry.uuid !== null && affectedSet.has(entry.uuid)
+              : fallbackBbs.some((tbb) => aabbOverlaps(kernel.getBoundingBox(entry.shapeId), tbb));
+
+            if (!isTarget) {
+              nextEntries.push(entry);
               continue;
             }
-            const cutId = kernel.booleanCut(bodyId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
-            kernel.releaseShape(bodyId);
-            if (kernel.isValidShape(cutId) && kernel.getVolume(cutId) > 1e-9) {
-              const unwrapped = kernel.unwrapSolids(cutId);
-              if (unwrapped.length > 0) {
-                kernel.releaseShape(cutId);
-                nextBodies.push(...unwrapped);
-              } else {
-                nextBodies.push(cutId);
-              }
-            } else {
-              kernel.releaseShape(cutId);
+            const cutId = kernel.booleanCut(entry.shapeId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
+            kernel.releaseShape(entry.shapeId);
+            const pieces = healAndUnwrapResultSolids(kernel, cutId);
+            for (let pi = 0; pi < pieces.length; pi += 1) {
+              const pieceUuid =
+                pi === 0
+                  ? entry.uuid
+                  : splitUuidCursor < splitNewUuids.length
+                    ? splitNewUuids[splitUuidCursor++]
+                    : entry.uuid;
+              nextEntries.push({ uuid: pieceUuid, shapeId: pieces[pi] });
             }
           }
           releaseList(toolSolids);
           toolSolids.length = 0;
-          activeBodies = nextBodies;
+          activeEntries = nextEntries;
         } else if (op.operation === 'intersect') {
-          const toolBbs = toolSolids.map((id) => kernel.getBoundingBox(id));
-          const nextBodies = [];
-          for (const bodyId of activeBodies) {
-            const bbb = kernel.getBoundingBox(bodyId);
-            if (!toolBbs.some((tbb) => aabbOverlaps(bbb, tbb))) {
-              kernel.releaseShape(bodyId);
+          const priorUuids = new Set(activeEntries.map((e) => e.uuid).filter((u) => u !== null));
+          const splitNewUuids = resultIds.filter((u) => !priorUuids.has(u));
+          let splitUuidCursor = 0;
+
+          const matchedAnyByUuid =
+            hasUuidTracking && activeEntries.some((e) => e.uuid !== null && affectedSet.has(e.uuid));
+          const fallbackBbs = matchedAnyByUuid
+            ? null
+            : toolSolids.map((id) => kernel.getBoundingBox(id));
+
+          const nextEntries = [];
+          for (const entry of activeEntries) {
+            if (matchedAnyByUuid) {
+              if (entry.uuid === null || !affectedSet.has(entry.uuid)) {
+                // Strictly preserve untouched sibling bodies outside extrude_bodies
+                nextEntries.push(entry);
+                continue;
+              }
+            } else if (!fallbackBbs.some((tbb) => aabbOverlaps(kernel.getBoundingBox(entry.shapeId), tbb))) {
+              kernel.releaseShape(entry.shapeId);
               continue;
             }
-            const intId = kernel.booleanIntersect(bodyId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
-            kernel.releaseShape(bodyId);
-            if (kernel.isValidShape(intId) && kernel.getVolume(intId) > 1e-9) {
-              const unwrapped = kernel.unwrapSolids(intId);
-              if (unwrapped.length > 0) {
-                kernel.releaseShape(intId);
-                nextBodies.push(...unwrapped);
-              } else {
-                nextBodies.push(intId);
-              }
-            } else {
-              kernel.releaseShape(intId);
+            const intId = kernel.booleanIntersect(entry.shapeId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
+            kernel.releaseShape(entry.shapeId);
+            const pieces = healAndUnwrapResultSolids(kernel, intId);
+            for (let pi = 0; pi < pieces.length; pi += 1) {
+              const pieceUuid =
+                pi === 0
+                  ? entry.uuid
+                  : splitUuidCursor < splitNewUuids.length
+                    ? splitNewUuids[splitUuidCursor++]
+                    : entry.uuid;
+              nextEntries.push({ uuid: pieceUuid, shapeId: pieces[pi] });
             }
           }
           releaseList(toolSolids);
           toolSolids.length = 0;
-          activeBodies = nextBodies;
+          activeEntries = nextEntries;
         }
       } catch (error) {
         releaseList(toolSolids);
@@ -504,18 +724,19 @@ export function executeTranslatedFusionOps(kernel, ops) {
       }
     }
 
-    if (activeBodies.length === 0) {
+    if (activeEntries.length === 0) {
       return null;
     }
 
+    const activeBodies = activeEntries.map((e) => e.shapeId);
     let finalShapeId;
     if (activeBodies.length === 1) {
       finalShapeId = activeBodies[0];
-      activeBodies = [];
+      activeEntries = [];
     } else {
       finalShapeId = kernel.makeCompound(activeBodies);
-      releaseList(activeBodies);
-      activeBodies = [];
+      releaseEntries(activeEntries);
+      activeEntries = [];
     }
 
     const exportedStep = kernel.exportStep(finalShapeId);
@@ -525,7 +746,7 @@ export function executeTranslatedFusionOps(kernel, ops) {
       bodyCount: stepSolidCount > 0 ? stepSolidCount : 1,
     };
   } catch (error) {
-    releaseList(activeBodies);
+    releaseEntries(activeEntries);
     throw error;
   }
 }
@@ -685,7 +906,9 @@ export function evaluateSingleFusionDesign(kernel, stepPath, corpusDir, options 
 }
 
 /**
- * Evaluate a single ABC STEP model (`X-05`): `importStep` + `isValidShape` + `tessellate` + `P-13 = 0`.
+ * Evaluate a single ABC STEP model (`X-05`): `importStep` + pre-mesh `healImportedShape` +
+ * scale-aware `tessellate` (`relative: true` on large/high-face assemblies) + `P-13 = 0`.
+ * Strictly marks 0-face wireframe STEP models honestly as `valid: false` (`triangleCount: 0`).
  */
 export function evaluateSingleAbcModel(kernel, filePath, corpusDir) {
   const relPath = path.relative(corpusDir, filePath).replaceAll('\\', '/');
@@ -697,14 +920,78 @@ export function evaluateSingleAbcModel(kernel, filePath, corpusDir) {
 
   try {
     shapeId = kernel.importStep(stepText);
-    const valid = kernel.isValidShape(shapeId);
-    const mesh = kernel.tessellate(shapeId, { linearDeflection: 0.05 });
-    const tessellated = mesh.triangleCount > 0 && mesh.vertexCount > 0;
+    const initialFaceCount =
+      typeof kernel.getSubShapeCount === 'function'
+        ? kernel.getSubShapeCount(shapeId, 'face')
+        : 1;
+
+    let valid = false;
+    let healed = false;
+    let faceCount = initialFaceCount;
+    let usedRelativeTessellation = false;
+    let triangleCount = 0;
+    let vertexCount = 0;
+
+    if (initialFaceCount === 0) {
+      // 0-face wireframe STEP has no surfaces to triangulate -> honestly valid: false
+      valid = false;
+    } else {
+      // Heal BEFORE meshing to clear malformed edges/pcurves prior to BRepMesh
+      if (typeof kernel.healImportedShape === 'function') {
+        const healRes = kernel.healImportedShape(shapeId);
+        if (healRes.shapeId !== shapeId) {
+          kernel.releaseShape(shapeId);
+          shapeId = healRes.shapeId;
+        }
+        healed = healRes.healed;
+        valid = healRes.isValid;
+      } else {
+        valid = kernel.isValidShape(shapeId);
+      }
+
+      faceCount =
+        typeof kernel.getSubShapeCount === 'function'
+          ? kernel.getSubShapeCount(shapeId, 'face')
+          : initialFaceCount;
+
+      if (faceCount === 0) {
+        valid = false;
+      } else {
+        const bb = kernel.getBoundingBox(shapeId);
+        const maxDiagMm = Math.hypot(
+          bb.max[0] - bb.min[0],
+          bb.max[1] - bb.min[1],
+          bb.max[2] - bb.min[2],
+        );
+        usedRelativeTessellation =
+          !Number.isFinite(maxDiagMm) ||
+          maxDiagMm > ABC_COMPACT_MAX_DIAG_MM ||
+          faceCount > ABC_COMPACT_MAX_FACES;
+        const tessOptions = usedRelativeTessellation
+          ? {
+              linearDeflection: ABC_RELATIVE_LINEAR_DEFLECTION,
+              angularDeflection: ABC_ANGULAR_DEFLECTION,
+              relative: true,
+            }
+          : {
+              linearDeflection: ABC_COMPACT_LINEAR_DEFLECTION,
+              angularDeflection: ABC_ANGULAR_DEFLECTION,
+            };
+        const mesh = kernel.tessellate(shapeId, tessOptions);
+        triangleCount = mesh.triangleCount;
+        vertexCount = mesh.vertexCount;
+      }
+    }
+
+    const tessellated = triangleCount > 0 && vertexCount > 0;
     const modelPass = valid && tessellated;
     detail = {
       file: relPath,
       valid,
-      triangleCount: mesh.triangleCount,
+      healed,
+      faceCount,
+      usedRelativeTessellation,
+      triangleCount,
       pass: modelPass,
     };
   } catch (error) {
