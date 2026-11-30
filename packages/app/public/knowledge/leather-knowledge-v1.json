@@ -1,0 +1,3266 @@
+{
+  "schemaVersion": "1.0.0",
+  "materialPhysics": {
+    "leatherPhysicsCatalog": [
+      {
+        "id": "wickett-and-craig-veg-tan-bridle",
+        "name": "Wickett & Craig English Bridle (Full-Grain)",
+        "grainClass": "full-grain",
+        "tannage": "bridle",
+        "surfaceFinish": "hot-stuffed-waxy",
+        "elasticModulusMpa": 65,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.35,
+        "burnishable": true,
+        "highWaxOilContent": true,
+        "chromeMetalCorrosionRisk": false,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.22,
+          0.36
+        ],
+        "recommendedEdgeStrategies": [
+          "raw-burnish",
+          "edge-paint-multi-coat",
+          "recessed-step-liner"
+        ],
+        "hideMaterialId": "wickett-and-craig-veg-tan-bridle",
+        "iso15115Classification": "ISO 15115 Full-Grain Vegetable-Tanned Curried Bridle",
+        "notes": "Firm hot-stuffed veg-tan bend; glass-smooth burnish; solvent-deglaze waxy flesh before cementing."
+      },
+      {
+        "id": "horween-veg-retan-full-grain",
+        "name": "Horween Chromexcel / Veg-Retan (Full-Grain)",
+        "grainClass": "full-grain",
+        "tannage": "veg-retan",
+        "surfaceFinish": "hot-stuffed-waxy",
+        "elasticModulusMpa": 38,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.35,
+        "burnishable": true,
+        "highWaxOilContent": true,
+        "chromeMetalCorrosionRisk": true,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.26,
+          0.42
+        ],
+        "recommendedEdgeStrategies": [
+          "raw-burnish",
+          "edge-paint-multi-coat",
+          "remborde-turned"
+        ],
+        "hideMaterialId": "horween-veg-retan-full-grain",
+        "iso15115Classification": "ISO 15115 Full-Grain Combination-Tanned Pull-Up",
+        "notes": "Chrome base + heavy veg retan hot-stuffed pull-up; burnishes with Tokonole/wax; avoid bare steel holster contact."
+      },
+      {
+        "id": "tasman-veg-tan-full-grain",
+        "name": "Tasman Veg-Tan Full-Grain",
+        "grainClass": "full-grain",
+        "tannage": "veg-tan",
+        "surfaceFinish": "aniline",
+        "elasticModulusMpa": 52,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.35,
+        "burnishable": true,
+        "highWaxOilContent": false,
+        "chromeMetalCorrosionRisk": false,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.28,
+          0.44
+        ],
+        "recommendedEdgeStrategies": [
+          "raw-burnish",
+          "edge-paint-multi-coat",
+          "remborde-turned"
+        ],
+        "hideMaterialId": "tasman-veg-tan-full-grain",
+        "iso15115Classification": "ISO 15115 Full-Grain Vegetable-Tanned Bovine",
+        "notes": "Clean aniline veg-tan; excellent wet-molding, tooling, and monolithic water/wax edge burnishing."
+      },
+      {
+        "id": "wyny-veg-retan-top-grain",
+        "name": "WYNY Veg-Retan Top-Grain",
+        "grainClass": "top-grain",
+        "tannage": "veg-retan",
+        "surfaceFinish": "semi-aniline",
+        "elasticModulusMpa": 32,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.45,
+        "burnishable": true,
+        "highWaxOilContent": false,
+        "chromeMetalCorrosionRisk": false,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.24,
+          0.38
+        ],
+        "recommendedEdgeStrategies": [
+          "raw-burnish",
+          "edge-paint-multi-coat",
+          "recessed-step-liner"
+        ],
+        "hideMaterialId": "wyny-veg-retan-top-grain",
+        "iso15115Classification": "ISO 15115 Top-Grain Vegetable-Retanned Split-Leveled",
+        "notes": "Precision-leveled (+/-0.2 mm) top-grain; strong match as liner paired with veg-tan full-grain face."
+      },
+      {
+        "id": "oak-bark-bridle-fg",
+        "name": "Pit Oak-Bark English Bridle (Full-Grain)",
+        "grainClass": "full-grain",
+        "tannage": "bridle",
+        "surfaceFinish": "hot-stuffed-waxy",
+        "elasticModulusMpa": 82,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.4,
+        "burnishable": true,
+        "highWaxOilContent": true,
+        "chromeMetalCorrosionRisk": false,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.2,
+          0.32
+        ],
+        "recommendedEdgeStrategies": [
+          "raw-burnish",
+          "recessed-step-liner"
+        ],
+        "iso15115Classification": "ISO 15115 Full-Grain Pit Oak-Bark Bridle Butt",
+        "notes": "14-month pit oak-bark benchmark (Baker/Sedgwick class); lowest belt elongation (<1%)."
+      },
+      {
+        "id": "shell-cordovan-fg",
+        "name": "Pit-Tanned Shell Cordovan",
+        "grainClass": "full-grain",
+        "tannage": "shell-cordovan",
+        "surfaceFinish": "glazed",
+        "elasticModulusMpa": 75,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.35,
+        "burnishable": true,
+        "highWaxOilContent": true,
+        "chromeMetalCorrosionRisk": false,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.16,
+          0.26
+        ],
+        "recommendedEdgeStrategies": [
+          "raw-burnish",
+          "edge-paint-multi-coat"
+        ],
+        "iso15115Classification": "ISO 15115 Equine Sub-Dermal Shell Cordovan",
+        "notes": "Non-porous dense equine shell; glass-glazed burnishing; rolls instead of creasing."
+      },
+      {
+        "id": "buttero-veg-tan-fg",
+        "name": "Tuscan Veg-Tan Smooth Calf / Shoulder (Buttero Class)",
+        "grainClass": "full-grain",
+        "tannage": "veg-tan",
+        "surfaceFinish": "aniline",
+        "elasticModulusMpa": 58,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.3,
+        "burnishable": true,
+        "highWaxOilContent": false,
+        "chromeMetalCorrosionRisk": false,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.24,
+          0.36
+        ],
+        "recommendedEdgeStrategies": [
+          "raw-burnish",
+          "edge-paint-multi-coat",
+          "remborde-turned"
+        ],
+        "iso15115Classification": "ISO 15115 Full-Grain Aniline Vegetable-Tanned Double Shoulder",
+        "notes": "Crisp skiving down to 0.30 mm, mirror water burnish, clean hot-creasing."
+      },
+      {
+        "id": "box-calf-chrome-fg",
+        "name": "European Box Calf (Full-Grain Chrome-Tan)",
+        "grainClass": "full-grain",
+        "tannage": "chrome-tan",
+        "surfaceFinish": "semi-aniline",
+        "elasticModulusMpa": 22,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.3,
+        "burnishable": false,
+        "highWaxOilContent": false,
+        "chromeMetalCorrosionRisk": true,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.22,
+          0.34
+        ],
+        "recommendedEdgeStrategies": [
+          "edge-paint-multi-coat",
+          "remborde-turned",
+          "recessed-step-liner"
+        ],
+        "iso15115Classification": "ISO 15115 Full-Grain Chrome-Tanned Boarded Calfskin",
+        "notes": "Luxury dress calfskin; does not water-burnish cleanly; use heat-ironed edge paint or remborde."
+      },
+      {
+        "id": "epsom-embossed-tg",
+        "name": "Embossed Dress Calf / Epsom / Saffiano (Top-Grain Chrome)",
+        "grainClass": "top-grain",
+        "tannage": "chrome-tan",
+        "surfaceFinish": "embossed",
+        "elasticModulusMpa": 18,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.5,
+        "burnishable": false,
+        "highWaxOilContent": false,
+        "chromeMetalCorrosionRisk": true,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.22,
+          0.34
+        ],
+        "recommendedEdgeStrategies": [
+          "edge-paint-multi-coat",
+          "remborde-turned",
+          "recessed-step-liner"
+        ],
+        "iso15115Classification": "ISO 15115 Top-Grain Embossed Pigmented Calfskin",
+        "notes": "Heat-plated embossed top-grain; never skive below 0.50 mm; punch from coated face down."
+      },
+      {
+        "id": "corrected-pigmented-tg",
+        "name": "Corrected Pigmented Top-Grain Lining Calf",
+        "grainClass": "corrected-grain",
+        "tannage": "chrome-tan",
+        "surfaceFinish": "pigmented-coated",
+        "elasticModulusMpa": 15,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.5,
+        "burnishable": false,
+        "highWaxOilContent": false,
+        "chromeMetalCorrosionRisk": true,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.2,
+          0.32
+        ],
+        "recommendedEdgeStrategies": [
+          "edge-paint-multi-coat",
+          "remborde-turned",
+          "recessed-step-liner"
+        ],
+        "iso15115Classification": "ISO 15115 Corrected-Grain Pigmented Bovine",
+        "notes": "Uniform snuffed top-grain; abrade pigment layer before cementing pocket overlays; 0.50 mm min skive floor."
+      },
+      {
+        "id": "nubuck-top-grain",
+        "name": "Velvet-Buffed Nubuck (Top-Grain)",
+        "grainClass": "nubuck",
+        "tannage": "combination",
+        "surfaceFinish": "nubuck",
+        "elasticModulusMpa": 16,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.5,
+        "burnishable": false,
+        "highWaxOilContent": false,
+        "chromeMetalCorrosionRisk": true,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.55,
+          0.78
+        ],
+        "recommendedEdgeStrategies": [
+          "remborde-turned",
+          "edge-paint-multi-coat",
+          "recessed-step-liner"
+        ],
+        "iso15115Classification": "ISO 15115 Top-Grain Buffed Nubuck",
+        "notes": "Slicker ruins velvety nap; mask nap for edge paint or turn remborde edges; use rubber bell-skiver roller."
+      },
+      {
+        "id": "flesh-split-suede",
+        "name": "Flesh-Split Suede Lining",
+        "grainClass": "suede",
+        "tannage": "chrome-tan",
+        "surfaceFinish": "sueded",
+        "elasticModulusMpa": 10,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.6,
+        "burnishable": false,
+        "highWaxOilContent": false,
+        "chromeMetalCorrosionRisk": true,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.65,
+          0.92
+        ],
+        "recommendedEdgeStrategies": [
+          "recessed-step-liner",
+          "remborde-turned",
+          "edge-paint-multi-coat"
+        ],
+        "iso15115Classification": "ISO 15115 Split Suede Leather (Non-Load-Bearing)",
+        "notes": "Lower corium split; unsuitable as load-bearing belt strap or blued-steel holster liner."
+      },
+      {
+        "id": "drop-split-coated",
+        "name": "Drop Split (Corium-Only Backing)",
+        "grainClass": "split",
+        "tannage": "combination",
+        "surfaceFinish": "sueded",
+        "elasticModulusMpa": 12,
+        "sourceTag": "reference-default",
+        "minSafeSkiveThicknessMm": 0.6,
+        "burnishable": false,
+        "highWaxOilContent": false,
+        "chromeMetalCorrosionRisk": true,
+        "laserCutSafe": true,
+        "frictionCoeffRange": [
+          0.55,
+          0.8
+        ],
+        "recommendedEdgeStrategies": [
+          "recessed-step-liner",
+          "edge-paint-multi-coat"
+        ],
+        "iso15115Classification": "ISO 15115 Drop Split Corium Leather",
+        "notes": "Non-grain corium layer; valid only for lightweight linings or non-structural backing."
+      }
+    ],
+    "technicalCoreAndLinerCatalog": [
+      {
+        "id": "steel-301-spring",
+        "name": "301 Stainless Spring Steel Strip",
+        "category": "rigid-core",
+        "domain": "structural-core",
+        "composition": "Austenitic Cr-Ni cold-rolled 301 full/half-hard stainless steel",
+        "typicalThicknessRangeMm": [
+          0.38,
+          0.81
+        ],
+        "elasticModulusMpa": 193000,
+        "sourceTag": "reference-default",
+        "stitchClass": "needle-clear-inset",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "Reflective stainless steel cannot be cut on CO2 leather lasers; use fiber laser, waterjet, or mechanical shear.",
+        "approvedCutMethods": [
+          "fiber-laser",
+          "waterjet",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.15,
+          0.25
+        ],
+        "minCornerRadiusMm": 3,
+        "minStitchClearanceMm": 2,
+        "notes": "Gold standard CCW gun-belt stiffener; mandatory R >= 3.0 mm corners & >= 2.0 mm needle clearance."
+      },
+      {
+        "id": "steel-1095-spring",
+        "name": "1095 Blue-Tempered Spring Steel Strip",
+        "category": "rigid-core",
+        "domain": "structural-core",
+        "composition": "High-carbon 1095 hardened & tempered spring steel",
+        "typicalThicknessRangeMm": [
+          0.51,
+          0.81
+        ],
+        "elasticModulusMpa": 205000,
+        "sourceTag": "reference-default",
+        "stitchClass": "needle-clear-inset",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "High-carbon steel cannot be cut on CO2 leather lasers; use fiber laser, waterjet, or shear.",
+        "approvedCutMethods": [
+          "fiber-laser",
+          "waterjet",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.16,
+          0.26
+        ],
+        "minCornerRadiusMm": 3,
+        "minStitchClearanceMm": 2,
+        "notes": "High spring rigidity; requires corrosion primer/isolation against sweat and veg-tan acids."
+      },
+      {
+        "id": "kydex-thermoplastic",
+        "name": "Kydex / Boltaron Acrylic-PVC Sheet",
+        "category": "rigid-core",
+        "domain": "structural-core",
+        "composition": "Extruded acrylic-polyvinyl chloride (PVC) thermoplastic alloy",
+        "typicalThicknessRangeMm": [
+          1.52,
+          2.03
+        ],
+        "elasticModulusMpa": 2300,
+        "sourceTag": "reference-default",
+        "stitchClass": "needle-clear-inset",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "HARD BAN: PVC pyrolysis on CO2 laser releases lethal hydrogen chloride (HCl) gas, dioxins, and destroys laser optics/rails.",
+        "approvedCutMethods": [
+          "clicker-die",
+          "cnc-router",
+          "waterjet",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.18,
+          0.28
+        ],
+        "minCornerRadiusMm": 3,
+        "minStitchClearanceMm": 1.5,
+        "notes": "Non-metallic TSA-friendly belt stiffener & holster liner; strictly clicker-die, CNC, or knife cut."
+      },
+      {
+        "id": "g10-fr4",
+        "name": "G10 / FR4 Fiberglass Epoxy Laminate",
+        "category": "rigid-core",
+        "domain": "structural-core",
+        "composition": "Woven glass-fiber cloth impregnated with thermoset epoxy resin",
+        "typicalThicknessRangeMm": [
+          0.8,
+          2
+        ],
+        "elasticModulusMpa": 18600,
+        "sourceTag": "reference-default",
+        "stitchClass": "needle-clear-inset",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "HARD BAN: Epoxy/fiberglass releases toxic halogen/phenolic fumes, chars badly, and emits hazardous glass-fiber dust on CO2 lasers.",
+        "approvedCutMethods": [
+          "cnc-router",
+          "waterjet"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.2,
+          0.35
+        ],
+        "minCornerRadiusMm": 3,
+        "minStitchClearanceMm": 1.5,
+        "notes": "Ultra-rigid non-metallic stiffener for structural cases and tactical belt cores; waterjet or wet-CNC only."
+      },
+      {
+        "id": "velodon-reinforcement",
+        "name": "Velodon Anti-Stretch Reinforcement Interlining",
+        "category": "anti-stretch-interlining",
+        "domain": "structural-core",
+        "composition": "High-density micro-filament non-woven polyester reinforcement",
+        "typicalThicknessRangeMm": [
+          0.15,
+          0.2
+        ],
+        "elasticModulusMpa": 350,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.3,
+          0.45
+        ],
+        "notes": "Zero-stretch barrier for watch-strap lug folds, wallet card lips, straps, and hot-stuffed wax migration isolation."
+      },
+      {
+        "id": "salpa-bonded-leather",
+        "name": "Salpa (Salamander) Reconstituted Leatherboard",
+        "category": "semi-rigid-core",
+        "domain": "structural-core",
+        "composition": "Milled veg-tan leather fibers bound with natural latex binder",
+        "typicalThicknessRangeMm": [
+          0.3,
+          1.4
+        ],
+        "elasticModulusMpa": 45,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": true,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.4,
+          0.55
+        ],
+        "notes": "Skivable maroquinerie stiffener for bag walls, wallet shells, hardware backers, and bombe cores."
+      },
+      {
+        "id": "bontex-cellulose",
+        "name": "Bontex / Texon Cellulose Fiberboard",
+        "category": "semi-rigid-core",
+        "domain": "structural-core",
+        "composition": "Latex/resin-impregnated dense cellulose board",
+        "typicalThicknessRangeMm": [
+          0.4,
+          2
+        ],
+        "elasticModulusMpa": 1200,
+        "sourceTag": "reference-default",
+        "stitchClass": "needle-clear-inset",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.38,
+          0.52
+        ],
+        "minStitchClearanceMm": 1.5,
+        "notes": "Dead-flat structural rigidity for briefcases, watch boxes, and beveled hardware backer discs; inset inside turned bag seams."
+      },
+      {
+        "id": "veg-tan-ame-filler",
+        "name": "Sculpted Veg-Tan Leather Core (Ame)",
+        "category": "padding-core",
+        "domain": "structural-core",
+        "composition": "100% vegetable-tanned full-grain or belly leather filler strip",
+        "typicalThicknessRangeMm": [
+          1,
+          3.5
+        ],
+        "elasticModulusMpa": 55,
+        "sourceTag": "reference-default",
+        "stitchClass": "needle-clear-inset",
+        "skivable": true,
+        "burnishable": true,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.3,
+          0.45
+        ],
+        "minStitchClearanceMm": 0.5,
+        "notes": "Heirloom raised bombe core for luxury dress belts and watch straps; stitch hugs core toe within 0.5-1.0 mm."
+      },
+      {
+        "id": "cork-filler",
+        "name": "Natural Agglomerated Cork Core",
+        "category": "padding-core",
+        "domain": "structural-core",
+        "composition": "Fine-grain natural or rubberized bark cork sheet",
+        "typicalThicknessRangeMm": [
+          1,
+          3
+        ],
+        "elasticModulusMpa": 15,
+        "sourceTag": "reference-default",
+        "stitchClass": "needle-clear-inset",
+        "skivable": true,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.5,
+          0.7
+        ],
+        "minStitchClearanceMm": 0.8,
+        "notes": "Lightweight breathable water-resistant bombe watch-strap filler with negligible compression set."
+      },
+      {
+        "id": "poron-xrd-foam",
+        "name": "Poron XRD Microcellular Urethane Impact Foam",
+        "category": "padding-core",
+        "domain": "impact-cushion",
+        "composition": "Open-cell strain-rate-sensitive microcellular polyurethane foam",
+        "typicalThicknessRangeMm": [
+          1.5,
+          4
+        ],
+        "elasticModulusMpa": 2.5,
+        "sourceTag": "reference-default",
+        "stitchClass": "needle-clear-inset",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "Polyurethane foam releases toxic isocyanate and hydrogen cyanide fumes under CO2 laser pyrolysis; use clicker die or knife.",
+        "approvedCutMethods": [
+          "clicker-die",
+          "knife-shear",
+          "waterjet"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.55,
+          0.75
+        ],
+        "minStitchClearanceMm": 3,
+        "notes": "Domain 6 shock absorber (<5% compression set, up to 90% impact absorption) for watch pods, camera bags, and straps."
+      },
+      {
+        "id": "zermatt-haas-calf",
+        "name": "Tanneries Haas Zermatt Hypoallergenic Calf Lining",
+        "category": "technical-liner",
+        "domain": "skin-contact",
+        "composition": "Specialized hypoallergenic sweat-resistant full-grain French calfskin",
+        "typicalThicknessRangeMm": [
+          0.8,
+          1.2
+        ],
+        "elasticModulusMpa": 18,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": true,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.24,
+          0.36
+        ],
+        "notes": "Domain 1 gold standard watch-strap lining; resists perspiration & salt cracking; edge-paint or remborde only."
+      },
+      {
+        "id": "fkm-fluoroelastomer",
+        "name": "FKM Fluoroelastomer Performance Strap Backing",
+        "category": "technical-liner",
+        "domain": "skin-contact",
+        "composition": "Molded fluorinated elastomer (FKM/Viton-class) waterproof rubber backing",
+        "typicalThicknessRangeMm": [
+          1.5,
+          2.5
+        ],
+        "elasticModulusMpa": 8,
+        "sourceTag": "reference-default",
+        "stitchClass": "floating-or-perimeter",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "HARD BAN: Fluoropolymer pyrolysis releases lethal hydrogen fluoride (HF) and perfluoroisobutylene gas on CO2 lasers.",
+        "approvedCutMethods": [
+          "clicker-die",
+          "waterjet",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.55,
+          0.8
+        ],
+        "notes": "Domain 1 waterproof athletic watch-strap liner; requires primer/halogenation + PU cement + perimeter lockstitch."
+      },
+      {
+        "id": "cryptalloy-rfid-foil",
+        "name": "Cryptalloy Broadband RFID/NFC Faraday Foil",
+        "category": "technical-liner",
+        "domain": "rfid-faraday",
+        "composition": "Ferromagnetic + conductive multi-frequency RF/LF shielding alloy laminate",
+        "typicalThicknessRangeMm": [
+          0.1,
+          0.2
+        ],
+        "elasticModulusMpa": 1800,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "Metallic alloy shielding foil reflects CO2 laser beams; cut strictly via clicker die or precision shears.",
+        "approvedCutMethods": [
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.22,
+          0.34
+        ],
+        "notes": "Domain 2 gold standard blocking 125 kHz LF, 13.56 MHz HF/NFC, and UHF; extend >= 8 mm past ISO ID-1 card continuously across fold."
+      },
+      {
+        "id": "shieldex-rfid-fabric",
+        "name": "Shieldex Metal-Plated Ripstop Faraday Textile",
+        "category": "technical-liner",
+        "domain": "rfid-faraday",
+        "composition": "Silver/nickel/copper-plated woven ripstop nylon textile",
+        "typicalThicknessRangeMm": [
+          0.08,
+          0.12
+        ],
+        "elasticModulusMpa": 420,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "Metal-plated conductive textile sparks and degrades coating under CO2 laser; cut via clicker die or shears.",
+        "approvedCutMethods": [
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": true,
+        "frictionCoeffRange": [
+          0.2,
+          0.32
+        ],
+        "notes": "Domain 2 supple HF/UHF/EMI Faraday pouch liner (60-90 dB); isolate raw metalized surface from direct skin sweat."
+      },
+      {
+        "id": "kevlar-aramid-liner",
+        "name": "Kevlar / Twaron Para-Aramid Cut-Resistant Liner",
+        "category": "technical-liner",
+        "domain": "ballistic-cut",
+        "composition": "Woven/felted para-aramid high-tensile cut-resistant fabric",
+        "typicalThicknessRangeMm": [
+          0.3,
+          0.8
+        ],
+        "elasticModulusMpa": 28000,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": true,
+        "frictionCoeffRange": [
+          0.35,
+          0.5
+        ],
+        "notes": "Domain 3 slash/abrasion shield; requires micro-serrated aramid shears or hardened forged dies; UV-shield and seal fraying edges."
+      },
+      {
+        "id": "dyneema-uhmwpe-liner",
+        "name": "Dyneema / Spectra UHMWPE Cut-Resistant Liner",
+        "category": "technical-liner",
+        "domain": "ballistic-cut",
+        "composition": "Ultra-high-molecular-weight polyethylene (UHMWPE) composite fabric",
+        "typicalThicknessRangeMm": [
+          0.25,
+          0.6
+        ],
+        "elasticModulusMpa": 45000,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "UHMWPE melts and flares at low temperature (~145 C) on CO2 lasers; cut with ceramic/serrated shears or clicker die.",
+        "approvedCutMethods": [
+          "clicker-die",
+          "knife-shear",
+          "waterjet"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.1,
+          0.18
+        ],
+        "notes": "Domain 3 extreme slash resistance; low surface energy requires TPU-laminated hybrid or mechanical lockstitching; avoid hot fileteuse."
+      },
+      {
+        "id": "gore-tex-eptfe",
+        "name": "Gore-Tex 3-Layer ePTFE Waterproof Breathable Membrane",
+        "category": "technical-liner",
+        "domain": "waterproof-breathable",
+        "composition": "Expanded polytetrafluoroethylene (ePTFE) laminated waterproof textile",
+        "typicalThicknessRangeMm": [
+          0.35,
+          0.65
+        ],
+        "elasticModulusMpa": 250,
+        "sourceTag": "reference-default",
+        "stitchClass": "floating-or-perimeter",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "HARD BAN: Fluorinated PTFE membrane releases toxic perfluoroisobutylene (PFIB) & HF fumes when lasered.",
+        "approvedCutMethods": [
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.15,
+          0.25
+        ],
+        "notes": "Domain 4 waterproof liner; construct as seam-taped floating drop-in sub-liner attached strictly above waterline."
+      },
+      {
+        "id": "alcantara-microsuede",
+        "name": "Alcantara / Ultrasuede Non-Marring Microsuede",
+        "category": "technical-liner",
+        "domain": "non-marring-horology",
+        "composition": "Non-woven ultra-fine polyester (68%) + polyurethane (32%) microsuede",
+        "typicalThicknessRangeMm": [
+          0.6,
+          1.2
+        ],
+        "elasticModulusMpa": 14,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.45,
+          0.62
+        ],
+        "notes": "Domain 5 lint-free, non-abrasive horology/optical liner safe for polished 316L bezels and AR sapphire crystals."
+      },
+      {
+        "id": "pacific-silvercloth",
+        "name": "Pacific Silvercloth Anti-Tarnish Flannel",
+        "category": "technical-liner",
+        "domain": "non-marring-horology",
+        "composition": "Brushed 100% cotton flannel embedded with pure metallic silver particles",
+        "typicalThicknessRangeMm": [
+          0.6,
+          0.9
+        ],
+        "elasticModulusMpa": 12,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": true,
+        "frictionCoeffRange": [
+          0.42,
+          0.58
+        ],
+        "notes": "Domain 5 sulfur-scavenging anti-tarnish liner for sterling watch cases & solid cast brass buckles; bond strictly with dry-film transfer tape."
+      },
+      {
+        "id": "merino-wool-felt",
+        "name": "100% Merino Wool Felt (SAE F-1/F-3)",
+        "category": "technical-liner",
+        "domain": "thermal-fr",
+        "composition": "Pressed 100% natural merino wool fiber felt",
+        "typicalThicknessRangeMm": [
+          1.5,
+          5
+        ],
+        "elasticModulusMpa": 10,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.48,
+          0.68
+        ],
+        "notes": "Domain 7 thermal & acoustic cushion; zero-fray cut edge, natural moisture buffering."
+      },
+      {
+        "id": "nomex-fr-liner",
+        "name": "Nomex Meta-Aramid Fire-Retardant Liner",
+        "category": "technical-liner",
+        "domain": "thermal-fr",
+        "composition": "Woven/knitted meta-aramid self-extinguishing heat-resistant textile",
+        "typicalThicknessRangeMm": [
+          0.4,
+          0.9
+        ],
+        "elasticModulusMpa": 12000,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": true,
+        "frictionCoeffRange": [
+          0.32,
+          0.46
+        ],
+        "notes": "Domain 7 foundry/welding FR liner (>370 C char, non-melting); MUST stitch with Nomex or Kevlar FR thread."
+      },
+      {
+        "id": "glazed-veg-quickdraw",
+        "name": "Glazed Veg-Tan Quick-Draw Grain-In Liner",
+        "category": "technical-liner",
+        "domain": "friction-engineered",
+        "composition": "Jack-glazed 100% vegetable-tanned full-grain calf/horsehide oriented grain-in",
+        "typicalThicknessRangeMm": [
+          1,
+          2
+        ],
+        "elasticModulusMpa": 58,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": true,
+        "burnishable": true,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.15,
+          0.28
+        ],
+        "notes": "Domain 8 low-friction grit-free holster & card-slot liner; protects blued steel without trapping abrasive quartz dust."
+      },
+      {
+        "id": "silicone-grip-neoprene",
+        "name": "Silicone-Dot Micro-Grip Neoprene Backing",
+        "category": "technical-liner",
+        "domain": "friction-engineered",
+        "composition": "Polychloroprene (neoprene) foam sheet with high-friction silicone grip surface",
+        "typicalThicknessRangeMm": [
+          1.5,
+          3
+        ],
+        "elasticModulusMpa": 6,
+        "sourceTag": "reference-default",
+        "stitchClass": "floating-or-perimeter",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": false,
+        "laserBanReason": "HARD BAN: Neoprene (polychloroprene) releases lethal hydrogen chloride (HCl) gas on CO2 lasers; die or knife cut only.",
+        "approvedCutMethods": [
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.75,
+          1.1
+        ],
+        "notes": "Domain 8 high-grip anti-slip shoulder pad & IWB backing; strictly mechanical cutting."
+      },
+      {
+        "id": "silver-ion-antimicrobial",
+        "name": "Silver-Ion (Ag+) Antimicrobial Technical Microfiber",
+        "category": "technical-liner",
+        "domain": "antimicrobial-medical",
+        "composition": "Breathable technical microfiber permanently treated with Ag+ ions (Cr(VI)-free)",
+        "typicalThicknessRangeMm": [
+          0.6,
+          1.2
+        ],
+        "elasticModulusMpa": 18,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": false,
+        "frictionCoeffRange": [
+          0.32,
+          0.48
+        ],
+        "notes": "Domain 9 odor-control medical/orthotic cuff & high-sweat strap liner; pairs with micro-perforation vents."
+      },
+      {
+        "id": "irish-linen-woven",
+        "name": "Heritage Woven Irish Linen Liner",
+        "category": "technical-liner",
+        "domain": "heritage-woven-textile",
+        "composition": "100% long-staple flax woven Irish linen textile",
+        "typicalThicknessRangeMm": [
+          0.35,
+          0.65
+        ],
+        "elasticModulusMpa": 450,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": true,
+        "frictionCoeffRange": [
+          0.28,
+          0.42
+        ],
+        "notes": "Domain 10 bespoke trunk & wallet textile; requires dry-film adhesive, fusible backing, or floating drop-in construction to stop glue bleed."
+      },
+      {
+        "id": "silk-moire-taffeta",
+        "name": "Luxury Silk Moire / Satin Taffeta Liner",
+        "category": "technical-liner",
+        "domain": "heritage-woven-textile",
+        "composition": "Tightly woven mulberry silk moire / satin taffeta",
+        "typicalThicknessRangeMm": [
+          0.15,
+          0.3
+        ],
+        "elasticModulusMpa": 320,
+        "sourceTag": "reference-default",
+        "stitchClass": "sew-through",
+        "skivable": false,
+        "burnishable": false,
+        "laserCutSafe": true,
+        "approvedCutMethods": [
+          "co2-laser",
+          "clicker-die",
+          "knife-shear"
+        ],
+        "chromeMetalCorrosionRisk": false,
+        "requiresDryFilmOrBacking": true,
+        "frictionCoeffRange": [
+          0.16,
+          0.26
+        ],
+        "notes": "Domain 10 ultra-low-friction luxury pocket/attache liner; MUST be laminated to fusible backing or bonded via dry-film transfer adhesive."
+      }
+    ],
+    "edgeFinishingCopy": {
+      "bothBurnishableHybridRationale": "Both \"{faceName}\" ({faceGrain}) and \"{linerName}\" ({linerGrain}) share burnishable vegetable/retan chemistry; raw water/Tokonole burnishing seals both plies cleanly with minor sheen leveling.",
+      "bothBurnishableSameRationale": "Both \"{faceName}\" and \"{linerName}\" are burnishable vegetable-tanned/retanned leathers; flush sanding and slicking fuses the seam into a monolithic edge.",
+      "bothBurnishableSteps": [
+        "Flush-trim overcut (surcoupe) cleanly at 90 degrees.",
+        "Bevel edges matched to total stack thickness (#0-#4 beveler).",
+        "Progressive wet/dry sanding (240 -> 400 -> 800 grit).",
+        "Burnish with water or Tokonole + canvas/wood slicker, then seal with beeswax/paraffin buff."
+      ],
+      "bothBurnishableDeglazeStep": "Lightly wipe raw edge with alcohol/deglazer if painting, or use Tokonole + beeswax when burnishing high-wax hides.",
+      "nubuckRationale": "Nubuck velvety nap is ruined by friction slicking; turned remborde edges or carefully masked multi-coat edge paint prevent bald polished streaks.",
+      "nubuckSteps": [
+        "Skive turned margin using a smooth rubber/urethane bell-skiver roller (never knurled steel) keeping >= 0.50 mm floor.",
+        "Fold remborde turnback over recessed inner ply OR mask nubuck nap before applying flexible acrylic edge paint."
+      ],
+      "textileRationale": "\"{linerName}\" is a non-burnishable technical liner ({linerDomain}); concealing the interface via remborde turned edge, recessed step-liner, or sealed multi-coat edge paint prevents fraying and stepped raw edges.",
+      "textileSteps": [
+        "Either turn face leather 180 degrees (remborde) around the recessed technical liner, OR inset liner 1.5-2.0 mm inside a burnished face lip.",
+        "If leaving raw cut-edge (coupe franche), seal with dense base primer, heat-iron (130-160 C if heat-safe), and apply 2-3 flexible paint coats."
+      ],
+      "mixedChromeRationale": "Mixed or chrome-tanned edge (\"{faceName}\" + \"{linerName}\") cannot water-burnish cleanly (chrome ply remains fuzzy while veg ply glazes). Multi-coat heat-ironed acrylic edge paint, remborde folded edges, or a recessed step-liner is mandatory.",
+      "mixedChromeSteps": [
+        "Flush-trim cleanly and sand smooth (240 -> 320 grit) with light #0/#1 bevel.",
+        "Apply dense flexible acrylic base primer to bridge density mismatch across the bond plane.",
+        "Heat-iron with brass fileteuse (130-160 C), sand 400 -> 600 grit, apply 2-3 flexible color coats, and finish with wax buff."
+      ],
+      "mixedChromeDeglazeStep": "Deglaze high-wax/oil face edge with acetone/naphtha so acrylic edge primer bonds permanently."
+    }
+  },
+  "leatherDfm": {
+    "messages": {
+      "DFM-L01": {
+        "title": "Steel-Core Nominal Centerline Clearance (>= 2.0 mm)",
+        "message": "Core inset ({coreInsetMm} mm) minus stitch margin ({stitchEdgeMarginMm} mm) yields {actualClearance} mm clearance, below mandatory {minClearance} mm needle clearance.",
+        "remedy": "Increase coreInsetMm to at least {minInsetMm} mm to prevent Cobra Class 4 needle strike.{maxCoreWidthNote}"
+      },
+      "DFM-L02": {
+        "title": "Rigid Core Corner-Radius Guard",
+        "message": "Rigid core minimum corner radius ({radiusMm} mm) is below mandatory {minRadiusMm} mm minimum; sharp corners slice through leather under flex.",
+        "remedy": "Fillet all rigid core corners to R >= {minRadiusMm} mm and deburr edges."
+      },
+      "DFM-L03-fold": {
+        "title": "Core Enters Buckle-Fold Clearance Zone",
+        "message": "Rigid core starts at {coreStartMm} mm, entering the buckle-fold exclusion zone (< F + 25 mm = {minStartMm} mm).",
+        "remedy": "Truncate rigid core so it starts at >= {minStartMm} mm past the chape tail."
+      },
+      "DFM-L03-hole": {
+        "title": "Insufficient Concentric Core-Hole Radial Clearance",
+        "message": "Core hole radial clearance ({clearanceMm} mm) is below mandatory {minClearanceMm} mm clearance around leather holes.",
+        "remedy": "Terminate core before sizing holes or enlarge concentric core cutouts by >= +{minClearanceMm} mm radially."
+      },
+      "DFM-L04": {
+        "title": "CO2 Laser Toxic-Fume Safety Interlock",
+        "message": "Ply \"{plyLabel}\" ({materialRef}) is BANNED from CO2 laser cutting.{banReasonNote}",
+        "remedy": "Remove ply from CO2 laser SVG export and route strictly to Clicker Die DXF, CNC/waterjet, or mechanical shear."
+      },
+      "DFM-L05": {
+        "title": "Raw Burnish Conflict With Non-Burnishable Ply",
+        "message": "Edge strategy \"raw-burnish\" conflicts with non-burnishable ply \"{plyLabel}\"; raw burnishing produces fuzzy stepped edges.",
+        "remedy": "Switch to \"edge-paint-multi-coat\", \"remborde-turned\", or \"recessed-step-liner\"."
+      },
+      "DFM-L06": {
+        "title": "Curved-Lamination Inner Liner Buckle Risk",
+        "message": "Flat-glued stack bent to R={mandrelMm} mm develops {absPct}% inner compressive strain (> {thresholdPct}% ripple threshold; k_eff={kEff}).",
+        "remedy": "Glue over a curved mandrel (R={recommendedMandrelMm} mm) or mask a {dryHingeMm} mm dry-hinge slip zone."
+      },
+      "DFM-L07": {
+        "title": "Skive Target Violates Minimum Safe Thickness Floor",
+        "message": "Skive on ply \"{plyLabel}\"{zoneNote} targets {targetMm} mm, below safe floor {floorMm} mm.",
+        "remedy": "Clamp skive targetEdgeThicknessMm to >= {floorMm} mm to prevent grain crack or stitch tear-out."
+      },
+      "DFM-L08": {
+        "title": "Chrome-Tan Galvanic Metal Corrosion Hazard",
+        "message": "Ply \"{plyLabel}\" carries chrome-salt corrosion risk on \"{productType}\" in contact with blued/carbon steel or watch cases.",
+        "remedy": "Replace with 100% pure vegetable-tanned leather (grain-in), Alcantara, or Pacific Silvercloth."
+      },
+      "DFM-L09-margin": {
+        "title": "Insufficient RFID Faraday Shadow Margin",
+        "message": "RFID shielding extends only {marginMm} mm past ISO ID-1 card perimeter (need >= {minMarginMm} mm to prevent RF aperture leak).",
+        "remedy": "Expand Cryptalloy/Faraday shielding contour to >= {minMarginMm} mm beyond all 4 card edges."
+      },
+      "DFM-L09-spine": {
+        "title": "RFID Faraday Shielding Split Across Spine Fold",
+        "message": "RFID shielding is split across the center spine fold, creating an electromagnetic leakage seam.",
+        "remedy": "Run one continuous Cryptalloy sheet uninterrupted across the spine fold."
+      },
+      "DFM-L10-textile": {
+        "title": "Woven Textile / Silvercloth Liquid Adhesive Bleed Risk",
+        "message": "Ply \"{plyLabel}\" requires dry-film transfer adhesive, fusible backing, or floating drop-in construction; liquid cement will strike through fibers.",
+        "remedy": "Switch adhesiveMethod to \"dry-film\", pre-laminate fusible backing, or convert liner to \"floating-drop-in\"."
+      },
+      "DFM-L10-wax": {
+        "title": "Hot-Stuffed Wax/Oil Migration Staining Risk",
+        "message": "High-wax/oil face \"{faceLabel}\" bonded directly to light thin liner \"{linerLabel}\" ({linerThicknessMm} mm < 1.20 mm) without a barrier interlining risks oil-blotch bleed-through.",
+        "remedy": "Insert a 0.15-0.20 mm Velodon barrier interlining, solvent-deglaze the waxy flesh, or select a darker/thicker liner."
+      },
+      "DFM-L11-stack": {
+        "title": "Total Stack Exceeds Cobra Class 4 Sewing Ceiling",
+        "message": "Worst-case total stack thickness ({worstCaseMaxMm} mm) exceeds machine clearance ceiling ({maxSewingStackMm} mm).",
+        "remedy": "Skive stitch perimeter by at least {excessMm} mm or reduce ply weights."
+      },
+      "DFM-L11-chape": {
+        "title": "Folded Buckle Chape Exceeds Buckle Slot Clearance",
+        "message": "Folded chape thickness ({foldedMm} mm) exceeds buckle frame clearance ({clearanceMm} mm).",
+        "remedy": "Skive chape turnback by at least {excessMm} mm total across fold zone."
+      },
+      "DFM-L11-lug": {
+        "title": "Watch-Strap Lug Fold Exceeds Watch-Case Clearance",
+        "message": "Watch lug fold thickness ({lugFoldMm} mm) exceeds spring-bar-to-case clearance ({clearanceMm} mm).",
+        "remedy": "Terminate ame core 2-3 mm behind lug fold and skive lug turnback by >= {excessMm} mm."
+      },
+      "DFM-L12-route-40t": {
+        "title": "Clicker Press Tonnage Capacity Exceeded",
+        "message": "Estimated strike load ({tonnageTons} tons) exceeds assigned {pressCapacityTons}-ton clicker press rating.",
+        "remedy": "Move strike from {pressCapacityRaw}T press to the 40-ton Herman Schwabe clicker press (required {tonnageTons} tons)."
+      },
+      "DFM-L12-two-hit": {
+        "title": "Clicker Press Tonnage Capacity Exceeded",
+        "message": "Estimated strike load ({tonnageTons} tons) exceeds assigned {pressCapacityTons}-ton clicker press rating.",
+        "remedy": "Required tonnage ({tonnageTons} tons) exceeds {pressCapacityRaw}T capacity; split into a two-hit die sequence or cut plies separately."
+      }
+    }
+  },
+  "stitching": {
+    "threadCatalog": {
+      "fac-332": {
+        "id": "fac-332",
+        "label": "Fil Au Chinois Lin Câblé #332 (0.77 mm)",
+        "brand": "Fil Au Chinois",
+        "sizeCode": "#332",
+        "fiber": "linen",
+        "construction": "cabled-3x3",
+        "twist": "Z",
+        "tex": 265,
+        "diameterRelaxedMm": 0.77,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 135,
+        "loopEfficiency": 0.68,
+        "elongationBreakPct": 2.5,
+        "meltOrCharTempC": 250,
+        "heatSealable": false,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          4.5,
+          5
+        ],
+        "recommendedMachineNeedleNm": [
+          200,
+          230
+        ],
+        "standardSpoolLengthM": 133,
+        "colorHex": "#e6dcc8",
+        "pbrRoughness": 0.65,
+        "pbrMetalness": 0
+      },
+      "fac-432": {
+        "id": "fac-432",
+        "label": "Fil Au Chinois Lin Câblé #432 (0.63 mm)",
+        "brand": "Fil Au Chinois",
+        "sizeCode": "#432",
+        "fiber": "linen",
+        "construction": "cabled-3x3",
+        "twist": "Z",
+        "tex": 190,
+        "diameterRelaxedMm": 0.63,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 102,
+        "loopEfficiency": 0.68,
+        "elongationBreakPct": 2.5,
+        "meltOrCharTempC": 250,
+        "heatSealable": false,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          3.85,
+          4
+        ],
+        "recommendedMachineNeedleNm": [
+          180,
+          200
+        ],
+        "standardSpoolLengthM": 200,
+        "colorHex": "#e6dcc8",
+        "pbrRoughness": 0.65,
+        "pbrMetalness": 0
+      },
+      "fac-532": {
+        "id": "fac-532",
+        "label": "Fil Au Chinois Lin Câblé #532 (0.57 mm)",
+        "brand": "Fil Au Chinois",
+        "sizeCode": "#532",
+        "fiber": "linen",
+        "construction": "cabled-3x3",
+        "twist": "Z",
+        "tex": 145,
+        "diameterRelaxedMm": 0.57,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 82,
+        "loopEfficiency": 0.68,
+        "elongationBreakPct": 2.5,
+        "meltOrCharTempC": 250,
+        "heatSealable": false,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          3.38,
+          3.85
+        ],
+        "recommendedMachineNeedleNm": [
+          140,
+          160
+        ],
+        "standardSpoolLengthM": 250,
+        "colorHex": "#e6dcc8",
+        "pbrRoughness": 0.65,
+        "pbrMetalness": 0
+      },
+      "fac-632": {
+        "id": "fac-632",
+        "label": "Fil Au Chinois Lin Câblé #632 (0.51 mm)",
+        "brand": "Fil Au Chinois",
+        "sizeCode": "#632",
+        "fiber": "linen",
+        "construction": "cabled-3x3",
+        "twist": "Z",
+        "tex": 115,
+        "diameterRelaxedMm": 0.51,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 68,
+        "loopEfficiency": 0.68,
+        "elongationBreakPct": 2.5,
+        "meltOrCharTempC": 250,
+        "heatSealable": false,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          3,
+          3.38
+        ],
+        "recommendedMachineNeedleNm": [
+          130,
+          140
+        ],
+        "standardSpoolLengthM": 285,
+        "colorHex": "#e6dcc8",
+        "pbrRoughness": 0.65,
+        "pbrMetalness": 0
+      },
+      "fac-832": {
+        "id": "fac-832",
+        "label": "Fil Au Chinois Lin Câblé #832 (0.43 mm)",
+        "brand": "Fil Au Chinois",
+        "sizeCode": "#832",
+        "fiber": "linen",
+        "construction": "cabled-3x3",
+        "twist": "Z",
+        "tex": 85,
+        "diameterRelaxedMm": 0.43,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 52,
+        "loopEfficiency": 0.68,
+        "elongationBreakPct": 2.5,
+        "meltOrCharTempC": 250,
+        "heatSealable": false,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          2.7,
+          3
+        ],
+        "recommendedMachineNeedleNm": [
+          110,
+          125
+        ],
+        "standardSpoolLengthM": 375,
+        "colorHex": "#e6dcc8",
+        "pbrRoughness": 0.65,
+        "pbrMetalness": 0
+      },
+      "ritza-25-0.6": {
+        "id": "ritza-25-0.6",
+        "label": "Ritza 25 Tiger 0.6 mm (Flat Braided Waxed Poly)",
+        "brand": "Julius Koch",
+        "sizeCode": "0.6 mm",
+        "fiber": "polyester-braided-flat",
+        "construction": "braided-flat",
+        "twist": "braided-zero-twist",
+        "tex": 80,
+        "diameterRelaxedMm": 0.6,
+        "aspectRatioWH": 1.8,
+        "breakStrengthN": 88,
+        "loopEfficiency": 0.78,
+        "elongationBreakPct": 14,
+        "meltOrCharTempC": 258,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          3,
+          3.85
+        ],
+        "recommendedMachineNeedleNm": [
+          160,
+          180
+        ],
+        "standardSpoolLengthM": 500,
+        "colorHex": "#d9c5a0",
+        "pbrRoughness": 0.42,
+        "pbrMetalness": 0
+      },
+      "ritza-25-0.8": {
+        "id": "ritza-25-0.8",
+        "label": "Ritza 25 Tiger 0.8 mm (Flat Braided Waxed Poly)",
+        "brand": "Julius Koch",
+        "sizeCode": "0.8 mm",
+        "fiber": "polyester-braided-flat",
+        "construction": "braided-flat",
+        "twist": "braided-zero-twist",
+        "tex": 165,
+        "diameterRelaxedMm": 0.8,
+        "aspectRatioWH": 1.8,
+        "breakStrengthN": 155,
+        "loopEfficiency": 0.78,
+        "elongationBreakPct": 15,
+        "meltOrCharTempC": 258,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          3.85,
+          5
+        ],
+        "recommendedMachineNeedleNm": [
+          200,
+          230
+        ],
+        "standardSpoolLengthM": 500,
+        "colorHex": "#c8a97e",
+        "pbrRoughness": 0.42,
+        "pbrMetalness": 0
+      },
+      "ritza-25-1.0": {
+        "id": "ritza-25-1.0",
+        "label": "Ritza 25 Tiger 1.0 mm (Flat Braided Waxed Poly)",
+        "brand": "Julius Koch",
+        "sizeCode": "1.0 mm",
+        "fiber": "polyester-braided-flat",
+        "construction": "braided-flat",
+        "twist": "braided-zero-twist",
+        "tex": 240,
+        "diameterRelaxedMm": 1,
+        "aspectRatioWH": 1.8,
+        "breakStrengthN": 225,
+        "loopEfficiency": 0.78,
+        "elongationBreakPct": 15,
+        "meltOrCharTempC": 258,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          4.5,
+          6
+        ],
+        "recommendedMachineNeedleNm": [
+          230,
+          250
+        ],
+        "standardSpoolLengthM": 500,
+        "colorHex": "#8b5a2b",
+        "pbrRoughness": 0.42,
+        "pbrMetalness": 0
+      },
+      "vinymo-mbt-5": {
+        "id": "vinymo-mbt-5",
+        "label": "Vinymo MBT #5 (0.55 mm Bonded Round Poly)",
+        "brand": "Vinymo",
+        "sizeCode": "#5",
+        "fiber": "polyester-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 135,
+        "diameterRelaxedMm": 0.55,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 98,
+        "loopEfficiency": 0.76,
+        "elongationBreakPct": 15,
+        "meltOrCharTempC": 258,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          3.38,
+          3.85
+        ],
+        "recommendedMachineNeedleNm": [
+          140,
+          160
+        ],
+        "standardSpoolLengthM": 1000,
+        "colorHex": "#222222",
+        "pbrRoughness": 0.36,
+        "pbrMetalness": 0
+      },
+      "vinymo-mbt-8": {
+        "id": "vinymo-mbt-8",
+        "label": "Vinymo MBT #8 (0.40 mm Bonded Round Poly)",
+        "brand": "Vinymo",
+        "sizeCode": "#8",
+        "fiber": "polyester-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 90,
+        "diameterRelaxedMm": 0.4,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 65,
+        "loopEfficiency": 0.76,
+        "elongationBreakPct": 15,
+        "meltOrCharTempC": 258,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          2.7,
+          3
+        ],
+        "recommendedMachineNeedleNm": [
+          120,
+          130
+        ],
+        "standardSpoolLengthM": 1000,
+        "colorHex": "#222222",
+        "pbrRoughness": 0.36,
+        "pbrMetalness": 0
+      },
+      "meisi-m40": {
+        "id": "meisi-m40",
+        "label": "MeiSi M40 (0.45 mm Round Waxed Poly)",
+        "brand": "MeiSi",
+        "sizeCode": "M40",
+        "fiber": "polyester-twisted-waxed",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 65,
+        "diameterRelaxedMm": 0.45,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 56,
+        "loopEfficiency": 0.74,
+        "elongationBreakPct": 13,
+        "meltOrCharTempC": 256,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          3,
+          3.38
+        ],
+        "recommendedMachineNeedleNm": [
+          110,
+          125
+        ],
+        "standardSpoolLengthM": 90,
+        "colorHex": "#f5efe6",
+        "pbrRoughness": 0.4,
+        "pbrMetalness": 0
+      },
+      "meisi-m50": {
+        "id": "meisi-m50",
+        "label": "MeiSi M50 (0.55 mm Round Waxed Poly)",
+        "brand": "MeiSi",
+        "sizeCode": "M50",
+        "fiber": "polyester-twisted-waxed",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 95,
+        "diameterRelaxedMm": 0.55,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 78,
+        "loopEfficiency": 0.74,
+        "elongationBreakPct": 13,
+        "meltOrCharTempC": 256,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          3.38,
+          3.85
+        ],
+        "recommendedMachineNeedleNm": [
+          130,
+          150
+        ],
+        "standardSpoolLengthM": 80,
+        "colorHex": "#f5efe6",
+        "pbrRoughness": 0.4,
+        "pbrMetalness": 0
+      },
+      "ae-nylon-69": {
+        "id": "ae-nylon-69",
+        "label": "A&E / Coats Bonded Nylon #69 (Tex 70)",
+        "brand": "A&E / Coats / Amann",
+        "sizeCode": "#69",
+        "fiber": "nylon-66-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 70,
+        "diameterRelaxedMm": 0.29,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 49,
+        "loopEfficiency": 0.76,
+        "elongationBreakPct": 21,
+        "meltOrCharTempC": 255,
+        "heatSealable": true,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          2.7,
+          3
+        ],
+        "recommendedMachineNeedleNm": [
+          100,
+          110
+        ],
+        "standardSpoolLengthM": 5486,
+        "colorHex": "#1b1b1b",
+        "pbrRoughness": 0.35,
+        "pbrMetalness": 0
+      },
+      "ae-nylon-138": {
+        "id": "ae-nylon-138",
+        "label": "A&E / Coats Bonded Nylon #138 (Tex 135)",
+        "brand": "A&E / Coats / Amann",
+        "sizeCode": "#138",
+        "fiber": "nylon-66-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 135,
+        "diameterRelaxedMm": 0.41,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 98,
+        "loopEfficiency": 0.76,
+        "elongationBreakPct": 21,
+        "meltOrCharTempC": 255,
+        "heatSealable": true,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          3,
+          3.38
+        ],
+        "recommendedMachineNeedleNm": [
+          140,
+          160
+        ],
+        "standardSpoolLengthM": 2926,
+        "colorHex": "#1b1b1b",
+        "pbrRoughness": 0.35,
+        "pbrMetalness": 0
+      },
+      "ae-nylon-207": {
+        "id": "ae-nylon-207",
+        "label": "A&E / Coats Bonded Nylon #207 (Tex 210)",
+        "brand": "A&E / Coats / Amann",
+        "sizeCode": "#207",
+        "fiber": "nylon-66-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 210,
+        "diameterRelaxedMm": 0.51,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 142,
+        "loopEfficiency": 0.76,
+        "elongationBreakPct": 21,
+        "meltOrCharTempC": 255,
+        "heatSealable": true,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          3.38,
+          3.85
+        ],
+        "recommendedMachineNeedleNm": [
+          180,
+          200
+        ],
+        "standardSpoolLengthM": 1920,
+        "colorHex": "#1b1b1b",
+        "pbrRoughness": 0.35,
+        "pbrMetalness": 0
+      },
+      "ae-nylon-277": {
+        "id": "ae-nylon-277",
+        "label": "A&E / Coats Bonded Nylon #277 (Tex 270)",
+        "brand": "A&E / Coats / Amann",
+        "sizeCode": "#277",
+        "fiber": "nylon-66-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 270,
+        "diameterRelaxedMm": 0.59,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 200,
+        "loopEfficiency": 0.76,
+        "elongationBreakPct": 21,
+        "meltOrCharTempC": 255,
+        "heatSealable": true,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          3.85,
+          4
+        ],
+        "recommendedMachineNeedleNm": [
+          200,
+          230
+        ],
+        "standardSpoolLengthM": 1463,
+        "colorHex": "#1b1b1b",
+        "pbrRoughness": 0.35,
+        "pbrMetalness": 0
+      },
+      "ae-nylon-346": {
+        "id": "ae-nylon-346",
+        "label": "A&E / Coats Bonded Nylon #346 (Tex 350)",
+        "brand": "A&E / Coats / Amann",
+        "sizeCode": "#346",
+        "fiber": "nylon-66-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 350,
+        "diameterRelaxedMm": 0.66,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 236,
+        "loopEfficiency": 0.76,
+        "elongationBreakPct": 21,
+        "meltOrCharTempC": 255,
+        "heatSealable": true,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          4,
+          5
+        ],
+        "recommendedMachineNeedleNm": [
+          230,
+          250
+        ],
+        "standardSpoolLengthM": 1143,
+        "colorHex": "#1b1b1b",
+        "pbrRoughness": 0.35,
+        "pbrMetalness": 0
+      },
+      "ae-poly-69": {
+        "id": "ae-poly-69",
+        "label": "A&E / Coats / Amann Bonded Polyester #69 (Tex 70)",
+        "brand": "A&E / Coats / Amann",
+        "sizeCode": "#69",
+        "fiber": "polyester-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 70,
+        "diameterRelaxedMm": 0.29,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 49,
+        "loopEfficiency": 0.75,
+        "elongationBreakPct": 15,
+        "meltOrCharTempC": 258,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          2.7,
+          3
+        ],
+        "recommendedMachineNeedleNm": [
+          100,
+          110
+        ],
+        "standardSpoolLengthM": 5486,
+        "colorHex": "#1f1f1f",
+        "pbrRoughness": 0.36,
+        "pbrMetalness": 0
+      },
+      "ae-poly-138": {
+        "id": "ae-poly-138",
+        "label": "A&E / Coats / Amann Bonded Polyester #138 (Tex 135)",
+        "brand": "A&E / Coats / Amann",
+        "sizeCode": "#138",
+        "fiber": "polyester-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 135,
+        "diameterRelaxedMm": 0.41,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 102,
+        "loopEfficiency": 0.75,
+        "elongationBreakPct": 15,
+        "meltOrCharTempC": 258,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          3,
+          3.38
+        ],
+        "recommendedMachineNeedleNm": [
+          140,
+          160
+        ],
+        "standardSpoolLengthM": 2926,
+        "colorHex": "#1f1f1f",
+        "pbrRoughness": 0.36,
+        "pbrMetalness": 0
+      },
+      "ae-poly-207": {
+        "id": "ae-poly-207",
+        "label": "A&E / Coats / Amann Bonded Polyester #207 (Tex 210)",
+        "brand": "A&E / Coats / Amann",
+        "sizeCode": "#207",
+        "fiber": "polyester-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 210,
+        "diameterRelaxedMm": 0.51,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 151,
+        "loopEfficiency": 0.75,
+        "elongationBreakPct": 15,
+        "meltOrCharTempC": 258,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          3.38,
+          3.85
+        ],
+        "recommendedMachineNeedleNm": [
+          180,
+          200
+        ],
+        "standardSpoolLengthM": 1920,
+        "colorHex": "#1f1f1f",
+        "pbrRoughness": 0.36,
+        "pbrMetalness": 0
+      },
+      "ae-poly-277": {
+        "id": "ae-poly-277",
+        "label": "A&E / Coats / Amann Bonded Polyester #277 (Tex 270)",
+        "brand": "A&E / Coats / Amann",
+        "sizeCode": "#277",
+        "fiber": "polyester-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 270,
+        "diameterRelaxedMm": 0.59,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 207,
+        "loopEfficiency": 0.75,
+        "elongationBreakPct": 15,
+        "meltOrCharTempC": 258,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          3.85,
+          4
+        ],
+        "recommendedMachineNeedleNm": [
+          200,
+          230
+        ],
+        "standardSpoolLengthM": 1463,
+        "colorHex": "#1f1f1f",
+        "pbrRoughness": 0.36,
+        "pbrMetalness": 0
+      },
+      "ae-poly-346": {
+        "id": "ae-poly-346",
+        "label": "A&E / Coats / Amann Bonded Polyester #346 (Tex 350)",
+        "brand": "A&E / Coats / Amann",
+        "sizeCode": "#346",
+        "fiber": "polyester-bonded",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 350,
+        "diameterRelaxedMm": 0.66,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 236,
+        "loopEfficiency": 0.75,
+        "elongationBreakPct": 15,
+        "meltOrCharTempC": 258,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          4,
+          5
+        ],
+        "recommendedMachineNeedleNm": [
+          230,
+          250
+        ],
+        "standardSpoolLengthM": 1143,
+        "colorHex": "#1f1f1f",
+        "pbrRoughness": 0.36,
+        "pbrMetalness": 0
+      },
+      "gore-tenara-eptfe": {
+        "id": "gore-tenara-eptfe",
+        "label": "W.L. Gore Tenara ePTFE (1350 dtex / Marine Lifetime)",
+        "brand": "W.L. Gore",
+        "sizeCode": "TR (Tex 135)",
+        "fiber": "ptfe-eptfe",
+        "construction": "tape",
+        "twist": "braided-zero-twist",
+        "tex": 135,
+        "diameterRelaxedMm": 0.42,
+        "aspectRatioWH": 1.4,
+        "breakStrengthN": 34,
+        "loopEfficiency": 0.72,
+        "elongationBreakPct": 22,
+        "meltOrCharTempC": 327,
+        "heatSealable": false,
+        "uvRating": "lifetime",
+        "recommendedHandPitchMm": [
+          3.38,
+          4
+        ],
+        "recommendedMachineNeedleNm": [
+          140,
+          160
+        ],
+        "standardSpoolLengthM": 2200,
+        "colorHex": "#ffffff",
+        "pbrRoughness": 0.25,
+        "pbrMetalness": 0
+      },
+      "kevlar-138": {
+        "id": "kevlar-138",
+        "label": "Kevlar Para-Aramid #138 (Tex 135)",
+        "brand": "DuPont / A&E",
+        "sizeCode": "#138",
+        "fiber": "para-aramid-kevlar",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 135,
+        "diameterRelaxedMm": 0.41,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 125,
+        "loopEfficiency": 0.45,
+        "elongationBreakPct": 3,
+        "meltOrCharTempC": 450,
+        "heatSealable": false,
+        "uvRating": "poor",
+        "recommendedHandPitchMm": [
+          3.38,
+          4
+        ],
+        "recommendedMachineNeedleNm": [
+          140,
+          160
+        ],
+        "standardSpoolLengthM": 1800,
+        "colorHex": "#d4af37",
+        "pbrRoughness": 0.55,
+        "pbrMetalness": 0
+      },
+      "nomex-138": {
+        "id": "nomex-138",
+        "label": "Nomex Meta-Aramid #138 (Flame-Retardant)",
+        "brand": "DuPont / A&E",
+        "sizeCode": "#138",
+        "fiber": "meta-aramid-nomex",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 135,
+        "diameterRelaxedMm": 0.41,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 68,
+        "loopEfficiency": 0.65,
+        "elongationBreakPct": 24,
+        "meltOrCharTempC": 390,
+        "heatSealable": false,
+        "uvRating": "poor",
+        "recommendedHandPitchMm": [
+          3.38,
+          4
+        ],
+        "recommendedMachineNeedleNm": [
+          140,
+          160
+        ],
+        "standardSpoolLengthM": 1800,
+        "colorHex": "#c9b37e",
+        "pbrRoughness": 0.58,
+        "pbrMetalness": 0
+      },
+      "dyneema-uhmwpe-138": {
+        "id": "dyneema-uhmwpe-138",
+        "label": "Dyneema UHMWPE #138 (Ultra-High Tenacity, 140 °C Melt!)",
+        "brand": "DSM / Spectra",
+        "sizeCode": "#138",
+        "fiber": "uhmwpe-dyneema",
+        "construction": "braided-round",
+        "twist": "braided-zero-twist",
+        "tex": 135,
+        "diameterRelaxedMm": 0.45,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 340,
+        "loopEfficiency": 0.65,
+        "elongationBreakPct": 3.5,
+        "meltOrCharTempC": 140,
+        "heatSealable": false,
+        "uvRating": "good",
+        "recommendedHandPitchMm": [
+          3.38,
+          4
+        ],
+        "recommendedMachineNeedleNm": [
+          140,
+          160
+        ],
+        "standardSpoolLengthM": 1000,
+        "colorHex": "#f0f4f8",
+        "pbrRoughness": 0.28,
+        "pbrMetalness": 0
+      },
+      "cotton-glazed-138": {
+        "id": "cotton-glazed-138",
+        "label": "Mercerized Glazed Cotton #138 (Tex 135)",
+        "brand": "Coats / Heritage",
+        "sizeCode": "Tkt 20",
+        "fiber": "cotton",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 135,
+        "diameterRelaxedMm": 0.43,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 46,
+        "loopEfficiency": 0.72,
+        "elongationBreakPct": 7,
+        "meltOrCharTempC": 240,
+        "heatSealable": false,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          3,
+          3.85
+        ],
+        "recommendedMachineNeedleNm": [
+          140,
+          160
+        ],
+        "standardSpoolLengthM": 1000,
+        "colorHex": "#ede6d6",
+        "pbrRoughness": 0.7,
+        "pbrMetalness": 0
+      },
+      "silk-buttonhole-30": {
+        "id": "silk-buttonhole-30",
+        "label": "Mulberry Silk Buttonhole Twist #30 (0.42 mm)",
+        "brand": "Gütermann / Tire",
+        "sizeCode": "Tkt 30",
+        "fiber": "silk",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 95,
+        "diameterRelaxedMm": 0.42,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 44,
+        "loopEfficiency": 0.72,
+        "elongationBreakPct": 18,
+        "meltOrCharTempC": 185,
+        "heatSealable": false,
+        "uvRating": "poor",
+        "recommendedHandPitchMm": [
+          2.7,
+          3.38
+        ],
+        "recommendedMachineNeedleNm": [
+          110,
+          125
+        ],
+        "standardSpoolLengthM": 30,
+        "colorHex": "#2b1b17",
+        "pbrRoughness": 0.3,
+        "pbrMetalness": 0
+      },
+      "hemp-harness-1.0": {
+        "id": "hemp-harness-1.0",
+        "label": "Waxed Hemp Harness Cord 1.0 mm",
+        "brand": "Heritage Bast",
+        "sizeCode": "1.0 mm",
+        "fiber": "hemp",
+        "construction": "cabled-3x3",
+        "twist": "Z",
+        "tex": 310,
+        "diameterRelaxedMm": 1,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 175,
+        "loopEfficiency": 0.68,
+        "elongationBreakPct": 3,
+        "meltOrCharTempC": 250,
+        "heatSealable": false,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          4.5,
+          6
+        ],
+        "recommendedMachineNeedleNm": [
+          230,
+          250
+        ],
+        "standardSpoolLengthM": 100,
+        "colorHex": "#b89f74",
+        "pbrRoughness": 0.72,
+        "pbrMetalness": 0
+      },
+      "sinew-natural-deer": {
+        "id": "sinew-natural-deer",
+        "label": "Natural Stripped Tendon Sinew (0.8 mm)",
+        "brand": "Traditional Hide",
+        "sizeCode": "0.8 mm",
+        "fiber": "sinew-natural",
+        "construction": "tape",
+        "twist": "braided-zero-twist",
+        "tex": 190,
+        "diameterRelaxedMm": 0.8,
+        "aspectRatioWH": 1.6,
+        "breakStrengthN": 160,
+        "loopEfficiency": 0.72,
+        "elongationBreakPct": 10,
+        "meltOrCharTempC": 65,
+        "heatSealable": false,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          3.85,
+          5
+        ],
+        "recommendedMachineNeedleNm": [
+          180,
+          200
+        ],
+        "standardSpoolLengthM": 25,
+        "colorHex": "#d8c39e",
+        "pbrRoughness": 0.58,
+        "pbrMetalness": 0
+      },
+      "sinew-artificial-5ply": {
+        "id": "sinew-artificial-5ply",
+        "label": "Artificial Sinew Waxed 5-Ply Flat Poly (1.2 mm)",
+        "brand": "Heritage Craft",
+        "sizeCode": "70 lb 5-Ply",
+        "fiber": "sinew-artificial",
+        "construction": "monocord",
+        "twist": "braided-zero-twist",
+        "tex": 320,
+        "diameterRelaxedMm": 1.2,
+        "aspectRatioWH": 2,
+        "breakStrengthN": 311,
+        "loopEfficiency": 0.76,
+        "elongationBreakPct": 12,
+        "meltOrCharTempC": 256,
+        "heatSealable": true,
+        "uvRating": "excellent",
+        "recommendedHandPitchMm": [
+          4.5,
+          6
+        ],
+        "recommendedMachineNeedleNm": [
+          230,
+          250
+        ],
+        "standardSpoolLengthM": 274,
+        "colorHex": "#e2cba5",
+        "pbrRoughness": 0.45,
+        "pbrMetalness": 0
+      },
+      "stainless-conductive-316l": {
+        "id": "stainless-conductive-316l",
+        "label": "316L Stainless Conductive Micro-Fiber Thread (Tex 110)",
+        "brand": "Bekaert / Bekinox",
+        "sizeCode": "2-Ply 316L",
+        "fiber": "stainless-conductive",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 110,
+        "diameterRelaxedMm": 0.35,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 55,
+        "loopEfficiency": 0.55,
+        "elongationBreakPct": 2,
+        "meltOrCharTempC": 1400,
+        "heatSealable": false,
+        "uvRating": "lifetime",
+        "recommendedHandPitchMm": [
+          2.7,
+          3.38
+        ],
+        "recommendedMachineNeedleNm": [
+          110,
+          130
+        ],
+        "standardSpoolLengthM": 250,
+        "colorHex": "#bfc5cc",
+        "pbrRoughness": 0.25,
+        "pbrMetalness": 0.88
+      },
+      "metallic-lurex-40": {
+        "id": "metallic-lurex-40",
+        "label": "Decorative Metallic Lurex Foil Thread #40",
+        "brand": "Madeira / Lurex",
+        "sizeCode": "Tkt 40",
+        "fiber": "metallic-lurex",
+        "construction": "twisted-3ply",
+        "twist": "Z",
+        "tex": 65,
+        "diameterRelaxedMm": 0.3,
+        "aspectRatioWH": 1,
+        "breakStrengthN": 24,
+        "loopEfficiency": 0.6,
+        "elongationBreakPct": 12,
+        "meltOrCharTempC": 220,
+        "heatSealable": false,
+        "uvRating": "moderate",
+        "recommendedHandPitchMm": [
+          2.7,
+          3.38
+        ],
+        "recommendedMachineNeedleNm": [
+          120,
+          140
+        ],
+        "standardSpoolLengthM": 200,
+        "colorHex": "#d4af37",
+        "pbrRoughness": 0.22,
+        "pbrMetalness": 0.85
+      }
+    },
+    "laceCatalog": {
+      "kangaroo-veg-3-32": {
+        "id": "kangaroo-veg-3-32",
+        "label": "Veg-Tan Kangaroo Lace 3/32\" (2.38 mm, Beveled)",
+        "material": "kangaroo-veg",
+        "crossSection": "beveled-trapezoid",
+        "widthMm": 2.38,
+        "thicknessMm": 0.55,
+        "breakStrengthN": 195,
+        "workingStretchPct": 0.04,
+        "minBendRadiusMm": 0.5,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 1800,
+        "colorHex": "#a97142",
+        "pbrRoughness": 0.45,
+        "pbrMetalness": 0
+      },
+      "kangaroo-veg-1-8": {
+        "id": "kangaroo-veg-1-8",
+        "label": "Veg-Tan Kangaroo Lace 1/8\" (3.18 mm, Beveled)",
+        "material": "kangaroo-veg",
+        "crossSection": "beveled-trapezoid",
+        "widthMm": 3.18,
+        "thicknessMm": 0.6,
+        "breakStrengthN": 245,
+        "workingStretchPct": 0.04,
+        "minBendRadiusMm": 0.5,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 1800,
+        "colorHex": "#a97142",
+        "pbrRoughness": 0.45,
+        "pbrMetalness": 0
+      },
+      "kangaroo-chrome-1-8": {
+        "id": "kangaroo-chrome-1-8",
+        "label": "Drum-Dyed Chrome Kangaroo Lace 1/8\" (3.18 mm)",
+        "material": "kangaroo-chrome",
+        "crossSection": "beveled-trapezoid",
+        "widthMm": 3.18,
+        "thicknessMm": 0.6,
+        "breakStrengthN": 255,
+        "workingStretchPct": 0.05,
+        "minBendRadiusMm": 0.5,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 1800,
+        "colorHex": "#1c1c1c",
+        "pbrRoughness": 0.42,
+        "pbrMetalness": 0
+      },
+      "calf-glazed-3-32": {
+        "id": "calf-glazed-3-32",
+        "label": "Glazed Calfskin Lace 3/32\" (2.38 mm, Domed)",
+        "material": "calf-glazed",
+        "crossSection": "domed-flat",
+        "widthMm": 2.38,
+        "thicknessMm": 0.9,
+        "breakStrengthN": 82,
+        "workingStretchPct": 0.12,
+        "minBendRadiusMm": 0.8,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 1800,
+        "colorHex": "#5c3317",
+        "pbrRoughness": 0.35,
+        "pbrMetalness": 0
+      },
+      "goatskin-1-8": {
+        "id": "goatskin-1-8",
+        "label": "Chèvre Goatskin Lace 1/8\" (3.18 mm)",
+        "material": "goatskin",
+        "crossSection": "beveled-trapezoid",
+        "widthMm": 3.18,
+        "thicknessMm": 0.85,
+        "breakStrengthN": 135,
+        "workingStretchPct": 0.08,
+        "minBendRadiusMm": 0.7,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 1800,
+        "colorHex": "#6b4226",
+        "pbrRoughness": 0.44,
+        "pbrMetalness": 0
+      },
+      "latigo-cow-1-8": {
+        "id": "latigo-cow-1-8",
+        "label": "Hot-Stuffed Latigo Steerhide Lace 1/8\" (3.18 mm)",
+        "material": "latigo-cow",
+        "crossSection": "flat-rect",
+        "widthMm": 3.18,
+        "thicknessMm": 1.8,
+        "breakStrengthN": 267,
+        "workingStretchPct": 0.1,
+        "minBendRadiusMm": 1.5,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 1800,
+        "colorHex": "#6e2c1b",
+        "pbrRoughness": 0.5,
+        "pbrMetalness": 0
+      },
+      "veg-tan-bridle-3-16": {
+        "id": "veg-tan-bridle-3-16",
+        "label": "Shop-Cut Veg-Tan Bridle Lace 3/16\" (4.76 mm)",
+        "material": "veg-tan-bridle",
+        "crossSection": "beveled-trapezoid",
+        "widthMm": 4.76,
+        "thicknessMm": 1.6,
+        "breakStrengthN": 310,
+        "workingStretchPct": 0.06,
+        "minBendRadiusMm": 1.2,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 1800,
+        "colorHex": "#8a5229",
+        "pbrRoughness": 0.46,
+        "pbrMetalness": 0
+      },
+      "rawhide-3-16": {
+        "id": "rawhide-3-16",
+        "label": "Untanned Rawhide Lace 3/16\" (4.76 mm, Shrink-Lock -6%)",
+        "material": "rawhide",
+        "crossSection": "beveled-trapezoid",
+        "widthMm": 4.76,
+        "thicknessMm": 1.4,
+        "breakStrengthN": 420,
+        "workingStretchPct": -0.06,
+        "minBendRadiusMm": 1.2,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 1800,
+        "colorHex": "#e8d8b8",
+        "pbrRoughness": 0.52,
+        "pbrMetalness": 0
+      },
+      "suede-deer-1-8": {
+        "id": "suede-deer-1-8",
+        "label": "Deerskin Suede Lace 1/8\" (3.18 mm, Non-Structural)",
+        "material": "suede-deer",
+        "crossSection": "flat-rect",
+        "widthMm": 3.18,
+        "thicknessMm": 1.2,
+        "breakStrengthN": 48,
+        "workingStretchPct": 0.32,
+        "minBendRadiusMm": 0.5,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 1800,
+        "colorHex": "#c69c6d",
+        "pbrRoughness": 0.85,
+        "pbrMetalness": 0
+      },
+      "pu-microfiber-1-8": {
+        "id": "pu-microfiber-1-8",
+        "label": "PU Microfiber Faux Lace 1/8\" (3.18 mm)",
+        "material": "pu-microfiber",
+        "crossSection": "domed-flat",
+        "widthMm": 3.18,
+        "thicknessMm": 1,
+        "breakStrengthN": 75,
+        "workingStretchPct": 0.07,
+        "minBendRadiusMm": 0.8,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 1800,
+        "colorHex": "#2e2e2e",
+        "pbrRoughness": 0.4,
+        "pbrMetalness": 0
+      },
+      "paracord-550-gutted": {
+        "id": "paracord-550-gutted",
+        "label": "Gutted Type-III 550 Paracord Flat Sheath (4.0 mm)",
+        "material": "paracord-gutted",
+        "crossSection": "flat-rect",
+        "widthMm": 4,
+        "thicknessMm": 1.15,
+        "breakStrengthN": 890,
+        "workingStretchPct": 0.17,
+        "minBendRadiusMm": 1,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 2400,
+        "colorHex": "#3b4a32",
+        "pbrRoughness": 0.62,
+        "pbrMetalness": 0
+      },
+      "poly-dacron-flat": {
+        "id": "poly-dacron-flat",
+        "label": "Waxed Dacron Flat Braided Polyester Lace 1/8\" (3.18 mm)",
+        "material": "poly-dacron-flat",
+        "crossSection": "flat-rect",
+        "widthMm": 3.18,
+        "thicknessMm": 0.8,
+        "breakStrengthN": 490,
+        "workingStretchPct": 0.08,
+        "minBendRadiusMm": 0.8,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 2400,
+        "colorHex": "#1e1e1e",
+        "pbrRoughness": 0.45,
+        "pbrMetalness": 0
+      },
+      "biothane-tpu": {
+        "id": "biothane-tpu",
+        "label": "Biothane TPU-Coated Webbing Lace 3/16\" (4.76 mm)",
+        "material": "biothane-tpu",
+        "crossSection": "flat-rect",
+        "widthMm": 4.76,
+        "thicknessMm": 2,
+        "breakStrengthN": 1550,
+        "workingStretchPct": 0.01,
+        "minBendRadiusMm": 2,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 2400,
+        "colorHex": "#2f3e46",
+        "pbrRoughness": 0.3,
+        "pbrMetalness": 0
+      },
+      "kevlar-braid-lace": {
+        "id": "kevlar-braid-lace",
+        "label": "Kevlar Para-Aramid Braided Cut-Proof Lace 1/8\" (3.18 mm)",
+        "material": "kevlar-braid",
+        "crossSection": "braided-mesh",
+        "widthMm": 3.18,
+        "thicknessMm": 0.9,
+        "breakStrengthN": 1800,
+        "workingStretchPct": 0.03,
+        "minBendRadiusMm": 1.5,
+        "requiresEyeletOrRoundHole": false,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 2400,
+        "colorHex": "#c8a932",
+        "pbrRoughness": 0.55,
+        "pbrMetalness": 0
+      },
+      "weaver-ss316l-3-16-cantle": {
+        "id": "weaver-ss316l-3-16-cantle",
+        "label": "Weaver 3/16\" Braided 316L Stainless Wire-Mesh Cantle Lace",
+        "material": "ss316l-braided-mesh",
+        "crossSection": "braided-mesh",
+        "widthMm": 4.76,
+        "thicknessMm": 0.8,
+        "breakStrengthN": 820,
+        "workingStretchPct": 0.005,
+        "minBendRadiusMm": 2,
+        "requiresEyeletOrRoundHole": true,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 3000,
+        "colorHex": "#d4d8dc",
+        "pbrRoughness": 0.2,
+        "pbrMetalness": 0.94
+      },
+      "ss304-braided-mesh-3-16": {
+        "id": "ss304-braided-mesh-3-16",
+        "label": "304 Stainless Flat Braided Mesh Lace 3/16\" (4.76 mm)",
+        "material": "ss304-braided-mesh",
+        "crossSection": "braided-mesh",
+        "widthMm": 4.76,
+        "thicknessMm": 0.8,
+        "breakStrengthN": 780,
+        "workingStretchPct": 0.005,
+        "minBendRadiusMm": 2,
+        "requiresEyeletOrRoundHole": true,
+        "vegTanCorrosionRisk": "low-sweat",
+        "maxRecommendedStrandMm": 3000,
+        "colorHex": "#cfd4d8",
+        "pbrRoughness": 0.22,
+        "pbrMetalness": 0.92
+      },
+      "ss316l-cable-7x19-1mm": {
+        "id": "ss316l-cable-7x19-1mm",
+        "label": "316L Stainless 7x19 Flexible Micro-Cable (Ø 1.0 mm)",
+        "material": "ss316l-cable-7x19",
+        "crossSection": "wire-rope",
+        "widthMm": 1,
+        "thicknessMm": 1,
+        "breakStrengthN": 760,
+        "workingStretchPct": 0.005,
+        "minBendRadiusMm": 4,
+        "requiresEyeletOrRoundHole": true,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 3000,
+        "colorHex": "#c9cfd4",
+        "pbrRoughness": 0.18,
+        "pbrMetalness": 0.95
+      },
+      "ss316l-cable-7x7-1.2mm": {
+        "id": "ss316l-cable-7x7-1.2mm",
+        "label": "316L Stainless 7x7 Aircraft Micro-Cable (Ø 1.2 mm)",
+        "material": "ss316l-cable-7x7",
+        "crossSection": "wire-rope",
+        "widthMm": 1.2,
+        "thicknessMm": 1.2,
+        "breakStrengthN": 1050,
+        "workingStretchPct": 0.005,
+        "minBendRadiusMm": 7.2,
+        "requiresEyeletOrRoundHole": true,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 3000,
+        "colorHex": "#c2c8ce",
+        "pbrRoughness": 0.18,
+        "pbrMetalness": 0.95
+      },
+      "ss316l-cable-nylon-jacket": {
+        "id": "ss316l-cable-nylon-jacket",
+        "label": "Nylon-Jacketed 316L 7x19 Stainless Cable (Ø 1.5 mm OD / 1.0 mm Core)",
+        "material": "ss316l-cable-nylon-jacket",
+        "crossSection": "wire-rope",
+        "widthMm": 1.5,
+        "thicknessMm": 1.5,
+        "breakStrengthN": 760,
+        "workingStretchPct": 0.006,
+        "minBendRadiusMm": 4,
+        "requiresEyeletOrRoundHole": true,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 3000,
+        "colorHex": "#202428",
+        "pbrRoughness": 0.32,
+        "pbrMetalness": 0.15
+      },
+      "ss316l-wire-solid-0.8mm": {
+        "id": "ss316l-wire-solid-0.8mm",
+        "label": "Dead-Soft Annealed 316L Stainless Solid Wire (20 AWG / Ø 0.8 mm)",
+        "material": "ss316l-wire-solid",
+        "crossSection": "round-cord",
+        "widthMm": 0.8,
+        "thicknessMm": 0.8,
+        "breakStrengthN": 260,
+        "workingStretchPct": 0.015,
+        "minBendRadiusMm": 2,
+        "requiresEyeletOrRoundHole": true,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 2000,
+        "colorHex": "#d0d5da",
+        "pbrRoughness": 0.16,
+        "pbrMetalness": 0.96
+      },
+      "silver-925-wire-0.8mm": {
+        "id": "silver-925-wire-0.8mm",
+        "label": "Sterling Silver 925 Dead-Soft Wire (20 AWG / Ø 0.8 mm)",
+        "material": "silver-925-wire",
+        "crossSection": "round-cord",
+        "widthMm": 0.8,
+        "thicknessMm": 0.8,
+        "breakStrengthN": 130,
+        "workingStretchPct": 0.07,
+        "minBendRadiusMm": 1.2,
+        "requiresEyeletOrRoundHole": true,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 2000,
+        "colorHex": "#e8eaed",
+        "pbrRoughness": 0.14,
+        "pbrMetalness": 0.98
+      },
+      "brass-wire-0.8mm": {
+        "id": "brass-wire-0.8mm",
+        "label": "Solid C260 Brass Dead-Soft Wire (20 AWG / Ø 0.8 mm — Verdigris Risk)",
+        "material": "brass-copper-wire",
+        "crossSection": "round-cord",
+        "widthMm": 0.8,
+        "thicknessMm": 0.8,
+        "breakStrengthN": 175,
+        "workingStretchPct": 0.05,
+        "minBendRadiusMm": 1.6,
+        "requiresEyeletOrRoundHole": true,
+        "vegTanCorrosionRisk": "verdigris",
+        "maxRecommendedStrandMm": 2000,
+        "colorHex": "#d4af37",
+        "pbrRoughness": 0.2,
+        "pbrMetalness": 0.95
+      },
+      "titanium-wire-0.8mm": {
+        "id": "titanium-wire-0.8mm",
+        "label": "Grade 1 Commercially Pure Titanium Wire (Ø 0.8 mm)",
+        "material": "titanium-wire",
+        "crossSection": "round-cord",
+        "widthMm": 0.8,
+        "thicknessMm": 0.8,
+        "breakStrengthN": 220,
+        "workingStretchPct": 0.02,
+        "minBendRadiusMm": 2,
+        "requiresEyeletOrRoundHole": true,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 2000,
+        "colorHex": "#9aa3ad",
+        "pbrRoughness": 0.24,
+        "pbrMetalness": 0.92
+      },
+      "ss316l-micro-chain": {
+        "id": "ss316l-micro-chain",
+        "label": "316L Stainless Welded Micro-Chain Lacing (2.0 mm)",
+        "material": "ss316l-micro-chain",
+        "crossSection": "chain",
+        "widthMm": 2,
+        "thicknessMm": 2,
+        "breakStrengthN": 450,
+        "workingStretchPct": 0,
+        "minBendRadiusMm": 1.5,
+        "requiresEyeletOrRoundHole": true,
+        "vegTanCorrosionRisk": "none",
+        "maxRecommendedStrandMm": 3000,
+        "colorHex": "#d5dade",
+        "pbrRoughness": 0.16,
+        "pbrMetalness": 0.96
+      }
+    },
+    "needlePointCatalog": {
+      "LR": {
+        "code": "LR",
+        "fullName": "Reverse Twist Point (Schmetz RTW / LR)",
+        "cutAngleDeg": 45,
+        "stitchAppearance": "slanted-elevated",
+        "tearOutRisk": "low-moderate",
+        "recommendedForThickVegTan": true,
+        "crownMultiplier": 0.65,
+        "idealApplications": "Primary Cobra Class 4 belt, holster, wallet & bag slanted seam needle"
+      },
+      "LL": {
+        "code": "LL",
+        "fullName": "Twist Point (Schmetz TW / LL)",
+        "cutAngleDeg": 135,
+        "stitchAppearance": "straight-recessed",
+        "tearOutRisk": "low",
+        "recommendedForThickVegTan": true,
+        "crownMultiplier": 0.45,
+        "idealApplications": "Soft-to-medium leather, tight curves, twin-needle parallel seams"
+      },
+      "S": {
+        "code": "S",
+        "fullName": "Narrow Cross / Inline Spear Point",
+        "cutAngleDeg": 0,
+        "stitchAppearance": "straight-recessed",
+        "tearOutRisk": "lowest",
+        "recommendedForThickVegTan": true,
+        "crownMultiplier": 0.5,
+        "idealApplications": "Dense 10–14 oz bridle/harness leather, high-SPI seams, max tear resistance"
+      },
+      "D": {
+        "code": "D",
+        "fullName": "Triangular Cutting Point",
+        "cutAngleDeg": 0,
+        "stitchAppearance": "straight-open",
+        "tearOutRisk": "moderate",
+        "recommendedForThickVegTan": true,
+        "crownMultiplier": 0.55,
+        "idealApplications": "Very thick, dry, hard leather, rigid suitcases, heavy boots & leatherboard"
+      },
+      "DH": {
+        "code": "DH",
+        "fullName": "Half-Triangular Point",
+        "cutAngleDeg": 0,
+        "stitchAppearance": "straight-recessed",
+        "tearOutRisk": "low-moderate",
+        "recommendedForThickVegTan": true,
+        "crownMultiplier": 0.52,
+        "idealApplications": "Medium-to-hard structured luggage, heavy footwear, structured bags"
+      },
+      "VR": {
+        "code": "VR",
+        "fullName": "Reverse Twist 4-Sided Spear Point",
+        "cutAngleDeg": 45,
+        "stitchAppearance": "slanted-elevated",
+        "tearOutRisk": "moderate",
+        "recommendedForThickVegTan": true,
+        "crownMultiplier": 0.62,
+        "idealApplications": "Ultra-tough heavy footwear, thick multi-ply luggage & heavy harness"
+      },
+      "PCL": {
+        "code": "PCL",
+        "fullName": "Perpendicular Narrow Wedge w/ Left Groove",
+        "cutAngleDeg": 90,
+        "stitchAppearance": "straight-elevated-pearls",
+        "tearOutRisk": "high",
+        "recommendedForThickVegTan": false,
+        "crownMultiplier": 0.95,
+        "idealApplications": "Decorative elevated \"string of pearls\" topstitching (keep SPI low!)"
+      },
+      "DI": {
+        "code": "DI",
+        "fullName": "Diamond 4-Sided Point",
+        "cutAngleDeg": 0,
+        "stitchAppearance": "straight-recessed",
+        "tearOutRisk": "low-moderate",
+        "recommendedForThickVegTan": true,
+        "crownMultiplier": 0.5,
+        "idealApplications": "Dry/stiff veg-tan, heavy luggage requiring maximum piercing stability"
+      },
+      "SD1": {
+        "code": "SD1",
+        "fullName": "Round Point w/ Micro-Triangular Tip",
+        "cutAngleDeg": 0,
+        "stitchAppearance": "straight-recessed",
+        "tearOutRisk": "very-low",
+        "recommendedForThickVegTan": false,
+        "crownMultiplier": 0.5,
+        "idealApplications": "Soft garment nappa, lambskin, synthetic/PU microfiber leathers"
+      },
+      "R": {
+        "code": "R",
+        "fullName": "Standard Cloth Round Point (7x3)",
+        "cutAngleDeg": 0,
+        "stitchAppearance": "round-displaced",
+        "tearOutRisk": "lowest",
+        "recommendedForThickVegTan": false,
+        "crownMultiplier": 0.55,
+        "idealApplications": "Nylon webbing, canvas, Biothane, fabric linings (avoid on thick veg-tan!)"
+      }
+    },
+    "cobraClass4Tiers": [
+      {
+        "label": "Watch Straps & Ultra-Fine Goods (Class 26 ideal)",
+        "maxStackMm": 3,
+        "topUs": 69,
+        "steppedBobUs": 69,
+        "topTex": 70,
+        "steppedBobTex": 70,
+        "needleUs": [
+          18,
+          19
+        ],
+        "needleNm": [
+          110,
+          120
+        ],
+        "spi": [
+          8,
+          10
+        ],
+        "marginMm": [
+          2.5,
+          3
+        ]
+      },
+      {
+        "label": "Thin Wallets & Small Leather Goods",
+        "maxStackMm": 4,
+        "topUs": 138,
+        "steppedBobUs": 92,
+        "topTex": 135,
+        "steppedBobTex": 90,
+        "needleUs": [
+          22,
+          23
+        ],
+        "needleNm": [
+          140,
+          160
+        ],
+        "spi": [
+          7,
+          8
+        ],
+        "marginMm": [
+          3,
+          3.5
+        ]
+      },
+      {
+        "label": "Dress Belts & Structured Bags",
+        "maxStackMm": 5.5,
+        "topUs": 207,
+        "steppedBobUs": 138,
+        "topTex": 210,
+        "steppedBobTex": 135,
+        "needleUs": [
+          24,
+          25
+        ],
+        "needleNm": [
+          180,
+          200
+        ],
+        "spi": [
+          6,
+          7
+        ],
+        "marginMm": [
+          3,
+          3.5
+        ]
+      },
+      {
+        "label": "Gun Belts, Holsters & Heavy Sheaths",
+        "maxStackMm": 9,
+        "topUs": 277,
+        "steppedBobUs": 207,
+        "topTex": 270,
+        "steppedBobTex": 210,
+        "needleUs": [
+          25,
+          26
+        ],
+        "needleNm": [
+          200,
+          230
+        ],
+        "spi": [
+          5,
+          6
+        ],
+        "marginMm": [
+          4,
+          4.5
+        ]
+      },
+      {
+        "label": "Steel-Core Belts & Heavy Harness Tack",
+        "maxStackMm": 15,
+        "topUs": 346,
+        "steppedBobUs": 277,
+        "topTex": 350,
+        "steppedBobTex": 270,
+        "needleUs": [
+          26,
+          27
+        ],
+        "needleNm": [
+          230,
+          250
+        ],
+        "spi": [
+          4,
+          5
+        ],
+        "marginMm": [
+          4.5,
+          5
+        ]
+      },
+      {
+        "label": "Extreme Multi-Ply Harness (up to 7/8\" / 22.2 mm)",
+        "maxStackMm": 22.2,
+        "topUs": 415,
+        "steppedBobUs": 346,
+        "topTex": 400,
+        "steppedBobTex": 350,
+        "needleUs": [
+          27,
+          28
+        ],
+        "needleNm": [
+          250,
+          280
+        ],
+        "spi": [
+          3,
+          4
+        ],
+        "marginMm": [
+          5,
+          6
+        ]
+      }
+    ],
+    "dfmMessages": {
+      "DFM-ST-01-error": {
+        "title": "Perforation tear-out ratio exceeded (> 0.45)",
+        "message": "Hole-to-pitch perforation ratio {perfPct}% ({holeLengthMm} mm / {pitchMm} mm) exceeds the 45% leather tear-out limit.",
+        "suggestedFix": "Increase stitch/lacing pitch or switch to a narrower chisel/punch blade."
+      },
+      "DFM-ST-01-warn": {
+        "title": "Perforation ratio approaching tear-out limit (> 0.40)",
+        "message": "Hole-to-pitch perforation ratio {perfPct}% exceeds the 40% caution band.",
+        "suggestedFix": "Increase pitch slightly or reduce slit width to preserve >= 60% intact leather bridge."
+      },
+      "DFM-ST-01-transverse": {
+        "title": "Transverse structural row exceeds 6 SPI (\"postage-stamp\" tear-out)",
+        "message": "Load-bearing transverse stitch row density ({spi} SPI) exceeds maximum 6 SPI on heavy straps, risking catastrophic tear-out across hide fibers.",
+        "suggestedFix": "Reduce transverse density to 4–6 SPI or convert row to an angled W-tack / Envelope chevron."
+      },
+      "DFM-ST-02-hand-low": {
+        "title": "Hand thread diameter outside optimal pitch proportion [0.10, 0.26]",
+        "message": "Thread-to-pitch ratio {ratio} ({dMm} mm / {pitchMm} mm) is outside [0.10, 0.26] for clean hand saddle stitching.",
+        "suggestedFix": "Step up thread diameter or tighten pricking-iron pitch to avoid gaping empty slits."
+      },
+      "DFM-ST-02-hand-high": {
+        "title": "Hand thread diameter outside optimal pitch proportion [0.10, 0.26]",
+        "message": "Thread-to-pitch ratio {ratio} ({dMm} mm / {pitchMm} mm) is outside [0.10, 0.26] for clean hand saddle stitching.",
+        "suggestedFix": "Step down thread diameter or widen pricking-iron pitch to avoid crowded holes."
+      },
+      "DFM-ST-02-needle": {
+        "title": "Machine needle undersized for thread diameter",
+        "message": "Needle Nm {needleNm} (blade {bladeMm} mm) is below minimum clearance {minBladeMm} mm (2.6 x {dMm} mm) — thread will shred and skip stitches.",
+        "suggestedFix": "Step up needle to at least Nm {recommendedNm}."
+      },
+      "DFM-ST-02-s-twist": {
+        "title": "S-twist thread forbidden on single-needle lockstitch machines",
+        "message": "Thread '{threadId}' has S-twist (ISO 2:1973), which unravels, separates plies, and snaps under standard single-needle rotary/oscillating hook torque.",
+        "suggestedFix": "Switch to a Z-twist bonded nylon or polyester thread (e.g. A&E / Coats / Amann / Vinymo MBT)."
+      },
+      "DFM-ST-03-lace-metallic": {
+        "title": "Metallic lace edge-margin blowout risk",
+        "message": "Edge margin {edgeMarginMm} mm is below required minimum {minMarginMm} mm for '{laceId}'.",
+        "suggestedFix": "Increase edge margin to at least {minMarginMm} mm."
+      },
+      "DFM-ST-03-lace": {
+        "title": "Lacing edge-margin blowout risk",
+        "message": "Edge margin {edgeMarginMm} mm is below required minimum {minMarginMm} mm for '{laceId}'.",
+        "suggestedFix": "Increase edge margin to at least {minMarginMm} mm."
+      },
+      "DFM-ST-03-stitch": {
+        "title": "Stitch edge-margin blowout risk",
+        "message": "Stitch edge margin {edgeMarginMm} mm is below minimum {minMarginMm} mm (max(2.0, 0.7 x {stackMm} mm)).",
+        "suggestedFix": "Increase edge margin to >= {minMarginMm} mm."
+      },
+      "DFM-ST-04-steel-core": {
+        "title": "Steel-Core 2D Hole-Edge Envelope (>= 3.0 mm)",
+        "message": "Minimum stitch/lace hole clearance to internal steel core is {worstDistMm} mm (required >= 3.00 mm) — needle collision risk!",
+        "suggestedFix": "Inset steel core further or shift stitch line outward so clearance >= 3.0 mm everywhere."
+      },
+      "DFM-ST-04-hardware": {
+        "title": "Hardware hole / buckle slot collision (< 2.0 mm clearance)",
+        "message": "Minimum hole clearance to {hwLabel} is {worstDistMm} mm (required >= 2.00 mm).",
+        "suggestedFix": "Relocate hardware punch or route stitch/lace line >= 2.0 mm clear of hardware perimeter."
+      },
+      "DFM-ST-05-bend-radius": {
+        "title": "Lace minimum bend radius violated (wire kink / filament fracture)",
+        "message": "Local bend radius {localRadiusMm} mm is tighter than minimum {minRadiusMm} mm for '{laceId}'.",
+        "suggestedFix": "Increase edge stack thickness / welt padding to >= {minStackMm} mm or choose a more flexible lace."
+      },
+      "DFM-ST-05-stack-thin": {
+        "title": "Stack thickness too thin for metallic lace edge fold (t < 2 * R_min)",
+        "message": "Stack thickness {stackMm} mm is thinner than 2 * R_min ({minStackMm} mm) for '{laceId}' — wrapping raw edge will permanently kink wire.",
+        "suggestedFix": "Add a leather welt/piping core to bring edge thickness >= {minStackMm} mm."
+      },
+      "DFM-ST-05-slit-hole": {
+        "title": "Slit/diamond hole forbidden with bare metallic lace (wire-saw tear risk)",
+        "message": "Hole style '{holeStyle}' creates sharp tear-starter corners that bare metallic lace '{laceId}' will saw straight through.",
+        "suggestedFix": "Switch to round punched holes or rolled stainless mini-eyelets ('grommet-eyelet-000' / 'grommet-eyelet-00')."
+      },
+      "DFM-ST-05-corrosion-forbidden": {
+        "title": "Forbidden galvanic / iron-tannate corrosion metal on veg-tan leather",
+        "message": "Lace '{laceId}' reacts aggressively with acidic vegetable-tanned leather (pH 3.5–4.5), causing jet-black iron-tannate staining and rust failure.",
+        "suggestedFix": "Switch to 316L marine stainless steel, titanium, or sterling silver lace."
+      },
+      "DFM-ST-05-corrosion-verdigris": {
+        "title": "Verdigris corrosion risk on veg-tan hide (brass/copper wire)",
+        "message": "Lace '{laceId}' reacts with veg-tan fatty acids & tannins to form green copper-stearate verdigris over time.",
+        "suggestedFix": "Seal wire & leather margin with Renaissance Wax / lacquer, or switch to 316L stainless steel."
+      },
+      "DFM-ST-06-parity": {
+        "title": "Mating-seam hole parity mismatch (N_A !== N_B)",
+        "message": "Mating panels have mismatched hole counts (Panel A = {panelA}, Panel B = {panelB}) — gusset/seam will bunch or drift.",
+        "suggestedFix": "Run solveMatingSeamParity() to lock both panels to a shared integer interval count N_shared."
+      },
+      "DFM-ST-06-uhmwpe": {
+        "title": "UHMWPE / low-melt thread thermal severing trap on high-speed machine",
+        "message": "Thread '{threadId}' melts at {meltTempC} °C (<= 145 °C) and will melt mid-seam under needle friction heat at {machineRpm} SPM.",
+        "suggestedFix": "Hand-stitch UHMWPE, reduce machine speed < 200 SPM with silicone cooling, or switch to bonded polyester/Kevlar."
+      },
+      "DFM-ST-06-ptfe": {
+        "title": "TOXIC FUME TRAP: Never heat-seal ePTFE (Tenara) thread",
+        "message": "Heat-sealing PTFE thread '{threadId}' with a thread zapper or flame produces toxic fluoropolymer pyrolysis fumes (> 350 °C / polymer fume fever)!",
+        "suggestedFix": "Use 4–5 tight back-tack stitches or lock-knot terminations; never burn PTFE."
+      },
+      "DFM-ST-06-cotton": {
+        "title": "Cotton thread acid hydrolysis trap on chrome-tanned structural seam",
+        "message": "Residual acidic chromium salts in chrome-tanned leather hydrolyze cotton cellulose ('{threadId}'), causing premature structural seam failure.",
+        "suggestedFix": "Switch to continuous-filament bonded polyester or nylon 6,6 thread."
+      },
+      "DFM-ST-07-hand-splice": {
+        "title": "Hand thread exceeds 2-yard (1,800 mm) arm-span rule",
+        "message": "Continuous hand strand length {strandMm} mm exceeds 1,800 mm; pulling longer strands strips wax and frays plies.",
+        "suggestedFix": "Split seam into {strandCount} strands (<= 1,800 mm each) with {splices} invisible 2.5-stitch overlap splice(s) in straight spans."
+      },
+      "DFM-ST-07-lace-splice": {
+        "title": "Lacing strand exceeds 2-yard (1,800 mm) splice limit",
+        "message": "Continuous lace length {strandMm} mm exceeds {maxStrandMm} mm; dragging long lace through slits abrades grain and causes snaps.",
+        "suggestedFix": "Plan {splices} feather-skived contact-cement or hidden inter-ply splice(s) every ~1,500–1,800 mm."
+      },
+      "DFM-ST-07-corner-crowd": {
+        "title": "Convex corner hole crowding (p_hole < 1.25 * holeWidth)",
+        "message": "Curvature-compensated pitch{pitchNote} falls below 1.25x hole width ({crowdFloorMm} mm) on tight convex corner.",
+        "suggestedFix": "Switch vertex to a multi-pass corner hole (2x/3x) or increase outer corner fillet radius >= 2.5 x edgeMargin."
+      }
+    }
+  },
+  "beltSizing": {
+    "specialtyPresets": {
+      "dress": {
+        "id": "dress",
+        "label": "Classic Dress Belt",
+        "defaultWidthMm": 31.75,
+        "defaultThicknessMm": 3.4,
+        "defaultBuckleFoldMm": 50.8,
+        "defaultTipLengthMm": 139.7,
+        "defaultHoleCount": 5,
+        "defaultHolePitchMm": 25.4,
+        "iwbHolsterAllowanceMm": 0,
+        "defaultStitchMarginMm": 3.25,
+        "notes": "1.25 in dress strap; 5 holes @ 1.0 in (US) or 25 mm (EU); sleek chape skive."
+      },
+      "heavy-gun-iwb": {
+        "id": "heavy-gun-iwb",
+        "label": "Heavy Concealed Carry Gun Belt (IWB)",
+        "defaultWidthMm": 38.1,
+        "defaultThicknessMm": 6.4,
+        "defaultBuckleFoldMm": 65,
+        "defaultTipLengthMm": 139.7,
+        "defaultHoleCount": 7,
+        "defaultHolePitchMm": 19.05,
+        "iwbHolsterAllowanceMm": 50.8,
+        "defaultStitchMarginMm": 4.25,
+        "notes": "1.50 in dual/tri-layer CCW gun belt; includes +50.8 mm (+2 in) IWB holster allowance & 7 micro-step 3/4 in holes."
+      },
+      "heavy-gun-owb": {
+        "id": "heavy-gun-owb",
+        "label": "Heavy Carry Gun Belt (OWB)",
+        "defaultWidthMm": 38.1,
+        "defaultThicknessMm": 6,
+        "defaultBuckleFoldMm": 65,
+        "defaultTipLengthMm": 139.7,
+        "defaultHoleCount": 7,
+        "defaultHolePitchMm": 19.05,
+        "iwbHolsterAllowanceMm": 25.4,
+        "defaultStitchMarginMm": 4.25,
+        "notes": "1.50 in OWB carry belt; +25.4 mm (+1 in) pancake-loop allowance & 7 holes @ 3/4 in."
+      },
+      "sam-browne": {
+        "id": "sam-browne",
+        "label": "Sam Browne Outer Duty Belt",
+        "defaultWidthMm": 50.8,
+        "defaultThicknessMm": 6.4,
+        "defaultBuckleFoldMm": 70,
+        "defaultTipLengthMm": 152.4,
+        "defaultHoleCount": 7,
+        "defaultHolePitchMm": 25.4,
+        "iwbHolsterAllowanceMm": 101.6,
+        "defaultStitchMarginMm": 4.5,
+        "notes": "2.0 in law-enforcement outer duty rig worn over uniform + inner garrison underbelt (Safariland +4 in rule)."
+      },
+      "ranger": {
+        "id": "ranger",
+        "label": "Western / Ranger Tapered Billet Belt",
+        "defaultWidthMm": 38.1,
+        "defaultThicknessMm": 5,
+        "defaultBuckleFoldMm": 60,
+        "defaultTipLengthMm": 139.7,
+        "defaultHoleCount": 5,
+        "defaultHolePitchMm": 25.4,
+        "iwbHolsterAllowanceMm": 0,
+        "defaultStitchMarginMm": 4,
+        "taperedBilletWidthMm": 25.4,
+        "notes": "1.50 in main body with stitched-on 1.00 in narrow buckle chape & billet end."
+      },
+      "h-buckle": {
+        "id": "h-buckle",
+        "label": "Reversible H-Buckle / Plaque Stud Belt",
+        "defaultWidthMm": 32,
+        "defaultThicknessMm": 3.2,
+        "defaultBuckleFoldMm": 0,
+        "defaultTipLengthMm": 150,
+        "defaultHoleCount": 5,
+        "defaultHolePitchMm": 25,
+        "iwbHolsterAllowanceMm": 0,
+        "defaultStitchMarginMm": 3,
+        "notes": "Zero sewn chape fold (F = 0); attaches to rear plaque stud/peg with EU 25 mm hole pitch."
+      },
+      "ratchet": {
+        "id": "ratchet",
+        "label": "Micro-Adjust Ratchet Track Belt",
+        "defaultWidthMm": 35,
+        "defaultThicknessMm": 4,
+        "defaultBuckleFoldMm": 25,
+        "defaultTipLengthMm": 152.4,
+        "defaultHoleCount": 0,
+        "defaultHolePitchMm": 6.35,
+        "iwbHolsterAllowanceMm": 0,
+        "defaultStitchMarginMm": 3.5,
+        "ratchetTrackLengthMm": 254,
+        "ratchetIncrementMm": 6.35,
+        "notes": "Zero punched holes; hidden 10 in (254 mm) track providing 40 positions @ 1/4 in (6.35 mm) increments."
+      },
+      "contoured": {
+        "id": "contoured",
+        "label": "Contoured Curved-Waist Belt",
+        "defaultWidthMm": 45,
+        "defaultThicknessMm": 4.2,
+        "defaultBuckleFoldMm": 50.8,
+        "defaultTipLengthMm": 139.7,
+        "defaultHoleCount": 5,
+        "defaultHolePitchMm": 25.4,
+        "iwbHolsterAllowanceMm": 0,
+        "defaultStitchMarginMm": 3.5,
+        "defaultTorsoTaperAngleDeg": 10,
+        "notes": "Concentric circular-arc strap matching human waist-to-hip frustum cone to eliminate upper-edge back gaping."
+      }
+    },
+    "sizeRows": {
+      "mens": [
+        {
+          "alpha": "XXS",
+          "usInches": 24,
+          "euCm": 60
+        },
+        {
+          "alpha": "XS",
+          "usInches": 26,
+          "euCm": 65
+        },
+        {
+          "alpha": "S",
+          "usInches": 30,
+          "euCm": 75
+        },
+        {
+          "alpha": "M",
+          "usInches": 34,
+          "euCm": 85
+        },
+        {
+          "alpha": "L",
+          "usInches": 38,
+          "euCm": 95
+        },
+        {
+          "alpha": "XL",
+          "usInches": 42,
+          "euCm": 105
+        },
+        {
+          "alpha": "2XL",
+          "usInches": 46,
+          "euCm": 115
+        },
+        {
+          "alpha": "3XL",
+          "usInches": 50,
+          "euCm": 125
+        },
+        {
+          "alpha": "4XL",
+          "usInches": 54,
+          "euCm": 135
+        }
+      ],
+      "womens": [
+        {
+          "alpha": "XXS",
+          "usInches": 24,
+          "euCm": 60
+        },
+        {
+          "alpha": "XS",
+          "usInches": 26,
+          "euCm": 65
+        },
+        {
+          "alpha": "S",
+          "usInches": 29,
+          "euCm": 75
+        },
+        {
+          "alpha": "M",
+          "usInches": 32,
+          "euCm": 80
+        },
+        {
+          "alpha": "L",
+          "usInches": 35,
+          "euCm": 90
+        },
+        {
+          "alpha": "XL",
+          "usInches": 39,
+          "euCm": 100
+        },
+        {
+          "alpha": "2XL",
+          "usInches": 43,
+          "euCm": 110
+        },
+        {
+          "alpha": "3XL",
+          "usInches": 47,
+          "euCm": 120
+        },
+        {
+          "alpha": "4XL",
+          "usInches": 51,
+          "euCm": 130
+        }
+      ],
+      "youth": [
+        {
+          "alpha": "XXS",
+          "usInches": 20,
+          "euCm": 50
+        },
+        {
+          "alpha": "XS",
+          "usInches": 22,
+          "euCm": 55
+        },
+        {
+          "alpha": "S",
+          "usInches": 24,
+          "euCm": 60
+        },
+        {
+          "alpha": "M",
+          "usInches": 26,
+          "euCm": 65
+        },
+        {
+          "alpha": "L",
+          "usInches": 28,
+          "euCm": 70
+        },
+        {
+          "alpha": "XL",
+          "usInches": 30,
+          "euCm": 75
+        }
+      ],
+      "big-and-tall": [
+        {
+          "alpha": "2XL",
+          "usInches": 46,
+          "euCm": 115
+        },
+        {
+          "alpha": "3XL",
+          "usInches": 50,
+          "euCm": 125
+        },
+        {
+          "alpha": "4XL",
+          "usInches": 54,
+          "euCm": 135
+        }
+      ]
+    },
+    "notes": {
+      "baseTemplate": "Canonical D1 = {canonicalDatumMm} mm ({usInches}\" US/UK, {euCm} cm EU/JP, Alpha {alpha}).",
+      "womensNote": " Account for wear rise: high-waist is 1-2 sizes smaller than low-hip.",
+      "longHideNote": " Exceeds standard 50-60 in double-bend length: cut parallel to spine from full side/back or 3-piece spliced shell."
+    }
+  }
+}

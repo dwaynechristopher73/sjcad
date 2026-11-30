@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (9-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (16-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 9 parallel shards)'
+        description: 'Optional single shard to run (empty = all 16 parallel shards)'
         required: false
         default: ''
         type: string
@@ -51,7 +51,7 @@ jobs:
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
-            mutate: 'src/2d/clicker-die.ts,src/2d/clipper2-polygon-kernel.ts,src/2d/dxf-exporter.ts,src/2d/dxf-importer.ts,src/2d/export-2d-ir.ts,src/2d/hpgl-exporter.ts,src/2d/kerf-library.ts,src/2d/knife-kinematics.ts,src/2d/polygon-kernel.ts,src/2d/sheet-metal-export.ts,src/2d/svg-exporter.ts,src/2d/tiled-export.ts'
+            mutate: 'src/2d/clicker-die.ts,src/2d/clipper2-polygon-kernel.ts,src/2d/dxf-exporter.ts,src/2d/dxf-importer.ts,src/2d/export-2d-ir.ts,src/2d/hpgl-exporter.ts,src/2d/kerf-library.ts,src/2d/knife-kinematics.ts,src/2d/leather-cam-layers.ts,src/2d/polygon-kernel.ts,src/2d/sheet-metal-export.ts,src/2d/svg-exporter.ts,src/2d/tajima-dst-exporter.ts,src/2d/tiled-export.ts'
           - shard: interchange-3d
             pkg: interchange
             workspace: '@sjcad/interchange'
@@ -72,6 +72,21 @@ jobs:
             workspace: '@sjcad/leather'
             multi_shard: true
             mutate: 'src/unroll/analytic-unroll.ts,src/unroll/developability.ts,src/unroll/hide-flatten-preset.ts,src/unroll/ruled-unroll.ts,src/unroll/sparse-ldl.ts,src/unroll/squish-back.ts,src/unroll/squish-solver.ts,src/unroll/unroll-math.ts,src/unroll/unroll-schema.ts'
+          - shard: leather-knowledge-core
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/materials/material-physics.ts,src/patterns/belt-sizing-engine.ts,src/patterns/multi-layer-physics.ts,src/dfm/leather-dfm.ts'
+          - shard: leather-stitching-catalog
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/stitching/catalog.ts,src/stitching/mating-parity.ts'
+          - shard: leather-stitching-engines
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/stitching/generators.ts,src/stitching/stitch-lace-dfm.ts'
           - shard: horology-pure
             pkg: horology
             workspace: '@sjcad/horology'
@@ -200,7 +215,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 9 Shards & Enforce Package Thresholds
+    name: Merge 16 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

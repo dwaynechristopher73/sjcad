@@ -21,6 +21,7 @@ export default defineConfig({
       'tests/2d/svg-exporter.test.ts',
       'tests/3d/cax-if-postprocessor.test.ts',
       'tests/3d/setup-sheet.test.ts',
+      'tests/leather-cam-layers.test.ts',
       'tests/smoke.test.ts',
     ],
   },
