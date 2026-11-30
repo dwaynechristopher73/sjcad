@@ -2,6 +2,8 @@
 
 Welcome to **SJ Cad**, a local-first parametric 3D CAD/CAM workbench designed for daily shop use across **Leathercraft**, **Industrial Machinery**, and **Mechanical Horology**. Everything runs directly in your browser with zero cloud account required.
 
+> **Complete Platform & Science Manual:** For full platform internals, the exact mathematical derivations behind every calculation (`EQ-*` provenance ledger), physical root-cause troubleshooting ("Why is my part off?"), and the executable CI calculation audit, see **[docs/manual/README.md](./manual/README.md)** or open **`/manual.html`** (`http://127.0.0.1:4173/manual.html`) 100% offline.
+
 ---
 
 ## 1. Launching, Offline PWA & Local File Workflows

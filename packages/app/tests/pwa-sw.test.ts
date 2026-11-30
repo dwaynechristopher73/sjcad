@@ -103,6 +103,21 @@ describe('PWA precache Service Worker builder', () => {
     expect(source).toContain('/icon-512.png');
   });
 
+  it('precaches /manual.html when present in dist and routes /manual.html offline navigation safely (< 5 KB)', () => {
+    const urls = collectPrecacheUrls([
+      'assets/index-1234.js',
+      'assets/cad.worker-5678.js',
+      'assets/occt-wasm-9abc.wasm',
+      'manual.html',
+    ]);
+    expect(urls).toContain('/manual.html');
+    const cacheName = computePrecacheName(urls, { '/manual.html': 'manual-hash' });
+    const source = buildServiceWorkerSource(urls, cacheName);
+    expect(Buffer.byteLength(source, 'utf8')).toBeLessThan(5_000);
+    expect(source).toContain('/manual.html');
+    expect(source).toContain("url.pathname === '/manual.html'");
+  });
+
   it('ships valid 192x192 & 512x512 PNG icons and manifest.json with id, maskable PNGs, and .sjcad.json file_handlers', () => {
     const manifest = JSON.parse(readFileSync(path.join(PUBLIC_DIR, 'manifest.json'), 'utf8')) as {
       id?: string;
