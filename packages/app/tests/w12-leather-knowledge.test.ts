@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   LEATHER_KNOWLEDGE_LEAF_STUBS,
   resolveKnowledgeStubSource,
@@ -9,6 +9,7 @@ import {
 } from '../knowledge-pack-vite-plugin.js';
 import {
   convertLengthBetweenUnits,
+  DEFAULT_LEATHER_DFM_PARAMS,
   DFM_L01_UI_LABEL,
   DFM_ST04_UI_LABEL,
   formatBeltDatumReadout,
@@ -17,7 +18,8 @@ import {
 } from '../src/ui/leather-dfm-panel.js';
 import { getHorologyPartDefaults } from '../src/ui/horology-panel.js';
 import { StitchLaceViewportRenderer } from '../src/viewport/stitch-lace-renderer.js';
-import type { LeatherDfmEvalResultPayload } from '../src/worker/protocol.js';
+import { CadWorkerClient } from '../src/worker/cad-client.js';
+import type { LeatherDfmEvalResultPayload, WorkerRequest, WorkerResponse } from '../src/worker/protocol.js';
 
 const LEATHER_JSON_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -176,5 +178,176 @@ describe('Wave 12 Track D — Leather Knowledge UI, Metrology, Labels & GPU Disp
     expect(getHorologyPartDefaults('watch-case').thicknessMm).toBe(4.5);
     expect(getHorologyPartDefaults('hg3-movement').spokesEnabled).toBe(true);
     expect(getHorologyPartDefaults('watch-complete').teeth).toBe(80);
+  });
+
+  it('routes evaluateLeatherDfm and exportLeatherCam cleanly through CadWorkerClient including missing-payload errors', async () => {
+    let responder: ((req: WorkerRequest) => WorkerResponse) | null = null;
+    class StubWorker {
+      readonly #listeners = new Set<(e: { data: WorkerResponse }) => void>();
+      addEventListener(type: string, fn: (e: { data: WorkerResponse }) => void): void {
+        if (type === 'message') this.#listeners.add(fn);
+      }
+      removeEventListener(): void {}
+      postMessage(req: WorkerRequest): void {
+        if (responder !== null) {
+          const res = responder(req);
+          queueMicrotask(() => {
+            for (const fn of this.#listeners) fn({ data: res });
+          });
+        }
+      }
+      terminate(): void {}
+    }
+
+    vi.stubGlobal('Worker', StubWorker as unknown as typeof Worker);
+    try {
+      const client = new CadWorkerClient();
+      const fakeDfm: LeatherDfmEvalResultPayload = {
+        totalThicknessMm: 4.4,
+        effectiveNeutralAxisK: 0.48,
+        neutralAxisOffsetMm: 2.1,
+        beltDatumMm: {
+          d1Mm: 965.2,
+          d2Mm: 1000.2,
+          d3Mm: 1155.7,
+          d4Mm: 954.4,
+          cutLengthMm: 1155.7,
+          needsPassThroughTiling: true,
+        },
+        dfmIssues: [],
+        errorCount: 0,
+        warningCount: 0,
+        co2LaserBlocked: false,
+        co2LaserBlockedPlies: [],
+        chromeTanAdvisory: null,
+        clickerTonnageTons: 12.1,
+        clickerPressRecommendation: '20T Press',
+        cobraClass4Setup: null,
+        bomSummary: { threadId: 'ae-poly-138', threadLengthM: 5, stitchCount: 400, laceId: null, laceLengthM: 0 },
+      };
+
+      responder = (req) => ({
+        id: req.id,
+        ok: true,
+        type: 'LEATHER_PATTERN_BUILT',
+        result: {
+          kind: 'belt',
+          title: 'DFM',
+          hideId: '',
+          hideName: '',
+          patternCount: 0,
+          partNames: [],
+          stitchHoleCount: 400,
+          boundsWidthMm: 1155.7,
+          boundsHeightMm: 38.1,
+          tiledInfo: null,
+          svgPreview: '',
+          dfmResult: fakeDfm,
+          notes: [],
+        },
+      });
+      const dfm = await client.evaluateLeatherDfm(DEFAULT_LEATHER_DFM_PARAMS);
+      expect(dfm.totalThicknessMm).toBe(4.4);
+
+      responder = (req) => ({
+        id: req.id,
+        ok: true,
+        type: 'LEATHER_PATTERN_BUILT',
+        result: {
+          kind: 'belt',
+          title: 'NoDFM',
+          hideId: '',
+          hideName: '',
+          patternCount: 0,
+          partNames: [],
+          stitchHoleCount: 0,
+          boundsWidthMm: 0,
+          boundsHeightMm: 0,
+          tiledInfo: null,
+          svgPreview: '',
+          notes: [],
+        },
+      });
+      await expect(client.evaluateLeatherDfm(DEFAULT_LEATHER_DFM_PARAMS)).rejects.toThrow(
+        /leather DFM evaluation payload/,
+      );
+
+      responder = (req) => ({
+        id: req.id,
+        ok: true,
+        type: 'TIER1_2D_EXPORTED',
+        result: {
+          format: 'svg',
+          filename: 'blocked.svg',
+          mimeType: 'image/svg+xml',
+          payloadText: '',
+          bytes: 0,
+          sourceLabel: 'Leather CAM',
+          contourCount: 1,
+          boundsWidthMm: 1000,
+          boundsHeightMm: 38.1,
+          appliedKerfMm: 0,
+          warnings: [],
+          leatherCamResult: {
+            ok: false,
+            format: 'svg',
+            filename: 'blocked.svg',
+            mimeType: 'image/svg+xml',
+            payloadText: null,
+            payloadBytes: null,
+            byteLength: 0,
+            blockedByRule: 'DFM-L04',
+            advisories: [],
+            summary: 'BLOCKED (DFM-L04)',
+          },
+        },
+      });
+      const cam = await client.exportLeatherCam({
+        format: 'svg',
+        targetProcess: 'co2-laser',
+        faceId: 'wickett-and-craig-veg-tan-bridle',
+        faceThicknessMm: 2.4,
+        coreId: 'kydex-thermoplastic',
+        coreThicknessMm: 0.8,
+        linerId: 'none',
+        linerThicknessMm: 0,
+      });
+      expect(cam.ok).toBe(false);
+      expect(cam.byteLength).toBe(0);
+      expect(cam.blockedByRule).toBe('DFM-L04');
+
+      responder = (req) => ({
+        id: req.id,
+        ok: true,
+        type: 'TIER1_2D_EXPORTED',
+        result: {
+          format: 'svg',
+          filename: 'x.svg',
+          mimeType: 'image/svg+xml',
+          payloadText: '',
+          bytes: 0,
+          sourceLabel: '',
+          contourCount: 0,
+          boundsWidthMm: 0,
+          boundsHeightMm: 0,
+          appliedKerfMm: 0,
+          warnings: [],
+        },
+      });
+      await expect(
+        client.exportLeatherCam({
+          format: 'svg',
+          targetProcess: 'co2-laser',
+          faceId: 'wickett-and-craig-veg-tan-bridle',
+          faceThicknessMm: 2.4,
+          coreId: 'none',
+          coreThicknessMm: 0,
+          linerId: 'none',
+          linerThicknessMm: 0,
+        }),
+      ).rejects.toThrow(/leather CAM export payload/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
