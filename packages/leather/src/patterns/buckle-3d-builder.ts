@@ -477,6 +477,55 @@ export function buildBuckle3D(
       rawFrame = makeClosedFaceExtrude(kernel, XY_FRAME, outerLoop, [innerLoop], [0, 0, frameT]);
       centered = placeSolidPart(kernel, rawFrame, { translate: [0, 0, -halfT] });
 
+      // Apply optional investment-casting draft on clean closed-loop vertical planar walls BEFORE
+      // rear/front bar boolean cuts and edge filleting (`MG-4` / `OR-03` / `H8-T2`).
+      if (spec.draftDeg !== undefined && spec.draftDeg > 1e-3) {
+        // Draft all vertical side walls (both planar rails and tangent cylindrical corners)
+        // so C1 tangency is preserved cleanly across small watch-tang corner radii.
+        const verticalFaces = kernel
+          .getFaceDescriptors(centered)
+          .filter(
+            (f) =>
+              (f.surfaceKind === 'plane' || f.surfaceKind === 'cylinder') &&
+              Math.abs(f.normal[2]) < 0.05,
+          )
+          .map((f) => f.faceIndex);
+        if (verticalFaces.length === 0) {
+          throw new LeatherPatternError(
+            'INVALID_TEMPLATE_PARAMS',
+            `Buckle style "${spec.style}" has no vertical planar faces eligible for ${String(spec.draftDeg)} deg casting draft.`,
+          );
+        }
+        let draftedShapeId: ShapeId | null = null;
+        try {
+          const drafted = kernel.draftFacesShape(
+            centered,
+            verticalFaces,
+            (spec.draftDeg * Math.PI) / 180,
+            [0, 0, 1],
+            { origin: [0, 0, -halfT], normal: [0, 0, 1] },
+          );
+          draftedShapeId = drafted.shapeId;
+          if (!kernel.isValidShape(draftedShapeId) || kernel.getVolume(draftedShapeId) <= 0) {
+            throw new LeatherPatternError(
+              'INVALID_TEMPLATE_PARAMS',
+              `Casting draft (${String(spec.draftDeg)} deg) produced an invalid solid for buckle style "${spec.style}".`,
+            );
+          }
+          kernel.releaseShape(centered);
+          centered = draftedShapeId;
+          draftedShapeId = null;
+        } catch (err: unknown) {
+          if (draftedShapeId !== null) kernel.releaseShape(draftedShapeId);
+          if (err instanceof LeatherPatternError) throw err;
+          const detail = err instanceof Error ? err.message : String(err);
+          throw new LeatherPatternError(
+            'INVALID_TEMPLATE_PARAMS',
+            `Failed to apply ${String(spec.draftDeg)} deg casting draft to buckle style "${spec.style}": ${detail}`,
+          );
+        }
+      }
+
       if (!isCenter) {
         cuts.push(
           kernel.createBox({
@@ -487,7 +536,7 @@ export function buildBuckle3D(
           }),
         );
       }
-      const rollerSpanY = innerW - 1.2;
+      const rollerSpanY = innerW;
       if (isRoller) {
         cuts.push(
           kernel.createBox({
@@ -500,33 +549,6 @@ export function buildBuckle3D(
       }
       baseFrame = cuts.length > 0 ? kernel.booleanCut(centered, cuts, 1e-4) : centered;
       if (cuts.length === 0) centered = null;
-
-      // Apply optional investment-casting draft on vertical planar frame walls BEFORE edge filleting (`MG-4` / `OR-03`)
-      if (spec.draftDeg !== undefined && spec.draftDeg > 1e-3) {
-        const verticalFaces = kernel
-          .getFaceDescriptors(baseFrame)
-          .filter((f) => f.surfaceKind === 'plane' && Math.abs(f.normal[2]) < 0.05)
-          .map((f) => f.faceIndex);
-        if (verticalFaces.length > 0) {
-          try {
-            const drafted = kernel.draftFacesShape(
-              baseFrame,
-              verticalFaces,
-              (spec.draftDeg * Math.PI) / 180,
-              [0, 0, 1],
-              { origin: [0, 0, -halfT], normal: [0, 0, 1] },
-            );
-            if (kernel.isValidShape(drafted.shapeId) && kernel.getVolume(drafted.shapeId) > 0) {
-              kernel.releaseShape(baseFrame);
-              baseFrame = drafted.shapeId;
-            } else {
-              kernel.releaseShape(drafted.shapeId);
-            }
-          } catch {
-            // Preserve valid sculpted frame if OCCT rejects draft on curved tangent edges
-          }
-        }
-      }
 
       const filleted =
         spec.filletEdges !== false
@@ -557,14 +579,15 @@ export function buildBuckle3D(
               innerW + railW * 0.9,
             ),
           );
+          const rollerSleeveLengthY = innerW - Math.min(0.6, strapClearanceMm * 0.5);
           rollerShapeId = createYAxisRollerTube(
             kernel,
             frontBarXMm,
-            -(rollerSpanY - 0.8) * 0.5,
+            -rollerSleeveLengthY * 0.5,
             0,
             Math.max(frameT * 0.54, barRadius * 1.55),
             barRadius * 0.92,
-            rollerSpanY - 0.8,
+            rollerSleeveLengthY,
           );
         }
         frameShapeId = kernel.booleanFuse(filleted, pins, 1e-4);

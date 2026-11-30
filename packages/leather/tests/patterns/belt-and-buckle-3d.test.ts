@@ -96,7 +96,7 @@ describe('R14b Realistic 3D Leather Belts, Sculpted Cast Buckles & Authentic Tan
     { style: 'roller' as BuckleStyleKind, strapWidthMm: 38.1, clearanceMm: 1.4, expectedParts: 3 },
     { style: 'watch-tang' as BuckleStyleKind, strapWidthMm: 18.0, clearanceMm: 0.6, expectedParts: 2 },
   ])(
-    'builds sculpted 3D $style buckle (exact innerWindowWidthMm <= 1e-3 mm, curved frame + S-tongue, P-13 = 0)',
+    'builds sculpted 3D $style buckle (actual B-Rep inner wall separation <= 1e-3 mm, curved frame + S-tongue, P-13 = 0)',
     ({ style, strapWidthMm, clearanceMm, expectedParts }) => {
       const res = buildBuckle3D(kernel, {
         style,
@@ -110,11 +110,25 @@ describe('R14b Realistic 3D Leather Belts, Sculpted Cast Buckles & Authentic Tan
         expect(res.parts).toHaveLength(expectedParts);
         expect(res.totalVolumeMm3).toBeGreaterThan(0);
 
-        // H8-T2: MG-4 buckle innerWindowWidthMm = strapWidthMm + strapClearanceMm (<= 1e-3 mm)
-        expect(Math.abs(res.innerWindowWidthMm - (strapWidthMm + clearanceMm))).toBeLessThanOrEqual(1e-3);
+        const expectedInnerW = strapWidthMm + clearanceMm;
+        expect(Math.abs(res.innerWindowWidthMm - expectedInnerW)).toBeLessThanOrEqual(1e-3);
+
+        // H8-T2: Measure ACTUAL B-Rep inner planar wall separation directly on frame faces (<= 1e-3 mm)
+        const frameFaces = kernel.getFaceDescriptors(res.frameShapeId);
+        const topInnerWalls = frameFaces.filter(
+          (f) => f.surfaceKind === 'plane' && f.normal[1] < -0.99 && f.centroid[1] > 0,
+        );
+        const botInnerWalls = frameFaces.filter(
+          (f) => f.surfaceKind === 'plane' && f.normal[1] > 0.99 && f.centroid[1] < 0,
+        );
+        expect(topInnerWalls.length).toBeGreaterThanOrEqual(1);
+        expect(botInnerWalls.length).toBeGreaterThanOrEqual(1);
+        const minTopInnerY = Math.min(...topInnerWalls.map((f) => f.centroid[1]));
+        const maxBotInnerY = Math.max(...botInnerWalls.map((f) => f.centroid[1]));
+        const measuredInnerW = minTopInnerY - maxBotInnerY;
+        expect(Math.abs(measuredInnerW - expectedInnerW)).toBeLessThanOrEqual(1e-3);
 
         // Verify frame has genuine curved/cylindrical/filleted surfaces (NOT a 6-face rectangular box)
-        const frameFaces = kernel.getFaceDescriptors(res.frameShapeId);
         const curvedFrameFaces = frameFaces.filter((f) => f.surfaceKind !== 'plane');
         expect(curvedFrameFaces.length).toBeGreaterThanOrEqual(4);
 
@@ -123,11 +137,16 @@ describe('R14b Realistic 3D Leather Belts, Sculpted Cast Buckles & Authentic Tan
         const curvedTongueFaces = tongueFaces.filter((f) => f.surfaceKind !== 'plane');
         expect(curvedTongueFaces.length).toBeGreaterThanOrEqual(3);
 
-        // Roller buckle must include a separate valid coaxial cylindrical roller sleeve
+        // Roller buckle must include a separate valid coaxial cylindrical roller sleeve sized strictly
+        // between strapWidthMm and innerWindowWidthMm (`strapWidthMm < sleeveSpanY < innerWindowWidthMm`)
         if (style === 'roller') {
           expect(res.rollerShapeId).not.toBeNull();
           expect(kernel.isValidShape(res.rollerShapeId!)).toBe(true);
           expect(kernel.getVolume(res.rollerShapeId!)).toBeGreaterThan(500);
+          const rollerBbox = kernel.getBoundingBox(res.rollerShapeId!);
+          const sleeveSpanY = rollerBbox.max[1] - rollerBbox.min[1];
+          expect(sleeveSpanY).toBeGreaterThan(strapWidthMm);
+          expect(sleeveSpanY).toBeLessThan(expectedInnerW);
         }
 
         // Verify outer width exceeds inner strap opening cleanly
@@ -143,118 +162,129 @@ describe('R14b Realistic 3D Leather Belts, Sculpted Cast Buckles & Authentic Tan
     60_000,
   );
 
-  it('verifies MG-4 casting draft (>= 2.0 deg), OR-03 shrink ratio (<= 1e-6) & X-10 watertight STL/3MF export (P-13 = 0)', () => {
-    const draftDeg = 2.5;
-    const strapWidthMm = 38.1;
-    const clearanceMm = 1.4;
-    const buckle = buildBuckle3D(kernel, {
-      style: 'center-bar',
-      strapWidthMm,
-      strapClearanceMm: clearanceMm,
-      finishId: 'natural-brass',
-      filletEdges: true,
-      draftDeg,
-    });
-    try {
-      expect(buckle.allValid).toBe(true);
-      expect(Math.abs(buckle.innerWindowWidthMm - (strapWidthMm + clearanceMm))).toBeLessThanOrEqual(1e-3);
-
-      // Verify drafted vertical planar walls actually carry >= 2.0 deg casting draft relative to Z pull direction
-      const faces = kernel.getFaceDescriptors(buckle.frameShapeId);
-      const minExpectedSin = Math.sin((2.0 * Math.PI) / 180) - 1e-4;
-      const draftedWalls = faces.filter(
-        (f) =>
-          f.surfaceKind === 'plane' &&
-          Math.abs(f.normal[2]) >= minExpectedSin &&
-          Math.abs(f.normal[2]) < 0.25,
-      );
-      expect(draftedWalls.length).toBeGreaterThanOrEqual(2);
-
-      // Tessellate at resin casting chord tolerance for X-10 watertight STL/3MF + OR-03 shrink validation
-      const chordTol = RESIN_PRINTER_CHORD_PRESETS['casting-pattern-default'].chordToleranceMm;
-      const frameMesh = kernel.tessellate(buckle.frameShapeId, {
-        linearDeflection: chordTol,
-        angularDeflection: 0.25,
+  it.each([
+    { style: 'heel-bar' as BuckleStyleKind, strapWidthMm: 38.1, clearanceMm: 1.4 },
+    { style: 'center-bar' as BuckleStyleKind, strapWidthMm: 38.1, clearanceMm: 1.4 },
+    { style: 'roller' as BuckleStyleKind, strapWidthMm: 38.1, clearanceMm: 1.4 },
+    { style: 'watch-tang' as BuckleStyleKind, strapWidthMm: 18.0, clearanceMm: 0.6 },
+  ])(
+    'verifies MG-4 casting draft (>= 2.0 deg), OR-03 shrink ratio (<= 1e-6) & X-10 watertight STL/3MF on $style buckle (P-13 = 0)',
+    ({ style, strapWidthMm, clearanceMm }) => {
+      const draftDeg = 2.5;
+      const buckle = buildBuckle3D(kernel, {
+        style,
+        strapWidthMm,
+        strapClearanceMm: clearanceMm,
+        finishId: style === 'watch-tang' ? 'brushed-stainless' : 'natural-brass',
+        filletEdges: true,
+        draftDeg,
       });
-      const brepVolumeMm3 = kernel.getVolume(buckle.frameShapeId);
+      try {
+        expect(buckle.allValid).toBe(true);
+        expect(
+          Math.abs(buckle.innerWindowWidthMm - (strapWidthMm + clearanceMm)),
+        ).toBeLessThanOrEqual(1e-3);
 
-      // 1:1 nominal watertight STL + volume delta <= 1e-3 rel
-      const nominalStl = exportStl(frameMesh, {
-        format: 'binary',
-        solidName: 'mg4_buckle_frame_nominal',
-        requireWatertight: true,
-      });
-      expect(nominalStl.watertightness.isWatertight).toBe(true);
-      expect(nominalStl.watertightness.openBoundaryEdgeCount).toBe(0);
-      expect(nominalStl.watertightness.nonManifoldEdgeCount).toBe(0);
-      expect(nominalStl.watertightness.inconsistentWindingEdgeCount).toBe(0);
-      expect(nominalStl.watertightness.hasConsistentOutwardNormals).toBe(true);
-      const relVolDelta =
-        Math.abs(nominalStl.watertightness.signedVolumeMm3 - brepVolumeMm3) / brepVolumeMm3;
-      expect(relVolDelta).toBeLessThanOrEqual(1e-3);
+        // Verify drafted vertical planar walls actually carry >= 2.0 deg casting draft relative to Z pull direction
+        const faces = kernel.getFaceDescriptors(buckle.frameShapeId);
+        const minExpectedSin = Math.sin((2.0 * Math.PI) / 180) - 1e-4;
+        const draftedWalls = faces.filter(
+          (f) =>
+            f.surfaceKind === 'plane' &&
+            Math.abs(f.normal[2]) >= minExpectedSin &&
+            Math.abs(f.normal[2]) < 0.25,
+        );
+        expect(draftedWalls.length).toBeGreaterThanOrEqual(2);
 
-      // Re-parse binary STL to verify 1:1 payload integrity
-      const parsedStl = parseBinaryStl(nominalStl.payload as Uint8Array);
-      expect(parsedStl.triangleCount).toBe(nominalStl.triangleCount);
+        // Tessellate at resin casting chord tolerance for X-10 watertight STL/3MF + OR-03 shrink validation
+        const chordTol = RESIN_PRINTER_CHORD_PRESETS['casting-pattern-default'].chordToleranceMm;
+        const frameMesh = kernel.tessellate(buckle.frameShapeId, {
+          linearDeflection: chordTol,
+          angularDeflection: 0.25,
+        });
+        const brepVolumeMm3 = kernel.getVolume(buckle.frameShapeId);
 
-      // OR-03 C83600 casting shrink compensation: verify scale ratio fidelity <= 1e-6
-      const shrinkPreset = getCastingShrinkPreset('C83600');
-      const scaledStl = exportStl(frameMesh, {
-        format: 'binary',
-        solidName: 'mg4_buckle_frame_c83600',
-        shrink: { presetId: 'C83600', anchor: 'centroid' },
-        requireWatertight: true,
-      });
-      expect(scaledStl.watertightness.isWatertight).toBe(true);
-      expect(scaledStl.watertightness.openBoundaryEdgeCount).toBe(0);
-      expect(scaledStl.watertightness.nonManifoldEdgeCount).toBe(0);
-      expect(scaledStl.watertightness.hasConsistentOutwardNormals).toBe(true);
-
-      const nomSpanX = nominalStl.boundsMaxMm[0] - nominalStl.boundsMinMm[0];
-      const nomSpanY = nominalStl.boundsMaxMm[1] - nominalStl.boundsMinMm[1];
-      const nomSpanZ = nominalStl.boundsMaxMm[2] - nominalStl.boundsMinMm[2];
-      const sclSpanX = scaledStl.boundsMaxMm[0] - scaledStl.boundsMinMm[0];
-      const sclSpanY = scaledStl.boundsMaxMm[1] - scaledStl.boundsMinMm[1];
-      const sclSpanZ = scaledStl.boundsMaxMm[2] - scaledStl.boundsMinMm[2];
-      expect(Math.abs(sclSpanX / nomSpanX - shrinkPreset.scaleFactor)).toBeLessThanOrEqual(1e-6);
-      expect(Math.abs(sclSpanY / nomSpanY - shrinkPreset.scaleFactor)).toBeLessThanOrEqual(1e-6);
-      expect(Math.abs(sclSpanZ / nomSpanZ - shrinkPreset.scaleFactor)).toBeLessThanOrEqual(1e-6);
-
-      // X-10 watertight 3MF export with explicit unit="millimeter"
-      const tongueMesh = kernel.tessellate(buckle.tongueShapeId, {
-        linearDeflection: chordTol,
-        angularDeflection: 0.25,
-      });
-      const threeMf = exportThreeMf(
-        [
-          { name: 'MG4_Buckle_Frame', mesh: frameMesh },
-          { name: 'MG4_Buckle_Tongue', mesh: tongueMesh },
-        ],
-        {
-          title: 'MG-4 Cast Center-Bar Buckle (C83600)',
-          shrink: { presetId: 'C83600', anchor: 'origin' },
+        // 1:1 nominal watertight STL + volume delta <= 1e-3 rel
+        const nominalStl = exportStl(frameMesh, {
+          format: 'binary',
+          solidName: `mg4_${style}_frame_nominal`,
           requireWatertight: true,
-        },
-      );
-      expect(threeMf.mimeType).toBe(THREEMF_MODEL_CONTENT_TYPE);
-      expect(threeMf.objectCount).toBe(2);
-      for (const report of threeMf.watertightnessReports) {
-        expect(report.isWatertight).toBe(true);
-        expect(report.openBoundaryEdgeCount).toBe(0);
-        expect(report.nonManifoldEdgeCount).toBe(0);
-        expect(report.hasConsistentOutwardNormals).toBe(true);
+        });
+        expect(nominalStl.watertightness.isWatertight).toBe(true);
+        expect(nominalStl.watertightness.openBoundaryEdgeCount).toBe(0);
+        expect(nominalStl.watertightness.nonManifoldEdgeCount).toBe(0);
+        expect(nominalStl.watertightness.inconsistentWindingEdgeCount).toBe(0);
+        expect(nominalStl.watertightness.hasConsistentOutwardNormals).toBe(true);
+        const relVolDelta =
+          Math.abs(nominalStl.watertightness.signedVolumeMm3 - brepVolumeMm3) / brepVolumeMm3;
+        expect(relVolDelta).toBeLessThanOrEqual(1e-3);
+
+        // Re-parse binary STL to verify 1:1 payload integrity
+        const parsedStl = parseBinaryStl(nominalStl.payload as Uint8Array);
+        expect(parsedStl.triangleCount).toBe(nominalStl.triangleCount);
+
+        // OR-03 C83600 casting shrink compensation: verify scale ratio fidelity <= 1e-6
+        const shrinkPreset = getCastingShrinkPreset('C83600');
+        const scaledStl = exportStl(frameMesh, {
+          format: 'binary',
+          solidName: `mg4_${style}_frame_c83600`,
+          shrink: { presetId: 'C83600', anchor: 'centroid' },
+          requireWatertight: true,
+        });
+        expect(scaledStl.watertightness.isWatertight).toBe(true);
+        expect(scaledStl.watertightness.openBoundaryEdgeCount).toBe(0);
+        expect(scaledStl.watertightness.nonManifoldEdgeCount).toBe(0);
+        expect(scaledStl.watertightness.hasConsistentOutwardNormals).toBe(true);
+
+        const nomSpanX = nominalStl.boundsMaxMm[0] - nominalStl.boundsMinMm[0];
+        const nomSpanY = nominalStl.boundsMaxMm[1] - nominalStl.boundsMinMm[1];
+        const nomSpanZ = nominalStl.boundsMaxMm[2] - nominalStl.boundsMinMm[2];
+        const sclSpanX = scaledStl.boundsMaxMm[0] - scaledStl.boundsMinMm[0];
+        const sclSpanY = scaledStl.boundsMaxMm[1] - scaledStl.boundsMinMm[1];
+        const sclSpanZ = scaledStl.boundsMaxMm[2] - scaledStl.boundsMinMm[2];
+        expect(Math.abs(sclSpanX / nomSpanX - shrinkPreset.scaleFactor)).toBeLessThanOrEqual(1e-6);
+        expect(Math.abs(sclSpanY / nomSpanY - shrinkPreset.scaleFactor)).toBeLessThanOrEqual(1e-6);
+        expect(Math.abs(sclSpanZ / nomSpanZ - shrinkPreset.scaleFactor)).toBeLessThanOrEqual(1e-6);
+
+        // X-10 watertight 3MF export with explicit unit="millimeter" (run on center-bar & roller)
+        if (style === 'center-bar' || style === 'roller') {
+          const tongueMesh = kernel.tessellate(buckle.tongueShapeId, {
+            linearDeflection: chordTol,
+            angularDeflection: 0.25,
+          });
+          const threeMf = exportThreeMf(
+            [
+              { name: `MG4_${style}_Frame`, mesh: frameMesh },
+              { name: `MG4_${style}_Tongue`, mesh: tongueMesh },
+            ],
+            {
+              title: `MG-4 Cast ${style} Buckle (C83600)`,
+              shrink: { presetId: 'C83600', anchor: 'origin' },
+              requireWatertight: true,
+            },
+          );
+          expect(threeMf.mimeType).toBe(THREEMF_MODEL_CONTENT_TYPE);
+          expect(threeMf.objectCount).toBe(2);
+          for (const report of threeMf.watertightnessReports) {
+            expect(report.isWatertight).toBe(true);
+            expect(report.openBoundaryEdgeCount).toBe(0);
+            expect(report.nonManifoldEdgeCount).toBe(0);
+            expect(report.hasConsistentOutwardNormals).toBe(true);
+          }
+          const zipEntries = readStoredZip(threeMf.payload);
+          const modelEntry = zipEntries.find((e) => e.path === '3D/3dmodel.model');
+          expect(modelEntry).toBeDefined();
+          const modelXml = decodeUtf8(modelEntry!.data);
+          expect(modelXml).toContain('unit="millimeter"');
+        }
+      } finally {
+        buckle.releaseAll();
       }
-      const zipEntries = readStoredZip(threeMf.payload);
-      const modelEntry = zipEntries.find((e) => e.path === '3D/3dmodel.model');
-      expect(modelEntry).toBeDefined();
-      const modelXml = decodeUtf8(modelEntry!.data);
-      expect(modelXml).toContain('unit="millimeter"');
-    } finally {
-      buckle.releaseAll();
-    }
-    expect(kernel.getActiveShapeCount()).toBe(0);
-    expect(kernel.getWasmShapeCount()).toBe(0);
-  }, 90_000);
+      expect(kernel.getActiveShapeCount()).toBe(0);
+      expect(kernel.getWasmShapeCount()).toBe(0);
+    },
+    90_000,
+  );
 
   it('builds complete realistic 3D buckled-loop leather belt assembly (Horween English Tan Dublin + Roller Buckle, P-13 = 0)', () => {
     const res = buildBelt3DAssembly(kernel, {
