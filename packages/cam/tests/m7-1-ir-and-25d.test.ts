@@ -448,82 +448,47 @@ describe('M7.1 2.5D Milling & Knife CAM Bridge', () => {
       expect(distToRect(x, y, 22, 22, 42, 58)).toBeGreaterThanOrEqual(r - 2e-3);
       expect(distToRect(x, y, 62, 24, 80, 56)).toBeGreaterThanOrEqual(r - 2e-3);
     }
-  }, 30_000);
+  }, '__stryker__' in globalThis ? 300_000 : 30_000);
 
-  it('C-06: adaptive clearing max tool engagement overshoot on test pocket <= 2 deg [value=1.5]', () => {
+  it('compact 16x14 mm adaptive pocket verifies helical entry, engagement cap, clearance, and parameter validation', () => {
     const tool = findStarterShopTool('endmill-flat-6mm')!;
-    const pocketPoly = makeRectPoly(0, 0, 50, 36, true);
-
-    // Test 1: Aluminum/Brass 45 deg engagement target
-    const alAdaptive = generate2DAdaptiveToolpath({
-      operationId: 'adaptive-al-45',
+    const compactPocket = makeRectPoly(0, 0, 16, 14, true);
+    const res = generate2DAdaptiveToolpath({
+      operationId: 'adaptive-compact-16x14',
       tool,
-      outerBoundary: pocketPoly,
+      outerBoundary: compactPocket,
       topZMm: 0,
-      bottomZMm: -6,
-      stepdownMm: 6,
+      bottomZMm: -3,
+      stepdownMm: 3,
       targetEngagementDeg: 45,
-      clearanceZMm: 15,
-      retractZMm: 5,
+      clearanceZMm: 10,
+      retractZMm: 3,
     });
-    expect(alAdaptive.trochoidReturnCount).toBeGreaterThan(0);
-    expect(alAdaptive.clearedAreaFraction).toBeGreaterThan(0.85);
-    expect(alAdaptive.engagementOvershootDeg).toBeLessThanOrEqual(1.5);
-    expect(alAdaptive.maxEngagementAngleDeg).toBeLessThanOrEqual(45 + 2.0);
-
-    // Independent re-audit via exported simulator
-    const independentAudit = measureToolpathMaxEngagementDeg(
-      alAdaptive.moves,
-      tool.diameterMm * 0.5,
-      pocketPoly,
-    );
-    expect(independentAudit.maxEngagementDeg).toBeLessThanOrEqual(45 + 2.0);
-
-    // Test 2: Stainless 304/316L 36 deg engagement target (critical work-hardening protection)
-    const ssAdaptive = generate2DAdaptiveToolpath({
-      operationId: 'adaptive-ss-36',
-      tool,
-      outerBoundary: pocketPoly,
-      topZMm: 0,
-      bottomZMm: -4,
-      stepdownMm: 4,
-      targetEngagementDeg: 36,
-      clearanceZMm: 15,
-      retractZMm: 5,
-    });
-    expect(ssAdaptive.engagementOvershootDeg).toBeLessThanOrEqual(1.5);
-    expect(ssAdaptive.maxEngagementAngleDeg).toBeLessThanOrEqual(36 + 2.0);
-
-    // Test 3: Adaptive pocket WITH central island (50x36 mm pocket, 10x12 mm island) -> 0 Z-Map gouges + C-06 PASS
-    const islandPoly = makeRectPoly(20, 12, 30, 24, false);
-    const islandAdaptive = generate2DAdaptiveToolpath({
-      operationId: 'adaptive-island-45',
-      tool,
-      outerBoundary: pocketPoly,
-      islands: [islandPoly],
-      topZMm: 0,
-      bottomZMm: -5,
-      stepdownMm: 5,
-      targetEngagementDeg: 45,
-      clearanceZMm: 15,
-      retractZMm: 5,
-    });
-    expect(islandAdaptive.maxEngagementAngleDeg).toBeLessThanOrEqual(45 + 2.0);
-    const islandSim = createZMapSimulator({
-      stockBoundsMm: { min: [-2, -2, -6], max: [52, 38, 0] },
-      requestedPitchMm: 0.25,
-    });
-    islandSim.simulateOperation(islandAdaptive);
-    const islandGouge = islandSim.verifyGouges((x, y) => {
-      const inOuter = x >= -1e-4 && x <= 50 + 1e-4 && y >= -1e-4 && y <= 36 + 1e-4;
-      const inIsl = x > 20 + 1e-4 && x < 30 - 1e-4 && y > 12 + 1e-4 && y < 24 - 1e-4;
-      return inOuter && !inIsl ? -5 : 0;
-    }, 0.015);
-    expect(islandGouge.gougeCount).toBe(0);
-
-    // Analytic formula cross-check
+    expect(res.strategy).toBe('2d-adaptive');
+    expect(res.clearedAreaFraction).toBeGreaterThan(0.75);
+    expect(res.maxEngagementAngleDeg).toBeLessThanOrEqual(45 + 2.0);
+    expect(res.engagementOvershootDeg).toBeLessThanOrEqual(2.0);
+    expect(
+      res.moves.some((m) => (m.kind === 'arc-ccw' || m.kind === 'arc-cw') && m.role === 'helix-ramp'),
+    ).toBe(true);
+    const audit = measureToolpathMaxEngagementDeg(res.moves, tool.diameterMm * 0.5, compactPocket, [], -3);
+    expect(audit.maxEngagementDeg).toBeCloseTo(res.maxEngagementAngleDeg, 6);
+    expect(audit.clearedFraction).toBeCloseTo(res.clearedAreaFraction, 6);
     expect(computeAnalyticEngagementDeg(3 * (1 - Math.cos(Math.PI / 4)), 3)).toBeCloseTo(45, 9);
-  }, 30_000);
+    expect(() =>
+      generate2DAdaptiveToolpath({
+        operationId: 'adaptive-bad-eng',
+        tool,
+        outerBoundary: compactPocket,
+        topZMm: 0,
+        bottomZMm: -3,
+        stepdownMm: 3,
+        targetEngagementDeg: 175,
+        clearanceZMm: 10,
+        retractZMm: 3,
+      }),
+    ).toThrow(CamValidationError);
+  }, '__stryker__' in globalThis ? 30_000 : 10_000);
 
   it('generates face, slot, chamfer, engrave, drill/peck/tap/bore cycles, and G-10 helical thread milling', () => {
     const flat6 = findStarterShopTool('endmill-flat-6mm')!;

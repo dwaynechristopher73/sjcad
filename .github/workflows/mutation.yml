@@ -20,8 +20,8 @@ on:
         type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.shard || 'all' }}
+  cancel-in-progress: false
 
 jobs:
   mutation:
@@ -41,7 +41,12 @@ jobs:
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/**/*.ts'
+            mutate: 'src/document/document-session.ts'
+          - shard: kernel-document-schema
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/document-persistence.ts,src/document/feature-registry.ts,src/document/feature-schema.ts,src/document/parameter-bindings.ts,src/document/timeline-reorder.ts'
           - shard: interchange-2d
             pkg: interchange
             workspace: '@sjcad/interchange'
@@ -61,7 +66,12 @@ jobs:
             pkg: leather
             workspace: '@sjcad/leather'
             multi_shard: true
-            mutate: 'src/nesting/geometry-2d.ts,src/nesting/nester.ts,src/nesting/nesting-schema.ts,src/nesting/nfp.ts,src/unroll/analytic-unroll.ts,src/unroll/developability.ts,src/unroll/hide-flatten-preset.ts,src/unroll/ruled-unroll.ts,src/unroll/sparse-ldl.ts,src/unroll/squish-back.ts,src/unroll/squish-solver.ts,src/unroll/unroll-math.ts,src/unroll/unroll-schema.ts'
+            mutate: 'src/nesting/geometry-2d.ts,src/nesting/nester.ts,src/nesting/nesting-schema.ts,src/nesting/nfp.ts'
+          - shard: leather-unroll
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/unroll/analytic-unroll.ts,src/unroll/developability.ts,src/unroll/hide-flatten-preset.ts,src/unroll/ruled-unroll.ts,src/unroll/sparse-ldl.ts,src/unroll/squish-back.ts,src/unroll/squish-solver.ts,src/unroll/unroll-math.ts,src/unroll/unroll-schema.ts'
           - shard: horology-pure
             pkg: horology
             workspace: '@sjcad/horology'
@@ -75,8 +85,18 @@ jobs:
           - shard: cam-pure
             pkg: cam
             workspace: '@sjcad/cam'
-            multi_shard: false
-            mutate: ''
+            multi_shard: true
+            mutate: 'src/ir/cam-ir.ts,src/kinematics/multiaxis-kinematics.ts,src/library/tool-library.ts,src/posts/backplot-verifier.ts,src/posts/dialects.ts,src/posts/gcode-core.ts,src/sim/tridexel-collision.ts,src/toolpaths/knife-cam-adapter.ts'
+          - shard: cam-zmap
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: true
+            mutate: 'src/sim/zmap-simulator.ts'
+          - shard: cam-milling-25d
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: true
+            mutate: 'src/toolpaths/milling-25d.ts'
     steps:
       - name: Skip unselected shard on manual dispatch
         id: filter

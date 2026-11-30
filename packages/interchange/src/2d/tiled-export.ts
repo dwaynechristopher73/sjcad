@@ -235,6 +235,8 @@ function buildRegistrationCrosshairContours(
   ];
 }
 
+const MAX_AXIS_TILES = 10_000;
+
 function computeAxisWindows(
   minVal: number,
   maxVal: number,
@@ -242,11 +244,17 @@ function computeAxisWindows(
   overlap: number,
 ): readonly (readonly [number, number])[] {
   const totalSpan = maxVal - minVal;
+  if (!Number.isFinite(minVal) || !Number.isFinite(maxVal) || !Number.isFinite(totalSpan)) {
+    throw new RangeError(`Document bounds must be finite, received [${String(minVal)}, ${String(maxVal)}].`);
+  }
   if (totalSpan <= usableSpan + 1e-9) {
     return [[minVal, maxVal]];
   }
   const step = usableSpan - overlap;
   const count = 1 + Math.ceil((totalSpan - usableSpan) / step);
+  if (!Number.isFinite(count) || count > MAX_AXIS_TILES) {
+    throw new RangeError(`Tiled export requires ${String(count)} tiles along one axis (limit ${String(MAX_AXIS_TILES)}).`);
+  }
   const windows: (readonly [number, number])[] = [];
   for (let i = 0; i < count; i += 1) {
     const start = minVal + i * step;

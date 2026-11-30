@@ -434,9 +434,10 @@ describe('Wave 11 Pillar 2B Anti-Gaming Benchmark Ingestion (ADR 021)', () => {
       expect(outcome.ingested).toBe(true);
       const q01 = resultsById.get('Q-01');
       expect(q01).toBeDefined();
-      expect(q01?.value).toBe(61.49);
+      expect(q01?.value).toBe(60.28);
       expect(q01?.pass).toBe(true);
       expect(q01?.notes).toContain('@sjcad/kernel=60.28%');
+      expect(q01?.notes).toContain('combined=61.49%');
       expect(q01?.notes).toContain('@sjcad/horology=75.41%');
     });
 
@@ -964,6 +965,26 @@ describe('Wave 11 Pillar 2B Anti-Gaming Benchmark Ingestion (ADR 021)', () => {
           cleanGit,
         ).valid,
       ).toBe(false);
+      // ADR 021 §7: honestly failing X-05 summary with crashes > 0 ingests as valid empirical FAIL
+      const honestFailX05 = makeValidCorpusSummary('abc-step-1000', {
+        passedModels: 966,
+        crashes: 8,
+      });
+      expect(
+        benchMod.validateCorpusReplaySummary(
+          {
+            ...honestFailX05,
+            result: {
+              ...honestFailX05.result,
+              value: 96.6,
+              pass: false,
+              passedTestCount: 966,
+            },
+          },
+          x05Desc,
+          cleanGit,
+        ).valid,
+      ).toBe(true);
 
       // F-02 subset (< 1725) and self-comparison loophole (replayed < passedModels)
       expect(

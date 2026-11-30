@@ -267,7 +267,7 @@ describe('M4.2 Tier 3 Doubly-Curved Squish Flattening & Elasticity Presets (U-04
     });
     expect(customRes.strain.invertedTriangleCount).toBe(0);
     expect(customRes.strain.maxLinearStretchPct).toBeLessThan(chrome.strain.maxLinearStretchPct);
-  });
+  }, '__stryker__' in globalThis ? 30_000 : 10_000);
 
   it('OR-13 resolveHideFlattenPreset preserves undefined unmeasured stretch limits and supports caller overrides', () => {
     const cap = buildSymmetricSphericalCapMesh(50, Math.PI / 4, 6, 18);
@@ -306,5 +306,5 @@ describe('M4.2 Tier 3 Doubly-Curved Squish Flattening & Elasticity Presets (U-04
     const wetCheck = validateStrainAgainstHidePreset(flattened.strain, measured, 'wet-molding');
     expect(wetCheck.withinLimits).toBe(true);
     expect(wetCheck.exceedsWetMoldingLimit).toBe(false);
-  });
+  }, '__stryker__' in globalThis ? 30_000 : 10_000);
 });

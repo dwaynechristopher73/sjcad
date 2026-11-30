@@ -42,6 +42,8 @@ export interface FusionProfileCurve {
   readonly radius?: number | undefined;
   readonly major_radius?: number | undefined;
   readonly minor_radius?: number | undefined;
+  readonly major_axis_radius?: number | undefined;
+  readonly minor_axis_radius?: number | undefined;
   readonly major_axis?: FusionVec3 | undefined;
   readonly start_angle?: number | undefined;
   readonly end_angle?: number | undefined;
@@ -69,6 +71,7 @@ export interface FusionExtentDefinition {
   readonly distance?: FusionNumericParam | number | undefined;
   readonly taper_angle?: FusionNumericParam | number | undefined;
   readonly is_whole_length?: boolean | undefined;
+  readonly is_full_length?: boolean | undefined;
   readonly measurement?: string | undefined;
 }
 
@@ -172,10 +175,10 @@ export interface FusionTranslationResult {
 
 const TWO_PI = 2 * Math.PI;
 const DEFAULT_UNIT_SCALE_TO_MM = 10;
-const DEFAULT_CURVE_CHORD_TOL_MM = 1e-4;
+const DEFAULT_CURVE_CHORD_TOL_MM = 5e-4;
 const LOOP_CONNECT_TOL_MM = 1e-2;
 const ZERO_LENGTH_TOL_MM = 1e-7;
-const MAX_NURBS_SUBDIV_DEPTH = 12;
+const MAX_NURBS_SUBDIV_DEPTH = 8;
 
 /** Type guard identifying real Autodesk Fusion 360 Gallery `{ sequence, entities }` JSON. */
 export function isFusionGalleryDesignJson(value: unknown): value is FusionGalleryDesignJson {
@@ -509,8 +512,10 @@ function discretizeEllipseCurve(
   if (!isFiniteVec3(curve.center_point)) {
     return { segments: [], error: `Ellipse3D "${sourceEntityId}" missing center_point` };
   }
-  const majorR = (curve.major_radius ?? 0) * unitScaleToMm;
-  const minorR = (curve.minor_radius ?? 0) * unitScaleToMm;
+  const rawMajorR = curve.major_radius ?? curve.major_axis_radius ?? 0;
+  const rawMinorR = curve.minor_radius ?? curve.minor_axis_radius ?? 0;
+  const majorR = rawMajorR * unitScaleToMm;
+  const minorR = rawMinorR * unitScaleToMm;
   if (!Number.isFinite(majorR) || !Number.isFinite(minorR) || majorR <= ZERO_LENGTH_TOL_MM || minorR <= ZERO_LENGTH_TOL_MM) {
     return { segments: [], error: `Ellipse3D "${sourceEntityId}" has non-positive radii` };
   }
@@ -1075,7 +1080,11 @@ function translateProfileLoop(
   unitScaleToMm: number,
   chordTolMm: number,
   unsupportedReasons: string[],
-): { readonly loop?: SketchProfileLoop; readonly isOuter: boolean } {
+): {
+  readonly loop?: SketchProfileLoop;
+  readonly extraHoleLoops?: readonly SketchProfileLoop[];
+  readonly isOuter: boolean;
+} {
   const isOuter = loop.is_outer !== false;
   const curves = loop.profile_curves;
   if (!Array.isArray(curves) || curves.length === 0) {
@@ -1157,6 +1166,44 @@ function translateProfileLoop(
     }
   }
 
+  // Fusion 360 represents annular ring profiles cut by a radial slit line as a single loop
+  // containing 2 nested Circle3D curves plus slit Line3D connector(s). Decompose into exact
+  // CCW outer circle + CW inner hole circle.
+  const circleSegs = rawSegments.filter((s) => s.kind === 'circle');
+  const nonCircleSegs = rawSegments.filter((s) => s.kind !== 'circle');
+  if (
+    isOuter &&
+    circleSegs.length === 2 &&
+    nonCircleSegs.length >= 1 &&
+    nonCircleSegs.every((s) => s.kind === 'line')
+  ) {
+    const sortedCircles = [...circleSegs].sort((a, b) => b.radius - a.radius);
+    const outerCircle = sortedCircles[0]!;
+    const innerCircle = sortedCircles[1]!;
+    const centerDist = dist2(outerCircle.center, innerCircle.center);
+    if (centerDist + innerCircle.radius < outerCircle.radius - ZERO_LENGTH_TOL_MM) {
+      const outerSeg: SketchProfileSegment = { ...outerCircle, ccw: true };
+      const innerSeg: SketchProfileSegment = { ...innerCircle, ccw: false };
+      return {
+        isOuter: true,
+        loop: {
+          id: loopId,
+          segments: [outerSeg],
+          signedArea: Math.PI * outerSeg.radius * outerSeg.radius,
+          boundingBox2D: computeLoopBoundingBox2D([outerSeg]),
+        },
+        extraHoleLoops: [
+          {
+            id: `${loopId}_annular_hole`,
+            segments: [innerSeg],
+            signedArea: -Math.PI * innerSeg.radius * innerSeg.radius,
+            boundingBox2D: computeLoopBoundingBox2D([innerSeg]),
+          },
+        ],
+      };
+    }
+  }
+
   const chained = chainSegmentsIntoClosedLoop(rawSegments);
   if (chained.error !== undefined || chained.ordered.length === 0) {
     unsupportedReasons.push(chained.error ?? `Failed to chain loop "${loopId}"`);
@@ -1233,7 +1280,11 @@ function parseExtentDefinition(
   if (ext.type === 'ThroughAllExtentDefinition') {
     return { kind: 'throughAll', distanceMm: 0, taperRad };
   }
-  if (ext.type === undefined || ext.type === 'DistanceExtentDefinition') {
+  if (
+    ext.type === undefined ||
+    ext.type === 'DistanceExtentDefinition' ||
+    ext.type === 'SymmetricExtentDefinition'
+  ) {
     const distRaw = readNumericParam(ext.distance);
     if (distRaw === null) {
       unsupportedReasons.push(`Invalid or missing numeric distance on ${label}`);
@@ -1447,6 +1498,9 @@ export function translateFusionGalleryDesign(
         } else {
           holeLoops.push(translatedLoop.loop);
         }
+        if (translatedLoop.extraHoleLoops !== undefined) {
+          holeLoops.push(...translatedLoop.extraHoleLoops);
+        }
       }
 
       if (profileFailed) {
@@ -1496,6 +1550,7 @@ export function translateFusionGalleryDesign(
       extentType === 'symmetric' &&
       (entity.symmetric_measurement === 'WholeLength' ||
         entity.extent_one?.is_whole_length === true ||
+        entity.extent_one?.is_full_length === true ||
         entity.extent_one?.measurement === 'WholeLengthFeatureExtentMeasurement' ||
         entity.extent_one?.measurement === 'WholeLength' ||
         defaultSymMode === 'wholeLength');

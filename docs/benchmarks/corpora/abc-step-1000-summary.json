@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0.0",
+  "corpusId": "abc-step-1000",
+  "metricId": "X-05",
+  "pinnedRef": "abc-dataset-v00-step-chunk0000-first1000",
+  "manifestChecksumsPinned": true,
+  "licenseAccepted": true,
+  "commit": "c80cb16",
+  "generatedAtIso": "2026-11-29T14:22:46.555Z",
+  "hostClass": "desktop",
+  "totalModels": 1000,
+  "passedModels": 966,
+  "crashes": 8,
+  "leakedHandles": 0,
+  "result": {
+    "id": "X-05",
+    "value": 96.6,
+    "pass": false,
+    "unit": "pct",
+    "testCount": 1000,
+    "passedTestCount": 966,
+    "notes": "966/1000 ABC STEP models valid & tessellated (96.6%); 8 crashes; peakRSS=1.523GB; 0 leaked handles"
+  }
+}

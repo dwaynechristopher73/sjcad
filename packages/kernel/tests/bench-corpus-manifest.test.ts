@@ -350,7 +350,7 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
     expect(voron?.downloadUrls['VORON2.4_Assembly.step.zip']).toBe(
       'https://raw.githubusercontent.com/VoronDesign/Voron-2/45128487e8e8e4aa113bb2cbfdf5bf6752d242d3/CAD/VORON2.4_Assembly.step.zip',
     );
-    expect(voron?.sha256Checksums['VORON2.4_Assembly.step.zip']).toBe(PENDING_SHA256_PIN);
+    expect(isValidSha256Hex(voron?.sha256Checksums['VORON2.4_Assembly.step.zip'] ?? '')).toBe(true);
   });
 
   it('validates cache SHA-256 checksums (match, mismatch, missing, unpinned) and license-ack metadata', () => {
@@ -713,46 +713,37 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
     expect(chunks.join('')).toContain('US Government Public Domain');
     expect(existsSync(path.join(cacheDir, 'nist-mbe-pmi'))).toBe(false);
 
-    // With --accept-licenses + --allow-unpinned and mocked offline fetchImpl: writes atomically + license-ack
+    // With real pinned SHA-256 checksums in corpus-manifest.ts, a mismatched mock payload MUST
+    // be rejected atomically with zero partial/corrupt files left in cache.
     const mockPayload = new TextEncoder().encode('ISO-10303-21;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n');
     const expectedSha = createHash('sha256').update(mockPayload).digest('hex');
 
-    const realOutcome = await fetchMod.fetchCorpora(
-      {
-        corpus: 'abc-step-1000',
-        dryRun: false,
-        acceptLicenses: true,
-        allowUnpinned: true,
-        force: false,
-        cacheDir,
-      },
-      {
-        stdout: { write: () => {} },
-        nowIso: () => '2026-11-24T15:00:00.000Z',
-        fetchImpl: async () => ({
-          ok: true,
-          status: 200,
-          statusText: 'OK',
-          body: null,
-          arrayBuffer: async () => mockPayload.buffer.slice(0),
-        }),
-      },
-    );
+    await expect(
+      fetchMod.fetchCorpora(
+        {
+          corpus: 'abc-step-1000',
+          dryRun: false,
+          acceptLicenses: true,
+          allowUnpinned: false,
+          force: false,
+          cacheDir,
+        },
+        {
+          stdout: { write: () => {} },
+          nowIso: () => '2026-11-29T15:00:00.000Z',
+          fetchImpl: async () => ({
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            body: null,
+            arrayBuffer: async () => mockPayload.buffer.slice(0),
+          }),
+        },
+      ),
+    ).rejects.toThrow(new RegExp(`SHA-256 mismatch.*${expectedSha}`));
 
-    expect(realOutcome.executed).toBe(true);
-    expect(realOutcome.downloaded).toHaveLength(1);
-    expect(realOutcome.downloaded[0]?.sha256).toBe(expectedSha);
-
-    const ackPath = path.join(cacheDir, 'abc-step-1000', LICENSE_ACK_FILENAME);
-    expect(existsSync(ackPath)).toBe(true);
-    const ack = JSON.parse(readFileSync(ackPath, 'utf8')) as LicenseAckRecord;
-    expect(ack).toEqual({
-      corpusId: 'abc-step-1000',
-      license: getCorpusDescriptor('abc-step-1000')?.license,
-      pinnedRef: getCorpusDescriptor('abc-step-1000')?.pinnedRef,
-      accepted: true,
-      acceptedAtIso: '2026-11-24T15:00:00.000Z',
-    });
+    expect(existsSync(path.join(cacheDir, 'abc-step-1000', 'abc_0000_step_v00.7z'))).toBe(false);
+    expect(existsSync(path.join(cacheDir, 'abc-step-1000', LICENSE_ACK_FILENAME))).toBe(false);
 
     // CLI invocation with --dry-run exits 0 cleanly and prints all 4 corpora
     const cli = spawnSync(process.execPath, [FETCH_SCRIPT_PATH, '--dry-run'], {
@@ -810,8 +801,9 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
 
   it('aligns nist-mbe-pmi expectedModelCount and parses COMPLEX_ENTITY GVP + #unitRef + multi-body volumes', async () => {
     const nist = getCorpusDescriptor('nist-mbe-pmi')!;
-    expect(nist.expectedModelCount).toBe(Object.keys(nist.downloadUrls).length);
     expect(nist.expectedModelCount).toBe(5);
+    expect(Object.keys(nist.downloadUrls)).toEqual(['NIST-PMI-STEP-Files.zip']);
+    expect(isValidSha256Hex(nist.sha256Checksums['NIST-PMI-STEP-Files.zip'] ?? '')).toBe(true);
 
     // 1. COMPLEX_ENTITY GVP with explicit #unitRef (cubic inches inside a mm STEP file!) + multi-body solid GVP aggregation
     const stepComplex = [
@@ -1001,7 +993,7 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
     mkdirSync(nistCacheDir, { recursive: true });
     const pinPayload = 'ISO-10303-21;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n';
     const expectedPinSha = createHash('sha256').update(pinPayload).digest('hex');
-    writeFileSync(path.join(nistCacheDir, 'nist_ctc_01_asme1_ap242.stp'), pinPayload, 'utf8');
+    writeFileSync(path.join(nistCacheDir, 'NIST-PMI-STEP-Files.zip'), pinPayload, 'utf8');
 
     const pinArgs = fetchMod.parseFetchArgs([
       '--corpus=nist-mbe-pmi',
@@ -1016,7 +1008,7 @@ describe('External benchmark corpus manifest, CAx-IF STEP parser & offline repla
         throw new Error('network must not be called for --print-pins dry inspection');
       },
     });
-    expect(pinRes.pins?.['nist-mbe-pmi']?.['nist_ctc_01_asme1_ap242.stp']).toBe(expectedPinSha);
+    expect(pinRes.pins?.['nist-mbe-pmi']?.['NIST-PMI-STEP-Files.zip']).toBe(expectedPinSha);
     expect(pinOut.join('')).toContain(expectedPinSha);
   });
 

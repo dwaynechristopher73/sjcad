@@ -158,5 +158,5 @@ describe('Group S — Sketcher Perturbed Convergence & Drag Stability (INFRA-BEN
 
     expect(totalDragSteps).toBeGreaterThanOrEqual(120);
     expect(branchFlips, `Detected drag branch flips: ${flipDetails.join('; ')}`).toBe(0);
-  });
+  }, '__stryker__' in globalThis ? 60_000 : 15_000);
 });

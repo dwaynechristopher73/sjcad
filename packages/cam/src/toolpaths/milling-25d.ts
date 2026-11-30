@@ -854,7 +854,9 @@ function polygonCentroid(ring: Polygon2D): Vec2 {
 }
 
 function minDistanceToPolygons(pt: Vec2, polys: MultiPolygon2D): number {
-  let best = Number.POSITIVE_INFINITY;
+  let bestSq = Number.POSITIVE_INFINITY;
+  const px = pt[0];
+  const py = pt[1];
   for (const ring of polys) {
     const n = ring.length;
     for (let i = 0; i < n; i += 1) {
@@ -866,12 +868,14 @@ function minDistanceToPolygons(pt: Vec2, polys: MultiPolygon2D): number {
       const t =
         lenSq <= 1e-24
           ? 0
-          : Math.max(0, Math.min(1, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / lenSq));
-      const d = Math.hypot(pt[0] - (a[0] + t * dx), pt[1] - (a[1] + t * dy));
-      if (d < best) best = d;
+          : Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / lenSq));
+      const ex = px - (a[0] + t * dx);
+      const ey = py - (a[1] + t * dy);
+      const dSq = ex * ex + ey * ey;
+      if (dSq < bestSq) bestSq = dSq;
     }
   }
-  return best;
+  return Math.sqrt(bestSq);
 }
 
 /**
@@ -1133,6 +1137,30 @@ function pointInPolygonRayCast(px: number, py: number, ring: Polygon2D): boolean
   return inside;
 }
 
+const ENGAGEMENT_SAMPLES = 90;
+const ENGAGEMENT_COS = new Float64Array(ENGAGEMENT_SAMPLES);
+const ENGAGEMENT_SIN = new Float64Array(ENGAGEMENT_SAMPLES);
+for (let i = 0; i < ENGAGEMENT_SAMPLES; i += 1) {
+  const localRad = -Math.PI * 0.5 + ((i + 0.5) / ENGAGEMENT_SAMPLES) * Math.PI;
+  ENGAGEMENT_COS[i] = Math.cos(localRad);
+  ENGAGEMENT_SIN[i] = Math.sin(localRad);
+}
+
+function collectRowCrossings(y: number, ring: Polygon2D, out: number[]): void {
+  out.length = 0;
+  const n = ring.length;
+  for (let i = 0, j = n - 1; i < n; j = i, i += 1) {
+    const xi = ring[i]![0];
+    const yi = ring[i]![1];
+    const xj = ring[j]![0];
+    const yj = ring[j]![1];
+    if (yi > y !== yj > y) {
+      out.push(((xj - xi) * (y - yi)) / (yj - yi) + xi);
+    }
+  }
+  out.sort((a, b) => a - b);
+}
+
 function createStockBitmap(
   outerCCW: Polygon2D,
   islandsCW: readonly Polygon2D[],
@@ -1155,23 +1183,36 @@ function createStockBitmap(
   const ny = Math.max(8, Math.ceil(spanY / cellMm) + 1);
   const data = new Uint8Array(nx * ny);
   let initialUncutCells = 0;
+  const crossings: number[] = [];
 
   for (let iy = 0; iy < ny; iy += 1) {
     const y = minY + (iy + 0.5) * cellMm;
     const rowOff = iy * nx;
+    collectRowCrossings(y, outerCCW, crossings);
+    if (crossings.length === 0) continue;
+    let cIdx = 0;
+    const cLen = crossings.length;
     for (let ix = 0; ix < nx; ix += 1) {
       const x = minX + (ix + 0.5) * cellMm;
-      if (!pointInPolygonRayCast(x, y, outerCCW)) continue;
-      let inIsland = false;
-      for (const isl of islandsCW) {
-        if (pointInPolygonRayCast(x, y, isl)) {
-          inIsland = true;
-          break;
-        }
-      }
-      if (!inIsland) {
+      while (cIdx < cLen && x >= crossings[cIdx]!) cIdx += 1;
+      if (((cLen - cIdx) & 1) === 1) {
         data[rowOff + ix] = 1;
         initialUncutCells += 1;
+      }
+    }
+    for (const isl of islandsCW) {
+      collectRowCrossings(y, isl, crossings);
+      if (crossings.length === 0) continue;
+      let iIdx = 0;
+      const iLen = crossings.length;
+      for (let ix = 0; ix < nx; ix += 1) {
+        const idx = rowOff + ix;
+        const x = minX + (ix + 0.5) * cellMm;
+        while (iIdx < iLen && x >= crossings[iIdx]!) iIdx += 1;
+        if (data[idx] === 1 && ((iLen - iIdx) & 1) === 1) {
+          data[idx] = 0;
+          initialUncutCells -= 1;
+        }
       }
     }
   }
@@ -1197,10 +1238,9 @@ function sampleBitmap(bm: StockBitmap2D, x: number, y: number): number {
 
 function clearDiskInBitmap(bm: StockBitmap2D, cx: number, cy: number, radius: number): void {
   const rSq = radius * radius;
-  const ix0 = Math.max(0, Math.floor((cx - radius - bm.minX) / bm.cellMm));
-  const ix1 = Math.min(bm.nx - 1, Math.ceil((cx + radius - bm.minX) / bm.cellMm));
-  const iy0 = Math.max(0, Math.floor((cy - radius - bm.minY) / bm.cellMm));
-  const iy1 = Math.min(bm.ny - 1, Math.ceil((cy + radius - bm.minY) / bm.cellMm));
+  const invCell = 1 / bm.cellMm;
+  const iy0 = Math.max(0, Math.floor((cy - radius - bm.minY) * invCell));
+  const iy1 = Math.min(bm.ny - 1, Math.ceil((cy + radius - bm.minY) * invCell));
   const data = bm.data;
   const nx = bm.nx;
   const cell = bm.cellMm;
@@ -1209,13 +1249,17 @@ function clearDiskInBitmap(bm: StockBitmap2D, cx: number, cy: number, radius: nu
 
   for (let iy = iy0; iy <= iy1; iy += 1) {
     const dy = minY + (iy + 0.5) * cell - cy;
-    const dy2 = dy * dy;
+    const rem = rSq - dy * dy;
+    if (rem < 0) continue;
+    const halfW = Math.sqrt(rem);
+    const ix0 = Math.max(0, Math.floor((cx - halfW - minX) * invCell));
+    const ix1 = Math.min(nx - 1, Math.ceil((cx + halfW - minX) * invCell));
     const rowOff = iy * nx;
     for (let ix = ix0; ix <= ix1; ix += 1) {
       const idx = rowOff + ix;
       if (data[idx] === 0) continue;
       const dx = minX + (ix + 0.5) * cell - cx;
-      if (dx * dx + dy2 <= rSq) {
+      if (dx * dx <= rem) {
         data[idx] = 0;
         bm.remainingUncutCells -= 1;
       }
@@ -1249,18 +1293,24 @@ function measureInstantEngagementDeg(
   fy: number,
   toolRadius: number,
 ): number {
-  const feedAngle = Math.atan2(fy, fx);
-  const samples = 90;
-  const dAngleDeg = 180 / samples;
+  const dAngleDeg = 180 / ENGAGEMENT_SAMPLES;
   const probeR = Math.max(0.05, toolRadius - bm.cellMm * 0.35);
+  const invCell = 1 / bm.cellMm;
+  const minX = bm.minX;
+  const minY = bm.minY;
+  const nx = bm.nx;
+  const ny = bm.ny;
+  const data = bm.data;
   let engagedCount = 0;
 
-  for (let i = 0; i < samples; i += 1) {
-    const localRad = -Math.PI * 0.5 + ((i + 0.5) / samples) * Math.PI;
-    const ang = feedAngle + localRad;
-    const px = cx + probeR * Math.cos(ang);
-    const py = cy + probeR * Math.sin(ang);
-    if (sampleBitmap(bm, px, py) === 1) {
+  for (let i = 0; i < ENGAGEMENT_SAMPLES; i += 1) {
+    const c = ENGAGEMENT_COS[i]!;
+    const s = ENGAGEMENT_SIN[i]!;
+    const px = cx + probeR * (fx * c - fy * s);
+    const py = cy + probeR * (fy * c + fx * s);
+    const ix = Math.floor((px - minX) * invCell);
+    const iy = Math.floor((py - minY) * invCell);
+    if (ix >= 0 && ix < nx && iy >= 0 && iy < ny && data[iy * nx + ix] === 1) {
       engagedCount += 1;
     }
   }
@@ -1464,15 +1514,33 @@ export function generate2DAdaptiveToolpath(
     currLvl = next.paths;
   }
 
+  const safeRings = safeBoundary.paths.map((ring) => ({
+    ring,
+    area: signedPolygonArea(ring),
+    bounds: computePolygonsBounds([ring]),
+  }));
+
   const isInsideSafe = (pt: Vec2): boolean => {
     // Inside (or within 1e-3 mm of) at least one outer safe ring and outside all inner safe island rings
     let insideAnyOuter = false;
-    for (const ring of safeBoundary.paths) {
-      const area = signedPolygonArea(ring);
-      const inside = pointInPolygonRayCast(pt[0], pt[1], ring);
-      const onEdge = minDistanceToPolygons(pt, [ring]) <= 1e-3;
-      if (area > 0 && (inside || onEdge)) insideAnyOuter = true;
-      if (area < 0 && inside && !onEdge) return false;
+    const px = pt[0];
+    const py = pt[1];
+    for (const { ring, area, bounds } of safeRings) {
+      if (
+        bounds !== null &&
+        (px < bounds.min[0] - 1e-3 ||
+          px > bounds.max[0] + 1e-3 ||
+          py < bounds.min[1] - 1e-3 ||
+          py > bounds.max[1] + 1e-3)
+      ) {
+        continue;
+      }
+      const inside = pointInPolygonRayCast(px, py, ring);
+      if (area > 0) {
+        if (inside || minDistanceToPolygons(pt, [ring]) <= 1e-3) insideAnyOuter = true;
+      } else if (area < 0 && inside && minDistanceToPolygons(pt, [ring]) > 1e-3) {
+        return false;
+      }
     }
     return insideAnyOuter;
   };

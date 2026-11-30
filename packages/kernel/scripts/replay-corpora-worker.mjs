@@ -398,11 +398,19 @@ export function executeTranslatedFusionOps(kernel, ops) {
 
         // Apply boolean operation against activeBodies
         if (op.operation === 'newBody' || (activeBodies.length === 0 && op.operation === 'join')) {
-          if (op.operation === 'join' && toolSolids.length > 1) {
+          // Fusion 360 automatically merges touching/overlapping profiles extruded together
+          // in a single NewBody or Join ExtrudeFeature while keeping disjoint profiles separate.
+          if (toolSolids.length > 1) {
             const fused = kernel.booleanFuse(toolSolids[0], toolSolids.slice(1), BOOLEAN_FUZZY_TOL_MM);
             releaseList(toolSolids);
             toolSolids.length = 0;
-            activeBodies.push(fused);
+            const unwrapped = kernel.unwrapSolids(fused);
+            if (unwrapped.length > 0) {
+              kernel.releaseShape(fused);
+              activeBodies.push(...unwrapped);
+            } else {
+              activeBodies.push(fused);
+            }
           } else {
             activeBodies.push(...toolSolids);
             toolSolids.length = 0;

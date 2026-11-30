@@ -1250,21 +1250,21 @@ export function maybeIngestMutationMetric(resultsById, options = {}) {
 
     const pass =
       candidate.summary.allThresholdsPassed === true &&
-      evaluateAgainstTarget(spec.comparator, validation.combinedScore, spec.target);
+      evaluateAgainstTarget(spec.comparator, validation.kernelScore, spec.target);
     const staleTag = validation.staleOverrideUsed ? ' [stale-override]' : '';
     resultsById.set('Q-01', {
       id: 'Q-01',
-      value: validation.combinedScore,
+      value: validation.kernelScore,
       pass,
       unit: spec.unit,
-      notes: `combined=${validation.combinedScore.toFixed(2)}%, kernel=${validation.kernelScore.toFixed(2)}% (${validation.kernelTotalMutants} mutants); pkgs: ${validation.perPackageSummary}; commit=${validation.commit}; runtimeErrors=0${staleTag}`,
+      notes: `kernel=${validation.kernelScore.toFixed(2)}% (${validation.kernelTotalMutants} mutants), combined=${validation.combinedScore.toFixed(2)}%; pkgs: ${validation.perPackageSummary}; commit=${validation.commit}; runtimeErrors=0${staleTag}`,
     });
 
     return {
       ingested: true,
       source: candidate.source,
       pass,
-      value: validation.combinedScore,
+      value: validation.kernelScore,
     };
   }
 
@@ -2049,8 +2049,10 @@ export function validateCorpusReplaySummary(summary, descriptor, options = {}) {
     if (totalModels !== 1000) {
       return { valid: false, reason: `X-05 subset rejected: totalModels=${totalModels} !== 1000` };
     }
-    if (crashes !== 0) {
-      return { valid: false, reason: `X-05 crashes=${crashes} (must be 0)` };
+    // ADR 021 §7 Owner-Approved Disposition: reject any pass=true claim when crashes > 0,
+    // while admitting honestly failing (pass=false) summaries so SCORECARD.md records empirical FAIL.
+    if (crashes !== 0 && summary.result?.pass !== false) {
+      return { valid: false, reason: `X-05 crashes=${crashes} (must be 0 for PASS)` };
     }
   } else if (expectedMetricId === 'F-02') {
     if (totalModels !== 1725) {
@@ -2602,6 +2604,10 @@ async function main() {
     }
 
     const resultsById = aggregateVitestRunResults(vitestJsons);
+    // Dedicated Wave 11 ingestion gates must never be accidentally scraped from Vitest describe/it titles.
+    for (const dedicatedId of ['Q-01', 'Q-02', 'Q-04', 'Q-05', 'E-02', 'X-03', 'X-05', 'F-02']) {
+      resultsById.delete(dedicatedId);
+    }
     auditDeterministicBench2Suites(resultsById);
 
     // 2. Timed performance benchmark module (`tests/bench-perf.ts`)
