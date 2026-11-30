@@ -1,0 +1,127 @@
+# Chapter 2 — 9-Tab Workbench, 2D Parametric Sketch Solver, 3D B-Rep & NURBS Surfacing
+
+This chapter documents every workbench tab and interaction control in `@sjcad/app`, followed by the exact mathematics behind the 2D parametric constraint solver, NURBS curve/surface evaluator, surface inspection tools, persistent topological naming, and B-Rep boolean safety fallbacks.
+
+---
+
+## 1. Workbench Operational Reference (All 9 Ribbon Tabs)
+
+**Source:** `packages/app/src/ui/ribbon.ts` (`RIBBON_TAB_SPECS`, `RibbonBar`)
+
+### Top Quick-Access Bar
+- **File Actions:** `New` (clears remembered FSA handle), `Open` (`.sjcad.json`), `Save` (`Ctrl+S`/`Cmd+S` in-place via FSA or download), live `autosave-status` pill.
+- **Global Engineering Context:** Precision Profile selector (`machining` / `horology` / `leather`), Global Display Unit selector (`mm` / `µm` / `in`), quick `Undo` (`Ctrl+Z`) / `Redo` (`Ctrl+Y` or `Ctrl+Shift+Z`), quick `Export STEP`, status pill.
+
+### All 9 Top-Level Ribbon Tabs
+
+| Tab | Tool Groups & Capabilities |
+| :--- | :--- |
+| **`SOLID`** | **Sketch Features:** Extrude, Revolve · **Create Primitive:** Box, Cylinder, Sphere · **Modify:** Fillet, Chamfer, Shell, Boolean (Union/Subtract/Intersect) · **Construct:** Datum Plane, Datum Axis · **Pattern & Mirror:** Mirror, Linear Pattern, Circular Pattern · **Sweep & Loft:** Loft, Sweep (with guide curves) · **Solid Tools:** Hole/Thread, Draft, Rib, Split, Scale, Move/Copy · **History:** Undo, Redo |
+| **`SKETCH`** | **Sketch Session:** New Sketch, Finish, Cancel, Normal To (`N`) · **Draw:** Select (`S`), Line (`L`), Rect (`R`), Circle (`C`), Arc (`A`), Point (`P`), Dimension (`D`), Construction (`X`) · **Constraints (10 core glyphs):** Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal, Concentric, Midpoint, Fix · **More ▾ Popover:** Ellipse, Slots, Polygon, Project, Text, Offset/Trim/Extend/Fillet/Mirror/Pattern, Symmetric, Collinear · **Spline & G2:** CV Spline, Fit Spline, G2 Continuity |
+| **`LEATHER`** | **Leather Studio** (parametric belts, wallets, watch straps, gussets, laminates, stitch lines, seam allowances, hide nesting) and **Unroll / Squish** 3D-to-2D surface flattening with strain heatmap |
+| **`ASSEMBLY`** | Multi-body instance DAG tree, Bill of Materials (BOM), parallel-axis mass/CoM/inertia rollup, and XCAF STEP AP242 assembly export/import |
+| **`MACHINERY`** | 19 3D `SE(3)` mates & joints, exact B-Rep interference/clash detection, parametric sheet-metal bends & flat patterns (with Test 5 K-factor override), and exact orthographic HLR 2D drawings |
+| **`HOROLOGY`** | Watch gear & pinion builders (involute + epicycloidal/ogival), friction jewel seats & ISO 286 fits, gear-pair mesh cycle verification, and `H-07` turning handoff package export |
+| **`CAM`** | Multi-axis toolpaths (2.5D, 3-axis, `3+2`, 5-axis swarf/surface), volumetric Z-Map & Tri-Dexel stock/holder-collision simulation, and `OR-08` 8-dialect CNC post-processors |
+| **`INSPECT`** | **Parameters & Calibration:** User Parameters (`fx`), Surface QA (Zebra, Curvature Map, Curvature Comb, Draft Angle, Deviation), **Shop Calibration Profile** (Tests 1–6) · **Live Readouts:** Visible Volume, Selected Volume, Bounding Box, Tessellation tris/verts, Feature count |
+| **`EXPORT`** | **Exact B-Rep (ISO-10303-21):** Schema (`AP214`/`AP242`/`AP203`), Scope (`visible`/`selected`), Export STEP · **Production 2D/3D Interchange:** Tier-1 Export drawer (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheet, Bridgeport DRO) + **Shop Output Folder** selector |
+
+### Keyboard Shortcuts
+- **Global:** `Ctrl+S` / `Cmd+S` Save · `Ctrl+Z` / `Cmd+Z` Undo · `Ctrl+Y` / `Cmd+Shift+Z` Redo · `Escape` close drawer / cancel active sketch tool.
+- **Active 2D Sketch:** `S` Select · `L` Line · `R` Rectangle · `C` Circle · `A` Arc · `P` Point · `D` Dimension · `X` Toggle construction · `N` Align camera normal to sketch plane · `Enter` commit active spline · `Delete`/`Backspace` delete selection.
+
+---
+
+## 2. Science of the 2D Parametric Sketch Solver (`EQ-SKETCH-001`, `EQ-SKETCH-002`)
+
+### A. Residual Formulation & Characteristic Length Scaling (`EQ-SKETCH-001`)
+- **Provenance:** `exact-analytical`
+- **Source:** `packages/kernel/src/sketch/solver/constraints.ts` (`compileSketchSystem`, `evaluateCompiledSystem`, `evaluateDrivenValues`)
+
+To combine positional equations (units: `mm`) and angular/curvature equations (units: `rad`, `mm^-1`) in a well-conditioned nonlinear least-squares residual vector $r(x) \in \mathbb{R}^m$, every dimensionless or curvature residual is scaled by the sketch's characteristic bounding-box diagonal:
+$$L_{\text{char}} = \operatorname{clamp}(\text{bboxDiag},\; 0.05,\; 1000.0)\text{ mm} \qquad (\text{default } 10.0\text{ mm if empty})$$
+
+Internal equations are pinned first (so QR redundancy attribution never blames internal arc geometry before user constraints):
+- Fixed points (`point.fixed === true`, 2 eqs): $x_p - x_0 = 0,\; y_p - y_0 = 0$.
+- Every `SketchArcEntity` (2 eqs): $\|P_{\text{start}} - C\|_2 - r = 0,\; \|P_{\text{end}} - C\|_2 - r = 0$.
+
+All **21 user constraint kinds** and their exact canonical residuals:
+
+| # | Constraint | Eqs | Exact Residual Equation(s) |
+| :---: | :--- | :---: | :--- |
+| 1 | `coincident` | 2 | $x_A - x_B = 0,\; y_A - y_B = 0$ (plus `PointUnionFind` post-solve snapping) |
+| 2 | `fix` | 2 | $x_P - x_{\text{fix}} = 0,\; y_P - y_{\text{fix}} = 0$ |
+| 3 | `horizontal` | 1 | $y_2 - y_1 = 0$ |
+| 4 | `vertical` | 1 | $x_2 - x_1 = 0$ |
+| 5 | `parallel` | 1 | $L_{\text{char}}(\hat{u} \times \hat{v}) = 0$ |
+| 6 | `perpendicular` | 1 | $L_{\text{char}}(\hat{u} \cdot \hat{v}) = 0$ |
+| 7 | `tangent` | 1 | Line-Arc shared endpoint: $L_{\text{char}}(\hat{u}\cdot\hat{v}) = 0$; general Line-Circle: $s\,d_\perp(C, L) - r = 0$; Arc-Arc shared endpoint: $L_{\text{char}}(\hat{u}\times\hat{v}) = 0$; general Circle-Circle: $\|C_2 - C_1\| - (r_1 \pm r_2) = 0$; Spline: $L_{\text{char}}(t_A \times t_B) = 0$ (central-diff Jacobian $h = 10^{-7}\max(1,|x|)$) |
+| 8 | `equal` | 1 | Lines: $\|u\| - \|v\| = 0$; Circles/Arcs: $r_1 - r_2 = 0$ |
+| 9 | `concentric` | 2 | $x_{C1} - x_{C2} = 0,\; y_{C1} - y_{C2} = 0$ |
+| 10 | `midpoint` | 2 | $x_M - \frac{1}{2}(x_1 + x_2) = 0,\; y_M - \frac{1}{2}(y_1 + y_2) = 0$ |
+| 11 | `pointOnLine` | 1 | $d_\perp(P, L) = \dfrac{(P - P_1) \times (P_2 - P_1)}{\|P_2 - P_1\|_2} = 0$ |
+| 12 | `pointOnCircle` | 1 | $\|P - C\|_2 - r = 0$ |
+| 13 | `distance` | 1–2 | Point-point: $\|P_B - P_A\|_2 - d = 0$ (2 eqs coincident if $d=0$); Point-line: $s\,d_\perp(P,L) - d = 0$ |
+| 14 | `horizontalDistance` | 1 | $s(x_B - x_A) - d = 0$ |
+| 15 | `verticalDistance` | 1 | $s(y_B - y_A) - d = 0$ |
+| 16 | `radius` | 1 | $r - r_{\text{target}} = 0$ |
+| 17 | `diameter` | 1 | $r - 0.5\,d_{\text{target}} = 0$ |
+| 18 | `angle` | 1 | $L_{\text{char}}\operatorname{atan2}((R(\theta)\hat{u}) \times \hat{v},\; (R(\theta)\hat{u}) \cdot \hat{v}) = 0$ |
+| 19 | `symmetric` | 2 | $(M - A) \times \hat{u} = 0$ ($M = \frac{1}{2}(P_1+P_2)$) and $(P_2 - P_1) \cdot \hat{u} = 0$ |
+| 20 | `collinear` | 2 | $d_\perp(A_2, L_A) = 0,\; d_\perp(B_2, L_A) = 0$ |
+| 21 | `g2` | 2–4 | Optional G0 ($P_A - P_B = 0$) + G1 $L_{\text{char}}\operatorname{atan2}(t_A \times t_B, t_A \cdot t_B) = 0$ + G2 $L_{\text{char}}^2(\kappa_A - \kappa_B) = 0$ |
+
+### B. Hybrid Powell Dogleg, LM Fallback, Sparse `LDL^T` & Diagnostics (`EQ-SKETCH-002`)
+- **Provenance:** `exact-analytical`
+- **Source:** `packages/kernel/src/sketch/solver/{dogleg-solver,sparse-linear-algebra,linear-algebra}.ts` (`createDoglegSketchSolver`, `SparseGramSolver`, `computeRcmOrdering`, `computeSvd`, `computeColumnPivotedQr`)
+- **Component Partitioning:** BFS decomposes the sketch into independent connected components. Components with `nc < 24` variables solve via dense One-Sided Jacobi SVD; components with **`nc >= 24`** (`SPARSE_COMPONENT_MIN_VARS = 24`) route to `SparseComponentWorkspace` (CSR + George-Liu 5-pass Reverse Cuthill-McKee ordering + Tim Davis symbolic/numeric `LDL^T`, 16-entry FIFO symbolic cache).
+- **Powell Dogleg Trust Region:** Minimizes $\phi(x) = \frac{1}{2}\|r(x)\|_2^2$ starting at $\Delta = 0.5\,L_{\text{char}}$:
+  1. Steepest-descent Cauchy step: $p_u = -\dfrac{\|g\|_2^2}{\max(\|J g\|_2^2, 10^{-30})} g$ where $g = J^T r$.
+  2. Gauss-Newton step $p_{\text{gn}}$:
+     - Dense: minimum-norm SVD pseudoinverse with cutoff $10^{-12}\sigma_{\max}$.
+     - Sparse (`mc <= nc`): row-equilibrated ($w_r = 1/\|J_{r,:}\|_2$) normal equations $p = J^T W (W J J^T W)^{-1} W (-r)$ plus **1-step iterative refinement** whenever $\|W(b - Jp)\|_\infty > 10^{-12}\|W b\|_\infty$.
+  3. Dogleg path solves $\|p_u + \tau(p_{\text{gn}} - p_u)\|_2^2 = \Delta^2$ ($\tau \in [0, 1]$). Gain ratio $\rho = \text{actRed}/\text{predRed}$ expands $\Delta \leftarrow \max(\Delta, 2\|p\|_2)$ if $\rho > 0.75$ and shrinks $\Delta \leftarrow 0.25\|p\|_2$ if $\rho < 0.25$.
+  4. **Levenberg-Marquardt Fallback:** If Dogleg exits with $\|r\|_\infty > \text{solverTol}$, solves $(J^T J + \lambda D^2) p = -g$ ($\lambda_0 = 10^{-3}$, $D_j^2 = \max((J^T J)_{jj}, 10^{-12})$) via Cholesky / sparse `LDL^T`.
+- **Smooth Interactive Dragging:** Projects pointer drag onto the Jacobian right nullspace in sub-steps capped at $0.2\,L_{\text{char}}$, then executes a fast **Chord-Newton corrector** reusing the cached sparse factor; accepts strictly if true nonlinear residual $\|r(x+p)\|_\infty \le \text{stopTol}$, else falls back to full sparse Dogleg/LM (`0` drag branch flips in `S-07`).
+- **DOF, Redundancy & Conflict Attribution (Phase 3):**
+  - Numerical rank cutoff: $\tau_{\text{rank}} = \max(\max(m_c, n_c) \cdot 10^{-10}\sigma_{\max},\; 10^{-12})$.
+  - **Under-constrained:** Right-nullspace per-point norm $\sqrt{\|N_x\|^2 + \|N_y\|^2} > 10^{-6}$.
+  - **Redundant (`maxRes <= solverTol && rank < m`):** Column-pivoted Householder QR on $J^T$ with internal equations pinned first; trailing columns `rank .. m-1` identify exact `redundantConstraintIds`.
+  - **Conflicting (`maxRes > solverTol`):** Projects residual $r$ onto left nullspace $U_0 = U_{:,\text{rank}..m-1}$ to isolate exact conflicting user constraints (`S-04`).
+
+---
+
+## 3. Science of NURBS Evaluation, Continuity & Surface QA (`EQ-SURF-001`, `EQ-SURF-002`)
+
+### A. Rational NURBS Derivatives & Fundamental Forms (`EQ-SURF-001`)
+- **Provenance:** `exact-analytical` (Piegl & Tiller *The NURBS Book*, Algorithms A2.1, A2.3, A5.1, A9.1, Eq. 9.8)
+- **Source:** `packages/kernel/src/surfacing/nurbs-eval.ts` (`evaluateNurbsCurve`, `evaluateNurbsSurface`, `evaluateNurbsSurfaceWithKnots`, `computeDirectionalNormalCurvature`)
+- **Rational Curve Quotient Rule:** With homogeneous sum $A(u) = \sum N_i(u) w_i P_i$ and $W(u) = \sum N_i(u) w_i$:
+  $$C = \frac{A}{W}, \qquad C' = \frac{A' - W' C}{W}, \qquad C'' = \frac{A'' - 2 W' C' - W'' C}{W}$$
+  $$\kappa = \frac{\|C' \times C''\|_2}{\|C'\|_2^3} \quad (\|C'\| > 10^{-12}), \qquad R_{\text{curv}} = \frac{1}{\kappa}$$
+- **First & Second Fundamental Forms of a Surface $S(u,v)$:** With unit normal $N = \operatorname{normalize}(S_u \times S_v)$:
+  $$E = S_u \cdot S_u,\quad F = S_u \cdot S_v,\quad G = S_v \cdot S_v,\quad \det I = EG - F^2 > 10^{-24}$$
+  $$L = S_{uu} \cdot N,\quad M = S_{uv} \cdot N,\quad N_{\text{II}} = S_{vv} \cdot N$$
+  - **Gaussian Curvature:** $K = \dfrac{L N_{\text{II}} - M^2}{EG - F^2}$ ($K = 0 \Rightarrow$ locally developable; $K > 0 \Rightarrow$ elliptic/domed; $K < 0 \Rightarrow$ hyperbolic/saddle).
+  - **Mean Curvature:** $H = \dfrac{E N_{\text{II}} - 2 F M + G L}{2(EG - F^2)}$.
+  - **Principal Curvatures:** $\kappa_{\min} = H - \sqrt{\max(0, H^2 - K)},\quad \kappa_{\max} = H + \sqrt{\max(0, H^2 - K)}$.
+  - **Directional Normal Curvature** along tangent $d = \alpha S_u + \beta S_v$: $\kappa_n(d) = \dfrac{L\alpha^2 + 2M\alpha\beta + N_{\text{II}}\beta^2}{E\alpha^2 + 2F\alpha\beta + G\beta^2}$.
+- **Gordon Network Surface (`packages/kernel/src/surfacing/surface-builders.ts`):** Pure-TS Boolean-sum surface $S(u,v) = L_U(u,v) + L_V(u,v) - T(u,v)$ (`compatibilityToleranceMm = 0.05 mm`).
+
+### B. Continuity & 5 Surface Inspection Diagnostics (`EQ-SURF-002`)
+- **Provenance:** `exact-analytical` (ADR 011 `U-01`)
+- **Source:** `packages/kernel/src/surfacing/{continuity,surface-analysis}.ts` (`checkNurbsPatchContinuity`, `computeZebraAnalysisOnMesh`, `computeDraftAngleMap`, `computeCurveCurvatureComb`, `computePointToSurfaceDeviation`)
+- **Patch Continuity (`U-01` defaults, 25 samples):**
+  - **G0 (Position):** $\|P_A - P_B\|_2 \le \text{brepToleranceMm}$ (default `1e-3 mm`).
+  - **G1 (Tangent/Normal):** $\operatorname{atan2}(\|n_A \times n_B\|, n_A \cdot n_B) \cdot \frac{180}{\pi} \le \mathbf{0.05^\circ}$ (requires G0).
+  - **G2 (Curvature):** $100 \cdot \dfrac{|\kappa_A - \kappa_B|}{\max(|\kappa_A|, |\kappa_B|, 10^{-6})} \le \mathbf{1.0\%}$ (requires G1).
+- **Zebra Stripes:** Reflected ray $R = \operatorname{normalize}(2(N \cdot V)N - V)$, phase $\phi = \arccos(\operatorname{clamp}(R \cdot \hat{a}_{\text{stripe}}, -1, 1))/\pi$, intensity $I = 0.5 + 0.5\cos(2\pi n_{\text{stripes}} \phi)$ (default `12` stripes). Broken stripes = G0 kink; sharp angle at seam = G1 only; smooth continuous band curvature = G2.
+- **Draft-Angle & Undercut Map (Casting & Molding):** $\alpha_{\text{draft}} = \arcsin(\operatorname{clamp}(N \cdot \hat{d}_{\text{pull}}, -1, 1))$. Classified `'undercut'` if $< -10^{-4}\text{ rad}$, `'positive'` if $\ge \alpha_{\min} - 10^{-4}$, else `'neutral'`.
+- **Curvature Comb & Deviation Map:** Comb tip $P_{\text{tip}} = P + s\,\kappa\,N_{\text{principal}}$ (default `33` samples, scale `10 mm²`); point-to-surface deviation reports signed distance $(P - Q)\cdot N$, min/max/mean, and $\text{RMS} = \sqrt{\frac{1}{N}\sum d_i^2}$.
+
+---
+
+## 4. Persistent Topological Naming & Boolean Safety Guard
+
+- **Persistent Topology (`packages/kernel/src/topology/topology-naming.ts`):** Every B-Rep face receives a deterministic semantic tag propagated through OCCT history (`modifiedIndexed`, `edgeGeneratedIndexed`, `generatedIndexed`, `unmodifiedFaces`, geometric fallback `normalDot >= 0.999`, `dist < 1e-3 mm`, `relArea < 1e-2`). Edges derive canonical tags from adjacent faces (`edge(tagA,tagB)#k`, `seam(tag)#k`, `boundary(tag)#k`). Selector resolution runs 4 strict stages and throws `TopologyOperationError('MISSING_TOPOLOGY_REF')` rather than silently binding the wrong face/edge after an edit.
+- **Boolean Simplify Fallback (`packages/kernel/src/adapter/occt-wasm-kernel.ts`):** After any boolean involving a non-planar face with `simplifyAngularTolerance > 0`, SJ Cad calls `occt.isValid(result)`; if OCCT's `ShapeUpgrade_UnifySameDomain` corrupts a curved seam (historically Defect #4 on spheres), it releases the invalid shape and automatically re-executes the boolean with `simplifyAngularTolerance: 0` with zero handle leaks.

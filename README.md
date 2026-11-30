@@ -7,6 +7,7 @@
 3. **Mechanical Horology** — Micron-precision (`0.1 µm` kernel / `1 µm` manufacturing) watch gears (NIHS-20-02 epicycloidal & true involute), ISO 286 limits/fits, jewel bearing seats, tolerance stack-up (`WC`/`RSS`/`Cp`/`Cpk`), kinematic gear trains, and turning/Swiss-type STEP AP242 handoff bundles.
 
 For day-to-day shop operation, calibration tests, and shortcuts, see **[docs/USER-GUIDE.md](./docs/USER-GUIDE.md)**.
+For the complete **Platform & Science Manual** (full architecture, governing mathematical derivations for every calculation, physical root-cause playbooks, and executable CI calculation audit), see **[docs/manual/README.md](./docs/manual/README.md)** — or open `/manual.html` (`http://127.0.0.1:4173/manual.html`) offline after building.
 
 ---
 
