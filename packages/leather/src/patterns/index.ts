@@ -94,3 +94,23 @@ export {
   type WatchStrapTemplateSpec,
   type WatchStrapTipShape,
 } from './watch-strap-template.js';
+
+export {
+  buildBelt3DAssembly,
+  buildBuckledLoopBelt3D,
+  type Belt3DAssemblyPart,
+  type Belt3DAssemblyResult,
+  type Belt3DAssemblySpec,
+  type Belt3DDisplayMode,
+} from './belt-3d-builder.js';
+
+export {
+  buildBuckle3D,
+  type Buckle3DBuildResult,
+  type Buckle3DPart,
+  type Buckle3DSpec,
+  type BuckleStyleKind,
+} from './buckle-3d-builder.js';
+
+export * from './belt-sizing-engine.js';
+export * from './multi-layer-physics.js';

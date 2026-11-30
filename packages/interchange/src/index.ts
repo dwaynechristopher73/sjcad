@@ -7,7 +7,7 @@ import {
 export type { PrecisionProfile, PrecisionProfileId };
 
 /** Supported Tier-1 2D/3D manufacturing interchange formats. */
-export type InterchangeFormat = 'svg' | 'dxf' | 'hpgl' | 'step' | 'stl' | '3mf';
+export type InterchangeFormat = 'svg' | 'dxf' | 'hpgl' | 'dst' | 'step' | 'stl' | '3mf';
 
 /** Canonical color/layer-coded manufacturing operations for 2D shop interchange. */
 export type InterchangeOperationLayer =
@@ -35,7 +35,7 @@ export const INTERCHANGE_PACKAGE_META: InterchangePackageMetadata = Object.freez
   domain: 'interchange',
   version: '0.0.1',
   defaultPrecisionProfile: 'machining',
-  supportedFormats: Object.freeze(['svg', 'dxf', 'hpgl', 'step', 'stl', '3mf'] as const),
+  supportedFormats: Object.freeze(['svg', 'dxf', 'hpgl', 'dst', 'step', 'stl', '3mf'] as const),
   operationLayers: Object.freeze([
     'cut',
     'score',

@@ -76,22 +76,44 @@ import {
 import {
   buildBeltPattern,
   buildBeltTiledExport,
+  buildBuckledLoopBelt3D,
   buildGussetPattern,
   buildWalletPatterns,
   buildWatchStrapPatterns,
+  computeDissimilarNeutralAxis,
   computeGrainAlignmentErrorDeg,
+  computeStitchLaceBom,
+  convertBeltDatum,
   createConeFrustumInput,
+  generate3DLaceRibbonPaths,
+  generate3DStitchCurves,
+  getCoreOrLinerById,
   getHideMaterialById,
+  getLaceSpec,
+  getLeatherPhysicsById,
+  getThreadSpec,
+  hydrateLeatherKnowledgeCatalog,
+  isMetallicLace,
   leatherPatternToExport2DDocument,
   nestLeatherPatterns,
   OWNER_HIDE_LIBRARY,
   OWNER_TANNERIES,
   project3DPointToFlat,
+  recommendCobraClass4Setup,
   resolveHideFlattenPreset,
   squishBackCurve,
   unrollSurface,
+  validateLeatherStackDFM,
+  validateStitchAndLaceFeature,
   validateStrainAgainstHidePreset,
+  type BuckleHardwareFinishId,
+  type DarbouxEdgeHoleFrame,
+  type DarbouxHoleFrame,
   type HideDefectZone,
+  type LayerPlyV2,
+  type LeatherColorId,
+  type LeatherKnowledgePackV1,
+  type LeatherLayerStackV2,
   type LeatherPattern2D,
   type NestablePartInput,
   type NestingResult,
@@ -115,7 +137,9 @@ import {
   exportAssemblyToXcafStep,
   exportClickerDie,
   exportConfigurationsBatch,
+  exportLeatherCamDocument,
   exportStl,
+  exportTajimaDst,
   exportThreeMf,
   exportToDxf,
   exportToHpgl,
@@ -128,6 +152,7 @@ import {
   RESIN_PRINTER_CHORD_PRESETS,
   serializeSetupSheetJson,
   sheetMetalFlatPatternToExport2D,
+  tonnageFactorTonsPerInchToLbfPerMm,
   validateClickerDieBatch,
   type AssemblyXcafNode,
   type ClickerPressSpec,
@@ -135,6 +160,7 @@ import {
   type DroHoleInput,
   type Export2DDocument,
   type Layer2D,
+  type LeatherCamPlyDescriptor,
   type SetupSheetMachineMode,
   type ShrinkScaleConfig,
 } from '@sjcad/interchange';
@@ -146,8 +172,10 @@ import {
   buildInvoluteGear3D,
   buildMainspringBarrel,
   buildWatchArbor,
+  buildWatchCase3D,
   buildWatchGear3D,
   buildWatchMicroScrewSolid,
+  buildWatchMovement3D,
   buildWatchPlateOrBridge,
   evaluateBearingHousingHoleLimits,
   evaluateIso286Fit,
@@ -239,6 +267,11 @@ import type {
   HorologyVda4955Summary,
   InstancedPreviewPrototypePayload,
   InstancedPreviewResultPayload,
+  LeatherCamExportRequestParams,
+  LeatherCamExportResultPayload,
+  LeatherDfmEvalRequestParams,
+  LeatherDfmEvalResultPayload,
+  LeatherDfmIssuePayload,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
   LeatherPatternRequestParams,
@@ -248,6 +281,7 @@ import type {
   SheetMetalFlatExportPayload,
   SheetMetalPreviewPayload,
   SheetMetalPreviewRequestParams,
+  StitchLacePreview3DPayload,
   StudioMetadataPayload,
   SurfaceAnalysisRequestParams,
   SurfaceAnalysisResultPayload,
@@ -1195,11 +1229,15 @@ function offsetPatternsForPreview(patterns: readonly LeatherPattern2D[]): readon
   return shifted;
 }
 
-function handleBuildLeatherPattern(params: LeatherPatternRequestParams): LeatherPatternResultPayload {
+function handleBuildLeatherPattern(
+  params: LeatherPatternRequestParams,
+): { readonly payload: LeatherPatternResultPayload; readonly transferables: Transferable[] } {
   const hideProfile = getHideMaterialById(params.hideId) ?? OWNER_HIDE_LIBRARY[0]!;
   let patterns: readonly LeatherPattern2D[] = [];
   let title = '';
   let tiledInfo: LeatherPatternResultPayload['tiledInfo'] = null;
+  let preview3D: InstancedPreviewPrototypePayload[] | undefined;
+  const transferables: Transferable[] = [];
   const notes: string[] = [];
 
   switch (params.kind) {
@@ -1209,22 +1247,16 @@ function handleBuildLeatherPattern(params: LeatherPatternRequestParams): Leather
       const widthMm = params.beltWidthMm ?? 38.1;
       const stylePreset = params.beltStyle ?? 'dress';
       cachedLastBeltSpec = { sizeSystem, sizeValue, widthMm, stylePreset };
-      const beltRes = buildBeltPattern({
+      const beltSpec = {
         sizeSystem,
         sizeValue,
         widthMm,
         stylePreset,
-        tipShape: 'english-point',
-        holeShape: 'oval-teardrop',
-      });
-      const tiledRes = buildBeltTiledExport({
-        sizeSystem,
-        sizeValue,
-        widthMm,
-        stylePreset,
-        tipShape: 'english-point',
-        holeShape: 'oval-teardrop',
-      });
+        tipShape: 'english-point' as const,
+        holeShape: 'oval-teardrop' as const,
+      };
+      const beltRes = buildBeltPattern(beltSpec);
+      const tiledRes = buildBeltTiledExport(beltSpec);
       patterns = beltRes.patterns;
       title = `LG-1 Belt (${sizeSystem} ${String(sizeValue)}, ${widthMm.toFixed(1)} mm ${stylePreset})`;
       tiledInfo = {
@@ -1239,6 +1271,43 @@ function handleBuildLeatherPattern(params: LeatherPatternRequestParams): Leather
       notes.push(
         `Cut length L = ${beltRes.cutLengthMmL.toFixed(1)} mm (${String(beltRes.holeCount)} holes @ ${beltRes.holePitchMm.toFixed(2)} mm pitch)`,
       );
+      if (kernel !== null) {
+        const belt3d = buildBuckledLoopBelt3D(kernel, {
+          belt: beltSpec,
+          ...(params.leatherColorId !== undefined
+            ? { leatherColorId: params.leatherColorId as LeatherColorId }
+            : {}),
+          ...(params.buckleStyle !== undefined ? { buckleStyle: params.buckleStyle } : {}),
+          ...(params.hardwareFinishId !== undefined
+            ? { hardwareFinishId: params.hardwareFinishId as BuckleHardwareFinishId }
+            : {}),
+        });
+        try {
+          preview3D = belt3d.parts.map((part) => {
+            const packed = packTessellatedMeshPayload(
+              kernel!.tessellate(part.shapeId, { linearDeflection: 0.25, angularDeflection: 0.25 }),
+            );
+            transferables.push(...packed.transferables);
+            return {
+              partId: part.partId,
+              mesh: {
+                positions: packed.positions,
+                normals: packed.normals,
+                indices: packed.indices,
+                vertexCount: packed.vertexCount,
+                triangleCount: packed.triangleCount,
+              },
+              defaultColorHex: part.colorHex,
+              roughness: part.roughness,
+              metalness: part.metalness,
+              instances: [{ instanceId: part.partId, matrix3x4: part.matrix3x4 }],
+            };
+          });
+          title = `${title} · ${belt3d.leatherSwatch.name} · ${belt3d.buckleStyle}`;
+        } finally {
+          belt3d.releaseAll();
+        }
+      }
       break;
     }
     case 'wallet': {
@@ -1313,18 +1382,22 @@ function handleBuildLeatherPattern(params: LeatherPatternRequestParams): Leather
   const svgExport = exportLightburnSvg(exportDoc, 6, strokeWidthMm);
 
   return {
-    kind: params.kind,
-    title,
-    hideId: hideProfile.id,
-    hideName: hideProfile.name,
-    patternCount: patterns.length,
-    partNames: patterns.map((p) => p.name),
-    stitchHoleCount,
-    boundsWidthMm,
-    boundsHeightMm,
-    tiledInfo,
-    svgPreview: svgExport.content,
-    notes,
+    payload: {
+      kind: params.kind,
+      title,
+      hideId: hideProfile.id,
+      hideName: hideProfile.name,
+      patternCount: patterns.length,
+      partNames: patterns.map((p) => p.name),
+      stitchHoleCount,
+      boundsWidthMm,
+      boundsHeightMm,
+      tiledInfo,
+      svgPreview: svgExport.content,
+      ...(preview3D !== undefined ? { preview3D } : {}),
+      notes,
+    },
+    transferables,
   };
 }
 
@@ -3582,6 +3655,114 @@ function handleBuildHorologyPart(
   const k = requireKernel();
   const toothMode: WatchToothProfileMode = params.toothMode ?? 'epicycloid';
 
+  if (params.kind === 'watch-case' || params.kind === 'hg3-movement' || params.kind === 'watch-complete') {
+    const prototypes: InstancedPreviewPrototypePayload[] = [];
+    const transferables: Transferable[] = [];
+    let combinedBbox: BoundingBox | null = null;
+    let totalTri = 0;
+    let totalVert = 0;
+    let totalVol = 0;
+    const vdaReport: HorologyVda4955Summary = {
+      thresholdMm: 0.02,
+      hasWarnings: false,
+      subThresholdEdgeCount: 0,
+      subThresholdFaceCount: 0,
+      minEdgeLengthMm: null,
+      advisoryMessage: 'OK',
+    };
+    const includeCase = params.kind === 'watch-case' || params.kind === 'watch-complete';
+    const includeMovement = params.kind === 'hg3-movement' || params.kind === 'watch-complete';
+    const wc = includeCase ? buildWatchCase3D(k, { caseDiameterMm: 40.0, lugWidthMm: 20.0 }) : null;
+    const mov = includeMovement ? buildWatchMovement3D(k, includeCase ? 1.1 : 0) : null;
+
+    try {
+      const pushMesh = (
+        partId: string,
+        shape: ShapeId,
+        defl: number,
+        ang: number,
+        color: string,
+        roughness: number,
+        metalness: number,
+        instances: readonly { readonly instanceId: string; readonly matrix3x4: AffineMatrix3x4 }[],
+      ): void => {
+        combinedBbox = mergeBbox(combinedBbox, k.getBoundingBox(shape));
+        const p = packTessellatedMeshPayload(k.tessellate(shape, { linearDeflection: defl, angularDeflection: ang }));
+        transferables.push(...p.transferables);
+        totalTri += p.triangleCount * instances.length;
+        totalVert += p.vertexCount * instances.length;
+        prototypes.push({
+          partId,
+          mesh: {
+            positions: p.positions,
+            normals: p.normals,
+            indices: p.indices,
+            vertexCount: p.vertexCount,
+            triangleCount: p.triangleCount,
+          },
+          defaultColorHex: color,
+          roughness,
+          metalness,
+          instances,
+        });
+      };
+      if (wc !== null) {
+        totalVol += wc.totalVolumeMm3;
+        for (const p of wc.parts) {
+          pushMesh(p.partId, p.shapeId, 0.04, 0.2, p.colorHex, p.roughness, p.metalness, [
+            { instanceId: p.partId, matrix3x4: p.matrix3x4 },
+          ]);
+        }
+      }
+      if (mov !== null) {
+        totalVol += mov.totalVolumeMm3;
+        for (const g of mov.groups) {
+          const defl = resolveHorologyViewportLinearDeflection(k.getBoundingBox(g.shapeId), 'horology', 0.015);
+          pushMesh(g.partId, g.shapeId, defl, 0.24, g.colorHex, g.roughness, g.metalness, g.instances);
+        }
+      }
+      disposeActiveHorologyPreview();
+      const title =
+        params.kind === 'watch-case'
+          ? 'Watch Case (Ø40mm)'
+          : params.kind === 'hg3-movement'
+            ? 'Full 17-Jewel Movement (Ø36.6×4.5 mm)'
+            : 'Complete Mechanical Watch (Ø40mm + 17J)';
+      const summary =
+        params.kind === 'watch-case'
+          ? '4 parts · 20 mm lugs · fluted crown'
+          : `17 jewels · 4-stage train · balance · ${String(prototypes.length)} protos`;
+      return {
+        payload: {
+          partId: `horo-${params.kind}`,
+          title,
+          kind: params.kind,
+          colorHex: '#c4ccd4',
+          positions: new Float32Array(0),
+          normals: new Float32Array(0),
+          indices: new Uint32Array(0),
+          vertexCount: totalVert,
+          triangleCount: totalTri,
+          boundingBox: combinedBbox ?? { min: [-20, -25, -2], max: [20, 25, 9] },
+          linearDeflectionMm: 0.015,
+          volumeMm3: totalVol,
+          isValid: (wc?.allValid ?? true) && (mov?.allValid ?? true),
+          maxToleranceMm: 1e-4,
+          provenance: 'classical-reference',
+          normativelyVerified: false,
+          provenanceNote: 'Clean-room SJ Cad mechanical watch geometry.',
+          depthingSummary: summary,
+          vda4955: vdaReport,
+          prototypes,
+        },
+        transferables,
+      };
+    } finally {
+      mov?.releaseAll();
+      wc?.releaseAll();
+    }
+  }
+
   if (
     params.kind !== 'friction-jewel' &&
     params.kind !== 'micro-screw' &&
@@ -5324,13 +5505,656 @@ interface WorkerPresetsCatalog {
 }
 
 let shopCatalogsHydrated = false;
+let leatherKnowledgeHydrated = false;
 let workerPresetsCache: WorkerPresetsCatalog | null = null;
 
 function requireWorkerPresets(): WorkerPresetsCatalog {
   if (workerPresetsCache === null) {
-    throw new Error('Worker presets not hydrated from /knowledge/shop-catalogs-v1.json');
+    throw new Error(`Worker presets not hydrated from /knowledge/shop-catalogs-v1.json`);
   }
   return workerPresetsCache;
+}
+
+async function ensureLeatherKnowledgeHydrated(): Promise<void> {
+  if (leatherKnowledgeHydrated) return;
+  if (workerScope === null) {
+    leatherKnowledgeHydrated = true;
+    return;
+  }
+  const res = await fetch(`/knowledge/leather-knowledge-v1.json`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch /knowledge/leather-knowledge-v1.json (HTTP ${String(res.status)})`);
+  }
+  const pack = (await res.json()) as LeatherKnowledgePackV1;
+  hydrateLeatherKnowledgeCatalog(pack);
+  leatherKnowledgeHydrated = true;
+}
+
+function resolveLeatherPly(
+  plyId: string,
+  role: LayerPlyV2['role'],
+  materialId: string,
+  thicknessMm: number,
+): { readonly ply: LayerPlyV2; readonly camPly: LeatherCamPlyDescriptor } {
+  const lp = getLeatherPhysicsById(materialId);
+  if (lp !== undefined) {
+    return {
+      ply: {
+        id: plyId,
+        label: lp.name,
+        role,
+        thicknessMm,
+        elasticModulusMpa: lp.elasticModulusMpa,
+        materialId: lp.id,
+        isHygroscopic: lp.tannage === 'veg-tan' || lp.tannage === 'bridle',
+        burnishable: lp.burnishable,
+        laserCutSafe: lp.laserCutSafe,
+        highWaxOilContent: lp.highWaxOilContent,
+        chromeMetalCorrosionRisk: lp.chromeMetalCorrosionRisk,
+        minSafeSkiveThicknessMm: lp.minSafeSkiveThicknessMm,
+      },
+      camPly: {
+        plyId,
+        materialId: lp.id,
+        label: lp.name,
+        laserCutSafe: lp.laserCutSafe,
+        tannage: lp.tannage,
+      },
+    };
+  }
+  const core = getCoreOrLinerById(materialId);
+  if (core !== undefined) {
+    return {
+      ply: {
+        id: plyId,
+        label: core.name,
+        role,
+        thicknessMm,
+        elasticModulusMpa: core.elasticModulusMpa,
+        materialId: core.id,
+        isHygroscopic: false,
+        burnishable: core.burnishable,
+        laserCutSafe: core.laserCutSafe,
+        chromeMetalCorrosionRisk: core.chromeMetalCorrosionRisk,
+        requiresDryFilmOrBacking: core.requiresDryFilmOrBacking,
+      },
+      camPly: {
+        plyId,
+        materialId: core.id,
+        label: core.name,
+        laserCutSafe: core.laserCutSafe,
+        ...(core.laserBanReason !== undefined ? { laserBanReason: core.laserBanReason } : {}),
+      },
+    };
+  }
+  return {
+    ply: {
+      id: plyId,
+      label: materialId,
+      role,
+      thicknessMm,
+      elasticModulusMpa: 45,
+      materialId,
+      laserCutSafe: true,
+    },
+    camPly: { plyId, materialId, label: materialId, laserCutSafe: true },
+  };
+}
+
+function buildLeatherStackSpec(params: {
+  readonly faceId: string;
+  readonly faceThicknessMm: number;
+  readonly coreId: string;
+  readonly coreThicknessMm: number;
+  readonly linerId: string;
+  readonly linerThicknessMm: number;
+}): { readonly stack: LeatherLayerStackV2; readonly camPlies: readonly LeatherCamPlyDescriptor[]; readonly hasRigidCore: boolean } {
+  const plies: LayerPlyV2[] = [];
+  const camPlies: LeatherCamPlyDescriptor[] = [];
+  const face = resolveLeatherPly('face', 'face', params.faceId, Math.max(0.4, params.faceThicknessMm));
+  plies.push(face.ply);
+  camPlies.push(face.camPly);
+  let hasRigidCore = false;
+  if (params.coreId !== 'none' && params.coreThicknessMm > 0) {
+    const core = resolveLeatherPly('core', 'core', params.coreId, params.coreThicknessMm);
+    plies.push(core.ply);
+    camPlies.push(core.camPly);
+    const coreSpec = getCoreOrLinerById(params.coreId);
+    hasRigidCore = coreSpec?.category === 'rigid-core';
+  }
+  if (params.linerId !== 'none' && params.linerThicknessMm > 0) {
+    const liner = resolveLeatherPly('liner', 'liner', params.linerId, params.linerThicknessMm);
+    plies.push(liner.ply);
+    camPlies.push(liner.camPly);
+  }
+  return {
+    stack: {
+      id: 'w12-active-stack',
+      name: 'Active Leather Stack',
+      plies,
+      grainOrientation: '0/0',
+      attachmentMode: 'full-glue',
+    },
+    camPlies,
+    hasRigidCore,
+  };
+}
+
+function buildDarbouxPreviewBuffers(
+  params: LeatherDfmEvalRequestParams,
+  totalThicknessMm: number,
+  beltLenMm: number,
+): { readonly preview: StitchLacePreview3DPayload; readonly transferables: Transferable[] } {
+  const thread = getThreadSpec(params.threadId) ?? getThreadSpec('ae-poly-138')!;
+  const halfW = params.beltWidthMm * 0.5;
+  const edgeMargin = 4.0;
+  const pitch = Math.max(2.0, Math.min(10.0, params.stitchPitchMm));
+  const spanLen = Math.min(240, Math.max(80, beltLenMm * 0.25));
+  const count = Math.max(4, Math.min(48, Math.floor(spanLen / pitch)));
+  const holes: DarbouxHoleFrame[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const x = -spanLen * 0.5 + i * pitch;
+    holes.push({
+      position: [x, halfW - edgeMargin, 0],
+      tangent: [1, 0, 0],
+      normal: [0, 0, 1],
+      binormal: [0, 1, 0],
+    });
+  }
+  const curves = generate3DStitchCurves({
+    holes,
+    thread,
+    slitLengthMm: Math.max(1.2, thread.diameterRelaxedMm * 1.8),
+    profile: params.stitchKind === 'hand-saddle' ? 'hand-saddle-cast' : 'machine-lr',
+    stackThicknessMm: totalThicknessMm,
+    samplesPerStitch: 4,
+  });
+  const allArcs = [...curves.frontArcs, ...curves.backArcs];
+  const matrices = new Float32Array(allArcs.length * 16);
+  const rad = Math.max(0.25, thread.diameterRelaxedMm * 0.55);
+  for (let i = 0; i < allArcs.length; i += 1) {
+    const a = allArcs[i]!;
+    const dx = a.endC[0] - a.startA[0];
+    const dy = a.endC[1] - a.startA[1];
+    const dz = a.endC[2] - a.startA[2];
+    const len = Math.max(0.2, Math.hypot(dx, dy, dz));
+    const yx = dx / len;
+    const yy = dy / len;
+    const yz = dz / len;
+    // Reference axis not parallel to Y
+    const refZ = Math.abs(yz) < 0.9 ? 1 : 0;
+    const refX = refZ === 0 ? 1 : 0;
+    // X = normalize(ref x Y)
+    let xx = -yz * refZ;
+    let xy = yz * refX - yx * refZ;
+    let xz = yy * refZ - yx * 0;
+    if (refZ === 0) {
+      xx = 0;
+      xy = -yz;
+      xz = yy;
+    } else {
+      xx = -yy;
+      xy = yx;
+      xz = 0;
+    }
+    const xl = Math.hypot(xx, xy, xz) || 1;
+    xx /= xl;
+    xy /= xl;
+    xz /= xl;
+    // Z = Y x X
+    const zx = yy * xz - yz * xy;
+    const zy = yz * xx - yx * xz;
+    const zz = yx * xy - yy * xx;
+    const mx = 0.5 * (a.startA[0] + a.endC[0]) + 0.35 * (a.controlM[0] - 0.5 * (a.startA[0] + a.endC[0]));
+    const my = 0.5 * (a.startA[1] + a.endC[1]) + 0.35 * (a.controlM[1] - 0.5 * (a.startA[1] + a.endC[1]));
+    const mz = 0.5 * (a.startA[2] + a.endC[2]) + 0.35 * (a.controlM[2] - 0.5 * (a.startA[2] + a.endC[2]));
+    const o = i * 16;
+    matrices[o + 0] = xx * rad;
+    matrices[o + 1] = xy * rad;
+    matrices[o + 2] = xz * rad;
+    matrices[o + 3] = 0;
+    matrices[o + 4] = yx * len;
+    matrices[o + 5] = yy * len;
+    matrices[o + 6] = yz * len;
+    matrices[o + 7] = 0;
+    matrices[o + 8] = zx * rad;
+    matrices[o + 9] = zy * rad;
+    matrices[o + 10] = zz * rad;
+    matrices[o + 11] = 0;
+    matrices[o + 12] = mx;
+    matrices[o + 13] = my;
+    matrices[o + 14] = mz;
+    matrices[o + 15] = 1;
+  }
+
+  let lacePositions = new Float32Array(0);
+  let laceNormals = new Float32Array(0);
+  let laceIndices = new Uint32Array(0);
+  let laceColorHex = '#b45309';
+  let laceIsMetallic = false;
+
+  const laceSpec = params.laceId !== 'none' ? getLaceSpec(params.laceId) : undefined;
+  if (laceSpec !== undefined) {
+    laceIsMetallic = isMetallicLace(laceSpec);
+    laceColorHex = laceIsMetallic ? '#c8d0d8' : '#8b4513';
+    const edgeHoles: DarbouxEdgeHoleFrame[] = [];
+    const laceCount = Math.max(4, Math.min(20, Math.floor(spanLen / Math.max(3.5, laceSpec.widthMm * 1.4))));
+    const laceStep = spanLen / laceCount;
+    for (let i = 0; i < laceCount; i += 1) {
+      const x = -spanLen * 0.5 + i * laceStep;
+      edgeHoles.push({
+        holePosition: [x, -halfW + 4.5, 0],
+        edgePosition: [x, -halfW, 0],
+        tangent: [1, 0, 0],
+        normal: [0, 0, 1],
+        outwardEdgeNormal: [0, -1, 0],
+      });
+    }
+    const lacePatternKind =
+      params.lacePattern === 'whipstitch'
+        ? 'lace-whip'
+        : params.lacePattern === 'mexican-round-braid'
+          ? 'lace-mexican-round-1color'
+          : 'lace-double-loop';
+    const ribbons = generate3DLaceRibbonPaths({
+      holes: edgeHoles,
+      laceSpec,
+      patternKind: lacePatternKind,
+      stackThicknessMm: totalThicknessMm,
+      samplesPerPass: 10,
+    });
+    const halfRibbon = Math.max(0.4, laceSpec.widthMm * 0.45);
+    const posArr: number[] = [];
+    const normArr: number[] = [];
+    const idxArr: number[] = [];
+    for (const pass of ribbons.passes) {
+      const baseV = posArr.length / 3;
+      const sCount = pass.samples.length;
+      if (sCount < 2) continue;
+      for (let si = 0; si < sCount; si += 1) {
+        const s = pass.samples[si]!;
+        const tx = s.tangent[0];
+        const ty = s.tangent[1];
+        const tz = s.tangent[2];
+        const nx = s.ribbonNormal[0];
+        const ny = s.ribbonNormal[1];
+        const nz = s.ribbonNormal[2];
+        let bx = ny * tz - nz * ty;
+        let by = nz * tx - nx * tz;
+        let bz = nx * ty - ny * tx;
+        const bl = Math.hypot(bx, by, bz) || 1;
+        bx = (bx / bl) * halfRibbon;
+        by = (by / bl) * halfRibbon;
+        bz = (bz / bl) * halfRibbon;
+        posArr.push(s.position[0] - bx, s.position[1] - by, s.position[2] - bz);
+        posArr.push(s.position[0] + bx, s.position[1] + by, s.position[2] + bz);
+        normArr.push(nx, ny, nz, nx, ny, nz);
+      }
+      for (let si = 0; si < sCount - 1; si += 1) {
+        const v0 = baseV + si * 2;
+        idxArr.push(v0, v0 + 1, v0 + 2, v0 + 1, v0 + 3, v0 + 2);
+      }
+    }
+    lacePositions = new Float32Array(posArr);
+    laceNormals = new Float32Array(normArr);
+    laceIndices = new Uint32Array(idxArr);
+  }
+
+  const transferables: Transferable[] = [
+    matrices.buffer,
+    lacePositions.buffer,
+    laceNormals.buffer,
+    laceIndices.buffer,
+  ];
+  return {
+    preview: {
+      stitchInstanceMatrices: matrices,
+      stitchCount: allArcs.length,
+      stitchColorHex: '#f5e6c8',
+      stitchRadiusMm: rad,
+      lacePositions,
+      laceNormals,
+      laceIndices,
+      laceColorHex,
+      laceIsMetallic,
+    },
+    transferables,
+  };
+}
+
+function handleEvaluateLeatherDfm(
+  params: LeatherDfmEvalRequestParams,
+): { readonly payload: LeatherDfmEvalResultPayload; readonly transferables: Transferable[] } {
+  const { stack, camPlies, hasRigidCore } = buildLeatherStackSpec(params);
+  const neutral = computeDissimilarNeutralAxis(stack);
+  const totalThicknessMm = neutral.totalThicknessMm;
+  const kEff = neutral.effectiveNeutralAxisFactorK;
+
+  const datumOpts = {
+    valueMm: params.beltInputMm,
+    fromDatum: params.beltDatum,
+    effectiveThicknessMm: totalThicknessMm,
+    neutralAxisFactorK: kEff,
+  };
+  const d1 = convertBeltDatum({ ...datumOpts, toDatum: 'D1_buckle_fold_to_center' }).convertedMm;
+  const d2 = convertBeltDatum({ ...datumOpts, toDatum: 'D2_buckle_tip_to_center' }).convertedMm;
+  const d3 = convertBeltDatum({ ...datumOpts, toDatum: 'D3_end_to_end_overall' }).convertedMm;
+  const d4 = convertBeltDatum({ ...datumOpts, toDatum: 'D4_pant_waist_over_clothing' }).convertedMm;
+  const cutLengthMm = d3;
+
+  const tonnageFactor = params.tonnageFactorTonsPerInch ?? 0.45;
+  const shearFactorLbfPerMm = tonnageFactorTonsPerInchToLbfPerMm(tonnageFactor);
+  const cuttingRuleLengthMm = 2 * (cutLengthMm + params.beltWidthMm);
+  const rubberFactor = 1.0;
+
+  const dfmReport = validateLeatherStackDFM({
+    stack,
+    productType: 'belt',
+    stitchEdgeMarginMm: 4.0,
+    cutMethod: params.cutProcess,
+    exportTargets: [params.cutProcess],
+    coreGeometry: hasRigidCore
+      ? {
+          isRigidCore: true,
+          coreInsetMm: 4.0 + params.coreEdgeClearanceMm,
+          minCoreStitchClearanceMm: 2.0,
+          strapWidthMm: params.beltWidthMm,
+          minCoreCornerRadiusMm: 3.5,
+          coreStartFromChapeTailMm: 80,
+          buckleFoldMm: 50.8,
+          coreHoleRadialClearanceMm: 0.75,
+        }
+      : undefined,
+    clickerPress: {
+      cuttingRuleLengthMm,
+      shearFactor: shearFactorLbfPerMm,
+      rubberFactor,
+      pressCapacityTons: 20,
+    },
+  });
+
+  const threadSpec = getThreadSpec(params.threadId) ?? getThreadSpec('ae-poly-138');
+  const laceSpec = params.laceId !== 'none' ? getLaceSpec(params.laceId) : undefined;
+  const stitchEdgeMarginMm = 4.0;
+  const halfW = params.beltWidthMm * 0.5;
+  const coreHalfW = Math.max(1.0, halfW - stitchEdgeMarginMm - params.coreHoleClearanceMm);
+  const steelCorePoly: readonly Point2D[] | undefined = hasRigidCore
+    ? [
+        [80, -coreHalfW],
+        [Math.max(160, cutLengthMm - 140), -coreHalfW],
+        [Math.max(160, cutLengthMm - 140), coreHalfW],
+        [80, coreHalfW],
+      ]
+    : undefined;
+  const sampleHoles = hasRigidCore
+    ? [
+        { position: [120, halfW - stitchEdgeMarginMm] as Point2D },
+        { position: [120 + params.stitchPitchMm, halfW - stitchEdgeMarginMm] as Point2D },
+      ]
+    : undefined;
+
+  const stitchDfm = validateStitchAndLaceFeature({
+    mode: laceSpec !== undefined ? 'lacing' : params.stitchKind === 'hand-saddle' ? 'hand' : 'machine',
+    pitchMm: params.stitchPitchMm,
+    holeLengthMm: Math.max(1.2, (threadSpec?.diameterRelaxedMm ?? 0.45) * 1.8),
+    holeStyle: params.stitchKind === 'hand-saddle' ? 'french-slant' : 'needle-lr',
+    edgeMarginMm: stitchEdgeMarginMm,
+    stackThicknessMm: totalThicknessMm,
+    ...(threadSpec !== undefined ? { thread: threadSpec } : {}),
+    ...(laceSpec !== undefined ? { laceSpec } : {}),
+    ...(params.laceBendRadiusMm !== undefined ? { localBendRadiusMm: params.laceBendRadiusMm } : {}),
+    ...(steelCorePoly !== undefined ? { steelCorePolygon: steelCorePoly } : {}),
+    ...(sampleHoles !== undefined ? { holes: sampleHoles } : {}),
+    hideTannage: camPlies.some((p) => p.tannage === 'chrome-tan') ? 'chrome-tan' : 'veg-tan',
+  });
+
+  const labelForRule = (ruleId: string, fallback: string): string => {
+    if (ruleId === 'DFM-L01') return 'Steel-Core Nominal Centerline Clearance (>= 2.0 mm)';
+    if (ruleId === 'DFM-ST-04') return 'Steel-Core 2D Hole-Edge Envelope (>= 3.0 mm)';
+    return fallback;
+  };
+
+  const dfmIssues: LeatherDfmIssuePayload[] = [
+    ...dfmReport.issues.map((iss) => ({
+      ruleId: iss.ruleId,
+      severity: iss.severity,
+      label: labelForRule(iss.ruleId, iss.title),
+      message: iss.message,
+      remedy: iss.remedy,
+      ...(iss.measuredValue !== undefined ? { measuredValue: iss.measuredValue } : {}),
+      ...(iss.thresholdValue !== undefined ? { thresholdValue: iss.thresholdValue } : {}),
+    })),
+    ...stitchDfm.findings.map((f) => ({
+      ruleId: f.code,
+      severity: f.severity,
+      label: labelForRule(f.code, f.title),
+      message: f.message,
+      remedy: f.suggestedFix,
+      ...(f.measuredValue !== undefined ? { measuredValue: f.measuredValue } : {}),
+      ...(f.thresholdValue !== undefined ? { thresholdValue: f.thresholdValue } : {}),
+    })),
+  ];
+
+  const blockedPlies = camPlies.filter((p) => !p.laserCutSafe).map((p) => p.label ?? p.materialId);
+  const co2LaserBlocked = params.cutProcess === 'co2-laser' && blockedPlies.length > 0;
+  const hasChromeTan = camPlies.some((p) => p.tannage === 'chrome-tan');
+  const chromeTanAdvisory =
+    params.cutProcess === 'co2-laser' && hasChromeTan
+      ? 'Mandatory HEPA + activated-carbon fume extraction required for chrome-tanned hide on CO2 laser (Cr(VI) char hygiene).'
+      : null;
+
+  const clickerTonnageTons = (cuttingRuleLengthMm * shearFactorLbfPerMm * rubberFactor) / 2000;
+  const clickerPressRecommendation =
+    clickerTonnageTons <= 20
+      ? '20T Press'
+      : clickerTonnageTons <= 40
+        ? '40T Herman Schwabe'
+        : 'Two-Hit Die Required (>40T)';
+
+  const cobraRec = recommendCobraClass4Setup({
+    stackThicknessMm: totalThicknessMm,
+  });
+
+  const bom = computeStitchLaceBom({
+    ...(threadSpec !== undefined
+      ? {
+          stitchRuns: [
+            {
+              runId: 'belt-perimeter-stitch',
+              seamLengthMm: cutLengthMm * 2,
+              pitchMm: params.stitchPitchMm,
+              stackThicknessMm: totalThicknessMm,
+              topThread: threadSpec,
+              mode: params.stitchKind === 'hand-saddle' ? 'hand-saddle' : 'machine-iso-301',
+            },
+          ],
+        }
+      : {}),
+    ...(laceSpec !== undefined
+      ? {
+          laceRuns: [
+            {
+              runId: 'edge-braid-lace',
+              laceSpec,
+              requiredLengthMm: cutLengthMm * 3.5,
+              holeCount: Math.max(4, Math.round(cutLengthMm / Math.max(3, laceSpec.widthMm * 1.4))),
+            },
+          ],
+        }
+      : {}),
+  });
+
+  let preview3D: StitchLacePreview3DPayload | undefined;
+  let transferables: Transferable[] = [];
+  if (params.include3DPreview === true) {
+    const built = buildDarbouxPreviewBuffers(params, totalThicknessMm, cutLengthMm);
+    preview3D = built.preview;
+    transferables = built.transferables;
+  }
+
+  const errorCount = dfmIssues.filter((i) => i.severity === 'error').length;
+  const warningCount = dfmIssues.filter((i) => i.severity === 'warning').length;
+
+  return {
+    payload: {
+      totalThicknessMm,
+      effectiveNeutralAxisK: kEff,
+      neutralAxisOffsetMm: neutral.neutralAxisFromInnerMm,
+      beltDatumMm: {
+        d1Mm: d1,
+        d2Mm: d2,
+        d3Mm: d3,
+        d4Mm: d4,
+        cutLengthMm,
+        needsPassThroughTiling: cutLengthMm > DEFAULT_LASER_BED_MM.widthMm,
+      },
+      dfmIssues,
+      errorCount,
+      warningCount,
+      co2LaserBlocked,
+      co2LaserBlockedPlies: blockedPlies,
+      chromeTanAdvisory,
+      clickerTonnageTons,
+      clickerPressRecommendation,
+      cobraClass4Setup: {
+        needleSizeMetric: cobraRec.recommendedNeedleNm,
+        needleSizeSinger: cobraRec.needleUsRange[0],
+        needlePointCode: cobraRec.recommendedPoint,
+        spiRange: `${String(cobraRec.spiRange[0])}–${String(cobraRec.spiRange[1])} SPI`,
+        notes: cobraRec.productTierLabel,
+      },
+      bomSummary: {
+        threadId: params.threadId,
+        threadLengthM: bom.totalThreadLengthMm / 1000,
+        stitchCount: Math.max(1, Math.round((cutLengthMm * 2) / Math.max(1, params.stitchPitchMm))),
+        laceId: laceSpec?.id ?? null,
+        laceLengthM: bom.totalLaceLengthMm / 1000,
+      },
+      ...(preview3D !== undefined ? { preview3D } : {}),
+    },
+    transferables,
+  };
+}
+
+function handleExportLeatherCam(
+  params: LeatherCamExportRequestParams,
+): { readonly payload: LeatherCamExportResultPayload; readonly transferables: Transferable[] } {
+  const { camPlies } = buildLeatherStackSpec(params);
+  const w = params.beltWidthMm ?? 38.1;
+  const len = params.beltLengthMm ?? 1100;
+  const pitch = Math.max(2.0, params.stitchPitchMm ?? 3.85);
+  const outline = polygonToContour2D(
+    'belt-cut',
+    [
+      [0, 0],
+      [len, 0],
+      [len, w],
+      [0, w],
+    ],
+    'outer',
+    0,
+  );
+  const pts: [number, number][] = [];
+  const steps = Math.max(4, Math.min(200, Math.floor((len - 40) / pitch)));
+  for (let i = 0; i <= steps; i += 1) {
+    pts.push([20 + i * pitch, 4.0]);
+  }
+
+  if (params.format === 'dst') {
+    const dst = exportTajimaDst(
+      [{ pointsMm: pts, backTackStitches: 3 }],
+      { label: 'SJCAD_BELT', generateClampJigDxf: true },
+    );
+    const copied = new Uint8Array(dst.bytes.byteLength);
+    copied.set(dst.bytes);
+    const ab = copied.buffer;
+    return {
+      payload: {
+        ok: true,
+        format: 'dst',
+        filename: 'sjcad-leather-stitch.dst',
+        mimeType: 'application/octet-stream',
+        payloadText: null,
+        payloadBytes: ab,
+        byteLength: ab.byteLength,
+        blockedByRule: null,
+        advisories: [
+          `Clamp jig DXF ready (±6.0 mm channel, max quantization err ${dst.maxPerStitchQuantizationErrorMm.toFixed(4)} mm).`,
+        ],
+        summary: `Tajima .DST (${String(dst.stitchCount)} stitches, ${String(dst.jumpCount)} jumps, ${String(ab.byteLength)} B)`,
+      },
+      transferables: [ab],
+    };
+  }
+
+  const tf = params.tonnageFactorTonsPerInch ?? 0.45;
+  const camTarget =
+    params.targetProcess === 'co2-laser' || params.targetProcess === 'clicker-die'
+      ? params.targetProcess
+      : 'knife-plotter';
+  const camRes = exportLeatherCamDocument(
+    {
+      name: 'SJ Cad Leather Stack CAM',
+      precisionProfile: 'leather',
+      plies: camPlies,
+      layers: [{ layer: 'cut', contours: [outline] }],
+    },
+    {
+      targetProcess: camTarget,
+      format: params.format,
+      kerfWidthMm: params.targetProcess === 'co2-laser' ? 0.14 : 0,
+      ...(params.format === 'clicker-die'
+        ? { clickerDieOptions: { tonnageFactorTonsPerInch: tf, presses: DEFAULT_CLICKER_PRESSES } }
+        : {}),
+    },
+  );
+
+  if (!camRes.ok || camRes.payload === null) {
+    return {
+      payload: {
+        ok: false,
+        format: params.format,
+        filename: `sjcad-leather.${params.format === 'svg' ? 'svg' : 'dxf'}`,
+        mimeType: camRes.mimeType ?? 'text/plain',
+        payloadText: null,
+        payloadBytes: null,
+        byteLength: 0,
+        blockedByRule: camRes.blockedPlyIds.length > 0 ? 'DFM-L04' : 'CAM_EXPORT_ERROR',
+        advisories: camRes.advisories,
+        summary:
+          camRes.blockedPlyIds.length > 0
+            ? `BLOCKED (DFM-L04): 0 bytes emitted — unsafe CO2 laser plies: ${camRes.blockedMaterialIds.join(', ')}`
+            : 'CAM export refused.',
+      },
+      transferables: [],
+    };
+  }
+
+  const byteLength = encodeUtf8(camRes.payload).byteLength;
+  const pressNote =
+    camRes.clickerDieReport !== null && camRes.clickerDieReport.requiredTons !== null
+      ? ` · ${camRes.clickerDieReport.requiredTons.toFixed(2)} tons (bridged ${tonnageFactorTonsPerInchToLbfPerMm(tf).toFixed(2)} lbf/mm)`
+      : '';
+  return {
+    payload: {
+      ok: true,
+      format: params.format,
+      filename:
+        params.format === 'svg'
+          ? 'sjcad-leather-lightburn.svg'
+          : params.format === 'clicker-die'
+            ? 'sjcad-leather-clicker-die.dxf'
+            : 'sjcad-leather-cam.dxf',
+      mimeType: camRes.mimeType ?? 'image/svg+xml',
+      payloadText: camRes.payload,
+      payloadBytes: null,
+      byteLength,
+      blockedByRule: null,
+      advisories: camRes.advisories,
+      summary: `${params.format.toUpperCase()} 1:1 ready (${String(byteLength)} B${pressNote})`,
+    },
+    transferables: [],
+  };
 }
 
 async function ensureShopCatalogsHydrated(): Promise<void> {
@@ -5384,11 +6208,12 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
       const [createdKernel] = await Promise.all([
         createOcctWasmKernel(),
         ensureShopCatalogsHydrated(),
+        ensureLeatherKnowledgeHydrated(),
       ]);
       kernel = createdKernel;
       wasmInitMs = performance.now() - wasmStartMs;
     } else {
-      await ensureShopCatalogsHydrated();
+      await Promise.all([ensureShopCatalogsHydrated(), ensureLeatherKnowledgeHydrated()]);
     }
     session =
       r.initialDocumentJson !== undefined
@@ -5444,9 +6269,61 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
     });
   },
   RUN_UNROLL_SQUISH: (r) => respondPayloadResult(r.id, 'UNROLL_SQUISH_RESULT', handleRunUnrollSquish(r.params)),
-  BUILD_LEATHER_PATTERN: (r) => respondTransferable(r.id, 'LEATHER_PATTERN_BUILT', handleBuildLeatherPattern(r.params)),
+  BUILD_LEATHER_PATTERN: async (r) => {
+    if (r.params.dfmEval !== undefined) {
+      await ensureLeatherKnowledgeHydrated();
+      const { payload: dfmResult, transferables } = handleEvaluateLeatherDfm(r.params.dfmEval);
+      respondPayloadResult(r.id, 'LEATHER_PATTERN_BUILT', {
+        payload: {
+          kind: 'belt',
+          title: 'Leather Stack DFM',
+          hideId: '',
+          hideName: '',
+          patternCount: 0,
+          partNames: [],
+          stitchHoleCount: dfmResult.bomSummary.stitchCount,
+          boundsWidthMm: dfmResult.beltDatumMm.cutLengthMm,
+          boundsHeightMm: r.params.dfmEval.beltWidthMm,
+          tiledInfo: null,
+          svgPreview: '',
+          dfmResult,
+          notes: [],
+        },
+        transferables,
+      });
+      return;
+    }
+    respondPayloadResult(r.id, 'LEATHER_PATTERN_BUILT', handleBuildLeatherPattern(r.params));
+  },
   RUN_LEATHER_NESTING: (r) => respondTransferable(r.id, 'LEATHER_NESTING_RESULT', handleRunLeatherNesting(r.params)),
-  EXPORT_TIER1_2D: (r) => respondTransferable(r.id, 'TIER1_2D_EXPORTED', handleExportTier12D(r.params)),
+  EXPORT_TIER1_2D: async (r) => {
+    if (r.params.leatherCam !== undefined) {
+      await ensureLeatherKnowledgeHydrated();
+      const { payload: leatherCamResult, transferables } = handleExportLeatherCam(r.params.leatherCam);
+      respondPayloadResult(r.id, 'TIER1_2D_EXPORTED', {
+        payload: {
+          format: 'svg',
+          filename: leatherCamResult.filename,
+          mimeType: leatherCamResult.mimeType,
+          payloadText: leatherCamResult.payloadText ?? '',
+          bytes: leatherCamResult.byteLength,
+          sourceLabel: 'Leather Stack CAM',
+          contourCount: 1,
+          boundsWidthMm: r.params.leatherCam.beltLengthMm ?? 1100,
+          boundsHeightMm: r.params.leatherCam.beltWidthMm ?? 38.1,
+          appliedKerfMm: 0,
+          dxfAudit: null,
+          clickerReport: null,
+          hpglSummary: null,
+          warnings: leatherCamResult.advisories,
+          leatherCamResult,
+        },
+        transferables,
+      });
+      return;
+    }
+    respondTransferable(r.id, 'TIER1_2D_EXPORTED', handleExportTier12D(r.params));
+  },
   EXPORT_TIER1_3D: (r) => respondPayloadResult(r.id, 'TIER1_3D_EXPORTED', handleExportTier13D(r.params)),
   VALIDATE_CLICKER_DIE_BATCH: (r) => respondTransferable(r.id, 'CLICKER_DIE_BATCH_VALIDATED', handleValidateClickerDieBatch(r.params)),
   PREVIEW_NURBS_SURFACE: (r) => respondPayloadResult(r.id, 'NURBS_SURFACE_PREVIEWED', handlePreviewNurbsSurface(r.preset)),

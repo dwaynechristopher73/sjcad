@@ -90,11 +90,52 @@ _r.setupSheetTemplates=(d)=>{
 ];
 
 /**
+ * Build-only empty hydration store stubs for Wave 12 `OR-17` (`W12-R5b`) `@sjcad/leather`
+ * `*-catalog-data.ts` leaf modules. Hydrated at runtime from `/knowledge/leather-knowledge-v1.json`
+ * via `hydrateLeatherKnowledgeCatalog()` so `0 B` of catalog data ships inside `dist/assets/*.js`.
+ */
+export const LEATHER_KNOWLEDGE_LEAF_STUBS: readonly CatalogLeafStub[] = [
+  {
+    suffix: '/packages/leather/src/materials/material-physics-catalog-data.ts',
+    sectionKey: 'materialPhysics',
+    code: `export const LEATHER_PHYSICS_CATALOG_DATA=[];
+export const TECHNICAL_CORE_AND_LINER_CATALOG_DATA=[];
+export const EDGE_FINISHING_COPY_DATA={};`,
+  },
+  {
+    suffix: '/packages/leather/src/dfm/leather-dfm-catalog-data.ts',
+    sectionKey: 'leatherDfm',
+    code: `export const LEATHER_DFM_MESSAGES_DATA={};`,
+  },
+  {
+    suffix: '/packages/leather/src/stitching/stitching-catalog-data.ts',
+    sectionKey: 'stitching',
+    code: `export const THREAD_CATALOG_DATA={};
+export const LACE_CATALOG_DATA={};
+export const NEEDLE_POINT_CATALOG_DATA={};
+export const COBRA_CLASS_4_TIERS_DATA=[];
+export const STITCH_LACE_DFM_MESSAGES_DATA={};`,
+  },
+  {
+    suffix: '/packages/leather/src/patterns/belt-sizing-catalog-data.ts',
+    sectionKey: 'beltSizing',
+    code: `export const BELT_SPECIALTY_PRESETS_DATA={};
+export const BELT_SIZE_ROWS_DATA={mens:[],womens:[],youth:[],"big-and-tall":[]};
+export const BELT_SIZING_NOTES_DATA={};`,
+  },
+];
+
+/**
  * Resolve a build-only empty hydration store stub for a static `*-catalog-data.ts` leaf module.
  */
 export function resolveKnowledgeStubSource(id: string): string | null {
   const clean = id.replaceAll('\\', '/').split('?')[0] ?? '';
   for (const entry of SHOP_CATALOG_LEAF_STUBS) {
+    if (clean.endsWith(entry.suffix)) {
+      return entry.code;
+    }
+  }
+  for (const entry of LEATHER_KNOWLEDGE_LEAF_STUBS) {
     if (clean.endsWith(entry.suffix)) {
       return entry.code;
     }
@@ -140,6 +181,11 @@ function skipJsCommentOrTemplate(code: string, i: number): number {
       if (c === '$' && code[j + 1] === '{') {
         tplDepth++;
         j += 2;
+        continue;
+      }
+      if (c === '{' && tplDepth > 0) {
+        tplDepth++;
+        j++;
         continue;
       }
       if (c === '}' && tplDepth > 0) {

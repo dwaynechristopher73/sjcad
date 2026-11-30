@@ -92,6 +92,14 @@ import {
   CalibrationPanel,
   type CalibrationPanelState,
 } from './ui/calibration-panel.js';
+import {
+  LeatherDfmPanel,
+  type LeatherDfmPanelState,
+} from './ui/leather-dfm-panel.js';
+import type {
+  LeatherDfmEvalRequestParams,
+  LeatherPatternRequestParams,
+} from './worker/protocol.js';
 import type { StrainHeatmapChannel } from './viewport/strain-heatmap.js';
 import {
   computeDefaultBooleanDraft,
@@ -278,6 +286,58 @@ let calibrationState: CalibrationPanelState = {
   statusMessage: null,
 };
 
+let leatherDfmState: LeatherDfmPanelState = {
+  open: false,
+  busy: false,
+  error: null,
+  result: null,
+  lastExport: null,
+  displayUnit: 'mm',
+};
+
+interface PersistedLeatherUiSnapshot {
+  readonly belt?: LeatherPatternRequestParams | undefined;
+  readonly dfm?: LeatherDfmEvalRequestParams | undefined;
+}
+
+let leatherStateRev = 0;
+let lastAppliedLeatherSnapshotJson: string | null = null;
+let currentLeatherSnapshot: PersistedLeatherUiSnapshot = {};
+
+function setLeatherDfmState(
+  updater: (prev: LeatherDfmPanelState) => LeatherDfmPanelState,
+): void {
+  leatherDfmState = updater(leatherDfmState);
+  renderAll();
+}
+
+function openLeatherDfmPanel(): void {
+  closeOtherRightDrawers('leather-dfm');
+  setLeatherDfmState((prev) => ({ ...prev, open: true, error: null, displayUnit: state.displayUnit }));
+}
+
+function closeLeatherDfmPanel(): void {
+  if (!leatherDfmState.open) return;
+  viewport?.clearStitchLacePreview();
+  setLeatherDfmState((prev) => ({ ...prev, open: false }));
+}
+
+function recordLeatherHistorySnapshot(patch: PersistedLeatherUiSnapshot): void {
+  currentLeatherSnapshot = { ...currentLeatherSnapshot, ...patch };
+  const json = JSON.stringify(currentLeatherSnapshot);
+  if (json === lastAppliedLeatherSnapshotJson) return;
+  lastAppliedLeatherSnapshotJson = json;
+  leatherStateRev += 1;
+  dispatchCommand({
+    type: 'SET_PARAMETER',
+    parameter: {
+      name: '_sj_leather_state',
+      expression: String(leatherStateRev),
+      comment: json,
+    },
+  });
+}
+
 type RightDrawerId =
   | 'studio'
   | 'surface'
@@ -285,11 +345,15 @@ type RightDrawerId =
   | 'machinery'
   | 'horology'
   | 'cam'
-  | 'calibration';
+  | 'calibration'
+  | 'leather-dfm';
 
 function closeOtherRightDrawers(except: RightDrawerId | null): void {
   if (except !== 'studio' && studioState.open) {
     studioState = { ...studioState, open: false };
+  }
+  if (except !== 'leather-dfm' && leatherDfmState.open) {
+    leatherDfmState = { ...leatherDfmState, open: false };
   }
   if (except !== 'surface' && surfaceAnalysisState.open) {
     surfaceAnalysisState = { ...surfaceAnalysisState, open: false };
@@ -1537,6 +1601,39 @@ function applyEvaluation(
 
   sketchSession.setPrecisionAndUnit(evaluation.state.precisionProfile, state.displayUnit);
 
+  const leatherParam = evaluation.state.parameters?.find((p) => p.name === '_sj_leather_state');
+  const nextLeatherJson = leatherParam?.comment ?? null;
+  if (nextLeatherJson !== lastAppliedLeatherSnapshotJson) {
+    lastAppliedLeatherSnapshotJson = nextLeatherJson;
+    if (nextLeatherJson === null) {
+      currentLeatherSnapshot = {};
+      viewport?.clearStitchLacePreview();
+      if (studioState.leatherPattern?.kind === 'belt') {
+        viewport?.clearAssemblyScene();
+        studioState = { ...studioState, leatherPattern: null };
+      }
+      if (leatherDfmState.result !== null) {
+        leatherDfmState = { ...leatherDfmState, result: null, lastExport: null };
+      }
+    } else {
+      try {
+        const snap = JSON.parse(nextLeatherJson) as PersistedLeatherUiSnapshot;
+        const prevSnap = currentLeatherSnapshot;
+        currentLeatherSnapshot = snap;
+        if (snap.belt !== undefined && JSON.stringify(snap.belt) !== JSON.stringify(prevSnap.belt)) {
+          studioDrawer.syncBeltControls(snap.belt);
+          runBuildLeatherPattern(snap.belt, false);
+        }
+        if (snap.dfm !== undefined && JSON.stringify(snap.dfm) !== JSON.stringify(prevSnap.dfm)) {
+          leatherDfmPanel.syncParams(snap.dfm);
+          runEvaluateLeatherDfm(snap.dfm, false);
+        }
+      } catch {
+        // Ignore malformed comment payloads cleanly
+      }
+    }
+  }
+
   const workerExtras = workerClient.getLastEvaluationExtras();
   studioState = {
     ...studioState,
@@ -2142,6 +2239,91 @@ const ribbon = new RibbonBar({
   getActiveStudioTab: () => (studioState.open ? studioState.activeTab : null),
 });
 
+function runBuildLeatherPattern(params: LeatherPatternRequestParams, recordHistory: boolean): void {
+  setStudioState((prev) => ({ ...prev, busy: true, leatherError: null }));
+  void workerClient
+    .buildLeatherPattern(params)
+    .then((result) => {
+      if (result.preview3D !== undefined && result.preview3D.length > 0) {
+        viewport?.setAssemblyScene(result.preview3D, true);
+      }
+      setStudioState((prev) => ({
+        ...prev,
+        busy: false,
+        leatherPattern: result,
+        leatherNesting: null,
+        leatherError: null,
+      }));
+      if (recordHistory && params.kind === 'belt') {
+        recordLeatherHistorySnapshot({ belt: params });
+      }
+    })
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      setStudioState((prev) => ({ ...prev, busy: false, leatherError: message }));
+    });
+}
+
+function runEvaluateLeatherDfm(params: LeatherDfmEvalRequestParams, recordHistory: boolean): void {
+  setLeatherDfmState((prev) => ({ ...prev, busy: true, error: null }));
+  void workerClient
+    .evaluateLeatherDfm(params)
+    .then((result) => {
+      if (result.preview3D !== undefined) {
+        viewport?.setStitchLacePreview(result.preview3D);
+      } else {
+        viewport?.clearStitchLacePreview();
+      }
+      setLeatherDfmState((prev) => ({
+        ...prev,
+        busy: false,
+        result,
+        error: null,
+      }));
+      if (recordHistory) {
+        recordLeatherHistorySnapshot({ dfm: params });
+      }
+    })
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      setLeatherDfmState((prev) => ({ ...prev, busy: false, error: message }));
+    });
+}
+
+const leatherDfmPanel = new LeatherDfmPanel({
+  onClose: () => closeLeatherDfmPanel(),
+  onClearPreview: () => viewport?.clearStitchLacePreview(),
+  onEvaluate: (params) => {
+    if (leatherDfmState.busy) return;
+    runEvaluateLeatherDfm(params, true);
+  },
+  onExportCam: (params) => {
+    if (leatherDfmState.busy) return;
+    setLeatherDfmState((prev) => ({ ...prev, busy: true, error: null }));
+    void workerClient
+      .exportLeatherCam(params)
+      .then((result) => {
+        if (result.ok && result.byteLength > 0) {
+          if (result.payloadText !== null) {
+            void fileIo.writeExportArtifact(result.filename, result.payloadText, result.mimeType);
+          } else if (result.payloadBytes !== null) {
+            void fileIo.writeExportArtifact(result.filename, new Uint8Array(result.payloadBytes), result.mimeType);
+          }
+        }
+        setLeatherDfmState((prev) => ({
+          ...prev,
+          busy: false,
+          lastExport: result,
+          error: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        setLeatherDfmState((prev) => ({ ...prev, busy: false, error: message }));
+      });
+  },
+});
+
 const studioDrawer = new StudioDrawer({
   onClose: () => closeStudioDrawer(),
   onSelectTab: (tab) => {
@@ -2291,23 +2473,9 @@ const studioDrawer = new StudioDrawer({
   },
   onBuildLeatherPattern: (params) => {
     if (studioState.busy) return;
-    setStudioState((prev) => ({ ...prev, busy: true, leatherError: null }));
-    void workerClient
-      .buildLeatherPattern(params)
-      .then((result) => {
-        setStudioState((prev) => ({
-          ...prev,
-          busy: false,
-          leatherPattern: result,
-          leatherNesting: null,
-          leatherError: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setStudioState((prev) => ({ ...prev, busy: false, leatherError: message }));
-      });
+    runBuildLeatherPattern(params, true);
   },
+  onOpenLeatherDfm: () => openLeatherDfmPanel(),
   onRunLeatherNesting: (params) => {
     if (studioState.busy) return;
     setStudioState((prev) => ({ ...prev, busy: true, leatherError: null }));
@@ -2860,25 +3028,27 @@ const horologyPanel = new HorologyPanel({
       .buildHorologyPart(params)
       .then((result) => {
         viewport?.setAssemblyScene(
-          [
-            {
-              partId: result.partId,
-              mesh: {
-                positions: result.positions,
-                normals: result.normals,
-                indices: result.indices,
-                vertexCount: result.vertexCount,
-                triangleCount: result.triangleCount,
-              },
-              defaultColorHex: result.colorHex,
-              instances: [
+          result.prototypes !== undefined && result.prototypes.length > 0
+            ? result.prototypes
+            : [
                 {
-                  instanceId: result.partId,
-                  matrix3x4: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                  partId: result.partId,
+                  mesh: {
+                    positions: result.positions,
+                    normals: result.normals,
+                    indices: result.indices,
+                    vertexCount: result.vertexCount,
+                    triangleCount: result.triangleCount,
+                  },
+                  defaultColorHex: result.colorHex,
+                  instances: [
+                    {
+                      instanceId: result.partId,
+                      matrix3x4: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
+                    },
+                  ],
                 },
               ],
-            },
-          ],
           true,
         );
         setHorologyState((prev) => ({
@@ -3355,6 +3525,7 @@ viewportStage.append(
   horologyPanel.element,
   camPanel.element,
   calibrationPanel.element,
+  leatherDfmPanel.element,
 );
 
 const detachDropZone = attachDocumentDropZone(viewportStage, {
@@ -3395,6 +3566,7 @@ function renderAll(): void {
   horologyPanel.render(horologyState, state.displayUnit);
   camPanel.render(camState, state.displayUnit);
   calibrationPanel.render(calibrationState, state.displayUnit);
+  leatherDfmPanel.render({ ...leatherDfmState, displayUnit: state.displayUnit });
   const showingPm = state.leftPanel.kind === 'property-manager';
   featureTree.element.hidden = showingPm;
   propertyManager.element.hidden = !showingPm;
@@ -3434,6 +3606,11 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Escape') {
+    if (leatherDfmState.open) {
+      event.preventDefault();
+      closeLeatherDfmPanel();
+      return;
+    }
     if (calibrationState.open) {
       event.preventDefault();
       setCalibrationState((prev) => ({ ...prev, open: false }));

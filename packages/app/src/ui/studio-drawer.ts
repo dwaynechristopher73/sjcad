@@ -171,6 +171,7 @@ export interface StudioDrawerCallbacks {
   readonly onClearHeatmap: () => void;
   readonly onBuildLeatherPattern: (params: LeatherPatternRequestParams) => void;
   readonly onRunLeatherNesting: (params: LeatherNestingRequestParams) => void;
+  readonly onOpenLeatherDfm?: (() => void) | undefined;
   readonly onExportTier12D: (params: Tier1Export2DRequestParams) => void;
   readonly onExportTier13D: (params: Tier1Export3DRequestParams) => void;
   readonly onValidateClickerDieBatch?: (params: ClickerDieBatchRequestParams) => void;
@@ -296,10 +297,13 @@ export class StudioDrawer {
   readonly #leatherHideSelect: HTMLSelectElement;
   readonly #leatherHideMeta: HTMLDivElement;
   readonly #beltOptionsRow: HTMLDivElement;
+  readonly #beltFinishRow: HTMLDivElement;
   readonly #beltSystemSelect: HTMLSelectElement;
   readonly #beltSizeInput: HTMLInputElement;
   readonly #beltWidthSelect: HTMLSelectElement;
   readonly #beltStyleSelect: HTMLSelectElement;
+  readonly #beltColorSelect: HTMLSelectElement;
+  readonly #beltBuckleSelect: HTMLSelectElement;
   readonly #walletOptionsRow: HTMLDivElement;
   readonly #walletStyleSelect: HTMLSelectElement;
   readonly #strapOptionsRow: HTMLDivElement;
@@ -801,6 +805,37 @@ export class StudioDrawer {
       defaultValue: 'dress',
     });
     this.#beltOptionsRow = createStudioRow( this.#beltSystemSelect, this.#beltSizeInput, this.#beltWidthSelect, this.#beltStyleSelect);
+    this.#beltColorSelect = createSelectField({
+      className: 'studio-select studio-input-grow',
+      testId: 'leather-belt-color',
+      ariaLabel: 'Belt leather tannery color',
+      items: [
+        { value: 'horween-english-tan-dublin', label: 'English Tan Dublin' },
+        { value: 'horween-natural-cxl', label: 'Natural CXL' },
+        { value: 'horween-color8-cordovan', label: 'Color #8 Cordovan' },
+        { value: 'horween-brown-latigo', label: 'Brown Latigo' },
+        { value: 'horween-black-latigo', label: 'Black Latigo' },
+        { value: 'wc-chestnut-bridle', label: 'W&C Chestnut' },
+        { value: 'baker-australian-nut', label: 'Baker Australian Nut' },
+        { value: 'oxblood-hornback', label: 'Oxblood Croc' },
+        { value: 'navy-alligator', label: 'Navy Alligator' },
+        { value: 'chocolate-lizard', label: 'Espresso Lizard' },
+      ],
+    });
+    this.#beltBuckleSelect = createSelectField({
+      className: 'studio-select',
+      testId: 'leather-belt-buckle',
+      ariaLabel: 'Belt buckle style and finish',
+      items: [
+        { value: 'heel-bar:natural-brass', label: 'Heel-Bar Brass' },
+        { value: 'roller:natural-brass', label: 'Roller Brass' },
+        { value: 'center-bar:natural-brass', label: 'Center-Bar Brass' },
+        { value: 'heel-bar:polished-nickel', label: 'Heel-Bar Nickel' },
+        { value: 'roller:polished-nickel', label: 'Roller Nickel' },
+        { value: 'heel-bar:pvd-black', label: 'Heel-Bar PVD Black' },
+      ],
+    });
+    this.#beltFinishRow = createStudioRow(this.#beltColorSelect, this.#beltBuckleSelect);
 
     this.#walletStyleSelect = createCatalogSelectField({
       testId: 'leather-wallet-style',
@@ -837,6 +872,7 @@ export class StudioDrawer {
     const syncTemplateOptionVisibility = (): void => {
       const kind = this.#leatherTemplateSelect.value as LeatherStudioTemplateKind;
       this.#beltOptionsRow.hidden = kind !== 'belt';
+      this.#beltFinishRow.hidden = kind !== 'belt';
       this.#walletOptionsRow.hidden = kind !== 'wallet';
       this.#strapOptionsRow.hidden = kind !== 'watch-strap';
       this.#gussetOptionsRow.hidden = kind !== 'gusset';
@@ -848,7 +884,11 @@ export class StudioDrawer {
     this.#leatherBuildBtn = createActionButton(
       'Build Pattern',
       'leather-build-btn',
-      () =>
+      () => {
+        const [bStyle, bFinish] = this.#beltBuckleSelect.value.split(':') as [
+          'heel-bar' | 'center-bar' | 'roller',
+          string,
+        ];
         callbacks.onBuildLeatherPattern({
           kind: this.#leatherTemplateSelect.value as LeatherStudioTemplateKind,
           hideId: this.#leatherHideSelect.value,
@@ -856,11 +896,15 @@ export class StudioDrawer {
           beltSizeValue: Number(this.#beltSizeInput.value) || 38,
           beltWidthMm: Number(this.#beltWidthSelect.value) || 38.1,
           beltStyle: this.#beltStyleSelect.value as BeltStylePreset,
+          leatherColorId: this.#beltColorSelect.value,
+          buckleStyle: bStyle,
+          hardwareFinishId: bFinish,
           walletStyle: this.#walletStyleSelect.value as WalletStyleKind,
           watchStrapStyle: this.#strapStyleSelect.value as WatchStrapStyleKind,
           gussetKind: this.#gussetKindSelect.value as GussetConstructionKind,
           gussetDepthMm: Number(this.#gussetDepthInput.value) || 110,
-        }),
+        });
+      },
       'studio-btn studio-btn-accent',
     );
 
@@ -932,6 +976,13 @@ export class StudioDrawer {
       createEl('div', { className: 'studio-preview-empty', text: 'Build a pattern or run L-04 Hide Nesting to preview' }),
     );
 
+    const openDfmBtn = createActionButton(
+      'Leather Stack, DFM & Stitch Studio',
+      'open-leather-dfm-btn',
+      () => callbacks.onOpenLeatherDfm?.(),
+      'studio-btn studio-btn-accent',
+    );
+
     const leatherPane = createEl(
       'div',
       { className: 'studio-pane', testId: 'studio-pane-leather' },
@@ -940,6 +991,7 @@ export class StudioDrawer {
         'LEATHERCRAFT TEMPLATES & HIDE LIBRARY',
         createStudioRow( this.#leatherTemplateSelect, this.#leatherBuildBtn),
         this.#beltOptionsRow,
+        this.#beltFinishRow,
         this.#walletOptionsRow,
         this.#strapOptionsRow,
         this.#gussetOptionsRow,
@@ -962,6 +1014,7 @@ export class StudioDrawer {
         ),
       ),
       this.#leatherSvgPreview,
+      createStudioRow(openDfmBtn),
     );
 
     // ==================== PANE 4: TIER-1 PRODUCTION EXPORT ====================
@@ -1673,9 +1726,10 @@ export class StudioDrawer {
       delete this.#paramsAlertEl.dataset['errorCode'];
     }
 
+    const visibleRows = rows.filter((r) => !r.name.startsWith('_sj_'));
     this.#paramSaveBtn.disabled = disableActions;
     this.#paramTableBody.replaceChildren();
-    if (rows.length === 0) {
+    if (visibleRows.length === 0) {
       this.#paramTableBody.append(
         createEl(
           'tr',
@@ -1688,7 +1742,7 @@ export class StudioDrawer {
         ),
       );
     } else {
-      for (const row of rows) {
+      for (const row of visibleRows) {
         const delBtn = createEl('button', {
           className: 'studio-mini-btn studio-mini-btn-danger',
           text: '×',
@@ -2039,6 +2093,20 @@ export class StudioDrawer {
           );
         }
       }
+    }
+  }
+
+  syncBeltControls(params: LeatherPatternRequestParams): void {
+    this.#leatherTemplateSelect.value = params.kind;
+    this.#beltOptionsRow.hidden = params.kind !== 'belt';
+    this.#beltFinishRow.hidden = params.kind !== 'belt';
+    this.#walletOptionsRow.hidden = params.kind !== 'wallet';
+    this.#strapOptionsRow.hidden = params.kind !== 'watch-strap';
+    this.#gussetOptionsRow.hidden = params.kind !== 'gusset';
+    if (params.beltStyle !== undefined) this.#beltStyleSelect.value = params.beltStyle;
+    if (params.leatherColorId !== undefined) this.#beltColorSelect.value = params.leatherColorId;
+    if (params.buckleStyle !== undefined && params.hardwareFinishId !== undefined) {
+      this.#beltBuckleSelect.value = `${params.buckleStyle}:${params.hardwareFinishId}`;
     }
   }
 }

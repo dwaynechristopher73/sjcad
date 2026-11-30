@@ -3548,3 +3548,40 @@ summary.studio-section-title {
   color: var(--text-secondary);
   white-space: pre-wrap;
 }
+
+/* Wave 12 Leather DFM & Stitch Studio */
+.leather-dfm-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 170px;
+  overflow-y: auto;
+}
+.leather-dfm-card {
+  padding: 6px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(15, 23, 42, 0.72);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.leather-dfm-error {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(127, 29, 29, 0.35);
+}
+.leather-dfm-warning {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: rgba(120, 53, 15, 0.28);
+}
+.leather-dfm-card-head {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.leather-dfm-card-msg {
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+.leather-dfm-card-remedy {
+  color: #93c5fd;
+  margin-top: 2px;
+}

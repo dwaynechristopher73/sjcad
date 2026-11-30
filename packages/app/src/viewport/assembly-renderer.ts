@@ -19,6 +19,8 @@ export interface AssemblyPrototypeGroup {
   readonly partId: string;
   readonly mesh: TessellatedMesh;
   readonly defaultColorHex?: string | undefined;
+  readonly roughness?: number | undefined;
+  readonly metalness?: number | undefined;
   readonly instances: readonly AssemblyInstancePlacement[];
 }
 
@@ -114,8 +116,8 @@ export class AssemblyViewportRenderer {
       const localBox = geometry.boundingBox;
       const material = new THREE.MeshStandardMaterial({
         color: '#ffffff',
-        metalness: 0.18,
-        roughness: 0.38,
+        metalness: proto.metalness ?? 0.18,
+        roughness: proto.roughness ?? 0.38,
       });
 
       const count = proto.instances.length;

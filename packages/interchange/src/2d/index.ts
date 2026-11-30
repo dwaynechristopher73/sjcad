@@ -102,6 +102,7 @@ export {
 export {
   DEFAULT_CLICKER_PRESSES,
   exportClickerDie,
+  tonnageFactorTonsPerInchToLbfPerMm,
   validateClickerDieBatch,
   type ClickerDieBatchItemReport,
   type ClickerDieBatchOptions,
@@ -177,3 +178,5 @@ export {
 
 export * from './hlr-projection.js';
 export * from './sheet-metal-export.js';
+export * from './leather-cam-layers.js';
+export * from './tajima-dst-exporter.js';

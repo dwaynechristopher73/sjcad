@@ -112,6 +112,10 @@ export function getHorologyPartDefaults(kind: HorologyPartKind): {
     case 'friction-jewel':
     case 'micro-screw':
       return { moduleMm: 0.05, teeth: 60, matingTeeth: 10, thicknessMm: 0.3, spokesEnabled: false };
+    case 'watch-case':
+    case 'hg3-movement':
+    case 'watch-complete':
+      return { moduleMm: 0.05, teeth: 80, matingTeeth: 12, thicknessMm: 4.5, spokesEnabled: true };
   }
 }
 
@@ -296,11 +300,22 @@ export class HorologyPanel {
     };
 
     // ===== TAB 1: GEARS & BLANKS =====
-    this.#partKindSelect = createCatalogSelectField<HorologyPartKind>({
+    this.#partKindSelect = createSelectField<HorologyPartKind>({
       testId: 'horo-part-kind',
       ariaLabel: 'Horology Part Generator',
-      catalogKey: 'horo-part-kind',
-      defaultValue: 'watch-wheel',
+      items: [
+        { value: 'watch-wheel', label: 'Watch Wheel (NIHS-20-02)' },
+        { value: 'watch-pinion', label: 'Watch Pinion (NIHS-20-02)' },
+        { value: 'involute-spur', label: 'Involute Spur Gear' },
+        { value: 'involute-helical', label: 'Involute Helical Gear' },
+        { value: 'involute-internal', label: 'Internal Ring Gear' },
+        { value: 'mainspring-barrel', label: 'Mainspring Barrel' },
+        { value: 'stepped-arbor', label: 'Stepped Arbor' },
+        { value: 'mainplate-blank', label: 'Mainplate Blank' },
+        { value: 'watch-case', label: 'Watch Case (Ø40mm)' },
+        { value: 'hg3-movement', label: 'Full 17-Jewel Movement' },
+        { value: 'watch-complete', label: 'Complete Mechanical Watch' },
+      ],
       onChange: (kind) => {
         const d = getHorologyPartDefaults(kind);
         this.#moduleMm = d.moduleMm;
