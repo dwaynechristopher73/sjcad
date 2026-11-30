@@ -31,7 +31,14 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/leather',
     dir: 'packages/leather',
     phase: 'phase-2a',
-    shards: Object.freeze(['leather-patterns', 'leather-unroll-nest', 'leather-unroll']),
+    shards: Object.freeze([
+      'leather-patterns',
+      'leather-unroll-nest',
+      'leather-unroll',
+      'leather-knowledge-core',
+      'leather-stitching-catalog',
+      'leather-stitching-engines',
+    ]),
   }),
   Object.freeze({
     id: 'horology',

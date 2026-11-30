@@ -14,6 +14,24 @@ import {
 import type { Bounds2D } from './polygon-kernel.js';
 
 const MM_PER_INCH = 25.4;
+const LBF_PER_SHORT_TON = 2000;
+
+/**
+ * Exact canonical clicker press tonnage unit bridge (`ADR 022` §3.4 / `H8-T5`):
+ * converts a die-maker tonnage factor in short tons per linear inch (`tons/in`)
+ * into shear load per linear millimeter (`lbf/mm`) for 1:1 parity (`<= 1e-9 tons`)
+ * with `validateLeatherStackDFM` (`DFM-L12`):
+ *
+ * `shearFactorLbfPerMm = (tonnageFactorTonsPerInch * 2000) / 25.4`
+ */
+export function tonnageFactorTonsPerInchToLbfPerMm(tonnageFactorTonsPerInch: number): number {
+  if (!Number.isFinite(tonnageFactorTonsPerInch) || tonnageFactorTonsPerInch <= 0) {
+    throw new RangeError(
+      `tonnageFactorTonsPerInch must be a positive finite number, received ${String(tonnageFactorTonsPerInch)}.`,
+    );
+  }
+  return (tonnageFactorTonsPerInch * LBF_PER_SHORT_TON) / MM_PER_INCH;
+}
 
 /** Shop clicker press capacity and optional bed-envelope descriptor (OWNER-INPUTS.md §2). */
 export interface ClickerPressSpec {

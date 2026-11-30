@@ -343,8 +343,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     });
   });
 
-  describe('Q-01: Phase 2A StrykerJS configs, 9-shard matrix & run-mutation-summary.mjs', () => {
-    it('configures all 5 Phase 2A packages with 61 existing pure-TS modules and 9-shard mutation.yml excluded from PR verify', () => {
+  describe('Q-01: Phase 2A StrykerJS configs, 16-shard matrix & run-mutation-summary.mjs', () => {
+    it('configures all 5 Phase 2A packages with 71 existing pure-TS modules and 16-shard mutation.yml excluded from PR verify', () => {
       const phase2aDirs = ['interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
       let totalPureModules = 0;
       for (const dir of phase2aDirs) {
@@ -375,22 +375,36 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         };
         expect(pkgJson.scripts['test:mutation']).toBe('stryker run');
       }
-      expect(totalPureModules).toBe(61);
+      expect(totalPureModules).toBe(71);
 
       const mutationYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'mutation.yml'), 'utf8');
-      for (const shard of [
+      const expectedShards = [
         'kernel-solver-topo',
         'kernel-document',
+        'kernel-document-schema',
         'interchange-2d',
         'interchange-3d',
         'leather-patterns',
         'leather-unroll-nest',
+        'leather-unroll',
+        'leather-knowledge-core',
+        'leather-stitching-catalog',
+        'leather-stitching-engines',
         'horology-pure',
         'assembly-pure',
         'cam-pure',
-      ]) {
+        'cam-zmap',
+        'cam-milling-25d',
+      ];
+      expect(expectedShards).toHaveLength(16);
+      for (const shard of expectedShards) {
         expect(mutationYml).toContain(`shard: ${shard}`);
       }
+      const totalConfiguredShards = runMutationMod.MUTATION_PACKAGES.reduce(
+        (acc, pkg) => acc + pkg.shards.length,
+        0,
+      );
+      expect(totalConfiguredShards).toBe(16);
       expect(mutationYml).toContain('summarize:');
       expect(mutationYml).toContain('scripts/run-mutation-summary.mjs');
 
