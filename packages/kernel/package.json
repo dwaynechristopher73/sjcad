@@ -36,6 +36,10 @@
     "./sketch-spline": {
       "types": "./src/sketch/sketch-spline.ts",
       "import": "./src/sketch/sketch-spline.ts"
+    },
+    "./sketch-spline-eval": {
+      "types": "./src/sketch/sketch-spline-eval.ts",
+      "import": "./src/sketch/sketch-spline-eval.ts"
     }
   },
   "scripts": {

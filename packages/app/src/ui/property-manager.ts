@@ -14,7 +14,7 @@ import type {
 } from '@sjcad/kernel';
 import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
-import { createPmInputRow, createPmSelectRow } from './panel-helpers.js';
+import { createPmInputRow, createPmSelectRow, getUiSelectOptions } from './panel-helpers.js';
 import { ConstructPropertyManagerController } from './property-manager-construct.js';
 import { M34cPropertyManagerController } from './property-manager-m34c.js';
 import {
@@ -817,39 +817,20 @@ export class PropertyManagerPanel {
 
     this.#populateSelectOptions(
       c.operationSelect,
-      [
-        { value: 'new', label: 'New Body' },
-        { value: 'join', label: 'Join' },
-        { value: 'cut', label: 'Cut' },
-        { value: 'intersect', label: 'Intersect' },
-      ],
+      getUiSelectOptions('pm-opts-1'),
       draft.operation,
     );
 
     this.#populateSelectOptions(
       c.extentSelect,
-      [
-        { value: 'blind', label: 'Blind (Distance)' },
-        { value: 'symmetric', label: 'Symmetric' },
-        { value: 'through', label: 'Through All' },
-        { value: 'upToNext', label: 'Up To Next' },
-        { value: 'upToFace', label: 'Up To Face' },
-        { value: 'offsetFromFace', label: 'Offset From Face' },
-      ],
+      getUiSelectOptions('pm-opts-2'),
       draft.extentKind,
     );
 
     const dirOpts =
       draft.extentKind === 'through'
-        ? [
-            { value: 'both', label: 'Both Sides' },
-            { value: 'normal', label: 'Normal (+N)' },
-            { value: 'reverse', label: 'Reverse (-N)' },
-          ]
-        : [
-            { value: 'normal', label: 'Normal (+N)' },
-            { value: 'reverse', label: 'Reverse (-N)' },
-          ];
+        ? getUiSelectOptions('pm-opts-3')
+        : getUiSelectOptions('pm-opts-4');
     c.directionField.hidden = draft.extentKind === 'symmetric';
     this.#populateSelectOptions(c.directionSelect, dirOpts, draft.direction);
 
@@ -909,19 +890,12 @@ export class PropertyManagerPanel {
     }
     this.#populateSelectOptions(
       c.thinSideSelect,
-      [
-        { value: 'inward', label: 'Inward' },
-        { value: 'outward', label: 'Outward' },
-        { value: 'midplane', label: 'Midplane' },
-      ],
+      getUiSelectOptions('pm-opts-5'),
       draft.thinSide ?? 'inward',
     );
     this.#populateSelectOptions(
       c.thinJoinSelect,
-      [
-        { value: 'arc', label: 'Arc (Rounded)' },
-        { value: 'intersection', label: 'Intersection (Sharp)' },
-      ],
+      getUiSelectOptions('pm-opts-6'),
       draft.thinJoinType ?? 'arc',
     );
   }
@@ -1078,22 +1052,13 @@ export class PropertyManagerPanel {
 
     this.#populateSelectOptions(
       c.directionSelect,
-      [
-        { value: 'positive', label: 'Positive (+CCW)' },
-        { value: 'negative', label: 'Negative (-CW)' },
-        { value: 'symmetric', label: 'Symmetric' },
-      ],
+      getUiSelectOptions('pm-opts-7'),
       draft.direction,
     );
 
     this.#populateSelectOptions(
       c.operationSelect,
-      [
-        { value: 'new', label: 'New Body' },
-        { value: 'join', label: 'Join' },
-        { value: 'cut', label: 'Cut' },
-        { value: 'intersect', label: 'Intersect' },
-      ],
+      getUiSelectOptions('pm-opts-1'),
       draft.operation,
     );
 
@@ -1397,10 +1362,7 @@ export class PropertyManagerPanel {
 
     this.#populateSelectOptions(
       c.radiusModeSelect,
-      [
-        { value: 'constant', label: 'Constant Radius' },
-        { value: 'variable', label: 'Variable (Start → End)' },
-      ],
+      getUiSelectOptions('pm-opts-8'),
       draft.radiusMode,
     );
 
@@ -1627,11 +1589,7 @@ export class PropertyManagerPanel {
 
     this.#populateSelectOptions(
       c.modeSelect,
-      [
-        { value: 'symmetric', label: 'Symmetric (D × 45°)' },
-        { value: 'twoDistance', label: 'Two Distances (D1 × D2)' },
-        { value: 'distanceAngle', label: 'Distance & Angle (D × θ)' },
-      ],
+      getUiSelectOptions('pm-opts-9'),
       draft.mode,
     );
 
@@ -1837,19 +1795,13 @@ export class PropertyManagerPanel {
 
     this.#populateSelectOptions(
       c.directionSelect,
-      [
-        { value: 'inward', label: 'Inward' },
-        { value: 'outward', label: 'Outward' },
-      ],
+      getUiSelectOptions('pm-opts-10'),
       draft.direction,
     );
 
     this.#populateSelectOptions(
       c.joinTypeSelect,
-      [
-        { value: 'intersection', label: 'Intersection (Sharp)' },
-        { value: 'arc', label: 'Arc (Rounded)' },
-      ],
+      getUiSelectOptions('pm-opts-11'),
       draft.joinType,
     );
   }
@@ -1943,11 +1895,7 @@ export class PropertyManagerPanel {
 
     this.#populateSelectOptions(
       c.operationSelect,
-      [
-        { value: 'union', label: 'Union (Join)' },
-        { value: 'subtract', label: 'Subtract (Cut)' },
-        { value: 'intersect', label: 'Intersect' },
-      ],
+      getUiSelectOptions('pm-opts-12'),
       draft.operation,
     );
 

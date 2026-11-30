@@ -22,6 +22,7 @@ import {
   populateSelectOptions as populateSelect,
   syncInputValue as syncInput,
   type SelectOptionItem as SelectOption,
+  getUiSelectOptions,
 } from './panel-helpers.js';
 import {
   displayUnitLabel,
@@ -237,24 +238,11 @@ function renderEdgeList(
   }
 }
 
-const DIR_PRESET_OPTIONS: readonly SelectOption[] = [
-  { value: 'X', label: 'X Axis (+X)' },
-  { value: 'Y', label: 'Y Axis (+Y)' },
-  { value: 'Z', label: 'Z Axis (+Z)' },
-  { value: 'custom', label: 'Custom Vector' },
-];
+const getDirPresetOptions = (): readonly SelectOption[] => getUiSelectOptions('pmc-opts-13');
 
-const PATTERN_MODE_OPTIONS: readonly SelectOption[] = [
-  { value: 'bodies', label: 'Separate Bodies' },
-  { value: 'fuse', label: 'Fuse (Join)' },
-];
+const getPatternModeOptions = (): readonly SelectOption[] => getUiSelectOptions('pmc-opts-14');
 
-const BOOLEAN_OP_OPTIONS: readonly SelectOption[] = [
-  { value: 'new', label: 'New Body' },
-  { value: 'join', label: 'Join' },
-  { value: 'cut', label: 'Cut' },
-  { value: 'intersect', label: 'Intersect' },
-];
+const getBooleanOpOptions = (): readonly SelectOption[] => getUiSelectOptions('pm-opts-1');
 
 interface DatumPlaneControls {
   readonly modeSelect: HTMLSelectElement;
@@ -696,12 +684,7 @@ export class ConstructPropertyManagerController {
 
     populateSelect(
       c.modeSelect,
-      [
-        { value: 'offsetFromPlane', label: 'Offset from Plane' },
-        { value: 'throughThreePoints', label: 'Through 3 Points' },
-        { value: 'midPlane', label: 'Mid-Plane' },
-        { value: 'normalToEdgeAtParam', label: 'Normal to Edge' },
-      ],
+      getUiSelectOptions('pmc-opts-15'),
       draft.mode,
     );
 
@@ -926,11 +909,7 @@ export class ConstructPropertyManagerController {
 
     populateSelect(
       c.modeSelect,
-      [
-        { value: 'twoPoints', label: 'Two Points' },
-        { value: 'cylinderFaceAxis', label: 'Cylinder / Cone Face' },
-        { value: 'planeIntersection', label: 'Plane Intersection' },
-      ],
+      getUiSelectOptions('pmc-opts-16'),
       draft.mode,
     );
 
@@ -1058,10 +1037,7 @@ export class ConstructPropertyManagerController {
 
     populateSelect(
       c.operationSelect,
-      [
-        { value: 'new', label: 'New Body' },
-        { value: 'join', label: 'Join (Fuse)' },
-      ],
+      getUiSelectOptions('pmc-opts-17'),
       draft.operation,
     );
     c.keepOriginalCheckbox.checked = draft.keepOriginal;
@@ -1204,7 +1180,7 @@ export class ConstructPropertyManagerController {
     const unit = displayUnitLabel(this.#host.getDisplayUnit());
 
     populateSelect(c.targetSelect, this.#listSolidOptions([draft.targetFeatureId]), draft.targetFeatureId);
-    populateSelect(c.dir1Select, DIR_PRESET_OPTIONS, draft.dir1Preset);
+    populateSelect(c.dir1Select, getDirPresetOptions(), draft.dir1Preset);
     c.dir1Vec.wrap.hidden = draft.dir1Preset !== 'custom';
     syncInput(c.dir1Vec.x, draft.dir1X);
     syncInput(c.dir1Vec.y, draft.dir1Y);
@@ -1215,7 +1191,7 @@ export class ConstructPropertyManagerController {
 
     c.enableDir2Checkbox.checked = draft.enableDir2;
     c.dir2Box.hidden = !draft.enableDir2;
-    populateSelect(c.dir2Select, DIR_PRESET_OPTIONS, draft.dir2Preset);
+    populateSelect(c.dir2Select, getDirPresetOptions(), draft.dir2Preset);
     c.dir2Vec.wrap.hidden = draft.dir2Preset !== 'custom';
     syncInput(c.dir2Vec.x, draft.dir2X);
     syncInput(c.dir2Vec.y, draft.dir2Y);
@@ -1224,7 +1200,7 @@ export class ConstructPropertyManagerController {
     syncInput(c.spacing2Input, draft.spacing2);
     syncInput(c.count2Input, draft.count2);
 
-    populateSelect(c.modeSelect, PATTERN_MODE_OPTIONS, draft.mode);
+    populateSelect(c.modeSelect, getPatternModeOptions(), draft.mode);
     c.includeSeedCheckbox.checked = draft.includeSeed;
   }
 
@@ -1353,16 +1329,12 @@ export class ConstructPropertyManagerController {
     syncInput(c.countInput, draft.count);
     populateSelect(
       c.spacingSelect,
-      [
-        { value: 'equalFullCircle', label: 'Equal (360° Full)' },
-        { value: 'totalSpan', label: 'Total Span Angle' },
-        { value: 'stepAngle', label: 'Step Angle' },
-      ],
+      getUiSelectOptions('pmc-opts-18'),
       draft.spacingKind,
     );
     c.angleField.hidden = draft.spacingKind === 'equalFullCircle';
     syncInput(c.angleInput, draft.angleDeg);
-    populateSelect(c.modeSelect, PATTERN_MODE_OPTIONS, draft.mode);
+    populateSelect(c.modeSelect, getPatternModeOptions(), draft.mode);
     c.includeSeedCheckbox.checked = draft.includeSeed;
   }
 
@@ -1575,7 +1547,7 @@ export class ConstructPropertyManagerController {
 
     c.ruledCheckbox.checked = draft.ruled;
     c.solidCheckbox.checked = draft.isSolid;
-    populateSelect(c.operationSelect, BOOLEAN_OP_OPTIONS, draft.operation);
+    populateSelect(c.operationSelect, getBooleanOpOptions(), draft.operation);
     c.targetField.hidden = draft.operation === 'new';
     populateSelect(
       c.targetSelect,
@@ -1776,10 +1748,7 @@ export class ConstructPropertyManagerController {
 
     populateSelect(
       c.spineKindSelect,
-      [
-        { value: 'sketchEntities', label: 'Sketch Path' },
-        { value: 'solidEdges', label: '3D Solid Edges' },
-      ],
+      getUiSelectOptions('pmc-opts-19'),
       draft.spineKind,
     );
     c.spineSketchField.hidden = draft.spineKind !== 'sketchEntities';
@@ -1808,13 +1777,7 @@ export class ConstructPropertyManagerController {
 
     populateSelect(
       c.modeSelect,
-      [
-        { value: 'fixed', label: 'Corrected Frenet (Fixed)' },
-        { value: 'frenet', label: 'Frenet' },
-        { value: 'fixedUp', label: 'Fixed Up Vector' },
-        { value: 'parallel', label: 'Parallel (Constant)' },
-        { value: 'auxiliary', label: 'Auxiliary Guide Spine' },
-      ],
+      getUiSelectOptions('pmc-opts-20'),
       draft.mode,
     );
     c.upVec.wrap.hidden = draft.mode !== 'fixedUp';
@@ -1829,11 +1792,7 @@ export class ConstructPropertyManagerController {
     );
     populateSelect(
       c.guideContactSelect,
-      [
-        { value: 'none', label: 'None' },
-        { value: 'keepContact', label: 'Keep Contact' },
-        { value: 'keepContactKeepNormal', label: 'Keep Contact & Normal' },
-      ],
+      getUiSelectOptions('pmc-opts-21'),
       draft.guideContact ?? 'none',
     );
     c.curvilinearCheckbox.checked = draft.curvilinearEquivalence === true;
@@ -1841,22 +1800,13 @@ export class ConstructPropertyManagerController {
 
     populateSelect(
       c.transitionSelect,
-      [
-        { value: 'transformed', label: 'Transformed' },
-        { value: 'rightCorner', label: 'Right Corner' },
-        { value: 'roundCorner', label: 'Round Corner' },
-      ],
+      getUiSelectOptions('pmc-opts-22'),
       draft.transitionMode,
     );
 
     populateSelect(
       c.lawSelect,
-      [
-        { value: 'none', label: 'None (Uniform)' },
-        { value: 'linear', label: 'Linear Taper' },
-        { value: 'sCurve', label: 'S-Curve Taper' },
-        { value: 'constant', label: 'Constant' },
-      ],
+      getUiSelectOptions('pmc-opts-23'),
       draft.lawKind,
     );
     c.lawStartField.hidden = draft.lawKind === 'none';
@@ -1864,7 +1814,7 @@ export class ConstructPropertyManagerController {
     syncInput(c.lawStartInput, draft.lawStartFactor);
     syncInput(c.lawEndInput, draft.lawEndFactor);
 
-    populateSelect(c.operationSelect, BOOLEAN_OP_OPTIONS, draft.operation);
+    populateSelect(c.operationSelect, getBooleanOpOptions(), draft.operation);
     c.targetField.hidden = draft.operation === 'new';
     populateSelect(c.targetSelect, solidOpts, draft.targetFeatureIds[0] ?? '');
   }

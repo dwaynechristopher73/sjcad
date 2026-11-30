@@ -11,6 +11,7 @@
  */
 
 import { LeatherMathError, MM_PER_INCH } from './stitch-line.js';
+import { OWNER_HIDE_LIBRARY_DATA, OWNER_TANNERIES_DATA } from './hide-catalog-data.js';
 
 /** Exact leather weight conversion: `1 oz = 1/64 in = 0.396875 mm`. */
 export const LEATHER_OZ_TO_MM = MM_PER_INCH / 64;
@@ -96,83 +97,13 @@ export interface HideMaterialProfile {
   readonly notes: string;
 }
 
-export const OWNER_TANNERIES: Readonly<Record<LeatherTanneryId, string>> = Object.freeze({
-  horween: 'Horween Leathers',
-  'wickett-and-craig': 'Wickett & Craig',
-  tasman: 'Tasman',
-  wyny: 'WYNY',
-});
+export const OWNER_TANNERIES: Readonly<Record<LeatherTanneryId, string>> = OWNER_TANNERIES_DATA;
 
 /**
  * Owner stocked hide profiles (`OWNER-INPUTS.md` §3.1).
  * All unmeasured stretch and wet-molding fields are explicitly `undefined`.
  */
-export const OWNER_HIDE_LIBRARY: readonly HideMaterialProfile[] = Object.freeze([
-  Object.freeze({
-    id: 'horween-veg-retan-full-grain',
-    tannery: 'horween',
-    tanneryDisplayName: OWNER_TANNERIES.horween,
-    name: 'Horween Veg-Retan Full-Grain',
-    tannage: 'veg-retan',
-    grain: 'full-grain',
-    typicalWeightRangeOz: Object.freeze([3.5, 9.0] as const),
-    defaultIsSplit: false,
-    temper: 'medium-firm',
-    stretchAlongBackbonePct: undefined,
-    stretchAcrossBackbonePct: undefined,
-    wetMoldingStretchLimitPct: undefined,
-    measurementStatus: 'unmeasured',
-    notes: 'Awaiting MEASUREMENT-KIT.md Tests 3-4 for directional stretch & wet-molding limits.',
-  }),
-  Object.freeze({
-    id: 'wickett-and-craig-veg-tan-bridle',
-    tannery: 'wickett-and-craig',
-    tanneryDisplayName: OWNER_TANNERIES['wickett-and-craig'],
-    name: 'Wickett & Craig Veg-Tan Bridle / Harness',
-    tannage: 'veg-tan',
-    grain: 'full-grain',
-    typicalWeightRangeOz: Object.freeze([4.0, 12.0] as const),
-    defaultIsSplit: false,
-    temper: 'firm',
-    stretchAlongBackbonePct: undefined,
-    stretchAcrossBackbonePct: undefined,
-    wetMoldingStretchLimitPct: undefined,
-    measurementStatus: 'unmeasured',
-    notes: 'Primary belt, holster, and structured goods veg-tan stock; stretch limits unmeasured.',
-  }),
-  Object.freeze({
-    id: 'tasman-veg-tan-full-grain',
-    tannery: 'tasman',
-    tanneryDisplayName: OWNER_TANNERIES.tasman,
-    name: 'Tasman Veg-Tan Full-Grain',
-    tannage: 'veg-tan',
-    grain: 'full-grain',
-    typicalWeightRangeOz: Object.freeze([3.0, 10.0] as const),
-    defaultIsSplit: false,
-    temper: 'medium',
-    stretchAlongBackbonePct: undefined,
-    stretchAcrossBackbonePct: undefined,
-    wetMoldingStretchLimitPct: undefined,
-    measurementStatus: 'unmeasured',
-    notes: 'Owner stocked Tasman veg-tan; directional stretch & wet-molding unmeasured.',
-  }),
-  Object.freeze({
-    id: 'wyny-veg-retan-top-grain',
-    tannery: 'wyny',
-    tanneryDisplayName: OWNER_TANNERIES.wyny,
-    name: 'WYNY Veg-Retan Top-Grain',
-    tannage: 'veg-retan',
-    grain: 'top-grain',
-    typicalWeightRangeOz: Object.freeze([2.5, 8.0] as const),
-    defaultIsSplit: true,
-    temper: 'medium',
-    stretchAlongBackbonePct: undefined,
-    stretchAcrossBackbonePct: undefined,
-    wetMoldingStretchLimitPct: undefined,
-    measurementStatus: 'unmeasured',
-    notes: 'Owner stocked WYNY veg-retan; directional stretch & wet-molding unmeasured.',
-  }),
-]);
+export const OWNER_HIDE_LIBRARY: readonly HideMaterialProfile[] = OWNER_HIDE_LIBRARY_DATA;
 
 /** Convert leather weight in ounces to exact thickness in canonical millimeters. */
 export function ozToMm(weightOz: number): number {

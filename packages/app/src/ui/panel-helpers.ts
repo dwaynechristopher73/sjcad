@@ -85,6 +85,71 @@ export function createSelectField<T extends string>(options: {
   return select;
 }
 
+const uiSelectCatalog: Record<string, readonly SelectOptionItem[]> = {};
+const uiSelectBindings: { readonly select: HTMLSelectElement; readonly key: string; readonly fallback?: string | undefined }[] = [];
+
+/** Hydrate declarative UI `<select>` option catalogs from `/knowledge/shop-catalogs-v1.json` (`W12-R5a`). */
+export function hydrateUiSelectOptions(data: unknown): void {
+  if (typeof data !== 'object' || data === null) {
+    throw new Error('Invalid uiSelectOptions section in shop-catalogs-v1.json');
+  }
+  Object.assign(uiSelectCatalog, data as Record<string, readonly SelectOptionItem[]>);
+  for (const b of uiSelectBindings) {
+    const items = uiSelectCatalog[b.key];
+    if (!items || items.length === 0) {
+      throw new Error(`Missing required uiSelectOptions.${b.key} in shop-catalogs-v1.json`);
+    }
+    populateSelectOptions(b.select, items, b.select.value || b.fallback || items[0]!.value, true);
+  }
+}
+
+/** Retrieve a hydrated UI `<select>` option catalog (`W12-R5a`). */
+export function getUiSelectOptions<T extends string = string>(key: string): readonly SelectOptionItem<T>[] {
+  const items = uiSelectCatalog[key];
+  if (!items) {
+    throw new Error(`Missing required uiSelectOptions.${key} in shop-catalogs-v1.json`);
+  }
+  return items as readonly SelectOptionItem<T>[];
+}
+
+/** Build a `<select>` whose declarative `<option>` items are hydrated from `shop-catalogs-v1.json`. */
+export function createCatalogSelectField<T extends string>(options: {
+  readonly testId: string;
+  readonly ariaLabel: string;
+  readonly catalogKey: string;
+  readonly defaultValue?: T | undefined;
+  readonly className?: string | undefined;
+  readonly onChange?: ((value: T) => void) | undefined;
+}): HTMLSelectElement {
+  const existing = uiSelectCatalog[options.catalogKey];
+  const select = createSelectField<T>({
+    testId: options.testId,
+    ariaLabel: options.ariaLabel,
+    items:
+      (existing as readonly SelectOptionItem<T>[] | undefined) ??
+      (options.defaultValue !== undefined ? [{ value: options.defaultValue, label: options.defaultValue }] : []),
+    className: options.className,
+    onChange: options.onChange,
+  });
+  uiSelectBindings.push({ select, key: options.catalogKey, fallback: options.defaultValue });
+  return select;
+}
+
+/** Compact `<div class="studio-row">` helper (`W12-R2`). */
+export function createStudioRow(...children: readonly (Node | string | null | undefined)[]): HTMLDivElement {
+  return createEl('div', { className: 'studio-row' }, ...children);
+}
+
+/** Compact `<label class="mach-field-lbl">` helper (`W12-R2`). */
+export function createMachFieldLabel(text: string, control: HTMLElement): HTMLLabelElement {
+  return createEl('label', { className: 'mach-field-lbl', text }, control);
+}
+
+/** Compact `<label class="mach-check-label">` helper (`W12-R2`). */
+export function createMachCheckLabel(checkbox: HTMLInputElement, text: string): HTMLLabelElement {
+  return createEl('label', { className: 'mach-check-label' }, checkbox, text);
+}
+
 /** Build a compact numeric input field. */
 export function createNumberField(options: {
   readonly testId: string;
@@ -467,4 +532,51 @@ export function parseNonNegativeNumber(label: string, raw: string): number | str
   const value = Number(trimmed);
   if (!Number.isFinite(value) || value < 0) return `${label} must be a non-negative number`;
   return value;
+}
+
+/** Parse a 3-component finite numeric vector with optional non-zero length enforcement. */
+export function parseVec3Numbers(
+  xRaw: string,
+  yRaw: string,
+  zRaw: string,
+  label: string,
+  options?: {
+    readonly period?: string | undefined;
+    readonly requireNonZero?: boolean | undefined;
+    readonly zeroError?: string | undefined;
+  },
+):
+  | { readonly ok: true; readonly vec: readonly [number, number, number] }
+  | { readonly ok: false; readonly error: string } {
+  const period = options?.period ?? '.';
+  const rx = parseFiniteNumber(xRaw, `${label} X`, period);
+  if (!rx.ok) return rx;
+  const ry = parseFiniteNumber(yRaw, `${label} Y`, period);
+  if (!ry.ok) return ry;
+  const rz = parseFiniteNumber(zRaw, `${label} Z`, period);
+  if (!rz.ok) return rz;
+  if (options?.requireNonZero === true && Math.hypot(rx.value, ry.value, rz.value) <= 1e-9) {
+    return { ok: false, error: options.zeroError ?? `${label} vector must be non-zero${period}` };
+  }
+  return { ok: true, vec: [rx.value, ry.value, rz.value] };
+}
+
+/** Parse a 3-component display-length vector into canonical IEEE-754 millimeters. */
+export function parseDisplayVec3Mm(
+  xRaw: string,
+  yRaw: string,
+  zRaw: string,
+  unit: DisplayUnit,
+  label: string,
+  period = '.',
+):
+  | { readonly ok: true; readonly vec: readonly [number, number, number] }
+  | { readonly ok: false; readonly error: string } {
+  const parsed = parseVec3Numbers(xRaw, yRaw, zRaw, label, { period });
+  if (!parsed.ok) return parsed;
+  const scale = DISPLAY_UNIT_TO_MM[unit];
+  return {
+    ok: true,
+    vec: [parsed.vec[0] * scale, parsed.vec[1] * scale, parsed.vec[2] * scale],
+  };
 }

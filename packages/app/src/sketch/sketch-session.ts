@@ -56,7 +56,7 @@ import {
   type M4SketchEntity,
   type SketchSplineEntity,
   type SketchSplineMode,
-} from '@sjcad/kernel/sketch-spline';
+} from '@sjcad/kernel/sketch-spline-eval';
 import type { CadWorkerClient, SketchSolvePreviewResult } from '../worker/cad-client.js';
 import { resolveSketchSnap, type SnapResult } from './sketch-snapping.js';
 

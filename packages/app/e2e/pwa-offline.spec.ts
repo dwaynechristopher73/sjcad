@@ -111,6 +111,7 @@ test('E-01 PWA offline reload, zero external network requests, and offline CAD m
   expect(swAudit.cachedPaths).toContain('/index.html');
   expect(swAudit.cachedPaths).toContain('/manifest.json');
   expect(swAudit.cachedPaths).toContain('/icon.svg');
+  expect(swAudit.cachedPaths).toContain('/knowledge/shop-catalogs-v1.json');
   expect(swAudit.cachedPaths.some((p) => p.includes('cad.worker-') && p.endsWith('.js'))).toBe(true);
   expect(swAudit.cachedPaths.some((p) => p.endsWith('.wasm'))).toBe(true);
 
@@ -123,6 +124,34 @@ test('E-01 PWA offline reload, zero external network requests, and offline CAD m
     });
     await expect(page.getByTestId('viewport-volume-readout')).toHaveText('24000.00 mm³');
     await expect(page.getByTestId('webgl-status')).toHaveText('OK (0)');
+
+    // 3b. Verify /knowledge/shop-catalogs-v1.json loads cleanly from SW CacheStorage while offline
+    const offlineCatalogCheck = await page.evaluate(async () => {
+      const res = await fetch('/knowledge/shop-catalogs-v1.json');
+      const coop = res.headers.get('Cross-Origin-Opener-Policy');
+      const coep = res.headers.get('Cross-Origin-Embedder-Policy');
+      const json = (await res.json()) as {
+        schemaVersion?: number;
+        camTools?: { starterShopToolLibrary?: unknown[] };
+        sketchGlyphs?: Record<string, unknown>;
+      };
+      return {
+        ok: res.ok,
+        status: res.status,
+        coop,
+        coep,
+        schemaVersion: json.schemaVersion,
+        toolCount: json.camTools?.starterShopToolLibrary?.length ?? 0,
+        glyphCount: Object.keys(json.sketchGlyphs ?? {}).length,
+      };
+    });
+    expect(offlineCatalogCheck.ok).toBe(true);
+    expect(offlineCatalogCheck.status).toBe(200);
+    expect(offlineCatalogCheck.coop).toBe('same-origin');
+    expect(offlineCatalogCheck.coep).toBe('require-corp');
+    expect(offlineCatalogCheck.schemaVersion).toBe(1);
+    expect(offlineCatalogCheck.toolCount).toBe(16);
+    expect(offlineCatalogCheck.glyphCount).toBeGreaterThanOrEqual(70);
 
     // 4. Perform a real parametric CAD mutation offline (add Cylinder 1)
     await page.getByTestId('create-cylinder-btn').click();

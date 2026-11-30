@@ -52,6 +52,7 @@ import {
   type SketchToolId,
 } from './sketch/sketch-session.js';
 import { createEl } from './ui/dom.js';
+import { hydrateUiSelectOptions } from './ui/panel-helpers.js';
 import { FeatureTreePanel } from './ui/feature-tree.js';
 import { PropertyManagerPanel } from './ui/property-manager.js';
 import { RibbonBar } from './ui/ribbon.js';
@@ -141,6 +142,43 @@ const INITIAL_FEATURES: readonly FeatureInput[] = [
     },
   },
 ];
+
+let mainCatalogsHydrated = false;
+
+async function ensureMainCatalogsHydrated(): Promise<void> {
+  if (mainCatalogsHydrated) return;
+  const reg = (
+    globalThis as Record<symbol, Record<string, ((data: unknown) => void) | undefined> | undefined>
+  )[Symbol.for('sjcad.knowledge.hydrators')];
+  const res = await fetch('/knowledge/shop-catalogs-v1.json');
+  if (!res.ok) {
+    throw new Error(`HTTP ${String(res.status)}`);
+  }
+  const pack = (await res.json()) as Record<string, unknown>;
+  if (Array.isArray(pack['copyTable'])) {
+    const tbl = pack['copyTable'] as readonly string[];
+    (globalThis as { __sjT?: (i: number) => string }).__sjT = (i: number): string => {
+      const s = tbl[i];
+      if (s === undefined) throw new RangeError(`copyTable[${String(i)}]`);
+      return s;
+    };
+  }
+  if (reg) {
+    for (const [section, hydrate] of Object.entries(reg)) {
+      if (hydrate === undefined) continue;
+      if (!(section in pack)) {
+        throw new Error(`Missing ${section}`);
+      }
+      hydrate(pack[section]);
+    }
+  }
+  if ('uiSelectOptions' in pack) {
+    hydrateUiSelectOptions(pack['uiSelectOptions']);
+  }
+  mainCatalogsHydrated = true;
+}
+
+await ensureMainCatalogsHydrated();
 
 const appRoot = document.getElementById('app');
 if (appRoot === null) {
@@ -3521,6 +3559,7 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
 
 async function bootstrap(): Promise<void> {
   renderAll();
+  const catalogHydrationPromise = ensureMainCatalogsHydrated();
   void calibrationStore
     .load()
     .then((profile) => {
@@ -3534,7 +3573,10 @@ async function bootstrap(): Promise<void> {
     const savedJson = await autosaveStore.load();
     if (savedJson !== null) {
       try {
-        const evaluation = await workerClient.init([], undefined, undefined, savedJson);
+        const [evaluation] = await Promise.all([
+          workerClient.init([], undefined, undefined, savedJson),
+          catalogHydrationPromise,
+        ]);
         applyEvaluation(evaluation, { persist: false, autosaveState: 'recovered' });
         if (pendingLaunchFile !== null) {
           const queued = pendingLaunchFile;
@@ -3546,7 +3588,10 @@ async function bootstrap(): Promise<void> {
         await autosaveStore.clear();
         const detail =
           recoveryError instanceof Error ? recoveryError.message : String(recoveryError);
-        const evaluation = await workerClient.init(INITIAL_FEATURES, 'Part1');
+        const [evaluation] = await Promise.all([
+          workerClient.init(INITIAL_FEATURES, 'Part1'),
+          catalogHydrationPromise,
+        ]);
         state = {
           ...state,
           documentAlert: {
@@ -3559,7 +3604,10 @@ async function bootstrap(): Promise<void> {
       }
     }
 
-    const evaluation = await workerClient.init(INITIAL_FEATURES, 'Part1');
+    const [evaluation] = await Promise.all([
+      workerClient.init(INITIAL_FEATURES, 'Part1'),
+      catalogHydrationPromise,
+    ]);
     applyEvaluation(evaluation, { persist: false, autosaveState: 'idle' });
     if (pendingLaunchFile !== null) {
       const queued = pendingLaunchFile;

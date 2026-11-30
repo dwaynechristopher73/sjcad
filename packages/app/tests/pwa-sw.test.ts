@@ -38,6 +38,7 @@ describe('PWA precache Service Worker builder', () => {
       'icon-192.png',
       'icon-512.png',
       'assets/extra-badge.png',
+      'knowledge/shop-catalogs-v1.json',
       'assets/index-Abc12345.js', // duplicate
     ]);
 
@@ -52,11 +53,13 @@ describe('PWA precache Service Worker builder', () => {
       '/icon-512.png',
       '/icon.svg',
       '/index.html',
+      '/knowledge/shop-catalogs-v1.json',
       '/manifest.json',
     ]);
 
     // Order-independent determinism
     const reversed = collectPrecacheUrls([
+      'knowledge/shop-catalogs-v1.json',
       'assets/extra-badge.png',
       'assets/index-Abc12345.css',
       'assets/cad.worker-Def67890.js',

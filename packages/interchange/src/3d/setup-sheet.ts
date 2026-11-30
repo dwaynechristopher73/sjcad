@@ -3,6 +3,10 @@ import {
   type PrecisionProfileId,
   type Vec3,
 } from '@sjcad/kernel';
+import {
+  PERFORATED_INVESTMENT_FLASKS_DATA,
+  SETUP_SHEET_TEMPLATE_DATA,
+} from './setup-sheet-template-data.js';
 
 /** Current immutable schema version for Companion Manufacturing Setup Sheets. */
 export const SETUP_SHEET_SCHEMA_VERSION = '1.0.0' as const;
@@ -47,27 +51,8 @@ export interface InvestmentFlaskSpec {
   readonly source: 'reference-default';
 }
 
-const FLASK_ROWS: readonly (readonly [string, string, number, number, number])[] = [
-  ['flask-2.5x4', '2.5 × 4 in', 63.5, 101.6, 75.0],
-  ['flask-3x5', '3 × 5 in', 76.2, 127.0, 100.0],
-  ['flask-4x6', '4 × 6 in', 101.6, 152.4, 125.0],
-];
-
-export const PERFORATED_INVESTMENT_FLASKS: readonly InvestmentFlaskSpec[] = Object.freeze(
-  FLASK_ROWS.map(([id, label, idMm, hMm, maxH]) =>
-    Object.freeze({
-      id,
-      label,
-      innerDiameterMm: idMm,
-      heightMm: hMm,
-      referenceRadialMarginMm: 9.0,
-      referenceBaseTopMarginMm: roundFixed(hMm - maxH, 1),
-      maxSafePatternDiameterMm: roundFixed(idMm - 18.0, 1),
-      maxSafePatternHeightMm: maxH,
-      source: 'reference-default' as const,
-    }),
-  ),
-);
+export const PERFORATED_INVESTMENT_FLASKS: readonly InvestmentFlaskSpec[] =
+  PERFORATED_INVESTMENT_FLASKS_DATA;
 
 /** Casting-pattern perforated flask fit advisory emitted in `'casting-pattern'` mode (`OR-03`, A1 §3.3). */
 export interface CastingFlaskFitAdvisory {
@@ -247,9 +232,6 @@ export interface ManufacturingSetupSheetInput {
 }
 
 const MM_PER_INCH = 25.4;
-const DEFAULT_BRIDGEPORT_CLASS = 'Bridgeport Series I (9 x 42 in table, 2/3-axis DRO)';
-const DEFAULT_BACKLASH_RULE =
-  'Approach every coordinate monotonically in +X and +Y to eliminate leadscrew backlash before locking table gibs.';
 
 const CNC_CODE_RE = /\b(?:G(?:0?[0-9]|[1-9]\d)|M(?:0[0-9]|19|30|48|49|98|99)|M([0-9]))\b/g;
 const THREAD_BEFORE_RE =
@@ -670,15 +652,15 @@ export function buildBridgeportDroTable(
   });
 
   return {
-    machineClass: options?.machineClass ?? DEFAULT_BRIDGEPORT_CLASS,
+    machineClass: options?.machineClass ?? SETUP_SHEET_TEMPLATE_DATA.defaultBridgeportClass,
     groupingMode,
     datumOriginMm: [
       roundFixed(datumOriginMm[0], 4),
       roundFixed(datumOriginMm[1], 4),
       roundFixed(datumOriginMm[2], 4),
     ],
-    datumDescription: options?.datumDescription ?? 'Manual DRO Zero (X=0.000, Y=0.000, Z=0.000)',
-    backlashApproachRule: DEFAULT_BACKLASH_RULE,
+    datumDescription: options?.datumDescription ?? SETUP_SHEET_TEMPLATE_DATA.defaultDatumDescription,
+    backlashApproachRule: SETUP_SHEET_TEMPLATE_DATA.defaultBacklashRule,
     totalTableTravelMm: roundFixed(totalTravel, 3),
     holes: orderedEntries,
     toolPasses: buildToolPassSchedule(computed),
@@ -817,21 +799,18 @@ function fmtMm(v: number, decimals = 3): string {
 
 /** Render a ManufacturingSetupSheet as clean, shop-printable Markdown (with Bridgeport DRO table). */
 export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string {
+  const tpl = SETUP_SHEET_TEMPLATE_DATA;
   const lines: string[] = [
-    `# Manufacturing Setup Sheet — ${sheet.partName}`,
+    `${tpl.hdrTitlePrefix}${sheet.partName}`,
     '',
-    '| Field | Value |',
-    '| :--- | :--- |',
+    ...tpl.tblFieldValue,
     `| Schema Version | \`${sheet.schemaVersion}\` |`,
     `| Document | ${sheet.documentTitle} |`,
     `| XCAF Body Name | \`${sheet.xcafBodyName}\` |`,
     `| Precision Profile | \`${sheet.precisionProfileId}\` (B-Rep tol \`${String(sheet.brepToleranceMm)} mm\`) |`,
     `| Machine Mode | \`${sheet.machineMode}\` |`,
     '',
-    '## Raw Stock & Material',
-    '',
-    '| Property | Specification |',
-    '| :--- | :--- |',
+    ...tpl.secRawStock,
     `| Material Grade | ${sheet.rawStock.materialGrade} |`,
     `| Stock Form | ${sheet.rawStock.stockForm} |`,
     `| Blank Dimensions (X × Y × Z) | ${fmtMm(sheet.rawStock.widthMm)} × ${fmtMm(sheet.rawStock.depthMm)} × ${fmtMm(sheet.rawStock.heightMm)} mm |`,
@@ -843,7 +822,7 @@ export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string
   const [ox, oy, oz] = sheet.datum.originMm;
   lines.push(
     '',
-    '## Datum & Work Coordinate Origin',
+    tpl.secDatum,
     '',
     `- **Datum Code:** \`${sheet.datum.wcsCode}\``,
     `- **Origin (mm):** \`X=${fmtMm(ox)}, Y=${fmtMm(oy)}, Z=${fmtMm(oz)}\``,
@@ -853,17 +832,12 @@ export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string
     lines.push(`- **XCAF Datum Faces:** ${sheet.datum.xcafDatumFaceNames.map((n) => `\`${n}\``).join(', ')}`);
   }
   if (sheet.machineMode === 'manual-knee-mill-dro') {
-    lines.push('- **Control Mode:** Manual Knee Mill with Digital Readout (No CNC Program Output)');
+    lines.push(tpl.manualControlModeLine);
   }
   lines.push('');
 
   if (sheet.criticalTolerances.length > 0) {
-    lines.push(
-      '## Critical Tolerances (XCAF Keyed)',
-      '',
-      '| ID | XCAF Target | Feature | Nominal (mm) | Tolerance (mm) | Fit | Inspection |',
-      '| :--- | :--- | :--- | :---: | :---: | :---: | :--- |',
-    );
+    lines.push(...tpl.secTolerances);
     for (const tol of sheet.criticalTolerances) {
       lines.push(
         `| ${tol.id} | \`${tol.xcafTargetName}\` | ${tol.featureDescription} | ${fmtMm(tol.nominalMm, 4)} | +${fmtMm(tol.plusToleranceMm, 4)} / -${fmtMm(Math.abs(tol.minusToleranceMm), 4)} | ${tol.isoFitClass ?? '—'} | ${tol.inspectionMethod ?? '—'} |`,
@@ -873,12 +847,7 @@ export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string
   }
 
   if (sheet.operations.length > 0) {
-    lines.push(
-      '## Tool & Operation Sequence',
-      '',
-      '| Step | Operation | Tool | Ø (mm) | RPM | Feed (mm/min) | Coolant | XCAF Target | Notes |',
-      '| :---: | :--- | :--- | :---: | :---: | :---: | :---: | :--- | :--- |',
-    );
+    lines.push(...tpl.secOperations);
     for (const op of sheet.operations) {
       lines.push(
         `| ${String(op.stepNumber)} | ${op.operationName} | ${op.toolNumber !== undefined ? `${op.toolNumber} ` : ''}${op.toolDescription} | ${op.toolDiameterMm !== undefined ? fmtMm(op.toolDiameterMm, 2) : '—'} | ${op.spindleRpm !== undefined ? String(op.spindleRpm) : '—'} | ${op.feedRateMmPerMin !== undefined ? fmtMm(op.feedRateMmPerMin, 1) : '—'} | ${op.coolant ?? '—'} | ${op.xcafTargetName !== undefined ? `\`${op.xcafTargetName}\`` : '—'} | ${op.notes ?? '—'} |`,
@@ -891,7 +860,7 @@ export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string
     const dro = sheet.manualDroSection;
     const [dx, dy, dz] = dro.datumOriginMm;
     lines.push(
-      '## Manual Knee-Mill DRO Hole-Coordinate Table',
+      tpl.secDro[0],
       '',
       `- **Machine Class:** ${dro.machineClass}`,
       `- **Ordering Mode:** \`${dro.groupingMode}\``,
@@ -899,8 +868,8 @@ export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string
       `- **Backlash Approach Rule:** ${dro.backlashApproachRule}`,
       `- **Estimated XY Table Travel:** ${fmtMm(dro.totalTableTravelMm, 2)} mm`,
       '',
-      '| Seq | Hole ID | X (mm) | Y (mm) | X (in) | Y (in) | ΔX (mm) | ΔY (mm) | Ø (mm) | Depth (mm) | Type | Callout | XCAF Face |',
-      '| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- | :--- |',
+      tpl.secDro[2],
+      tpl.secDro[3],
     );
     for (const h of dro.holes) {
       lines.push(
@@ -910,12 +879,7 @@ export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string
     lines.push('');
 
     if (dro.toolPasses.length > 0 && dro.groupingMode === 'tool-grouped') {
-      lines.push(
-        '### R8 Collet Tool-Grouped Pass Schedule',
-        '',
-        '| Pass | Stage | Operation | Holes | Travel (mm) |',
-        '| :---: | :--- | :--- | :--- | :---: |',
-      );
+      lines.push(...tpl.secDroPasses);
       for (const p of dro.toolPasses) {
         lines.push(`| ${String(p.passNumber)} | \`${p.stage}\` | ${p.passLabel} | ${p.holeIds.join(', ')} | ${fmtMm(p.totalPassTravelMm, 2)} |`);
       }
@@ -923,12 +887,7 @@ export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string
     }
 
     if (dro.boltCircles.length > 0) {
-      lines.push(
-        '### DRO Bolt-Circle (BCD / PCD) Summary',
-        '',
-        '| ID | Center (mm) | BCD Ø (mm) | Hole Ø (mm) | Count | Start/Step (°) | Holes |',
-        '| :--- | :---: | :---: | :---: | :---: | :---: | :--- |',
-      );
+      lines.push(...tpl.secDroBcd);
       for (const bc of dro.boltCircles) {
         lines.push(
           `| ${bc.id} | (${fmtMm(bc.centerXMm, 3)}, ${fmtMm(bc.centerYMm, 3)}) | ${fmtMm(bc.boltCircleDiameterMm, 3)} | ${fmtMm(bc.holeDiameterMm, 3)} | ${String(bc.holeCount)} | ${fmtMm(bc.startAngleDeg, 2)} / ${bc.stepAngleDeg !== null ? fmtMm(bc.stepAngleDeg, 2) : '—'} | ${bc.holeIds.join(', ')} |`,
@@ -941,13 +900,13 @@ export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string
   if (sheet.castingFlaskAdvisory !== null) {
     const adv = sheet.castingFlaskAdvisory;
     lines.push(
-      '## Investment Casting Perforated Flask Advisory (`reference-default`)',
+      tpl.secFlask[0],
       '',
       `- **Pattern Envelope:** Ø${fmtMm(adv.patternBoundingDiameterMm, 2)} × ${fmtMm(adv.patternHeightMm, 2)} mm`,
       `- **Recommended Flask:** ${adv.recommendedFlaskLabel ?? 'NONE'}`,
       '',
-      '| Flask | Fits | Radial Clr (mm) | Height Clr (mm) |',
-      '| :--- | :---: | :---: | :---: |',
+      tpl.secFlask[2],
+      tpl.secFlask[3],
     );
     for (const f of adv.flasks) {
       lines.push(`| ${f.label} | ${f.fits ? 'PASS' : 'NO'} | ${fmtMm(f.radialClearanceMm, 2)} | ${fmtMm(f.heightClearanceMm, 2)} |`);
@@ -956,13 +915,13 @@ export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string
   }
 
   if (sheet.warnings.length > 0) {
-    lines.push('## Envelope & Setup Warnings', '');
+    lines.push(tpl.secWarnings, '');
     for (const w of sheet.warnings) lines.push(`- **WARNING:** ${w}`);
     lines.push('');
   }
 
   if (sheet.notes.length > 0) {
-    lines.push('## Shop Notes', '');
+    lines.push(tpl.secNotes, '');
     for (const note of sheet.notes) lines.push(`- ${note}`);
     lines.push('');
   }
