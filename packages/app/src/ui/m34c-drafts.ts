@@ -35,7 +35,9 @@ import { listActiveSolidFeatures } from './m3-dressing-drafts.js';
 import type { PlaneRefChoice } from './m3-construct-drafts.js';
 import {
   parseDisplayLengthMm as parseDisplayLengthToMm,
+  parseDisplayVec3Mm,
   parseFiniteNumber,
+  parseVec3Numbers,
 } from './panel-helpers.js';
 import type { DraftValidationResult, EvaluatedSketchFeature } from './state.js';
 
@@ -211,18 +213,8 @@ function resolveAxisPresetVector(
       return { ok: true, vec: [-1, 0, 0] };
     case '+X':
       return { ok: true, vec: [1, 0, 0] };
-    case 'custom': {
-      const rx = parseFiniteNumber(xStr, `${label} X`);
-      if (!rx.ok) return rx;
-      const ry = parseFiniteNumber(yStr, `${label} Y`);
-      if (!ry.ok) return ry;
-      const rz = parseFiniteNumber(zStr, `${label} Z`);
-      if (!rz.ok) return rz;
-      if (Math.hypot(rx.value, ry.value, rz.value) <= 1e-9) {
-        return { ok: false, error: `${label} vector must be non-zero.` };
-      }
-      return { ok: true, vec: [rx.value, ry.value, rz.value] };
-    }
+    case 'custom':
+      return parseVec3Numbers(xStr, yStr, zStr, label, { requireNonZero: true });
   }
 }
 
@@ -655,12 +647,8 @@ export function validateM34cDraft(
 
   switch (draft.kind) {
     case 'hole': {
-      const ox = parseDisplayLengthToMm(draft.originX, unit, 'Origin X', false);
-      if (!ox.ok) return ox;
-      const oy = parseDisplayLengthToMm(draft.originY, unit, 'Origin Y', false);
-      if (!oy.ok) return oy;
-      const oz = parseDisplayLengthToMm(draft.originZ, unit, 'Origin Z', false);
-      if (!oz.ok) return oz;
+      const origRes = parseDisplayVec3Mm(draft.originX, draft.originY, draft.originZ, unit, 'Origin');
+      if (!origRes.ok) return origRes;
 
       const axisRes = resolveAxisPresetVector(
         draft.axisPreset,
@@ -728,7 +716,7 @@ export function validateM34cDraft(
         targetFeatureId: draft.targetFeatureId,
         placement: {
           kind: 'explicit3D',
-          origin: [ox.mm, oy.mm, oz.mm],
+          origin: origRes.vec,
           axis: axisRes.vec,
         },
         holeKind: draft.holeKind,
@@ -836,26 +824,23 @@ export function validateM34cDraft(
     case 'splitBody': {
       let tool: SplitBodyDocToolSpec;
       if (draft.planeChoice === 'explicit') {
-        const ox = parseDisplayLengthToMm(draft.explicitOriginX, unit, 'Split origin X', false);
-        if (!ox.ok) return ox;
-        const oy = parseDisplayLengthToMm(draft.explicitOriginY, unit, 'Split origin Y', false);
-        if (!oy.ok) return oy;
-        const oz = parseDisplayLengthToMm(draft.explicitOriginZ, unit, 'Split origin Z', false);
-        if (!oz.ok) return oz;
-        const nx = parseFiniteNumber(draft.explicitNormalX, 'Split normal X');
-        if (!nx.ok) return nx;
-        const ny = parseFiniteNumber(draft.explicitNormalY, 'Split normal Y');
-        if (!ny.ok) return ny;
-        const nz = parseFiniteNumber(draft.explicitNormalZ, 'Split normal Z');
-        if (!nz.ok) return nz;
-        if (Math.hypot(nx.value, ny.value, nz.value) <= 1e-9) {
-          return { ok: false, error: 'Split plane normal must be non-zero.' };
-        }
-        tool = {
-          kind: 'plane',
-          origin: [ox.mm, oy.mm, oz.mm],
-          normal: [nx.value, ny.value, nz.value],
-        };
+        const origRes = parseDisplayVec3Mm(
+          draft.explicitOriginX,
+          draft.explicitOriginY,
+          draft.explicitOriginZ,
+          unit,
+          'Split origin',
+        );
+        if (!origRes.ok) return origRes;
+        const normRes = parseVec3Numbers(
+          draft.explicitNormalX,
+          draft.explicitNormalY,
+          draft.explicitNormalZ,
+          'Split normal',
+          { requireNonZero: true, zeroError: 'Split plane normal must be non-zero.' },
+        );
+        if (!normRes.ok) return normRes;
+        tool = { kind: 'plane', origin: origRes.vec, normal: normRes.vec };
       } else {
         tool = {
           kind: 'planeRef',
@@ -885,13 +870,9 @@ export function validateM34cDraft(
       if (draft.anchorMode === 'origin') {
         anchor = 'origin';
       } else if (draft.anchorMode === 'custom') {
-        const ax = parseDisplayLengthToMm(draft.anchorX, unit, 'Anchor X', false);
-        if (!ax.ok) return ax;
-        const ay = parseDisplayLengthToMm(draft.anchorY, unit, 'Anchor Y', false);
-        if (!ay.ok) return ay;
-        const az = parseDisplayLengthToMm(draft.anchorZ, unit, 'Anchor Z', false);
-        if (!az.ok) return az;
-        anchor = [ax.mm, ay.mm, az.mm];
+        const aRes = parseDisplayVec3Mm(draft.anchorX, draft.anchorY, draft.anchorZ, unit, 'Anchor');
+        if (!aRes.ok) return aRes;
+        anchor = aRes.vec;
       }
       const params: ScaleBodyFeatureParams = {
         targetFeatureId: draft.targetFeatureId,
@@ -907,36 +888,24 @@ export function validateM34cDraft(
     }
 
     case 'moveCopyBody': {
-      const dx = parseDisplayLengthToMm(draft.dx, unit, 'Translate X', false);
-      if (!dx.ok) return dx;
-      const dy = parseDisplayLengthToMm(draft.dy, unit, 'Translate Y', false);
-      if (!dy.ok) return dy;
-      const dz = parseDisplayLengthToMm(draft.dz, unit, 'Translate Z', false);
-      if (!dz.ok) return dz;
-      const rx = parseFiniteNumber(draft.rxDeg, 'Rotate X');
-      if (!rx.ok) return rx;
-      const ry = parseFiniteNumber(draft.ryDeg, 'Rotate Y');
-      if (!ry.ok) return ry;
-      const rz = parseFiniteNumber(draft.rzDeg, 'Rotate Z');
-      if (!rz.ok) return rz;
+      const trRes = parseDisplayVec3Mm(draft.dx, draft.dy, draft.dz, unit, 'Translate');
+      if (!trRes.ok) return trRes;
+      const rotRes = parseVec3Numbers(draft.rxDeg, draft.ryDeg, draft.rzDeg, 'Rotate');
+      if (!rotRes.ok) return rotRes;
+      const [rx, ry, rz] = rotRes.vec;
 
-      const hasRotation =
-        Math.abs(rx.value) > 1e-9 || Math.abs(ry.value) > 1e-9 || Math.abs(rz.value) > 1e-9;
+      const hasRotation = Math.abs(rx) > 1e-9 || Math.abs(ry) > 1e-9 || Math.abs(rz) > 1e-9;
       const params: MoveCopyBodyFeatureParams = {
         targetFeatureId: draft.targetFeatureId,
         transform: hasRotation
           ? {
               kind: 'euler',
-              translationMm: [dx.mm, dy.mm, dz.mm],
-              rotationRad: [
-                (rx.value * Math.PI) / 180,
-                (ry.value * Math.PI) / 180,
-                (rz.value * Math.PI) / 180,
-              ],
+              translationMm: trRes.vec,
+              rotationRad: [(rx * Math.PI) / 180, (ry * Math.PI) / 180, (rz * Math.PI) / 180],
             }
           : {
               kind: 'translation',
-              offsetMm: [dx.mm, dy.mm, dz.mm],
+              offsetMm: trRes.vec,
             },
         copy: draft.copy,
       };

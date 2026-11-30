@@ -24,6 +24,10 @@ import {
   createStatusBanner,
   createTabStrip,
   formatByteCount,
+  createCatalogSelectField,
+  createStudioRow,
+  createMachFieldLabel,
+  createMachCheckLabel,
 } from './panel-helpers.js';
 import type {
   Hg2HandoffExportPayload,
@@ -292,19 +296,11 @@ export class HorologyPanel {
     };
 
     // ===== TAB 1: GEARS & BLANKS =====
-    this.#partKindSelect = createSelectField<HorologyPartKind>({
+    this.#partKindSelect = createCatalogSelectField<HorologyPartKind>({
       testId: 'horo-part-kind',
       ariaLabel: 'Horology Part Generator',
-      items: [
-        { value: 'watch-wheel', label: 'Watch Wheel' },
-        { value: 'watch-pinion', label: 'Watch Pinion' },
-        { value: 'involute-spur', label: 'Involute Spur Gear' },
-        { value: 'involute-helical', label: 'Involute Helical Gear' },
-        { value: 'involute-internal', label: 'Involute Internal Ring' },
-        { value: 'mainspring-barrel', label: 'Mainspring Barrel' },
-        { value: 'stepped-arbor', label: 'Stepped Arbor' },
-        { value: 'mainplate-blank', label: 'Mainplate Blank' },
-      ],
+      catalogKey: 'horo-part-kind',
+      defaultValue: 'watch-wheel',
       onChange: (kind) => {
         const d = getHorologyPartDefaults(kind);
         this.#moduleMm = d.moduleMm;
@@ -318,13 +314,11 @@ export class HorologyPanel {
         this.#classicalBadgeEl.hidden = !isWatchGear;
       },
     });
-    this.#toothModeSelect = createSelectField<WatchToothProfileMode>({
+    this.#toothModeSelect = createCatalogSelectField<WatchToothProfileMode>({
       testId: 'horo-tooth-mode',
       ariaLabel: 'Watch Tooth Mode',
-      items: [
-        { value: 'epicycloid', label: 'Epicycloid (BSpline)' },
-        { value: 'ogival', label: 'Ogival (Arc)' },
-      ],
+      catalogKey: 'horo-tooth-mode',
+      defaultValue: 'epicycloid',
     });
     this.#moduleInput = createNumberField({
       testId: 'horo-module',
@@ -361,8 +355,8 @@ export class HorologyPanel {
       this.#thicknessMm = mm;
     });
 
-    this.#moduleLbl = createEl('label', { className: 'mach-field-lbl', text: 'Mod (mm)' }, this.#moduleInput);
-    this.#thicknessLbl = createEl('label', { className: 'mach-field-lbl', text: 'Thick (mm)' }, this.#thicknessInput);
+    this.#moduleLbl = createMachFieldLabel('Mod (mm)', this.#moduleInput);
+    this.#thicknessLbl = createMachFieldLabel('Thick (mm)', this.#thicknessInput);
 
     this.#spokesCheckbox = createEl('input', {
       testId: 'horo-spokes-checkbox',
@@ -416,20 +410,20 @@ export class HorologyPanel {
       { className: 'mach-pane', testId: 'horo-gears-pane' },
       createPanelSection(
         'HOROLOGY GEAR & BLANK GENERATOR',
-        createEl('div', { className: 'studio-row' }, this.#partKindSelect, this.#toothModeSelect),
+        createStudioRow( this.#partKindSelect, this.#toothModeSelect),
         this.#classicalBadgeEl,
         createEl(
           'div',
           { className: 'mach-param-grid' },
           this.#moduleLbl,
-          createEl('label', { className: 'mach-field-lbl', text: 'Teeth Z' }, this.#teethInput),
-          createEl('label', { className: 'mach-field-lbl', text: 'Mate Z' }, this.#matingTeethInput),
+          createMachFieldLabel('Teeth Z', this.#teethInput),
+          createMachFieldLabel('Mate Z', this.#matingTeethInput),
           this.#thicknessLbl,
         ),
         createEl(
           'div',
           { className: 'studio-row' },
-          createEl('label', { className: 'mach-check-label' }, this.#spokesCheckbox, '5 Crossing Spokes'),
+          createMachCheckLabel( this.#spokesCheckbox, '5 Crossing Spokes'),
           this.#buildPartBtn,
           this.#clearPreviewBtn,
         ),
@@ -438,7 +432,7 @@ export class HorologyPanel {
       createPanelSection(
         'H-06 VDA 4955 & AP242 STEP EXPORT',
         this.#vdaReadoutEl,
-        createEl('div', { className: 'studio-row' }, this.#exportStepBtn),
+        createStudioRow( this.#exportStepBtn),
         this.#stepExportStatusEl,
       ),
     );
@@ -495,20 +489,17 @@ export class HorologyPanel {
       this.#isoNominalMm = mm;
     });
 
-    this.#jewelOdLbl = createEl('label', { className: 'mach-field-lbl', text: 'Jewel OD' }, this.#jewelOdInput);
-    this.#jewelBoreLbl = createEl('label', { className: 'mach-field-lbl', text: 'Bore (mm)' }, this.#jewelBoreInput);
-    this.#jewelPivotLbl = createEl('label', { className: 'mach-field-lbl', text: 'Pivot (mm)' }, this.#jewelPivotInput);
-    this.#jewelInterfLbl = createEl('label', { className: 'mach-field-lbl', text: 'Interf.' }, this.#jewelInterfInput);
+    this.#jewelOdLbl = createMachFieldLabel('Jewel OD', this.#jewelOdInput);
+    this.#jewelBoreLbl = createMachFieldLabel('Bore (mm)', this.#jewelBoreInput);
+    this.#jewelPivotLbl = createMachFieldLabel('Pivot (mm)', this.#jewelPivotInput);
+    this.#jewelInterfLbl = createMachFieldLabel('Interf.', this.#jewelInterfInput);
     this.#isoNominalLbl = createEl('span', { className: 'studio-hint-text', text: 'ISO Ø' });
 
-    this.#isoFitSelect = createSelectField<string>({
+    this.#isoFitSelect = createCatalogSelectField<string>({
       testId: 'horo-iso-fit',
       ariaLabel: 'ISO 286 Hole/Shaft Fit',
-      items: [
-        { value: 'H7/g6', label: 'H7/g6 (Sliding)' },
-        { value: 'H7/f7', label: 'H7/f7 (Running)' },
-        { value: 'H7/p6', label: 'H7/p6 (Press)' },
-      ],
+      catalogKey: 'horo-iso-fit',
+      defaultValue: 'H7/g6',
     });
     this.#housingZoneSelect = createSelectField<BearingHousingHoleZone>({
       testId: 'horo-bearing-zone',
@@ -598,9 +589,9 @@ export class HorologyPanel {
           this.#jewelPivotLbl,
           this.#jewelInterfLbl,
         ),
-        createEl('div', { className: 'studio-row' }, this.#isoNominalLbl, this.#isoNominalInput, this.#isoFitSelect, this.#housingZoneSelect),
-        createEl('div', { className: 'studio-row' }, this.#screwSelect, createEl('label', { className: 'mach-check-label' }, this.#pinFaultCheckbox, 'Symmetric Pin Fault')),
-        createEl('div', { className: 'studio-row' }, this.#evalFitsBtn, this.#previewJewelBtn, this.#previewScrewBtn),
+        createStudioRow( this.#isoNominalLbl, this.#isoNominalInput, this.#isoFitSelect, this.#housingZoneSelect),
+        createStudioRow( this.#screwSelect, createMachCheckLabel( this.#pinFaultCheckbox, 'Symmetric Pin Fault')),
+        createStudioRow( this.#evalFitsBtn, this.#previewJewelBtn, this.#previewScrewBtn),
       ),
       createPanelSection(
         'H-04 / H-05 FIT & STEADY-PIN DIAGNOSTICS',
@@ -667,15 +658,15 @@ export class HorologyPanel {
       createPanelSection(
         'HG-2 WATCH GEAR PAIR MICRO-ASSEMBLY',
         createEl('div', { className: 'studio-badge-warn', text: CLASSICAL_REFERENCE_BADGE_TEXT, testId: 'horo-hg2-ref-badge' }),
-        createEl('div', { className: 'studio-row' }, this.#hg2BuildBtn, this.#hg2ClearBtn),
+        createStudioRow( this.#hg2BuildBtn, this.#hg2ClearBtn),
         this.#hg2StatusEl,
         this.#hg2VdaStatusEl,
-        createEl('div', { className: 'studio-row' }, this.#hg2MeshBtn),
+        createStudioRow( this.#hg2MeshBtn),
         this.#hg2MeshStatusEl,
       ),
       createPanelSection(
         'AP242 XCAF STEP & H-07 TURNING HANDOFF',
-        createEl('div', { className: 'studio-row' }, this.#hg2ExportBtn),
+        createStudioRow( this.#hg2ExportBtn),
         this.#hg2H07BadgeEl,
         this.#hg2HandoffStatusEl,
         this.#hg2SheetPreviewEl,

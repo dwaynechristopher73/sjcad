@@ -1,14 +1,14 @@
 import { formatLength, fromCanonicalMm } from '@sjcad/kernel/precision';
 import {
   discretizeSketchSpline2D,
-  evaluateResolvedSpline2D,
-  evaluateSketchSpline2D,
+  evaluateResolvedSplinePoint2D,
+  evaluateSketchSplinePoint2D,
   getSplinePointIds,
   resolveSplineBasisFromCoords,
   type M4SketchConstraint,
   type M4SketchEntity,
   type SketchSplineEntity,
-} from '@sjcad/kernel/sketch-spline';
+} from '@sjcad/kernel/sketch-spline-eval';
 import type {
   DisplayUnit,
   SketchConstraintId,
@@ -1374,8 +1374,8 @@ export class SketchOverlayLayer {
       }
       if (e.kind === 'spline') {
         try {
-          const ev = evaluateSketchSpline2D(e, pointsById, 0.5);
-          return { u: ev.point[0], v: ev.point[1] };
+          const pt = evaluateSketchSplinePoint2D(e, pointsById, 0.5);
+          return { u: pt[0], v: pt[1] };
         } catch {
           const s = getPt(e.startPointId);
           return s !== null ? { u: s.x, v: s.y } : null;
@@ -2021,8 +2021,8 @@ export class SketchOverlayLayer {
             const dParts: string[] = [];
             for (let i = 0; i <= steps; i++) {
               const t = tMin + ((tMax - tMin) * i) / steps;
-              const ev = evaluateResolvedSpline2D(basis, t);
-              const sp = this.#viewport.projectSketchToScreen(ev.point[0], ev.point[1]);
+              const pt = evaluateResolvedSplinePoint2D(basis, t);
+              const sp = this.#viewport.projectSketchToScreen(pt[0], pt[1]);
               if (sp !== null) {
                 dParts.push(`${dParts.length === 0 ? 'M' : 'L'} ${sp.x.toFixed(2)} ${sp.y.toFixed(2)}`);
               }

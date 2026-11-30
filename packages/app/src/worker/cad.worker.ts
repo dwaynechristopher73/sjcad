@@ -259,12 +259,8 @@ import type {
   UnrollSquishResultPayload,
   UnrollSurfacePreset,
   WorkerEvaluatedParameterRow,
-  WorkerMigrationErrorDetails,
-  WorkerParameterErrorDetails,
   WorkerRequest,
   WorkerResponse,
-  WorkerTimelineReorderErrorDetails,
-  WorkerTopologyErrorDetails,
 } from './protocol.js';
 
 interface WorkerMessageScope {
@@ -516,6 +512,100 @@ function packTessellatedMeshPayload(mesh: TessellatedMesh): {
     triangleCount: mesh.triangleCount,
     transferables: [positions.buffer, normals.buffer, indices.buffer],
   };
+}
+
+function validateFiniteSpec(
+  value: number,
+  msg: string,
+  min = Number.NEGATIVE_INFINITY,
+  max = Number.POSITIVE_INFINITY,
+  strictMin = false,
+  strictMax = false,
+): void {
+  if (
+    !Number.isFinite(value) ||
+    (strictMin ? value <= min : value < min) ||
+    (strictMax ? value >= max : value > max)
+  ) {
+    throw new RangeError(msg);
+  }
+}
+
+function slugifyName(name: string, fallback: string, lower = false): string {
+  const s = name.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return (lower ? s.toLowerCase() : s) || fallback;
+}
+
+function polyBounds2D(pts: readonly Point2D[]): { minX: number; maxX: number; minY: number; maxY: number } {
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+function exportLightburnSvg(doc: Export2DDocument, marginMm: number, strokeWidthMm: number) {
+  return exportToSvg(doc, {
+    palette: 'lightburn-default',
+    marginMm,
+    strokeWidthMm,
+    includeConstruction: true,
+  });
+}
+
+function exportAc1015Dxf(doc: Export2DDocument) {
+  return exportToDxf(doc, { version: 'AC1015', splineMode: 'native', outputUnits: 'mm' });
+}
+
+function packMultiSolidPrototype(
+  partId: string,
+  mesh: TessellatedMesh,
+  defaultColorHex: string,
+  instances: InstancedPreviewPrototypePayload['instances'],
+  transferables: Transferable[],
+): InstancedPreviewPrototypePayload {
+  const packed = packTessellatedMeshPayload(mesh);
+  transferables.push(...packed.transferables);
+  return {
+    partId,
+    mesh: {
+      positions: packed.positions,
+      normals: packed.normals,
+      indices: packed.indices,
+      vertexCount: packed.vertexCount,
+      triangleCount: packed.triangleCount,
+    },
+    defaultColorHex,
+    instances,
+  };
+}
+
+function packVec3Array(pts: readonly Vec3[]): Float32Array {
+  const out = new Float32Array(pts.length * 3);
+  for (let i = 0; i < pts.length; i += 1) {
+    const p = pts[i]!;
+    out[i * 3] = p[0];
+    out[i * 3 + 1] = p[1];
+    out[i * 3 + 2] = p[2];
+  }
+  return out;
+}
+
+function fillRgbArray(count: number, rgbAt: (i: number) => readonly [number, number, number]): Float32Array {
+  const out = new Float32Array(count * 3);
+  for (let i = 0; i < count; i += 1) {
+    const [r, g, b] = rgbAt(i);
+    out[i * 3] = r;
+    out[i * 3 + 1] = g;
+    out[i * 3 + 2] = b;
+  }
+  return out;
 }
 
 function postWorkerResponse(response: WorkerResponse, transferables?: Transferable[]): void {
@@ -990,25 +1080,14 @@ function handleRunUnrollSquish(
   cachedActive2DDocument = exportDoc;
   cachedActive2DSourceLabel = `Unroll: ${params.surfacePreset} (${params.elasticityPreset})`;
 
-  const svgExport = exportToSvg(exportDoc, {
-    palette: 'lightburn-default',
-    marginMm: 4,
-    strokeWidthMm: 0.6,
-    includeConstruction: true,
-  });
+  const svgExport = exportLightburnSvg(exportDoc, 4, 0.6);
 
   const vertices3D = new Float32Array(unroll.correspondence.vertices3D);
   const triangles = new Uint32Array(unroll.correspondence.triangles);
   const perTriangleArealStrain = new Float32Array(unroll.strain.perTriangleArealStrain);
   const perTriangleMaxStretch = new Float32Array(unroll.strain.perTriangleMaxStretch);
   const perTriangleMinStretch = new Float32Array(unroll.strain.perTriangleMinStretch);
-  const squishBackCurve3D = new Float32Array(squishBackRes.points3D.length * 3);
-  for (let i = 0; i < squishBackRes.points3D.length; i += 1) {
-    const pt = squishBackRes.points3D[i]!;
-    squishBackCurve3D[i * 3] = pt[0];
-    squishBackCurve3D[i * 3 + 1] = pt[1];
-    squishBackCurve3D[i * 3 + 2] = pt[2];
-  }
+  const squishBackCurve3D = packVec3Array(squishBackRes.points3D);
 
   const durationMs = performance.now() - startMs;
   const payload: UnrollSquishResultPayload = {
@@ -1071,14 +1150,7 @@ function offsetPatternsForPreview(patterns: readonly LeatherPattern2D[]): readon
   const shifted: LeatherPattern2D[] = [];
   let cursorY = 0;
   for (const p of patterns) {
-    let minX = Number.POSITIVE_INFINITY;
-    let minY = Number.POSITIVE_INFINITY;
-    let maxY = Number.NEGATIVE_INFINITY;
-    for (const [x, y] of p.cutContour) {
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
+    const { minX, minY, maxY } = polyBounds2D(p.cutContour);
     const dx = -minX;
     const dy = cursorY - minY;
     const shiftPt = (pt: Point2D): Point2D => [pt[0] + dx, pt[1] + dy];
@@ -1238,12 +1310,7 @@ function handleBuildLeatherPattern(params: LeatherPatternRequestParams): Leather
   const boundsHeightMm = Math.max(0, exportDoc.bounds.max[1] - exportDoc.bounds.min[1]);
   const strokeWidthMm = Math.max(0.4, Math.min(2.2, Math.max(boundsWidthMm, boundsHeightMm) * 0.0022));
 
-  const svgExport = exportToSvg(exportDoc, {
-    palette: 'lightburn-default',
-    marginMm: 6,
-    strokeWidthMm,
-    includeConstruction: true,
-  });
+  const svgExport = exportLightburnSvg(exportDoc, 6, strokeWidthMm);
 
   return {
     kind: params.kind,
@@ -1265,16 +1332,7 @@ function buildNestingPreviewSvg(
   sheet: NestingSheetSpec,
   nesting: NestingResult,
 ): string {
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  for (const [x, y] of sheet.boundaryPolygon) {
-    if (x < minX) minX = x;
-    if (y < minY) minY = y;
-    if (x > maxX) maxX = x;
-    if (y > maxY) maxY = y;
-  }
+  const { minX, maxX, minY, maxY } = polyBounds2D(sheet.boundaryPolygon);
   const pad = 16;
   const vbX = minX - pad;
   const vbY = minY - pad;
@@ -1330,18 +1388,9 @@ function handleRunLeatherNesting(params: LeatherNestingRequestParams): LeatherNe
   let sheetW = Math.max(250, params.sheetWidthMm);
   let sheetH = Math.max(200, params.sheetHeightMm);
   for (const p of cachedStudioPatterns) {
-    let minX = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let minY = Number.POSITIVE_INFINITY;
-    let maxY = Number.NEGATIVE_INFINITY;
-    for (const [x, y] of p.cutContour) {
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
-    const w = maxX - minX;
-    const h = maxY - minY;
+    const b = polyBounds2D(p.cutContour);
+    const w = b.maxX - b.minX;
+    const h = b.maxY - b.minY;
     if (w + 60 > sheetW) sheetW = Math.ceil((w + 80) / 50) * 50;
     if (h + 60 > sheetH) sheetH = Math.ceil((h + 80) / 50) * 50;
   }
@@ -1485,17 +1534,19 @@ function getOrCreateActive2DDocument(): { readonly doc: Export2DDocument; readon
 
 function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DResultPayload {
   const { doc, label } = getOrCreateActive2DDocument();
-  const baseName = doc.name.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'sjcad-pattern';
+  const baseName = slugifyName(doc.name, 'sjcad-pattern');
+  const formatDiags = (ds: readonly { readonly code: string; readonly message: string }[]): string[] =>
+    ds.map((d) => `${d.code}: ${d.message}`);
+  const resolveKerfOpt = () => {
+    const kerfWidthMm = DEFAULT_KERF_PRESETS.find((k) => k.id === params.kerfPresetId)?.kerfWidthMm ?? 0;
+    return kerfWidthMm > 0 ? { kerf: { kerfWidthMm, joinMode: 'round' as const } } : {};
+  };
 
   switch (params.format) {
     case 'svg': {
-      const kerfPreset = DEFAULT_KERF_PRESETS.find((k) => k.id === params.kerfPresetId);
-      const kerfWidthMm = kerfPreset?.kerfWidthMm ?? 0;
       const svgRes = exportToSvg(doc, {
         palette: params.svgPalette ?? 'lightburn-default',
-        ...(kerfWidthMm > 0
-          ? { kerf: { kerfWidthMm, joinMode: 'round' as const } }
-          : {}),
+        ...resolveKerfOpt(),
       });
       return {
         format: 'svg',
@@ -1505,21 +1556,13 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
         bytes: svgRes.content.length,
         sourceLabel: label,
         contourCount: svgRes.stats.contourCount,
-        warnings: svgRes.diagnostics.map((d) => `${d.code}: ${d.message}`),
+        warnings: formatDiags(svgRes.diagnostics),
       };
     }
 
     case 'dxf': {
       const version = params.dxfVersion ?? 'AC1015';
-      const kerfPreset = DEFAULT_KERF_PRESETS.find((k) => k.id === params.kerfPresetId);
-      const kerfWidthMm = kerfPreset?.kerfWidthMm ?? 0;
-      const dxfRes = exportToDxf(doc, {
-        version,
-        ...(kerfWidthMm > 0
-          ? { kerf: { kerfWidthMm, joinMode: 'round' as const } }
-          : {}),
-      });
-      const audit = auditDxf(dxfRes.content);
+      const dxfRes = exportToDxf(doc, { version, ...resolveKerfOpt() });
       return {
         format: 'dxf',
         filename: `${baseName}-${version.toLowerCase()}.dxf`,
@@ -1528,13 +1571,12 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
         bytes: dxfRes.content.length,
         sourceLabel: label,
         contourCount: dxfRes.stats.contourCount,
-        dxfAudit: audit,
-        warnings: dxfRes.diagnostics.map((d) => `${d.code}: ${d.message}`),
+        dxfAudit: auditDxf(dxfRes.content),
+        warnings: formatDiags(dxfRes.diagnostics),
       };
     }
 
     case 'clicker-die': {
-      // Strictly Zero-Fabrication: only pass tonnageFactorTonsPerInch when caller explicitly supplied a positive number
       const hasFactor =
         params.tonnageFactorTonsPerInch !== undefined &&
         params.tonnageFactorTonsPerInch !== null &&
@@ -1555,24 +1597,20 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
         sourceLabel: label,
         contourCount: dieRes.report.closedContourCount,
         clickerDieReport: dieRes.report,
-        warnings: dieRes.diagnostics.map((d) => `${d.code}: ${d.message}`),
+        warnings: formatDiags(dieRes.diagnostics),
       };
     }
 
     case 'tiled-belt': {
       const tiledBelt = buildBeltTiledExport({
-        sizeSystem: cachedLastBeltSpec.sizeSystem,
-        sizeValue: cachedLastBeltSpec.sizeValue,
-        widthMm: cachedLastBeltSpec.widthMm,
-        stylePreset: cachedLastBeltSpec.stylePreset,
+        ...cachedLastBeltSpec,
         tipShape: 'english-point',
         holeShape: 'oval-teardrop',
       });
       const firstTile = tiledBelt.tiled.tiles[0];
-      const svgFirst =
-        firstTile !== undefined
-          ? exportToSvg(firstTile.tileDocument, { palette: params.svgPalette ?? 'lightburn-default' })
-          : exportToSvg(tiledBelt.document, { palette: params.svgPalette ?? 'lightburn-default' });
+      const svgFirst = exportToSvg(firstTile !== undefined ? firstTile.tileDocument : tiledBelt.document, {
+        palette: params.svgPalette ?? 'lightburn-default',
+      });
       const regMarks = tiledBelt.tiled.tiles.reduce(
         (acc, t) => acc + t.registrationPointsGlobalMm.length,
         0,
@@ -1591,7 +1629,7 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
           bedHeightMm: DEFAULT_LASER_BED_MM.heightMm,
           registrationMarkCount: regMarks,
         },
-        warnings: tiledBelt.tiled.diagnostics.map((d) => `${d.code}: ${d.message}`),
+        warnings: formatDiags(tiledBelt.tiled.diagnostics),
       };
     }
 
@@ -1615,7 +1653,6 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
         ...(knifeCompensation !== undefined ? { knifeCompensation } : {}),
       });
       const parsed = parseHpgl(hpglRes.content, { unitsPerMm: 40 });
-      const warningCodes = Array.from(new Set(hpglRes.diagnostics.map((d) => d.code)));
       return {
         format: 'hpgl',
         filename: `${baseName}-${knifeMode}.plt`,
@@ -1629,9 +1666,9 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
           penCount: parsed.penNumbersUsed.length,
           strokeCount: parsed.strokes.length,
           backPlotErrors: parsed.errors.length,
-          warningCodes,
+          warningCodes: Array.from(new Set(hpglRes.diagnostics.map((d) => d.code))),
         },
-        warnings: hpglRes.diagnostics.map((d) => `${d.code}: ${d.message}`),
+        warnings: formatDiags(hpglRes.diagnostics),
       };
     }
   }
@@ -1834,346 +1871,242 @@ function handleRunSurfaceAnalysis(
     nurbsSpec?: NurbsSurfaceSpec,
   ): { readonly payload: SurfaceAnalysisResultPayload; readonly transferables: Transferable[] } =>
     withTempShapes(k, (track) => {
-    const mesh = k.tessellateWithFaces(shapeId, {
-      linearDeflection: 0.15,
-      angularDeflection: 0.2,
-    });
-    const { positions, normals, indices } = packTessellatedMeshPayload(mesh);
+      const mesh = k.tessellateWithFaces(shapeId, { linearDeflection: 0.15, angularDeflection: 0.2 });
+      const { positions, normals, indices } = packTessellatedMeshPayload(mesh);
+      const meshReply = (
+        mode: SurfaceAnalysisResultPayload['mode'],
+        sampleCount: number,
+        summary: string,
+        colors: Float32Array,
+        extra: Partial<SurfaceAnalysisResultPayload> = {},
+        extraBuffers: Transferable[] = [],
+      ) => ({
+        payload: {
+          mode,
+          sourceLabel,
+          sampleCount,
+          summary,
+          positions,
+          normals,
+          indices,
+          colors,
+          boundingBox: bbox,
+          ...extra,
+        },
+        transferables: [positions.buffer, normals.buffer, indices.buffer, colors.buffer, ...extraBuffers],
+      });
 
-    switch (params.mode) {
-      case 'zebra': {
-        const stripeCount = Math.max(2, params.stripeCount ?? 12);
-        const stripeAxis: Vec3 = params.stripeAxis ?? [0, 1, 0];
-        const zebra = computeZebraAnalysisOnMesh(mesh, {
-          viewDirection: [0.577, -0.577, 0.577],
-          stripeAxis,
-          stripeCount,
-        });
-        const colors = new Float32Array(mesh.vertexCount * 3);
-        for (let i = 0; i < mesh.vertexCount; i += 1) {
-          const [r, g, b] = zebraIntensityToRgb(zebra.stripeValues[i] ?? 0);
-          colors[i * 3] = r;
-          colors[i * 3 + 1] = g;
-          colors[i * 3 + 2] = b;
-        }
-        return {
-          payload: {
-            mode: 'zebra',
-            sourceLabel,
-            sampleCount: zebra.sampleCount,
-            summary: `Zebra (${sourceLabel}): ${String(stripeCount)} stripes across ${String(zebra.sampleCount)} vertices`,
-            positions,
-            normals,
-            indices,
+      switch (params.mode) {
+        case 'zebra': {
+          const stripeCount = Math.max(2, params.stripeCount ?? 12);
+          const zebra = computeZebraAnalysisOnMesh(mesh, {
+            viewDirection: [0.577, -0.577, 0.577],
+            stripeAxis: params.stripeAxis ?? [0, 1, 0],
+            stripeCount,
+          });
+          const colors = fillRgbArray(mesh.vertexCount, (i) => zebraIntensityToRgb(zebra.stripeValues[i] ?? 0));
+          return meshReply(
+            'zebra',
+            zebra.sampleCount,
+            `Zebra (${sourceLabel}): ${String(stripeCount)} stripes across ${String(zebra.sampleCount)} vertices`,
             colors,
-            boundingBox: bbox,
-          },
-          transferables: [positions.buffer, normals.buffer, indices.buffer, colors.buffer],
-        };
-      }
-
-      case 'curvature': {
-        const channel = params.curvatureChannel ?? 'gaussian';
-        const curv =
-          nurbsSpec !== undefined
-            ? computeNurbsCurvatureMap(nurbsSpec, { uSamples: 13, vSamples: 13 })
-            : computeCurvatureMap(k, shapeId, { faceIndex: 0, uSamples: 11, vSamples: 11 });
-        const pickScalar = (s: (typeof curv.samples)[number]): number =>
-          channel === 'gaussian'
-            ? s.gaussianCurvature
-            : channel === 'mean'
-              ? s.meanCurvature
-              : channel === 'kMin'
-                ? s.minCurvature
-                : s.maxCurvature;
-
-        let minVal = Number.POSITIVE_INFINITY;
-        let maxVal = Number.NEGATIVE_INFINITY;
-        for (const s of curv.samples) {
-          const v = pickScalar(s);
-          if (v < minVal) minVal = v;
-          if (v > maxVal) maxVal = v;
-        }
-        const maxAbs = Math.max(Math.abs(minVal), Math.abs(maxVal), 1e-4);
-
-        const samplePoints = new Float32Array(curv.samples.length * 3);
-        const samplePointColors = new Float32Array(curv.samples.length * 3);
-        for (let i = 0; i < curv.samples.length; i += 1) {
-          const s = curv.samples[i]!;
-          samplePoints[i * 3] = s.point[0];
-          samplePoints[i * 3 + 1] = s.point[1];
-          samplePoints[i * 3 + 2] = s.point[2];
-          const [r, g, b] = divergingScalarToRgb(pickScalar(s), maxAbs);
-          samplePointColors[i * 3] = r;
-          samplePointColors[i * 3 + 1] = g;
-          samplePointColors[i * 3 + 2] = b;
+          );
         }
 
-        // Nearest-sample vertex coloring on the tessellated mesh for continuous surface shading
-        const colors = new Float32Array(mesh.vertexCount * 3);
-        for (let vi = 0; vi < mesh.vertexCount; vi += 1) {
-          const px = positions[vi * 3]!;
-          const py = positions[vi * 3 + 1]!;
-          const pz = positions[vi * 3 + 2]!;
-          let bestIdx = 0;
-          let bestD2 = Number.POSITIVE_INFINITY;
-          for (let si = 0; si < curv.samples.length; si += 1) {
-            const sp = curv.samples[si]!.point;
-            const dx = px - sp[0];
-            const dy = py - sp[1];
-            const dz = pz - sp[2];
-            const d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 < bestD2) {
-              bestD2 = d2;
-              bestIdx = si;
-            }
+        case 'curvature': {
+          const channel = params.curvatureChannel ?? 'gaussian';
+          const curv =
+            nurbsSpec !== undefined
+              ? computeNurbsCurvatureMap(nurbsSpec, { uSamples: 13, vSamples: 13 })
+              : computeCurvatureMap(k, shapeId, { faceIndex: 0, uSamples: 11, vSamples: 11 });
+          const pickScalar = (s: (typeof curv.samples)[number]): number =>
+            channel === 'gaussian'
+              ? s.gaussianCurvature
+              : channel === 'mean'
+                ? s.meanCurvature
+                : channel === 'kMin'
+                  ? s.minCurvature
+                  : s.maxCurvature;
+
+          let minVal = Number.POSITIVE_INFINITY;
+          let maxVal = Number.NEGATIVE_INFINITY;
+          for (const s of curv.samples) {
+            const v = pickScalar(s);
+            if (v < minVal) minVal = v;
+            if (v > maxVal) maxVal = v;
           }
-          colors[vi * 3] = samplePointColors[bestIdx * 3]!;
-          colors[vi * 3 + 1] = samplePointColors[bestIdx * 3 + 1]!;
-          colors[vi * 3 + 2] = samplePointColors[bestIdx * 3 + 2]!;
-        }
-
-        return {
-          payload: {
-            mode: 'curvature',
-            sourceLabel,
-            sampleCount: curv.sampleCount,
-            summary: `Curvature ${channel} (${sourceLabel}): [${minVal.toFixed(5)}, ${maxVal.toFixed(5)}] (${String(curv.sampleCount)} pts)`,
-            positions,
-            normals,
-            indices,
-            colors,
-            samplePoints,
-            samplePointColors,
-            boundingBox: bbox,
-          },
-          transferables: [
-            positions.buffer,
-            normals.buffer,
-            indices.buffer,
-            colors.buffer,
-            samplePoints.buffer,
-            samplePointColors.buffer,
-          ],
-        };
-      }
-
-      case 'comb': {
-        const scale = Math.max(1, params.combScale ?? 24);
-        const edges = k.getEdgeDescriptors(shapeId);
-        if (edges.length === 0) {
-          throw new Error('Selected shape has no edges for 3D curvature comb analysis.');
-        }
-        // Pick the longest curved (or longest overall) boundary edge for crisp comb visualization
-        const bestEdge =
-          [...edges]
-            .filter((e) => !e.isSeam)
-            .sort((a, b) => {
-              const aCurve = a.curveKind !== 'line' ? 1 : 0;
-              const bCurve = b.curveKind !== 'line' ? 1 : 0;
-              if (aCurve !== bCurve) return bCurve - aCurve;
-              return b.length - a.length;
-            })[0] ?? edges[0]!;
-
-        const comb = computeEdgeCurvatureComb(k, shapeId, bestEdge.edgeIndex, {
-          sampleCount: 36,
-          scale,
-        });
-        const combQuillSegments = new Float32Array(comb.samples.length * 6);
-        const combEnvelopePoints = new Float32Array(comb.samples.length * 3);
-        for (let i = 0; i < comb.samples.length; i += 1) {
-          const s = comb.samples[i]!;
-          combQuillSegments[i * 6] = s.point[0];
-          combQuillSegments[i * 6 + 1] = s.point[1];
-          combQuillSegments[i * 6 + 2] = s.point[2];
-          combQuillSegments[i * 6 + 3] = s.combTip[0];
-          combQuillSegments[i * 6 + 4] = s.combTip[1];
-          combQuillSegments[i * 6 + 5] = s.combTip[2];
-          combEnvelopePoints[i * 3] = s.combTip[0];
-          combEnvelopePoints[i * 3 + 1] = s.combTip[1];
-          combEnvelopePoints[i * 3 + 2] = s.combTip[2];
-        }
-        return {
-          payload: {
-            mode: 'comb',
-            sourceLabel,
-            sampleCount: comb.sampleCount,
-            summary: `3D Comb (${sourceLabel}, edge #${String(bestEdge.edgeIndex)}): κ ∈ [${comb.minCurvature.toFixed(4)}, ${comb.maxCurvature.toFixed(4)}] mm⁻¹ (scale ${String(scale)})`,
-            combQuillSegments,
-            combEnvelopePoints,
-            boundingBox: bbox,
-          },
-          transferables: [combQuillSegments.buffer, combEnvelopePoints.buffer],
-        };
-      }
-
-      case 'draft': {
-        const pullDirection: Vec3 = params.pullDirection ?? [0, 0, 1];
-        const minDraftAngleDeg = Math.max(0, params.minDraftAngleDeg ?? 2);
-        const minDraftAngleRad = (minDraftAngleDeg * Math.PI) / 180;
-        const draft = computeDraftAngleMap(k, shapeId, {
-          pullDirection,
-          minDraftAngleRad,
-          samplesPerAxis: 4,
-        });
-
-        const faceClassByIndex = new Map(
-          draft.faceSummaries.map((f) => [f.faceIndex, f.classification]),
-        );
-
-        // Color every triangle/vertex directly by its B-Rep face draft classification (or normal fallback)
-        const colors = new Float32Array(mesh.vertexCount * 3);
-        const lenPull = Math.hypot(pullDirection[0], pullDirection[1], pullDirection[2]) || 1;
-        const px = pullDirection[0] / lenPull;
-        const py = pullDirection[1] / lenPull;
-        const pz = pullDirection[2] / lenPull;
-
-        if (mesh.faceGroups.length >= 3) {
-          for (let g = 0; g + 2 < mesh.faceGroups.length; g += 3) {
-            const triStart = mesh.faceGroups[g]!;
-            const triCount = mesh.faceGroups[g + 1]!;
-            const fIdx = mesh.faceGroups[g + 2]!;
-            const cls = faceClassByIndex.get(fIdx) ?? 'neutral';
-            const [r, gCol, b] = draftZoneToRgb(cls);
-            for (let t = triStart; t < triStart + triCount; t += 1) {
-              for (let kIdx = 0; kIdx < 3; kIdx += 1) {
-                const vi = indices[t * 3 + kIdx]!;
-                colors[vi * 3] = r;
-                colors[vi * 3 + 1] = gCol;
-                colors[vi * 3 + 2] = b;
+          const maxAbs = Math.max(Math.abs(minVal), Math.abs(maxVal), 1e-4);
+          const samplePoints = packVec3Array(curv.samples.map((s) => s.point));
+          const samplePointColors = fillRgbArray(curv.samples.length, (i) =>
+            divergingScalarToRgb(pickScalar(curv.samples[i]!), maxAbs),
+          );
+          const colors = fillRgbArray(mesh.vertexCount, (vi) => {
+            const px = positions[vi * 3]!;
+            const py = positions[vi * 3 + 1]!;
+            const pz = positions[vi * 3 + 2]!;
+            let bestIdx = 0;
+            let bestD2 = Number.POSITIVE_INFINITY;
+            for (let si = 0; si < curv.samples.length; si += 1) {
+              const sp = curv.samples[si]!.point;
+              const dx = px - sp[0];
+              const dy = py - sp[1];
+              const dz = pz - sp[2];
+              const d2 = dx * dx + dy * dy + dz * dz;
+              if (d2 < bestD2) {
+                bestD2 = d2;
+                bestIdx = si;
               }
             }
-          }
-        } else {
-          for (let vi = 0; vi < mesh.vertexCount; vi += 1) {
-            const nx = normals[vi * 3]!;
-            const ny = normals[vi * 3 + 1]!;
-            const nz = normals[vi * 3 + 2]!;
-            const dot = Math.max(-1, Math.min(1, nx * px + ny * py + nz * pz));
-            const ang = Math.asin(dot);
-            const cls =
-              ang < -1e-4 ? 'undercut' : ang >= minDraftAngleRad - 1e-4 ? 'positive' : 'neutral';
-            const [r, g, b] = draftZoneToRgb(cls);
-            colors[vi * 3] = r;
-            colors[vi * 3 + 1] = g;
-            colors[vi * 3 + 2] = b;
-          }
-        }
+            return [
+              samplePointColors[bestIdx * 3]!,
+              samplePointColors[bestIdx * 3 + 1]!,
+              samplePointColors[bestIdx * 3 + 2]!,
+            ];
+          });
 
-        const undercutPoints = new Float32Array(draft.undercutSampleIndices.length * 3);
-        for (let i = 0; i < draft.undercutSampleIndices.length; i += 1) {
-          const sample = draft.samples[draft.undercutSampleIndices[i]!]!;
-          undercutPoints[i * 3] = sample.point[0];
-          undercutPoints[i * 3 + 1] = sample.point[1];
-          undercutPoints[i * 3 + 2] = sample.point[2];
-        }
-
-        const worstUndercutDeg =
-          draft.worstUndercutAngleRad !== null
-            ? (draft.worstUndercutAngleRad * 180) / Math.PI
-            : null;
-        return {
-          payload: {
-            mode: 'draft',
-            sourceLabel,
-            sampleCount: draft.sampleCount,
-            summary: `OR-03 Draft (${sourceLabel}, min ${minDraftAngleDeg.toFixed(1)}°): ${String(draft.positiveCount)} pos · ${String(draft.neutralCount)} neutral · ${String(draft.undercutCount)} undercut (${String(draft.undercutFaceIndices.length)} faces)${worstUndercutDeg !== null ? ` · worst ${worstUndercutDeg.toFixed(1)}°` : ''}`,
-            positions,
-            normals,
-            indices,
+          return meshReply(
+            'curvature',
+            curv.sampleCount,
+            `Curvature ${channel} (${sourceLabel}): [${minVal.toFixed(5)}, ${maxVal.toFixed(5)}] (${String(curv.sampleCount)} pts)`,
             colors,
-            pullDirection: draft.pullDirection,
-            undercutPoints,
-            boundingBox: bbox,
-            draftStats: {
-              positiveCount: draft.positiveCount,
-              neutralCount: draft.neutralCount,
-              undercutCount: draft.undercutCount,
-              undercutFaceCount: draft.undercutFaceIndices.length,
-              hasUndercut: draft.hasUndercut,
-              worstUndercutDeg,
+            { samplePoints, samplePointColors },
+            [samplePoints.buffer, samplePointColors.buffer],
+          );
+        }
+
+        case 'comb': {
+          const scale = Math.max(1, params.combScale ?? 24);
+          const edges = k.getEdgeDescriptors(shapeId);
+          if (edges.length === 0) {
+            throw new Error('Selected shape has no edges for 3D curvature comb analysis.');
+          }
+          const bestEdge =
+            [...edges]
+              .filter((e) => !e.isSeam)
+              .sort((a, b) => (b.curveKind !== 'line' ? 1 : 0) - (a.curveKind !== 'line' ? 1 : 0) || b.length - a.length)[0] ??
+            edges[0]!;
+          const comb = computeEdgeCurvatureComb(k, shapeId, bestEdge.edgeIndex, { sampleCount: 36, scale });
+          const combQuillSegments = new Float32Array(comb.samples.length * 6);
+          const combEnvelopePoints = new Float32Array(comb.samples.length * 3);
+          for (let i = 0; i < comb.samples.length; i += 1) {
+            const s = comb.samples[i]!;
+            combQuillSegments.set(s.point, i * 6);
+            combQuillSegments.set(s.combTip, i * 6 + 3);
+            combEnvelopePoints.set(s.combTip, i * 3);
+          }
+          return {
+            payload: {
+              mode: 'comb',
+              sourceLabel,
+              sampleCount: comb.sampleCount,
+              summary: `3D Comb (${sourceLabel}, edge #${String(bestEdge.edgeIndex)}): κ ∈ [${comb.minCurvature.toFixed(4)}, ${comb.maxCurvature.toFixed(4)}] mm⁻¹ (scale ${String(scale)})`,
+              combQuillSegments,
+              combEnvelopePoints,
+              boundingBox: bbox,
             },
-          },
-          transferables: [
-            positions.buffer,
-            normals.buffer,
-            indices.buffer,
-            colors.buffer,
-            undercutPoints.buffer,
-          ],
-        };
-      }
-
-      case 'deviation': {
-        // Measure surface-to-surface deviation against a translated/offset reference surface (`+1.5 mm` Z)
-        const refId = track(
-          params.nurbsPreset !== undefined
-            ? offsetSurface(k, shapeId, 1.25)
-            : k.transformShape(shapeId, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1.25]).shapeId,
-        );
-
-        const dev = computeSurfaceToSurfaceDeviation(k, shapeId, refId, {
-          sourceFaceIndex: 0,
-          targetFaceIndex: 0,
-          uSamples: 8,
-          vSamples: 8,
-        });
-        const maxAbs = Math.max(Math.abs(dev.signedMinMm), Math.abs(dev.signedMaxMm), dev.maxMm, 1e-4);
-        const samplePoints = new Float32Array(dev.samples.length * 3);
-        const samplePointColors = new Float32Array(dev.samples.length * 3);
-        for (let i = 0; i < dev.samples.length; i += 1) {
-          const s = dev.samples[i]!;
-          samplePoints[i * 3] = s.sourcePoint[0];
-          samplePoints[i * 3 + 1] = s.sourcePoint[1];
-          samplePoints[i * 3 + 2] = s.sourcePoint[2];
-          const [r, g, b] = divergingScalarToRgb(s.signedDistanceMm, maxAbs);
-          samplePointColors[i * 3] = r;
-          samplePointColors[i * 3 + 1] = g;
-          samplePointColors[i * 3 + 2] = b;
+            transferables: [combQuillSegments.buffer, combEnvelopePoints.buffer],
+          };
         }
-        const colors = new Float32Array(mesh.vertexCount * 3);
-        for (let vi = 0; vi < mesh.vertexCount; vi += 1) {
-          const [r, g, b] = divergingScalarToRgb(dev.meanMm, maxAbs);
-          colors[vi * 3] = r;
-          colors[vi * 3 + 1] = g;
-          colors[vi * 3 + 2] = b;
-        }
-        return {
-          payload: {
-            mode: 'deviation',
-            sourceLabel,
-            sampleCount: dev.sampleCount,
-            summary: `Deviation (${sourceLabel}): min ${dev.minMm.toFixed(3)} · max ${dev.maxMm.toFixed(3)} · RMS ${dev.rmsMm.toFixed(3)} mm (${String(dev.sampleCount)} pts)`,
-            positions,
-            normals,
-            indices,
+
+        case 'draft': {
+          const pullDirection: Vec3 = params.pullDirection ?? [0, 0, 1];
+          const minDraftAngleDeg = Math.max(0, params.minDraftAngleDeg ?? 2);
+          const minDraftAngleRad = (minDraftAngleDeg * Math.PI) / 180;
+          const draft = computeDraftAngleMap(k, shapeId, { pullDirection, minDraftAngleRad, samplesPerAxis: 4 });
+          const faceClassByIndex = new Map(draft.faceSummaries.map((f) => [f.faceIndex, f.classification]));
+          const colors = new Float32Array(mesh.vertexCount * 3);
+
+          if (mesh.faceGroups.length >= 3) {
+            for (let g = 0; g + 2 < mesh.faceGroups.length; g += 3) {
+              const triStart = mesh.faceGroups[g]!;
+              const triCount = mesh.faceGroups[g + 1]!;
+              const rgb = draftZoneToRgb(faceClassByIndex.get(mesh.faceGroups[g + 2]!) ?? 'neutral');
+              for (let t = triStart; t < triStart + triCount; t += 1) {
+                for (let kIdx = 0; kIdx < 3; kIdx += 1) {
+                  colors.set(rgb, indices[t * 3 + kIdx]! * 3);
+                }
+              }
+            }
+          } else {
+            const lenPull = Math.hypot(pullDirection[0], pullDirection[1], pullDirection[2]) || 1;
+            const px = pullDirection[0] / lenPull;
+            const py = pullDirection[1] / lenPull;
+            const pz = pullDirection[2] / lenPull;
+            for (let vi = 0; vi < mesh.vertexCount; vi += 1) {
+              const dot = Math.max(
+                -1,
+                Math.min(1, normals[vi * 3]! * px + normals[vi * 3 + 1]! * py + normals[vi * 3 + 2]! * pz),
+              );
+              const ang = Math.asin(dot);
+              colors.set(
+                draftZoneToRgb(ang < -1e-4 ? 'undercut' : ang >= minDraftAngleRad - 1e-4 ? 'positive' : 'neutral'),
+                vi * 3,
+              );
+            }
+          }
+
+          const undercutPoints = packVec3Array(draft.undercutSampleIndices.map((idx) => draft.samples[idx]!.point));
+          const worstUndercutDeg =
+            draft.worstUndercutAngleRad !== null ? (draft.worstUndercutAngleRad * 180) / Math.PI : null;
+          return meshReply(
+            'draft',
+            draft.sampleCount,
+            `OR-03 Draft (${sourceLabel}, min ${minDraftAngleDeg.toFixed(1)}°): ${String(draft.positiveCount)} pos · ${String(draft.neutralCount)} neutral · ${String(draft.undercutCount)} undercut (${String(draft.undercutFaceIndices.length)} faces)${worstUndercutDeg !== null ? ` · worst ${worstUndercutDeg.toFixed(1)}°` : ''}`,
             colors,
-            samplePoints,
-            samplePointColors,
-            boundingBox: bbox,
-            deviationStats: {
-              minMm: dev.minMm,
-              maxMm: dev.maxMm,
-              meanMm: dev.meanMm,
-              rmsMm: dev.rmsMm,
+            {
+              pullDirection: draft.pullDirection,
+              undercutPoints,
+              draftStats: {
+                positiveCount: draft.positiveCount,
+                neutralCount: draft.neutralCount,
+                undercutCount: draft.undercutCount,
+                undercutFaceCount: draft.undercutFaceIndices.length,
+                hasUndercut: draft.hasUndercut,
+                worstUndercutDeg,
+              },
             },
-          },
-          transferables: [
-            positions.buffer,
-            normals.buffer,
-            indices.buffer,
-            colors.buffer,
-            samplePoints.buffer,
-            samplePointColors.buffer,
-          ],
-        };
+            [undercutPoints.buffer],
+          );
+        }
+
+        case 'deviation': {
+          const refId = track(
+            params.nurbsPreset !== undefined
+              ? offsetSurface(k, shapeId, 1.25)
+              : k.transformShape(shapeId, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1.25]).shapeId,
+          );
+          const dev = computeSurfaceToSurfaceDeviation(k, shapeId, refId, {
+            sourceFaceIndex: 0,
+            targetFaceIndex: 0,
+            uSamples: 8,
+            vSamples: 8,
+          });
+          const maxAbs = Math.max(Math.abs(dev.signedMinMm), Math.abs(dev.signedMaxMm), dev.maxMm, 1e-4);
+          const samplePoints = packVec3Array(dev.samples.map((s) => s.sourcePoint));
+          const samplePointColors = fillRgbArray(dev.samples.length, (i) =>
+            divergingScalarToRgb(dev.samples[i]!.signedDistanceMm, maxAbs),
+          );
+          const meanRgb = divergingScalarToRgb(dev.meanMm, maxAbs);
+          const colors = fillRgbArray(mesh.vertexCount, () => meanRgb);
+          return meshReply(
+            'deviation',
+            dev.sampleCount,
+            `Deviation (${sourceLabel}): min ${dev.minMm.toFixed(3)} · max ${dev.maxMm.toFixed(3)} · RMS ${dev.rmsMm.toFixed(3)} mm (${String(dev.sampleCount)} pts)`,
+            colors,
+            {
+              samplePoints,
+              samplePointColors,
+              deviationStats: { minMm: dev.minMm, maxMm: dev.maxMm, meanMm: dev.meanMm, rmsMm: dev.rmsMm },
+            },
+            [samplePoints.buffer, samplePointColors.buffer],
+          );
+        }
+        default: {
+          const exhaustive: never = params.mode;
+          throw new Error(`Unsupported surface analysis mode: ${String(exhaustive)}`);
+        }
       }
-      default: {
-        const exhaustive: never = params.mode;
-        throw new Error(`Unsupported surface analysis mode: ${String(exhaustive)}`);
-      }
-    }
-  });
+    });
 
   if (params.nurbsPreset !== undefined) {
     const preset = params.nurbsPreset;
@@ -2309,152 +2242,51 @@ function buildAssemblyPresetDocAndShapes(
   k: BRepKernel,
   presetId: AssemblyPresetId,
 ): { readonly doc: AssemblyDocument; readonly prototypeShapes: Map<string, ShapeId> } {
-  const matAl = { id: 'al-6061', name: '6061-T6 Aluminum', densityGPerCm3: 2.7, colorSrgb: [0.42, 0.61, 0.89] as XcafColor3 };
-  const matBrass = { id: 'c360-brass', name: 'C36000 Brass', densityGPerCm3: 8.49, colorSrgb: [0.92, 0.69, 0.24] as XcafColor3 };
-  const matSteel = { id: 'ss-304', name: '304 Stainless', densityGPerCm3: 8.0, colorSrgb: [0.68, 0.75, 0.82] as XcafColor3 };
-  const matPom = { id: 'pom-delrin', name: 'Delrin POM', densityGPerCm3: 1.41, colorSrgb: [0.22, 0.78, 0.58] as XcafColor3 };
-
+  const presets = requireWorkerPresets().assemblyPresets;
+  const preset = presetId === 'gearbox-subassembly' ? presets.gearbox : presets.voron;
   const shapes = new Map<string, ShapeId>();
-  const ci = (
-    id: string,
-    name: string,
-    targetKind: 'part' | 'subassembly',
-    targetId: string,
-    tx: number,
-    ty: number,
-    tz: number,
-    rz = 0,
-    grounded = false,
-  ): ComponentInstance => ({
-    id,
-    name,
-    targetKind,
-    targetId,
-    transform:
-      rz === 0
-        ? createSE3(identityMat3(), [tx, ty, tz])
-        : createSE3(expSO3([0, 0, rz]), [tx, ty, tz]),
-    grounded,
-    suppressed: false,
-    visible: true,
-  });
-
-  if (presetId === 'gearbox-subassembly') {
-    const parts: Record<string, PartDefinition> = {
-      'gb-base': { id: 'gb-base', name: 'Gearbox Housing Base', partNumber: 'GB-100', material: matAl },
-      'gb-pinion': { id: 'gb-pinion', name: 'Input Pinion Gear', partNumber: 'GB-201', material: matBrass },
-      'gb-wheel': { id: 'gb-wheel', name: 'Output Spur Gear', partNumber: 'GB-202', material: matSteel },
-      'gb-bearing': { id: 'gb-bearing', name: '608 Bearing Ring', partNumber: 'ISO-608', material: matPom },
-    };
-    shapes.set('gb-base', k.createBox({ width: 84, depth: 52, height: 10, origin: [-42, -26, 0] }));
-    shapes.set('gb-pinion', k.createCylinder({ radius: 11, height: 18, origin: [0, 0, 0] }));
-    shapes.set('gb-wheel', k.createCylinder({ radius: 22, height: 16, origin: [0, 0, 0] }));
-    shapes.set('gb-bearing', k.createTorus({ majorRadius: 9, minorRadius: 3, origin: [0, 0, 0] }));
-
-    const doc: AssemblyDocument = {
-      id: 'asm-gearbox-demo',
-      name: 'Two-Stage Gearbox Subassembly',
-      precisionProfile: 'machining',
-      rootAssemblyId: 'asm-root',
-      parts,
-      assemblies: {
-        'asm-root': {
-          id: 'asm-root',
-          name: 'Gearbox Assembly',
-          children: [
-            ci('sub-housing', 'Housing Subassembly', 'subassembly', 'asm-housing', 0, 0, 0, 0, true),
-            ci('sub-geartrain', 'Gear Train Subassembly', 'subassembly', 'asm-geartrain', 0, 0, 10),
-          ],
-        },
-        'asm-housing': {
-          id: 'asm-housing',
-          name: 'Housing Subassembly',
-          children: [ci('base-1', 'Base Plate', 'part', 'gb-base', 0, 0, 0, 0, true)],
-        },
-        'asm-geartrain': {
-          id: 'asm-geartrain',
-          name: 'Gear Train Subassembly',
-          children: [
-            ci('sub-input', 'Input Shaft Unit', 'subassembly', 'asm-input', -18, 0, 0),
-            ci('wheel-1', 'Output Gear', 'part', 'gb-wheel', 15, 0, 0),
-            ci('brg-out', 'Output Bearing', 'part', 'gb-bearing', 15, 0, 19),
-          ],
-        },
-        'asm-input': {
-          id: 'asm-input',
-          name: 'Input Shaft Unit',
-          children: [
-            ci('pinion-1', 'Input Pinion', 'part', 'gb-pinion', 0, 0, 0),
-            ci('brg-in', 'Input Bearing', 'part', 'gb-bearing', 0, 0, 21),
-          ],
-        },
-      },
-    };
-    validateAssemblyDocument(doc);
-    return { doc, prototypeShapes: shapes };
+  for (const [id, kind, args] of preset.primitives) {
+    shapes.set(
+      id,
+      kind === 'box'
+        ? k.createBox({ width: args[0]!, depth: args[1]!, height: args[2]!, origin: [args[3]!, args[4]!, args[5]!] })
+        : kind === 'cyl'
+          ? k.createCylinder({ radius: args[0]!, height: args[1]!, origin: [args[2]!, args[3]!, args[4]!] })
+          : k.createTorus({ majorRadius: args[0]!, minorRadius: args[1]!, origin: [args[2]!, args[3]!, args[4]!] }),
+    );
   }
-
-  // Default: 3-level Voron-class mechanical subassembly fixture
-  const parts: Record<string, PartDefinition> = {
-    'rail-2020': { id: 'rail-2020', name: '2020 Extrusion Rail', partNumber: 'VR-2020', material: matAl },
-    'corner-cube': { id: 'corner-cube', name: 'Corner Bracket', partNumber: 'VR-BRK-01', material: matSteel },
-    'idler-pulley': { id: 'idler-pulley', name: 'GT2 Idler Pulley', partNumber: 'VR-IDL-20', material: matBrass },
-    'carriage-blk': { id: 'carriage-blk', name: 'X-Carriage Block', partNumber: 'VR-CAR-01', material: matPom },
-    'shcs-m5': { id: 'shcs-m5', name: 'M5 Socket Cap Screw', partNumber: 'ISO-4762-M5', material: matSteel },
-  };
-  shapes.set('rail-2020', k.createBox({ width: 96, depth: 12, height: 12, origin: [-48, -6, -6] }));
-  shapes.set('corner-cube', k.createBox({ width: 16, depth: 16, height: 16, origin: [-8, -8, -8] }));
-  shapes.set('idler-pulley', k.createCylinder({ radius: 9, height: 10, origin: [0, 0, -5] }));
-  shapes.set('carriage-blk', k.createBox({ width: 22, depth: 20, height: 18, origin: [-11, -10, -9] }));
-  shapes.set('shcs-m5', k.createCylinder({ radius: 3.5, height: 10, origin: [0, 0, -5] }));
-
+  const parts: Record<string, PartDefinition> = Object.fromEntries(
+    preset.parts.map(([id, name, partNumber, matKey]) => [
+      id,
+      { id, name, partNumber, material: presets.materials[matKey]! },
+    ]),
+  );
+  const assemblies: Record<string, AssemblyNode> = Object.fromEntries(
+    preset.assemblies.map(([id, name, children]) => [
+      id,
+      {
+        id,
+        name,
+        children: children.map(([cid, cname, targetKind, targetId, tx, ty, tz, rz, grounded]): ComponentInstance => ({
+          id: cid,
+          name: cname,
+          targetKind,
+          targetId,
+          transform: createSE3(rz === 0 ? identityMat3() : expSO3([0, 0, rz]), [tx, ty, tz]),
+          grounded,
+          suppressed: false,
+          visible: true,
+        })),
+      },
+    ]),
+  );
   const doc: AssemblyDocument = {
-    id: 'asm-voron-3level',
-    name: 'Voron 3-Level Gantry Assembly',
+    id: preset.id,
+    name: preset.name,
     precisionProfile: 'machining',
     rootAssemblyId: 'asm-root',
     parts,
-    assemblies: {
-      'asm-root': {
-        id: 'asm-root',
-        name: 'Gantry Top Assembly',
-        children: [
-          ci('sub-frame', 'Frame Subassembly', 'subassembly', 'asm-frame', 0, 0, 0, 0, true),
-          ci('sub-motion', 'Motion Subassembly', 'subassembly', 'asm-motion', 0, 0, 18),
-        ],
-      },
-      'asm-frame': {
-        id: 'asm-frame',
-        name: 'Frame Subassembly',
-        children: [
-          ci('rail-front', 'Front Rail', 'part', 'rail-2020', 0, -34, 0, 0, true),
-          ci('rail-rear', 'Rear Rail', 'part', 'rail-2020', 0, 34, 0, 0, true),
-          ci('brk-fl', 'Front-Left Bracket', 'part', 'corner-cube', -44, -34, 0),
-          ci('brk-fr', 'Front-Right Bracket', 'part', 'corner-cube', 44, -34, 0),
-          ci('brk-rl', 'Rear-Left Bracket', 'part', 'corner-cube', -44, 34, 0),
-          ci('brk-rr', 'Rear-Right Bracket', 'part', 'corner-cube', 44, 34, 0),
-        ],
-      },
-      'asm-motion': {
-        id: 'asm-motion',
-        name: 'Motion Subassembly',
-        children: [
-          ci('gantry-rail', 'X-Axis Rail', 'part', 'rail-2020', 0, 0, 0),
-          ci('sub-drive', 'Drive & Carriage Unit', 'subassembly', 'asm-drive', 0, 0, 12),
-        ],
-      },
-      'asm-drive': {
-        id: 'asm-drive',
-        name: 'Drive & Carriage Unit',
-        children: [
-          ci('carriage-1', 'X-Carriage', 'part', 'carriage-blk', 0, 0, 0),
-          ci('idler-l', 'Left GT2 Idler', 'part', 'idler-pulley', -36, 0, 0),
-          ci('idler-r', 'Right GT2 Idler', 'part', 'idler-pulley', 36, 0, 0),
-          ci('bolt-1', 'Carriage Bolt L', 'part', 'shcs-m5', -7, -6, 12),
-          ci('bolt-2', 'Carriage Bolt R', 'part', 'shcs-m5', 7, 6, 12),
-        ],
-      },
-    },
+    assemblies,
   };
   validateAssemblyDocument(doc);
   return { doc, prototypeShapes: shapes };
@@ -2518,22 +2350,15 @@ function buildAssemblySceneResponse(
   for (const [partId, instances] of byPart.entries()) {
     const cachedMesh = asm.prototypeMeshes.get(partId);
     if (cachedMesh === undefined || instances.length === 0) continue;
-    const packed = packTessellatedMeshPayload(cachedMesh);
-    transferables.push(...packed.transferables);
-    totalTriangles += packed.triangleCount * instances.length;
-    const partDef = asm.doc.parts[partId];
-    prototypes.push({
+    const proto = packMultiSolidPrototype(
       partId,
-      mesh: {
-        positions: packed.positions,
-        normals: packed.normals,
-        indices: packed.indices,
-        vertexCount: packed.vertexCount,
-        triangleCount: packed.triangleCount,
-      },
-      defaultColorHex: srgbToHex(partDef?.material.colorSrgb),
+      cachedMesh,
+      srgbToHex(asm.doc.parts[partId]?.material.colorSrgb),
       instances,
-    });
+      transferables,
+    );
+    totalTriangles += proto.mesh.triangleCount * instances.length;
+    prototypes.push(proto);
   }
 
   const bom = extractAssemblyBom(asm.doc, asm.partBomMetrics, {
@@ -3047,23 +2872,12 @@ export function buildSheetMetalSpecFromParams(params: SheetMetalPreviewRequestPa
   if (presetInfo === undefined) {
     throw new RangeError(`Unknown sheet-metal material preset "${String(params.materialPresetId)}".`);
   }
-  if (!Number.isFinite(params.thicknessMm) || params.thicknessMm <= 0) {
-    throw new RangeError('Sheet thickness must be > 0 mm.');
-  }
-  if (!Number.isFinite(params.insideBendRadiusMm) || params.insideBendRadiusMm <= 0) {
-    throw new RangeError('Inside bend radius must be > 0 mm.');
-  }
-  if (!Number.isFinite(params.bendAngleDeg) || params.bendAngleDeg <= 0 || params.bendAngleDeg >= 180) {
-    throw new RangeError('Bend angle must be strictly between 0° and 180°.');
-  }
-  if (!Number.isFinite(params.flangeLengthMm) || params.flangeLengthMm <= 0) {
-    throw new RangeError('Flange length must be > 0 mm.');
-  }
-  const hasOverride = params.kFactorOverride !== undefined && params.kFactorOverride !== null;
-  const kFactor = hasOverride ? params.kFactorOverride : presetInfo.defaultKFactor;
-  if (!Number.isFinite(kFactor) || kFactor <= 0.05 || kFactor > 0.95) {
-    throw new RangeError('K-factor override must be in (0.05, 0.95].');
-  }
+  validateFiniteSpec(params.thicknessMm, 'Sheet thickness must be > 0 mm.', 0, Infinity, true);
+  validateFiniteSpec(params.insideBendRadiusMm, 'Inside bend radius must be > 0 mm.', 0, Infinity, true);
+  validateFiniteSpec(params.bendAngleDeg, 'Bend angle must be strictly between 0° and 180°.', 0, 180, true, true);
+  validateFiniteSpec(params.flangeLengthMm, 'Flange length must be > 0 mm.', 0, Infinity, true);
+  const kFactor = params.kFactorOverride ?? presetInfo.defaultKFactor;
+  validateFiniteSpec(kFactor, 'K-factor override must be in (0.05, 0.95].', 0.05, 0.95, true);
 
   const bendAngleRad = (params.bendAngleDeg * Math.PI) / 180;
   const bendRule = {
@@ -3074,6 +2888,30 @@ export function buildSheetMetalSpecFromParams(params: SheetMetalPreviewRequestPa
     kFactor,
     reliefKind: 'obround' as const,
   };
+  const rect = (w: number, h: number): Vec2[] => [[0, 0], [w, 0], [w, h], [0, h]];
+  const flange = (
+    id: string,
+    parentFlangeId: string,
+    parentEdgeIndex: number,
+    lengthMm: number,
+    angleRad: number,
+    direction: 'up' | 'down' = 'up',
+    miter?: number,
+  ): SheetMetalPartSpec['edgeFlanges'][number] => ({
+    id,
+    parentFlangeId,
+    parentEdgeIndex,
+    lengthMm,
+    bendAngleRad: angleRad,
+    direction,
+    positionMode: 'material_inside',
+    ...(miter !== undefined ? { startMiterAngleRad: miter, endMiterAngleRad: miter } : {}),
+  });
+  const hole = (id: string, targetFlangeId: string, x: number, y: number, radiusMm: number) => ({
+    id,
+    targetFlangeId,
+    shape: { kind: 'circle' as const, center: [x, y] as Vec2, radiusMm },
+  });
 
   if (params.preset === 'l-bracket') {
     return {
@@ -3081,27 +2919,9 @@ export function buildSheetMetalSpecFromParams(params: SheetMetalPreviewRequestPa
       name: 'L-Bracket 90°',
       precisionProfile: 'machining',
       bendRule,
-      basePolygon: [
-        [0, 0],
-        [80, 0],
-        [80, 50],
-        [0, 50],
-      ],
-      edgeFlanges: [
-        {
-          id: 'flange-1',
-          parentFlangeId: 'base',
-          parentEdgeIndex: 0,
-          lengthMm: params.flangeLengthMm,
-          bendAngleRad,
-          direction: 'up',
-          positionMode: 'material_inside',
-        },
-      ],
-      cutouts: [
-        { id: 'mount-1', targetFlangeId: 'base', shape: { kind: 'circle', center: [20, 28], radiusMm: 3.3 } },
-        { id: 'mount-2', targetFlangeId: 'base', shape: { kind: 'circle', center: [60, 28], radiusMm: 3.3 } },
-      ],
+      basePolygon: rect(80, 50),
+      edgeFlanges: [flange('flange-1', 'base', 0, params.flangeLengthMm, bendAngleRad)],
+      cutouts: [hole('mount-1', 'base', 20, 28, 3.3), hole('mount-2', 'base', 60, 28, 3.3)],
     };
   }
 
@@ -3111,70 +2931,25 @@ export function buildSheetMetalSpecFromParams(params: SheetMetalPreviewRequestPa
       name: 'U-Channel Bracket',
       precisionProfile: 'machining',
       bendRule,
-      basePolygon: [
-        [0, 0],
-        [100, 0],
-        [100, 60],
-        [0, 60],
-      ],
+      basePolygon: rect(100, 60),
       edgeFlanges: [
-        {
-          id: 'wall-front',
-          parentFlangeId: 'base',
-          parentEdgeIndex: 0,
-          lengthMm: params.flangeLengthMm,
-          bendAngleRad,
-          direction: 'up',
-          positionMode: 'material_inside',
-        },
-        {
-          id: 'wall-rear',
-          parentFlangeId: 'base',
-          parentEdgeIndex: 2,
-          lengthMm: params.flangeLengthMm,
-          bendAngleRad,
-          direction: 'up',
-          positionMode: 'material_inside',
-        },
+        flange('wall-front', 'base', 0, params.flangeLengthMm, bendAngleRad),
+        flange('wall-rear', 'base', 2, params.flangeLengthMm, bendAngleRad),
       ],
-      cutouts: [
-        { id: 'slot-1', targetFlangeId: 'base', shape: { kind: 'circle', center: [25, 30], radiusMm: 4 } },
-        { id: 'slot-2', targetFlangeId: 'base', shape: { kind: 'circle', center: [75, 30], radiusMm: 4 } },
-      ],
+      cutouts: [hole('slot-1', 'base', 25, 30, 4), hole('slot-2', 'base', 75, 30, 4)],
     };
   }
 
-  // MG-1 4-Wall Sheet-Metal Hopper (matching verified packages/kernel/tests/m5-3-sheet-metal.test.ts)
   const sides = ['south', 'east', 'north', 'west'] as const;
   const wallMiterRad = (15 * Math.PI) / 180;
   const includeLips = params.bendAngleDeg < 85 && params.flangeLengthMm >= 40;
   const lipAngleRad = Math.max((5 * Math.PI) / 180, Math.PI * 0.5 - bendAngleRad);
-  const walls: SheetMetalPartSpec['edgeFlanges'][number][] = sides.map((side, idx) => ({
-    id: `wall-${side}`,
-    parentFlangeId: 'base',
-    parentEdgeIndex: idx,
-    lengthMm: params.flangeLengthMm,
-    bendAngleRad,
-    direction: 'up' as const,
-    positionMode: 'material_inside' as const,
-    startMiterAngleRad: wallMiterRad,
-    endMiterAngleRad: wallMiterRad,
-  }));
-  const lips: SheetMetalPartSpec['edgeFlanges'][number][] = includeLips
-    ? sides.map((side) => ({
-        id: `lip-${side}`,
-        parentFlangeId: `wall-${side}`,
-        parentEdgeIndex: 2,
-        lengthMm: 25,
-        bendAngleRad: lipAngleRad,
-        direction: 'down' as const,
-        positionMode: 'material_inside' as const,
-      }))
-    : [];
-  const lipBolts: NonNullable<SheetMetalPartSpec['cutouts']>[number][] = includeLips
-    ? sides.flatMap((side) => [
-        { id: `bolt-${side[0]!}1`, targetFlangeId: `lip-${side}`, shape: { kind: 'circle' as const, center: [35, 13] as Vec2, radiusMm: 3.3 } },
-        { id: `bolt-${side[0]!}2`, targetFlangeId: `lip-${side}`, shape: { kind: 'circle' as const, center: [95, 13] as Vec2, radiusMm: 3.3 } },
+  const walls = sides.map((s, idx) => flange(`wall-${s}`, 'base', idx, params.flangeLengthMm, bendAngleRad, 'up', wallMiterRad));
+  const lips = includeLips ? sides.map((s) => flange(`lip-${s}`, `wall-${s}`, 2, 25, lipAngleRad, 'down')) : [];
+  const lipBolts = includeLips
+    ? sides.flatMap((s) => [
+        hole(`bolt-${s[0]!}1`, `lip-${s}`, 35, 13, 3.3),
+        hole(`bolt-${s[0]!}2`, `lip-${s}`, 95, 13, 3.3),
       ])
     : [];
 
@@ -3183,19 +2958,10 @@ export function buildSheetMetalSpecFromParams(params: SheetMetalPreviewRequestPa
     name: 'MG-1 4-Wall Hopper',
     precisionProfile: 'machining',
     bendRule,
-    basePolygon: [
-      [0, 0],
-      [100, 0],
-      [100, 100],
-      [0, 100],
-    ],
+    basePolygon: rect(100, 100),
     edgeFlanges: [...walls, ...lips],
     cutouts: [
-      {
-        id: 'chute-opening',
-        targetFlangeId: 'base',
-        shape: { kind: 'rect', center: [50, 50], widthMm: 50, heightMm: 50, cornerRadiusMm: 5 },
-      },
+      { id: 'chute-opening', targetFlangeId: 'base', shape: { kind: 'rect', center: [50, 50], widthMm: 50, heightMm: 50, cornerRadiusMm: 5 } },
       ...lipBolts,
     ],
     cornerRelief: { kind: 'circular', sizeMm: 4.0 },
@@ -3221,12 +2987,7 @@ function handleBuildSheetMetalPreview(
       includeBendTangentLines: true,
       includeBendCallouts: true,
     });
-    const svgRes = exportToSvg(export2d, {
-      palette: 'lightburn-default',
-      marginMm: 6,
-      strokeWidthMm: 0.5,
-      includeConstruction: true,
-    });
+    const svgRes = exportLightburnSvg(export2d, 6, 0.5);
 
     // Replace cached sheet-metal handle cleanly (P-13 = 0)
     disposeActiveSheetMetal();
@@ -3295,20 +3056,8 @@ function handleExportSheetMetalFlat(
     includeBendTangentLines: includeBendTangents,
     includeBendCallouts,
   });
-  const res =
-    format === 'svg'
-      ? exportToSvg(doc, {
-          palette: 'lightburn-default',
-          marginMm: 6,
-          strokeWidthMm: 0.4,
-          includeConstruction: true,
-        })
-      : exportToDxf(doc, {
-          version: 'AC1015',
-          splineMode: 'native',
-          outputUnits: 'mm',
-        });
-  const slug = activeSheetMetal.flatPattern.partId.replace(/[^a-zA-Z0-9._-]+/g, '-');
+  const res = format === 'svg' ? exportLightburnSvg(doc, 6, 0.4) : exportAc1015Dxf(doc);
+  const slug = slugifyName(activeSheetMetal.flatPattern.partId, 'sheet-metal');
   return {
     filename: `${slug}-flat.${format}`,
     mimeType: format === 'svg' ? 'image/svg+xml;charset=utf-8' : 'application/dxf;charset=utf-8',
@@ -3430,12 +3179,7 @@ function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPa
       viewSpacingMm: 18,
       includeViewLabels: true,
     });
-    const svgRes = exportToSvg(hlr.document, {
-      palette: 'lightburn-default',
-      marginMm: 8,
-      strokeWidthMm: 0.45,
-      includeConstruction: true,
-    });
+    const svgRes = exportLightburnSvg(hlr.document, 8, 0.45);
     const b = hlr.document.bounds;
     let totalVisibleEdges = 0;
     let totalHiddenEdges = 0;
@@ -3474,7 +3218,7 @@ function handleExportHlrOrSetupPackage(
     throw new RangeError('Select at least one orthographic or isometric view before exporting HLR.');
   }
   return withHlrTargetShape(params.source, ({ kernel: k, shapeId, title, bbox, droHoles }) => {
-    const slug = title.replace(/[^a-zA-Z0-9._-]+/g, '-').toLowerCase() || 'part';
+    const slug = slugifyName(title, 'part', true);
     const hlr = generateMultiViewHlrDrawing(k, shapeId, {
       title,
       precisionProfile: 'machining',
@@ -3486,12 +3230,7 @@ function handleExportHlrOrSetupPackage(
     });
 
     if (format === 'hlr-svg') {
-      const svg = exportToSvg(hlr.document, {
-        palette: 'lightburn-default',
-        marginMm: 8,
-        strokeWidthMm: 0.35,
-        includeConstruction: true,
-      });
+      const svg = exportLightburnSvg(hlr.document, 8, 0.35);
       return {
         filename: `${slug}-hlr-${params.convention}.svg`,
         mimeType: 'image/svg+xml;charset=utf-8',
@@ -3502,11 +3241,7 @@ function handleExportHlrOrSetupPackage(
     }
 
     if (format === 'hlr-dxf') {
-      const dxf = exportToDxf(hlr.document, {
-        version: 'AC1015',
-        splineMode: 'native',
-        outputUnits: 'mm',
-      });
+      const dxf = exportAc1015Dxf(hlr.document);
       return {
         filename: `${slug}-hlr-${params.convention}.dxf`,
         mimeType: 'application/dxf;charset=utf-8',
@@ -3516,19 +3251,9 @@ function handleExportHlrOrSetupPackage(
       };
     }
 
-    // Lean worker-composed Bridgeport DRO Setup Package (avoids redundant cax-if-postprocessor pull-in, saving ~3.1 KB Br11!)
     const stepAp242 = k.exportStep(shapeId, { schema: 'AP242' });
-    const hlrSvg = exportToSvg(hlr.document, {
-      palette: 'lightburn-default',
-      marginMm: 8,
-      strokeWidthMm: 0.35,
-      includeConstruction: true,
-    });
-    const hlrDxf = exportToDxf(hlr.document, {
-      version: 'AC1015',
-      splineMode: 'native',
-      outputUnits: 'mm',
-    });
+    const hlrSvg = exportLightburnSvg(hlr.document, 8, 0.35);
+    const hlrDxf = exportAc1015Dxf(hlr.document);
 
     const widthMm = Math.max(1, bbox.max[0] - bbox.min[0]);
     const depthMm = Math.max(1, bbox.max[1] - bbox.min[1]);
@@ -3616,7 +3341,7 @@ function handleExportTier13D(
   const activeSession = requireSession();
   const evaluation = activeSession.evaluate();
   const docName = evaluation.state.name || 'Part1';
-  const baseName = docName.replace(/[^a-zA-Z0-9._-]+/g, '-') || 'Part1';
+  const baseName = slugifyName(docName, 'Part1');
 
   const activeSolids = evaluation.features.filter(
     (f) =>
@@ -3876,15 +3601,41 @@ function handleBuildHorologyPart(
   }
 
   let shapeId: ShapeId | null = null;
-  let title = '';
-  let colorHex = '#d4a84b';
-  let volumeMm3 = 0;
-  let isValid = false;
-  let maxToleranceMm = 0;
-  let provenance: HorologyPartPayload['provenance'] = 'analytic';
-  let normativelyVerified = true;
-  let provenanceNote = 'Exact parametric horological B-Rep geometry (horology precision profile).';
-  let depthingSummary: string | null = null;
+  let meta: {
+    title: string;
+    colorHex: string;
+    volumeMm3: number;
+    isValid: boolean;
+    maxToleranceMm: number;
+    provenance: HorologyPartPayload['provenance'];
+    normativelyVerified: boolean;
+    provenanceNote: string;
+    depthingSummary: string | null;
+  };
+  const setBuilt = (
+    built: { readonly shapeId: ShapeId; readonly volumeMm3: number; readonly isValid: boolean; readonly maxToleranceMm: number },
+    title: string,
+    colorHex: string,
+    depthingSummary: string,
+    opts?: {
+      readonly provenance?: HorologyPartPayload['provenance'];
+      readonly normativelyVerified?: boolean;
+      readonly provenanceNote?: string;
+    },
+  ): void => {
+    shapeId = built.shapeId;
+    meta = {
+      title,
+      colorHex,
+      volumeMm3: built.volumeMm3,
+      isValid: built.isValid,
+      maxToleranceMm: built.maxToleranceMm,
+      provenance: opts?.provenance ?? 'analytic',
+      normativelyVerified: opts?.normativelyVerified ?? true,
+      provenanceNote: opts?.provenanceNote ?? 'Exact parametric horological B-Rep geometry (horology precision profile).',
+      depthingSummary,
+    };
+  };
 
   try {
     switch (params.kind) {
@@ -3903,14 +3654,6 @@ function handleBuildHorologyPart(
           0.5 * (role === 'wheel' ? depthing.wheelRootDiameterMm : depthing.pinionRootDiameterMm);
         const boreDia = Math.max(0.12, Math.min(approxRootR * 0.42, approxRootR * 0.6));
         const useSpokes = role === 'wheel' && params.spokesEnabled !== false && params.teeth >= 24 && approxRootR >= 0.6;
-        const spokes = useSpokes
-          ? {
-              count: 5,
-              hubDiameterMm: Math.max(boreDia + 0.18 * approxRootR, 0.56 * approxRootR),
-              rimWidthMm: Math.max(2 * params.moduleMm, 0.22 * approxRootR),
-              spokeWidthMm: Math.max(1.8 * params.moduleMm, 0.14 * approxRootR),
-            }
-          : undefined;
         const built = buildWatchGear3D(k, {
           mode: toothMode,
           role,
@@ -3919,20 +3662,30 @@ function handleBuildHorologyPart(
           matingTeeth: params.matingTeeth,
           thicknessMm: params.thicknessMm,
           boreDiameterMm: boreDia,
-          ...(spokes !== undefined ? { spokes } : {}),
+          ...(useSpokes
+            ? {
+                spokes: {
+                  count: 5,
+                  hubDiameterMm: Math.max(boreDia + 0.18 * approxRootR, 0.56 * approxRootR),
+                  rimWidthMm: Math.max(2 * params.moduleMm, 0.22 * approxRootR),
+                  spokeWidthMm: Math.max(1.8 * params.moduleMm, 0.14 * approxRootR),
+                },
+              }
+            : {}),
         });
-        shapeId = built.shapeId;
-        title = `Watch ${role === 'wheel' ? 'Wheel' : 'Pinion'} (${String(params.teeth)}T, m=${params.moduleMm}mm, ${toothMode})`;
-        colorHex = role === 'wheel' ? '#d4a84b' : '#9fb4cc';
-        volumeMm3 = built.volumeMm3;
-        isValid = built.isValid;
-        maxToleranceMm = built.maxToleranceMm;
-        provenance = built.provenance;
-        normativelyVerified = built.normativelyVerified;
-        provenanceNote = built.normativelyVerified
-          ? 'Owner-licensed watch gear standard table.'
-          : 'Classical Reference — normativelyVerified: false (OWNER-INPUTS §4)';
-        depthingSummary = `a_w=${depthing.operatingCenterDistanceMm.toFixed(4)} mm · ratio ${depthing.gearRatio.toFixed(3)}:1 · Øtip ${(2 * built.tipRadiusMm).toFixed(3)} mm · tipLand ${built.tipLandWidthMm.toFixed(4)} mm`;
+        setBuilt(
+          built,
+          `Watch ${role === 'wheel' ? 'Wheel' : 'Pinion'} (${String(params.teeth)}T, m=${params.moduleMm}mm, ${toothMode})`,
+          role === 'wheel' ? '#d4a84b' : '#9fb4cc',
+          `a_w=${depthing.operatingCenterDistanceMm.toFixed(4)} mm · ratio ${depthing.gearRatio.toFixed(3)}:1 · Øtip ${(2 * built.tipRadiusMm).toFixed(3)} mm · tipLand ${built.tipLandWidthMm.toFixed(4)} mm`,
+          {
+            provenance: built.provenance,
+            normativelyVerified: built.normativelyVerified,
+            provenanceNote: built.normativelyVerified
+              ? 'Owner-licensed watch gear standard table.'
+              : 'Classical Reference — normativelyVerified: false (OWNER-INPUTS §4)',
+          },
+        );
         break;
       }
 
@@ -3946,123 +3699,100 @@ function handleBuildHorologyPart(
               ? 'external_helical'
               : 'internal_ring';
         const pitchDia = params.moduleMm * params.teeth;
-        const helixAngleDeg = params.kind === 'involute-helical' ? (params.helixAngleDeg ?? 15) : 0;
         const built = buildInvoluteGear3D(k, {
           topology,
           moduleMm: params.moduleMm,
           teeth: params.teeth,
           pressureAngleDeg: 20,
-          helixAngleDeg,
+          helixAngleDeg: params.kind === 'involute-helical' ? (params.helixAngleDeg ?? 15) : 0,
           faceWidthMm: params.thicknessMm,
           ...(topology === 'internal_ring'
             ? { outerRimDiameterMm: pitchDia + 5.5 * params.moduleMm }
             : { boreDiameterMm: Math.max(0.2, pitchDia * 0.25) }),
         });
-        shapeId = built.shapeId;
-        title = `Involute ${topology.replace('_', ' ')} (${String(params.teeth)}T, m=${params.moduleMm}mm)`;
-        colorHex = '#8fb4d8';
-        volumeMm3 = built.volumeMm3;
-        isValid = built.isValid;
-        maxToleranceMm = built.maxToleranceMm;
-        provenance = 'analytic';
-        normativelyVerified = true;
-        provenanceNote = 'ISO 53 / DIN 867 analytic involute (N=25 Chebyshev-roll BSpline flanks).';
-        depthingSummary = `Øp=${built.geometry.pitchDiameterMm.toFixed(3)} mm · Øtip=${built.geometry.tipDiameterMm.toFixed(3)} mm · Øroot=${built.geometry.rootDiameterMm.toFixed(3)} mm`;
+        setBuilt(
+          built,
+          `Involute ${topology.replace('_', ' ')} (${String(params.teeth)}T, m=${params.moduleMm}mm)`,
+          '#8fb4d8',
+          `Øp=${built.geometry.pitchDiameterMm.toFixed(3)} mm · Øtip=${built.geometry.tipDiameterMm.toFixed(3)} mm · Øroot=${built.geometry.rootDiameterMm.toFixed(3)} mm`,
+          { provenanceNote: 'ISO 53 / DIN 867 analytic involute (N=25 Chebyshev-roll BSpline flanks).' },
+        );
         break;
       }
 
       case 'mainspring-barrel': {
-        const od = Math.max(4, Math.min(24, Number.isFinite(params.moduleMm) && params.moduleMm >= 4 ? params.moduleMm : 11.5));
         const built = buildMainspringBarrel(k, {
-          outerDiameterMm: od,
+          outerDiameterMm: Math.max(4, Math.min(24, Number.isFinite(params.moduleMm) && params.moduleMm >= 4 ? params.moduleMm : 11.5)),
           wallThicknessMm: 0.45,
           internalHeightMm: Math.max(0.8, params.thicknessMm > 0.8 ? params.thicknessMm : 1.6),
           floorThicknessMm: 0.35,
           arborBoreDiameterMm: 2.2,
         });
-        shapeId = built.shapeId;
-        title = `Mainspring Barrel (Ø${built.outerDiameterMm.toFixed(2)} mm)`;
-        colorHex = '#cfa24e';
-        volumeMm3 = built.volumeMm3;
-        isValid = built.isValid;
-        maxToleranceMm = built.maxToleranceMm;
-        depthingSummary = `ID=${built.internalDiameterMm.toFixed(2)} mm · H=${built.totalHeightMm.toFixed(2)} mm · arbor Ø${built.arborBoreDiameterMm.toFixed(2)} mm`;
+        setBuilt(
+          built,
+          `Mainspring Barrel (Ø${built.outerDiameterMm.toFixed(2)} mm)`,
+          '#cfa24e',
+          `ID=${built.internalDiameterMm.toFixed(2)} mm · H=${built.totalHeightMm.toFixed(2)} mm · arbor Ø${built.arborBoreDiameterMm.toFixed(2)} mm`,
+        );
         break;
       }
 
       case 'stepped-arbor': {
         const built = buildWatchArbor(k, {
-          steps: [
-            { id: 'lower-pivot', diameterMm: 0.14, lengthMm: 0.35, role: 'pivot' },
-            { id: 'lower-shoulder', diameterMm: 0.36, lengthMm: 0.65, role: 'shoulder' },
-            { id: 'wheel-seat', diameterMm: 0.48, lengthMm: 0.25, role: 'wheel_seat' },
-            { id: 'upper-shoulder', diameterMm: 0.36, lengthMm: 0.65, role: 'shoulder' },
-            { id: 'upper-pivot', diameterMm: 0.14, lengthMm: 0.35, role: 'pivot' },
-          ],
+          steps: requireWorkerPresets().horologyPartPresets.steppedArborSteps,
         });
-        shapeId = built.shapeId;
-        title = `Stepped Watch Arbor (${String(built.stepCount)} steps, L=${built.totalLengthMm.toFixed(2)} mm)`;
-        colorHex = '#b4c5d8';
-        volumeMm3 = built.volumeMm3;
-        isValid = built.isValid;
-        maxToleranceMm = built.maxToleranceMm;
-        depthingSummary = `L=${built.totalLengthMm.toFixed(2)} mm · max Ø=${built.maxDiameterMm.toFixed(2)} mm · pivots Ø0.14 mm`;
+        setBuilt(
+          built,
+          `Stepped Watch Arbor (${String(built.stepCount)} steps, L=${built.totalLengthMm.toFixed(2)} mm)`,
+          '#b4c5d8',
+          `L=${built.totalLengthMm.toFixed(2)} mm · max Ø=${built.maxDiameterMm.toFixed(2)} mm · pivots Ø0.14 mm`,
+        );
         break;
       }
 
       case 'mainplate-blank': {
         const thick = Number.isFinite(params.thicknessMm) && params.thicknessMm >= 0.3 ? params.thicknessMm : 1.2;
-        const screwHoles = [
-          toPlateScrewHoleSpec({ id: 'scr-1', centerXY: [-4.5, 3.0], designation: 'S0.8', role: 'tapped' }),
-          toPlateScrewHoleSpec({ id: 'scr-2', centerXY: [4.5, -3.2], designation: 'S0.8', role: 'tapped' }),
-        ];
+        const mp = requireWorkerPresets().horologyPartPresets.mainplateBlank;
         const built = buildWatchPlateOrBridge(k, {
           kind: 'mainplate',
           thicknessMm: thick,
           outerLoop: [{ kind: 'circle', center: [0, 0], radius: 8.5, ccw: true }],
-          jewelHoles: [
-            { id: 'jwl-center', centerXY: [0, 0], boreDiameterMm: 1.19, sinkDiameterMm: 1.5, sinkDepthMm: 0.2 },
-            { id: 'jwl-train', centerXY: [3.2, 0], boreDiameterMm: 0.99 },
-          ],
-          steadyPins: [
-            { id: 'pin-1', centerXY: [-5.0, -2.5], diameterMm: 0.6, depthMm: 0.6 },
-            { id: 'pin-2', centerXY: [5.2, 3.1], diameterMm: 0.6, depthMm: 0.6 },
-          ],
-          screwHoles,
+          jewelHoles: mp.jewelHoles,
+          steadyPins: mp.steadyPins,
+          screwHoles: mp.screwHoles.map((s) => toPlateScrewHoleSpec(s)),
         });
-        shapeId = built.shapeId;
-        title = `Watch Mainplate Blank (Ø17.0 × ${thick.toFixed(2)} mm)`;
-        colorHex = '#c5c1ae';
-        volumeMm3 = built.volumeMm3;
-        isValid = built.isValid;
-        maxToleranceMm = built.maxToleranceMm;
-        depthingSummary = `${String(built.jewelHoleCount)} jewel seats · ${String(built.steadyPinCount)} asymmetric pins · ${String(built.screwHoleCount)} S0.8 tapped holes`;
+        setBuilt(
+          built,
+          `Watch Mainplate Blank (Ø17.0 × ${thick.toFixed(2)} mm)`,
+          '#c5c1ae',
+          `${String(built.jewelHoleCount)} jewel seats · ${String(built.steadyPinCount)} asymmetric pins · ${String(built.screwHoleCount)} S0.8 tapped holes`,
+        );
         break;
       }
 
       case 'friction-jewel': {
         const od = params.jewelOdMm ?? 1.2;
         const bore = params.jewelHoleMm ?? 0.16;
-        const pivot = params.jewelPivotMm ?? 0.15;
         const thick = params.jewelThicknessMm ?? 0.3;
         const built = buildFrictionJewelSolid(k, {
           id: 'preview-jewel',
           jewelOdMm: od,
           jewelThicknessMm: thick,
           jewelHoleDiameterMm: bore,
-          pivotDiameterMm: pivot,
+          pivotDiameterMm: params.jewelPivotMm ?? 0.15,
           hasOilSink: true,
         });
-        shapeId = built.shapeId;
-        title = `Synthetic Ruby Jewel (OD ${od.toFixed(2)} / Bore ${bore.toFixed(2)} mm)`;
-        colorHex = '#c81d4e';
-        volumeMm3 = built.volumeMm3;
-        isValid = built.isValid;
-        maxToleranceMm = built.maxToleranceMm;
-        provenance = 'reference-default';
-        normativelyVerified = false;
-        provenanceNote = 'reference-default (0.010 mm press-fit pending NIHS 04-04 / Seitz table)';
-        depthingSummary = `OD=${od.toFixed(3)} mm · Bore=${bore.toFixed(3)} mm · T=${thick.toFixed(3)} mm · oil sink`;
+        setBuilt(
+          built,
+          `Synthetic Ruby Jewel (OD ${od.toFixed(2)} / Bore ${bore.toFixed(2)} mm)`,
+          '#c81d4e',
+          `OD=${od.toFixed(3)} mm · Bore=${bore.toFixed(3)} mm · T=${thick.toFixed(3)} mm · oil sink`,
+          {
+            provenance: 'reference-default',
+            normativelyVerified: false,
+            provenanceNote: 'reference-default (0.010 mm press-fit pending NIHS 04-04 / Seitz table)',
+          },
+        );
         break;
       }
 
@@ -4070,49 +3800,37 @@ function handleBuildHorologyPart(
         const desig = params.screwDesignation ?? 'S0.8';
         const len = params.screwLengthMm ?? 1.8;
         const built = buildWatchMicroScrewSolid(k, desig, len);
-        shapeId = built.shapeId;
-        title = `Watch Micro-Screw ${desig} × ${len.toFixed(2)} mm`;
-        colorHex = '#a8bdd4';
-        volumeMm3 = built.volumeMm3;
-        isValid = built.isValid;
-        maxToleranceMm = built.maxToleranceMm;
-        provenance = 'reference-default';
-        normativelyVerified = false;
-        provenanceNote = 'reference-default nominal envelope pending NIHS 06-10 (OWNER-INPUTS §4)';
-        depthingSummary = `Ømajor=${built.majorDiameterMm.toFixed(2)} mm · Øhead=${built.headDiameterMm.toFixed(2)} mm · L=${len.toFixed(2)} mm`;
+        setBuilt(
+          built,
+          `Watch Micro-Screw ${desig} × ${len.toFixed(2)} mm`,
+          '#a8bdd4',
+          `Ømajor=${built.majorDiameterMm.toFixed(2)} mm · Øhead=${built.headDiameterMm.toFixed(2)} mm · L=${len.toFixed(2)} mm`,
+          {
+            provenance: 'reference-default',
+            normativelyVerified: false,
+            provenanceNote: 'reference-default nominal envelope pending NIHS 06-10 (OWNER-INPUTS §4)',
+          },
+        );
         break;
       }
     }
 
-    const bbox = k.getBoundingBox(shapeId);
-    const linearDeflectionMm = resolveHorologyViewportLinearDeflection(
-      bbox,
-      'horology',
-      HOROLOGY_FINE_DEFLECTION_MM,
-    );
-    const mesh = k.tessellate(shapeId, {
-      linearDeflection: linearDeflectionMm,
-      angularDeflection: 0.18,
-    });
-    const vda4955 = toVdaSummary(analyzeVda4955SubThresholdFeatures(k, shapeId));
+    const ownedId = shapeId!;
+    const bbox = k.getBoundingBox(ownedId);
+    const linearDeflectionMm = resolveHorologyViewportLinearDeflection(bbox, 'horology', HOROLOGY_FINE_DEFLECTION_MM);
+    const mesh = k.tessellate(ownedId, { linearDeflection: linearDeflectionMm, angularDeflection: 0.18 });
+    const vda4955 = toVdaSummary(analyzeVda4955SubThresholdFeatures(k, ownedId));
 
     disposeActiveHorologyPreview();
-    activeHorologyPreview = {
-      kind: 'single',
-      title,
-      shapeId,
-      vda4955,
-    };
-    const ownedId = shapeId;
+    activeHorologyPreview = { kind: 'single', title: meta!.title, shapeId: ownedId, vda4955 };
     shapeId = null;
 
     const packed = packTessellatedMeshPayload(mesh);
     return {
       payload: {
         partId: `horo-${params.kind}-${String(ownedId)}`,
-        title,
         kind: params.kind,
-        colorHex,
+        ...meta!,
         positions: packed.positions,
         normals: packed.normals,
         indices: packed.indices,
@@ -4120,21 +3838,12 @@ function handleBuildHorologyPart(
         triangleCount: packed.triangleCount,
         boundingBox: bbox,
         linearDeflectionMm,
-        volumeMm3,
-        isValid,
-        maxToleranceMm,
-        provenance,
-        normativelyVerified,
-        provenanceNote,
-        depthingSummary,
         vda4955,
       },
       transferables: packed.transferables,
     };
   } finally {
-    if (shapeId !== null) {
-      k.releaseShape(shapeId);
-    }
+    if (shapeId !== null) k.releaseShape(shapeId);
   }
 }
 
@@ -4191,18 +3900,8 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
       ? { pressFitInterferenceMm: params.pressFitInterferenceMm }
       : {}),
   };
-  const jewelReport = evaluateJewelBearingFit(jewelSpec, {
-    mainplateSeatZMm: 0.4,
-    mainplateSeatTolMm: [-0.002, 0.002],
-    bridgeStandHeightMm: 1.62,
-    bridgeStandTolMm: [-0.002, 0.002],
-    arborShoulderToShoulderMm: 1.9,
-    arborShoulderTolMm: [-0.002, 0.002],
-    lowerJewelProtrusionMm: 0.05,
-    lowerJewelTolMm: [-0.001, 0.001],
-    upperJewelProtrusionMm: 0.05,
-    upperJewelTolMm: [-0.001, 0.001],
-  });
+  const fitsCfg = requireWorkerPresets().horologyFits;
+  const jewelReport = evaluateJewelBearingFit(jewelSpec, fitsCfg.jewelEndshakeConfig);
 
   const parts = params.isoFitDesignation.split('/');
   const holeZone = parts[0]?.trim() || 'H7';
@@ -4212,27 +3911,14 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
   const screw = getMicroScrewEnvelope(params.screwDesignation);
 
   const steadyPins = validateSteadyPinPattern({
-    pins: params.symmetricPinFaultDemo
-      ? [
-          { id: 'pin-a', centerXY: [-4.0, 0.0], diameterMm: 0.6, lengthMm: 1.2, fitDesignation: 'H7/m6' },
-          { id: 'pin-b', centerXY: [4.0, 0.0], diameterMm: 0.6, lengthMm: 1.2, fitDesignation: 'H7/m6' },
-        ]
-      : [
-          { id: 'pin-a', centerXY: [-4.2, -1.5], diameterMm: 0.6, lengthMm: 1.2, fitDesignation: 'H7/m6' },
-          { id: 'pin-b', centerXY: [4.2, 2.2], diameterMm: 0.6, lengthMm: 1.2, fitDesignation: 'H7/p6' },
-        ],
+    pins: params.symmetricPinFaultDemo ? fitsCfg.steadyPinsFault : fitsCfg.steadyPinsNormal,
     enforceAsymmetricFoolproof: true,
     referenceCenterXY: [0, 0],
   });
 
   const stack3D = analyze3DToleranceStack({
     gapUnitDirection: [0, 0, 1],
-    contributors: [
-      { id: 'mainplate', nominalMm: 0.4, lowerTolMm: -0.002, upperTolMm: 0.002, axisVector: [0, 0, 1] },
-      { id: 'bridge-stand', nominalMm: 1.62, lowerTolMm: -0.002, upperTolMm: 0.002, axisVector: [0, 0, 1] },
-      { id: 'arbor-body', nominalMm: 1.9, lowerTolMm: -0.002, upperTolMm: 0.002, axisVector: [0, 0, -1] },
-      { id: 'jewel-seats', nominalMm: 0.1, lowerTolMm: -0.0015, upperTolMm: 0.0015, axisVector: [0, 0, -1] },
-    ],
+    contributors: fitsCfg.stack3DContributors,
     lslMm: 0.01,
     uslMm: 0.03,
   });
@@ -4324,27 +4010,26 @@ function buildHg2XcafTree(hg2: ActiveHorologyHg2Session): {
   readonly roots: readonly AssemblyXcafNode[];
 } {
   const aW = hg2.depthing.operatingCenterDistanceMm;
-  const rows: readonly [string, ShapeId, number, number, number, XcafColor3][] = [
-    ['Wheel_60T_m005', hg2.wheelShapeId, 0, 0, 1.05, [0.83, 0.66, 0.29]],
-    ['Pinion_10T_m005', hg2.pinionShapeId, hg2.depthing.meshingPinionPhaseRad, aW, 0.99, [0.62, 0.71, 0.8]],
-    ['Wheel_Arbor', hg2.wheelArborId, 0, 0, 0.1, [0.71, 0.77, 0.85]],
-    ['Pinion_Arbor', hg2.pinionArborId, 0, aW, 0.1, [0.71, 0.77, 0.85]],
-    ['Wheel_Jewel_Lower', hg2.wheelJewelId, 0, 0, 0.12, [0.78, 0.11, 0.31]],
-    ['Wheel_Jewel_Upper', hg2.wheelJewelId, 0, 0, 2.08, [0.78, 0.11, 0.31]],
-    ['Pinion_Jewel_Lower', hg2.pinionJewelId, 0, aW, 0.12, [0.78, 0.11, 0.31]],
-    ['Pinion_Jewel_Upper', hg2.pinionJewelId, 0, aW, 2.08, [0.78, 0.11, 0.31]],
-    ['Mainplate', hg2.mainplateId, 0, 0, 0, [0.76, 0.75, 0.66]],
-    ['Train_Bridge', hg2.bridgeId, 0, 0, 2.04, [0.83, 0.85, 0.87]],
-  ];
+  const hg2Rows = requireWorkerPresets().hg2XcafRows;
+  const shapeByKey: Readonly<Record<string, ShapeId>> = {
+    wheel: hg2.wheelShapeId,
+    pinion: hg2.pinionShapeId,
+    wheelArbor: hg2.wheelArborId,
+    pinionArbor: hg2.pinionArborId,
+    wheelJewel: hg2.wheelJewelId,
+    pinionJewel: hg2.pinionJewelId,
+    mainplate: hg2.mainplateId,
+    bridge: hg2.bridgeId,
+  };
   return {
     roots: [
       {
         name: 'HG-2 Watch Gear Pair & Jewel Subassembly',
         assembly: true,
-        children: rows.map(([name, shapeId, ang, tx, tz, color]) => ({
+        children: hg2Rows.map(([name, key, usePhase, useAw, tz, color]) => ({
           name,
-          shapeId,
-          matrix3x4: makeZAffine(ang, tx, 0, tz),
+          shapeId: shapeByKey[key]!,
+          matrix3x4: makeZAffine(usePhase ? hg2.depthing.meshingPinionPhaseRad : 0, useAw ? aW : 0, 0, tz),
           color,
         })),
       },
@@ -4496,66 +4181,20 @@ function handleBuildHg2Pair(
 
     const vda4955 = toVdaSummary(analyzeVda4955SubThresholdFeatures(k, wheelRes.shapeId));
 
-    const protoDefs: readonly {
-      readonly partId: string;
-      readonly shapeId: ShapeId;
-      readonly colorHex: string;
-      readonly instances: readonly { readonly instanceId: string; readonly matrix3x4: AffineMatrix3x4 }[];
-    }[] = [
-      {
-        partId: 'hg2-wheel',
-        shapeId: wheelRes.shapeId,
-        colorHex: '#d4a84b',
-        instances: [{ instanceId: 'hg2-wheel-1', matrix3x4: makeZAffine(0, 0, 0, 1.05) }],
-      },
-      {
-        partId: 'hg2-pinion',
-        shapeId: pinionRes.shapeId,
-        colorHex: '#9fb4cc',
-        instances: [{ instanceId: 'hg2-pinion-1', matrix3x4: makeZAffine(depthing.meshingPinionPhaseRad, aW, 0, 0.99) }],
-      },
-      {
-        partId: 'hg2-wheel-arbor',
-        shapeId: wheelArborRes.shapeId,
-        colorHex: '#b4c5d8',
-        instances: [{ instanceId: 'hg2-wheel-arbor-1', matrix3x4: makeZAffine(0, 0, 0, 0.1) }],
-      },
-      {
-        partId: 'hg2-pinion-arbor',
-        shapeId: pinionArborRes.shapeId,
-        colorHex: '#b4c5d8',
-        instances: [{ instanceId: 'hg2-pinion-arbor-1', matrix3x4: makeZAffine(0, aW, 0, 0.1) }],
-      },
-      {
-        partId: 'hg2-wheel-jewel',
-        shapeId: wheelJewelRes.shapeId,
-        colorHex: '#c81d4e',
-        instances: [
-          { instanceId: 'hg2-wjewel-l', matrix3x4: makeZAffine(0, 0, 0, 0.12) },
-          { instanceId: 'hg2-wjewel-u', matrix3x4: makeZAffine(0, 0, 0, 2.08) },
-        ],
-      },
-      {
-        partId: 'hg2-pinion-jewel',
-        shapeId: pinionJewelRes.shapeId,
-        colorHex: '#c81d4e',
-        instances: [
-          { instanceId: 'hg2-pjewel-l', matrix3x4: makeZAffine(0, aW, 0, 0.12) },
-          { instanceId: 'hg2-pjewel-u', matrix3x4: makeZAffine(0, aW, 0, 2.08) },
-        ],
-      },
-      {
-        partId: 'hg2-mainplate',
-        shapeId: mainplateRes.shapeId,
-        colorHex: '#c5c1ae',
-        instances: [{ instanceId: 'hg2-mainplate-1', matrix3x4: makeZAffine(0, 0, 0, 0) }],
-      },
-      {
-        partId: 'hg2-bridge',
-        shapeId: bridgeRes.shapeId,
-        colorHex: '#d4d8df',
-        instances: [{ instanceId: 'hg2-bridge-1', matrix3x4: makeZAffine(0, 0, 0, 2.04) }],
-      },
+    const protoDefs: readonly (readonly [
+      string,
+      ShapeId,
+      string,
+      readonly (readonly [string, number, number, number, number])[],
+    ])[] = [
+      ['hg2-wheel', wheelRes.shapeId, '#d4a84b', [['hg2-wheel-1', 0, 0, 0, 1.05]]],
+      ['hg2-pinion', pinionRes.shapeId, '#9fb4cc', [['hg2-pinion-1', depthing.meshingPinionPhaseRad, aW, 0, 0.99]]],
+      ['hg2-wheel-arbor', wheelArborRes.shapeId, '#b4c5d8', [['hg2-wheel-arbor-1', 0, 0, 0, 0.1]]],
+      ['hg2-pinion-arbor', pinionArborRes.shapeId, '#b4c5d8', [['hg2-pinion-arbor-1', 0, aW, 0, 0.1]]],
+      ['hg2-wheel-jewel', wheelJewelRes.shapeId, '#c81d4e', [['hg2-wjewel-l', 0, 0, 0, 0.12], ['hg2-wjewel-u', 0, 0, 0, 2.08]]],
+      ['hg2-pinion-jewel', pinionJewelRes.shapeId, '#c81d4e', [['hg2-pjewel-l', 0, aW, 0, 0.12], ['hg2-pjewel-u', 0, aW, 0, 2.08]]],
+      ['hg2-mainplate', mainplateRes.shapeId, '#c5c1ae', [['hg2-mainplate-1', 0, 0, 0, 0]]],
+      ['hg2-bridge', bridgeRes.shapeId, '#d4d8df', [['hg2-bridge-1', 0, 0, 0, 2.04]]],
     ];
 
     const prototypes: InstancedPreviewPrototypePayload[] = [];
@@ -4565,32 +4204,25 @@ function handleBuildHg2Pair(
     let combinedBbox: BoundingBox | null = null;
     let linearDeflectionMm = HOROLOGY_FINE_DEFLECTION_MM;
 
-    for (const def of protoDefs) {
-      const bbox = k.getBoundingBox(def.shapeId);
+    for (const [partId, shapeId, colorHex, rawInst] of protoDefs) {
+      const bbox = k.getBoundingBox(shapeId);
       combinedBbox = mergeBbox(combinedBbox, bbox);
       const defl = resolveHorologyViewportLinearDeflection(bbox, 'horology', HOROLOGY_FINE_DEFLECTION_MM);
       linearDeflectionMm = Math.max(linearDeflectionMm, defl);
-      const packed = packTessellatedMeshPayload(
-        k.tessellate(def.shapeId, {
-          linearDeflection: defl,
-          angularDeflection: 0.2,
-        }),
+      const instances = rawInst.map(([instanceId, rz, tx, ty, tz]) => ({
+        instanceId,
+        matrix3x4: makeZAffine(rz, tx, ty, tz),
+      }));
+      const proto = packMultiSolidPrototype(
+        partId,
+        k.tessellate(shapeId, { linearDeflection: defl, angularDeflection: 0.2 }),
+        colorHex,
+        instances,
+        transferables,
       );
-      transferables.push(...packed.transferables);
-      totalInstances += def.instances.length;
-      totalTriangles += packed.triangleCount * def.instances.length;
-      prototypes.push({
-        partId: def.partId,
-        mesh: {
-          positions: packed.positions,
-          normals: packed.normals,
-          indices: packed.indices,
-          vertexCount: packed.vertexCount,
-          triangleCount: packed.triangleCount,
-        },
-        defaultColorHex: def.colorHex,
-        instances: def.instances,
-      });
+      totalInstances += instances.length;
+      totalTriangles += proto.mesh.triangleCount * instances.length;
+      prototypes.push(proto);
     }
 
     disposeActiveHorologyPreview();
@@ -4681,25 +4313,15 @@ function handleExportHg2Handoff(schema: StepSchema = 'AP242'): Hg2HandoffExportP
   const xcaf = buildHg2XcafTree(hg2);
   const stepRes = exportAssemblyToXcafStep(kernel, xcaf, { schema });
 
+  const tpl = requireWorkerPresets().hg2Handoff;
   const sheet = createManufacturingSetupSheet({
-    documentTitle: 'HG-2 Horological Watch Gear Pair & Jewel Subassembly',
+    documentTitle: tpl.documentTitle,
     partName: `HG-2 ${String(hg2.depthing.wheelTeeth)}T×${String(hg2.depthing.pinionTeeth)}T (m=${hg2.depthing.moduleMm} mm)`,
     xcafBodyName: 'Mainplate',
     precisionProfileId: 'horology',
     machineMode: 'turning-handoff',
-    rawStock: {
-      materialGrade: 'CuNi18Zn20 German Silver / 20AP Pivot Steel / CuZn39Pb3 Brass',
-      stockForm: 'round',
-      widthMm: 10.0,
-      depthMm: 10.0,
-      heightMm: 3.0,
-    },
-    datum: {
-      wcsCode: 'MANUAL-DRO-ZERO',
-      originMm: [0, 0, 0],
-      description: 'Wheel arbor rotational axis (X=0, Y=0); mainplate datum Z=0.',
-      xcafDatumFaceNames: ['Mainplate', 'Train_Bridge'],
-    },
+    rawStock: tpl.rawStock,
+    datum: tpl.datum,
     criticalTolerances: [
       {
         id: 'TOL-JWL-WHEEL',
@@ -4708,7 +4330,7 @@ function handleExportHg2Handoff(schema: StepSchema = 'AP242'): Hg2HandoffExportP
         nominalMm: hg2.wheelJewelReamedHoleMm,
         plusToleranceMm: 0.0015,
         minusToleranceMm: -0.0015,
-        inspectionMethod: 'Seitz jewel gauge / optical comparator',
+        inspectionMethod: tpl.jewelInspection,
       },
       {
         id: 'TOL-JWL-PINION',
@@ -4717,7 +4339,7 @@ function handleExportHg2Handoff(schema: StepSchema = 'AP242'): Hg2HandoffExportP
         nominalMm: hg2.pinionJewelReamedHoleMm,
         plusToleranceMm: 0.0015,
         minusToleranceMm: -0.0015,
-        inspectionMethod: 'Seitz jewel gauge / optical comparator',
+        inspectionMethod: tpl.jewelInspection,
       },
       {
         id: 'TOL-DEPTHING',
@@ -4726,34 +4348,13 @@ function handleExportHg2Handoff(schema: StepSchema = 'AP242'): Hg2HandoffExportP
         nominalMm: hg2.depthing.operatingCenterDistanceMm,
         plusToleranceMm: 0.002,
         minusToleranceMm: -0.002,
-        inspectionMethod: 'Optical CMM / depthing tool',
+        inspectionMethod: tpl.depthingInspection,
       },
     ],
-    operations: [
-      {
-        stepNumber: 1,
-        operationName: 'Swiss-type sliding-head turning of stepped arbors & pinion (H-07 DECLARED-GAP handoff)',
-        toolDescription: 'External Swiss-type lathe CAM + Jacot pivot burnishing',
-        notes:
-          'H-07 DECLARED-GAP: Native Swiss-type turning G-code CAM is intentionally omitted; hand off exact AP242 STEP + concentricity <= 0.002 mm TIR.',
-      },
-      {
-        stepNumber: 2,
-        operationName: 'Micro-EDM / hobbing of m=0.05 mm watch wheel & pinion',
-        toolDescription: 'Configure receiver STEP healing tolerance <= 0.001 mm (H-06 VDA 4955 advisory)',
-        notes: hg2.vda4955.advisoryMessage,
-      },
-      {
-        stepNumber: 3,
-        operationName: 'Ream jewel pockets & press ruby friction jewels (reference-default)',
-        toolDescription: 'Horia / Seitz micrometer jeweling press',
-        notes: '0.010 mm press-fit & sideshake/endshake bands tagged reference-default pending NIHS 04-04.',
-      },
-    ],
-    notes: [
-      'H-07 DECLARED-GAP: Swiss-type turning G-code is intentionally excluded; Tier-1 AP242 STEP + setup sheet is the authoritative vendor handoff.',
-      'Standards Hygiene (OWNER-INPUTS.md §4): Classical watch gear proportions (normativelyVerified: false), 0.010 mm jewel press-fit, and S0.8 screw envelopes are reference-default pending FH/NIHS procurement.',
-    ],
+    operations: tpl.operations.map((op) =>
+      op.stepNumber === 2 ? { ...op, notes: hg2.vda4955.advisoryMessage } : op,
+    ),
+    notes: tpl.notes,
   });
   const setupSheetMarkdown = renderSetupSheetMarkdown(sheet);
   const setupSheetJson = serializeSetupSheetJson(sheet);
@@ -5100,6 +4701,48 @@ export function generateCamToolpathForContext(
     plungeFeedMmPerMin: feeds.plungeFeedMmPerMin,
   };
 
+  const applyActiveTargetBounds = (tb: BoundingBox): void => {
+    [x0, y0, z0] = tb.min;
+    [x1, y1, z1] = tb.max;
+    stockBoundsMm = { min: [x0 - 2, y0 - 2, z0], max: [x1 + 2, y1 + 2, z1] };
+    clearanceZMm = z1 + 12;
+    retractZMm = z1 + 4;
+    setup = makeSetup(stockBoundsMm, clearanceZMm, retractZMm);
+  };
+  const run3DParallelOnShape = (shapeId: ShapeId, linearDeflectionMm: number, floorZ: number): CamOperationResult => {
+    const resolved = resolveCamStepoverMm(params.stepoverMm, Math.max(1e-3, y1 - y0));
+    effectiveStepoverMm = resolved.effectiveStepoverMm;
+    if (resolved.warning !== null) warnings.push(resolved.warning);
+    const surfaceModel = createHybridSurfaceModelFromBRep(k, shapeId, { linearDeflectionMm });
+    targetSurfaceFn = (x, y) => {
+      const z = surfaceModel.evaluateSurfaceZ(x, y);
+      return Number.isFinite(z) ? z : floorZ;
+    };
+    return generate3DParallelToolpath(surfaceModel, {
+      operationId: 'op-3d-parallel',
+      name: '3D Parallel',
+      tool,
+      stepoverMm: effectiveStepoverMm,
+      toleranceMm: 0.05,
+      clearanceZMm,
+      retractZMm,
+      zigzag: true,
+      ...commonFeeds,
+    });
+  };
+  const runSwarfOnFaces = (shapeId: ShapeId, faceIndices: readonly number[]): CamOperationResult =>
+    generate5AxisSwarfToolpath(k, shapeId, faceIndices, {
+      operationId: 'op-5axis-swarf',
+      name: '5-Axis Swarf',
+      tool,
+      setup,
+      kinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
+      rulingCount: 48,
+      maxAxisStepDeg: 1.0,
+      feedRateMmPerMin: feeds.feedRateMmPerMin,
+      tcpcEnabled: true,
+    });
+
   if (params.strategy === '2d-contour') {
     if (b === null) {
       warnings.push('No visible solid in active document — showing labeled 40×30×20 mm demo block.');
@@ -5152,53 +4795,20 @@ export function generateCamToolpathForContext(
       activeSession !== null
         ? withActiveDocumentSolidShape(
             (target) => {
-              const tb = target.bbox;
-              x0 = tb.min[0];
-              y0 = tb.min[1];
-              z0 = tb.min[2];
-              x1 = tb.max[0];
-              y1 = tb.max[1];
-              z1 = tb.max[2];
-              stockBoundsMm = { min: [x0 - 2, y0 - 2, z0], max: [x1 + 2, y1 + 2, z1] };
-              clearanceZMm = z1 + 12;
-              retractZMm = z1 + 4;
-              setup = makeSetup(stockBoundsMm, clearanceZMm, retractZMm);
-
-              const resolved = resolveCamStepoverMm(params.stepoverMm, Math.max(1e-3, y1 - y0));
-              effectiveStepoverMm = resolved.effectiveStepoverMm;
-              if (resolved.warning !== null) warnings.push(resolved.warning);
-
+              applyActiveTargetBounds(target.bbox);
               const prof = getPrecisionProfile(target.evaluation.state.precisionProfile);
               const linDefl = Math.min(
                 0.1,
                 resolveHorologyViewportLinearDeflection(
-                  tb,
+                  target.bbox,
                   target.evaluation.state.precisionProfile,
                   prof.defaultTessellation.linearDeflectionMm,
                 ),
               );
-              const surfaceModel = createHybridSurfaceModelFromBRep(target.kernel, target.shapeId, {
-                linearDeflectionMm: linDefl,
-              });
-              const floorZ = z0;
-              targetSurfaceFn = (x, y) => {
-                const z = surfaceModel.evaluateSurfaceZ(x, y);
-                return Number.isFinite(z) ? z : floorZ;
-              };
               const faceCount = target.kernel.getFaceDescriptors(target.shapeId).length;
               geometrySource = 'active-document';
               geometrySourceLabel = `Active solid: ${target.title} (${String(faceCount)} faces)`;
-              return generate3DParallelToolpath(surfaceModel, {
-                operationId: 'op-3d-parallel',
-                name: '3D Parallel',
-                tool,
-                stepoverMm: effectiveStepoverMm,
-                toleranceMm: 0.05,
-                clearanceZMm,
-                retractZMm,
-                zigzag: true,
-                ...commonFeeds,
-              });
+              return run3DParallelOnShape(target.shapeId, linDefl, z0);
             },
             { kernel: k, session: activeSession },
           )
@@ -5207,30 +4817,12 @@ export function generateCamToolpathForContext(
     if (activeResult !== null) {
       op = activeResult;
     } else {
-      const resolved = resolveCamStepoverMm(params.stepoverMm, Math.max(1e-3, y1 - y0));
-      effectiveStepoverMm = resolved.effectiveStepoverMm;
-      if (resolved.warning !== null) warnings.push(resolved.warning);
       geometrySource = 'demo-fallback';
       geometrySourceLabel = 'Demo Proxy Geometry — empty document (40×30×20 mm reference block)';
       warnings.push('No visible solid in active document — showing labeled 40×30×20 mm demo block.');
       op = withTempShapes(k, (track) => {
         const tid = track(k.createBox({ width: x1 - x0, depth: y1 - y0, height: z1 - z0, origin: [x0, y0, z0] }));
-        const surfaceModel = createHybridSurfaceModelFromBRep(k, tid, { linearDeflectionMm: 0.1 });
-        targetSurfaceFn = (x, y) => {
-          const z = surfaceModel.evaluateSurfaceZ(x, y);
-          return Number.isFinite(z) ? z : z0;
-        };
-        return generate3DParallelToolpath(surfaceModel, {
-          operationId: 'op-3d-parallel',
-          name: '3D Parallel',
-          tool,
-          stepoverMm: effectiveStepoverMm,
-          toleranceMm: 0.05,
-          clearanceZMm,
-          retractZMm,
-          zigzag: true,
-          ...commonFeeds,
-        });
+        return run3DParallelOnShape(tid, 0.1, z0);
       });
     }
   } else if (params.strategy === '3plus2-positional') {
@@ -5274,30 +4866,10 @@ export function generateCamToolpathForContext(
               activeSolidTitle = target.title;
               const eligible = selectSwarfEligibleFaces(target.kernel, target.shapeId);
               if (eligible.length === 0) return null;
-              const tb = target.bbox;
-              x0 = tb.min[0];
-              y0 = tb.min[1];
-              z0 = tb.min[2];
-              x1 = tb.max[0];
-              y1 = tb.max[1];
-              z1 = tb.max[2];
-              stockBoundsMm = { min: [x0 - 2, y0 - 2, z0], max: [x1 + 2, y1 + 2, z1] };
-              clearanceZMm = z1 + 12;
-              retractZMm = z1 + 4;
-              setup = makeSetup(stockBoundsMm, clearanceZMm, retractZMm);
+              applyActiveTargetBounds(target.bbox);
               geometrySource = 'active-document';
               geometrySourceLabel = `Active solid: ${target.title} (${String(eligible.length)} swarf face${eligible.length === 1 ? '' : 's'})`;
-              return generate5AxisSwarfToolpath(target.kernel, target.shapeId, eligible, {
-                operationId: 'op-5axis-swarf',
-                name: '5-Axis Swarf',
-                tool,
-                setup,
-                kinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
-                rulingCount: 48,
-                maxAxisStepDeg: 1.0,
-                feedRateMmPerMin: feeds.feedRateMmPerMin,
-                tcpcEnabled: true,
-              });
+              return runSwarfOnFaces(target.shapeId, eligible);
             },
             { kernel: k, session: activeSession },
           )
@@ -5337,17 +4909,7 @@ export function generateCamToolpathForContext(
             break;
           }
         }
-        return generate5AxisSwarfToolpath(k, tilted, [faceIdx], {
-          operationId: 'op-5axis-swarf',
-          name: '5-Axis Swarf',
-          tool,
-          setup,
-          kinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
-          rulingCount: 48,
-          maxAxisStepDeg: 1.0,
-          feedRateMmPerMin: feeds.feedRateMmPerMin,
-          tcpcEnabled: true,
-        });
+        return runSwarfOnFaces(tilted, [faceIdx]);
       });
     }
   }
@@ -5699,6 +5261,116 @@ function respondPayloadResult(
   respondTransferable(id, type, res.payload, res.transferables);
 }
 
+interface WorkerAssemblyPresetDef {
+  readonly id: string;
+  readonly name: string;
+  readonly primitives: readonly (readonly [string, 'box' | 'cyl' | 'torus', readonly number[]])[];
+  readonly parts: readonly (readonly [string, string, string, string])[];
+  readonly assemblies: readonly (readonly [
+    string,
+    string,
+    readonly (readonly [string, string, 'part' | 'subassembly', string, number, number, number, number, boolean])[],
+  ])[];
+}
+
+interface WorkerPresetsCatalog {
+  readonly assemblyPresets: {
+    readonly materials: Readonly<
+      Record<string, { readonly id: string; readonly name: string; readonly densityGPerCm3: number; readonly colorSrgb: XcafColor3 }>
+    >;
+    readonly gearbox: WorkerAssemblyPresetDef;
+    readonly voron: WorkerAssemblyPresetDef;
+  };
+  readonly hg2Handoff: {
+    readonly documentTitle: string;
+    readonly rawStock: {
+      readonly materialGrade: string;
+      readonly stockForm: 'round';
+      readonly widthMm: number;
+      readonly depthMm: number;
+      readonly heightMm: number;
+    };
+    readonly datum: {
+      readonly wcsCode: 'MANUAL-DRO-ZERO';
+      readonly originMm: Vec3;
+      readonly description: string;
+      readonly xcafDatumFaceNames: readonly string[];
+    };
+    readonly jewelInspection: string;
+    readonly depthingInspection: string;
+    readonly operations: readonly {
+      readonly stepNumber: number;
+      readonly operationName: string;
+      readonly toolDescription: string;
+      readonly notes?: string;
+    }[];
+    readonly notes: readonly string[];
+  };
+  readonly horologyFits: {
+    readonly jewelEndshakeConfig: Parameters<typeof evaluateJewelBearingFit>[1];
+    readonly steadyPinsFault: Parameters<typeof validateSteadyPinPattern>[0]['pins'];
+    readonly steadyPinsNormal: Parameters<typeof validateSteadyPinPattern>[0]['pins'];
+    readonly stack3DContributors: Parameters<typeof analyze3DToleranceStack>[0]['contributors'];
+  };
+  readonly horologyPartPresets: {
+    readonly steppedArborSteps: Parameters<typeof buildWatchArbor>[1]['steps'];
+    readonly mainplateBlank: {
+      readonly jewelHoles: Parameters<typeof buildWatchPlateOrBridge>[1]['jewelHoles'];
+      readonly steadyPins: Parameters<typeof buildWatchPlateOrBridge>[1]['steadyPins'];
+      readonly screwHoles: readonly Parameters<typeof toPlateScrewHoleSpec>[0][];
+    };
+  };
+  readonly hg2XcafRows: readonly (readonly [string, string, boolean, boolean, number, XcafColor3])[];
+}
+
+let shopCatalogsHydrated = false;
+let workerPresetsCache: WorkerPresetsCatalog | null = null;
+
+function requireWorkerPresets(): WorkerPresetsCatalog {
+  if (workerPresetsCache === null) {
+    throw new Error('Worker presets not hydrated from /knowledge/shop-catalogs-v1.json');
+  }
+  return workerPresetsCache;
+}
+
+async function ensureShopCatalogsHydrated(): Promise<void> {
+  if (shopCatalogsHydrated) return;
+  const reg = (
+    globalThis as Record<symbol, Record<string, ((data: unknown) => void) | undefined> | undefined>
+  )[Symbol.for('sjcad.knowledge.hydrators')];
+  if (workerScope === null && !reg) {
+    shopCatalogsHydrated = true;
+    return;
+  }
+  const res = await fetch('/knowledge/shop-catalogs-v1.json');
+  if (!res.ok) {
+    throw new Error(`Failed to fetch /knowledge/shop-catalogs-v1.json (HTTP ${String(res.status)})`);
+  }
+  const pack = (await res.json()) as Record<string, unknown>;
+  if (Array.isArray(pack['copyTable'])) {
+    const tbl = pack['copyTable'] as readonly string[];
+    (globalThis as { __sjT?: (i: number) => string }).__sjT = (i: number): string => {
+      const s = tbl[i];
+      if (s === undefined) throw new RangeError(`copyTable[${String(i)}]`);
+      return s;
+    };
+  }
+  if (reg) {
+    for (const [section, hydrate] of Object.entries(reg)) {
+      if (hydrate === undefined) continue;
+      if (!(section in pack)) {
+        throw new Error(`Missing required catalog section "${section}" in shop-catalogs-v1.json`);
+      }
+      hydrate(pack[section]);
+    }
+  }
+  if (!('workerPresets' in pack) || typeof pack['workerPresets'] !== 'object' || pack['workerPresets'] === null) {
+    throw new Error('Missing required catalog section "workerPresets" in shop-catalogs-v1.json');
+  }
+  workerPresetsCache = pack['workerPresets'] as WorkerPresetsCatalog;
+  shopCatalogsHydrated = true;
+}
+
 const REQUEST_HANDLERS: RequestHandlerMap = {
   INIT: async (r) => {
     disposeAllActivePreviews();
@@ -5709,8 +5381,14 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
     let wasmInitMs: number | undefined;
     if (kernel === null) {
       const wasmStartMs = performance.now();
-      kernel = await createOcctWasmKernel();
+      const [createdKernel] = await Promise.all([
+        createOcctWasmKernel(),
+        ensureShopCatalogsHydrated(),
+      ]);
+      kernel = createdKernel;
       wasmInitMs = performance.now() - wasmStartMs;
+    } else {
+      await ensureShopCatalogsHydrated();
     }
     session =
       r.initialDocumentJson !== undefined
@@ -5833,51 +5511,52 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
 };
 
 function buildWorkerErrorResponse(id: number, error: unknown): WorkerResponse {
-  let topologyError: WorkerTopologyErrorDetails | undefined;
+  const base = { id, ok: false as const, error: formatErrorMessage(error) };
   if (error instanceof TopologyOperationError) {
-    topologyError = {
-      code: error.code,
-      ...(error.faultyEdgeIndices !== undefined ? { faultyEdgeIndices: [...error.faultyEdgeIndices] } : {}),
-      ...(error.faultyEdgeTags !== undefined ? { faultyEdgeTags: [...error.faultyEdgeTags] } : {}),
-      ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
+    return {
+      ...base,
+      topologyError: {
+        code: error.code,
+        ...(error.faultyEdgeIndices !== undefined ? { faultyEdgeIndices: [...error.faultyEdgeIndices] } : {}),
+        ...(error.faultyEdgeTags !== undefined ? { faultyEdgeTags: [...error.faultyEdgeTags] } : {}),
+        ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
+      },
     };
   }
-  let migrationError: WorkerMigrationErrorDetails | undefined;
   if (error instanceof DocumentMigrationError) {
-    migrationError = {
-      code: error.code,
-      ...(error.sourceVersion !== undefined ? { sourceVersion: error.sourceVersion } : {}),
-      ...(error.targetVersion !== undefined ? { targetVersion: error.targetVersion } : {}),
+    return {
+      ...base,
+      migrationError: {
+        code: error.code,
+        ...(error.sourceVersion !== undefined ? { sourceVersion: error.sourceVersion } : {}),
+        ...(error.targetVersion !== undefined ? { targetVersion: error.targetVersion } : {}),
+      },
     };
   }
-  let parameterError: WorkerParameterErrorDetails | undefined;
   if (error instanceof ParameterError) {
-    parameterError = {
-      code: error.code,
-      ...(error.parameterName !== undefined ? { parameterName: error.parameterName } : {}),
-      ...(error.cyclePath !== undefined ? { cyclePath: [...error.cyclePath] } : {}),
-      ...(error.referencingItems !== undefined ? { referencingItems: [...error.referencingItems] } : {}),
+    return {
+      ...base,
+      parameterError: {
+        code: error.code,
+        ...(error.parameterName !== undefined ? { parameterName: error.parameterName } : {}),
+        ...(error.cyclePath !== undefined ? { cyclePath: [...error.cyclePath] } : {}),
+        ...(error.referencingItems !== undefined ? { referencingItems: [...error.referencingItems] } : {}),
+      },
     };
   }
-  let timelineReorderError: WorkerTimelineReorderErrorDetails | undefined;
   if (error instanceof TimelineReorderError) {
-    timelineReorderError = {
-      code: error.code,
-      ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
-      ...(error.targetIndex !== undefined ? { targetIndex: error.targetIndex } : {}),
-      ...(error.blockingFeatureIds.length > 0 ? { blockingFeatureIds: [...error.blockingFeatureIds] } : {}),
-      ...(error.validRange !== undefined ? { validRange: error.validRange } : {}),
+    return {
+      ...base,
+      timelineReorderError: {
+        code: error.code,
+        ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
+        ...(error.targetIndex !== undefined ? { targetIndex: error.targetIndex } : {}),
+        ...(error.blockingFeatureIds.length > 0 ? { blockingFeatureIds: [...error.blockingFeatureIds] } : {}),
+        ...(error.validRange !== undefined ? { validRange: error.validRange } : {}),
+      },
     };
   }
-  return {
-    id,
-    ok: false,
-    error: formatErrorMessage(error),
-    ...(topologyError !== undefined ? { topologyError } : {}),
-    ...(migrationError !== undefined ? { migrationError } : {}),
-    ...(parameterError !== undefined ? { parameterError } : {}),
-    ...(timelineReorderError !== undefined ? { timelineReorderError } : {}),
-  };
+  return base;
 }
 
 async function handleRequest(request: WorkerRequest): Promise<void> {

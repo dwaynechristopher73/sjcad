@@ -18,10 +18,13 @@ import {
   createDrawerHeader,
   createNumberField,
   createPanelSection,
-  createSelectField,
   createStatusBanner,
   createTabStrip,
   formatByteCount,
+  createCatalogSelectField,
+  createStudioRow,
+  createMachFieldLabel,
+  createMachCheckLabel,
 } from './panel-helpers.js';
 import type {
   AssemblyInterferencePayload,
@@ -334,13 +337,11 @@ export class MachineryPanel {
     };
 
     // ===== TAB 1: MATES & CLASH =====
-    this.#asmPresetSelect = createSelectField<AssemblyPresetId>({
+    this.#asmPresetSelect = createCatalogSelectField<AssemblyPresetId>({
       testId: 'mach-asm-preset',
       ariaLabel: 'Machinery Assembly Preset',
-      items: [
-        { value: 'gearbox-subassembly', label: 'Gearbox Subassembly' },
-        { value: 'voron-3level-mini', label: 'Voron 3-Level Subassembly' },
-      ],
+      catalogKey: 'mach-asm-preset',
+      defaultValue: 'gearbox-subassembly',
     });
     this.#asmLoadBtn = createActionButton(
       'Load Assembly',
@@ -351,17 +352,11 @@ export class MachineryPanel {
     this.#asmClearBtn = createActionButton('Clear', 'mach-asm-clear-btn', () => callbacks.onClearAssembly());
 
     this.#mateListEl = createEl('div', { className: 'mach-list', testId: 'mach-mate-list' });
-    this.#quickMateKindSelect = createSelectField<QuickAddMateKind>({
+    this.#quickMateKindSelect = createCatalogSelectField<QuickAddMateKind>({
       testId: 'mach-quick-mate-kind',
       ariaLabel: 'Quick-Add Mate Kind',
-      items: [
-        { value: 'coincident', label: 'Coincident' },
-        { value: 'concentric', label: 'Concentric' },
-        { value: 'distance', label: 'Distance' },
-        { value: 'revolute', label: 'Revolute' },
-        { value: 'gear_ratio', label: 'Gear Ratio' },
-        { value: 'limits', label: 'Limits' },
-      ],
+      catalogKey: 'mach-quick-mate-kind',
+      defaultValue: 'coincident',
     });
     this.#quickMateValueInput = createNumberField({
       testId: 'mach-quick-mate-value',
@@ -435,13 +430,13 @@ export class MachineryPanel {
       { className: 'mach-pane', testId: 'mach-mates-clash-pane' },
       createPanelSection(
         'ASSEMBLY SESSION',
-        createEl('div', { className: 'studio-row' }, this.#asmPresetSelect, this.#asmLoadBtn, this.#asmClearBtn),
+        createStudioRow( this.#asmPresetSelect, this.#asmLoadBtn, this.#asmClearBtn),
       ),
       createPanelSection(
         '3D MATES & SE(3) SOLVER',
         this.#mateListEl,
-        createEl('div', { className: 'studio-row' }, this.#quickMateKindSelect, this.#quickMateValueInput, this.#addMateBtn),
-        createEl('div', { className: 'studio-row' }, this.#solveMatesBtn),
+        createStudioRow( this.#quickMateKindSelect, this.#quickMateValueInput, this.#addMateBtn),
+        createStudioRow( this.#solveMatesBtn),
         this.#mateStatusEl,
       ),
       createPanelSection(
@@ -451,23 +446,20 @@ export class MachineryPanel {
           { className: 'studio-row' },
           this.#clearanceLabelEl,
           this.#clearanceInput,
-          createEl('label', { className: 'mach-check-label' }, this.#seedClashCheckbox, 'Seed Clash Demo'),
+          createMachCheckLabel( this.#seedClashCheckbox, 'Seed Clash Demo'),
         ),
-        createEl('div', { className: 'studio-row' }, this.#runInterferenceBtn),
+        createStudioRow( this.#runInterferenceBtn),
         this.#interferenceStatusEl,
         this.#clashListEl,
       ),
     );
 
     // ===== TAB 2: SHEET METAL =====
-    this.#smPresetSelect = createSelectField<SheetMetalPresetId>({
+    this.#smPresetSelect = createCatalogSelectField<SheetMetalPresetId>({
       testId: 'mach-sm-preset',
       ariaLabel: 'Sheet Metal Preset',
-      items: [
-        { value: 'l-bracket', label: 'L-Bracket 90°' },
-        { value: 'u-channel', label: 'U-Channel' },
-        { value: 'mg1-hopper', label: 'MG-1 4-Wall Hopper' },
-      ],
+      catalogKey: 'mach-sm-preset',
+      defaultValue: 'l-bracket',
       onChange: (preset) => {
         const d = getSheetMetalPresetDefaults(preset);
         this.#smThicknessMm = d.thicknessMm;
@@ -479,15 +471,11 @@ export class MachineryPanel {
         this.#smFlangeLenInput.value = fmtUnitVal(this.#smFlangeLenMm, this.#displayUnit);
       },
     });
-    this.#smMaterialSelect = createSelectField<SheetMetalMaterialPresetId>({
+    this.#smMaterialSelect = createCatalogSelectField<SheetMetalMaterialPresetId>({
       testId: 'mach-sm-material',
       ariaLabel: 'Sheet Metal Alloy Preset',
-      items: [
-        { value: 'mild_steel_crs', label: 'Mild Steel (CRS)' },
-        { value: 'stainless_304', label: '304 Stainless' },
-        { value: 'aluminum_5052_h32', label: '5052-H32 Aluminum' },
-        { value: 'aluminum_6061_t6', label: '6061-T6 Aluminum' },
-      ],
+      catalogKey: 'mach-sm-material',
+      defaultValue: 'mild_steel_crs',
       onChange: () => this.#updateMaterialBadge(),
     });
     this.#smRefBadgeEl = createEl('div', {
@@ -550,9 +538,9 @@ export class MachineryPanel {
       this.#smFlangeLenMm = mm;
     });
 
-    this.#smThicknessLbl = createEl('label', { className: 'mach-field-lbl', text: 'Thick (mm)' }, this.#smThicknessInput);
-    this.#smRadiusLbl = createEl('label', { className: 'mach-field-lbl', text: 'Inside R' }, this.#smRadiusInput);
-    this.#smFlangeLenLbl = createEl('label', { className: 'mach-field-lbl', text: 'Flange L' }, this.#smFlangeLenInput);
+    this.#smThicknessLbl = createMachFieldLabel('Thick (mm)', this.#smThicknessInput);
+    this.#smRadiusLbl = createMachFieldLabel('Inside R', this.#smRadiusInput);
+    this.#smFlangeLenLbl = createMachFieldLabel('Flange L', this.#smFlangeLenInput);
 
     this.#smBuildBtn = createActionButton(
       'Build 3D + Flat Pattern',
@@ -616,22 +604,22 @@ export class MachineryPanel {
       { className: 'mach-pane', testId: 'mach-sheet-metal-pane' },
       createPanelSection(
         'SHEET METAL PRESET & ALLOY (U-07)',
-        createEl('div', { className: 'studio-row' }, this.#smPresetSelect, this.#smMaterialSelect),
+        createStudioRow( this.#smPresetSelect, this.#smMaterialSelect),
         this.#smRefBadgeEl,
         createEl(
           'div',
           { className: 'mach-param-grid' },
           this.#smThicknessLbl,
           this.#smRadiusLbl,
-          createEl('label', { className: 'mach-field-lbl', text: 'Angle (°)' }, this.#smAngleInput),
+          createMachFieldLabel('Angle (°)', this.#smAngleInput),
           this.#smFlangeLenLbl,
         ),
         createEl(
           'div',
           { className: 'studio-row' },
-          createEl('label', { className: 'mach-field-lbl', text: 'K-Factor Override' }, this.#smKFactorInput),
+          createMachFieldLabel('K-Factor Override', this.#smKFactorInput),
         ),
-        createEl('div', { className: 'studio-row' }, this.#smBuildBtn, this.#smClearBtn),
+        createStudioRow( this.#smBuildBtn, this.#smClearBtn),
         this.#smStatusEl,
       ),
       createPanelSection(
@@ -639,28 +627,24 @@ export class MachineryPanel {
         this.#smSvgEl,
         bendTable,
         this.#smDfmListEl,
-        createEl('div', { className: 'studio-row' }, this.#smExportSvgBtn, this.#smExportDxfBtn),
+        createStudioRow( this.#smExportSvgBtn, this.#smExportDxfBtn),
         this.#smExportStatusEl,
       ),
     );
     this.#sheetMetalPane.hidden = true;
 
     // ===== TAB 3: HLR 2D DRAWING =====
-    this.#hlrSourceSelect = createSelectField<HlrSourceKind>({
+    this.#hlrSourceSelect = createCatalogSelectField<HlrSourceKind>({
       testId: 'mach-hlr-source',
       ariaLabel: 'HLR Source Solid',
-      items: [
-        { value: 'active-document', label: 'Active Document Solid' },
-        { value: 'active-sheet-metal', label: 'Active Sheet Metal Part' },
-      ],
+      catalogKey: 'mach-hlr-source',
+      defaultValue: 'active-document',
     });
-    this.#hlrConventionSelect = createSelectField<ProjectionAngleConvention>({
+    this.#hlrConventionSelect = createCatalogSelectField<ProjectionAngleConvention>({
       testId: 'mach-hlr-convention',
       ariaLabel: 'Projection Angle Convention',
-      items: [
-        { value: 'third-angle', label: 'Third-Angle (ASME Y14.5)' },
-        { value: 'first-angle', label: 'First-Angle (ISO 128-30)' },
-      ],
+      catalogKey: 'mach-hlr-convention',
+      defaultValue: 'third-angle',
     });
 
     const makeViewCb = (v: 'front' | 'top' | 'right' | 'iso'): HTMLInputElement => {
@@ -715,25 +699,25 @@ export class MachineryPanel {
       { className: 'mach-pane', testId: 'mach-hlr-pane' },
       createPanelSection(
         'ANALYTIC ORTHOGRAPHIC HLR (D-01)',
-        createEl('div', { className: 'studio-row' }, this.#hlrSourceSelect),
-        createEl('div', { className: 'studio-row' }, this.#hlrConventionSelect),
+        createStudioRow( this.#hlrSourceSelect),
+        createStudioRow( this.#hlrConventionSelect),
         createEl(
           'div',
           { className: 'mach-views-row' },
-          createEl('label', { className: 'mach-check-label' }, this.#hlrViewCheckboxes.front, 'Front'),
-          createEl('label', { className: 'mach-check-label' }, this.#hlrViewCheckboxes.top, 'Top'),
-          createEl('label', { className: 'mach-check-label' }, this.#hlrViewCheckboxes.right, 'Right'),
-          createEl('label', { className: 'mach-check-label' }, this.#hlrViewCheckboxes.iso, 'Iso'),
-          createEl('label', { className: 'mach-check-label' }, this.#hlrHiddenCheckbox, 'Hidden'),
+          createMachCheckLabel( this.#hlrViewCheckboxes.front, 'Front'),
+          createMachCheckLabel( this.#hlrViewCheckboxes.top, 'Top'),
+          createMachCheckLabel( this.#hlrViewCheckboxes.right, 'Right'),
+          createMachCheckLabel( this.#hlrViewCheckboxes.iso, 'Iso'),
+          createMachCheckLabel( this.#hlrHiddenCheckbox, 'Hidden'),
         ),
-        createEl('div', { className: 'studio-row' }, this.#hlrGenerateBtn),
+        createStudioRow( this.#hlrGenerateBtn),
         this.#hlrStatusEl,
       ),
       createPanelSection(
         '1:1 MULTI-VIEW DRAWING & DRO PACKAGE',
         this.#hlrSvgEl,
-        createEl('div', { className: 'studio-row' }, this.#hlrExportDxfBtn, this.#hlrExportSvgBtn),
-        createEl('div', { className: 'studio-row' }, this.#hlrExportPkgBtn),
+        createStudioRow( this.#hlrExportDxfBtn, this.#hlrExportSvgBtn),
+        createStudioRow( this.#hlrExportPkgBtn),
         this.#hlrExportStatusEl,
       ),
     );

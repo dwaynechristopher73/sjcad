@@ -13,7 +13,7 @@ const CORE_PRECACHE_URLS = [
   '/icon-512.png',
 ] as const;
 const OPTIONAL_HTML_PRECACHE_URLS = new Set(['/manual.html']);
-const PRECACHE_EXTENSIONS = new Set(['.js', '.css', '.wasm', '.png']);
+const PRECACHE_EXTENSIONS = new Set(['.js', '.css', '.wasm', '.png', '.json']);
 const EXTERNAL_URL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 
 function normalizeLocalPrecachePath(rawPath: string): string | null {

@@ -52,6 +52,8 @@ import {
   createStatusBanner,
   formatByteCount,
   populateSelectOptions,
+  createCatalogSelectField,
+  createStudioRow,
 } from './panel-helpers.js';
 import {
   computeReciprocalShrinkFactor,
@@ -628,46 +630,37 @@ export class StudioDrawer {
       this.#paramsAlertEl,
       createPanelSection(
         'USER PARAMETERS & EQUATIONS',
-        createEl('div', { className: 'studio-row' }, this.#paramNameInput, this.#paramExprInput, this.#paramUnitSelect, this.#paramSaveBtn),
+        createStudioRow( this.#paramNameInput, this.#paramExprInput, this.#paramUnitSelect, this.#paramSaveBtn),
         paramTable,
       ),
       createPanelSection(
         'FEATURE PARAMETER BINDINGS',
-        createEl('div', { className: 'studio-row' }, this.#bindingFeatureSelect, this.#bindingFieldSelect),
-        createEl('div', { className: 'studio-row' }, this.#bindingExprInput, this.#bindingApplyBtn),
+        createStudioRow( this.#bindingFeatureSelect, this.#bindingFieldSelect),
+        createStudioRow( this.#bindingExprInput, this.#bindingApplyBtn),
         this.#bindingListEl,
       ),
       configSection,
       createPanelSection(
         'TIMELINE REORDER (DEPENDENCY-SAFE)',
-        createEl('div', { className: 'studio-row' }, this.#reorderFeatureSelect),
+        createStudioRow( this.#reorderFeatureSelect),
         this.#reorderRangeLabel,
-        createEl('div', { className: 'studio-row' }, this.#reorderEarlierBtn, this.#reorderLaterBtn),
+        createStudioRow( this.#reorderEarlierBtn, this.#reorderLaterBtn),
         createLabeledRow('Target index:', this.#reorderTargetInput, this.#reorderMoveToBtn),
       ),
     );
 
     // ==================== PANE 2: UNROLL / SQUISH ====================
-    this.#unrollSurfaceSelect = createSelectField({
+    this.#unrollSurfaceSelect = createCatalogSelectField({
       testId: 'unroll-surface-select',
       ariaLabel: '3D Surface Preset',
-      items: [
-        { value: 'dome', label: 'Doubly-Curved Dome (Squish)' },
-        { value: 'saddle', label: 'Hyperbolic Saddle (Squish)' },
-        { value: 'cone-frustum', label: 'Cone Frustum (Exact Analytic)' },
-        { value: 'ruled-loft', label: 'Ruled Loft (Developable Hinge)' },
-      ],
+      catalogKey: 'unroll-surface-select',
+      defaultValue: 'dome',
     });
-    this.#unrollPresetSelect = createSelectField({
+    this.#unrollPresetSelect = createCatalogSelectField({
       testId: 'unroll-preset-select',
       ariaLabel: 'Squish Elasticity Preset',
-      items: [
-        { value: 'leather-vegtan', label: 'leather-vegtan (ADR 006)' },
-        { value: 'leather-chrome', label: 'leather-chrome (ADR 006)' },
-        { value: 'rigid', label: 'rigid (Isotropic)' },
-        { value: 'stretch-only', label: 'stretch-only' },
-        { value: 'compress-only', label: 'compress-only' },
-      ],
+      catalogKey: 'unroll-preset-select',
+      defaultValue: 'leather-vegtan',
     });
     this.#unrollHideSelect = createEl('select', {
       className: 'studio-select studio-input-grow',
@@ -686,15 +679,12 @@ export class StudioDrawer {
         'aria-label': 'Optional measured stretch limit percent',
       },
     });
-    this.#unrollChannelSelect = createSelectField<StrainHeatmapChannel>({
+    this.#unrollChannelSelect = createCatalogSelectField<StrainHeatmapChannel>({
       className: 'studio-select',
       testId: 'unroll-channel-select',
       ariaLabel: 'Heatmap strain channel',
-      items: [
-        { value: 'areal', label: 'Areal Strain' },
-        { value: 'maxStretch', label: 'Max Stretch' },
-        { value: 'minStretch', label: 'Min Stretch' },
-      ],
+      catalogKey: 'unroll-channel-select',
+      defaultValue: 'areal',
       onChange: (ch) => callbacks.onChangeHeatmapChannel(ch),
     });
 
@@ -744,7 +734,7 @@ export class StudioDrawer {
         createLabeledRow('Preset', this.#unrollPresetSelect),
         createLabeledRow('Hide', this.#unrollHideSelect),
         createLabeledRow('Limit %', this.#unrollStretchOverrideInput, this.#unrollChannelSelect),
-        createEl('div', { className: 'studio-row' }, this.#unrollRunBtn, this.#unrollClearBtn),
+        createStudioRow( this.#unrollRunBtn, this.#unrollClearBtn),
       ),
       createEl(
         'section',
@@ -764,15 +754,11 @@ export class StudioDrawer {
     );
 
     // ==================== PANE 3: LEATHERCRAFT & HIDE NESTING ====================
-    this.#leatherTemplateSelect = createSelectField({
+    this.#leatherTemplateSelect = createCatalogSelectField({
       testId: 'leather-template-select',
       ariaLabel: 'Leathercraft Product Template',
-      items: [
-        { value: 'belt', label: 'LG-1 Parametric Belt (US/EU + Tiled)' },
-        { value: 'wallet', label: 'LG-2 Parametric Wallet (Multi-Panel)' },
-        { value: 'watch-strap', label: 'LG-5 Watch Strap (Tapered + Keepers)' },
-        { value: 'gusset', label: 'LG-3 Neutral-Axis Gusset' },
-      ],
+      catalogKey: 'leather-template-select',
+      defaultValue: 'belt',
     });
     this.#leatherHideSelect = createEl('select', {
       className: 'studio-select studio-input-grow',
@@ -785,14 +771,12 @@ export class StudioDrawer {
       testId: 'leather-hide-meta',
     });
 
-    this.#beltSystemSelect = createSelectField({
+    this.#beltSystemSelect = createCatalogSelectField({
       className: 'studio-select',
       testId: 'leather-belt-system',
       ariaLabel: 'Belt size system',
-      items: [
-        { value: 'US', label: 'US (in)' },
-        { value: 'EU', label: 'EU (cm)' },
-      ],
+      catalogKey: 'leather-belt-system',
+      defaultValue: 'US',
     });
     this.#beltSizeInput = createNumberField({
       className: 'studio-input studio-input-narrow',
@@ -802,56 +786,43 @@ export class StudioDrawer {
       min: '26',
       max: '130',
     });
-    this.#beltWidthSelect = createSelectField({
+    this.#beltWidthSelect = createCatalogSelectField({
       className: 'studio-select',
       testId: 'leather-belt-width',
       ariaLabel: 'Belt width mm',
-      items: [
-        { value: '38.1', label: '38.1 mm (1.5")' },
-        { value: '35', label: '35.0 mm' },
-        { value: '31.75', label: '31.75 mm (1.25")' },
-        { value: '40', label: '40.0 mm' },
-      ],
+      catalogKey: 'leather-belt-width',
+      defaultValue: '38.1',
     });
-    this.#beltStyleSelect = createSelectField({
+    this.#beltStyleSelect = createCatalogSelectField({
       className: 'studio-select',
       testId: 'leather-belt-style',
       ariaLabel: 'Belt style preset',
-      items: [
-        { value: 'dress', label: 'Dress' },
-        { value: 'heavy-gun', label: 'Heavy Gun' },
-      ],
+      catalogKey: 'leather-belt-style',
+      defaultValue: 'dress',
     });
-    this.#beltOptionsRow = createEl('div', { className: 'studio-row' }, this.#beltSystemSelect, this.#beltSizeInput, this.#beltWidthSelect, this.#beltStyleSelect);
+    this.#beltOptionsRow = createStudioRow( this.#beltSystemSelect, this.#beltSizeInput, this.#beltWidthSelect, this.#beltStyleSelect);
 
-    this.#walletStyleSelect = createSelectField({
+    this.#walletStyleSelect = createCatalogSelectField({
       testId: 'leather-wallet-style',
       ariaLabel: 'Wallet style',
-      items: [
-        { value: 'bifold-turned', label: 'Bifold Turned-Edge (Skived)' },
-        { value: 'slim-raw-edge', label: 'Slim Raw-Edge (Burnished)' },
-      ],
+      catalogKey: 'leather-wallet-style',
+      defaultValue: 'bifold-turned',
     });
     this.#walletOptionsRow = createLabeledRow('Style', this.#walletStyleSelect);
 
-    this.#strapStyleSelect = createSelectField({
+    this.#strapStyleSelect = createCatalogSelectField({
       testId: 'leather-strap-style',
       ariaLabel: 'Watch strap style',
-      items: [
-        { value: 'dress-standard', label: 'Dress Standard (20/18)' },
-        { value: 'heavy-tool', label: 'Heavy Tool (22/20)' },
-      ],
+      catalogKey: 'leather-strap-style',
+      defaultValue: 'dress-standard',
     });
     this.#strapOptionsRow = createLabeledRow('Style', this.#strapStyleSelect);
 
-    this.#gussetKindSelect = createSelectField({
+    this.#gussetKindSelect = createCatalogSelectField({
       testId: 'leather-gusset-kind',
       ariaLabel: 'Gusset construction kind',
-      items: [
-        { value: 'exterior-flush', label: 'Exterior Flush' },
-        { value: 'turned-interior', label: 'Turned Interior' },
-        { value: 'accordion', label: 'Accordion' },
-      ],
+      catalogKey: 'leather-gusset-kind',
+      defaultValue: 'exterior-flush',
     });
     this.#gussetDepthInput = createNumberField({
       className: 'studio-input studio-input-narrow',
@@ -861,7 +832,7 @@ export class StudioDrawer {
       min: '25',
       max: '260',
     });
-    this.#gussetOptionsRow = createEl('div', { className: 'studio-row' }, this.#gussetKindSelect, createEl('span', { className: 'studio-inline-label', text: 'Depth' }), this.#gussetDepthInput);
+    this.#gussetOptionsRow = createStudioRow( this.#gussetKindSelect, createEl('span', { className: 'studio-inline-label', text: 'Depth' }), this.#gussetDepthInput);
 
     const syncTemplateOptionVisibility = (): void => {
       const kind = this.#leatherTemplateSelect.value as LeatherStudioTemplateKind;
@@ -916,15 +887,11 @@ export class StudioDrawer {
       min: '200',
       max: '1500',
     });
-    this.#nestingGrainLockSelect = createSelectField({
+    this.#nestingGrainLockSelect = createCatalogSelectField({
       testId: 'nesting-grain-lock',
       ariaLabel: 'Grain lock mode',
-      items: [
-        { value: 'locked-0', label: 'Locked 0° (Strict Grain)' },
-        { value: 'bidirectional-0-180', label: 'Bidirectional 0° / 180°' },
-        { value: 'orthogonal-90', label: 'Orthogonal 90°' },
-        { value: 'free-step', label: 'Free Step (15°)' },
-      ],
+      catalogKey: 'nesting-grain-lock',
+      defaultValue: 'locked-0',
     });
     this.#nestingIncludeScarsCheckbox = createEl('input', {
       testId: 'nesting-include-scars',
@@ -971,7 +938,7 @@ export class StudioDrawer {
       this.#leatherErrorEl,
       createPanelSection(
         'LEATHERCRAFT TEMPLATES & HIDE LIBRARY',
-        createEl('div', { className: 'studio-row' }, this.#leatherTemplateSelect, this.#leatherBuildBtn),
+        createStudioRow( this.#leatherTemplateSelect, this.#leatherBuildBtn),
         this.#beltOptionsRow,
         this.#walletOptionsRow,
         this.#strapOptionsRow,
@@ -983,8 +950,8 @@ export class StudioDrawer {
       createPanelSection(
         'DETERMINISTIC HIDE NESTING (L-04, SCARS & GRAIN LOCK)',
         createLabeledRow('Hide mm', this.#nestingSheetWInput, createEl('span', { className: 'studio-inline-label', text: '×' }), this.#nestingSheetHInput, createEl('span', { className: 'studio-inline-label', text: 'Qty' }), this.#nestingQtyInput),
-        createEl('div', { className: 'studio-row' }, this.#nestingGrainLockSelect, createEl('label', { className: 'studio-check-label' }, this.#nestingIncludeScarsCheckbox, createEl('span', { text: 'Scars' }))),
-        createEl('div', { className: 'studio-row' }, this.#nestingRunBtn),
+        createStudioRow( this.#nestingGrainLockSelect, createEl('label', { className: 'studio-check-label' }, this.#nestingIncludeScarsCheckbox, createEl('span', { text: 'Scars' }))),
+        createStudioRow( this.#nestingRunBtn),
         createEl(
           'div',
           { className: 'studio-metric-grid', testId: 'nesting-metrics' },
@@ -1005,14 +972,11 @@ export class StudioDrawer {
     });
     this.#tier1ErrorEl = createStatusBanner('tier1-error', { role: undefined });
 
-    this.#tier1SvgPaletteSelect = createSelectField({
+    this.#tier1SvgPaletteSelect = createCatalogSelectField({
       testId: 'tier1-svg-palette',
       ariaLabel: 'Laser SVG Palette',
-      items: [
-        { value: 'lightburn-default', label: 'LightBurn (C00-C06, T1)' },
-        { value: 'trotec-epilog', label: 'Trotec / Epilog (Red Hairline)' },
-        { value: 'rdworks-default', label: 'RDWorks Default' },
-      ],
+      catalogKey: 'tier1-svg-palette',
+      defaultValue: 'lightburn-default',
     });
     this.#tier1KerfSelect = createEl('select', {
       className: 'studio-select studio-input-grow',
@@ -1032,13 +996,11 @@ export class StudioDrawer {
     );
     this.#tier1SvgStatus = createEl('div', { className: 'studio-status-line', text: 'Ready for 1:1 true-scale SVG export.', testId: 'tier1-svg-status' });
 
-    this.#tier1DxfVersionSelect = createSelectField({
+    this.#tier1DxfVersionSelect = createCatalogSelectField({
       testId: 'tier1-dxf-version',
       ariaLabel: 'DXF Version',
-      items: [
-        { value: 'AC1015', label: 'AC1015 (R2000+ Production)' },
-        { value: 'AC1009', label: 'AC1009 (R12 Compatibility)' },
-      ],
+      catalogKey: 'tier1-dxf-version',
+      defaultValue: 'AC1015',
     });
     this.#tier1ExportDxfBtn = createActionButton(
       'Export & Audit DXF',
@@ -1155,14 +1117,11 @@ export class StudioDrawer {
       ariaLabel: 'Resin DLP Chord Tolerance',
       items: UI_RESIN_CHORD_PRESETS.map((p) => ({ value: p.id, label: p.label })),
     });
-    const machineModeSelect = createSelectField({
+    const machineModeSelect = createCatalogSelectField({
       testId: 'tier1-machine-mode',
       ariaLabel: 'Setup Sheet Machine Mode',
-      items: [
-        { value: 'cnc-mill', label: 'CNC Mill (G54)' },
-        { value: 'manual-knee-mill-dro', label: 'Manual Knee Mill (Bridgeport DRO)' },
-        { value: 'casting-pattern', label: 'Casting Pattern (OR-03)' },
-      ],
+      catalogKey: 'tier1-machine-mode',
+      defaultValue: 'cnc-mill',
     });
 
     const syncShopReadinessUi = (): void => {
@@ -1242,14 +1201,11 @@ export class StudioDrawer {
     });
 
     // M4.4 Below-the-Fold: HPGL/PLT Plotter Export + Multi-Die Batch Validation
-    this.#tier1HpglKnifeModeSelect = createSelectField({
+    this.#tier1HpglKnifeModeSelect = createCatalogSelectField({
       testId: 'tier1-hpgl-knife-mode',
       ariaLabel: 'HPGL knife compensation mode',
-      items: [
-        { value: 'drag', label: 'Drag-Knife Compensation' },
-        { value: 'tangential', label: 'Tangential-Knife Mode' },
-        { value: 'none', label: 'Raw Pen / No Knife Offset' },
-      ],
+      catalogKey: 'tier1-hpgl-knife-mode',
+      defaultValue: 'drag',
     });
     this.#tier1HpglBladeOffsetInput = createNumberField({
       className: 'studio-input studio-input-narrow',
@@ -1336,7 +1292,7 @@ export class StudioDrawer {
         'section',
         { className: 'studio-section', testId: 'tier1-hpgl-section' },
         createEl('div', { className: 'studio-section-title', text: 'HPGL / PLT PLOTTER & KNIFE KINEMATICS' }),
-        createEl('div', { className: 'studio-row' }, this.#tier1HpglKnifeModeSelect),
+        createStudioRow( this.#tier1HpglKnifeModeSelect),
         createEl(
           'div',
           { className: 'studio-row' },
@@ -1358,7 +1314,7 @@ export class StudioDrawer {
           createEl('span', { className: 'studio-inline-label', text: '×' }),
           this.#tier1BatchBedHInput,
         ),
-        createEl('div', { className: 'studio-row' }, this.#tier1BatchTonnageInput, this.#tier1BatchValidateBtn),
+        createStudioRow( this.#tier1BatchTonnageInput, this.#tier1BatchValidateBtn),
         this.#tier1BatchStatus,
         this.#tier1BatchPresses,
       ),
@@ -1382,19 +1338,11 @@ export class StudioDrawer {
       }
     });
 
-    this.#batchExportFormatSelect = createSelectField<BatchExportFormat>({
+    this.#batchExportFormatSelect = createCatalogSelectField<BatchExportFormat>({
       testId: 'batch-export-format-select',
       ariaLabel: 'Batch export format',
-      items: [
-        { value: 'svg-tiled-belt', label: 'Tiled Laser SVG (OR-10)' },
-        { value: 'svg-laser', label: 'Laser SVG (1:1)' },
-        { value: 'dxf-ac1015', label: 'Production DXF (AC1015)' },
-        { value: 'dxf-clicker-die', label: 'Clicker-Die DXF (0 Kerf)' },
-        { value: 'hpgl', label: 'HPGL / PLT Plotter' },
-        { value: 'step-ap242', label: 'STEP AP242 (3D B-Rep)' },
-        { value: 'stl-binary', label: 'Binary STL (3D)' },
-        { value: '3mf', label: '3MF (3D)' },
-      ],
+      catalogKey: 'batch-export-format-select',
+      defaultValue: 'svg-tiled-belt',
     });
     this.#batchExportRunBtn = createActionButton(
       'Batch Export',
@@ -1430,22 +1378,22 @@ export class StudioDrawer {
           createEl('span', { text: '1:1 LASER SVG & KERF PRESET' }),
           createEl('span', { className: 'studio-inline-toggle-group' }, shopToggleBtn, m44ToggleBtn),
         ),
-        createEl('div', { className: 'studio-row' }, this.#tier1SvgPaletteSelect),
-        createEl('div', { className: 'studio-row' }, this.#tier1KerfSelect, this.#tier1ExportSvgBtn),
+        createStudioRow( this.#tier1SvgPaletteSelect),
+        createStudioRow( this.#tier1KerfSelect, this.#tier1ExportSvgBtn),
         this.#tier1SvgStatus,
       ),
       createEl(
         'section',
         { className: 'studio-section' },
         createEl('div', { className: 'studio-section-title', text: 'PRODUCTION DXF (AC1015 / AC1009)' }),
-        createEl('div', { className: 'studio-row' }, this.#tier1DxfVersionSelect, this.#tier1ExportDxfBtn),
+        createStudioRow( this.#tier1DxfVersionSelect, this.#tier1ExportDxfBtn),
         this.#tier1DxfStatus,
       ),
       createEl(
         'section',
         { className: 'studio-section' },
         createEl('div', { className: 'studio-section-title', text: 'CLICKER-DIE ZERO-KERF DXF (OR-02 / OR-11)' }),
-        createEl('div', { className: 'studio-row' }, this.#tier1ClickerTonnageInput, this.#tier1ExportClickerBtn),
+        createStudioRow( this.#tier1ClickerTonnageInput, this.#tier1ExportClickerBtn),
         this.#tier1ClickerStatus,
         this.#tier1ClickerPresses,
       ),
@@ -1453,7 +1401,7 @@ export class StudioDrawer {
         'section',
         { className: 'studio-section' },
         createEl('div', { className: 'studio-section-title', text: 'TILED BELT & 3D INTERCHANGE (STL / 3MF / SETUP)' }),
-        createEl('div', { className: 'studio-row' }, this.#tier1ExportTiledBtn),
+        createStudioRow( this.#tier1ExportTiledBtn),
         this.#tier1TiledStatus,
         createEl(
           'div',

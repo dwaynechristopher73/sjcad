@@ -8,6 +8,12 @@ import type {
   SketchToolId,
 } from '../sketch/sketch-session.js';
 import { createEl } from './dom.js';
+import {
+  createActionButton,
+  createNumberField,
+  createSelectField,
+  populateSelectOptions,
+} from './panel-helpers.js';
 import type { WorkbenchState } from './state.js';
 
 export interface SketchAdvancedPopoverCallbacks {
@@ -88,14 +94,14 @@ export class SketchAdvancedPopover {
   constructor(callbacks: SketchAdvancedPopoverCallbacks) {
     this.#callbacks = callbacks;
 
-    const closeBtn = createEl('button', {
-      className: 'sketch-adv-close',
-      text: '×',
-      title: 'Close Advanced Sketch Tools (Esc)',
-      testId: 'sketch-advanced-close-btn',
-      attrs: { type: 'button', 'aria-label': 'Close Advanced Sketch Tools' },
-    });
-    closeBtn.addEventListener('click', () => callbacks.onClose());
+    const closeBtn = createActionButton(
+      '×',
+      'sketch-advanced-close-btn',
+      () => callbacks.onClose(),
+      'sketch-adv-close',
+      'Close Advanced Sketch Tools (Esc)',
+    );
+    closeBtn.setAttribute('aria-label', 'Close Advanced Sketch Tools');
 
     const header = createEl(
       'div',
@@ -105,17 +111,16 @@ export class SketchAdvancedPopover {
     );
 
     const makeToolBtn = (tool: SketchToolId, label: string, title: string): HTMLButtonElement => {
-      const btn = createEl('button', {
-        className: 'sketch-adv-btn',
-        text: label,
+      const btn = createActionButton(
+        label,
+        `sketch-tool-${tool}`,
+        () => {
+          callbacks.onSelectTool(tool);
+          callbacks.onClose();
+        },
+        'sketch-adv-btn',
         title,
-        testId: `sketch-tool-${tool}`,
-        attrs: { type: 'button' },
-      });
-      btn.addEventListener('click', () => {
-        callbacks.onSelectTool(tool);
-        callbacks.onClose();
-      });
+      );
       this.#toolButtons.set(tool, btn);
       return btn;
     };
@@ -125,17 +130,8 @@ export class SketchAdvancedPopover {
       testId: string,
       title: string,
       onClick: () => void,
-    ): HTMLButtonElement => {
-      const btn = createEl('button', {
-        className: 'sketch-adv-btn sketch-adv-btn-accent',
-        text: label,
-        title,
-        testId,
-        attrs: { type: 'button' },
-      });
-      btn.addEventListener('click', onClick);
-      return btn;
-    };
+    ): HTMLButtonElement =>
+      createActionButton(label, testId, onClick, 'sketch-adv-btn sketch-adv-btn-accent', title);
 
     const makeNumInput = (
       testId: string,
@@ -143,16 +139,25 @@ export class SketchAdvancedPopover {
       ariaLabel: string,
       step = 'any',
     ): HTMLInputElement =>
-      createEl('input', {
-        className: 'sketch-adv-input',
+      createNumberField({
         testId,
-        attrs: {
-          type: 'number',
-          step,
-          value,
-          'aria-label': ariaLabel,
-        },
+        ariaLabel,
+        value: Number(value),
+        step,
+        className: 'sketch-adv-input',
       });
+    const lbl = (text: string) => createEl('span', { className: 'sketch-adv-param-label', text });
+    const paramRow = (...children: readonly (Node | string | null | undefined)[]) =>
+      createEl('div', { className: 'sketch-adv-param-row' }, ...children);
+    const btnRow = (...children: readonly (Node | string | null | undefined)[]) =>
+      createEl('div', { className: 'sketch-adv-btn-row' }, ...children);
+    const section = (title: string, ...children: readonly (Node | string | null | undefined)[]) =>
+      createEl(
+        'div',
+        { className: 'sketch-adv-section' },
+        createEl('div', { className: 'sketch-adv-section-label', text: title }),
+        ...children,
+      );
 
     // Section 1: CREATE+
     const ellipseBtn = makeToolBtn(
@@ -180,43 +185,28 @@ export class SketchAdvancedPopover {
     this.#polygonSidesInput.min = '3';
     this.#polygonSidesInput.max = '64';
 
-    this.#polygonModeSelect = createEl(
-      'select',
-      {
-        className: 'sketch-adv-select',
-        testId: 'sketch-polygon-mode',
-        attrs: { 'aria-label': 'Polygon radius mode' },
-      },
-      createEl('option', { text: 'Inscribed', attrs: { value: 'inscribed' } }),
-      createEl('option', { text: 'Circumscribed', attrs: { value: 'circumscribed' } }),
-    );
+    this.#polygonModeSelect = createSelectField({
+      testId: 'sketch-polygon-mode',
+      ariaLabel: 'Polygon radius mode',
+      className: 'sketch-adv-select',
+      items: [
+        { value: 'inscribed', label: 'Inscribed' },
+        { value: 'circumscribed', label: 'Circumscribed' },
+      ],
+    });
     const syncPolygon = (): void => {
-      const sides = Number(this.#polygonSidesInput.value);
-      const mode = this.#polygonModeSelect.value as RegularPolygonMode;
-      callbacks.onChangePolygonOptions(sides, mode);
+      callbacks.onChangePolygonOptions(
+        Number(this.#polygonSidesInput.value),
+        this.#polygonModeSelect.value as RegularPolygonMode,
+      );
     };
     this.#polygonSidesInput.addEventListener('change', syncPolygon);
     this.#polygonModeSelect.addEventListener('change', syncPolygon);
 
-    const createSection = createEl(
-      'div',
-      { className: 'sketch-adv-section' },
-      createEl('div', { className: 'sketch-adv-section-label', text: 'CREATE+' }),
-      createEl(
-        'div',
-        { className: 'sketch-adv-btn-row' },
-        ellipseBtn,
-        straightSlotBtn,
-        arcSlotBtn,
-        polygonBtn,
-      ),
-      createEl(
-        'div',
-        { className: 'sketch-adv-param-row' },
-        createEl('span', { className: 'sketch-adv-param-label', text: 'Sides' }),
-        this.#polygonSidesInput,
-        this.#polygonModeSelect,
-      ),
+    const createSection = section(
+      'CREATE+',
+      btnRow(ellipseBtn, straightSlotBtn, arcSlotBtn, polygonBtn),
+      paramRow(lbl('Sides'), this.#polygonSidesInput, this.#polygonModeSelect),
     );
 
     // Section 2: MODIFY
@@ -282,57 +272,20 @@ export class SketchAdvancedPopover {
         }),
     );
 
-    const modifySection = createEl(
-      'div',
-      { className: 'sketch-adv-section' },
-      createEl('div', { className: 'sketch-adv-section-label', text: 'MODIFY' }),
-      createEl(
-        'div',
-        { className: 'sketch-adv-btn-row' },
-        trimBtn,
-        extendBtn,
-        filletToolBtn,
-        this.#mirrorApplyBtn,
-      ),
-      createEl(
-        'div',
-        { className: 'sketch-adv-param-row' },
-        createEl('span', { className: 'sketch-adv-param-label', text: 'R' }),
-        this.#filletRadiusInput,
-        this.#filletApplyBtn,
-        createEl('span', { className: 'sketch-adv-param-label', text: 'Off' }),
-        this.#offsetDistanceInput,
-        this.#offsetApplyBtn,
-      ),
-      createEl(
-        'div',
-        { className: 'sketch-adv-param-row' },
-        createEl('span', { className: 'sketch-adv-param-label', text: 'N' }),
-        this.#linCountInput,
-        createEl('span', { className: 'sketch-adv-param-label', text: 'Sp' }),
-        this.#linSpacingInput,
-        createEl('span', { className: 'sketch-adv-param-label', text: 'Dir' }),
-        this.#linDxInput,
-        this.#linDyInput,
-        this.#linApplyBtn,
-      ),
-      createEl(
-        'div',
-        { className: 'sketch-adv-param-row' },
-        createEl('span', { className: 'sketch-adv-param-label', text: 'N' }),
-        this.#circCountInput,
-        createEl('span', { className: 'sketch-adv-param-label', text: 'C' }),
-        this.#circCxInput,
-        this.#circCyInput,
-        this.#circApplyBtn,
-      ),
+    const modifySection = section(
+      'MODIFY',
+      btnRow(trimBtn, extendBtn, filletToolBtn, this.#mirrorApplyBtn),
+      paramRow(lbl('R'), this.#filletRadiusInput, this.#filletApplyBtn, lbl('Off'), this.#offsetDistanceInput, this.#offsetApplyBtn),
+      paramRow(lbl('N'), this.#linCountInput, lbl('Sp'), this.#linSpacingInput, lbl('Dir'), this.#linDxInput, this.#linDyInput, this.#linApplyBtn),
+      paramRow(lbl('N'), this.#circCountInput, lbl('C'), this.#circCxInput, this.#circCyInput, this.#circApplyBtn),
     );
 
     // Section 3: PROJECT 3D & VECTOR TEXT
-    this.#projectSourceSelect = createEl('select', {
-      className: 'sketch-adv-select',
+    this.#projectSourceSelect = createSelectField({
       testId: 'sketch-project-source',
-      attrs: { 'aria-label': 'Source solid for 3D edge projection' },
+      ariaLabel: 'Source solid for 3D edge projection',
+      className: 'sketch-adv-select',
+      items: [],
     });
     this.#projectApplyBtn = makeActionBtn(
       'Project 3D',
@@ -357,16 +310,15 @@ export class SketchAdvancedPopover {
     this.#textHeightInput = makeNumInput('sketch-text-height', '10', 'Text height mm');
     this.#textOriginXInput = makeNumInput('sketch-text-origin-x', '0', 'Text origin X mm');
     this.#textOriginYInput = makeNumInput('sketch-text-origin-y', '0', 'Text origin Y mm');
-    this.#textModeSelect = createEl(
-      'select',
-      {
-        className: 'sketch-adv-select',
-        testId: 'sketch-text-mode',
-        attrs: { 'aria-label': 'Sketch text mode' },
-      },
-      createEl('option', { text: 'Outline', attrs: { value: 'outline' } }),
-      createEl('option', { text: 'Stroke', attrs: { value: 'stroke' } }),
-    );
+    this.#textModeSelect = createSelectField({
+      testId: 'sketch-text-mode',
+      ariaLabel: 'Sketch text mode',
+      className: 'sketch-adv-select',
+      items: [
+        { value: 'outline', label: 'Outline' },
+        { value: 'stroke', label: 'Stroke' },
+      ],
+    });
     this.#textApplyBtn = makeActionBtn(
       'Add Text',
       'sketch-text-apply-btn',
@@ -381,65 +333,30 @@ export class SketchAdvancedPopover {
         }),
     );
 
-    const projectTextSection = createEl(
-      'div',
-      { className: 'sketch-adv-section' },
-      createEl('div', { className: 'sketch-adv-section-label', text: 'PROJECT & TEXT' }),
-      createEl(
-        'div',
-        { className: 'sketch-adv-param-row' },
-        this.#projectSourceSelect,
-        this.#projectApplyBtn,
-      ),
-      createEl(
-        'div',
-        { className: 'sketch-adv-param-row' },
-        this.#textInput,
-        createEl('span', { className: 'sketch-adv-param-label', text: 'H' }),
-        this.#textHeightInput,
-        this.#textModeSelect,
-      ),
-      createEl(
-        'div',
-        { className: 'sketch-adv-param-row' },
-        createEl('span', { className: 'sketch-adv-param-label', text: 'X' }),
-        this.#textOriginXInput,
-        createEl('span', { className: 'sketch-adv-param-label', text: 'Y' }),
-        this.#textOriginYInput,
-        this.#textApplyBtn,
-      ),
+    const projectTextSection = section(
+      'PROJECT & TEXT',
+      paramRow(this.#projectSourceSelect, this.#projectApplyBtn),
+      paramRow(this.#textInput, lbl('H'), this.#textHeightInput, this.#textModeSelect),
+      paramRow(lbl('X'), this.#textOriginXInput, lbl('Y'), this.#textOriginYInput, this.#textApplyBtn),
     );
 
     // Section 4: CONSTRAINTS+
-    this.#symmetricBtn = createEl('button', {
-      className: 'sketch-adv-btn',
-      text: '⇄ Symmetric',
-      title: 'Symmetric constraint (select 2 points + 1 mirror line)',
-      testId: 'sketch-constraint-symmetric',
-      attrs: { type: 'button' },
-    });
-    this.#symmetricBtn.addEventListener('click', () => callbacks.onApplyConstraint('symmetric'));
-
-    this.#collinearBtn = createEl('button', {
-      className: 'sketch-adv-btn',
-      text: '═ Collinear',
-      title: 'Collinear constraint (select 2 lines)',
-      testId: 'sketch-constraint-collinear',
-      attrs: { type: 'button' },
-    });
-    this.#collinearBtn.addEventListener('click', () => callbacks.onApplyConstraint('collinear'));
-
-    const constraintsSection = createEl(
-      'div',
-      { className: 'sketch-adv-section' },
-      createEl('div', { className: 'sketch-adv-section-label', text: 'CONSTRAINTS+' }),
-      createEl(
-        'div',
-        { className: 'sketch-adv-btn-row' },
-        this.#symmetricBtn,
-        this.#collinearBtn,
-      ),
+    this.#symmetricBtn = createActionButton(
+      '⇄ Symmetric',
+      'sketch-constraint-symmetric',
+      () => callbacks.onApplyConstraint('symmetric'),
+      'sketch-adv-btn',
+      'Symmetric constraint (select 2 points + 1 mirror line)',
     );
+    this.#collinearBtn = createActionButton(
+      '═ Collinear',
+      'sketch-constraint-collinear',
+      () => callbacks.onApplyConstraint('collinear'),
+      'sketch-adv-btn',
+      'Collinear constraint (select 2 lines)',
+    );
+
+    const constraintsSection = section('CONSTRAINTS+', btnRow(this.#symmetricBtn, this.#collinearBtn));
 
     this.element = createEl(
       'div',
@@ -508,23 +425,17 @@ export class SketchAdvancedPopover {
     if (optionKey !== this.#lastSolidOptionKey) {
       this.#lastSolidOptionKey = optionKey;
       const prev = this.#projectSourceSelect.value;
-      this.#projectSourceSelect.replaceChildren();
-      if (solidFeatures.length === 0) {
-        this.#projectSourceSelect.append(
-          createEl('option', { text: 'No solid body', attrs: { value: '' } }),
-        );
-      } else {
-        for (const f of solidFeatures) {
-          this.#projectSourceSelect.append(
-            createEl('option', { text: f.name, attrs: { value: f.id } }),
-          );
-        }
-        if (solidFeatures.some((f) => f.id === prev)) {
-          this.#projectSourceSelect.value = prev;
-        } else {
-          this.#projectSourceSelect.value = solidFeatures[solidFeatures.length - 1]!.id;
-        }
-      }
+      const opts =
+        solidFeatures.length === 0
+          ? [{ value: '', label: 'No solid body' }]
+          : solidFeatures.map((f) => ({ value: f.id, label: f.name }));
+      const nextVal =
+        solidFeatures.length === 0
+          ? ''
+          : solidFeatures.some((f) => f.id === prev)
+            ? prev
+            : solidFeatures[solidFeatures.length - 1]!.id;
+      populateSelectOptions(this.#projectSourceSelect, opts, nextVal);
     }
     this.#projectApplyBtn.disabled = !editing || solidFeatures.length === 0;
   }

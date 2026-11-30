@@ -31,7 +31,12 @@ import type {
 } from '@sjcad/kernel';
 import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
 import { listActiveSolidFeatures } from './m3-dressing-drafts.js';
-import { parseFiniteNumber, parsePositiveNumber as parsePositive } from './panel-helpers.js';
+import {
+  parseDisplayVec3Mm,
+  parseFiniteNumber,
+  parsePositiveNumber as parsePositive,
+  parseVec3Numbers,
+} from './panel-helpers.js';
 import type { DraftValidationResult, EvaluatedSketchFeature } from './state.js';
 
 export type EvaluatedDatumPlaneFeature = Extract<
@@ -356,13 +361,8 @@ function parsePointMm(
   zRaw: string,
   unit: DisplayUnit,
 ): Vec3 | string {
-  const x = parseFinite(`${label} X`, xRaw);
-  if (typeof x === 'string') return x;
-  const y = parseFinite(`${label} Y`, yRaw);
-  if (typeof y === 'string') return y;
-  const z = parseFinite(`${label} Z`, zRaw);
-  if (typeof z === 'string') return z;
-  return [toCanonicalMm(x, unit), toCanonicalMm(y, unit), toCanonicalMm(z, unit)];
+  const res = parseDisplayVec3Mm(xRaw, yRaw, zRaw, unit, label, '');
+  return res.ok ? res.vec : res.error;
 }
 
 function parseDirectionVec3(
@@ -371,16 +371,12 @@ function parseDirectionVec3(
   yRaw: string,
   zRaw: string,
 ): Vec3 | string {
-  const x = parseFinite(`${label} X`, xRaw);
-  if (typeof x === 'string') return x;
-  const y = parseFinite(`${label} Y`, yRaw);
-  if (typeof y === 'string') return y;
-  const z = parseFinite(`${label} Z`, zRaw);
-  if (typeof z === 'string') return z;
-  if (Math.hypot(x, y, z) <= 1e-12) {
-    return `${label} vector must have non-zero length`;
-  }
-  return [x, y, z];
+  const res = parseVec3Numbers(xRaw, yRaw, zRaw, label, {
+    period: '',
+    requireNonZero: true,
+    zeroError: `${label} vector must have non-zero length`,
+  });
+  return res.ok ? res.vec : res.error;
 }
 
 function dirPresetToVec3(
