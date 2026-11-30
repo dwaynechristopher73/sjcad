@@ -15,3 +15,5 @@ packages/app/perf-dist/
 .wasm-toolchain/
 *.tsbuildinfo
 .DS_Store
+__pycache__/
+*.py[cod]
