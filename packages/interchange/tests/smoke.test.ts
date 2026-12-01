@@ -15,6 +15,7 @@ describe('@sjcad/interchange smoke', () => {
       'svg',
       'dxf',
       'hpgl',
+      'dst',
       'step',
       'stl',
       '3mf',

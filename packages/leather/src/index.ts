@@ -75,3 +75,6 @@ export * from './hide-library.js';
 export * from './unroll/index.js';
 export * from './patterns/index.js';
 export * from './nesting/index.js';
+export * from './materials/index.js';
+export * from './dfm/index.js';
+export * from './stitching/index.js';

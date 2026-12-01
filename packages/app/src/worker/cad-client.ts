@@ -56,6 +56,12 @@ import type {
   HorologyStepExportPayload,
   HorologyVda4955Summary,
   InstancedPreviewResultPayload,
+  LeatherCamExportFormatKind,
+  LeatherCamExportRequestParams,
+  LeatherCamExportResultPayload,
+  LeatherDfmEvalRequestParams,
+  LeatherDfmEvalResultPayload,
+  LeatherDfmIssuePayload,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
   LeatherPatternRequestParams,
@@ -65,6 +71,7 @@ import type {
   SheetMetalFlatExportPayload,
   SheetMetalPreviewPayload,
   SheetMetalPreviewRequestParams,
+  StitchLacePreview3DPayload,
   StudioMetadataPayload,
   SurfaceAnalysisRequestParams,
   SurfaceAnalysisResultPayload,
@@ -126,6 +133,12 @@ export type {
   HorologyStepExportPayload,
   HorologyVda4955Summary,
   InstancedPreviewResultPayload,
+  LeatherCamExportFormatKind,
+  LeatherCamExportRequestParams,
+  LeatherCamExportResultPayload,
+  LeatherDfmEvalRequestParams,
+  LeatherDfmEvalResultPayload,
+  LeatherDfmIssuePayload,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
   LeatherPatternRequestParams,
@@ -135,6 +148,7 @@ export type {
   SheetMetalFlatExportPayload,
   SheetMetalPreviewPayload,
   SheetMetalPreviewRequestParams,
+  StitchLacePreview3DPayload,
   StudioMetadataPayload,
   SurfaceAnalysisRequestParams,
   SurfaceAnalysisResultPayload,
@@ -667,6 +681,22 @@ export class CadWorkerClient {
         'CONFIGURATIONS_BATCH_EXPORTED',
       )
     ).result;
+  }
+
+  async evaluateLeatherDfm(params: LeatherDfmEvalRequestParams): Promise<LeatherDfmEvalResultPayload> {
+    const built = await this.buildLeatherPattern({ kind: 'belt', hideId: '', dfmEval: params });
+    if (built.dfmResult === undefined) {
+      throw new Error('Worker did not return leather DFM evaluation payload.');
+    }
+    return built.dfmResult;
+  }
+
+  async exportLeatherCam(params: LeatherCamExportRequestParams): Promise<LeatherCamExportResultPayload> {
+    const exported = await this.exportTier12D({ format: 'svg', leatherCam: params });
+    if (exported.leatherCamResult === undefined) {
+      throw new Error('Worker did not return leather CAM export payload.');
+    }
+    return exported.leatherCamResult;
   }
 
   /**

@@ -112,6 +112,10 @@ export function getHorologyPartDefaults(kind: HorologyPartKind): {
     case 'friction-jewel':
     case 'micro-screw':
       return { moduleMm: 0.05, teeth: 60, matingTeeth: 10, thicknessMm: 0.3, spokesEnabled: false };
+    case 'watch-case':
+    case 'hg3-movement':
+    case 'watch-complete':
+      return { moduleMm: 0.05, teeth: 80, matingTeeth: 12, thicknessMm: 4.5, spokesEnabled: true };
   }
 }
 
@@ -296,11 +300,24 @@ export class HorologyPanel {
     };
 
     // ===== TAB 1: GEARS & BLANKS =====
-    this.#partKindSelect = createCatalogSelectField<HorologyPartKind>({
+    this.#partKindSelect = createSelectField<HorologyPartKind>({
       testId: 'horo-part-kind',
       ariaLabel: 'Horology Part Generator',
-      catalogKey: 'horo-part-kind',
-      defaultValue: 'watch-wheel',
+      items: (
+        [
+          ['watch-wheel', 'Watch Wheel (NIHS-20-02)'],
+          ['watch-pinion', 'Watch Pinion (NIHS-20-02)'],
+          ['involute-spur', 'Involute Spur Gear'],
+          ['involute-helical', 'Involute Helical Gear'],
+          ['involute-internal', 'Internal Ring Gear'],
+          ['mainspring-barrel', 'Mainspring Barrel'],
+          ['stepped-arbor', 'Stepped Arbor'],
+          ['mainplate-blank', 'Mainplate Blank'],
+          ['watch-case', 'Watch Case (Ø40mm)'],
+          ['hg3-movement', 'Full 17-Jewel Movement'],
+          ['watch-complete', 'Complete Mechanical Watch'],
+        ] as const
+      ).map(([value, label]) => ({ value, label })),
       onChange: (kind) => {
         const d = getHorologyPartDefaults(kind);
         this.#moduleMm = d.moduleMm;

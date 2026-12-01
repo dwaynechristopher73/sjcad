@@ -46,12 +46,14 @@ import type {
   PostProcessOutput,
 } from '@sjcad/cam';
 import type {
+  BeltMeasurementDatum,
   BeltSizeSystem,
   BeltStylePreset,
   DevelopabilityClass,
   GrainLockMode,
   GussetConstructionKind,
   HideMaterialProfile,
+  LeatherCutProcess,
   SquishElasticityPreset,
   SquishElasticityWeights,
   UnrollAlgorithmUsed,
@@ -151,10 +153,14 @@ export interface LeatherPatternRequestParams {
   readonly beltSizeValue?: number | undefined;
   readonly beltWidthMm?: number | undefined;
   readonly beltStyle?: BeltStylePreset | undefined;
+  readonly leatherColorId?: string | undefined;
+  readonly buckleStyle?: 'heel-bar' | 'center-bar' | 'roller' | undefined;
+  readonly hardwareFinishId?: string | undefined;
   readonly walletStyle?: WalletStyleKind | undefined;
   readonly watchStrapStyle?: WatchStrapStyleKind | undefined;
   readonly gussetKind?: GussetConstructionKind | undefined;
   readonly gussetDepthMm?: number | undefined;
+  readonly dfmEval?: LeatherDfmEvalRequestParams | undefined;
 }
 
 export interface LeatherPatternResultPayload {
@@ -174,7 +180,123 @@ export interface LeatherPatternResultPayload {
     readonly registrationMarkCount: number;
   } | null;
   readonly svgPreview: string;
+  readonly preview3D?: readonly InstancedPreviewPrototypePayload[] | undefined;
+  readonly dfmResult?: LeatherDfmEvalResultPayload | undefined;
   readonly notes: readonly string[];
+}
+
+export interface LeatherDfmEvalRequestParams {
+  readonly faceId: string;
+  readonly faceThicknessMm: number;
+  readonly coreId: string;
+  readonly coreThicknessMm: number;
+  readonly coreEdgeClearanceMm: number;
+  readonly coreHoleClearanceMm: number;
+  readonly linerId: string;
+  readonly linerThicknessMm: number;
+  readonly cutProcess: LeatherCutProcess;
+  readonly beltDatum: BeltMeasurementDatum;
+  readonly beltInputMm: number;
+  readonly beltWidthMm: number;
+  readonly threadId: string;
+  readonly stitchPitchMm: number;
+  readonly stitchKind: 'hand-saddle' | 'machine-lockstitch';
+  readonly laceId: string;
+  readonly lacePattern: 'whipstitch' | 'double-loop' | 'mexican-round-braid';
+  readonly laceBendRadiusMm?: number | undefined;
+  readonly tonnageFactorTonsPerInch?: number | undefined;
+  readonly include3DPreview?: boolean | undefined;
+}
+
+export interface LeatherDfmIssuePayload {
+  readonly ruleId: string;
+  readonly severity: 'error' | 'warning' | 'info';
+  readonly label: string;
+  readonly message: string;
+  readonly remedy: string;
+  readonly measuredValue?: number | undefined;
+  readonly thresholdValue?: number | undefined;
+}
+
+export interface StitchLacePreview3DPayload {
+  readonly stitchInstanceMatrices: Float32Array;
+  readonly stitchCount: number;
+  readonly stitchColorHex: string;
+  readonly stitchRadiusMm: number;
+  readonly lacePositions: Float32Array;
+  readonly laceNormals: Float32Array;
+  readonly laceIndices: Uint32Array;
+  readonly laceColorHex: string;
+  readonly laceIsMetallic: boolean;
+}
+
+export interface LeatherDfmEvalResultPayload {
+  readonly totalThicknessMm: number;
+  readonly effectiveNeutralAxisK: number;
+  readonly neutralAxisOffsetMm: number;
+  readonly beltDatumMm: {
+    readonly d1Mm: number;
+    readonly d2Mm: number;
+    readonly d3Mm: number;
+    readonly d4Mm: number;
+    readonly cutLengthMm: number;
+    readonly needsPassThroughTiling: boolean;
+  };
+  readonly dfmIssues: readonly LeatherDfmIssuePayload[];
+  readonly errorCount: number;
+  readonly warningCount: number;
+  readonly co2LaserBlocked: boolean;
+  readonly co2LaserBlockedPlies: readonly string[];
+  readonly chromeTanAdvisory: string | null;
+  readonly clickerTonnageTons: number;
+  readonly clickerPressRecommendation: string;
+  readonly cobraClass4Setup: {
+    readonly needleSizeMetric: number;
+    readonly needleSizeSinger: number;
+    readonly needlePointCode: string;
+    readonly spiRange: string;
+    readonly notes: string;
+  } | null;
+  readonly bomSummary: {
+    readonly threadId: string;
+    readonly threadLengthM: number;
+    readonly stitchCount: number;
+    readonly laceId: string | null;
+    readonly laceLengthM: number;
+  };
+  readonly preview3D?: StitchLacePreview3DPayload | undefined;
+}
+
+export type LeatherCamExportFormatKind = 'svg' | 'dxf' | 'clicker-die' | 'dst';
+
+export interface LeatherCamExportRequestParams {
+  readonly format: LeatherCamExportFormatKind;
+  readonly targetProcess: 'co2-laser' | 'clicker-die' | 'drag-knife' | 'industrial-sewing';
+  readonly faceId: string;
+  readonly faceThicknessMm: number;
+  readonly coreId: string;
+  readonly coreThicknessMm: number;
+  readonly linerId: string;
+  readonly linerThicknessMm: number;
+  readonly tonnageFactorTonsPerInch?: number | undefined;
+  readonly stitchPitchMm?: number | undefined;
+  readonly beltWidthMm?: number | undefined;
+  readonly beltDatum?: BeltMeasurementDatum | undefined;
+  readonly beltInputMm?: number | undefined;
+  readonly beltLengthMm?: number | undefined;
+}
+
+export interface LeatherCamExportResultPayload {
+  readonly ok: boolean;
+  readonly format: LeatherCamExportFormatKind;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly payloadText: string | null;
+  readonly payloadBytes: ArrayBuffer | null;
+  readonly byteLength: number;
+  readonly blockedByRule: string | null;
+  readonly advisories: readonly string[];
+  readonly summary: string;
 }
 
 export interface LeatherNestingRequestParams {
@@ -213,6 +335,7 @@ export interface Tier1Export2DRequestParams {
   readonly tonnageFactorTonsPerInch?: number | null | undefined;
   readonly hpglKnifeMode?: HpglKnifeMode | undefined;
   readonly hpglBladeOffsetMm?: number | undefined;
+  readonly leatherCam?: LeatherCamExportRequestParams | undefined;
 }
 
 export interface HpglExportSummary {
@@ -228,6 +351,7 @@ export interface Tier1Export2DResultPayload {
   readonly filename: string;
   readonly mimeType: string;
   readonly payloadText: string;
+  readonly leatherCamResult?: LeatherCamExportResultPayload | undefined;
   readonly bytes: number;
   readonly sourceLabel: string;
   readonly contourCount: number;
@@ -314,6 +438,8 @@ export interface InstancedPreviewPrototypePayload {
   readonly partId: string;
   readonly mesh: TessellatedMesh;
   readonly defaultColorHex: string;
+  readonly roughness?: number | undefined;
+  readonly metalness?: number | undefined;
   readonly instances: readonly {
     readonly instanceId: string;
     readonly matrix3x4: AffineMatrix3x4;
@@ -575,7 +701,10 @@ export type HorologyPartKind =
   | 'stepped-arbor'
   | 'mainplate-blank'
   | 'friction-jewel'
-  | 'micro-screw';
+  | 'micro-screw'
+  | 'watch-case'
+  | 'hg3-movement'
+  | 'watch-complete';
 
 export interface HorologyPartRequestParams {
   readonly kind: HorologyPartKind;
@@ -623,6 +752,7 @@ export interface HorologyPartPayload {
   readonly provenanceNote: string;
   readonly depthingSummary: string | null;
   readonly vda4955: HorologyVda4955Summary;
+  readonly prototypes?: readonly InstancedPreviewPrototypePayload[] | undefined;
 }
 
 export interface HorologyStepExportPayload {

@@ -43,6 +43,11 @@ import {
 } from './topology-picker.js';
 import { DatumRenderer, type DatumPlaneHit } from './datum-renderer.js';
 import {
+  StitchLaceViewportRenderer,
+  type StitchLaceRenderStats,
+} from './stitch-lace-renderer.js';
+import type { StitchLacePreview3DPayload } from '../worker/protocol.js';
+import {
   buildStrainHeatmapBuffers,
   type StrainHeatmapChannel,
   type StrainHeatmapOverlayData,
@@ -474,6 +479,7 @@ export class CadViewport {
   readonly #surfaceAnalysisOverlay = new SurfaceAnalysisOverlayController();
   readonly #camOverlay = new CamOverlayController();
   readonly #assemblyRenderer = new AssemblyViewportRenderer();
+  readonly #stitchLaceRenderer = new StitchLaceViewportRenderer();
   #assemblyInstanceSelectListener: ((instanceId: string | null) => void) | null = null;
   #cameraChangeListener: ((pose: CameraPose) => void) | null = null;
   #featureSelectListener: ((featureId: FeatureId | null) => void) | null = null;
@@ -561,6 +567,7 @@ export class CadViewport {
     this.#scene.add(this.#surfaceAnalysisOverlay.group);
     this.#scene.add(this.#camOverlay.group);
     this.#scene.add(this.#assemblyRenderer.group);
+    this.#scene.add(this.#stitchLaceRenderer.group);
 
     this.#project3DHelper = (pointOrX: Vec3 | number, y?: number, z?: number) => {
       if (typeof pointOrX === 'number') {
@@ -2767,6 +2774,17 @@ export class CadViewport {
     }
   }
 
+  setStitchLacePreview(payload: StitchLacePreview3DPayload): StitchLaceRenderStats {
+    const stats = this.#stitchLaceRenderer.setPreview(payload);
+    this.render();
+    return stats;
+  }
+
+  clearStitchLacePreview(): void {
+    this.#stitchLaceRenderer.clear();
+    this.render();
+  }
+
   #mergeWithHeatmapBounds(base: BoundingBox | null): BoundingBox | null {
     const extras: BoundingBox[] = [];
     if (base !== null) extras.push(base);
@@ -2886,6 +2904,8 @@ export class CadViewport {
     this.#camOverlay.dispose();
     this.#scene.remove(this.#assemblyRenderer.group);
     this.#assemblyRenderer.dispose();
+    this.#scene.remove(this.#stitchLaceRenderer.group);
+    this.#stitchLaceRenderer.dispose();
     this.#clearPreview();
     this.#reference.dispose();
     this.#renderer.dispose();
