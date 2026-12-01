@@ -1,10 +1,10 @@
-# SJ Cad (`v1.0.0`)
+# SJ Cad (`v1.1.0`)
 
 **SJ Cad** is a local-first, browser-based parametric 3D CAD/CAM platform powered by Open CASCADE Technology (`occt-wasm`), running entirely client-side with zero required cloud account and full offline PWA support. It is engineered for real-world manufacturing across three demanding shop verticals:
 
-1. **Leathercraft & Soft Goods** — NURBS surfacing, developable `UnrollSrf` and double-curved `Squish` flattening with strain maps, parametric belts/wallets/straps/gussets, stitch lines, seam allowances, hide library, and 2D irregular nesting.
+1. **Leathercraft & Soft Goods** — NURBS surfacing, developable `UnrollSrf` and double-curved `Squish` flattening with strain maps, sculpted 3D belts & cast buckles (`R14b`), `17` tannery-authentic PBR leather swatches, embedded 14-volume + 19-DFM-rule Leathercraft & Stitch/Lace Knowledge Engine (`OR-17`) with hard `DFM-L04` CO₂ laser toxic-fume refusal, clicker tonnage validation, Tajima `.DST` embroidery export, and 2D irregular hide nesting.
 2. **Industrial Machinery** — Parametric multi-body parts, hierarchical assemblies, 19 3D mate/joint types, exact B-Rep interference checking, sheet-metal bend-allowance flat patterns, orthographic HLR projections, Bridgeport DRO coordinate sheets, and casting shrink-scaled STL/3MF export.
-3. **Mechanical Horology** — Micron-precision (`0.1 µm` kernel / `1 µm` manufacturing) watch gears (NIHS-20-02 epicycloidal & true involute), ISO 286 limits/fits, jewel bearing seats, tolerance stack-up (`WC`/`RSS`/`Cp`/`Cpk`), kinematic gear trains, and turning/Swiss-type STEP AP242 handoff bundles.
+3. **Mechanical Horology** — Micron-precision (`0.1 µm` kernel / `1 µm` manufacturing) watch gears (NIHS-20-02 epicycloidal & true involute), sculpted `Ø40 mm` watch cases paired with curved-bridge `HG-3` 17-jewel movements, ISO 286 limits/fits, jewel bearing seats, tolerance stack-up (`WC`/`RSS`/`Cp`/`Cpk`), kinematic gear trains, and turning/Swiss-type STEP AP242 handoff bundles.
 
 For day-to-day shop operation, calibration tests, and shortcuts, see **[docs/USER-GUIDE.md](./docs/USER-GUIDE.md)**.
 For the complete **Platform & Science Manual** (full architecture, governing mathematical derivations for every calculation, physical root-cause playbooks, and executable CI calculation audit), see **[docs/manual/README.md](./docs/manual/README.md)** — or open `/manual.html` (`http://127.0.0.1:4173/manual.html`) offline after building.
@@ -68,6 +68,7 @@ npm run dev
 | **STEP (`AP203`/`AP214`/`AP242`)** | Fusion 360, Mastercam, FreeCAD, SolidCAM, CNC & Swiss turners | Exact B-Rep solids, XCAF assembly hierarchy, CAx-IF geometric validation properties, canonical deterministic bytes (`K-08`), companion setup sheets (`JSON`/`MD`) |
 | **STL & 3MF** | DLP/MSLA resin printers, FDM/SLS, investment casting | Watertight chord-tolerance mesh control, alloy total casting shrinkage scale factor (`S_total`) |
 | **Bridgeport DRO Setup Sheet** | Manual knee mills & rotary tables | Hole/feature coordinate tables (`mm`/`in`), WCS datums, tooling & tolerance notes |
+| **Tajima `.DST` Binary** | Industrial sewing & pattern-tacking machines (Juki AMS, Brother BAS, Tajima) | Exact `512`-byte ASCII header, `0.1 mm` balanced-ternary coordinates with residual error diffusion (`<= 0.10 mm` cumulative drift), automatic multi-jump splitting, CNC clamp-jig DXF |
 | **CNC G-Code (8 Dialects)** | **Haas NGC**, **LinuxCNC/PathPilot**, GRBL, Mach3/4, Fanuc, Siemens Sinumerik, Heidenhain TNC, HPGL/PLT | Safe startup headers, Z-first retracts, true `G2`/`G3` arcs, `4dp` formatting, independent FK back-plot safety audit |
 
 ---
@@ -97,7 +98,7 @@ npm run bench -- --check-regression
 npm run test:handson
 ```
 
-- **Verified Scorecard (`docs/benchmarks/SCORECARD.md`):** **`106 / 112`** measured at `v1.0.0` GA (**`105/105` non-gap measured**: `78/80` Parity PASS + `25/25` Lead Score `100%` + `1` report-only `A-04`, with `F-02 = 91.42%` and `X-05 = 96.6%` honestly measured under Owner-Approved `ADR 021` §7 external-corpus disposition, leaving strictly `6` unmeasured `DECLARED-GAP` rows).
+- **Verified Scorecard (`docs/benchmarks/SCORECARD.md`):** **`106 / 112`** measured at **`v1.1.0`** (`179e171`; **`105/105` non-gap measured**: `78/80` Parity PASS + `25/25` Lead Score `100%` + `1` report-only `A-04` + `25/25` desktop regression PASS vs `v1.0.0`, with improved `F-02 = 93.33%` [`1,610/1,725`, `0` crashes] and `X-05 = 97.1%` [`971/1,000`, `6` crashes, `0` leaks] honestly reported under Owner-Approved `ADR 021` §7 / `ADR 022` §4 external-corpus disposition, leaving strictly `6` unmeasured `DECLARED-GAP` rows).
 - **Bundle Budget (`P-18`):** Strictly `<= 500 KB` Brotli `q=11` application JavaScript across `3` `.js` assets and `<= 5.0 MB` Brotli `q=11` OCCT WASM (`dist/sw.js < 5 KB`).
 - **Shop Calibration Defaults (`reference-default`):** Out-of-the-box laser kerf, investment-casting scale factors, leather stretch limits, sheet-metal K-factors, and CNC machine envelopes are conservative reference defaults until measured on your physical shop equipment using **[docs/architecture/MEASUREMENT-KIT.md](./docs/architecture/MEASUREMENT-KIT.md)** (Tests 1–6) and saved in the local Shop Calibration Profile.
 - **Honest Declared Gaps (`7` `DECLARED-GAP`):** 2,000–10,000 part assemblies under browser `wasm32` memory caps (`A-04`), rigid-body physics dynamics (`A-09`), native turning/Swiss-type CAM (`H-07` — supported via STEP AP242 + turning handoff), embedded STEP PMI/GD&T (`X-04` — supported via companion setup sheets), proprietary formats such as SLDPRT/F3D/Parasolid/DWG (`X-12`), physical shop cut accuracy (`C-11` — verified via Measurement Kit Test 6), and full dimensioned 2D drafting sheets (`D-02` — exact orthographic HLR DXF/SVG `D-01` is included).

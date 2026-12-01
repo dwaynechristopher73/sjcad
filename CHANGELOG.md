@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.1.0] - 2026-12-01
+
+Minor feature and shop-realism release (`ADR 022`) delivering mandatory Stage 0 `P-18` bundle reclamation + offline `/knowledge/*.json` static catalog precaching, sculpted 3D Product Realism (`R14b`), the embedded 14-volume + 19-DFM-rule Leathercraft & Stitch/Lace Knowledge Engine (`OR-17`) with multi-machine CAM & Tajima `.DST` export, the Platform & Science Manual (`ADR 024` / `OR-18`), Madison Execution Monitor (`ADR 023`), `16`-shard StrykerJS `Q-01` expansion (`68,620` mutants, `0` runtime errors), and zero-WASM-churn `F-02`/`X-05` external corpus remediation — all inside **`P-18 = 494,768 B <= 495,000 B`** (`5,232 B` reserve below immutable `500,000 B`, `+0 B` WASM rebuild) with **`106 / 112`** Scorecard coverage (**`25 / 25` Lead Score `100%`**, **`25 / 25` desktop regression PASS vs `v1.0.0`**).
+
+### Added
+- **Offline `/knowledge/*.json` Static Reference Data Architecture (Stage 0 `W12-R5a/b`, `PR #111`/`#116`):**
+  - Build-time `knowledge-pack-vite-plugin.ts` externalizing declarative tool, kerf, shrink, glyph, hide, and `OR-17` leathercraft catalogs into Service Worker precached `/knowledge/{shop-catalogs,leather-knowledge}-v1.json` (`+0 B` runtime JS, verified 100% offline under `COOP`/`COEP` headers in `E-01` & `w12-leather-knowledge.spec.ts`), reclaiming `-26,675 B` Brotli `q=11` in Stage 0 (`491,492 -> 464,817 B`) before Wave 12 features.
+- **Sculpted 3D Product Realism (`R14b`, `PR #112`/`#116`):**
+  - `17` tannery-authentic leather PBR swatches (foreign-keyed via `physicsProfileId` to `LEATHER_PHYSICS_CATALOG`) and `6` metallic hardware finishes (`hide-library.ts`).
+  - Sculpted 3D B-Rep cast buckles (`buckle-3d-builder.ts`: `heel-bar`, `center-bar`, `roller`, `watch-tang`) with pre-cut `>= 2.0°` casting draft, exact roller window/sleeve fit, and `X-10` watertight `STL`/`3MF` export; dual-mode coiled `buckled-loop` + 1:1 `flat-pattern` 3D belt assemblies (`belt-3d-builder.ts`) with zero-copy `Transferable` worker payloads (`P-13 = 0`).
+  - Sculpted `Ø40 mm` horology watch case (`watch-case-builder.ts`, `0.025 mm` radial clearance to `HG-3` `Ø36.60 mm` mainplate, `K-08` `STEP AP242` `<= 1e-6` rel vol) and curved-bridge `HG-3` 17-jewel movement showcase (`hg3-movement.ts`).
+- **Leathercraft, Multi-Layer Physics & Stitch/Lace Knowledge Engine (`OR-17`, `PR #113`/`#116`):**
+  - `17`-file modular knowledge base (`docs/knowledge/{leather,stitching-and-lacing}/`) and `8` pure-TS `@sjcad/leather` engines covering global `D1`–`D4` belt sizing, 2-/3-layer neutral-axis & *bombé* physics, `12`-rule Leather DFM (`DFM-L01..L12`), `7`-unit thread & lace catalog (incl. `316L` stainless wire/cable), exact integer mating-seam parity (`N_A === N_B`), Turk's Head `gcd(L, B) = 1`, 3D Darboux stitch/lace sweeping (`InstancedMesh` + merged `BufferGeometry`), and `7`-rule Stitch/Lace DFM (`DFM-ST-01..07`).
+  - Zero-circular-dependency `@sjcad/interchange` 8-layer multi-ply leather CAM (`leather-cam-layers.ts`) with hard **`DFM-L04` zero-byte CO₂ laser toxic-fume interlock** across all `11` banned plies (PVC, Kydex, FKM, ePTFE, Neoprene, G10/FR4, Poron XRD, spring steel) and mandatory chrome-tan HEPA/activated-carbon fume advisory; exact clicker tonnage unit bridge (`shearFactorLbfPerMm = (tonsPerInch * 2000) / 25.4`, `<= 1e-9 tons` parity); and binary **Tajima `.DST` exporter + round-trip parser** (`tajima-dst-exporter.ts`, `512`-byte header, `0.1 mm` balanced-ternary encoding, `<= 0.10 mm` cumulative error diffusion, multi-jump splitting, `2,000`-step full-belt support).
+  - Lean `StudioDrawer` Leather DFM & Multi-Machine CAM UI (`leather-dfm-panel.ts`, exact `mm`/`µm`/`in` conversion with `0.000 µm` unit-switch drift, distinct `DFM-L01` `>= 2.0 mm` vs `DFM-ST-04` `>= 3.0 mm` labels, deterministic `DocumentSession` undo/redo), Playwright E2E (`32/32` PASS), and Layer 2 visual script `15-w12-realism-and-leather-knowledge` (`69/69` Layer 2 PASS, `5/5 PROVED_FAIL`, `0` hooks).
+- **Platform & Science Manual (`ADR 024` / `OR-18`, `PR #110`), `OR-14`..`OR-16` Specs (`PR #108`), and Madison Execution Monitor (`ADR 023`, `PR #109`):**
+  - Offline `/manual.html` Platform & Science Manual with executable CI calculation audit (`npm run manual:audit`) and `ADR 023` watchdog tooling.
+- **Post-`v1.0.0` External Corpus Remediation & `16`-Shard `Q-01` Expansion (`PR #113`/`#114` + Stage Close):**
+  - Exact native OCCT `makeEllipseArc` (quarter-arc + axis-swap) & `makeBSplineEdge`, `extrude_bodies` UUID scoping, signed `TwoSides` interval extrusion, staged opt-in `healImportedShape()`, and scale-aware `tessellateRelative` guard (`+0 B` WASM rebuild), lifting **`F-02`** from `91.42% -> 93.33%` (`1,610/1,725`, `+33` designs, `0` crashes) and **`X-05`** from `96.6% -> 97.1%` (`971/1,000`, `+5` models, `6` crashes, `0` leaks).
+  - Expanded `Q-01` StrykerJS matrix from `13 -> 16` shards (`71` pure modules, `68,620` mutants, `0` runtime errors), lifting `@sjcad/kernel` to `62.05%`, `@sjcad/interchange` to `39.36%`, and `@sjcad/leather` from `36.56% -> 41.17%` (all `8/8` new `OR-17` files `50.45%–75.00%`).
+
+### Fixed
+- Restored `WebGLInfo.update()` triangle/line/point accounting behind an opt-in `{ trackRenderInfo: true }` option in `packages/app/three-browser-vite-plugin.ts` used exclusively by `packages/app/vite.perf.config.ts` (`+0 B` in production `packages/app/dist/`), fixing `P-09`/`P-10` GPU triangle verification after Stage 0 `W12-R1`.
+
+### Known Limitations & Declared Gaps (`7`)
+- **Verified Scorecard (`v1.1.0`, `179e171`):** **`106 / 112`** measured (**`105 / 105` non-gap measured**: `78/80` Parity PASS + `25/25` Lead Score `100%` + `1` report-only `A-04`; improved `F-02 = 93.33%` [`1,610/1,725`, `0` crashes] and `X-05 = 97.1%` [`971/1,000`, `6` crashes, `0` leaks] honestly reported under Owner-Approved `ADR 021` §7 / `ADR 022` §4 disposition with zero tolerance weakening; **`25/25` desktop regression PASS vs `v1.0.0`**), leaving strictly `6` unmeasured `DECLARED-GAP` rows.
+- **Declared Gaps (`7`):** `A-04`, `A-09`, `H-07`, `X-04`, `X-12`, `C-11`, and `D-02` (unchanged from `v1.0.0`).
+- **License:** No public open-source license is declared yet (all rights reserved to the repository owner; upstream runtime dependencies retain `LGPL-2.1-only` w/ OCCT exception, `MIT`, and `BSL-1.0`).
+
+---
+
 ## [1.0.0] - 2026-11-30
 
 General Availability release completing parametric Configurations & Design Tables (`OR-05`), all `13` owner Golden Projects (`LG-1..5`, `MG-1..5`, `HG-1..3`), `S-06` 1,000-variable sketch closure (`80/25/7`), zero-baseline ESLint (`Q-04`), enforced V8 coverage floors (`Q-02`), 13-shard Phase 1 + 2A StrykerJS mutation testing (`Q-01`), structured Layer 2 visual verification (`Q-05`), 3-OS cross-platform determinism (`E-02`, **`25/25` Lead Score**), and real out-of-git external corpora replay (`X-03`, `X-05`, `F-02`) achieving **`106 / 112` (`100%` non-gap measured)** Scorecard closure (`78/80` Parity PASS + `25/25` Lead PASS + `A-04` report-only + `2` Owner-Dispositioned `ADR 021` §7 external-corpus rows `F-02`/`X-05`).

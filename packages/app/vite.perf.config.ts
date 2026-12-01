@@ -14,7 +14,7 @@ const COOP_COEP_HEADERS = {
 
 export default defineConfig({
   root: PERF_ROOT,
-  plugins: [threeBrowserVitePlugin(), occtWasmBrowserOptimizePlugin()],
+  plugins: [threeBrowserVitePlugin({ trackRenderInfo: true }), occtWasmBrowserOptimizePlugin()],
   optimizeDeps: {
     exclude: ['occt-wasm'],
   },

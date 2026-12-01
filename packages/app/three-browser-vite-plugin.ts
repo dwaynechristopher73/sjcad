@@ -1854,7 +1854,13 @@ export function transformThreeCoreSource(source: string): string {
  * build-time assertions so future Three.js upgrades fail loudly instead of silently skipping
  * replacements or corrupting shaders.
  */
-export function threeBrowserVitePlugin(): Plugin {
+export interface ThreeBrowserVitePluginOptions {
+  /** Preserve Three.js `WebGLInfo.update()` triangle/line/point accounting (used by `vite.perf.config.ts` GPU benches; `+0 B` in production `dist/`). */
+  readonly trackRenderInfo?: boolean;
+}
+
+export function threeBrowserVitePlugin(options: ThreeBrowserVitePluginOptions = {}): Plugin {
+  const trackRenderInfo = options.trackRenderInfo === true;
   return {
     name: 'sjcad-three-browser-optimize',
     enforce: 'pre',
@@ -2075,7 +2081,18 @@ export function threeBrowserVitePlugin(): Plugin {
       code = `${code.slice(0, uniformsLibStart)}${uniformsLibSrc}${code.slice(uniformsLibEnd)}`;
 
       // Lever 1T-b (W12-R1): Exact-contract canvas-only WebGL2 WebGLRenderer, WebGLState, WebGLBindingStates.
-      code = replaceBlockSpecs(code, UNUSED_WEBGL_SUBSYSTEMS_1T, 'Lever 1T-b');
+      const subsystems1T = trackRenderInfo
+        ? UNUSED_WEBGL_SUBSYSTEMS_1T.map((spec) =>
+            spec.label === 'WebGLInfo'
+              ? {
+                  ...spec,
+                  replacement:
+                    'function WebGLInfo( gl ) { const render = { frame: 0, calls: 0, triangles: 0, points: 0, lines: 0 }; return { memory: { geometries: 0, textures: 0 }, render, programs: null, autoReset: true, reset() { render.calls = render.triangles = render.points = render.lines = 0; }, update( count, mode, instanceCount ) { render.calls ++; if ( mode === gl.TRIANGLES ) render.triangles += instanceCount * ( count / 3 ); else if ( mode === gl.LINES ) render.lines += instanceCount * ( count / 2 ); else if ( mode === gl.POINTS ) render.points += instanceCount * count; } }; }',
+                }
+              : spec,
+          )
+        : UNUSED_WEBGL_SUBSYSTEMS_1T;
+      code = replaceBlockSpecs(code, subsystems1T, 'Lever 1T-b');
 
       // Lever 1T-b (W12-R1): Losslessly minify remaining active GLSL shader chunks & templates.
       const activeShaderVars = new Set<string>();
