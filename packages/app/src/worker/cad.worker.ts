@@ -106,6 +106,7 @@ import {
   validateLeatherStackDFM,
   validateStitchAndLaceFeature,
   validateStrainAgainstHidePreset,
+  type BeltMeasurementDatum,
   type BuckleHardwareFinishId,
   type DarbouxEdgeHoleFrame,
   type DarbouxHoleFrame,
@@ -3672,10 +3673,12 @@ function handleBuildHorologyPart(
     };
     const includeCase = params.kind === 'watch-case' || params.kind === 'watch-complete';
     const includeMovement = params.kind === 'hg3-movement' || params.kind === 'watch-complete';
-    const wc = includeCase ? buildWatchCase3D(k, { caseDiameterMm: 40.0, lugWidthMm: 20.0 }) : null;
-    const mov = includeMovement ? buildWatchMovement3D(k, includeCase ? 1.1 : 0) : null;
+    let wc: ReturnType<typeof buildWatchCase3D> | null = null;
+    let mov: ReturnType<typeof buildWatchMovement3D> | null = null;
 
     try {
+      wc = includeCase ? buildWatchCase3D(k, { caseDiameterMm: 40.0, lugWidthMm: 20.0 }) : null;
+      mov = includeMovement ? buildWatchMovement3D(k, includeCase ? 1.1 : 0) : null;
       const pushMesh = (
         partId: string,
         shape: ShapeId,
@@ -5681,13 +5684,10 @@ function buildDarbouxPreviewBuffers(
     const yx = dx / len;
     const yy = dy / len;
     const yz = dz / len;
-    // Reference axis not parallel to Y
     const refZ = Math.abs(yz) < 0.9 ? 1 : 0;
-    const refX = refZ === 0 ? 1 : 0;
-    // X = normalize(ref x Y)
-    let xx = -yz * refZ;
-    let xy = yz * refX - yx * refZ;
-    let xz = yy * refZ - yx * 0;
+    let xx: number;
+    let xy: number;
+    let xz: number;
     if (refZ === 0) {
       xx = 0;
       xy = -yz;
@@ -5705,26 +5705,13 @@ function buildDarbouxPreviewBuffers(
     const zx = yy * xz - yz * xy;
     const zy = yz * xx - yx * xz;
     const zz = yx * xy - yy * xx;
-    const mx = 0.5 * (a.startA[0] + a.endC[0]) + 0.35 * (a.controlM[0] - 0.5 * (a.startA[0] + a.endC[0]));
-    const my = 0.5 * (a.startA[1] + a.endC[1]) + 0.35 * (a.controlM[1] - 0.5 * (a.startA[1] + a.endC[1]));
-    const mz = 0.5 * (a.startA[2] + a.endC[2]) + 0.35 * (a.controlM[2] - 0.5 * (a.startA[2] + a.endC[2]));
-    const o = i * 16;
-    matrices[o + 0] = xx * rad;
-    matrices[o + 1] = xy * rad;
-    matrices[o + 2] = xz * rad;
-    matrices[o + 3] = 0;
-    matrices[o + 4] = yx * len;
-    matrices[o + 5] = yy * len;
-    matrices[o + 6] = yz * len;
-    matrices[o + 7] = 0;
-    matrices[o + 8] = zx * rad;
-    matrices[o + 9] = zy * rad;
-    matrices[o + 10] = zz * rad;
-    matrices[o + 11] = 0;
-    matrices[o + 12] = mx;
-    matrices[o + 13] = my;
-    matrices[o + 14] = mz;
-    matrices[o + 15] = 1;
+    const mx = 0.325 * (a.startA[0] + a.endC[0]) + 0.35 * a.controlM[0];
+    const my = 0.325 * (a.startA[1] + a.endC[1]) + 0.35 * a.controlM[1];
+    const mz = 0.325 * (a.startA[2] + a.endC[2]) + 0.35 * a.controlM[2];
+    matrices.set(
+      [xx * rad, xy * rad, xz * rad, 0, yx * len, yy * len, yz * len, 0, zx * rad, zy * rad, zz * rad, 0, mx, my, mz, 1],
+      i * 16,
+    );
   }
 
   let lacePositions = new Float32Array(0);
@@ -5773,21 +5760,17 @@ function buildDarbouxPreviewBuffers(
       if (sCount < 2) continue;
       for (let si = 0; si < sCount; si += 1) {
         const s = pass.samples[si]!;
-        const tx = s.tangent[0];
-        const ty = s.tangent[1];
-        const tz = s.tangent[2];
-        const nx = s.ribbonNormal[0];
-        const ny = s.ribbonNormal[1];
-        const nz = s.ribbonNormal[2];
+        const [tx, ty, tz] = s.tangent;
+        const [nx, ny, nz] = s.ribbonNormal;
+        const [px, py, pz] = s.position;
         let bx = ny * tz - nz * ty;
         let by = nz * tx - nx * tz;
         let bz = nx * ty - ny * tx;
-        const bl = Math.hypot(bx, by, bz) || 1;
-        bx = (bx / bl) * halfRibbon;
-        by = (by / bl) * halfRibbon;
-        bz = (bz / bl) * halfRibbon;
-        posArr.push(s.position[0] - bx, s.position[1] - by, s.position[2] - bz);
-        posArr.push(s.position[0] + bx, s.position[1] + by, s.position[2] + bz);
+        const bl = (Math.hypot(bx, by, bz) || 1) / halfRibbon;
+        bx /= bl;
+        by /= bl;
+        bz /= bl;
+        posArr.push(px - bx, py - by, pz - bz, px + bx, py + by, pz + bz);
         normArr.push(nx, ny, nz, nx, ny, nz);
       }
       for (let si = 0; si < sCount - 1; si += 1) {
@@ -5822,17 +5805,26 @@ function buildDarbouxPreviewBuffers(
   };
 }
 
-function handleEvaluateLeatherDfm(
-  params: LeatherDfmEvalRequestParams,
-): { readonly payload: LeatherDfmEvalResultPayload; readonly transferables: Transferable[] } {
-  const { stack, camPlies, hasRigidCore } = buildLeatherStackSpec(params);
+function resolveCanonicalBeltDatums(
+  stack: LeatherLayerStackV2,
+  beltDatum: BeltMeasurementDatum,
+  beltInputMm: number,
+): {
+  readonly totalThicknessMm: number;
+  readonly kEff: number;
+  readonly neutralAxisOffsetMm: number;
+  readonly d1: number;
+  readonly d2: number;
+  readonly d3: number;
+  readonly d4: number;
+  readonly cutLengthMm: number;
+} {
   const neutral = computeDissimilarNeutralAxis(stack);
   const totalThicknessMm = neutral.totalThicknessMm;
   const kEff = neutral.effectiveNeutralAxisFactorK;
-
   const datumOpts = {
-    valueMm: params.beltInputMm,
-    fromDatum: params.beltDatum,
+    valueMm: beltInputMm,
+    fromDatum: beltDatum,
     effectiveThicknessMm: totalThicknessMm,
     neutralAxisFactorK: kEff,
   };
@@ -5840,7 +5832,32 @@ function handleEvaluateLeatherDfm(
   const d2 = convertBeltDatum({ ...datumOpts, toDatum: 'D2_buckle_tip_to_center' }).convertedMm;
   const d3 = convertBeltDatum({ ...datumOpts, toDatum: 'D3_end_to_end_overall' }).convertedMm;
   const d4 = convertBeltDatum({ ...datumOpts, toDatum: 'D4_pant_waist_over_clothing' }).convertedMm;
-  const cutLengthMm = d3;
+  return {
+    totalThicknessMm,
+    kEff,
+    neutralAxisOffsetMm: neutral.neutralAxisFromInnerMm,
+    d1,
+    d2,
+    d3,
+    d4,
+    cutLengthMm: d3,
+  };
+}
+
+export function handleEvaluateLeatherDfm(
+  params: LeatherDfmEvalRequestParams,
+): { readonly payload: LeatherDfmEvalResultPayload; readonly transferables: Transferable[] } {
+  const { stack, camPlies, hasRigidCore } = buildLeatherStackSpec(params);
+  const {
+    totalThicknessMm,
+    kEff,
+    neutralAxisOffsetMm,
+    d1,
+    d2,
+    d3,
+    d4,
+    cutLengthMm,
+  } = resolveCanonicalBeltDatums(stack, params.beltDatum, params.beltInputMm);
 
   const tonnageFactor = params.tonnageFactorTonsPerInch ?? 0.45;
   const shearFactorLbfPerMm = tonnageFactorTonsPerInchToLbfPerMm(tonnageFactor);
@@ -5908,17 +5925,11 @@ function handleEvaluateLeatherDfm(
     hideTannage: camPlies.some((p) => p.tannage === 'chrome-tan') ? 'chrome-tan' : 'veg-tan',
   });
 
-  const labelForRule = (ruleId: string, fallback: string): string => {
-    if (ruleId === 'DFM-L01') return 'Steel-Core Nominal Centerline Clearance (>= 2.0 mm)';
-    if (ruleId === 'DFM-ST-04') return 'Steel-Core 2D Hole-Edge Envelope (>= 3.0 mm)';
-    return fallback;
-  };
-
   const dfmIssues: LeatherDfmIssuePayload[] = [
     ...dfmReport.issues.map((iss) => ({
       ruleId: iss.ruleId,
       severity: iss.severity,
-      label: labelForRule(iss.ruleId, iss.title),
+      label: iss.title,
       message: iss.message,
       remedy: iss.remedy,
       ...(iss.measuredValue !== undefined ? { measuredValue: iss.measuredValue } : {}),
@@ -5927,7 +5938,7 @@ function handleEvaluateLeatherDfm(
     ...stitchDfm.findings.map((f) => ({
       ruleId: f.code,
       severity: f.severity,
-      label: labelForRule(f.code, f.title),
+      label: f.title,
       message: f.message,
       remedy: f.suggestedFix,
       ...(f.measuredValue !== undefined ? { measuredValue: f.measuredValue } : {}),
@@ -5999,7 +6010,7 @@ function handleEvaluateLeatherDfm(
     payload: {
       totalThicknessMm,
       effectiveNeutralAxisK: kEff,
-      neutralAxisOffsetMm: neutral.neutralAxisFromInnerMm,
+      neutralAxisOffsetMm,
       beltDatumMm: {
         d1Mm: d1,
         d2Mm: d2,
@@ -6036,12 +6047,15 @@ function handleEvaluateLeatherDfm(
   };
 }
 
-function handleExportLeatherCam(
+export function handleExportLeatherCam(
   params: LeatherCamExportRequestParams,
 ): { readonly payload: LeatherCamExportResultPayload; readonly transferables: Transferable[] } {
-  const { camPlies } = buildLeatherStackSpec(params);
+  const { stack, camPlies } = buildLeatherStackSpec(params);
   const w = params.beltWidthMm ?? 38.1;
-  const len = params.beltLengthMm ?? 1100;
+  const len =
+    params.beltDatum !== undefined && params.beltInputMm !== undefined
+      ? resolveCanonicalBeltDatums(stack, params.beltDatum, params.beltInputMm).cutLengthMm
+      : (params.beltLengthMm ?? 1100);
   const pitch = Math.max(2.0, params.stitchPitchMm ?? 3.85);
   const outline = polygonToContour2D(
     'belt-cut',
@@ -6055,7 +6069,7 @@ function handleExportLeatherCam(
     0,
   );
   const pts: [number, number][] = [];
-  const steps = Math.max(4, Math.min(200, Math.floor((len - 40) / pitch)));
+  const steps = Math.max(4, Math.min(2000, Math.floor((len - 40) / pitch)));
   for (let i = 0; i <= steps; i += 1) {
     pts.push([20 + i * pitch, 4.0]);
   }

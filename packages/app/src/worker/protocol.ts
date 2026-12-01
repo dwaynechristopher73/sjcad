@@ -281,6 +281,8 @@ export interface LeatherCamExportRequestParams {
   readonly tonnageFactorTonsPerInch?: number | undefined;
   readonly stitchPitchMm?: number | undefined;
   readonly beltWidthMm?: number | undefined;
+  readonly beltDatum?: BeltMeasurementDatum | undefined;
+  readonly beltInputMm?: number | undefined;
   readonly beltLengthMm?: number | undefined;
 }
 

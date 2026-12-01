@@ -2239,6 +2239,8 @@ const ribbon = new RibbonBar({
   getActiveStudioTab: () => (studioState.open ? studioState.activeTab : null),
 });
 
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
 function runBuildLeatherPattern(params: LeatherPatternRequestParams, recordHistory: boolean): void {
   setStudioState((prev) => ({ ...prev, busy: true, leatherError: null }));
   void workerClient
@@ -2259,8 +2261,7 @@ function runBuildLeatherPattern(params: LeatherPatternRequestParams, recordHisto
       }
     })
     .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      setStudioState((prev) => ({ ...prev, busy: false, leatherError: message }));
+      setStudioState((prev) => ({ ...prev, busy: false, leatherError: errMsg(error) }));
     });
 }
 
@@ -2274,19 +2275,11 @@ function runEvaluateLeatherDfm(params: LeatherDfmEvalRequestParams, recordHistor
       } else {
         viewport?.clearStitchLacePreview();
       }
-      setLeatherDfmState((prev) => ({
-        ...prev,
-        busy: false,
-        result,
-        error: null,
-      }));
-      if (recordHistory) {
-        recordLeatherHistorySnapshot({ dfm: params });
-      }
+      setLeatherDfmState((prev) => ({ ...prev, busy: false, result, error: null }));
+      if (recordHistory) recordLeatherHistorySnapshot({ dfm: params });
     })
     .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      setLeatherDfmState((prev) => ({ ...prev, busy: false, error: message }));
+      setLeatherDfmState((prev) => ({ ...prev, busy: false, error: errMsg(error) }));
     });
 }
 
@@ -2294,8 +2287,7 @@ const leatherDfmPanel = new LeatherDfmPanel({
   onClose: () => closeLeatherDfmPanel(),
   onClearPreview: () => viewport?.clearStitchLacePreview(),
   onEvaluate: (params) => {
-    if (leatherDfmState.busy) return;
-    runEvaluateLeatherDfm(params, true);
+    if (!leatherDfmState.busy) runEvaluateLeatherDfm(params, true);
   },
   onExportCam: (params) => {
     if (leatherDfmState.busy) return;
@@ -2304,22 +2296,18 @@ const leatherDfmPanel = new LeatherDfmPanel({
       .exportLeatherCam(params)
       .then((result) => {
         if (result.ok && result.byteLength > 0) {
-          if (result.payloadText !== null) {
-            void fileIo.writeExportArtifact(result.filename, result.payloadText, result.mimeType);
-          } else if (result.payloadBytes !== null) {
-            void fileIo.writeExportArtifact(result.filename, new Uint8Array(result.payloadBytes), result.mimeType);
-          }
+          const data =
+            result.payloadText !== null
+              ? result.payloadText
+              : result.payloadBytes !== null
+                ? new Uint8Array(result.payloadBytes)
+                : null;
+          if (data !== null) void fileIo.writeExportArtifact(result.filename, data, result.mimeType);
         }
-        setLeatherDfmState((prev) => ({
-          ...prev,
-          busy: false,
-          lastExport: result,
-          error: null,
-        }));
+        setLeatherDfmState((prev) => ({ ...prev, busy: false, lastExport: result, error: null }));
       })
       .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setLeatherDfmState((prev) => ({ ...prev, busy: false, error: message }));
+        setLeatherDfmState((prev) => ({ ...prev, busy: false, error: errMsg(error) }));
       });
   },
 });

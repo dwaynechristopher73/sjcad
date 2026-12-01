@@ -45,6 +45,38 @@ test.describe('Wave 12 Leather Knowledge, 19-Rule DFM, 3D Stitch/Lace & Multi-Ma
       timeout: 15_000,
     });
 
+    // 1b. H8-T5 Direct CO2 laser export on chrome-tan hide with lastResult === null must show HEPA advisory
+    await page.getByTestId('leather-dfm-face').selectOption('box-calf-chrome-fg');
+    await page.getByTestId('leather-dfm-core').selectOption('none');
+    await page.getByTestId('leather-dfm-liner').selectOption('none');
+    await page.getByTestId('leather-dfm-cut-process').selectOption('co2-laser');
+    const directSvgDlPromise = page.waitForEvent('download');
+    await page.getByTestId('leather-cam-export-svg-btn').click();
+    const directSvgDl = await directSvgDlPromise;
+    expect(directSvgDl.suggestedFilename()).toContain('lightburn.svg');
+    await expect(page.getByTestId('leather-cam-export-status')).toContainText('SVG 1:1 ready');
+    await expect(page.getByTestId('leather-dfm-advisory')).toBeVisible();
+    await expect(page.getByTestId('leather-dfm-advisory')).toContainText('HEPA');
+
+    // 1c. H8-T6 Zero-drift unit switch: 1000.00 mm -> in -> Evaluate -> um/mm (exact 1000.000000 mm, 0 um drift)
+    await page.getByTestId('leather-dfm-face').selectOption('wickett-and-craig-veg-tan-bridle');
+    await page.getByTestId('leather-dfm-core').selectOption('steel-301-spring');
+    await page.getByTestId('leather-dfm-liner').selectOption('zermatt-haas-calf');
+    await page.getByTestId('leather-dfm-cut-process').selectOption('clicker-die');
+    await page.getByTestId('leather-dfm-datum').selectOption('D3_end_to_end_overall');
+    await page.getByTestId('leather-dfm-datum-val').fill('1000');
+    await page.getByTestId('display-unit-select').selectOption('in');
+    await page.getByTestId('leather-dfm-eval-btn').click();
+    await expect(page.getByTestId('leather-dfm-datum-readout')).toContainText('39.3701 in', { timeout: 15_000 });
+    await page.getByTestId('display-unit-select').selectOption('um');
+    await expect(page.getByTestId('leather-dfm-datum-readout')).toContainText('D3/Cut 1000000.0 µm');
+    await page.getByTestId('display-unit-select').selectOption('mm');
+    await expect(page.getByTestId('leather-dfm-datum-val')).toHaveValue('1000');
+    await expect(page.getByTestId('leather-dfm-datum-readout')).toContainText('D3/Cut 1000.00 mm');
+    // Restore default US 38 D1 datum before subsequent checks
+    await page.getByTestId('leather-dfm-datum').selectOption('D1_buckle_fold_to_center');
+    await page.getByTestId('leather-dfm-datum-val').fill('965.2');
+
     // 2. Hard DFM-L04 CO2 laser block on Kydex/PVC stack (0 bytes emitted!)
     await page.getByTestId('leather-dfm-core').selectOption('kydex-thermoplastic');
     await page.getByTestId('leather-dfm-cut-process').selectOption('co2-laser');
@@ -91,7 +123,7 @@ test.describe('Wave 12 Leather Knowledge, 19-Rule DFM, 3D Stitch/Lace & Multi-Ma
     const dstPath = await dstDl.path();
     expect(dstPath).not.toBeNull();
     const dstBuf = await readFile(dstPath!);
-    expect(dstBuf.byteLength).toBeGreaterThan(512);
+    expect(dstBuf.byteLength).toBeGreaterThan(1300);
     expect(dstBuf.subarray(0, 3).toString('ascii')).toBe('LA:');
     expect(dstBuf[dstBuf.byteLength - 1]).toBe(0xf3);
 

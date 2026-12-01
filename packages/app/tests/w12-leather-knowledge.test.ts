@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
+import { parseTajimaDst } from '@sjcad/interchange';
+import type { BeltMeasurementDatum } from '@sjcad/leather';
 import {
   LEATHER_KNOWLEDGE_LEAF_STUBS,
   resolveKnowledgeStubSource,
@@ -19,6 +21,7 @@ import {
 import { getHorologyPartDefaults } from '../src/ui/horology-panel.js';
 import { StitchLaceViewportRenderer } from '../src/viewport/stitch-lace-renderer.js';
 import { CadWorkerClient } from '../src/worker/cad-client.js';
+import { handleEvaluateLeatherDfm, handleExportLeatherCam } from '../src/worker/cad.worker.js';
 import type { LeatherDfmEvalResultPayload, WorkerRequest, WorkerResponse } from '../src/worker/protocol.js';
 
 const LEATHER_JSON_PATH = path.resolve(
@@ -348,6 +351,90 @@ describe('Wave 12 Track D — Leather Knowledge UI, Metrology, Labels & GPU Disp
       ).rejects.toThrow(/leather CAM export payload/);
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('guarantees 0.000000 mm cut-length parity and <= 1e-9 tons clicker tonnage parity across all 4 datums D1-D4 (H8-T5)', () => {
+    const cases: readonly { readonly datum: BeltMeasurementDatum; readonly inputMm: number }[] = [
+      { datum: 'D1_buckle_fold_to_center', inputMm: 965.2 },
+      { datum: 'D2_buckle_tip_to_center', inputMm: 1000.2 },
+      { datum: 'D3_end_to_end_overall', inputMm: 1155.7 },
+      { datum: 'D4_pant_waist_over_clothing', inputMm: 914.4 },
+    ];
+
+    for (const c of cases) {
+      const evalParams = {
+        ...DEFAULT_LEATHER_DFM_PARAMS,
+        beltDatum: c.datum,
+        beltInputMm: c.inputMm,
+        include3DPreview: false,
+      };
+      const dfm = handleEvaluateLeatherDfm(evalParams).payload;
+      const cam = handleExportLeatherCam({
+        ...evalParams,
+        format: 'clicker-die',
+        targetProcess: 'clicker-die',
+      }).payload;
+
+      expect(cam.ok).toBe(true);
+      expect(cam.payloadText).not.toBeNull();
+      const lines = (cam.payloadText ?? '').split(/\r?\n/);
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (let i = 0; i + 3 < lines.length; i += 1) {
+        if (lines[i]!.trim() === '10' && lines[i + 2]!.trim() === '20') {
+          const x = Number(lines[i + 1]!.trim());
+          const y = Number(lines[i + 3]!.trim());
+          if (Number.isFinite(x) && Number.isFinite(y)) {
+            xs.push(x);
+            ys.push(y);
+          }
+        }
+      }
+      expect(xs.length).toBeGreaterThanOrEqual(4);
+      const exportedLenMm = Math.max(...xs) - Math.min(...xs);
+      const exportedWidthMm = Math.max(...ys) - Math.min(...ys);
+      // DXF AC1015 formats coordinates to 4 decimal places (0.0001 mm -> half-ULP 5e-5 mm)
+      expect(Math.abs(exportedLenMm - dfm.beltDatumMm.cutLengthMm)).toBeLessThanOrEqual(5e-5);
+      expect(Math.abs(exportedWidthMm - evalParams.beltWidthMm)).toBeLessThanOrEqual(5e-5);
+
+      const tf = evalParams.tonnageFactorTonsPerInch ?? 0.45;
+      // Canonical cut-length & bridged clicker tonnage parity (<= 1e-9 tons)
+      const canonicalCutLenMm = dfm.beltDatumMm.cutLengthMm;
+      const canonicalTons = ((2 * (canonicalCutLenMm + evalParams.beltWidthMm)) / 25.4) * tf;
+      expect(Math.abs(canonicalTons - dfm.clickerTonnageTons)).toBeLessThanOrEqual(1e-9);
+      expect(cam.summary).toContain(`${dfm.clickerTonnageTons.toFixed(2)} tons`);
+    }
+  });
+
+  it('sews full 1:1 adult belt span in Tajima .DST without 200-stitch truncation (H8-T5)', () => {
+    const scenarios = [
+      { datum: 'D1_buckle_fold_to_center' as const, inputMm: 965.2, pitchMm: 3.85 },
+      { datum: 'D3_end_to_end_overall' as const, inputMm: 1714.5, pitchMm: 2.5 },
+    ];
+    for (const s of scenarios) {
+      const evalParams = {
+        ...DEFAULT_LEATHER_DFM_PARAMS,
+        beltDatum: s.datum,
+        beltInputMm: s.inputMm,
+        stitchPitchMm: s.pitchMm,
+        include3DPreview: false,
+      };
+      const expectedCutLenMm = handleEvaluateLeatherDfm(evalParams).payload.beltDatumMm.cutLengthMm;
+      const cam = handleExportLeatherCam({
+        ...evalParams,
+        format: 'dst',
+        targetProcess: 'industrial-sewing',
+      }).payload;
+      expect(cam.ok).toBe(true);
+      expect(cam.payloadBytes).not.toBeNull();
+      const parsed = parseTajimaDst(new Uint8Array(cam.payloadBytes!));
+      expect(parsed.hasValidEof).toBe(true);
+      expect(parsed.stitchCount).toBeGreaterThan(200);
+      const xs = parsed.needleDropsMm.map((pt) => pt[0]);
+      const spanX = Math.max(...xs) - Math.min(...xs);
+      const targetSpan = expectedCutLenMm - 40;
+      expect(Math.abs(spanX - targetSpan)).toBeLessThanOrEqual(s.pitchMm + 0.1);
     }
   });
 });

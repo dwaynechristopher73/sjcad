@@ -104,12 +104,6 @@ export const DEFAULT_LEATHER_DFM_PARAMS: LeatherDfmEvalRequestParams = {
   include3DPreview: true,
 };
 
-interface CachedKnowledgePack {
-  readonly schemaVersion?: string;
-  readonly leatherDfm?: { readonly messages?: Readonly<Record<string, { readonly remedy?: string }>> };
-  readonly stitching?: { readonly dfmMessages?: Readonly<Record<string, { readonly suggestedFix?: string }>> };
-}
-
 export class LeatherDfmPanel {
   readonly element: HTMLElement;
   readonly #errorEl: HTMLDivElement;
@@ -146,11 +140,28 @@ export class LeatherDfmPanel {
 
   #displayUnit: DisplayUnit = 'mm';
   #beltInputMm = DEFAULT_LEATHER_DFM_PARAMS.beltInputMm;
+  #lastSyncedVal = String(DEFAULT_LEATHER_DFM_PARAMS.beltInputMm);
   #knowledgeLoaded = false;
   #knowledgeLoading = false;
-  #knowledgePack: CachedKnowledgePack | null = null;
 
   constructor(callbacks: LeatherDfmPanelCallbacks) {
+    const d = DEFAULT_LEATHER_DFM_PARAMS;
+    const tinyNum = (
+      testId: string,
+      ariaLabel: string,
+      value: number,
+      step: string,
+      min: string,
+      max: string,
+    ): HTMLInputElement =>
+      createNumberField({ testId, ariaLabel, value, step, min, max, className: 'studio-input studio-input-tiny' });
+    const sel = <T extends string = string>(
+      testId: string,
+      ariaLabel: string,
+      pairs: readonly (readonly [T, string])[],
+    ): HTMLSelectElement =>
+      createSelectField<T>({ testId, ariaLabel, items: pairs.map(([value, label]) => ({ value, label })) });
+
     const header = createDrawerHeader(
       'LEATHER DFM & STITCH STUDIO',
       'leather-dfm-close-btn',
@@ -164,167 +175,90 @@ export class LeatherDfmPanel {
       testId: 'leather-knowledge-status',
     });
 
-    this.#faceSelect = createSelectField({
-      testId: 'leather-dfm-face',
-      ariaLabel: 'Face leather ply',
-      items: [
-        { value: 'wickett-and-craig-veg-tan-bridle', label: 'W&C Veg-Tan Bridle' },
-        { value: 'horween-veg-retan-full-grain', label: 'Horween CXL / Veg-Retan' },
-        { value: 'shell-cordovan-fg', label: 'Shell Cordovan' },
-        { value: 'box-calf-chrome-fg', label: 'Box Calf (Chrome-Tan)' },
-      ],
-    });
-    this.#faceThickInput = createNumberField({
-      testId: 'leather-dfm-face-mm',
-      ariaLabel: 'Face thickness mm',
-      value: DEFAULT_LEATHER_DFM_PARAMS.faceThicknessMm,
-      step: '0.1',
-      min: '0.4',
-      max: '8',
-      className: 'studio-input studio-input-tiny',
-    });
+    this.#faceSelect = sel('leather-dfm-face', 'Face', [
+      ['wickett-and-craig-veg-tan-bridle', 'W&C Veg-Tan Bridle'],
+      ['horween-veg-retan-full-grain', 'Horween CXL / Veg-Retan'],
+      ['shell-cordovan-fg', 'Shell Cordovan'],
+      ['box-calf-chrome-fg', 'Box Calf (Chrome-Tan)'],
+    ]);
+    this.#faceThickInput = tinyNum('leather-dfm-face-mm', 'Face mm', d.faceThicknessMm, '0.1', '0.4', '8');
 
-    this.#coreSelect = createSelectField({
-      testId: 'leather-dfm-core',
-      ariaLabel: 'Core ply',
-      items: [
-        { value: 'steel-301-spring', label: '301 Spring Steel Core' },
-        { value: 'kydex-thermoplastic', label: 'Kydex / PVC Core (No Laser)' },
-        { value: 'velodon-reinforcement', label: 'Velodon Anti-Stretch' },
-        { value: 'salpa-bonded-leather', label: 'Salpa Leatherboard' },
-        { value: 'poron-xrd-foam', label: 'Poron XRD Foam (No Laser)' },
-        { value: 'none', label: 'None (2-Ply Stack)' },
-      ],
-    });
-    this.#coreThickInput = createNumberField({
-      testId: 'leather-dfm-core-mm',
-      ariaLabel: 'Core thickness mm',
-      value: DEFAULT_LEATHER_DFM_PARAMS.coreThicknessMm,
-      step: '0.1',
-      min: '0',
-      max: '5',
-      className: 'studio-input studio-input-tiny',
-    });
+    this.#coreSelect = sel('leather-dfm-core', 'Core', [
+      ['steel-301-spring', '301 Spring Steel Core'],
+      ['kydex-thermoplastic', 'Kydex / PVC Core (No Laser)'],
+      ['velodon-reinforcement', 'Velodon Anti-Stretch'],
+      ['salpa-bonded-leather', 'Salpa Leatherboard'],
+      ['poron-xrd-foam', 'Poron XRD Foam (No Laser)'],
+      ['none', 'None (2-Ply Stack)'],
+    ]);
+    this.#coreThickInput = tinyNum('leather-dfm-core-mm', 'Core mm', d.coreThicknessMm, '0.1', '0', '5');
 
-    this.#linerSelect = createSelectField({
-      testId: 'leather-dfm-liner',
-      ariaLabel: 'Liner ply',
-      items: [
-        { value: 'zermatt-haas-calf', label: 'Haas Zermatt Calf' },
-        { value: 'buttero-veg-tan-fg', label: 'Buttero Veg-Tan Calf' },
-        { value: 'box-calf-chrome-fg', label: 'Chrome-Tan Box Calf' },
-        { value: 'fkm-fluoroelastomer', label: 'FKM Elastomer (No Laser)' },
-        { value: 'gore-tex-eptfe', label: 'Gore-Tex ePTFE (No Laser)' },
-        { value: 'none', label: 'None (Unlined)' },
-      ],
-    });
-    this.#linerThickInput = createNumberField({
-      testId: 'leather-dfm-liner-mm',
-      ariaLabel: 'Liner thickness mm',
-      value: DEFAULT_LEATHER_DFM_PARAMS.linerThicknessMm,
-      step: '0.1',
-      min: '0',
-      max: '5',
-      className: 'studio-input studio-input-tiny',
-    });
+    this.#linerSelect = sel('leather-dfm-liner', 'Liner', [
+      ['zermatt-haas-calf', 'Haas Zermatt Calf'],
+      ['buttero-veg-tan-fg', 'Buttero Veg-Tan Calf'],
+      ['box-calf-chrome-fg', 'Chrome-Tan Box Calf'],
+      ['fkm-fluoroelastomer', 'FKM Elastomer (No Laser)'],
+      ['gore-tex-eptfe', 'Gore-Tex ePTFE (No Laser)'],
+      ['none', 'None (Unlined)'],
+    ]);
+    this.#linerThickInput = tinyNum('leather-dfm-liner-mm', 'Liner mm', d.linerThicknessMm, '0.1', '0', '5');
 
-    this.#cutProcessSelect = createSelectField<LeatherCutProcess>({
-      testId: 'leather-dfm-cut-process',
-      ariaLabel: 'Cutting process',
-      items: [
-        { value: 'clicker-die', label: 'Clicker Press Die (20T/40T)' },
-        { value: 'co2-laser', label: 'CO2 Laser (LightBurn)' },
-        { value: 'knife-shear', label: 'Drag / Hand Knife' },
-      ],
-    });
-    this.#coreEdgeClearInput = createNumberField({
-      testId: 'leather-dfm-core-edge-mm',
-      ariaLabel: 'Core centerline clearance mm (DFM-L01)',
-      value: DEFAULT_LEATHER_DFM_PARAMS.coreEdgeClearanceMm,
-      step: '0.1',
-      min: '0',
-      max: '15',
-      className: 'studio-input studio-input-tiny',
-    });
-    this.#coreHoleClearInput = createNumberField({
-      testId: 'leather-dfm-core-hole-mm',
-      ariaLabel: 'Core 2D hole-edge envelope mm (DFM-ST-04)',
-      value: DEFAULT_LEATHER_DFM_PARAMS.coreHoleClearanceMm,
-      step: '0.1',
-      min: '0',
-      max: '15',
-      className: 'studio-input studio-input-tiny',
-    });
+    this.#cutProcessSelect = sel<LeatherCutProcess>('leather-dfm-cut-process', 'Process', [
+      ['clicker-die', 'Clicker Press Die (20T/40T)'],
+      ['co2-laser', 'CO2 Laser (LightBurn)'],
+      ['knife-shear', 'Drag / Hand Knife'],
+    ]);
+    this.#coreEdgeClearInput = tinyNum('leather-dfm-core-edge-mm', 'L01 mm', d.coreEdgeClearanceMm, '0.1', '0', '15');
+    this.#coreHoleClearInput = tinyNum('leather-dfm-core-hole-mm', 'ST-04 mm', d.coreHoleClearanceMm, '0.1', '0', '15');
 
-    this.#datumSelect = createSelectField<BeltMeasurementDatum>({
-      testId: 'leather-dfm-datum',
-      ariaLabel: 'Belt sizing datum',
-      items: [
-        { value: 'D1_buckle_fold_to_center', label: 'D1: Fold -> Center Hole' },
-        { value: 'D2_buckle_tip_to_center', label: 'D2: Buckle Tip -> Center' },
-        { value: 'D3_end_to_end_overall', label: 'D3: End-to-End Cut' },
-        { value: 'D4_pant_waist_over_clothing', label: 'D4: Pant Waist' },
-      ],
-    });
+    this.#datumSelect = sel<BeltMeasurementDatum>('leather-dfm-datum', 'Datum', [
+      ['D1_buckle_fold_to_center', 'D1: Fold -> Center Hole'],
+      ['D2_buckle_tip_to_center', 'D2: Buckle Tip -> Center'],
+      ['D3_end_to_end_overall', 'D3: End-to-End Cut'],
+      ['D4_pant_waist_over_clothing', 'D4: Pant Waist'],
+    ]);
     this.#datumUnitTag = createEl('span', { className: 'studio-inline-label', text: 'mm', testId: 'leather-dfm-unit' });
     this.#datumValInput = createNumberField({
       testId: 'leather-dfm-datum-val',
-      ariaLabel: 'Belt sizing measurement',
-      value: DEFAULT_LEATHER_DFM_PARAMS.beltInputMm,
+      ariaLabel: 'Belt size',
+      value: d.beltInputMm,
       step: '0.1',
       min: '10',
       max: '2500000',
       className: 'studio-input studio-input-narrow',
     });
-    this.#datumValInput.addEventListener('change', () => {
+    const syncBeltInput = (): void => {
+      if (this.#datumValInput.value === this.#lastSyncedVal) return;
       const raw = Number(this.#datumValInput.value);
-      if (Number.isFinite(raw) && raw > 0) {
+      if (this.#datumValInput.value.trim().length > 0 && Number.isFinite(raw) && raw > 0) {
         this.#beltInputMm = toCanonicalMm(raw, this.#displayUnit);
       }
-    });
+    };
+    this.#datumValInput.addEventListener('input', syncBeltInput);
+    this.#datumValInput.addEventListener('change', syncBeltInput);
     this.#datumReadoutEl = createEl('div', {
       className: 'studio-hint-text',
       text: 'Evaluate stack to compute D1–D4 datums.',
       testId: 'leather-dfm-datum-readout',
     });
 
-    this.#threadSelect = createSelectField({
-      testId: 'leather-dfm-thread',
-      ariaLabel: 'Stitch thread',
-      items: [
-        { value: 'ae-poly-138', label: '#138 Bonded Poly (Cobra 4)' },
-        { value: 'ae-nylon-207', label: '#207 Bonded Nylon (Heavy)' },
-        { value: 'ae-nylon-277', label: '#277 Bonded Nylon (Gun Belt)' },
-        { value: 'ritza-25-0.8', label: 'Ritza 25 Tiger 0.8mm' },
-        { value: 'fac-632', label: 'Fil Au Chinois 632 (S-Twist)' },
-      ],
-    });
-    this.#pitchInput = createNumberField({
-      testId: 'leather-dfm-pitch',
-      ariaLabel: 'Stitch pitch mm',
-      value: DEFAULT_LEATHER_DFM_PARAMS.stitchPitchMm,
-      step: '0.05',
-      min: '2',
-      max: '10',
-      className: 'studio-input studio-input-tiny',
-    });
-    this.#stitchKindSelect = createSelectField<'hand-saddle' | 'machine-lockstitch'>({
-      testId: 'leather-dfm-stitch-kind',
-      ariaLabel: 'Stitch method',
-      items: [
-        { value: 'machine-lockstitch', label: 'Machine Lockstitch' },
-        { value: 'hand-saddle', label: 'Hand Saddle Stitch' },
-      ],
-    });
-    this.#laceSelect = createSelectField({
-      testId: 'leather-dfm-lace',
-      ariaLabel: 'Edge lacing material',
-      items: [
-        { value: 'none', label: 'No Edge Lacing' },
-        { value: 'kangaroo-veg-1-8', label: 'Kangaroo Veg 1/8"' },
-        { value: 'weaver-ss316l-3-16-cantle', label: '316L Stainless Braid 3/16"' },
-      ],
-    });
+    this.#threadSelect = sel('leather-dfm-thread', 'Thread', [
+      ['ae-poly-138', '#138 Bonded Poly (Cobra 4)'],
+      ['ae-nylon-207', '#207 Bonded Nylon (Heavy)'],
+      ['ae-nylon-277', '#277 Bonded Nylon (Gun Belt)'],
+      ['ritza-25-0.8', 'Ritza 25 Tiger 0.8mm'],
+      ['fac-632', 'Fil Au Chinois 632 (S-Twist)'],
+    ]);
+    this.#pitchInput = tinyNum('leather-dfm-pitch', 'Pitch mm', d.stitchPitchMm, '0.05', '2', '10');
+    this.#stitchKindSelect = sel<'hand-saddle' | 'machine-lockstitch'>('leather-dfm-stitch-kind', 'Method', [
+      ['machine-lockstitch', 'Machine Lockstitch'],
+      ['hand-saddle', 'Hand Saddle Stitch'],
+    ]);
+    this.#laceSelect = sel('leather-dfm-lace', 'Lace', [
+      ['none', 'No Edge Lacing'],
+      ['kangaroo-veg-1-8', 'Kangaroo Veg 1/8"'],
+      ['weaver-ss316l-3-16-cantle', '316L Stainless Braid 3/16"'],
+    ]);
     const previewToggle = createLabeledCheckbox(
       '3D Darboux Stitch/Lace Preview',
       'leather-dfm-preview-3d',
@@ -376,20 +310,7 @@ export class LeatherDfmPanel {
             : p.cutProcess === 'co2-laser'
               ? 'co2-laser'
               : 'drag-knife';
-      callbacks.onExportCam({
-        format,
-        targetProcess,
-        faceId: p.faceId,
-        faceThicknessMm: p.faceThicknessMm,
-        coreId: p.coreId,
-        coreThicknessMm: p.coreThicknessMm,
-        linerId: p.linerId,
-        linerThicknessMm: p.linerThicknessMm,
-        tonnageFactorTonsPerInch: p.tonnageFactorTonsPerInch,
-        stitchPitchMm: p.stitchPitchMm,
-        beltWidthMm: p.beltWidthMm,
-        beltLengthMm: Math.max(400, this.#beltInputMm + 190.5),
-      });
+      callbacks.onExportCam({ ...p, format, targetProcess });
     };
 
     this.#exportSvgBtn = createActionButton('LightBurn SVG', 'leather-cam-export-svg-btn', () => triggerCam('svg'), 'studio-btn');
@@ -452,10 +373,6 @@ export class LeatherDfmPanel {
   }
 
   collectParams(): LeatherDfmEvalRequestParams {
-    const raw = Number(this.#datumValInput.value);
-    if (Number.isFinite(raw) && raw > 0) {
-      this.#beltInputMm = toCanonicalMm(raw, this.#displayUnit);
-    }
     return {
       faceId: this.#faceSelect.value,
       faceThicknessMm: Number(this.#faceThickInput.value) || 2.4,
@@ -502,7 +419,8 @@ export class LeatherDfmPanel {
   #syncDatumInputDisplay(): void {
     const dec = this.#displayUnit === 'in' ? 4 : this.#displayUnit === 'um' ? 1 : 2;
     this.#datumUnitTag.textContent = this.#displayUnit === 'um' ? 'µm' : this.#displayUnit;
-    this.#datumValInput.value = String(Number(fromCanonicalMm(this.#beltInputMm, this.#displayUnit).toFixed(dec)));
+    this.#lastSyncedVal = String(Number(fromCanonicalMm(this.#beltInputMm, this.#displayUnit).toFixed(dec)));
+    this.#datumValInput.value = this.#lastSyncedVal;
   }
 
   #ensureLazyKnowledgePack(): void {
@@ -511,10 +429,9 @@ export class LeatherDfmPanel {
     void fetch('/knowledge/leather-knowledge-v1.json')
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
-        return res.json() as Promise<CachedKnowledgePack>;
+        return res.json() as Promise<{ readonly schemaVersion?: string }>;
       })
       .then((pack) => {
-        this.#knowledgePack = pack;
         this.#knowledgeLoaded = true;
         this.#knowledgeStatusEl.textContent = `Offline knowledge pack v${pack.schemaVersion ?? '1.0.0'} hydrated`;
         this.#knowledgeStatusEl.dataset['hydrated'] = 'true';
@@ -548,6 +465,21 @@ export class LeatherDfmPanel {
     const laserLocked = isCo2LaserExportLocked(cutProcess, r);
     this.#exportSvgBtn.disabled = state.busy || laserLocked;
 
+    if (state.lastExport !== null) {
+      this.#exportStatusEl.textContent = state.lastExport.summary;
+      this.#exportStatusEl.dataset['ok'] = String(state.lastExport.ok);
+    }
+
+    const advText = [
+      ...new Set(
+        [r?.chromeTanAdvisory, ...(state.lastExport?.advisories ?? [])].filter(
+          (s): s is string => typeof s === 'string' && s.length > 0,
+        ),
+      ),
+    ].join(' ');
+    this.#advisoryEl.hidden = advText.length === 0;
+    this.#advisoryEl.textContent = advText;
+
     if (r === null) return;
 
     this.#datumReadoutEl.textContent = formatBeltDatumReadout(r.beltDatumMm, this.#displayUnit);
@@ -560,13 +492,6 @@ export class LeatherDfmPanel {
     } else {
       this.#l04BannerEl.hidden = true;
       delete this.#l04BannerEl.dataset['blocked'];
-    }
-
-    if (r.chromeTanAdvisory !== null) {
-      this.#advisoryEl.hidden = false;
-      this.#advisoryEl.textContent = r.chromeTanAdvisory;
-    } else {
-      this.#advisoryEl.hidden = true;
     }
 
     this.#issuesListEl.replaceChildren();
@@ -601,11 +526,5 @@ export class LeatherDfmPanel {
     const laceTxt =
       r.bomSummary.laceId !== null ? ` · Lace ${r.bomSummary.laceLengthM.toFixed(2)} m` : '';
     this.#bomEl.textContent = `Thread ${r.bomSummary.threadLengthM.toFixed(2)} m (${String(r.bomSummary.stitchCount)} st)${laceTxt}${cobraTxt.length > 0 ? ` · ${cobraTxt}` : ''}`;
-
-    if (state.lastExport !== null) {
-      this.#exportStatusEl.textContent = state.lastExport.summary;
-      this.#exportStatusEl.dataset['ok'] = String(state.lastExport.ok);
-    }
-    void this.#knowledgePack;
   }
 }

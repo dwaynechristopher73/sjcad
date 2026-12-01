@@ -805,35 +805,37 @@ export class StudioDrawer {
       defaultValue: 'dress',
     });
     this.#beltOptionsRow = createStudioRow( this.#beltSystemSelect, this.#beltSizeInput, this.#beltWidthSelect, this.#beltStyleSelect);
+    const mapOpts = (pairs: readonly (readonly [string, string])[]) =>
+      pairs.map(([value, label]) => ({ value, label }));
     this.#beltColorSelect = createSelectField({
       className: 'studio-select studio-input-grow',
       testId: 'leather-belt-color',
       ariaLabel: 'Belt leather tannery color',
-      items: [
-        { value: 'horween-english-tan-dublin', label: 'English Tan Dublin' },
-        { value: 'horween-natural-cxl', label: 'Natural CXL' },
-        { value: 'horween-color8-cordovan', label: 'Color #8 Cordovan' },
-        { value: 'horween-brown-latigo', label: 'Brown Latigo' },
-        { value: 'horween-black-latigo', label: 'Black Latigo' },
-        { value: 'wc-chestnut-bridle', label: 'W&C Chestnut' },
-        { value: 'baker-australian-nut', label: 'Baker Australian Nut' },
-        { value: 'oxblood-hornback', label: 'Oxblood Croc' },
-        { value: 'navy-alligator', label: 'Navy Alligator' },
-        { value: 'chocolate-lizard', label: 'Espresso Lizard' },
-      ],
+      items: mapOpts([
+        ['horween-english-tan-dublin', 'English Tan Dublin'],
+        ['horween-natural-cxl', 'Natural CXL'],
+        ['horween-color8-cordovan', 'Color #8 Cordovan'],
+        ['horween-brown-latigo', 'Brown Latigo'],
+        ['horween-black-latigo', 'Black Latigo'],
+        ['wc-chestnut-bridle', 'W&C Chestnut'],
+        ['baker-australian-nut', 'Baker Australian Nut'],
+        ['oxblood-hornback', 'Oxblood Croc'],
+        ['navy-alligator', 'Navy Alligator'],
+        ['chocolate-lizard', 'Espresso Lizard'],
+      ]),
     });
     this.#beltBuckleSelect = createSelectField({
       className: 'studio-select',
       testId: 'leather-belt-buckle',
       ariaLabel: 'Belt buckle style and finish',
-      items: [
-        { value: 'heel-bar:natural-brass', label: 'Heel-Bar Brass' },
-        { value: 'roller:natural-brass', label: 'Roller Brass' },
-        { value: 'center-bar:natural-brass', label: 'Center-Bar Brass' },
-        { value: 'heel-bar:polished-nickel', label: 'Heel-Bar Nickel' },
-        { value: 'roller:polished-nickel', label: 'Roller Nickel' },
-        { value: 'heel-bar:pvd-black', label: 'Heel-Bar PVD Black' },
-      ],
+      items: mapOpts([
+        ['heel-bar:natural-brass', 'Heel-Bar Brass'],
+        ['roller:natural-brass', 'Roller Brass'],
+        ['center-bar:natural-brass', 'Center-Bar Brass'],
+        ['heel-bar:polished-nickel', 'Heel-Bar Nickel'],
+        ['roller:polished-nickel', 'Roller Nickel'],
+        ['heel-bar:pvd-black', 'Heel-Bar PVD Black'],
+      ]),
     });
     this.#beltFinishRow = createStudioRow(this.#beltColorSelect, this.#beltBuckleSelect);
 

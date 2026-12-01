@@ -303,19 +303,21 @@ export class HorologyPanel {
     this.#partKindSelect = createSelectField<HorologyPartKind>({
       testId: 'horo-part-kind',
       ariaLabel: 'Horology Part Generator',
-      items: [
-        { value: 'watch-wheel', label: 'Watch Wheel (NIHS-20-02)' },
-        { value: 'watch-pinion', label: 'Watch Pinion (NIHS-20-02)' },
-        { value: 'involute-spur', label: 'Involute Spur Gear' },
-        { value: 'involute-helical', label: 'Involute Helical Gear' },
-        { value: 'involute-internal', label: 'Internal Ring Gear' },
-        { value: 'mainspring-barrel', label: 'Mainspring Barrel' },
-        { value: 'stepped-arbor', label: 'Stepped Arbor' },
-        { value: 'mainplate-blank', label: 'Mainplate Blank' },
-        { value: 'watch-case', label: 'Watch Case (Ø40mm)' },
-        { value: 'hg3-movement', label: 'Full 17-Jewel Movement' },
-        { value: 'watch-complete', label: 'Complete Mechanical Watch' },
-      ],
+      items: (
+        [
+          ['watch-wheel', 'Watch Wheel (NIHS-20-02)'],
+          ['watch-pinion', 'Watch Pinion (NIHS-20-02)'],
+          ['involute-spur', 'Involute Spur Gear'],
+          ['involute-helical', 'Involute Helical Gear'],
+          ['involute-internal', 'Internal Ring Gear'],
+          ['mainspring-barrel', 'Mainspring Barrel'],
+          ['stepped-arbor', 'Stepped Arbor'],
+          ['mainplate-blank', 'Mainplate Blank'],
+          ['watch-case', 'Watch Case (Ø40mm)'],
+          ['hg3-movement', 'Full 17-Jewel Movement'],
+          ['watch-complete', 'Complete Mechanical Watch'],
+        ] as const
+      ).map(([value, label]) => ({ value, label })),
       onChange: (kind) => {
         const d = getHorologyPartDefaults(kind);
         this.#moduleMm = d.moduleMm;
