@@ -1,4 +1,4 @@
-# SJ Cad User Guide (`v1.0.0`)
+# SJ Cad User Guide (`v1.1.0`)
 
 Welcome to **SJ Cad**, a local-first parametric 3D CAD/CAM workbench designed for daily shop use across **Leathercraft**, **Industrial Machinery**, and **Mechanical Horology**. Everything runs directly in your browser with zero cloud account required.
 
@@ -79,9 +79,12 @@ Canonical geometry is always computed in right-handed Z-up **IEEE-754 double-pre
    - Use **`UnrollSrf`** for developable surfaces (cylinders, cones, ruled gussets) with exact area & per-edge length error reports.
    - Use **`Squish`** for double-curved molded leather (holsters, wet-formed cases) with anisotropic along-backbone (`0°`) vs across-backbone (`90°`) material bias presets and a red/amber strain heatmap calibrated against Test 4.
 3. **Hide Nesting:** Pack pattern pieces inside real hide outlines with defect-zone avoidance and grain-angle locking (`±1°`).
-4. **Shop Cutting Exports (`EXPORT` -> Tier-1 Export):**
-   - **LightBurn / CO2 Laser (`SVG`):** True 1:1 `mm` `viewBox`, closed paths, semantic operation colors (`cut`, `score`, `engrave`, `stitch`, `crease`), and calibrated kerf compensation (Test 1).
-   - **Clicker-Die Makers (`DXF`):** Clean `R12`/`R2000` true-arc/biarc DXF with named blade layers.
+4. **Shop Cutting, Multi-Layer DFM & Multi-Machine Leather CAM (`LEATHER` -> Leather DFM & CAM / `EXPORT` -> Tier-1 Export):**
+   - **3D Product Realism (`R14b`):** Preview coiled `buckled-loop` or 1:1 `flat-pattern` 3D leather belts paired with sculpted B-Rep cast buckles (`heel-bar`, `center-bar`, `roller`, `watch-tang`, `>= 2.0°` casting draft) across `17` tannery-authentic leather PBR swatches and `6` metallic hardware finishes, plus `Ø40 mm` sculpted watch cases seating the `HG-3` 17-jewel movement.
+   - **19-Rule Leather & Stitch/Lace DFM (`OR-17`):** Validate 2- and 3-layer stacks (full-grain, top-grain, rigid/steel cores, technical liners), neutral-axis bend expansion, global `D1`–`D4` belt sizing, Cobra Class 4 needle/thread recommendations, 3D Darboux stitch & `316L` stainless-steel lace previews, and steel-core clearances (**`DFM-L01` `>= 2.0 mm`** nominal centerline vs **`DFM-ST-04` `>= 3.0 mm`** hole-edge needle-deflection envelope).
+   - **LightBurn / CO2 Laser (`SVG`):** True 1:1 `mm` `viewBox`, closed paths, 8-layer semantic operations (`cut`, `overcut`, `stitch`, `skive`, `crease`, `core-placement`, `dry-hinge`, `hardware-backer`), calibrated kerf compensation (Test 1), a **hard `DFM-L04` zero-byte refusal** on any toxic/banned ply (PVC, Kydex, FKM, Gore-Tex ePTFE, Neoprene, G10/FR4, Poron XRD, spring steel), and an explicit HEPA + activated-carbon fume advisory on chrome-tanned hides.
+   - **Clicker-Die Makers (`DXF`):** Clean `0.00 mm`-kerf `R12`/`R2000` true-arc/biarc DXF with named blade layers and exact `20-ton` / `40-ton` Herman Schwabe press-tonnage validation.
+   - **Industrial Sewing / Pattern Tackers (Tajima `.DST`):** Exact `512`-byte header binary `.DST` export (`0.1 mm` balanced-ternary step resolution with `<= 0.10 mm` cumulative error diffusion and automatic multi-jump splitting) plus CNC clamp-jig DXF.
    - **Drag-Knife / Pen Plotters (`HPGL/PLT`):** Exact `40 plu/mm` coordinates with blade-offset swivel compensation.
 
 ### B. Industrial Machinery (Assemblies, Sheet Metal, HLR, DRO & Casting)
