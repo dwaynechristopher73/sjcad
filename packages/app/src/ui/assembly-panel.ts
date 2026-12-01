@@ -9,9 +9,9 @@
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createCatalogSelectField,
   createDrawerHeader,
   createPanelSection,
-  createSelectField,
   createStatusBanner,
 } from './panel-helpers.js';
 import type {
@@ -115,13 +115,11 @@ export class AssemblyWorkbenchPanel {
 
     this.#errorEl = createStatusBanner('asm-error');
 
-    this.#presetSelect = createSelectField<AssemblyPresetId>({
+    this.#presetSelect = createCatalogSelectField<AssemblyPresetId>({
       testId: 'asm-preset-select',
       ariaLabel: 'Assembly Preset',
-      items: [
-        { value: 'voron-3level-mini', label: 'Voron 3-Level Subassembly' },
-        { value: 'gearbox-subassembly', label: 'Gearbox Subassembly' },
-      ],
+      catalogKey: 'asm-preset-select',
+      defaultValue: 'voron-3level-mini',
     });
     this.#loadBtn = createActionButton(
       'Load',

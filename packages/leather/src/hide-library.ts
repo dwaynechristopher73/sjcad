@@ -11,7 +11,12 @@
  */
 
 import { LeatherMathError, MM_PER_INCH } from './stitch-line.js';
-import { OWNER_HIDE_LIBRARY_DATA, OWNER_TANNERIES_DATA } from './hide-catalog-data.js';
+import {
+  BUCKLE_HARDWARE_FINISHES_DATA,
+  LEATHER_COLOR_SWATCHES_DATA,
+  OWNER_HIDE_LIBRARY_DATA,
+  OWNER_TANNERIES_DATA,
+} from './hide-catalog-data.js';
 
 /** Exact leather weight conversion: `1 oz = 1/64 in = 0.396875 mm`. */
 export const LEATHER_OZ_TO_MM = MM_PER_INCH / 64;
@@ -307,64 +312,8 @@ export type LeatherColorId =
   | 'navy-alligator'
   | 'chocolate-lizard';
 
-const RAW_LEATHER_SWATCHES: readonly (readonly [
-  LeatherColorId,
-  string,
-  string,
-  string,
-  string,
-  string,
-  string,
-  number,
-  number,
-])[] = [
-  ['horween-english-tan-dublin', 'Horween English Tan Dublin', 'Horween', 'horween-veg-retan-full-grain', '#A56336', '#6E3C1D', '#E5CFA8', 0.62, 0.04],
-  ['horween-natural-cxl', 'Horween Natural Chromexcel', 'Horween', 'horween-veg-retan-full-grain', '#B98B5A', '#7D5833', '#EFE2C8', 0.56, 0.05],
-  ['horween-color8-cordovan', 'Horween Color #8 Shell Cordovan', 'Horween', 'shell-cordovan-fg', '#4A1D24', '#2B0F14', '#8C4E4E', 0.34, 0.08],
-  ['horween-brown-latigo', 'Horween Brown Illini Latigo', 'Horween', 'horween-veg-retan-full-grain', '#5B3624', '#382014', '#C7A982', 0.58, 0.04],
-  ['horween-black-latigo', 'Horween Black Illini Latigo', 'Horween', 'horween-veg-retan-full-grain', '#1F1D1C', '#121110', '#4A4846', 0.52, 0.06],
-  ['wc-chestnut-bridle', 'Wickett & Craig Chestnut', 'W&C', 'wickett-and-craig-veg-tan-bridle', '#7B3F22', '#4F2613', '#DFC79F', 0.52, 0.05],
-  ['wc-tan-bridle', 'Wickett & Craig Tan', 'W&C', 'wickett-and-craig-veg-tan-bridle', '#C48A47', '#8B5E2A', '#F2E5C9', 0.55, 0.04],
-  ['wc-burgundy-bridle', 'Wickett & Craig Burgundy', 'W&C', 'wickett-and-craig-veg-tan-bridle', '#5E1D24', '#3A1015', '#C99E8C', 0.48, 0.06],
-  ['wc-dark-brown-bridle', 'Wickett & Craig Dark Brown', 'W&C', 'wickett-and-craig-veg-tan-bridle', '#3C251B', '#23140E', '#B69572', 0.52, 0.05],
-  ['baker-australian-nut', 'J&FJ Baker Australian Nut', 'Baker', 'oak-bark-bridle-fg', '#6B442A', '#432917', '#D8BE94', 0.54, 0.05],
-  ['baker-london-colour', 'J&FJ Baker London Colour', 'Baker', 'oak-bark-bridle-fg', '#C68E4E', '#8C6030', '#F3E7CC', 0.56, 0.04],
-  ['baker-russet', 'J&FJ Baker Russet', 'Baker', 'oak-bark-bridle-fg', '#8B4527', '#592914', '#E0C7A0', 0.56, 0.04],
-  ['hermes-gold', 'Heritage Gold Calf', 'Calf', 'box-calf-chrome-fg', '#C18845', '#895B26', '#F5EFE2', 0.5, 0.04],
-  ['hermes-etoupe', 'Heritage Etoupe Calf', 'Calf', 'box-calf-chrome-fg', '#8C7E71', '#5E5349', '#F2ECE4', 0.55, 0.04],
-  ['oxblood-hornback', 'Oxblood Hornback Croc', 'Exotic', 'buttero-veg-tan-fg', '#4A181A', '#2B0D0F', '#7A2A2D', 0.36, 0.08],
-  ['navy-alligator', 'Indigo Navy Alligator', 'Exotic', 'buttero-veg-tan-fg', '#273B63', '#182540', '#536A94', 0.44, 0.06],
-  ['chocolate-lizard', 'Espresso Teju Lizard', 'Exotic', 'buttero-veg-tan-fg', '#362018', '#21130D', '#634334', 0.4, 0.07],
-];
-
 /** Curated real-world tannery leather color swatches (`R14b` §1, `R15` §2.3). */
-export const LEATHER_COLOR_SWATCHES: readonly LeatherColorSwatch[] = Object.freeze(
-  RAW_LEATHER_SWATCHES.map(
-    ([
-      id,
-      name,
-      tannery,
-      physicsProfileId,
-      colorHex,
-      edgeHex,
-      stitchThreadHex,
-      roughness,
-      metalness,
-    ]) =>
-      Object.freeze({
-        id,
-        name,
-        tannery,
-        tannageLabel: tannery,
-        physicsProfileId,
-        colorHex,
-        edgeHex,
-        stitchThreadHex,
-        roughness,
-        metalness,
-      }),
-  ),
-);
+export const LEATHER_COLOR_SWATCHES: readonly LeatherColorSwatch[] = LEATHER_COLOR_SWATCHES_DATA;
 
 export type BuckleHardwareFinishId =
   | 'natural-brass'
@@ -382,27 +331,9 @@ export interface BuckleHardwareFinish {
   readonly metalness: number;
 }
 
-const RAW_BUCKLE_FINISHES: readonly (readonly [
-  BuckleHardwareFinishId,
-  string,
-  string,
-  number,
-  number,
-])[] = [
-  ['natural-brass', 'Solid Natural Brass', '#D4B45A', 0.28, 0.85],
-  ['antique-brass', 'Antique Cast Brass', '#9C7E3D', 0.42, 0.78],
-  ['polished-nickel', 'Polished Nickel Plate', '#D6D9DE', 0.18, 0.9],
-  ['brushed-stainless', 'Brushed 316L Stainless', '#A8B0BA', 0.34, 0.85],
-  ['pvd-black', 'PVD Matte Black', '#2A2D32', 0.42, 0.68],
-  ['rose-gold', '18k Rose Gold Plate', '#D49A7A', 0.22, 0.88],
-];
-
 /** Real-world buckle & fastener metallic finishes (`R14b` §1, Buckleguy / Ashland / Hirsch). */
-export const BUCKLE_HARDWARE_FINISHES: readonly BuckleHardwareFinish[] = Object.freeze(
-  RAW_BUCKLE_FINISHES.map(([id, name, colorHex, roughness, metalness]) =>
-    Object.freeze({ id, name, colorHex, roughness, metalness }),
-  ),
-);
+export const BUCKLE_HARDWARE_FINISHES: readonly BuckleHardwareFinish[] =
+  BUCKLE_HARDWARE_FINISHES_DATA;
 
 /** Look up a leather color swatch by ID (defaults to Horween English Tan Dublin). */
 export function getLeatherColorSwatch(id?: string): LeatherColorSwatch {

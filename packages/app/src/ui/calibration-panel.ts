@@ -11,11 +11,11 @@ import { createEl } from './dom.js';
 import {
   createActionButton,
   createButtonRow,
+  createCatalogSelectField,
   createDrawerHeader,
   createLabeledCheckbox,
   createNumberField,
   createPanelSection,
-  createSelectField,
   createStatusBanner,
 } from './panel-helpers.js';
 import {
@@ -41,32 +41,6 @@ export interface CalibrationPanelState {
   readonly statusMessage: string | null;
   readonly displayUnit?: DisplayUnit | undefined;
 }
-
-const ALLOY_OPTIONS = [
-  { value: 'mild_steel_crs', label: 'Mild Steel (CRS)' },
-  { value: 'stainless_304', label: '304 Stainless' },
-  { value: 'aluminum_5052_h32', label: '5052-H32 Al' },
-  { value: 'aluminum_6061_t6', label: '6061-T6 Al' },
-] as const;
-
-const CASTING_OPTIONS = [
-  { value: 'C83600', label: 'C83600 Red Brass' },
-  { value: 'C65500', label: 'C65500 Silicon Bronze' },
-  { value: 'C95400', label: 'C95400 Al Bronze' },
-  { value: 'AG925', label: 'Sterling Silver 925' },
-  { value: 'SS316', label: '316 Stainless' },
-] as const;
-
-const CNC_DIALECT_OPTIONS: readonly { readonly value: CalibrationCncDialect; readonly label: string }[] = [
-  { value: 'haas-ngc', label: 'Haas NGC (.nc)' },
-  { value: 'linuxcnc-pathpilot', label: 'LinuxCNC / PathPilot (.ngc)' },
-  { value: 'grbl', label: 'GRBL 1.1 (.nc)' },
-  { value: 'mach3-4', label: 'Mach3 / Mach4 (.tap)' },
-  { value: 'fanuc', label: 'Fanuc (.nc)' },
-  { value: 'siemens-sinumerik', label: 'Siemens Sinumerik (.mpf)' },
-  { value: 'heidenhain-tnc', label: 'Heidenhain TNC (.h)' },
-  { value: 'hpgl-plt', label: 'HPGL / PLT (.plt)' },
-];
 
 function unitTag(u: DisplayUnit): string {
   return u === 'um' ? 'µm' : u;
@@ -162,7 +136,7 @@ export class CalibrationPanel {
     this.#laserCalChk = laserCal.checkbox;
 
     // Test 2 — Casting
-    this.#castAlloySel = createSelectField({ testId: 'cal-casting-alloy', ariaLabel: 'Casting Alloy', items: CASTING_OPTIONS });
+    this.#castAlloySel = createCatalogSelectField({ testId: 'cal-casting-alloy', ariaLabel: 'Casting Alloy', catalogKey: 'cal-casting-alloy', defaultValue: 'C83600' });
     this.#castScaleIn = createNumberField({ testId: 'cal-casting-stotal', ariaLabel: 'Casting Scale Factor', value: 1.0156, step: '0.0005', className: 'studio-input mach-num-sm' });
     const castCal = createLabeledCheckbox('Measured (Test 2)', 'cal-casting-calibrated', false, undefined, 'mach-check-label');
     this.#castCalChk = castCal.checkbox;
@@ -175,10 +149,11 @@ export class CalibrationPanel {
     this.#leatherCalChk = leatherCal.checkbox;
 
     // Test 5 — Sheet Metal
-    this.#smAlloySel = createSelectField({
+    this.#smAlloySel = createCatalogSelectField({
       testId: 'cal-sm-alloy',
       ariaLabel: 'Sheet Metal Alloy',
-      items: ALLOY_OPTIONS,
+      catalogKey: 'cal-sm-alloy',
+      defaultValue: 'mild_steel_crs',
       onChange: (alloy) => this.#syncSheetMetalAlloy(alloy),
     });
     this.#smKFactorIn = createNumberField({ testId: 'cal-sm-kfactor', ariaLabel: 'Empirical K-Factor', value: 0.4, step: '0.01', min: '0.05', max: '0.95', className: 'studio-input mach-num-sm' });
@@ -186,7 +161,7 @@ export class CalibrationPanel {
     this.#smCalChk = smCal.checkbox;
 
     // Test 6 — CNC
-    this.#cncDialectSel = createSelectField<CalibrationCncDialect>({ testId: 'cal-cnc-dialect', ariaLabel: 'Preferred CNC Dialect', items: CNC_DIALECT_OPTIONS });
+    this.#cncDialectSel = createCatalogSelectField<CalibrationCncDialect>({ testId: 'cal-cnc-dialect', ariaLabel: 'Preferred CNC Dialect', catalogKey: 'cal-cnc-dialect', defaultValue: 'haas-ngc' });
     const airCut = createLabeledCheckbox('Stage B Air-Cut PASS', 'cal-cnc-aircut', false, undefined, 'mach-check-label');
     this.#cncAirCutChk = airCut.checkbox;
     this.#cncErrIn = createNumberField({ testId: 'cal-cnc-coupon-err', ariaLabel: 'Stage C Max Coupon Error', value: 0.025, step: 'any', className: 'studio-input mach-num-sm' });

@@ -14,8 +14,10 @@ import { createEl } from './dom.js';
 import {
   createActionButton,
   createPmCheckboxRow,
+  createPmGroup as makeGroup,
   createPmInputRow,
   createPmSelectRow,
+  getUiSelectOptions,
   populateSelectOptions,
   type PmInputRow as InputRow,
   type SelectOptionItem as SelectOption,
@@ -59,18 +61,6 @@ function populateSelect(
   value: string,
 ): void {
   populateSelectOptions(select, options, value, true);
-}
-
-function makeGroup(
-  title: string,
-  ...children: readonly (Node | string | null | undefined)[]
-): HTMLFieldSetElement {
-  return createEl(
-    'fieldset',
-    { className: 'pm-group' },
-    createEl('legend', { className: 'pm-group-title', text: title }),
-    ...children,
-  );
 }
 
 export class M34cPropertyManagerController {
@@ -217,14 +207,11 @@ export class M34cPropertyManagerController {
 
   #planeOptions(): readonly SelectOption[] {
     const datums = listActiveDatumPlanes(this.#host.getEvaluation(), this.#host.getEditingFeatureId());
-    const opts: SelectOption[] = [
-      { value: 'origin:XY', label: 'Origin XY (Top)' },
-      { value: 'origin:XZ', label: 'Origin XZ (Front)' },
-      { value: 'origin:YZ', label: 'Origin YZ (Right)' },
+    return [
+      ...getUiSelectOptions('pm-plane-origins'),
       ...datums.map((d) => ({ value: `datumPlane:${d.id}`, label: `Datum: ${d.name}` })),
       { value: 'explicit', label: 'Explicit Plane (Origin + Normal)' },
     ];
-    return opts;
   }
 
   build(draft: M34cDraft): void {
@@ -281,11 +268,7 @@ export class M34cPropertyManagerController {
     const u = displayUnitLabel(this.#host.getDisplayUnit());
     const nameRow = this.#fieldInput('hole', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
     const targetRow = this.#fieldSelect('hole', 'targetFeatureId', 'Target Body', 'pm-hole-target');
-    const holeKindRow = this.#fieldSelect('hole', 'holeKind', 'Hole Type', 'pm-hole-kind', [
-      { value: 'simple', label: 'Simple Drill' },
-      { value: 'counterbore', label: 'Counterbore (CBore)' },
-      { value: 'countersink', label: 'Countersink (CSink)' },
-    ], draft.holeKind);
+    const holeKindRow = this.#fieldSelect('hole', 'holeKind', 'Hole Type', 'pm-hole-kind', getUiSelectOptions('pm-hole-kind'), draft.holeKind);
     const diameterRow = this.#fieldInput('hole', 'diameter', 'Bore Ø', draft.diameter, 'pm-hole-diameter', u);
     const depthRow = this.#fieldInput('hole', 'depth', 'Depth', draft.depth, 'pm-hole-depth', u);
     const throughRow = this.#fieldCheck('hole', 'through', 'Through All', draft.through, 'pm-hole-through');
@@ -307,25 +290,14 @@ export class M34cPropertyManagerController {
       UI_ISO_METRIC_THREAD_PRESETS.map((p) => ({ value: p.designation, label: p.label })),
       draft.threadDesignation,
     );
-    const threadModeRow = this.#fieldSelect('hole', 'threadMode', 'Thread Mode', 'pm-hole-thread-mode', [
-      { value: 'cosmetic', label: 'Cosmetic (Tap-Drill + Callout)' },
-      { value: 'modeled', label: 'Modeled 3D Helical Thread' },
-    ], draft.threadMode);
+    const threadModeRow = this.#fieldSelect('hole', 'threadMode', 'Thread Mode', 'pm-hole-thread-mode', getUiSelectOptions('pm-hole-thread-mode'), draft.threadMode);
     const threadOptionsDiv = createEl('div', { className: 'pm-subgroup' }, threadDesignationRow.row, threadModeRow.row);
 
     const oxRow = this.#fieldInput('hole', 'originX', 'Entry X', draft.originX, 'pm-hole-origin-x', u);
     const oyRow = this.#fieldInput('hole', 'originY', 'Entry Y', draft.originY, 'pm-hole-origin-y', u);
     const ozRow = this.#fieldInput('hole', 'originZ', 'Entry Z', draft.originZ, 'pm-hole-origin-z', u);
 
-    const axisPresetRow = this.#fieldSelect('hole', 'axisPreset', 'Drill Axis', 'pm-hole-axis-preset', [
-      { value: '-Z', label: '-Z (Down from Top)' },
-      { value: '+Z', label: '+Z (Up from Bottom)' },
-      { value: '-Y', label: '-Y (Front to Back)' },
-      { value: '+Y', label: '+Y (Back to Front)' },
-      { value: '-X', label: '-X (Right to Left)' },
-      { value: '+X', label: '+X (Left to Right)' },
-      { value: 'custom', label: 'Custom Vector' },
-    ], draft.axisPreset);
+    const axisPresetRow = this.#fieldSelect('hole', 'axisPreset', 'Drill Axis', 'pm-hole-axis-preset', getUiSelectOptions('pm-hole-axis-preset'), draft.axisPreset);
     const axRow = this.#fieldInput('hole', 'axisX', 'Axis X', draft.axisX, 'pm-hole-axis-x');
     const ayRow = this.#fieldInput('hole', 'axisY', 'Axis Y', draft.axisY, 'pm-hole-axis-y');
     const azRow = this.#fieldInput('hole', 'axisZ', 'Axis Z', draft.axisZ, 'pm-hole-axis-z');
@@ -410,15 +382,7 @@ export class M34cPropertyManagerController {
       ),
     );
 
-    const pullRow = this.#fieldSelect('draft', 'pullPreset', 'Pull Dir', 'pm-draft-pull', [
-      { value: '+Z', label: '+Z (Top Pull)' },
-      { value: '-Z', label: '-Z (Bottom Pull)' },
-      { value: '+Y', label: '+Y' },
-      { value: '-Y', label: '-Y' },
-      { value: '+X', label: '+X' },
-      { value: '-X', label: '-X' },
-      { value: 'custom', label: 'Custom Vector' },
-    ], draft.pullPreset);
+    const pullRow = this.#fieldSelect('draft', 'pullPreset', 'Pull Dir', 'pm-draft-pull', getUiSelectOptions('pm-draft-pull'), draft.pullPreset);
     const pxRow = this.#fieldInput('draft', 'pullX', 'Pull X', draft.pullX, 'pm-draft-pull-x');
     const pyRow = this.#fieldInput('draft', 'pullY', 'Pull Y', draft.pullY, 'pm-draft-pull-y');
     const pzRow = this.#fieldInput('draft', 'pullZ', 'Pull Z', draft.pullZ, 'pm-draft-pull-z');
@@ -499,15 +463,8 @@ export class M34cPropertyManagerController {
     const sketchRow = this.#fieldSelect('rib', 'sketchFeatureId', 'Sketch Profile', 'pm-rib-sketch');
     const thicknessRow = this.#fieldInput('rib', 'thickness', 'Thickness', draft.thickness, 'pm-rib-thickness', u);
     const depthRow = this.#fieldInput('rib', 'depth', 'Depth (opt)', draft.depth, 'pm-rib-depth', u);
-    const sideRow = this.#fieldSelect('rib', 'sideMode', 'Thickness Side', 'pm-rib-side', [
-      { value: 'both', label: 'Both Sides (Symmetric)' },
-      { value: 'left', label: 'Left Side' },
-      { value: 'right', label: 'Right Side' },
-    ], draft.sideMode);
-    const dirRow = this.#fieldSelect('rib', 'directionMode', 'Direction', 'pm-rib-direction', [
-      { value: 'normal', label: 'Normal to Sketch Plane' },
-      { value: 'parallel', label: 'Parallel (Web Stiffener)' },
-    ], draft.directionMode);
+    const sideRow = this.#fieldSelect('rib', 'sideMode', 'Thickness Side', 'pm-rib-side', getUiSelectOptions('pm-rib-side'), draft.sideMode);
+    const dirRow = this.#fieldSelect('rib', 'directionMode', 'Direction', 'pm-rib-direction', getUiSelectOptions('pm-rib-direction'), draft.directionMode);
     const flipRow = this.#fieldCheck('rib', 'flipDirection', 'Flip Direction', draft.flipDirection, 'pm-rib-flip');
 
     this.#host.container.append(
@@ -557,11 +514,7 @@ export class M34cPropertyManagerController {
     const nzRow = this.#fieldInput('splitBody', 'explicitNormalZ', 'Normal Z', draft.explicitNormalZ, 'pm-split-nz');
     const explicitDiv = createEl('div', { className: 'pm-subgroup' }, oxRow.row, oyRow.row, ozRow.row, nxRow.row, nyRow.row, nzRow.row);
 
-    const keepRow = this.#fieldSelect('splitBody', 'keepSides', 'Keep Sides', 'pm-split-keep', [
-      { value: 'both', label: 'Both Fragments' },
-      { value: 'positive', label: 'Positive Side (+Normal)' },
-      { value: 'negative', label: 'Negative Side (-Normal)' },
-    ], draft.keepSides);
+    const keepRow = this.#fieldSelect('splitBody', 'keepSides', 'Keep Sides', 'pm-split-keep', getUiSelectOptions('pm-split-keep'), draft.keepSides);
 
     this.#host.container.append(
       makeGroup('SPLIT BODY', nameRow.row, targetRow.row),
@@ -611,11 +564,7 @@ export class M34cPropertyManagerController {
         }, 'pm-preset-btn'),
       ),
     );
-    const anchorRow = this.#fieldSelect('scaleBody', 'anchorMode', 'Scale Center', 'pm-scale-anchor', [
-      { value: 'centroid', label: 'Body Centroid' },
-      { value: 'origin', label: 'World Origin (0,0,0)' },
-      { value: 'custom', label: 'Custom Point' },
-    ], draft.anchorMode);
+    const anchorRow = this.#fieldSelect('scaleBody', 'anchorMode', 'Scale Center', 'pm-scale-anchor', getUiSelectOptions('pm-scale-anchor'), draft.anchorMode);
     const axRow = this.#fieldInput('scaleBody', 'anchorX', 'Anchor X', draft.anchorX, 'pm-scale-ax', u);
     const ayRow = this.#fieldInput('scaleBody', 'anchorY', 'Anchor Y', draft.anchorY, 'pm-scale-ay', u);
     const azRow = this.#fieldInput('scaleBody', 'anchorZ', 'Anchor Z', draft.anchorZ, 'pm-scale-az', u);

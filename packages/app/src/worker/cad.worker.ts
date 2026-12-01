@@ -604,6 +604,8 @@ function packMultiSolidPrototype(
   defaultColorHex: string,
   instances: InstancedPreviewPrototypePayload['instances'],
   transferables: Transferable[],
+  roughness?: number,
+  metalness?: number,
 ): InstancedPreviewPrototypePayload {
   const packed = packTessellatedMeshPayload(mesh);
   transferables.push(...packed.transferables);
@@ -617,6 +619,8 @@ function packMultiSolidPrototype(
       triangleCount: packed.triangleCount,
     },
     defaultColorHex,
+    ...(roughness !== undefined ? { roughness } : {}),
+    ...(metalness !== undefined ? { metalness } : {}),
     instances,
   };
 }
@@ -2621,86 +2625,8 @@ function handleExportAssemblyStep(schema: StepSchema = 'AP242'): AssemblyStepExp
 }
 
 function buildDefaultAssemblyMates(presetId: AssemblyPresetId): readonly AssemblyMateSummaryInput[] {
-  if (presetId === 'gearbox-subassembly') {
-    return [
-      {
-        id: 'mate-gb-revolute-in',
-        kind: 'revolute',
-        label: 'Revolute: Housing ↔ Input Shaft',
-        bodyA: 'sub-housing',
-        bodyB: 'sub-input',
-        suppressed: false,
-      },
-      {
-        id: 'mate-gb-concentric-out',
-        kind: 'concentric',
-        label: 'Concentric: Housing ↔ Output Gear',
-        bodyA: 'sub-housing',
-        bodyB: 'wheel-1',
-        suppressed: false,
-      },
-      {
-        id: 'mate-gb-coincident-out',
-        kind: 'coincident',
-        label: 'Coincident: Housing Top ↔ Output Gear Base',
-        bodyA: 'sub-housing',
-        bodyB: 'wheel-1',
-        suppressed: false,
-      },
-      {
-        id: 'mate-gb-concentric-brg',
-        kind: 'concentric',
-        label: 'Concentric: Output Gear ↔ Output Bearing',
-        bodyA: 'wheel-1',
-        bodyB: 'brg-out',
-        suppressed: false,
-      },
-      {
-        id: 'mate-gb-coincident-brg',
-        kind: 'coincident',
-        label: 'Coincident: Output Gear Top ↔ Output Bearing',
-        bodyA: 'wheel-1',
-        bodyB: 'brg-out',
-        suppressed: false,
-      },
-      {
-        id: 'mate-gb-gear-ratio',
-        kind: 'gear_ratio',
-        label: 'Gear Ratio (-0.5): Input Shaft ↔ Output Gear',
-        bodyA: 'sub-input',
-        bodyB: 'wheel-1',
-        suppressed: false,
-        gearRatio: -0.5,
-      },
-    ];
-  }
-  return [
-    {
-      id: 'mate-vr-rigid-fl',
-      kind: 'rigid',
-      label: 'Rigid Lock: Front Rail ↔ FL Bracket',
-      bodyA: 'rail-front',
-      bodyB: 'brk-fl',
-      suppressed: false,
-    },
-    {
-      id: 'mate-vr-coincident-fr',
-      kind: 'coincident',
-      label: 'Coincident: Front Rail ↔ FR Bracket',
-      bodyA: 'rail-front',
-      bodyB: 'brk-fr',
-      suppressed: false,
-    },
-    {
-      id: 'mate-vr-distance-rl',
-      kind: 'distance',
-      label: 'Distance (44 mm): Rear Rail ↔ RL Bracket',
-      bodyA: 'rail-rear',
-      bodyB: 'brk-rl',
-      suppressed: false,
-      distanceMm: 44,
-    },
-  ];
+  const defs = requireWorkerPresets().defaultAssemblyMates;
+  return presetId === 'gearbox-subassembly' ? defs.gearbox : defs.voron;
 }
 
 function summaryMateToConstraint(
@@ -3690,24 +3616,18 @@ function handleBuildHorologyPart(
         instances: readonly { readonly instanceId: string; readonly matrix3x4: AffineMatrix3x4 }[],
       ): void => {
         combinedBbox = mergeBbox(combinedBbox, k.getBoundingBox(shape));
-        const p = packTessellatedMeshPayload(k.tessellate(shape, { linearDeflection: defl, angularDeflection: ang }));
-        transferables.push(...p.transferables);
-        totalTri += p.triangleCount * instances.length;
-        totalVert += p.vertexCount * instances.length;
-        prototypes.push({
+        const proto = packMultiSolidPrototype(
           partId,
-          mesh: {
-            positions: p.positions,
-            normals: p.normals,
-            indices: p.indices,
-            vertexCount: p.vertexCount,
-            triangleCount: p.triangleCount,
-          },
-          defaultColorHex: color,
+          k.tessellate(shape, { linearDeflection: defl, angularDeflection: ang }),
+          color,
+          instances,
+          transferables,
           roughness,
           metalness,
-          instances,
-        });
+        );
+        totalTri += proto.mesh.triangleCount * instances.length;
+        totalVert += proto.mesh.vertexCount * instances.length;
+        prototypes.push(proto);
       };
       if (wc !== null) {
         totalVol += wc.totalVolumeMm3;
@@ -5505,6 +5425,10 @@ interface WorkerPresetsCatalog {
     };
   };
   readonly hg2XcafRows: readonly (readonly [string, string, boolean, boolean, number, XcafColor3])[];
+  readonly defaultAssemblyMates: {
+    readonly gearbox: readonly AssemblyMateSummaryInput[];
+    readonly voron: readonly AssemblyMateSummaryInput[];
+  };
 }
 
 let shopCatalogsHydrated = false;

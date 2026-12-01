@@ -51,7 +51,7 @@ import {
   type SketchSessionSnapshot,
   type SketchToolId,
 } from './sketch/sketch-session.js';
-import { createEl } from './ui/dom.js';
+import { createEl, hydrateUiIcons } from './ui/dom.js';
 import { hydrateUiSelectOptions } from './ui/panel-helpers.js';
 import { FeatureTreePanel } from './ui/feature-tree.js';
 import { PropertyManagerPanel } from './ui/property-manager.js';
@@ -182,6 +182,9 @@ async function ensureMainCatalogsHydrated(): Promise<void> {
   }
   if ('uiSelectOptions' in pack) {
     hydrateUiSelectOptions(pack['uiSelectOptions']);
+  }
+  if ('uiIcons' in pack) {
+    hydrateUiIcons(pack['uiIcons']);
   }
   mainCatalogsHydrated = true;
 }
@@ -2312,6 +2315,85 @@ const leatherDfmPanel = new LeatherDfmPanel({
   },
 });
 
+function toErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function runPanelTask<S extends { readonly busy: boolean }, T>(
+  getState: () => S,
+  setStateFn: (updater: (prev: S) => S) => void,
+  work: () => Promise<T>,
+  onSuccess: (res: T, prev: S) => Partial<S>,
+  startPatch?: Partial<S>,
+  errorKey: keyof S = 'error' as keyof S,
+): void {
+  if (getState().busy) return;
+  setStateFn((prev) => ({ ...prev, ...startPatch, busy: true, [errorKey]: null }));
+  void work().then(
+    (res) => setStateFn((prev) => ({ ...prev, busy: false, [errorKey]: null, ...onSuccess(res, prev) })),
+    (err: unknown) => setStateFn((prev) => ({ ...prev, busy: false, [errorKey]: toErrorMessage(err) })),
+  );
+}
+
+const runStudioTask = <T>(
+  errorKey: 'exportError' | 'unrollError' | 'leatherError',
+  work: () => Promise<T>,
+  onSuccess: (res: T, prev: StudioDrawerRuntimeState) => Partial<StudioDrawerRuntimeState>,
+): void => runPanelTask(() => studioState, setStudioState, work, onSuccess, undefined, errorKey);
+
+const runSurfaceTask = <T>(
+  work: () => Promise<T>,
+  onSuccess: (res: T) => Partial<SurfaceAnalysisRuntimeState>,
+  startPatch?: Partial<SurfaceAnalysisRuntimeState>,
+): void => runPanelTask(() => surfaceAnalysisState, setSurfaceAnalysisState, work, (r) => onSuccess(r), startPatch);
+
+const runAssemblyTask = <T>(
+  work: () => Promise<T>,
+  onSuccess: (res: T) => Partial<AssemblyRuntimeState>,
+  startPatch?: Partial<AssemblyRuntimeState>,
+): void => runPanelTask(() => assemblyState, setAssemblyState, work, (r) => onSuccess(r), startPatch);
+
+const runMachineryTask = <T>(
+  work: () => Promise<T>,
+  onSuccess: (res: T, prev: MachineryRuntimeState) => Partial<MachineryRuntimeState>,
+  startPatch?: Partial<MachineryRuntimeState>,
+): void => runPanelTask(() => machineryState, setMachineryState, work, onSuccess, startPatch);
+
+const runHorologyTask = <T>(
+  work: () => Promise<T>,
+  onSuccess: (res: T) => Partial<HorologyRuntimeState>,
+  startPatch?: Partial<HorologyRuntimeState>,
+): void => runPanelTask(() => horologyState, setHorologyState, work, (r) => onSuccess(r), startPatch);
+
+function runCamTask<T>(
+  work: () => Promise<T>,
+  onSuccess: (res: T) => Partial<CamRuntimeState>,
+  startPatch?: Partial<CamRuntimeState>,
+): void {
+  runPanelTask(() => camState, setCamState, work, (r) => onSuccess(r), startPatch);
+}
+
+function makeSinglePartScene(
+  partId: string,
+  mesh: {
+    readonly positions: Float32Array;
+    readonly normals: Float32Array;
+    readonly indices: Uint32Array;
+    readonly vertexCount: number;
+    readonly triangleCount: number;
+  },
+  defaultColorHex: string,
+) {
+  return [
+    {
+      partId,
+      mesh,
+      defaultColorHex,
+      instances: [{ instanceId: partId, matrix3x4: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0] as const }],
+    },
+  ];
+}
+
 const studioDrawer = new StudioDrawer({
   onClose: () => closeStudioDrawer(),
   onSelectTab: (tab) => {
@@ -2421,36 +2503,22 @@ const studioDrawer = new StudioDrawer({
         }));
       });
   },
-  onRunUnrollSquish: (params) => {
-    if (studioState.busy) return;
-    setStudioState((prev) => ({ ...prev, busy: true, unrollError: null }));
-    void workerClient
-      .runUnrollSquish(params)
-      .then((result) => {
-        viewport?.setStrainHeatmap(
-          {
-            vertices3D: result.vertices3D,
-            triangles: result.triangles,
-            perTriangleArealStrain: result.perTriangleArealStrain,
-            perTriangleMaxStretch: result.perTriangleMaxStretch,
-            perTriangleMinStretch: result.perTriangleMinStretch,
-            squishBackCurve3D: result.squishBackCurve3D,
-          },
-          studioState.heatmapChannel,
-          true,
-        );
-        setStudioState((prev) => ({
-          ...prev,
-          busy: false,
-          unrollResult: result,
-          unrollError: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setStudioState((prev) => ({ ...prev, busy: false, unrollError: message }));
-      });
-  },
+  onRunUnrollSquish: (params) =>
+    runStudioTask('unrollError', () => workerClient.runUnrollSquish(params), (result) => {
+      viewport?.setStrainHeatmap(
+        {
+          vertices3D: result.vertices3D,
+          triangles: result.triangles,
+          perTriangleArealStrain: result.perTriangleArealStrain,
+          perTriangleMaxStretch: result.perTriangleMaxStretch,
+          perTriangleMinStretch: result.perTriangleMinStretch,
+          squishBackCurve3D: result.squishBackCurve3D,
+        },
+        studioState.heatmapChannel,
+        true,
+      );
+      return { unrollResult: result };
+    }),
   onChangeHeatmapChannel: (channel: StrainHeatmapChannel) => {
     viewport?.setStrainHeatmapChannel(channel);
     setStudioState((prev) => ({ ...prev, heatmapChannel: channel }));
@@ -2464,107 +2532,44 @@ const studioDrawer = new StudioDrawer({
     runBuildLeatherPattern(params, true);
   },
   onOpenLeatherDfm: () => openLeatherDfmPanel(),
-  onRunLeatherNesting: (params) => {
-    if (studioState.busy) return;
-    setStudioState((prev) => ({ ...prev, busy: true, leatherError: null }));
-    void workerClient
-      .runLeatherNesting(params)
-      .then((result) => {
-        setStudioState((prev) => ({
-          ...prev,
-          busy: false,
-          leatherNesting: result,
-          leatherError: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setStudioState((prev) => ({ ...prev, busy: false, leatherError: message }));
-      });
-  },
-  onExportTier12D: (params) => {
-    if (studioState.busy) return;
-    setStudioState((prev) => ({ ...prev, busy: true, exportError: null }));
-    void workerClient
-      .exportTier12D(params)
-      .then((result) => {
-        if (result.payloadText.length > 0) {
-          exportArtifact(result.filename, result.payloadText, result.mimeType);
-        }
-        setStudioState((prev) => ({
-          ...prev,
-          busy: false,
-          exportError: null,
-          ...(result.format === 'svg' ? { lastSvgExport: result } : {}),
-          ...(result.format === 'dxf' ? { lastDxfExport: result } : {}),
-          ...(result.format === 'clicker-die' ? { lastClickerExport: result } : {}),
-          ...(result.format === 'tiled-belt' ? { lastTiledExport: result } : {}),
-          ...(result.format === 'hpgl' ? { lastHpglExport: result } : {}),
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setStudioState((prev) => ({ ...prev, busy: false, exportError: message }));
-      });
-  },
-  onValidateClickerDieBatch: (params) => {
-    if (studioState.busy) return;
-    setStudioState((prev) => ({ ...prev, busy: true, exportError: null }));
-    void workerClient
-      .validateClickerDieBatch(params)
-      .then((result) => {
-        setStudioState((prev) => ({
-          ...prev,
-          busy: false,
-          exportError: null,
-          lastBatchReport: result,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setStudioState((prev) => ({ ...prev, busy: false, exportError: message }));
-      });
-  },
-  onExportTier13D: (params) => {
-    if (studioState.busy) return;
-    setStudioState((prev) => ({ ...prev, busy: true, exportError: null }));
-    void workerClient
-      .exportTier13D(params)
-      .then((result) => {
-        if (result.payloadBytes !== undefined) {
-          exportArtifact(result.filename, result.payloadBytes, result.mimeType);
-        } else if (result.payloadText !== undefined) {
-          exportArtifact(result.filename, result.payloadText, result.mimeType);
-        }
-        setStudioState((prev) => ({
-          ...prev,
-          busy: false,
-          exportError: null,
-          last3DExport: result,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setStudioState((prev) => ({ ...prev, busy: false, exportError: message }));
-      });
-  },
+  onRunLeatherNesting: (params) =>
+    runStudioTask('leatherError', () => workerClient.runLeatherNesting(params), (result) => ({
+      leatherNesting: result,
+    })),
+  onExportTier12D: (params) =>
+    runStudioTask('exportError', () => workerClient.exportTier12D(params), (result) => {
+      if (result.payloadText.length > 0) {
+        exportArtifact(result.filename, result.payloadText, result.mimeType);
+      }
+      return {
+        ...(result.format === 'svg' ? { lastSvgExport: result } : {}),
+        ...(result.format === 'dxf' ? { lastDxfExport: result } : {}),
+        ...(result.format === 'clicker-die' ? { lastClickerExport: result } : {}),
+        ...(result.format === 'tiled-belt' ? { lastTiledExport: result } : {}),
+        ...(result.format === 'hpgl' ? { lastHpglExport: result } : {}),
+      };
+    }),
+  onValidateClickerDieBatch: (params) =>
+    runStudioTask('exportError', () => workerClient.validateClickerDieBatch(params), (result) => ({
+      lastBatchReport: result,
+    })),
+  onExportTier13D: (params) =>
+    runStudioTask('exportError', () => workerClient.exportTier13D(params), (result) => {
+      if (result.payloadBytes !== undefined) {
+        exportArtifact(result.filename, result.payloadBytes, result.mimeType);
+      } else if (result.payloadText !== undefined) {
+        exportArtifact(result.filename, result.payloadText, result.mimeType);
+      }
+      return { last3DExport: result };
+    }),
 });
 
 const surfaceAnalysisPanel = new SurfaceAnalysisPanel({
-  onClose: () => {
-    setSurfaceAnalysisState((prev) => ({ ...prev, open: false }));
-  },
-  onPreviewNurbs: (preset) => {
-    if (surfaceAnalysisState.busy) return;
-    setSurfaceAnalysisState((prev) => ({
-      ...prev,
-      busy: true,
-      activeSource: preset,
-      error: null,
-    }));
-    void workerClient
-      .previewNurbsSurface(preset)
-      .then((result) => {
+  onClose: () => setSurfaceAnalysisState((prev) => ({ ...prev, open: false })),
+  onPreviewNurbs: (preset) =>
+    runSurfaceTask(
+      () => workerClient.previewNurbsSurface(preset),
+      (result) => {
         viewport?.setNurbsPreviewSurface(
           {
             positions: result.positions,
@@ -2574,29 +2579,14 @@ const surfaceAnalysisPanel = new SurfaceAnalysisPanel({
           },
           true,
         );
-        setSurfaceAnalysisState((prev) => ({
-          ...prev,
-          busy: false,
-          nurbsPreview: result,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setSurfaceAnalysisState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
-  onRunAnalysis: (params) => {
-    if (surfaceAnalysisState.busy) return;
-    setSurfaceAnalysisState((prev) => ({
-      ...prev,
-      busy: true,
-      activeMode: params.mode,
-      error: null,
-    }));
-    void workerClient
-      .runSurfaceAnalysis(params)
-      .then((result) => {
+        return { nurbsPreview: result };
+      },
+      { activeSource: preset },
+    ),
+  onRunAnalysis: (params) =>
+    runSurfaceTask(
+      () => workerClient.runSurfaceAnalysis(params),
+      (result) => {
         viewport?.setSurfaceAnalysisOverlay(
           {
             mode: result.mode,
@@ -2614,26 +2604,13 @@ const surfaceAnalysisPanel = new SurfaceAnalysisPanel({
           },
           true,
         );
-        setSurfaceAnalysisState((prev) => ({
-          ...prev,
-          busy: false,
-          analysisResult: result,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setSurfaceAnalysisState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
+        return { analysisResult: result };
+      },
+      { activeMode: params.mode },
+    ),
   onClearAnalysis: () => {
     viewport?.clearSurfaceAnalysis();
-    setSurfaceAnalysisState((prev) => ({
-      ...prev,
-      nurbsPreview: null,
-      analysisResult: null,
-      error: null,
-    }));
+    setSurfaceAnalysisState((prev) => ({ ...prev, nurbsPreview: null, analysisResult: null, error: null }));
   },
   onToggleInstancedPreview: (enable) => {
     if (!enable) {
@@ -2646,107 +2623,63 @@ const surfaceAnalysisPanel = new SurfaceAnalysisPanel({
       }));
       return;
     }
-    if (surfaceAnalysisState.busy) return;
-    setSurfaceAnalysisState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .buildInstancedPreview(500)
-      .then((result) => {
+    runSurfaceTask(
+      () => workerClient.buildInstancedPreview(500),
+      (result) => {
         const stats = viewport?.setAssemblyScene(result.prototypes, true);
-        setSurfaceAnalysisState((prev) => ({
-          ...prev,
-          busy: false,
+        return {
           instancedPreviewActive: true,
           instancedSummary: `ACTIVE: ${String(stats?.prototypeCount ?? result.prototypes.length)} OCCT prototypes · ${String(stats?.instanceCount ?? result.totalInstances)} instances · ${(stats?.totalTriangleCount ?? result.totalTriangles).toLocaleString()} tris (THREE.InstancedMesh)`,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setSurfaceAnalysisState((prev) => ({ ...prev, busy: false, error: message }));
-      });
+        };
+      },
+    );
   },
 });
 
 const assemblyPanel = new AssemblyWorkbenchPanel({
-  onClose: () => {
-    setAssemblyState((prev) => ({ ...prev, open: false }));
-  },
-  onLoadPreset: (presetId) => {
-    if (assemblyState.busy) return;
-    setAssemblyState((prev) => ({ ...prev, busy: true, presetId, error: null, lastStepExport: null }));
-    void workerClient
-      .loadAssemblyPreset(presetId)
-      .then((scene) => {
+  onClose: () => setAssemblyState((prev) => ({ ...prev, open: false })),
+  onLoadPreset: (presetId) =>
+    runAssemblyTask(
+      () => workerClient.loadAssemblyPreset(presetId),
+      (scene) => {
         viewport?.setAssemblyScene(scene.prototypes, true);
-        setAssemblyState((prev) => ({
-          ...prev,
-          busy: false,
-          scene,
-          selectedPathKey: null,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setAssemblyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
-  onUpdateInstance: (parentAssemblyId, instanceId, patch) => {
-    if (assemblyState.busy) return;
-    setAssemblyState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .updateAssemblyInstance(parentAssemblyId, instanceId, patch)
-      .then((scene) => {
+        return { scene, selectedPathKey: null };
+      },
+      { presetId, lastStepExport: null },
+    ),
+  onUpdateInstance: (parentAssemblyId, instanceId, patch) =>
+    runAssemblyTask(
+      () => workerClient.updateAssemblyInstance(parentAssemblyId, instanceId, patch),
+      (scene) => {
         viewport?.setAssemblyScene(scene.prototypes, false);
         if (assemblyState.selectedPathKey !== null) {
           viewport?.setAssemblyInstanceHighlight(assemblyState.selectedPathKey);
         }
-        setAssemblyState((prev) => ({ ...prev, busy: false, scene, error: null }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setAssemblyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
+        return { scene };
+      },
+    ),
   onSelectInstance: (pathKey) => {
     viewport?.setAssemblyInstanceHighlight(pathKey);
     setAssemblyState((prev) => ({ ...prev, selectedPathKey: pathKey }));
   },
   onExportStep: () => {
-    if (assemblyState.busy || assemblyState.scene === null) return;
-    setAssemblyState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .exportAssemblyStep('AP242')
-      .then((res) => {
+    if (assemblyState.scene === null) return;
+    runAssemblyTask(
+      () => workerClient.exportAssemblyStep('AP242'),
+      (res) => {
         exportArtifact(res.filename, res.stepText, 'application/step');
-        setAssemblyState((prev) => ({ ...prev, busy: false, lastStepExport: res, error: null }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setAssemblyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
+        return { lastStepExport: res };
+      },
+    );
   },
-  onClear: () => {
-    if (assemblyState.busy) return;
-    setAssemblyState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .clearAssembly()
-      .then(() => {
+  onClear: () =>
+    runAssemblyTask(
+      () => workerClient.clearAssembly(),
+      () => {
         viewport?.clearAssemblyScene();
-        setAssemblyState((prev) => ({
-          ...prev,
-          busy: false,
-          scene: null,
-          selectedPathKey: null,
-          lastStepExport: null,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setAssemblyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
+        return { scene: null, selectedPathKey: null, lastStepExport: null };
+      },
+    ),
 });
 
 const machineryPanel = new MachineryPanel({
@@ -2757,444 +2690,172 @@ const machineryPanel = new MachineryPanel({
     }
     setMachineryState((prev) => ({ ...prev, open: false, sheetMetalPreview: null }));
   },
-  onSelectTab: (tab) => {
-    setMachineryState((prev) => ({ ...prev, activeTab: tab, error: null }));
-  },
-  onLoadAssembly: (presetId) => {
-    if (machineryState.busy) return;
-    setMachineryState((prev) => ({
-      ...prev,
-      busy: true,
-      presetId,
-      error: null,
-      mateResult: null,
-      interferenceResult: null,
-      highlightedPathKey: null,
-      mates: [],
-    }));
-    void workerClient
-      .loadAssemblyPreset(presetId)
-      .then((scene) => {
+  onSelectTab: (tab) => setMachineryState((prev) => ({ ...prev, activeTab: tab, error: null })),
+  onLoadAssembly: (presetId) =>
+    runMachineryTask(
+      () => workerClient.loadAssemblyPreset(presetId),
+      (scene) => {
         viewport?.setAssemblyScene(scene.prototypes, true);
         assemblyState = { ...assemblyState, presetId, scene, selectedPathKey: null };
-        setMachineryState((prev) => ({
-          ...prev,
-          busy: false,
-          assemblyScene: scene,
-          sheetMetalPreview: null,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
-  onClearAssembly: () => {
-    if (machineryState.busy) return;
-    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .clearAssembly()
-      .then(() => {
+        return { assemblyScene: scene, sheetMetalPreview: null };
+      },
+      { presetId, mateResult: null, interferenceResult: null, highlightedPathKey: null, mates: [] },
+    ),
+  onClearAssembly: () =>
+    runMachineryTask(
+      () => workerClient.clearAssembly(),
+      () => {
         viewport?.clearAssemblyScene();
         assemblyState = { ...assemblyState, scene: null, selectedPathKey: null };
-        setMachineryState((prev) => ({
-          ...prev,
-          busy: false,
-          assemblyScene: null,
-          mates: [],
-          mateResult: null,
-          interferenceResult: null,
-          highlightedPathKey: null,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
-  onSolveMates: (mates) => {
-    if (machineryState.busy) return;
-    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .solveAssemblyMates({ mates, applySolvedPoses: true })
-      .then(({ result, scene }) => {
+        return { assemblyScene: null, mates: [], mateResult: null, interferenceResult: null, highlightedPathKey: null };
+      },
+    ),
+  onSolveMates: (mates) =>
+    runMachineryTask(
+      () => workerClient.solveAssemblyMates({ mates, applySolvedPoses: true }),
+      ({ result, scene }, prev) => {
         if (scene !== null) {
           viewport?.setAssemblyScene(scene.prototypes, false);
           assemblyState = { ...assemblyState, scene };
         }
-        setMachineryState((prev) => ({
-          ...prev,
-          busy: false,
-          assemblyScene: scene ?? prev.assemblyScene,
-          mates: result.mates,
-          mateResult: result,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
-  onRunInterference: ({ clearanceLimitMm, seedDemoClash }) => {
-    if (machineryState.busy) return;
-    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .runAssemblyInterference({ clearanceLimitMm, seedDemoClash })
-      .then((result) => {
-        setMachineryState((prev) => ({
-          ...prev,
-          busy: false,
-          interferenceResult: result,
-          highlightedPathKey: null,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
+        return { assemblyScene: scene ?? prev.assemblyScene, mates: result.mates, mateResult: result };
+      },
+    ),
+  onRunInterference: ({ clearanceLimitMm, seedDemoClash }) =>
+    runMachineryTask(
+      () => workerClient.runAssemblyInterference({ clearanceLimitMm, seedDemoClash }),
+      (result) => ({ interferenceResult: result, highlightedPathKey: null }),
+    ),
   onHighlightClashInstance: (pathKey) => {
     viewport?.setAssemblyInstanceHighlight(pathKey);
     setMachineryState((prev) => ({ ...prev, highlightedPathKey: pathKey }));
   },
-  onBuildSheetMetal: (params) => {
-    if (machineryState.busy) return;
-    setMachineryState((prev) => ({
-      ...prev,
-      busy: true,
-      error: null,
-      lastSheetMetalExport: null,
-    }));
-    void workerClient
-      .buildSheetMetalPreview(params)
-      .then((result) => {
-        viewport?.setAssemblyScene(
-          [
-            {
-              partId: result.partId,
-              mesh: {
-                positions: result.positions,
-                normals: result.normals,
-                indices: result.indices,
-                vertexCount: result.vertexCount,
-                triangleCount: result.triangleCount,
-              },
-              defaultColorHex: '#8fa9c9',
-              instances: [
-                {
-                  instanceId: result.partId,
-                  matrix3x4: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
-                },
-              ],
-            },
-          ],
-          true,
-        );
-        setMachineryState((prev) => ({
-          ...prev,
-          busy: false,
-          sheetMetalPreview: result,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
-  onClearSheetMetal: () => {
-    if (machineryState.busy) return;
-    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .clearSheetMetalPreview()
-      .then(() => {
+  onBuildSheetMetal: (params) =>
+    runMachineryTask(
+      () => workerClient.buildSheetMetalPreview(params),
+      (result) => {
+        viewport?.setAssemblyScene(makeSinglePartScene(result.partId, result, '#8fa9c9'), true);
+        return { sheetMetalPreview: result };
+      },
+      { lastSheetMetalExport: null },
+    ),
+  onClearSheetMetal: () =>
+    runMachineryTask(
+      () => workerClient.clearSheetMetalPreview(),
+      () => {
         viewport?.clearAssemblyScene();
-        setMachineryState((prev) => ({
-          ...prev,
-          busy: false,
-          sheetMetalPreview: null,
-          lastSheetMetalExport: null,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
-  onExportSheetMetalFlat: (format) => {
-    if (machineryState.busy) return;
-    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .exportSheetMetalFlat(format, { includeBendTangents: true, includeBendCallouts: true })
-      .then((res) => {
+        return { sheetMetalPreview: null, lastSheetMetalExport: null };
+      },
+    ),
+  onExportSheetMetalFlat: (format) =>
+    runMachineryTask(
+      () => workerClient.exportSheetMetalFlat(format, { includeBendTangents: true, includeBendCallouts: true }),
+      (res) => {
         exportArtifact(res.filename, res.payloadText, res.mimeType);
-        setMachineryState((prev) => ({
-          ...prev,
-          busy: false,
-          lastSheetMetalExport: res,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
+        return { lastSheetMetalExport: res };
+      },
+    ),
   onGenerateHlr: (params) => {
-    if (machineryState.busy) return;
     const valid = validateHlrViewSelection(params.views);
     if (!valid.ok) {
       setMachineryState((prev) => ({ ...prev, error: valid.error }));
       return;
     }
-    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .generateHlrPreview(params)
-      .then((result) => {
-        setMachineryState((prev) => ({
-          ...prev,
-          busy: false,
-          hlrPreview: result,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
-      });
+    runMachineryTask(
+      () => workerClient.generateHlrPreview(params),
+      (result) => ({ hlrPreview: result }),
+    );
   },
   onExportHlrOrPackage: (format, params) => {
-    if (machineryState.busy) return;
     const valid = validateHlrViewSelection(params.views);
     if (!valid.ok) {
       setMachineryState((prev) => ({ ...prev, error: valid.error }));
       return;
     }
-    setMachineryState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .exportHlrOrSetupPackage(format, params)
-      .then((res) => {
+    runMachineryTask(
+      () => workerClient.exportHlrOrSetupPackage(format, params),
+      (res) => {
         exportArtifact(res.filename, res.payloadText, res.mimeType);
-        setMachineryState((prev) => ({
-          ...prev,
-          busy: false,
-          lastHlrExport: res,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setMachineryState((prev) => ({ ...prev, busy: false, error: message }));
-      });
+        return { lastHlrExport: res };
+      },
+    );
   },
 });
 
 const horologyPanel = new HorologyPanel({
   onClose: () => closeHorologyPanel(),
-  onSelectTab: (tab) => {
-    setHorologyState((prev) => ({ ...prev, activeTab: tab, error: null }));
-  },
+  onSelectTab: (tab) => setHorologyState((prev) => ({ ...prev, activeTab: tab, error: null })),
   onBuildPart: (params) => {
-    if (horologyState.busy) return;
     const valid = validateHorologyPartInput(params);
     if (!valid.ok) {
       setHorologyState((prev) => ({ ...prev, error: valid.error }));
       return;
     }
-    setHorologyState((prev) => ({
-      ...prev,
-      busy: true,
-      error: null,
-      lastStepExport: null,
-    }));
-    void workerClient
-      .buildHorologyPart(params)
-      .then((result) => {
+    runHorologyTask(
+      () => workerClient.buildHorologyPart(params),
+      (result) => {
         viewport?.setAssemblyScene(
           result.prototypes !== undefined && result.prototypes.length > 0
             ? result.prototypes
-            : [
-                {
-                  partId: result.partId,
-                  mesh: {
-                    positions: result.positions,
-                    normals: result.normals,
-                    indices: result.indices,
-                    vertexCount: result.vertexCount,
-                    triangleCount: result.triangleCount,
-                  },
-                  defaultColorHex: result.colorHex,
-                  instances: [
-                    {
-                      instanceId: result.partId,
-                      matrix3x4: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0],
-                    },
-                  ],
-                },
-              ],
+            : makeSinglePartScene(result.partId, result, result.colorHex),
           true,
         );
-        setHorologyState((prev) => ({
-          ...prev,
-          busy: false,
-          partPreview: result,
-          hg2Pair: null,
-          hg2MeshResult: null,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
+        return { partPreview: result, hg2Pair: null, hg2MeshResult: null };
+      },
+      { lastStepExport: null },
+    );
   },
-  onClearPreview: () => {
-    if (horologyState.busy) return;
-    setHorologyState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .clearHorologyPreview()
-      .then(() => {
+  onClearPreview: () =>
+    runHorologyTask(
+      () => workerClient.clearHorologyPreview(),
+      () => {
         viewport?.clearAssemblyScene();
         viewport?.fitAll();
-        setHorologyState((prev) => ({
-          ...prev,
-          busy: false,
-          partPreview: null,
-          hg2Pair: null,
-          hg2MeshResult: null,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
-  onExportStep: () => {
-    if (horologyState.busy) return;
-    setHorologyState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .exportHorologyStep('AP242')
-      .then((res) => {
+        return { partPreview: null, hg2Pair: null, hg2MeshResult: null };
+      },
+    ),
+  onExportStep: () =>
+    runHorologyTask(
+      () => workerClient.exportHorologyStep('AP242'),
+      (res) => {
         exportArtifact(res.filename, res.stepText, res.mimeType);
-        setHorologyState((prev) => ({
-          ...prev,
-          busy: false,
-          lastStepExport: res,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
+        return { lastStepExport: res };
+      },
+    ),
   onEvaluateFits: (params) => {
-    if (horologyState.busy) return;
     const valid = validateHorologyFitsInput(params);
     if (!valid.ok) {
       setHorologyState((prev) => ({ ...prev, error: valid.error }));
       return;
     }
-    setHorologyState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .evaluateHorologyFits(params)
-      .then((res) => {
-        setHorologyState((prev) => ({
-          ...prev,
-          busy: false,
-          fitsResult: res,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
+    runHorologyTask(
+      () => workerClient.evaluateHorologyFits(params),
+      (res) => ({ fitsResult: res }),
+    );
   },
-  onBuildHg2Pair: () => {
-    if (horologyState.busy) return;
-    setHorologyState((prev) => ({
-      ...prev,
-      busy: true,
-      error: null,
-      hg2MeshResult: null,
-      lastHg2Handoff: null,
-    }));
-    void workerClient
-      .buildHg2Pair({ moduleMm: 0.05, wheelTeeth: 60, pinionTeeth: 10, toothMode: 'epicycloid' })
-      .then((res) => {
+  onBuildHg2Pair: () =>
+    runHorologyTask(
+      () => workerClient.buildHg2Pair({ moduleMm: 0.05, wheelTeeth: 60, pinionTeeth: 10, toothMode: 'epicycloid' }),
+      (res) => {
         viewport?.setAssemblyScene(res.prototypes, true);
-        setHorologyState((prev) => ({
-          ...prev,
-          busy: false,
-          partPreview: null,
-          hg2Pair: res,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
-  onRunHg2MeshCycle: () => {
-    if (horologyState.busy) return;
-    setHorologyState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .runHg2MeshCycle(12)
-      .then((res) => {
-        setHorologyState((prev) => ({
-          ...prev,
-          busy: false,
-          hg2MeshResult: res,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
-  onExportHg2Handoff: () => {
-    if (horologyState.busy) return;
-    setHorologyState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .exportHg2Handoff('AP242')
-      .then((res) => {
+        return { partPreview: null, hg2Pair: res };
+      },
+      { hg2MeshResult: null, lastHg2Handoff: null },
+    ),
+  onRunHg2MeshCycle: () =>
+    runHorologyTask(
+      () => workerClient.runHg2MeshCycle(12),
+      (res) => ({ hg2MeshResult: res }),
+    ),
+  onExportHg2Handoff: () =>
+    runHorologyTask(
+      () => workerClient.exportHg2Handoff('AP242'),
+      (res) => {
         exportArtifact(res.bundleFilename, res.bundleJson, 'application/json;charset=utf-8');
-        setHorologyState((prev) => ({
-          ...prev,
-          busy: false,
-          lastHg2Handoff: res,
-          error: null,
-        }));
-      })
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
-        setHorologyState((prev) => ({ ...prev, busy: false, error: message }));
-      });
-  },
+        return { lastHg2Handoff: res };
+      },
+    ),
 });
-
-function runCamTask<T>(
-  work: () => Promise<T>,
-  onSuccess: (res: T) => void,
-  resetPatch?: Partial<CamRuntimeState>,
-): void {
-  if (camState.busy) return;
-  setCamState((prev) => ({ ...prev, ...resetPatch, busy: true, error: null }));
-  void work()
-    .then(onSuccess)
-    .catch((err: unknown) => {
-      setCamState((prev) => ({ ...prev, busy: false, error: err instanceof Error ? err.message : String(err) }));
-    });
-}
 
 const camPanel = new CamPanel({
   onClose: () => closeCamPanel(),
@@ -3210,7 +2871,7 @@ const camPanel = new CamPanel({
       (res) => {
         viewport?.setCamStockPreview(null);
         viewport?.setCamToolpathOverlay(res.overlay, true);
-        setCamState((prev) => ({ ...prev, busy: false, toolpath: res, error: null }));
+        return { toolpath: res };
       },
       { sim: null, post: null },
     );
@@ -3226,7 +2887,7 @@ const camPanel = new CamPanel({
       (res) => {
         viewport?.setCamCollisionPoints(res.collisionPoints.length >= 3 ? res.collisionPoints : null);
         viewport?.setCamStockPreview(params.includeStockPreview ? res.stockPreview : null);
-        setCamState((prev) => ({ ...prev, busy: false, sim: res, showStockPreview: params.includeStockPreview, error: null }));
+        return { sim: res, showStockPreview: params.includeStockPreview };
       },
     );
   },
@@ -3234,25 +2895,23 @@ const camPanel = new CamPanel({
     viewport?.setCamStockPreview(visible ? (camState.sim?.stockPreview ?? null) : null);
     setCamState((prev) => ({ ...prev, showStockPreview: visible }));
   },
-  onPostProcess: (params) => {
+  onPostProcess: (params) =>
     runCamTask(
       () => workerClient.postProcessCamProgram(params),
-      (res) => setCamState((prev) => ({ ...prev, busy: false, post: res, error: null })),
-    );
-  },
+      (res) => ({ post: res }),
+    ),
   onDownloadPost: () => {
     const p = camState.post;
     if (p !== null) exportArtifact(p.filename, p.code, 'text/plain;charset=utf-8');
   },
-  onClearOverlay: () => {
+  onClearOverlay: () =>
     runCamTask(
       () => workerClient.clearCamOverlay(),
       () => {
         viewport?.clearCamOverlay();
-        setCamState((prev) => ({ ...prev, busy: false, toolpath: null, sim: null, post: null, error: null }));
+        return { toolpath: null, sim: null, post: null };
       },
-    );
-  },
+    ),
 });
 
 const calibrationPanel = new CalibrationPanel({

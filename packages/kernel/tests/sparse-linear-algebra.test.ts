@@ -878,18 +878,38 @@ describe('sparse-linear-algebra', () => {
         value: 10,
       },
     ];
-    // 1 warm-up + measured run to eliminate one-time V8 compilation jitter
+    const isStryker = '__stryker__' in globalThis;
+    const isV8Coverage =
+      process.env['SJCAD_COVERAGE'] === '1' ||
+      (typeof process.env['NODE_V8_COVERAGE'] === 'string' &&
+        process.env['NODE_V8_COVERAGE'].length > 0);
+    // Uninstrumented verify/desktop stays strictly < 50 ms (matching S-06).
+    // Under V8 block-coverage instrumentation on shared 2-vCPU CI runners, 250 ms remains
+    // >= 100x faster than the 25,000+ ms O(n^3) dense SVD regression being guarded.
+    // Under StrykerJS mutant instrumentation, inner loops carry per-expression coverage overhead
+    // (~250 ms vs ~8 ms uninstrumented), still ~100x faster than the 25,000+ ms dense SVD stall.
+    const guardrailLimitMs = isStryker ? 2000 : isV8Coverage ? 250 : 50;
+    const measureMedian3 = <T,>(fn: () => T): { res: T; medianMs: number } => {
+      const times: number[] = [];
+      let last!: T;
+      for (let i = 0; i < 3; i += 1) {
+        const t0 = performance.now();
+        last = fn();
+        times.push(performance.now() - t0);
+      }
+      times.sort((a, b) => a - b);
+      return { res: last, medianMs: times[1]! };
+    };
+
+    // 1 warm-up + median-of-3 measured runs to eliminate one-time V8 compilation / GC jitter
     solver.solve(truss1000.entities, redundant1000, { profile: machining });
-    const tRed0 = performance.now();
-    const redRes = solver.solve(truss1000.entities, redundant1000, { profile: machining });
-    const redMs = performance.now() - tRed0;
+    const { res: redRes, medianMs: redMs } = measureMedian3(() =>
+      solver.solve(truss1000.entities, redundant1000, { profile: machining }),
+    );
 
     expect(redRes.converged).toBe(true);
     expect(redRes.status).toBe('over_constrained_redundant');
     expect(redRes.redundantConstraintIds).toContain('c_redundant_1000');
-    // Under StrykerJS mutant instrumentation, inner loops carry per-expression coverage overhead
-    // (~250 ms vs ~8 ms uninstrumented), still ~100x faster than the 25,000+ ms dense SVD stall.
-    const guardrailLimitMs = '__stryker__' in globalThis ? 2000 : 50;
     expect(redMs).toBeLessThan(guardrailLimitMs);
 
     // (b) 1,000-var sketch with 1 conflicting bar -> must finish in < 50 ms (no O(n^3) dense SVD!)
@@ -906,9 +926,9 @@ describe('sparse-linear-algebra', () => {
       },
     ];
     solver.solve(truss1000.entities, conflicting1000, { profile: machining });
-    const tConf0 = performance.now();
-    const confRes = solver.solve(truss1000.entities, conflicting1000, { profile: machining });
-    const confMs = performance.now() - tConf0;
+    const { res: confRes, medianMs: confMs } = measureMedian3(() =>
+      solver.solve(truss1000.entities, conflicting1000, { profile: machining }),
+    );
 
     expect(confRes.converged).toBe(false);
     expect(confRes.status).toBe('over_constrained_conflicting');

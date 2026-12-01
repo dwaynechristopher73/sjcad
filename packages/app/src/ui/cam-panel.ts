@@ -10,10 +10,10 @@ import { createEl } from './dom.js';
 import {
   createActionButton,
   createButtonRow,
+  createCatalogSelectField,
   createDrawerHeader,
   createLabeledField,
   createNumberField,
-  createSelectField,
   createStatusBanner,
   createTabStrip,
   formatByteCount,
@@ -214,10 +214,10 @@ export class CamPanel {
       'CAM Tabs',
     );
 
-    this.#toolSel = createSelectField({ testId: 'cam-tool-select', ariaLabel: 'Tool', items: CAM_TOOL_OPTIONS });
-    this.#matSel = createSelectField({ testId: 'cam-material-select', ariaLabel: 'Material', items: CAM_MATERIAL_OPTIONS });
-    this.#stratSel = createSelectField({ testId: 'cam-strategy-select', ariaLabel: 'Strategy', items: CAM_STRATEGY_OPTIONS });
-    this.#wcsSel = createSelectField({ testId: 'cam-wcs-select', ariaLabel: 'WCS', items: CAM_WCS_OPTIONS });
+    this.#toolSel = createCatalogSelectField({ testId: 'cam-tool-select', ariaLabel: 'Tool', catalogKey: 'cam-tool-select', defaultValue: 'endmill-flat-6mm' });
+    this.#matSel = createCatalogSelectField<CamMaterialPresetId>({ testId: 'cam-material-select', ariaLabel: 'Material', catalogKey: 'cam-material-select', defaultValue: 'al-6061-t6' });
+    this.#stratSel = createCatalogSelectField<CamUiStrategyId>({ testId: 'cam-strategy-select', ariaLabel: 'Strategy', catalogKey: 'cam-strategy-select', defaultValue: '2d-contour' });
+    this.#wcsSel = createCatalogSelectField<CamWcsOffset>({ testId: 'cam-wcs-select', ariaLabel: 'WCS', catalogKey: 'cam-wcs-select', defaultValue: 'G54' });
     this.#sdIn = createNumberField({ testId: 'cam-stepdown', ariaLabel: 'Stepdown', value: 2.5, step: '0.5', min: '0.1', max: '50' });
     this.#soIn = createNumberField({ testId: 'cam-stepover', ariaLabel: 'Stepover', value: 2.0, step: '0.25', min: '0.05', max: '50' });
     this.#engIn = createNumberField({ testId: 'cam-engagement', ariaLabel: 'Engagement', value: 45, step: '1', min: '5', max: '175' });
@@ -266,7 +266,7 @@ export class CamPanel {
     const tpPane = createEl(
       'div',
       { className: 'studio-pane', testId: 'cam-toolpaths-pane' },
-      createEl('div', { className: 'mach-dfm-item', text: CAM_MATERIAL_BADGE_TEXT, testId: 'cam-material-badge' }),
+      createEl('div', { className: 'mach-dfm-item', text: 'reference-default feeds/speeds (6k–10k rpm shop CNC class — verify before cutting)', testId: 'cam-material-badge' }),
       mkF('Strategy', this.#stratSel),
       mkF('Tool', this.#toolSel),
       createEl('div', { className: 'studio-grid-2' }, mkF('Material', this.#matSel), mkF('WCS', this.#wcsSel)),
@@ -278,13 +278,11 @@ export class CamPanel {
       this.#warningsEl,
     );
 
-    this.#engSel = createSelectField<CamSimEngineId>({
+    this.#engSel = createCatalogSelectField<CamSimEngineId>({
       testId: 'cam-sim-engine-select',
       ariaLabel: 'Sim Engine',
-      items: [
-        { value: 'zmap', label: 'Z-Map 2.5D/3-Axis (C-05)' },
-        { value: 'tridexel', label: 'Tri-Dexel + BVH 5-Axis (C-04/C-08)' },
-      ],
+      catalogKey: 'cam-sim-engine-select',
+      defaultValue: 'zmap',
     });
     this.#pitchIn = createNumberField({ testId: 'cam-sim-pitch', ariaLabel: 'Pitch', value: 0.5, step: '0.1', min: '0.01', max: '10' });
     bindLen(this.#pitchIn, (mm) => {
@@ -317,14 +315,12 @@ export class CamPanel {
       this.#simStat,
     );
 
-    this.#diaSel = createSelectField<PostDialectId>({ testId: 'cam-dialect-select', ariaLabel: 'Dialect', items: CAM_DIALECT_OPTIONS });
-    this.#unitSel = createSelectField<'mm' | 'in'>({
+    this.#diaSel = createCatalogSelectField<PostDialectId>({ testId: 'cam-dialect-select', ariaLabel: 'Dialect', catalogKey: 'cam-dialect-select', defaultValue: 'haas-ngc' });
+    this.#unitSel = createCatalogSelectField<'mm' | 'in'>({
       testId: 'cam-units-select',
       ariaLabel: 'Units',
-      items: [
-        { value: 'mm', label: 'Metric (G21 / mm)' },
-        { value: 'in', label: 'Inch (G20 / in)' },
-      ],
+      catalogKey: 'cam-units-select',
+      defaultValue: 'mm',
     });
     this.#postBtn = mkB('studio-primary-btn', 'Post-Process & Back-Plot', 'cam-post-btn', () =>
       cb.onPostProcess({ dialect: this.#diaSel.value as PostDialectId, outputUnits: this.#unitSel.value as 'mm' | 'in', programNumber: 1001 }),
@@ -337,7 +333,7 @@ export class CamPanel {
     const postPane = createEl(
       'div',
       { className: 'studio-pane', testId: 'cam-post-pane' },
-      createEl('div', { className: 'mach-dfm-item', text: CAM_OR08_BADGE_TEXT, testId: 'cam-or08-badge' }),
+      createEl('div', { className: 'mach-dfm-item', text: 'OR-08 reference-default (TODO-OWNER CNC): Haas Mini Mill / Tormach 1100MX class — dry-run at 25% rapid', testId: 'cam-or08-badge' }),
       mkF('Dialect (OR-08)', this.#diaSel),
       mkF('Units', this.#unitSel),
       createButtonRow('studio-btn-row', this.#postBtn, this.#dlBtn),

@@ -805,37 +805,19 @@ export class StudioDrawer {
       defaultValue: 'dress',
     });
     this.#beltOptionsRow = createStudioRow( this.#beltSystemSelect, this.#beltSizeInput, this.#beltWidthSelect, this.#beltStyleSelect);
-    const mapOpts = (pairs: readonly (readonly [string, string])[]) =>
-      pairs.map(([value, label]) => ({ value, label }));
-    this.#beltColorSelect = createSelectField({
+    this.#beltColorSelect = createCatalogSelectField({
       className: 'studio-select studio-input-grow',
       testId: 'leather-belt-color',
       ariaLabel: 'Belt leather tannery color',
-      items: mapOpts([
-        ['horween-english-tan-dublin', 'English Tan Dublin'],
-        ['horween-natural-cxl', 'Natural CXL'],
-        ['horween-color8-cordovan', 'Color #8 Cordovan'],
-        ['horween-brown-latigo', 'Brown Latigo'],
-        ['horween-black-latigo', 'Black Latigo'],
-        ['wc-chestnut-bridle', 'W&C Chestnut'],
-        ['baker-australian-nut', 'Baker Australian Nut'],
-        ['oxblood-hornback', 'Oxblood Croc'],
-        ['navy-alligator', 'Navy Alligator'],
-        ['chocolate-lizard', 'Espresso Lizard'],
-      ]),
+      catalogKey: 'leather-belt-color',
+      defaultValue: 'horween-english-tan-dublin',
     });
-    this.#beltBuckleSelect = createSelectField({
+    this.#beltBuckleSelect = createCatalogSelectField({
       className: 'studio-select',
       testId: 'leather-belt-buckle',
       ariaLabel: 'Belt buckle style and finish',
-      items: mapOpts([
-        ['heel-bar:natural-brass', 'Heel-Bar Brass'],
-        ['roller:natural-brass', 'Roller Brass'],
-        ['center-bar:natural-brass', 'Center-Bar Brass'],
-        ['heel-bar:polished-nickel', 'Heel-Bar Nickel'],
-        ['roller:polished-nickel', 'Roller Nickel'],
-        ['heel-bar:pvd-black', 'Heel-Bar PVD Black'],
-      ]),
+      catalogKey: 'leather-belt-buckle',
+      defaultValue: 'heel-bar:natural-brass',
     });
     this.#beltFinishRow = createStudioRow(this.#beltColorSelect, this.#beltBuckleSelect);
 

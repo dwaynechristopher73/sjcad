@@ -14,7 +14,13 @@ import type {
 } from '@sjcad/kernel';
 import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
-import { createPmInputRow, createPmSelectRow, getUiSelectOptions } from './panel-helpers.js';
+import {
+  createPmGroup,
+  createPmInputRow,
+  createPmSelectRow,
+  getUiSelectOptions,
+  populateSelectOptions,
+} from './panel-helpers.js';
 import { ConstructPropertyManagerController } from './property-manager-construct.js';
 import { M34cPropertyManagerController } from './property-manager-m34c.js';
 import {
@@ -417,31 +423,10 @@ export class PropertyManagerPanel {
     }
   }
 
-  #populateSelectOptions(
-    select: HTMLSelectElement,
-    options: readonly { readonly value: string; readonly label: string }[],
-    currentValue: string,
-  ): void {
-    const prevKey = Array.from(select.options)
-      .map((o) => `${o.value}:${o.textContent ?? ''}`)
-      .join('|');
-    const nextKey = options.map((o) => `${o.value}:${o.label}`).join('|');
-    if (prevKey !== nextKey) {
-      select.replaceChildren();
-      for (const opt of options) {
-        select.append(createEl('option', { text: opt.label, attrs: { value: opt.value } }));
-      }
-    }
-    if (select.value !== currentValue) {
-      select.value = currentValue;
-    }
-  }
+  #populateSelectOptions = populateSelectOptions;
 
   #buildPrimitiveFields(draft: PrimitiveDraft): void {
-    const identityGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'FEATURE' }),
+    const identityGroup = createPmGroup('FEATURE',
       this.#buildInputRow(
         'Name',
         draft.name,
@@ -452,10 +437,7 @@ export class PropertyManagerPanel {
       ).row,
     );
 
-    const dimsGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'DIMENSIONS' }),
+    const dimsGroup = createPmGroup('DIMENSIONS',
     );
 
     switch (draft.kind) {
@@ -515,10 +497,7 @@ export class PropertyManagerPanel {
         break;
     }
 
-    const originGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'ORIGIN / POSITION' }),
+    const originGroup = createPmGroup('ORIGIN / POSITION',
       this.#buildInputRow(
         'Origin X',
         draft.originX,
@@ -581,10 +560,7 @@ export class PropertyManagerPanel {
       testId: 'pm-extrude-profile-list',
     });
 
-    const profileGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'PROFILE' }),
+    const profileGroup = createPmGroup('PROFILE',
       sketchRow.row,
       profileList,
       createEl('div', {
@@ -751,17 +727,11 @@ export class PropertyManagerPanel {
       thinSubBox,
     );
 
-    const identityGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'FEATURE' }),
+    const identityGroup = createPmGroup('FEATURE',
       nameRow.row,
     );
 
-    const extrudeGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'EXTENT & OPERATION' }),
+    const extrudeGroup = createPmGroup('EXTENT & OPERATION',
       operationRow.row,
       extentRow.row,
       directionRow.row,
@@ -942,10 +912,7 @@ export class PropertyManagerPanel {
       testId: 'pm-revolve-profile-list',
     });
 
-    const profileGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'PROFILE' }),
+    const profileGroup = createPmGroup('PROFILE',
       sketchRow.row,
       profileList,
       createEl('div', {
@@ -992,17 +959,11 @@ export class PropertyManagerPanel {
       });
     });
 
-    const identityGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'FEATURE' }),
+    const identityGroup = createPmGroup('FEATURE',
       nameRow.row,
     );
 
-    const revolveGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'AXIS & SWEEP' }),
+    const revolveGroup = createPmGroup('AXIS & SWEEP',
       axisRow.row,
       angleRow.row,
       directionRow.row,
@@ -1294,26 +1255,17 @@ export class PropertyManagerPanel {
       unitLabel,
     );
 
-    const identityGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'FEATURE' }),
+    const identityGroup = createPmGroup('FEATURE',
       nameRow.row,
     );
 
-    const selectionGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'TARGET & EDGES' }),
+    const selectionGroup = createPmGroup('TARGET & EDGES',
       targetRow.row,
       pickBar,
       edgeList,
     );
 
-    const paramsGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'FILLET RADIUS' }),
+    const paramsGroup = createPmGroup('FILLET RADIUS',
       radiusModeRow.row,
       radiusRow.row,
       radiusStartRow.row,
@@ -1518,26 +1470,17 @@ export class PropertyManagerPanel {
       refFaceChip,
     );
 
-    const identityGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'FEATURE' }),
+    const identityGroup = createPmGroup('FEATURE',
       nameRow.row,
     );
 
-    const selectionGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'TARGET & EDGES' }),
+    const selectionGroup = createPmGroup('TARGET & EDGES',
       targetRow.row,
       pickBar,
       edgeList,
     );
 
-    const paramsGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'CHAMFER SETBACK' }),
+    const paramsGroup = createPmGroup('CHAMFER SETBACK',
       modeRow.row,
       distanceRow.row,
       distance2Row.row,
@@ -1724,17 +1667,11 @@ export class PropertyManagerPanel {
       this.#emitDraft({ ...this.#currentDraft, joinType: val as ShellJoinType });
     });
 
-    const identityGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'FEATURE' }),
+    const identityGroup = createPmGroup('FEATURE',
       nameRow.row,
     );
 
-    const selectionGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'TARGET & FACES TO REMOVE' }),
+    const selectionGroup = createPmGroup('TARGET & FACES TO REMOVE',
       targetRow.row,
       pickBar,
       faceList,
@@ -1744,10 +1681,7 @@ export class PropertyManagerPanel {
       }),
     );
 
-    const paramsGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'WALL PARAMETERS' }),
+    const paramsGroup = createPmGroup('WALL PARAMETERS',
       thicknessRow.row,
       directionRow.row,
       joinTypeRow.row,
@@ -1857,26 +1791,17 @@ export class PropertyManagerPanel {
       createEl('span', { className: 'pm-checkbox-label', text: 'Keep tool bodies' }),
     );
 
-    const identityGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'FEATURE' }),
+    const identityGroup = createPmGroup('FEATURE',
       nameRow.row,
     );
 
-    const booleanGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'OPERATION & BASE' }),
+    const booleanGroup = createPmGroup('OPERATION & BASE',
       operationRow.row,
       baseRow.row,
       keepToolsRow,
     );
 
-    const toolsGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'TOOL BODIES' }),
+    const toolsGroup = createPmGroup('TOOL BODIES',
       toolList,
     );
 
