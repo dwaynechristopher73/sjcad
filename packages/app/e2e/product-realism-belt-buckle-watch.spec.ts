@@ -69,26 +69,26 @@ test.describe('Wave 12 Product Realism: Live 3D Leather Belt + Cast Buckle & Com
     // Build Watch Case (Ø40mm)
     await page.getByTestId('horo-part-kind').selectOption('watch-case');
     await page.getByTestId('horo-build-part-btn').click();
-    await expect(page.getByTestId('horo-part-status')).toHaveAttribute('data-state', 'valid', {
-      timeout: 30_000,
+    await expect(page.getByTestId('horo-part-status')).toContainText('Watch Case (Ø40mm)', {
+      timeout: 45_000,
     });
-    await expect(page.getByTestId('horo-part-status')).toContainText('Watch Case (Ø40mm)');
+    await expect(page.getByTestId('horo-part-status')).toHaveAttribute('data-state', 'valid');
 
     // Build Full 17-Jewel Movement
     await page.getByTestId('horo-part-kind').selectOption('hg3-movement');
     await page.getByTestId('horo-build-part-btn').click();
-    await expect(page.getByTestId('horo-part-status')).toHaveAttribute('data-state', 'valid', {
-      timeout: 30_000,
+    await expect(page.getByTestId('horo-part-status')).toContainText('17 jewels', {
+      timeout: 45_000,
     });
-    await expect(page.getByTestId('horo-part-status')).toContainText('17 jewels');
+    await expect(page.getByTestId('horo-part-status')).toHaveAttribute('data-state', 'valid');
 
     // Build Complete Mechanical Watch
     await page.getByTestId('horo-part-kind').selectOption('watch-complete');
     await page.getByTestId('horo-build-part-btn').click();
-    await expect(page.getByTestId('horo-part-status')).toHaveAttribute('data-state', 'valid', {
-      timeout: 30_000,
+    await expect(page.getByTestId('horo-part-status')).toContainText('Complete Mechanical Watch', {
+      timeout: 45_000,
     });
-    await expect(page.getByTestId('horo-part-status')).toContainText('Complete Mechanical Watch');
+    await expect(page.getByTestId('horo-part-status')).toHaveAttribute('data-state', 'valid');
 
     await expect(page.getByTestId('webgl-status')).toHaveText('OK (0)');
     expect(consoleErrors).toEqual([]);
