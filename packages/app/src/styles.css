@@ -3585,3 +3585,75 @@ summary.studio-section-title {
   color: #93c5fd;
   margin-top: 2px;
 }
+
+/* ==================== OR-14 UNIVERSAL HOVER-HELP ==================== */
+.hover-help-toggle-btn {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+}
+.hover-help-toggle-btn[data-active='true'] {
+  color: #dceeff;
+  background: rgba(78, 161, 255, 0.16);
+  border-color: rgba(78, 161, 255, 0.5);
+}
+.hover-help-toggle-btn[data-active='false'] {
+  opacity: 0.62;
+}
+.hover-help-card {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  max-width: 300px;
+  padding: 9px 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(96, 165, 250, 0.42);
+  background: rgba(15, 21, 32, 0.97);
+  color: var(--text-primary);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.52);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+.hover-help-card[hidden] {
+  display: none;
+}
+.hover-help-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+.hover-help-category {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #93c5fd;
+}
+.hover-help-shortcut {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 9.5px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+}
+.hover-help-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f8fafc;
+  margin-bottom: 3px;
+}
+.hover-help-summary {
+  color: #cbd5e1;
+}
+.hover-help-tip {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  font-size: 10.5px;
+  color: #93c5fd;
+}
