@@ -230,7 +230,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         scripts: Record<string, string>;
       };
       expect(rootPkg.scripts['lint']).not.toContain('eslint.baseline.mjs');
-      expect(runLintMod.LINT_GROUPS).toHaveLength(3);
+      expect(runLintMod.LINT_GROUPS).toHaveLength(4);
       for (const group of runLintMod.LINT_GROUPS) {
         expect(group.args).toContain('--max-warnings=0');
       }

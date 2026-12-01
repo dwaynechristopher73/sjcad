@@ -17,6 +17,7 @@ import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
 import {
   createPmCheckboxRow as buildCheckboxRow,
+  createPmGroup,
   createPmInputRow as buildInputRow,
   createPmSelectRow as buildSelectRow,
   populateSelectOptions as populateSelect,
@@ -411,10 +412,7 @@ export class ConstructPropertyManagerController {
       undefined,
       true,
     );
-    return createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'FEATURE' }),
+    return createPmGroup('FEATURE',
       nameRow.row,
     );
   }
@@ -483,10 +481,7 @@ export class ConstructPropertyManagerController {
     const modeRow = buildSelectRow('Method', 'pm-datum-plane-mode', (val) =>
       update((c) => ({ ...c, mode: val as DatumPlaneDraftMode, pickingFaceSlot: 'none' })),
     );
-    const modeGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'CONSTRUCTION METHOD' }),
+    const modeGroup = createPmGroup('CONSTRUCTION METHOD',
       modeRow.row,
     );
 
@@ -520,10 +515,7 @@ export class ConstructPropertyManagerController {
       'pm-datum-plane-flip',
       (checked) => update((c) => ({ ...c, flipNormal: checked })),
     );
-    const offsetSection = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'OFFSET FROM PLANE' }),
+    const offsetSection = createPmGroup('OFFSET FROM PLANE',
       baseRow.row,
       baseFacePicker.box,
       offsetRow.row,
@@ -561,10 +553,7 @@ export class ConstructPropertyManagerController {
         ),
       unit,
     );
-    const pointsSection = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'THREE NON-COLLINEAR POINTS' }),
+    const pointsSection = createPmGroup('THREE NON-COLLINEAR POINTS',
       p1.wrap,
       p2.wrap,
       p3.wrap,
@@ -603,10 +592,7 @@ export class ConstructPropertyManagerController {
           pickingFaceSlot: c.pickingFaceSlot === 'planeB' ? 'none' : 'planeB',
         })),
     );
-    const midSection = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'MID-PLANE REFERENCES' }),
+    const midSection = createPmGroup('MID-PLANE REFERENCES',
       planeARow.row,
       planeAFacePicker.box,
       planeBRow.row,
@@ -627,10 +613,7 @@ export class ConstructPropertyManagerController {
       'pm-datum-plane-edge-param',
       (v) => update((c) => ({ ...c, normalizedParam: v })),
     );
-    const edgeSection = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'NORMAL TO EDGE' }),
+    const edgeSection = createPmGroup('NORMAL TO EDGE',
       edgeTargetRow.row,
       createEl(
         'div',
@@ -778,10 +761,7 @@ export class ConstructPropertyManagerController {
         pickingFaceSlot: val === 'cylinderFaceAxis' ? 'cylinder' : 'none',
       })),
     );
-    const modeGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'AXIS DEFINITION' }),
+    const modeGroup = createPmGroup('AXIS DEFINITION',
       modeRow.row,
     );
 
@@ -805,10 +785,7 @@ export class ConstructPropertyManagerController {
         ),
       unit,
     );
-    const twoPointsSection = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'TWO POINTS' }),
+    const twoPointsSection = createPmGroup('TWO POINTS',
       startVec.wrap,
       endVec.wrap,
     );
@@ -820,10 +797,7 @@ export class ConstructPropertyManagerController {
       className: 'pm-ref-face-chip',
       testId: 'pm-datum-axis-face-label',
     });
-    const cylinderSection = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'CYLINDER / CONE FACE AXIS' }),
+    const cylinderSection = createPmGroup('CYLINDER / CONE FACE AXIS',
       faceTargetRow.row,
       createEl(
         'div',
@@ -866,10 +840,7 @@ export class ConstructPropertyManagerController {
           pickingFaceSlot: c.pickingFaceSlot === 'planeB' ? 'none' : 'planeB',
         })),
     );
-    const planesSection = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'INTERSECTING PLANES' }),
+    const planesSection = createPmGroup('INTERSECTING PLANES',
       planeARow.row,
       planeAFacePicker.box,
       planeBRow.row,
@@ -991,10 +962,7 @@ export class ConstructPropertyManagerController {
       (checked) => update((c) => ({ ...c, keepOriginal: checked })),
     );
 
-    const group = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'MIRROR PARAMETERS' }),
+    const group = createPmGroup('MIRROR PARAMETERS',
       targetRow.row,
       planeRow.row,
       planeFacePicker.box,
@@ -1130,20 +1098,14 @@ export class ConstructPropertyManagerController {
       (checked) => update((c) => ({ ...c, includeSeed: checked })),
     );
 
-    const dir1Group = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'TARGET & DIRECTION 1' }),
+    const dir1Group = createPmGroup('TARGET & DIRECTION 1',
       targetRow.row,
       dir1Row.row,
       dir1Vec.wrap,
       spacing1Row.row,
       count1Row.row,
     );
-    const dir2Group = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'DIRECTION 2 & OPTIONS' }),
+    const dir2Group = createPmGroup('DIRECTION 2 & OPTIONS',
       enableDir2Row.row,
       dir2Box,
       modeRow.row,
@@ -1266,10 +1228,7 @@ export class ConstructPropertyManagerController {
       (checked) => update((c) => ({ ...c, includeSeed: checked })),
     );
 
-    const group = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'CIRCULAR PATTERN' }),
+    const group = createPmGroup('CIRCULAR PATTERN',
       targetRow.row,
       axisRow.row,
       customAxisBox,
@@ -1309,12 +1268,7 @@ export class ConstructPropertyManagerController {
     )) {
       axisOpts.push({ value: `datumAxis:${axis.id}`, label: `Datum Axis (${axis.name})` });
     }
-    axisOpts.push(
-      { value: 'explicit:Z', label: 'World Z Axis' },
-      { value: 'explicit:X', label: 'World X Axis' },
-      { value: 'explicit:Y', label: 'World Y Axis' },
-      { value: 'explicit:custom', label: 'Custom 3D Axis' },
-    );
+    axisOpts.push(...getUiSelectOptions('pmc-explicit-axes'));
     populateSelect(c.axisSelect, axisOpts, draft.axisChoice);
 
     c.customAxisBox.hidden = draft.axisChoice !== 'explicit:custom';
@@ -1369,10 +1323,7 @@ export class ConstructPropertyManagerController {
       });
     });
 
-    const sectionsGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'CROSS SECTIONS (≥ 2)' }),
+    const sectionsGroup = createPmGroup('CROSS SECTIONS (≥ 2)',
       sectionList,
       addSectionBtn,
     );
@@ -1390,10 +1341,7 @@ export class ConstructPropertyManagerController {
       update((c) => ({ ...c, targetFeatureIds: val.length > 0 ? [val] : [] })),
     );
 
-    const optionsGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'OPTIONS & OPERATION' }),
+    const optionsGroup = createPmGroup('OPTIONS & OPERATION',
       ruledRow.row,
       solidRow.row,
       opRow.row,
@@ -1569,10 +1517,7 @@ export class ConstructPropertyManagerController {
     const profileIdRow = buildSelectRow('Profile', 'pm-sweep-profile-id', (val) =>
       update((c) => ({ ...c, profileId: val })),
     );
-    const profileGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'PROFILE' }),
+    const profileGroup = createPmGroup('PROFILE',
       profileSketchRow.row,
       profileIdRow.row,
     );
@@ -1602,10 +1547,7 @@ export class ConstructPropertyManagerController {
       ),
       spineEdgesList,
     );
-    const spineGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'SPINE PATH' }),
+    const spineGroup = createPmGroup('SPINE PATH',
       spineKindRow.row,
       spineSketchRow.row,
       spineEdgesBox,
@@ -1671,10 +1613,7 @@ export class ConstructPropertyManagerController {
       twistRow.row,
     );
 
-    const optionsGroup = createEl(
-      'fieldset',
-      { className: 'pm-group' },
-      createEl('legend', { className: 'pm-group-title', text: 'SWEEP OPTIONS' }),
+    const optionsGroup = createPmGroup('SWEEP OPTIONS',
       modeRow.row,
       upVec.wrap,
       transitionRow.row,

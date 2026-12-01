@@ -13,12 +13,12 @@ import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createCatalogSelectField,
   createDrawerHeader,
   createLabeledCheckbox,
   createLabeledRow,
   createNumberField,
   createPanelSection,
-  createSelectField,
   createStatusBanner,
   createStudioRow,
 } from './panel-helpers.js';
@@ -158,9 +158,9 @@ export class LeatherDfmPanel {
     const sel = <T extends string = string>(
       testId: string,
       ariaLabel: string,
-      pairs: readonly (readonly [T, string])[],
+      defaultValue: T,
     ): HTMLSelectElement =>
-      createSelectField<T>({ testId, ariaLabel, items: pairs.map(([value, label]) => ({ value, label })) });
+      createCatalogSelectField<T>({ testId, ariaLabel, catalogKey: testId, defaultValue });
 
     const header = createDrawerHeader(
       'LEATHER DFM & STITCH STUDIO',
@@ -175,48 +175,20 @@ export class LeatherDfmPanel {
       testId: 'leather-knowledge-status',
     });
 
-    this.#faceSelect = sel('leather-dfm-face', 'Face', [
-      ['wickett-and-craig-veg-tan-bridle', 'W&C Veg-Tan Bridle'],
-      ['horween-veg-retan-full-grain', 'Horween CXL / Veg-Retan'],
-      ['shell-cordovan-fg', 'Shell Cordovan'],
-      ['box-calf-chrome-fg', 'Box Calf (Chrome-Tan)'],
-    ]);
+    this.#faceSelect = sel('leather-dfm-face', 'Face', 'wickett-and-craig-veg-tan-bridle');
     this.#faceThickInput = tinyNum('leather-dfm-face-mm', 'Face mm', d.faceThicknessMm, '0.1', '0.4', '8');
 
-    this.#coreSelect = sel('leather-dfm-core', 'Core', [
-      ['steel-301-spring', '301 Spring Steel Core'],
-      ['kydex-thermoplastic', 'Kydex / PVC Core (No Laser)'],
-      ['velodon-reinforcement', 'Velodon Anti-Stretch'],
-      ['salpa-bonded-leather', 'Salpa Leatherboard'],
-      ['poron-xrd-foam', 'Poron XRD Foam (No Laser)'],
-      ['none', 'None (2-Ply Stack)'],
-    ]);
+    this.#coreSelect = sel('leather-dfm-core', 'Core', 'steel-301-spring');
     this.#coreThickInput = tinyNum('leather-dfm-core-mm', 'Core mm', d.coreThicknessMm, '0.1', '0', '5');
 
-    this.#linerSelect = sel('leather-dfm-liner', 'Liner', [
-      ['zermatt-haas-calf', 'Haas Zermatt Calf'],
-      ['buttero-veg-tan-fg', 'Buttero Veg-Tan Calf'],
-      ['box-calf-chrome-fg', 'Chrome-Tan Box Calf'],
-      ['fkm-fluoroelastomer', 'FKM Elastomer (No Laser)'],
-      ['gore-tex-eptfe', 'Gore-Tex ePTFE (No Laser)'],
-      ['none', 'None (Unlined)'],
-    ]);
+    this.#linerSelect = sel('leather-dfm-liner', 'Liner', 'zermatt-haas-calf');
     this.#linerThickInput = tinyNum('leather-dfm-liner-mm', 'Liner mm', d.linerThicknessMm, '0.1', '0', '5');
 
-    this.#cutProcessSelect = sel<LeatherCutProcess>('leather-dfm-cut-process', 'Process', [
-      ['clicker-die', 'Clicker Press Die (20T/40T)'],
-      ['co2-laser', 'CO2 Laser (LightBurn)'],
-      ['knife-shear', 'Drag / Hand Knife'],
-    ]);
+    this.#cutProcessSelect = sel<LeatherCutProcess>('leather-dfm-cut-process', 'Process', 'clicker-die');
     this.#coreEdgeClearInput = tinyNum('leather-dfm-core-edge-mm', 'L01 mm', d.coreEdgeClearanceMm, '0.1', '0', '15');
     this.#coreHoleClearInput = tinyNum('leather-dfm-core-hole-mm', 'ST-04 mm', d.coreHoleClearanceMm, '0.1', '0', '15');
 
-    this.#datumSelect = sel<BeltMeasurementDatum>('leather-dfm-datum', 'Datum', [
-      ['D1_buckle_fold_to_center', 'D1: Fold -> Center Hole'],
-      ['D2_buckle_tip_to_center', 'D2: Buckle Tip -> Center'],
-      ['D3_end_to_end_overall', 'D3: End-to-End Cut'],
-      ['D4_pant_waist_over_clothing', 'D4: Pant Waist'],
-    ]);
+    this.#datumSelect = sel<BeltMeasurementDatum>('leather-dfm-datum', 'Datum', 'D1_buckle_fold_to_center');
     this.#datumUnitTag = createEl('span', { className: 'studio-inline-label', text: 'mm', testId: 'leather-dfm-unit' });
     this.#datumValInput = createNumberField({
       testId: 'leather-dfm-datum-val',
@@ -242,23 +214,10 @@ export class LeatherDfmPanel {
       testId: 'leather-dfm-datum-readout',
     });
 
-    this.#threadSelect = sel('leather-dfm-thread', 'Thread', [
-      ['ae-poly-138', '#138 Bonded Poly (Cobra 4)'],
-      ['ae-nylon-207', '#207 Bonded Nylon (Heavy)'],
-      ['ae-nylon-277', '#277 Bonded Nylon (Gun Belt)'],
-      ['ritza-25-0.8', 'Ritza 25 Tiger 0.8mm'],
-      ['fac-632', 'Fil Au Chinois 632 (S-Twist)'],
-    ]);
+    this.#threadSelect = sel('leather-dfm-thread', 'Thread', 'ae-poly-138');
     this.#pitchInput = tinyNum('leather-dfm-pitch', 'Pitch mm', d.stitchPitchMm, '0.05', '2', '10');
-    this.#stitchKindSelect = sel<'hand-saddle' | 'machine-lockstitch'>('leather-dfm-stitch-kind', 'Method', [
-      ['machine-lockstitch', 'Machine Lockstitch'],
-      ['hand-saddle', 'Hand Saddle Stitch'],
-    ]);
-    this.#laceSelect = sel('leather-dfm-lace', 'Lace', [
-      ['none', 'No Edge Lacing'],
-      ['kangaroo-veg-1-8', 'Kangaroo Veg 1/8"'],
-      ['weaver-ss316l-3-16-cantle', '316L Stainless Braid 3/16"'],
-    ]);
+    this.#stitchKindSelect = sel<'hand-saddle' | 'machine-lockstitch'>('leather-dfm-stitch-kind', 'Method', 'machine-lockstitch');
+    this.#laceSelect = sel('leather-dfm-lace', 'Lace', 'none');
     const previewToggle = createLabeledCheckbox(
       '3D Darboux Stitch/Lace Preview',
       'leather-dfm-preview-3d',

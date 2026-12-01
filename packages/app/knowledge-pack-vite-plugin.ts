@@ -57,6 +57,10 @@ _r.shrinkPresets=(d)=>{
     code: `${REG_PREAMBLE}
 export const OWNER_TANNERIES_DATA={};
 export const OWNER_HIDE_LIBRARY_DATA=[];
+export const RAW_LEATHER_SWATCHES_DATA=[];
+export const LEATHER_COLOR_SWATCHES_DATA=[];
+export const RAW_BUCKLE_FINISHES_DATA=[];
+export const BUCKLE_HARDWARE_FINISHES_DATA=[];
 _r.hideLibrary=(d)=>{
   Object.assign(OWNER_TANNERIES_DATA,d.ownerTanneries);
   OWNER_HIDE_LIBRARY_DATA.splice(0,OWNER_HIDE_LIBRARY_DATA.length,...d.ownerHideLibrary.map((h)=>({
@@ -65,6 +69,77 @@ _r.hideLibrary=(d)=>{
     stretchAcrossBackbonePct:h.stretchAcrossBackbonePct??undefined,
     wetMoldingStretchLimitPct:h.wetMoldingStretchLimitPct??undefined,
   })));
+  RAW_LEATHER_SWATCHES_DATA.splice(0,RAW_LEATHER_SWATCHES_DATA.length,...d.rawLeatherSwatches);
+  LEATHER_COLOR_SWATCHES_DATA.splice(0,LEATHER_COLOR_SWATCHES_DATA.length,...d.rawLeatherSwatches.map(([id,name,tannery,physicsProfileId,colorHex,edgeHex,stitchThreadHex,roughness,metalness])=>({id,name,tannery,tannageLabel:tannery,physicsProfileId,colorHex,edgeHex,stitchThreadHex,roughness,metalness})));
+  RAW_BUCKLE_FINISHES_DATA.splice(0,RAW_BUCKLE_FINISHES_DATA.length,...d.rawBuckleFinishes);
+  BUCKLE_HARDWARE_FINISHES_DATA.splice(0,BUCKLE_HARDWARE_FINISHES_DATA.length,...d.rawBuckleFinishes.map(([id,name,colorHex,roughness,metalness])=>({id,name,colorHex,roughness,metalness})));
+};`,
+  },
+  {
+    suffix: '/packages/leather/src/patterns/hardware-catalog-data.ts',
+    sectionKey: 'leatherHardware',
+    code: `${REG_PREAMBLE}
+export const HARDWARE_PRESET_SPECS_DATA={};
+_r.leatherHardware=(d)=>{
+  Object.assign(HARDWARE_PRESET_SPECS_DATA,d);
+};`,
+  },
+  {
+    suffix: '/packages/horology/src/kinematics/external-movement-catalog-data.ts',
+    sectionKey: 'horologyMovements',
+    code: `${REG_PREAMBLE}
+export const EXTERNAL_MOVEMENT_SPECIMENS_DATA=[];
+export const HG3_ENVELOPE_SPECS_DATA={};
+_r.horologyMovements=(d)=>{
+  EXTERNAL_MOVEMENT_SPECIMENS_DATA.splice(0,EXTERNAL_MOVEMENT_SPECIMENS_DATA.length,...d.externalMovementSpecimens);
+  Object.assign(HG3_ENVELOPE_SPECS_DATA,d.hg3EnvelopeSpecs);
+};`,
+  },
+  {
+    suffix: '/packages/horology/src/iso-286-catalog-data.ts',
+    sectionKey: 'iso286Tables',
+    code: `${REG_PREAMBLE}
+export const IT_TABLE_UM_DATA={};
+export const SHAFT_DEV_MAIN_UM_DATA={};
+export const SHAFT_S_SUBSTEPS_UM_DATA=[];
+_r.iso286Tables=(d)=>{
+  Object.assign(IT_TABLE_UM_DATA,d.itTableUm);
+  Object.assign(SHAFT_DEV_MAIN_UM_DATA,d.shaftDevMainUm);
+  SHAFT_S_SUBSTEPS_UM_DATA.splice(0,SHAFT_S_SUBSTEPS_UM_DATA.length,...d.shaftSSubstepsUm);
+};`,
+  },
+  {
+    suffix: '/packages/horology/src/jewels/micro-fasteners-catalog-data.ts',
+    sectionKey: 'microFasteners',
+    code: `${REG_PREAMBLE}
+export const WATCH_SCREW_ROWS_DATA=[];
+export const ISO_MINI_ROWS_DATA=[];
+export const WATCH_SCREW_ENVELOPES_DATA={};
+export const ISO_MINIATURE_SCREW_ENVELOPES_DATA={};
+_r.microFasteners=(d)=>{
+  WATCH_SCREW_ROWS_DATA.splice(0,WATCH_SCREW_ROWS_DATA.length,...d.watchScrewRows);
+  ISO_MINI_ROWS_DATA.splice(0,ISO_MINI_ROWS_DATA.length,...d.isoMiniRows);
+  const f=(rows,c,out)=>{for(const r of rows)out[r[0]]={designation:r[0],majorDiameterMm:r[1],pitchMm:r[2],headDiameterMm:r[3],headHeightMm:r[4],slotWidthMm:r[5],slotDepthMm:r[6],tapDrillMm:r[7],clearanceHoleMm:r[8],counterboreDiameterMm:r[9],sourceTag:'reference-default',citationNote:c};};
+  f(d.watchScrewRows,d.watchScrewCitation,WATCH_SCREW_ENVELOPES_DATA);
+  f(d.isoMiniRows,d.isoMiniCitation,ISO_MINIATURE_SCREW_ENVELOPES_DATA);
+};`,
+  },
+  {
+    suffix: '/packages/kernel/src/sheet-metal/sheet-metal-catalog-data.ts',
+    sectionKey: 'sheetMetalPresets',
+    code: `${REG_PREAMBLE}
+export const SHEET_METAL_MATERIAL_PRESETS_DATA={};
+_r.sheetMetalPresets=(d)=>{
+  Object.assign(SHEET_METAL_MATERIAL_PRESETS_DATA,d);
+};`,
+  },
+  {
+    suffix: '/packages/interchange/src/2d/leather-cam-catalog-data.ts',
+    sectionKey: 'leatherCamLayers',
+    code: `${REG_PREAMBLE}
+export const LEATHER_CAM_LAYER_MAP_DATA={};
+_r.leatherCamLayers=(d)=>{
+  Object.assign(LEATHER_CAM_LAYER_MAP_DATA,d);
 };`,
   },
   {
@@ -149,17 +224,63 @@ const APP_COPY_TARGET_RE =
 const HEADLESS_ERROR_TARGET_RE =
   /\/packages\/(?:kernel|interchange|leather|horology|assembly|cam)\/src\/(?!precision\/|.*-catalog-data\.ts).*\.ts$/;
 
+const HEADLESS_FORMAT_GUARD_RE =
+  /<\/?[a-zA-Z]|xmlns|ISO-10303|ENDSEC|HEADER|G90|G91|G20|G21|M30|M06|SECTION|ENTITIES|AC10|PU;|PD;/;
+
 function isEligibleCopyString(val: string, mode: 'app' | 'headless-errors'): boolean {
-  if (val.length < (mode === 'app' ? 12 : 16)) return false;
+  if (val.length < 12) return false;
   if (!val.includes(' ')) return false;
+  if (!/[A-Za-z]{3,}/.test(val)) return false;
   if (/^(?:https?:|data:|\/|#|\.|\[|[a-z]+\/[a-z])/.test(val)) return false;
   if (val.includes('[data-')) return false;
   // Never replace CSS class lists (lowercase hyphen/space tokens only)
   if (/^[a-z0-9_-]+(?: [a-z0-9_-]+)+$/.test(val)) return false;
+  if (mode === 'headless-errors' && HEADLESS_FORMAT_GUARD_RE.test(val)) return false;
   return true;
 }
 
-function skipJsCommentOrTemplate(code: string, i: number): number {
+function decodeJsStringBody(raw: string): string | null {
+  if (raw.includes('\n') || raw.includes('\r')) return null;
+  let out = '';
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i]!;
+    if (c !== '\\') {
+      out += c;
+      continue;
+    }
+    if (i + 1 >= raw.length) return null;
+    const n = raw[++i]!;
+    if (n === 'n') out += '\n';
+    else if (n === 'r') out += '\r';
+    else if (n === 't') out += '\t';
+    else if (n === '\\' || n === '`' || n === '$' || n === '"' || n === "'") out += n;
+    else if (n === 'x' && i + 2 < raw.length) {
+      const hex = raw.slice(i + 1, i + 3);
+      if (!/^[0-9a-fA-F]{2}$/.test(hex)) return null;
+      out += String.fromCharCode(parseInt(hex, 16));
+      i += 2;
+    } else if (n === 'u' && raw[i + 1] === '{') {
+      const close = raw.indexOf('}', i + 2);
+      if (close === -1) return null;
+      const hex = raw.slice(i + 2, close);
+      if (!/^[0-9a-fA-F]{1,6}$/.test(hex)) return null;
+      const cp = parseInt(hex, 16);
+      if (cp > 0x10ffff) return null;
+      out += String.fromCodePoint(cp);
+      i = close;
+    } else if (n === 'u' && i + 4 < raw.length) {
+      const hex = raw.slice(i + 1, i + 5);
+      if (!/^[0-9a-fA-F]{4}$/.test(hex)) return null;
+      out += String.fromCharCode(parseInt(hex, 16));
+      i += 4;
+    } else {
+      return null;
+    }
+  }
+  return out;
+}
+
+function skipJsComment(code: string, i: number): number {
   const ch = code[i];
   if (ch === '/' && code[i + 1] === '/') {
     const nl = code.indexOf('\n', i + 2);
@@ -169,38 +290,67 @@ function skipJsCommentOrTemplate(code: string, i: number): number {
     const end = code.indexOf('*/', i + 2);
     return end === -1 ? code.length : end + 2;
   }
-  if (ch === '`') {
-    let j = i + 1;
-    let tplDepth = 0;
-    while (j < code.length) {
-      const c = code[j]!;
-      if (c === '\\') {
-        j += 2;
-        continue;
-      }
-      if (c === '$' && code[j + 1] === '{') {
-        tplDepth++;
-        j += 2;
-        continue;
-      }
-      if (c === '{' && tplDepth > 0) {
-        tplDepth++;
-        j++;
-        continue;
-      }
-      if (c === '}' && tplDepth > 0) {
-        tplDepth--;
-        j++;
-        continue;
-      }
-      if (c === '`' && tplDepth === 0) {
-        return j + 1;
-      }
-      j++;
-    }
-    return code.length;
-  }
   return -1;
+}
+
+function scanTemplateLiteralEnd(code: string, start: number): {
+  readonly end: number;
+  readonly quasis: readonly { readonly start: number; readonly end: number }[];
+} {
+  const quasis: { start: number; end: number }[] = [];
+  let j = start + 1;
+  let qStart = j;
+  const len = code.length;
+  while (j < len) {
+    const c = code[j]!;
+    if (c === '\\') {
+      j += 2;
+      continue;
+    }
+    if (c === '$' && code[j + 1] === '{') {
+      quasis.push({ start: qStart, end: j });
+      j += 2;
+      let depth = 1;
+      while (j < len && depth > 0) {
+        const sc = skipJsComment(code, j);
+        if (sc !== -1) {
+          j = sc;
+          continue;
+        }
+        const ec = code[j]!;
+        if (ec === "'" || ec === '"') {
+          j++;
+          while (j < len) {
+            if (code[j] === '\\') {
+              j += 2;
+              continue;
+            }
+            if (code[j] === ec) {
+              j++;
+              break;
+            }
+            j++;
+          }
+          continue;
+        }
+        if (ec === '`') {
+          j = scanTemplateLiteralEnd(code, j).end;
+          continue;
+        }
+        if (ec === '{') depth++;
+        else if (ec === '}') depth--;
+        j++;
+      }
+      qStart = j;
+      continue;
+    }
+    if (c === '`') {
+      quasis.push({ start: qStart, end: j });
+      return { end: j + 1, quasis };
+    }
+    j++;
+  }
+  return { end: len, quasis };
 }
 
 function readPrevWord(code: string, idx: number): string {
@@ -243,12 +393,78 @@ export function rewriteStaticCopyStrings(
   let i = 0;
   const len = code.length;
   while (i < len) {
-    const skipped = skipJsCommentOrTemplate(code, i);
+    const skipped = skipJsComment(code, i);
     if (skipped !== -1) {
       i = skipped;
       continue;
     }
     const ch = code[i]!;
+    if (ch === '`') {
+      const prevCh = prevNonSpaceChar(code, i);
+      const prevWord = readPrevWord(code, i);
+      const isKeyword =
+        prevWord === 'return' ||
+        prevWord === 'throw' ||
+        prevWord === 'case' ||
+        prevWord === 'await' ||
+        prevWord === 'yield' ||
+        prevWord === 'typeof' ||
+        prevWord === 'void' ||
+        prevWord === 'in' ||
+        prevWord === 'of';
+      const isTagged = !isKeyword && /[A-Za-z0-9_$)\]]/.test(prevCh);
+      const { end: tplEnd, quasis } = scanTemplateLiteralEnd(code, i);
+      if (!isTagged && fnDepth > 0 && prevWord !== 'case') {
+        const before = code.slice(Math.max(0, i - 140), i);
+        const isHeadlessCtx =
+          mode === 'app' ||
+          /throw\s+new\s+[A-Za-z0-9_$]*Error\s*\([\s\S]{0,60}$/.test(before) ||
+          /(?:warnings|errors|notes|issues|diagnostics|findings)\.push\s*\(\s*$/.test(before) ||
+          /(?:error|message|advisoryMessage|citationNote|reason|description|summary|label|title|detail|hint|remediation|remedy|note|warning|suggestedFix|callout|provenanceNote|depthingSummary)\s*:\s*$/.test(
+            before,
+          );
+        if (quasis.length === 1) {
+          const q = quasis[0]!;
+          const rawQ = code.slice(q.start, q.end);
+          const decoded = decodeJsStringBody(rawQ);
+          if (
+            decoded !== null &&
+            isEligibleCopyString(decoded, mode) &&
+            (isHeadlessCtx || !HEADLESS_FORMAT_GUARD_RE.test(decoded)) &&
+            (mode === 'app' || !HEADLESS_FORMAT_GUARD_RE.test(decoded))
+          ) {
+            if (collect !== undefined) collect.add(decoded);
+            const idx = copyMap.get(decoded);
+            if (idx !== undefined) {
+              parts.push(code.slice(cursor, i), `__sjT(${String(idx)})`);
+              cursor = tplEnd;
+              count++;
+            }
+          }
+        } else {
+          for (const q of quasis) {
+            const rawQ = code.slice(q.start, q.end);
+            const decoded = decodeJsStringBody(rawQ);
+            if (
+              decoded !== null &&
+              isEligibleCopyString(decoded, mode) &&
+              !HEADLESS_FORMAT_GUARD_RE.test(decoded) &&
+              (isHeadlessCtx || decoded.length >= 12)
+            ) {
+              if (collect !== undefined) collect.add(decoded);
+              const idx = copyMap.get(decoded);
+              if (idx !== undefined) {
+                parts.push(code.slice(cursor, q.start), `\${__sjT(${String(idx)})}`);
+                cursor = q.end;
+                count++;
+              }
+            }
+          }
+        }
+      }
+      i = tplEnd;
+      continue;
+    }
     if (ch === '{') {
       const prevCh = prevNonSpaceChar(code, i);
       const prevWord = readPrevWord(code, i);
@@ -353,24 +569,14 @@ export function rewriteStaticCopyStrings(
             isTarget =
               /throw\s+new\s+[A-Za-z0-9_$]*Error\s*\([\s\S]{0,60}$/.test(before) ||
               /(?:warnings|errors|notes|issues|diagnostics|findings)\.push\s*\(\s*$/.test(before) ||
-              /(?:error|message|advisoryMessage|citationNote|reason|description|summary|label|title|detail|hint|remediation|note)\s*:\s*$/.test(
+              /(?:error|message|advisoryMessage|citationNote|reason|description|summary|label|title|detail|hint|remediation|remedy|note|warning|suggestedFix|callout|provenanceNote|depthingSummary)\s*:\s*$/.test(
                 before,
               ) ||
-              (rawLen >= 26 && !/[<>]|ISO-10303|ENDSEC|HEADER|xmlns|G90|M30/.test(rawLit));
+              (rawLen >= 12 && !HEADLESS_FORMAT_GUARD_RE.test(rawLit));
           }
 
           if (isTarget) {
-            let decoded: string | null = null;
-            try {
-              decoded =
-                quote === '"'
-                  ? (JSON.parse(rawLit) as string)
-                  : (JSON.parse(
-                      `"${rawLit.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, '\\"')}"`,
-                    ) as string);
-            } catch {
-              decoded = null;
-            }
+            const decoded = decodeJsStringBody(rawLit.slice(1, -1));
             if (decoded !== null && isEligibleCopyString(decoded, mode)) {
               if (collect !== undefined) {
                 collect.add(decoded);
@@ -415,12 +621,93 @@ function getCopyTableMap(): Map<string, number> {
   return map;
 }
 
+let cachedShaderChunkKeys: ReadonlySet<string> | null = null;
+
+function getShaderChunkKeys(): ReadonlySet<string> {
+  if (cachedShaderChunkKeys !== null) return cachedShaderChunkKeys;
+  const pack = JSON.parse(readFileSync(SHOP_CATALOGS_JSON_PATH, 'utf8')) as {
+    readonly shaderChunks?: Readonly<Record<string, string>>;
+  };
+  cachedShaderChunkKeys = new Set(
+    pack.shaderChunks !== undefined && typeof pack.shaderChunks === 'object'
+      ? Object.keys(pack.shaderChunks)
+      : [],
+  );
+  return cachedShaderChunkKeys;
+}
+
 /**
- * Vite build-only plugin pair (ADR 022 `W12-R5a`):
+ * Externalize minified Three.js GLSL `ShaderChunk` text strings to `shop-catalogs-v1.json::shaderChunks`
+ * so `0 B` of static GLSL shader text ships in `dist/assets/index-*.js` while preserving 100% identical
+ * WebGL2 shaders and leaving `three-browser-vite-plugin.ts` (`{ trackRenderInfo?: boolean }`) untouched.
+ */
+export function externalizeThreeShaderChunks(code: string): string {
+  const scStart = code.indexOf('const ShaderChunk = {');
+  if (scStart === -1) return code;
+  const scEnd = code.indexOf('};', scStart);
+  if (scEnd === -1) return code;
+  const scBlock = code.slice(scStart, scEnd + 2);
+  // Only externalize the main-thread `threeBrowserVitePlugin`-pruned ShaderChunk table.
+  if (scBlock.includes('alphahash_fragment')) return code;
+  const keys = getShaderChunkKeys();
+  for (const ln of scBlock.split('\n')) {
+    const m = /^\t([a-zA-Z0-9_]+):\s*[a-zA-Z0-9_$]+,?\s*$/.exec(ln);
+    if (m !== null && !keys.has(m[1]!)) {
+      throw new Error(`Missing ShaderChunk "${m[1]!}" in shop-catalogs-v1.json::shaderChunks`);
+    }
+  }
+  const hydratedChunkDecl =
+    `const ShaderChunk = {};\n` +
+    `(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).shaderChunks=(d)=>{Object.assign(ShaderChunk,d);};`;
+  let next = `${code.slice(0, scStart)}${hydratedChunkDecl}${code.slice(scEnd + 2)}`;
+  next = next.replace(
+    /\b(vertexShader|fragmentShader):\s*ShaderChunk\.([a-zA-Z0-9_]+)/g,
+    'get $1(){return ShaderChunk.$2;}',
+  );
+  return next;
+}
+
+export function externalizeCamDialectDescriptors(code: string): string {
+  const m = /(export\s+)?const DIALECT_DESCRIPTORS\s*=/.exec(code);
+  if (!m) return code;
+  const start = m.index;
+  const openParen = code.indexOf('(', start + m[0].length);
+  if (openParen === -1) return code;
+  let depth = 0;
+  let end = -1;
+  for (let i = openParen; i < code.length; i++) {
+    const ch = code[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        end = code[i + 1] === ';' ? i + 2 : i + 1;
+        break;
+      }
+    }
+  }
+  if (end <= start) return code;
+  const prefix = m[1] ?? '';
+  const hydrated =
+    `${prefix}const DIALECT_DESCRIPTORS = {};\n` +
+    `(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).camDialects=(d)=>{Object.assign(DIALECT_DESCRIPTORS,d);};`;
+  return `${code.slice(0, start)}${hydrated}${code.slice(end)}`;
+}
+
+export function externalizeCamPostFactory(code: string): string {
+  return code.replace(
+    /const\s+d\s*=\s*DIALECT_DESCRIPTORS\[dialect\];\s*return\s+Object\.freeze\(\{\s*dialect:\s*d\.dialect,\s*displayName:\s*d\.displayName,\s*defaultExtension:\s*d\.defaultExtension,\s*supportedAxisTiers:\s*d\.supportedAxisTiers,/,
+    `return Object.freeze({\n    dialect,\n    get displayName() { return DIALECT_DESCRIPTORS[dialect].displayName; },\n    get defaultExtension() { return DIALECT_DESCRIPTORS[dialect].defaultExtension; },\n    get supportedAxisTiers() { return DIALECT_DESCRIPTORS[dialect].supportedAxisTiers; },`,
+  );
+}
+
+/**
+ * Vite build-only plugin pair (ADR 022 `W12-R5a` / ADR 025 `W13-R1..R2`):
  *  1. `load` (`enforce: 'pre'`): swaps pure declarative `*-catalog-data.ts` leaves with tiny
  *     runtime hydration stores so `0 B` of static reference catalogs enter `dist/assets/*.js`.
- *  2. `transform` (post-TS): swaps committed static copy literals from `/knowledge/shop-catalogs-v1.json`
- *     (`copyTable`) into compact `globalThis.__sjT(i)` lookups hydrated before UI/worker execution.
+ *  2. `transform` (post-TS): swaps committed static copy literals & template quasis from
+ *     `/knowledge/shop-catalogs-v1.json` (`copyTable`) into compact `globalThis.__sjT(i)` lookups,
+ *     and externalizes minified GLSL `ShaderChunk` strings to `shop-catalogs-v1.json::shaderChunks`.
  */
 export function knowledgePackVitePlugin(): Plugin[] {
   return [
@@ -451,6 +738,18 @@ export function knowledgePackVitePlugin(): Plugin[] {
       apply: 'build',
       transform(code, id) {
         const clean = id.replaceAll('\\', '/').split('?')[0] ?? '';
+        if (clean.endsWith('/three/build/three.module.js')) {
+          const next = externalizeThreeShaderChunks(code);
+          return next === code ? null : { code: next, map: null };
+        }
+        if (clean.endsWith('/packages/cam/src/posts/dialects.ts')) {
+          const next = externalizeCamDialectDescriptors(code);
+          return next === code ? null : { code: next, map: null };
+        }
+        if (clean.endsWith('/packages/cam/src/posts/index.ts')) {
+          const next = externalizeCamPostFactory(code);
+          return next === code ? null : { code: next, map: null };
+        }
         const mode = APP_COPY_TARGET_RE.test(clean)
           ? 'app'
           : HEADLESS_ERROR_TARGET_RE.test(clean)

@@ -20,7 +20,6 @@ import {
   createDrawerHeader,
   createNumberField,
   createPanelSection,
-  createSelectField,
   createStatusBanner,
   createTabStrip,
   formatByteCount,
@@ -186,20 +185,6 @@ export function formatHg2MeshSummary(res: Hg2MeshCyclePayload): string {
   return `${verdict}: ${String(res.steps)}-step Common(fuzzy=0) · ${String(res.interferenceStepCount)} clashes · maxOverlap ${res.maxOverlapVolumeMm3.toExponential(2)} mm³ · a_w=${res.centerDistanceMm.toFixed(4)} mm`;
 }
 
-const SCREW_OPTIONS: readonly { readonly value: MicroScrewDesignation; readonly label: string }[] = [
-  { value: 'S0.3', label: 'S0.3 (Ø0.30)' },
-  { value: 'S0.5', label: 'S0.5 (Ø0.50)' },
-  { value: 'S0.8', label: 'S0.8 (Ø0.80)' },
-  { value: 'S1.0', label: 'S1.0 (Ø1.00)' },
-  { value: 'S1.2', label: 'S1.2 (Ø1.20)' },
-  { value: 'S1.6', label: 'S1.6 (Ø1.60)' },
-  { value: 'S2.0', label: 'S2.0 (Ø2.00)' },
-  { value: 'M0.6', label: 'M0.6 (ISO)' },
-  { value: 'M1.0', label: 'M1.0 (ISO)' },
-  { value: 'M1.4', label: 'M1.4 (ISO)' },
-  { value: 'M2.0', label: 'M2.0 (ISO)' },
-];
-
 export class HorologyPanel {
   readonly element: HTMLElement;
   readonly #errorEl: HTMLDivElement;
@@ -300,24 +285,11 @@ export class HorologyPanel {
     };
 
     // ===== TAB 1: GEARS & BLANKS =====
-    this.#partKindSelect = createSelectField<HorologyPartKind>({
+    this.#partKindSelect = createCatalogSelectField<HorologyPartKind>({
       testId: 'horo-part-kind',
       ariaLabel: 'Horology Part Generator',
-      items: (
-        [
-          ['watch-wheel', 'Watch Wheel (NIHS-20-02)'],
-          ['watch-pinion', 'Watch Pinion (NIHS-20-02)'],
-          ['involute-spur', 'Involute Spur Gear'],
-          ['involute-helical', 'Involute Helical Gear'],
-          ['involute-internal', 'Internal Ring Gear'],
-          ['mainspring-barrel', 'Mainspring Barrel'],
-          ['stepped-arbor', 'Stepped Arbor'],
-          ['mainplate-blank', 'Mainplate Blank'],
-          ['watch-case', 'Watch Case (Ø40mm)'],
-          ['hg3-movement', 'Full 17-Jewel Movement'],
-          ['watch-complete', 'Complete Mechanical Watch'],
-        ] as const
-      ).map(([value, label]) => ({ value, label })),
+      catalogKey: 'horo-part-kind',
+      defaultValue: 'watch-wheel',
       onChange: (kind) => {
         const d = getHorologyPartDefaults(kind);
         this.#moduleMm = d.moduleMm;
@@ -518,20 +490,18 @@ export class HorologyPanel {
       catalogKey: 'horo-iso-fit',
       defaultValue: 'H7/g6',
     });
-    this.#housingZoneSelect = createSelectField<BearingHousingHoleZone>({
+    // Catalog-backed options preserve ISO housing zones ('JS7'/'K7'/'M7') and micro-screw designations ('S0.8'/'M0.6')
+    this.#housingZoneSelect = createCatalogSelectField<BearingHousingHoleZone>({
       testId: 'horo-bearing-zone',
       ariaLabel: 'Bearing Housing Zone',
-      items: [
-        { value: 'JS7', label: 'JS7 Housing' },
-        { value: 'K7', label: 'K7 Housing' },
-        { value: 'M7', label: 'M7 Housing' },
-        { value: 'H7', label: 'H7 Housing' },
-      ],
+      catalogKey: 'horo-bearing-zone',
+      defaultValue: 'JS7',
     });
-    this.#screwSelect = createSelectField<MicroScrewDesignation>({
+    this.#screwSelect = createCatalogSelectField<MicroScrewDesignation>({
       testId: 'horo-screw-designation',
       ariaLabel: 'Micro-Screw Designation',
-      items: SCREW_OPTIONS,
+      catalogKey: 'horo-screw-designation',
+      defaultValue: 'S0.8',
     });
     this.#screwSelect.value = 'S0.8';
 

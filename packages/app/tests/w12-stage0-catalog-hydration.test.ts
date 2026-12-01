@@ -3,6 +3,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  externalizeCamDialectDescriptors,
+  externalizeCamPostFactory,
+  externalizeThreeShaderChunks,
   KNOWLEDGE_HYDRATOR_SYMBOL_KEY,
   resolveKnowledgeStubSource,
   rewriteStaticCopyStrings,
@@ -13,25 +16,68 @@ import {
   DEFAULT_MATERIAL_PRESETS_DATA,
   STARTER_SHOP_TOOL_LIBRARY_DATA,
 } from '../../cam/src/library/tool-library-catalog-data.js';
+import { DIALECT_DESCRIPTORS as DIALECT_DESCRIPTORS_DATA } from '../../cam/src/posts/dialects.js';
 import { SKETCH_GLYPH_TABLE_DATA } from '../../kernel/src/sketch/sketch-glyph-catalog-data.js';
+import { SHEET_METAL_MATERIAL_PRESETS_DATA } from '../../kernel/src/sheet-metal/sheet-metal-catalog-data.js';
 import {
   CASTING_SHRINK_PRESETS_DATA,
   RESIN_PRINTER_CHORD_PRESETS_DATA,
 } from '../../interchange/src/3d/shrink-catalog-data.js';
 import {
+  BUCKLE_HARDWARE_FINISHES_DATA,
+  LEATHER_COLOR_SWATCHES_DATA,
   OWNER_HIDE_LIBRARY_DATA,
   OWNER_TANNERIES_DATA,
+  RAW_BUCKLE_FINISHES_DATA,
+  RAW_LEATHER_SWATCHES_DATA,
 } from '../../leather/src/hide-catalog-data.js';
+import { HARDWARE_PRESET_SPECS_DATA } from '../../leather/src/patterns/hardware-catalog-data.js';
 import { DEFAULT_KERF_PRESETS_DATA } from '../../interchange/src/2d/kerf-catalog-data.js';
+import { LEATHER_CAM_LAYER_MAP_DATA } from '../../interchange/src/2d/leather-cam-catalog-data.js';
 import {
   PERFORATED_INVESTMENT_FLASKS_DATA,
   SETUP_SHEET_TEMPLATE_DATA,
 } from '../../interchange/src/3d/setup-sheet-template-data.js';
+import {
+  EXTERNAL_MOVEMENT_SPECIMENS_DATA,
+  HG3_ENVELOPE_SPECS_DATA,
+} from '../../horology/src/kinematics/external-movement-catalog-data.js';
+import {
+  IT_TABLE_UM_DATA,
+  SHAFT_DEV_MAIN_UM_DATA,
+  SHAFT_S_SUBSTEPS_UM_DATA,
+} from '../../horology/src/iso-286-catalog-data.js';
+import {
+  ISO_MINI_CITATION_DATA,
+  ISO_MINI_ROWS_DATA,
+  ISO_MINIATURE_SCREW_ENVELOPES_DATA,
+  WATCH_SCREW_CITATION_DATA,
+  WATCH_SCREW_ENVELOPES_DATA,
+  WATCH_SCREW_ROWS_DATA,
+} from '../../horology/src/jewels/micro-fasteners-catalog-data.js';
+import {
+  CAM_DIALECT_OPTIONS,
+  CAM_MATERIAL_OPTIONS,
+  CAM_STRATEGY_OPTIONS,
+  CAM_TOOL_OPTIONS,
+  CAM_WCS_OPTIONS,
+} from '../src/ui/cam-panel.js';
+import { hydrateUiIcons, type IconName } from '../src/ui/dom.js';
+import { getUiSelectOptions, hydrateUiSelectOptions } from '../src/ui/panel-helpers.js';
 
 const SHOP_CATALOG_JSON_PATH = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../public/knowledge/shop-catalogs-v1.json',
 );
+
+const REQUIRED_UI_ICONS: readonly IconName[] = [
+  'box', 'cylinder', 'sphere', 'eye', 'eye-off', 'edit', 'trash', 'undo', 'redo', 'export',
+  'plane', 'fit', 'shaded', 'wireframe', 'check', 'close', 'sketch', 'extrude', 'revolve',
+  'fillet', 'chamfer', 'shell', 'boolean', 'datumPlane', 'datumAxis', 'mirror', 'linearPattern',
+  'circularPattern', 'loft', 'sweep', 'inspect', 'part', 'select', 'line', 'rectangle', 'circle',
+  'arc', 'point', 'construction', 'normal-to', 'dimension', 'file-new', 'file-open', 'file-save',
+  'suppress', 'rollback-end',
+];
 
 interface ShopCatalogPack {
   readonly schemaVersion: number;
@@ -48,7 +94,28 @@ interface ShopCatalogPack {
   readonly hideLibrary: {
     readonly ownerTanneries: typeof OWNER_TANNERIES_DATA;
     readonly ownerHideLibrary: typeof OWNER_HIDE_LIBRARY_DATA;
+    readonly rawLeatherSwatches: typeof RAW_LEATHER_SWATCHES_DATA;
+    readonly rawBuckleFinishes: typeof RAW_BUCKLE_FINISHES_DATA;
   };
+  readonly leatherHardware: typeof HARDWARE_PRESET_SPECS_DATA;
+  readonly horologyMovements: {
+    readonly externalMovementSpecimens: typeof EXTERNAL_MOVEMENT_SPECIMENS_DATA;
+    readonly hg3EnvelopeSpecs: typeof HG3_ENVELOPE_SPECS_DATA;
+  };
+  readonly iso286Tables: {
+    readonly itTableUm: typeof IT_TABLE_UM_DATA;
+    readonly shaftDevMainUm: typeof SHAFT_DEV_MAIN_UM_DATA;
+    readonly shaftSSubstepsUm: typeof SHAFT_S_SUBSTEPS_UM_DATA;
+  };
+  readonly microFasteners: {
+    readonly watchScrewCitation: string;
+    readonly isoMiniCitation: string;
+    readonly watchScrewRows: typeof WATCH_SCREW_ROWS_DATA;
+    readonly isoMiniRows: typeof ISO_MINI_ROWS_DATA;
+  };
+  readonly sheetMetalPresets: typeof SHEET_METAL_MATERIAL_PRESETS_DATA;
+  readonly leatherCamLayers: typeof LEATHER_CAM_LAYER_MAP_DATA;
+  readonly camDialects: typeof DIALECT_DESCRIPTORS_DATA;
   readonly kerfLibrary: {
     readonly defaultKerfPresets: typeof DEFAULT_KERF_PRESETS_DATA;
   };
@@ -62,8 +129,14 @@ interface ShopCatalogPack {
     readonly horologyFits: Record<string, unknown>;
     readonly horologyPartPresets: Record<string, unknown>;
     readonly hg2XcafRows: readonly unknown[];
+    readonly defaultAssemblyMates: {
+      readonly gearbox: readonly unknown[];
+      readonly voron: readonly unknown[];
+    };
   };
   readonly uiSelectOptions: Readonly<Record<string, readonly { readonly value: string; readonly label: string }[]>>;
+  readonly uiIcons: Readonly<Record<string, readonly string[]>>;
+  readonly shaderChunks: Readonly<Record<string, string>>;
   readonly copyTable: readonly string[];
 }
 
@@ -132,13 +205,44 @@ function validateShopCatalogPackParity(pack: ShopCatalogPack): void {
       throw new Error(`Missing sketch glyph "${ch}" in shop-catalogs-v1.json`);
     }
   }
+
+  for (const key of Object.keys(HARDWARE_PRESET_SPECS_DATA)) {
+    if (!(key in pack.leatherHardware)) {
+      throw new Error(`Missing leatherHardware preset "${key}" in shop-catalogs-v1.json`);
+    }
+  }
+
+  for (const key of Object.keys(SHEET_METAL_MATERIAL_PRESETS_DATA)) {
+    if (!(key in pack.sheetMetalPresets)) {
+      throw new Error(`Missing sheetMetalPresets "${key}" in shop-catalogs-v1.json`);
+    }
+  }
+
+  for (const key of Object.keys(LEATHER_CAM_LAYER_MAP_DATA)) {
+    if (!(key in pack.leatherCamLayers)) {
+      throw new Error(`Missing leatherCamLayers "${key}" in shop-catalogs-v1.json`);
+    }
+  }
+
+  for (const key of Object.keys(DIALECT_DESCRIPTORS_DATA)) {
+    if (!(key in pack.camDialects)) {
+      throw new Error(`Missing camDialects "${key}" in shop-catalogs-v1.json`);
+    }
+  }
+
+  for (const icon of REQUIRED_UI_ICONS) {
+    const paths = pack.uiIcons[icon];
+    if (!Array.isArray(paths) || paths.length === 0 || paths.some((d) => typeof d !== 'string' || d.length === 0)) {
+      throw new Error(`Missing or malformed uiIcons.${icon} in shop-catalogs-v1.json`);
+    }
+  }
 }
 
-describe('Wave 12 Stage 0 W12-R5a shop-catalogs-v1.json parity & hydration', () => {
+describe('Wave 12/13 Stage 0 shop-catalogs-v1.json parity & hydration', () => {
   const rawJson = readFileSync(SHOP_CATALOG_JSON_PATH, 'utf8');
   const pack = JSON.parse(rawJson) as ShopCatalogPack;
 
-  it('matches all 6 canonical Node *-catalog-data.ts leaves 1:1 with zero missing/NaN entries', () => {
+  it('matches all 13 canonical Node *-catalog-data.ts leaves 1:1 with zero missing/NaN entries', () => {
     validateShopCatalogPackParity(pack);
 
     expect(pack.camTools.defaultCncEnvelope).toEqual(DEFAULT_CNC_ENVELOPE_DATA);
@@ -148,6 +252,8 @@ describe('Wave 12 Stage 0 W12-R5a shop-catalogs-v1.json parity & hydration', () 
     expect(pack.shrinkPresets.resinPrinterChordPresets).toEqual(RESIN_PRINTER_CHORD_PRESETS_DATA);
     expect(pack.shrinkPresets.castingShrinkPresets).toEqual(CASTING_SHRINK_PRESETS_DATA);
     expect(pack.hideLibrary.ownerTanneries).toEqual(OWNER_TANNERIES_DATA);
+    expect(pack.hideLibrary.rawLeatherSwatches).toEqual(RAW_LEATHER_SWATCHES_DATA);
+    expect(pack.hideLibrary.rawBuckleFinishes).toEqual(RAW_BUCKLE_FINISHES_DATA);
     expect(
       pack.hideLibrary.ownerHideLibrary.map((h) => ({
         ...h,
@@ -156,6 +262,19 @@ describe('Wave 12 Stage 0 W12-R5a shop-catalogs-v1.json parity & hydration', () 
         wetMoldingStretchLimitPct: h.wetMoldingStretchLimitPct ?? undefined,
       })),
     ).toEqual(OWNER_HIDE_LIBRARY_DATA);
+    expect(pack.leatherHardware).toEqual(HARDWARE_PRESET_SPECS_DATA);
+    expect(pack.horologyMovements.externalMovementSpecimens).toEqual(EXTERNAL_MOVEMENT_SPECIMENS_DATA);
+    expect(pack.horologyMovements.hg3EnvelopeSpecs).toEqual(HG3_ENVELOPE_SPECS_DATA);
+    expect(pack.iso286Tables.itTableUm).toEqual(IT_TABLE_UM_DATA);
+    expect(pack.iso286Tables.shaftDevMainUm).toEqual(SHAFT_DEV_MAIN_UM_DATA);
+    expect(pack.iso286Tables.shaftSSubstepsUm).toEqual(SHAFT_S_SUBSTEPS_UM_DATA);
+    expect(pack.microFasteners.watchScrewCitation).toBe(WATCH_SCREW_CITATION_DATA);
+    expect(pack.microFasteners.isoMiniCitation).toBe(ISO_MINI_CITATION_DATA);
+    expect(pack.microFasteners.watchScrewRows).toEqual(WATCH_SCREW_ROWS_DATA);
+    expect(pack.microFasteners.isoMiniRows).toEqual(ISO_MINI_ROWS_DATA);
+    expect(pack.sheetMetalPresets).toEqual(SHEET_METAL_MATERIAL_PRESETS_DATA);
+    expect(pack.leatherCamLayers).toEqual(LEATHER_CAM_LAYER_MAP_DATA);
+    expect(pack.camDialects).toEqual(DIALECT_DESCRIPTORS_DATA);
     expect(pack.kerfLibrary.defaultKerfPresets).toEqual(DEFAULT_KERF_PRESETS_DATA);
     expect(pack.setupSheetTemplates.perforatedInvestmentFlasks).toEqual(
       PERFORATED_INVESTMENT_FLASKS_DATA,
@@ -163,9 +282,19 @@ describe('Wave 12 Stage 0 W12-R5a shop-catalogs-v1.json parity & hydration', () 
     expect(pack.setupSheetTemplates.templates).toEqual(SETUP_SHEET_TEMPLATE_DATA);
   });
 
-  it('intercepts all 6 *-catalog-data.ts leaves in knowledgePackVitePlugin and hydrates empty stores identically', () => {
-    expect(SHOP_CATALOG_LEAF_STUBS).toHaveLength(6);
+  it('intercepts all 12 *-catalog-data.ts leaves + dialects.ts in knowledgePackVitePlugin and hydrates empty stores identically', () => {
+    expect(SHOP_CATALOG_LEAF_STUBS).toHaveLength(12);
     expect(resolveKnowledgeStubSource('/repo/packages/cam/src/library/tool-library.ts')).toBeNull();
+    const dialectTransform = externalizeCamDialectDescriptors(
+      'export const DIALECT_DESCRIPTORS = Object.freeze({ "haas-ngc": { displayName: "Haas NGC (Owner Class Default)" } });',
+    );
+    expect(dialectTransform).not.toContain('Haas NGC (Owner Class Default)');
+    expect(dialectTransform).toContain('.camDialects=');
+    const factoryTransform = externalizeCamPostFactory(
+      'const d = DIALECT_DESCRIPTORS[dialect]; return Object.freeze({ dialect: d.dialect, displayName: d.displayName, defaultExtension: d.defaultExtension, supportedAxisTiers: d.supportedAxisTiers, });',
+    );
+    expect(factoryTransform).toContain('get displayName()');
+    expect(factoryTransform).toContain('get supportedAxisTiers()');
 
     const sym = Symbol.for(KNOWLEDGE_HYDRATOR_SYMBOL_KEY);
     const prevReg = (globalThis as Record<symbol, unknown>)[sym];
@@ -179,8 +308,9 @@ describe('Wave 12 Stage 0 W12-R5a shop-catalogs-v1.json parity & hydration', () 
         expect(stub).not.toContain('endmill-flat-3mm');
         expect(stub).not.toContain('Horween Veg-Retan');
         expect(stub).not.toContain('C83600 Leaded Red Brass');
+        expect(stub).not.toContain('OpenMovement Calibre OM10');
+        expect(stub).not.toContain('Haas NGC (Owner Class Default)');
 
-        // Execute the stub module in isolation by converting `export const X = ...` into a returned map
         const exportedNames: string[] = [];
         const runnable = stub!.replace(/export const ([A-Za-z0-9_]+)\s*=/g, (_m, name: string) => {
           exportedNames.push(name);
@@ -212,6 +342,36 @@ describe('Wave 12 Stage 0 W12-R5a shop-catalogs-v1.json parity & hydration', () 
         } else if (entry.sectionKey === 'hideLibrary') {
           expect(exportsObj['OWNER_TANNERIES_DATA']).toEqual(OWNER_TANNERIES_DATA);
           expect(exportsObj['OWNER_HIDE_LIBRARY_DATA']).toEqual(OWNER_HIDE_LIBRARY_DATA);
+          expect(exportsObj['RAW_LEATHER_SWATCHES_DATA']).toEqual(RAW_LEATHER_SWATCHES_DATA);
+          expect(exportsObj['LEATHER_COLOR_SWATCHES_DATA']).toEqual(LEATHER_COLOR_SWATCHES_DATA);
+          expect(exportsObj['RAW_BUCKLE_FINISHES_DATA']).toEqual(RAW_BUCKLE_FINISHES_DATA);
+          expect(exportsObj['BUCKLE_HARDWARE_FINISHES_DATA']).toEqual(BUCKLE_HARDWARE_FINISHES_DATA);
+        } else if (entry.sectionKey === 'leatherHardware') {
+          expect(exportsObj['HARDWARE_PRESET_SPECS_DATA']).toEqual(HARDWARE_PRESET_SPECS_DATA);
+        } else if (entry.sectionKey === 'horologyMovements') {
+          expect(exportsObj['EXTERNAL_MOVEMENT_SPECIMENS_DATA']).toEqual(
+            EXTERNAL_MOVEMENT_SPECIMENS_DATA,
+          );
+          expect(exportsObj['HG3_ENVELOPE_SPECS_DATA']).toEqual(HG3_ENVELOPE_SPECS_DATA);
+        } else if (entry.sectionKey === 'iso286Tables') {
+          expect(exportsObj['IT_TABLE_UM_DATA']).toEqual(IT_TABLE_UM_DATA);
+          expect(exportsObj['SHAFT_DEV_MAIN_UM_DATA']).toEqual(SHAFT_DEV_MAIN_UM_DATA);
+          expect(exportsObj['SHAFT_S_SUBSTEPS_UM_DATA']).toEqual(SHAFT_S_SUBSTEPS_UM_DATA);
+        } else if (entry.sectionKey === 'microFasteners') {
+          expect(exportsObj['WATCH_SCREW_ROWS_DATA']).toEqual(WATCH_SCREW_ROWS_DATA);
+          expect(exportsObj['ISO_MINI_ROWS_DATA']).toEqual(ISO_MINI_ROWS_DATA);
+          expect(exportsObj['WATCH_SCREW_ENVELOPES_DATA']).toEqual(WATCH_SCREW_ENVELOPES_DATA);
+          expect(exportsObj['ISO_MINIATURE_SCREW_ENVELOPES_DATA']).toEqual(
+            ISO_MINIATURE_SCREW_ENVELOPES_DATA,
+          );
+        } else if (entry.sectionKey === 'sheetMetalPresets') {
+          expect(exportsObj['SHEET_METAL_MATERIAL_PRESETS_DATA']).toEqual(
+            SHEET_METAL_MATERIAL_PRESETS_DATA,
+          );
+        } else if (entry.sectionKey === 'leatherCamLayers') {
+          expect(exportsObj['LEATHER_CAM_LAYER_MAP_DATA']).toEqual(LEATHER_CAM_LAYER_MAP_DATA);
+        } else if (entry.sectionKey === 'camDialects') {
+          expect(exportsObj['DIALECT_DESCRIPTORS_DATA']).toEqual(DIALECT_DESCRIPTORS_DATA);
         } else if (entry.sectionKey === 'kerfLibrary') {
           expect(exportsObj['DEFAULT_KERF_PRESETS_DATA']).toEqual(DEFAULT_KERF_PRESETS_DATA);
         } else if (entry.sectionKey === 'setupSheetTemplates') {
@@ -230,7 +390,7 @@ describe('Wave 12 Stage 0 W12-R5a shop-catalogs-v1.json parity & hydration', () 
     }
   });
 
-  it('fails loudly if any catalog ID is missing or contains a NaN/Infinity numeric field (negative trap)', () => {
+  it('fails loudly if any catalog ID, icon, option, or shaderChunk is missing or malformed (negative trap)', () => {
     const missingToolPack: ShopCatalogPack = {
       ...pack,
       camTools: {
@@ -254,11 +414,39 @@ describe('Wave 12 Stage 0 W12-R5a shop-catalogs-v1.json parity & hydration', () 
       },
     };
     expect(() => validateShopCatalogPackParity(nanToolPack)).toThrow(/Non-finite numeric value/);
+
+    const missingIconPack: ShopCatalogPack = {
+      ...pack,
+      uiIcons: Object.fromEntries(Object.entries(pack.uiIcons).filter(([k]) => k !== 'extrude')),
+    };
+    expect(() => validateShopCatalogPackParity(missingIconPack)).toThrow(
+      /Missing or malformed uiIcons\.extrude/,
+    );
+
+    expect(() => hydrateUiIcons(null)).toThrow(/Invalid uiIcons/);
+    expect(() => hydrateUiIcons({})).toThrow(/Empty uiIcons/);
+    expect(() => hydrateUiIcons({ box: [] })).toThrow(/Malformed uiIcons\.box/);
+    expect(() => hydrateUiSelectOptions(null)).toThrow(/Invalid uiSelectOptions/);
+    expect(() => getUiSelectOptions('nonexistent-w13-key')).toThrow(
+      /Missing required uiSelectOptions\.nonexistent-w13-key/,
+    );
+    expect(() =>
+      externalizeThreeShaderChunks('const ShaderChunk = {\n\tunknown_missing_chunk: x,\n};'),
+    ).toThrow(/Missing ShaderChunk "unknown_missing_chunk"/);
   });
 
-  it('validates workerPresets, uiSelectOptions, copyTable, and rewriteStaticCopyStrings safety invariants', () => {
+  it('validates workerPresets, uiSelectOptions, uiIcons, shaderChunks, copyTable, and rewriteStaticCopyStrings safety invariants', () => {
     expect(pack.workerPresets.hg2XcafRows).toHaveLength(10);
-    expect(Object.keys(pack.uiSelectOptions).length).toBeGreaterThanOrEqual(45);
+    expect(pack.workerPresets.defaultAssemblyMates.gearbox).toHaveLength(6);
+    expect(pack.workerPresets.defaultAssemblyMates.voron).toHaveLength(3);
+
+    expect(Object.keys(pack.uiSelectOptions).length).toBeGreaterThanOrEqual(85);
+    expect(pack.uiSelectOptions['cam-tool-select']).toEqual(CAM_TOOL_OPTIONS);
+    expect(pack.uiSelectOptions['cam-material-select']).toEqual(CAM_MATERIAL_OPTIONS);
+    expect(pack.uiSelectOptions['cam-strategy-select']).toEqual(CAM_STRATEGY_OPTIONS);
+    expect(pack.uiSelectOptions['cam-wcs-select']).toEqual(CAM_WCS_OPTIONS);
+    expect(pack.uiSelectOptions['cam-dialect-select']).toEqual(CAM_DIALECT_OPTIONS);
+    expect(pack.uiSelectOptions['ribbon-constraint-defs']).toHaveLength(10);
     for (const [k, items] of Object.entries(pack.uiSelectOptions)) {
       expect(items.length, `uiSelectOptions.${k} must be non-empty`).toBeGreaterThan(0);
       for (const item of items) {
@@ -266,6 +454,16 @@ describe('Wave 12 Stage 0 W12-R5a shop-catalogs-v1.json parity & hydration', () 
         expect(item.label.length).toBeGreaterThan(0);
       }
     }
+
+    expect(Object.keys(pack.uiIcons)).toHaveLength(REQUIRED_UI_ICONS.length);
+    hydrateUiIcons(pack.uiIcons);
+
+    expect(Object.keys(pack.shaderChunks)).toHaveLength(34);
+    for (const [k, glsl] of Object.entries(pack.shaderChunks)) {
+      expect(typeof glsl, `shaderChunks.${k}`).toBe('string');
+      expect(glsl.length, `shaderChunks.${k}`).toBeGreaterThan(0);
+    }
+
     expect(pack.copyTable.length).toBeGreaterThan(1000);
     expect(new Set(pack.copyTable).size).toBe(pack.copyTable.length);
     for (const s of pack.copyTable) {
@@ -273,20 +471,30 @@ describe('Wave 12 Stage 0 W12-R5a shop-catalogs-v1.json parity & hydration', () 
       expect(s.length).toBeGreaterThanOrEqual(12);
     }
 
-    // rewriteStaticCopyStrings must keep module-top-level constants, case labels, and object keys untouched.
+    // rewriteStaticCopyStrings must keep module-top-level constants, case labels, and object keys untouched,
+    // while decoding JS hex escapes (`\xB0`) and rewriting static template literal quasis safely.
     const map = new Map<string, number>([
       ['Top level string must stay inline', 0],
       ['Runtime body string gets replaced', 1],
+      ['Draft angle within (-45°, +45°)', 2],
+      ['Value must be > 0, got ', 3],
+      [' in canonical mm.', 4],
     ]);
     const sample = `
 const TOP = 'Top level string must stay inline';
 function run(x) {
-  switch (x) { case 'Runtime body string gets replaced': return 'Runtime body string gets replaced'; }
+  switch (x) {
+    case 'Runtime body string gets replaced':
+      return 'Runtime body string gets replaced';
+    default:
+      return \`Value must be > 0, got \${x} in canonical mm.\` + "Draft angle within (-45\\xB0, +45\\xB0)";
+  }
 }`;
     const rewritten = rewriteStaticCopyStrings(sample, 'app', map);
-    expect(rewritten.count).toBe(1);
+    expect(rewritten.count).toBe(4);
     expect(rewritten.code).toContain("const TOP = 'Top level string must stay inline';");
     expect(rewritten.code).toContain("case 'Runtime body string gets replaced':");
     expect(rewritten.code).toContain('return __sjT(1);');
+    expect(rewritten.code).toContain('`${__sjT(3)}${x}${__sjT(4)}` + __sjT(2)');
   });
 });

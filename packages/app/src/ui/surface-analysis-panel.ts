@@ -10,11 +10,11 @@ import type { FeatureId } from '@sjcad/kernel';
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createCatalogSelectField,
   createDrawerHeader,
   createLabeledRow,
   createNumberField,
   createPanelSection,
-  createSelectField,
   createStatusBanner,
 } from './panel-helpers.js';
 import type { WorkbenchState } from './state.js';
@@ -98,15 +98,11 @@ export class SurfaceAnalysisPanel {
     this.#errorEl = createStatusBanner('sa-error');
 
     // Section 1: Source & NURBS Preview
-    this.#sourceSelect = createSelectField({
+    this.#sourceSelect = createCatalogSelectField({
       testId: 'sa-source-select',
       ariaLabel: 'Analysis surface source',
-      items: [
-        { value: 'active-body', label: 'Active 3D Solid Body' },
-        { value: 'network', label: 'NURBS Gordon NetworkSrf' },
-        { value: 'lofted', label: 'NURBS Lofted Patch' },
-        { value: 'ruled', label: 'NURBS Ruled Patch' },
-      ],
+      catalogKey: 'sa-source-select',
+      defaultValue: 'active-body',
     });
     this.#previewNurbsBtn = createActionButton('Preview Patch', 'sa-preview-nurbs-btn', () => {
       const val = this.#sourceSelect.value;
@@ -144,27 +140,20 @@ export class SurfaceAnalysisPanel {
       min: '2',
       max: '48',
     });
-    this.#zebraAxisSelect = createSelectField({
+    this.#zebraAxisSelect = createCatalogSelectField({
       className: 'studio-select',
       testId: 'sa-zebra-axis',
       ariaLabel: 'Zebra stripe axis',
-      items: [
-        { value: 'Y', label: 'Y Axis' },
-        { value: 'X', label: 'X Axis' },
-        { value: 'Z', label: 'Z Axis' },
-      ],
+      catalogKey: 'sa-zebra-axis',
+      defaultValue: 'Y',
     });
     this.#zebraOptsRow = createLabeledRow('Stripes', this.#zebraStripesInput, this.#zebraAxisSelect);
 
-    this.#curvatureChannelSelect = createSelectField({
+    this.#curvatureChannelSelect = createCatalogSelectField({
       testId: 'sa-curvature-channel',
       ariaLabel: 'Curvature channel',
-      items: [
-        { value: 'gaussian', label: 'Gaussian Curvature (K)' },
-        { value: 'mean', label: 'Mean Curvature (H)' },
-        { value: 'kMin', label: 'Min Principal (kMin)' },
-        { value: 'kMax', label: 'Max Principal (kMax)' },
-      ],
+      catalogKey: 'sa-curvature-channel',
+      defaultValue: 'gaussian',
     });
     this.#curvatureOptsRow = createLabeledRow('Metric', this.#curvatureChannelSelect);
 
@@ -187,16 +176,12 @@ export class SurfaceAnalysisPanel {
       min: '0',
       max: '44',
     });
-    this.#draftPullSelect = createSelectField({
+    this.#draftPullSelect = createCatalogSelectField({
       className: 'studio-select',
       testId: 'sa-draft-pull',
       ariaLabel: 'Pull direction',
-      items: [
-        { value: '+Z', label: '+Z Pull' },
-        { value: '-Z', label: '-Z Pull' },
-        { value: '+Y', label: '+Y Pull' },
-        { value: '+X', label: '+X Pull' },
-      ],
+      catalogKey: 'sa-draft-pull',
+      defaultValue: '+Z',
     });
     this.#draftOptsRow = createLabeledRow('Min Draft°', this.#draftMinDegInput, this.#draftPullSelect);
 

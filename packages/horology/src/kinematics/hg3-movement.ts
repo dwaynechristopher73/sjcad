@@ -111,20 +111,9 @@ import {
   buildSwissLeverEscapement3D,
   type SwissLeverEscapement3DResult,
 } from './escapements.js';
+import { HG3_ENVELOPE_SPECS_DATA } from './external-movement-catalog-data.js';
 
-export const HG3_ENVELOPE_SPECS = Object.freeze({
-  caliberName: 'SJ-HG3-16.5L',
-  yardstickReference: 'ETA 6497-1 envelope/part-count yardstick (clean-room original SJ Cad design)',
-  mainplateDiameterMm: 36.6,
-  totalHeightMm: 4.5,
-  mainplateThicknessMm: 1.45,
-  bridgeThicknessMm: 0.85,
-  bridgeBaseZMm: 3.65,
-  jewelCount: 17,
-  targetBeatRateVph: 18000,
-  mainspringTurns: 7,
-  powerReserveHours: (7 * 80) / 12, // 46.6667 h
-});
+export const HG3_ENVELOPE_SPECS = HG3_ENVELOPE_SPECS_DATA;
 
 export interface Hg3StageGeometryHandle {
   readonly stageId: string;

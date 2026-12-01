@@ -6,6 +6,7 @@ import type {
 } from '@sjcad/kernel';
 import type { GeometricConstraintKind, SketchToolId } from '../sketch/sketch-session.js';
 import { createEl, createIcon, type IconName } from './dom.js';
+import { getUiSelectOptions } from './panel-helpers.js';
 import {
   RIBBON_TABS,
   displayUnitLabel,
@@ -95,22 +96,20 @@ type CoreSketchToolId = 'select' | 'line' | 'rectangle' | 'circle' | 'arc' | 'po
 
 type CoreConstraintKind = Exclude<GeometricConstraintKind, 'symmetric' | 'collinear' | 'g2'>;
 
-const CONSTRAINT_BUTTON_DEFS: readonly {
+function getConstraintButtonDefs(): readonly {
   readonly kind: CoreConstraintKind;
   readonly glyph: string;
   readonly title: string;
-}[] = [
-  { kind: 'coincident', glyph: '●', title: 'Coincident (2 points)' },
-  { kind: 'horizontal', glyph: 'H', title: 'Horizontal (line or 2 points)' },
-  { kind: 'vertical', glyph: 'V', title: 'Vertical (line or 2 points)' },
-  { kind: 'parallel', glyph: '∥', title: 'Parallel (2 lines)' },
-  { kind: 'perpendicular', glyph: '⊥', title: 'Perpendicular (2 lines)' },
-  { kind: 'tangent', glyph: 'T', title: 'Tangent (line+circle/arc or 2 circles/arcs)' },
-  { kind: 'equal', glyph: '=', title: 'Equal (2 lines or 2 circles/arcs)' },
-  { kind: 'concentric', glyph: '◎', title: 'Concentric (2 circles/arcs)' },
-  { kind: 'midpoint', glyph: 'M', title: 'Midpoint (1 point + 1 line)' },
-  { kind: 'fix', glyph: 'F', title: 'Fix point(s)' },
-];
+}[] {
+  return getUiSelectOptions<CoreConstraintKind>('ribbon-constraint-defs').map(({ value, label }) => {
+    const sep = label.indexOf('|');
+    return {
+      kind: value,
+      glyph: sep === -1 ? label : label.slice(0, sep),
+      title: sep === -1 ? label : label.slice(sep + 1),
+    };
+  });
+}
 
 function autosaveStatusLabel(state: AutosaveState): string {
   switch (state) {
@@ -838,7 +837,7 @@ export class RibbonBar {
 
     const constraintButtonsMap = {} as Record<CoreConstraintKind, HTMLButtonElement>;
     const constraintGrid = createEl('div', { className: 'sketch-constraint-grid' });
-    for (const def of CONSTRAINT_BUTTON_DEFS) {
+    for (const def of getConstraintButtonDefs()) {
       const btn = createEl('button', {
         className: 'sketch-constraint-btn',
         text: def.glyph,
@@ -1253,9 +1252,11 @@ export class RibbonBar {
     this.#sketchConstructionBtn.classList.toggle('active', constructionOn);
     this.#sketchConstructionBtn.dataset['active'] = String(constructionOn);
 
-    for (const def of CONSTRAINT_BUTTON_DEFS) {
-      const btn = this.#sketchConstraintButtons[def.kind];
-      btn.disabled = !editingSketch || !this.#callbacks.canApplySketchConstraint(def.kind);
+    for (const [kind, btn] of Object.entries(this.#sketchConstraintButtons) as [
+      CoreConstraintKind,
+      HTMLButtonElement,
+    ][]) {
+      btn.disabled = !editingSketch || !this.#callbacks.canApplySketchConstraint(kind);
     }
 
     const advOpen = editingSketch && this.#callbacks.isSketchAdvancedPopoverOpen();

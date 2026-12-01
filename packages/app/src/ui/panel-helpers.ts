@@ -455,6 +455,19 @@ export function createPmCheckboxRow(
   return { row, input };
 }
 
+/** Shared PropertyManager `<fieldset class="pm-group">` builder (`W13-R3`). */
+export function createPmGroup(
+  legend: string,
+  ...children: readonly (Node | string | null | undefined)[]
+): HTMLFieldSetElement {
+  return createEl(
+    'fieldset',
+    { className: 'pm-group' },
+    createEl('legend', { className: 'pm-group-title', text: legend }),
+    ...children,
+  );
+}
+
 /** Shared PropertyManager `<fieldset class="pm-section">` builder. */
 export function createPmFieldSet(
   legend: string,

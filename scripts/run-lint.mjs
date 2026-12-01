@@ -9,7 +9,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Exact 3 disjoint workspace ESLint groups (preserving all 12 `typeAwareBlock` configs
+ * Exact 4 disjoint workspace ESLint groups (preserving all 12 `typeAwareBlock` configs
  * and `--max-warnings=0` enforcement across the entire repository).
  */
 export const LINT_GROUPS = Object.freeze([
@@ -18,10 +18,12 @@ export const LINT_GROUPS = Object.freeze([
     args: Object.freeze(['packages/kernel', 'scripts', 'eslint.config.mjs', '--max-warnings=0']),
   }),
   Object.freeze({
-    id: 'domain-packages',
+    id: 'domain-interchange-leather',
+    args: Object.freeze(['packages/interchange', 'packages/leather', '--max-warnings=0']),
+  }),
+  Object.freeze({
+    id: 'domain-horology-asm-cam',
     args: Object.freeze([
-      'packages/interchange',
-      'packages/leather',
       'packages/horology',
       'packages/assembly',
       'packages/cam',
@@ -82,7 +84,7 @@ function runGroup(group, eslintBin, extraArgs) {
 }
 
 /**
- * Run all 3 disjoint ESLint groups in parallel.
+ * Run all 4 disjoint ESLint groups in parallel.
  *
  * @param {readonly string[]} [extraArgs]
  */
