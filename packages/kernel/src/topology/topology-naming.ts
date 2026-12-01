@@ -103,7 +103,8 @@ export interface BRepEvolution {
 export type TopologyErrorCode =
   | 'MISSING_TOPOLOGY_REF'
   | 'FAULTY_EDGES'
-  | 'INVALID_SOLID_OPERATION';
+  | 'INVALID_SOLID_OPERATION'
+  | 'ANISOTROPIC_BREP_UNSUPPORTED';
 
 export interface TopologyOperationErrorOptions {
   readonly faultyEdgeIndices?: readonly number[] | undefined;

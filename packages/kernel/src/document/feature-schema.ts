@@ -104,7 +104,8 @@ export type FeatureKind =
   | 'rib'
   | 'splitBody'
   | 'scaleBody'
-  | 'moveCopyBody';
+  | 'moveCopyBody'
+  | 'mold_compensation';
 
 /** Boolean combination mode for sketch-driven solid features. */
 export type BooleanOperationKind = 'new' | 'join' | 'cut' | 'intersect';
@@ -468,6 +469,36 @@ export interface MoveCopyBodyFeatureParams {
   readonly copy: boolean;
 }
 
+export type MoldCompensationRole = 'mold-cavity' | 'positive-pattern' | 'direct-part';
+export type MoldCompensationScaleMode = 'auto-material' | 'custom-isotropic' | 'custom-anisotropic';
+
+export const MOLD_COMPENSATION_SCALE_MIN = 0.5;
+export const MOLD_COMPENSATION_SCALE_MAX = 2.0;
+
+/** Mode B parametric Mold Compensation feature parameters (`OR-16`, `ADR 025` §4). */
+export interface MoldCompensationFeatureParams {
+  readonly targetFeatureId: FeatureId;
+  readonly materialId: string;
+  readonly role: MoldCompensationRole;
+  readonly stageIds?: readonly string[] | undefined;
+  readonly enabled: boolean;
+  readonly scaleMode: MoldCompensationScaleMode;
+  /** Resolved positive scale factors [sx, sy, sz] in [0.50, 2.00] persisted for deterministic offline kernel eval. */
+  readonly resolvedScale: readonly [number, number, number];
+  readonly customScale?: readonly [number, number, number] | undefined;
+  readonly anchor: 'origin' | 'centroid';
+  readonly keepNominalBody: boolean;
+}
+
+/** Active Mode B mold compensation lineage propagated onto downstream EvaluatedFeatures (Double-Compensation Guard). */
+export interface ActiveMoldCompensationMeta {
+  readonly featureId: FeatureId;
+  readonly featureName: string;
+  readonly materialId: string;
+  readonly role: MoldCompensationRole;
+  readonly scale: readonly [number, number, number];
+}
+
 /** Normalized box parameters with explicit finite origin. */
 export interface NormalizedBoxParams {
   readonly width: number;
@@ -679,6 +710,14 @@ export type FeatureNode =
       readonly params: MoveCopyBodyFeatureParams;
       readonly visible: boolean;
       readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'mold_compensation';
+      readonly params: MoldCompensationFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed?: boolean | undefined;
     };
 
 /** Input payload for adding a new parametric feature. */
@@ -843,6 +882,13 @@ export type FeatureInput =
       readonly params: MoveCopyBodyFeatureParams;
       readonly visible?: boolean | undefined;
       readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'mold_compensation';
+      readonly name?: string | undefined;
+      readonly params: MoldCompensationFeatureParams;
+      readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     };
 
 /** Patch payload for updating an existing parametric feature. */
@@ -961,6 +1007,11 @@ export type FeatureUpdatePatch =
       readonly kind: 'moveCopyBody';
       readonly name?: string | undefined;
       readonly params: MoveCopyBodyFeatureParams;
+    }
+  | {
+      readonly kind: 'mold_compensation';
+      readonly name?: string | undefined;
+      readonly params: MoldCompensationFeatureParams;
     };
 
 /** Per-kind monotonic naming counters stored inside DocumentState for deterministic undo/redo. */
@@ -988,6 +1039,7 @@ export interface KindSequenceCounters {
   readonly splitBody?: number | undefined;
   readonly scaleBody?: number | undefined;
   readonly moveCopyBody?: number | undefined;
+  readonly mold_compensation?: number | undefined;
 }
 
 /** Immutable serializable document state for the parametric feature tree. */
@@ -1085,7 +1137,7 @@ export type DocumentCommand =
     };
 
 /** Evaluated B-Rep / sketch metrics and optional tessellation for a single feature node. */
-export type EvaluatedFeature =
+export type EvaluatedFeature = (
   | {
       readonly id: FeatureId;
       readonly name: string;
@@ -1439,7 +1491,26 @@ export type EvaluatedFeature =
       readonly mesh: TessellatedMesh | null;
       readonly vertexCount: number;
       readonly triangleCount: number;
-    };
+    }
+  | {
+      readonly id: FeatureId;
+      readonly name: string;
+      readonly kind: 'mold_compensation';
+      readonly params: MoldCompensationFeatureParams;
+      readonly visible: boolean;
+      readonly suppressed: boolean;
+      readonly suppressedByDependency: boolean;
+      readonly rolledBack: boolean;
+      readonly volume: number;
+      readonly boundingBox: BoundingBox | null;
+      readonly mesh: TessellatedMesh | null;
+      readonly vertexCount: number;
+      readonly triangleCount: number;
+    }
+) & {
+  /** Active unsuppressed Mode B mold compensation lineage (Double-Compensation Guard). */
+  readonly activeMoldCompensation?: ActiveMoldCompensationMeta | undefined;
+};
 
 /** Evaluated B-Rep and tessellation snapshot returned to callers and Workers. */
 export interface DocumentEvaluation {
@@ -2770,6 +2841,84 @@ export function normalizeScaleBodyParams(params: ScaleBodyFeatureParams): ScaleB
   };
 }
 
+function validateMoldScaleTuple(
+  label: string,
+  scale: readonly [number, number, number],
+): readonly [number, number, number] {
+  const [sx, sy, sz] = scale;
+  if (
+    !Number.isFinite(sx) ||
+    !Number.isFinite(sy) ||
+    !Number.isFinite(sz) ||
+    sx < MOLD_COMPENSATION_SCALE_MIN ||
+    sx > MOLD_COMPENSATION_SCALE_MAX ||
+    sy < MOLD_COMPENSATION_SCALE_MIN ||
+    sy > MOLD_COMPENSATION_SCALE_MAX ||
+    sz < MOLD_COMPENSATION_SCALE_MIN ||
+    sz > MOLD_COMPENSATION_SCALE_MAX
+  ) {
+    throw new RangeError(
+      `${label} must have finite [sx, sy, sz] components in [${String(MOLD_COMPENSATION_SCALE_MIN)}, ${String(MOLD_COMPENSATION_SCALE_MAX)}], received [${String(sx)}, ${String(sy)}, ${String(sz)}]`,
+    );
+  }
+  return [sx, sy, sz];
+}
+
+export function normalizeMoldCompensationParams(
+  params: MoldCompensationFeatureParams,
+): MoldCompensationFeatureParams {
+  if (params.targetFeatureId.trim().length === 0) {
+    throw new RangeError('MoldCompensation requires a non-empty targetFeatureId');
+  }
+  if (params.materialId.trim().length === 0) {
+    throw new RangeError('MoldCompensation requires a non-empty materialId');
+  }
+  if (
+    params.role !== 'mold-cavity' &&
+    params.role !== 'positive-pattern' &&
+    params.role !== 'direct-part'
+  ) {
+    throw new RangeError(`MoldCompensation role "${String(params.role)}" is invalid`);
+  }
+  if (
+    params.scaleMode !== 'auto-material' &&
+    params.scaleMode !== 'custom-isotropic' &&
+    params.scaleMode !== 'custom-anisotropic'
+  ) {
+    throw new RangeError(`MoldCompensation scaleMode "${String(params.scaleMode)}" is invalid`);
+  }
+  if (params.anchor !== 'origin' && params.anchor !== 'centroid') {
+    throw new RangeError(`MoldCompensation anchor "${String(params.anchor)}" is invalid`);
+  }
+  const resolvedScale = validateMoldScaleTuple('MoldCompensation.resolvedScale', params.resolvedScale);
+  const customScale =
+    params.customScale !== undefined
+      ? validateMoldScaleTuple('MoldCompensation.customScale', params.customScale)
+      : undefined;
+  let stageIds: readonly string[] | undefined;
+  if (params.stageIds !== undefined) {
+    stageIds = params.stageIds.map((stageId) => {
+      const trimmed = stageId.trim();
+      if (trimmed.length === 0) {
+        throw new RangeError('MoldCompensation stageIds entries must be non-empty strings');
+      }
+      return trimmed;
+    });
+  }
+  return {
+    targetFeatureId: params.targetFeatureId,
+    materialId: params.materialId.trim(),
+    role: params.role,
+    ...(stageIds !== undefined ? { stageIds } : {}),
+    enabled: Boolean(params.enabled),
+    scaleMode: params.scaleMode,
+    resolvedScale,
+    ...(customScale !== undefined ? { customScale } : {}),
+    anchor: params.anchor,
+    keepNominalBody: Boolean(params.keepNominalBody),
+  };
+}
+
 function cloneMoveCopyTransform(transform: MoveCopyTransformSpec): MoveCopyTransformSpec {
   switch (transform.kind) {
     case 'translation':
@@ -3078,6 +3227,15 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         visible: node.visible,
         suppressed,
       };
+    case 'mold_compensation':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'mold_compensation',
+        params: normalizeMoldCompensationParams(node.params),
+        visible: node.visible,
+        suppressed,
+      };
   }
 }
 
@@ -3128,6 +3286,9 @@ export function cloneDocumentState(state: DocumentState): DocumentState {
         : {}),
       ...(state.nextKindSequence.moveCopyBody !== undefined
         ? { moveCopyBody: state.nextKindSequence.moveCopyBody }
+        : {}),
+      ...(state.nextKindSequence.mold_compensation !== undefined
+        ? { mold_compensation: state.nextKindSequence.mold_compensation }
         : {}),
     },
     ...(parameters !== undefined ? { parameters } : {}),
@@ -3184,6 +3345,8 @@ export function defaultFeatureName(kind: FeatureKind, index: number): string {
       return `Scale Body ${String(index)}`;
     case 'moveCopyBody':
       return `Move/Copy Body ${String(index)}`;
+    case 'mold_compensation':
+      return `Mold Compensation ${String(index)}`;
   }
 }
 
@@ -3236,6 +3399,8 @@ export function getFeatureSignature(node: FeatureNode): string {
       return `scaleBody:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'moveCopyBody':
       return `moveCopyBody:${JSON.stringify(node.params)}${suppressedSuffix}`;
+    case 'mold_compensation':
+      return `mold_compensation:${JSON.stringify(node.params)}${suppressedSuffix}`;
   }
 }
 

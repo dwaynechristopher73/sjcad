@@ -1,4 +1,9 @@
 import type { Vec2 } from '@sjcad/kernel';
+import {
+  isIdentityCompensationScale,
+  resolveMaterialCompensationConfig,
+  type MaterialCompensationConfig,
+} from '../3d/material-compensation.js';
 import { createClipper2PolygonKernel } from './clipper2-polygon-kernel.js';
 import {
   LAYER_CUT_PRIORITY,
@@ -12,6 +17,7 @@ import {
   getCurveApproxToleranceMm,
   getDefaultExportDigits,
   normalizeContourWinding,
+  scaleExport2DDocument,
   sortContoursInnerBeforeOuter,
   type Contour2D,
   type Export2DDocument,
@@ -79,6 +85,8 @@ export interface SvgExportOptions {
   /** Maximum chord error in mm when lowering B-splines (defaults from precisionProfile). */
   readonly curveToleranceMm?: number | undefined;
   readonly kerf?: KerfCompensationOptions | undefined;
+  /** Optional Mode A OR-16 material compensation applied in 2D [sx, sy] prior to kerf offset. */
+  readonly compensation?: MaterialCompensationConfig | undefined;
   /** Emit inner holes before enclosing outer contours (default: true). */
   readonly orderInnerBeforeOuter?: boolean | undefined;
   /** Include non-output construction layer (default: true -> LightBurn T1 #F36926). */
@@ -320,6 +328,22 @@ export function exportToSvg(
 
   const diagnostics: ExportDiagnostic[] = [];
   let workingDoc = inputDoc;
+  const compensation =
+    options?.compensation !== undefined
+      ? resolveMaterialCompensationConfig(options.compensation)
+      : undefined;
+  if (
+    compensation !== undefined &&
+    compensation.enabled &&
+    !isIdentityCompensationScale(compensation.scale)
+  ) {
+    workingDoc = scaleExport2DDocument(
+      workingDoc,
+      compensation.scale[0],
+      compensation.scale[1],
+      compensation.anchor,
+    );
+  }
   if (options?.kerf !== undefined && options.kerf.kerfWidthMm > 0) {
     const kerfApplied = applyKerfCompensation(workingDoc, options.kerf, polygonKernel);
     workingDoc = kerfApplied.doc;
@@ -348,9 +372,15 @@ export function exportToSvg(
   const hStr = formatFixedNumber(heightMm, digits);
   const swStr = formatFixedNumber(strokeWidthMm, Math.min(digits, 4));
 
+  const compAttr =
+    compensation !== undefined
+      ? ` data-sjcad-compensation="${escapeXmlAttr(
+          `${compensation.materialId}:${compensation.scale[0].toFixed(6)},${compensation.scale[1].toFixed(6)}:${compensation.provenance}${compensation.doubleCompensationBlocked ? ':blocked' : ''}`,
+        )}"`
+      : '';
   const lines: string[] = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
-    `<svg xmlns="http://www.w3.org/2000/svg" width="${wStr}mm" height="${hStr}mm" viewBox="0 0 ${wStr} ${hStr}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${wStr}mm" height="${hStr}mm" viewBox="0 0 ${wStr} ${hStr}"${compAttr}>`,
   ];
 
   let contourCount = 0;
@@ -436,5 +466,6 @@ export function exportToSvg(
       totalPathLengthMm,
       boundingBoxMm: bounds,
     },
+    ...(compensation !== undefined ? { compensation } : {}),
   };
 }

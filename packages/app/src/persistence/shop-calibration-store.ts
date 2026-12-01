@@ -62,6 +62,26 @@ export interface SheetMetalAlloyKFactorEntry {
   readonly sourceTag: CalibrationSourceTag;
 }
 
+export type MaterialCompensationCalibrationBehavior = 'shrinkage' | 'expansion' | 'stable';
+
+export interface MaterialCompensationCalibrationEntry {
+  /** Measured end-to-end scale factor(s): scalar sTotal OR anisotropic [sx, sy, sz], each in [0.50, 2.00]. */
+  readonly scale: number | readonly [number, number, number];
+  readonly lCadMm?: number | undefined;
+  readonly lMeasuredMm?: number | undefined;
+  readonly behavior: MaterialCompensationCalibrationBehavior;
+  readonly measuredDate?: string | undefined;
+  readonly sourceTag: CalibrationSourceTag;
+}
+
+export interface ResolvedMaterialCalibrationOverride {
+  readonly scale: readonly [number, number, number];
+  readonly behavior: MaterialCompensationCalibrationBehavior;
+  readonly sourceTag: CalibrationSourceTag;
+  readonly lCadMm?: number | undefined;
+  readonly lMeasuredMm?: number | undefined;
+}
+
 export interface ShopCalibrationProfileV1 {
   readonly schemaVersion: '1.0.0';
   readonly updatedAtIso: string;
@@ -124,6 +144,13 @@ export interface ShopCalibrationProfileV1 {
         readonly normativelyVerified: boolean;
         readonly jewelPressFitInterferenceMm?: number | undefined;
         readonly customWatchGearTableJson?: string | undefined;
+      }
+    | undefined;
+
+  /** Wave 13 OR-16 — Bidirectional Material Compensation Overrides (scalar or [sx, sy, sz] in [0.50, 2.00]). */
+  readonly materials?:
+    | {
+        readonly compensationOverrides: Readonly<Record<string, MaterialCompensationCalibrationEntry>>;
       }
     | undefined;
 }
@@ -481,6 +508,52 @@ export function validateShopCalibrationProfile(input: unknown): ShopCalibrationV
     }
   }
 
+  // Wave 13 OR-16 — Material compensation overrides
+  const materials = input['materials'];
+  if (materials !== undefined) {
+    if (!isPlainObject(materials)) {
+      errors.push('materials must be an object.');
+    } else {
+      const overrides = materials['compensationOverrides'];
+      if (!isPlainObject(overrides)) {
+        errors.push('materials.compensationOverrides must be an object map.');
+      } else {
+        for (const [matId, rec] of Object.entries(overrides)) {
+          const p = `materials.compensationOverrides.${matId}`;
+          if (!isPlainObject(rec)) {
+            errors.push(`${p} must be an object.`);
+            continue;
+          }
+          const rawScale = rec['scale'];
+          if (typeof rawScale === 'number') {
+            if (!isFiniteNumber(rawScale) || rawScale < 0.5 || rawScale > 2.0) {
+              errors.push(`${p}.scale must be in [0.5, 2.0].`);
+            }
+          } else if (Array.isArray(rawScale) && rawScale.length === 3) {
+            for (let axis = 0; axis < 3; axis += 1) {
+              const v = rawScale[axis];
+              if (!isFiniteNumber(v) || v < 0.5 || v > 2.0) {
+                errors.push(`${p}.scale[${String(axis)}] must be in [0.5, 2.0].`);
+              }
+            }
+          } else {
+            errors.push(`${p}.scale must be a number or 3-element [sx, sy, sz] tuple in [0.5, 2.0].`);
+          }
+          checkOptionalPositive(rec['lCadMm'], `${p}.lCadMm`, errors);
+          checkOptionalPositive(rec['lMeasuredMm'], `${p}.lMeasuredMm`, errors);
+          const behavior = rec['behavior'];
+          if (behavior !== 'shrinkage' && behavior !== 'expansion' && behavior !== 'stable') {
+            errors.push(`${p}.behavior must be 'shrinkage', 'expansion', or 'stable'.`);
+          }
+          checkOptionalString(rec['measuredDate'], `${p}.measuredDate`, errors);
+          if (!isSourceTag(rec['sourceTag'])) {
+            errors.push(`${p}.sourceTag must be 'reference-default' or 'owner-calibrated'.`);
+          }
+        }
+      }
+    }
+  }
+
   if (errors.length > 0) {
     return { ok: false, errors };
   }
@@ -547,6 +620,57 @@ export function getOwnerCalibratedAlloyKFactor(
   return Number.isFinite(entry.kFactor) && entry.kFactor > 0.05 && entry.kFactor <= 0.95
     ? entry.kFactor
     : null;
+}
+
+/**
+ * Resolve a shop calibration compensation override for `materialId`, checking
+ * `materials.compensationOverrides` first and falling back cleanly to legacy
+ * `casting.alloyScaleFactors` for `OR-03` alloys (`R16` §4.6).
+ */
+export function resolveMaterialCalibrationOverride(
+  profile: ShopCalibrationProfileV1 | null | undefined,
+  materialId: string,
+): ResolvedMaterialCalibrationOverride | null {
+  const override = profile?.materials?.compensationOverrides[materialId];
+  if (override !== undefined) {
+    const scale: readonly [number, number, number] =
+      typeof override.scale === 'number'
+        ? [override.scale, override.scale, override.scale]
+        : [override.scale[0], override.scale[1], override.scale[2]];
+    if (scale.every((v) => Number.isFinite(v) && v >= 0.5 && v <= 2.0)) {
+      return {
+        scale,
+        behavior: override.behavior,
+        sourceTag: override.sourceTag,
+        ...(override.lCadMm !== undefined ? { lCadMm: override.lCadMm } : {}),
+        ...(override.lMeasuredMm !== undefined ? { lMeasuredMm: override.lMeasuredMm } : {}),
+      };
+    }
+  }
+
+  const legacy = profile?.casting?.alloyScaleFactors[materialId];
+  if (
+    legacy !== undefined &&
+    Number.isFinite(legacy.sTotal) &&
+    legacy.sTotal >= 0.5 &&
+    legacy.sTotal <= 2.0
+  ) {
+    const behavior: MaterialCompensationCalibrationBehavior =
+      legacy.sTotal > 1 + 1e-12
+        ? 'shrinkage'
+        : legacy.sTotal < 1 - 1e-12
+          ? 'expansion'
+          : 'stable';
+    return {
+      scale: [legacy.sTotal, legacy.sTotal, legacy.sTotal],
+      behavior,
+      sourceTag: legacy.sourceTag,
+      ...(legacy.lCadMm !== undefined ? { lCadMm: legacy.lCadMm } : {}),
+      ...(legacy.lMetalMm !== undefined ? { lMeasuredMm: legacy.lMetalMm } : {}),
+    };
+  }
+
+  return null;
 }
 
 function safeReadShadow(): string | null {

@@ -15,6 +15,7 @@ import {
   normalizeLinearPatternParams,
   normalizeLoftParams,
   normalizeMirrorParams,
+  normalizeMoldCompensationParams,
   normalizeMoveCopyBodyParams,
   normalizeRevolveParams,
   normalizeRibParams,
@@ -40,6 +41,7 @@ import {
   type LinearPatternFeatureParams,
   type LoftFeatureParams,
   type MirrorFeatureParams,
+  type MoldCompensationFeatureParams,
   type MoveCopyBodyFeatureParams,
   type RevolveFeatureParams,
   type RibFeatureParams,
@@ -138,6 +140,7 @@ const OPTIONAL_KIND_SEQUENCE_KEYS = [
   'splitBody',
   'scaleBody',
   'moveCopyBody',
+  'mold_compensation',
 ] as const;
 
 const ALL_FEATURE_KINDS: readonly FeatureKind[] = [
@@ -890,6 +893,55 @@ function assertFeatureParamsRuntimeShape(kind: FeatureKind, params: Record<strin
       return;
     }
 
+    case 'mold_compensation': {
+      if (typeof params['targetFeatureId'] !== 'string') {
+        throw new RangeError(`MoldCompensation "${id}" requires string targetFeatureId`);
+      }
+      if (typeof params['materialId'] !== 'string') {
+        throw new RangeError(`MoldCompensation "${id}" requires string materialId`);
+      }
+      if (
+        params['role'] !== 'mold-cavity' &&
+        params['role'] !== 'positive-pattern' &&
+        params['role'] !== 'direct-part'
+      ) {
+        throw new RangeError(`MoldCompensation "${id}" has invalid role "${String(params['role'])}"`);
+      }
+      if (params['stageIds'] !== undefined) {
+        if (
+          !Array.isArray(params['stageIds']) ||
+          params['stageIds'].some((s: unknown) => typeof s !== 'string')
+        ) {
+          throw new RangeError(`MoldCompensation "${id}" stageIds must be a string array`);
+        }
+      }
+      if (typeof params['enabled'] !== 'boolean') {
+        throw new RangeError(`MoldCompensation "${id}" requires boolean enabled`);
+      }
+      if (
+        params['scaleMode'] !== 'auto-material' &&
+        params['scaleMode'] !== 'custom-isotropic' &&
+        params['scaleMode'] !== 'custom-anisotropic'
+      ) {
+        throw new RangeError(
+          `MoldCompensation "${id}" has invalid scaleMode "${String(params['scaleMode'])}"`,
+        );
+      }
+      assertVec3Array(params['resolvedScale'], `MoldCompensation "${id}" resolvedScale`);
+      if (params['customScale'] !== undefined) {
+        assertVec3Array(params['customScale'], `MoldCompensation "${id}" customScale`);
+      }
+      if (params['anchor'] !== 'origin' && params['anchor'] !== 'centroid') {
+        throw new RangeError(
+          `MoldCompensation "${id}" has invalid anchor "${String(params['anchor'])}"`,
+        );
+      }
+      if (typeof params['keepNominalBody'] !== 'boolean') {
+        throw new RangeError(`MoldCompensation "${id}" requires boolean keepNominalBody`);
+      }
+      return;
+    }
+
     case 'moveCopyBody': {
       if (typeof params['targetFeatureId'] !== 'string') {
         throw new RangeError(`MoveCopyBody "${id}" requires string targetFeatureId`);
@@ -1219,6 +1271,17 @@ function validateAndNormalizeFeatureNode(
           name: rawName,
           kind: 'moveCopyBody',
           params: normalizeMoveCopyBodyParams(rawParams as unknown as MoveCopyBodyFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'mold_compensation':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'mold_compensation',
+          params: normalizeMoldCompensationParams(
+            rawParams as unknown as MoldCompensationFeatureParams,
+          ),
           visible: rawVisible,
           suppressed,
         };

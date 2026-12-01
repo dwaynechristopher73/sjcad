@@ -125,6 +125,8 @@ function featureNodeToInput(node: FeatureNode): FeatureInput {
       return { ...base, kind: 'scaleBody', params: node.params };
     case 'moveCopyBody':
       return { ...base, kind: 'moveCopyBody', params: node.params };
+    case 'mold_compensation':
+      return { ...base, kind: 'mold_compensation', params: node.params };
   }
 }
 

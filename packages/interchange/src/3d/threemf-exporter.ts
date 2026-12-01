@@ -6,7 +6,11 @@ import {
   type MeshWatertightnessReport,
 } from './mesh-watertight.js';
 import {
-  resolveShrinkScale,
+  resolveExportScaleBridge,
+  type MaterialCompensationConfig,
+  type ResolvedMaterialCompensation,
+} from './material-compensation.js';
+import {
   type ResolvedShrinkScale,
   type ShrinkScaleConfig,
 } from './shrink-presets.js';
@@ -28,6 +32,8 @@ export interface ThreeMfExportOptions {
   readonly title?: string | undefined;
   /** Optional casting shrink preset or custom per-axis DLP calibration scale. */
   readonly shrink?: ShrinkScaleConfig | undefined;
+  /** Optional bidirectional OR-16 material compensation config (Mode A, supports anisotropic [sx, sy, sz]). */
+  readonly compensation?: MaterialCompensationConfig | undefined;
   /** If true (default), reject non-watertight meshes with a typed error. */
   readonly requireWatertight?: boolean | undefined;
   /** Optional vertex weld tolerance (mm). */
@@ -44,6 +50,7 @@ export interface ThreeMfExportResult {
   readonly boundsMinMm: Vec3;
   readonly boundsMaxMm: Vec3;
   readonly shrink: ResolvedShrinkScale;
+  readonly compensation?: ResolvedMaterialCompensation | undefined;
   readonly watertightnessReports: readonly MeshWatertightnessReport[];
 }
 
@@ -113,7 +120,10 @@ export function exportThreeMf(
     throw new ThreeMfExportError('INVALID_MESH', '3MF export requires at least one mesh object');
   }
 
-  const shrink = resolveShrinkScale(options?.shrink);
+  const { shrink, compensation } = resolveExportScaleBridge(
+    options?.shrink,
+    options?.compensation,
+  );
   const requireWatertight = options?.requireWatertight ?? true;
   const title = options?.title ?? objects[0]!.name;
 
@@ -203,6 +213,21 @@ export function exportThreeMf(
   }
 
   const [sx, sy, sz] = shrink.scale;
+  const compMetaLines =
+    compensation !== undefined
+      ? [
+          `  <metadata name="sjcad:compensation">${escapeXml(
+            JSON.stringify({
+              materialId: compensation.materialId,
+              behavior: compensation.behavior,
+              role: compensation.role,
+              scale: compensation.scale,
+              provenance: compensation.provenance,
+              doubleCompensationBlocked: compensation.doubleCompensationBlocked,
+            }),
+          )}</metadata>`,
+        ]
+      : [];
   const modelXml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">',
@@ -211,6 +236,7 @@ export function exportThreeMf(
     `  <metadata name="SJCad.ShrinkPreset">${escapeXml(shrink.presetId)}</metadata>`,
     `  <metadata name="SJCad.ShrinkSource">${escapeXml(shrink.source)}</metadata>`,
     `  <metadata name="SJCad.ShrinkScale">${formatCoord(sx)},${formatCoord(sy)},${formatCoord(sz)}</metadata>`,
+    ...compMetaLines,
     '  <resources>',
     ...objectXmlBlocks,
     '  </resources>',
@@ -236,6 +262,7 @@ export function exportThreeMf(
     boundsMinMm: [minX, minY, minZ],
     boundsMaxMm: [maxX, maxY, maxZ],
     shrink,
+    ...(compensation !== undefined ? { compensation } : {}),
     watertightnessReports,
   };
 }

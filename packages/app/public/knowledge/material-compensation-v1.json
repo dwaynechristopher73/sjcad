@@ -1,0 +1,965 @@
+{
+  "schemaVersion": 1,
+  "presets": [
+    {
+      "id": "C83600",
+      "displayName": "C83600 Red Brass",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.015360378101614836,
+        -0.015360378101614836,
+        -0.015360378101614836
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "Red brass casting shrink.",
+      "referenceCitation": "REFERENCE-SPECS.md §6"
+    },
+    {
+      "id": "C85700",
+      "displayName": "C85700 Yellow Brass",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.015360378101614836,
+        -0.015360378101614836,
+        -0.015360378101614836
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "Yellow brass casting shrink.",
+      "referenceCitation": "REFERENCE-SPECS.md §6"
+    },
+    {
+      "id": "C95400",
+      "displayName": "C95400 Aluminum Bronze",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.015360378101614836,
+        -0.015360378101614836,
+        -0.015360378101614836
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "Al bronze casting shrink.",
+      "referenceCitation": "REFERENCE-SPECS.md §6"
+    },
+    {
+      "id": "C65500",
+      "displayName": "C65500 Silicon Bronze",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.015360378101614836,
+        -0.015360378101614836,
+        -0.015360378101614836
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "Si bronze casting shrink.",
+      "referenceCitation": "REFERENCE-SPECS.md §6"
+    },
+    {
+      "id": "316L",
+      "displayName": "Stainless Steel 316L",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.021047479197259022,
+        -0.021047479197259022,
+        -0.021047479197259022
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "316L investment shrink.",
+      "referenceCitation": "REFERENCE-SPECS.md §6"
+    },
+    {
+      "id": "17-4PH",
+      "displayName": "Stainless Steel 17-4PH",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.021047479197259022,
+        -0.021047479197259022,
+        -0.021047479197259022
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "17-4PH investment shrink.",
+      "referenceCitation": "REFERENCE-SPECS.md §6"
+    },
+    {
+      "id": "sterling-925",
+      "displayName": "Sterling Silver 925",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.029126213592232997,
+        -0.029126213592232997,
+        -0.029126213592232997
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "Ag925 investment shrink.",
+      "referenceCitation": "REFERENCE-SPECS.md §6"
+    },
+    {
+      "id": "pewter-britannia",
+      "displayName": "Pewter / Britannia Metal",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.00447984071677443,
+        -0.00447984071677443,
+        -0.00447984071677443
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "Tin-alloy casting shrink.",
+      "referenceCitation": "REFERENCE-SPECS.md §6"
+    },
+    {
+      "id": "zinc-zamak",
+      "displayName": "Zinc / Zamak (2,3,5)",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.011369253583786487,
+        -0.011369253583786487,
+        -0.011369253583786487
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "Zamak die/spin shrink.",
+      "referenceCitation": "REFERENCE-SPECS.md §6"
+    },
+    {
+      "id": "gold-14k",
+      "displayName": "14K Gold",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.017,
+        -0.017,
+        -0.017
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "14K Au lost-wax shrink.",
+      "referenceCitation": "Jewelry casting ref"
+    },
+    {
+      "id": "gold-18k",
+      "displayName": "18K Gold",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.019,
+        -0.019,
+        -0.019
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "18K Au lost-wax shrink.",
+      "referenceCitation": "Jewelry casting ref"
+    },
+    {
+      "id": "aluminum-a356",
+      "displayName": "Aluminum A356-T6",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.013,
+        -0.013,
+        -0.013
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "A356 casting shrink.",
+      "referenceCitation": "AFS Handbook"
+    },
+    {
+      "id": "gray-cast-iron",
+      "displayName": "Gray Cast Iron",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.01,
+        -0.01,
+        -0.01
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "Gray iron shrink.",
+      "referenceCitation": "AFS Handbook"
+    },
+    {
+      "id": "ductile-cast-iron",
+      "displayName": "Ductile Cast Iron",
+      "family": "casting-metal",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.011,
+        -0.011,
+        -0.011
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "Ductile iron shrink.",
+      "referenceCitation": "AFS Handbook"
+    },
+    {
+      "id": "bismuth-pure",
+      "displayName": "Pure Bismuth (Bi)",
+      "family": "expanding-alloy",
+      "behavior": "expansion",
+      "linearChangeFraction": [
+        0.011,
+        0.011,
+        0.011
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Expands +1.10%; scale DOWN.",
+      "referenceCitation": "ASM Metals Handbook"
+    },
+    {
+      "id": "cerrotru-bi58-sn42",
+      "displayName": "Cerrotru (Bi58-Sn42)",
+      "family": "expanding-alloy",
+      "behavior": "expansion",
+      "linearChangeFraction": [
+        0.0008,
+        0.0008,
+        0.0008
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Slight +0.08% expansion.",
+      "referenceCitation": "Cerro datasheet"
+    },
+    {
+      "id": "cerrobend-bi-pb-sn-cd",
+      "displayName": "Cerrobend Low-Melt",
+      "family": "expanding-alloy",
+      "behavior": "expansion",
+      "linearChangeFraction": [
+        0.004,
+        0.004,
+        0.004
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Expands +0.40%; scale DOWN.",
+      "referenceCitation": "Cerro datasheet"
+    },
+    {
+      "id": "type-metal-pb-sb-sn",
+      "displayName": "Type Metal (Pb-Sb-Sn)",
+      "family": "expanding-alloy",
+      "behavior": "expansion",
+      "linearChangeFraction": [
+        0.002,
+        0.002,
+        0.002
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Expands +0.20%; scale DOWN.",
+      "referenceCitation": "Foundry metallurgy"
+    },
+    {
+      "id": "plaster-of-paris",
+      "displayName": "Plaster of Paris",
+      "family": "plaster-gypsum",
+      "behavior": "expansion",
+      "linearChangeFraction": [
+        0.002,
+        0.002,
+        0.002
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Setting expansion +0.20%.",
+      "referenceCitation": "USG Gypsum"
+    },
+    {
+      "id": "hydrocal-fgr95",
+      "displayName": "Hydrocal FGR-95 Plaster",
+      "family": "plaster-gypsum",
+      "behavior": "expansion",
+      "linearChangeFraction": [
+        0.0015,
+        0.0015,
+        0.0015
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Setting expansion +0.15%.",
+      "referenceCitation": "USG Hydrocal"
+    },
+    {
+      "id": "dental-die-stone",
+      "displayName": "Type IV Dental Die Stone",
+      "family": "plaster-gypsum",
+      "behavior": "expansion",
+      "linearChangeFraction": [
+        0.001,
+        0.001,
+        0.001
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Setting expansion +0.10%.",
+      "referenceCitation": "ISO 6873"
+    },
+    {
+      "id": "jewelry-gypsum-investment",
+      "displayName": "Jewelry Gypsum Investment",
+      "family": "plaster-gypsum",
+      "behavior": "expansion",
+      "linearChangeFraction": [
+        0.011,
+        0.011,
+        0.011
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Thermal+set expansion +1.10%.",
+      "referenceCitation": "Kerr/R&R ref"
+    },
+    {
+      "id": "platinum-cure-silicone",
+      "displayName": "Platinum-Cure Silicone",
+      "family": "mold-rubber-silicone",
+      "behavior": "stable",
+      "linearChangeFraction": [
+        0,
+        0,
+        0
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "nominal",
+      "notes": "Negligible shrink (1:1).",
+      "referenceCitation": "Smooth-On"
+    },
+    {
+      "id": "tin-cure-silicone",
+      "displayName": "Tin-Cure Silicone",
+      "family": "mold-rubber-silicone",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.005,
+        -0.005,
+        -0.005
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Condensation shrink -0.50%.",
+      "referenceCitation": "Smooth-On"
+    },
+    {
+      "id": "polyurethane-mold-rubber",
+      "displayName": "Polyurethane Mold Rubber",
+      "family": "mold-rubber-silicone",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.002,
+        -0.002,
+        -0.002
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Cure shrink -0.20%.",
+      "referenceCitation": "Smooth-On"
+    },
+    {
+      "id": "liquid-latex",
+      "displayName": "Liquid Latex Rubber",
+      "family": "mold-rubber-silicone",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.04,
+        -0.04,
+        -0.04
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Drying shrink -4.00%.",
+      "referenceCitation": "Industrial latex ref"
+    },
+    {
+      "id": "epoxy-casting-resin",
+      "displayName": "Epoxy Casting Resin",
+      "family": "casting-resin-wax",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.001,
+        -0.001,
+        -0.001
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Low-exotherm shrink -0.10%.",
+      "referenceCitation": "Epoxy datasheet"
+    },
+    {
+      "id": "polyurethane-casting-resin",
+      "displayName": "Polyurethane Casting Resin",
+      "family": "casting-resin-wax",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.0035,
+        -0.0035,
+        -0.0035
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Fast-cast shrink -0.35%.",
+      "referenceCitation": "Smooth-Cast"
+    },
+    {
+      "id": "polyester-casting-resin",
+      "displayName": "Polyester Casting Resin",
+      "family": "casting-resin-wax",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.02,
+        -0.02,
+        -0.02
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Exothermic shrink -2.00%.",
+      "referenceCitation": "Polyester ref"
+    },
+    {
+      "id": "injection-lost-wax",
+      "displayName": "Lost-Wax Pattern Wax",
+      "family": "casting-resin-wax",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.011,
+        -0.011,
+        -0.011
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Injected wax shrink -1.10%.",
+      "referenceCitation": "Ferris/Freeman"
+    },
+    {
+      "id": "inj-abs",
+      "displayName": "Injection ABS",
+      "family": "injection-thermoplastic",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.005,
+        -0.005,
+        -0.005
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Amorphous ABS -0.50%.",
+      "referenceCitation": "Plastics Mold Handbook"
+    },
+    {
+      "id": "inj-pla",
+      "displayName": "Injection PLA",
+      "family": "injection-thermoplastic",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.003,
+        -0.003,
+        -0.003
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Injection PLA -0.30%.",
+      "referenceCitation": "Plastics Mold Handbook"
+    },
+    {
+      "id": "inj-pc",
+      "displayName": "Injection Polycarbonate",
+      "family": "injection-thermoplastic",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.006,
+        -0.006,
+        -0.006
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Amorphous PC -0.60%.",
+      "referenceCitation": "Plastics Mold Handbook"
+    },
+    {
+      "id": "inj-pmma",
+      "displayName": "Injection Acrylic (PMMA)",
+      "family": "injection-thermoplastic",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.005,
+        -0.005,
+        -0.005
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Optical PMMA -0.50%.",
+      "referenceCitation": "Plastics Mold Handbook"
+    },
+    {
+      "id": "inj-pom-delrin",
+      "displayName": "Injection POM (Delrin)",
+      "family": "injection-thermoplastic",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.02,
+        -0.02,
+        -0.02
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Semi-crystalline POM -2.00%.",
+      "referenceCitation": "Plastics Mold Handbook"
+    },
+    {
+      "id": "inj-pa66-nylon",
+      "displayName": "Injection PA66 Nylon",
+      "family": "injection-thermoplastic",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.015,
+        -0.015,
+        -0.015
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Unfilled PA66 -1.50%.",
+      "referenceCitation": "Plastics Mold Handbook"
+    },
+    {
+      "id": "inj-pp",
+      "displayName": "Injection Polypropylene",
+      "family": "injection-thermoplastic",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.018,
+        -0.018,
+        -0.018
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Semi-crystalline PP -1.80%.",
+      "referenceCitation": "Plastics Mold Handbook"
+    },
+    {
+      "id": "inj-hdpe",
+      "displayName": "Injection HDPE",
+      "family": "injection-thermoplastic",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.025,
+        -0.025,
+        -0.025
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Crystalline HDPE -2.50%.",
+      "referenceCitation": "Plastics Mold Handbook"
+    },
+    {
+      "id": "inj-tpu",
+      "displayName": "Injection TPU",
+      "family": "injection-thermoplastic",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.01,
+        -0.01,
+        -0.01
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Elastomer TPU -1.00%.",
+      "referenceCitation": "Plastics Mold Handbook"
+    },
+    {
+      "id": "inj-pa66-gf30",
+      "displayName": "Injection PA66-GF30 (Anisotropic)",
+      "family": "injection-thermoplastic",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.004,
+        -0.01,
+        -0.01
+      ],
+      "anisotropic": true,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Flow X -0.40%, transverse Y/Z -1.00%; Mode A mesh/2D.",
+      "referenceCitation": "Zytel 70G30"
+    },
+    {
+      "id": "dlp-castable-resin",
+      "displayName": "DLP Castable Resin",
+      "family": "3dp-material",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.005,
+        -0.005,
+        -0.005
+      ],
+      "anisotropic": false,
+      "recommendedRole": "positive-pattern",
+      "provenance": "reference-default",
+      "notes": "UV cure shrink -0.50%.",
+      "referenceCitation": "3DP metrology ref"
+    },
+    {
+      "id": "dlp-standard-tough-resin",
+      "displayName": "DLP Standard/Tough Resin",
+      "family": "3dp-material",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.004,
+        -0.004,
+        -0.004
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "reference-default",
+      "notes": "UV cure shrink -0.40%.",
+      "referenceCitation": "3DP metrology ref"
+    },
+    {
+      "id": "fdm-pla",
+      "displayName": "FDM PLA",
+      "family": "3dp-material",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.002,
+        -0.002,
+        -0.002
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "reference-default",
+      "notes": "Thermal shrink -0.20%.",
+      "referenceCitation": "3DP metrology ref"
+    },
+    {
+      "id": "fdm-petg",
+      "displayName": "FDM PETG",
+      "family": "3dp-material",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.003,
+        -0.003,
+        -0.003
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "reference-default",
+      "notes": "Thermal shrink -0.30%.",
+      "referenceCitation": "3DP metrology ref"
+    },
+    {
+      "id": "fdm-abs-asa",
+      "displayName": "FDM ABS / ASA",
+      "family": "3dp-material",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.007,
+        -0.007,
+        -0.007
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "reference-default",
+      "notes": "Thermal shrink -0.70%.",
+      "referenceCitation": "3DP metrology ref"
+    },
+    {
+      "id": "fdm-nylon",
+      "displayName": "FDM PA / Nylon",
+      "family": "3dp-material",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.012,
+        -0.012,
+        -0.012
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "reference-default",
+      "notes": "Thermal shrink -1.20%.",
+      "referenceCitation": "3DP metrology ref"
+    },
+    {
+      "id": "sls-pa12",
+      "displayName": "SLS / MJF PA12",
+      "family": "3dp-material",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.022,
+        -0.022,
+        -0.022
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "reference-default",
+      "notes": "Powder-bed shrink -2.20%.",
+      "referenceCitation": "EOS/HP PA12"
+    },
+    {
+      "id": "ceramic-earthenware",
+      "displayName": "Earthenware Clay",
+      "family": "ceramic-clay",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.06,
+        -0.06,
+        -0.06
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Drying+firing -6.00%.",
+      "referenceCitation": "Ceramic firing table"
+    },
+    {
+      "id": "ceramic-stoneware",
+      "displayName": "Stoneware Clay",
+      "family": "ceramic-clay",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.11,
+        -0.11,
+        -0.11
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Firing shrink -11.00%.",
+      "referenceCitation": "Ceramic firing table"
+    },
+    {
+      "id": "ceramic-porcelain",
+      "displayName": "Porcelain Clay",
+      "family": "ceramic-clay",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.135,
+        -0.135,
+        -0.135
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Vitrification -13.50%.",
+      "referenceCitation": "Ceramic firing table"
+    },
+    {
+      "id": "silver-metal-clay",
+      "displayName": "Fine Silver Metal Clay",
+      "family": "ceramic-clay",
+      "behavior": "shrinkage",
+      "linearChangeFraction": [
+        -0.1,
+        -0.1,
+        -0.1
+      ],
+      "anisotropic": false,
+      "recommendedRole": "mold-cavity",
+      "provenance": "reference-default",
+      "notes": "Sintering shrink -10.00%.",
+      "referenceCitation": "PMC3"
+    },
+    {
+      "id": "none",
+      "displayName": "Unscaled Nominal (1:1)",
+      "family": "stable-stock",
+      "behavior": "stable",
+      "linearChangeFraction": [
+        0,
+        0,
+        0
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "nominal",
+      "notes": "Nominal 1:1 CAD.",
+      "referenceCitation": "REFERENCE-SPECS.md §6"
+    },
+    {
+      "id": "billet-6061-t6",
+      "displayName": "Billet Aluminum 6061-T6",
+      "family": "stable-stock",
+      "behavior": "stable",
+      "linearChangeFraction": [
+        0,
+        0,
+        0
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "nominal",
+      "notes": "Subtractive billet 1:1.",
+      "referenceCitation": "Nominal 1:1 stock"
+    },
+    {
+      "id": "billet-316l-ss",
+      "displayName": "Billet Stainless 316L",
+      "family": "stable-stock",
+      "behavior": "stable",
+      "linearChangeFraction": [
+        0,
+        0,
+        0
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "nominal",
+      "notes": "Subtractive billet 1:1.",
+      "referenceCitation": "Nominal 1:1 stock"
+    },
+    {
+      "id": "billet-c36000-brass",
+      "displayName": "Billet C36000 Brass",
+      "family": "stable-stock",
+      "behavior": "stable",
+      "linearChangeFraction": [
+        0,
+        0,
+        0
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "nominal",
+      "notes": "Wrought brass 1:1.",
+      "referenceCitation": "Nominal 1:1 stock"
+    },
+    {
+      "id": "billet-4140-steel",
+      "displayName": "Billet 4140 Alloy Steel",
+      "family": "stable-stock",
+      "behavior": "stable",
+      "linearChangeFraction": [
+        0,
+        0,
+        0
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "nominal",
+      "notes": "Machined steel 1:1.",
+      "referenceCitation": "Nominal 1:1 stock"
+    },
+    {
+      "id": "billet-cuni18zn20",
+      "displayName": "German Silver (CuNi18Zn20)",
+      "family": "stable-stock",
+      "behavior": "stable",
+      "linearChangeFraction": [
+        0,
+        0,
+        0
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "nominal",
+      "notes": "Horology plate 1:1.",
+      "referenceCitation": "Nominal 1:1 stock"
+    },
+    {
+      "id": "sheet-metal-bulk",
+      "displayName": "Sheet Metal Stock",
+      "family": "stable-stock",
+      "behavior": "stable",
+      "linearChangeFraction": [
+        0,
+        0,
+        0
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "nominal",
+      "notes": "Bulk 1:1; bends use K-factor.",
+      "referenceCitation": "Nominal 1:1 stock"
+    },
+    {
+      "id": "cast-acrylic-sheet",
+      "displayName": "Cast Acrylic Laser Sheet",
+      "family": "stable-stock",
+      "behavior": "stable",
+      "linearChangeFraction": [
+        0,
+        0,
+        0
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "nominal",
+      "notes": "Bulk 1:1; laser uses kerf.",
+      "referenceCitation": "Nominal 1:1 stock"
+    },
+    {
+      "id": "leather-hide-bulk",
+      "displayName": "Leather Hide (Flat/Wet-Mold)",
+      "family": "stable-stock",
+      "behavior": "stable",
+      "linearChangeFraction": [
+        0,
+        0,
+        0
+      ],
+      "anisotropic": false,
+      "recommendedRole": "direct-part",
+      "provenance": "nominal",
+      "notes": "Bulk 1:1; stretch uses OR-13.",
+      "referenceCitation": "OR-13/OR-17"
+    }
+  ]
+}
