@@ -40,6 +40,10 @@ import type {
   ClickerDieBatchResultPayload,
   ConfigurationCsvExportPayload,
   ConfigurationCsvImportRequestParams,
+  EvaluateMaterialCompensationRequestParams,
+  EvaluateMaterialCompensationResultPayload,
+  GenerateCalibrationCouponRequestParams,
+  GenerateCalibrationCouponResultPayload,
   HlrPackageExportFormat,
   HlrPackageExportPayload,
   HlrPreviewPayload,
@@ -81,6 +85,8 @@ import type {
   Tier1Export3DResultPayload,
   UnrollSquishRequestParams,
   UnrollSquishResultPayload,
+  VerifyMachineArtifactRequestParams,
+  VerifyMachineArtifactResultPayload,
   WorkerEvaluatedParameterRow,
   WorkerEvaluationExtras,
   WorkerMigrationErrorDetails,
@@ -117,6 +123,10 @@ export type {
   ClickerDieBatchResultPayload,
   ConfigurationCsvExportPayload,
   ConfigurationCsvImportRequestParams,
+  EvaluateMaterialCompensationRequestParams,
+  EvaluateMaterialCompensationResultPayload,
+  GenerateCalibrationCouponRequestParams,
+  GenerateCalibrationCouponResultPayload,
   HlrPackageExportFormat,
   HlrPackageExportPayload,
   HlrPreviewPayload,
@@ -158,6 +168,8 @@ export type {
   Tier1Export3DResultPayload,
   UnrollSquishRequestParams,
   UnrollSquishResultPayload,
+  VerifyMachineArtifactRequestParams,
+  VerifyMachineArtifactResultPayload,
   WorkerEvaluatedParameterRow,
   WorkerEvaluationExtras,
   WorkerMigrationErrorDetails,
@@ -697,6 +709,39 @@ export class CadWorkerClient {
       throw new Error('Worker did not return leather CAM export payload.');
     }
     return exported.leatherCamResult;
+  }
+
+  async verifyMachineArtifact(
+    params: VerifyMachineArtifactRequestParams,
+  ): Promise<VerifyMachineArtifactResultPayload> {
+    return (
+      await this.#expect(
+        { id: this.#nextId++, type: 'VERIFY_MACHINE_ARTIFACT', params },
+        'MACHINE_ARTIFACT_VERIFIED',
+      )
+    ).result;
+  }
+
+  async generateCalibrationCoupon(
+    params: GenerateCalibrationCouponRequestParams,
+  ): Promise<GenerateCalibrationCouponResultPayload> {
+    return (
+      await this.#expect(
+        { id: this.#nextId++, type: 'GENERATE_CALIBRATION_COUPON', params },
+        'CALIBRATION_COUPON_GENERATED',
+      )
+    ).result;
+  }
+
+  async evaluateMaterialCompensation(
+    params: EvaluateMaterialCompensationRequestParams,
+  ): Promise<EvaluateMaterialCompensationResultPayload> {
+    return (
+      await this.#expect(
+        { id: this.#nextId++, type: 'EVALUATE_MATERIAL_COMPENSATION', params },
+        'MATERIAL_COMPENSATION_EVALUATED',
+      )
+    ).result;
   }
 
   /**

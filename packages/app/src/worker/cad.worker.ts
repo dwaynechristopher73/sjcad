@@ -32,6 +32,7 @@ import {
   SHEET_METAL_MATERIAL_PRESETS,
   TimelineReorderError,
   TopologyOperationError,
+  type ActiveMoldCompensationMeta,
   type AffineMatrix3x4,
   type BoundingBox,
   type BRepKernel,
@@ -128,6 +129,8 @@ import {
 } from '@sjcad/leather';
 import {
   auditDxf,
+  buildOfflineVerificationCertificate,
+  buildPrintableReferenceOverlaySvg,
   computeDocumentBounds,
   createManufacturingSetupSheet,
   DEFAULT_CLICKER_PRESSES,
@@ -135,6 +138,7 @@ import {
   DEFAULT_KERF_PRESETS,
   DEFAULT_LASER_BED_MM,
   encodeUtf8,
+  evaluateMaterialCompensation,
   exportAssemblyToXcafStep,
   exportClickerDie,
   exportConfigurationsBatch,
@@ -146,15 +150,30 @@ import {
   exportToHpgl,
   exportToSvg,
   findForbiddenCncCodeTokens,
+  generateCalibrationCoupon,
   generateMultiViewHlrDrawing,
+  hydrateMaterialCompensationCatalog,
+  hydrateVirtualMachineCatalog,
+  isIdentityCompensationScale,
+  listMaterialCompensationPresets,
+  listVirtualMachinePresets,
+  mergeCalibrationIntoPreset,
   parseHpgl,
   polygonToContour2D,
   renderSetupSheetMarkdown,
+  requireVirtualMachinePreset,
   RESIN_PRINTER_CHORD_PRESETS,
+  resolveMaterialCompensationConfig,
   serializeSetupSheetJson,
   sheetMetalFlatPatternToExport2D,
   tonnageFactorTonsPerInchToLbfPerMm,
   validateClickerDieBatch,
+  verifyClickerDieArtifact,
+  verifyKnifePlotterArtifact,
+  verifyLaser2DArtifact,
+  verifyManualDroArtifact,
+  verifyMesh3dpArtifact,
+  verifyTajimaDstArtifact,
   type AssemblyXcafNode,
   type ClickerPressSpec,
   type Contour2D,
@@ -162,8 +181,14 @@ import {
   type Export2DDocument,
   type Layer2D,
   type LeatherCamPlyDescriptor,
+  type MaterialCompensationCatalogV1,
+  type MaterialCompensationConfig,
+  type OfflineAccuracyReportV1,
+  type OfflineCompensationSummary,
+  type ResolvedMaterialCompensation,
   type SetupSheetMachineMode,
   type ShrinkScaleConfig,
+  type VirtualMachineCatalogV1,
 } from '@sjcad/interchange';
 import {
   analyze3DToleranceStack,
@@ -211,11 +236,13 @@ import {
   postProcessCamProgram,
   STARTER_SHOP_TOOL_LIBRARY,
   TriDexelSimulator,
+  verifyCncOfflineArtifact,
   type CamFixtureKeepOutBox,
   type CamOperationResult,
   type CamProgram,
   type CamSetupSpec,
   type CamToolDefinition,
+  type PostDialectId,
 } from '@sjcad/cam';
 import {
   createHorologyViewportTessellationResolver,
@@ -252,6 +279,10 @@ import type {
   ClickerDieBatchResultPayload,
   ConfigurationCsvExportPayload,
   ConfigurationCsvImportRequestParams,
+  EvaluateMaterialCompensationRequestParams,
+  EvaluateMaterialCompensationResultPayload,
+  GenerateCalibrationCouponRequestParams,
+  GenerateCalibrationCouponResultPayload,
   HlrPackageExportFormat,
   HlrPackageExportPayload,
   HlrPreviewPayload,
@@ -293,6 +324,8 @@ import type {
   UnrollSquishRequestParams,
   UnrollSquishResultPayload,
   UnrollSurfacePreset,
+  VerifyMachineArtifactRequestParams,
+  VerifyMachineArtifactResultPayload,
   WorkerEvaluatedParameterRow,
   WorkerRequest,
   WorkerResponse,
@@ -1620,11 +1653,26 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
     return kerfWidthMm > 0 ? { kerf: { kerfWidthMm, joinMode: 'round' as const } } : {};
   };
 
+  const activeMoldComp =
+    session !== null ? getActiveMoldCompForExport(session.evaluate()) : undefined;
+  const compOpt =
+    params.compensation !== undefined
+      ? {
+          compensation: {
+            ...params.compensation,
+            ...(activeMoldComp !== undefined && params.compensation.alreadyCompensatedInTree === undefined
+              ? { alreadyCompensatedInTree: activeMoldComp }
+              : {}),
+          },
+        }
+      : {};
+
   switch (params.format) {
     case 'svg': {
       const svgRes = exportToSvg(doc, {
         palette: params.svgPalette ?? 'lightburn-default',
         ...resolveKerfOpt(),
+        ...compOpt,
       });
       return {
         format: 'svg',
@@ -1640,7 +1688,7 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
 
     case 'dxf': {
       const version = params.dxfVersion ?? 'AC1015';
-      const dxfRes = exportToDxf(doc, { version, ...resolveKerfOpt() });
+      const dxfRes = exportToDxf(doc, { version, ...resolveKerfOpt(), ...compOpt });
       return {
         format: 'dxf',
         filename: `${baseName}-${version.toLowerCase()}.dxf`,
@@ -3259,12 +3307,23 @@ function handleExportHlrOrSetupPackage(
     const depthMm = Math.max(1, bbox.max[1] - bbox.min[1]);
     const heightMm = Math.max(1, bbox.max[2] - bbox.min[2]);
     const datumOriginMm: Vec3 = [bbox.min[0], bbox.min[1], bbox.max[2]];
+    const activeMoldComp =
+      session !== null ? getActiveMoldCompForExport(session.evaluate()) : undefined;
+    const hlrMatComp: ResolvedMaterialCompensation | null =
+      activeMoldComp !== undefined
+        ? resolveMaterialCompensationConfig({
+            enabled: true,
+            materialId: activeMoldComp.materialId,
+            alreadyCompensatedInTree: activeMoldComp,
+          })
+        : null;
     const sheet = createManufacturingSetupSheet({
       documentTitle: title,
       partName: title,
       xcafBodyName: title,
       precisionProfileId: 'machining',
       machineMode: 'manual-knee-mill-dro',
+      ...(hlrMatComp !== null ? { materialCompensation: hlrMatComp } : {}),
       rawStock: {
         materialGrade: params.source === 'active-sheet-metal' ? 'Sheet Metal Blank' : '6061-T6 Aluminum',
         stockForm: params.source === 'active-sheet-metal' ? 'plate' : 'billet',
@@ -3343,32 +3402,52 @@ function handleExportTier13D(
   const docName = evaluation.state.name || 'Part1';
   const baseName = slugifyName(docName, 'Part1');
 
-  const activeSolids = evaluation.features.filter(
-    (f) =>
-      f.mesh !== null &&
-      f.visible &&
-      !f.suppressed &&
-      !f.suppressedByDependency &&
-      !f.rolledBack &&
-      (params.featureId === undefined || f.id === params.featureId),
-  );
+  const activeSolids = findVisibleSolids(evaluation, params.featureId);
   const primarySolid = activeSolids[0];
   if (primarySolid === undefined || primarySolid.mesh === null) {
     throw new Error('No visible solid body is available for 3D interchange export.');
   }
 
-  // OR-03 shrink scale resolution (custom reciprocal L_cad/L_metal or CASTING_SHRINK_PRESETS)
+  // OR-03 / OR-16 material compensation & Double-Compensation Guard resolution
+  const activeMoldComp = getActiveMoldCompForExport(evaluation, params.featureId);
   let shrinkConfig: ShrinkScaleConfig | undefined;
-  if (params.customShrinkLCadMm !== undefined || params.customShrinkLMetalMm !== undefined) {
+  let compConfig = resolveCompConfigWithTree(
+    params.compensation,
+    params.materialId,
+    activeMoldComp,
+    params.allowDoubleCompensationOverride,
+  );
+  if (params.compensation === undefined && (params.customShrinkLCadMm !== undefined || params.customShrinkLMetalMm !== undefined)) {
     const lCad = params.customShrinkLCadMm ?? 0;
     const lMet = params.customShrinkLMetalMm ?? 0;
     if (!Number.isFinite(lCad) || lCad <= 0 || !Number.isFinite(lMet) || lMet <= 0) {
       throw new RangeError('Custom casting shrink calibration requires positive L_cad and L_metal (mm).');
     }
     const sTotal = lCad / lMet;
-    shrinkConfig = { customScale: [sTotal, sTotal, sTotal], source: 'shop-measured' };
-  } else if (params.shrinkPresetId !== undefined && params.shrinkPresetId !== 'none') {
-    shrinkConfig = { presetId: params.shrinkPresetId };
+    if (activeMoldComp !== undefined) {
+      compConfig = {
+        enabled: true,
+        customScale: [sTotal, sTotal, sTotal],
+        provenance: 'owner-calibrated',
+        alreadyCompensatedInTree: activeMoldComp,
+        ...(params.allowDoubleCompensationOverride === true ? { allowDoubleCompensationOverride: true } : {}),
+      };
+    } else {
+      compConfig = undefined;
+      shrinkConfig = { customScale: [sTotal, sTotal, sTotal], source: 'shop-measured' };
+    }
+  } else if (
+    params.compensation === undefined &&
+    (params.materialId === undefined || params.materialId === 'none') &&
+    params.shrinkPresetId !== undefined &&
+    params.shrinkPresetId !== 'none'
+  ) {
+    if (activeMoldComp !== undefined) {
+      compConfig = resolveCompConfigWithTree(undefined, params.shrinkPresetId, activeMoldComp, params.allowDoubleCompensationOverride);
+    } else {
+      compConfig = undefined;
+      shrinkConfig = { presetId: params.shrinkPresetId };
+    }
   }
 
   const resinPreset =
@@ -3394,18 +3473,29 @@ function handleExportTier13D(
       const stl = exportStl(exportMesh, {
         format: 'binary',
         solidName: primarySolid.name,
-        ...(shrinkConfig !== undefined ? { shrink: shrinkConfig } : {}),
+        ...(compConfig !== undefined
+          ? { compensation: compConfig }
+          : shrinkConfig !== undefined
+            ? { shrink: shrinkConfig }
+            : {}),
         requireWatertight: false,
       });
       const bytes =
         stl.payload instanceof Uint8Array
           ? new Uint8Array(stl.payload)
           : new TextEncoder().encode(stl.payload);
+      const resolvedComp = stl.compensation;
       const shrinkTag =
-        stl.shrink.presetId !== 'none'
-          ? `, scale ${stl.shrink.scale[0].toFixed(4)}× (${stl.shrink.source})`
-          : '';
+        resolvedComp !== undefined && resolvedComp.doubleCompensationBlocked
+          ? ', Mode B active (export locked 1.0000×)'
+          : resolvedComp !== undefined && resolvedComp.enabled
+            ? `, scale ${resolvedComp.scale[0].toFixed(4)}× (${resolvedComp.provenance})`
+            : stl.shrink.presetId !== 'none'
+              ? `, scale ${stl.shrink.scale[0].toFixed(4)}× (${stl.shrink.source})`
+              : '';
       const chordTag = resinPreset !== undefined ? `, chord ${String(resinPreset.chordToleranceMm)} mm` : '';
+      const warnings =
+        resolvedComp?.warning !== undefined ? [resolvedComp.warning] : undefined;
       return {
         payload: {
           format: 'stl',
@@ -3417,6 +3507,8 @@ function handleExportTier13D(
           watertight: stl.watertightness.isWatertight,
           triangleCount: stl.triangleCount,
           shrinkSummary: `${stl.shrink.displayName} (${stl.shrink.source})`,
+          ...(resolvedComp !== undefined ? { compensation: resolvedComp, doubleCompensationBlocked: resolvedComp.doubleCompensationBlocked } : {}),
+          ...(warnings !== undefined ? { warnings } : {}),
         },
         transferables: [bytes.buffer],
       };
@@ -3427,16 +3519,27 @@ function handleExportTier13D(
         activeSolids.map((f) => ({ name: f.name, mesh: resolveExportMesh(f.id, f.mesh!) })),
         {
           title: docName,
-          ...(shrinkConfig !== undefined ? { shrink: shrinkConfig } : {}),
+          ...(compConfig !== undefined
+            ? { compensation: compConfig }
+            : shrinkConfig !== undefined
+              ? { shrink: shrinkConfig }
+              : {}),
           requireWatertight: false,
         },
       );
       const bytes = new Uint8Array(threeMf.payload);
       const allWatertight = threeMf.watertightnessReports.every((r) => r.isWatertight);
+      const resolvedComp = threeMf.compensation;
       const shrinkTag =
-        threeMf.shrink.presetId !== 'none'
-          ? `, scale ${threeMf.shrink.scale[0].toFixed(4)}× (${threeMf.shrink.source})`
-          : '';
+        resolvedComp !== undefined && resolvedComp.doubleCompensationBlocked
+          ? ', Mode B active (export locked 1.0000×)'
+          : resolvedComp !== undefined && resolvedComp.enabled
+            ? `, scale ${resolvedComp.scale[0].toFixed(4)}× (${resolvedComp.provenance})`
+            : threeMf.shrink.presetId !== 'none'
+              ? `, scale ${threeMf.shrink.scale[0].toFixed(4)}× (${threeMf.shrink.source})`
+              : '';
+      const warnings =
+        resolvedComp?.warning !== undefined ? [resolvedComp.warning] : undefined;
       return {
         payload: {
           format: '3mf',
@@ -3448,6 +3551,8 @@ function handleExportTier13D(
           watertight: allWatertight,
           triangleCount: threeMf.totalTriangleCount,
           shrinkSummary: `${threeMf.shrink.displayName} (${threeMf.shrink.source})`,
+          ...(resolvedComp !== undefined ? { compensation: resolvedComp, doubleCompensationBlocked: resolvedComp.doubleCompensationBlocked } : {}),
+          ...(warnings !== undefined ? { warnings } : {}),
         },
         transferables: [bytes.buffer],
       };
@@ -3483,12 +3588,15 @@ function handleExportTier13D(
       }
 
       const datumOriginMm: Vec3 = [bbox.min[0], bbox.min[1], bbox.max[2]];
+      const resolvedSheetComp =
+        compConfig !== undefined ? resolveMaterialCompensationConfig(compConfig) : null;
       const sheet = createManufacturingSetupSheet({
         documentTitle: docName,
         partName: primarySolid.name,
         xcafBodyName: primarySolid.name,
         precisionProfileId: evaluation.state.precisionProfile,
         machineMode,
+        ...(resolvedSheetComp !== null ? { materialCompensation: resolvedSheetComp } : {}),
         rawStock: {
           materialGrade: isCasting ? 'Investment Casting Pattern (Resin/Wax)' : '6061-T6 Aluminum',
           stockForm: isCasting ? 'casting-blank' : 'billet',
@@ -5433,6 +5541,8 @@ interface WorkerPresetsCatalog {
 
 let shopCatalogsHydrated = false;
 let leatherKnowledgeHydrated = false;
+let virtualMachinesHydrated = false;
+let materialCompHydrated = false;
 let workerPresetsCache: WorkerPresetsCatalog | null = null;
 
 function requireWorkerPresets(): WorkerPresetsCatalog {
@@ -5455,6 +5565,53 @@ async function ensureLeatherKnowledgeHydrated(): Promise<void> {
   const pack = (await res.json()) as LeatherKnowledgePackV1;
   hydrateLeatherKnowledgeCatalog(pack);
   leatherKnowledgeHydrated = true;
+}
+
+async function ensureVirtualMachinesHydrated(): Promise<void> {
+  if (virtualMachinesHydrated) return;
+  if (workerScope === null) {
+    virtualMachinesHydrated = true;
+    return;
+  }
+  const res = await fetch(`/knowledge/virtual-machines-v1.json`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch /knowledge/virtual-machines-v1.json (HTTP ${String(res.status)})`);
+  }
+  const pack = (await res.json()) as VirtualMachineCatalogV1;
+  hydrateVirtualMachineCatalog(pack);
+  virtualMachinesHydrated = true;
+}
+
+async function ensureMaterialCompensationHydrated(): Promise<void> {
+  if (materialCompHydrated) return;
+  if (workerScope === null) {
+    materialCompHydrated = true;
+    return;
+  }
+  const res = await fetch(`/knowledge/material-compensation-v1.json`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch /knowledge/material-compensation-v1.json (HTTP ${String(res.status)})`);
+  }
+  const pack = (await res.json()) as MaterialCompensationCatalogV1;
+  hydrateMaterialCompensationCatalog(pack);
+  materialCompHydrated = true;
+}
+
+export function getActiveMoldCompForExport(
+  evaluation: DocumentEvaluation,
+  featureId?: FeatureId,
+): ActiveMoldCompensationMeta | undefined {
+  const solid = evaluation.features.find(
+    (f) =>
+      f.mesh !== null &&
+      f.visible &&
+      !f.suppressed &&
+      !f.suppressedByDependency &&
+      !f.rolledBack &&
+      f.activeMoldCompensation !== undefined &&
+      (featureId === undefined || f.id === featureId),
+  );
+  return solid?.activeMoldCompensation;
 }
 
 function resolveLeatherPly(
@@ -6117,6 +6274,14 @@ async function ensureShopCatalogsHydrated(): Promise<void> {
       return s;
     };
   }
+  if (Array.isArray(pack['shortCopyTable'])) {
+    const stbl = pack['shortCopyTable'] as readonly string[];
+    (globalThis as { __sjS?: (i: number) => string }).__sjS = (i: number): string => {
+      const s = stbl[i];
+      if (s === undefined) throw new RangeError(`shortCopyTable[${String(i)}]`);
+      return s;
+    };
+  }
   if (reg) {
     for (const [section, hydrate] of Object.entries(reg)) {
       if (hydrate === undefined) continue;
@@ -6133,8 +6298,333 @@ async function ensureShopCatalogsHydrated(): Promise<void> {
   shopCatalogsHydrated = true;
 }
 
+function handleEvaluateMaterialCompensation(
+  params: EvaluateMaterialCompensationRequestParams,
+): EvaluateMaterialCompensationResultPayload {
+  const activeSession = requireSession();
+  const evaluation = activeSession.evaluate();
+  const activeMoldComp = getActiveMoldCompForExport(evaluation, params.featureId) ?? null;
+  const matEval = evaluateMaterialCompensation({
+    ...(params.materialId !== undefined ? { materialId: params.materialId } : {}),
+    ...(params.stageIds !== undefined ? { stageIds: params.stageIds } : {}),
+    ...(params.calibrationOverride !== undefined
+      ? { calibrationOverride: params.calibrationOverride }
+      : {}),
+  });
+  let doubleCompensationBlocked = false;
+  let doubleCompensationWarning: string | null = null;
+  if (activeMoldComp !== null) {
+    const guard = resolveMaterialCompensationConfig({
+      enabled: true,
+      materialId: params.materialId ?? activeMoldComp.materialId,
+      alreadyCompensatedInTree: activeMoldComp,
+    });
+    doubleCompensationBlocked = guard.doubleCompensationBlocked;
+    doubleCompensationWarning = guard.warning ?? null;
+  }
+  return {
+    evaluation: matEval,
+    activeMoldCompensation: activeMoldComp,
+    doubleCompensationBlocked,
+    doubleCompensationWarning,
+    ...(params.includeCatalog === true ? { materials: listMaterialCompensationPresets() } : {}),
+    ...(params.includeVirtualMachines === true
+      ? { virtualMachines: listVirtualMachinePresets() }
+      : {}),
+  };
+}
+
+function handleGenerateCalibrationCoupon(
+  params: GenerateCalibrationCouponRequestParams,
+): { readonly payload: GenerateCalibrationCouponResultPayload; readonly transferables: Transferable[] } {
+  const spec = generateCalibrationCoupon(params.couponId);
+  const fmt = params.format ?? (spec.document2D !== undefined ? 'svg' : 'stl');
+  const dims = Object.entries(spec.nominalFeatures).map(([k, v]) => `${k}=${String(v)}`).join(', ');
+  const base = {
+    couponId: spec.id,
+    title: spec.displayName,
+    filename: `sjcad-coupon-${spec.id}.${fmt}`,
+    nominalSummary: `${spec.measurementKitRef} (${dims})`,
+    notes: spec.notes,
+  };
+  if ((fmt === 'svg' || fmt === 'dxf') && spec.document2D !== undefined) {
+    const text =
+      fmt === 'svg'
+        ? exportToSvg(spec.document2D, { palette: 'lightburn-default' }).content
+        : exportToDxf(spec.document2D, { version: 'AC1015' }).content;
+    return {
+      payload: {
+        ...base,
+        mimeType: fmt === 'svg' ? 'image/svg+xml;charset=utf-8' : 'application/dxf;charset=utf-8',
+        payloadText: text,
+        bytes: text.length,
+      },
+      transferables: [],
+    };
+  }
+  if (spec.mesh3D === undefined) {
+    throw new RangeError(`Coupon "${spec.id}" does not provide a 3D mesh for "${fmt}" export.`);
+  }
+  let bytes: Uint8Array;
+  let mimeType: string;
+  if (fmt === '3mf') {
+    const res = exportThreeMf([{ name: spec.id, mesh: spec.mesh3D }], { title: spec.displayName });
+    bytes = new Uint8Array(res.payload);
+    mimeType = res.mimeType;
+  } else {
+    const stl = exportStl(spec.mesh3D, { format: 'binary', solidName: spec.id });
+    bytes = stl.payload instanceof Uint8Array ? new Uint8Array(stl.payload) : encodeUtf8(stl.payload);
+    mimeType = 'application/octet-stream';
+  }
+  return {
+    payload: { ...base, mimeType, payloadBytes: bytes, bytes: bytes.byteLength },
+    transferables: [bytes.buffer],
+  };
+}
+
+function findVisibleSolids(
+  evaluation: DocumentEvaluation,
+  featureId?: FeatureId,
+): readonly DocumentEvaluation['features'][number][] {
+  return evaluation.features.filter(
+    (f) =>
+      f.mesh !== null &&
+      f.visible &&
+      !f.suppressed &&
+      !f.suppressedByDependency &&
+      !f.rolledBack &&
+      (featureId === undefined || f.id === featureId),
+  );
+}
+
+function resolveCompConfigWithTree(
+  compensation: MaterialCompensationConfig | undefined,
+  materialId: string | undefined,
+  activeMoldComp: ActiveMoldCompensationMeta | undefined,
+  allowOverride?: boolean,
+): MaterialCompensationConfig | undefined {
+  const ov = allowOverride === true ? { allowDoubleCompensationOverride: true } : {};
+  const tree = activeMoldComp !== undefined ? { alreadyCompensatedInTree: activeMoldComp } : {};
+  if (compensation !== undefined) {
+    return {
+      ...compensation,
+      ...(compensation.alreadyCompensatedInTree === undefined ? tree : {}),
+      ...ov,
+    };
+  }
+  if (materialId !== undefined && materialId !== 'none') {
+    return { enabled: true, materialId, ...tree, ...ov };
+  }
+  if (activeMoldComp !== undefined) {
+    return { enabled: true, materialId: activeMoldComp.materialId, alreadyCompensatedInTree: activeMoldComp };
+  }
+  return undefined;
+}
+
+function handleVerifyMachineArtifact(
+  params: VerifyMachineArtifactRequestParams,
+): VerifyMachineArtifactResultPayload {
+  const t0 = performance.now();
+  const activeSession = requireSession();
+  const evaluation = activeSession.evaluate();
+  const profile = evaluation.state.precisionProfile;
+  const preset = mergeCalibrationIntoPreset(
+    requireVirtualMachinePreset(params.machinePresetId),
+    params.calibration,
+  );
+  const primarySolid = findVisibleSolids(evaluation)[0];
+  const activeMoldComp = getActiveMoldCompForExport(evaluation);
+
+  let report: OfflineAccuracyReportV1;
+  let overlaySvg: string | null = null;
+  const common = { machinePreset: preset, calibration: params.calibration, precisionProfile: profile };
+  const cls = preset.machineClass;
+
+  if (cls === 'printer-dlp' || cls === 'printer-fdm' || cls === 'printer-sls') {
+    if (primarySolid?.mesh === null || primarySolid?.boundingBox === null || primarySolid === undefined) {
+      throw new Error('No visible solid body is available for 3D printer verification.');
+    }
+    const fmt: 'stl' | '3mf' = params.format === '3mf' ? '3mf' : 'stl';
+    const resinPreset =
+      params.resinChordPresetId !== undefined ? RESIN_PRINTER_CHORD_PRESETS[params.resinChordPresetId] : undefined;
+    const compCfg = resolveCompConfigWithTree(params.compensation, params.materialId, activeMoldComp);
+    const resolvedComp = compCfg !== undefined ? resolveMaterialCompensationConfig(compCfg) : null;
+    let artifactBytes: Uint8Array | string = params.artifactBytes ?? params.artifactText ?? '';
+    if (params.artifactBytes === undefined && params.artifactText === undefined) {
+      const targetMesh =
+        resinPreset !== undefined
+          ? activeSession.tessellateFeatureWithFaces(primarySolid.id, {
+              linearDeflection: resinPreset.chordToleranceMm,
+              angularDeflection: 0.15,
+            })
+          : primarySolid.mesh;
+      const compOpt = compCfg !== undefined ? { compensation: compCfg } : {};
+      artifactBytes =
+        fmt === '3mf'
+          ? exportThreeMf([{ name: primarySolid.name, mesh: targetMesh }], {
+              title: evaluation.state.name || 'Part1',
+              ...compOpt,
+              requireWatertight: false,
+            }).payload
+          : exportStl(targetMesh, {
+              format: 'binary',
+              solidName: primarySolid.name,
+              ...compOpt,
+              requireWatertight: false,
+            }).payload;
+    }
+
+    let nominalBoundsMm = primarySolid.boundingBox;
+    let nominalVolumeMm3 = primarySolid.volume > 0 ? primarySolid.volume : undefined;
+    let compApplied: OfflineCompensationSummary | undefined;
+    if (activeMoldComp !== undefined) {
+      const [sx, sy, sz] = activeMoldComp.scale;
+      nominalBoundsMm = {
+        min: [0, 0, 0],
+        max: [
+          (nominalBoundsMm.max[0] - nominalBoundsMm.min[0]) / sx,
+          (nominalBoundsMm.max[1] - nominalBoundsMm.min[1]) / sy,
+          (nominalBoundsMm.max[2] - nominalBoundsMm.min[2]) / sz,
+        ],
+      };
+      if (nominalVolumeMm3 !== undefined) nominalVolumeMm3 /= sx * sy * sz;
+      compApplied = {
+        materialId: activeMoldComp.materialId,
+        scale: activeMoldComp.scale,
+        mode: sx > 1.0005 ? 'shrinkage' : sx < 0.9995 ? 'expansion' : 'stable',
+        source: 'feature-tree-mode-b',
+      };
+    } else if (resolvedComp !== null && resolvedComp.enabled && !isIdentityCompensationScale(resolvedComp.scale)) {
+      compApplied = {
+        materialId: resolvedComp.materialId,
+        scale: resolvedComp.scale,
+        mode: resolvedComp.behavior,
+        source: 'export-mode-a',
+      };
+    }
+
+    report = verifyMesh3dpArtifact({
+      ...common,
+      format: fmt,
+      artifactBytes,
+      nominalBoundsMm,
+      ...(nominalVolumeMm3 !== undefined ? { nominalVolumeMm3 } : {}),
+      chordToleranceMm: resinPreset?.chordToleranceMm ?? (preset.xyResolutionMm !== undefined ? preset.xyResolutionMm / 4 : 0.01),
+      ...(compApplied !== undefined ? { compensationApplied: compApplied } : {}),
+      ...(params.castingFlaskId !== undefined ? { castingFlaskId: params.castingFlaskId, checkCastingFlaskFit: true } : {}),
+    });
+  } else if (cls === 'laser-engraver' || cls === 'clicker-die' || cls === 'knife-plotter') {
+    const { doc } = getOrCreateActive2DDocument();
+    const bounds = computeDocumentBounds(doc.layers);
+    const nominalBoundsMm = {
+      widthMm: Math.max(0, bounds.max[0] - bounds.min[0]),
+      heightMm: Math.max(0, bounds.max[1] - bounds.min[1]),
+    };
+    if (cls === 'laser-engraver') {
+      const fmt: 'svg' | 'dxf' = params.format === 'dxf' ? 'dxf' : 'svg';
+      const kerfMm = params.kerfMm ?? 0;
+      const kerfOpt = kerfMm > 0 ? { kerf: { kerfWidthMm: kerfMm, joinMode: 'round' as const } } : {};
+      const artifactText =
+        params.artifactText ??
+        (fmt === 'svg'
+          ? exportToSvg(doc, { palette: 'lightburn-default', ...kerfOpt }).content
+          : exportToDxf(doc, { version: 'AC1015', ...kerfOpt }).content);
+      report = verifyLaser2DArtifact({ ...common, format: fmt, artifactText, nominalBoundsMm, expectedKerfMm: kerfMm });
+    } else if (cls === 'clicker-die') {
+      const dxfText =
+        params.artifactText ??
+        exportClickerDie(doc, { dxfVersion: 'AC1009', presses: DEFAULT_CLICKER_PRESSES }).dxf?.content ??
+        '';
+      report = verifyClickerDieArtifact({ ...common, dxfText, nominalBoundsMm }).report;
+    } else {
+      const targetContours = doc.layers.filter((l) => l.operation === 'cut').flatMap((l) => l.contours);
+      const hpglText =
+        params.artifactText ??
+        exportToHpgl(doc, {
+          unitsPerMm: 40,
+          toolSlotMap: DEFAULT_HPGL_TOOL_SLOTS,
+          knifeCompensation: { mode: 'drag', bladeOffsetMm: 0.25 },
+        }).content;
+      report = verifyKnifePlotterArtifact({ ...common, hpglText, targetContours, bladeOffsetMm: 0.25 });
+    }
+    if (cls !== 'knife-plotter' && params.includeOverlaySvg !== false) {
+      overlaySvg = buildPrintableReferenceOverlaySvg(doc, { title: `${preset.displayName} — 1:1 Reference Overlay` });
+    }
+  } else if (cls === 'manual-dro') {
+    const bbox = evaluation.boundingBox ?? { min: [0, 0, 0], max: [50, 50, 12] };
+    const droHoles = harvestDocumentDroHoles(evaluation, bbox);
+    const datumOriginMm: Vec3 = [bbox.min[0], bbox.min[1], bbox.max[2]];
+    const desc = 'Top-Left-Front stock corner edge-finder DRO zero';
+    const sheet = createManufacturingSetupSheet({
+      documentTitle: evaluation.state.name || 'Part1',
+      partName: primarySolid?.name ?? 'Part1',
+      xcafBodyName: primarySolid?.name ?? 'Part1',
+      precisionProfileId: profile,
+      machineMode: 'manual-knee-mill-dro',
+      rawStock: {
+        materialGrade: '6061-T6 Aluminum',
+        stockForm: 'billet',
+        widthMm: Math.max(1, bbox.max[0] - bbox.min[0]) + 4,
+        depthMm: Math.max(1, bbox.max[1] - bbox.min[1]) + 4,
+        heightMm: Math.max(1, bbox.max[2] - bbox.min[2]) + 2,
+        stockAllowanceMm: 2,
+      },
+      datum: { wcsCode: 'MANUAL-DRO-ZERO', originMm: datumOriginMm, description: desc, xcafDatumFaceNames: ['Top_Z'] },
+      manualDro: { datumOriginMm, datumDescription: desc, holes: droHoles },
+    });
+    report = verifyManualDroArtifact({
+      ...common,
+      setupSheet: sheet,
+      nominalHoles: droHoles,
+      renderedText: params.artifactText ?? renderSetupSheetMarkdown(sheet),
+    });
+  } else if (cls === 'embroidery-dst') {
+    const pts: readonly Vec2[] = [[0, 0], [4, 0], [8, 0], [12, 0], [12, 4], [8, 4], [4, 4], [0, 4]];
+    report = verifyTajimaDstArtifact({
+      ...common,
+      dstBytes: params.artifactBytes ?? exportTajimaDst([{ pointsMm: pts }], { label: 'SJCAD_VERIFY' }).bytes,
+      nominalStitchPointsMm: pts,
+    });
+  } else {
+    if (activeCamSession === null) {
+      handleGenerateCamToolpath({
+        toolId: 'endmill-flat-6mm',
+        materialId: 'al-6061-t6',
+        strategy: '2d-contour',
+        wcsOffset: 'G54',
+        stepdownMm: 2,
+        stepoverMm: 2.5,
+        targetEngagementDeg: 45,
+      });
+    }
+    const camSess = activeCamSession!;
+    const postOpts = { dialect: (preset.defaultDialect ?? 'haas-ngc') as PostDialectId, outputUnits: 'mm', programNumber: 1001 } as const;
+    const postOut = postProcessCamProgram(camSess.program, postOpts);
+    report = verifyCncOfflineArtifact({
+      ...common,
+      program: camSess.program,
+      postOutput: params.artifactText !== undefined ? { ...postOut, code: params.artifactText } : postOut,
+      postOptions: postOpts,
+      targetSurfaceZ: camSess.targetSurfaceFn,
+    });
+  }
+
+  return {
+    report,
+    certificate: buildOfflineVerificationCertificate(report),
+    overlaySvg,
+    preset,
+    stageBAirCutBanner:
+      cls.startsWith('cnc-') && report.calibrationProvenance !== 'owner-calibrated'
+        ? 'Stage B Air-Cut Required: Run +50.00 mm Z-shift air-cut at 25% rapid override in Single Block before first live metal cut (MEASUREMENT-KIT Test 6).'
+        : null,
+    durationMs: performance.now() - t0,
+  };
+}
+
 const REQUEST_HANDLERS: RequestHandlerMap = {
   INIT: async (r) => {
+    await ensureShopCatalogsHydrated();
     disposeAllActivePreviews();
     if (session !== null) {
       session.dispose(false);
@@ -6145,13 +6635,12 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
       const wasmStartMs = performance.now();
       const [createdKernel] = await Promise.all([
         createOcctWasmKernel(),
-        ensureShopCatalogsHydrated(),
         ensureLeatherKnowledgeHydrated(),
       ]);
       kernel = createdKernel;
       wasmInitMs = performance.now() - wasmStartMs;
     } else {
-      await Promise.all([ensureShopCatalogsHydrated(), ensureLeatherKnowledgeHydrated()]);
+      await ensureLeatherKnowledgeHydrated();
     }
     session =
       r.initialDocumentJson !== undefined
@@ -6177,12 +6666,57 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
       schemaVersion: CURRENT_DOCUMENT_SCHEMA_VERSION,
     }),
   LOAD_DOCUMENT: (r) => postEvaluated(r.id, requireSession().loadState(deserializeDocument(r.json))),
-  EXPORT_STEP: (r) => {
+  EXPORT_STEP: async (r) => {
+    const activeSession = requireSession();
+    const evaluation = activeSession.evaluate();
+    const activeMoldComp = getActiveMoldCompForExport(evaluation, r.featureId);
     const opts: DocumentStepExportOptions = {
       ...(r.featureId !== undefined ? { featureId: r.featureId } : {}),
       ...(r.schema !== undefined ? { schema: r.schema } : {}),
     };
-    postWorkerResponse({ id: r.id, ok: true, type: 'STEP_EXPORTED', stepText: requireSession().exportStep(opts) });
+    if (r.compensation !== undefined) {
+      await ensureMaterialCompensationHydrated();
+      const resolved = resolveMaterialCompensationConfig({
+        ...r.compensation,
+        ...(activeMoldComp !== undefined && r.compensation.alreadyCompensatedInTree === undefined
+          ? { alreadyCompensatedInTree: activeMoldComp }
+          : {}),
+      });
+      if (resolved.enabled && !isIdentityCompensationScale(resolved.scale)) {
+        const k = requireKernel();
+        const solid = findVisibleSolids(evaluation, r.featureId)[0];
+        if (solid === undefined) {
+          throw new Error('No visible solid body is available for compensated STEP export.');
+        }
+        let importedId: ShapeId | null = null;
+        let scaledId: ShapeId | null = null;
+        try {
+          const baseStep = activeSession.exportStep({
+            featureId: solid.id,
+            ...(r.schema !== undefined ? { schema: r.schema } : {}),
+          });
+          importedId = k.importStep(baseStep);
+          const center: Vec3 =
+            r.compensation.anchor === 'origin' ? [0, 0, 0] : k.getCenterOfMass(importedId);
+          const [sx, sy, sz] = resolved.scale;
+          const iso = Math.abs(sx - sy) <= 1e-12 && Math.abs(sy - sz) <= 1e-12;
+          scaledId = iso
+            ? k.scaleShape(importedId, center, sx).shapeId
+            : k.scaleShapeAnisotropic(importedId, center, resolved.scale).shapeId;
+          postWorkerResponse({
+            id: r.id,
+            ok: true,
+            type: 'STEP_EXPORTED',
+            stepText: k.exportStep(scaledId, { schema: r.schema ?? 'AP242' }),
+          });
+        } finally {
+          if (scaledId !== null) k.releaseShape(scaledId);
+          if (importedId !== null) k.releaseShape(importedId);
+        }
+        return;
+      }
+    }
+    postWorkerResponse({ id: r.id, ok: true, type: 'STEP_EXPORTED', stepText: activeSession.exportStep(opts) });
   },
   INSPECT_PLANAR_FACES: (r) =>
     postWorkerResponse({ id: r.id, ok: true, type: 'PLANAR_FACES_INSPECTED', featureId: r.featureId, faces: requireSession().getFeaturePlanarFaces(r.featureId) }),
@@ -6260,9 +6794,21 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
       });
       return;
     }
+    if (r.params.compensation !== undefined) {
+      await ensureMaterialCompensationHydrated();
+    }
     respondTransferable(r.id, 'TIER1_2D_EXPORTED', handleExportTier12D(r.params));
   },
-  EXPORT_TIER1_3D: (r) => respondPayloadResult(r.id, 'TIER1_3D_EXPORTED', handleExportTier13D(r.params)),
+  EXPORT_TIER1_3D: async (r) => {
+    if (
+      r.params.compensation !== undefined ||
+      (r.params.materialId !== undefined && r.params.materialId !== 'none') ||
+      (r.params.shrinkPresetId !== undefined && r.params.shrinkPresetId !== 'none')
+    ) {
+      await ensureMaterialCompensationHydrated();
+    }
+    respondPayloadResult(r.id, 'TIER1_3D_EXPORTED', handleExportTier13D(r.params));
+  },
   VALIDATE_CLICKER_DIE_BATCH: (r) => respondTransferable(r.id, 'CLICKER_DIE_BATCH_VALIDATED', handleValidateClickerDieBatch(r.params)),
   PREVIEW_NURBS_SURFACE: (r) => respondPayloadResult(r.id, 'NURBS_SURFACE_PREVIEWED', handlePreviewNurbsSurface(r.preset)),
   RUN_SURFACE_ANALYSIS: (r) => respondPayloadResult(r.id, 'SURFACE_ANALYSIS_RESULT', handleRunSurfaceAnalysis(r.params)),
@@ -6288,7 +6834,12 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
   EXPORT_SHEET_METAL_FLAT: (r) =>
     respondTransferable(r.id, 'SHEET_METAL_FLAT_EXPORTED', handleExportSheetMetalFlat(r.format, r.includeBendTangents, r.includeBendCallouts)),
   GENERATE_HLR_PREVIEW: (r) => respondTransferable(r.id, 'HLR_PREVIEW_GENERATED', handleGenerateHlrPreview(r.params)),
-  EXPORT_HLR_OR_SETUP_PACKAGE: (r) => respondTransferable(r.id, 'HLR_PACKAGE_EXPORTED', handleExportHlrOrSetupPackage(r.format, r.params)),
+  EXPORT_HLR_OR_SETUP_PACKAGE: async (r) => {
+    if (session !== null && getActiveMoldCompForExport(session.evaluate()) !== undefined) {
+      await ensureMaterialCompensationHydrated();
+    }
+    respondTransferable(r.id, 'HLR_PACKAGE_EXPORTED', handleExportHlrOrSetupPackage(r.format, r.params));
+  },
   BUILD_HOROLOGY_PART: (r) => respondPayloadResult(r.id, 'HOROLOGY_PART_BUILT', handleBuildHorologyPart(r.params)),
   CLEAR_HOROLOGY_PREVIEW: (r) => {
     disposeActiveHorologyPreview();
@@ -6311,6 +6862,23 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
     respondTransferable(r.id, 'CONFIGURATION_CSV_EXPORTED', handleExportConfigurationCsv()),
   BATCH_EXPORT_CONFIGURATIONS: (r) =>
     respondPayloadResult(r.id, 'CONFIGURATIONS_BATCH_EXPORTED', handleBatchExportConfigurations(r.params)),
+  VERIFY_MACHINE_ARTIFACT: async (r) => {
+    await Promise.all([ensureVirtualMachinesHydrated(), ensureMaterialCompensationHydrated()]);
+    respondTransferable(r.id, 'MACHINE_ARTIFACT_VERIFIED', handleVerifyMachineArtifact(r.params));
+  },
+  GENERATE_CALIBRATION_COUPON: (r) =>
+    respondPayloadResult(r.id, 'CALIBRATION_COUPON_GENERATED', handleGenerateCalibrationCoupon(r.params)),
+  EVALUATE_MATERIAL_COMPENSATION: async (r) => {
+    await Promise.all([
+      ensureMaterialCompensationHydrated(),
+      ...(r.params.includeVirtualMachines === true ? [ensureVirtualMachinesHydrated()] : []),
+    ]);
+    respondTransferable(
+      r.id,
+      'MATERIAL_COMPENSATION_EVALUATED',
+      handleEvaluateMaterialCompensation(r.params),
+    );
+  },
   DISPOSE: (r) => {
     disposeAllActivePreviews();
     if (session !== null) {

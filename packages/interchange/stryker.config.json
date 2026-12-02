@@ -30,12 +30,19 @@
     "src/2d/tajima-dst-exporter.ts",
     "src/2d/tiled-export.ts",
     "src/3d/cax-if-postprocessor.ts",
+    "src/3d/material-compensation.ts",
     "src/3d/mesh-watertight.ts",
     "src/3d/setup-sheet.ts",
     "src/3d/shrink-presets.ts",
     "src/3d/stl-exporter.ts",
     "src/3d/threemf-exporter.ts",
-    "src/3d/zip-writer.ts"
+    "src/3d/zip-writer.ts",
+    "src/verify/certificate.ts",
+    "src/verify/coupon-generator.ts",
+    "src/verify/die-plotter-dro-dst-verifier.ts",
+    "src/verify/laser-2d-verifier.ts",
+    "src/verify/mesh-3dp-verifier.ts",
+    "src/verify/virtual-machine-catalog.ts"
   ],
   "thresholds": {
     "high": 80,

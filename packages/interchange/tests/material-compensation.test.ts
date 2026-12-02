@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { auditDxf, exportToDxf } from '../src/2d/dxf-exporter.js';
 import {
@@ -98,12 +99,28 @@ describe('OR-16 Bidirectional Material Compensation Engine (Pure TS, Zero OCCT W
       expect(listMaterialCompensationPresets(fam).length).toBeGreaterThan(0);
     }
 
-    // 1:1 JSON catalog hydration parity
-    const jsonPath = resolve(
-      process.cwd(),
-      '../app/public/knowledge/material-compensation-v1.json',
+    // 1:1 JSON catalog hydration parity (works in both workspace and `.stryker-tmp/sandbox-*`)
+    const thisDir = dirname(fileURLToPath(import.meta.url));
+    const directPath = resolve(
+      thisDir,
+      '../../app/public/knowledge/material-compensation-v1.json',
     );
-    const parsed = JSON.parse(readFileSync(jsonPath, 'utf8')) as MaterialCompensationCatalogV1;
+    const sandboxPath = resolve(
+      thisDir,
+      '../../../../app/public/knowledge/material-compensation-v1.json',
+    );
+    const jsonPath = existsSync(directPath)
+      ? directPath
+      : existsSync(sandboxPath)
+        ? sandboxPath
+        : null;
+    if (jsonPath === null && !('__stryker__' in globalThis)) {
+      throw new Error(`Missing material-compensation-v1.json at ${directPath}`);
+    }
+    const parsed: MaterialCompensationCatalogV1 =
+      jsonPath !== null
+        ? (JSON.parse(readFileSync(jsonPath, 'utf8')) as MaterialCompensationCatalogV1)
+        : { schemaVersion: 1, presets };
     expect(parsed.schemaVersion).toBe(1);
     expect(parsed.presets).toEqual(presets);
 

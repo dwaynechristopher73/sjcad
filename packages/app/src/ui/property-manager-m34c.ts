@@ -23,12 +23,15 @@ import {
   type SelectOptionItem as SelectOption,
 } from './panel-helpers.js';
 import {
+  formatCompensatedDimensionParity,
   formatHoleDroPreview,
   UI_CASTING_DRAFT_PRESETS,
   UI_ISO_METRIC_THREAD_PRESETS,
+  UI_MOLD_COMP_QUICK_PRESETS,
   type DraftFeatureDraft,
   type HoleDraft,
   type M34cDraft,
+  type MoldCompensationDraft,
   type MoveCopyBodyDraft,
   type RibDraft,
   type ScaleBodyDraft,
@@ -125,6 +128,21 @@ export class M34cPropertyManagerController {
     readonly copyCheckbox: HTMLInputElement;
   } | null = null;
 
+  #moldCompControls: {
+    readonly targetSelect: HTMLSelectElement;
+    readonly materialSelect: HTMLSelectElement;
+    readonly roleSelect: HTMLSelectElement;
+    readonly scaleModeSelect: HTMLSelectElement;
+    readonly customScaleDiv: HTMLDivElement;
+    readonly sxInput: HTMLInputElement;
+    readonly syInput: HTMLInputElement;
+    readonly szInput: HTMLInputElement;
+    readonly anchorSelect: HTMLSelectElement;
+    readonly enabledCheckbox: HTMLInputElement;
+    readonly keepNominalCheckbox: HTMLInputElement;
+    readonly previewEl: HTMLDivElement;
+  } | null = null;
+
   constructor(host: M34cPmHost) {
     this.#host = host;
   }
@@ -136,6 +154,7 @@ export class M34cPropertyManagerController {
     this.#splitControls = null;
     this.#scaleControls = null;
     this.#moveCopyControls = null;
+    this.#moldCompControls = null;
   }
 
   #patch<K extends M34cDraft['kind']>(
@@ -235,6 +254,9 @@ export class M34cPropertyManagerController {
       case 'moveCopyBody':
         this.#buildMoveCopyBody(draft);
         return;
+      case 'mold_compensation':
+        this.#buildMoldComp(draft);
+        return;
     }
   }
 
@@ -257,6 +279,9 @@ export class M34cPropertyManagerController {
         return;
       case 'moveCopyBody':
         this.#syncMoveCopyBody(draft);
+        return;
+      case 'mold_compensation':
+        this.#syncMoldComp(draft);
         return;
     }
   }
@@ -620,5 +645,108 @@ export class M34cPropertyManagerController {
     if (c === null) return;
     populateSelect(c.targetSelect, this.#solidOptions(), draft.targetFeatureId);
     c.copyCheckbox.checked = draft.copy;
+  }
+
+  // =========================================================================
+  // 7. MOLD COMPENSATION (OR-16 Mode B Parametric Shrink/Expansion)
+  // =========================================================================
+  #buildMoldComp(draft: MoldCompensationDraft): void {
+    const nameRow = this.#fieldInput('mold_compensation', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
+    const targetRow = this.#fieldSelect('mold_compensation', 'targetFeatureId', 'Target Body', 'pm-mold-target');
+    const materialRow = createPmSelectRow('Material', 'pm-mold-material', (matId) => {
+      const preset = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === matId);
+      const s = preset?.scale ?? [1, 1, 1];
+      this.#patch('mold_compensation', {
+        materialId: matId,
+        scaleX: String(s[0]),
+        scaleY: String(s[1]),
+        scaleZ: String(s[2]),
+      });
+    });
+    populateSelect(
+      materialRow.select,
+      UI_MOLD_COMP_QUICK_PRESETS.map((p) => ({ value: p.id, label: p.label })),
+      draft.materialId,
+    );
+    const roleRow = this.#fieldSelect(
+      'mold_compensation',
+      'role',
+      'Role',
+      'pm-mold-role',
+      getUiSelectOptions('pm-mold-role'),
+      draft.role,
+    );
+    const scaleModeRow = this.#fieldSelect(
+      'mold_compensation',
+      'scaleMode',
+      'Scale Mode',
+      'pm-mold-scale-mode',
+      getUiSelectOptions('pm-mold-scale-mode'),
+      draft.scaleMode,
+    );
+    const sxRow = this.#fieldInput('mold_compensation', 'scaleX', 'Scale X', draft.scaleX, 'pm-mold-sx', '×');
+    const syRow = this.#fieldInput('mold_compensation', 'scaleY', 'Scale Y', draft.scaleY, 'pm-mold-sy', '×');
+    const szRow = this.#fieldInput('mold_compensation', 'scaleZ', 'Scale Z', draft.scaleZ, 'pm-mold-sz', '×');
+    const customScaleDiv = createEl('div', { className: 'pm-subgroup' }, sxRow.row, syRow.row, szRow.row);
+    const anchorRow = this.#fieldSelect(
+      'mold_compensation',
+      'anchor',
+      'Anchor',
+      'pm-mold-anchor',
+      getUiSelectOptions('pm-mold-anchor'),
+      draft.anchor,
+    );
+    const enabledRow = this.#fieldCheck('mold_compensation', 'enabled', 'Enable Compensation', draft.enabled, 'pm-mold-enabled');
+    const keepNomRow = this.#fieldCheck('mold_compensation', 'keepNominalBody', 'Keep Nominal 1:1 Body', draft.keepNominalBody, 'pm-mold-keep-nominal');
+    const previewEl = createEl('div', { className: 'pm-dro-readout', testId: 'pm-mold-preview' });
+
+    this.#host.container.append(
+      makeGroup('MOLD COMPENSATION (OR-16)', nameRow.row, targetRow.row, enabledRow.row, keepNomRow.row),
+      makeGroup('MATERIAL & SCALE', materialRow.row, roleRow.row, scaleModeRow.row, customScaleDiv, anchorRow.row, previewEl),
+    );
+    this.#moldCompControls = {
+      targetSelect: targetRow.select,
+      materialSelect: materialRow.select,
+      roleSelect: roleRow.select,
+      scaleModeSelect: scaleModeRow.select,
+      customScaleDiv,
+      sxInput: sxRow.input,
+      syInput: syRow.input,
+      szInput: szRow.input,
+      anchorSelect: anchorRow.select,
+      enabledCheckbox: enabledRow.checkbox,
+      keepNominalCheckbox: keepNomRow.checkbox,
+      previewEl,
+    };
+  }
+
+  #syncMoldComp(draft: MoldCompensationDraft): void {
+    const c = this.#moldCompControls;
+    if (c === null) return;
+    populateSelect(c.targetSelect, this.#solidOptions(), draft.targetFeatureId);
+    c.materialSelect.value = draft.materialId;
+    c.roleSelect.value = draft.role;
+    c.scaleModeSelect.value = draft.scaleMode;
+    c.customScaleDiv.hidden = draft.scaleMode === 'auto-material';
+    c.anchorSelect.value = draft.anchor;
+    c.enabledCheckbox.checked = draft.enabled;
+    c.keepNominalCheckbox.checked = draft.keepNominalBody;
+    const preset = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === draft.materialId);
+    const s =
+      draft.scaleMode === 'auto-material'
+        ? (preset?.scale[0] ?? Number(draft.scaleX))
+        : Number(draft.scaleX);
+    const effScale = draft.enabled && Number.isFinite(s) ? s : 1;
+    const unit = this.#host.getDisplayUnit();
+    const target = listActiveSolidFeatures(this.#host.getEvaluation()).find(
+      (f) => f.id === draft.targetFeatureId,
+    );
+    const nomX =
+      target?.boundingBox !== null && target?.boundingBox !== undefined
+        ? Math.max(1, target.boundingBox.max[0] - target.boundingBox.min[0])
+        : 50;
+    const action =
+      effScale > 1.0005 ? 'Scale UP (Shrinkage)' : effScale < 0.9995 ? 'Scale DOWN (Expansion)' : '1:1 Stable';
+    c.previewEl.textContent = `${action} · ${effScale.toFixed(4)}× · Ref ${formatCompensatedDimensionParity(nomX, 1, unit)} → ${formatCompensatedDimensionParity(nomX, effScale, unit)}`;
   }
 }

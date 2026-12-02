@@ -16,13 +16,16 @@ import {
   createLabeledCheckbox,
   createNumberField,
   createPanelSection,
+  createSelectField,
   createStatusBanner,
 } from './panel-helpers.js';
+import { UI_MOLD_COMP_QUICK_PRESETS } from './m34c-drafts.js';
 import {
   getShopCalibrationDomainStatuses,
   validateShopCalibrationProfile,
   type CalibrationCncDialect,
   type CalibrationSourceTag,
+  type MaterialCompensationCalibrationEntry,
   type ShopCalibrationProfileV1,
 } from '../persistence/shop-calibration-store.js';
 
@@ -97,6 +100,11 @@ export class CalibrationPanel {
   readonly #horoInterfIn: HTMLInputElement;
   readonly #horoInterfLbl: HTMLLabelElement;
   readonly #horoVerifiedChk: HTMLInputElement;
+
+  // OR-16 Material Compensation Override
+  readonly #matIdSel: HTMLSelectElement;
+  readonly #matScaleIn: HTMLInputElement;
+  readonly #matCalChk: HTMLInputElement;
 
   readonly #importInput: HTMLInputElement;
 
@@ -183,6 +191,44 @@ export class CalibrationPanel {
     const horoVer = createLabeledCheckbox('Normatively Verified', 'cal-horo-verified', false, undefined, 'mach-check-label');
     this.#horoVerifiedChk = horoVer.checkbox;
 
+    // OR-16 Material Compensation Override
+    this.#matIdSel = createSelectField({
+      testId: 'cal-mat-id',
+      ariaLabel: 'Material Compensation Override Target',
+      items: UI_MOLD_COMP_QUICK_PRESETS.filter((p) => p.id !== 'none').map((p) => ({
+        value: p.id,
+        label: p.label,
+      })),
+    });
+    this.#matScaleIn = createNumberField({
+      testId: 'cal-mat-scale',
+      ariaLabel: 'Material Compensation Scale Factor',
+      value: 1.0156,
+      step: '0.0005',
+      min: '0.5',
+      max: '2.0',
+      className: 'studio-input mach-num-sm',
+    });
+    const matCal = createLabeledCheckbox(
+      'Owner-Calibrated (OR-16)',
+      'cal-mat-calibrated',
+      false,
+      undefined,
+      'mach-check-label',
+    );
+    this.#matCalChk = matCal.checkbox;
+    this.#matIdSel.addEventListener('change', () => {
+      const ov = this.#profile?.materials?.compensationOverrides[this.#matIdSel.value];
+      if (ov !== undefined) {
+        this.#matScaleIn.value = String(Array.isArray(ov.scale) ? ov.scale[0] : ov.scale);
+        this.#matCalChk.checked = ov.sourceTag === 'owner-calibrated';
+      } else {
+        const preset = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === this.#matIdSel.value);
+        if (preset !== undefined) this.#matScaleIn.value = String(Number(preset.scale[0].toFixed(6)));
+        this.#matCalChk.checked = false;
+      }
+    });
+
     this.#importInput = createEl('input', { testId: 'cal-import-input', attrs: { type: 'file', accept: '.json,application/json' } });
     this.#importInput.hidden = true;
     this.#importInput.addEventListener('change', () => {
@@ -244,6 +290,11 @@ export class CalibrationPanel {
         'HOROLOGY STANDARDS PROVENANCE',
         this.#badges.horology,
         createEl('div', { className: 'studio-row' }, this.#horoInterfLbl, horoVer.row),
+      ),
+      createPanelSection(
+        'MATERIAL COMPENSATION OVERRIDE (OR-16)',
+        createEl('div', { className: 'studio-row' }, this.#matIdSel, this.#matScaleIn),
+        matCal.row,
       ),
       createButtonRow('studio-row', saveBtn, exportBtn),
       createButtonRow('studio-row', importBtn, resetBtn, this.#importInput),
@@ -349,6 +400,20 @@ export class CalibrationPanel {
         normativelyVerified: this.#horoVerifiedChk.checked,
         jewelPressFitInterferenceMm: this.#horoInterfMm,
       },
+      materials: {
+        compensationOverrides: {
+          ...(base?.materials?.compensationOverrides ?? {}),
+          [this.#matIdSel.value]: (() => {
+            const s = Number(this.#matScaleIn.value);
+            const entry: MaterialCompensationCalibrationEntry = {
+              scale: s,
+              behavior: s > 1.0005 ? 'shrinkage' : s < 0.9995 ? 'expansion' : 'stable',
+              sourceTag: this.#matCalChk.checked ? 'owner-calibrated' : 'reference-default',
+            };
+            return entry;
+          })(),
+        },
+      },
     };
   }
 
@@ -437,6 +502,11 @@ export class CalibrationPanel {
       if (state.profile.horology !== undefined) {
         this.#horoInterfMm = state.profile.horology.jewelPressFitInterferenceMm ?? 0.01;
         this.#horoVerifiedChk.checked = state.profile.horology.normativelyVerified;
+      }
+      const matOv = state.profile.materials?.compensationOverrides[this.#matIdSel.value];
+      if (matOv !== undefined) {
+        this.#matScaleIn.value = String(Array.isArray(matOv.scale) ? matOv.scale[0] : matOv.scale);
+        this.#matCalChk.checked = matOv.sourceTag === 'owner-calibrated';
       }
       this.#applyUnitLabels(nextUnit);
       this.#refreshLengthInputs(nextUnit);

@@ -17,6 +17,9 @@ import type {
   HoleFeatureParams,
   HoleThreadMode,
   IsoMetricThreadDesignation,
+  MoldCompensationFeatureParams,
+  MoldCompensationRole,
+  MoldCompensationScaleMode,
   MoveCopyBodyFeatureParams,
   OriginPlaneId,
   RibDirectionMode,
@@ -47,7 +50,40 @@ export type M34cFeatureKind =
   | 'rib'
   | 'splitBody'
   | 'scaleBody'
-  | 'moveCopyBody';
+  | 'moveCopyBody'
+  | 'mold_compensation';
+
+export interface UiMoldCompPreset {
+  readonly id: string;
+  readonly label: string;
+  readonly behavior: 'shrinkage' | 'expansion' | 'stable';
+  readonly scale: readonly [number, number, number];
+  readonly deltaPct: string;
+}
+
+/** Curated bidirectional OR-16 material presets (exact reciprocal 1/(1+delta), zero @sjcad/interchange runtime import). */
+export const UI_MOLD_COMP_QUICK_PRESETS: readonly UiMoldCompPreset[] = [
+  { id: 'C83600', label: 'C83600 Red Brass (-1.54% → 1.0156×)', behavior: 'shrinkage', scale: [1.0156, 1.0156, 1.0156], deltaPct: '-1.54%' },
+  { id: 'sterling-925', label: 'Sterling Silver 925 (-2.91% → 1.0300×)', behavior: 'shrinkage', scale: [1.03, 1.03, 1.03], deltaPct: '-2.91%' },
+  { id: '316L', label: 'Stainless 316L (-2.10% → 1.0215×)', behavior: 'shrinkage', scale: [1.0215, 1.0215, 1.0215], deltaPct: '-2.10%' },
+  { id: 'ceramic-porcelain', label: 'Porcelain Clay (-13.50% → 1.1561×)', behavior: 'shrinkage', scale: [1 / 0.865, 1 / 0.865, 1 / 0.865], deltaPct: '-13.50%' },
+  { id: 'hydrocal-fgr95', label: 'Hydrocal FGR-95 (+0.15% → 0.9985×)', behavior: 'expansion', scale: [1 / 1.0015, 1 / 1.0015, 1 / 1.0015], deltaPct: '+0.15%' },
+  { id: 'plaster-of-paris', label: 'Plaster of Paris (+0.20% → 0.9980×)', behavior: 'expansion', scale: [1 / 1.002, 1 / 1.002, 1 / 1.002], deltaPct: '+0.20%' },
+  { id: 'bismuth-pure', label: 'Pure Bismuth (+1.10% → 0.9891×)', behavior: 'expansion', scale: [1 / 1.011, 1 / 1.011, 1 / 1.011], deltaPct: '+1.10%' },
+  { id: 'none', label: 'Nominal 1:1 Stable (0.00% → 1.0000×)', behavior: 'stable', scale: [1, 1, 1], deltaPct: '0.00%' },
+];
+
+export function formatCompensatedDimensionParity(
+  nominalMm: number,
+  scale: number,
+  unit: DisplayUnit,
+): string {
+  const canonicalMm = nominalMm * scale;
+  const val = fromCanonicalMm(canonicalMm, unit);
+  if (unit === 'um') return `${val.toFixed(1)} µm`;
+  if (unit === 'in') return `${val.toFixed(4)} in`;
+  return `${val.toFixed(3)} mm`;
+}
 
 export type AxisDirectionChoice = '-Z' | '+Z' | '-Y' | '+Y' | '-X' | '+X' | 'custom';
 
@@ -172,13 +208,29 @@ export interface MoveCopyBodyDraft {
   readonly copy: boolean;
 }
 
+export interface MoldCompensationDraft {
+  readonly kind: 'mold_compensation';
+  readonly name: string;
+  readonly targetFeatureId: FeatureId;
+  readonly materialId: string;
+  readonly role: MoldCompensationRole;
+  readonly enabled: boolean;
+  readonly scaleMode: MoldCompensationScaleMode;
+  readonly scaleX: string;
+  readonly scaleY: string;
+  readonly scaleZ: string;
+  readonly anchor: 'origin' | 'centroid';
+  readonly keepNominalBody: boolean;
+}
+
 export type M34cDraft =
   | HoleDraft
   | DraftFeatureDraft
   | RibDraft
   | SplitBodyDraft
   | ScaleBodyDraft
-  | MoveCopyBodyDraft;
+  | MoveCopyBodyDraft
+  | MoldCompensationDraft;
 
 export interface HoleDroPreview {
   readonly positionText: string;
@@ -414,6 +466,29 @@ export function computeDefaultSplitBodyDraft(
   };
 }
 
+export function computeDefaultMoldCompensationDraft(
+  evaluation: DocumentEvaluation | null,
+  preferredFeatureId: FeatureId | null,
+): MoldCompensationDraft {
+  const nextIdx = evaluation?.state.nextKindSequence.mold_compensation ?? 1;
+  const target = getDefaultTargetSolid(evaluation, preferredFeatureId);
+  const preset = UI_MOLD_COMP_QUICK_PRESETS[0]!;
+  return {
+    kind: 'mold_compensation',
+    name: `MoldComp ${String(nextIdx)}`,
+    targetFeatureId: target?.id ?? '',
+    materialId: preset.id,
+    role: 'positive-pattern',
+    enabled: true,
+    scaleMode: 'auto-material',
+    scaleX: String(preset.scale[0]),
+    scaleY: String(preset.scale[1]),
+    scaleZ: String(preset.scale[2]),
+    anchor: 'centroid',
+    keepNominalBody: false,
+  };
+}
+
 export function computeDefaultScaleBodyDraft(
   evaluation: DocumentEvaluation | null,
   preferredFeatureId: FeatureId | null,
@@ -619,6 +694,24 @@ export function createM34cDraftFromFeature(
         ryDeg: String(rotDeg[1]),
         rzDeg: String(rotDeg[2]),
         copy: p.copy,
+      };
+    }
+
+    case 'mold_compensation': {
+      const p = feature.params;
+      return {
+        kind: 'mold_compensation',
+        name: feature.name,
+        targetFeatureId: p.targetFeatureId,
+        materialId: p.materialId,
+        role: p.role,
+        enabled: p.enabled,
+        scaleMode: p.scaleMode,
+        scaleX: String(p.resolvedScale[0]),
+        scaleY: String(p.resolvedScale[1]),
+        scaleZ: String(p.resolvedScale[2]),
+        anchor: p.anchor,
+        keepNominalBody: p.keepNominalBody,
       };
     }
   }
@@ -913,6 +1006,52 @@ export function validateM34cDraft(
         ok: true,
         input: { kind: 'moveCopyBody', name, params },
         patch: { kind: 'moveCopyBody', name, params },
+        preview: null,
+      };
+    }
+
+    case 'mold_compensation': {
+      const sxRes = parseFiniteNumber(draft.scaleX, 'Scale X');
+      if (!sxRes.ok) return sxRes;
+      let sx = sxRes.value;
+      let sy = sx;
+      let sz = sx;
+      if (draft.scaleMode === 'auto-material') {
+        const match = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === draft.materialId);
+        if (match !== undefined) {
+          [sx, sy, sz] = match.scale;
+        }
+      } else if (draft.scaleMode === 'custom-anisotropic') {
+        const syRes = parseFiniteNumber(draft.scaleY, 'Scale Y');
+        if (!syRes.ok) return syRes;
+        const szRes = parseFiniteNumber(draft.scaleZ, 'Scale Z');
+        if (!szRes.ok) return szRes;
+        sy = syRes.value;
+        sz = szRes.value;
+      }
+      for (const s of [sx, sy, sz]) {
+        if (!Number.isFinite(s) || s < 0.5 || s > 2.0) {
+          return {
+            ok: false,
+            error: 'Mold compensation scale factors must be finite numbers within [0.50, 2.00].',
+          };
+        }
+      }
+      const params: MoldCompensationFeatureParams = {
+        targetFeatureId: draft.targetFeatureId,
+        materialId: draft.materialId,
+        role: draft.role,
+        enabled: draft.enabled,
+        scaleMode: draft.scaleMode,
+        resolvedScale: [sx, sy, sz],
+        ...(draft.scaleMode !== 'auto-material' ? { customScale: [sx, sy, sz] as const } : {}),
+        anchor: draft.anchor,
+        keepNominalBody: draft.keepNominalBody,
+      };
+      return {
+        ok: true,
+        input: { kind: 'mold_compensation', name, params },
+        patch: { kind: 'mold_compensation', name, params },
         preview: null,
       };
     }

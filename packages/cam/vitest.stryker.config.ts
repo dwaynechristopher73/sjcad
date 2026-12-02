@@ -13,6 +13,7 @@ export default defineConfig({
       'tests/m7-3-posts-or08.test.ts',
       'tests/wave-8-seam-prep.test.ts',
       'tests/smoke.test.ts',
+      'tests/verify/cnc-offline-verifier.test.ts',
     ],
   },
 });

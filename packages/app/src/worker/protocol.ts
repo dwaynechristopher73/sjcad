@@ -1,4 +1,5 @@
 import type {
+  ActiveMoldCompensationMeta,
   AffineMatrix3x4,
   BoundingBox,
   DocumentCommand,
@@ -63,6 +64,7 @@ import type {
 import type {
   BatchExportFormat,
   BatchExportManifest,
+  CalibrationCouponId,
   CastingShrinkPresetId,
   ClickerDieBatchReport,
   ClickerDieReport,
@@ -71,9 +73,19 @@ import type {
   DxfVersion,
   KerfPreset,
   LaserPalettePreset,
+  MaterialCompensationCalibrationOverride,
+  MaterialCompensationConfig,
+  MaterialCompensationEvaluation,
+  MaterialCompensationPresetV1,
+  OfflineAccuracyReportV1,
+  OfflineArtifactFormat,
+  OfflineVerificationCertificateV1,
   ProjectionAngleConvention,
   ResinPrinterPresetId,
+  ResolvedMaterialCompensation,
+  ShopCalibrationOverlayInput,
   StandardViewName,
+  VirtualMachinePresetV1,
 } from '@sjcad/interchange';
 import type {
   CurvatureMetricChannel,
@@ -336,6 +348,7 @@ export interface Tier1Export2DRequestParams {
   readonly hpglKnifeMode?: HpglKnifeMode | undefined;
   readonly hpglBladeOffsetMm?: number | undefined;
   readonly leatherCam?: LeatherCamExportRequestParams | undefined;
+  readonly compensation?: MaterialCompensationConfig | undefined;
 }
 
 export interface HpglExportSummary {
@@ -673,6 +686,9 @@ export interface Tier1Export3DRequestParams {
   readonly customShrinkLMetalMm?: number | undefined;
   readonly resinChordPresetId?: ResinPrinterPresetId | undefined;
   readonly machineMode?: 'manual-knee-mill-dro' | 'cnc-mill' | 'casting-pattern' | undefined;
+  readonly materialId?: string | undefined;
+  readonly compensation?: MaterialCompensationConfig | undefined;
+  readonly allowDoubleCompensationOverride?: boolean | undefined;
 }
 
 export interface Tier1Export3DResultPayload {
@@ -689,6 +705,8 @@ export interface Tier1Export3DResultPayload {
   readonly machineMode?: 'manual-knee-mill-dro' | 'cnc-mill' | 'casting-pattern' | undefined;
   readonly droHoleCount?: number | undefined;
   readonly warnings?: readonly string[] | undefined;
+  readonly compensation?: ResolvedMaterialCompensation | undefined;
+  readonly doubleCompensationBlocked?: boolean | undefined;
 }
 
 export type HorologyPartKind =
@@ -1052,6 +1070,64 @@ export interface BatchExportResultPayload {
   readonly artifacts?: readonly BatchExportArtifactTransfer[] | undefined;
 }
 
+export interface VerifyMachineArtifactRequestParams {
+  readonly machinePresetId: string;
+  readonly format: OfflineArtifactFormat;
+  readonly artifactBytes?: Uint8Array | undefined;
+  readonly artifactText?: string | undefined;
+  readonly calibration?: ShopCalibrationOverlayInput | null | undefined;
+  readonly materialId?: string | undefined;
+  readonly compensation?: MaterialCompensationConfig | undefined;
+  readonly kerfMm?: number | undefined;
+  readonly resinChordPresetId?: ResinPrinterPresetId | undefined;
+  readonly includeOverlaySvg?: boolean | undefined;
+  readonly castingFlaskId?: string | undefined;
+}
+
+export interface VerifyMachineArtifactResultPayload {
+  readonly report: OfflineAccuracyReportV1;
+  readonly certificate: OfflineVerificationCertificateV1;
+  readonly overlaySvg: string | null;
+  readonly preset: VirtualMachinePresetV1;
+  readonly stageBAirCutBanner: string | null;
+  readonly durationMs: number;
+}
+
+export interface GenerateCalibrationCouponRequestParams {
+  readonly couponId: CalibrationCouponId;
+  readonly format?: 'svg' | 'dxf' | 'stl' | '3mf' | undefined;
+}
+
+export interface GenerateCalibrationCouponResultPayload {
+  readonly couponId: CalibrationCouponId;
+  readonly title: string;
+  readonly filename: string;
+  readonly mimeType: string;
+  readonly payloadText?: string | undefined;
+  readonly payloadBytes?: Uint8Array | undefined;
+  readonly bytes: number;
+  readonly nominalSummary: string;
+  readonly notes: string;
+}
+
+export interface EvaluateMaterialCompensationRequestParams {
+  readonly materialId?: string | undefined;
+  readonly stageIds?: readonly string[] | undefined;
+  readonly featureId?: FeatureId | undefined;
+  readonly calibrationOverride?: MaterialCompensationCalibrationOverride | undefined;
+  readonly includeCatalog?: boolean | undefined;
+  readonly includeVirtualMachines?: boolean | undefined;
+}
+
+export interface EvaluateMaterialCompensationResultPayload {
+  readonly evaluation: MaterialCompensationEvaluation;
+  readonly activeMoldCompensation: ActiveMoldCompensationMeta | null;
+  readonly doubleCompensationBlocked: boolean;
+  readonly doubleCompensationWarning: string | null;
+  readonly materials?: readonly MaterialCompensationPresetV1[] | undefined;
+  readonly virtualMachines?: readonly VirtualMachinePresetV1[] | undefined;
+}
+
 export type WorkerRequest =
   | {
       readonly id: number;
@@ -1088,6 +1164,7 @@ export type WorkerRequest =
       readonly type: 'EXPORT_STEP';
       readonly featureId?: FeatureId | undefined;
       readonly schema?: StepSchema | undefined;
+      readonly compensation?: MaterialCompensationConfig | undefined;
     }
   | {
       readonly id: number;
@@ -1295,6 +1372,21 @@ export type WorkerRequest =
       readonly id: number;
       readonly type: 'BATCH_EXPORT_CONFIGURATIONS';
       readonly params: BatchExportRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'VERIFY_MACHINE_ARTIFACT';
+      readonly params: VerifyMachineArtifactRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'GENERATE_CALIBRATION_COUPON';
+      readonly params: GenerateCalibrationCouponRequestParams;
+    }
+  | {
+      readonly id: number;
+      readonly type: 'EVALUATE_MATERIAL_COMPENSATION';
+      readonly params: EvaluateMaterialCompensationRequestParams;
     }
   | {
       readonly id: number;
@@ -1579,6 +1671,24 @@ export type WorkerSuccessResponse =
       readonly ok: true;
       readonly type: 'CONFIGURATIONS_BATCH_EXPORTED';
       readonly result: BatchExportResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'MACHINE_ARTIFACT_VERIFIED';
+      readonly result: VerifyMachineArtifactResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'CALIBRATION_COUPON_GENERATED';
+      readonly result: GenerateCalibrationCouponResultPayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'MATERIAL_COMPENSATION_EVALUATED';
+      readonly result: EvaluateMaterialCompensationResultPayload;
     }
   | {
       readonly id: number;

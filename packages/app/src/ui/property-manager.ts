@@ -105,6 +105,8 @@ function kindLabel(kind: FeatureDraft['kind']): string {
       return 'Scale Body';
     case 'moveCopyBody':
       return 'Move / Copy Body';
+    case 'mold_compensation':
+      return 'Mold Compensation';
   }
 }
 
@@ -1926,6 +1928,7 @@ export class PropertyManagerPanel {
       case 'splitBody':
       case 'scaleBody':
       case 'moveCopyBody':
+      case 'mold_compensation':
         this.#m34cController.build(draft);
         return;
       case 'box':
@@ -2028,6 +2031,7 @@ export class PropertyManagerPanel {
       case 'splitBody':
       case 'scaleBody':
       case 'moveCopyBody':
+      case 'mold_compensation':
         this.#m34cController.sync(panel.draft);
         break;
       default:

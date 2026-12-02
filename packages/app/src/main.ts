@@ -98,6 +98,11 @@ import {
   type CalibrationPanelState,
 } from './ui/calibration-panel.js';
 import {
+  filterOwnerCalibratedOverlay,
+  OfflineVerifierPanel,
+  type OfflineVerifierPanelState,
+} from './ui/offline-verifier-panel.js';
+import {
   LeatherDfmPanel,
   type LeatherDfmPanelState,
 } from './ui/leather-dfm-panel.js';
@@ -120,6 +125,7 @@ import {
   computeDefaultLinearPatternDraft,
   computeDefaultLoftDraft,
   computeDefaultMirrorDraft,
+  computeDefaultMoldCompensationDraft,
   computeDefaultMoveCopyBodyDraft,
   computeDefaultRevolveDraft,
   computeDefaultRibDraft,
@@ -173,6 +179,14 @@ async function ensureMainCatalogsHydrated(): Promise<void> {
     (globalThis as { __sjT?: (i: number) => string }).__sjT = (i: number): string => {
       const s = tbl[i];
       if (s === undefined) throw new RangeError(`copyTable[${String(i)}]`);
+      return s;
+    };
+  }
+  if (Array.isArray(pack['shortCopyTable'])) {
+    const stbl = pack['shortCopyTable'] as readonly string[];
+    (globalThis as { __sjS?: (i: number) => string }).__sjS = (i: number): string => {
+      const s = stbl[i];
+      if (s === undefined) throw new RangeError(`shortCopyTable[${String(i)}]`);
       return s;
     };
   }
@@ -354,7 +368,46 @@ type RightDrawerId =
   | 'horology'
   | 'cam'
   | 'calibration'
-  | 'leather-dfm';
+  | 'leather-dfm'
+  | 'offline-verifier';
+
+let offlineVerifierState: OfflineVerifierPanelState = {
+  open: false,
+  busy: false,
+  error: null,
+  presets: [],
+  selectedPresetId: 'elegoo-saturn-4-ultra',
+  selectedFormat: 'stl',
+  result: null,
+  lastCoupon: null,
+};
+
+function setOfflineVerifierState(
+  updater: (prev: OfflineVerifierPanelState) => OfflineVerifierPanelState,
+): void {
+  offlineVerifierState = updater(offlineVerifierState);
+  renderAll();
+}
+
+function toggleOfflineVerifierPanel(): void {
+  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') return;
+  if (offlineVerifierState.open) {
+    setOfflineVerifierState((prev) => ({ ...prev, open: false }));
+    return;
+  }
+  closeOtherRightDrawers('offline-verifier');
+  setOfflineVerifierState((prev) => ({ ...prev, open: true, error: null }));
+  if (offlineVerifierState.presets.length === 0) {
+    void workerClient
+      .evaluateMaterialCompensation({ includeVirtualMachines: true })
+      .then((res) => {
+        if (res.virtualMachines !== undefined) {
+          setOfflineVerifierState((prev) => ({ ...prev, presets: res.virtualMachines! }));
+        }
+      })
+      .catch(() => {});
+  }
+}
 
 function closeOtherRightDrawers(except: RightDrawerId | null): void {
   if (except !== 'studio' && studioState.open) {
@@ -392,6 +445,9 @@ function closeOtherRightDrawers(except: RightDrawerId | null): void {
   }
   if (except !== 'calibration' && calibrationState.open) {
     calibrationState = { ...calibrationState, open: false };
+  }
+  if (except !== 'offline-verifier' && offlineVerifierState.open) {
+    offlineVerifierState = { ...offlineVerifierState, open: false };
   }
 }
 
@@ -1275,6 +1331,9 @@ function openCreateM34cPropertyManager(kind: M34cFeatureKind): void {
         state.selectedFeatureId,
         state.displayUnit,
       );
+      break;
+    case 'mold_compensation':
+      draft = computeDefaultMoldCompensationDraft(state.evaluation, state.selectedFeatureId);
       break;
   }
   const sessionKey = `create-${kind}-${String(pmSessionCounter++)}`;
@@ -2224,6 +2283,7 @@ const ribbon = new RibbonBar({
   onStartCreateSplitBody: () => openCreateM34cPropertyManager('splitBody'),
   onStartCreateScaleBody: () => openCreateM34cPropertyManager('scaleBody'),
   onStartCreateMoveCopyBody: () => openCreateM34cPropertyManager('moveCopyBody'),
+  onStartCreateMoldComp: () => openCreateM34cPropertyManager('mold_compensation'),
   onToggleSurfaceAnalysisPanel: () => toggleSurfaceAnalysisPanel(),
   isSurfaceAnalysisPanelOpen: () => surfaceAnalysisState.open,
   onToggleAssemblyPanel: () => toggleAssemblyPanel(),
@@ -2236,6 +2296,8 @@ const ribbon = new RibbonBar({
   isCamPanelOpen: () => camState.open,
   onToggleCalibrationPanel: () => toggleCalibrationPanel(),
   isCalibrationPanelOpen: () => calibrationState.open,
+  onToggleOfflineVerifierPanel: () => toggleOfflineVerifierPanel(),
+  isOfflineVerifierPanelOpen: () => offlineVerifierState.open,
   onUndo: () => handleUndoAction(),
   onRedo: () => handleRedoAction(),
   onExportStep: () => handleExportStep(false),
@@ -3005,6 +3067,55 @@ const calibrationPanel = new CalibrationPanel({
   },
 });
 
+const runOfflineVerifierTask = <T>(
+  work: () => Promise<T>,
+  onSuccess: (res: T) => Partial<OfflineVerifierPanelState>,
+  startPatch?: Partial<OfflineVerifierPanelState>,
+): void =>
+  runPanelTask(() => offlineVerifierState, setOfflineVerifierState, work, (r) => onSuccess(r), startPatch);
+
+const offlineVerifierPanel = new OfflineVerifierPanel({
+  onClose: () => setOfflineVerifierState((prev) => ({ ...prev, open: false })),
+  onRunVerify: (machinePresetId, format) =>
+    runOfflineVerifierTask(
+      () =>
+        workerClient.verifyMachineArtifact({
+          machinePresetId,
+          format,
+          calibration: filterOwnerCalibratedOverlay(calibrationState.profile),
+          includeOverlaySvg: true,
+        }),
+      (result) => ({ result }),
+      { selectedPresetId: machinePresetId, selectedFormat: format },
+    ),
+  onDownloadCertificate: (kind) => {
+    const res = offlineVerifierState.result;
+    if (res === null) return;
+    const base = `sjcad-verify-${res.report.machineProfileId}`;
+    const meta =
+      kind === 'json'
+        ? ([`${base}.json`, res.certificate.json, 'application/json;charset=utf-8'] as const)
+        : kind === 'md'
+          ? ([`${base}.md`, res.certificate.markdown, 'text/markdown;charset=utf-8'] as const)
+          : ([`${base}.html`, res.certificate.html, 'text/html;charset=utf-8'] as const);
+    exportArtifact(meta[0], meta[1], meta[2]);
+  },
+  onDownloadOverlaySvg: () => {
+    const res = offlineVerifierState.result;
+    if (res?.overlaySvg !== null && res?.overlaySvg !== undefined) {
+      exportArtifact(`sjcad-overlay-${res.report.machineProfileId}.svg`, res.overlaySvg, 'image/svg+xml;charset=utf-8');
+    }
+  },
+  onGenerateCoupon: (couponId) =>
+    runOfflineVerifierTask(
+      () => workerClient.generateCalibrationCoupon({ couponId }),
+      (coupon) => {
+        exportArtifact(coupon.filename, coupon.payloadBytes ?? coupon.payloadText ?? '', coupon.mimeType);
+        return { lastCoupon: coupon };
+      },
+    ),
+});
+
 const sketchAdvancedPopover = new SketchAdvancedPopover({
   onClose: () => {
     sketchAdvancedPopover.setOpen(false);
@@ -3206,6 +3317,7 @@ viewportStage.append(
   horologyPanel.element,
   camPanel.element,
   calibrationPanel.element,
+  offlineVerifierPanel.element,
   leatherDfmPanel.element,
 );
 
@@ -3247,6 +3359,7 @@ function renderAll(): void {
   horologyPanel.render(horologyState, state.displayUnit);
   camPanel.render(camState, state.displayUnit);
   calibrationPanel.render(calibrationState, state.displayUnit);
+  offlineVerifierPanel.render({ ...offlineVerifierState, displayUnit: state.displayUnit });
   leatherDfmPanel.render({ ...leatherDfmState, displayUnit: state.displayUnit });
   const showingPm = state.leftPanel.kind === 'property-manager';
   featureTree.element.hidden = showingPm;
@@ -3287,59 +3400,34 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
   }
 
   if (event.key === 'Escape') {
-    if (leatherDfmState.open) {
-      event.preventDefault();
-      closeLeatherDfmPanel();
-      return;
-    }
-    if (calibrationState.open) {
-      event.preventDefault();
-      setCalibrationState((prev) => ({ ...prev, open: false }));
-      return;
-    }
-    if (camState.open) {
-      event.preventDefault();
-      closeCamPanel();
-      return;
-    }
-    if (horologyState.open) {
-      event.preventDefault();
-      closeHorologyPanel();
-      return;
-    }
-    if (machineryState.open) {
-      event.preventDefault();
-      if (machineryState.sheetMetalPreview !== null) {
-        viewport?.clearAssemblyScene();
-        void workerClient.clearSheetMetalPreview().catch(() => {});
+    const closeHandlers: readonly [boolean, () => void][] = [
+      [leatherDfmState.open, closeLeatherDfmPanel],
+      [offlineVerifierState.open, () => setOfflineVerifierState((p) => ({ ...p, open: false }))],
+      [calibrationState.open, () => setCalibrationState((p) => ({ ...p, open: false }))],
+      [camState.open, closeCamPanel],
+      [horologyState.open, closeHorologyPanel],
+      [
+        machineryState.open,
+        () => {
+          if (machineryState.sheetMetalPreview !== null) {
+            viewport?.clearAssemblyScene();
+            void workerClient.clearSheetMetalPreview().catch(() => {});
+          }
+          setMachineryState((p) => ({ ...p, open: false, sheetMetalPreview: null }));
+        },
+      ],
+      [assemblyState.open, () => setAssemblyState((p) => ({ ...p, open: false }))],
+      [surfaceAnalysisState.open, () => setSurfaceAnalysisState((p) => ({ ...p, open: false }))],
+      [studioState.open, closeStudioDrawer],
+      [state.leftPanel.kind === 'property-manager', closePropertyManager],
+      [state.sketchMode === 'picking-plane', handleCancelSketch],
+    ];
+    for (const [isOpen, close] of closeHandlers) {
+      if (isOpen) {
+        event.preventDefault();
+        close();
+        return;
       }
-      setMachineryState((prev) => ({ ...prev, open: false, sheetMetalPreview: null }));
-      return;
-    }
-    if (assemblyState.open) {
-      event.preventDefault();
-      setAssemblyState((prev) => ({ ...prev, open: false }));
-      return;
-    }
-    if (surfaceAnalysisState.open) {
-      event.preventDefault();
-      setSurfaceAnalysisState((prev) => ({ ...prev, open: false }));
-      return;
-    }
-    if (studioState.open) {
-      event.preventDefault();
-      closeStudioDrawer();
-      return;
-    }
-    if (state.leftPanel.kind === 'property-manager') {
-      event.preventDefault();
-      closePropertyManager();
-      return;
-    }
-    if (state.sketchMode === 'picking-plane') {
-      event.preventDefault();
-      handleCancelSketch();
-      return;
     }
     if (state.sketchMode === 'editing') {
       event.preventDefault();
@@ -3383,35 +3471,19 @@ window.addEventListener('keydown', (event: KeyboardEvent) => {
       sketchSession.deleteSelected();
       return;
     }
-    switch (key) {
-      case 's':
-        sketchSession.setTool('select');
-        break;
-      case 'l':
-        sketchSession.setTool('line');
-        break;
-      case 'r':
-        sketchSession.setTool('rectangle');
-        break;
-      case 'c':
-        sketchSession.setTool('circle');
-        break;
-      case 'a':
-        sketchSession.setTool('arc');
-        break;
-      case 'p':
-        sketchSession.setTool('point');
-        break;
-      case 'd':
-        sketchSession.setTool('dimension');
-        break;
-      case 'x':
-        sketchSession.toggleConstruction();
-        break;
-      case 'n':
-        viewport?.alignNormalToSketch();
-        break;
-    }
+    const toolKeyMap: Record<string, SketchToolId> = {
+      s: 'select',
+      l: 'line',
+      r: 'rectangle',
+      c: 'circle',
+      a: 'arc',
+      p: 'point',
+      d: 'dimension',
+    };
+    const mappedTool = toolKeyMap[key];
+    if (mappedTool !== undefined) sketchSession.setTool(mappedTool);
+    else if (key === 'x') sketchSession.toggleConstruction();
+    else if (key === 'n') viewport?.alignNormalToSketch();
   }
 });
 

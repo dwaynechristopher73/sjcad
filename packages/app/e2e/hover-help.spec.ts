@@ -195,11 +195,16 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
     }
     await page.getByTestId('surface-analysis-close-btn').click();
 
-    // 9. Shop Calibration Panel
+    // 9. Shop Calibration Panel & Offline Machine Verifier Panel (OR-15)
     await page.getByTestId('inspect-open-calibration-btn').click();
     await expect(page.getByTestId('calibration-panel')).toBeVisible();
     await check('panel:calibration');
     await page.getByTestId('cal-close-btn').click();
+
+    await page.getByTestId('inspect-verify-machine-btn').click();
+    await expect(page.getByTestId('offline-verifier-panel')).toBeVisible();
+    await check('panel:offline-verifier');
+    await page.getByTestId('vm-close-btn').click();
 
     // 10. 2D Sketch Plane Pick + Active Sketch + Advanced Popover
     await page.getByTestId('ribbon-tab-sketch').click();
@@ -222,6 +227,7 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
       'create-hole-btn',
       'create-draft-btn',
       'create-scale-body-btn',
+      'create-mold-comp-btn',
       'create-datum-plane-btn',
       'create-loft-btn',
       'create-sweep-btn',

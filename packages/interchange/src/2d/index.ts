@@ -48,6 +48,7 @@ export {
   polygonToContour2D,
   reverseContour,
   reverseCurve,
+  scaleExport2DDocument,
   signedContourArea,
   sortContoursInnerBeforeOuter,
   type Contour2D,

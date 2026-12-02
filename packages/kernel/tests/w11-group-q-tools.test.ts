@@ -343,8 +343,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     });
   });
 
-  describe('Q-01: Phase 2A StrykerJS configs, 16-shard matrix & run-mutation-summary.mjs', () => {
-    it('configures all 5 Phase 2A packages with 71 existing pure-TS modules and 16-shard mutation.yml excluded from PR verify', () => {
+  describe('Q-01: Phase 2A StrykerJS configs, 19-shard matrix & run-mutation-summary.mjs', () => {
+    it('configures all 5 Phase 2A packages with 79 existing pure-TS modules and 19-shard mutation.yml excluded from PR verify', () => {
       const phase2aDirs = ['interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
       let totalPureModules = 0;
       for (const dir of phase2aDirs) {
@@ -375,7 +375,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         };
         expect(pkgJson.scripts['test:mutation']).toBe('stryker run');
       }
-      expect(totalPureModules).toBe(71);
+      expect(totalPureModules).toBe(79);
 
       const mutationYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'mutation.yml'), 'utf8');
       const expectedShards = [
@@ -384,6 +384,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'kernel-document-schema',
         'interchange-2d',
         'interchange-3d',
+        'interchange-verify-2d',
+        'interchange-verify-3d-comp',
         'leather-patterns',
         'leather-unroll-nest',
         'leather-unroll',
@@ -395,8 +397,9 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'cam-pure',
         'cam-zmap',
         'cam-milling-25d',
+        'cam-verify',
       ];
-      expect(expectedShards).toHaveLength(16);
+      expect(expectedShards).toHaveLength(19);
       for (const shard of expectedShards) {
         expect(mutationYml).toContain(`shard: ${shard}`);
       }
@@ -404,7 +407,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         (acc, pkg) => acc + pkg.shards.length,
         0,
       );
-      expect(totalConfiguredShards).toBe(16);
+      expect(totalConfiguredShards).toBe(19);
       expect(mutationYml).toContain('summarize:');
       expect(mutationYml).toContain('scripts/run-mutation-summary.mjs');
 

@@ -146,6 +146,24 @@
       "category": "Setup & Calibration",
       "summary": "Enter measured wet-molding stretch/shrink allowance percentage from a physical forming test."
     },
+    "cal-mat-calibrated": {
+      "title": "Mark Material Override Calibrated",
+      "category": "Setup & Calibration",
+      "summary": "Tag this material compensation scale factor as owner-calibrated from a physical test coupon measurement.",
+      "tip": "Owner-calibrated overrides supersede uncalibrated reference defaults during Mode A and Mode B scaling."
+    },
+    "cal-mat-id": {
+      "title": "Material Compensation Target",
+      "category": "Setup & Calibration",
+      "summary": "Choose a shrinking or expanding material preset to override with your shop-measured end-to-end scale factor.",
+      "tip": "Supports both shrinking metals/clays (> 1.0x) and expanding plasters/bismuth (< 1.0x)."
+    },
+    "cal-mat-scale": {
+      "title": "Measured Material Scale Factor",
+      "category": "Setup & Calibration",
+      "summary": "Enter the measured reciprocal scale factor S = L_cad / L_measured within [0.50, 2.00] for the selected material.",
+      "tip": "Values > 1.0 compensate shrinkage (scale UP); values < 1.0 compensate expansion (scale DOWN)."
+    },
     "cal-reset-btn": {
       "title": "Reset to Reference Defaults",
       "category": "Setup & Calibration",
@@ -388,6 +406,12 @@
       "title": "Mirror Body",
       "category": "Modeling",
       "summary": "Mirror a solid body across a reference plane to create a symmetric separate body or joined solid."
+    },
+    "create-mold-comp-btn": {
+      "title": "Mold Compensation Feature",
+      "category": "Modeling",
+      "summary": "Add a parametric Mode B shrinkage or expansion compensation feature directly in the Feature Tree.",
+      "tip": "Active Mode B features automatically lock Mode A export scaling to 1:1 to prevent double scaling."
     },
     "create-move-copy-body-btn": {
       "title": "Move / Copy Body",
@@ -660,6 +684,12 @@
       "title": "Unroll & Squish Surface",
       "category": "Surfacing & Leather",
       "summary": "Open the Studio Drawer Unroll tab to flatten developable or double-curved 3D surfaces into 2D patterns."
+    },
+    "inspect-verify-machine-btn": {
+      "title": "Offline Machine Verifier",
+      "category": "Inspection & Analysis",
+      "summary": "Open the Offline Virtual Machine Verifier to re-parse and verify exported files before cutting or printing.",
+      "tip": "Checks 1:1 dimensions, watertightness, kerf, CNC gouges, Bridgeport DRO zero-G-code, and emits SHA-256 certificates."
     },
     "leather-belt-buckle": {
       "title": "Buckle Style & Finish",
@@ -1858,6 +1888,66 @@
       "category": "Modeling",
       "summary": "Select the solid body to mirror across the chosen symmetry plane."
     },
+    "pm-mold-anchor": {
+      "title": "Compensation Scale Anchor",
+      "category": "Modeling",
+      "summary": "Choose whether the solid scales about its geometric centroid or the canonical world origin (0, 0, 0).",
+      "tip": "Centroid keeps the part centered in place; Origin preserves datum-corner registration."
+    },
+    "pm-mold-enabled": {
+      "title": "Enable Mold Compensation",
+      "category": "Modeling",
+      "summary": "Toggle parametric mold compensation ON or OFF without deleting the feature from the Feature Tree.",
+      "tip": "Disabling restores exact 1:1 nominal geometry and clears the Mode A Double-Compensation Guard."
+    },
+    "pm-mold-keep-nominal": {
+      "title": "Keep Nominal 1:1 Body",
+      "category": "Modeling",
+      "summary": "Preserve the unscaled 1:1 nominal solid alongside the compensated mold or pattern body in the document.",
+      "tip": "Useful when inspecting nominal clearances next to the compensated casting pattern."
+    },
+    "pm-mold-material": {
+      "title": "Compensation Material Preset",
+      "category": "Modeling",
+      "summary": "Select a shrinking (-%, scale UP > 1.0x), expanding (+%, scale DOWN < 1.0x), or stable (0%, 1.0x) material.",
+      "tip": "Uses exact reciprocal math S = 1 / (1 + delta) rather than linear approximation."
+    },
+    "pm-mold-role": {
+      "title": "Compensation Role",
+      "category": "Modeling",
+      "summary": "Classify whether the compensated body is a positive casting pattern, a mold cavity, or a direct part.",
+      "tip": "Recorded in Feature Tree lineage, setup sheets, and Offline Machine Verifier certificates."
+    },
+    "pm-mold-scale-mode": {
+      "title": "Compensation Scale Mode",
+      "category": "Modeling",
+      "summary": "Use the material preset scale automatically or enter custom isotropic or anisotropic X/Y/Z scale factors.",
+      "tip": "Anisotropic B-Rep scaling is guarded against silent axis averaging; use Mode A STL/3MF for anisotropic meshes."
+    },
+    "pm-mold-sx": {
+      "title": "Custom Scale Factor X",
+      "category": "Modeling",
+      "summary": "Enter the custom X-axis compensation multiplier within [0.50, 2.00] (used uniformly in isotropic mode).",
+      "tip": "Use > 1.0 to scale UP for shrinkage or < 1.0 to scale DOWN for expanding plasters or alloys."
+    },
+    "pm-mold-sy": {
+      "title": "Custom Scale Factor Y",
+      "category": "Modeling",
+      "summary": "Enter the custom Y-axis compensation multiplier within [0.50, 2.00] when anisotropic mode is selected.",
+      "tip": "Matches transverse shrink or flow-direction anisotropy when supported by the target export format."
+    },
+    "pm-mold-sz": {
+      "title": "Custom Scale Factor Z",
+      "category": "Modeling",
+      "summary": "Enter the custom Z-axis compensation multiplier within [0.50, 2.00] when anisotropic mode is selected.",
+      "tip": "Applies independent Z-axis compensation for layered or anisotropic molding processes."
+    },
+    "pm-mold-target": {
+      "title": "Mold Compensation Target Body",
+      "category": "Modeling",
+      "summary": "Select the active solid body in the Feature Tree to receive parametric shrinkage or expansion scaling.",
+      "tip": "Downstream features inherit active mold compensation lineage automatically."
+    },
     "pm-movecopy-copy": {
       "title": "Create Independent Copy",
       "category": "Modeling",
@@ -2737,6 +2827,18 @@
       "category": "Export & Shop Output",
       "summary": "Enter your hydraulic clicker press rating in US tons (e.g. 20T or 40T Herman Schwabe) for tonnage validation."
     },
+    "tier1-comp-material": {
+      "title": "Mode A Material Compensation",
+      "category": "Export & Shop Output",
+      "summary": "Select a shrinking (-%, Scale UP) or expanding (+%, Scale DOWN) material for non-destructive export scaling.",
+      "tip": "Automatically locked to 1:1 when an active Mode B Mold Compensation feature is already in the Feature Tree."
+    },
+    "tier1-double-comp-override": {
+      "title": "Override Double-Compensation Lock",
+      "category": "Export & Shop Output",
+      "summary": "Explicitly unlock Mode A export scaling even though a Mode B Mold Compensation feature is already active.",
+      "tip": "Keep unchecked unless you intentionally want stacked S^2 scaling on top of an already scaled body."
+    },
     "tier1-dxf-version": {
       "title": "DXF Compatibility Version",
       "category": "Export & Shop Output",
@@ -2925,6 +3027,78 @@
       "title": "Wireframe Mode",
       "category": "Viewport & Navigation",
       "summary": "Display only B-Rep boundary edges and curves to inspect internal bores and hidden clearances."
+    },
+    "vm-close-btn": {
+      "title": "Close Offline Machine Verifier",
+      "category": "Inspection & Analysis",
+      "summary": "Close the Offline Virtual Machine Verifier drawer and return focus to the 3D CAD viewport.",
+      "shortcut": "Esc"
+    },
+    "vm-coupon-cnc-btn": {
+      "title": "Download CNC Test 6 Coupon",
+      "category": "Setup & Calibration",
+      "summary": "Generate and download the 50 x 50 x 12 mm CNC pocket and boss calibration coupon for Test 6.",
+      "tip": "Always execute a Stage B +50.00 mm Z-shift air-cut in Single Block before cutting live metal."
+    },
+    "vm-coupon-cube-btn": {
+      "title": "Download 3DP XYZ Cube Coupon",
+      "category": "Setup & Calibration",
+      "summary": "Generate and download the 20 x 20 x 20 mm 3D printer XYZ calibration cube with 10 mm bores and 45 deg notch.",
+      "tip": "Measure X, Y, and Z with calipers to enter owner-calibrated resin or filament scale factors."
+    },
+    "vm-coupon-laser-btn": {
+      "title": "Download Laser Test 1 Coupon",
+      "category": "Setup & Calibration",
+      "summary": "Generate and download the zero-kerf 50 x 50 mm laser kerf calibration coupon with inner window.",
+      "tip": "Measure hole H and plug P to compute shop laser kerf K = (H - P) / 2."
+    },
+    "vm-coupon-mold-btn": {
+      "title": "Download Mold Bar Test 2 Coupon",
+      "category": "Setup & Calibration",
+      "summary": "Generate and download the 50 x 12 x 6 mm casting and mold shrinkage bar with 2 deg draft.",
+      "tip": "Measure L_cad / L_measured after casting or curing to compute exact reciprocal S_total."
+    },
+    "vm-export-html-btn": {
+      "title": "Download Verification Certificate HTML",
+      "category": "Export & Shop Output",
+      "summary": "Save the deterministic offline verification certificate as a self-contained printable HTML shop report.",
+      "tip": "Includes SHA-256 artifact fingerprint, calibration provenance, and per-axis dimensional error table."
+    },
+    "vm-export-json-btn": {
+      "title": "Download Verification Certificate JSON",
+      "category": "Export & Shop Output",
+      "summary": "Save the deterministic machine-readable OfflineAccuracyReportV1 certificate as canonical LF-only JSON.",
+      "tip": "Zero wall-clock timestamps ensure byte-identical certificates across repeated runs."
+    },
+    "vm-export-md-btn": {
+      "title": "Download Verification Certificate Markdown",
+      "category": "Export & Shop Output",
+      "summary": "Save the offline machine accuracy verdict, dimensional diff table, and SHA-256 hash as Markdown.",
+      "tip": "Attach alongside STEP, STL, or DXF shop handoff packages for traceable QA."
+    },
+    "vm-export-overlay-btn": {
+      "title": "Download 1:1 Printable Reference Overlay",
+      "category": "Export & Shop Output",
+      "summary": "Export a true-scale mm SVG overlay with 50.00 mm and 100.00 mm X/Y calibration scale bars.",
+      "tip": "Print at 100% scale on any office printer and verify the scale bars with a ruler or calipers."
+    },
+    "vm-format-select": {
+      "title": "Artifact Format to Verify",
+      "category": "Inspection & Analysis",
+      "summary": "Select the exported shop file format (STL, 3MF, SVG, DXF, G-code, HPGL, DRO, or DST) to re-parse.",
+      "tip": "Each verifier independently parses emitted file bytes rather than trusting in-memory CAD structs."
+    },
+    "vm-preset-select": {
+      "title": "Virtual Machine Preset",
+      "category": "Inspection & Analysis",
+      "summary": "Choose a target shop machine profile (laser, 3D printer, CNC, clicker press, plotter, DRO, or embroidery).",
+      "tip": "Automatically merges owner-calibrated Shop Calibration Profile limits when configured."
+    },
+    "vm-run-verify-btn": {
+      "title": "Run Offline Verification",
+      "category": "Inspection & Analysis",
+      "summary": "Generate the target shop artifact off-thread, independently re-parse its bytes, and compute accuracy checks.",
+      "tip": "Reports PASS, WARN, or FAIL with max dimensional error in your active mm, um, or in display units."
     }
   },
   "prefixes": {
