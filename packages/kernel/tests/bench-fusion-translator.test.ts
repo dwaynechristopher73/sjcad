@@ -544,8 +544,8 @@ describe('Fusion 360 Gallery r1.0.1 translator & F-02 zero-self-comparison repla
     expect(taperBuilt).not.toBeNull();
     try {
       expect(kernel.isValidShape(taperBuilt!.shapeId)).toBe(true);
-      // Tapered prism volume differs clearly from untapered 20x20x10 = 4000 mm^3
-      expect(Math.abs(kernel.getVolume(taperBuilt!.shapeId) - 4000)).toBeGreaterThan(50);
+      // Positive Fusion taper_angle (+0.08 rad) flares outward along extrusion vector -> volume > untapered 4000 mm^3
+      expect(kernel.getVolume(taperBuilt!.shapeId)).toBeGreaterThan(4050);
     } finally {
       if (taperBuilt !== null) kernel.releaseShape(taperBuilt.shapeId);
     }

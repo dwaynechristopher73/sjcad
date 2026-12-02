@@ -98,8 +98,10 @@ export interface TessellationOptions {
 
 /** Options for opt-in multi-stage B-Rep shape healing (`healImportedShape`). */
 export interface HealImportedShapeOptions {
-  /** Primary solid healing tolerance in mm (defaults to `1e-4`, escalating to `1e-3`). */
+  /** Primary solid healing tolerance in mm (strictly in `(0, 1e-3]`; defaults to `1e-4`, escalating to `1e-3`). */
   readonly toleranceMm?: number | undefined;
+  /** Maximum face count eligible for deep multi-pass healing (Stages 2–4); larger shapes run Stage 1 `fixShape` only (defaults to `2000`). */
+  readonly maxFacesForDeepHeal?: number | undefined;
 }
 
 /** Result of opt-in B-Rep shape healing (`healImportedShape`). */
