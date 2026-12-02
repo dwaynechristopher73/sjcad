@@ -4,7 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { DocumentEvaluation, EvaluatedFeature } from '@sjcad/kernel';
 import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
+import {
+  getVirtualMachinePreset,
+  mergeCalibrationIntoPreset,
+  resolveMaterialCompensationConfig,
+} from '@sjcad/interchange';
 import { CadWorkerClient } from '../src/worker/cad-client.js';
+import { getActiveMoldCompForExport } from '../src/worker/cad.worker.js';
 import type { WorkerRequest, WorkerResponse } from '../src/worker/protocol.js';
 import {
   resolveKnowledgeStubSource,
@@ -24,6 +30,7 @@ import {
 } from '../src/ui/state.js';
 import {
   defaultFormatForMachinePreset,
+  filterOwnerCalibratedOverlay,
   formatVerifierLengthParity,
 } from '../src/ui/offline-verifier-panel.js';
 import {
@@ -366,5 +373,92 @@ describe('Wave 13 Phase 13B — OR-15 / OR-16 UI Drafts, Unit Parity & Vite Know
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('enforces multi-body Double-Compensation Guard when an uncompensated solid precedes MoldComp 1 (Hamilton H9-T6)', () => {
+    const baseDoc = makeEvaluationWithBox();
+    const box1 = baseDoc.features[0]!;
+    const moldCompFeature: EvaluatedFeature = {
+      ...box1,
+      id: 'feat-2',
+      name: 'MoldComp 1',
+      kind: 'mold_compensation',
+      params: {
+        targetFeatureId: 'feat-1',
+        materialId: 'C83600',
+        role: 'positive-pattern',
+        enabled: true,
+        scaleMode: 'auto-material',
+        resolvedScale: [1.0156, 1.0156, 1.0156],
+        anchor: 'centroid',
+        keepNominalBody: false,
+      },
+      activeMoldCompensation: {
+        featureId: 'feat-2',
+        featureName: 'MoldComp 1',
+        materialId: 'C83600',
+        role: 'positive-pattern',
+        scale: [1.0156, 1.0156, 1.0156],
+      },
+    };
+    const multiBodyEval: DocumentEvaluation = {
+      ...baseDoc,
+      features: [box1, moldCompFeature],
+      featureCount: 2,
+      visibleFeatureCount: 2,
+    };
+
+    // When featureId is omitted (e.g., 3MF / STEP / 2D / setup exports of default document),
+    // getActiveMoldCompForExport MUST find MoldComp 1 instead of stopping at Box 1.
+    const found = getActiveMoldCompForExport(multiBodyEval);
+    expect(found).toBeDefined();
+    expect(found?.featureId).toBe('feat-2');
+    expect(found?.scale).toEqual([1.0156, 1.0156, 1.0156]);
+
+    // Resolving Mode A export config with the discovered activeMoldCompensation blocks S^2 scaling to 1:1.
+    const resolved = resolveMaterialCompensationConfig({
+      enabled: true,
+      materialId: 'C83600',
+      alreadyCompensatedInTree: found,
+    });
+    expect(resolved.doubleCompensationBlocked).toBe(true);
+    expect(resolved.scale).toEqual([1, 1, 1]);
+  });
+
+  it('preserves honest virtual-reference-default provenance and 19 um Saturn 4 Ultra resolution on uncalibrated profiles (Hamilton H9-T6)', () => {
+    const saturn = getVirtualMachinePreset('elegoo-saturn-4-ultra');
+    expect(saturn).toBeDefined();
+    expect(saturn?.xyResolutionMm).toBe(0.019);
+
+    // Fresh uncalibrated ShopCalibrationProfileV1 must NOT leak reference-default 22 um or stamp owner-calibrated.
+    const defaultProfile = createDefaultShopCalibrationProfile();
+    const uncalOverlay = filterOwnerCalibratedOverlay(defaultProfile);
+    expect(uncalOverlay).toEqual({});
+
+    const uncalMerged = mergeCalibrationIntoPreset(saturn!, uncalOverlay);
+    expect(uncalMerged.sourceTag).toBe('reference-default');
+    expect(uncalMerged.xyResolutionMm).toBe(0.019);
+
+    // Once an owner-calibrated casting measurement exists, the casting domain IS forwarded honestly.
+    const ownerCalProfile = {
+      ...defaultProfile,
+      casting: {
+        ...defaultProfile.casting!,
+        xyPixelUm: 19,
+        alloyScaleFactors: {
+          ...defaultProfile.casting!.alloyScaleFactors,
+          C83600: {
+            sTotal: 1.016,
+            sourceTag: 'owner-calibrated' as const,
+          },
+        },
+      },
+    };
+    const calOverlay = filterOwnerCalibratedOverlay(ownerCalProfile);
+    expect(calOverlay.casting?.xyPixelUm).toBe(19);
+    expect(calOverlay.laser).toBeUndefined();
+    const calMerged = mergeCalibrationIntoPreset(saturn!, calOverlay);
+    expect(calMerged.sourceTag).toBe('owner-calibrated');
+    expect(calMerged.xyResolutionMm).toBe(0.019);
   });
 });

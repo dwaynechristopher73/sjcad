@@ -3409,7 +3409,7 @@ function handleExportTier13D(
   }
 
   // OR-03 / OR-16 material compensation & Double-Compensation Guard resolution
-  const activeMoldComp = primarySolid.activeMoldCompensation;
+  const activeMoldComp = getActiveMoldCompForExport(evaluation, params.featureId);
   let shrinkConfig: ShrinkScaleConfig | undefined;
   let compConfig = resolveCompConfigWithTree(
     params.compensation,
@@ -5597,7 +5597,7 @@ async function ensureMaterialCompensationHydrated(): Promise<void> {
   materialCompHydrated = true;
 }
 
-function getActiveMoldCompForExport(
+export function getActiveMoldCompForExport(
   evaluation: DocumentEvaluation,
   featureId?: FeatureId,
 ): ActiveMoldCompensationMeta | undefined {
@@ -5608,6 +5608,7 @@ function getActiveMoldCompForExport(
       !f.suppressed &&
       !f.suppressedByDependency &&
       !f.rolledBack &&
+      f.activeMoldCompensation !== undefined &&
       (featureId === undefined || f.id === featureId),
   );
   return solid?.activeMoldCompensation;
@@ -6432,7 +6433,7 @@ function handleVerifyMachineArtifact(
     params.calibration,
   );
   const primarySolid = findVisibleSolids(evaluation)[0];
-  const activeMoldComp = primarySolid?.activeMoldCompensation;
+  const activeMoldComp = getActiveMoldCompForExport(evaluation);
 
   let report: OfflineAccuracyReportV1;
   let overlaySvg: string | null = null;

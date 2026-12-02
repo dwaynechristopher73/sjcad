@@ -98,6 +98,7 @@ import {
   type CalibrationPanelState,
 } from './ui/calibration-panel.js';
 import {
+  filterOwnerCalibratedOverlay,
   OfflineVerifierPanel,
   type OfflineVerifierPanelState,
 } from './ui/offline-verifier-panel.js';
@@ -3081,7 +3082,7 @@ const offlineVerifierPanel = new OfflineVerifierPanel({
         workerClient.verifyMachineArtifact({
           machinePresetId,
           format,
-          calibration: calibrationState.profile,
+          calibration: filterOwnerCalibratedOverlay(calibrationState.profile),
           includeOverlaySvg: true,
         }),
       (result) => ({ result }),

@@ -9,8 +9,13 @@ import { fromCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import type {
   CalibrationCouponId,
   OfflineArtifactFormat,
+  ShopCalibrationOverlayInput,
   VirtualMachinePresetV1,
 } from '@sjcad/interchange';
+import {
+  getShopCalibrationDomainStatuses,
+  type ShopCalibrationProfileV1,
+} from '../persistence/shop-calibration-store.js';
 import type {
   GenerateCalibrationCouponResultPayload,
   VerifyMachineArtifactResultPayload,
@@ -54,6 +59,17 @@ export function defaultFormatForMachinePreset(presetId: string): OfflineArtifact
   if (presetId.includes('bridgeport')) return 'dro-sheet';
   if (presetId.includes('tajima')) return 'dst';
   return 'stl';
+}
+
+export function filterOwnerCalibratedOverlay(
+  profile: ShopCalibrationProfileV1,
+): ShopCalibrationOverlayInput {
+  const st = getShopCalibrationDomainStatuses(profile);
+  return {
+    ...(st.laser === 'owner-calibrated' && profile.laser !== undefined ? { laser: profile.laser } : {}),
+    ...(st.casting === 'owner-calibrated' && profile.casting !== undefined ? { casting: profile.casting } : {}),
+    ...(st.cnc === 'owner-calibrated' && profile.cnc !== undefined ? { cnc: profile.cnc } : {}),
+  };
 }
 
 export function formatVerifierLengthParity(mm: number, unit: DisplayUnit): string {
