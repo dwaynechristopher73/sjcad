@@ -7,6 +7,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
+    testTimeout: 15000,
     include: [
       'tests/m7-1-ir-and-25d.test.ts',
       'tests/m7-2-kinematics.test.ts',

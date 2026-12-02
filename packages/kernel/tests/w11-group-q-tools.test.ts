@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -183,6 +183,83 @@ function listTsFilesRecursive(dir: string): string[] {
   return out;
 }
 
+function globToRegExp(pattern: string): RegExp {
+  let out = '^';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i]!;
+    if (ch === '*' && pattern[i + 1] === '*') {
+      if (pattern[i + 2] === '/') {
+        out += '(?:.*/)?';
+        i += 2;
+      } else {
+        out += '.*';
+        i += 1;
+      }
+    } else if (ch === '*') {
+      out += '[^/]*';
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else if ('.+^${}()|[]\\'.includes(ch)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+  out += '$';
+  return new RegExp(out);
+}
+
+function expandRepoGlobs(rootDir: string, patterns: readonly string[], ignorePatterns: readonly string[] = []): string[] {
+  const matchers = patterns.map(globToRegExp);
+  const ignorers = ignorePatterns.map(globToRegExp);
+  const skipDirNames = new Set(['node_modules', '.git', 'dist', 'coverage', 'playwright-report', 'test-results', '.corpus-cache', '.stryker-tmp', 'handson-artifacts', 'perf-dist']);
+  const results: string[] = [];
+
+  function walk(absDir: string, relPrefix: string): void {
+    for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+      const rel = relPrefix.length === 0 ? entry.name : `${relPrefix}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (skipDirNames.has(entry.name) || ignorers.some((re) => re.test(`${rel}/`))) {
+          continue;
+        }
+        walk(path.join(absDir, entry.name), rel);
+      } else if (entry.isFile()) {
+        if (ignorers.some((re) => re.test(rel))) {
+          continue;
+        }
+        if (matchers.some((re) => re.test(rel))) {
+          results.push(rel);
+        }
+      }
+    }
+  }
+
+  walk(rootDir, '');
+  return results.sort();
+}
+
+interface ParsedMutationShard {
+  readonly shard: string;
+  readonly pkg: string;
+  readonly multiShard: boolean;
+  readonly mutate: string;
+}
+
+function parseMutationWorkflowShards(yml: string): ParsedMutationShard[] {
+  const shards: ParsedMutationShard[] = [];
+  const blockRe =
+    /-\s+shard:\s*([a-z0-9-]+)\s*\n\s+pkg:\s*([a-z0-9-]+)\s*\n\s+workspace:\s*'[^']+'\s*\n\s+multi_shard:\s*(true|false)\s*\n\s+mutate:\s*'([^']*)'/g;
+  for (const match of yml.matchAll(blockRe)) {
+    shards.push({
+      shard: match[1]!,
+      pkg: match[2]!,
+      multiShard: match[3] === 'true',
+      mutate: match[4]!,
+    });
+  }
+  return shards;
+}
+
 describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
   let runCoverageMod: RunCoverageModule;
   let runMutationMod: RunMutationSummaryModule;
@@ -230,10 +307,75 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         scripts: Record<string, string>;
       };
       expect(rootPkg.scripts['lint']).not.toContain('eslint.baseline.mjs');
-      expect(runLintMod.LINT_GROUPS).toHaveLength(4);
+      expect(runLintMod.LINT_GROUPS).toHaveLength(5);
       for (const group of runLintMod.LINT_GROUPS) {
         expect(group.args).toContain('--max-warnings=0');
       }
+    });
+
+    it('proves the 5 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
+      const eslintConfigMod = (await import(
+        pathToFileURL(path.join(REPO_ROOT, 'eslint.config.mjs')).href
+      )) as {
+        default: readonly {
+          readonly name?: string;
+          readonly ignores?: readonly string[];
+          readonly files?: readonly string[];
+        }[];
+      };
+      const blocks = eslintConfigMod.default;
+      const ignoreBlock = blocks.find((b) => b.name === 'sjcad/ignores');
+      const ignorePatterns = ignoreBlock?.ignores ?? [];
+      const lintedPatterns: string[] = [];
+      for (const block of blocks) {
+        if (block.name === 'sjcad/typescript-base' || block.name === 'sjcad/mjs-scripts') {
+          for (const pat of block.files ?? []) {
+            lintedPatterns.push(pat);
+          }
+        }
+      }
+      expect(lintedPatterns.length).toBeGreaterThan(0);
+
+      const expectedFiles = new Set(expandRepoGlobs(REPO_ROOT, lintedPatterns, ignorePatterns));
+      expect(expectedFiles.size).toBeGreaterThanOrEqual(489);
+
+      const seen = new Map<string, string>();
+      const duplicates: string[] = [];
+      for (const group of runLintMod.LINT_GROUPS) {
+        const targets = group.args.filter((a) => !a.startsWith('--'));
+        expect(targets.length).toBeGreaterThan(0);
+        const groupFiles = new Set<string>();
+        for (const target of targets) {
+          const absTarget = path.join(REPO_ROOT, target);
+          expect(existsSync(absTarget), `Missing lint target "${target}" in group "${group.id}"`).toBe(true);
+          const normTarget = target.replace(/\\/g, '/');
+          if (statSync(absTarget).isFile()) {
+            if (expectedFiles.has(normTarget)) {
+              groupFiles.add(normTarget);
+            }
+          } else {
+            const prefix = `${normTarget.replace(/\/$/, '')}/`;
+            for (const f of expectedFiles) {
+              if (f.startsWith(prefix)) {
+                groupFiles.add(f);
+              }
+            }
+          }
+        }
+        expect(groupFiles.size, `Empty lint group "${group.id}"`).toBeGreaterThan(0);
+        for (const f of groupFiles) {
+          if (seen.has(f)) {
+            duplicates.push(`${f} (${seen.get(f)!} & ${group.id})`);
+          } else {
+            seen.set(f, group.id);
+          }
+        }
+      }
+
+      const omitted = [...expectedFiles].filter((f) => !seen.has(f));
+      expect(duplicates).toEqual([]);
+      expect(omitted).toEqual([]);
+      expect(seen.size).toBe(expectedFiles.size);
     });
 
     it('contains zero eslint-disable overrides for no-fallthrough/no-floating-promises/no-misused-promises in packages/*/src/**', () => {
@@ -343,8 +485,21 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     });
   });
 
-  describe('Q-01: Phase 2A StrykerJS configs, 19-shard matrix & run-mutation-summary.mjs', () => {
-    it('configures all 5 Phase 2A packages with 79 existing pure-TS modules and 19-shard mutation.yml excluded from PR verify', () => {
+  describe('Q-01: Phase 1 + 2A StrykerJS configs, 26-shard matrix, 6/6 testTimeout & run-mutation-summary.mjs', () => {
+    it('configures all 5 Phase 2A packages with 79 existing pure-TS modules, 6/6 vitest testTimeout >= 15000, and 26-shard mutation.yml excluded from PR verify', () => {
+      const allSixDirs = ['kernel', 'interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
+      for (const dir of allSixDirs) {
+        const vitestStrykerPath = path.join(REPO_ROOT, 'packages', dir, 'vitest.stryker.config.ts');
+        expect(existsSync(vitestStrykerPath), `Missing ${vitestStrykerPath}`).toBe(true);
+        const cfgSrc = readFileSync(vitestStrykerPath, 'utf8');
+        const timeoutMatch = /testTimeout\s*:\s*([0-9_]+)/.exec(cfgSrc);
+        expect(timeoutMatch, `Missing testTimeout in packages/${dir}/vitest.stryker.config.ts`).not.toBeNull();
+        const timeoutMs = Number(timeoutMatch![1]!.replace(/_/g, ''));
+        expect(timeoutMs, `packages/${dir}/vitest.stryker.config.ts testTimeout must be >= 15000`).toBeGreaterThanOrEqual(
+          15000,
+        );
+      }
+
       const phase2aDirs = ['interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
       let totalPureModules = 0;
       for (const dir of phase2aDirs) {
@@ -379,27 +534,34 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
 
       const mutationYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'mutation.yml'), 'utf8');
       const expectedShards = [
-        'kernel-solver-topo',
+        'kernel-solver-core',
+        'kernel-constraints-topo',
         'kernel-document',
-        'kernel-document-schema',
-        'interchange-2d',
+        'kernel-feature-schema',
+        'kernel-persistence-params',
+        'interchange-2d-core',
+        'interchange-2d-cam',
         'interchange-3d',
         'interchange-verify-2d',
         'interchange-verify-3d-comp',
-        'leather-patterns',
+        'leather-patterns-core',
+        'leather-patterns-templates',
         'leather-unroll-nest',
-        'leather-unroll',
+        'leather-unroll-analytic',
+        'leather-unroll-squish',
         'leather-knowledge-core',
         'leather-stitching-catalog',
         'leather-stitching-engines',
         'horology-pure',
-        'assembly-pure',
-        'cam-pure',
+        'assembly-schema-se3',
+        'assembly-mate-solver',
+        'cam-posts-ir',
+        'cam-multiaxis-sim',
         'cam-zmap',
         'cam-milling-25d',
         'cam-verify',
       ];
-      expect(expectedShards).toHaveLength(19);
+      expect(expectedShards).toHaveLength(26);
       for (const shard of expectedShards) {
         expect(mutationYml).toContain(`shard: ${shard}`);
       }
@@ -407,9 +569,56 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         (acc, pkg) => acc + pkg.shards.length,
         0,
       );
-      expect(totalConfiguredShards).toBe(19);
+      expect(totalConfiguredShards).toBe(26);
       expect(mutationYml).toContain('summarize:');
       expect(mutationYml).toContain('scripts/run-mutation-summary.mjs');
+
+      // Programmatic partition check: every package's mutation.yml shard union === stryker.config.json::mutate (0 missing, 0 duplicate)
+      const parsedShards = parseMutationWorkflowShards(mutationYml);
+      expect(parsedShards).toHaveLength(26);
+      expect(parsedShards.map((s) => s.shard)).toEqual(expectedShards);
+      const summaryShards = runMutationMod.MUTATION_PACKAGES.flatMap((p) => p.shards);
+      expect(summaryShards).toEqual(expectedShards);
+
+      let totalMutatedFiles = 0;
+      for (const dir of allSixDirs) {
+        const pkgDir = path.join(REPO_ROOT, 'packages', dir);
+        const strykerCfg = JSON.parse(readFileSync(path.join(pkgDir, 'stryker.config.json'), 'utf8')) as {
+          mutate: string[];
+        };
+        const expectedPkgFiles = new Set(expandRepoGlobs(pkgDir, strykerCfg.mutate));
+        const pkgShards = parsedShards.filter((s) => s.pkg === dir);
+        expect(pkgShards.length, `No shards in mutation.yml for ${dir}`).toBeGreaterThan(0);
+
+        const seen = new Map<string, string>();
+        const duplicates: string[] = [];
+        for (const shard of pkgShards) {
+          const patterns =
+            !shard.multiShard && shard.mutate.trim().length === 0
+              ? strykerCfg.mutate
+              : shard.mutate
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean);
+          const shardFiles = expandRepoGlobs(pkgDir, patterns);
+          expect(shardFiles.length, `Shard ${shard.shard} matched 0 files`).toBeGreaterThan(0);
+          for (const f of shardFiles) {
+            if (seen.has(f)) {
+              duplicates.push(`${dir}/${f} (${seen.get(f)!} & ${shard.shard})`);
+            } else {
+              seen.set(f, shard.shard);
+            }
+          }
+        }
+
+        const missing = [...expectedPkgFiles].filter((f) => !seen.has(f));
+        const extra = [...seen.keys()].filter((f) => !expectedPkgFiles.has(f));
+        expect(duplicates, `Duplicate shard files in ${dir}`).toEqual([]);
+        expect(missing, `Missing stryker.config.json files in ${dir}`).toEqual([]);
+        expect(extra, `Extra shard files not in stryker.config.json in ${dir}`).toEqual([]);
+        totalMutatedFiles += expectedPkgFiles.size;
+      }
+      expect(totalMutatedFiles).toBe(94);
 
       const ciYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
       expect(ciYml).not.toContain('stryker');
@@ -424,7 +633,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       const passing = runMutationMod.summarizeMutationReports(
         [
           {
-            shardId: 'kernel-solver-topo',
+            shardId: 'kernel-solver-core',
             report: makeStrykerReport({
               'src/sketch/solver/dogleg-solver.ts': ['Killed', 'Killed', 'Timeout', 'Survived'],
             }),
@@ -491,7 +700,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       const lowKernel = runMutationMod.summarizeMutationReports(
         [
           {
-            shardId: 'kernel-solver-topo',
+            shardId: 'kernel-solver-core',
             report: makeStrykerReport({
               'src/sketch/solver/dogleg-solver.ts': ['Killed', 'Survived', 'Survived'],
             }),

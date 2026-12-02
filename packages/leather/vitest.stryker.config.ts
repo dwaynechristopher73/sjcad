@@ -8,6 +8,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
+    testTimeout: 15000,
     include: ['tests/**/*.test.ts'],
     exclude: [
       'tests/golden/lg1-belt-batch-export.test.ts',

@@ -21,7 +21,7 @@ SJ Cad strictly separates pure engineering math from browser UI and WebGL render
 Automated boundary enforcement runs on every `npm run verify` via `packages/kernel/tests/boundaries.test.ts` (verifying zero DOM/Three.js/storage imports in headless packages and single-file `occt-wasm` confinement).
 
 ### Off-Thread Web Worker Protocol & WASM Handle Arena
-- **Protocol (`packages/app/src/worker/protocol.ts`):** All geometry, solving, unrolling, assembly, horology, interchange, and CAM computations run inside `packages/app/src/worker/cad.worker.ts` across **45 strictly typed RPC commands** grouped into 10 domains:
+- **Protocol (`packages/app/src/worker/protocol.ts`):** All geometry, solving, unrolling, assembly, horology, interchange, offline verification, material compensation, and CAM computations run inside `packages/app/src/worker/cad.worker.ts` across **51 strictly typed RPC commands** grouped into 12 domains:
   1. *Lifecycle & Document Session (7):* `INIT`, `EXECUTE`, `UNDO`, `REDO`, `SERIALIZE_DOCUMENT`, `LOAD_DOCUMENT`, `DISPOSE`
   2. *B-Rep Inspection & Timeline (5):* `INSPECT_PLANAR_FACES`, `INSPECT_EDGES`, `INSPECT_FACES`, `GET_VALID_REORDER_RANGE`, `EXPORT_STEP`
   3. *2D Sketch Solver (1):* `SOLVE_SKETCH_PREVIEW`
@@ -32,7 +32,17 @@ Automated boundary enforcement runs on every `npm run verify` via `packages/kern
   8. *Sheet Metal & Orthographic HLR (5):* `BUILD_SHEET_METAL_PREVIEW`, `CLEAR_SHEET_METAL_PREVIEW`, `EXPORT_SHEET_METAL_FLAT`, `GENERATE_HLR_PREVIEW`, `EXPORT_HLR_OR_SETUP_PACKAGE`
   9. *Mechanical Horology & HG-2 Pair (7):* `BUILD_HOROLOGY_PART`, `CLEAR_HOROLOGY_PREVIEW`, `EXPORT_HOROLOGY_STEP`, `EVALUATE_HOROLOGY_FITS`, `BUILD_HG2_PAIR`, `RUN_HG2_MESH_CYCLE`, `EXPORT_HG2_HANDOFF`
   10. *Multi-Axis CAM (4):* `GENERATE_CAM_TOOLPATH`, `RUN_CAM_SIMULATION`, `POST_PROCESS_CAM_PROGRAM`, `CLEAR_CAM_OVERLAY`
+  11. *Parametric Configurations & Batch Export (3):* `IMPORT_CONFIGURATION_CSV`, `EXPORT_CONFIGURATION_CSV`, `BATCH_EXPORT_CONFIGURATIONS`
+  12. *Offline Virtual Machine Verifier & Bidirectional Material Compensation (3):* `VERIFY_MACHINE_ARTIFACT`, `GENERATE_CALIBRATION_COUPON`, `EVALUATE_MATERIAL_COMPENSATION`
 - **Zero-Copy Transfer & Leak-Free Arena (`P-13 = 0`):** Tessellation arrays (`Float32Array` positions/normals, `Uint32Array` indices) are copied out of WASM linear memory into standalone `ArrayBuffer`s before Worker transfer so WASM memory is never detached. Temporary OCCT handles execute inside `checkpoint()` / `releaseSince(mark)` / `withTempShapes()` wrappers enforcing `getActiveShapeCount() === 0` and `getWasmShapeCount() === 0` after teardown.
+
+### 5 SW-Precached External Knowledge Packs (`/knowledge/*-v1.json`, `+0 B` `P-18` JS)
+To keep heavy domain tables, shop catalogs, and help copy strictly outside `dist/assets/*.js` (`+0 B` `P-18` JS) while running 100% offline under `COOP`/`COEP`, `packages/app/public/knowledge/` ships **5 deterministic JSON knowledge packs** automatically precached by `packages/app/pwa-sw-plugin.ts`:
+1. `/knowledge/shop-catalogs-v1.json` — UI copy tables (`copyTable`, `shortCopyTable`), `uiIcons`, `uiSelectOptions`, and static machinery/horology/CAM starter catalogs hydrated post-ready.
+2. `/knowledge/leather-knowledge-v1.json` — Wave 12 `OR-17` multi-layer leather physics, global belt sizing tables, stitching/lacing catalogs, and 8-layer leather CAM descriptors.
+3. `/knowledge/hover-help-v1.json` — Wave 13 `OR-14` Universal Hover-Help catalog (`607` exact entries + `29` prefixes = `636` keys, `100%` static + live-DOM control coverage).
+4. `/knowledge/virtual-machines-v1.json` — Wave 13 `OR-15` Offline Virtual Machine catalog (`15` presets across `11` shop machine classes including Elegoo Saturn 4 Ultra `0.019 mm`, Trotec Speedy 400, Herman Schwabe `20T`/`40T`, Bridgeport Series I, Tajima `.DST`, and CNC mills).
+5. `/knowledge/material-compensation-v1.json` — Wave 13 `OR-16` Bidirectional Material Compensation catalog (`9` families, `60` presets: `42` shrinkage, `8` expansion, `10` stable).
 
 ---
 
@@ -97,6 +107,14 @@ Every parameter in `PRECISION_PROFILES` is immutable and scales B-Rep, solver, b
   - `sin`/`cos`/`tan` accept angle or scalar and return scalar; `asin`/`acos`/`atan` accept scalar (`[-1, 1]` for `asin`/`acos`) and return angle.
   - Final top-level result must reduce to `scalar (0,0)`, `length (1,0)`, or `angle (0,1)` (else `UNIT_MISMATCH`).
 - **Cycle Rejection:** `evaluateParameterTable()` runs a 3-color structural DFS (`0=unvisited`, `1=visiting`, `2=visited`) before evaluating any numbers, throwing `ParameterError('CYCLIC_REFERENCE')` with the exact `cyclePath` loop if cyclic, otherwise evaluating in strict post-order topological order.
+
+### Parametric Configuration Tables & RFC 4180 CSV Families (`EQ-CORE-006`)
+- **Provenance:** `exact-analytical` (`G-11` #1, `OR-05`, `F-09`, `K-08`)
+- **Source:** `packages/kernel/src/parameters/configurations.ts` (`DocumentConfigurationTable`, `resolveConfigurationParameters`, `exportConfigurationsToCsv`, `parseConfigurationsFromCsv`, `generateBeltSizeFamilyConfigurations`)
+- **Override Resolution & Feature Suppression:** Every named configuration row carries a strict slug ID (`/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/`), ordered parameter expression overrides, and optional suppressed feature IDs. Active parameter resolution applies:
+  $$p_{\text{eff}}(k) = \begin{cases} \text{row.parameterOverrides}[k] & \text{if } k \in \text{row.parameterOverrides} \\ p_{\text{base}}(k) & \text{otherwise} \end{cases}$$
+  before evaluating the full DAG (`evaluateParameterTable`), guaranteeing zero cycle bypasses or dimensional mismatches across configurations.
+- **Deterministic RFC 4180 CSV & 31-Row Belt Size Family:** `exportConfigurationsToCsv` and `parseConfigurationsFromCsv` enforce LF-only (`\n`) RFC 4180 quoting/escaping for `K-08` byte-for-byte determinism (`0` timestamps). `generateBeltSizeFamilyConfigurations()` generates the canonical **31-size belt family**: `18` US sizes (`26–60 in` in `2 in` increments) + `13` EU sizes (`70–130 cm` in `5 cm` increments) for one-click batch export via `BATCH_EXPORT_CONFIGURATIONS`.
 
 ---
 

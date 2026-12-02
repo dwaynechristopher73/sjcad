@@ -9,8 +9,8 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Exact 4 disjoint workspace ESLint groups (preserving all 12 `typeAwareBlock` configs
- * and `--max-warnings=0` enforcement across the entire repository).
+ * Exact 5 disjoint workspace ESLint groups (ADR 026 §3.1 — preserving all 12 `typeAwareBlock`
+ * configs and `--max-warnings=0` enforcement across the entire repository).
  */
 export const LINT_GROUPS = Object.freeze([
   Object.freeze({
@@ -31,8 +31,25 @@ export const LINT_GROUPS = Object.freeze([
     ]),
   }),
   Object.freeze({
-    id: 'app',
-    args: Object.freeze(['packages/app', '--max-warnings=0']),
+    id: 'app-src',
+    args: Object.freeze([
+      'packages/app/src',
+      'packages/app/pwa-sw-plugin.ts',
+      'packages/app/occt-wasm-vite-plugin.ts',
+      'packages/app/three-browser-vite-plugin.ts',
+      '--max-warnings=0',
+    ]),
+  }),
+  Object.freeze({
+    id: 'app-suites',
+    args: Object.freeze([
+      'packages/app/tests',
+      'packages/app/e2e',
+      'packages/app/handson',
+      'packages/app/perf',
+      'packages/app/vite.perf.config.ts',
+      '--max-warnings=0',
+    ]),
   }),
 ]);
 
@@ -84,7 +101,7 @@ function runGroup(group, eslintBin, extraArgs) {
 }
 
 /**
- * Run all 4 disjoint ESLint groups in parallel.
+ * Run all 5 disjoint ESLint groups in parallel.
  *
  * @param {readonly string[]} [extraArgs]
  */

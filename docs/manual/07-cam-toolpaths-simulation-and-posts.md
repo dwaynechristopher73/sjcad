@@ -96,3 +96,18 @@ This chapter documents the complete machining science in `@sjcad/cam`: feeds and
 - **Independent `C-07` Forward-Kinematic Back-Plot (`backplot-verifier.ts`):** Parses emitted text independently (zero shared kinematics code), checks **6/6 mandatory safety blocks**, and enforces:
   - Metric TCPC / 3-axis tip error **`<= 0.0001 mm`**, non-TCPC **`<= 0.001 mm`**, inch **`<= 0.00254 mm`**, tool axis error **`<= 0.001°`**, arc radius error **`<= 0.0001 mm`** (HPGL `<= 0.025 mm` at `40 plu/mm`).
 - **Mandatory 3-Stage CNC Commissioning Checklist (Before Cutting Metal):** Never cut metal on an uncalibrated `reference-default` profile — complete **Stage A** (Spindle OFF Graphics + `C-07` `6/6` PASS), **Stage B** (`+50 mm` elevated air-cut at `25%` rapid in Single Block), and **Stage C** (Test 6 Al `6061-T6` verification coupon `<= 0.05 mm`).
+
+---
+
+## 7. Offline Multi-Axis CNC Virtual Machine Verifier (`EQ-CAM-007`, `OR-15`, `VM-CNC-01..06`)
+
+- **Provenance:** `exact-analytical` (`ADR 025` §3, `OR-15`, `C-05`, `C-07`, `C-08`)
+- **Source:** `packages/cam/src/verify/cnc-offline-verifier.ts` (`parseEmittedCncStream`, `verifyCncOfflineArtifact`)
+- **7 CNC Dialects Independently Re-Parsed:** Independently parses emitted G-code / Klartext across all `7` CNC dialects (`haas-ngc`, `linuxcnc-pathpilot`, `grbl`, `mach3-4`, `fanuc`, `siemens-sinumerik`, `heidenhain-tnc`) — including native circular arc interpolation (`G02`/`G03` `IJK` and Heidenhain `CC`/`C`/`CP`) — without sharing toolpath-generation kinematics.
+- **Six Governing Verification Checks (`VM-CNC-01..06`):**
+  1. **`VM-CNC-01` (Back-Plot & Kinematics):** Invokes `backPlotAndVerifyPostOutput()` enforcing tip position error **`<= 1e-4 mm`** (`horology` / TCPC) or **`<= 1e-3 mm`** (`machining` / non-TCPC) and tool-axis orientation error **`<= 0.01°`** (`AXIS_TOL_DEG = 0.01`).
+  2. **`VM-CNC-02` (Volumetric Stock Gouge):** Runs `ZMapSimulator` (2.5D/3-axis) or `TriDexelSimulator` (4/5-axis) requiring **`gougeVolumeMm3 === 0`** (`GOUGE_TOL_MM = 1e-3 mm`).
+  3. **`VM-CNC-03` (Tilted Holder & Rapid Collision):** Evaluates 4/5-axis FK+TWP tilted cutter/shank/holder capsules via `HolderCollisionDetector` against part mesh, fixture keep-out boxes, and table Z (`0` holder collisions, `0` rapid-in-stock crashes).
+  4. **`VM-CNC-04` (Envelope, Spindle & Feed Bounds):** Audits machine X/Y/Z travel, rotary A/B/C limits, max RPM, and max feed rate against the active virtual machine preset (`virtual-machines-v1.json`) or calibrated shop profile.
+  5. **`VM-CNC-05` (Companion CAx-IF STEP Consistency):** Optionally verifies companion AP214/AP242 STEP volume/area (`CAXIF_REL_TOL = 1e-4`) and centroid (`CAXIF_CENTROID_TOL_MM = 1e-3 mm`).
+  6. **`VM-CNC-06` (Mandatory Stage B `+50.00 mm` Air-Cut Interlock):** Whenever `sourceTag !== 'owner-calibrated'` OR `airCutVerified !== true`, `verifyCncOfflineArtifact` emits a mandatory **Stage B `+50.00 mm` Z-shift air-cut** safety warning banner (`airCutRequired: true`), preventing uncommissioned metal cuts.

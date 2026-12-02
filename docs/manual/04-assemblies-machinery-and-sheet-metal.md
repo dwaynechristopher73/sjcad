@@ -89,3 +89,5 @@ This chapter details the Lie-group rigid-body kinematics behind SJ Cad's 19-mate
 - **ISO Deep-Groove Bearings (`608`, `6000`–`6005`, `6200`–`6206`, `6300`–`6305`):** Exact revolution volume via Green's theorem:
   $$V = \left|\frac{\pi}{3}\sum \left(r_0^2 + r_0 r_1 + r_1^2\right)(z_1 - z_0)\right|$$
 - **Structural Profiles:** `l_angle` ($A = at + (b-t)t + (1 - \frac{\pi}{4})r^2$), `c_channel`, `rect_tube` ($A = wh - (4-\pi)r^2$), and canonical T-slot extrusions (`2020`, `2040`, `4040`: `6 mm` / `8 mm` mouths, `Ø5 mm` / `Ø10 mm` center bores).
+
+> **`v1.2.0` Cross-References:** XCAF STEP AP242 assemblies (`A-07`), sheet-metal flat DXF/SVG patterns (`U-07`), and Bridgeport DRO hole tables (`OR-04`) can be independently byte-verified prior to shop execution using the **Offline Virtual Machine Verifier (`OR-15`, `EQ-INT-008`, `EQ-CAM-007`)**; cast/molded machinery housings integrate with **Bidirectional Material Compensation (`OR-16`, `EQ-INT-006`)**.
