@@ -54,6 +54,11 @@ import {
 import { createEl, hydrateUiIcons } from './ui/dom.js';
 import { hydrateUiSelectOptions } from './ui/panel-helpers.js';
 import { FeatureTreePanel } from './ui/feature-tree.js';
+import {
+  createHoverHelpController,
+  HOVER_HELP_STORAGE_KEY,
+  type HoverHelpController,
+} from './ui/hover-help.js';
 import { PropertyManagerPanel } from './ui/property-manager.js';
 import { RibbonBar } from './ui/ribbon.js';
 import { SketchAdvancedPopover } from './ui/sketch-advanced-popover.js';
@@ -1678,10 +1683,13 @@ function applyEvaluation(
     webglStatus,
   }));
 
-  if (!hasMarkedInitialReadyFrame && isPerfModeEnabled()) {
+  if (!hasMarkedInitialReadyFrame) {
     hasMarkedInitialReadyFrame = true;
     window.requestAnimationFrame(() => {
-      recordPerfMark('sjcad:ready-frame');
+      if (isPerfModeEnabled()) {
+        recordPerfMark('sjcad:ready-frame');
+      }
+      ensureHoverHelpMounted();
     });
   }
 }
@@ -2167,6 +2175,27 @@ function handleChangeDisplayUnit(unit: DisplayUnit): void {
 }
 
 // Instantiate UI Components
+let hoverHelp: HoverHelpController | null = null;
+
+function readInitialHoverHelpEnabled(): boolean {
+  try {
+    const raw = window.localStorage.getItem(HOVER_HELP_STORAGE_KEY);
+    return raw !== '0' && raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function ensureHoverHelpMounted(): HoverHelpController {
+  if (hoverHelp === null) {
+    hoverHelp = createHoverHelpController({
+      onEnabledChange: (enabled) => ribbon.setHoverHelpEnabled(enabled),
+    });
+    ribbon.setHoverHelpEnabled(hoverHelp.isEnabled());
+  }
+  return hoverHelp;
+}
+
 const ribbon = new RibbonBar({
   onSelectTab: (tab: RibbonTab) => handleSelectTab(tab),
   onNewDocument: () => handleNewDocument(),
@@ -2240,6 +2269,10 @@ const ribbon = new RibbonBar({
   isSketchAdvancedPopoverOpen: () => sketchAdvancedPopover.isOpen(),
   onOpenStudioDrawer: (tab) => openStudioDrawer(tab),
   getActiveStudioTab: () => (studioState.open ? studioState.activeTab : null),
+  onToggleHoverHelp: () => {
+    ensureHoverHelpMounted().toggle();
+  },
+  isHoverHelpEnabled: () => hoverHelp?.isEnabled() ?? readInitialHoverHelpEnabled(),
 });
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -3091,6 +3124,7 @@ const planePickTextEl = createEl('span', {
 const planePickCancelBtn = createEl('button', {
   className: 'sketch-pick-banner-cancel',
   text: 'Cancel',
+  testId: 'sketch-pick-banner-cancel-btn',
   attrs: { type: 'button' },
 });
 planePickCancelBtn.addEventListener('click', () => handleCancelSketch());
@@ -3456,6 +3490,7 @@ async function bootstrap(): Promise<void> {
 
 window.addEventListener('beforeunload', () => {
   detachDropZone();
+  hoverHelp?.dispose();
   sketchOverlay?.dispose();
   viewport?.dispose();
   void workerClient.dispose();

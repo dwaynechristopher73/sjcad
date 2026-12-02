@@ -1,0 +1,3077 @@
+{
+  "schemaVersion": 1,
+  "entries": {
+    "asm-clear-btn": {
+      "title": "Clear Assembly",
+      "category": "Assembly",
+      "summary": "Clear the loaded assembly scene and return to single-part modeling."
+    },
+    "asm-close-btn": {
+      "title": "Close Assembly Panel",
+      "category": "Assembly",
+      "summary": "Close the Assembly workbench drawer."
+    },
+    "asm-export-step-btn": {
+      "title": "Export Assembly STEP",
+      "category": "Export & Shop Output",
+      "summary": "Export the multi-body assembly hierarchy and named component instances as an ISO-10303-21 STEP file."
+    },
+    "asm-load-btn": {
+      "title": "Load Assembly",
+      "category": "Assembly",
+      "summary": "Instantiate the selected multi-body assembly DAG in the CAD worker and render its components."
+    },
+    "asm-preset-select": {
+      "title": "Assembly Preset",
+      "category": "Assembly",
+      "summary": "Choose a parametric multi-body benchmark assembly (pillow block, gear train, or subassembly) to load."
+    },
+    "batch-export-format-select": {
+      "title": "Batch Export Format",
+      "category": "Export & Shop Output",
+      "summary": "Choose the output format (SVG, DXF, STEP, STL, or 3MF) generated for every configuration row."
+    },
+    "batch-export-run-btn": {
+      "title": "Run Batch Export",
+      "category": "Export & Shop Output",
+      "summary": "Rebuild every configuration in the design table and package all shop files into one deterministic ZIP."
+    },
+    "binding-apply-btn": {
+      "title": "Apply Feature Binding",
+      "category": "Customization & Config",
+      "summary": "Bind the equation to the feature field so changing global parameters updates the 3D solid automatically."
+    },
+    "binding-expr-input": {
+      "title": "Binding Expression",
+      "category": "Customization & Config",
+      "summary": "Type a parameter name or formula (e.g. flange_len * 2) to drive the selected feature field."
+    },
+    "binding-feature-select": {
+      "title": "Binding Target Feature",
+      "category": "Customization & Config",
+      "summary": "Choose which parametric feature in the timeline receives an equation binding."
+    },
+    "binding-field-select": {
+      "title": "Binding Parameter Field",
+      "category": "Customization & Config",
+      "summary": "Select the numeric dimension field on the chosen feature to drive with an expression."
+    },
+    "cal-casting-alloy": {
+      "title": "Casting Alloy Preset",
+      "category": "Setup & Calibration",
+      "summary": "Select the foundry alloy whose combined resin-to-metal shrinkage scale factor you are storing."
+    },
+    "cal-casting-calibrated": {
+      "title": "Casting Scale Verified",
+      "category": "Setup & Calibration",
+      "summary": "Mark this alloy shrinkage factor as measured from a physical cast test bar in your foundry."
+    },
+    "cal-casting-stotal": {
+      "title": "End-to-End Scale (S_total)",
+      "category": "Setup & Calibration",
+      "summary": "Enter calibrated total scale factor S_total = L_cad / L_measured (> 1.0 for shrinking cast alloys)."
+    },
+    "cal-close-btn": {
+      "title": "Close Shop Calibration",
+      "category": "Setup & Calibration",
+      "summary": "Close the local Shop Calibration profile panel."
+    },
+    "cal-cnc-aircut": {
+      "title": "Stage B Air-Cut Completed",
+      "category": "Setup & Calibration",
+      "summary": "Confirm you ran the mandatory Stage B +50 mm Z-shift air-cut at 25% rapid override in Single Block before cutting metal."
+    },
+    "cal-cnc-calibrated": {
+      "title": "CNC Calibration Verified",
+      "category": "Setup & Calibration",
+      "summary": "Mark CNC post-processor output as owner-calibrated after Stage B air-cut and coupon verification."
+    },
+    "cal-cnc-coupon-err": {
+      "title": "Measured CNC Coupon Error",
+      "category": "Setup & Calibration",
+      "summary": "Enter the maximum measured dimensional error in mm from a physical 50×50 mm aluminum test block."
+    },
+    "cal-cnc-dialect": {
+      "title": "Default CNC Post Dialect",
+      "category": "Setup & Calibration",
+      "summary": "Choose the primary CNC controller dialect installed on your shop mill."
+    },
+    "cal-export-btn": {
+      "title": "Export Calibration JSON",
+      "category": "Setup & Calibration",
+      "summary": "Download your Shop Calibration profile as a portable JSON backup file."
+    },
+    "cal-horo-interference": {
+      "title": "Jewel Press Interference (µm)",
+      "category": "Setup & Calibration",
+      "summary": "Enter your shop-verified ruby jewel press-fit diametral interference in microns."
+    },
+    "cal-horo-verified": {
+      "title": "Horology Fit Verified",
+      "category": "Setup & Calibration",
+      "summary": "Mark horology jewel interference and arbor fit values as verified on your watchmaker lathe/press."
+    },
+    "cal-import-btn": {
+      "title": "Import Calibration JSON",
+      "category": "Setup & Calibration",
+      "summary": "Load a saved Shop Calibration JSON profile from disk into this browser."
+    },
+    "cal-laser-calibrated": {
+      "title": "Laser Calibration Verified",
+      "category": "Setup & Calibration",
+      "summary": "Mark the laser kerf as owner-calibrated from a real shop test cut rather than reference default."
+    },
+    "cal-laser-kerf": {
+      "title": "Measured CO₂ Laser Kerf",
+      "category": "Setup & Calibration",
+      "summary": "Enter your measured CO₂ laser kerf K = (H - P)/2 in mm from a 50 mm square coupon cut."
+    },
+    "cal-leather-across": {
+      "title": "Hide Stretch Across Belly (%)",
+      "category": "Setup & Calibration",
+      "summary": "Enter measured percentage elongation perpendicular to the hide backbone from your pull coupon."
+    },
+    "cal-leather-along": {
+      "title": "Hide Stretch Along Spine (%)",
+      "category": "Setup & Calibration",
+      "summary": "Enter measured percentage elongation parallel to the hide backbone from your leather pull coupon."
+    },
+    "cal-leather-calibrated": {
+      "title": "Leather Calibration Verified",
+      "category": "Setup & Calibration",
+      "summary": "Mark leather stretch and wet-mold values as verified on your actual shop hides."
+    },
+    "cal-leather-wetmold": {
+      "title": "Wet-Mold Allowance (%)",
+      "category": "Setup & Calibration",
+      "summary": "Enter measured wet-molding stretch/shrink allowance percentage from a physical forming test."
+    },
+    "cal-reset-btn": {
+      "title": "Reset to Reference Defaults",
+      "category": "Setup & Calibration",
+      "summary": "Clear owner-calibrated overrides and restore SJ Cad reference default machine parameters."
+    },
+    "cal-save-btn": {
+      "title": "Save Shop Calibration",
+      "category": "Setup & Calibration",
+      "summary": "Persist your physical shop calibration profile locally in browser storage for all exports."
+    },
+    "cal-sm-alloy": {
+      "title": "Sheet Metal Calibration Alloy",
+      "category": "Setup & Calibration",
+      "summary": "Choose the sheet-metal alloy whose press-brake K-factor you are calibrating."
+    },
+    "cal-sm-calibrated": {
+      "title": "Sheet Metal Verified",
+      "category": "Setup & Calibration",
+      "summary": "Mark the sheet-metal K-factor as calibrated on your actual shop V-die and punch."
+    },
+    "cal-sm-kfactor": {
+      "title": "Measured Press-Brake K-Factor",
+      "category": "Setup & Calibration",
+      "summary": "Enter your measured neutral-axis K-factor derived from a physical 90° bend test coupon."
+    },
+    "cam-clear-btn": {
+      "title": "Clear Toolpath",
+      "category": "CAM & Toolpaths",
+      "summary": "Remove the toolpath and stock simulation visualization from the 3D viewport."
+    },
+    "cam-close-btn": {
+      "title": "Close CAM Panel",
+      "category": "CAM & Toolpaths",
+      "summary": "Close the Multi-Axis CAM toolpath, stock simulation, and G-code post-processor panel."
+    },
+    "cam-dialect-select": {
+      "title": "CNC Controller Dialect",
+      "category": "CAM & Toolpaths",
+      "summary": "Select post-processor syntax: Haas NGC, LinuxCNC/PathPilot, GRBL, Mach3/4, Fanuc, Siemens, or Heidenhain."
+    },
+    "cam-download-btn": {
+      "title": "Download G-Code File",
+      "category": "Export & Shop Output",
+      "summary": "Save the post-processed and back-plot-verified CNC program to disk.",
+      "tip": "Run Stage B +50 mm air-cut with hand on E-Stop before cutting physical stock."
+    },
+    "cam-engagement": {
+      "title": "Max Radial Engagement (%)",
+      "category": "CAM & Toolpaths",
+      "summary": "Limit cutter radial engagement percentage to control tool load and prevent chatter."
+    },
+    "cam-generate-btn": {
+      "title": "Generate Toolpath",
+      "category": "CAM & Toolpaths",
+      "summary": "Compute the multi-axis cutter trajectory off-thread and display rapid/feed moves in the viewport."
+    },
+    "cam-material-select": {
+      "title": "Workpiece Material",
+      "category": "CAM & Toolpaths",
+      "summary": "Select aluminum, brass, steel, or polymer to compute chip load, RPM, and feedrate defaults."
+    },
+    "cam-post-btn": {
+      "title": "Post-Process & Back-Plot",
+      "category": "CAM & Toolpaths",
+      "summary": "Generate CNC G-code and run independent forward-kinematics back-plot verification.",
+      "tip": "Always run a Stage B +50 mm Z-shift air-cut at 25% rapid override in Single Block before first metal cut."
+    },
+    "cam-run-sim-btn": {
+      "title": "Run Stock Simulation",
+      "category": "CAM & Toolpaths",
+      "summary": "Simulate volumetric material removal to verify 0 mm³ gouges, 0 holder collisions, and 0 rapid crashes."
+    },
+    "cam-sim-engine-select": {
+      "title": "Simulation Engine",
+      "category": "CAM & Toolpaths",
+      "summary": "Choose Z-Map heightfield (fast 2.5D/3-axis) or Tri-Dexel volumetric engine (3+2 and 5-axis undercuts)."
+    },
+    "cam-sim-fixture-checkbox": {
+      "title": "Check Fixture Clamps",
+      "category": "CAM & Toolpaths",
+      "summary": "Include vise jaws and toe clamps in holder and rapid-move crash detection."
+    },
+    "cam-sim-pitch": {
+      "title": "Simulation Grid Pitch (mm)",
+      "category": "CAM & Toolpaths",
+      "summary": "Set voxel/dexel sampling pitch in mm; smaller values increase gouge-detection resolution."
+    },
+    "cam-sim-preview-checkbox": {
+      "title": "Render Rest Stock",
+      "category": "CAM & Toolpaths",
+      "summary": "Display the simulated machined stock surface directly inside the 3D viewport."
+    },
+    "cam-stepdown": {
+      "title": "Axial Stepdown (mm)",
+      "category": "CAM & Toolpaths",
+      "summary": "Set maximum Z depth of cut per pass in millimeters."
+    },
+    "cam-stepover": {
+      "title": "Radial Stepover (mm)",
+      "category": "CAM & Toolpaths",
+      "summary": "Set lateral pass spacing in millimeters controlling surface scallop height and cycle time."
+    },
+    "cam-strategy-select": {
+      "title": "Toolpath Strategy",
+      "category": "CAM & Toolpaths",
+      "summary": "Choose 2.5D adaptive/pocket/contour, 3-axis parallel/scallop, 4-axis indexed, or 5-axis simultaneous toolpaths."
+    },
+    "cam-tab-post": {
+      "title": "Post-Processor Tab",
+      "category": "CAM & Toolpaths",
+      "summary": "Select CNC controller dialect, WCS offset, units, and back-plot verified G-code output."
+    },
+    "cam-tab-sim": {
+      "title": "Stock Simulation Tab",
+      "category": "CAM & Toolpaths",
+      "summary": "Run Z-Map or Tri-Dexel volumetric material removal and tool-holder collision verification."
+    },
+    "cam-tab-toolpaths": {
+      "title": "Toolpaths Tab",
+      "category": "CAM & Toolpaths",
+      "summary": "Configure cutting tool, stock material, machining strategy, stepdown, and stepover."
+    },
+    "cam-tool-select": {
+      "title": "Cutting Tool",
+      "category": "CAM & Toolpaths",
+      "summary": "Select endmill, ball-nose, bull-nose, or drill cutter geometry from the shop tool library."
+    },
+    "cam-units-select": {
+      "title": "G-Code Output Units",
+      "category": "CAM & Toolpaths",
+      "summary": "Emit G21 metric millimeters (recommended) or G20 imperial inches (25.4 mm/in exact conversion)."
+    },
+    "cam-wcs-select": {
+      "title": "Work Coordinate Offset",
+      "category": "CAM & Toolpaths",
+      "summary": "Select machine work coordinate system (G54–G59) emitted in the CNC program header."
+    },
+    "config-active-select": {
+      "title": "Active Configuration",
+      "category": "Customization & Config",
+      "summary": "Switch between saved design-table configurations (such as belt waist sizes 30–44) to rebuild instantly."
+    },
+    "config-belt-preset-btn": {
+      "title": "Seed Belt Size Table",
+      "category": "Customization & Config",
+      "summary": "Populate a standard multi-size belt configuration table (sizes 30–44) in one click."
+    },
+    "config-export-csv-btn": {
+      "title": "Export Design Table CSV",
+      "category": "Customization & Config",
+      "summary": "Download all configuration rows and parameter overrides as a spreadsheet-ready CSV file."
+    },
+    "config-id-input": {
+      "title": "Configuration Name",
+      "category": "Customization & Config",
+      "summary": "Enter a unique row ID (such as size_34 or dress_32mm) for a design-table configuration."
+    },
+    "config-import-csv-btn": {
+      "title": "Import Design Table CSV",
+      "category": "Customization & Config",
+      "summary": "Import configuration rows and overrides from a local CSV file into the active document."
+    },
+    "config-overrides-input": {
+      "title": "Configuration Overrides",
+      "category": "Customization & Config",
+      "summary": "Specify comma-separated parameter overrides (e.g. belt_size=34, width=38) for this configuration."
+    },
+    "config-save-btn": {
+      "title": "Save Configuration",
+      "category": "Customization & Config",
+      "summary": "Create or update the named configuration row in the document design table."
+    },
+    "create-boolean-btn": {
+      "title": "Boolean Combine",
+      "category": "Modeling",
+      "summary": "Join, cut, or intersect a base solid with one or more tool solid bodies while optionally keeping tools."
+    },
+    "create-box-btn": {
+      "title": "Create Box",
+      "category": "Modeling",
+      "summary": "Create a parametric rectangular solid primitive defined by width, depth, height, and origin in mm."
+    },
+    "create-chamfer-btn": {
+      "title": "Chamfer",
+      "category": "Modeling",
+      "summary": "Bevel sharp solid edges using equal distance, two-distance, or distance-angle dimensions."
+    },
+    "create-circular-pattern-btn": {
+      "title": "Circular Pattern",
+      "category": "Modeling",
+      "summary": "Replicate a solid body radially around an axis with configurable angular span and instance count."
+    },
+    "create-cylinder-btn": {
+      "title": "Create Cylinder",
+      "category": "Modeling",
+      "summary": "Create a parametric circular cylinder solid defined by radius, height, and base origin in mm."
+    },
+    "create-datum-axis-btn": {
+      "title": "Datum Axis",
+      "category": "Modeling",
+      "summary": "Construct an auxiliary reference axis from two points, a cylindrical face, or two intersecting planes."
+    },
+    "create-datum-plane-btn": {
+      "title": "Datum Plane",
+      "category": "Modeling",
+      "summary": "Construct an auxiliary reference plane by offset, three points, mid-plane between faces, or normal to an edge."
+    },
+    "create-draft-btn": {
+      "title": "Draft Faces",
+      "category": "Modeling",
+      "summary": "Taper vertical faces relative to a pull direction and neutral plane for clean casting or mold ejection."
+    },
+    "create-extrude-btn": {
+      "title": "Extrude",
+      "category": "Modeling",
+      "summary": "Sweep a closed 2D sketch profile linearly to create, join, cut, or intersect a 3D solid body.",
+      "tip": "Supports blind, symmetric, through-all, up-to-face extents, draft taper, and thin-wall shells."
+    },
+    "create-fillet-btn": {
+      "title": "Fillet",
+      "category": "Modeling",
+      "summary": "Round sharp solid edges with a constant or variable tangent radius for stress relief and smooth ergonomics."
+    },
+    "create-hole-btn": {
+      "title": "Hole Wizard",
+      "category": "Modeling",
+      "summary": "Cut simple, counterbore, countersink, or tapped ISO metric (M3–M12) holes with cosmetic or modeled threads."
+    },
+    "create-linear-pattern-btn": {
+      "title": "Linear Pattern",
+      "category": "Modeling",
+      "summary": "Replicate a solid body along one or two linear directions with parametric instance count and spacing."
+    },
+    "create-loft-btn": {
+      "title": "Loft",
+      "category": "Modeling",
+      "summary": "Transition smoothly through two or more planar sketch sections to construct organic or tapered 3D solids."
+    },
+    "create-mirror-btn": {
+      "title": "Mirror Body",
+      "category": "Modeling",
+      "summary": "Mirror a solid body across a reference plane to create a symmetric separate body or joined solid."
+    },
+    "create-move-copy-body-btn": {
+      "title": "Move / Copy Body",
+      "category": "Modeling",
+      "summary": "Translate and rotate a solid body along X, Y, Z axes or create an independent transformed copy."
+    },
+    "create-revolve-btn": {
+      "title": "Revolve",
+      "category": "Modeling",
+      "summary": "Revolve a closed 2D sketch profile around a centerline axis to create turned cylindrical or toroidal solids."
+    },
+    "create-rib-btn": {
+      "title": "Rib",
+      "category": "Modeling",
+      "summary": "Extrude a structural reinforcing web from an open sketch curve up to the target solid body."
+    },
+    "create-scale-body-btn": {
+      "title": "Scale Body",
+      "category": "Modeling",
+      "summary": "Scale a solid body uniformly about its centroid or a custom anchor point for sizing or casting allowance."
+    },
+    "create-shell-btn": {
+      "title": "Shell",
+      "category": "Modeling",
+      "summary": "Hollow a solid body to a uniform wall thickness while removing selected open faces."
+    },
+    "create-sphere-btn": {
+      "title": "Create Sphere",
+      "category": "Modeling",
+      "summary": "Create a parametric spherical solid defined by radius and center origin in mm."
+    },
+    "create-split-body-btn": {
+      "title": "Split Body",
+      "category": "Modeling",
+      "summary": "Divide a solid body along an origin, datum, or custom plane and keep one or both resulting halves."
+    },
+    "create-sweep-btn": {
+      "title": "Sweep",
+      "category": "Modeling",
+      "summary": "Sweep a 2D cross-section profile along a sketch path or 3D edge spine with optional guide curve and twist."
+    },
+    "display-unit-select": {
+      "title": "Display Units",
+      "category": "File & Workspace",
+      "summary": "Switch presentational UI units between mm, µm, and in (25.4 mm/in exact) without modifying canonical mm geometry.",
+      "tip": "Kernel math and exported CAD tolerances always stay anchored to exact millimeters."
+    },
+    "document-alert-dismiss": {
+      "title": "Dismiss Alert",
+      "category": "File & Workspace",
+      "summary": "Close the active document warning or recovery banner after reviewing the diagnostic message."
+    },
+    "export-schema-select": {
+      "title": "STEP Schema",
+      "category": "Export & Shop Output",
+      "summary": "Choose ISO-10303-21 AP214 (automotive/machining) or AP242 (modern PMI & CAx-IF validation properties)."
+    },
+    "export-scope-select": {
+      "title": "STEP Export Scope",
+      "category": "Export & Shop Output",
+      "summary": "Export either all visible solid bodies in the document or only the currently selected feature body."
+    },
+    "export-step-btn": {
+      "title": "Export STEP File",
+      "category": "Export & Shop Output",
+      "summary": "Generate and download an exact B-Rep ISO-10303-21 STEP solid in canonical millimeters with CAx-IF validation."
+    },
+    "file-new-btn": {
+      "title": "New Document",
+      "category": "File & Workspace",
+      "summary": "Create a fresh empty parametric part document with default origin planes and clean history.",
+      "tip": "Save any unsaved local changes first; local autosave updates automatically on edit."
+    },
+    "file-open-btn": {
+      "title": "Open Document",
+      "category": "File & Workspace",
+      "summary": "Open a local .sjcad.json parametric document from disk and rebuild its feature history.",
+      "tip": "Supports drag-and-drop onto the viewport as well as browser File System Access."
+    },
+    "file-save-btn": {
+      "title": "Save Document",
+      "category": "File & Workspace",
+      "summary": "Save the current parametric document, parameters, configurations, and feature tree as .sjcad.json.",
+      "shortcut": "Ctrl+S"
+    },
+    "file-shop-folder-btn": {
+      "title": "Shop Output Folder",
+      "category": "File & Workspace",
+      "summary": "Bind a local shop output directory so exported CAD, CAM, and laser files save directly to disk.",
+      "tip": "Ideal for routing LightBurn SVG, clicker DXF, and G-code straight into machine queues."
+    },
+    "horo-bearing-zone": {
+      "title": "Bearing Housing Zone",
+      "category": "Horology",
+      "summary": "Select the ISO 286 housing tolerance zone (e.g. H7, K7, M7) for miniature ball-bearing seats."
+    },
+    "horo-build-part-btn": {
+      "title": "Build Watch Part",
+      "category": "Horology",
+      "summary": "Generate the micron-precision B-Rep watch component and render it in the 3D viewport."
+    },
+    "horo-clear-btn": {
+      "title": "Clear Horology Preview",
+      "category": "Horology",
+      "summary": "Clear the generated horology component preview and restore the primary document."
+    },
+    "horo-close-btn": {
+      "title": "Close Horology Panel",
+      "category": "Horology",
+      "summary": "Close the Horology gear, jewel bearing, ISO 286 fits, and watch train panel."
+    },
+    "horo-eval-fits-btn": {
+      "title": "Evaluate Fits & Stack",
+      "category": "Horology",
+      "summary": "Compute exact ISO 286 limits, jewel press-fit margins, and worst-case/RSS tolerance stacks."
+    },
+    "horo-export-step-btn": {
+      "title": "Export Watch Part STEP",
+      "category": "Export & Shop Output",
+      "summary": "Export the micron-precision watch gear or component as an ISO STEP solid in millimeters."
+    },
+    "horo-hg2-build-btn": {
+      "title": "Build Meshing Gear Pair",
+      "category": "Horology",
+      "summary": "Generate a wheel-and-pinion pair placed at exact calculated pitch center distance."
+    },
+    "horo-hg2-clear-btn": {
+      "title": "Clear Gear Pair",
+      "category": "Horology",
+      "summary": "Clear the meshing watch gear pair from the viewport."
+    },
+    "horo-hg2-export-btn": {
+      "title": "Export Gear Pair STEP",
+      "category": "Export & Shop Output",
+      "summary": "Export both meshing horology gears at exact center distance as a multi-body STEP file."
+    },
+    "horo-hg2-mesh-btn": {
+      "title": "Verify Gear Mesh",
+      "category": "Horology",
+      "summary": "Run kinematic rotation and contact-ratio collision verification across tooth engagement angles."
+    },
+    "horo-iso-fit": {
+      "title": "ISO 286 Fit Class",
+      "category": "Horology",
+      "summary": "Select a standard hole-basis fit (e.g. H7/g6 clearance, H7/k6 transition, H7/p6 press-fit)."
+    },
+    "horo-iso-nominal": {
+      "title": "ISO 286 Nominal Diameter",
+      "category": "Horology",
+      "summary": "Enter the nominal shaft/hole diameter in mm for ISO 286 tolerance limit lookup."
+    },
+    "horo-jewel-bore": {
+      "title": "Jewel Bore Diameter (mm)",
+      "category": "Horology",
+      "summary": "Set the jewel hole bore diameter in mm to compute end-shake and radial pivot clearance."
+    },
+    "horo-jewel-interference": {
+      "title": "Jewel Press Interference (µm)",
+      "category": "Horology",
+      "summary": "Set target diametral press-fit interference in microns (typically 5–12 µm) to hold jewels without cracking."
+    },
+    "horo-jewel-od": {
+      "title": "Ruby Jewel OD (mm)",
+      "category": "Horology",
+      "summary": "Set the synthetic ruby jewel outer diameter in mm for mainplate/bridge press-fit pocket sizing."
+    },
+    "horo-jewel-pivot": {
+      "title": "Arbor Pivot Diameter (mm)",
+      "category": "Horology",
+      "summary": "Set the steel pivot diameter in mm running inside the ruby jewel bore."
+    },
+    "horo-mating-teeth": {
+      "title": "Mating Tooth Count",
+      "category": "Horology",
+      "summary": "Set the mating gear tooth count used to calculate exact NIHS-20-02 addendum factors and center distance."
+    },
+    "horo-module": {
+      "title": "Gear Module (mm)",
+      "category": "Horology",
+      "summary": "Set the metric gear module down to 0.05 mm watch scale; evaluated at 0.1 µm horology kernel precision."
+    },
+    "horo-part-kind": {
+      "title": "Horology Part Type",
+      "category": "Horology",
+      "summary": "Select watch wheel, pinion, mainspring barrel, escape wheel, or plate blank to generate."
+    },
+    "horo-pin-fault-checkbox": {
+      "title": "Simulate Steady-Pin Fault",
+      "category": "Horology",
+      "summary": "Inject an intentional steady-pin misalignment to verify tolerance-stack fault detection."
+    },
+    "horo-preview-jewel-btn": {
+      "title": "Preview Jewel Assembly",
+      "category": "Horology",
+      "summary": "Build and display a 3D ruby jewel, brass chaton/bridge pocket, and steel pivot cutaway."
+    },
+    "horo-preview-screw-btn": {
+      "title": "Preview Micro-Fastener",
+      "category": "Horology",
+      "summary": "Build and display the selected horological micro-screw with matching counterbore seat."
+    },
+    "horo-screw-designation": {
+      "title": "Micro-Screw Spec",
+      "category": "Horology",
+      "summary": "Choose a horological micro-fastener (M0.6–M2.0 / S-series) for tap drill and clearance sizing."
+    },
+    "horo-spokes-checkbox": {
+      "title": "Cross-Out Spokes",
+      "category": "Horology",
+      "summary": "Cut traditional watchmaker weight-relief crossings (spokes) into the wheel web."
+    },
+    "horo-tab-gears": {
+      "title": "Gears & Pinions Tab",
+      "category": "Horology",
+      "summary": "Design NIHS-20-02 epicycloidal and involute watch wheels, pinions, mainspring barrels, and spokes."
+    },
+    "horo-tab-hg2": {
+      "title": "Gear Train Pair Tab",
+      "category": "Horology",
+      "summary": "Build a meshing watch wheel-and-pinion pair with center distance verification and kinematic mesh check."
+    },
+    "horo-tab-jewels": {
+      "title": "Jewels & ISO 286 Tab",
+      "category": "Horology",
+      "summary": "Compute ruby jewel press-fit interference, ISO 286 hole/shaft limits, and horological micro-screws."
+    },
+    "horo-teeth": {
+      "title": "Tooth Count (Z)",
+      "category": "Horology",
+      "summary": "Set the number of teeth on the primary wheel or pinion."
+    },
+    "horo-thickness": {
+      "title": "Wheel Thickness (mm)",
+      "category": "Horology",
+      "summary": "Set the axial face width of the gear or pinion blank in millimeters."
+    },
+    "horo-tooth-mode": {
+      "title": "Tooth Profile Standard",
+      "category": "Horology",
+      "summary": "Choose NIHS-20-02 epicycloidal watch tooth profile or standard 20° involute gear teeth."
+    },
+    "hover-help-toggle-btn": {
+      "title": "Toggle Hover-Help",
+      "category": "File & Workspace",
+      "summary": "Turn universal Hover-Help tooltips ON or OFF across every ribbon tab, drawer, and PropertyManager.",
+      "shortcut": "F1 / Shift+?",
+      "tip": "Setting persists locally across reloads and also suppresses native browser tooltips when OFF."
+    },
+    "inspect-open-calibration-btn": {
+      "title": "Shop Calibration",
+      "category": "Setup & Calibration",
+      "summary": "Open Shop Calibration to enter measured laser kerf, wet-mold stretch, sheet-metal K-factor, casting shrink, and CNC checks."
+    },
+    "inspect-open-export2d-btn": {
+      "title": "Tier-1 Production Export",
+      "category": "Export & Shop Output",
+      "summary": "Open the Export tab for 1:1 SVG, DXF, 0 mm clicker-die DXF, HPGL knife plotter, STL/3MF, and Bridgeport DRO sheets."
+    },
+    "inspect-open-leather-btn": {
+      "title": "Leathercraft Studio",
+      "category": "Surfacing & Leather",
+      "summary": "Open the Leather Studio drawer for parametric belts, wallets, watch straps, gussets, and 2D hide nesting."
+    },
+    "inspect-open-params-btn": {
+      "title": "Parameters & Configs",
+      "category": "Customization & Config",
+      "summary": "Open the Studio Drawer Parameters tab to define expressions, bind feature fields, reorder timeline, and manage configurations."
+    },
+    "inspect-open-unroll-btn": {
+      "title": "Unroll & Squish Surface",
+      "category": "Surfacing & Leather",
+      "summary": "Open the Studio Drawer Unroll tab to flatten developable or double-curved 3D surfaces into 2D patterns."
+    },
+    "leather-belt-buckle": {
+      "title": "Buckle Style & Finish",
+      "category": "Surfacing & Leather",
+      "summary": "Select hardware buckle silhouette and brass/nickel/matte-black finish for 3D product preview."
+    },
+    "leather-belt-color": {
+      "title": "Leather Swatch Color",
+      "category": "Surfacing & Leather",
+      "summary": "Select realistic tanned hide color and grain finish for 3D product visualization."
+    },
+    "leather-belt-size": {
+      "title": "Belt Size",
+      "category": "Surfacing & Leather",
+      "summary": "Set the target nominal belt size measured from buckle fold/pin to center hole."
+    },
+    "leather-belt-style": {
+      "title": "Belt Tip & Hole Style",
+      "category": "Surfacing & Leather",
+      "summary": "Choose classic English point, round tip, tapered dress, or ranger belt geometry."
+    },
+    "leather-belt-system": {
+      "title": "Belt Sizing System",
+      "category": "Surfacing & Leather",
+      "summary": "Switch between US/Imperial waist sizes and European centimeter belt sizing standards."
+    },
+    "leather-belt-width": {
+      "title": "Belt Strap Width",
+      "category": "Surfacing & Leather",
+      "summary": "Set the finished belt width in mm to match your buckle keeper and bar opening."
+    },
+    "leather-build-btn": {
+      "title": "Build Leather Pattern",
+      "category": "Surfacing & Leather",
+      "summary": "Generate 2D cut, stitch, crease, and punch layers plus an interactive 3D leather preview."
+    },
+    "leather-cam-export-clicker-btn": {
+      "title": "Export Leather Clicker DXF",
+      "category": "Export & Shop Output",
+      "summary": "Export a strictly 0 mm zero-kerf steel-rule clicker-die DXF with cutting-rule length and 20T/40T tonnage verification."
+    },
+    "leather-cam-export-dst-btn": {
+      "title": "Export Tajima .DST Stitch",
+      "category": "Export & Shop Output",
+      "summary": "Export a binary Tajima .DST embroidery/stitching file (512-byte header, 0.1 mm balanced-ternary steps, 0x00 0x00 0xF3 EOF)."
+    },
+    "leather-cam-export-svg-btn": {
+      "title": "Export Leather Laser SVG",
+      "category": "Export & Shop Output",
+      "summary": "Export color-coded 1:1 laser SVG with kerf K = (H - P)/2; refuses zero bytes if DFM-L04 detects PVC, Kydex, FKM, or ePTFE.",
+      "tip": "Chrome-tan leather exports include a mandatory HEPA + activated-carbon extraction advisory."
+    },
+    "leather-dfm-clear-3d-btn": {
+      "title": "Clear 3D Stack Preview",
+      "category": "Surfacing & Leather",
+      "summary": "Remove the multi-ply leather stack preview meshes and restore the primary solid model."
+    },
+    "leather-dfm-close-btn": {
+      "title": "Close Leather DFM Studio",
+      "category": "Surfacing & Leather",
+      "summary": "Close the Leather DFM, multi-layer stack physics, and stitch/lace CAM panel."
+    },
+    "leather-dfm-core": {
+      "title": "Core / Reinforcement Ply",
+      "category": "Surfacing & Leather",
+      "summary": "Select optional reinforcement core (veg-tan, Salpa, Texon, Velodon, Kydex, steel); non-laser-safe cores trigger DFM-L04 refusal."
+    },
+    "leather-dfm-core-edge-mm": {
+      "title": "Core Edge Setback (mm)",
+      "category": "Surfacing & Leather",
+      "summary": "Set core inset from the cut perimeter; DFM-L01 requires >= 2.0 mm nominal stitch centerline margin while DFM-ST-04 enforces >= 3.0 mm 2D hole-edge clearance."
+    },
+    "leather-dfm-core-hole-mm": {
+      "title": "Core Hole Clearance (mm)",
+      "category": "Surfacing & Leather",
+      "summary": "Set reinforcement clearance around buckle and stitch holes; DFM-ST-04 enforces >= 3.0 mm 2D hole-edge envelope to prevent tear-out."
+    },
+    "leather-dfm-core-mm": {
+      "title": "Core Ply Thickness (mm)",
+      "category": "Surfacing & Leather",
+      "summary": "Set the core reinforcement ply thickness in mm for multi-layer neutral-axis calculation."
+    },
+    "leather-dfm-cut-process": {
+      "title": "Leather Cutting Process",
+      "category": "Surfacing & Leather",
+      "summary": "Select CO₂ Laser (enforces DFM-L04 zero-byte refusal on PVC/Kydex/FKM/ePTFE + HEPA advisory on chrome-tan), 0 mm Clicker Die, or Knife Plotter."
+    },
+    "leather-dfm-datum": {
+      "title": "Belt Length Datum",
+      "category": "Surfacing & Leather",
+      "summary": "Select how belt length is measured (buckle fold to center hole vs keeper/tip) for accurate hardware layout."
+    },
+    "leather-dfm-datum-val": {
+      "title": "Belt Datum Length (mm)",
+      "category": "Surfacing & Leather",
+      "summary": "Set the target finished belt datum dimension in mm for neutral-axis compensation."
+    },
+    "leather-dfm-eval-btn": {
+      "title": "Evaluate Leather DFM",
+      "category": "Surfacing & Leather",
+      "summary": "Run multi-layer physics, Cobra Class 4 setup, DFM-L01 (>= 2.0 mm centerline), DFM-ST-04 (>= 3.0 mm hole envelope), and DFM-L04 fume safety checks."
+    },
+    "leather-dfm-face": {
+      "title": "Face / Outer Ply Material",
+      "category": "Surfacing & Leather",
+      "summary": "Choose the exterior leather or synthetic ply; DFM-L04 blocks PVC/Kydex/FKM/ePTFE on CO₂ lasers and flags chrome-tan HEPA extraction."
+    },
+    "leather-dfm-face-mm": {
+      "title": "Face Ply Thickness (mm)",
+      "category": "Surfacing & Leather",
+      "summary": "Set the outer hide ply thickness in mm for stack bend-allowance and Cobra Class 4 needle sizing."
+    },
+    "leather-dfm-lace": {
+      "title": "Edge Lacing Style",
+      "category": "Surfacing & Leather",
+      "summary": "Select Mexican basketweave, double-loop, or whipstitch lacing to calculate lace width, slit pitch, and length multiplier."
+    },
+    "leather-dfm-liner": {
+      "title": "Lining / Back Ply Material",
+      "category": "Surfacing & Leather",
+      "summary": "Select the interior lining leather or suede ply; chrome-tan linings emit a mandatory HEPA + carbon fume advisory on lasers."
+    },
+    "leather-dfm-liner-mm": {
+      "title": "Lining Ply Thickness (mm)",
+      "category": "Surfacing & Leather",
+      "summary": "Set the interior lining thickness in mm for total stack thickness and presser-foot clearance."
+    },
+    "leather-dfm-pitch": {
+      "title": "Stitch Pitch (mm)",
+      "category": "Surfacing & Leather",
+      "summary": "Set center-to-center pricking iron or lockstitch spacing in mm; validated against DFM-L01 (>= 2.0 mm edge) and DFM-ST-04 (>= 3.0 mm hole envelope)."
+    },
+    "leather-dfm-preview-3d": {
+      "title": "3D Multi-Ply Stack Preview",
+      "category": "Surfacing & Leather",
+      "summary": "Toggle live 3D rendering of individual face, core, and liner plies with stitch paths in the viewport."
+    },
+    "leather-dfm-stitch-kind": {
+      "title": "Stitch Construction Kind",
+      "category": "Surfacing & Leather",
+      "summary": "Switch between Hand Saddle Stitch (slanted pricking iron) and Machine Lockstitch (Cobra Class 4 needle/thread guidance)."
+    },
+    "leather-dfm-thread": {
+      "title": "Thread Size & Spec",
+      "category": "Surfacing & Leather",
+      "summary": "Choose waxed linen or bonded nylon thread weight (e.g. #138/#207/#277) to match hole diameter and Cobra Class 4 needle size."
+    },
+    "leather-gusset-depth": {
+      "title": "Gusset Depth",
+      "category": "Surfacing & Leather",
+      "summary": "Set the finished depth width of the bag gusset in mm including seam allowance."
+    },
+    "leather-gusset-kind": {
+      "title": "Gusset Construction",
+      "category": "Surfacing & Leather",
+      "summary": "Select turned, raw-edge, accordion, or piped bag gusset seam construction."
+    },
+    "leather-hide-select": {
+      "title": "Hide Material Library",
+      "category": "Surfacing & Leather",
+      "summary": "Select the hide tannage, thickness, and usable sheet dimensions for pattern nesting."
+    },
+    "leather-strap-style": {
+      "title": "Watch Strap Style",
+      "category": "Surfacing & Leather",
+      "summary": "Choose straight, tapered, rally-perforated, or padded watch strap geometry with lug spring-bar slots."
+    },
+    "leather-template-select": {
+      "title": "Leather Product Template",
+      "category": "Surfacing & Leather",
+      "summary": "Choose a parametric leathercraft generator: Belt, Bifold/Card Wallet, Watch Strap, or Bag Gusset."
+    },
+    "leather-wallet-style": {
+      "title": "Wallet Pattern Style",
+      "category": "Surfacing & Leather",
+      "summary": "Select bifold, vertical cardholder, or minimalist sleeve layout with matching T-slot pockets."
+    },
+    "mach-add-mate-btn": {
+      "title": "Add Mate",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Append the configured SE(3) mate constraint to the active assembly mate list."
+    },
+    "mach-asm-clear-btn": {
+      "title": "Clear Machinery Assembly",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Unload the current machinery assembly and clear interference highlights."
+    },
+    "mach-asm-load-btn": {
+      "title": "Load Machinery Assembly",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Load the chosen mechanical assembly into the viewport and mate solver."
+    },
+    "mach-asm-preset": {
+      "title": "Machinery Assembly Preset",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select a mechanical assembly preset to populate mate solving and interference analysis."
+    },
+    "mach-clearance-input": {
+      "title": "Minimum Clearance (mm)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the clearance threshold in mm used to flag near-miss pairs during interference detection."
+    },
+    "mach-close-btn": {
+      "title": "Close Machinery Panel",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Close the Machinery, Mates, Sheet Metal, and Technical Drawing panel."
+    },
+    "mach-hlr-convention": {
+      "title": "Projection Angle Standard",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose Third-Angle (US/ASME Y14.5) or First-Angle (ISO/European) orthographic view layout."
+    },
+    "mach-hlr-export-dxf-btn": {
+      "title": "Export Drawing DXF",
+      "category": "Export & Shop Output",
+      "summary": "Download the multi-view technical drawing with visible and hidden line layers in millimeter DXF."
+    },
+    "mach-hlr-export-package-btn": {
+      "title": "Export Drawing Package ZIP",
+      "category": "Export & Shop Output",
+      "summary": "Download a combined ZIP bundle containing SVG, DXF, and STEP files for manufacturing handoff."
+    },
+    "mach-hlr-export-svg-btn": {
+      "title": "Export Drawing SVG",
+      "category": "Export & Shop Output",
+      "summary": "Download the multi-view technical drawing sheet as a crisp 1:1 millimeter SVG."
+    },
+    "mach-hlr-generate-btn": {
+      "title": "Generate 2D Drawing",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Compute exact hidden-line-removed projections with title block and overall dimensions."
+    },
+    "mach-hlr-hidden-checkbox": {
+      "title": "Show Hidden Dashed Edges",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Include occluded interior edges drawn as dashed hidden lines in orthographic views."
+    },
+    "mach-hlr-source": {
+      "title": "Drawing Source Geometry",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select the active part solid, sheet-metal part, or loaded assembly for 2D HLR projection."
+    },
+    "mach-hlr-view-front": {
+      "title": "Include Front View",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Toggle inclusion of the principal Front orthographic projection in the 2D drawing sheet."
+    },
+    "mach-hlr-view-iso": {
+      "title": "Include Isometric View",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Toggle inclusion of a pictorial 3D Isometric view on the technical drawing sheet."
+    },
+    "mach-hlr-view-right": {
+      "title": "Include Right View",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Toggle inclusion of the Right-Side orthographic projection in the 2D drawing sheet."
+    },
+    "mach-hlr-view-top": {
+      "title": "Include Top View",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Toggle inclusion of the Top orthographic projection aligned to the selected angle standard."
+    },
+    "mach-quick-mate-kind": {
+      "title": "Quick Mate Type",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select the SE(3) geometric mate constraint (coincident, concentric, distance, angle, parallel, or fixed)."
+    },
+    "mach-quick-mate-value": {
+      "title": "Mate Dimension Value",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the offset distance in mm or angle in degrees for parametric distance/angle mates."
+    },
+    "mach-run-interference-btn": {
+      "title": "Run Interference Check",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Compute exact B-Rep boolean overlap volumes and minimum clearances across every assembly pair."
+    },
+    "mach-seed-clash-checkbox": {
+      "title": "Seed Demo Clash",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Intentionally overlap two parts to verify volumetric B-Rep interference detection and highlighting."
+    },
+    "mach-sm-angle": {
+      "title": "Bend Angle (deg)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the included flange bend angle in degrees (e.g. 90°)."
+    },
+    "mach-sm-build-btn": {
+      "title": "Build Sheet Metal & Flat",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Generate the 3D bent solid, exact bend table (BA, OSSB, BD), and 1:1 flat blank pattern."
+    },
+    "mach-sm-clear-btn": {
+      "title": "Clear Sheet Metal",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Clear the sheet-metal preview and return to the active document."
+    },
+    "mach-sm-export-dxf-btn": {
+      "title": "Export Flat Pattern DXF",
+      "category": "Export & Shop Output",
+      "summary": "Download the unfolded millimeter DXF ($INSUNITS=4) ready for laser cutting and press-brake bending."
+    },
+    "mach-sm-export-svg-btn": {
+      "title": "Export Flat Pattern SVG",
+      "category": "Export & Shop Output",
+      "summary": "Download the unfolded 1:1 millimeter sheet-metal blank with cut perimeter and bend centerlines."
+    },
+    "mach-sm-flange-len": {
+      "title": "Flange Length (mm)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the outside flange leg length in mm for outside setback (OSSB) and flat blank sizing."
+    },
+    "mach-sm-kfactor-override": {
+      "title": "K-Factor Override",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Override default neutral-axis K-factor (0.0–1.0) with your press-brake calibrated value."
+    },
+    "mach-sm-material": {
+      "title": "Sheet Metal Alloy",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select aluminum, mild steel, stainless steel, or brass supplying default bend K-factor and min radius."
+    },
+    "mach-sm-preset": {
+      "title": "Sheet Metal Preset",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose a bracket, U-channel, enclosure, or flanged chassis template to build."
+    },
+    "mach-sm-radius": {
+      "title": "Inside Bend Radius (mm)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set inner tooling bend radius in mm; flagged if below alloy minimum crack radius."
+    },
+    "mach-sm-thickness": {
+      "title": "Sheet Thickness (mm)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set nominal sheet gauge thickness in mm used for bend allowance and minimum radius DFM."
+    },
+    "mach-solve-mates-btn": {
+      "title": "Solve Mates",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Run the nonlinear Levenberg-Marquardt SE(3) mate solver and report linear/angular residuals."
+    },
+    "mach-tab-hlr": {
+      "title": "2D HLR Drawings Tab",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Project 3D solids into exact hidden-line-removed orthographic and isometric 2D technical drawings."
+    },
+    "mach-tab-mates-clash": {
+      "title": "Mates & Interference Tab",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Add SE(3) assembly mates, solve kinematic degrees of freedom, and detect 3D solid clashes."
+    },
+    "mach-tab-sheet-metal": {
+      "title": "Sheet Metal Tab",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Build bent sheet-metal parts with K-factor bend allowance, bend deduction, and flat-pattern export."
+    },
+    "nesting-grain-lock": {
+      "title": "Grain Direction Lock",
+      "category": "Surfacing & Leather",
+      "summary": "Restrict part rotation to 0°/180° along the hide backbone so straps resist longitudinal stretch."
+    },
+    "nesting-include-scars": {
+      "title": "Avoid Hide Scar Zones",
+      "category": "Surfacing & Leather",
+      "summary": "Place simulated hide defect/scar keep-out zones that the 2D nester automatically routes around."
+    },
+    "nesting-qty-input": {
+      "title": "Nesting Piece Quantity",
+      "category": "Surfacing & Leather",
+      "summary": "Set how many complete product sets to pack onto the hide sheet."
+    },
+    "nesting-run-btn": {
+      "title": "Run 2D Hide Nesting",
+      "category": "Surfacing & Leather",
+      "summary": "Compute an efficient 2D sheet layout maximizing yield while respecting grain direction and spacing."
+    },
+    "nesting-sheet-height": {
+      "title": "Hide / Sheet Height",
+      "category": "Surfacing & Leather",
+      "summary": "Set the usable hide or cutting-bed height in mm for 2D pattern nesting."
+    },
+    "nesting-sheet-width": {
+      "title": "Hide / Sheet Width",
+      "category": "Surfacing & Leather",
+      "summary": "Set the usable hide or cutting-bed width in mm for 2D pattern nesting."
+    },
+    "open-assembly-panel-btn": {
+      "title": "Assembly Workbench",
+      "category": "Assembly",
+      "summary": "Open the Assembly panel to load multi-body presets, inspect the instance tree, review BOMs, and export STEP."
+    },
+    "open-cam-panel-btn": {
+      "title": "Multi-Axis CAM",
+      "category": "CAM & Toolpaths",
+      "summary": "Open the CAM panel to generate 2.5D–5-axis toolpaths, simulate stock removal, and post-process CNC G-code."
+    },
+    "open-horology-panel-btn": {
+      "title": "Horology Workbench",
+      "category": "Horology",
+      "summary": "Open the Horology panel for NIHS-20-02 watch gears, ISO 286 fits, jewel press-fits, and gear train pairs."
+    },
+    "open-leather-dfm-btn": {
+      "title": "Open Leather DFM Studio",
+      "category": "Surfacing & Leather",
+      "summary": "Open the Leather DFM & Stitch Studio panel to audit stack physics, stitch clearances, and toxic-fume safety."
+    },
+    "open-machinery-panel-btn": {
+      "title": "Machinery & Sheet Metal",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Open the Machinery panel for 3D mate solving, interference analysis, sheet-metal bends, and 2D HLR drawings."
+    },
+    "open-surface-analysis-btn": {
+      "title": "Surface Analysis",
+      "category": "Inspection & Analysis",
+      "summary": "Open Surface Analysis for Zebra stripes, Gaussian/Mean curvature heatmaps, 3D curvature combs, and draft angles."
+    },
+    "origin-plane-front": {
+      "title": "Front Origin Plane (XZ)",
+      "category": "Tree & Timeline",
+      "summary": "Toggle visibility of the canonical Y=0 XZ reference plane, or click to start a new 2D sketch on it."
+    },
+    "origin-plane-right": {
+      "title": "Right Origin Plane (YZ)",
+      "category": "Tree & Timeline",
+      "summary": "Toggle visibility of the canonical X=0 YZ reference plane, or click to start a new 2D sketch on it."
+    },
+    "origin-plane-top": {
+      "title": "Top Origin Plane (XY)",
+      "category": "Tree & Timeline",
+      "summary": "Toggle visibility of the canonical Z=0 XY reference plane, or click to start a new 2D sketch on it."
+    },
+    "param-expr-input": {
+      "title": "Parameter Expression",
+      "category": "Customization & Config",
+      "summary": "Enter a numeric value or formula referencing other parameters (e.g. width * 0.5 + 2)."
+    },
+    "param-name-input": {
+      "title": "Parameter Name",
+      "category": "Customization & Config",
+      "summary": "Enter a unique identifier (such as belt_width or wall_t) for a global parametric equation."
+    },
+    "param-save-btn": {
+      "title": "Save Parameter",
+      "category": "Customization & Config",
+      "summary": "Add or update the parameter in the document equation table and re-evaluate dependent features."
+    },
+    "param-unit-select": {
+      "title": "Parameter Unit",
+      "category": "Customization & Config",
+      "summary": "Choose mm, µm, in (25.4 mm/in exact), deg, or dimensionless; stored canonically in mm/deg."
+    },
+    "pm-boolean-base-select": {
+      "title": "Boolean Base Body",
+      "category": "Modeling",
+      "summary": "Select the primary solid body that receives the boolean union, cut, or intersection."
+    },
+    "pm-boolean-keep-tools": {
+      "title": "Keep Tool Bodies",
+      "category": "Modeling",
+      "summary": "Preserve the selected tool bodies as separate solids after performing the boolean operation."
+    },
+    "pm-boolean-operation": {
+      "title": "Boolean Operation",
+      "category": "Modeling",
+      "summary": "Choose Union (join), Subtract (cut), or Intersect to combine solid bodies."
+    },
+    "pm-cancel-btn": {
+      "title": "Cancel Feature",
+      "category": "Modeling",
+      "summary": "Discard edits in this PropertyManager and return to the FeatureManager tree.",
+      "shortcut": "Esc"
+    },
+    "pm-chamfer-angle": {
+      "title": "Chamfer Angle",
+      "category": "Modeling",
+      "summary": "Set the bevel angle in degrees measured from the reference face."
+    },
+    "pm-chamfer-clear-edges-btn": {
+      "title": "Clear Chamfer Edges",
+      "category": "Modeling",
+      "summary": "Remove all picked edges from the chamfer selection list."
+    },
+    "pm-chamfer-distance": {
+      "title": "Chamfer Distance 1",
+      "category": "Modeling",
+      "summary": "Set the primary bevel setback distance along the adjacent face."
+    },
+    "pm-chamfer-distance2": {
+      "title": "Chamfer Distance 2",
+      "category": "Modeling",
+      "summary": "Set the secondary setback distance for asymmetric two-distance chamfers."
+    },
+    "pm-chamfer-mode": {
+      "title": "Chamfer Mode",
+      "category": "Modeling",
+      "summary": "Choose equal distance, asymmetric two-distance, or distance-and-angle bevel definition."
+    },
+    "pm-chamfer-pick-ref-face-btn": {
+      "title": "Pick Reference Face",
+      "category": "Modeling",
+      "summary": "Click a planar face in the 3D viewport to orient asymmetric or distance-angle chamfers."
+    },
+    "pm-chamfer-ref-face-clear": {
+      "title": "Clear Reference Face",
+      "category": "Modeling",
+      "summary": "Clear the chosen chamfer orientation face and revert to automatic face selection."
+    },
+    "pm-chamfer-target-select": {
+      "title": "Chamfer Target Body",
+      "category": "Modeling",
+      "summary": "Select the solid body whose edges will be beveled."
+    },
+    "pm-cpattern-angle": {
+      "title": "Circular Pattern Angle",
+      "category": "Modeling",
+      "summary": "Set the total angular span or per-step angle in degrees."
+    },
+    "pm-cpattern-axis": {
+      "title": "Circular Pattern Axis",
+      "category": "Modeling",
+      "summary": "Choose an origin axis, datum axis, or custom origin+direction axis of revolution."
+    },
+    "pm-cpattern-count": {
+      "title": "Circular Pattern Count",
+      "category": "Modeling",
+      "summary": "Set the total number of radial instances around the rotation axis."
+    },
+    "pm-cpattern-dir-x": {
+      "title": "Circular Pattern Axis Dir X",
+      "category": "Modeling",
+      "summary": "Set the custom rotation axis direction vector component for the circular pattern."
+    },
+    "pm-cpattern-dir-y": {
+      "title": "Circular Pattern Axis Dir Y",
+      "category": "Modeling",
+      "summary": "Set the custom rotation axis direction vector component for the circular pattern."
+    },
+    "pm-cpattern-dir-z": {
+      "title": "Circular Pattern Axis Dir Z",
+      "category": "Modeling",
+      "summary": "Set the custom rotation axis direction vector component for the circular pattern."
+    },
+    "pm-cpattern-include-seed": {
+      "title": "Include Seed Instance",
+      "category": "Modeling",
+      "summary": "Include the original seed solid at 0° in the radial array."
+    },
+    "pm-cpattern-mode": {
+      "title": "Circular Pattern Output",
+      "category": "Modeling",
+      "summary": "Keep patterned instances as separate solids or union them into a single body."
+    },
+    "pm-cpattern-origin-x": {
+      "title": "Circular Pattern Origin X",
+      "category": "Modeling",
+      "summary": "Set the custom rotation axis anchor coordinate for the circular pattern."
+    },
+    "pm-cpattern-origin-y": {
+      "title": "Circular Pattern Origin Y",
+      "category": "Modeling",
+      "summary": "Set the custom rotation axis anchor coordinate for the circular pattern."
+    },
+    "pm-cpattern-origin-z": {
+      "title": "Circular Pattern Origin Z",
+      "category": "Modeling",
+      "summary": "Set the custom rotation axis anchor coordinate for the circular pattern."
+    },
+    "pm-cpattern-spacing": {
+      "title": "Circular Spacing Mode",
+      "category": "Modeling",
+      "summary": "Distribute instances evenly around a total angle or step by an exact per-instance angle."
+    },
+    "pm-cpattern-target": {
+      "title": "Circular Pattern Body",
+      "category": "Modeling",
+      "summary": "Select the seed solid body to replicate radially around the pattern axis."
+    },
+    "pm-datum-axis-end-x": {
+      "title": "Datum Axis End Point X",
+      "category": "Modeling",
+      "summary": "Set the 3D end coordinate of a two-point datum axis."
+    },
+    "pm-datum-axis-end-y": {
+      "title": "Datum Axis End Point Y",
+      "category": "Modeling",
+      "summary": "Set the 3D end coordinate of a two-point datum axis."
+    },
+    "pm-datum-axis-end-z": {
+      "title": "Datum Axis End Point Z",
+      "category": "Modeling",
+      "summary": "Set the 3D end coordinate of a two-point datum axis."
+    },
+    "pm-datum-axis-face-target": {
+      "title": "Cylindrical Face Body",
+      "category": "Modeling",
+      "summary": "Select the solid body whose cylindrical or conical face defines the datum axis centerline."
+    },
+    "pm-datum-axis-mode": {
+      "title": "Datum Axis Mode",
+      "category": "Modeling",
+      "summary": "Construct a reference axis through two 3D points, along a cylindrical face, or at two intersecting planes."
+    },
+    "pm-datum-axis-plane-a": {
+      "title": "Intersecting Plane A",
+      "category": "Modeling",
+      "summary": "Select the first reference plane whose intersection defines the datum axis."
+    },
+    "pm-datum-axis-plane-a-face-chip": {
+      "title": "Clear Axis Plane A Face",
+      "category": "Modeling",
+      "summary": "Remove the currently picked planar face from the first intersecting plane of the datum axis slot."
+    },
+    "pm-datum-axis-plane-a-face-pick": {
+      "title": "Pick Axis Plane A Face",
+      "category": "Modeling",
+      "summary": "Activate 3D viewport face picking to choose a planar face for the first intersecting plane of the datum axis."
+    },
+    "pm-datum-axis-plane-a-face-target": {
+      "title": "Axis Plane A Face Body",
+      "category": "Modeling",
+      "summary": "Select the solid body owning the planar face used as the first intersecting plane of the datum axis."
+    },
+    "pm-datum-axis-plane-b": {
+      "title": "Intersecting Plane B",
+      "category": "Modeling",
+      "summary": "Select the second reference plane whose intersection defines the datum axis."
+    },
+    "pm-datum-axis-plane-b-face-chip": {
+      "title": "Clear Axis Plane B Face",
+      "category": "Modeling",
+      "summary": "Remove the currently picked planar face from the second intersecting plane of the datum axis slot."
+    },
+    "pm-datum-axis-plane-b-face-pick": {
+      "title": "Pick Axis Plane B Face",
+      "category": "Modeling",
+      "summary": "Activate 3D viewport face picking to choose a planar face for the second intersecting plane of the datum axis."
+    },
+    "pm-datum-axis-plane-b-face-target": {
+      "title": "Axis Plane B Face Body",
+      "category": "Modeling",
+      "summary": "Select the solid body owning the planar face used as the second intersecting plane of the datum axis."
+    },
+    "pm-datum-axis-start-x": {
+      "title": "Datum Axis Start Point X",
+      "category": "Modeling",
+      "summary": "Set the 3D start coordinate of a two-point datum axis."
+    },
+    "pm-datum-axis-start-y": {
+      "title": "Datum Axis Start Point Y",
+      "category": "Modeling",
+      "summary": "Set the 3D start coordinate of a two-point datum axis."
+    },
+    "pm-datum-axis-start-z": {
+      "title": "Datum Axis Start Point Z",
+      "category": "Modeling",
+      "summary": "Set the 3D start coordinate of a two-point datum axis."
+    },
+    "pm-datum-plane-base": {
+      "title": "Base Reference Plane",
+      "category": "Modeling",
+      "summary": "Choose an origin plane, existing datum plane, or picked planar face to offset from."
+    },
+    "pm-datum-plane-base-face-chip": {
+      "title": "Clear Base Planar Face",
+      "category": "Modeling",
+      "summary": "Remove the currently picked planar face from the base offset datum plane slot."
+    },
+    "pm-datum-plane-base-face-pick": {
+      "title": "Pick Base Planar Face",
+      "category": "Modeling",
+      "summary": "Activate 3D viewport face picking to choose a planar face for the base offset datum plane."
+    },
+    "pm-datum-plane-base-face-target": {
+      "title": "Base Planar Face Body",
+      "category": "Modeling",
+      "summary": "Select the solid body owning the planar face used as the base offset datum plane."
+    },
+    "pm-datum-plane-edge-param": {
+      "title": "Edge Curve Parameter",
+      "category": "Modeling",
+      "summary": "Set normalized position along the picked edge (0.0 start to 1.0 end) where the normal plane sits."
+    },
+    "pm-datum-plane-edge-target": {
+      "title": "Edge Reference Body",
+      "category": "Modeling",
+      "summary": "Select the solid body owning the edge used for a Normal-to-Edge datum plane."
+    },
+    "pm-datum-plane-flip": {
+      "title": "Flip Plane Normal",
+      "category": "Modeling",
+      "summary": "Invert the positive normal direction of the constructed datum plane."
+    },
+    "pm-datum-plane-mode": {
+      "title": "Datum Plane Mode",
+      "category": "Modeling",
+      "summary": "Construct a plane by offset, three 3D points, mid-plane between two planes, or normal to a curve."
+    },
+    "pm-datum-plane-offset": {
+      "title": "Plane Offset Distance",
+      "category": "Modeling",
+      "summary": "Set the perpendicular signed offset distance from the base reference plane."
+    },
+    "pm-datum-plane-p1x": {
+      "title": "Datum Plane Point 1 X",
+      "category": "Modeling",
+      "summary": "Set the X coordinate of Point 1 defining a 3-point datum plane."
+    },
+    "pm-datum-plane-p1y": {
+      "title": "Datum Plane Point 1 Y",
+      "category": "Modeling",
+      "summary": "Set the Y coordinate of Point 1 defining a 3-point datum plane."
+    },
+    "pm-datum-plane-p1z": {
+      "title": "Datum Plane Point 1 Z",
+      "category": "Modeling",
+      "summary": "Set the Z coordinate of Point 1 defining a 3-point datum plane."
+    },
+    "pm-datum-plane-p2x": {
+      "title": "Datum Plane Point 2 X",
+      "category": "Modeling",
+      "summary": "Set the X coordinate of Point 2 defining a 3-point datum plane."
+    },
+    "pm-datum-plane-p2y": {
+      "title": "Datum Plane Point 2 Y",
+      "category": "Modeling",
+      "summary": "Set the Y coordinate of Point 2 defining a 3-point datum plane."
+    },
+    "pm-datum-plane-p2z": {
+      "title": "Datum Plane Point 2 Z",
+      "category": "Modeling",
+      "summary": "Set the Z coordinate of Point 2 defining a 3-point datum plane."
+    },
+    "pm-datum-plane-p3x": {
+      "title": "Datum Plane Point 3 X",
+      "category": "Modeling",
+      "summary": "Set the X coordinate of Point 3 defining a 3-point datum plane."
+    },
+    "pm-datum-plane-p3y": {
+      "title": "Datum Plane Point 3 Y",
+      "category": "Modeling",
+      "summary": "Set the Y coordinate of Point 3 defining a 3-point datum plane."
+    },
+    "pm-datum-plane-p3z": {
+      "title": "Datum Plane Point 3 Z",
+      "category": "Modeling",
+      "summary": "Set the Z coordinate of Point 3 defining a 3-point datum plane."
+    },
+    "pm-datum-plane-plane-a": {
+      "title": "Mid-Plane Reference A",
+      "category": "Modeling",
+      "summary": "Choose the first plane or planar face for mid-plane construction."
+    },
+    "pm-datum-plane-plane-a-face-chip": {
+      "title": "Clear Mid-Plane A Face",
+      "category": "Modeling",
+      "summary": "Remove the currently picked planar face from the first mid-plane reference slot."
+    },
+    "pm-datum-plane-plane-a-face-pick": {
+      "title": "Pick Mid-Plane A Face",
+      "category": "Modeling",
+      "summary": "Activate 3D viewport face picking to choose a planar face for the first mid-plane reference."
+    },
+    "pm-datum-plane-plane-a-face-target": {
+      "title": "Mid-Plane A Face Body",
+      "category": "Modeling",
+      "summary": "Select the solid body owning the planar face used as the first mid-plane reference."
+    },
+    "pm-datum-plane-plane-b": {
+      "title": "Mid-Plane Reference B",
+      "category": "Modeling",
+      "summary": "Choose the second plane or planar face for mid-plane construction."
+    },
+    "pm-datum-plane-plane-b-face-chip": {
+      "title": "Clear Mid-Plane B Face",
+      "category": "Modeling",
+      "summary": "Remove the currently picked planar face from the second mid-plane reference slot."
+    },
+    "pm-datum-plane-plane-b-face-pick": {
+      "title": "Pick Mid-Plane B Face",
+      "category": "Modeling",
+      "summary": "Activate 3D viewport face picking to choose a planar face for the second mid-plane reference."
+    },
+    "pm-datum-plane-plane-b-face-target": {
+      "title": "Mid-Plane B Face Body",
+      "category": "Modeling",
+      "summary": "Select the solid body owning the planar face used as the second mid-plane reference."
+    },
+    "pm-draft-angle": {
+      "title": "Draft Angle",
+      "category": "Modeling",
+      "summary": "Set the taper angle in degrees away from the pull direction (typically 1°–3° for cast metal or molded parts)."
+    },
+    "pm-draft-neutral-plane": {
+      "title": "Neutral Plane Source",
+      "category": "Modeling",
+      "summary": "Choose the stationary reference plane where drafted faces retain their exact nominal profile."
+    },
+    "pm-draft-neutral-z": {
+      "title": "Neutral Plane Offset",
+      "category": "Modeling",
+      "summary": "Set the elevation offset along the pull direction where zero draft shift occurs."
+    },
+    "pm-draft-pull": {
+      "title": "Draft Pull Direction",
+      "category": "Modeling",
+      "summary": "Select the mold parting pull axis (±X, ±Y, ±Z, or custom vector) along which the part ejects."
+    },
+    "pm-draft-pull-x": {
+      "title": "Custom Draft Pull Vector X",
+      "category": "Modeling",
+      "summary": "Set the custom mold pull direction vector component for drafted faces."
+    },
+    "pm-draft-pull-y": {
+      "title": "Custom Draft Pull Vector Y",
+      "category": "Modeling",
+      "summary": "Set the custom mold pull direction vector component for drafted faces."
+    },
+    "pm-draft-pull-z": {
+      "title": "Custom Draft Pull Vector Z",
+      "category": "Modeling",
+      "summary": "Set the custom mold pull direction vector component for drafted faces."
+    },
+    "pm-draft-target": {
+      "title": "Draft Target Body",
+      "category": "Modeling",
+      "summary": "Select the solid body whose faces will be tapered for casting or mold draft."
+    },
+    "pm-extrude-depth": {
+      "title": "Extrude Depth",
+      "category": "Modeling",
+      "summary": "Set the linear extrusion distance from the sketch plane in the active display unit."
+    },
+    "pm-extrude-direction": {
+      "title": "Extrude Direction",
+      "category": "Modeling",
+      "summary": "Extrude forward (+normal), reverse (-normal), or symmetrically across both sides of the sketch plane."
+    },
+    "pm-extrude-extent": {
+      "title": "Extrude Extent Mode",
+      "category": "Modeling",
+      "summary": "Terminate the extrusion by exact blind distance, through all bodies, up to a picked face, or offset from face."
+    },
+    "pm-extrude-face-body": {
+      "title": "Extent Face Body",
+      "category": "Modeling",
+      "summary": "Choose the solid body containing the termination face for Up-to-Face or Offset-from-Face extrusion."
+    },
+    "pm-extrude-face-offset": {
+      "title": "Face Offset Distance",
+      "category": "Modeling",
+      "summary": "Set the clearance or overshoot distance in mm relative to the picked termination face."
+    },
+    "pm-extrude-operation": {
+      "title": "Extrude Operation",
+      "category": "Modeling",
+      "summary": "Create a new body, join onto a target solid, cut material away, or compute the intersection."
+    },
+    "pm-extrude-sketch-select": {
+      "title": "Extrude Source Sketch",
+      "category": "Modeling",
+      "summary": "Choose the closed 2D sketch containing the profile region to extrude."
+    },
+    "pm-extrude-taper-deg": {
+      "title": "Extrude Taper Angle",
+      "category": "Modeling",
+      "summary": "Apply a uniform draft taper angle in degrees along the extrusion walls for mold or casting release."
+    },
+    "pm-extrude-target-select": {
+      "title": "Boolean Target Body",
+      "category": "Modeling",
+      "summary": "Select the existing solid body that Join, Cut, or Intersect operations modify."
+    },
+    "pm-extrude-thin-enabled": {
+      "title": "Thin-Wall Extrude",
+      "category": "Modeling",
+      "summary": "Extrude the sketch boundary as a constant-thickness wall instead of a solid filled prism."
+    },
+    "pm-extrude-thin-join": {
+      "title": "Thin-Wall Corner Join",
+      "category": "Modeling",
+      "summary": "Choose arc or miter corner treatment where offset wall segments meet."
+    },
+    "pm-extrude-thin-side": {
+      "title": "Thin-Wall Side",
+      "category": "Modeling",
+      "summary": "Offset the thin wall outward, inward, or centered symmetrically on the sketch contour."
+    },
+    "pm-extrude-thin-thickness": {
+      "title": "Thin-Wall Thickness",
+      "category": "Modeling",
+      "summary": "Set the wall thickness in mm for thin-feature extrusions."
+    },
+    "pm-fillet-clear-edges-btn": {
+      "title": "Clear Fillet Edges",
+      "category": "Modeling",
+      "summary": "Remove all currently picked edges from the fillet selection list."
+    },
+    "pm-fillet-radius": {
+      "title": "Fillet Radius",
+      "category": "Modeling",
+      "summary": "Set the constant circular blend radius along all selected solid edges."
+    },
+    "pm-fillet-radius-end": {
+      "title": "Variable End Radius",
+      "category": "Modeling",
+      "summary": "Set the fillet radius at the end vertex of the selected edge chain."
+    },
+    "pm-fillet-radius-mode": {
+      "title": "Fillet Radius Mode",
+      "category": "Modeling",
+      "summary": "Choose a constant fillet radius or a variable radius transitioning from start to end."
+    },
+    "pm-fillet-radius-start": {
+      "title": "Variable Start Radius",
+      "category": "Modeling",
+      "summary": "Set the fillet radius at the start vertex of the selected edge chain."
+    },
+    "pm-fillet-target-select": {
+      "title": "Fillet Target Body",
+      "category": "Modeling",
+      "summary": "Select the solid body whose edges you want to pick and round."
+    },
+    "pm-hole-axis-preset": {
+      "title": "Hole Axis Direction",
+      "category": "Modeling",
+      "summary": "Align the hole axis along a principal world axis (±X, ±Y, ±Z) or a custom direction vector."
+    },
+    "pm-hole-axis-x": {
+      "title": "Custom Hole Axis Vector X",
+      "category": "Modeling",
+      "summary": "Set the custom drilling direction vector component for an angled hole."
+    },
+    "pm-hole-axis-y": {
+      "title": "Custom Hole Axis Vector Y",
+      "category": "Modeling",
+      "summary": "Set the custom drilling direction vector component for an angled hole."
+    },
+    "pm-hole-axis-z": {
+      "title": "Custom Hole Axis Vector Z",
+      "category": "Modeling",
+      "summary": "Set the custom drilling direction vector component for an angled hole."
+    },
+    "pm-hole-cbore-depth": {
+      "title": "Counterbore Depth",
+      "category": "Modeling",
+      "summary": "Set the recessed shelf depth of the counterbore pocket."
+    },
+    "pm-hole-cbore-dia": {
+      "title": "Counterbore Diameter",
+      "category": "Modeling",
+      "summary": "Set the wider top pocket diameter for socket-head cap screws."
+    },
+    "pm-hole-csink-angle": {
+      "title": "Countersink Angle",
+      "category": "Modeling",
+      "summary": "Set the included cone angle in degrees (typically 82° imperial or 90° ISO metric)."
+    },
+    "pm-hole-csink-dia": {
+      "title": "Countersink Diameter",
+      "category": "Modeling",
+      "summary": "Set the outer rim diameter of the conical countersink chamfer."
+    },
+    "pm-hole-depth": {
+      "title": "Blind Hole Depth",
+      "category": "Modeling",
+      "summary": "Set the blind drilling depth from the entry origin along the hole axis."
+    },
+    "pm-hole-diameter": {
+      "title": "Hole Diameter",
+      "category": "Modeling",
+      "summary": "Set the main cylindrical bore diameter in the active display unit."
+    },
+    "pm-hole-kind": {
+      "title": "Hole Style",
+      "category": "Modeling",
+      "summary": "Choose Simple drilled bore, Counterbore (socket cap), Countersink (flathead), or Tapped hole."
+    },
+    "pm-hole-origin-x": {
+      "title": "Hole Entry Origin X",
+      "category": "Modeling",
+      "summary": "Set the 3D entry point coordinate on the solid where the hole begins."
+    },
+    "pm-hole-origin-y": {
+      "title": "Hole Entry Origin Y",
+      "category": "Modeling",
+      "summary": "Set the 3D entry point coordinate on the solid where the hole begins."
+    },
+    "pm-hole-origin-z": {
+      "title": "Hole Entry Origin Z",
+      "category": "Modeling",
+      "summary": "Set the 3D entry point coordinate on the solid where the hole begins."
+    },
+    "pm-hole-target": {
+      "title": "Hole Target Body",
+      "category": "Modeling",
+      "summary": "Select the solid body into which the hole feature will be cut."
+    },
+    "pm-hole-thread-enabled": {
+      "title": "Enable Thread Metadata",
+      "category": "Modeling",
+      "summary": "Attach ISO metric thread specification (M3–M12) for callouts, DRO sheets, and modeled geometry."
+    },
+    "pm-hole-thread-mode": {
+      "title": "Thread Representation",
+      "category": "Modeling",
+      "summary": "Store lightweight cosmetic thread metadata for CAM/DRO or generate true 3D helical thread geometry."
+    },
+    "pm-hole-thread-size": {
+      "title": "ISO Thread Designation",
+      "category": "Modeling",
+      "summary": "Select a standard ISO metric thread size (M3 through M12) with matching tap drill diameter."
+    },
+    "pm-hole-through": {
+      "title": "Through-All Hole",
+      "category": "Modeling",
+      "summary": "Extend the hole cleanly all the way through the entire target solid."
+    },
+    "pm-input-depth": {
+      "title": "Box Depth (Y)",
+      "category": "Modeling",
+      "summary": "Set the box dimension along the canonical Y axis in the active display unit."
+    },
+    "pm-input-height": {
+      "title": "Primitive Height (Z)",
+      "category": "Modeling",
+      "summary": "Set the solid height along the canonical Z-up axis in the active display unit."
+    },
+    "pm-input-name": {
+      "title": "Feature Name",
+      "category": "Modeling",
+      "summary": "Assign a clear descriptive name for this feature in the FeatureManager tree and timeline."
+    },
+    "pm-input-origin-x": {
+      "title": "Origin X",
+      "category": "Modeling",
+      "summary": "Set the X-axis placement origin coordinate of the primitive solid."
+    },
+    "pm-input-origin-y": {
+      "title": "Origin Y",
+      "category": "Modeling",
+      "summary": "Set the Y-axis placement origin coordinate of the primitive solid."
+    },
+    "pm-input-origin-z": {
+      "title": "Origin Z",
+      "category": "Modeling",
+      "summary": "Set the Z-axis placement origin coordinate of the primitive solid."
+    },
+    "pm-input-radius": {
+      "title": "Primitive Radius",
+      "category": "Modeling",
+      "summary": "Set the cylinder or sphere radius in the active display unit."
+    },
+    "pm-input-width": {
+      "title": "Box Width (X)",
+      "category": "Modeling",
+      "summary": "Set the box dimension along the canonical X axis in the active display unit."
+    },
+    "pm-loft-add-section": {
+      "title": "Add Loft Section",
+      "category": "Modeling",
+      "summary": "Append another planar sketch profile station to the loft cross-section sequence."
+    },
+    "pm-loft-operation": {
+      "title": "Loft Operation",
+      "category": "Modeling",
+      "summary": "Create a new lofted solid or combine with an existing target body via join, cut, or intersect."
+    },
+    "pm-loft-ruled": {
+      "title": "Ruled Straight Loft",
+      "category": "Modeling",
+      "summary": "Connect corresponding sections with straight developable ruled segments instead of smooth splines."
+    },
+    "pm-loft-solid": {
+      "title": "Capped Solid Loft",
+      "category": "Modeling",
+      "summary": "Cap the start and end profiles to form a watertight closed solid body."
+    },
+    "pm-loft-target": {
+      "title": "Loft Target Body",
+      "category": "Modeling",
+      "summary": "Select the existing solid modified when Loft operation is Join, Cut, or Intersect."
+    },
+    "pm-lpattern-count1": {
+      "title": "Direction 1 Count",
+      "category": "Modeling",
+      "summary": "Set the number of patterned instances along Direction 1."
+    },
+    "pm-lpattern-count2": {
+      "title": "Direction 2 Count",
+      "category": "Modeling",
+      "summary": "Set the number of patterned instances along Direction 2."
+    },
+    "pm-lpattern-dir1": {
+      "title": "Direction 1 Axis",
+      "category": "Modeling",
+      "summary": "Choose an origin axis, datum axis, or custom vector for the primary pattern direction."
+    },
+    "pm-lpattern-dir1-x": {
+      "title": "Pattern Direction 1 Vector X",
+      "category": "Modeling",
+      "summary": "Set a custom X/Y/Z direction component for Linear Pattern Direction 1."
+    },
+    "pm-lpattern-dir1-y": {
+      "title": "Pattern Direction 1 Vector Y",
+      "category": "Modeling",
+      "summary": "Set a custom X/Y/Z direction component for Linear Pattern Direction 1."
+    },
+    "pm-lpattern-dir1-z": {
+      "title": "Pattern Direction 1 Vector Z",
+      "category": "Modeling",
+      "summary": "Set a custom X/Y/Z direction component for Linear Pattern Direction 1."
+    },
+    "pm-lpattern-dir2": {
+      "title": "Direction 2 Axis",
+      "category": "Modeling",
+      "summary": "Choose an origin axis, datum axis, or custom vector for the secondary pattern direction."
+    },
+    "pm-lpattern-dir2-x": {
+      "title": "Pattern Direction 2 Vector X",
+      "category": "Modeling",
+      "summary": "Set a custom X/Y/Z direction component for Linear Pattern Direction 2."
+    },
+    "pm-lpattern-dir2-y": {
+      "title": "Pattern Direction 2 Vector Y",
+      "category": "Modeling",
+      "summary": "Set a custom X/Y/Z direction component for Linear Pattern Direction 2."
+    },
+    "pm-lpattern-dir2-z": {
+      "title": "Pattern Direction 2 Vector Z",
+      "category": "Modeling",
+      "summary": "Set a custom X/Y/Z direction component for Linear Pattern Direction 2."
+    },
+    "pm-lpattern-enable-dir2": {
+      "title": "Enable Second Direction",
+      "category": "Modeling",
+      "summary": "Turn on a 2D grid pattern by adding a second linear replication direction."
+    },
+    "pm-lpattern-include-seed": {
+      "title": "Include Seed Instance",
+      "category": "Modeling",
+      "summary": "Keep the original seed body as instance #1 in the generated pattern."
+    },
+    "pm-lpattern-mode": {
+      "title": "Linear Pattern Output",
+      "category": "Modeling",
+      "summary": "Output patterned copies as separate bodies or merge them into one unified solid."
+    },
+    "pm-lpattern-spacing1": {
+      "title": "Direction 1 Spacing",
+      "category": "Modeling",
+      "summary": "Set the center-to-center pitch between instances along Direction 1."
+    },
+    "pm-lpattern-spacing2": {
+      "title": "Direction 2 Spacing",
+      "category": "Modeling",
+      "summary": "Set the center-to-center pitch between instances along Direction 2."
+    },
+    "pm-lpattern-target": {
+      "title": "Linear Pattern Body",
+      "category": "Modeling",
+      "summary": "Select the seed solid body to replicate in a linear grid."
+    },
+    "pm-mirror-keep-original": {
+      "title": "Keep Original Body",
+      "category": "Modeling",
+      "summary": "Retain the source solid alongside its mirrored twin when creating a new body."
+    },
+    "pm-mirror-operation": {
+      "title": "Mirror Operation",
+      "category": "Modeling",
+      "summary": "Emit the mirrored result as a new separate solid or union it with the original body."
+    },
+    "pm-mirror-plane": {
+      "title": "Mirror Symmetry Plane",
+      "category": "Modeling",
+      "summary": "Choose an origin plane, datum plane, or picked planar face as the reflection mirror."
+    },
+    "pm-mirror-plane-face-chip": {
+      "title": "Clear Mirror Symmetry Face",
+      "category": "Modeling",
+      "summary": "Remove the currently picked planar face from the reflection mirror plane slot."
+    },
+    "pm-mirror-plane-face-pick": {
+      "title": "Pick Mirror Symmetry Face",
+      "category": "Modeling",
+      "summary": "Activate 3D viewport face picking to choose a planar face for the reflection mirror plane."
+    },
+    "pm-mirror-plane-face-target": {
+      "title": "Mirror Symmetry Face Body",
+      "category": "Modeling",
+      "summary": "Select the solid body owning the planar face used as the reflection mirror plane."
+    },
+    "pm-mirror-target": {
+      "title": "Mirror Target Body",
+      "category": "Modeling",
+      "summary": "Select the solid body to mirror across the chosen symmetry plane."
+    },
+    "pm-movecopy-copy": {
+      "title": "Create Independent Copy",
+      "category": "Modeling",
+      "summary": "Leave the original solid untouched and emit a transformed duplicate body."
+    },
+    "pm-movecopy-dx": {
+      "title": "Body Translation Offset X",
+      "category": "Modeling",
+      "summary": "Set the linear translation distance along this canonical axis."
+    },
+    "pm-movecopy-dy": {
+      "title": "Body Translation Offset Y",
+      "category": "Modeling",
+      "summary": "Set the linear translation distance along this canonical axis."
+    },
+    "pm-movecopy-dz": {
+      "title": "Body Translation Offset Z",
+      "category": "Modeling",
+      "summary": "Set the linear translation distance along this canonical axis."
+    },
+    "pm-movecopy-rx": {
+      "title": "Body Rotation Angle X",
+      "category": "Modeling",
+      "summary": "Set the Euler rotation angle in degrees around this canonical axis."
+    },
+    "pm-movecopy-ry": {
+      "title": "Body Rotation Angle Y",
+      "category": "Modeling",
+      "summary": "Set the Euler rotation angle in degrees around this canonical axis."
+    },
+    "pm-movecopy-rz": {
+      "title": "Body Rotation Angle Z",
+      "category": "Modeling",
+      "summary": "Set the Euler rotation angle in degrees around this canonical axis."
+    },
+    "pm-movecopy-target": {
+      "title": "Move / Copy Target",
+      "category": "Modeling",
+      "summary": "Select the solid body to translate, rotate, or duplicate."
+    },
+    "pm-ok-btn": {
+      "title": "Confirm Feature",
+      "category": "Modeling",
+      "summary": "Commit the configured feature parameters to the B-Rep kernel and append to undo history.",
+      "shortcut": "Enter"
+    },
+    "pm-revolve-angle": {
+      "title": "Revolve Angle",
+      "category": "Modeling",
+      "summary": "Set the sweep angle in degrees (up to 360° for a full turned solid)."
+    },
+    "pm-revolve-axis-select": {
+      "title": "Revolve Axis",
+      "category": "Modeling",
+      "summary": "Choose a sketch centerline, origin axis, or datum axis around which the profile revolves."
+    },
+    "pm-revolve-direction": {
+      "title": "Revolve Direction",
+      "category": "Modeling",
+      "summary": "Sweep clockwise, counter-clockwise, or symmetrically around the sketch plane."
+    },
+    "pm-revolve-operation": {
+      "title": "Revolve Operation",
+      "category": "Modeling",
+      "summary": "Create a new revolved solid or join, cut, or intersect an existing target body."
+    },
+    "pm-revolve-sketch-select": {
+      "title": "Revolve Source Sketch",
+      "category": "Modeling",
+      "summary": "Select the 2D sketch containing the closed cross-section profile to revolve."
+    },
+    "pm-revolve-target-select": {
+      "title": "Revolve Target Body",
+      "category": "Modeling",
+      "summary": "Select the existing body modified when Revolve is set to Join, Cut, or Intersect."
+    },
+    "pm-rib-depth": {
+      "title": "Rib Depth",
+      "category": "Modeling",
+      "summary": "Set the rib extrusion depth or extension distance toward the target body."
+    },
+    "pm-rib-direction": {
+      "title": "Rib Extension Direction",
+      "category": "Modeling",
+      "summary": "Project the rib material parallel or normal to the sketch plane toward the target body."
+    },
+    "pm-rib-flip": {
+      "title": "Flip Rib Material Side",
+      "category": "Modeling",
+      "summary": "Reverse the direction in which the rib extends to meet the target solid."
+    },
+    "pm-rib-side": {
+      "title": "Rib Thickness Side",
+      "category": "Modeling",
+      "summary": "Thicken the rib symmetrically on both sides of the sketch or to one side only."
+    },
+    "pm-rib-sketch": {
+      "title": "Rib Profile Sketch",
+      "category": "Modeling",
+      "summary": "Select the open 2D sketch line or arc defining the top contour of the rib."
+    },
+    "pm-rib-target": {
+      "title": "Rib Target Body",
+      "category": "Modeling",
+      "summary": "Select the solid body reinforced by the structural rib web."
+    },
+    "pm-rib-thickness": {
+      "title": "Rib Thickness",
+      "category": "Modeling",
+      "summary": "Set the extruded wall thickness of the reinforcing rib web."
+    },
+    "pm-scale-anchor": {
+      "title": "Scale Anchor Point",
+      "category": "Modeling",
+      "summary": "Scale about the solid centroid, world origin, or a custom 3D coordinate."
+    },
+    "pm-scale-ax": {
+      "title": "Scale Anchor Coordinate X",
+      "category": "Modeling",
+      "summary": "Set the custom 3D stationary anchor point around which the solid body scales."
+    },
+    "pm-scale-ay": {
+      "title": "Scale Anchor Coordinate Y",
+      "category": "Modeling",
+      "summary": "Set the custom 3D stationary anchor point around which the solid body scales."
+    },
+    "pm-scale-az": {
+      "title": "Scale Anchor Coordinate Z",
+      "category": "Modeling",
+      "summary": "Set the custom 3D stationary anchor point around which the solid body scales."
+    },
+    "pm-scale-factor": {
+      "title": "Uniform Scale Factor",
+      "category": "Modeling",
+      "summary": "Set the dimensionless multiplier (> 1.0 scales up for shrinkage; < 1.0 scales down for expansion)."
+    },
+    "pm-scale-target": {
+      "title": "Scale Target Body",
+      "category": "Modeling",
+      "summary": "Select the solid body to scale uniformly about the chosen anchor."
+    },
+    "pm-shell-clear-faces-btn": {
+      "title": "Clear Open Faces",
+      "category": "Modeling",
+      "summary": "Clear all faces marked for removal so you can re-pick shell openings."
+    },
+    "pm-shell-direction": {
+      "title": "Shell Direction",
+      "category": "Modeling",
+      "summary": "Offset shell walls inward from existing outer faces or outward to preserve internal volume."
+    },
+    "pm-shell-join-type": {
+      "title": "Shell Corner Join",
+      "category": "Modeling",
+      "summary": "Select arc or sharp intersection corner treatment at outer shell wall junctions."
+    },
+    "pm-shell-target-select": {
+      "title": "Shell Target Body",
+      "category": "Modeling",
+      "summary": "Select the solid body to hollow out into a constant-wall shell."
+    },
+    "pm-shell-thickness": {
+      "title": "Shell Wall Thickness",
+      "category": "Modeling",
+      "summary": "Set the uniform wall thickness retained after hollowing the solid body."
+    },
+    "pm-split-keep": {
+      "title": "Bodies to Keep",
+      "category": "Modeling",
+      "summary": "Retain both halves, only the positive-normal half, or only the negative-normal half."
+    },
+    "pm-split-nx": {
+      "title": "Split Plane Normal X",
+      "category": "Modeling",
+      "summary": "Set the perpendicular normal vector component orienting the splitting plane."
+    },
+    "pm-split-ny": {
+      "title": "Split Plane Normal Y",
+      "category": "Modeling",
+      "summary": "Set the perpendicular normal vector component orienting the splitting plane."
+    },
+    "pm-split-nz": {
+      "title": "Split Plane Normal Z",
+      "category": "Modeling",
+      "summary": "Set the perpendicular normal vector component orienting the splitting plane."
+    },
+    "pm-split-ox": {
+      "title": "Split Plane Origin X",
+      "category": "Modeling",
+      "summary": "Set a 3D point coordinate lying on the custom body-splitting plane."
+    },
+    "pm-split-oy": {
+      "title": "Split Plane Origin Y",
+      "category": "Modeling",
+      "summary": "Set a 3D point coordinate lying on the custom body-splitting plane."
+    },
+    "pm-split-oz": {
+      "title": "Split Plane Origin Z",
+      "category": "Modeling",
+      "summary": "Set a 3D point coordinate lying on the custom body-splitting plane."
+    },
+    "pm-split-plane": {
+      "title": "Splitting Plane",
+      "category": "Modeling",
+      "summary": "Choose an origin plane, datum plane, or custom point-and-normal cutting plane."
+    },
+    "pm-split-target": {
+      "title": "Split Target Body",
+      "category": "Modeling",
+      "summary": "Select the solid body to section into separate halves."
+    },
+    "pm-sweep-aux-sketch": {
+      "title": "Auxiliary Guide Sketch",
+      "category": "Modeling",
+      "summary": "Select a second guide curve sketch to control profile orientation and cross-section scaling."
+    },
+    "pm-sweep-curvilinear": {
+      "title": "Curvilinear Parameterization",
+      "category": "Modeling",
+      "summary": "Match spine and guide stations by arc length instead of raw curve parameter for even twist."
+    },
+    "pm-sweep-guide-contact": {
+      "title": "Guide Contact Mode",
+      "category": "Modeling",
+      "summary": "Lock the swept frame to track the guide curve tangent or preserve contact along the guide."
+    },
+    "pm-sweep-law": {
+      "title": "Profile Scale Law",
+      "category": "Modeling",
+      "summary": "Keep cross-section scale constant or vary it smoothly along the sweep from start to end."
+    },
+    "pm-sweep-law-end": {
+      "title": "Scale Law End Factor",
+      "category": "Modeling",
+      "summary": "Set the cross-section scale multiplier at the end of the sweep spine."
+    },
+    "pm-sweep-law-start": {
+      "title": "Scale Law Start Factor",
+      "category": "Modeling",
+      "summary": "Set the cross-section scale multiplier at the start of the sweep spine."
+    },
+    "pm-sweep-mode": {
+      "title": "Sweep Orientation Mode",
+      "category": "Modeling",
+      "summary": "Control frame rotation along the spine: Frenet, corrected Frenet, fixed binormal, or auxiliary guide."
+    },
+    "pm-sweep-operation": {
+      "title": "Sweep Operation",
+      "category": "Modeling",
+      "summary": "Create a new swept body or join, cut, or intersect an existing solid."
+    },
+    "pm-sweep-profile-id": {
+      "title": "Sweep Profile Region",
+      "category": "Modeling",
+      "summary": "Choose which closed loop inside the profile sketch is swept along the path."
+    },
+    "pm-sweep-profile-sketch": {
+      "title": "Sweep Profile Sketch",
+      "category": "Modeling",
+      "summary": "Select the 2D sketch containing the cross-section profile to sweep."
+    },
+    "pm-sweep-spine-kind": {
+      "title": "Sweep Path Source",
+      "category": "Modeling",
+      "summary": "Follow either an open/closed 2D sketch curve or picked 3D solid edges as the sweep spine."
+    },
+    "pm-sweep-spine-sketch": {
+      "title": "Sweep Path Sketch",
+      "category": "Modeling",
+      "summary": "Select the sketch containing the path curve for the sweep."
+    },
+    "pm-sweep-spine-target": {
+      "title": "Spine Edge Body",
+      "category": "Modeling",
+      "summary": "Select the solid body whose edges you want to pick as a 3D sweep path."
+    },
+    "pm-sweep-target": {
+      "title": "Sweep Target Body",
+      "category": "Modeling",
+      "summary": "Select the existing solid body modified by Sweep Join, Cut, or Intersect."
+    },
+    "pm-sweep-transition": {
+      "title": "Corner Transition Mode",
+      "category": "Modeling",
+      "summary": "Choose transformed, right-angle, or rounded corner transitions at sharp spine vertices."
+    },
+    "pm-sweep-twist-deg": {
+      "title": "Sweep Twist Angle",
+      "category": "Modeling",
+      "summary": "Apply progressive helical rotation in degrees to the profile from start to end of the spine."
+    },
+    "pm-sweep-up-x": {
+      "title": "Sweep Fixed Up Vector X",
+      "category": "Modeling",
+      "summary": "Set the fixed binormal/up reference vector component controlling sweep profile roll."
+    },
+    "pm-sweep-up-y": {
+      "title": "Sweep Fixed Up Vector Y",
+      "category": "Modeling",
+      "summary": "Set the fixed binormal/up reference vector component controlling sweep profile roll."
+    },
+    "pm-sweep-up-z": {
+      "title": "Sweep Fixed Up Vector Z",
+      "category": "Modeling",
+      "summary": "Set the fixed binormal/up reference vector component controlling sweep profile roll."
+    },
+    "precision-profile-select": {
+      "title": "Precision Profile",
+      "category": "File & Workspace",
+      "summary": "Set B-Rep and solver tolerances: Horology (1e-4 / 1e-6 mm), Machining (1e-3 / 1e-5 mm), or Leather (0.05 / 1e-4 mm).",
+      "tip": "All canonical kernel geometry stays in IEEE-754 double-precision mm regardless of profile."
+    },
+    "quick-export-step-btn": {
+      "title": "Quick Export STEP",
+      "category": "Export & Shop Output",
+      "summary": "Export the active solid model immediately as an ISO-10303-21 STEP file in canonical millimeters.",
+      "tip": "Configure AP214 vs AP242 schema and export scope under the EXPORT ribbon tab."
+    },
+    "quick-redo-btn": {
+      "title": "Redo",
+      "category": "File & Workspace",
+      "summary": "Reapply the most recently undone document, sketch, or feature command.",
+      "shortcut": "Ctrl+Y"
+    },
+    "quick-undo-btn": {
+      "title": "Undo",
+      "category": "File & Workspace",
+      "summary": "Step backward through deterministic document, sketch, feature, or assembly history.",
+      "shortcut": "Ctrl+Z"
+    },
+    "reorder-feature-select": {
+      "title": "Feature to Reorder",
+      "category": "Tree & Timeline",
+      "summary": "Select a feature in the parametric timeline to move earlier or later in rebuild order."
+    },
+    "reorder-move-earlier-btn": {
+      "title": "Move Feature Earlier",
+      "category": "Tree & Timeline",
+      "summary": "Move the selected feature one step earlier in the rebuild timeline when dependencies allow."
+    },
+    "reorder-move-later-btn": {
+      "title": "Move Feature Later",
+      "category": "Tree & Timeline",
+      "summary": "Move the selected feature one step later in the rebuild timeline when dependencies allow."
+    },
+    "reorder-move-to-btn": {
+      "title": "Move to Index",
+      "category": "Tree & Timeline",
+      "summary": "Move the selected feature directly to the specified timeline index with dependency validation."
+    },
+    "reorder-target-index-input": {
+      "title": "Target Timeline Index",
+      "category": "Tree & Timeline",
+      "summary": "Enter the zero-based target position index for direct timeline reordering."
+    },
+    "ribbon-redo-btn": {
+      "title": "Redo Feature",
+      "category": "File & Workspace",
+      "summary": "Redo the next undone parametric modeling command in the feature history.",
+      "shortcut": "Ctrl+Y"
+    },
+    "ribbon-tab-assembly": {
+      "title": "ASSEMBLY Workbench",
+      "category": "Assembly",
+      "summary": "Load multi-body assemblies, inspect instance hierarchy, toggle visibility or suppression, and export BOMs."
+    },
+    "ribbon-tab-cam": {
+      "title": "CAM Workbench",
+      "category": "CAM & Toolpaths",
+      "summary": "Generate 2.5D to 5-axis toolpaths, run volumetric stock and holder collision simulation, and post-process G-code."
+    },
+    "ribbon-tab-export": {
+      "title": "EXPORT Workbench",
+      "category": "Export & Shop Output",
+      "summary": "Configure ISO STEP AP214/AP242 exports and open Tier-1 2D/3D production exports for laser, die, CNC, and 3D print."
+    },
+    "ribbon-tab-horology": {
+      "title": "HOROLOGY Workbench",
+      "category": "Horology",
+      "summary": "Generate NIHS-20-02 watch gears, pinions, jewel press-fits, ISO 286 limits, micro-fasteners, and gear trains."
+    },
+    "ribbon-tab-inspect": {
+      "title": "INSPECT Workbench",
+      "category": "Inspection & Analysis",
+      "summary": "Analyze NURBS surface quality, edit parametric equations and configurations, and manage physical shop calibration."
+    },
+    "ribbon-tab-leather": {
+      "title": "LEATHER Workbench",
+      "category": "Surfacing & Leather",
+      "summary": "Build parametric leather goods, unroll 3D surfaces to 2D patterns, run hide nesting, and audit leather DFM."
+    },
+    "ribbon-tab-machinery": {
+      "title": "MACHINERY Workbench",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Solve 3D assembly mates, detect solid interference, design sheet-metal bends, and generate 2D HLR drawings."
+    },
+    "ribbon-tab-sketch": {
+      "title": "SKETCH Workbench",
+      "category": "Sketching",
+      "summary": "Create and constrain 2D parametric profiles with lines, arcs, circles, splines, dimensions, and solver constraints."
+    },
+    "ribbon-tab-solid": {
+      "title": "SOLID Workbench",
+      "category": "Modeling",
+      "summary": "Create parametric 3D primitives, sketch-based solids, fillets, chamfers, shells, holes, drafts, and patterns."
+    },
+    "ribbon-undo-btn": {
+      "title": "Undo Feature",
+      "category": "File & Workspace",
+      "summary": "Undo the last committed parametric modeling command in the feature history.",
+      "shortcut": "Ctrl+Z"
+    },
+    "sa-clear-btn": {
+      "title": "Clear Analysis Overlay",
+      "category": "Inspection & Analysis",
+      "summary": "Remove the surface analysis heatmap or curvature comb overlay from the viewport."
+    },
+    "sa-comb-scale": {
+      "title": "Curvature Comb Scale",
+      "category": "Inspection & Analysis",
+      "summary": "Adjust the visual height multiplier of 3D curvature comb quills."
+    },
+    "sa-curvature-channel": {
+      "title": "Curvature Metric Channel",
+      "category": "Inspection & Analysis",
+      "summary": "Select Gaussian (K), Mean (H), Max Principal (k1), or Min Principal (k2) curvature readout."
+    },
+    "sa-draft-min-deg": {
+      "title": "Minimum Draft Threshold",
+      "category": "Inspection & Analysis",
+      "summary": "Set the minimum acceptable draft angle in degrees (typically 1.0°–2.0° for cast or molded parts)."
+    },
+    "sa-draft-pull": {
+      "title": "Draft Pull Axis",
+      "category": "Inspection & Analysis",
+      "summary": "Select the mold or casting pull axis (±X, ±Y, ±Z) for draft-angle face classification."
+    },
+    "sa-instanced-preview-btn": {
+      "title": "Preview Instanced Array",
+      "category": "Inspection & Analysis",
+      "summary": "Preview GPU-instanced surface/hardware benchmark geometry for viewport inspection."
+    },
+    "sa-mode-comb": {
+      "title": "3D Curvature Comb Mode",
+      "category": "Inspection & Analysis",
+      "summary": "Plot normal curvature quills along surface isoparms to verify fair transitions."
+    },
+    "sa-mode-curvature": {
+      "title": "Curvature Heatmap Mode",
+      "category": "Inspection & Analysis",
+      "summary": "Color surfaces by Gaussian, Mean, Minimum, or Maximum principal curvature to spot ripples or inflections."
+    },
+    "sa-mode-deviation": {
+      "title": "Surface Deviation Mode",
+      "category": "Inspection & Analysis",
+      "summary": "Measure point-to-surface normal deviation between two bodies or curves in millimeters."
+    },
+    "sa-mode-draft": {
+      "title": "Draft Angle Analysis Mode",
+      "category": "Inspection & Analysis",
+      "summary": "Color solid faces green (positive draft), yellow (marginal), or red (undercut) relative to pull direction."
+    },
+    "sa-mode-zebra": {
+      "title": "Zebra Stripes Mode",
+      "category": "Inspection & Analysis",
+      "summary": "Project reflection stripes onto surfaces to visually verify G1 tangency and G2 curvature continuity."
+    },
+    "sa-preview-nurbs-btn": {
+      "title": "Preview NURBS Surface",
+      "category": "Inspection & Analysis",
+      "summary": "Render the selected freeform NURBS surface in the 3D viewport."
+    },
+    "sa-run-btn": {
+      "title": "Run Surface Analysis",
+      "category": "Inspection & Analysis",
+      "summary": "Execute the selected inspection mode off-thread and display the heatmap or comb overlay."
+    },
+    "sa-source-select": {
+      "title": "Analysis Surface Source",
+      "category": "Inspection & Analysis",
+      "summary": "Select an active solid body or NURBS benchmark surface to inspect."
+    },
+    "sa-zebra-axis": {
+      "title": "Zebra Projection Axis",
+      "category": "Inspection & Analysis",
+      "summary": "Orient Zebra reflection stripes along the X, Y, or Z axis to inspect different surface directions."
+    },
+    "sa-zebra-stripes": {
+      "title": "Zebra Stripe Count",
+      "category": "Inspection & Analysis",
+      "summary": "Set the number of alternating light/dark reflection bands for Zebra continuity inspection."
+    },
+    "sketch-advanced-close-btn": {
+      "title": "Close Advanced Tools",
+      "category": "Sketching",
+      "summary": "Close the advanced 2D sketching popover without leaving the active sketch."
+    },
+    "sketch-advanced-tools-btn": {
+      "title": "Advanced Sketch Tools",
+      "category": "Sketching",
+      "summary": "Open the popover for ellipses, slots, polygons, trim, extend, sketch fillet, offset, mirror, patterns, and text."
+    },
+    "sketch-cancel-btn": {
+      "title": "Cancel Sketch",
+      "category": "Sketching",
+      "summary": "Discard the active unsaved sketch session and return to 3D modeling mode.",
+      "shortcut": "Esc"
+    },
+    "sketch-circular-pattern-apply-btn": {
+      "title": "Apply 2D Circular Pattern",
+      "category": "Sketching",
+      "summary": "Replicate selected sketch entities radially around (cX, cY) with equal angular spacing."
+    },
+    "sketch-circular-pattern-count": {
+      "title": "Circular Pattern Count",
+      "category": "Sketching",
+      "summary": "Set the total number of equally spaced radial copies around the pattern center."
+    },
+    "sketch-circular-pattern-cx": {
+      "title": "Circular Pattern Center X",
+      "category": "Sketching",
+      "summary": "Set the X coordinate in mm of the 2D circular pattern rotation center."
+    },
+    "sketch-circular-pattern-cy": {
+      "title": "Circular Pattern Center Y",
+      "category": "Sketching",
+      "summary": "Set the Y coordinate in mm of the 2D circular pattern rotation center."
+    },
+    "sketch-constraint-coincident": {
+      "title": "Coincident Constraint",
+      "category": "Sketching",
+      "summary": "Lock two sketch points together or pin a point directly onto a line, arc, or circle."
+    },
+    "sketch-constraint-collinear": {
+      "title": "Collinear Constraint",
+      "category": "Sketching",
+      "summary": "Align two line segments so they lie along the exact same infinite line."
+    },
+    "sketch-constraint-concentric": {
+      "title": "Concentric Constraint",
+      "category": "Sketching",
+      "summary": "Align the center points of two selected circles or circular arcs."
+    },
+    "sketch-constraint-equal": {
+      "title": "Equal Constraint",
+      "category": "Sketching",
+      "summary": "Force two lines to share equal length or two arcs/circles to share equal radius."
+    },
+    "sketch-constraint-fix": {
+      "title": "Fix Constraint",
+      "category": "Sketching",
+      "summary": "Anchor a sketch point or entity permanently in place so the solver cannot move it."
+    },
+    "sketch-constraint-g2": {
+      "title": "G2 Curvature Continuity",
+      "category": "Sketching",
+      "summary": "Match both tangent direction and curvature radius across a spline-to-curve junction for Class-A surfacing."
+    },
+    "sketch-constraint-horizontal": {
+      "title": "Horizontal Constraint",
+      "category": "Sketching",
+      "summary": "Align a line segment or pair of sketch points parallel to the local sketch X axis."
+    },
+    "sketch-constraint-midpoint": {
+      "title": "Midpoint Constraint",
+      "category": "Sketching",
+      "summary": "Pin a selected point exactly to the geometric midpoint of a line segment."
+    },
+    "sketch-constraint-parallel": {
+      "title": "Parallel Constraint",
+      "category": "Sketching",
+      "summary": "Keep two selected sketch lines parallel across parameter and drag updates."
+    },
+    "sketch-constraint-perpendicular": {
+      "title": "Perpendicular Constraint",
+      "category": "Sketching",
+      "summary": "Lock two selected sketch lines at an exact 90° right angle."
+    },
+    "sketch-constraint-symmetric": {
+      "title": "Symmetric Constraint",
+      "category": "Sketching",
+      "summary": "Mirror two points or entities symmetrically across a selected centerline."
+    },
+    "sketch-constraint-tangent": {
+      "title": "Tangent Constraint",
+      "category": "Sketching",
+      "summary": "Enforce smooth G1 tangency between a line, arc, circle, or spline at their shared connection."
+    },
+    "sketch-constraint-vertical": {
+      "title": "Vertical Constraint",
+      "category": "Sketching",
+      "summary": "Align a line segment or pair of sketch points parallel to the local sketch Y axis."
+    },
+    "sketch-dim-driving-toggle": {
+      "title": "Driving / Reference Toggle",
+      "category": "Sketching",
+      "summary": "Switch between a Driving dimension that constrains geometry and a Reference (driven) readout dimension."
+    },
+    "sketch-dim-input": {
+      "title": "Dimension Value",
+      "category": "Sketching",
+      "summary": "Enter the exact numeric value for the active sketch dimension in the current display unit and press Enter."
+    },
+    "sketch-dim-popover": {
+      "title": "Apply Sketch Dimension",
+      "category": "Sketching",
+      "summary": "Confirm and apply the typed dimension value to the 2D constraint solver.",
+      "shortcut": "Enter"
+    },
+    "sketch-fillet-apply-btn": {
+      "title": "Apply Fillet to Selection",
+      "category": "Sketching",
+      "summary": "Insert a tangent corner fillet using the specified radius between two currently selected lines."
+    },
+    "sketch-fillet-radius": {
+      "title": "Sketch Fillet Radius",
+      "category": "Sketching",
+      "summary": "Set the corner arc radius in mm for 2D sketch fillets."
+    },
+    "sketch-finish-btn": {
+      "title": "Finish Sketch",
+      "category": "Sketching",
+      "summary": "Commit the solved 2D sketch to the feature tree so it can drive Extrude, Revolve, Loft, or Sweep."
+    },
+    "sketch-linear-pattern-apply-btn": {
+      "title": "Apply 2D Linear Pattern",
+      "category": "Sketching",
+      "summary": "Duplicate selected sketch entities linearly along (dX, dY) using the specified count and spacing."
+    },
+    "sketch-linear-pattern-count": {
+      "title": "Linear Pattern Count",
+      "category": "Sketching",
+      "summary": "Set the total number of sketch copies generated by the 2D linear pattern."
+    },
+    "sketch-linear-pattern-dx": {
+      "title": "Linear Pattern Direction X",
+      "category": "Sketching",
+      "summary": "Set the X component of the 2D linear pattern direction vector."
+    },
+    "sketch-linear-pattern-dy": {
+      "title": "Linear Pattern Direction Y",
+      "category": "Sketching",
+      "summary": "Set the Y component of the 2D linear pattern direction vector."
+    },
+    "sketch-linear-pattern-spacing": {
+      "title": "Linear Pattern Spacing",
+      "category": "Sketching",
+      "summary": "Set the center-to-center distance in mm between adjacent 2D linear pattern copies."
+    },
+    "sketch-mirror-apply-btn": {
+      "title": "Mirror Selected Entities",
+      "category": "Sketching",
+      "summary": "Mirror selected sketch geometry across a selected construction centerline."
+    },
+    "sketch-new-btn": {
+      "title": "New Sketch",
+      "category": "Sketching",
+      "summary": "Pick a planar face, datum plane, or origin plane to begin drawing a constrained 2D sketch."
+    },
+    "sketch-normal-to-btn": {
+      "title": "Normal to Sketch",
+      "category": "Sketching",
+      "summary": "Align the 3D camera perpendicular to the active sketch plane for distortion-free 2D drawing.",
+      "shortcut": "N"
+    },
+    "sketch-offset-apply-btn": {
+      "title": "Offset Selected Curves",
+      "category": "Sketching",
+      "summary": "Create parallel offset copies of selected sketch entities at the specified distance."
+    },
+    "sketch-offset-distance": {
+      "title": "Sketch Offset Distance",
+      "category": "Sketching",
+      "summary": "Set the signed perpendicular offset distance in mm for parallel sketch copies."
+    },
+    "sketch-pick-banner-cancel-btn": {
+      "title": "Cancel Plane Selection",
+      "category": "Sketching",
+      "summary": "Exit sketch plane picking mode and return to normal 3D modeling without creating a sketch.",
+      "shortcut": "Esc"
+    },
+    "sketch-polygon-mode": {
+      "title": "Polygon Radius Mode",
+      "category": "Sketching",
+      "summary": "Choose Inscribed (vertex radius) or Circumscribed (flat-to-flat radius) polygon construction."
+    },
+    "sketch-polygon-sides": {
+      "title": "Polygon Side Count",
+      "category": "Sketching",
+      "summary": "Set the number of equal sides (3 to 64) for the Regular Polygon sketch tool."
+    },
+    "sketch-project-source": {
+      "title": "Projection Source Body",
+      "category": "Sketching",
+      "summary": "Choose which existing 3D solid body to project onto the current 2D sketch plane."
+    },
+    "sketch-text-apply-btn": {
+      "title": "Insert Vector Text",
+      "category": "Sketching",
+      "summary": "Generate 2D vector sketch geometry from the text string at the specified height and origin."
+    },
+    "sketch-text-height": {
+      "title": "Vector Text Height",
+      "category": "Sketching",
+      "summary": "Set the cap height in mm for single-stroke or outline sketch text."
+    },
+    "sketch-text-input": {
+      "title": "Vector Text Content",
+      "category": "Sketching",
+      "summary": "Enter engraving, embossing, or laser-marking text to convert into 2D vector sketch curves."
+    },
+    "sketch-text-mode": {
+      "title": "Vector Text Style",
+      "category": "Sketching",
+      "summary": "Select single-stroke engraving paths (ideal for laser score/CNC) or closed outline curves for extrusion."
+    },
+    "sketch-text-origin-x": {
+      "title": "Text Origin X",
+      "category": "Sketching",
+      "summary": "Set the horizontal X anchor coordinate in mm on the active sketch plane."
+    },
+    "sketch-text-origin-y": {
+      "title": "Text Origin Y",
+      "category": "Sketching",
+      "summary": "Set the vertical Y anchor coordinate in mm on the active sketch plane."
+    },
+    "sketch-toggle-construction": {
+      "title": "Construction Geometry",
+      "category": "Sketching",
+      "summary": "Toggle selected entities or new strokes between solid profile edges and dashed construction references.",
+      "shortcut": "X"
+    },
+    "sketch-tool-arc": {
+      "title": "3-Point Arc Tool",
+      "category": "Sketching",
+      "summary": "Draw a circular arc defined by start point, end point, and a point on the curve.",
+      "shortcut": "A"
+    },
+    "sketch-tool-arcSlot": {
+      "title": "Arc Slot Tool",
+      "category": "Sketching",
+      "summary": "Draw a curved slot by clicking arc center, start point, and end point."
+    },
+    "sketch-tool-circle": {
+      "title": "Circle Tool",
+      "category": "Sketching",
+      "summary": "Draw a center-radius circle in the active sketch plane.",
+      "shortcut": "C"
+    },
+    "sketch-tool-dimension": {
+      "title": "Smart Dimension",
+      "category": "Sketching",
+      "summary": "Place driving or reference length, distance, radius, or angle dimensions solved to profile tolerance.",
+      "shortcut": "D"
+    },
+    "sketch-tool-ellipse": {
+      "title": "Ellipse Tool",
+      "category": "Sketching",
+      "summary": "Draw a 2D ellipse by clicking center, major axis endpoint, and minor radius."
+    },
+    "sketch-tool-extend": {
+      "title": "Extend Tool",
+      "category": "Sketching",
+      "summary": "Click near the endpoint of a line or arc to extend it to the nearest boundary curve."
+    },
+    "sketch-tool-fillet": {
+      "title": "Sketch Fillet Tool",
+      "category": "Sketching",
+      "summary": "Click two intersecting sketch lines to insert a tangent circular corner arc."
+    },
+    "sketch-tool-line": {
+      "title": "Line Tool",
+      "category": "Sketching",
+      "summary": "Draw straight 2D line segments with automatic endpoint chaining and horizontal/vertical snap.",
+      "shortcut": "L"
+    },
+    "sketch-tool-point": {
+      "title": "Point Tool",
+      "category": "Sketching",
+      "summary": "Place a standalone 2D reference point for holes, construction geometry, or constraint anchors.",
+      "shortcut": "P"
+    },
+    "sketch-tool-project": {
+      "title": "Project 3D Edges",
+      "category": "Sketching",
+      "summary": "Orthogonally project edges from the selected 3D solid onto the active sketch plane as reference geometry."
+    },
+    "sketch-tool-rectangle": {
+      "title": "Rectangle Tool",
+      "category": "Sketching",
+      "summary": "Draw a 2-corner axis-aligned rectangle with automatic horizontal and vertical edge constraints.",
+      "shortcut": "R"
+    },
+    "sketch-tool-regularPolygon": {
+      "title": "Regular Polygon Tool",
+      "category": "Sketching",
+      "summary": "Draw an N-sided inscribed or circumscribed regular polygon from center and radius."
+    },
+    "sketch-tool-select": {
+      "title": "Select Tool",
+      "category": "Sketching",
+      "summary": "Select, drag, or multi-select 2D sketch entities and endpoints to edit geometry or apply constraints.",
+      "shortcut": "S"
+    },
+    "sketch-tool-spline-control": {
+      "title": "Control-Point Spline",
+      "category": "Sketching",
+      "summary": "Draw a B-spline shaped directly by its control polygon vertices for fair surfacing."
+    },
+    "sketch-tool-spline-fit": {
+      "title": "Fit-Point Spline",
+      "category": "Sketching",
+      "summary": "Draw a smooth cubic B-spline passing directly through clicked interpolation points."
+    },
+    "sketch-tool-straightSlot": {
+      "title": "Straight Slot Tool",
+      "category": "Sketching",
+      "summary": "Draw a rounded obround slot by clicking start center, end center, and slot width."
+    },
+    "sketch-tool-trim": {
+      "title": "Trim Tool",
+      "category": "Sketching",
+      "summary": "Click any sketch curve segment to trim it cleanly back to its nearest intersections."
+    },
+    "studio-drawer-close-btn": {
+      "title": "Close Studio Drawer",
+      "category": "Customization & Config",
+      "summary": "Close the right-hand Studio Drawer and return full width to the 3D viewport."
+    },
+    "studio-tab-export2d": {
+      "title": "Tier-1 Shop Export Tab",
+      "category": "Export & Shop Output",
+      "summary": "Export 1:1 SVG, DXF, 0 mm clicker-die DXF, HPGL plotter, STL/3MF, and Bridgeport DRO setup sheets."
+    },
+    "studio-tab-leather": {
+      "title": "Leathercraft Studio Tab",
+      "category": "Surfacing & Leather",
+      "summary": "Generate parametric belts, wallets, watch straps, gussets, stitch lines, and hide-aware 2D nesting."
+    },
+    "studio-tab-params": {
+      "title": "Parameters & Configs Tab",
+      "category": "Customization & Config",
+      "summary": "Manage global parametric variables, feature bindings, timeline order, and multi-size configuration tables."
+    },
+    "studio-tab-unroll": {
+      "title": "Unroll & Squish Tab",
+      "category": "Surfacing & Leather",
+      "summary": "Flatten 3D developable or double-curved leather surfaces into 2D patterns with strain heatmaps."
+    },
+    "surface-analysis-close-btn": {
+      "title": "Close Surface Analysis",
+      "category": "Inspection & Analysis",
+      "summary": "Close the NURBS surface quality and draft inspection drawer."
+    },
+    "tier1-batch-bed-h": {
+      "title": "Machine Bed Height (mm)",
+      "category": "Export & Shop Output",
+      "summary": "Set the machine cutting bed height in mm (e.g. 610 mm for Trotec Speedy 400) for batch fit checks."
+    },
+    "tier1-batch-bed-w": {
+      "title": "Machine Bed Width (mm)",
+      "category": "Export & Shop Output",
+      "summary": "Set the machine cutting bed width in mm (e.g. 1016 mm for Trotec Speedy 400) for batch fit checks."
+    },
+    "tier1-batch-tonnage-input": {
+      "title": "Batch Press Capacity (T)",
+      "category": "Export & Shop Output",
+      "summary": "Set clicker press tonnage limit (20T or 40T) for validating every configuration in a batch run."
+    },
+    "tier1-batch-validate-btn": {
+      "title": "Validate Batch Shop Fit",
+      "category": "Export & Shop Output",
+      "summary": "Check all configurations against bed bounds and clicker press tonnage before exporting shop files."
+    },
+    "tier1-clicker-tonnage-input": {
+      "title": "Clicker Press Capacity (T)",
+      "category": "Export & Shop Output",
+      "summary": "Enter your hydraulic clicker press rating in US tons (e.g. 20T or 40T Herman Schwabe) for tonnage validation."
+    },
+    "tier1-dxf-version": {
+      "title": "DXF Compatibility Version",
+      "category": "Export & Shop Output",
+      "summary": "Choose AC1015 (R2000+ true splines & LWPOLYLINE) or R12 for legacy laser, die, and plotter controllers."
+    },
+    "tier1-export-3mf-btn": {
+      "title": "Export Millimeter 3MF",
+      "category": "Export & Shop Output",
+      "summary": "Download a ZIP-packaged 3MF mesh with explicit millimeter units and validated 2-manifold topology."
+    },
+    "tier1-export-clicker-btn": {
+      "title": "Export 0 mm Clicker-Die DXF",
+      "category": "Export & Shop Output",
+      "summary": "Download a strictly 0 mm zero-kerf nominal steel-rule die DXF with cutting-rule length and tonnage check.",
+      "tip": "Steel-rule dies must NEVER include laser kerf offset; checked against 20T / 40T press limits."
+    },
+    "tier1-export-dxf-btn": {
+      "title": "Export 1:1 Shop DXF",
+      "category": "Export & Shop Output",
+      "summary": "Download a millimeter DXF ($INSUNITS=4) with named operation layers for laser, CNC router, or CAD."
+    },
+    "tier1-export-hpgl-btn": {
+      "title": "Export HPGL / PLT",
+      "category": "Export & Shop Output",
+      "summary": "Download an HPGL plotter file (40 plu/mm) with drag-knife swivel kinematics or pen-plot paths."
+    },
+    "tier1-export-setup-json-btn": {
+      "title": "Export Setup Sheet (JSON)",
+      "category": "Export & Shop Output",
+      "summary": "Download a machine-readable JSON manufacturing setup sheet with WCS datums, bounds, and hole tables."
+    },
+    "tier1-export-setup-md-btn": {
+      "title": "Export Setup / DRO Sheet (MD)",
+      "category": "Export & Shop Output",
+      "summary": "Download a shop-floor Markdown setup sheet; Bridgeport DRO mode lists ABS/INC holes with zero G-code.",
+      "tip": "Bridgeport Series I travel envelope is 762 × 305 × 406 mm (30 × 12 × 16 in)."
+    },
+    "tier1-export-stl-btn": {
+      "title": "Export Watertight STL",
+      "category": "Export & Shop Output",
+      "summary": "Download a binary watertight 2-manifold STL in canonical millimeters ready for DLP or FDM slicers."
+    },
+    "tier1-export-svg-btn": {
+      "title": "Export 1:1 Laser SVG",
+      "category": "Export & Shop Output",
+      "summary": "Download a true-scale millimeter SVG with color-coded operation layers and optional laser kerf offset."
+    },
+    "tier1-export-tiled-btn": {
+      "title": "Export Pass-Through Tiled ZIP",
+      "category": "Export & Shop Output",
+      "summary": "Split oversized belts (> 1016 mm bed) into registered laser pass-through tiles with alignment fiducials."
+    },
+    "tier1-hpgl-blade-offset": {
+      "title": "Drag-Knife Blade Offset",
+      "category": "Export & Shop Output",
+      "summary": "Set the physical tip-to-spindle offset in mm (typically 0.25–0.50 mm) for swivel-corner compensation."
+    },
+    "tier1-hpgl-knife-mode": {
+      "title": "Plotter Tool Mode",
+      "category": "Export & Shop Output",
+      "summary": "Choose Drag Knife (with corner swivel overcut compensation) or Pen Plotter for pattern marking."
+    },
+    "tier1-kerf-preset": {
+      "title": "CO₂ Laser Kerf Offset",
+      "category": "Export & Shop Output",
+      "summary": "Apply measured CO₂ laser kerf K = (H - P)/2 (outer +K/2, inner -K/2) or 0 mm nominal for clicker dies.",
+      "tip": "Use 0 mm for clicker-die DXF; enter your measured kerf coupon value in Shop Calibration."
+    },
+    "tier1-m44-toggle-btn": {
+      "title": "Toggle 3D Mesh & Setup Options",
+      "category": "Export & Shop Output",
+      "summary": "Expand or collapse 3D STL/3MF mesh, casting shrinkage, and Bridgeport DRO setup sheet controls."
+    },
+    "tier1-machine-mode": {
+      "title": "Setup Sheet Machine Mode",
+      "category": "Export & Shop Output",
+      "summary": "Switch between CNC WCS setup sheet and Bridgeport Series I manual DRO coordinate mode (zero G-code)."
+    },
+    "tier1-resin-chord": {
+      "title": "3D Print Chord Tolerance",
+      "category": "Export & Shop Output",
+      "summary": "Match mesh tessellation chord error to your printer XY resolution (<= 0.005 mm for 19 µm DLP resin)."
+    },
+    "tier1-shop-toggle-btn": {
+      "title": "Toggle Batch Bed Validator",
+      "category": "Export & Shop Output",
+      "summary": "Expand or collapse batch bed-fit and clicker-press tonnage validation controls."
+    },
+    "tier1-shrink-lcad": {
+      "title": "Test Bar CAD Length (mm)",
+      "category": "Export & Shop Output",
+      "summary": "Enter the nominal CAD length of your cast test coupon (e.g. 50.00 mm) to compute calibrated S_total."
+    },
+    "tier1-shrink-lmetal": {
+      "title": "Measured Cast Length (mm)",
+      "category": "Export & Shop Output",
+      "summary": "Enter the caliper-measured cast metal length to derive exact end-to-end scale S_total = L_cad / L_measured."
+    },
+    "tier1-shrink-preset": {
+      "title": "Casting Alloy Shrinkage",
+      "category": "Export & Shop Output",
+      "summary": "Select a foundry alloy shrinkage compensation factor for lost-wax investment casting patterns."
+    },
+    "tier1-svg-palette": {
+      "title": "Laser SVG Color Palette",
+      "category": "Export & Shop Output",
+      "summary": "Select LightBurn, RDWorks, or Trotec color-coded stroke layers for cut, score, engrave, and stitch."
+    },
+    "timeline-rollback-end": {
+      "title": "Roll Forward to End",
+      "category": "Tree & Timeline",
+      "summary": "Restore the parametric timeline rollback bar to the latest feature so all active features evaluate."
+    },
+    "unroll-channel-select": {
+      "title": "Strain Heatmap Channel",
+      "category": "Surfacing & Leather",
+      "summary": "Color the 3D surface and 2D flat pattern by area distortion, maximum stretch, or compression."
+    },
+    "unroll-clear-btn": {
+      "title": "Clear Unroll Preview",
+      "category": "Surfacing & Leather",
+      "summary": "Dismiss the flattened 2D pattern and strain heatmap overlay from the viewport."
+    },
+    "unroll-hide-select": {
+      "title": "Leather Hide Preset",
+      "category": "Surfacing & Leather",
+      "summary": "Select a tannage/hide preset supplying anisotropic along-spine and across-belly stretch ratios."
+    },
+    "unroll-preset-select": {
+      "title": "Squish Elasticity Preset",
+      "category": "Surfacing & Leather",
+      "summary": "Select the flattening physics solver preset balancing area preservation vs edge length accuracy."
+    },
+    "unroll-run-btn": {
+      "title": "Unroll / Squish Surface",
+      "category": "Surfacing & Leather",
+      "summary": "Compute the flattened 2D cutting pattern and strain distortion report off-thread in the CAD worker."
+    },
+    "unroll-stretch-override-input": {
+      "title": "Stretch Override (%)",
+      "category": "Surfacing & Leather",
+      "summary": "Optionally override default hide elongation percentage using your calibrated shop stretch coupon."
+    },
+    "unroll-surface-select": {
+      "title": "3D Surface Source",
+      "category": "Surfacing & Leather",
+      "summary": "Choose an active solid face or benchmark curved surface preset to flatten into 2D."
+    },
+    "viewcube": {
+      "title": "3D ViewCube Face",
+      "category": "Viewport & Navigation",
+      "summary": "Click any face of the 3D ViewCube to smoothly snap the viewport camera to that principal orthographic orientation."
+    },
+    "viewcube-btn-front": {
+      "title": "Front View (-Y)",
+      "category": "Viewport & Navigation",
+      "summary": "Snap the 3D camera to the canonical XZ front elevation view."
+    },
+    "viewcube-btn-iso": {
+      "title": "Isometric View",
+      "category": "Viewport & Navigation",
+      "summary": "Snap the 3D camera to the standard 45°/31° trimetric isometric perspective."
+    },
+    "viewcube-btn-right": {
+      "title": "Right View (+X)",
+      "category": "Viewport & Navigation",
+      "summary": "Snap the 3D camera to the canonical YZ right-side elevation view."
+    },
+    "viewcube-btn-top": {
+      "title": "Top View (+Z)",
+      "category": "Viewport & Navigation",
+      "summary": "Snap the 3D camera to look straight down onto the canonical XY top plane."
+    },
+    "viewport-fit-all-btn": {
+      "title": "Fit All to View",
+      "category": "Viewport & Navigation",
+      "summary": "Frame all visible solid bodies and sketches comfortably inside the 3D viewport.",
+      "shortcut": "F"
+    },
+    "viewport-mode-shaded-btn": {
+      "title": "Shaded With Edges",
+      "category": "Viewport & Navigation",
+      "summary": "Render solid bodies with smooth PBR shading and crisp B-Rep topology edges."
+    },
+    "viewport-mode-wireframe-btn": {
+      "title": "Wireframe Mode",
+      "category": "Viewport & Navigation",
+      "summary": "Display only B-Rep boundary edges and curves to inspect internal bores and hidden clearances."
+    }
+  },
+  "prefixes": {
+    "asm-expand-": {
+      "title": "Expand / Collapse Subassembly",
+      "category": "Assembly",
+      "summary": "Expand or collapse child component instances inside this assembly tree node."
+    },
+    "asm-row-": {
+      "title": "Select Assembly Instance",
+      "category": "Assembly",
+      "summary": "Select or deselect this component instance in the assembly tree and highlight it in the 3D viewport."
+    },
+    "asm-sup-": {
+      "title": "Suppress Assembly Instance",
+      "category": "Assembly",
+      "summary": "Suppress or unsuppress this component instance from assembly evaluation and BOM totals."
+    },
+    "asm-vis-": {
+      "title": "Toggle Instance Visibility",
+      "category": "Assembly",
+      "summary": "Show or hide this component instance in the 3D viewport without removing it from the assembly."
+    },
+    "binding-clear-": {
+      "title": "Remove Parameter Binding",
+      "category": "Customization & Config",
+      "summary": "Unbind this equation from the feature field and keep its current numeric value as a static literal."
+    },
+    "config-delete-": {
+      "title": "Delete Configuration Row",
+      "category": "Customization & Config",
+      "summary": "Remove this design-table configuration row from the active document."
+    },
+    "mach-clash-row-": {
+      "title": "Inspect Interference Pair",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Highlight the clashing or under-clearance component pair directly in the 3D viewport."
+    },
+    "mach-mate-sup-": {
+      "title": "Suppress Mate Constraint",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Temporarily disable or re-enable this SE(3) assembly mate before re-solving."
+    },
+    "param-delete-": {
+      "title": "Delete Global Parameter",
+      "category": "Customization & Config",
+      "summary": "Delete this parameter from the document equation table once no bindings depend on it."
+    },
+    "pm-boolean-tool-": {
+      "title": "Toggle Boolean Tool Body",
+      "category": "Modeling",
+      "summary": "Include or exclude this solid body as a tool operand in the boolean combination."
+    },
+    "pm-draft-face-": {
+      "title": "Remove Drafted Face",
+      "category": "Modeling",
+      "summary": "Remove this picked face from the draft feature selection list."
+    },
+    "pm-draft-preset-": {
+      "title": "Draft Angle Preset",
+      "category": "Modeling",
+      "summary": "Apply a shop-proven mold or investment-casting draft angle preset in one click."
+    },
+    "pm-edge-chip-remove-": {
+      "title": "Remove Picked Edge",
+      "category": "Modeling",
+      "summary": "Remove this solid edge from the active feature edge selection list."
+    },
+    "pm-face-chip-remove-": {
+      "title": "Remove Picked Face",
+      "category": "Modeling",
+      "summary": "Remove this solid face from the active shell or feature face selection list."
+    },
+    "pm-loft-section-": {
+      "title": "Loft Section Sketch",
+      "category": "Modeling",
+      "summary": "Select the 2D sketch used for this cross-section station of the loft."
+    },
+    "pm-loft-section-down-": {
+      "title": "Move Loft Section Down",
+      "category": "Modeling",
+      "summary": "Shift this loft cross-section one station later in the transition order."
+    },
+    "pm-loft-section-profile-": {
+      "title": "Loft Section Profile Loop",
+      "category": "Modeling",
+      "summary": "Choose which closed profile loop inside this sketch participates in the loft."
+    },
+    "pm-loft-section-remove-": {
+      "title": "Remove Loft Section",
+      "category": "Modeling",
+      "summary": "Delete this cross-section station from the loft sequence."
+    },
+    "pm-loft-section-up-": {
+      "title": "Move Loft Section Up",
+      "category": "Modeling",
+      "summary": "Shift this loft cross-section one station earlier in the transition order."
+    },
+    "pm-profile-item-": {
+      "title": "Select Sketch Profile",
+      "category": "Modeling",
+      "summary": "Toggle whether this closed 2D sketch region is included in the extrusion or revolution."
+    },
+    "pm-scale-preset-": {
+      "title": "Scale Allowance Preset",
+      "category": "Modeling",
+      "summary": "Apply a preset uniform scale multiplier for foundry casting or sizing compensation."
+    },
+    "sketch-dim-label-": {
+      "title": "Edit Sketch Dimension",
+      "category": "Sketching",
+      "summary": "Click to edit this 2D dimension value or switch between Driving and Reference mode."
+    },
+    "timeline-chip-": {
+      "title": "Timeline Feature Chip",
+      "category": "Tree & Timeline",
+      "summary": "Click to select this feature or double-click to edit its parameters in the PropertyManager."
+    },
+    "timeline-rollback-target-": {
+      "title": "Roll Back Timeline Here",
+      "category": "Tree & Timeline",
+      "summary": "Temporarily roll the model history back to this feature to inspect or insert upstream operations."
+    },
+    "tree-feature-": {
+      "title": "Feature Tree Item",
+      "category": "Tree & Timeline",
+      "summary": "Click to select this parametric feature in the viewport or double-click to edit its parameters."
+    },
+    "tree-feature-delete-": {
+      "title": "Delete Feature",
+      "category": "Tree & Timeline",
+      "summary": "Remove this feature from the parametric document with full deterministic undo support."
+    },
+    "tree-feature-edit-": {
+      "title": "Edit Feature Parameters",
+      "category": "Tree & Timeline",
+      "summary": "Open this feature in the PropertyManager to modify its dimensions or references."
+    },
+    "tree-feature-toggle-": {
+      "title": "Toggle Body Visibility",
+      "category": "Tree & Timeline",
+      "summary": "Show or hide this feature body in the 3D viewport without suppressing downstream rebuilds."
+    },
+    "tree-suppress-": {
+      "title": "Suppress Feature",
+      "category": "Tree & Timeline",
+      "summary": "Temporarily skip this feature during document rebuild without deleting its parameters."
+    }
+  }
+}

@@ -90,6 +90,8 @@ export interface RibbonCallbacks {
   readonly isSketchAdvancedPopoverOpen: () => boolean;
   readonly onOpenStudioDrawer?: (tab: 'params' | 'unroll' | 'leather' | 'export2d') => void;
   readonly getActiveStudioTab?: () => 'params' | 'unroll' | 'leather' | 'export2d' | null;
+  readonly onToggleHoverHelp?: () => void;
+  readonly isHoverHelpEnabled?: () => boolean;
 }
 
 type CoreSketchToolId = 'select' | 'line' | 'rectangle' | 'circle' | 'arc' | 'point' | 'dimension';
@@ -141,6 +143,7 @@ export class RibbonBar {
   readonly #quickUndoBtn: HTMLButtonElement;
   readonly #quickRedoBtn: HTMLButtonElement;
   readonly #quickExportBtn: HTMLButtonElement;
+  readonly #hoverHelpToggleBtn: HTMLButtonElement;
   readonly #tabButtons: Record<RibbonTab, HTMLButtonElement>;
   readonly #panels: Record<RibbonTab, HTMLDivElement>;
 
@@ -368,6 +371,20 @@ export class RibbonBar {
     );
     this.#quickExportBtn.addEventListener('click', () => callbacks.onQuickExportStep());
 
+    const initialHoverHelp = callbacks.isHoverHelpEnabled?.() ?? true;
+    this.#hoverHelpToggleBtn = createEl('button', {
+      className: 'icon-btn hover-help-toggle-btn',
+      text: '?',
+      testId: 'hover-help-toggle-btn',
+      dataset: { active: String(initialHoverHelp) },
+      attrs: {
+        type: 'button',
+        'aria-pressed': String(initialHoverHelp),
+        'aria-label': 'Toggle Hover-Help (F1)',
+      },
+    });
+    this.#hoverHelpToggleBtn.addEventListener('click', () => callbacks.onToggleHoverHelp?.());
+
     this.#statusBadgeEl = createEl('span', {
       className: 'status-badge',
       text: 'loading',
@@ -395,6 +412,7 @@ export class RibbonBar {
       this.#quickRedoBtn,
       createEl('span', { className: 'toolbar-sep' }),
       this.#quickExportBtn,
+      this.#hoverHelpToggleBtn,
       this.#statusBadgeEl,
     );
 
@@ -1139,7 +1157,16 @@ export class RibbonBar {
     this.element.append(topBar, tabBar, ribbonDeck);
   }
 
+  setHoverHelpEnabled(enabled: boolean): void {
+    const val = String(enabled);
+    this.#hoverHelpToggleBtn.setAttribute('aria-pressed', val);
+    this.#hoverHelpToggleBtn.dataset['active'] = val;
+  }
+
   render(state: WorkbenchState): void {
+    if (this.#callbacks.isHoverHelpEnabled !== undefined) {
+      this.setHoverHelpEnabled(this.#callbacks.isHoverHelpEnabled());
+    }
     const evaluation = state.evaluation;
     this.#docTitleEl.textContent = evaluation?.state.name ?? 'Part1';
 
