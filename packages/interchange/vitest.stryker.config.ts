@@ -22,7 +22,11 @@ export default defineConfig({
       'tests/3d/cax-if-postprocessor.test.ts',
       'tests/3d/setup-sheet.test.ts',
       'tests/leather-cam-layers.test.ts',
+      'tests/material-compensation.test.ts',
       'tests/smoke.test.ts',
+      'tests/verify/verify-2d-die-dro.test.ts',
+      'tests/verify/verify-3dp-and-coupons.test.ts',
+      'tests/verify/verify-certificate-and-catalog.test.ts',
     ],
   },
 });

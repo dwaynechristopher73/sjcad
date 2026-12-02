@@ -10,6 +10,7 @@ import {
   resolveKnowledgeStubSource,
   rewriteStaticCopyStrings,
   SHOP_CATALOG_LEAF_STUBS,
+  WAVE13_KNOWLEDGE_LEAF_STUBS,
 } from '../knowledge-pack-vite-plugin.js';
 import {
   DEFAULT_CNC_ENVELOPE_DATA,
@@ -138,6 +139,7 @@ interface ShopCatalogPack {
   readonly uiIcons: Readonly<Record<string, readonly string[]>>;
   readonly shaderChunks: Readonly<Record<string, string>>;
   readonly copyTable: readonly string[];
+  readonly shortCopyTable?: readonly string[];
 }
 
 function assertNoNonFiniteNumbers(value: unknown, pathLabel: string): void {
@@ -370,8 +372,6 @@ describe('Wave 12/13 Stage 0 shop-catalogs-v1.json parity & hydration', () => {
           );
         } else if (entry.sectionKey === 'leatherCamLayers') {
           expect(exportsObj['LEATHER_CAM_LAYER_MAP_DATA']).toEqual(LEATHER_CAM_LAYER_MAP_DATA);
-        } else if (entry.sectionKey === 'camDialects') {
-          expect(exportsObj['DIALECT_DESCRIPTORS_DATA']).toEqual(DIALECT_DESCRIPTORS_DATA);
         } else if (entry.sectionKey === 'kerfLibrary') {
           expect(exportsObj['DEFAULT_KERF_PRESETS_DATA']).toEqual(DEFAULT_KERF_PRESETS_DATA);
         } else if (entry.sectionKey === 'setupSheetTemplates') {
@@ -438,6 +438,10 @@ describe('Wave 12/13 Stage 0 shop-catalogs-v1.json parity & hydration', () => {
   it('validates workerPresets, uiSelectOptions, uiIcons, shaderChunks, copyTable, and rewriteStaticCopyStrings safety invariants', () => {
     expect(pack.workerPresets.hg2XcafRows).toHaveLength(10);
     expect(pack.workerPresets.defaultAssemblyMates.gearbox).toHaveLength(6);
+    expect(WAVE13_KNOWLEDGE_LEAF_STUBS).toHaveLength(2);
+    for (const entry of WAVE13_KNOWLEDGE_LEAF_STUBS) {
+      expect(resolveKnowledgeStubSource(`/repo${entry.suffix}`)).toBe(entry.code);
+    }
     expect(pack.workerPresets.defaultAssemblyMates.voron).toHaveLength(3);
 
     expect(Object.keys(pack.uiSelectOptions).length).toBeGreaterThanOrEqual(85);
@@ -469,6 +473,15 @@ describe('Wave 12/13 Stage 0 shop-catalogs-v1.json parity & hydration', () => {
     for (const s of pack.copyTable) {
       expect(typeof s).toBe('string');
       expect(s.length).toBeGreaterThanOrEqual(12);
+    }
+    expect(Array.isArray(pack.shortCopyTable)).toBe(true);
+    const shortTbl = pack.shortCopyTable ?? [];
+    expect(shortTbl.length).toBeGreaterThan(100);
+    expect(new Set(shortTbl).size).toBe(shortTbl.length);
+    for (const s of shortTbl) {
+      expect(typeof s).toBe('string');
+      expect(s.length).toBeGreaterThanOrEqual(6);
+      expect(s.length).toBeLessThanOrEqual(11);
     }
 
     // rewriteStaticCopyStrings must keep module-top-level constants, case labels, and object keys untouched,

@@ -77,6 +77,7 @@ import {
 import {
   computeDefaultDraftFeatureDraft,
   computeDefaultHoleDraft,
+  computeDefaultMoldCompensationDraft,
   computeDefaultMoveCopyBodyDraft,
   computeDefaultRibDraft,
   computeDefaultScaleBodyDraft,
@@ -87,6 +88,7 @@ import {
   type HoleDraft,
   type M34cDraft,
   type M34cFeatureKind,
+  type MoldCompensationDraft,
   type MoveCopyBodyDraft,
   type RibDraft,
   type ScaleBodyDraft,
@@ -105,6 +107,7 @@ export {
   computeDefaultLinearPatternDraft,
   computeDefaultLoftDraft,
   computeDefaultMirrorDraft,
+  computeDefaultMoldCompensationDraft,
   computeDefaultMoveCopyBodyDraft,
   computeDefaultRibDraft,
   computeDefaultScaleBodyDraft,
@@ -145,6 +148,7 @@ export {
   type M34cDraft,
   type M34cFeatureKind,
   type MirrorDraft,
+  type MoldCompensationDraft,
   type MoveCopyBodyDraft,
   type PlaneRefChoice,
   type RibDraft,
@@ -593,7 +597,8 @@ export function validateDraft(
     draft.kind === 'rib' ||
     draft.kind === 'splitBody' ||
     draft.kind === 'scaleBody' ||
-    draft.kind === 'moveCopyBody'
+    draft.kind === 'moveCopyBody' ||
+    draft.kind === 'mold_compensation'
   ) {
     return validateM34cDraft(draft, displayUnit);
   }
@@ -1130,6 +1135,7 @@ export function createDraftFromFeature(
     case 'splitBody':
     case 'scaleBody':
     case 'moveCopyBody':
+    case 'mold_compensation':
       return createM34cDraftFromFeature(feature, displayUnit);
     case 'sketch':
       return null;
@@ -1242,6 +1248,10 @@ export function formatFeatureSummary(
       return `${String(feature.params.factor)}× uniform`;
     case 'moveCopyBody':
       return feature.params.copy ? 'copy body' : 'move body';
+    case 'mold_compensation':
+      return feature.params.enabled
+        ? `${feature.params.materialId} (${feature.params.resolvedScale[0].toFixed(4)}×)`
+        : `${feature.params.materialId} (disabled 1:1)`;
     default:
       return (feature as { readonly kind: string }).kind;
   }

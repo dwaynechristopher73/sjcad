@@ -177,6 +177,12 @@ function describeRequestType(req: WorkerRequest): string {
       return 'EXPORT_CONFIGURATION_CSV';
     case 'BATCH_EXPORT_CONFIGURATIONS':
       return `BATCH_EXPORT_CONFIGURATIONS:${req.params.formats.join(',')}`;
+    case 'VERIFY_MACHINE_ARTIFACT':
+      return `VERIFY_MACHINE_ARTIFACT:${req.params.machinePresetId}:${req.params.format}`;
+    case 'GENERATE_CALIBRATION_COUPON':
+      return `GENERATE_CALIBRATION_COUPON:${req.params.couponId}`;
+    case 'EVALUATE_MATERIAL_COMPENSATION':
+      return `EVALUATE_MATERIAL_COMPENSATION:${req.params.materialId ?? 'none'}`;
     case 'DISPOSE':
       return 'DISPOSE';
   }
@@ -266,6 +272,12 @@ function describeSuccessResponse(res: WorkerSuccessResponse): string {
       return `CONFIGURATION_CSV_EXPORTED:${res.result.filename}`;
     case 'CONFIGURATIONS_BATCH_EXPORTED':
       return `CONFIGURATIONS_BATCH_EXPORTED:${res.result.zipFilename}`;
+    case 'MACHINE_ARTIFACT_VERIFIED':
+      return `MACHINE_ARTIFACT_VERIFIED:${res.result.report.overallStatus}`;
+    case 'CALIBRATION_COUPON_GENERATED':
+      return `CALIBRATION_COUPON_GENERATED:${res.result.couponId}`;
+    case 'MATERIAL_COMPENSATION_EVALUATED':
+      return `MATERIAL_COMPENSATION_EVALUATED:${res.result.evaluation.materialId}`;
     case 'DISPOSED':
       return 'DISPOSED';
   }

@@ -201,6 +201,25 @@ export const BELT_SIZING_NOTES_DATA={};`,
 ];
 
 /**
+ * Build-only empty hydration store stubs for Wave 13 `OR-15` / `OR-16` (`ADR 025`)
+ * `@sjcad/interchange` `*-catalog-data.ts` leaf modules. Hydrated lazily at runtime from
+ * `/knowledge/virtual-machines-v1.json` and `/knowledge/material-compensation-v1.json`
+ * so `0 B` of catalog data ships inside `dist/assets/*.js`.
+ */
+export const WAVE13_KNOWLEDGE_LEAF_STUBS: readonly CatalogLeafStub[] = [
+  {
+    suffix: '/packages/interchange/src/verify/virtual-machine-catalog-data.ts',
+    sectionKey: 'virtualMachines',
+    code: `export const VIRTUAL_MACHINE_PRESETS_DATA=[];`,
+  },
+  {
+    suffix: '/packages/interchange/src/3d/material-compensation-catalog-data.ts',
+    sectionKey: 'materialCompensation',
+    code: `export const MATERIAL_COMPENSATION_PRESETS_DATA=[];`,
+  },
+];
+
+/**
  * Resolve a build-only empty hydration store stub for a static `*-catalog-data.ts` leaf module.
  */
 export function resolveKnowledgeStubSource(id: string): string | null {
@@ -215,6 +234,11 @@ export function resolveKnowledgeStubSource(id: string): string | null {
       return entry.code;
     }
   }
+  for (const entry of WAVE13_KNOWLEDGE_LEAF_STUBS) {
+    if (clean.endsWith(entry.suffix)) {
+      return entry.code;
+    }
+  }
   return null;
 }
 
@@ -224,23 +248,58 @@ const APP_COPY_TARGET_RE =
 const HEADLESS_ERROR_TARGET_RE =
   /\/packages\/(?:kernel|interchange|leather|horology|assembly|cam)\/src\/(?!precision\/|.*-catalog-data\.ts).*\.ts$/;
 
-const HEADLESS_FORMAT_GUARD_RE =
-  /<\/?[a-zA-Z]|xmlns|ISO-10303|ENDSEC|HEADER|G90|G91|G20|G21|M30|M06|SECTION|ENTITIES|AC10|PU;|PD;/;
+const JS_TYPEOF_SKIP = new Set([
+  'string',
+  'number',
+  'object',
+  'boolean',
+  'function',
+  'undefined',
+  'symbol',
+  'bigint',
+  'use strict',
+]);
 
-function isEligibleCopyString(val: string, mode: 'app' | 'headless-errors'): boolean {
-  if (val.length < 12) return false;
-  if (!val.includes(' ')) return false;
+const BOOTSTRAP_COPY_SKIP = new Set([
+  'module',
+  'classic',
+  'message',
+  'SOLVE_SKETCH_PREVIEW',
+  'uiIcons',
+  'uiSelectOptions',
+  'workerPresets',
+  'copyTable',
+  'shortCopyTable',
+  'sjcad.knowledge.hydrators',
+]);
+
+function isEligibleShortCopyString(val: string): boolean {
+  if (val.length < 6 || val.length > 11) return false;
+  if (JS_TYPEOF_SKIP.has(val) || BOOTSTRAP_COPY_SKIP.has(val)) return false;
   if (!/[A-Za-z]{3,}/.test(val)) return false;
-  if (/^(?:https?:|data:|\/|#|\.|\[|[a-z]+\/[a-z])/.test(val)) return false;
+  if (/^(?:https?:|data:|\/[a-zA-Z0-9._-]+$|\.\.?\/)/.test(val)) return false;
   if (val.includes('[data-')) return false;
-  // Never replace CSS class lists (lowercase hyphen/space tokens only)
-  if (/^[a-z0-9_-]+(?: [a-z0-9_-]+)+$/.test(val)) return false;
-  if (mode === 'headless-errors' && HEADLESS_FORMAT_GUARD_RE.test(val)) return false;
+  if (val.includes('copyTable')) return false;
   return true;
 }
 
-function decodeJsStringBody(raw: string): string | null {
-  if (raw.includes('\n') || raw.includes('\r')) return null;
+function isEligibleCopyString(val: string, _mode: 'app' | 'headless-errors'): boolean {
+  if (val.length < 12) return false;
+  if (BOOTSTRAP_COPY_SKIP.has(val)) return false;
+  if (!/[A-Za-z]{3,}/.test(val)) return false;
+  if (/^(?:https?:|data:|\/[a-zA-Z0-9._-]+$|\.\.?\/)/.test(val)) return false;
+  if (val.includes('[data-')) return false;
+  // Never replace bootstrap hydration error strings or catalog paths (may run before __sjT exists)
+  if (val.includes('/knowledge/') || val.includes('shop-catalogs') || val.includes('copyTable')) {
+    return false;
+  }
+  // Never replace CSS class lists (lowercase hyphen/space tokens only)
+  if (/^[a-z0-9_-]+(?: [a-z0-9_-]+)+$/.test(val)) return false;
+  return true;
+}
+
+function decodeJsStringBody(raw: string, allowMultiline = false): string | null {
+  if (!allowMultiline && (raw.includes('\n') || raw.includes('\r'))) return null;
   let out = '';
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i]!;
@@ -383,10 +442,13 @@ export function rewriteStaticCopyStrings(
   mode: 'app' | 'headless-errors',
   copyMap: ReadonlyMap<string, number>,
   collect?: Set<string>,
-): { readonly code: string; readonly count: number } {
+  shortMap?: ReadonlyMap<string, number>,
+  collectShort?: Set<string>,
+): { readonly code: string; readonly count: number; readonly shortCount: number } {
   const parts: string[] = [];
   let cursor = 0;
   let count = 0;
+  let shortCount = 0;
   const braceIsFnStack: boolean[] = [];
   let fnDepth = 0;
 
@@ -415,24 +477,11 @@ export function rewriteStaticCopyStrings(
       const isTagged = !isKeyword && /[A-Za-z0-9_$)\]]/.test(prevCh);
       const { end: tplEnd, quasis } = scanTemplateLiteralEnd(code, i);
       if (!isTagged && fnDepth > 0 && prevWord !== 'case') {
-        const before = code.slice(Math.max(0, i - 140), i);
-        const isHeadlessCtx =
-          mode === 'app' ||
-          /throw\s+new\s+[A-Za-z0-9_$]*Error\s*\([\s\S]{0,60}$/.test(before) ||
-          /(?:warnings|errors|notes|issues|diagnostics|findings)\.push\s*\(\s*$/.test(before) ||
-          /(?:error|message|advisoryMessage|citationNote|reason|description|summary|label|title|detail|hint|remediation|remedy|note|warning|suggestedFix|callout|provenanceNote|depthingSummary)\s*:\s*$/.test(
-            before,
-          );
         if (quasis.length === 1) {
           const q = quasis[0]!;
           const rawQ = code.slice(q.start, q.end);
-          const decoded = decodeJsStringBody(rawQ);
-          if (
-            decoded !== null &&
-            isEligibleCopyString(decoded, mode) &&
-            (isHeadlessCtx || !HEADLESS_FORMAT_GUARD_RE.test(decoded)) &&
-            (mode === 'app' || !HEADLESS_FORMAT_GUARD_RE.test(decoded))
-          ) {
+          const decoded = decodeJsStringBody(rawQ, true);
+          if (decoded !== null && isEligibleCopyString(decoded, mode)) {
             if (collect !== undefined) collect.add(decoded);
             const idx = copyMap.get(decoded);
             if (idx !== undefined) {
@@ -444,19 +493,26 @@ export function rewriteStaticCopyStrings(
         } else {
           for (const q of quasis) {
             const rawQ = code.slice(q.start, q.end);
-            const decoded = decodeJsStringBody(rawQ);
-            if (
-              decoded !== null &&
-              isEligibleCopyString(decoded, mode) &&
-              !HEADLESS_FORMAT_GUARD_RE.test(decoded) &&
-              (isHeadlessCtx || decoded.length >= 12)
-            ) {
+            const decoded = decodeJsStringBody(rawQ, true);
+            if (decoded !== null && isEligibleCopyString(decoded, mode)) {
               if (collect !== undefined) collect.add(decoded);
               const idx = copyMap.get(decoded);
               if (idx !== undefined) {
                 parts.push(code.slice(cursor, q.start), `\${__sjT(${String(idx)})}`);
                 cursor = q.end;
                 count++;
+              }
+            } else if (
+              decoded !== null &&
+              (shortMap !== undefined || collectShort !== undefined) &&
+              isEligibleShortCopyString(decoded)
+            ) {
+              if (collectShort !== undefined) collectShort.add(decoded);
+              const sIdx = shortMap?.get(decoded);
+              if (sIdx !== undefined) {
+                parts.push(code.slice(cursor, q.start), `\${__sjS(${String(sIdx)})}`);
+                cursor = q.end;
+                shortCount++;
               }
             }
           }
@@ -467,14 +523,27 @@ export function rewriteStaticCopyStrings(
     }
     if (ch === '{') {
       const prevCh = prevNonSpaceChar(code, i);
-      const prevWord = readPrevWord(code, i);
+      let isParenFn = false;
+      if (prevCh === ')' && fnDepth === 0) {
+        // Walk back to matching `(` to distinguish function/method `foo(...) {` from top-level `if/for/while/switch/catch (...) {`
+        let p = i - 1;
+        while (p >= 0 && /\s/.test(code[p]!)) p--;
+        let pd = 0;
+        while (p >= 0) {
+          const pc = code[p]!;
+          if (pc === ')') pd++;
+          else if (pc === '(') {
+            pd--;
+            if (pd === 0) break;
+          }
+          p--;
+        }
+        const kw = p > 0 ? readPrevWord(code, p) : '';
+        isParenFn = kw !== 'if' && kw !== 'for' && kw !== 'while' && kw !== 'switch' && kw !== 'catch';
+      }
       const isFnOpen =
-        prevCh === ')' ||
-        (prevCh === '>' && code.slice(Math.max(0, i - 4), i).includes('=>')) ||
-        prevWord === 'try' ||
-        prevWord === 'else' ||
-        prevWord === 'finally' ||
-        prevWord === 'do';
+        isParenFn ||
+        (prevCh === '>' && code.slice(Math.max(0, i - 4), i).includes('=>'));
       const activeFn = fnDepth > 0 || isFnOpen;
       braceIsFnStack.push(activeFn);
       if (activeFn) fnDepth++;
@@ -549,30 +618,23 @@ export function rewriteStaticCopyStrings(
       }
       if (valid && j <= len && code[j - 1] === quote) {
         const rawLit = code.slice(i, j);
+        const prevCh = prevNonSpaceChar(code, i);
         const prevWord = readPrevWord(code, i);
         const nextCh = nextNonSpaceChar(code, j);
+        const isObjectKey = nextCh === ':' && (prevCh === '{' || prevCh === ',');
         const canReplacePos =
           prevWord !== 'case' &&
           prevWord !== 'from' &&
           prevWord !== 'import' &&
           prevWord !== 'export' &&
-          nextCh !== ':';
+          !isObjectKey;
 
         if (canReplacePos) {
           let isTarget = false;
           if (mode === 'app') {
             isTarget = fnDepth > 0;
           } else if (fnDepth > 0) {
-            // Strictly inside post-INIT function bodies (throws, diagnostics, or long prose >= 26 chars).
-            const before = code.slice(Math.max(0, i - 140), i);
-            const rawLen = j - i - 2;
-            isTarget =
-              /throw\s+new\s+[A-Za-z0-9_$]*Error\s*\([\s\S]{0,60}$/.test(before) ||
-              /(?:warnings|errors|notes|issues|diagnostics|findings)\.push\s*\(\s*$/.test(before) ||
-              /(?:error|message|advisoryMessage|citationNote|reason|description|summary|label|title|detail|hint|remediation|remedy|note|warning|suggestedFix|callout|provenanceNote|depthingSummary)\s*:\s*$/.test(
-                before,
-              ) ||
-              (rawLen >= 12 && !HEADLESS_FORMAT_GUARD_RE.test(rawLit));
+            isTarget = j - i - 2 >= 6;
           }
 
           if (isTarget) {
@@ -587,6 +649,20 @@ export function rewriteStaticCopyStrings(
                 cursor = j;
                 count++;
               }
+            } else if (
+              decoded !== null &&
+              (shortMap !== undefined || collectShort !== undefined) &&
+              isEligibleShortCopyString(decoded)
+            ) {
+              if (collectShort !== undefined) {
+                collectShort.add(decoded);
+              }
+              const sIdx = shortMap?.get(decoded);
+              if (sIdx !== undefined) {
+                parts.push(code.slice(cursor, i), `__sjS(${String(sIdx)})`);
+                cursor = j;
+                shortCount++;
+              }
             }
           }
         }
@@ -597,19 +673,21 @@ export function rewriteStaticCopyStrings(
     i++;
   }
 
-  if (count === 0) {
-    return { code, count: 0 };
+  if (count === 0 && shortCount === 0) {
+    return { code, count: 0, shortCount: 0 };
   }
   parts.push(code.slice(cursor));
-  return { code: parts.join(''), count };
+  return { code: parts.join(''), count, shortCount };
 }
 
 let cachedCopyMap: Map<string, number> | null = null;
+let cachedShortCopyMap: Map<string, number> | null = null;
 
 function getCopyTableMap(): Map<string, number> {
   if (cachedCopyMap !== null) return cachedCopyMap;
   const pack = JSON.parse(readFileSync(SHOP_CATALOGS_JSON_PATH, 'utf8')) as {
     readonly copyTable?: readonly string[];
+    readonly shortCopyTable?: readonly string[];
   };
   const map = new Map<string, number>();
   if (Array.isArray(pack.copyTable)) {
@@ -617,8 +695,20 @@ function getCopyTableMap(): Map<string, number> {
       map.set(pack.copyTable[i]!, i);
     }
   }
+  const sMap = new Map<string, number>();
+  if (Array.isArray(pack.shortCopyTable)) {
+    for (let i = 0; i < pack.shortCopyTable.length; i += 1) {
+      sMap.set(pack.shortCopyTable[i]!, i);
+    }
+  }
   cachedCopyMap = map;
+  cachedShortCopyMap = sMap;
   return map;
+}
+
+function getShortCopyTableMap(): Map<string, number> {
+  if (cachedShortCopyMap === null) getCopyTableMap();
+  return cachedShortCopyMap!;
 }
 
 let cachedShaderChunkKeys: ReadonlySet<string> | null = null;
@@ -721,7 +811,7 @@ export function knowledgePackVitePlugin(): Plugin[] {
       },
       load(id) {
         if (id === VIRTUAL_COPY_HELPER_ID) {
-          return 'export const __sjT=(i)=>globalThis.__sjT(i);';
+          return 'export const __sjT=(i)=>globalThis.__sjT(i);export const __sjS=(i)=>globalThis.__sjS(i);';
         }
         const stub = resolveKnowledgeStubSource(id);
         if (stub === null) {
@@ -757,11 +847,22 @@ export function knowledgePackVitePlugin(): Plugin[] {
             : null;
         if (mode === null) return null;
         const copyMap = getCopyTableMap();
-        if (copyMap.size === 0) return null;
-        const { code: nextCode, count } = rewriteStaticCopyStrings(code, mode, copyMap);
-        if (count === 0) return null;
+        const shortMap = getShortCopyTableMap();
+        if (copyMap.size === 0 && shortMap.size === 0) return null;
+        const { code: nextCode, count, shortCount } = rewriteStaticCopyStrings(
+          code,
+          mode,
+          copyMap,
+          undefined,
+          shortMap,
+        );
+        if (count === 0 && shortCount === 0) return null;
+        const imports = [
+          ...(count > 0 ? ['__sjT'] : []),
+          ...(shortCount > 0 ? ['__sjS'] : []),
+        ].join(',');
         return {
-          code: `import{__sjT}from${JSON.stringify(VIRTUAL_COPY_HELPER_ID)};\n${nextCode}`,
+          code: `import{${imports}}from${JSON.stringify(VIRTUAL_COPY_HELPER_ID)};\n${nextCode}`,
           map: null,
         };
       },

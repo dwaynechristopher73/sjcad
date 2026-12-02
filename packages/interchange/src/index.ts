@@ -82,3 +82,4 @@ export function getInterchangePrecisionProfile(
 export * from './2d/index.js';
 export * from './3d/index.js';
 export * from './batch/configuration-batch-export.js';
+export * from './verify/index.js';

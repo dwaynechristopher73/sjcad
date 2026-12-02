@@ -25,7 +25,8 @@
     "src/sim/tridexel-collision.ts",
     "src/sim/zmap-simulator.ts",
     "src/toolpaths/knife-cam-adapter.ts",
-    "src/toolpaths/milling-25d.ts"
+    "src/toolpaths/milling-25d.ts",
+    "src/verify/cnc-offline-verifier.ts"
   ],
   "thresholds": {
     "high": 80,

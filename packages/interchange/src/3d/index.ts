@@ -116,3 +116,34 @@ export {
 } from './step-roundtrip.js';
 
 export * from './xcaf-assembly.js';
+
+export { MATERIAL_COMPENSATION_PRESETS_DATA } from './material-compensation-catalog-data.js';
+
+export {
+  computeCompoundCompensationChain,
+  computeReciprocalScaleAxis,
+  evaluateMaterialCompensation,
+  getMaterialCompensationPreset,
+  hydrateMaterialCompensationCatalog,
+  isIdentityCompensationScale,
+  listMaterialCompensationPresets,
+  MATERIAL_AUTO_SUGGEST_THRESHOLD,
+  MATERIAL_NET_SCALE_MAX,
+  MATERIAL_NET_SCALE_MIN,
+  MATERIAL_STAGE_DELTA_MAX,
+  MATERIAL_STAGE_DELTA_MIN,
+  resetMaterialCompensationCatalog,
+  resolveExportScaleBridge,
+  resolveMaterialCompensationConfig,
+  type CompensationRole,
+  type CompoundCompensationChainResult,
+  type DimensionalBehaviorClass,
+  type MaterialCompensationCalibrationOverride,
+  type MaterialCompensationCatalogV1,
+  type MaterialCompensationConfig,
+  type MaterialCompensationEvaluation,
+  type MaterialCompensationPresetV1,
+  type MaterialCompensationProvenance,
+  type MaterialFamilyId,
+  type ResolvedMaterialCompensation,
+} from './material-compensation.js';

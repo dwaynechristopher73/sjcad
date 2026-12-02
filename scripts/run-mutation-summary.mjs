@@ -24,7 +24,12 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/interchange',
     dir: 'packages/interchange',
     phase: 'phase-2a',
-    shards: Object.freeze(['interchange-2d', 'interchange-3d']),
+    shards: Object.freeze([
+      'interchange-2d',
+      'interchange-3d',
+      'interchange-verify-2d',
+      'interchange-verify-3d-comp',
+    ]),
   }),
   Object.freeze({
     id: 'leather',
@@ -59,7 +64,7 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/cam',
     dir: 'packages/cam',
     phase: 'phase-2a',
-    shards: Object.freeze(['cam-pure', 'cam-zmap', 'cam-milling-25d']),
+    shards: Object.freeze(['cam-pure', 'cam-zmap', 'cam-milling-25d', 'cam-verify']),
   }),
 ]);
 

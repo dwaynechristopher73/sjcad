@@ -1,4 +1,5 @@
 import type {
+  DisplayUnit,
   DocumentConfigurationRow,
   FeatureId,
   ParameterUnit,
@@ -45,6 +46,7 @@ import {
   createActionButton,
   createButtonRow,
   createDrawerHeader,
+  createLabeledCheckbox,
   createLabeledRow,
   createNumberField,
   createPanelSection,
@@ -55,6 +57,10 @@ import {
   createCatalogSelectField,
   createStudioRow,
 } from './panel-helpers.js';
+import {
+  formatCompensatedDimensionParity,
+  UI_MOLD_COMP_QUICK_PRESETS,
+} from './m34c-drafts.js';
 import {
   computeReciprocalShrinkFactor,
   isReferenceDefaultShrinkPreset,
@@ -347,6 +353,13 @@ export class StudioDrawer {
   readonly #tier1ExportSetupMdBtn: HTMLButtonElement;
   readonly #tier1ExportSetupJsonBtn: HTMLButtonElement;
   readonly #tier13dStatus: HTMLDivElement;
+  readonly #compMaterialSel: HTMLSelectElement;
+  readonly #compSuggestionBanner: HTMLDivElement;
+  readonly #doubleCompBanner: HTMLDivElement;
+  readonly #doubleCompOverrideChk: HTMLInputElement;
+  readonly #doubleCompOverrideRow: HTMLLabelElement;
+  readonly #shrinkSelect: HTMLSelectElement;
+  #lastDisplayUnit: DisplayUnit = 'mm';
   // M4.4 Below-the-Fold HPGL/PLT & Multi-Die Batch
   readonly #tier1HpglKnifeModeSelect: HTMLSelectElement;
   readonly #tier1HpglBladeOffsetInput: HTMLInputElement;
@@ -1107,7 +1120,7 @@ export class StudioDrawer {
       testId: 'tier1-3d-status',
     });
 
-    // OR-03 Casting Shrink / Resin Chord & OR-04 Bridgeport DRO Controls (hidden by default right after #tier13dStatus)
+    // OR-03 Casting Shrink / OR-16 Bidirectional Material Advisor & Double-Compensation Guard
     const shrinkSelect = createSelectField({
       testId: 'tier1-shrink-preset',
       ariaLabel: 'Casting Shrink Alloy Preset',
@@ -1115,6 +1128,43 @@ export class StudioDrawer {
         ...UI_CASTING_SHRINK_PRESETS.map((p) => ({ value: p.id, label: p.label })),
         { value: 'custom', label: 'Custom Test Bar (L_cad / L_metal)' },
       ],
+    });
+    this.#shrinkSelect = shrinkSelect;
+    this.#compMaterialSel = createSelectField({
+      testId: 'tier1-comp-material',
+      ariaLabel: 'OR-16 Bidirectional Material Compensation Preset',
+      items: [
+        { value: 'none', label: 'Nominal 1:1 Stable (0.00% → 1.0000×)' },
+        ...UI_MOLD_COMP_QUICK_PRESETS.filter((p) => p.id !== 'none').map((p) => ({
+          value: p.id,
+          label: p.label,
+        })),
+      ],
+    });
+    this.#compSuggestionBanner = createEl('div', {
+      className: 'studio-badge-warn',
+      testId: 'tier1-comp-suggestion-banner',
+    });
+    this.#compSuggestionBanner.hidden = true;
+    this.#doubleCompBanner = createEl('div', {
+      className: 'studio-badge-warn',
+      testId: 'tier1-double-comp-banner',
+    });
+    this.#doubleCompBanner.hidden = true;
+    const dblOverride = createLabeledCheckbox(
+      'Override 1:1 Lock (allow stacked S² export)',
+      'tier1-double-comp-override',
+      false,
+      undefined,
+      'mach-check-label',
+    );
+    this.#doubleCompOverrideChk = dblOverride.checkbox;
+    this.#doubleCompOverrideRow = dblOverride.row;
+    this.#doubleCompOverrideRow.hidden = true;
+    this.#doubleCompOverrideChk.addEventListener('change', () => {
+      const locked = !this.#doubleCompOverrideChk.checked;
+      this.#compMaterialSel.disabled = locked;
+      this.#shrinkSelect.disabled = locked;
     });
     const shrinkWarningBadge = createEl('div', {
       className: 'studio-badge studio-badge-warn',
@@ -1173,13 +1223,27 @@ export class StudioDrawer {
           ? `Shop-Measured S_total = ${res.sTotal.toFixed(5)}× (${res.lCadMm} / ${res.lMetalMm} mm)`
           : res.error;
       }
+      const matPreset = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === this.#compMaterialSel.value);
+      if (matPreset === undefined || matPreset.behavior === 'stable') {
+        this.#compSuggestionBanner.hidden = true;
+        this.#compSuggestionBanner.textContent = '';
+      } else {
+        const dir =
+          matPreset.behavior === 'shrinkage'
+            ? 'Scale UP (Shrinkage)'
+            : 'Scale DOWN (Expansion)';
+        this.#compSuggestionBanner.hidden = false;
+        this.#compSuggestionBanner.textContent = `${dir}: ${matPreset.deltaPct} → ${matPreset.scale[0].toFixed(4)}× (50 mm → ${formatCompensatedDimensionParity(50, matPreset.scale[0], this.#lastDisplayUnit)})`;
+      }
     };
     shrinkSelect.addEventListener('change', syncShopReadinessUi);
+    this.#compMaterialSel.addEventListener('change', syncShopReadinessUi);
     shrinkLCadInput.addEventListener('input', syncShopReadinessUi);
     shrinkLMetalInput.addEventListener('input', syncShopReadinessUi);
 
     const build3DRequest = (format: Tier1Export3DRequestParams['format']): Tier1Export3DRequestParams | null => {
       const choice = shrinkSelect.value as ShrinkPresetChoice;
+      const matChoice = this.#compMaterialSel.value;
       const resinId = resinChordSelect.value as '' | ResinPrinterPresetId;
       const machineMode = machineModeSelect.value as Export3DMachineMode;
       let shrinkFields: Partial<Tier1Export3DRequestParams> = {};
@@ -1191,6 +1255,8 @@ export class StudioDrawer {
           return null;
         }
         shrinkFields = { customShrinkLCadMm: res.lCadMm, customShrinkLMetalMm: res.lMetalMm };
+      } else if (matChoice !== 'none') {
+        shrinkFields = { materialId: matChoice };
       } else if (choice !== 'none') {
         shrinkFields = { shrinkPresetId: choice as CastingShrinkPresetId };
       }
@@ -1199,6 +1265,7 @@ export class StudioDrawer {
         format,
         ...shrinkFields,
         ...(resinId !== '' ? { resinChordPresetId: resinId } : {}),
+        ...(this.#doubleCompOverrideChk.checked ? { allowDoubleCompensationOverride: true } : {}),
         machineMode,
       };
     };
@@ -1211,6 +1278,10 @@ export class StudioDrawer {
     const shopReadinessPanel = createEl(
       'div',
       { className: 'studio-shop-panel', testId: 'tier1-shop-panel' },
+      this.#doubleCompBanner,
+      this.#doubleCompOverrideRow,
+      createLabeledRow('Material', this.#compMaterialSel),
+      this.#compSuggestionBanner,
       createLabeledRow('Shrink', shrinkSelect),
       shrinkWarningBadge,
       shrinkCustomRow,
@@ -2032,6 +2103,39 @@ export class StudioDrawer {
       if (e3.droHoleCount !== undefined) {
         this.#tier13dStatus.dataset['droHoleCount'] = String(e3.droHoleCount);
       }
+    }
+    this.#lastDisplayUnit = wb.displayUnit;
+    const activeMoldComp = wb.evaluation?.features.find(
+      (f) =>
+        f.mesh !== null &&
+        f.visible &&
+        !f.suppressed &&
+        !f.suppressedByDependency &&
+        !f.rolledBack &&
+        f.activeMoldCompensation !== undefined,
+    )?.activeMoldCompensation;
+    if (activeMoldComp !== undefined) {
+      this.#doubleCompBanner.hidden = false;
+      this.#doubleCompOverrideRow.hidden = false;
+      this.#doubleCompBanner.textContent = `Double-Compensation Guard: Mode B "${activeMoldComp.featureName}" (${activeMoldComp.materialId} ${activeMoldComp.scale[0].toFixed(4)}×) active — export locked to 1.0000× to prevent S² scaling.`;
+      const locked = !this.#doubleCompOverrideChk.checked;
+      this.#compMaterialSel.disabled = locked;
+      this.#shrinkSelect.disabled = locked;
+    } else {
+      this.#doubleCompBanner.hidden = true;
+      this.#doubleCompOverrideRow.hidden = true;
+      this.#doubleCompOverrideChk.checked = false;
+      this.#compMaterialSel.disabled = false;
+      this.#shrinkSelect.disabled = false;
+    }
+    const curMatPreset = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === this.#compMaterialSel.value);
+    if (curMatPreset !== undefined && curMatPreset.behavior !== 'stable') {
+      const dir =
+        curMatPreset.behavior === 'shrinkage'
+          ? 'Scale UP (Shrinkage)'
+          : 'Scale DOWN (Expansion)';
+      this.#compSuggestionBanner.hidden = false;
+      this.#compSuggestionBanner.textContent = `${dir}: ${curMatPreset.deltaPct} → ${curMatPreset.scale[0].toFixed(4)}× (50 mm → ${formatCompensatedDimensionParity(50, curMatPreset.scale[0], this.#lastDisplayUnit)})`;
     }
     if (studio.lastHpglExport !== undefined && studio.lastHpglExport !== null) {
       const h = studio.lastHpglExport;

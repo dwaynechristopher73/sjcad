@@ -58,6 +58,7 @@ export interface RibbonCallbacks {
   readonly onStartCreateSplitBody?: () => void;
   readonly onStartCreateScaleBody?: () => void;
   readonly onStartCreateMoveCopyBody?: () => void;
+  readonly onStartCreateMoldComp?: () => void;
   readonly onToggleSurfaceAnalysisPanel?: () => void;
   readonly isSurfaceAnalysisPanelOpen?: () => boolean;
   readonly onToggleAssemblyPanel?: () => void;
@@ -70,6 +71,8 @@ export interface RibbonCallbacks {
   readonly isCamPanelOpen?: () => boolean;
   readonly onToggleCalibrationPanel?: () => void;
   readonly isCalibrationPanelOpen?: () => boolean;
+  readonly onToggleOfflineVerifierPanel?: () => void;
+  readonly isOfflineVerifierPanelOpen?: () => boolean;
   readonly onUndo: () => void;
   readonly onRedo: () => void;
   readonly onExportStep: () => void;
@@ -147,33 +150,8 @@ export class RibbonBar {
   readonly #tabButtons: Record<RibbonTab, HTMLButtonElement>;
   readonly #panels: Record<RibbonTab, HTMLDivElement>;
 
-  readonly #createBoxBtn: HTMLButtonElement;
-  readonly #createCylinderBtn: HTMLButtonElement;
-  readonly #createSphereBtn: HTMLButtonElement;
-  readonly #createExtrudeBtn: HTMLButtonElement;
-  readonly #createRevolveBtn: HTMLButtonElement;
-  readonly #createFilletBtn: HTMLButtonElement;
-  readonly #createChamferBtn: HTMLButtonElement;
-  readonly #createShellBtn: HTMLButtonElement;
-  readonly #createBooleanBtn: HTMLButtonElement;
-  readonly #createDatumPlaneBtn: HTMLButtonElement;
-  readonly #createDatumAxisBtn: HTMLButtonElement;
-  readonly #createMirrorBtn: HTMLButtonElement;
-  readonly #createLinearPatternBtn: HTMLButtonElement;
-  readonly #createCircularPatternBtn: HTMLButtonElement;
-  readonly #createLoftBtn: HTMLButtonElement;
-  readonly #createSweepBtn: HTMLButtonElement;
-  readonly #createHoleBtn: HTMLButtonElement;
-  readonly #createDraftBtn: HTMLButtonElement;
-  readonly #createRibBtn: HTMLButtonElement;
-  readonly #createSplitBodyBtn: HTMLButtonElement;
-  readonly #createScaleBodyBtn: HTMLButtonElement;
-  readonly #createMoveCopyBodyBtn: HTMLButtonElement;
-  readonly #openSurfaceAnalysisBtn: HTMLButtonElement;
-  readonly #openAssemblyBtn: HTMLButtonElement;
-  readonly #openMachineryBtn: HTMLButtonElement;
-  readonly #openHorologyBtn: HTMLButtonElement;
-  readonly #openCamBtn: HTMLButtonElement;
+  readonly #solidCreateBtns: readonly HTMLButtonElement[];
+  readonly #panelToggleBtns: readonly (readonly [HTMLButtonElement, (() => boolean) | undefined])[];
   readonly #ribbonUndoBtn: HTMLButtonElement;
   readonly #ribbonRedoBtn: HTMLButtonElement;
 
@@ -198,6 +176,7 @@ export class RibbonBar {
   readonly #inspectFeatureCount: HTMLSpanElement;
   readonly #inspectOpenParamsBtn: HTMLButtonElement;
   readonly #inspectOpenCalibrationBtn: HTMLButtonElement;
+  readonly #inspectVerifyMachineBtn: HTMLButtonElement;
   readonly #inspectOpenUnrollBtn: HTMLButtonElement;
   readonly #inspectOpenLeatherBtn: HTMLButtonElement;
   readonly #inspectOpenExport2dBtn: HTMLButtonElement;
@@ -469,214 +448,69 @@ export class RibbonBar {
       return btn;
     };
 
-    // 3. SOLID Ribbon Panel
-    this.#createBoxBtn = makeRibbonBtn('box', 'Box', 'create-box-btn', () =>
-      callbacks.onStartCreate('box'),
-    );
-    this.#createCylinderBtn = makeRibbonBtn('cylinder', 'Cylinder', 'create-cylinder-btn', () =>
-      callbacks.onStartCreate('cylinder'),
-    );
-    this.#createSphereBtn = makeRibbonBtn('sphere', 'Sphere', 'create-sphere-btn', () =>
-      callbacks.onStartCreate('sphere'),
-    );
-    this.#createExtrudeBtn = makeRibbonBtn(
-      'extrude',
-      'Extrude',
-      'create-extrude-btn',
-      () => callbacks.onStartCreateExtrude(),
-      'accent',
-      'Extrude closed 2D sketch profile(s) into a solid feature',
-    );
-    this.#createRevolveBtn = makeRibbonBtn(
-      'revolve',
-      'Revolve',
-      'create-revolve-btn',
-      () => callbacks.onStartCreateRevolve(),
-      'accent',
-      'Revolve closed 2D sketch profile(s) around an axis',
-    );
-    this.#createFilletBtn = makeRibbonBtn(
-      'fillet',
-      'Fillet',
-      'create-fillet-btn',
-      () => callbacks.onStartCreateFillet(),
-      'default',
-      'Round solid edges with constant or variable fillet radius',
-    );
-    this.#createChamferBtn = makeRibbonBtn(
-      'chamfer',
-      'Chamfer',
-      'create-chamfer-btn',
-      () => callbacks.onStartCreateChamfer(),
-      'default',
-      'Bevel solid edges (symmetric, two-distance, or distance-angle)',
-    );
-    this.#createShellBtn = makeRibbonBtn(
-      'shell',
-      'Shell',
-      'create-shell-btn',
-      () => callbacks.onStartCreateShell(),
-      'default',
-      'Hollow out a solid body with uniform wall thickness',
-    );
-    this.#createBooleanBtn = makeRibbonBtn(
-      'boolean',
-      'Boolean',
-      'create-boolean-btn',
-      () => callbacks.onStartCreateBoolean(),
-      'default',
-      'Combine solid bodies with union, subtract, or intersect',
-    );
-    this.#createDatumPlaneBtn = makeRibbonBtn(
-      'datumPlane',
-      'Datum Plane',
-      'create-datum-plane-btn',
-      () => callbacks.onStartCreateDatumPlane(),
-      'compact',
-      'Create analytical construction Datum Plane (offset, 3-point, mid-plane, normal to edge)',
-    );
-    this.#createDatumAxisBtn = makeRibbonBtn(
-      'datumAxis',
-      'Datum Axis',
-      'create-datum-axis-btn',
-      () => callbacks.onStartCreateDatumAxis(),
-      'compact',
-      'Create analytical construction Datum Axis (2 points, cylinder face, plane intersection)',
-    );
-    this.#createMirrorBtn = makeRibbonBtn(
-      'mirror',
-      'Mirror',
-      'create-mirror-btn',
-      () => callbacks.onStartCreateMirror(),
-      'compact',
-      'Mirror a solid body across an origin plane, datum plane, or planar face',
-    );
-    this.#createLinearPatternBtn = makeRibbonBtn(
-      'linearPattern',
-      'Linear Pattern',
-      'create-linear-pattern-btn',
-      () => callbacks.onStartCreateLinearPattern(),
-      'compact',
-      'Array a solid body in 1D or 2D linear directions',
-    );
-    this.#createCircularPatternBtn = makeRibbonBtn(
-      'circularPattern',
-      'Circular Pattern',
-      'create-circular-pattern-btn',
-      () => callbacks.onStartCreateCircularPattern(),
-      'compact',
-      'Array a solid body around a Datum Axis or explicit 3D axis',
-    );
-    this.#createLoftBtn = makeRibbonBtn(
-      'loft',
-      'Loft',
-      'create-loft-btn',
-      () => callbacks.onStartCreateLoft(),
-      'compact',
-      'Blend a solid or surface across 2 or more sketch cross-sections',
-    );
-    this.#createSweepBtn = makeRibbonBtn(
-      'sweep',
-      'Sweep',
-      'create-sweep-btn',
-      () => callbacks.onStartCreateSweep(),
-      'compact',
-      'Sweep a closed sketch profile along a sketch path or 3D solid edges',
-    );
-    this.#createHoleBtn = makeRibbonBtn(
-      'circle',
-      'Hole',
-      'create-hole-btn',
-      () => callbacks.onStartCreateHole?.(),
-      'compact',
-      'Create parametric simple, counterbore, countersink, or ISO M3–M12 threaded hole',
-    );
-    this.#createDraftBtn = makeRibbonBtn(
-      'chamfer',
-      'Draft',
-      'create-draft-btn',
-      () => callbacks.onStartCreateDraft?.(),
-      'compact',
-      'Apply casting/molding draft angle to solid faces (OR-03)',
-    );
-    this.#createRibBtn = makeRibbonBtn(
-      'extrude',
-      'Rib',
-      'create-rib-btn',
-      () => callbacks.onStartCreateRib?.(),
-      'compact',
-      'Build structural rib from open 2D sketch profile',
-    );
-    this.#createSplitBodyBtn = makeRibbonBtn(
-      'plane',
-      'Split',
-      'create-split-body-btn',
-      () => callbacks.onStartCreateSplitBody?.(),
-      'compact',
-      'Split solid body by plane into fragments',
-    );
-    this.#createScaleBodyBtn = makeRibbonBtn(
-      'box',
-      'Scale',
-      'create-scale-body-btn',
-      () => callbacks.onStartCreateScaleBody?.(),
-      'compact',
-      'Uniformly scale solid body about centroid, origin, or custom anchor',
-    );
-    this.#createMoveCopyBodyBtn = makeRibbonBtn(
-      'mirror',
-      'Move/Copy',
-      'create-move-copy-body-btn',
-      () => callbacks.onStartCreateMoveCopyBody?.(),
-      'compact',
-      'Translate/rotate or copy solid body',
-    );
-    this.#openSurfaceAnalysisBtn = makeRibbonBtn(
-      'inspect',
-      'Surface QA',
-      'open-surface-analysis-btn',
-      () => callbacks.onToggleSurfaceAnalysisPanel?.(),
-      'compact',
-      'Open Surface & Analysis (Zebra, Curvature, Comb, Draft OR-03, Deviation) & Instanced Preview',
-    );
-    this.#openAssemblyBtn = makeRibbonBtn(
-      'box',
-      'Assembly',
-      'open-assembly-panel-btn',
-      () => callbacks.onToggleAssemblyPanel?.(),
-      'accent',
-      'Open Interactive Assembly Tree, BOM, Mass/Inertia & AP242 XCAF STEP Workbench',
-    );
-    this.#openMachineryBtn = makeRibbonBtn(
-      'extrude',
-      'Machinery',
-      'open-machinery-panel-btn',
-      () => callbacks.onToggleMachineryPanel?.(),
-      'accent',
-      'Open Machinery Workbench (3D Mates, B-Rep Clash, Sheet Metal & Orthographic HLR)',
-    );
-    this.#openHorologyBtn = makeRibbonBtn(
-      'circle',
-      'Horology',
-      'open-horology-panel-btn',
-      () => callbacks.onToggleHorologyPanel?.(),
-      'accent',
-      'Open Horology Workbench (Watch Gears, Jewels & Fits, Gear-Pair Mesh & H-07 Handoff)',
-    );
-    this.#openCamBtn = makeRibbonBtn(
-      'extrude',
-      'CAM',
-      'open-cam-panel-btn',
-      () => callbacks.onToggleCamPanel?.(),
-      'accent',
-      'Open Multi-Axis CAM Workbench (Toolpaths, Z-Map/Tri-Dexel Sim & OR-08 8-Dialect Posts)',
-    );
-    this.#ribbonUndoBtn = makeRibbonBtn('undo', 'Undo', 'ribbon-undo-btn', () =>
-      callbacks.onUndo(),
-    );
-    this.#ribbonRedoBtn = makeRibbonBtn('redo', 'Redo', 'ribbon-redo-btn', () =>
-      callbacks.onRedo(),
-    );
+    const createBoxBtn = makeRibbonBtn('box', 'Box', 'create-box-btn', () => callbacks.onStartCreate('box'));
+    const createCylinderBtn = makeRibbonBtn('cylinder', 'Cylinder', 'create-cylinder-btn', () => callbacks.onStartCreate('cylinder'));
+    const createSphereBtn = makeRibbonBtn('sphere', 'Sphere', 'create-sphere-btn', () => callbacks.onStartCreate('sphere'));
+    const createExtrudeBtn = makeRibbonBtn('extrude', 'Extrude', 'create-extrude-btn', () => callbacks.onStartCreateExtrude(), 'accent', 'Extrude closed 2D sketch profile(s) into a solid feature');
+    const createRevolveBtn = makeRibbonBtn('revolve', 'Revolve', 'create-revolve-btn', () => callbacks.onStartCreateRevolve(), 'accent', 'Revolve closed 2D sketch profile(s) around an axis');
+    const createFilletBtn = makeRibbonBtn('fillet', 'Fillet', 'create-fillet-btn', () => callbacks.onStartCreateFillet(), 'default', 'Round solid edges with constant or variable fillet radius');
+    const createChamferBtn = makeRibbonBtn('chamfer', 'Chamfer', 'create-chamfer-btn', () => callbacks.onStartCreateChamfer(), 'default', 'Bevel solid edges (symmetric, two-distance, or distance-angle)');
+    const createShellBtn = makeRibbonBtn('shell', 'Shell', 'create-shell-btn', () => callbacks.onStartCreateShell(), 'default', 'Hollow out a solid body with uniform wall thickness');
+    const createBooleanBtn = makeRibbonBtn('boolean', 'Boolean', 'create-boolean-btn', () => callbacks.onStartCreateBoolean(), 'default', 'Combine solid bodies with union, subtract, or intersect');
+    const createDatumPlaneBtn = makeRibbonBtn('datumPlane', 'Datum Plane', 'create-datum-plane-btn', () => callbacks.onStartCreateDatumPlane(), 'compact', 'Create analytical construction Datum Plane (offset, 3-point, mid-plane, normal to edge)');
+    const createDatumAxisBtn = makeRibbonBtn('datumAxis', 'Datum Axis', 'create-datum-axis-btn', () => callbacks.onStartCreateDatumAxis(), 'compact', 'Create analytical construction Datum Axis (2 points, cylinder face, plane intersection)');
+    const createMirrorBtn = makeRibbonBtn('mirror', 'Mirror', 'create-mirror-btn', () => callbacks.onStartCreateMirror(), 'compact', 'Mirror a solid body across an origin plane, datum plane, or planar face');
+    const createLinearPatternBtn = makeRibbonBtn('linearPattern', 'Linear Pattern', 'create-linear-pattern-btn', () => callbacks.onStartCreateLinearPattern(), 'compact', 'Array a solid body in 1D or 2D linear directions');
+    const createCircularPatternBtn = makeRibbonBtn('circularPattern', 'Circular Pattern', 'create-circular-pattern-btn', () => callbacks.onStartCreateCircularPattern(), 'compact', 'Array a solid body around a Datum Axis or explicit 3D axis');
+    const createLoftBtn = makeRibbonBtn('loft', 'Loft', 'create-loft-btn', () => callbacks.onStartCreateLoft(), 'compact', 'Blend a solid or surface across 2 or more sketch cross-sections');
+    const createSweepBtn = makeRibbonBtn('sweep', 'Sweep', 'create-sweep-btn', () => callbacks.onStartCreateSweep(), 'compact', 'Sweep a closed sketch profile along a sketch path or 3D solid edges');
+    const createHoleBtn = makeRibbonBtn('circle', 'Hole', 'create-hole-btn', () => callbacks.onStartCreateHole?.(), 'compact', 'Create parametric simple, counterbore, countersink, or ISO M3–M12 threaded hole');
+    const createDraftBtn = makeRibbonBtn('chamfer', 'Draft', 'create-draft-btn', () => callbacks.onStartCreateDraft?.(), 'compact', 'Apply casting/molding draft angle to solid faces (OR-03)');
+    const createRibBtn = makeRibbonBtn('extrude', 'Rib', 'create-rib-btn', () => callbacks.onStartCreateRib?.(), 'compact', 'Build structural rib from open 2D sketch profile');
+    const createSplitBodyBtn = makeRibbonBtn('plane', 'Split', 'create-split-body-btn', () => callbacks.onStartCreateSplitBody?.(), 'compact', 'Split solid body by plane into fragments');
+    const createScaleBodyBtn = makeRibbonBtn('box', 'Scale', 'create-scale-body-btn', () => callbacks.onStartCreateScaleBody?.(), 'compact', 'Uniformly scale solid body about centroid, origin, or custom anchor');
+    const createMoveCopyBodyBtn = makeRibbonBtn('mirror', 'Move/Copy', 'create-move-copy-body-btn', () => callbacks.onStartCreateMoveCopyBody?.(), 'compact', 'Translate/rotate or copy solid body');
+    const createMoldCompBtn = makeRibbonBtn('box', 'Mold Comp', 'create-mold-comp-btn', () => callbacks.onStartCreateMoldComp?.(), 'compact', 'Add parametric Mode B mold shrinkage or expansion compensation feature');
+    this.#solidCreateBtns = [
+      createBoxBtn,
+      createCylinderBtn,
+      createSphereBtn,
+      createExtrudeBtn,
+      createRevolveBtn,
+      createFilletBtn,
+      createChamferBtn,
+      createShellBtn,
+      createBooleanBtn,
+      createDatumPlaneBtn,
+      createDatumAxisBtn,
+      createMirrorBtn,
+      createLinearPatternBtn,
+      createCircularPatternBtn,
+      createLoftBtn,
+      createSweepBtn,
+      createHoleBtn,
+      createDraftBtn,
+      createRibBtn,
+      createSplitBodyBtn,
+      createScaleBodyBtn,
+      createMoveCopyBodyBtn,
+      createMoldCompBtn,
+    ];
+
+    const openSurfaceAnalysisBtn = makeRibbonBtn('inspect', 'Surface QA', 'open-surface-analysis-btn', () => callbacks.onToggleSurfaceAnalysisPanel?.(), 'compact', 'Open Surface & Analysis (Zebra, Curvature, Comb, Draft OR-03, Deviation) & Instanced Preview');
+    const openAssemblyBtn = makeRibbonBtn('box', 'Assembly', 'open-assembly-panel-btn', () => callbacks.onToggleAssemblyPanel?.(), 'accent', 'Open Interactive Assembly Tree, BOM, Mass/Inertia & AP242 XCAF STEP Workbench');
+    const openMachineryBtn = makeRibbonBtn('extrude', 'Machinery', 'open-machinery-panel-btn', () => callbacks.onToggleMachineryPanel?.(), 'accent', 'Open Machinery Workbench (3D Mates, B-Rep Clash, Sheet Metal & Orthographic HLR)');
+    const openHorologyBtn = makeRibbonBtn('circle', 'Horology', 'open-horology-panel-btn', () => callbacks.onToggleHorologyPanel?.(), 'accent', 'Open Horology Workbench (Watch Gears, Jewels & Fits, Gear-Pair Mesh & H-07 Handoff)');
+    const openCamBtn = makeRibbonBtn('extrude', 'CAM', 'open-cam-panel-btn', () => callbacks.onToggleCamPanel?.(), 'accent', 'Open Multi-Axis CAM Workbench (Toolpaths, Z-Map/Tri-Dexel Sim & OR-08 8-Dialect Posts)');
+    this.#panelToggleBtns = [
+      [openSurfaceAnalysisBtn, callbacks.isSurfaceAnalysisPanelOpen],
+      [openAssemblyBtn, callbacks.isAssemblyPanelOpen],
+      [openMachineryBtn, callbacks.isMachineryPanelOpen],
+      [openHorologyBtn, callbacks.isHorologyPanelOpen],
+      [openCamBtn, callbacks.isCamPanelOpen],
+    ];
+    this.#ribbonUndoBtn = makeRibbonBtn('undo', 'Undo', 'ribbon-undo-btn', () => callbacks.onUndo());
+    this.#ribbonRedoBtn = makeRibbonBtn('redo', 'Redo', 'ribbon-redo-btn', () => callbacks.onRedo());
 
     const makeGroup = (
       title: string,
@@ -693,30 +527,19 @@ export class RibbonBar {
         createEl('div', { className: 'ribbon-group-title', text: title }),
       );
 
-    const sketchFeatureGroup = makeGroup('SKETCH FEATURES', [this.#createExtrudeBtn, this.#createRevolveBtn]);
-    const createGroup = makeGroup('CREATE PRIMITIVE', [this.#createBoxBtn, this.#createCylinderBtn, this.#createSphereBtn]);
-    const modifyGroup = makeGroup('MODIFY', [this.#createFilletBtn, this.#createChamferBtn, this.#createShellBtn, this.#createBooleanBtn]);
-    const constructGroup = makeGroup('CONSTRUCT', [this.#createDatumPlaneBtn, this.#createDatumAxisBtn]);
-    const patternMirrorGroup = makeGroup('PATTERN & MIRROR', [this.#createMirrorBtn, this.#createLinearPatternBtn, this.#createCircularPatternBtn]);
-    const sweepLoftGroup = makeGroup('SWEEP & LOFT', [this.#createLoftBtn, this.#createSweepBtn]);
-    const historyGroup = makeGroup('HISTORY', [this.#ribbonUndoBtn, this.#ribbonRedoBtn]);
-    const solidToolsGroup = makeGroup(
-      'SOLID TOOLS',
-      [this.#createHoleBtn, this.#createDraftBtn, this.#createRibBtn, this.#createSplitBodyBtn, this.#createScaleBodyBtn, this.#createMoveCopyBodyBtn],
-      { testId: 'ribbon-group-m34c' },
-    );
+    const makePanel = (testId: string, ...children: Node[]): HTMLDivElement =>
+      createEl('div', { className: 'ribbon-panel', testId }, ...children);
 
-    const solidPanel = createEl(
-      'div',
-      { className: 'ribbon-panel', testId: 'ribbon-panel-solid' },
-      sketchFeatureGroup,
-      createGroup,
-      modifyGroup,
-      constructGroup,
-      patternMirrorGroup,
-      sweepLoftGroup,
-      solidToolsGroup,
-      historyGroup,
+    const solidPanel = makePanel(
+      'ribbon-panel-solid',
+      makeGroup('SKETCH FEATURES', [createExtrudeBtn, createRevolveBtn]),
+      makeGroup('CREATE PRIMITIVE', [createBoxBtn, createCylinderBtn, createSphereBtn]),
+      makeGroup('MODIFY', [createFilletBtn, createChamferBtn, createShellBtn, createBooleanBtn]),
+      makeGroup('CONSTRUCT', [createDatumPlaneBtn, createDatumAxisBtn]),
+      makeGroup('PATTERN & MIRROR', [createMirrorBtn, createLinearPatternBtn, createCircularPatternBtn]),
+      makeGroup('SWEEP & LOFT', [createLoftBtn, createSweepBtn]),
+      makeGroup('SOLID TOOLS', [createHoleBtn, createDraftBtn, createRibBtn, createSplitBodyBtn, createScaleBodyBtn, createMoveCopyBodyBtn, createMoldCompBtn], { testId: 'ribbon-group-m34c' }),
+      makeGroup('HISTORY', [this.#ribbonUndoBtn, this.#ribbonRedoBtn]),
     );
 
     // 4. SKETCH Ribbon Panel
@@ -753,77 +576,21 @@ export class RibbonBar {
       'Align orthographic camera normal to active sketch plane (N)',
     );
 
-    const sketchSessionGroup = createEl(
-      'div',
-      { className: 'ribbon-group' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#sketchNewBtn,
-        this.#sketchFinishBtn,
-        this.#sketchCancelBtn,
-        this.#sketchNormalToBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'SKETCH SESSION' }),
-    );
+    const sketchSessionGroup = makeGroup('SKETCH SESSION', [
+      this.#sketchNewBtn,
+      this.#sketchFinishBtn,
+      this.#sketchCancelBtn,
+      this.#sketchNormalToBtn,
+    ]);
 
     this.#sketchToolButtons = {
-      select: makeRibbonBtn(
-        'select',
-        'Select',
-        'sketch-tool-select',
-        () => callbacks.onSelectSketchTool('select'),
-        'compact',
-        'Select & drag vertices (S)',
-      ),
-      line: makeRibbonBtn(
-        'line',
-        'Line',
-        'sketch-tool-line',
-        () => callbacks.onSelectSketchTool('line'),
-        'compact',
-        'Chained line tool (L)',
-      ),
-      rectangle: makeRibbonBtn(
-        'rectangle',
-        'Rect',
-        'sketch-tool-rectangle',
-        () => callbacks.onSelectSketchTool('rectangle'),
-        'compact',
-        '2-corner rectangle (R)',
-      ),
-      circle: makeRibbonBtn(
-        'circle',
-        'Circle',
-        'sketch-tool-circle',
-        () => callbacks.onSelectSketchTool('circle'),
-        'compact',
-        'Center-radius circle (C)',
-      ),
-      arc: makeRibbonBtn(
-        'arc',
-        'Arc',
-        'sketch-tool-arc',
-        () => callbacks.onSelectSketchTool('arc'),
-        'compact',
-        '3-point arc (A)',
-      ),
-      point: makeRibbonBtn(
-        'point',
-        'Point',
-        'sketch-tool-point',
-        () => callbacks.onSelectSketchTool('point'),
-        'compact',
-        'Standalone sketch point (P)',
-      ),
-      dimension: makeRibbonBtn(
-        'dimension',
-        'Dim',
-        'sketch-tool-dimension',
-        () => callbacks.onSelectSketchTool('dimension'),
-        'compact',
-        'Place or edit driving dimension (D)',
-      ),
+      select: makeRibbonBtn('select', 'Select', 'sketch-tool-select', () => callbacks.onSelectSketchTool('select'), 'compact', 'Select & drag vertices (S)'),
+      line: makeRibbonBtn('line', 'Line', 'sketch-tool-line', () => callbacks.onSelectSketchTool('line'), 'compact', 'Chained line tool (L)'),
+      rectangle: makeRibbonBtn('rectangle', 'Rect', 'sketch-tool-rectangle', () => callbacks.onSelectSketchTool('rectangle'), 'compact', '2-corner rectangle (R)'),
+      circle: makeRibbonBtn('circle', 'Circle', 'sketch-tool-circle', () => callbacks.onSelectSketchTool('circle'), 'compact', 'Center-radius circle (C)'),
+      arc: makeRibbonBtn('arc', 'Arc', 'sketch-tool-arc', () => callbacks.onSelectSketchTool('arc'), 'compact', '3-point arc (A)'),
+      point: makeRibbonBtn('point', 'Point', 'sketch-tool-point', () => callbacks.onSelectSketchTool('point'), 'compact', 'Standalone sketch point (P)'),
+      dimension: makeRibbonBtn('dimension', 'Dim', 'sketch-tool-dimension', () => callbacks.onSelectSketchTool('dimension'), 'compact', 'Place or edit driving dimension (D)'),
     };
 
     this.#sketchConstructionBtn = makeRibbonBtn(
@@ -835,23 +602,16 @@ export class RibbonBar {
       'Toggle Construction geometry (X)',
     );
 
-    const sketchDrawGroup = createEl(
-      'div',
-      { className: 'ribbon-group' },
-      createEl(
-        'div',
-        { className: 'ribbon-group-actions' },
-        this.#sketchToolButtons.select,
-        this.#sketchToolButtons.line,
-        this.#sketchToolButtons.rectangle,
-        this.#sketchToolButtons.circle,
-        this.#sketchToolButtons.arc,
-        this.#sketchToolButtons.point,
-        this.#sketchToolButtons.dimension,
-        this.#sketchConstructionBtn,
-      ),
-      createEl('div', { className: 'ribbon-group-title', text: 'DRAW' }),
-    );
+    const sketchDrawGroup = makeGroup('DRAW', [
+      this.#sketchToolButtons.select,
+      this.#sketchToolButtons.line,
+      this.#sketchToolButtons.rectangle,
+      this.#sketchToolButtons.circle,
+      this.#sketchToolButtons.arc,
+      this.#sketchToolButtons.point,
+      this.#sketchToolButtons.dimension,
+      this.#sketchConstructionBtn,
+    ]);
 
     const constraintButtonsMap = {} as Record<CoreConstraintKind, HTMLButtonElement>;
     const constraintGrid = createEl('div', { className: 'sketch-constraint-grid' });
@@ -974,6 +734,14 @@ export class RibbonBar {
       'compact',
       'Open Shop Calibration Profile (MEASUREMENT-KIT Tests 1–6)',
     );
+    this.#inspectVerifyMachineBtn = makeRibbonBtn(
+      'inspect',
+      'Verify Machine',
+      'inspect-verify-machine-btn',
+      () => callbacks.onToggleOfflineVerifierPanel?.(),
+      'accent',
+      'Open Offline Virtual Machine Accuracy & Preflight Verifier',
+    );
     this.#inspectOpenUnrollBtn = makeRibbonBtn(
       'loft',
       'Unroll / Squish',
@@ -1007,62 +775,23 @@ export class RibbonBar {
       'Select Shop Output Folder for direct file exports',
     );
 
-    const leatherPanel = createEl(
-      'div',
-      { className: 'ribbon-panel', testId: 'ribbon-panel-leather' },
-      makeGroup(
-        'LEATHERCRAFT & SURFACING',
-        [this.#inspectOpenLeatherBtn, this.#inspectOpenUnrollBtn],
-        { testId: 'ribbon-group-leather' },
-      ),
-    );
-    const assemblyPanel = createEl(
-      'div',
-      { className: 'ribbon-panel', testId: 'ribbon-panel-assembly' },
-      makeGroup('MULTI-BODY ASSEMBLY', [this.#openAssemblyBtn], {
-        testId: 'ribbon-group-assembly',
-      }),
-    );
-    const machineryPanel = createEl(
-      'div',
-      { className: 'ribbon-panel', testId: 'ribbon-panel-machinery' },
-      makeGroup('INDUSTRIAL MACHINERY', [this.#openMachineryBtn], {
-        testId: 'ribbon-group-machinery',
-      }),
-    );
-    const horologyPanel = createEl(
-      'div',
-      { className: 'ribbon-panel', testId: 'ribbon-panel-horology' },
-      makeGroup('MECHANICAL HOROLOGY', [this.#openHorologyBtn], {
-        testId: 'ribbon-group-horology',
-      }),
-    );
-    const camPanel = createEl(
-      'div',
-      { className: 'ribbon-panel', testId: 'ribbon-panel-cam' },
-      makeGroup('MULTI-AXIS CAM', [this.#openCamBtn], { testId: 'ribbon-group-cam' }),
-    );
+    const leatherPanel = makePanel('ribbon-panel-leather', makeGroup('LEATHERCRAFT & SURFACING', [this.#inspectOpenLeatherBtn, this.#inspectOpenUnrollBtn], { testId: 'ribbon-group-leather' }));
+    const assemblyPanel = makePanel('ribbon-panel-assembly', makeGroup('MULTI-BODY ASSEMBLY', [openAssemblyBtn], { testId: 'ribbon-group-assembly' }));
+    const machineryPanel = makePanel('ribbon-panel-machinery', makeGroup('INDUSTRIAL MACHINERY', [openMachineryBtn], { testId: 'ribbon-group-machinery' }));
+    const horologyPanel = makePanel('ribbon-panel-horology', makeGroup('MECHANICAL HOROLOGY', [openHorologyBtn], { testId: 'ribbon-group-horology' }));
+    const camPanel = makePanel('ribbon-panel-cam', makeGroup('MULTI-AXIS CAM', [openCamBtn], { testId: 'ribbon-group-cam' }));
 
-    const inspectPanel = createEl(
-      'div',
-      { className: 'ribbon-panel', testId: 'ribbon-panel-inspect' },
+    const inspectPanel = makePanel(
+      'ribbon-panel-inspect',
       makeGroup(
         'PARAMETERS & CALIBRATION',
-        [this.#inspectOpenParamsBtn, this.#openSurfaceAnalysisBtn, this.#inspectOpenCalibrationBtn],
+        [this.#inspectOpenParamsBtn, openSurfaceAnalysisBtn, this.#inspectOpenCalibrationBtn, this.#inspectVerifyMachineBtn],
         { testId: 'ribbon-group-inspect-tools' },
       ),
       createEl(
         'div',
         { className: 'ribbon-group ribbon-group-wide' },
-        createEl(
-          'div',
-          { className: 'inspect-strip' },
-          totalVol.box,
-          selectedVol.box,
-          bboxMetric.box,
-          meshMetric.box,
-          featMetric.box,
-        ),
+        createEl('div', { className: 'inspect-strip' }, totalVol.box, selectedVol.box, bboxMetric.box, meshMetric.box, featMetric.box),
         createEl('div', { className: 'ribbon-group-title', text: 'MASS & B-REP PROPERTIES' }),
       ),
     );
@@ -1210,43 +939,13 @@ export class RibbonBar {
     this.#ribbonRedoBtn.disabled = !ready || editingSketch || !(evaluation?.canRedo ?? false);
 
     const allowSolidCreate = ready && state.sketchMode === 'inactive';
-    this.#createBoxBtn.disabled = !allowSolidCreate;
-    this.#createCylinderBtn.disabled = !allowSolidCreate;
-    this.#createSphereBtn.disabled = !allowSolidCreate;
-    this.#createExtrudeBtn.disabled = !allowSolidCreate;
-    this.#createRevolveBtn.disabled = !allowSolidCreate;
-    this.#createFilletBtn.disabled = !allowSolidCreate;
-    this.#createChamferBtn.disabled = !allowSolidCreate;
-    this.#createShellBtn.disabled = !allowSolidCreate;
-    this.#createBooleanBtn.disabled = !allowSolidCreate;
-    this.#createDatumPlaneBtn.disabled = !allowSolidCreate;
-    this.#createDatumAxisBtn.disabled = !allowSolidCreate;
-    this.#createMirrorBtn.disabled = !allowSolidCreate;
-    this.#createLinearPatternBtn.disabled = !allowSolidCreate;
-    this.#createCircularPatternBtn.disabled = !allowSolidCreate;
-    this.#createLoftBtn.disabled = !allowSolidCreate;
-    this.#createSweepBtn.disabled = !allowSolidCreate;
-    this.#createHoleBtn.disabled = !allowSolidCreate;
-    this.#createDraftBtn.disabled = !allowSolidCreate;
-    this.#createRibBtn.disabled = !allowSolidCreate;
-    this.#createSplitBodyBtn.disabled = !allowSolidCreate;
-    this.#createScaleBodyBtn.disabled = !allowSolidCreate;
-    this.#createMoveCopyBodyBtn.disabled = !allowSolidCreate;
-    const saOpen = this.#callbacks.isSurfaceAnalysisPanelOpen?.() === true;
-    this.#openSurfaceAnalysisBtn.disabled = !allowSolidCreate;
-    this.#openSurfaceAnalysisBtn.classList.toggle('active', saOpen);
-    const asmOpen = this.#callbacks.isAssemblyPanelOpen?.() === true;
-    this.#openAssemblyBtn.disabled = !allowSolidCreate;
-    this.#openAssemblyBtn.classList.toggle('active', asmOpen);
-    const machOpen = this.#callbacks.isMachineryPanelOpen?.() === true;
-    this.#openMachineryBtn.disabled = !allowSolidCreate;
-    this.#openMachineryBtn.classList.toggle('active', machOpen);
-    const horoOpen = this.#callbacks.isHorologyPanelOpen?.() === true;
-    this.#openHorologyBtn.disabled = !allowSolidCreate;
-    this.#openHorologyBtn.classList.toggle('active', horoOpen);
-    const camOpen = this.#callbacks.isCamPanelOpen?.() === true;
-    this.#openCamBtn.disabled = !allowSolidCreate;
-    this.#openCamBtn.classList.toggle('active', camOpen);
+    for (const btn of this.#solidCreateBtns) {
+      btn.disabled = !allowSolidCreate;
+    }
+    for (const [btn, isOpen] of this.#panelToggleBtns) {
+      btn.disabled = !allowSolidCreate;
+      btn.classList.toggle('active', isOpen?.() === true);
+    }
 
     const exporting = state.stepStatus.state === 'exporting';
     this.#quickExportBtn.disabled = !ready || exporting || editingSketch;
@@ -1312,6 +1011,7 @@ export class RibbonBar {
     const activeStudioTab = this.#callbacks.getActiveStudioTab?.() ?? null;
     this.#inspectOpenParamsBtn.disabled = !allowStudio;
     this.#inspectOpenCalibrationBtn.disabled = !allowStudio;
+    this.#inspectVerifyMachineBtn.disabled = !allowStudio;
     this.#inspectOpenUnrollBtn.disabled = !allowStudio;
     this.#inspectOpenLeatherBtn.disabled = !allowStudio;
     this.#inspectOpenExport2dBtn.disabled = !allowStudio;
@@ -1320,6 +1020,10 @@ export class RibbonBar {
     this.#inspectOpenCalibrationBtn.classList.toggle(
       'active',
       this.#callbacks.isCalibrationPanelOpen?.() === true,
+    );
+    this.#inspectVerifyMachineBtn.classList.toggle(
+      'active',
+      this.#callbacks.isOfflineVerifierPanelOpen?.() === true,
     );
     this.#inspectOpenUnrollBtn.classList.toggle('active', activeStudioTab === 'unroll');
     this.#inspectOpenLeatherBtn.classList.toggle('active', activeStudioTab === 'leather');
