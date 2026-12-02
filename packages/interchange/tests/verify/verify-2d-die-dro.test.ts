@@ -442,6 +442,7 @@ describe('OR-15 Class 4 Verifiers (VM-DIE-01, VM-PLT-01, VM-DRO-01, VM-DST-01) &
       bladeOffsetMm: 0.5,
     });
     expect(compRep.checks[0]?.id).toBe('VM-PLT-01');
+    expect(compRep.overallStatus).toBe('PASS');
     expect(compRep.maxDimensionalErrorMm).toBeLessThanOrEqual(0.03);
 
     // TRAP VM-PLT-01: Perturb an HPGL PD coordinate by +4 plu (+0.10 mm) -> FAIL

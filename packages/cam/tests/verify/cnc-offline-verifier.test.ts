@@ -23,6 +23,7 @@ import {
   type PostDialectId,
   type PostProcessOptions,
 } from '../../src/posts/index.js';
+import { HolderCollisionDetector } from '../../src/sim/tridexel-collision.js';
 import { parseEmittedCncStream, verifyCncOfflineArtifact } from '../../src/verify/index.js';
 
 const ALL_7_CNC_DIALECTS: readonly PostDialectId[] = [
@@ -501,5 +502,174 @@ describe('OR-15 Class 2 CNC Offline Verifier (VM-CNC-01..06) & Adversarial Traps
     });
     expect(rep4.machineProfileId).toBe('cnc-4axis-indexed');
     expect(rep4.machineClass).toBe('cnc-4axis');
+  });
+
+  it('H9-T3 Defect 1: preserves native G03/G02 I/J/K & Heidenhain CC/C circular arcs — clean R=10 mm boss PASSes VM-CNC-02 and tampered gouging arc FAILs', () => {
+    const mill = { ...findStarterShopTool('endmill-flat-6mm')!, defaultSpindleRpm: 5000 };
+    const setup: CamSetupSpec = {
+      id: 'setup-boss-arc',
+      name: 'Circular Boss Setup',
+      stock: {
+        kind: 'box',
+        boundingBoxMm: { min: [0, 0, -10], max: [50, 50, 0] },
+        materialId: 'al-6061-t6',
+        sourceTag: 'reference-default',
+      },
+      wcs: DEFAULT_WCS_G54,
+      clearanceZMm: 25,
+      retractZMm: 5,
+    };
+    // Cutter radius = 3 mm orbiting R = 10 mm raised circular boss centered at (25, 25) -> path radius = 13 mm
+    const moves: readonly ToolpathMove[] = [
+      { kind: 'wcs', gCodeOffset: 'G54' },
+      {
+        kind: 'tool-change',
+        toolNumber: mill.toolNumber,
+        lengthOffsetRegister: mill.lengthOffsetRegister,
+        diameterOffsetRegister: mill.diameterOffsetRegister,
+        toolName: mill.name,
+      },
+      { kind: 'spindle', state: 'cw', rpm: 5000 },
+      { kind: 'coolant', mode: 'flood' },
+      { kind: 'rapid', target: [38, 25, 25] },
+      { kind: 'rapid', target: [38, 25, 5] },
+      { kind: 'linear', target: [38, 25, -4], feedMmPerMin: 250, role: 'plunge' },
+      // Two 180-deg CCW semicircles orbiting (25, 25) at R = 13 mm (straight chord would slice straight through boss!)
+      { kind: 'arc-ccw', plane: 'XY', target: [12, 25, -4], centerOffset: [-13, 0, 0], feedMmPerMin: 800, role: 'cut' },
+      { kind: 'arc-ccw', plane: 'XY', target: [38, 25, -4], centerOffset: [13, 0, 0], feedMmPerMin: 800, role: 'cut' },
+      { kind: 'rapid', target: [38, 25, 25] },
+    ];
+    const op: CamOperationResult = {
+      operationId: 'op-boss-arc',
+      name: 'Boss Contour Arc',
+      strategy: '2d-contour',
+      axisTier: '2.5-axis',
+      tool: mill,
+      moves,
+      ...computeToolpathMetrics(moves),
+      maxEngagementAngleDeg: 35,
+      diagnostics: [],
+    };
+    const bossProg = assembleCamProgram('BOSS_ARC', 'Circular Boss', setup, [op]);
+    // Target surface: R=10 mm raised boss at Z=0 inside r <= 9.8 mm, pocket floor Z=-4 outside
+    const targetBossZ = (x: number, y: number): number =>
+      Math.hypot(x - 25, y - 25) <= 9.8 ? 0 : -4;
+
+    // 1. Clean Haas NGC G03 I/J circular orbit -> VM-CNC-02 PASS (0 gouges, 0.0000 mm gouge depth)
+    const haasOpts: PostProcessOptions = { dialect: 'haas-ngc' };
+    const haasPost = postProcessCamProgram(bossProg, haasOpts);
+    const haasClean = verifyCncOfflineArtifact({
+      program: bossProg,
+      postOutput: haasPost,
+      postOptions: haasOpts,
+      machineProfileId: 'haas-mini-mill',
+      targetSurfaceZ: targetBossZ,
+      simulationPitchMm: 0.5,
+    });
+    const haasC2 = haasClean.checks.find((c) => c.id === 'VM-CNC-02');
+    expect(haasC2?.status).toBe('PASS');
+    expect(haasC2?.measuredValueMm).toBe(0);
+
+    // 2. Clean Heidenhain TNC CC/C circular orbit -> VM-CNC-02 PASS
+    const hhOpts: PostProcessOptions = { dialect: 'heidenhain-tnc' };
+    const hhPost = postProcessCamProgram(bossProg, hhOpts);
+    const hhClean = verifyCncOfflineArtifact({
+      program: bossProg,
+      postOutput: hhPost,
+      postOptions: hhOpts,
+      machineProfileId: 'haas-mini-mill',
+      targetSurfaceZ: targetBossZ,
+      simulationPitchMm: 0.5,
+    });
+    expect(hhClean.checks.find((c) => c.id === 'VM-CNC-02')?.status).toBe('PASS');
+
+    // 3. Adversarial tamper: shrink arc path into the boss (X38 -> X34, X12 -> X16, I-13 -> I-9, I13 -> I9 => R=9 mm < 13 mm!)
+    // Cutter edge reaches r = 6 mm, gouging 4.0000 mm deep into the R=10 mm boss -> VM-CNC-02 FAIL!
+    const gougingArcCode = haasPost.code
+      .replaceAll('X38.000', 'X34.000')
+      .replaceAll('X12.000', 'X16.000')
+      .replaceAll('I-13.000', 'I-9.000')
+      .replaceAll('I13.000', 'I9.000');
+    const gougeRep = verifyCncOfflineArtifact({
+      program: bossProg,
+      postOutput: { ...haasPost, code: gougingArcCode },
+      postOptions: haasOpts,
+      machineProfileId: 'haas-mini-mill',
+      targetSurfaceZ: targetBossZ,
+      simulationPitchMm: 0.5,
+    });
+    const gougeC2 = gougeRep.checks.find((c) => c.id === 'VM-CNC-02');
+    expect(gougeC2?.status).toBe('FAIL');
+    expect(gougeC2?.measuredValueMm).toBeGreaterThanOrEqual(3.5);
+  });
+
+  it('H9-T3 Defect 2: reconstructs 5-axis tilted toolAxis from emitted G-code and catches tilted holder crash clear of vertical [0,0,1]', () => {
+    const prog5 = make5AxisProgram(30); // toolAxis = [0, sin(30)=0.5, cos(30)=0.866]
+    const tool = prog5.operations[0]!.tool;
+    const opts: PostProcessOptions = { dialect: 'haas-ngc' };
+    const post5 = postProcessCamProgram(prog5, opts);
+
+    // Side clamp positioned at Y in [44, 60], Z in [30, 55], X in [20, 40]:
+    //  - Strictly clear of a vertical [0, 0, 1] holder centered at Y=20 (holder radius <= 18 mm -> max Y=38 < 44)
+    //  - Directly struck by the 30-deg tilted holder (centerline at s=55 mm reaches Y = 20 + 27.5 = 47.5 mm, Z = 45.6 mm!)
+    const sideClamp = {
+      id: 'side-clamp-tilted-only',
+      label: 'Side Clamp (Clear Vertical, Hit Tilted)',
+      boundsMm: { min: [20, 44, 30] as [number, number, number], max: [40, 60, 55] as [number, number, number] },
+    };
+
+    // Proof that a vertical [0, 0, 1] holder has 0 collisions against this clamp
+    const verticalDetector = new HolderCollisionDetector({ keepOutBoxes: [sideClamp] });
+    const vertCheck = verticalDetector.checkPose([30, 20, -2], [0, 0, 1], tool);
+    expect(vertCheck.events).toHaveLength(0);
+
+    // Proof that verifyCncOfflineArtifact reconstructs the tilted toolAxis from emitted G-code and catches the holder crash!
+    const tiltedRep = verifyCncOfflineArtifact({
+      program: prog5,
+      postOutput: post5,
+      postOptions: opts,
+      machineProfileId: 'cnc-5axis-trunnion-ac',
+      keepOutBoxes: [sideClamp],
+    });
+    expect(tiltedRep.overallStatus).toBe('FAIL');
+    const c3 = tiltedRep.checks.find((c) => c.id === 'VM-CNC-03');
+    expect(c3?.status).toBe('FAIL');
+    expect(c3?.measuredSummary).not.toContain('holderCollisions=0');
+
+    // Also exercise TWP (G68.2/G69, CYCLE800, PLANE SPATIAL), G18/G19, and 4/5-axis non-TCPC topologies in parseEmittedCncStream
+    const twpSummary = parseEmittedCncStream(
+      [
+        'G21 G18',
+        'G68.2 X10 Y0 Z0 I0 J30 K0',
+        'G0 X0 Y0 Z10',
+        'G2 X10 Y0 Z10 I5 K0 F500',
+        'G69',
+        'G19',
+        'CYCLE800(1,"",0,57,0,0,0,30,0,0,0,0,0,0)',
+        'TRAORI',
+        'G1 X5 Y5 Z0 F500',
+        'TRAFOOF',
+        'CYCLE800()',
+        '10 CYCL DEF 7.0 DATUM SHIFT',
+        '11 CYCL DEF 7.1 X+0 Y+0 Z+0',
+        '12 PLANE SPATIAL SPA+30 SPB+0 SPC+0 TURN FMAX',
+        '13 M128',
+        '14 CC X+0 Y+0',
+        '15 CP IPA+90 IZ+0 DR+ F500',
+        '16 M129',
+        '17 PLANE RESET TURN FMAX',
+      ].join('\n'),
+      { min: [-50, -50, -20], max: [50, 50, 0] },
+      25,
+      2,
+      prog5.setup.kinematics,
+    );
+    expect(twpSummary.moves.some((m) => m.kind === 'arc-cw' && m.plane === 'XZ')).toBe(true);
+    expect(twpSummary.moves.some((m) => m.kind === 'arc-ccw' && m.plane === 'XY')).toBe(true);
+    expect(
+      twpSummary.moves.some(
+        (m) => m.kind === 'linear' && m.toolAxis !== undefined && Math.abs(m.toolAxis[2] - 1) > 0.05,
+      ),
+    ).toBe(true);
   });
 });

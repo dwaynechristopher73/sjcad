@@ -720,10 +720,14 @@ export function verifyMesh3dpArtifact(input: VerifyMesh3dpInput): OfflineAccurac
         flaskSummary = `Flask ${targetFlask.label}: pattern dia=${patternDiamMm.toFixed(2)} mm, radial clearance=${targetFlask.radialClearanceMm.toFixed(2)} mm (>= 10.0 mm), height clearance=${targetFlask.heightClearanceMm.toFixed(2)} mm.`;
       }
     } else {
-      flaskPass = advisory.recommendedFlaskId !== null;
-      flaskSummary = flaskPass
-        ? `Fits perforated investment flask ${advisory.recommendedFlaskLabel ?? advisory.recommendedFlaskId}.`
-        : (advisory.warning ?? 'Exceeds largest 4x6 in perforated investment flask (>= 10 mm radial clearance).');
+      const qualifyingFlask = advisory.flasks.find(
+        (f) => f.fits && f.radialClearanceMm >= 10 - 1e-6,
+      );
+      flaskPass = qualifyingFlask !== undefined;
+      flaskSummary =
+        qualifyingFlask !== undefined
+          ? `Fits perforated investment flask ${qualifyingFlask.label} (radial clearance=${qualifyingFlask.radialClearanceMm.toFixed(2)} mm >= 10.0 mm).`
+          : `Pattern diameter ${patternDiamMm.toFixed(2)} mm fails mandatory >= 10.0 mm radial investment wall clearance across all stocked perforated flasks (2.5x4, 3x5, 4x6 in).`;
     }
   }
 

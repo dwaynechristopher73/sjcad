@@ -313,6 +313,30 @@ describe('OR-15 Class 3 3D Printer Verifier (VM-3DP-01..05) & Adversarial Traps'
     });
     expect(flaskFail.overallStatus).toBe('FAIL');
     expect(flaskFail.checks.find((c) => c.id === 'VM-3DP-04')?.status).toBe('FAIL');
+
+    // H9-T3 Defect 3 regression: 58.5x58.5x20.0 mm pattern has dia=82.73 mm -> 9.43 mm radial clearance (< 10.0 mm mandatory floor)
+    // MUST return FAIL under BOTH explicit castingFlaskId: 'flask-4x6' AND generic checkCastingFlaskFit: true!
+    const marginalCast = makeBoxMesh(58.5, 58.5, 20.0);
+    const stlMarginal = exportStl(marginalCast, { format: 'binary' }).payload as Uint8Array;
+    const explicitMarginalFail = verifyMesh3dpArtifact({
+      format: 'stl',
+      artifactBytes: stlMarginal,
+      nominalBoundsMm: { min: [0, 0, 0], max: [58.5, 58.5, 20.0] },
+      machineProfileId: 'elegoo-saturn-4-ultra',
+      castingFlaskId: 'flask-4x6',
+    });
+    expect(explicitMarginalFail.overallStatus).toBe('FAIL');
+    expect(explicitMarginalFail.checks.find((c) => c.id === 'VM-3DP-04')?.status).toBe('FAIL');
+
+    const genericMarginalFail = verifyMesh3dpArtifact({
+      format: 'stl',
+      artifactBytes: stlMarginal,
+      nominalBoundsMm: { min: [0, 0, 0], max: [58.5, 58.5, 20.0] },
+      machineProfileId: 'elegoo-saturn-4-ultra',
+      checkCastingFlaskFit: true,
+    });
+    expect(genericMarginalFail.overallStatus).toBe('FAIL');
+    expect(genericMarginalFail.checks.find((c) => c.id === 'VM-3DP-04')?.status).toBe('FAIL');
   });
 
   it('TRAP VM-3DP-05: 0.25 mm thin wall on DLP (< 0.50 mm) deterministically FAILs and 60 deg overhang WARNs', () => {

@@ -25,7 +25,13 @@ import {
   type ShopCalibrationOverlayInput,
   type VirtualMachinePresetV1,
 } from '@sjcad/interchange/verify';
-import type { CamFixtureKeepOutBox, CamProgram, ToolpathMove } from '../ir/cam-ir.js';
+import type {
+  CamFixtureKeepOutBox,
+  CamMachineKinematicsConfig,
+  CamProgram,
+  CamRotaryAnglesDeg,
+  ToolpathMove,
+} from '../ir/cam-ir.js';
 import type { CamToolDefinition } from '../library/tool-library.js';
 import { backPlotAndVerifyPostOutput } from '../posts/backplot-verifier.js';
 import type { PostProcessOptions, PostProcessOutput } from '../posts/dialects.js';
@@ -85,15 +91,102 @@ export interface VerifyCncOfflineInput {
 }
 
 const MM_PER_IN = 25.4;
+const D2R = Math.PI / 180;
 const GOUGE_TOL_MM = 1e-3;
 const AXIS_TOL_DEG = 0.01;
 const CAXIF_REL_TOL = 1e-4;
 const CAXIF_CENTROID_TOL_MM = 1e-3;
 
+type M3 = readonly [number, number, number, number, number, number, number, number, number];
+const ID3: M3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const rx3 = (r: number): M3 => { const c = Math.cos(r), s = Math.sin(r); return [1, 0, 0, 0, c, -s, 0, s, c]; };
+const ry3 = (r: number): M3 => { const c = Math.cos(r), s = Math.sin(r); return [c, 0, s, 0, 1, 0, -s, 0, c]; };
+const rz3 = (r: number): M3 => { const c = Math.cos(r), s = Math.sin(r); return [c, -s, 0, s, c, 0, 0, 0, 1]; };
+const mul3 = (a: M3, b: M3): M3 => [
+  a[0] * b[0] + a[1] * b[3] + a[2] * b[6], a[0] * b[1] + a[1] * b[4] + a[2] * b[7], a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+  a[3] * b[0] + a[4] * b[3] + a[5] * b[6], a[3] * b[1] + a[4] * b[4] + a[5] * b[7], a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+  a[6] * b[0] + a[7] * b[3] + a[8] * b[6], a[6] * b[1] + a[7] * b[4] + a[8] * b[7], a[6] * b[2] + a[7] * b[5] + a[8] * b[8],
+];
+const tr3 = (m: M3): M3 => [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]];
+const mv3 = (m: M3, v: Vec3): Vec3 => [
+  m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+  m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
+  m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
+];
+const unit3 = (v: Vec3): Vec3 => {
+  const l = Math.hypot(v[0], v[1], v[2]);
+  return l > 1e-12 ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 1];
+};
+
+function computeStreamFk(
+  machXyz: Vec3,
+  rot: CamRotaryAnglesDeg,
+  kin: CamMachineKinematicsConfig | undefined,
+  tcpcActive: boolean,
+): { readonly tipWcsMm: Vec3; readonly toolAxisWcs: Vec3 } {
+  if (kin === undefined || kin.topology === '3-axis') {
+    return { tipWcsMm: machXyz, toolAxisWcs: [0, 0, 1] };
+  }
+  const a = (rot.aDeg ?? 0) * D2R;
+  const b = (rot.bDeg ?? 0) * D2R;
+  const c = (rot.cDeg ?? 0) * D2R;
+  const o: Vec3 = kin.pivotOffsetMm ?? [0, 0, 0];
+  const lp = kin.pivotToGaugeLengthMm ?? 0;
+  let rTab: M3 = ID3;
+  let rHead: M3 = ID3;
+  if (kin.topology === '4-axis-a') rTab = rx3(a);
+  else if (kin.topology === '4-axis-b') rTab = ry3(b);
+  else if (kin.topology === '4-axis-c') rTab = rz3(c);
+  else if (kin.topology === '5-axis-ac-trunnion') rTab = mul3(rx3(a), rz3(c));
+  else if (kin.topology === '5-axis-bc-trunnion') rTab = mul3(ry3(b), rz3(c));
+  else if (kin.topology === '5-axis-bc-head-table') { rTab = rz3(c); rHead = ry3(b); }
+  else if (kin.topology === '5-axis-ab-head-head') rHead = mul3(rx3(a), ry3(b));
+  const rTabInv = tr3(rTab);
+  const hz = mv3(rHead, [0, 0, 1]);
+  const toolAxisWcs = unit3(mv3(rTabInv, hz));
+  if (tcpcActive) return { tipWcsMm: machXyz, toolAxisWcs };
+  const u = mv3(rTabInv, [
+    machXyz[0] - o[0] + lp * hz[0],
+    machXyz[1] - o[1] + lp * hz[1],
+    machXyz[2] - o[2] - lp * (1 - hz[2]),
+  ]);
+  return { tipWcsMm: [o[0] + u[0], o[1] + u[1], o[2] + u[2]], toolAxisWcs };
+}
+
+function resolveStreamKinematics(
+  program: CamProgram,
+  postOptions: PostProcessOptions,
+): CamMachineKinematicsConfig | undefined {
+  if (postOptions.kinematics !== undefined) return postOptions.kinematics;
+  if (program.setup.kinematics !== undefined) return program.setup.kinematics;
+  const isMulti = program.operations.some(
+    (op) => op.axisTier === '4-axis-indexed' || op.axisTier === '5-axis-simultaneous',
+  );
+  if (!isMulti) return undefined;
+  return {
+    topology: '5-axis-ac-trunnion',
+    primaryAxis: 'A',
+    secondaryAxis: 'C',
+    primaryLimitsDeg: [-110, 110],
+    pivotToGaugeLengthMm: 0,
+    pivotOffsetMm: [0, 0, 0],
+    maxRapidMmPerMin: 12_000,
+    maxAxisStepDeg: 1.0,
+    supportsTcpc: true,
+    supportsTiltedWorkPlane: true,
+    supportsInverseTimeFeed: true,
+    supportsArcPlanes: true,
+    sourceTag: 'reference-default',
+  };
+}
+
 function stripGcodeComments(line: string): string {
-  const noParen = line.replace(/\([^)]*\)/g, ' ');
-  const semiIdx = noParen.indexOf(';');
-  return (semiIdx >= 0 ? noParen.slice(0, semiIdx) : noParen).trim();
+  const semiIdx = line.indexOf(';');
+  const noSemi = (semiIdx >= 0 ? line.slice(0, semiIdx) : line).trim();
+  if (/^(?:\d+\s+)?CYCLE(?:800|832)\s*\(/i.test(noSemi)) {
+    return noSemi;
+  }
+  return noSemi.replace(/\([^)]*\)/g, ' ').trim();
 }
 
 function parseWord(line: string, letter: string): number | null {
@@ -135,7 +228,9 @@ function segmentEntersStockRapid(
 }
 
 /**
- * Independently re-parse emitted CNC G-code / Heidenhain Klartext into coordinate moves,
+ * Independently re-parse emitted CNC G-code / Heidenhain Klartext into canonical WCS
+ * `ToolpathMove`s (preserving native `G02`/`G03` + `I`/`J`/`K` + `G17`/`G18`/`G19` arcs,
+ * Heidenhain `CC`/`C`/`CP` arcs, and 4/5-axis FK + TWP `toolAxis` orientation),
  * travel/rotary/spindle/feed peaks, and rapid-engagement crashes against `stockBoundsMm`.
  */
 export function parseEmittedCncStream(
@@ -143,13 +238,38 @@ export function parseEmittedCncStream(
   stockBoundsMm: BoundingBox,
   clearanceZMm: number,
   toolRadiusMm: number,
+  kinematics?: CamMachineKinematicsConfig,
 ): ParsedCncStreamSummary {
   const lines = code.replace(/\r\n/g, '\n').split('\n');
   let unitScale = 1;
-  let motionMode: 'rapid' | 'linear' = 'rapid';
+  let motionMode: 'rapid' | 'linear' | 'arc-cw' | 'arc-ccw' = 'rapid';
+  let plane: 'XY' | 'XZ' | 'YZ' = 'XY';
   let cur: Vec3 = [0, 0, clearanceZMm];
+  let curWcs: Vec3 = [0, 0, clearanceZMm];
   let hasXY = false;
   let feedMmPerMin = 0;
+
+  let tcpcActive = false;
+  let twpActive = false;
+  let twpO: Vec3 = [0, 0, 0];
+  let twpR: M3 = ID3;
+  let hhShift: Vec3 = [0, 0, 0];
+  let hhCC: readonly [number, number] = [0, 0];
+  let rot: CamRotaryAnglesDeg = {};
+
+  const toWcs = (
+    xyz: Vec3,
+    r: CamRotaryAnglesDeg,
+  ): { readonly tipWcsMm: Vec3; readonly toolAxisWcs: Vec3 } => {
+    if (twpActive) {
+      const p = mv3(twpR, xyz);
+      return {
+        tipWcsMm: [twpO[0] + p[0], twpO[1] + p[1], twpO[2] + p[2]],
+        toolAxisWcs: unit3(mv3(twpR, [0, 0, 1])),
+      };
+    }
+    return computeStreamFk(xyz, r, kinematics, tcpcActive);
+  };
 
   let minX = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -176,11 +296,167 @@ export function parseEmittedCncStream(
 
     if (/\bG20\b|\bG70\b|\bINCH\b/.test(up)) unitScale = MM_PER_IN;
     if (/\bG21\b|\bG71\b|\bMM\b/.test(up)) unitScale = 1;
+    if (/\bG17\b/.test(up)) plane = 'XY';
+    if (/\bG18\b/.test(up)) plane = 'XZ';
+    if (/\bG19\b/.test(up)) plane = 'YZ';
 
-    // Heidenhain TOOL CALL / BEGIN PGM / END PGM / CYCL DEF are non-motion headers
-    if (/^(?:BEGIN\s+PGM|END\s+PGM|TOOL\s+CALL|CYCL\s+DEF|BLK\s+FORM)\b/.test(up)) {
+    // Heidenhain datum shift (CYCL DEF 7.) & spatial TWP / TCPM blocks
+    if (up.startsWith('CYCL DEF 7.0')) {
+      hhShift = [0, 0, 0];
+      continue;
+    }
+    if (up.startsWith('CYCL DEF 7.')) {
+      const sx = parseWord(up, 'X');
+      const sy = parseWord(up, 'Y');
+      const sz = parseWord(up, 'Z');
+      hhShift = [
+        sx !== null ? sx * unitScale : hhShift[0],
+        sy !== null ? sy * unitScale : hhShift[1],
+        sz !== null ? sz * unitScale : hhShift[2],
+      ];
+      continue;
+    }
+    if (up.startsWith('PLANE SPATIAL')) {
+      const spa = /SPA([+-]?\d+(?:\.\d+)?)/.exec(up);
+      const spb = /SPB([+-]?\d+(?:\.\d+)?)/.exec(up);
+      const spc = /SPC([+-]?\d+(?:\.\d+)?)/.exec(up);
+      if (spa !== null && spb !== null && spc !== null) {
+        twpO = hhShift;
+        twpR = mul3(
+          mul3(rx3(Number(spa[1]) * D2R), ry3(Number(spb[1]) * D2R)),
+          rz3(Number(spc[1]) * D2R),
+        );
+        twpActive = true;
+      }
+      continue;
+    }
+    if (up.startsWith('PLANE RESET')) {
+      twpActive = false;
+      twpR = ID3;
+      twpO = [0, 0, 0];
+      continue;
+    }
+    if (up === 'M128' || up.startsWith('FUNCTION TCPM') || up === 'TRAORI') {
+      tcpcActive = true;
+      continue;
+    }
+    if (up === 'M129' || up.startsWith('FUNCTION RESET TCPM') || up === 'TRAFOOF') {
+      tcpcActive = false;
+      continue;
+    }
+    if (up === 'CYCLE800()') {
+      twpActive = false;
+      twpR = ID3;
+      twpO = [0, 0, 0];
+      continue;
+    }
+    if (up.startsWith('CYCLE800(')) {
+      const args = up.slice(9, up.lastIndexOf(')')).split(',').map((s) => s.trim());
+      if (args.length >= 10) {
+        twpO = [Number(args[4]) * unitScale, Number(args[5]) * unitScale, Number(args[6]) * unitScale];
+        twpR = mul3(
+          mul3(rx3(Number(args[7]) * D2R), ry3(Number(args[8]) * D2R)),
+          rz3(Number(args[9]) * D2R),
+        );
+        twpActive = true;
+      }
+      continue;
+    }
+
+    // Heidenhain non-motion headers
+    if (/^(?:BEGIN\s+PGM|END\s+PGM|TOOL\s+CALL|CYCL\s+DEF|BLK\s+FORM|CYCLE832)\b/.test(up)) {
       const sValHdr = parseWord(up, 'S');
       if (sValHdr !== null && sValHdr > maxSpindleRpm) maxSpindleRpm = sValHdr;
+      continue;
+    }
+
+    // ISO TCPC / TWP modal blocks
+    if (/\bG(?:234|43\.4)\b/.test(up)) tcpcActive = true;
+    if (/\bG49\b/.test(up)) tcpcActive = false;
+    if (/\bG68\.2\b/.test(up)) {
+      twpO = [
+        (parseWord(up, 'X') ?? 0) * unitScale,
+        (parseWord(up, 'Y') ?? 0) * unitScale,
+        (parseWord(up, 'Z') ?? 0) * unitScale,
+      ];
+      twpR = mul3(
+        mul3(rz3((parseWord(up, 'I') ?? 0) * D2R), ry3((parseWord(up, 'J') ?? 0) * D2R)),
+        rz3((parseWord(up, 'K') ?? 0) * D2R),
+      );
+      twpActive = true;
+      continue;
+    }
+    if (/\bG69\b/.test(up)) {
+      twpActive = false;
+      twpR = ID3;
+      twpO = [0, 0, 0];
+      continue;
+    }
+    if (/\bG(?:53\.1|254|255|187|64|0?5\.1)\b/.test(up)) {
+      continue;
+    }
+
+    // Heidenhain circular center (CC) and circular arc (C / CP) blocks
+    if (up.startsWith('CC ')) {
+      const cx = parseWord(up, 'X');
+      const cy = parseWord(up, 'Y');
+      if (cx !== null && cy !== null) {
+        hhCC = [cx * unitScale, cy * unitScale];
+      }
+      continue;
+    }
+    if (up.startsWith('C ') || up.startsWith('CP ')) {
+      const fArc = parseWord(up, 'F');
+      if (fArc !== null) {
+        const fMm = fArc * unitScale;
+        feedMmPerMin = fMm;
+        if (fMm > maxFeedMmPerMin) maxFeedMmPerMin = fMm;
+      }
+      const cw = up.includes('DR-');
+      let nx = cur[0];
+      let ny = cur[1];
+      let nz = cur[2];
+      if (up.startsWith('CP ')) {
+        const r0 = Math.hypot(cur[0] - hhCC[0], cur[1] - hhCC[1]);
+        const a0 = Math.atan2(cur[1] - hhCC[1], cur[0] - hhCC[0]);
+        const ipa = /IPA([+-]?\d+(?:\.\d+)?)/.exec(up);
+        const iz = /IZ([+-]?\d+(?:\.\d+)?)/.exec(up);
+        const sw = (ipa !== null ? Number(ipa[1]) : 0) * D2R;
+        nx = hhCC[0] + Math.cos(a0 + sw) * r0;
+        ny = hhCC[1] + Math.sin(a0 + sw) * r0;
+        nz = cur[2] + (iz !== null ? Number(iz[1]) * unitScale : 0);
+      } else {
+        const ex = parseWord(up, 'X');
+        const ey = parseWord(up, 'Y');
+        if (ex !== null) nx = ex * unitScale;
+        if (ey !== null) ny = ey * unitScale;
+      }
+      const nextLocal: Vec3 = [nx, ny, nz];
+      const fkStart = toWcs(cur, rot);
+      const fkEnd = toWcs(nextLocal, rot);
+      const fkCenter = toWcs([hhCC[0], hhCC[1], cur[2]], rot);
+      const centerOffsetWcs: Vec3 = [
+        fkCenter.tipWcsMm[0] - fkStart.tipWcsMm[0],
+        fkCenter.tipWcsMm[1] - fkStart.tipWcsMm[1],
+        fkCenter.tipWcsMm[2] - fkStart.tipWcsMm[2],
+      ];
+      if (nextLocal[0] < minX) minX = nextLocal[0];
+      if (nextLocal[0] > maxX) maxX = nextLocal[0];
+      if (nextLocal[1] < minY) minY = nextLocal[1];
+      if (nextLocal[1] > maxY) maxY = nextLocal[1];
+      if (nextLocal[2] < minZ) minZ = nextLocal[2];
+      if (nextLocal[2] > maxZ) maxZ = nextLocal[2];
+      hasXY = true;
+      moves.push({
+        kind: cw ? 'arc-cw' : 'arc-ccw',
+        plane: 'XY',
+        target: fkEnd.tipWcsMm,
+        centerOffset: centerOffsetWcs,
+        feedMmPerMin: feedMmPerMin > 0 ? feedMmPerMin : 1000,
+        role: 'cut',
+      });
+      cur = nextLocal;
+      curWcs = fkEnd.tipWcsMm;
       continue;
     }
 
@@ -197,18 +473,26 @@ export function parseEmittedCncStream(
     // Machine-coordinate home retracts (G53 / G28 / SUPA / M91) reset Z safely above stock
     if (/\b(?:G53|G28|SUPA|M91)\b/.test(up)) {
       cur = [cur[0], cur[1], clearanceZMm];
+      curWcs = toWcs(cur, rot).tipWcsMm;
       continue;
     }
 
     if (/\bG0?0\b/.test(up) || (up.startsWith('L ') && /\bFMAX\b/.test(up))) {
       motionMode = 'rapid';
-    } else if (/\bG0?[123]\b/.test(up) || up.startsWith('L ')) {
+    } else if (/\bG0?2\b/.test(up)) {
+      motionMode = 'arc-cw';
+    } else if (/\bG0?3\b/.test(up)) {
+      motionMode = 'arc-ccw';
+    } else if (/\bG0?1\b/.test(up) || up.startsWith('L ')) {
       motionMode = 'linear';
     }
 
     const wx = parseWord(up, 'X');
     const wy = parseWord(up, 'Y');
     const wz = parseWord(up, 'Z');
+    const wi = parseWord(up, 'I');
+    const wj = parseWord(up, 'J');
+    const wk = parseWord(up, 'K');
     const wa = parseWord(up, 'A');
     const wb = parseWord(up, 'B');
     const wc = parseWord(up, 'C');
@@ -225,8 +509,17 @@ export function parseEmittedCncStream(
       minC = minC === null ? wc : Math.min(minC, wc);
       maxC = maxC === null ? wc : Math.max(maxC, wc);
     }
+    if (wa !== null || wb !== null || wc !== null) {
+      rot = {
+        aDeg: wa ?? rot.aDeg,
+        bDeg: wb ?? rot.bDeg,
+        cDeg: wc ?? rot.cDeg,
+      };
+    }
 
-    if (wx === null && wy === null && wz === null) continue;
+    if (wx === null && wy === null && wz === null && wi === null && wj === null && wk === null) {
+      continue;
+    }
 
     const next: Vec3 = [
       wx !== null ? wx * unitScale : cur[0],
@@ -249,20 +542,48 @@ export function parseEmittedCncStream(
       if (next[2] > maxZ) maxZ = next[2];
     }
 
+    const fkStart = toWcs(cur, rot);
+    const fkEnd = toWcs(next, rot);
+
     if (motionMode === 'rapid') {
-      if (hasXY && segmentEntersStockRapid(cur, next, stockBoundsMm, toolRadiusMm)) {
+      if (hasXY && segmentEntersStockRapid(curWcs, fkEnd.tipWcsMm, stockBoundsMm, toolRadiusMm)) {
         rapidCrashLines.push(i + 1);
       }
-      moves.push({ kind: 'rapid', target: next });
+      moves.push({ kind: 'rapid', target: fkEnd.tipWcsMm, toolAxis: fkEnd.toolAxisWcs });
+    } else if (
+      (motionMode === 'arc-cw' || motionMode === 'arc-ccw') &&
+      (wi !== null || wj !== null || wk !== null)
+    ) {
+      const centerLocal: Vec3 = [
+        cur[0] + (wi ?? 0) * unitScale,
+        cur[1] + (wj ?? 0) * unitScale,
+        cur[2] + (wk ?? 0) * unitScale,
+      ];
+      const fkCenter = toWcs(centerLocal, rot);
+      const centerOffsetWcs: Vec3 = [
+        fkCenter.tipWcsMm[0] - fkStart.tipWcsMm[0],
+        fkCenter.tipWcsMm[1] - fkStart.tipWcsMm[1],
+        fkCenter.tipWcsMm[2] - fkStart.tipWcsMm[2],
+      ];
+      moves.push({
+        kind: motionMode,
+        plane,
+        target: fkEnd.tipWcsMm,
+        centerOffset: centerOffsetWcs,
+        feedMmPerMin: feedMmPerMin > 0 ? feedMmPerMin : 1000,
+        role: 'cut',
+      });
     } else {
       moves.push({
         kind: 'linear',
-        target: next,
+        target: fkEnd.tipWcsMm,
+        toolAxis: fkEnd.toolAxisWcs,
         feedMmPerMin: feedMmPerMin > 0 ? feedMmPerMin : 1000,
         role: 'cut',
       });
     }
     cur = next;
+    curWcs = fkEnd.tipWcsMm;
   }
 
   return {
@@ -308,11 +629,13 @@ export function verifyCncOfflineArtifact(input: VerifyCncOfflineInput): OfflineA
   const toolRadiusMm = primaryTool !== undefined ? primaryTool.diameterMm * 0.5 : 0;
 
   const stockBounds = input.program.setup.stock.boundingBoxMm;
+  const resolvedKin = resolveStreamKinematics(input.program, input.postOptions);
   const parsed = parseEmittedCncStream(
     input.postOutput.code,
     stockBounds,
     input.program.setup.clearanceZMm,
     toolRadiusMm,
+    resolvedKin,
   );
 
   const checks: OfflineAccuracyCheck[] = [];
