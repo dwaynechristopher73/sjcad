@@ -929,6 +929,11 @@ export interface BRepKernel {
   extractFaceShape(shapeId: ShapeId, faceIndex: number): ShapeId;
   offsetFaceShape(faceShapeId: ShapeId, offsetMm: number, toleranceMm: number): ShapeId;
   scaleShape(shapeId: ShapeId, center: Vec3, factor: number): ShapeWithEvolution;
+  scaleShapeAnisotropic(
+    shapeId: ShapeId,
+    center: Vec3,
+    scale: readonly [number, number, number],
+  ): ShapeWithEvolution;
   transformShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeWithEvolution;
   /** Create an O(1) topology-sharing located instance of a shape using a row-major 3x4 affine matrix. */
   locateShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeId;

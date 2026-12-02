@@ -103,6 +103,7 @@ import {
   normalizeLinearPatternParams,
   normalizeLoftParams,
   normalizeMirrorParams,
+  normalizeMoldCompensationParams,
   normalizeMoveCopyBodyParams,
   normalizeRevolveParams,
   normalizeRibParams,
@@ -112,6 +113,7 @@ import {
   normalizeSphereParams,
   normalizeSplitBodyParams,
   normalizeSweepParams,
+  type ActiveMoldCompensationMeta,
   type BooleanFeatureParams,
   type BooleanOperationKind,
   type ChamferFeatureParams,
@@ -136,6 +138,7 @@ import {
   type LinearPatternFeatureParams,
   type LoftFeatureParams,
   type MirrorFeatureParams,
+  type MoldCompensationFeatureParams,
   type MoveCopyBodyFeatureParams,
   type PatternAxisRef,
   type RevolveFeatureParams,
@@ -233,6 +236,8 @@ interface CachedBody {
   readonly holeDroMetadata?: HoleDroMetadata | undefined;
   readonly holeThreadMetadata?: ResolvedHoleThreadMetadata | null | undefined;
   readonly splitFragments?: readonly CachedSplitFragment[] | undefined;
+  /** True when shapeId is borrowed from an upstream CachedBody (zero-handle passthrough; never released here). */
+  readonly borrowedShape?: boolean | undefined;
 }
 
 interface CachedSketch {
@@ -258,6 +263,8 @@ interface BuiltSolidResult {
   readonly holeDroMetadata?: HoleDroMetadata | undefined;
   readonly holeThreadMetadata?: ResolvedHoleThreadMetadata | null | undefined;
   readonly splitFragments?: readonly CachedSplitFragment[] | undefined;
+  /** True when shapeId is borrowed from an upstream CachedBody (zero-handle passthrough; never released here). */
+  readonly borrowedShape?: boolean | undefined;
 }
 
 const EMPTY_BREP_EVOLUTION: BRepEvolution = {
@@ -749,6 +756,15 @@ function buildFeatureNode(
         visible,
         suppressed,
       };
+    case 'mold_compensation':
+      return {
+        id,
+        name,
+        kind: 'mold_compensation',
+        params: normalizeMoldCompensationParams(input.params),
+        visible,
+        suppressed,
+      };
   }
 }
 
@@ -970,6 +986,15 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         visible: existing.visible,
         suppressed,
       };
+    case 'mold_compensation':
+      return {
+        id: existing.id,
+        name,
+        kind: 'mold_compensation',
+        params: normalizeMoldCompensationParams(patch.params),
+        visible: existing.visible,
+        suppressed,
+      };
   }
 }
 
@@ -993,6 +1018,7 @@ export class DocumentSession {
   #rolledBackIds = new Set<FeatureId>();
   #evaluatedParameters: ParameterTableEvaluation = { values: {}, evaluationOrder: [] };
   #resolvedFeatures = new Map<FeatureId, FeatureNode>();
+  #activeMoldCompByFeature = new Map<FeatureId, ActiveMoldCompensationMeta>();
   readonly #undoStack: DocumentState[] = [];
   readonly #redoStack: DocumentState[] = [];
   #state: DocumentState;
@@ -1060,6 +1086,7 @@ export class DocumentSession {
       splitBody?: number;
       scaleBody?: number;
       moveCopyBody?: number;
+      mold_compensation?: number;
     } = {
       box: 1,
       cylinder: 1,
@@ -1155,6 +1182,9 @@ export class DocumentSession {
   }
 
   #releaseCachedBody(cached: CachedBody): void {
+    if (cached.borrowedShape === true) {
+      return;
+    }
     const released = new Set<ShapeId>();
     if (cached.splitFragments !== undefined) {
       for (const frag of cached.splitFragments) {
@@ -1207,6 +1237,7 @@ export class DocumentSession {
       readonly holeDroMetadata?: HoleDroMetadata | undefined;
       readonly holeThreadMetadata?: ResolvedHoleThreadMetadata | null | undefined;
       readonly splitFragments?: readonly CachedSplitFragment[] | undefined;
+      readonly borrowedShape?: boolean | undefined;
     },
   ): CachedBody {
     return {
@@ -1225,6 +1256,7 @@ export class DocumentSession {
         ? { holeThreadMetadata: extras.holeThreadMetadata }
         : {}),
       ...(extras?.splitFragments !== undefined ? { splitFragments: extras.splitFragments } : {}),
+      ...(extras?.borrowedShape === true ? { borrowedShape: true } : {}),
     };
   }
 
@@ -2948,6 +2980,38 @@ export class DocumentSession {
     };
   }
 
+  #buildMoldCompensationShape(
+    featureId: FeatureId,
+    params: MoldCompensationFeatureParams,
+    targetBody: CachedBody,
+  ): BuiltSolidResult {
+    const targetTopology = this.#getBodyTopology(targetBody);
+    const center: Vec3 =
+      params.anchor === 'origin' ? [0, 0, 0] : this.#kernel.getCenterOfMass(targetBody.shapeId);
+    const built = this.#kernel.scaleShapeAnisotropic(
+      targetBody.shapeId,
+      center,
+      params.resolvedScale,
+    );
+    const resultShapeId = built.shapeId;
+    const evolution = built.evolution;
+    return {
+      shapeId: resultShapeId,
+      resolveTopology: () => {
+        const resultFaces = this.#kernel.getFaceDescriptors(resultShapeId);
+        const resultEdges = this.#kernel.getEdgeDescriptors(resultShapeId);
+        return propagateTopologyTags(
+          featureId,
+          'mirror',
+          [targetTopology],
+          evolution,
+          resultFaces,
+          resultEdges,
+        );
+      },
+    };
+  }
+
   #buildMoveCopyBodyShape(
     featureId: FeatureId,
     params: MoveCopyBodyFeatureParams,
@@ -4053,6 +4117,90 @@ export class DocumentSession {
         continue;
       }
 
+      if (feature.kind === 'mold_compensation') {
+        const targetId = feature.params.targetFeatureId;
+        const targetBody = this.#bodyCache.get(targetId);
+        const targetSig = computedSignatures.get(targetId);
+        if (targetBody === undefined || targetSig === undefined) {
+          throw new Error(
+            `MoldCompensation "${feature.id}" references missing upstream solid target "${targetId}"`,
+          );
+        }
+        if (!feature.params.keepNominalBody) {
+          consumedTargets.add(targetId);
+        }
+
+        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
+        computedSignatures.set(feature.id, signature);
+
+        const [sx, sy, sz] = feature.params.resolvedScale;
+        const isPassthrough =
+          !feature.params.enabled ||
+          (Math.abs(sx - 1) <= 1e-12 && Math.abs(sy - 1) <= 1e-12 && Math.abs(sz - 1) <= 1e-12);
+
+        const existing = this.#bodyCache.get(feature.id);
+        if (
+          existing !== undefined &&
+          existing.signature === signature &&
+          (!isPassthrough || (existing.borrowedShape === true && existing.shapeId === targetBody.shapeId))
+        ) {
+          continue;
+        }
+        if (existing !== undefined) {
+          this.#releaseCachedBody(existing);
+          this.#bodyCache.delete(feature.id);
+        }
+
+        if (isPassthrough) {
+          this.#bodyCache.set(
+            feature.id,
+            this.#createCachedBody(
+              signature,
+              targetBody.shapeId,
+              targetBody.volume,
+              cloneBoundingBox(targetBody.boundingBox),
+              () => this.#getBodyTopology(targetBody),
+              { borrowedShape: true },
+            ),
+          );
+          continue;
+        }
+
+        const built = this.#buildMoldCompensationShape(feature.id, feature.params, targetBody);
+        try {
+          if (!this.#kernel.isValidShape(built.shapeId)) {
+            throw new TopologyOperationError(
+              'INVALID_SOLID_OPERATION',
+              `MoldCompensation "${feature.id}" produced an invalid B-Rep solid`,
+              { featureId: feature.id },
+            );
+          }
+          const volume = this.#kernel.getVolume(built.shapeId);
+          if (!Number.isFinite(volume) || volume <= 0) {
+            throw new TopologyOperationError(
+              'INVALID_SOLID_OPERATION',
+              `MoldCompensation "${feature.id}" produced a non-positive volume solid`,
+              { featureId: feature.id },
+            );
+          }
+          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
+          this.#bodyCache.set(
+            feature.id,
+            this.#createCachedBody(
+              signature,
+              built.shapeId,
+              volume,
+              boundingBox,
+              built.resolveTopology,
+            ),
+          );
+        } catch (error: unknown) {
+          this.#kernel.releaseShape(built.shapeId);
+          throw error;
+        }
+        continue;
+      }
+
       // Move/Copy Body feature: 'moveCopyBody'
       {
         const targetId = feature.params.targetFeatureId;
@@ -4100,12 +4248,94 @@ export class DocumentSession {
       }
     }
 
+    const activeMoldCompByFeature = new Map<FeatureId, ActiveMoldCompensationMeta>();
+    for (const rawFeature of this.#state.features) {
+      if (inactiveIds.has(rawFeature.id)) {
+        continue;
+      }
+      const feature = resolvedFeatures.get(rawFeature.id) ?? rawFeature;
+      switch (feature.kind) {
+        case 'mold_compensation': {
+          const [sx, sy, sz] = feature.params.resolvedScale;
+          const isIdentity =
+            Math.abs(sx - 1) <= 1e-12 && Math.abs(sy - 1) <= 1e-12 && Math.abs(sz - 1) <= 1e-12;
+          if (feature.params.enabled && !isIdentity) {
+            activeMoldCompByFeature.set(feature.id, {
+              featureId: feature.id,
+              featureName: feature.name,
+              materialId: feature.params.materialId,
+              role: feature.params.role,
+              scale: [sx, sy, sz],
+            });
+          } else {
+            const upstream = activeMoldCompByFeature.get(feature.params.targetFeatureId);
+            if (upstream !== undefined) {
+              activeMoldCompByFeature.set(feature.id, upstream);
+            }
+          }
+          break;
+        }
+        case 'fillet':
+        case 'chamfer':
+        case 'shell':
+        case 'draft':
+        case 'hole':
+        case 'splitBody':
+        case 'scaleBody':
+        case 'moveCopyBody':
+        case 'mirror':
+        case 'linearPattern':
+        case 'circularPattern':
+        case 'rib': {
+          const upstream = activeMoldCompByFeature.get(feature.params.targetFeatureId);
+          if (upstream !== undefined) {
+            activeMoldCompByFeature.set(feature.id, upstream);
+          }
+          break;
+        }
+        case 'boolean': {
+          let upstream = activeMoldCompByFeature.get(feature.params.baseFeatureId);
+          if (upstream === undefined) {
+            for (const toolId of feature.params.toolFeatureIds) {
+              const found = activeMoldCompByFeature.get(toolId);
+              if (found !== undefined) {
+                upstream = found;
+                break;
+              }
+            }
+          }
+          if (upstream !== undefined) {
+            activeMoldCompByFeature.set(feature.id, upstream);
+          }
+          break;
+        }
+        case 'extrude':
+        case 'revolve':
+        case 'loft':
+        case 'sweep': {
+          if (feature.params.operation !== 'new' && feature.params.targetFeatureIds !== undefined) {
+            for (const targetId of feature.params.targetFeatureIds) {
+              const found = activeMoldCompByFeature.get(targetId);
+              if (found !== undefined) {
+                activeMoldCompByFeature.set(feature.id, found);
+                break;
+              }
+            }
+          }
+          break;
+        }
+        default:
+          break;
+      }
+    }
+
     this.#consumedTargets = consumedTargets;
     this.#configSuppressedIds = configSuppressedIds;
     this.#suppressedByDep = suppressedByDep;
     this.#rolledBackIds = rolledBackIds;
     this.#evaluatedParameters = evaluatedParameters;
     this.#resolvedFeatures = resolvedFeatures;
+    this.#activeMoldCompByFeature = activeMoldCompByFeature;
   }
 
   #releaseAllCachedShapes(): void {
@@ -4118,6 +4348,7 @@ export class DocumentSession {
     this.#datumAxisCache.clear();
     this.#consumedTargets.clear();
     this.#configSuppressedIds.clear();
+    this.#activeMoldCompByFeature.clear();
     this.#suppressedByDep.clear();
     this.#rolledBackIds.clear();
     this.#resolvedFeatures.clear();
@@ -4743,6 +4974,36 @@ export class DocumentSession {
             triangleCount,
           });
           break;
+        case 'mold_compensation':
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'mold_compensation',
+            params: cloned.params,
+            visible: cloned.visible,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
+            boundingBox: bbox,
+            mesh,
+            vertexCount,
+            triangleCount,
+          });
+          break;
+      }
+      if (!suppressed && !rolledBack && evaluatedFeatures.length > 0) {
+        const activeComp = this.#activeMoldCompByFeature.get(cloned.id);
+        if (activeComp !== undefined) {
+          const idx = evaluatedFeatures.length - 1;
+          evaluatedFeatures[idx] = {
+            ...evaluatedFeatures[idx]!,
+            activeMoldCompensation: {
+              ...activeComp,
+              scale: [activeComp.scale[0], activeComp.scale[1], activeComp.scale[2]],
+            },
+          };
+        }
       }
     }
 
@@ -4987,6 +5248,12 @@ export class DocumentSession {
             ? {
                 moveCopyBody:
                   (prevCounters.moveCopyBody ?? 1) + (kind === 'moveCopyBody' ? 1 : 0),
+              }
+            : {}),
+          ...(kind === 'mold_compensation' || prevCounters.mold_compensation !== undefined
+            ? {
+                mold_compensation:
+                  (prevCounters.mold_compensation ?? 1) + (kind === 'mold_compensation' ? 1 : 0),
               }
             : {}),
         };

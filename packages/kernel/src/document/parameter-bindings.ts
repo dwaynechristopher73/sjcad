@@ -20,6 +20,7 @@ import {
   normalizeHoleParams,
   normalizeLinearPatternParams,
   normalizeMirrorParams,
+  normalizeMoldCompensationParams,
   normalizeMoveCopyBodyParams,
   normalizeRevolveParams,
   normalizeRibParams,
@@ -417,6 +418,17 @@ export function getExpectedBindingDimension(
         parseAxisIndexWithPrefix(targetPath, 'anchor.') !== null
       ) {
         return 'length';
+      }
+      break;
+
+    case 'mold_compensation':
+      if (
+        targetPath === 'customScaleUniform' ||
+        targetPath === 'customScaleX' ||
+        targetPath === 'customScaleY' ||
+        targetPath === 'customScaleZ'
+      ) {
+        return 'scalar';
       }
       break;
 
@@ -970,6 +982,47 @@ function applySingleBindingValue(feature: FeatureNode, targetPath: string, value
           params: normalizeScaleBodyParams({
             ...feature.params,
             anchor: nextAnchor,
+          }),
+        };
+      }
+      return feature;
+    }
+
+    case 'mold_compensation': {
+      if (targetPath === 'customScaleUniform') {
+        const nextScale: readonly [number, number, number] = [value, value, value];
+        return {
+          ...feature,
+          params: normalizeMoldCompensationParams({
+            ...feature.params,
+            scaleMode: 'custom-isotropic',
+            resolvedScale: nextScale,
+            customScale: nextScale,
+          }),
+        };
+      }
+      const axisIndex: 0 | 1 | 2 | null =
+        targetPath === 'customScaleX'
+          ? 0
+          : targetPath === 'customScaleY'
+            ? 1
+            : targetPath === 'customScaleZ'
+              ? 2
+              : null;
+      if (axisIndex !== null) {
+        const base = feature.params.customScale ?? feature.params.resolvedScale;
+        const nextScale: [number, number, number] = [base[0], base[1], base[2]];
+        nextScale[axisIndex] = value;
+        const isUniform =
+          Math.abs(nextScale[0] - nextScale[1]) <= 1e-12 &&
+          Math.abs(nextScale[1] - nextScale[2]) <= 1e-12;
+        return {
+          ...feature,
+          params: normalizeMoldCompensationParams({
+            ...feature.params,
+            scaleMode: isUniform ? 'custom-isotropic' : 'custom-anisotropic',
+            resolvedScale: nextScale,
+            customScale: nextScale,
           }),
         };
       }

@@ -1,4 +1,9 @@
 import type { Vec2 } from '@sjcad/kernel';
+import {
+  isIdentityCompensationScale,
+  resolveMaterialCompensationConfig,
+  type MaterialCompensationConfig,
+} from '../3d/material-compensation.js';
 import { createClipper2PolygonKernel } from './clipper2-polygon-kernel.js';
 import {
   LAYER_CUT_PRIORITY,
@@ -14,6 +19,7 @@ import {
   getCurveApproxToleranceMm,
   getDefaultExportDigits,
   normalizeContourWinding,
+  scaleExport2DDocument,
   sortContoursInnerBeforeOuter,
   type Contour2D,
   type Curve2D,
@@ -46,6 +52,8 @@ export interface DxfExportOptions {
   /** Use LWPOLYLINE with bulges in AC1015 (default: true); ignored in AC1009 (uses POLYLINE/VERTEX). */
   readonly preferLwPolyline?: boolean | undefined;
   readonly kerf?: KerfCompensationOptions | undefined;
+  /** Optional Mode A OR-16 material compensation applied in 2D [sx, sy] prior to kerf offset. */
+  readonly compensation?: MaterialCompensationConfig | undefined;
   /** Emit inner holes before enclosing outer contours (default: true). */
   readonly orderInnerBeforeOuter?: boolean | undefined;
   /** Include non-output construction layer (default: true). */
@@ -697,6 +705,22 @@ export function exportToDxf(
 
   const diagnostics: ExportDiagnostic[] = [];
   let workingDoc = inputDoc;
+  const compensation =
+    options?.compensation !== undefined
+      ? resolveMaterialCompensationConfig(options.compensation)
+      : undefined;
+  if (
+    compensation !== undefined &&
+    compensation.enabled &&
+    !isIdentityCompensationScale(compensation.scale)
+  ) {
+    workingDoc = scaleExport2DDocument(
+      workingDoc,
+      compensation.scale[0],
+      compensation.scale[1],
+      compensation.anchor,
+    );
+  }
   if (options?.kerf !== undefined && options.kerf.kerfWidthMm > 0) {
     const kerfApplied = applyKerfCompensation(workingDoc, options.kerf, polygonKernel);
     workingDoc = kerfApplied.doc;
@@ -1006,6 +1030,12 @@ export function exportToDxf(
 
     // Build HEADER with exact $HANDSEED
     const header = new DxfWriter(digits);
+    if (compensation !== undefined) {
+      header.pair(
+        999,
+        `SJCAD_COMPENSATION ${compensation.materialId} scale=${compensation.scale[0].toFixed(6)},${compensation.scale[1].toFixed(6)} provenance=${compensation.provenance}${compensation.doubleCompensationBlocked ? ' blocked=true' : ''}`,
+      );
+    }
     header.pair(0, 'SECTION');
     header.pair(2, 'HEADER');
     header.pair(9, '$ACADVER');
@@ -1038,11 +1068,18 @@ export function exportToDxf(
         totalPathLengthMm,
         boundingBoxMm: bounds,
       },
+      ...(compensation !== undefined ? { compensation } : {}),
     };
   }
 
   // AC1009 (AutoCAD R12 Compatibility Mode): strictly zero handles (5), zero owners (330), zero subclasses (100)
   const r12 = new DxfWriter(digits);
+  if (compensation !== undefined) {
+    r12.pair(
+      999,
+      `SJCAD_COMPENSATION ${compensation.materialId} scale=${compensation.scale[0].toFixed(6)},${compensation.scale[1].toFixed(6)} provenance=${compensation.provenance}${compensation.doubleCompensationBlocked ? ' blocked=true' : ''}`,
+    );
+  }
   r12.pair(0, 'SECTION');
   r12.pair(2, 'HEADER');
   r12.pair(9, '$ACADVER');
@@ -1148,6 +1185,7 @@ export function exportToDxf(
       totalPathLengthMm,
       boundingBoxMm: bounds,
     },
+    ...(compensation !== undefined ? { compensation } : {}),
   };
 }
 

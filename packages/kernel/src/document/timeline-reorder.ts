@@ -142,6 +142,7 @@ export function getDirectFeatureDependencies(feature: FeatureNode): readonly Fea
     case 'linearPattern':
     case 'scaleBody':
     case 'moveCopyBody':
+    case 'mold_compensation':
       return [feature.params.targetFeatureId];
     case 'boolean':
       return [feature.params.baseFeatureId, ...feature.params.toolFeatureIds];

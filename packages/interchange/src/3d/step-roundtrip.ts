@@ -12,6 +12,12 @@ import {
   type CaxIfConsistencyReport,
   type CaxIfInjectionResult,
 } from './cax-if-postprocessor.js';
+import {
+  isIdentityCompensationScale,
+  resolveMaterialCompensationConfig,
+  type MaterialCompensationConfig,
+  type ResolvedMaterialCompensation,
+} from './material-compensation.js';
 
 /** Re-exported XCAF STEP types derived cleanly from the `@sjcad/kernel` `BRepKernel` port. */
 export type XcafExportNodeSpec = Parameters<BRepKernel['exportXcafStep']>[0][number];
@@ -46,6 +52,7 @@ export interface StepCaxIfExportOptions {
   readonly schema?: StepSchema | undefined;
   readonly bodyName?: string | undefined;
   readonly color?: readonly [number, number, number] | undefined;
+  readonly compensation?: MaterialCompensationConfig | undefined;
 }
 
 /** Result of exporting a shape to STEP with injected CAx-IF GVP v4.6 properties. */
@@ -54,6 +61,7 @@ export interface StepCaxIfExportResult {
   readonly injection: CaxIfInjectionResult;
   readonly consistency: CaxIfConsistencyReport;
   readonly metrics: ShapeGeometryMetrics;
+  readonly compensation?: ResolvedMaterialCompensation | undefined;
 }
 
 /** Result of two-pass STEP export -> import -> export -> import idempotence verification (`X-09`). */
@@ -317,43 +325,70 @@ export function exportStepWithCaxIf(
   options?: StepCaxIfExportOptions,
 ): StepCaxIfExportResult {
   const schema: StepSchema = options?.schema ?? 'AP242';
-  const metrics = measureShapeGeometry(kernel, shapeId);
+  const compensation =
+    options?.compensation !== undefined
+      ? resolveMaterialCompensationConfig(options.compensation)
+      : undefined;
 
-  const baseStep =
-    options?.bodyName !== undefined
-      ? kernel.exportXcafStep(
-          [
-            {
-              shapeId,
-              name: options.bodyName,
-              ...(options.color !== undefined ? { color: options.color } : {}),
-            },
-          ],
-          { schema },
-        )
-      : kernel.exportStep(shapeId, { schema });
+  let tempScaledId: ShapeId | null = null;
+  let exportShapeId: ShapeId = shapeId;
 
-  const inputProps = {
-    volumeMm3: metrics.volumeMm3,
-    surfaceAreaMm2: metrics.surfaceAreaMm2,
-    centroidMm: metrics.centroidMm,
-    ...(options?.bodyName !== undefined ? { productName: options.bodyName } : {}),
-  };
+  try {
+    if (
+      compensation !== undefined &&
+      compensation.enabled &&
+      !isIdentityCompensationScale(compensation.scale)
+    ) {
+      const center: Vec3 =
+        compensation.anchor === 'centroid' ? kernel.getCenterOfMass(shapeId) : [0, 0, 0];
+      const scaled = kernel.scaleShapeAnisotropic(shapeId, center, compensation.scale);
+      tempScaledId = scaled.shapeId;
+      exportShapeId = tempScaledId;
+    }
 
-  const injection = injectCaxIfValidationProperties(baseStep, inputProps);
-  const extracted = extractCaxIfValidationProperties(injection.stepText);
-  const firstRecord = extracted[0];
-  if (firstRecord === undefined) {
-    throw new Error('Injected CAx-IF GVP v4.6 properties could not be parsed back from STEP output');
+    const metrics = measureShapeGeometry(kernel, exportShapeId);
+
+    const baseStep =
+      options?.bodyName !== undefined
+        ? kernel.exportXcafStep(
+            [
+              {
+                shapeId: exportShapeId,
+                name: options.bodyName,
+                ...(options.color !== undefined ? { color: options.color } : {}),
+              },
+            ],
+            { schema },
+          )
+        : kernel.exportStep(exportShapeId, { schema });
+
+    const inputProps = {
+      volumeMm3: metrics.volumeMm3,
+      surfaceAreaMm2: metrics.surfaceAreaMm2,
+      centroidMm: metrics.centroidMm,
+      ...(options?.bodyName !== undefined ? { productName: options.bodyName } : {}),
+    };
+
+    const injection = injectCaxIfValidationProperties(baseStep, inputProps);
+    const extracted = extractCaxIfValidationProperties(injection.stepText);
+    const firstRecord = extracted[0];
+    if (firstRecord === undefined) {
+      throw new Error('Injected CAx-IF GVP v4.6 properties could not be parsed back from STEP output');
+    }
+    const consistency = verifyCaxIfValidationConsistency(inputProps, firstRecord, 1e-6);
+
+    return {
+      stepText: injection.stepText,
+      injection,
+      consistency,
+      metrics,
+      ...(compensation !== undefined ? { compensation } : {}),
+    };
+  } finally {
+    if (tempScaledId !== null) {
+      kernel.releaseShape(tempScaledId);
+    }
   }
-  const consistency = verifyCaxIfValidationConsistency(inputProps, firstRecord, 1e-6);
-
-  return {
-    stepText: injection.stepText,
-    injection,
-    consistency,
-    metrics,
-  };
 }
 
 /**

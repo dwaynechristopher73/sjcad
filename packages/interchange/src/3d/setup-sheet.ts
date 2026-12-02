@@ -3,6 +3,7 @@ import {
   type PrecisionProfileId,
   type Vec3,
 } from '@sjcad/kernel';
+import type { ResolvedMaterialCompensation } from './material-compensation.js';
 import {
   PERFORATED_INVESTMENT_FLASKS_DATA,
   SETUP_SHEET_TEMPLATE_DATA,
@@ -203,6 +204,7 @@ export interface ManufacturingSetupSheet {
   readonly operations: readonly SetupSheetOperation[];
   readonly manualDroSection: ManualKneeMillDroSection | null;
   readonly castingFlaskAdvisory: CastingFlaskFitAdvisory | null;
+  readonly materialCompensation?: ResolvedMaterialCompensation | null | undefined;
   readonly warnings: readonly string[];
   readonly notes: readonly string[];
 }
@@ -229,6 +231,7 @@ export interface ManufacturingSetupSheetInput {
       }
     | undefined;
   readonly notes?: readonly string[] | undefined;
+  readonly materialCompensation?: ResolvedMaterialCompensation | null | undefined;
 }
 
 const MM_PER_INCH = 25.4;
@@ -782,6 +785,9 @@ export function createManufacturingSetupSheet(
     operations,
     manualDroSection,
     castingFlaskAdvisory,
+    ...(input.materialCompensation !== undefined
+      ? { materialCompensation: input.materialCompensation }
+      : {}),
     warnings,
     notes: [...(input.notes ?? [])],
   };
@@ -910,6 +916,27 @@ export function renderSetupSheetMarkdown(sheet: ManufacturingSetupSheet): string
     );
     for (const f of adv.flasks) {
       lines.push(`| ${f.label} | ${f.fits ? 'PASS' : 'NO'} | ${fmtMm(f.radialClearanceMm, 2)} | ${fmtMm(f.heightClearanceMm, 2)} |`);
+    }
+    lines.push('');
+  }
+
+  if (sheet.materialCompensation !== undefined && sheet.materialCompensation !== null) {
+    const mc = sheet.materialCompensation;
+    const [sx, sy, sz] = mc.scale;
+    lines.push(
+      '## Material Shrinkage / Expansion Compensation',
+      '',
+      '| Field | Value |',
+      '| :--- | :--- |',
+      `| Material | ${mc.displayName} (\`${mc.materialId}\`) |`,
+      `| Behavior / Role | \`${mc.behavior}\` / \`${mc.role}\` |`,
+      `| Provenance | \`${mc.provenance}\` |`,
+      `| Scale Factors (X × Y × Z) | ${sx.toFixed(6)}× × ${sy.toFixed(6)}× × ${sz.toFixed(6)}× |`,
+      `| Nominal Stock (X × Y × Z) | ${fmtMm(sheet.rawStock.widthMm)} × ${fmtMm(sheet.rawStock.depthMm)} × ${fmtMm(sheet.rawStock.heightMm)} mm |`,
+      `| Compensated Output (X × Y × Z) | ${fmtMm(sheet.rawStock.widthMm * sx)} × ${fmtMm(sheet.rawStock.depthMm * sy)} × ${fmtMm(sheet.rawStock.heightMm * sz)} mm |`,
+    );
+    if (mc.warning !== undefined) {
+      lines.push(`| Guard Notice | ${mc.warning} |`);
     }
     lines.push('');
   }

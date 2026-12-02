@@ -6,7 +6,11 @@ import {
   type MeshWatertightnessReport,
 } from './mesh-watertight.js';
 import {
-  resolveShrinkScale,
+  resolveExportScaleBridge,
+  type MaterialCompensationConfig,
+  type ResolvedMaterialCompensation,
+} from './material-compensation.js';
+import {
   type ResolvedShrinkScale,
   type ShrinkScaleConfig,
 } from './shrink-presets.js';
@@ -21,6 +25,8 @@ export interface StlExportOptions {
   readonly solidName?: string | undefined;
   /** Optional casting shrink preset or custom per-axis DLP calibration scale. */
   readonly shrink?: ShrinkScaleConfig | undefined;
+  /** Optional bidirectional OR-16 material compensation config (Mode A, supports anisotropic [sx, sy, sz]). */
+  readonly compensation?: MaterialCompensationConfig | undefined;
   /** If true (default), reject non-watertight meshes with a typed error. */
   readonly requireWatertight?: boolean | undefined;
   /** Optional vertex weld tolerance for watertightness audit (mm). */
@@ -35,6 +41,7 @@ export interface StlExportResult {
   readonly boundsMinMm: Vec3;
   readonly boundsMaxMm: Vec3;
   readonly shrink: ResolvedShrinkScale;
+  readonly compensation?: ResolvedMaterialCompensation | undefined;
   readonly watertightness: MeshWatertightnessReport;
 }
 
@@ -112,7 +119,10 @@ export function exportStl(
 ): StlExportResult {
   const format: StlFormat = options?.format ?? 'binary';
   const solidName = sanitizeSolidName(options?.solidName ?? 'sjcad_solid');
-  const shrink = resolveShrinkScale(options?.shrink);
+  const { shrink, compensation } = resolveExportScaleBridge(
+    options?.shrink,
+    options?.compensation,
+  );
   const requireWatertight = options?.requireWatertight ?? true;
 
   if (mesh.triangleCount <= 0 || mesh.indices.length < 3) {
@@ -145,7 +155,10 @@ export function exportStl(
     const view = new DataView(buffer);
 
     // Deterministic 80-byte ASCII header (never starts with "solid " so parsers always detect binary STL).
-    const headerStr = `SJCAD BIN STL mm | ${solidName} | shrink:${shrink.presetId}(${shrink.source})`;
+    const headerStr =
+      compensation !== undefined
+        ? `SJCAD BIN STL mm | ${solidName} | comp:${compensation.materialId}(${compensation.scale[0].toFixed(4)},${compensation.scale[1].toFixed(4)},${compensation.scale[2].toFixed(4)})`
+        : `SJCAD BIN STL mm | ${solidName} | shrink:${shrink.presetId}(${shrink.source})`;
     bytes.set(encodeAsciiBytes(headerStr, 80), 0);
     view.setUint32(80, triangleCount, true);
 
@@ -190,6 +203,7 @@ export function exportStl(
       boundsMinMm: welded.boundsMin,
       boundsMaxMm: welded.boundsMax,
       shrink,
+      ...(compensation !== undefined ? { compensation } : {}),
       watertightness,
     };
   }
@@ -232,6 +246,7 @@ export function exportStl(
     boundsMinMm: welded.boundsMin,
     boundsMaxMm: welded.boundsMax,
     shrink,
+    ...(compensation !== undefined ? { compensation } : {}),
     watertightness,
   };
 }

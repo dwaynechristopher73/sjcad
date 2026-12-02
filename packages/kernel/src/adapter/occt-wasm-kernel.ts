@@ -4934,6 +4934,36 @@ class OcctWasmBRepKernel implements BRepKernel {
     }
   }
 
+  scaleShapeAnisotropic(
+    shapeId: ShapeId,
+    center: Vec3,
+    scale: readonly [number, number, number],
+  ): ShapeWithEvolution {
+    validateVec3('center', center);
+    const [sx, sy, sz] = scale;
+    if (
+      !Number.isFinite(sx) ||
+      !Number.isFinite(sy) ||
+      !Number.isFinite(sz) ||
+      sx <= 0 ||
+      sy <= 0 ||
+      sz <= 0
+    ) {
+      throw new RangeError(
+        `Anisotropic scale factors must be positive finite numbers, received [${String(sx)}, ${String(sy)}, ${String(sz)}]`,
+      );
+    }
+    if (Math.abs(sx - sy) <= 1e-12 && Math.abs(sy - sz) <= 1e-12) {
+      return this.scaleShape(shapeId, center, sx);
+    }
+    // Step 0 live OCCT spike proved occt-wasm@5.18.6-sjcad.1::transformWithHistory uses gp_Trsf::SetValues,
+    // which silently orthonormalizes non-uniform diagonals into uniform cbrt(sx*sy*sz). Never silently average!
+    throw new TopologyOperationError(
+      'ANISOTROPIC_BREP_UNSUPPORTED',
+      `Anisotropic B-Rep scaling [${sx.toFixed(6)}, ${sy.toFixed(6)}, ${sz.toFixed(6)}] is unsupported in occt-wasm@5.18.6-sjcad.1 (uniform isotropic B-Rep only). Use Mode A STL/3MF/SVG/DXF export for exact per-axis anisotropic compensation.`,
+    );
+  }
+
   transformShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeWithEvolution {
     this.#assertActive();
     const handle = this.#resolveHandle(shapeId);

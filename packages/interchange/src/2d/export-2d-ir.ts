@@ -1,4 +1,5 @@
 import type { FeatureId, PrecisionProfileId, Vec2 } from '@sjcad/kernel';
+import type { ResolvedMaterialCompensation } from '../3d/material-compensation.js';
 import { signedPolygonArea, type Bounds2D, type Polygon2D } from './polygon-kernel.js';
 
 /** Canonical SJ Cad semantic 2D manufacturing operation layers (ADR 008 §1). */
@@ -164,6 +165,7 @@ export interface Export2DResult {
   readonly mimeType: 'image/svg+xml' | 'application/dxf' | 'application/vnd.hp-hpgl';
   readonly diagnostics: readonly ExportDiagnostic[];
   readonly stats: Export2DStats;
+  readonly compensation?: ResolvedMaterialCompensation | undefined;
 }
 
 /**
@@ -1198,4 +1200,105 @@ export function measureCurveApproximationError(
     if (minD > maxErr) maxErr = minD;
   }
   return maxErr;
+}
+
+/**
+ * Pure non-destructive 2D Mode A scaling of an `Export2DDocument` around `'origin'` or document
+ * `'centroid'`. Preserves analytic arcs/circles when isotropic (`|sx - sy| <= 1e-12`) and lowers
+ * arcs/circles to high-accuracy polylines when anisotropic (`sx !== sy`) prior to kerf compensation.
+ */
+export function scaleExport2DDocument(
+  doc: Export2DDocument,
+  sx: number,
+  sy: number,
+  anchor: 'origin' | 'centroid' = 'origin',
+): Export2DDocument {
+  if (!Number.isFinite(sx) || !Number.isFinite(sy) || sx <= 0 || sy <= 0) {
+    throw new RangeError(
+      `scaleExport2DDocument scale factors must be positive finite numbers, received [${String(sx)}, ${String(sy)}]`,
+    );
+  }
+  if (Math.abs(sx - 1) <= 1e-12 && Math.abs(sy - 1) <= 1e-12) {
+    return doc;
+  }
+  const ax = anchor === 'centroid' ? (doc.bounds.min[0] + doc.bounds.max[0]) / 2 : 0;
+  const ay = anchor === 'centroid' ? (doc.bounds.min[1] + doc.bounds.max[1]) / 2 : 0;
+  const scalePt = (p: Vec2): Vec2 => [ax + (p[0] - ax) * sx, ay + (p[1] - ay) * sy];
+  const isIsotropic = Math.abs(sx - sy) <= 1e-12;
+  const anisoTolMm = Math.min(getCurveApproxToleranceMm(doc.precisionProfile), 1e-3);
+
+  const scaleCurve = (curve: Curve2D): Curve2D => {
+    switch (curve.kind) {
+      case 'line':
+        return { kind: 'line', start: scalePt(curve.start), end: scalePt(curve.end) };
+      case 'polyline':
+        return {
+          kind: 'polyline',
+          points: curve.points.map(scalePt),
+          closed: curve.closed,
+        };
+      case 'cubic-bezier':
+        return {
+          kind: 'cubic-bezier',
+          p0: scalePt(curve.p0),
+          p1: scalePt(curve.p1),
+          p2: scalePt(curve.p2),
+          p3: scalePt(curve.p3),
+        };
+      case 'bspline':
+        return {
+          ...curve,
+          poles: curve.poles.map(scalePt),
+        };
+      case 'arc': {
+        if (isIsotropic) {
+          return {
+            kind: 'arc',
+            center: scalePt(curve.center),
+            radius: curve.radius * sx,
+            startAngle: curve.startAngle,
+            sweepAngle: curve.sweepAngle,
+          };
+        }
+        const pts = discretizeCurve(curve, anisoTolMm).map(scalePt);
+        return { kind: 'polyline', points: pts, closed: false };
+      }
+      case 'circle': {
+        if (isIsotropic) {
+          return {
+            kind: 'circle',
+            center: scalePt(curve.center),
+            radius: curve.radius * sx,
+          };
+        }
+        const pts = discretizeCurve(curve, anisoTolMm).map(scalePt);
+        return { kind: 'polyline', points: pts, closed: true };
+      }
+    }
+  };
+
+  const scaledLayers: Layer2D[] = doc.layers.map((layer) => ({
+    ...layer,
+    contours: layer.contours.map((contour) => ({
+      ...contour,
+      curves: contour.curves.map(scaleCurve),
+    })),
+  }));
+
+  const scaledAnnotations =
+    doc.annotations !== undefined
+      ? doc.annotations.map((ann) => ({
+          ...ann,
+          position: scalePt(ann.position),
+          heightMm: ann.heightMm * ((sx + sy) / 2),
+        }))
+      : undefined;
+
+  const bounds = computeDocumentBounds(scaledLayers, getCurveApproxToleranceMm(doc.precisionProfile));
+  return {
+    ...doc,
+    bounds,
+    layers: scaledLayers,
+    ...(scaledAnnotations !== undefined ? { annotations: scaledAnnotations } : {}),
+  };
 }
