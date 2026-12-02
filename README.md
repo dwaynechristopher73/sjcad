@@ -1,6 +1,6 @@
-# SJ Cad (`v1.1.0`)
+# SJ Cad (`v1.2.0`)
 
-**SJ Cad** is a local-first, browser-based parametric 3D CAD/CAM platform powered by Open CASCADE Technology (`occt-wasm`), running entirely client-side with zero required cloud account and full offline PWA support. It is engineered for real-world manufacturing across three demanding shop verticals:
+**SJ Cad** is a local-first, browser-based parametric 3D CAD/CAM platform powered by Open CASCADE Technology (`occt-wasm`), running entirely client-side with zero required cloud account and full offline PWA support — complete with toggleable universal **Hover-Help (`OR-14`)**, an **Offline Virtual Machine Accuracy & Preflight Verifier (`OR-15`)**, and a **Bidirectional Material Shrinkage/Expansion Advisor (`OR-16`)** with parametric `mold_compensation` & Double-Compensation Guard. It is engineered for real-world manufacturing across three demanding shop verticals:
 
 1. **Leathercraft & Soft Goods** — NURBS surfacing, developable `UnrollSrf` and double-curved `Squish` flattening with strain maps, sculpted 3D belts & cast buckles (`R14b`), `17` tannery-authentic PBR leather swatches, embedded 14-volume + 19-DFM-rule Leathercraft & Stitch/Lace Knowledge Engine (`OR-17`) with hard `DFM-L04` CO₂ laser toxic-fume refusal, clicker tonnage validation, Tajima `.DST` embroidery export, and 2D irregular hide nesting.
 2. **Industrial Machinery** — Parametric multi-body parts, hierarchical assemblies, 19 3D mate/joint types, exact B-Rep interference checking, sheet-metal bend-allowance flat patterns, orthographic HLR projections, Bridgeport DRO coordinate sheets, and casting shrink-scaled STL/3MF export.
@@ -46,15 +46,15 @@ npm run dev
 
 | Tab | Capabilities |
 | :--- | :--- |
-| **`SOLID`** | Parametric primitives, extrude/revolve/cut, fillet/chamfer/shell/boolean, datum planes & axes, linear/circular patterns, mirror, loft & sweep with guide curves, solid tools, deterministic undo/redo |
+| **`SOLID`** | Parametric primitives, extrude/revolve/cut, fillet/chamfer/shell/boolean, parametric `Mold Comp` (`OR-16`), datum planes & axes, linear/circular patterns, mirror, loft & sweep with guide curves, solid tools, deterministic undo/redo |
 | **`SKETCH`** | 2D parametric constraint sketcher (21 constraint types including symmetric, collinear, G2 continuity), lines/arcs/circles/ellipses/slots/polygons/splines, offset/trim/extend/fillet/mirror/pattern/project/text, sparse Dogleg solver, DCEL profile detection |
 | **`LEATHER`** | Leather Studio (belts, wallets, watch straps, gussets, stitch lines, seam allowances, hide nesting) and 3D-to-2D Unroll / Squish flattening with anisotropic stretch presets and strain heatmaps |
 | **`ASSEMBLY`** | Multi-body instance hierarchy, BOM rollup, parallel-axis mass/CoM/inertia properties, XCAF STEP AP242 export/import, 500-part instanced rendering |
 | **`MACHINERY`** | 19 3D `SE(3)` mates & joints, exact B-Rep clash detection, sheet-metal bend/flat patterns with custom K-factor override, exact orthographic HLR 2D projections |
 | **`HOROLOGY`** | Watch gear generators (`m = 0.05–10 mm` involute & NIHS-20-02 epicycloidal), VDA 4955 `< 0.020 mm` sub-threshold warnings, jewel bearing seats & ISO 286 limits/fits, tolerance stack-up, gear-train kinematics, `H-07` turning handoff |
 | **`CAM`** | Native 2.5D, 3-axis parallel/adaptive/rest/pencil, `3+2` indexed, and 5-axis simultaneous swarf/surfacing toolpaths on active document solids, volumetric Tri-Dexel stock & holder collision simulation, 8-dialect CNC post-processors with FK back-plot |
-| **`INSPECT`** | User parameters & equations (`fx`), Shop Calibration Profile (`MEASUREMENT-KIT.md` Tests 1–6), Surface QA (zebra, curvature, comb, draft, deviation), and live mass/B-Rep properties |
-| **`EXPORT`** | Exact ISO-10303-21 STEP (`AP203`/`AP214`/`AP242`), Tier-1 2D/3D production interchange (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheets, Bridgeport DRO), and Shop Output Folder selection |
+| **`INSPECT`** | User parameters & equations (`fx`), **Offline Virtual Machine Verifier (`OR-15`)**, Shop Calibration Profile (`MEASUREMENT-KIT.md` Tests 1–6 + material compensation overrides), Surface QA (zebra, curvature, comb, draft, deviation), and live mass/B-Rep properties |
+| **`EXPORT`** | Exact ISO-10303-21 STEP (`AP203`/`AP214`/`AP242`), Tier-1 2D/3D production interchange (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheets, Bridgeport DRO) with **Bidirectional Material Compensation (`OR-16`)** & Double-Compensation Guard, and Shop Output Folder selection |
 
 ---
 
@@ -98,7 +98,7 @@ npm run bench -- --check-regression
 npm run test:handson
 ```
 
-- **Verified Scorecard (`docs/benchmarks/SCORECARD.md`):** **`106 / 112`** measured at **`v1.1.0`** (`179e171`; **`105/105` non-gap measured**: `78/80` Parity PASS + `25/25` Lead Score `100%` + `1` report-only `A-04` + `25/25` desktop regression PASS vs `v1.0.0`, with improved `F-02 = 93.33%` [`1,610/1,725`, `0` crashes] and `X-05 = 97.1%` [`971/1,000`, `6` crashes, `0` leaks] honestly reported under Owner-Approved `ADR 021` §7 / `ADR 022` §4 external-corpus disposition, leaving strictly `6` unmeasured `DECLARED-GAP` rows).
+- **Verified Scorecard (`docs/benchmarks/SCORECARD.md`):** **`106 / 112`** measured at **`v1.2.0`** (`016d724`; **`105/105` non-gap measured**: `78/80` Parity PASS + `25/25` Lead Score `100%` + `1` report-only `A-04` + `25/25` desktop regression PASS vs `v1.1.0` `179e171`, `19`-shard `Q-01` `76,322` mutants `0` runtime errors `45.20%` combined, `Q-05` `75/75` Layer 2 PASS, with `F-02 = 93.33%` [`1,610/1,725`, `0` crashes] and `X-05 = 97.1%` [`971/1,000`, `6` crashes, `0` leaks] re-verified fresh and honestly reported under Owner-Approved `ADR 021` §7 / `ADR 022` §4 external-corpus disposition, leaving strictly `6` unmeasured `DECLARED-GAP` rows).
 - **Bundle Budget (`P-18`):** Strictly `<= 500 KB` Brotli `q=11` application JavaScript across `3` `.js` assets and `<= 5.0 MB` Brotli `q=11` OCCT WASM (`dist/sw.js < 5 KB`).
 - **Shop Calibration Defaults (`reference-default`):** Out-of-the-box laser kerf, investment-casting scale factors, leather stretch limits, sheet-metal K-factors, and CNC machine envelopes are conservative reference defaults until measured on your physical shop equipment using **[docs/architecture/MEASUREMENT-KIT.md](./docs/architecture/MEASUREMENT-KIT.md)** (Tests 1–6) and saved in the local Shop Calibration Profile.
 - **Honest Declared Gaps (`7` `DECLARED-GAP`):** 2,000–10,000 part assemblies under browser `wasm32` memory caps (`A-04`), rigid-body physics dynamics (`A-09`), native turning/Swiss-type CAM (`H-07` — supported via STEP AP242 + turning handoff), embedded STEP PMI/GD&T (`X-04` — supported via companion setup sheets), proprietary formats such as SLDPRT/F3D/Parasolid/DWG (`X-12`), physical shop cut accuracy (`C-11` — verified via Measurement Kit Test 6), and full dimensioned 2D drafting sheets (`D-02` — exact orthographic HLR DXF/SVG `D-01` is included).

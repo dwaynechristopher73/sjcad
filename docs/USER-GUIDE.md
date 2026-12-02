@@ -1,4 +1,4 @@
-# SJ Cad User Guide (`v1.1.0`)
+# SJ Cad User Guide (`v1.2.0`)
 
 Welcome to **SJ Cad**, a local-first parametric 3D CAD/CAM workbench designed for daily shop use across **Leathercraft**, **Industrial Machinery**, and **Mechanical Horology**. Everything runs directly in your browser with zero cloud account required.
 
@@ -36,15 +36,23 @@ npm run start
 
 SJ Cad organizes modeling and manufacturing tools across **9 top-level ribbon tabs**:
 
-1. **`SOLID`** — Core parametric 3D modeling: sketch-driven Extrude/Revolve/Cut, primitives (Box, Cylinder, Sphere, Cone, Torus), Modify (Fillet, Chamfer, Shell, Boolean Union/Subtract/Intersect), Construct (Datum Planes & Axes), Linear/Circular Patterns & Mirror, Loft & Sweep with guide curves, Solid Tools, and History Undo/Redo.
+1. **`SOLID`** — Core parametric 3D modeling: sketch-driven Extrude/Revolve/Cut, primitives (Box, Cylinder, Sphere, Cone, Torus), Modify (Fillet, Chamfer, Shell, Boolean Union/Subtract/Intersect, **Mold Comp `OR-16`**), Construct (Datum Planes & Axes), Linear/Circular Patterns & Mirror, Loft & Sweep with guide curves, Solid Tools, and History Undo/Redo.
 2. **`SKETCH`** — 2D parametric sketcher with 21 geometric/dimensional constraints (including symmetric, collinear, and G2 spline continuity), drawing tools (Line, Rectangle, Circle, Arc, Ellipse, Slot, Polygon, Control/Fit Splines, Text), modify tools (Offset, Trim, Extend, Fillet, Mirror, Pattern, Project), and live DOF/redundancy diagnostics.
 3. **`LEATHER`** — Direct access to **Leather Studio** (belts, wallets, watch straps, gussets, stitch lines, seam allowances, hide nesting) and **Unroll / Squish** 3D-to-2D surface flattening.
 4. **`ASSEMBLY`** — Multi-body instance tree, Bill of Materials (BOM), parallel-axis mass/CoM/inertia rollup, and XCAF STEP AP242 assembly export/import.
 5. **`MACHINERY`** — 19 3D `SE(3)` mates & joints, exact B-Rep interference/clash detection, parametric sheet-metal bends & flat patterns (with empirical K-factor override), and exact orthographic HLR 2D projections.
 6. **`HOROLOGY`** — Watch gear & pinion generators (involute and NIHS-20-02 epicycloidal), jewel bearing press-fit seats, ISO 286 limits/fits, tolerance stack-up (`WC`/`RSS`/`Cp`/`Cpk`), gear-train kinematics, and turning/Swiss-type handoff packages.
 7. **`CAM`** — Multi-axis toolpath generation (2.5D, 3-axis parallel/adaptive/rest/pencil, `3+2` indexed, 5-axis swarf & surfacing), volumetric Tri-Dexel stock & collision simulation, and 8-dialect CNC post-processing.
-8. **`INSPECT`** — User Parameters & Equations (`fx`), **Shop Calibration Profile** (Tests 1–6), Surface QA (zebra stripes, curvature map, curvature comb, draft angle, deviation), and live Volume / Bounding Box / Mesh / Feature readouts.
-9. **`EXPORT`** — ISO-10303-21 STEP (`AP203`/`AP214`/`AP242`) export, Tier-1 2D/3D Production Interchange (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheets, Bridgeport DRO), and Shop Output Folder selection.
+8. **`INSPECT`** — User Parameters & Equations (`fx`), **Offline Virtual Machine Verifier (`Verify Machine`, `OR-15`)**, **Shop Calibration Profile** (Tests 1–6 + material compensation overrides), Surface QA (zebra stripes, curvature map, curvature comb, draft angle, deviation), and live Volume / Bounding Box / Mesh / Feature readouts.
+9. **`EXPORT`** — ISO-10303-21 STEP (`AP203`/`AP214`/`AP242`) export, Tier-1 2D/3D Production Interchange (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheets, Bridgeport DRO) with **Bidirectional Material Compensation (`OR-16`)** & Double-Compensation Guard, and Shop Output Folder selection.
+
+### Toggleable Universal Hover-Help (`OR-14`)
+- Hover over any button, tab, input, or control across all 9 ribbon tabs and workbench drawers to see a crisp dark technical tooltip card explaining its purpose, units, and shop caveats (`607` entries precached offline in `/knowledge/hover-help-v1.json`).
+- Toggle Hover-Help **`ON` / `OFF`** anytime via the top-right **`?`** button, **`F1`**, or **`Shift+?`** (when not typing in a text field); press **`Escape`** to dismiss the active card immediately.
+
+### Offline Virtual Machine Verifier (`OR-15`) & Bidirectional Material Compensation (`OR-16`)
+- **Offline Machine Preflight (`INSPECT -> Verify Machine`):** Independently re-parses exported SVG, DXF, HPGL, Bridgeport DRO, Tajima `.DST`, STL, 3MF, STEP AP242, and `7`-dialect CNC G-code against `15` virtual machine profiles (`11` classes, including `0.019 mm` Elegoo Saturn 4 Ultra MSLA, CO₂ laser `DFM-L04` safety, `20T`/`40T` clicker presses, `>= 10 mm` casting-flask clearance, and 4/5-axis tilted-holder collision) — generating FIPS-180-4 SHA-256 certificates, 1:1 printable verification overlays, and 1-click calibration coupons completely offline.
+- **Bidirectional Shrinkage & Expansion Advisor (`OR-16`):** Select from `60` material presets across `9` families (shrinking metals/resins/clays `S > 1`, expanding plasters/foams such as Hydrocal FGR-95 `+0.15% -> 0.9985×` `Scale DOWN`, stable materials, and anisotropic polymers) in **Mode A** (non-destructive export scaling) or **Mode B** (`SOLID -> Mold Comp` parametric feature). When an active Mode B `mold_compensation` feature is present in the tree, the **Double-Compensation Guard** automatically locks Mode A export scaling to `1.0000×` so parts are never accidentally double-scaled ($S^2$).
 
 ### FeatureManager Tree & Timeline Rollback
 - Use the left **FeatureManager** tree to select, edit, or toggle suppression on individual features.
@@ -141,7 +149,8 @@ Full step-by-step procedures and recording tables live in **[docs/architecture/M
 | **`Ctrl+S` / `Cmd+S`** | Save `.sjcad.json` document (in-place overwrite when opened/saved via FSA) |
 | **`Ctrl+Z` / `Cmd+Z`** | Undo last command |
 | **`Ctrl+Y` / `Cmd+Shift+Z`** | Redo command |
-| **`Escape`** | Close active workbench drawer / PropertyManager / cancel active sketch tool |
+| **`F1` / `Shift+?`** | Toggle Universal Hover-Help (`OR-14`) `ON` / `OFF` |
+| **`Escape`** | Dismiss Hover-Help card / close active workbench drawer / PropertyManager / cancel active sketch tool |
 
 ### Active 2D Sketch Shortcuts
 | Key | Tool / Action |
