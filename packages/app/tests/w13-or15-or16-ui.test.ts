@@ -5,12 +5,16 @@ import { describe, expect, it, vi } from 'vitest';
 import type { DocumentEvaluation, EvaluatedFeature } from '@sjcad/kernel';
 import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
 import {
+  computeDocumentBounds,
+  exportToSvg,
   getVirtualMachinePreset,
   mergeCalibrationIntoPreset,
   resolveMaterialCompensationConfig,
+  verifyLaser2DArtifact,
 } from '@sjcad/interchange';
+import { buildWalletPatterns, leatherPatternToExport2DDocument } from '@sjcad/leather';
 import { CadWorkerClient } from '../src/worker/cad-client.js';
-import { getActiveMoldCompForExport } from '../src/worker/cad.worker.js';
+import { getActiveMoldCompForExport, offsetPatternsForPreview } from '../src/worker/cad.worker.js';
 import type { WorkerRequest, WorkerResponse } from '../src/worker/protocol.js';
 import {
   resolveKnowledgeStubSource,
@@ -460,5 +464,52 @@ describe('Wave 13 Phase 13B — OR-15 / OR-16 UI Drafts, Unit Parity & Vite Know
     const calMerged = mergeCalibrationIntoPreset(saturn!, calOverlay);
     expect(calMerged.sourceTag).toBe('owner-calibrated');
     expect(calMerged.xyResolutionMm).toBe(0.019);
+  });
+
+  it('shifts skivingZones.creaseSegments in offsetPatternsForPreview so default-wallet-bifold passes Trotec SVG verification <= 1e-3 mm', () => {
+    const wallet = buildWalletPatterns({ style: 'bifold-turned' });
+    const shifted = offsetPatternsForPreview(wallet.panels);
+    const outer = shifted[0]!;
+    expect(outer.skivingZones.length).toBeGreaterThan(0);
+
+    let creaseCount = 0;
+    for (const zone of outer.skivingZones) {
+      for (const seg of zone.creaseSegments ?? []) {
+        creaseCount += 1;
+        expect(seg.start[0]).toBeGreaterThanOrEqual(-1e-9);
+        expect(seg.start[1]).toBeGreaterThanOrEqual(-1e-9);
+        expect(seg.end[0]).toBeGreaterThanOrEqual(-1e-9);
+        expect(seg.end[1]).toBeGreaterThanOrEqual(-1e-9);
+      }
+    }
+    expect(creaseCount).toBeGreaterThan(0);
+
+    const doc = leatherPatternToExport2DDocument(shifted, {
+      name: 'default-wallet-bifold',
+      precisionProfile: 'leather',
+    });
+    const allBounds = computeDocumentBounds(doc.layers);
+    const cutBounds = computeDocumentBounds(doc.layers.filter((l) => l.operation === 'cut'));
+    expect(Math.abs(allBounds.min[0] - cutBounds.min[0])).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(allBounds.min[1] - cutBounds.min[1])).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(allBounds.max[0] - cutBounds.max[0])).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(allBounds.max[1] - cutBounds.max[1])).toBeLessThanOrEqual(1e-9);
+
+    const trotec = getVirtualMachinePreset('trotec-speedy-400');
+    expect(trotec).toBeDefined();
+    const svg = exportToSvg(doc, { palette: 'lightburn-default' }).content;
+    const report = verifyLaser2DArtifact({
+      machinePreset: trotec!,
+      precisionProfile: 'leather',
+      format: 'svg',
+      artifactText: svg,
+      nominalBoundsMm: {
+        widthMm: cutBounds.max[0] - cutBounds.min[0],
+        heightMm: cutBounds.max[1] - cutBounds.min[1],
+      },
+      expectedKerfMm: 0,
+    });
+    expect(report.overallStatus).toBe('PASS');
+    expect(report.maxDimensionalErrorMm).toBeLessThanOrEqual(1e-3);
   });
 });

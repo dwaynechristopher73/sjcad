@@ -100,7 +100,8 @@ test.describe('Wave 13 — OR-15 Offline Verifier, OR-16 Bidirectional Advisor &
     await page.getByTestId('vm-preset-select').selectOption('trotec-speedy-400');
     await page.getByTestId('vm-format-select').selectOption('svg');
     await page.getByTestId('vm-run-verify-btn').click();
-    await expect(page.getByTestId('vm-verdict-badge')).toContainText('PASS', { timeout: 25_000 });
+    await expect(page.getByTestId('vm-verdict-badge')).toContainText('PASS — Trotec Speedy 400', { timeout: 25_000 });
+    await expect(page.getByTestId('vm-verdict-badge')).toContainText('(SVG)');
     await expect(page.getByTestId('vm-export-overlay-btn')).toBeEnabled();
 
     await page.getByTestId('vm-coupon-laser-btn').click();
@@ -186,7 +187,8 @@ test.describe('Wave 13 — OR-15 Offline Verifier, OR-16 Bidirectional Advisor &
       await page.getByTestId('vm-preset-select').selectOption('trotec-speedy-400');
       await page.getByTestId('vm-format-select').selectOption('svg');
       await page.getByTestId('vm-run-verify-btn').click();
-      await expect(page.getByTestId('vm-verdict-badge')).toContainText('PASS', { timeout: 25_000 });
+      await expect(page.getByTestId('vm-verdict-badge')).toContainText('PASS — Trotec Speedy 400', { timeout: 25_000 });
+      await expect(page.getByTestId('vm-verdict-badge')).toContainText('(SVG)');
     } finally {
       await context.setOffline(false);
     }

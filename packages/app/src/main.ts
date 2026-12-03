@@ -3086,7 +3086,7 @@ const offlineVerifierPanel = new OfflineVerifierPanel({
           includeOverlaySvg: true,
         }),
       (result) => ({ result }),
-      { selectedPresetId: machinePresetId, selectedFormat: format },
+      { selectedPresetId: machinePresetId, selectedFormat: format, result: null },
     ),
   onDownloadCertificate: (kind) => {
     const res = offlineVerifierState.result;
