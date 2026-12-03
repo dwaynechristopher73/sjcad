@@ -317,5 +317,22 @@ describe('Drag-Knife & Tangential-Knife Kinematics (C-10, R4 §4.2.2–§4.2.3)'
     ).toThrow(RangeError);
     expect(() => computeDragKnifeArcCompensation(0, 1.5)).toThrow(RangeError);
     expect(() => computeDragKnifeArcCompensation(10, 0)).toThrow(RangeError);
+    const unitSquare = makeClosedPolygonContour('finite-guard-square', [
+      [0, 0],
+      [10, 0],
+      [10, 10],
+      [0, 10],
+    ]);
+    expect(() =>
+      simulateDragKnifeTip(
+        [
+          [0, 0],
+          [2e6, 0],
+        ],
+        unitSquare,
+        1.5,
+        { stepSizeMm: 1000 },
+      ),
+    ).toThrow(RangeError);
   });
 });
