@@ -56,9 +56,13 @@ export const RSS_RECYCLE_WATERMARK_BYTES = Math.round(1.5 * 1024 * 1024 * 1024);
 export const RSS_HARD_CAP_BYTES = Math.round(2.5 * 1024 * 1024 * 1024);
 export const ABC_COMPACT_MAX_DIAG_MM = 500;
 export const ABC_COMPACT_MAX_FACES = 500;
+export const ABC_LARGE_MAX_FACES = 5000;
 export const ABC_COMPACT_LINEAR_DEFLECTION = 0.05;
 export const ABC_RELATIVE_LINEAR_DEFLECTION = 0.002;
+export const ABC_ULTRA_RELATIVE_LINEAR_DEFLECTION = 0.01;
 export const ABC_ANGULAR_DEFLECTION = 0.5;
+export const ABC_ULTRA_ANGULAR_DEFLECTION = 0.8;
+export const ABC_MAX_FACES_FOR_DEEP_HEAL = 2000;
 
 const BOOLEAN_FUZZY_TOL_MM = 1e-3;
 const PROFILE_WIRE_TOL_MM = 1e-4;
@@ -276,7 +280,9 @@ function extrudeFaceWithOptionalTaper(kernel, faceId, normal, signedDistMm, tape
     normal[2] * signedDistMm,
   ];
   if (Number.isFinite(taperRad) && Math.abs(taperRad) > 1e-9) {
-    return kernel.draftPrismShape(faceId, vec, taperRad);
+    // Fusion 360 positive taper_angle flares OUTWARD along the extrusion vector, whereas
+    // OCCT BRepOffsetAPI_DraftAngle (`draftPrismShape`) positive angle tapers INWARD.
+    return kernel.draftPrismShape(faceId, vec, -taperRad);
   }
   return kernel.extrudeShape(faceId, vec);
 }
@@ -938,7 +944,9 @@ export function evaluateSingleAbcModel(kernel, filePath, corpusDir) {
     } else {
       // Heal BEFORE meshing to clear malformed edges/pcurves prior to BRepMesh
       if (typeof kernel.healImportedShape === 'function') {
-        const healRes = kernel.healImportedShape(shapeId);
+        const healRes = kernel.healImportedShape(shapeId, {
+          maxFacesForDeepHeal: ABC_MAX_FACES_FOR_DEEP_HEAL,
+        });
         if (healRes.shapeId !== shapeId) {
           kernel.releaseShape(shapeId);
           shapeId = healRes.shapeId;
@@ -963,20 +971,30 @@ export function evaluateSingleAbcModel(kernel, filePath, corpusDir) {
           bb.max[1] - bb.min[1],
           bb.max[2] - bb.min[2],
         );
+        const isUltraLarge =
+          faceCount > ABC_LARGE_MAX_FACES ||
+          (faceCount > ABC_MAX_FACES_FOR_DEEP_HEAL && maxDiagMm > 1000);
         usedRelativeTessellation =
+          isUltraLarge ||
           !Number.isFinite(maxDiagMm) ||
           maxDiagMm > ABC_COMPACT_MAX_DIAG_MM ||
           faceCount > ABC_COMPACT_MAX_FACES;
-        const tessOptions = usedRelativeTessellation
+        const tessOptions = isUltraLarge
           ? {
-              linearDeflection: ABC_RELATIVE_LINEAR_DEFLECTION,
-              angularDeflection: ABC_ANGULAR_DEFLECTION,
+              linearDeflection: ABC_ULTRA_RELATIVE_LINEAR_DEFLECTION,
+              angularDeflection: ABC_ULTRA_ANGULAR_DEFLECTION,
               relative: true,
             }
-          : {
-              linearDeflection: ABC_COMPACT_LINEAR_DEFLECTION,
-              angularDeflection: ABC_ANGULAR_DEFLECTION,
-            };
+          : usedRelativeTessellation
+            ? {
+                linearDeflection: ABC_RELATIVE_LINEAR_DEFLECTION,
+                angularDeflection: ABC_ANGULAR_DEFLECTION,
+                relative: true,
+              }
+            : {
+                linearDeflection: ABC_COMPACT_LINEAR_DEFLECTION,
+                angularDeflection: ABC_ANGULAR_DEFLECTION,
+              };
         const mesh = kernel.tessellate(shapeId, tessOptions);
         triangleCount = mesh.triangleCount;
         vertexCount = mesh.vertexCount;

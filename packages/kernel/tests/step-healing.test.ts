@@ -6,6 +6,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { createOcctWasmKernel, type BRepKernel, type ShapeId } from '../src/index.js';
 
 interface AbcWorkerModule {
+  readonly ABC_LARGE_MAX_FACES: number;
+  readonly ABC_ULTRA_RELATIVE_LINEAR_DEFLECTION: number;
+  readonly ABC_ULTRA_ANGULAR_DEFLECTION: number;
+  readonly ABC_MAX_FACES_FOR_DEEP_HEAL: number;
   readonly evaluateSingleAbcModel: (
     kernel: BRepKernel,
     filePath: string,
@@ -192,5 +196,202 @@ describe('Wave 12 Track C — X-05 staged healImportedShape(), tessellateRelativ
     expect(wireOut.detail.pass).toBe(false);
     expect(wireOut.leakedHandles).toBe(0);
     expect(wireOut.crash).toBe(false);
+  });
+
+  it('Wave 14 Track B — enforces strict toleranceMm <= 1e-3 & maxFacesForDeepHeal bounds, Stage 4 sew(), tiered deflection, and P-13 = 0', () => {
+    // 1. Adversarial tolerance & maxFacesForDeepHeal rejection on BOTH valid and invalid shapes (P-13 = 0)
+    const boxId = kernel.createBox({ width: 10, depth: 10, height: 10 });
+    try {
+      expect(() => kernel.healImportedShape(boxId, { toleranceMm: 0.05 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(boxId, { toleranceMm: 1.0001e-3 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(boxId, { toleranceMm: 0 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(boxId, { toleranceMm: -1e-4 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(boxId, { toleranceMm: Number.NaN })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(boxId, { toleranceMm: Number.POSITIVE_INFINITY })).toThrow(
+        RangeError,
+      );
+      expect(() => kernel.healImportedShape(boxId, { maxFacesForDeepHeal: 0 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(boxId, { maxFacesForDeepHeal: -5 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(boxId, { maxFacesForDeepHeal: 1.5 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(boxId, { maxFacesForDeepHeal: Number.NaN })).toThrow(
+        RangeError,
+      );
+      // Exact upper bound toleranceMm = 1e-3 is accepted cleanly
+      const okRes = kernel.healImportedShape(boxId, { toleranceMm: 1e-3, maxFacesForDeepHeal: 2000 });
+      expect(okRes.shapeId).toBe(boxId);
+      expect(okRes.healed).toBe(false);
+      expect(okRes.isValid).toBe(true);
+    } finally {
+      kernel.releaseShape(boxId);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+
+    // 2. Build a 2-face invalid compound (two bowtie faces) to verify:
+    //    (a) toleranceMm: 0.05 / 0 / NaN reject cleanly on invalid shape
+    //    (b) maxFacesForDeepHeal: 1 caps healing to Stage 1 fixShape ONLY without leaking handles
+    //    (c) default maxFacesForDeepHeal: 2000 exercises full Stages 1–4 (incl. compact Stage 4 sew()) with P-13 = 0
+    const makeBowtieFace = (zOffset: number): ShapeId =>
+      kernel.createPlanarFaceFromProfile(
+        { origin: [0, 0, zOffset], xAxis: [1, 0, 0], yAxis: [0, 1, 0], normal: [0, 0, 1] },
+        {
+          id: `bowtie_${zOffset}`,
+          outerLoop: {
+            id: `bowtie_loop_${zOffset}`,
+            segments: [
+              { kind: 'line', sourceEntityId: 'b0', start: [0, 0], end: [20, 20] },
+              { kind: 'line', sourceEntityId: 'b1', start: [20, 20], end: [20, 0] },
+              { kind: 'line', sourceEntityId: 'b2', start: [20, 0], end: [0, 20] },
+              { kind: 'line', sourceEntityId: 'b3', start: [0, 20], end: [0, 0] },
+            ],
+            signedArea: 1,
+            boundingBox2D: { min: [0, 0], max: [20, 20] },
+          },
+          holeLoops: [],
+          area: 1,
+          depth: 0,
+        },
+        1e-4,
+      );
+
+    const bt1 = makeBowtieFace(0);
+    const bt2 = makeBowtieFace(10);
+    const compoundId = kernel.makeCompound([bt1, bt2]);
+    kernel.releaseShape(bt1);
+    kernel.releaseShape(bt2);
+
+    let stage1HealedId: ShapeId | null = null;
+    let deepHealedId: ShapeId | null = null;
+    try {
+      expect(kernel.getSubShapeCount(compoundId, 'face')).toBe(2);
+      expect(kernel.isValidShape(compoundId)).toBe(false);
+      expect(() => kernel.healImportedShape(compoundId, { toleranceMm: 0.05 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(compoundId, { toleranceMm: 0 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(compoundId, { toleranceMm: Number.NaN })).toThrow(RangeError);
+
+      // faceCount (2) > maxFacesForDeepHeal (1) -> Stage 1 fixShape ONLY
+      const stage1Res = kernel.healImportedShape(compoundId, {
+        toleranceMm: 1e-4,
+        maxFacesForDeepHeal: 1,
+      });
+      if (stage1Res.shapeId !== compoundId) stage1HealedId = stage1Res.shapeId;
+      expect(typeof stage1Res.isValid).toBe('boolean');
+
+      // faceCount (2) <= 500 <= maxFacesForDeepHeal (2000) -> runs full Stages 1–4 incl. Stage 4 sew()
+      const deepRes = kernel.healImportedShape(compoundId, {
+        toleranceMm: 1e-4,
+        maxFacesForDeepHeal: 2000,
+      });
+      if (deepRes.shapeId !== compoundId) deepHealedId = deepRes.shapeId;
+      expect(typeof deepRes.isValid).toBe('boolean');
+    } finally {
+      if (stage1HealedId !== null) kernel.releaseShape(stage1HealedId);
+      if (deepHealedId !== null) kernel.releaseShape(deepHealedId);
+      kernel.releaseShape(compoundId);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+
+    // 3. Verify Stage 4 sew() directly on disconnected open planar shell faces (all 6 faces of a 10x10x10 cube)
+    const makeSquareFace = (
+      origin: readonly [number, number, number],
+      xAxis: readonly [number, number, number],
+      yAxis: readonly [number, number, number],
+      normal: readonly [number, number, number],
+    ): ShapeId =>
+      kernel.createPlanarFaceFromProfile(
+        { origin, xAxis, yAxis, normal },
+        {
+          id: 'sq',
+          outerLoop: {
+            id: 'sq_loop',
+            segments: [
+              { kind: 'line', sourceEntityId: 's0', start: [0, 0], end: [10, 0] },
+              { kind: 'line', sourceEntityId: 's1', start: [10, 0], end: [10, 10] },
+              { kind: 'line', sourceEntityId: 's2', start: [10, 10], end: [0, 10] },
+              { kind: 'line', sourceEntityId: 's3', start: [0, 10], end: [0, 0] },
+            ],
+            signedArea: 100,
+            boundingBox2D: { min: [0, 0], max: [10, 10] },
+          },
+          holeLoops: [],
+          area: 100,
+          depth: 0,
+        },
+        1e-4,
+      );
+    const faces: ShapeId[] = [
+      makeSquareFace([0, 0, 0], [0, 1, 0], [1, 0, 0], [0, 0, -1]),
+      makeSquareFace([0, 0, 10], [1, 0, 0], [0, 1, 0], [0, 0, 1]),
+      makeSquareFace([0, 0, 0], [1, 0, 0], [0, 0, 1], [0, -1, 0]),
+      makeSquareFace([0, 10, 0], [0, 0, 1], [1, 0, 0], [0, 1, 0]),
+      makeSquareFace([0, 0, 0], [0, 0, 1], [0, 1, 0], [-1, 0, 0]),
+      makeSquareFace([10, 0, 0], [0, 1, 0], [0, 0, 1], [1, 0, 0]),
+    ];
+    let sewnShellId: ShapeId | null = null;
+    try {
+      sewnShellId = kernel.sewShapes(faces, { toleranceMm: 1e-3, solidify: true });
+      expect(kernel.isValidShape(sewnShellId)).toBe(true);
+      expect(Math.abs(kernel.getVolume(sewnShellId) - 1000) / 1000).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (sewnShellId !== null) kernel.releaseShape(sewnShellId);
+      for (const f of faces) kernel.releaseShape(f);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+
+    // 4. Verify tiered relative deflection routing in replay-corpora-worker.mjs for > 5,000-face assemblies
+    expect(workerMod.ABC_LARGE_MAX_FACES).toBe(5000);
+    expect(workerMod.ABC_ULTRA_RELATIVE_LINEAR_DEFLECTION).toBe(0.01);
+    expect(workerMod.ABC_ULTRA_ANGULAR_DEFLECTION).toBe(0.8);
+    expect(workerMod.ABC_MAX_FACES_FOR_DEEP_HEAL).toBe(2000);
+
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'sjcad-x05-tiered-'));
+    tempDirs.push(tmpDir);
+    const sampleBox = kernel.createBox({ width: 10, depth: 10, height: 10 });
+    let sampleStep = '';
+    try {
+      sampleStep = kernel.exportStep(sampleBox, { schema: 'AP214' });
+    } finally {
+      kernel.releaseShape(sampleBox);
+    }
+    const samplePath = path.join(tmpDir, 'ultra_assembly.step');
+    writeFileSync(samplePath, sampleStep, 'utf8');
+
+    // Spy wrapper simulating a 6,500-face assembly to assert tiered deflection & maxFacesForDeepHeal forwarding
+    let capturedTessOpts: { linearDeflection?: number; angularDeflection?: number; relative?: boolean } | undefined;
+    let capturedHealOpts: { maxFacesForDeepHeal?: number } | undefined;
+    const proxyKernel = new Proxy(kernel, {
+      get(target, prop, receiver) {
+        if (prop === 'getSubShapeCount') {
+          return (id: ShapeId, type: 'vertex' | 'edge' | 'wire' | 'face' | 'shell' | 'solid') =>
+            type === 'face' ? 6500 : target.getSubShapeCount(id, type);
+        }
+        if (prop === 'healImportedShape') {
+          return (id: ShapeId, opts?: { toleranceMm?: number; maxFacesForDeepHeal?: number }) => {
+            capturedHealOpts = opts;
+            return target.healImportedShape(id, opts);
+          };
+        }
+        if (prop === 'tessellate') {
+          return (id: ShapeId, opts?: { linearDeflection?: number; angularDeflection?: number; relative?: boolean }) => {
+            capturedTessOpts = opts;
+            return target.tessellate(id, opts);
+          };
+        }
+        const val = Reflect.get(target, prop, receiver) as unknown;
+        return typeof val === 'function' ? (val as (...args: unknown[]) => unknown).bind(target) : val;
+      },
+    });
+    const tieredOut = workerMod.evaluateSingleAbcModel(proxyKernel, samplePath, tmpDir);
+    expect(tieredOut.detail.pass).toBe(true);
+    expect(tieredOut.detail.usedRelativeTessellation).toBe(true);
+    expect(tieredOut.leakedHandles).toBe(0);
+    expect(capturedHealOpts?.maxFacesForDeepHeal).toBe(2000);
+    expect(capturedTessOpts).toEqual({
+      linearDeflection: 0.01,
+      angularDeflection: 0.8,
+      relative: true,
+    });
   });
 });

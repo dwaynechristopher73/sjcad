@@ -5642,22 +5642,27 @@ class OcctWasmBRepKernel implements BRepKernel {
     options?: HealImportedShapeOptions,
   ): HealImportedShapeResult {
     const handle = this.#resolveHandle(shapeId);
+    const primaryTol = options?.toleranceMm ?? 1e-4;
+    if (!Number.isFinite(primaryTol) || primaryTol <= 0 || primaryTol > 1e-3) {
+      throw new RangeError(
+        `healImportedShape toleranceMm must be in (0, 1e-3], received ${String(primaryTol)}`,
+      );
+    }
+    const maxFacesForDeepHeal = options?.maxFacesForDeepHeal ?? 2000;
+    if (!Number.isInteger(maxFacesForDeepHeal) || maxFacesForDeepHeal < 1) {
+      throw new RangeError(
+        `healImportedShape maxFacesForDeepHeal must be a positive integer, received ${String(maxFacesForDeepHeal)}`,
+      );
+    }
     if (this.#occt.isValid(handle)) {
       return { shapeId, healed: false, isValid: true };
     }
-    const primaryTol = options?.toleranceMm ?? 1e-4;
-    if (!Number.isFinite(primaryTol) || primaryTol <= 0) {
-      throw new RangeError(`healImportedShape toleranceMm must be > 0, received ${String(primaryTol)}`);
-    }
 
+    const faceCount = this.#occt.subShapeCount(handle, 'face');
     const temps: ShapeHandle[] = [];
     let bestHandle: ShapeHandle | null = null;
     let bestValid = false;
-    const releaseTemps = (keep: ShapeHandle | null): void => {
-      for (const t of temps) {
-        if (t !== keep) this.#occt.release(t);
-      }
-    };
+    let keptHandle: ShapeHandle | null = null;
     const tryStep = (fn: () => ShapeHandle): ShapeHandle | null => {
       try {
         const out = fn();
@@ -5669,14 +5674,14 @@ class OcctWasmBRepKernel implements BRepKernel {
     };
 
     try {
-      // Stage 1: ShapeFix_Shape
+      // Stage 1: ShapeFix_Shape (sole stage for > maxFacesForDeepHeal assemblies)
       const s1 = tryStep(() => this.#occt.fixShape(handle));
       if (s1 !== null) {
         bestHandle = s1;
         bestValid = this.#occt.isValid(s1);
       }
-      // Stage 2: removeDegenerateEdges -> fixFaceOrientations -> fixShape
-      if (!bestValid) {
+      if (!bestValid && faceCount <= maxFacesForDeepHeal) {
+        // Stage 2: removeDegenerateEdges -> fixFaceOrientations -> fixShape
         const b2 = s1 ?? handle;
         const s2 = tryStep(() => this.#occt.removeDegenerateEdges(b2)) ?? b2;
         const s3 = tryStep(() => this.#occt.fixFaceOrientations(s2)) ?? s2;
@@ -5685,16 +5690,36 @@ class OcctWasmBRepKernel implements BRepKernel {
           bestHandle = s4;
           bestValid = this.#occt.isValid(s4);
         }
-      }
-      // Stage 3: healSolid (primaryTol -> 1e-3 mm)
-      if (!bestValid) {
-        const b3 = bestHandle ?? handle;
-        const tols = primaryTol < 1e-3 ? [primaryTol, 1e-3] : [primaryTol];
-        for (const tol of tols) {
-          const s5 = tryStep(() => this.#occt.healSolid(b3, tol));
-          if (s5 !== null) {
-            bestHandle = s5;
-            if (this.#occt.isValid(s5)) {
+        // Stage 3: healSolid (primaryTol -> 1e-3 mm)
+        if (!bestValid) {
+          const b3 = bestHandle ?? handle;
+          const tols = primaryTol < 1e-3 ? [primaryTol, 1e-3] : [primaryTol];
+          for (const tol of tols) {
+            const s5 = tryStep(() => this.#occt.healSolid(b3, tol));
+            if (s5 !== null) {
+              bestHandle = s5;
+              if (this.#occt.isValid(s5)) {
+                bestValid = true;
+                break;
+              }
+            }
+          }
+        }
+        // Stage 4: Compact invalid shapes (faceCount <= 500): sew -> fixShape
+        if (!bestValid && faceCount <= 500) {
+          const sewTol = Math.min(1e-3, Math.max(primaryTol, 1e-4));
+          const sewSources = bestHandle !== null && bestHandle !== handle ? [bestHandle, handle] : [handle];
+          for (const src of sewSources) {
+            const sewn = tryStep(() => this.#occt.sew([src], sewTol));
+            if (sewn === null) continue;
+            if (this.#occt.isValid(sewn)) {
+              bestHandle = sewn;
+              bestValid = true;
+              break;
+            }
+            const s6 = tryStep(() => this.#occt.fixShape(sewn));
+            if (s6 !== null && this.#occt.isValid(s6)) {
+              bestHandle = s6;
               bestValid = true;
               break;
             }
@@ -5702,15 +5727,17 @@ class OcctWasmBRepKernel implements BRepKernel {
         }
       }
       if (bestHandle === null) {
-        releaseTemps(null);
         return { shapeId, healed: false, isValid: false };
       }
       const healedId = this.#registerHandle(bestHandle);
-      releaseTemps(bestHandle);
+      keptHandle = bestHandle;
       return { shapeId: healedId, healed: true, isValid: bestValid };
-    } catch (error: unknown) {
-      releaseTemps(null);
-      throw error;
+    } finally {
+      for (const t of temps) {
+        if (t !== keptHandle) {
+          this.#occt.release(t);
+        }
+      }
     }
   }
 

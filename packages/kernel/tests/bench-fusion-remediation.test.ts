@@ -743,4 +743,351 @@ describe('Wave 12 Track C — F-02 exact OCCT curves, UUID scoping, signed TwoSi
       if (jBuilt !== null) kernel.releaseShape(jBuilt.shapeId);
     }
   });
+
+  it('Wave 14 Track B — peels solitary one-way Line3D slit bridges (45359_1768ab3f_0027) and Tarjan bridge-line multi-hole chains (112376_edba6451_0004) with volRel <= 1e-8 and P-13 = 0', () => {
+    // 1) Specimen mirroring 45359_1768ab3f_0027: outer U-shape (3 Line3D + 1 semicircle Arc3D) +
+    //    inner Circle3D hole joined by a solitary one-way Line3D radial slit (-0.2, 0) -> (-0.5, 0)
+    const solitarySlitDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_45359' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_45359' },
+      ],
+      entities: {
+        sk_45359: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Line3D', curve: 'l0', start_point: { x: -0.5, y: -1.0, z: 0 }, end_point: { x: 0.5, y: -1.0, z: 0 } },
+                    { type: 'Line3D', curve: 'l1', start_point: { x: 0.5, y: 0.0, z: 0 }, end_point: { x: 0.5, y: -1.0, z: 0 } },
+                    {
+                      type: 'Arc3D',
+                      curve: 'a0',
+                      center_point: { x: 0, y: 0, z: 0 },
+                      radius: 0.5,
+                      start_point: { x: 0.5, y: 0, z: 0 },
+                      end_point: { x: -0.5, y: 0, z: 0 },
+                      start_angle: 0,
+                      end_angle: Math.PI,
+                      reference_vector: { x: 1, y: 0, z: 0 },
+                      normal: { x: 0, y: 0, z: 1 },
+                    },
+                    // Solitary one-way radial Line3D slit connecting inner Circle3D to outer Arc3D/Line3D junction
+                    { type: 'Line3D', curve: 'slit_0', start_point: { x: -0.2, y: 0, z: 0 }, end_point: { x: -0.5, y: 0, z: 0 } },
+                    { type: 'Circle3D', curve: 'c0', center_point: { x: 0, y: 0, z: 0 }, radius: 0.2 },
+                    { type: 'Line3D', curve: 'l2', start_point: { x: -0.5, y: 0, z: 0 }, end_point: { x: -0.5, y: -1.0, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_45359: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_45359', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } }, // 10 mm
+        },
+      },
+    };
+
+    const slitRes = translateFusionGalleryDesign(solitarySlitDesign, { unitScaleToMm: 10 });
+    expect(slitRes.ok).toBe(true);
+    expect(slitRes.ops[0]!.profiles[0]!.region.holeLoops).toHaveLength(1);
+    const slitBuilt = workerMod.executeTranslatedFusionOps(kernel, slitRes.ops);
+    expect(slitBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(slitBuilt!.shapeId)).toBe(true);
+      // Exact area in mm^2: rect (10 x 10 = 100) + semicircle (0.5 * pi * 5^2) - circle hole (pi * 2^2)
+      const expectedAreaMm2 = 100 + 0.5 * Math.PI * 25 - Math.PI * 4;
+      const expectedVol = expectedAreaMm2 * 10;
+      const volRel = Math.abs(kernel.getVolume(slitBuilt!.shapeId) - expectedVol) / expectedVol;
+      expect(volRel).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (slitBuilt !== null) kernel.releaseShape(slitBuilt.shapeId);
+    }
+
+    // 2) Specimen mirroring 112376_edba6451_0004: single is_outer:false hole loop packing
+    //    2 Circle3D + 6 Arc3D (3 closed 2-semicircle holes) + 4 horizontal Line3D connectors
+    //    (2 degree-1 end connectors + 2 Tarjan bridge-edge connectors between the 3 Arc3D holes)
+    const r = 0.25; // 2.5 mm radius
+    const centers = [-5.0, -2.5, 0.0, 2.5, 5.0] as const;
+    const makeSemiPair = (cx: number, idx: number) => [
+      {
+        type: 'Arc3D' as const,
+        curve: `a_top_${idx}`,
+        center_point: { x: cx, y: 0, z: 0 },
+        radius: r,
+        start_point: { x: cx + r, y: 0, z: 0 },
+        end_point: { x: cx - r, y: 0, z: 0 },
+        start_angle: 0,
+        end_angle: Math.PI,
+        reference_vector: { x: 1, y: 0, z: 0 },
+        normal: { x: 0, y: 0, z: 1 },
+      },
+      {
+        type: 'Arc3D' as const,
+        curve: `a_bot_${idx}`,
+        center_point: { x: cx, y: 0, z: 0 },
+        radius: r,
+        start_point: { x: cx - r, y: 0, z: 0 },
+        end_point: { x: cx + r, y: 0, z: 0 },
+        start_angle: 0,
+        end_angle: Math.PI,
+        reference_vector: { x: -1, y: 0, z: 0 },
+        normal: { x: 0, y: 0, z: 1 },
+      },
+    ];
+    const multiHoleChainDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_112376' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_112376' },
+      ],
+      entities: {
+        sk_112376: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                makeRectLoopCm(-7, -2, 7, 2, true), // 140 x 40 = 5600 mm^2
+                {
+                  is_outer: false,
+                  profile_curves: [
+                    { type: 'Circle3D', curve: 'c_left', center_point: { x: centers[0], y: 0, z: 0 }, radius: r },
+                    { type: 'Line3D', curve: 'br_0', start_point: { x: centers[0] + r, y: 0, z: 0 }, end_point: { x: centers[1] - r, y: 0, z: 0 } },
+                    ...makeSemiPair(centers[1], 1),
+                    { type: 'Line3D', curve: 'br_1', start_point: { x: centers[1] + r, y: 0, z: 0 }, end_point: { x: centers[2] - r, y: 0, z: 0 } },
+                    ...makeSemiPair(centers[2], 2),
+                    { type: 'Line3D', curve: 'br_2', start_point: { x: centers[2] + r, y: 0, z: 0 }, end_point: { x: centers[3] - r, y: 0, z: 0 } },
+                    ...makeSemiPair(centers[3], 3),
+                    { type: 'Line3D', curve: 'br_3', start_point: { x: centers[3] + r, y: 0, z: 0 }, end_point: { x: centers[4] - r, y: 0, z: 0 } },
+                    { type: 'Circle3D', curve: 'c_right', center_point: { x: centers[4], y: 0, z: 0 }, radius: r },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_112376: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_112376', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 0.5 } }, // 5 mm
+        },
+      },
+    };
+
+    const chainRes = translateFusionGalleryDesign(multiHoleChainDesign, { unitScaleToMm: 10 });
+    expect(chainRes.ok).toBe(true);
+    expect(chainRes.ops[0]!.profiles[0]!.region.holeLoops).toHaveLength(5);
+    const chainBuilt = workerMod.executeTranslatedFusionOps(kernel, chainRes.ops);
+    expect(chainBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(chainBuilt!.shapeId)).toBe(true);
+      const expectedAreaMm2 = 5600 - 5 * Math.PI * 2.5 * 2.5;
+      const expectedVol = expectedAreaMm2 * 5;
+      const volRel = Math.abs(kernel.getVolume(chainBuilt!.shapeId) - expectedVol) / expectedVol;
+      expect(volRel).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (chainBuilt !== null) kernel.releaseShape(chainBuilt.shapeId);
+    }
+
+    // 3) Solitary one-way Tarjan bridge Line3D joining outer square + inner square hole (no Circle3D, no reversed pair)
+    const singleBridgeDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_tb' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_tb' },
+      ],
+      entities: {
+        sk_tb: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Line3D', curve: 'o0', start_point: { x: 0, y: 0, z: 0 }, end_point: { x: 4, y: 0, z: 0 } },
+                    { type: 'Line3D', curve: 'o1', start_point: { x: 4, y: 0, z: 0 }, end_point: { x: 4, y: 4, z: 0 } },
+                    { type: 'Line3D', curve: 'o2', start_point: { x: 4, y: 4, z: 0 }, end_point: { x: 0, y: 4, z: 0 } },
+                    { type: 'Line3D', curve: 'o3', start_point: { x: 0, y: 4, z: 0 }, end_point: { x: 0, y: 0, z: 0 } },
+                    // Single one-way Tarjan bridge connecting (0,0) -> (1,1)
+                    { type: 'Line3D', curve: 'bridge', start_point: { x: 0, y: 0, z: 0 }, end_point: { x: 1, y: 1, z: 0 } },
+                    { type: 'Line3D', curve: 'h0', start_point: { x: 1, y: 1, z: 0 }, end_point: { x: 1, y: 3, z: 0 } },
+                    { type: 'Line3D', curve: 'h1', start_point: { x: 1, y: 3, z: 0 }, end_point: { x: 3, y: 3, z: 0 } },
+                    { type: 'Line3D', curve: 'h2', start_point: { x: 3, y: 3, z: 0 }, end_point: { x: 3, y: 1, z: 0 } },
+                    { type: 'Line3D', curve: 'h3', start_point: { x: 3, y: 1, z: 0 }, end_point: { x: 1, y: 1, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_tb: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_tb', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+        },
+      },
+    };
+
+    const tbRes = translateFusionGalleryDesign(singleBridgeDesign, { unitScaleToMm: 10 });
+    expect(tbRes.ok).toBe(true);
+    expect(tbRes.ops[0]!.profiles[0]!.region.holeLoops).toHaveLength(1);
+    const tbBuilt = workerMod.executeTranslatedFusionOps(kernel, tbRes.ops);
+    expect(tbBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(tbBuilt!.shapeId)).toBe(true);
+      // Area = 40*40 - 20*20 = 1200 mm^2; height = 10 mm => 12000 mm^3
+      const volRel = Math.abs(kernel.getVolume(tbBuilt!.shapeId) - 12000) / 12000;
+      expect(volRel).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (tbBuilt !== null) kernel.releaseShape(tbBuilt.shapeId);
+    }
+
+    // 4) Negative controls:
+    //    (a) Broken non-slit open Arc3D mixed with Circle3D MUST be rejected (never silently stripped!)
+    const brokenArcDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_bad_arc' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_bad_arc' },
+      ],
+      entities: {
+        sk_bad_arc: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Circle3D', curve: 'c0', center_point: { x: 0, y: 0, z: 0 }, radius: 1.0 },
+                    // Open quarter-arc that does NOT form a closed loop -> MUST NOT be stripped!
+                    {
+                      type: 'Arc3D',
+                      curve: 'open_arc',
+                      center_point: { x: 0, y: 0, z: 0 },
+                      radius: 2.0,
+                      start_point: { x: 2, y: 0, z: 0 },
+                      end_point: { x: 0, y: 2, z: 0 },
+                      start_angle: 0,
+                      end_angle: Math.PI / 2,
+                      reference_vector: { x: 1, y: 0, z: 0 },
+                      normal: { x: 0, y: 0, z: 1 },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_bad_arc: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_bad_arc', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+        },
+      },
+    };
+    const brokenArcRes = translateFusionGalleryDesign(brokenArcDesign, { unitScaleToMm: 10 });
+    expect(brokenArcRes.ok).toBe(false);
+
+    //    (b) Floating dead-end Line3D spur (endpoint (5, 5) does not touch any loop or ring) MUST be rejected!
+    const floatingSpurDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_spur' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_spur' },
+      ],
+      entities: {
+        sk_spur: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Circle3D', curve: 'c0', center_point: { x: 0, y: 0, z: 0 }, radius: 0.5 },
+                    { type: 'Line3D', curve: 'o0', start_point: { x: -2, y: -2, z: 0 }, end_point: { x: 2, y: -2, z: 0 } },
+                    { type: 'Line3D', curve: 'o1', start_point: { x: 2, y: -2, z: 0 }, end_point: { x: 2, y: 2, z: 0 } },
+                    { type: 'Line3D', curve: 'o2', start_point: { x: 2, y: 2, z: 0 }, end_point: { x: -2, y: 2, z: 0 } },
+                    { type: 'Line3D', curve: 'o3', start_point: { x: -2, y: 2, z: 0 }, end_point: { x: -2, y: -2, z: 0 } },
+                    // Dangling spur floating out to (5, 5) — NOT on any loop or circle!
+                    { type: 'Line3D', curve: 'spur', start_point: { x: 2, y: 2, z: 0 }, end_point: { x: 5, y: 5, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_spur: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_spur', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+        },
+      },
+    };
+    const floatingSpurRes = translateFusionGalleryDesign(floatingSpurDesign, { unitScaleToMm: 10 });
+    expect(floatingSpurRes.ok).toBe(false);
+  });
+
+  it('Wave 14 Track B — enforces exact Fusion 360 taper_angle sign convention (+flares outward, -tapers inward) on +dist and -dist extrusions (volRel <= 1e-8)', () => {
+    // 20 x 20 mm square extruded 10 mm with +/-15 deg taper angle:
+    // Exact frustum volume V = h/3 * (s0^2 + s1^2 + s0*s1), where s1 = s0 + 2 * h * tan(taper)
+    const h = 10;
+    const s0 = 20;
+    const angleRad = Math.PI / 12; // 15 deg
+    const cases = [
+      { distCm: 1.0, taperRad: angleRad, expectedTopSide: s0 + 2 * h * Math.tan(angleRad) },
+      { distCm: 1.0, taperRad: -angleRad, expectedTopSide: s0 - 2 * h * Math.tan(angleRad) },
+      { distCm: -1.0, taperRad: angleRad, expectedTopSide: s0 + 2 * h * Math.tan(angleRad) },
+      { distCm: -1.0, taperRad: -angleRad, expectedTopSide: s0 - 2 * h * Math.tan(angleRad) },
+    ] as const;
+
+    for (const c of cases) {
+      const design: FusionGalleryDesignJson = {
+        sequence: [
+          { index: 0, type: 'Sketch', entity: 'sk' },
+          { index: 1, type: 'ExtrudeFeature', entity: 'ext' },
+        ],
+        entities: {
+          sk: { type: 'Sketch', profiles: { p0: { loops: [makeRectLoopCm(-1, -1, 1, 1, true)] } } },
+          ext: {
+            type: 'ExtrudeFeature',
+            profiles: [{ sketch: 'sk', profile: 'p0' }],
+            operation: 'NewBodyFeatureOperation',
+            extent_type: 'OneSideFeatureExtentType',
+            extent_one: {
+              type: 'DistanceExtentDefinition',
+              distance: { value: c.distCm },
+              taper_angle: { value: c.taperRad },
+            },
+          },
+        },
+      };
+      const translated = translateFusionGalleryDesign(design, { unitScaleToMm: 10 });
+      expect(translated.ok).toBe(true);
+      const built = workerMod.executeTranslatedFusionOps(kernel, translated.ops);
+      expect(built).not.toBeNull();
+      try {
+        expect(kernel.isValidShape(built!.shapeId)).toBe(true);
+        const s1 = c.expectedTopSide;
+        const expectedVol = (h / 3) * (s0 * s0 + s1 * s1 + s0 * s1);
+        const volRel = Math.abs(kernel.getVolume(built!.shapeId) - expectedVol) / expectedVol;
+        expect(volRel).toBeLessThanOrEqual(1e-8);
+      } finally {
+        if (built !== null) kernel.releaseShape(built.shapeId);
+      }
+    }
+  });
 });

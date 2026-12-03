@@ -1703,108 +1703,299 @@ function orientProfileLoop(lp: FusionLoop, wantCcw: boolean): FusionLoop {
   };
 }
 
-/**
- * Extract one or more closed connected sub-loops from open segments (`line`/`arc`/partial `ellipse`/`bspline`),
- * ignoring solitary dangling slit-bridge lines that do not participate in any closed cycle.
- */
-function extractClosedSubLoopsFromOpenSegments(
+function distPointToSegment2D(pt: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-24) {
+    return dist2(pt, a);
+  }
+  const t = Math.max(0, Math.min(1, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / lenSq));
+  return Math.hypot(pt[0] - (a[0] + t * dx), pt[1] - (a[1] + t * dy));
+}
+
+function isPointOnSegment2D(pt: Vec2, seg: BRepProfileSegment, tolMm: number): boolean {
+  if (seg.kind === 'circle') {
+    return Math.abs(dist2(pt, seg.center) - seg.radius) <= tolMm;
+  }
+  if (seg.kind === 'line') {
+    return distPointToSegment2D(pt, seg.start, seg.end) <= tolMm;
+  }
+  if (seg.kind === 'arc') {
+    if (dist2(pt, seg.start) <= tolMm || dist2(pt, seg.end) <= tolMm) {
+      return true;
+    }
+    if (Math.abs(dist2(pt, seg.center) - seg.radius) > tolMm) {
+      return false;
+    }
+    const ang = Math.atan2(pt[1] - seg.center[1], pt[0] - seg.center[0]);
+    const angTol = tolMm / Math.max(seg.radius, 1e-6);
+    if (seg.sweepAngle >= 0) {
+      const delta = mod2Pi(ang - seg.startAngle);
+      return delta <= seg.sweepAngle + angTol || TWO_PI - delta <= angTol;
+    }
+    const delta = mod2Pi(seg.startAngle - ang);
+    return delta <= -seg.sweepAngle + angTol || TWO_PI - delta <= angTol;
+  }
+  if (seg.kind === 'ellipse') {
+    if (!isFullEllipseSegment(seg) && (dist2(pt, seg.start) <= tolMm || dist2(pt, seg.end) <= tolMm)) {
+      return true;
+    }
+    const dx = pt[0] - seg.center[0];
+    const dy = pt[1] - seg.center[1];
+    const [ux, uy] = seg.majorAxisDir;
+    const vx = seg.ccw ? -uy : uy;
+    const vy = seg.ccw ? ux : -ux;
+    const uLocal = dx * ux + dy * uy;
+    const vLocal = dx * vx + dy * vy;
+    const theta = Math.atan2(
+      vLocal / Math.max(seg.minorRadius, 1e-12),
+      uLocal / Math.max(seg.majorRadius, 1e-12),
+    );
+    const sweep = seg.endAngle - seg.startAngle;
+    if (isFullEllipseSegment(seg) || isAngleInsideSweep(mod2Pi(theta), seg.startAngle, sweep)) {
+      if (dist2(pt, evalEllipsePoint(seg, theta)) <= tolMm) {
+        return true;
+      }
+    }
+    const steps = 64;
+    let prev = evalEllipsePoint(seg, seg.startAngle);
+    for (let i = 1; i <= steps; i += 1) {
+      const cur = evalEllipsePoint(seg, seg.startAngle + (sweep * i) / steps);
+      if (distPointToSegment2D(pt, prev, cur) <= tolMm) {
+        return true;
+      }
+      prev = cur;
+    }
+    return false;
+  }
+  if (dist2(pt, seg.start) <= tolMm || dist2(pt, seg.end) <= tolMm) {
+    return true;
+  }
+  const pts = sampleBSplineSegmentPoints(seg, 16);
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    if (distPointToSegment2D(pt, pts[i]!, pts[i + 1]!) <= tolMm) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPointOnAnyLoopOrRing(
+  pt: Vec2,
+  loops: readonly FusionLoop[],
+  closedRingSegs: readonly BRepProfileSegment[],
+  tolMm: number,
+): boolean {
+  for (const ring of closedRingSegs) {
+    if (isPointOnSegment2D(pt, ring, tolMm)) {
+      return true;
+    }
+  }
+  for (const loop of loops) {
+    for (const seg of loop.segments) {
+      if (isPointOnSegment2D(pt, seg, tolMm)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+interface OpenGraphEdge {
+  readonly origIdx: number;
+  readonly seg: BRepProfileSegment;
+  readonly u: number;
+  readonly v: number;
+  active: boolean;
+}
+
+function tryExtractGraphSubLoopsAtTolerance(
   openSegs: readonly BRepProfileSegment[],
   loopId: string,
-): FusionLoop[] {
+  connectTolMm: number,
+  closedRingSegs: readonly BRepProfileSegment[],
+): { readonly subLoops: FusionLoop[]; readonly peeledLineCount: number } | null {
   const subLoops: FusionLoop[] = [];
-  const pool = [...openSegs];
+  const consumedOrig = new Set<number>();
+  const rawOpen: { readonly origIdx: number; readonly seg: BRepProfileSegment; readonly s: Vec2; readonly e: Vec2 }[] =
+    [];
   let subIdx = 0;
 
-  while (pool.length > 0) {
-    const seed = pool.shift()!;
-    if (isClosedSingleSegment(seed)) {
-      const area = computeAnalyticalLoopSignedArea([seed]);
+  for (let i = 0; i < openSegs.length; i += 1) {
+    const seg = openSegs[i]!;
+    if (isClosedSingleSegment(seg)) {
+      const area = computeAnalyticalLoopSignedArea([seg]);
       if (Math.abs(area) > 1e-9) {
         subLoops.push({
           id: `${loopId}_sub_${subIdx++}`,
-          segments: [seed],
+          segments: [seg],
           signedArea: area,
-          boundingBox2D: computeLoopBoundingBox2D([seed]),
+          boundingBox2D: computeLoopBoundingBox2D([seg]),
         });
+        consumedOrig.add(i);
       }
       continue;
     }
+    const s = segmentStart(seg);
+    const e = segmentEnd(seg);
+    if (s === null || e === null) {
+      return null;
+    }
+    rawOpen.push({ origIdx: i, seg, s, e });
+  }
 
-    const chain: BRepProfileSegment[] = [seed];
-    // Orient seed if its start connects to pool while its end does not
-    if (pool.length > 0) {
-      const fS = segmentStart(seed);
-      const fE = segmentEnd(seed);
-      if (fS !== null && fE !== null) {
-        const endMatches = pool.some((c) => {
-          const cs = segmentStart(c);
-          const ce = segmentEnd(c);
-          return (
-            (cs !== null && dist2(fE, cs) <= EXTENDED_CONNECT_TOL_MM) ||
-            (ce !== null && dist2(fE, ce) <= EXTENDED_CONNECT_TOL_MM)
-          );
-        });
-        const startMatches = pool.some((c) => {
-          const cs = segmentStart(c);
-          const ce = segmentEnd(c);
-          return (
-            (cs !== null && dist2(fS, cs) <= EXTENDED_CONNECT_TOL_MM) ||
-            (ce !== null && dist2(fS, ce) <= EXTENDED_CONNECT_TOL_MM)
-          );
-        });
-        if (!endMatches && startMatches) {
-          chain[0] = reverseSegment(seed);
+  let peeledLineCount = 0;
+
+  if (rawOpen.length > 0) {
+    // 1. Build 2D endpoint adjacency multigraph via Union-Find clustering at connectTolMm
+    const endpointCount = rawOpen.length * 2;
+    const pts: Vec2[] = [];
+    for (const item of rawOpen) {
+      pts.push(item.s, item.e);
+    }
+    const parent = new Int32Array(endpointCount);
+    for (let i = 0; i < endpointCount; i += 1) {
+      parent[i] = i;
+    }
+    const findRoot = (x: number): number => {
+      let r = x;
+      while (parent[r] !== r) {
+        r = parent[r]!;
+      }
+      let cur = x;
+      while (parent[cur] !== r) {
+        const next = parent[cur]!;
+        parent[cur] = r;
+        cur = next;
+      }
+      return r;
+    };
+    const unionPts = (a: number, b: number): void => {
+      const ra = findRoot(a);
+      const rb = findRoot(b);
+      if (ra !== rb) {
+        parent[rb] = ra;
+      }
+    };
+    for (let i = 0; i < endpointCount; i += 1) {
+      const pi = pts[i]!;
+      for (let j = i + 1; j < endpointCount; j += 1) {
+        if (dist2(pi, pts[j]!) <= connectTolMm) {
+          unionPts(i, j);
         }
       }
     }
-    let closed = false;
-    while (pool.length > 0) {
-      const tip = segmentEnd(chain[chain.length - 1]!)!;
-      const startPt = segmentStart(chain[0]!)!;
-      if (chain.length >= 2 && dist2(tip, startPt) <= LOOP_CONNECT_TOL_MM) {
-        closed = true;
-        break;
-      }
-      let bestIdx = -1;
-      let bestDist = Number.POSITIVE_INFINITY;
-      let bestRev = false;
-      for (let i = 0; i < pool.length; i += 1) {
-        const cand = pool[i]!;
-        const cs = segmentStart(cand);
-        const ce = segmentEnd(cand);
-        if (cs === null || ce === null) continue;
-        const dS = dist2(tip, cs);
-        if (dS < bestDist) {
-          bestDist = dS;
-          bestIdx = i;
-          bestRev = false;
+
+    const rootToVert = new Map<number, number>();
+    let numVerts = 0;
+    const vertOf = (epIdx: number): number => {
+      const r = findRoot(epIdx);
+      const existing = rootToVert.get(r);
+      if (existing !== undefined) return existing;
+      const id = numVerts++;
+      rootToVert.set(r, id);
+      return id;
+    };
+
+    const edges: OpenGraphEdge[] = rawOpen.map((item, idx) => ({
+      origIdx: item.origIdx,
+      seg: item.seg,
+      u: vertOf(2 * idx),
+      v: vertOf(2 * idx + 1),
+      active: true,
+    }));
+
+    // 2. Alternating Iterative Degree-1 Line3D Peeling + O(V + E) Tarjan Bridge-Edge Line3D Peeling
+    let peeledAny = true;
+    while (peeledAny) {
+      peeledAny = false;
+
+      // 2a. Iterative Degree-1 Line3D peeling (never removes Arc3D/Ellipse3D/NurbsCurve3D)
+      let deg1Changed = true;
+      while (deg1Changed) {
+        deg1Changed = false;
+        const deg = new Int32Array(numVerts);
+        for (const e of edges) {
+          if (!e.active) continue;
+          deg[e.u] = (deg[e.u] ?? 0) + 1;
+          deg[e.v] = (deg[e.v] ?? 0) + 1;
         }
-        const dE = dist2(tip, ce);
-        if (dE < bestDist) {
-          bestDist = dE;
-          bestIdx = i;
-          bestRev = true;
+        for (const e of edges) {
+          if (!e.active || e.seg.kind !== 'line' || e.u === e.v) continue;
+          if (deg[e.u] === 1 || deg[e.v] === 1) {
+            e.active = false;
+            peeledLineCount += 1;
+            deg1Changed = true;
+            peeledAny = true;
+          }
         }
       }
-      if (bestIdx === -1 || bestDist > EXTENDED_CONNECT_TOL_MM) {
-        break;
+
+      // 2b. Tarjan Bridge-Edge Line3D peeling (multigraph-safe via parentEdgeIdx)
+      const adj: { readonly to: number; readonly edgeIdx: number }[][] = Array.from(
+        { length: numVerts },
+        () => [],
+      );
+      for (let ei = 0; ei < edges.length; ei += 1) {
+        const e = edges[ei]!;
+        if (!e.active || e.u === e.v) continue;
+        adj[e.u]!.push({ to: e.v, edgeIdx: ei });
+        adj[e.v]!.push({ to: e.u, edgeIdx: ei });
       }
-      const picked = pool.splice(bestIdx, 1)[0]!;
-      chain.push(bestRev ? reverseSegment(picked) : picked);
+      const disc = new Int32Array(numVerts);
+      const low = new Int32Array(numVerts);
+      let timer = 0;
+      const bridgeEdgeIndices: number[] = [];
+
+      for (let root = 0; root < numVerts; root += 1) {
+        if (disc[root] !== 0 || adj[root]!.length === 0) continue;
+        disc[root] = low[root] = ++timer;
+        const stack: { readonly u: number; readonly parentEdgeIdx: number; iter: number }[] = [
+          { u: root, parentEdgeIdx: -1, iter: 0 },
+        ];
+        while (stack.length > 0) {
+          const frame = stack[stack.length - 1]!;
+          const list = adj[frame.u]!;
+          if (frame.iter < list.length) {
+            const { to, edgeIdx } = list[frame.iter++]!;
+            if (edgeIdx === frame.parentEdgeIdx) continue;
+            if (disc[to] === 0) {
+              disc[to] = low[to] = ++timer;
+              stack.push({ u: to, parentEdgeIdx: edgeIdx, iter: 0 });
+            } else if (disc[to]! < low[frame.u]!) {
+              low[frame.u] = disc[to]!;
+            }
+          } else {
+            stack.pop();
+            if (stack.length > 0) {
+              const parentFrame = stack[stack.length - 1]!;
+              if (low[frame.u]! < low[parentFrame.u]!) {
+                low[parentFrame.u] = low[frame.u]!;
+              }
+              if (low[frame.u]! > disc[parentFrame.u]!) {
+                bridgeEdgeIndices.push(frame.parentEdgeIdx);
+              }
+            }
+          }
+        }
+      }
+
+      for (const ei of bridgeEdgeIndices) {
+        const e = edges[ei]!;
+        if (e.active && e.seg.kind === 'line') {
+          e.active = false;
+          peeledLineCount += 1;
+          peeledAny = true;
+        }
+      }
     }
 
-    if (closed) {
-      const area = computeAnalyticalLoopSignedArea(chain);
-      if (Math.abs(area) > 1e-9) {
-        subLoops.push({
-          id: `${loopId}_sub_${subIdx++}`,
-          segments: chain,
-          signedArea: area,
-          boundingBox2D: computeLoopBoundingBox2D(chain),
-        });
-      }
-    } else if (chain.length >= 2) {
-      const chained = chainSegmentsIntoClosedLoop(chain, `${loopId}_sub_${subIdx}`);
+    // 3. Exact Simple-Cycle Extraction on Remaining Active Edges
+    for (const e of edges) {
+      if (!e.active || e.u !== e.v) continue;
+      e.active = false;
+      const chained = chainSegmentsIntoClosedLoop([e.seg], `${loopId}_sub_${subIdx}`);
       if (chained.error === undefined && chained.ordered.length > 0) {
         const area = computeAnalyticalLoopSignedArea(chained.ordered);
         if (Math.abs(area) > 1e-9) {
@@ -1814,21 +2005,173 @@ function extractClosedSubLoopsFromOpenSegments(
             signedArea: area,
             boundingBox2D: computeLoopBoundingBox2D(chained.ordered),
           });
+          consumedOrig.add(e.origIdx);
         }
       }
     }
-    // Single dangling line segment (e.g. a solitary radial slit connector) is skipped cleanly
+
+    while (true) {
+      const deg = new Int32Array(numVerts);
+      const activeAdj: { readonly to: number; readonly edgeIdx: number }[][] = Array.from(
+        { length: numVerts },
+        () => [],
+      );
+      for (let ei = 0; ei < edges.length; ei += 1) {
+        const e = edges[ei]!;
+        if (!e.active || e.u === e.v) continue;
+        deg[e.u] = (deg[e.u] ?? 0) + 1;
+        deg[e.v] = (deg[e.v] ?? 0) + 1;
+        activeAdj[e.u]!.push({ to: e.v, edgeIdx: ei });
+        activeAdj[e.v]!.push({ to: e.u, edgeIdx: ei });
+      }
+
+      // Prefer a vertex of degree 2 as cycle seed; fall back to any vertex with degree >= 2
+      let seedVert = -1;
+      for (let v = 0; v < numVerts; v += 1) {
+        if (deg[v] === 2) {
+          seedVert = v;
+          break;
+        }
+      }
+      if (seedVert === -1) {
+        for (let v = 0; v < numVerts; v += 1) {
+          if ((deg[v] ?? 0) >= 2) {
+            seedVert = v;
+            break;
+          }
+        }
+      }
+      if (seedVert === -1) {
+        break;
+      }
+
+      const walkEdges: { readonly edgeIdx: number; readonly fromV: number; readonly toV: number }[] = [];
+      const usedInWalk = new Set<number>();
+      const visitedAtStep = new Map<number, number>();
+      let currV = seedVert;
+      visitedAtStep.set(currV, 0);
+      let cycleStartStep = -1;
+
+      while (true) {
+        const candidates = activeAdj[currV]!.filter((item) => !usedInWalk.has(item.edgeIdx));
+        if (candidates.length === 0) {
+          break;
+        }
+        let chosen = candidates.find((c) => c.to === seedVert && walkEdges.length >= 1);
+        if (chosen === undefined) {
+          chosen = candidates.find((c) => visitedAtStep.has(c.to));
+        }
+        if (chosen === undefined) {
+          candidates.sort((a, b) => {
+            const da = deg[a.to] ?? 0;
+            const db = deg[b.to] ?? 0;
+            const scoreA = da === 2 ? 0 : da > 2 ? 1 : 2;
+            const scoreB = db === 2 ? 0 : db > 2 ? 1 : 2;
+            return scoreA !== scoreB ? scoreA - scoreB : a.edgeIdx - b.edgeIdx;
+          });
+          chosen = candidates[0]!;
+        }
+        usedInWalk.add(chosen.edgeIdx);
+        walkEdges.push({ edgeIdx: chosen.edgeIdx, fromV: currV, toV: chosen.to });
+        currV = chosen.to;
+        const prevStep = visitedAtStep.get(currV);
+        if (prevStep !== undefined) {
+          cycleStartStep = prevStep;
+          break;
+        }
+        visitedAtStep.set(currV, walkEdges.length);
+      }
+
+      if (cycleStartStep === -1) {
+        // Dead-end component: deactivate seed's incident edges without marking consumed
+        for (const item of activeAdj[seedVert]!) {
+          edges[item.edgeIdx]!.active = false;
+        }
+        continue;
+      }
+
+      const cycleSlice = walkEdges.slice(cycleStartStep);
+      const cycleSegs: BRepProfileSegment[] = [];
+      for (const step of cycleSlice) {
+        const edge = edges[step.edgeIdx]!;
+        edge.active = false;
+        cycleSegs.push(edge.u === step.fromV ? edge.seg : reverseSegment(edge.seg));
+      }
+
+      const chained = chainSegmentsIntoClosedLoop(cycleSegs, `${loopId}_sub_${subIdx}`);
+      if (chained.error === undefined && chained.ordered.length > 0) {
+        const area = computeAnalyticalLoopSignedArea(chained.ordered);
+        if (Math.abs(area) > 1e-9) {
+          subLoops.push({
+            id: `${loopId}_sub_${subIdx++}`,
+            segments: chained.ordered,
+            signedArea: area,
+            boundingBox2D: computeLoopBoundingBox2D(chained.ordered),
+          });
+          for (const step of cycleSlice) {
+            consumedOrig.add(edges[step.edgeIdx]!.origIdx);
+          }
+        }
+      }
+    }
   }
-  return subLoops;
+
+  // 4. Targeted Slit Verification: every unconsumed segment MUST be a Line3D whose endpoints
+  // both lie on extracted closed loops or closedRingSegs circumferences within EXTENDED_CONNECT_TOL_MM.
+  for (let i = 0; i < openSegs.length; i += 1) {
+    if (consumedOrig.has(i)) continue;
+    const seg = openSegs[i]!;
+    if (seg.kind !== 'line') {
+      return null;
+    }
+    if (
+      !isPointOnAnyLoopOrRing(seg.start, subLoops, closedRingSegs, EXTENDED_CONNECT_TOL_MM) ||
+      !isPointOnAnyLoopOrRing(seg.end, subLoops, closedRingSegs, EXTENDED_CONNECT_TOL_MM)
+    ) {
+      return null;
+    }
+  }
+
+  return { subLoops, peeledLineCount };
+}
+
+/**
+ * Extract one or more closed connected sub-loops from open segments (`line`/`arc`/partial `ellipse`/`bspline`)
+ * using 2D endpoint multigraph construction, iterative degree-1 `Line3D` slit peeling,
+ * `O(V + E)` Tarjan bridge-edge `Line3D` peeling, exact simple-cycle extraction, and
+ * targeted slit-endpoint verification (staged `LOOP_CONNECT_TOL_MM -> EXTENDED_CONNECT_TOL_MM`).
+ */
+function extractClosedSubLoopsFromOpenSegments(
+  openSegs: readonly BRepProfileSegment[],
+  loopId: string,
+  closedRingSegs: readonly BRepProfileSegment[] = [],
+): { readonly subLoops: FusionLoop[]; readonly peeledLineCount: number } | null {
+  const strict = tryExtractGraphSubLoopsAtTolerance(
+    openSegs,
+    loopId,
+    LOOP_CONNECT_TOL_MM,
+    closedRingSegs,
+  );
+  if (strict !== null) {
+    return strict;
+  }
+  return tryExtractGraphSubLoopsAtTolerance(
+    openSegs,
+    loopId,
+    EXTENDED_CONNECT_TOL_MM,
+    closedRingSegs,
+  );
 }
 
 /**
  * Strip back-and-forth zero-area slit-bridge Line3D pairs (`A->B` and `B->A` within `1e-4 mm`)
- * and partition the remaining arbitrary-curve segments into `>= 2` closed sub-loops.
+ * and/or peel solitary degree-1 / Tarjan bridge-edge `Line3D` slits to partition arbitrary-curve
+ * segments into `>= 2` closed sub-loops.
  */
 function trySplitArbitraryCurveSlitLoop(
   rawSegments: readonly BRepProfileSegment[],
   loopId: string,
+  isOuter: boolean,
 ): { readonly outerLoop: FusionLoop; readonly holeLoops: readonly FusionLoop[] } | null {
   const removed = new Set<number>();
   for (let i = 0; i < rawSegments.length; i += 1) {
@@ -1850,23 +2193,28 @@ function trySplitArbitraryCurveSlitLoop(
       }
     }
   }
-  if (removed.size === 0) {
-    return null;
-  }
 
   const remaining = rawSegments.filter((_, idx) => !removed.has(idx));
   if (remaining.length < 2) {
     return null;
   }
 
-  const subLoops = extractClosedSubLoopsFromOpenSegments(remaining, `${loopId}_slit`);
-  if (subLoops.length < 2) {
+  const extracted = extractClosedSubLoopsFromOpenSegments(remaining, `${loopId}_slit`, []);
+  if (extracted === null || extracted.subLoops.length < 2) {
+    return null;
+  }
+  if (removed.size === 0 && extracted.peeledLineCount === 0) {
     return null;
   }
 
-  subLoops.sort((a, b) => Math.abs(b.signedArea) - Math.abs(a.signedArea));
-  const outerLoop = orientProfileLoop(subLoops[0]!, true);
-  const holeLoops = subLoops.slice(1).map((h) => orientProfileLoop(h, false));
+  if (!isOuter) {
+    const cwLoops = extracted.subLoops.map((h) => orientProfileLoop(h, false));
+    return { outerLoop: cwLoops[0]!, holeLoops: cwLoops.slice(1) };
+  }
+
+  const sorted = [...extracted.subLoops].sort((a, b) => Math.abs(b.signedArea) - Math.abs(a.signedArea));
+  const outerLoop = orientProfileLoop(sorted[0]!, true);
+  const holeLoops = sorted.slice(1).map((h) => orientProfileLoop(h, false));
   return { outerLoop, holeLoops };
 }
 
@@ -1903,7 +2251,7 @@ function tryDecomposeMixedClosedAndOpenLoops(
   }
 
   if (openSegs.length > 0) {
-    // Strip any reversed slit-bridge line pairs before extracting closed open-curve sub-loops
+    // Strip any reversed/duplicate slit-bridge line pairs before graph slit peeling & cycle extraction
     const stripSet = new Set<number>();
     for (let i = 0; i < openSegs.length; i += 1) {
       if (stripSet.has(i)) continue;
@@ -1925,14 +2273,15 @@ function tryDecomposeMixedClosedAndOpenLoops(
     }
     const cleanedOpen = openSegs.filter((_, idx) => !stripSet.has(idx));
     if (cleanedOpen.length > 0) {
-      const openSubLoops = extractClosedSubLoopsFromOpenSegments(cleanedOpen, `${loopId}_open`);
-      const consumedCount = openSubLoops.reduce((acc, lp) => acc + lp.segments.length, 0);
-      const allCleanedAreLines = cleanedOpen.every((s) => s.kind === 'line');
-      // Only accept if every open segment formed a closed sub-loop, or unconsumed segments are purely slit lines
-      if (consumedCount < cleanedOpen.length && !allCleanedAreLines) {
+      const extracted = extractClosedSubLoopsFromOpenSegments(
+        cleanedOpen,
+        `${loopId}_open`,
+        closedRingSegs,
+      );
+      if (extracted === null) {
         return null;
       }
-      allLoops.push(...openSubLoops);
+      allLoops.push(...extracted.subLoops);
     }
   }
 
@@ -2064,12 +2413,12 @@ function translateProfileLoop(
     };
   }
 
-  // Generalize back-and-forth zero-area slit-bridge splitting to arbitrary-curve loops
-  if (isOuter && rawSegments.length >= 4) {
-    const splitSlit = trySplitArbitraryCurveSlitLoop(rawSegments, loopId);
+  // Generalize back-and-forth and solitary/bridge slit-bridge splitting to arbitrary-curve loops
+  if (rawSegments.length >= 4) {
+    const splitSlit = trySplitArbitraryCurveSlitLoop(rawSegments, loopId, isOuter);
     if (splitSlit !== null) {
       return {
-        isOuter: true,
+        isOuter,
         loop: splitSlit.outerLoop,
         extraHoleLoops: splitSlit.holeLoops,
       };
