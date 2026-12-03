@@ -842,6 +842,9 @@ export function simulateDragKnifeTip(
     const a = spindlePath[i - 1]!;
     const b = spindlePath[i]!;
     const segLen = dist2D(a, b);
+    if (!Number.isFinite(segLen) || segLen > 1e6) {
+      throw new RangeError('spindlePath contains invalid segment length.');
+    }
     if (segLen <= EPS) {
       continue;
     }

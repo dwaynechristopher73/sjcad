@@ -1,4 +1,4 @@
-# SJ Cad User Guide (`v1.2.0`)
+# SJ Cad User Guide (`v1.3.0`)
 
 Welcome to **SJ Cad**, a local-first parametric 3D CAD/CAM workbench designed for daily shop use across **Leathercraft**, **Industrial Machinery**, and **Mechanical Horology**. Everything runs directly in your browser with zero cloud account required.
 
@@ -39,7 +39,7 @@ SJ Cad organizes modeling and manufacturing tools across **9 top-level ribbon ta
 1. **`SOLID`** — Core parametric 3D modeling: sketch-driven Extrude/Revolve/Cut, primitives (Box, Cylinder, Sphere, Cone, Torus), Modify (Fillet, Chamfer, Shell, Boolean Union/Subtract/Intersect, **Mold Comp `OR-16`**), Construct (Datum Planes & Axes), Linear/Circular Patterns & Mirror, Loft & Sweep with guide curves, Solid Tools, and History Undo/Redo.
 2. **`SKETCH`** — 2D parametric sketcher with 21 geometric/dimensional constraints (including symmetric, collinear, and G2 spline continuity), drawing tools (Line, Rectangle, Circle, Arc, Ellipse, Slot, Polygon, Control/Fit Splines, Text), modify tools (Offset, Trim, Extend, Fillet, Mirror, Pattern, Project), and live DOF/redundancy diagnostics.
 3. **`LEATHER`** — Direct access to **Leather Studio** (belts, wallets, watch straps, gussets, stitch lines, seam allowances, hide nesting) and **Unroll / Squish** 3D-to-2D surface flattening.
-4. **`ASSEMBLY`** — Multi-body instance tree, Bill of Materials (BOM), parallel-axis mass/CoM/inertia rollup, and XCAF STEP AP242 assembly export/import.
+4. **`ASSEMBLY`** — Multi-body instance tree, Bill of Materials (BOM), **Non-Destructive Parametric Exploded Views (`G-11` #2)** (Auto-Explode, `auto`/`axial-z`/`radial` strategies, `0–100%` factor scrubbing, trace lines, bounded Undo/Redo, and guaranteed zero canonical STEP/BOM/CoM leakage), parallel-axis mass/CoM/inertia rollup, and XCAF STEP AP242 assembly export/import.
 5. **`MACHINERY`** — 19 3D `SE(3)` mates & joints, exact B-Rep interference/clash detection, parametric sheet-metal bends & flat patterns (with empirical K-factor override), and exact orthographic HLR 2D projections.
 6. **`HOROLOGY`** — Watch gear & pinion generators (involute and NIHS-20-02 epicycloidal), jewel bearing press-fit seats, ISO 286 limits/fits, tolerance stack-up (`WC`/`RSS`/`Cp`/`Cpk`), gear-train kinematics, and turning/Swiss-type handoff packages.
 7. **`CAM`** — Multi-axis toolpath generation (2.5D, 3-axis parallel/adaptive/rest/pencil, `3+2` indexed, 5-axis swarf & surfacing), volumetric Tri-Dexel stock & collision simulation, and 8-dialect CNC post-processing.
@@ -47,7 +47,7 @@ SJ Cad organizes modeling and manufacturing tools across **9 top-level ribbon ta
 9. **`EXPORT`** — ISO-10303-21 STEP (`AP203`/`AP214`/`AP242`) export, Tier-1 2D/3D Production Interchange (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheets, Bridgeport DRO) with **Bidirectional Material Compensation (`OR-16`)** & Double-Compensation Guard, and Shop Output Folder selection.
 
 ### Toggleable Universal Hover-Help (`OR-14`)
-- Hover over any button, tab, input, or control across all 9 ribbon tabs and workbench drawers to see a crisp dark technical tooltip card explaining its purpose, units, and shop caveats (`607` entries precached offline in `/knowledge/hover-help-v1.json`).
+- Hover over any button, tab, input, or control across all 9 ribbon tabs and workbench drawers to see a crisp dark technical tooltip card explaining its purpose, units, and shop caveats (`614` entries precached offline in `/knowledge/hover-help-v1.json`).
 - Toggle Hover-Help **`ON` / `OFF`** anytime via the top-right **`?`** button, **`F1`**, or **`Shift+?`** (when not typing in a text field); press **`Escape`** to dismiss the active card immediately.
 
 ### Offline Virtual Machine Verifier (`OR-15`) & Bidirectional Material Compensation (`OR-16`)

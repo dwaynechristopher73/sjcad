@@ -95,6 +95,10 @@ interface LeatherPattern2DLike {
   }[];
   readonly skivingZones: readonly {
     readonly zonePolygons?: readonly (readonly Point2DLike[])[] | undefined;
+    readonly creaseSegments?: readonly {
+      readonly start: Point2DLike;
+      readonly end: Point2DLike;
+    }[] | undefined;
   }[];
   readonly hardwareMarkers: readonly {
     readonly position: Point2DLike;
@@ -332,6 +336,15 @@ function offsetPatternsForPreview(
       skivingZones: p.skivingZones.map((z) => ({
         ...z,
         zonePolygons: z.zonePolygons?.map((poly) => poly.map(shiftPt)),
+        ...(z.creaseSegments !== undefined
+          ? {
+              creaseSegments: z.creaseSegments.map((seg) => ({
+                ...seg,
+                start: shiftPt(seg.start),
+                end: shiftPt(seg.end),
+              })),
+            }
+          : {}),
       })),
       hardwareMarkers: p.hardwareMarkers.map((hw) => ({
         ...hw,
