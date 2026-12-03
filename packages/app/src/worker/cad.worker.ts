@@ -1215,7 +1215,7 @@ function handleRunUnrollSquish(
   return { payload, transferables };
 }
 
-function offsetPatternsForPreview(patterns: readonly LeatherPattern2D[]): readonly LeatherPattern2D[] {
+export function offsetPatternsForPreview(patterns: readonly LeatherPattern2D[]): readonly LeatherPattern2D[] {
   if (patterns.length <= 1) {
     return patterns;
   }
@@ -1245,6 +1245,15 @@ function offsetPatternsForPreview(patterns: readonly LeatherPattern2D[]): readon
       skivingZones: p.skivingZones.map((z) => ({
         ...z,
         zonePolygons: z.zonePolygons?.map((poly) => poly.map(shiftPt)),
+        ...(z.creaseSegments !== undefined
+          ? {
+              creaseSegments: z.creaseSegments.map((seg) => ({
+                ...seg,
+                start: shiftPt(seg.start),
+                end: shiftPt(seg.end),
+              })),
+            }
+          : {}),
       })),
       hardwareMarkers: p.hardwareMarkers.map((hw) => ({
         ...hw,
@@ -6515,7 +6524,8 @@ function handleVerifyMachineArtifact(
     });
   } else if (cls === 'laser-engraver' || cls === 'clicker-die' || cls === 'knife-plotter') {
     const { doc } = getOrCreateActive2DDocument();
-    const bounds = computeDocumentBounds(doc.layers);
+    const cutLayers = doc.layers.filter((l) => l.operation === 'cut');
+    const bounds = computeDocumentBounds(cutLayers.length > 0 ? cutLayers : doc.layers);
     const nominalBoundsMm = {
       widthMm: Math.max(0, bounds.max[0] - bounds.min[0]),
       heightMm: Math.max(0, bounds.max[1] - bounds.min[1]),

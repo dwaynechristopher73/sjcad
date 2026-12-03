@@ -242,7 +242,7 @@ export class OfflineVerifierPanel {
       populateSelectOptions(
         this.#presetSel,
         state.presets.map((p) => ({ value: p.id, label: p.displayName })),
-        state.selectedPresetId,
+        this.#presetSel.value || state.selectedPresetId,
       );
       this.#populatedPresets = true;
     }
@@ -262,7 +262,13 @@ export class OfflineVerifierPanel {
       this.#couponStatusEl.textContent = `Downloaded ${state.lastCoupon.filename} (${state.lastCoupon.nominalSummary})`;
     }
 
-    if (res === null) return;
+    if (res === null) {
+      this.#verdictEl.className = 'studio-status-line';
+      this.#verdictEl.textContent = state.busy
+        ? 'Running offline verification…'
+        : 'Select a virtual machine and click Run Offline Verification.';
+      return;
+    }
 
     const r = res.report;
     const cal = r.calibrationProvenance === 'owner-calibrated';
