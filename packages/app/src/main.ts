@@ -74,6 +74,11 @@ import {
 } from './ui/surface-analysis-panel.js';
 import {
   AssemblyWorkbenchPanel,
+  createInitialAssemblyExplodeState,
+  pushExplodeSnapshot,
+  redoExplodeSnapshot,
+  undoExplodeSnapshot,
+  type AssemblyExplodeHistoryState,
   type AssemblyRuntimeState,
 } from './ui/assembly-panel.js';
 import {
@@ -290,6 +295,7 @@ let assemblyState: AssemblyRuntimeState = {
   scene: null,
   selectedPathKey: null,
   lastStepExport: null,
+  explode: createInitialAssemblyExplodeState(),
   error: null,
 };
 
@@ -2731,6 +2737,27 @@ const surfaceAnalysisPanel = new SurfaceAnalysisPanel({
   },
 });
 
+const applyAssemblyExplode = (nextExplode: AssemblyExplodeHistoryState): void => {
+  if (assemblyState.scene === null || nextExplode === assemblyState.explode) return;
+  const cur = nextExplode.current;
+  runAssemblyTask(
+    () =>
+      workerClient.evaluateAssemblyExplode({
+        factor: cur.factor,
+        strategy: cur.strategy,
+        showTraceLines: cur.showTraceLines,
+      }),
+    (res) => {
+      if (cur.factor <= 0) {
+        viewport?.resetAssemblyExplodedView();
+      } else {
+        viewport?.applyAssemblyExplodedView(res.poses, res.traceSegmentsMm);
+      }
+      return { explode: { ...nextExplode, maxDisplacementMm: res.maxDisplacementMm } };
+    },
+  );
+};
+
 const assemblyPanel = new AssemblyWorkbenchPanel({
   onClose: () => setAssemblyState((prev) => ({ ...prev, open: false })),
   onLoadPreset: (presetId) =>
@@ -2738,9 +2765,9 @@ const assemblyPanel = new AssemblyWorkbenchPanel({
       () => workerClient.loadAssemblyPreset(presetId),
       (scene) => {
         viewport?.setAssemblyScene(scene.prototypes, true);
-        return { scene, selectedPathKey: null };
+        return { scene, selectedPathKey: null, explode: createInitialAssemblyExplodeState() };
       },
-      { presetId, lastStepExport: null },
+      { presetId, lastStepExport: null, explode: createInitialAssemblyExplodeState() },
     ),
   onUpdateInstance: (parentAssemblyId, instanceId, patch) =>
     runAssemblyTask(
@@ -2750,7 +2777,7 @@ const assemblyPanel = new AssemblyWorkbenchPanel({
         if (assemblyState.selectedPathKey !== null) {
           viewport?.setAssemblyInstanceHighlight(assemblyState.selectedPathKey);
         }
-        return { scene };
+        return { scene, explode: createInitialAssemblyExplodeState() };
       },
     ),
   onSelectInstance: (pathKey) => {
@@ -2772,9 +2799,17 @@ const assemblyPanel = new AssemblyWorkbenchPanel({
       () => workerClient.clearAssembly(),
       () => {
         viewport?.clearAssemblyScene();
-        return { scene: null, selectedPathKey: null, lastStepExport: null };
+        return {
+          scene: null,
+          selectedPathKey: null,
+          lastStepExport: null,
+          explode: createInitialAssemblyExplodeState(),
+        };
       },
     ),
+  onExplodeChange: (next) => applyAssemblyExplode(pushExplodeSnapshot(assemblyState.explode, next)),
+  onExplodeUndo: () => applyAssemblyExplode(undoExplodeSnapshot(assemblyState.explode)),
+  onExplodeRedo: () => applyAssemblyExplode(redoExplodeSnapshot(assemblyState.explode)),
 });
 
 const machineryPanel = new MachineryPanel({
@@ -2791,7 +2826,13 @@ const machineryPanel = new MachineryPanel({
       () => workerClient.loadAssemblyPreset(presetId),
       (scene) => {
         viewport?.setAssemblyScene(scene.prototypes, true);
-        assemblyState = { ...assemblyState, presetId, scene, selectedPathKey: null };
+        assemblyState = {
+          ...assemblyState,
+          presetId,
+          scene,
+          selectedPathKey: null,
+          explode: createInitialAssemblyExplodeState(),
+        };
         return { assemblyScene: scene, sheetMetalPreview: null };
       },
       { presetId, mateResult: null, interferenceResult: null, highlightedPathKey: null, mates: [] },
@@ -2801,7 +2842,12 @@ const machineryPanel = new MachineryPanel({
       () => workerClient.clearAssembly(),
       () => {
         viewport?.clearAssemblyScene();
-        assemblyState = { ...assemblyState, scene: null, selectedPathKey: null };
+        assemblyState = {
+          ...assemblyState,
+          scene: null,
+          selectedPathKey: null,
+          explode: createInitialAssemblyExplodeState(),
+        };
         return { assemblyScene: null, mates: [], mateResult: null, interferenceResult: null, highlightedPathKey: null };
       },
     ),
@@ -3348,7 +3394,7 @@ function renderAll(): void {
   sketchAdvancedPopover.render(state);
   studioDrawer.render(state, studioState);
   surfaceAnalysisPanel.render(state, surfaceAnalysisState);
-  assemblyPanel.render(assemblyState);
+  assemblyPanel.render(assemblyState, state.displayUnit);
   machineryPanel.render(
     {
       ...machineryState,

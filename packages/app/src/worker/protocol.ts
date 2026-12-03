@@ -523,6 +523,26 @@ export interface AssemblyStepExportPayload {
   readonly schema: StepSchema;
 }
 
+export type AssemblyExplodeStrategy = 'auto' | 'axial-z' | 'radial';
+
+export interface AssemblyExplodePosePayload {
+  readonly pathKey: string;
+  readonly canonicalMatrix3x4: AffineMatrix3x4;
+  readonly explodedMatrix3x4: AffineMatrix3x4;
+  readonly deltaTranslationMm: Vec3;
+  readonly traceStartMm: Vec3;
+  readonly traceEndMm: Vec3;
+}
+
+export interface AssemblyExplodeEvaluatedPayload {
+  readonly factor: number;
+  readonly strategy: AssemblyExplodeStrategy;
+  readonly showTraceLines: boolean;
+  readonly poses: readonly AssemblyExplodePosePayload[];
+  readonly traceSegmentsMm: Float32Array;
+  readonly maxDisplacementMm: number;
+}
+
 export type QuickAddMateKind =
   | 'coincident'
   | 'concentric'
@@ -1281,6 +1301,14 @@ export type WorkerRequest =
     }
   | {
       readonly id: number;
+      readonly type: 'EVALUATE_ASSEMBLY_EXPLODE';
+      readonly factor: number;
+      readonly strategy?: AssemblyExplodeStrategy | undefined;
+      readonly showTraceLines?: boolean | undefined;
+      readonly spreadFactor?: number | undefined;
+    }
+  | {
+      readonly id: number;
       readonly type: 'BUILD_SHEET_METAL_PREVIEW';
       readonly params: SheetMetalPreviewRequestParams;
     }
@@ -1566,6 +1594,12 @@ export type WorkerSuccessResponse =
       readonly ok: true;
       readonly type: 'ASSEMBLY_INTERFERENCE_RESULT';
       readonly result: AssemblyInterferencePayload;
+    }
+  | {
+      readonly id: number;
+      readonly ok: true;
+      readonly type: 'ASSEMBLY_EXPLODE_EVALUATED';
+      readonly result: AssemblyExplodeEvaluatedPayload;
     }
   | {
       readonly id: number;

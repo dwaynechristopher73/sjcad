@@ -139,6 +139,8 @@ function describeRequestType(req: WorkerRequest): string {
       return `SOLVE_ASSEMBLY_MATES:${String(req.mates?.length ?? 0)}`;
     case 'RUN_ASSEMBLY_INTERFERENCE':
       return `RUN_ASSEMBLY_INTERFERENCE:${String(req.clearanceLimitMm ?? 0)}`;
+    case 'EVALUATE_ASSEMBLY_EXPLODE':
+      return `EVALUATE_ASSEMBLY_EXPLODE:${String(req.factor)}:${req.strategy ?? 'auto'}`;
     case 'BUILD_SHEET_METAL_PREVIEW':
       return `BUILD_SHEET_METAL_PREVIEW:${req.params.preset}`;
     case 'CLEAR_SHEET_METAL_PREVIEW':
@@ -236,6 +238,8 @@ function describeSuccessResponse(res: WorkerSuccessResponse): string {
       return `ASSEMBLY_MATES_SOLVED:${res.result.status}`;
     case 'ASSEMBLY_INTERFERENCE_RESULT':
       return `ASSEMBLY_INTERFERENCE_RESULT:${String(res.result.interferenceCount)}`;
+    case 'ASSEMBLY_EXPLODE_EVALUATED':
+      return `ASSEMBLY_EXPLODE_EVALUATED:${String(res.result.factor)}:${String(res.result.poses.length)}`;
     case 'SHEET_METAL_PREVIEW_BUILT':
       return `SHEET_METAL_PREVIEW_BUILT:${res.result.preset}`;
     case 'SHEET_METAL_PREVIEW_CLEARED':

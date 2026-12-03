@@ -11,6 +11,41 @@
       "category": "Assembly",
       "summary": "Close the Assembly workbench drawer."
     },
+    "asm-explode-auto-btn": {
+      "title": "Auto-Explode Assembly",
+      "category": "Assembly",
+      "summary": "Separate visible assembly components to 100% display-only explosion along the chosen strategy without altering canonical STEP, mass, BOM, or interference placements."
+    },
+    "asm-explode-collapse-btn": {
+      "title": "Collapse Exploded View",
+      "category": "Assembly",
+      "summary": "Return the exploded display overlay to 0% canonical assembly positions and clear explosion trace lines."
+    },
+    "asm-explode-factor": {
+      "title": "Explode Factor Slider",
+      "category": "Assembly",
+      "summary": "Scrub the display-only assembly explosion factor continuously from 0% (canonical) to 100% (full explosion) without mutating canonical SE(3) transforms."
+    },
+    "asm-explode-redo-btn": {
+      "title": "Redo Exploded View Step",
+      "category": "Assembly",
+      "summary": "Re-apply the next undone exploded-view factor, strategy, or trace-line display state."
+    },
+    "asm-explode-strategy": {
+      "title": "Explode Layout Strategy",
+      "category": "Assembly",
+      "summary": "Choose the deterministic auto-explode vector strategy (Auto, Axial-Z, or Radial) for non-destructive assembly inspection."
+    },
+    "asm-explode-trails-toggle": {
+      "title": "Explosion Trace Lines",
+      "category": "Assembly",
+      "summary": "Toggle dashed-style canonical-to-exploded centroid trace lines in the 3D viewport to show assembly insertion paths."
+    },
+    "asm-explode-undo-btn": {
+      "title": "Undo Exploded View Step",
+      "category": "Assembly",
+      "summary": "Revert to the previous exploded-view factor, strategy, or trace-line display state."
+    },
     "asm-export-step-btn": {
       "title": "Export Assembly STEP",
       "category": "Export & Shop Output",

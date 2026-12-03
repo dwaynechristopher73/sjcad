@@ -6,22 +6,127 @@
  * Strictly zero runtime imports from `@sjcad/*` (`P-18` Single-Side Worker Import Guard).
  */
 
+import { fromCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
   createActionButton,
   createCatalogSelectField,
   createDrawerHeader,
+  createMachCheckLabel,
   createPanelSection,
   createStatusBanner,
+  createStudioRow,
 } from './panel-helpers.js';
 import type {
   AssemblyBomRowPayload,
+  AssemblyExplodeStrategy,
   AssemblyMassSummaryPayload,
   AssemblyPresetId,
   AssemblyScenePayload,
   AssemblyStepExportPayload,
   AssemblyTreeNodePayload,
 } from '../worker/protocol.js';
+
+export interface AssemblyExplodeSnapshot {
+  readonly factor: number;
+  readonly strategy: AssemblyExplodeStrategy;
+  readonly showTraceLines: boolean;
+}
+
+export interface AssemblyExplodeHistoryState {
+  readonly current: AssemblyExplodeSnapshot;
+  readonly undoStack: readonly AssemblyExplodeSnapshot[];
+  readonly redoStack: readonly AssemblyExplodeSnapshot[];
+  readonly maxDisplacementMm: number;
+}
+
+const MAX_EXPLODE_HISTORY = 50;
+
+export function createInitialAssemblyExplodeState(): AssemblyExplodeHistoryState {
+  return {
+    current: { factor: 0, strategy: 'auto', showTraceLines: true },
+    undoStack: [],
+    redoStack: [],
+    maxDisplacementMm: 0,
+  };
+}
+
+function sameExplodeSnapshot(a: AssemblyExplodeSnapshot, b: AssemblyExplodeSnapshot): boolean {
+  return (
+    Math.abs(a.factor - b.factor) <= 1e-9 &&
+    a.strategy === b.strategy &&
+    a.showTraceLines === b.showTraceLines
+  );
+}
+
+export function pushExplodeSnapshot(
+  state: AssemblyExplodeHistoryState,
+  nextRaw: AssemblyExplodeSnapshot,
+): AssemblyExplodeHistoryState {
+  const clampedFactor = Number.isFinite(nextRaw.factor)
+    ? Math.max(0, Math.min(1, Math.round(nextRaw.factor * 100) / 100))
+    : 0;
+  const next: AssemblyExplodeSnapshot = {
+    factor: clampedFactor,
+    strategy: nextRaw.strategy,
+    showTraceLines: nextRaw.showTraceLines,
+  };
+  if (sameExplodeSnapshot(state.current, next)) {
+    return state;
+  }
+  const undoStack = [...state.undoStack, state.current].slice(-MAX_EXPLODE_HISTORY);
+  return {
+    current: next,
+    undoStack,
+    redoStack: [],
+    maxDisplacementMm: next.factor === 0 ? 0 : state.maxDisplacementMm,
+  };
+}
+
+export function undoExplodeSnapshot(
+  state: AssemblyExplodeHistoryState,
+): AssemblyExplodeHistoryState {
+  if (state.undoStack.length === 0) return state;
+  const previous = state.undoStack[state.undoStack.length - 1]!;
+  return {
+    current: previous,
+    undoStack: state.undoStack.slice(0, -1),
+    redoStack: [...state.redoStack, state.current].slice(-MAX_EXPLODE_HISTORY),
+    maxDisplacementMm: previous.factor === 0 ? 0 : state.maxDisplacementMm,
+  };
+}
+
+export function redoExplodeSnapshot(
+  state: AssemblyExplodeHistoryState,
+): AssemblyExplodeHistoryState {
+  if (state.redoStack.length === 0) return state;
+  const next = state.redoStack[state.redoStack.length - 1]!;
+  return {
+    current: next,
+    undoStack: [...state.undoStack, state.current].slice(-MAX_EXPLODE_HISTORY),
+    redoStack: state.redoStack.slice(0, -1),
+    maxDisplacementMm: next.factor === 0 ? 0 : state.maxDisplacementMm,
+  };
+}
+
+export function formatAssemblyExplodeLength(mm: number, unit: DisplayUnit): string {
+  const safe = Number.isFinite(mm) ? (Object.is(mm, -0) ? 0 : mm) : 0;
+  const val = fromCanonicalMm(safe, unit);
+  if (unit === 'um') return `${val.toFixed(1)} µm`;
+  if (unit === 'in') return `${val.toFixed(4)} in`;
+  return `${val.toFixed(3)} mm`;
+}
+
+export function formatAssemblyExplodeReadout(
+  explode: AssemblyExplodeHistoryState,
+  unit: DisplayUnit,
+): string {
+  const pct = Math.round(explode.current.factor * 100);
+  const len = formatAssemblyExplodeLength(explode.maxDisplacementMm, unit);
+  return pct === 0
+    ? `Collapsed (0%) · Max ${len} · Display only (canonical STEP/BOM)`
+    : `Exploded ${String(pct)}% (${explode.current.strategy}) · Max ${len} · Display only`;
+}
 
 export interface AssemblyPanelCallbacks {
   readonly onClose: () => void;
@@ -34,6 +139,9 @@ export interface AssemblyPanelCallbacks {
   readonly onSelectInstance: (pathKey: string | null) => void;
   readonly onExportStep: () => void;
   readonly onClear: () => void;
+  readonly onExplodeChange: (next: AssemblyExplodeSnapshot) => void;
+  readonly onExplodeUndo: () => void;
+  readonly onExplodeRedo: () => void;
 }
 
 export interface AssemblyRuntimeState {
@@ -43,6 +151,7 @@ export interface AssemblyRuntimeState {
   readonly scene: AssemblyScenePayload | null;
   readonly selectedPathKey: string | null;
   readonly lastStepExport: AssemblyStepExportPayload | null;
+  readonly explode: AssemblyExplodeHistoryState;
   readonly error: string | null;
 }
 
@@ -99,6 +208,14 @@ export class AssemblyWorkbenchPanel {
   readonly #inertiaEl: HTMLDivElement;
   readonly #bomBodyEl: HTMLTableSectionElement;
   readonly #stepStatusEl: HTMLDivElement;
+  readonly #explodeStrategySelect: HTMLSelectElement;
+  readonly #explodeAutoBtn: HTMLButtonElement;
+  readonly #explodeCollapseBtn: HTMLButtonElement;
+  readonly #explodeFactorInput: HTMLInputElement;
+  readonly #explodeTrailsInput: HTMLInputElement;
+  readonly #explodeUndoBtn: HTMLButtonElement;
+  readonly #explodeRedoBtn: HTMLButtonElement;
+  readonly #explodeReadoutEl: HTMLDivElement;
 
   readonly #collapsedPaths = new Set<string>();
   #lastTreeSig = '';
@@ -169,19 +286,96 @@ export class AssemblyWorkbenchPanel {
       testId: 'asm-step-status',
     });
 
+    const emitExplode = (patch: Partial<AssemblyExplodeSnapshot>): void => {
+      const cur = this.#lastState?.explode.current ?? createInitialAssemblyExplodeState().current;
+      callbacks.onExplodeChange({
+        factor: patch.factor ?? cur.factor,
+        strategy: patch.strategy ?? cur.strategy,
+        showTraceLines: patch.showTraceLines ?? cur.showTraceLines,
+      });
+    };
+
+    this.#explodeStrategySelect = createCatalogSelectField<AssemblyExplodeStrategy>({
+      testId: 'asm-explode-strategy',
+      ariaLabel: 'Explode Strategy',
+      catalogKey: 'asm-explode-strategy',
+      defaultValue: 'auto',
+      onChange: (strategy) => emitExplode({ strategy }),
+    });
+    this.#explodeAutoBtn = createActionButton(
+      'Auto-Explode',
+      'asm-explode-auto-btn',
+      () => emitExplode({ factor: 1 }),
+      'studio-btn studio-btn-accent',
+    );
+    this.#explodeCollapseBtn = createActionButton(
+      'Collapse',
+      'asm-explode-collapse-btn',
+      () => emitExplode({ factor: 0 }),
+    );
+    this.#explodeFactorInput = createEl('input', {
+      className: 'asm-explode-slider studio-input-grow',
+      testId: 'asm-explode-factor',
+      attrs: {
+        type: 'range',
+        min: '0',
+        max: '100',
+        step: '1',
+        value: '0',
+        'aria-label': 'Explode Factor Percent',
+      },
+    });
+    this.#explodeFactorInput.addEventListener('input', () => {
+      const pct = Number(this.#explodeFactorInput.value);
+      if (Number.isFinite(pct)) emitExplode({ factor: pct / 100 });
+    });
+    this.#explodeTrailsInput = createEl('input', {
+      testId: 'asm-explode-trails-toggle',
+      attrs: { type: 'checkbox', 'aria-label': 'Show Explosion Trace Lines' },
+    });
+    this.#explodeTrailsInput.checked = true;
+    this.#explodeTrailsInput.addEventListener('change', () => {
+      emitExplode({ showTraceLines: this.#explodeTrailsInput.checked });
+    });
+    this.#explodeUndoBtn = createActionButton(
+      'Undo',
+      'asm-explode-undo-btn',
+      () => callbacks.onExplodeUndo(),
+    );
+    this.#explodeRedoBtn = createActionButton(
+      'Redo',
+      'asm-explode-redo-btn',
+      () => callbacks.onExplodeRedo(),
+    );
+    this.#explodeReadoutEl = createEl('div', {
+      className: 'studio-status-line',
+      text: formatAssemblyExplodeReadout(createInitialAssemblyExplodeState(), 'mm'),
+      testId: 'asm-explode-readout',
+    });
+
     const body = createEl(
       'div',
       { className: 'studio-drawer-body' },
       this.#errorEl,
       createPanelSection(
         'MULTI-LEVEL ASSEMBLY SESSION',
-        createEl('div', { className: 'studio-row' }, this.#presetSelect, this.#loadBtn, this.#clearBtn),
-        createEl('div', { className: 'studio-row' }, this.#exportStepBtn),
+        createStudioRow(this.#presetSelect, this.#loadBtn, this.#clearBtn),
+        createStudioRow(this.#exportStepBtn),
         this.#stepStatusEl,
       ),
       createPanelSection('ASSEMBLY TREE (EXPAND / VISIBILITY / SUPPRESS)', this.#treeEl),
       createPanelSection('MASS & PARALLEL-AXIS INERTIA (A-06)', this.#massEl, this.#inertiaEl),
       createPanelSection('BILL OF MATERIALS (A-07)', bomTable),
+      createPanelSection(
+        'EXPLODED VIEW (DISPLAY ONLY)',
+        createStudioRow(this.#explodeStrategySelect, this.#explodeAutoBtn, this.#explodeCollapseBtn),
+        createStudioRow(
+          this.#explodeFactorInput,
+          createMachCheckLabel(this.#explodeTrailsInput, 'Trace Lines'),
+        ),
+        createStudioRow(this.#explodeUndoBtn, this.#explodeRedoBtn),
+        this.#explodeReadoutEl,
+      ),
     );
 
     this.element = createEl(
@@ -305,7 +499,7 @@ export class AssemblyWorkbenchPanel {
     this.#renderTreeNodes(st.scene.tree, 0, st.selectedPathKey, st.busy);
   }
 
-  render(st: AssemblyRuntimeState): void {
+  render(st: AssemblyRuntimeState, displayUnit: DisplayUnit = 'mm'): void {
     this.#lastState = st;
     this.element.hidden = !st.open;
     if (!st.open) return;
@@ -313,9 +507,36 @@ export class AssemblyWorkbenchPanel {
     if (this.#presetSelect.value !== st.presetId) {
       this.#presetSelect.value = st.presetId;
     }
+    const noScene = st.busy || st.scene === null;
     this.#loadBtn.disabled = st.busy;
-    this.#clearBtn.disabled = st.busy || st.scene === null;
-    this.#exportStepBtn.disabled = st.busy || st.scene === null;
+    this.#clearBtn.disabled = noScene;
+    this.#exportStepBtn.disabled = noScene;
+
+    const ex = st.explode;
+    if (!st.busy) {
+      if (this.#explodeStrategySelect.value !== ex.current.strategy) {
+        this.#explodeStrategySelect.value = ex.current.strategy;
+      }
+      const factorPctStr = String(Math.round(ex.current.factor * 100));
+      if (this.#explodeFactorInput.value !== factorPctStr) {
+        this.#explodeFactorInput.value = factorPctStr;
+      }
+      if (this.#explodeTrailsInput.checked !== ex.current.showTraceLines) {
+        this.#explodeTrailsInput.checked = ex.current.showTraceLines;
+      }
+    }
+    this.#explodeStrategySelect.disabled = noScene;
+    this.#explodeAutoBtn.disabled = noScene;
+    this.#explodeCollapseBtn.disabled = noScene || ex.current.factor === 0;
+    this.#explodeFactorInput.disabled = noScene;
+    this.#explodeTrailsInput.disabled = noScene;
+    this.#explodeUndoBtn.disabled = noScene || ex.undoStack.length === 0;
+    this.#explodeRedoBtn.disabled = noScene || ex.redoStack.length === 0;
+    this.#explodeReadoutEl.textContent = formatAssemblyExplodeReadout(ex, displayUnit);
+    this.#explodeReadoutEl.dataset['factor'] = ex.current.factor.toFixed(2);
+    this.#explodeReadoutEl.dataset['maxDisplacementMm'] = ex.maxDisplacementMm.toFixed(6);
+    this.#explodeReadoutEl.dataset['unit'] = displayUnit;
+    this.#explodeReadoutEl.dataset['strategy'] = ex.current.strategy;
 
     if (st.error !== null) {
       this.#errorEl.hidden = false;

@@ -792,6 +792,38 @@ export function externalizeCamPostFactory(code: string): string {
 }
 
 /**
+ * Externalize declarative UI preset tables in `packages/app/src/ui/m34c-drafts.ts`
+ * (`UI_MOLD_COMP_QUICK_PRESETS`, `UI_ISO_METRIC_THREAD_PRESETS`, `UI_CASTING_DRAFT_PRESETS`)
+ * strictly at Vite build time (`W14-S1`) into `shop-catalogs-v1.json::uiDraftPresets` so
+ * Node/Vitest imports remain synchronously populated while `0 B` ships in `dist/assets/index-*.js`.
+ */
+export function externalizeUiDraftPresets(code: string): string {
+  const names = [
+    ['UI_MOLD_COMP_QUICK_PRESETS', 'moldCompQuickPresets'],
+    ['UI_ISO_METRIC_THREAD_PRESETS', 'isoMetricThreadPresets'],
+    ['UI_CASTING_DRAFT_PRESETS', 'castingDraftPresets'],
+  ] as const;
+  let next = code;
+  let replaced = 0;
+  for (const [varName] of names) {
+    const re = new RegExp(`(export\\s+)?const\\s+${varName}\\s*=\\s*\\[[\\s\\S]*?\\];`);
+    const m = re.exec(next);
+    if (m !== null) {
+      next = `${next.slice(0, m.index)}${m[1] ?? ''}const ${varName} = [];${next.slice(m.index + m[0].length)}`;
+      replaced += 1;
+    }
+  }
+  if (replaced === 0) return code;
+  const hydrator =
+    `\n(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).uiDraftPresets=(d)=>{` +
+    names
+      .map(([v, k]) => `if(d.${k})${v}.splice(0,${v}.length,...d.${k});`)
+      .join('') +
+    `};\n`;
+  return next + hydrator;
+}
+
+/**
  * Vite build-only plugin pair (ADR 022 `W12-R5a` / ADR 025 `W13-R1..R2`):
  *  1. `load` (`enforce: 'pre'`): swaps pure declarative `*-catalog-data.ts` leaves with tiny
  *     runtime hydration stores so `0 B` of static reference catalogs enter `dist/assets/*.js`.
@@ -840,23 +872,31 @@ export function knowledgePackVitePlugin(): Plugin[] {
           const next = externalizeCamPostFactory(code);
           return next === code ? null : { code: next, map: null };
         }
+        let workingCode = code;
+        if (clean.endsWith('/packages/app/src/ui/m34c-drafts.ts')) {
+          workingCode = externalizeUiDraftPresets(workingCode);
+        }
         const mode = APP_COPY_TARGET_RE.test(clean)
           ? 'app'
           : HEADLESS_ERROR_TARGET_RE.test(clean)
             ? 'headless-errors'
             : null;
-        if (mode === null) return null;
+        if (mode === null) return workingCode === code ? null : { code: workingCode, map: null };
         const copyMap = getCopyTableMap();
         const shortMap = getShortCopyTableMap();
-        if (copyMap.size === 0 && shortMap.size === 0) return null;
+        if (copyMap.size === 0 && shortMap.size === 0) {
+          return workingCode === code ? null : { code: workingCode, map: null };
+        }
         const { code: nextCode, count, shortCount } = rewriteStaticCopyStrings(
-          code,
+          workingCode,
           mode,
           copyMap,
           undefined,
           shortMap,
         );
-        if (count === 0 && shortCount === 0) return null;
+        if (count === 0 && shortCount === 0) {
+          return workingCode === code ? null : { code: workingCode, map: null };
+        }
         const imports = [
           ...(count > 0 ? ['__sjT'] : []),
           ...(shortCount > 0 ? ['__sjS'] : []),

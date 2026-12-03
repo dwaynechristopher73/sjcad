@@ -21,14 +21,14 @@ SJ Cad strictly separates pure engineering math from browser UI and WebGL render
 Automated boundary enforcement runs on every `npm run verify` via `packages/kernel/tests/boundaries.test.ts` (verifying zero DOM/Three.js/storage imports in headless packages and single-file `occt-wasm` confinement).
 
 ### Off-Thread Web Worker Protocol & WASM Handle Arena
-- **Protocol (`packages/app/src/worker/protocol.ts`):** All geometry, solving, unrolling, assembly, horology, interchange, offline verification, material compensation, and CAM computations run inside `packages/app/src/worker/cad.worker.ts` across **51 strictly typed RPC commands** grouped into 12 domains:
+- **Protocol (`packages/app/src/worker/protocol.ts`):** All geometry, solving, unrolling, assembly, horology, interchange, offline verification, material compensation, and CAM computations run inside `packages/app/src/worker/cad.worker.ts` across **52 strictly typed RPC commands** grouped into 12 domains:
   1. *Lifecycle & Document Session (7):* `INIT`, `EXECUTE`, `UNDO`, `REDO`, `SERIALIZE_DOCUMENT`, `LOAD_DOCUMENT`, `DISPOSE`
   2. *B-Rep Inspection & Timeline (5):* `INSPECT_PLANAR_FACES`, `INSPECT_EDGES`, `INSPECT_FACES`, `GET_VALID_REORDER_RANGE`, `EXPORT_STEP`
   3. *2D Sketch Solver (1):* `SOLVE_SKETCH_PREVIEW`
   4. *Leathercraft & Surfacing Studio (4):* `GET_STUDIO_METADATA`, `RUN_UNROLL_SQUISH`, `BUILD_LEATHER_PATTERN`, `RUN_LEATHER_NESTING`
   5. *Tier-1 2D/3D Interchange (3):* `EXPORT_TIER1_2D`, `EXPORT_TIER1_3D`, `VALIDATE_CLICKER_DIE_BATCH`
   6. *NURBS, Surface QA & Instancing (3):* `PREVIEW_NURBS_SURFACE`, `RUN_SURFACE_ANALYSIS`, `BUILD_INSTANCED_PREVIEW`
-  7. *Multi-Body Assembly & Mates (6):* `LOAD_ASSEMBLY_PRESET`, `UPDATE_ASSEMBLY_INSTANCE`, `EXPORT_ASSEMBLY_STEP`, `CLEAR_ASSEMBLY`, `SOLVE_ASSEMBLY_MATES`, `RUN_ASSEMBLY_INTERFERENCE`
+  7. *Multi-Body Assembly, Mates & Exploded Views (7):* `LOAD_ASSEMBLY_PRESET`, `UPDATE_ASSEMBLY_INSTANCE`, `EXPORT_ASSEMBLY_STEP`, `CLEAR_ASSEMBLY`, `SOLVE_ASSEMBLY_MATES`, `RUN_ASSEMBLY_INTERFERENCE`, `EVALUATE_ASSEMBLY_EXPLODE`
   8. *Sheet Metal & Orthographic HLR (5):* `BUILD_SHEET_METAL_PREVIEW`, `CLEAR_SHEET_METAL_PREVIEW`, `EXPORT_SHEET_METAL_FLAT`, `GENERATE_HLR_PREVIEW`, `EXPORT_HLR_OR_SETUP_PACKAGE`
   9. *Mechanical Horology & HG-2 Pair (7):* `BUILD_HOROLOGY_PART`, `CLEAR_HOROLOGY_PREVIEW`, `EXPORT_HOROLOGY_STEP`, `EVALUATE_HOROLOGY_FITS`, `BUILD_HG2_PAIR`, `RUN_HG2_MESH_CYCLE`, `EXPORT_HG2_HANDOFF`
   10. *Multi-Axis CAM (4):* `GENERATE_CAM_TOOLPATH`, `RUN_CAM_SIMULATION`, `POST_PROCESS_CAM_PROGRAM`, `CLEAR_CAM_OVERLAY`

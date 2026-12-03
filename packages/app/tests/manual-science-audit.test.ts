@@ -7,13 +7,22 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_ASSEMBLY_MATE_KINDS_V2,
   DEFAULT_INTERFERENCE_VOLUME_THRESHOLDS,
+  EXPLODED_VIEW_SCHEMA_VERSION,
+  MAX_EXPLODE_STEP_DISTANCE_MM,
   computeAssemblyMassProperties,
   createSE3,
+  deserializeExplodedViewSpec,
+  evaluateExplodedView,
   expSE3,
   expSO3,
+  extractAssemblyBom,
+  flattenAssemblyInstances,
+  generateAutoExplodedView,
   identityMat3,
   logSE3,
   logSO3,
+  serializeExplodedViewSpec,
+  type AssemblyDocument,
 } from '@sjcad/assembly';
 import {
   DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
@@ -206,10 +215,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.2.0');
+    expect(registry.platformVersion).toBe('1.3.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(54);
+    expect(registry.formulas.length).toBe(55);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -1267,5 +1276,118 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
       calibration: overlay,
     });
     expect(tamperedCnc.overallStatus).toBe('FAIL');
+  });
+
+  it('EQ-ASSY-005: verifies non-destructive parametric exploded-view kinematics, K-08 codec & canonical SE(3) zero-leakage', () => {
+    expect(EXPLODED_VIEW_SCHEMA_VERSION).toBe('1.0.0');
+    expect(MAX_EXPLODE_STEP_DISTANCE_MM).toBe(5000);
+
+    const doc: AssemblyDocument = {
+      id: 'audit-explode-asm',
+      name: 'Audit Explode Assembly',
+      precisionProfile: 'machining',
+      rootAssemblyId: 'root',
+      parts: {
+        base: {
+          id: 'base',
+          name: 'Base',
+          partNumber: 'PN-BASE',
+          material: { id: 'al6061', name: 'Al 6061-T6', densityGPerCm3: 2.7, colorSrgb: [0.7, 0.75, 0.8] },
+        },
+        cap: {
+          id: 'cap',
+          name: 'Cap',
+          partNumber: 'PN-CAP',
+          material: { id: 'steel', name: 'Steel', densityGPerCm3: 7.85, colorSrgb: [0.4, 0.45, 0.5] },
+        },
+      },
+      assemblies: {
+        root: {
+          id: 'root',
+          name: 'Root',
+          children: [
+            {
+              id: 'base-1',
+              name: 'Base 1',
+              targetKind: 'part',
+              targetId: 'base',
+              transform: createSE3(identityMat3(), [0, 0, 0]),
+              grounded: true,
+              visible: true,
+              suppressed: false,
+            },
+            {
+              id: 'cap-1',
+              name: 'Cap 1',
+              targetKind: 'part',
+              targetId: 'cap',
+              transform: createSE3(identityMat3(), [0, 0, 20]),
+              grounded: false,
+              visible: true,
+              suppressed: false,
+            },
+          ],
+        },
+      },
+    };
+    const snapshotBefore = JSON.stringify(doc);
+    const partMassProps = {
+      base: {
+        volumeMm3: 1000,
+        surfaceAreaMm2: 600,
+        densityGPerCm3: 2.7,
+        massGrams: 2.7,
+        centerOfMassMm: [0, 0, 0] as const,
+        inertiaTensorGmm2: [45, 0, 0, 0, 45, 0, 0, 0, 45] as const,
+      },
+      cap: {
+        volumeMm3: 500,
+        surfaceAreaMm2: 400,
+        densityGPerCm3: 7.85,
+        massGrams: 3.925,
+        centerOfMassMm: [0, 0, 0] as const,
+        inertiaTensorGmm2: [20, 0, 0, 0, 20, 0, 0, 0, 20] as const,
+      },
+    };
+    const partBomMetrics = {
+      base: {
+        unitMassGrams: 2.7,
+        boundingBoxMm: { min: [-5, -5, -5] as const, max: [5, 5, 5] as const },
+        massProperties: partMassProps.base,
+      },
+      cap: {
+        unitMassGrams: 3.925,
+        boundingBoxMm: { min: [-4, -4, -4] as const, max: [4, 4, 4] as const },
+        massProperties: partMassProps.cap,
+      },
+    };
+    const massBefore = computeAssemblyMassProperties(doc, partMassProps);
+    const bomBefore = extractAssemblyBom(doc, partBomMetrics);
+    const flatBefore = flattenAssemblyInstances(doc);
+
+    const spec = generateAutoExplodedView(doc, undefined, { strategy: 'axial-z', spreadFactor: 0.5 });
+    const roundTripped = deserializeExplodedViewSpec(serializeExplodedViewSpec(spec));
+    expect(roundTripped).toEqual(spec);
+
+    const atZero = evaluateExplodedView(doc, { ...spec, factor: 0 });
+    expect(atZero.maxDisplacementMm).toBe(0);
+    expect(atZero.traceSegmentsMm.length).toBe(0);
+    for (const p of atZero.poses) {
+      expect(p.explodedMatrix3x4).toEqual(p.canonicalMatrix3x4);
+    }
+
+    const atOne = evaluateExplodedView(doc, { ...spec, factor: 1, showTraceLines: true });
+    expect(atOne.maxDisplacementMm).toBeGreaterThan(0);
+    expect(atOne.traceSegmentsMm.length).toBe(6);
+    const capPose = atOne.poses.find((p) => p.pathKey.endsWith('cap-1'))!;
+    expect(capPose.explodedMatrix3x4[11]).toBeCloseTo(20 + capPose.deltaTranslationMm[2], 12);
+    expect(capPose.explodedMatrix3x4[0]).toBe(1);
+    expect(capPose.explodedMatrix3x4[5]).toBe(1);
+    expect(capPose.explodedMatrix3x4[10]).toBe(1);
+
+    expect(JSON.stringify(doc)).toBe(snapshotBefore);
+    expect(computeAssemblyMassProperties(doc, partMassProps)).toEqual(massBefore);
+    expect(extractAssemblyBom(doc, partBomMetrics)).toEqual(bomBefore);
+    expect(flattenAssemblyInstances(doc)).toEqual(flatBefore);
   });
 });
