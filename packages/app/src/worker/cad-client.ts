@@ -16,6 +16,8 @@ import type {
 } from '@sjcad/kernel';
 import { recordPerfDuration } from '../perf-telemetry.js';
 import type {
+  AssemblyExplodeEvaluatedPayload,
+  AssemblyExplodeStrategy,
   AssemblyInterferencePayload,
   AssemblyMateSolvePayload,
   AssemblyMateSummaryInput,
@@ -588,6 +590,27 @@ export class CadWorkerClient {
           ...(options?.seedDemoClash !== undefined ? { seedDemoClash: options.seedDemoClash } : {}),
         },
         'ASSEMBLY_INTERFERENCE_RESULT',
+      )
+    ).result;
+  }
+
+  async evaluateAssemblyExplode(options: {
+    readonly factor: number;
+    readonly strategy?: AssemblyExplodeStrategy | undefined;
+    readonly showTraceLines?: boolean | undefined;
+    readonly spreadFactor?: number | undefined;
+  }): Promise<AssemblyExplodeEvaluatedPayload> {
+    return (
+      await this.#expect(
+        {
+          id: this.#nextId++,
+          type: 'EVALUATE_ASSEMBLY_EXPLODE',
+          factor: options.factor,
+          ...(options.strategy !== undefined ? { strategy: options.strategy } : {}),
+          ...(options.showTraceLines !== undefined ? { showTraceLines: options.showTraceLines } : {}),
+          ...(options.spreadFactor !== undefined ? { spreadFactor: options.spreadFactor } : {}),
+        },
+        'ASSEMBLY_EXPLODE_EVALUATED',
       )
     ).result;
   }

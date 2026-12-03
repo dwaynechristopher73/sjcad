@@ -57,9 +57,11 @@ import {
   computeAssemblyMassProperties,
   computeCachedPartBomMetrics,
   createSE3,
+  evaluateExplodedView,
   expSO3,
   extractAssemblyBom,
   flattenAssemblyInstances,
+  generateAutoExplodedView,
   identityMat3,
   solveAssemblyMatesV2,
   validateAssemblyDocument,
@@ -67,6 +69,7 @@ import {
   type AssemblyDocument,
   type AssemblyMateConstraint,
   type AssemblyNode,
+  type AutoExplodeStrategy,
   type ComponentInstance,
   type PartBomMetrics,
   type PartDefinition,
@@ -256,6 +259,7 @@ import {
 } from '../viewport/surface-analysis-overlay.js';
 import type {
   AssemblyBomRowPayload,
+  AssemblyExplodeEvaluatedPayload,
   AssemblyInterferencePayload,
   AssemblyMateSolvePayload,
   AssemblyMateSummaryInput,
@@ -2678,6 +2682,70 @@ function handleExportAssemblyStep(schema: StepSchema = 'AP242'): AssemblyStepExp
     bytes: exported.stepText.length,
     leafCount: exported.leafCount,
     schema: exported.schema,
+  };
+}
+
+function computePartMeshBoundsMap(
+  meshes: ReadonlyMap<string, TessellatedMesh>,
+): Record<string, BoundingBox> {
+  const bounds: Record<string, BoundingBox> = {};
+  for (const [partId, mesh] of meshes.entries()) {
+    const pos = mesh.positions;
+    if (pos.length < 3) continue;
+    let minX = Infinity;
+    let minY = Infinity;
+    let minZ = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i]!;
+      const y = pos[i + 1]!;
+      const z = pos[i + 2]!;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
+    bounds[partId] = { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] };
+  }
+  return bounds;
+}
+
+function handleEvaluateAssemblyExplode(
+  factor: number,
+  strategy: AutoExplodeStrategy = 'auto',
+  showTraceLines = true,
+  spreadFactor?: number,
+): { readonly payload: AssemblyExplodeEvaluatedPayload; readonly transferables: Transferable[] } {
+  if (activeAssembly === null) {
+    throw new Error('Load an assembly before evaluating exploded view.');
+  }
+  const partBounds = computePartMeshBoundsMap(activeAssembly.prototypeMeshes);
+  const spec = generateAutoExplodedView(activeAssembly.doc, partBounds, {
+    strategy,
+    ...(spreadFactor !== undefined ? { spreadFactor } : {}),
+  });
+  const evaluated = evaluateExplodedView(
+    activeAssembly.doc,
+    { ...spec, factor, showTraceLines },
+    partBounds,
+  );
+  const traceSegmentsMm = new Float32Array(evaluated.traceSegmentsMm);
+  const transferables: Transferable[] =
+    traceSegmentsMm.byteLength > 0 ? [traceSegmentsMm.buffer] : [];
+  return {
+    payload: {
+      factor: evaluated.factor,
+      strategy,
+      showTraceLines,
+      poses: evaluated.poses,
+      traceSegmentsMm,
+      maxDisplacementMm: evaluated.maxDisplacementMm,
+    },
+    transferables,
   };
 }
 
@@ -6836,6 +6904,12 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
   },
   RUN_ASSEMBLY_INTERFERENCE: (r) =>
     respondTransferable(r.id, 'ASSEMBLY_INTERFERENCE_RESULT', handleRunAssemblyInterference(r.clearanceLimitMm, r.includeClearPairs, r.seedDemoClash)),
+  EVALUATE_ASSEMBLY_EXPLODE: (r) =>
+    respondPayloadResult(
+      r.id,
+      'ASSEMBLY_EXPLODE_EVALUATED',
+      handleEvaluateAssemblyExplode(r.factor, r.strategy ?? 'auto', r.showTraceLines ?? true, r.spreadFactor),
+    ),
   BUILD_SHEET_METAL_PREVIEW: (r) => respondPayloadResult(r.id, 'SHEET_METAL_PREVIEW_BUILT', handleBuildSheetMetalPreview(r.params)),
   CLEAR_SHEET_METAL_PREVIEW: (r) => {
     disposeActiveSheetMetal();

@@ -6,6 +6,7 @@ import {
   externalizeCamDialectDescriptors,
   externalizeCamPostFactory,
   externalizeThreeShaderChunks,
+  externalizeUiDraftPresets,
   KNOWLEDGE_HYDRATOR_SYMBOL_KEY,
   resolveKnowledgeStubSource,
   rewriteStaticCopyStrings,
@@ -63,6 +64,11 @@ import {
   CAM_TOOL_OPTIONS,
   CAM_WCS_OPTIONS,
 } from '../src/ui/cam-panel.js';
+import {
+  UI_CASTING_DRAFT_PRESETS,
+  UI_ISO_METRIC_THREAD_PRESETS,
+  UI_MOLD_COMP_QUICK_PRESETS,
+} from '../src/ui/m34c-drafts.js';
 import { hydrateUiIcons, type IconName } from '../src/ui/dom.js';
 import { getUiSelectOptions, hydrateUiSelectOptions } from '../src/ui/panel-helpers.js';
 
@@ -136,6 +142,11 @@ interface ShopCatalogPack {
     };
   };
   readonly uiSelectOptions: Readonly<Record<string, readonly { readonly value: string; readonly label: string }[]>>;
+  readonly uiDraftPresets?: {
+    readonly moldCompQuickPresets: typeof UI_MOLD_COMP_QUICK_PRESETS;
+    readonly isoMetricThreadPresets: typeof UI_ISO_METRIC_THREAD_PRESETS;
+    readonly castingDraftPresets: typeof UI_CASTING_DRAFT_PRESETS;
+  };
   readonly uiIcons: Readonly<Record<string, readonly string[]>>;
   readonly shaderChunks: Readonly<Record<string, string>>;
   readonly copyTable: readonly string[];
@@ -509,5 +520,21 @@ function run(x) {
     expect(rewritten.code).toContain("case 'Runtime body string gets replaced':");
     expect(rewritten.code).toContain('return __sjT(1);');
     expect(rewritten.code).toContain('`${__sjT(3)}${x}${__sjT(4)}` + __sjT(2)');
+
+    // W14-S1: uiDraftPresets matches Node m34c-drafts.ts 1:1 & externalizeUiDraftPresets stubs cleanly
+    expect(pack.uiDraftPresets).toBeDefined();
+    expect(pack.uiDraftPresets?.moldCompQuickPresets).toEqual(UI_MOLD_COMP_QUICK_PRESETS);
+    expect(pack.uiDraftPresets?.isoMetricThreadPresets).toEqual(UI_ISO_METRIC_THREAD_PRESETS);
+    expect(pack.uiDraftPresets?.castingDraftPresets).toEqual(UI_CASTING_DRAFT_PRESETS);
+    expect(pack.uiSelectOptions['asm-explode-strategy']?.map((o) => o.value)).toEqual([
+      'auto',
+      'axial-z',
+      'radial',
+    ]);
+    const stubbedDrafts = externalizeUiDraftPresets(
+      'export const UI_MOLD_COMP_QUICK_PRESETS = [{ id: "C83600" }];\nexport const UI_ISO_METRIC_THREAD_PRESETS = [{ designation: "M3" }];\nexport const UI_CASTING_DRAFT_PRESETS = [{ id: "watch" }];',
+    );
+    expect(stubbedDrafts).not.toContain('C83600');
+    expect(stubbedDrafts).toContain('.uiDraftPresets=');
   });
 });

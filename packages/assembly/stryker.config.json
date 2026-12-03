@@ -18,6 +18,7 @@
     "src/se3.ts",
     "src/assembly-schema.ts",
     "src/mate-schema.ts",
+    "src/exploded-view.ts",
     "src/mate-residuals.ts",
     "src/mate-solver.ts"
   ],

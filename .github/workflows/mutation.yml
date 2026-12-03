@@ -131,7 +131,7 @@ jobs:
             pkg: assembly
             workspace: '@sjcad/assembly'
             multi_shard: true
-            mutate: 'src/se3.ts,src/assembly-schema.ts,src/mate-schema.ts'
+            mutate: 'src/se3.ts,src/assembly-schema.ts,src/mate-schema.ts,src/exploded-view.ts'
           - shard: assembly-mate-solver
             pkg: assembly
             workspace: '@sjcad/assembly'

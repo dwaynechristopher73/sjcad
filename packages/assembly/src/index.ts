@@ -93,3 +93,4 @@ export * from './mate-schema.js';
 export * from './mate-solver.js';
 export * from './interference.js';
 export * from './interference-benchmark.js';
+export * from './exploded-view.js';

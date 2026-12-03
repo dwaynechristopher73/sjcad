@@ -90,4 +90,18 @@ This chapter details the Lie-group rigid-body kinematics behind SJ Cad's 19-mate
   $$V = \left|\frac{\pi}{3}\sum \left(r_0^2 + r_0 r_1 + r_1^2\right)(z_1 - z_0)\right|$$
 - **Structural Profiles:** `l_angle` ($A = at + (b-t)t + (1 - \frac{\pi}{4})r^2$), `c_channel`, `rect_tube` ($A = wh - (4-\pi)r^2$), and canonical T-slot extrusions (`2020`, `2040`, `4040`: `6 mm` / `8 mm` mouths, `Ø5 mm` / `Ø10 mm` center bores).
 
-> **`v1.2.0` Cross-References:** XCAF STEP AP242 assemblies (`A-07`), sheet-metal flat DXF/SVG patterns (`U-07`), and Bridgeport DRO hole tables (`OR-04`) can be independently byte-verified prior to shop execution using the **Offline Virtual Machine Verifier (`OR-15`, `EQ-INT-008`, `EQ-CAM-007`)**; cast/molded machinery housings integrate with **Bidirectional Material Compensation (`OR-16`, `EQ-INT-006`)**.
+---
+
+## 6. Non-Destructive Parametric Assembly Exploded Views (`EQ-ASSY-005`, `G-11` #2)
+
+- **Provenance:** `exact-analytical` (canonical `SE(3)` display overlay, `ADR 026` §5, `K-08`)
+- **Source:** `packages/assembly/src/exploded-view.ts` (`EXPLODED_VIEW_SCHEMA_VERSION`, `MAX_EXPLODE_STEP_DISTANCE_MM`, `validateExplodedViewSpec`, `generateAutoExplodedView`, `evaluateExplodedView`, `serializeExplodedViewSpec`, `deserializeExplodedViewSpec`)
+- **Exact Linear & Radial Displacement Kinematics** (normalized playback factor $t \in [0, 1]$, step distance $d_k \in [0, 5000]\text{ mm}$, canonical world pose $T_i = (R_i, \mathbf{p}_i) \in SE(3)$):
+  $$\mathbf{p}'_i(t) = \mathbf{p}_i + t \sum_{k : i \in S_k} d_k \,\hat{\mathbf{u}}_{k,i}, \qquad R'_i(t) \equiv R_i \in SO(3)$$
+  - **Linear Step (`mode: 'linear'`):** $\hat{\mathbf{u}}_{k,i} = \mathbf{a}_k / \|\mathbf{a}_k\|$.
+  - **Radial Step (`mode: 'radial'`):** Given axis normal $\hat{\mathbf{n}}_k = \mathbf{a}_k / \|\mathbf{a}_k\|$ and radial origin $\mathbf{o}_k$ (defaulting to assembly centroid), project the instance centroid offset $\mathbf{r}_i = \mathbf{c}_i - \mathbf{o}_k$ orthogonal to $\hat{\mathbf{n}}_k$:
+    $$\mathbf{r}_{\perp, i} = \mathbf{r}_i - (\mathbf{r}_i \cdot \hat{\mathbf{n}}_k)\hat{\mathbf{n}}_k, \qquad \hat{\mathbf{u}}_{k,i} = \begin{cases} \mathbf{r}_{\perp,i} / \|\mathbf{r}_{\perp,i}\|, & \|\mathbf{r}_{\perp,i}\| > 10^{-9}\text{ mm} \\ \hat{\mathbf{n}}_k, & \text{otherwise (deterministic on-axis fallback)} \end{cases}$$
+  - **Trace Line Segments:** For every moved instance ($\|\Delta \mathbf{p}_i\| > 0$), canonical-to-exploded centroid segments $[\mathbf{c}_i, \mathbf{c}_i + \Delta \mathbf{p}_i]$ are packed into a zero-copy `Float32Array` (`6 * movedCount` floats, `<= 1e-5 mm`).
+- **Non-Destructive Canonical `SE(3)` Isolation Invariant:** Exploded poses exist **strictly as an ephemeral GPU display overlay** (`AssemblyViewportRenderer.applyExplodedView`). Evaluating an exploded view at any $t \in [0, 1]$ **never mutates `AssemblyDocument`**, guaranteeing exact `0.000000` delta on `computeAssemblyMassProperties` (`A-06`), `extractAssemblyBom` (`A-07`), `checkAssemblyInterference` (`A-05`), and byte-identical `K-08` `EXPORT_ASSEMBLY_STEP` (`AP242`) output at $t = 1$ vs $t = 0$.
+
+> **`v1.3.0` Cross-References:** XCAF STEP AP242 assemblies (`A-07`), sheet-metal flat DXF/SVG patterns (`U-07`), and Bridgeport DRO hole tables (`OR-04`) can be independently byte-verified prior to shop execution using the **Offline Virtual Machine Verifier (`OR-15`, `EQ-INT-008`, `EQ-CAM-007`)**; cast/molded machinery housings integrate with **Bidirectional Material Compensation (`OR-16`, `EQ-INT-006`)**; and multi-level assemblies support **Non-Destructive Parametric Exploded Views (`G-11` #2, `EQ-ASSY-005`)** with zero leakage into STEP, mass, BOM, or interference outputs.

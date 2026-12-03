@@ -3386,6 +3386,10 @@ summary.studio-section-title {
   color: var(--text-secondary);
   font-weight: 600;
 }
+.asm-explode-slider {
+  accent-color: var(--accent, #3b82f6);
+  height: 16px;
+}
 
 /* ==================== MACHINERY PANEL (MATES/CLASH & SHEET METAL/HLR) ==================== */
 .mach-panel {

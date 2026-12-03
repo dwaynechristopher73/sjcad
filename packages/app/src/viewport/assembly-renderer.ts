@@ -43,8 +43,14 @@ interface PrototypeEntry {
   readonly partId: string;
   readonly instancedMesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   readonly instanceIds: readonly string[];
+  readonly baseMatrices: readonly AffineMatrix3x4[];
   readonly baseColors: readonly THREE.Color[];
   readonly trianglesPerInstance: number;
+}
+
+export interface AssemblyExplodeDisplayPose {
+  readonly pathKey: string;
+  readonly explodedMatrix3x4: AffineMatrix3x4;
 }
 
 const DEFAULT_PART_COLOR = '#6b9be2';
@@ -76,6 +82,7 @@ export class AssemblyViewportRenderer {
   readonly #entries: PrototypeEntry[] = [];
   readonly #instanceLookup = new Map<string, { readonly entry: PrototypeEntry; readonly index: number }>();
   #highlightedInstanceId: string | null = null;
+  #traceLines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | null = null;
   #stats: AssemblyRenderStats = {
     prototypeCount: 0,
     instanceCount: 0,
@@ -127,12 +134,14 @@ export class AssemblyViewportRenderer {
 
       const defaultCol = new THREE.Color(proto.defaultColorHex ?? DEFAULT_PART_COLOR);
       const instanceIds: string[] = [];
+      const baseMatrices: AffineMatrix3x4[] = [];
       const baseColors: THREE.Color[] = [];
 
       for (let i = 0; i < count; i += 1) {
         const inst = proto.instances[i]!;
         affineMatrix3x4ToThreeMatrix4(inst.matrix3x4, mat4);
         instancedMesh.setMatrixAt(i, mat4);
+        baseMatrices.push(inst.matrix3x4);
 
         const col = inst.colorHex !== undefined ? new THREE.Color(inst.colorHex) : defaultCol.clone();
         instancedMesh.setColorAt(i, col);
@@ -165,6 +174,7 @@ export class AssemblyViewportRenderer {
         partId: proto.partId,
         instancedMesh,
         instanceIds,
+        baseMatrices,
         baseColors,
         trianglesPerInstance: proto.mesh.triangleCount,
       };
@@ -246,7 +256,62 @@ export class AssemblyViewportRenderer {
     return null;
   }
 
+  #disposeTraceLines(): void {
+    if (this.#traceLines !== null) {
+      this.group.remove(this.#traceLines);
+      this.#traceLines.geometry.dispose();
+      this.#traceLines.material.dispose();
+      this.#traceLines = null;
+    }
+  }
+
+  applyExplodedView(
+    poses: readonly AssemblyExplodeDisplayPose[],
+    traceSegmentsMm: Float32Array,
+  ): void {
+    const mat4 = new THREE.Matrix4();
+    const touched = new Set<PrototypeEntry>();
+    for (const pose of poses) {
+      const hit = this.#instanceLookup.get(pose.pathKey);
+      if (hit === undefined) continue;
+      affineMatrix3x4ToThreeMatrix4(pose.explodedMatrix3x4, mat4);
+      hit.entry.instancedMesh.setMatrixAt(hit.index, mat4);
+      touched.add(hit.entry);
+    }
+    for (const entry of touched) {
+      entry.instancedMesh.instanceMatrix.needsUpdate = true;
+    }
+    this.#disposeTraceLines();
+    if (traceSegmentsMm.length >= 6) {
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(traceSegmentsMm), 3));
+      const mat = new THREE.LineBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.85,
+      });
+      const lines = new THREE.LineSegments(geom, mat);
+      lines.name = 'assembly-explode-trace-lines';
+      lines.frustumCulled = false;
+      this.#traceLines = lines;
+      this.group.add(lines);
+    }
+  }
+
+  resetExplodedView(): void {
+    const mat4 = new THREE.Matrix4();
+    for (const entry of this.#entries) {
+      for (let i = 0; i < entry.baseMatrices.length; i += 1) {
+        affineMatrix3x4ToThreeMatrix4(entry.baseMatrices[i]!, mat4);
+        entry.instancedMesh.setMatrixAt(i, mat4);
+      }
+      entry.instancedMesh.instanceMatrix.needsUpdate = true;
+    }
+    this.#disposeTraceLines();
+  }
+
   clear(): void {
+    this.#disposeTraceLines();
     for (const entry of this.#entries) {
       this.group.remove(entry.instancedMesh);
       entry.instancedMesh.geometry.dispose();

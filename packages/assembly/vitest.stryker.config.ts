@@ -13,6 +13,7 @@ export default defineConfig({
       'tests/mate-residuals.test.ts',
       'tests/m5-2-mates-and-solver.test.ts',
       'tests/wave-7-seam-prep-warmstart.test.ts',
+      'tests/exploded-view.test.ts',
       'tests/smoke.test.ts',
     ],
   },

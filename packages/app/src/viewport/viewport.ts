@@ -63,6 +63,7 @@ import type {
 } from '../worker/protocol.js';
 import {
   AssemblyViewportRenderer,
+  type AssemblyExplodeDisplayPose,
   type AssemblyPrototypeGroup,
   type AssemblyRenderStats,
 } from './assembly-renderer.js';
@@ -2758,6 +2759,19 @@ export class CadViewport {
 
   setAssemblyInstanceHighlight(instanceId: string | null): void {
     this.#assemblyRenderer.setInstanceHighlight(instanceId);
+    this.render();
+  }
+
+  applyAssemblyExplodedView(
+    poses: readonly AssemblyExplodeDisplayPose[],
+    traceSegmentsMm: Float32Array,
+  ): void {
+    this.#assemblyRenderer.applyExplodedView(poses, traceSegmentsMm);
+    this.render();
+  }
+
+  resetAssemblyExplodedView(): void {
+    this.#assemblyRenderer.resetExplodedView();
     this.render();
   }
 
