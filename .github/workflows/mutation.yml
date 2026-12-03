@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (19-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (26-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 19 parallel shards)'
+        description: 'Optional single shard to run (empty = all 26 parallel shards)'
         required: false
         default: ''
         type: string
@@ -32,26 +32,41 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: kernel-solver-topo
+          - shard: kernel-solver-core
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/sketch/solver/**/*.ts,src/sketch/profile-extractor.ts,src/topology/topology-naming.ts,src/datum/datum-geometry.ts,src/precision/**/*.ts'
+            mutate: 'src/sketch/solver/dogleg-solver.ts,src/sketch/solver/linear-algebra.ts,src/sketch/solver/sketch-solver.ts,src/sketch/solver/sparse-linear-algebra.ts'
+          - shard: kernel-constraints-topo
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/sketch/solver/constraints.ts,src/sketch/profile-extractor.ts,src/topology/topology-naming.ts,src/datum/datum-geometry.ts,src/precision/precision-profile.ts'
           - shard: kernel-document
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
             mutate: 'src/document/document-session.ts'
-          - shard: kernel-document-schema
+          - shard: kernel-feature-schema
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-persistence.ts,src/document/feature-registry.ts,src/document/feature-schema.ts,src/document/parameter-bindings.ts,src/document/timeline-reorder.ts'
-          - shard: interchange-2d
+            mutate: 'src/document/feature-schema.ts'
+          - shard: kernel-persistence-params
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/document-persistence.ts,src/document/feature-registry.ts,src/document/parameter-bindings.ts,src/document/timeline-reorder.ts'
+          - shard: interchange-2d-core
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
-            mutate: 'src/2d/clicker-die.ts,src/2d/clipper2-polygon-kernel.ts,src/2d/dxf-exporter.ts,src/2d/dxf-importer.ts,src/2d/export-2d-ir.ts,src/2d/hpgl-exporter.ts,src/2d/kerf-library.ts,src/2d/knife-kinematics.ts,src/2d/leather-cam-layers.ts,src/2d/polygon-kernel.ts,src/2d/sheet-metal-export.ts,src/2d/svg-exporter.ts,src/2d/tajima-dst-exporter.ts,src/2d/tiled-export.ts'
+            mutate: 'src/2d/clicker-die.ts,src/2d/clipper2-polygon-kernel.ts,src/2d/dxf-exporter.ts,src/2d/dxf-importer.ts,src/2d/export-2d-ir.ts,src/2d/polygon-kernel.ts,src/2d/svg-exporter.ts'
+          - shard: interchange-2d-cam
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/2d/hpgl-exporter.ts,src/2d/kerf-library.ts,src/2d/knife-kinematics.ts,src/2d/leather-cam-layers.ts,src/2d/sheet-metal-export.ts,src/2d/tajima-dst-exporter.ts,src/2d/tiled-export.ts'
           - shard: interchange-3d
             pkg: interchange
             workspace: '@sjcad/interchange'
@@ -67,21 +82,31 @@ jobs:
             workspace: '@sjcad/interchange'
             multi_shard: true
             mutate: 'src/verify/mesh-3dp-verifier.ts,src/verify/certificate.ts,src/verify/coupon-generator.ts,src/3d/material-compensation.ts'
-          - shard: leather-patterns
+          - shard: leather-patterns-core
             pkg: leather
             workspace: '@sjcad/leather'
             multi_shard: true
-            mutate: 'src/hide-library.ts,src/stitch-line.ts,src/patterns/belt-template.ts,src/patterns/gusset-builder.ts,src/patterns/laminated-layers.ts,src/patterns/pattern-schema.ts,src/patterns/seam-allowance.ts,src/patterns/skiving-and-hardware.ts,src/patterns/wallet-template.ts,src/patterns/watch-strap-template.ts'
+            mutate: 'src/hide-library.ts,src/stitch-line.ts,src/patterns/pattern-schema.ts,src/patterns/seam-allowance.ts,src/patterns/skiving-and-hardware.ts'
+          - shard: leather-patterns-templates
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/patterns/belt-template.ts,src/patterns/gusset-builder.ts,src/patterns/laminated-layers.ts,src/patterns/wallet-template.ts,src/patterns/watch-strap-template.ts'
           - shard: leather-unroll-nest
             pkg: leather
             workspace: '@sjcad/leather'
             multi_shard: true
             mutate: 'src/nesting/geometry-2d.ts,src/nesting/nester.ts,src/nesting/nesting-schema.ts,src/nesting/nfp.ts'
-          - shard: leather-unroll
+          - shard: leather-unroll-analytic
             pkg: leather
             workspace: '@sjcad/leather'
             multi_shard: true
-            mutate: 'src/unroll/analytic-unroll.ts,src/unroll/developability.ts,src/unroll/hide-flatten-preset.ts,src/unroll/ruled-unroll.ts,src/unroll/sparse-ldl.ts,src/unroll/squish-back.ts,src/unroll/squish-solver.ts,src/unroll/unroll-math.ts,src/unroll/unroll-schema.ts'
+            mutate: 'src/unroll/analytic-unroll.ts,src/unroll/developability.ts,src/unroll/hide-flatten-preset.ts,src/unroll/ruled-unroll.ts,src/unroll/unroll-math.ts,src/unroll/unroll-schema.ts'
+          - shard: leather-unroll-squish
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/unroll/sparse-ldl.ts,src/unroll/squish-back.ts,src/unroll/squish-solver.ts'
           - shard: leather-knowledge-core
             pkg: leather
             workspace: '@sjcad/leather'
@@ -102,16 +127,26 @@ jobs:
             workspace: '@sjcad/horology'
             multi_shard: false
             mutate: ''
-          - shard: assembly-pure
+          - shard: assembly-schema-se3
             pkg: assembly
             workspace: '@sjcad/assembly'
-            multi_shard: false
-            mutate: ''
-          - shard: cam-pure
+            multi_shard: true
+            mutate: 'src/se3.ts,src/assembly-schema.ts,src/mate-schema.ts'
+          - shard: assembly-mate-solver
+            pkg: assembly
+            workspace: '@sjcad/assembly'
+            multi_shard: true
+            mutate: 'src/mate-residuals.ts,src/mate-solver.ts'
+          - shard: cam-posts-ir
             pkg: cam
             workspace: '@sjcad/cam'
             multi_shard: true
-            mutate: 'src/ir/cam-ir.ts,src/kinematics/multiaxis-kinematics.ts,src/library/tool-library.ts,src/posts/backplot-verifier.ts,src/posts/dialects.ts,src/posts/gcode-core.ts,src/sim/tridexel-collision.ts,src/toolpaths/knife-cam-adapter.ts'
+            mutate: 'src/ir/cam-ir.ts,src/library/tool-library.ts,src/posts/backplot-verifier.ts,src/posts/dialects.ts,src/posts/gcode-core.ts'
+          - shard: cam-multiaxis-sim
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: true
+            mutate: 'src/kinematics/multiaxis-kinematics.ts,src/sim/tridexel-collision.ts,src/toolpaths/knife-cam-adapter.ts'
           - shard: cam-zmap
             pkg: cam
             workspace: '@sjcad/cam'
@@ -230,7 +265,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 19 Shards & Enforce Package Thresholds
+    name: Merge 26 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

@@ -85,3 +85,50 @@ Every physical part starts with a file crossing from SJ Cad to a laser cutter, c
 - **Bridgeport Series I DRO Table (`setup-sheet.ts`, `OR-04`):**
   $$x_{\text{mm}} = \operatorname{round}_4(x_w - d_x), \quad y_{\text{mm}} = \operatorname{round}_4(y_w - d_y), \quad x_{\text{in}} = \operatorname{round}_4(x_{\text{mm}}/25.4), \quad y_{\text{in}} = \operatorname{round}_4(y_{\text{mm}}/25.4)$$
   Buckets rows at `0.05 mm` for monotone backlash-free approach, auto-detects bolt circles (BCD/PCD $\ge 3$ holes within `1e-3 mm` / `0.15°`), locks `wcsCode = 'MANUAL-DRO-ZERO'`, and enforces **zero CNC G/M-code tokens** (`findForbiddenCncCodeTokens`).
+
+---
+
+## 6. Bidirectional Material Compensation & Mold Sizing (`EQ-INT-006`, `OR-16`)
+
+- **Provenance:** `exact-analytical` (reciprocal scaling math & Double-Compensation Guard; per-material presets in `/knowledge/material-compensation-v1.json` are `reference-default` / `nominal` until overridden by Test 2 `owner-calibrated` entries in `EQ-CAL-002`)
+- **Source:** `packages/interchange/src/3d/material-compensation.ts`, `packages/kernel/src/document/feature-schema.ts` (`MATERIAL_STAGE_DELTA_MIN = -0.3`, `MATERIAL_STAGE_DELTA_MAX = 0.2`, `MATERIAL_NET_SCALE_MIN = 0.5`, `MATERIAL_NET_SCALE_MAX = 2.0`, `computeReciprocalScaleAxis`, `computeCompoundCompensationChain`, `evaluateMaterialCompensation`, `resolveMaterialCompensationConfig`, `normalizeMoldCompensationParams`)
+- **Exact Reciprocal Per-Axis Formula (Never Naive $1 - \delta$):** Given signed linear fractional dimensional change $\delta_i \in [-0.30, +0.20]$ (negative = shrinkage, positive = expansion, zero = stable), the exact pre-process scale factor restoring nominal final dimensions is:
+  $$S_i = \frac{1}{1 + \delta_i}, \qquad S_{\text{net},i} = \prod_{k=1}^{m} \frac{1}{1 + \delta_{k,i}} \in [0.50, 2.00]$$
+  Naive linear approximation $1 - \delta$ introduces quadratic error $e = L\,\delta^2$ (`-1.8225 mm / 100 mm` on Porcelain `-13.5%` and `-0.0847 mm / 100 mm` on Ag925 `-2.91%`), and additive multi-stage chaining introduces `+0.043 mm / 100 mm` drift — both eliminated by exact reciprocal multiplication (`<= 1e-12` relative error across all `9` families / `60` presets: `42` shrink, `8` expand, `10` stable).
+- **Strict Bidirectional Sign Lock:**
+  - **Shrinking ($\delta_i < 0 \Rightarrow S_i > 1$):** Scale **UP** (e.g., Sterling Silver Ag925, Bronze, Porcelain, ABS/PLA).
+  - **Expanding ($\delta_i > 0 \Rightarrow S_i < 1$):** Scale **DOWN** (e.g., Bismuth `+1.10%` $\to S \approx 0.98911968\times$, Investment Plaster `+1.10%`).
+  - **Stable ($|\delta_i| < 0.001 \Rightarrow S_i = 1.0$):** Keep **1:1** (`shouldSuggest: false`).
+- **Double-Compensation Guard ($S^2$ Trap Prevention):** When an active Mode B `mold_compensation` feature (`SOLID -> Mold Comp`) already exists in the Feature Tree, `ActiveMoldCompensationMeta` propagates to Mode A export resolution (`resolveMaterialCompensationConfig`) and automatically locks Mode A scale to **`[1, 1, 1]`** (`doubleCompensationBlocked: true`) unless `allowDoubleCompensationOverride === true`, preventing silent $S^2$ scrap (e.g., `+1.54 mm` overshoot on a `50 mm` Ag925 watch case).
+- **Anisotropic B-Rep Honesty (`ANISOTROPIC_BREP_UNSUPPORTED`):** Because `occt-wasm@5.18.6-sjcad.1::transformWithHistory` (`gp_Trsf::SetValues`) coerces non-uniform scales to isotropic $\sqrt[3]{\det}$, Mode B `mold_compensation` and STEP explicitly reject anisotropic `[sx, sy, sz]` with structured `ANISOTROPIC_BREP_UNSUPPORTED` (never silently averaging `(sx + sy + sz) / 3`). Anisotropic polymers and composites apply exact per-axis `[sx, sy, sz]` natively through Mode A `STL`/`3MF`/`SVG`/`DXF`.
+
+---
+
+## 7. 8-Layer Leather CAM, Clicker Tonnage Bridge & Tajima `.DST` (`EQ-INT-007`, `OR-17`)
+
+- **Provenance:** `normative` (`OR-17`, Tajima `.DST` industrial embroidery binary specification & Herman Schwabe clicker press unit bridge)
+- **Source:** `packages/interchange/src/2d/{leather-cam-layers,clicker-die,tajima-dst-exporter}.ts` (`LEATHER_CAM_LAYER_MAP`, `evaluateLeatherCamSafety`, `tonnageFactorTonsPerInchToLbfPerMm`, `DST_HEADER_BYTES = 512`, `DST_UNITS_PER_MM = 10`, `DST_MAX_STEP_UNITS = 121`, `encodeTajimaDstRecord`, `exportTajimaDst`, `parseTajimaDst`)
+- **8 Standardized Multi-Ply Leather CAM Layers (`LEATHER_CAM_LAYER_MAP`):** `cut`, `overcut`, `stitch`, `skive`, `crease`, `core-placement`, `dry-hinge`, and `hardware-backer`, routed cleanly across `co2-laser`, `clicker-die`, `knife-plotter`, and `cnc-router`.
+- **Hard `DFM-L04` Zero-Byte CO₂ Refusal & Chrome-Tan HEPA Advisory:** `evaluateLeatherCamSafety` blocks CO₂ laser export with **strictly `0` emitted bytes** whenever any ply has `laserCutSafe === false` (PVC, Kydex, FKM, ePTFE, Neoprene, G10, Poron, spring steel), and attaches a mandatory **HEPA + activated-carbon fume extraction** advisory for `chrome-tan` leather.
+- **Clicker-Die Zero-Kerf & Exact Tonnage Unit Bridge:** Clicker die exports enforce `0.000 mm` kerf and bridge imperial press tonnage factors (`tons/in`) to SI shear force (`lbf/mm`) cleanly across `20T` and `40T` Herman Schwabe presses (`<= 1e-9 tons` parity):
+  $$f_{\text{lbf/mm}} = \frac{f_{\text{tons/in}} \times 2000}{25.4}$$
+- **Tajima `.DST` Balanced-Ternary Stitch Export:** Writes a canonical **`512`-byte** ASCII header (`0x1A` terminator + `0x20` space padding), `3`-byte balanced-ternary stitch records at **`10` units/mm (`0.1 mm`)** representing $d \in [-121, +121] = \sum_{k=0}^{4} t_k \cdot 3^k$ ($t_k \in \{-1, 0, +1\}$) with cumulative error diffusion guaranteeing **`<= 0.10 mm`** per-stitch and cumulative drift, terminated by `0x00 0x00 0xF3` EOF (`parseTajimaDst` round-trip verified).
+
+---
+
+## 8. Offline Virtual Machine Verifier, Certificates & Calibration Coupons (`EQ-INT-008`, `EQ-INT-009`, `OR-15`)
+
+### A. Independent Byte/Text Re-Parse Verifiers (`EQ-INT-008`)
+- **Provenance:** `exact-analytical` (`ADR 025` §3, `OR-15`)
+- **Source:** `packages/interchange/src/verify/{laser-2d-verifier,mesh-3dp-verifier,die-plotter-dro-dst-verifier}.ts` (`verifyLaser2DArtifact`, `MAX_VERIFY_TRIANGLES = 2_000_000`, `verifyMesh3dpArtifact`, `verifyClickerDieArtifact`, `verifyKnifePlotterArtifact`, `verifyManualDroArtifact`, `verifyTajimaDstArtifact`)
+- **Zero Hardcoded `0.000 mm` Fabrication:** Every check independently re-parses the emitted physical bytes/text and compares measured geometry against nominal design dimensions (validated by `20/20` adversarial tamper traps):
+  - **Laser (`VM-LASER-01..06`):** `SCALE_TOL_MM = 1e-3`, `GAP_TOL_MM = 1e-4`, `COINCIDENT_SEG_TOL_MM = 1e-3`, kerf sign check, bed envelope, and `DFM-L04` PVC/Kydex `FAIL` + chrome-tan HEPA `WARN`.
+  - **3D Printing / DLP (`VM-3DP-01..05`):** Independent binary/ASCII STL & `readStoredZip()` 3MF XML re-parser (`<= 2,000,000` triangles), watertight manifold + positive signed volume, build volume + **`>= 10.0 mm`** radial investment flask clearance (`2.5×4`, `3×5`, `4×6 in`), `minWallMm`/`maxOverhangDeg`, and DLP XY pixel quantization (**Elegoo Saturn 4 Ultra exact `0.019 mm` / `19 µm`**, chord `<= xyPixelMm / 4`).
+  - **Clicker Die / Knife Plotter / Bridgeport DRO / Tajima `.DST` (`VM-DIE-01`, `VM-PLT-01`, `VM-DRO-01`, `VM-DST-01`):** `DIE_DIM_TOL_MM = 1e-3`, `DIE_MIN_BEND_RADIUS_MM = 1.5`, `0.000 mm` kerf + `20T`/`40T` tonnage; `PLOTTER_TIP_TOL_MM = 0.03`, `PLOTTER_SWIVEL_TOL_MM = 0.015`; `DRO_HOLE_TOL_MM = 1e-4`, Bridgeport `762×305×406 mm`, `0` G/M tokens; `DST_DRIFT_TOL_MM = 0.10`.
+
+### B. FIPS-180-4 SHA-256 Certificates, 1:1 Overlays, Honest Provenance & 4 Coupons (`EQ-INT-009`)
+- **Provenance:** `normative` (FIPS-180-4 SHA-256, `K-08`, `OR-15`)
+- **Source:** `packages/interchange/src/verify/{certificate,coupon-generator,virtual-machine-catalog}.ts` (`sha256Hex`, `buildOfflineVerificationCertificate`, `buildPrintableReferenceOverlaySvg`, `ALL_CALIBRATION_COUPON_IDS`, `generateCalibrationCoupon`, `listVirtualMachinePresets`)
+- **Pure-TS FIPS-180-4 SHA-256 (`sha256Hex`):** Computes exact cryptographic digests (`SHA-256('') = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`) identically in Node and Web Workers (`0` `node:crypto` imports, `0` timestamps) for deterministic JSON/Markdown/HTML verification certificates (`buildOfflineVerificationCertificate`) and 1:1 printable reference overlay SVGs with `50.00 mm` and `100.00 mm` calibration ruler bars (`buildPrintableReferenceOverlaySvg`).
+- **Honest `virtual-reference-default` Provenance:** `listVirtualMachinePresets()` exposes `15` presets across `11` machine classes (`elegoo-saturn-4-ultra` `xyResolutionMm === 0.019`). In `@sjcad/app`, `filterOwnerCalibratedOverlay` strips uncalibrated domains from `ShopCalibrationProfileV1` so virtual presets never masquerade as `owner-calibrated` — preserving honest `virtual-reference-default` provenance until real shop tests pass.
+- **4 Physical Calibration Coupons (`ALL_CALIBRATION_COUPON_IDS`):** `laser-kerf-test-1` (Test 1), `mold-cast-bar-test-2` (Test 2), `printer-xyz-cube-3dp` (3DP XYZ/DLP), and `cnc-pocket-boss-test-6` (Test 6).

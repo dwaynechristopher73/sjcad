@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.0.0",
+  "platformVersion": "1.2.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -1272,6 +1272,411 @@
         "Test 4",
         "Test 5",
         "Test 6"
+      ]
+    },
+    {
+      "id": "EQ-CORE-006",
+      "title": "Parametric Configuration Tables, Override Resolution & RFC 4180 CSV Family Serialization",
+      "chapter": "docs/manual/01-platform-architecture-and-precision.md",
+      "domain": "core",
+      "provenance": "exact-analytical",
+      "formula": "p_eff(k) = row.parameterOverrides[k] ?? p_base(k); LF-only RFC 4180 CSV round-trip; Belt family = 18 US (26-60 in) + 13 EU (70-130 cm) = 31 rows",
+      "units": "mm, in, cm",
+      "toleranceOrBound": "K-08 byte-deterministic LF-only CSV; CONFIGURATION_ID_PATTERN /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/",
+      "sourceFiles": [
+        "packages/kernel/src/parameters/configurations.ts"
+      ],
+      "exportedSymbols": [
+        "DocumentConfigurationTable",
+        "resolveConfigurationParameters",
+        "exportConfigurationsToCsv",
+        "parseConfigurationsFromCsv",
+        "generateBeltSizeFamilyConfigurations"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/configurations.test.ts",
+        "packages/interchange/tests/batch/configuration-batch-export.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "F-09",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-CORE-007",
+      "title": "Universal Hover-Help Resolution Precedence & Input Modality Guard (OR-14)",
+      "chapter": "docs/manual/02-workbench-and-3d-modeling.md",
+      "domain": "core",
+      "provenance": "exact-analytical",
+      "formula": "lookup = data-help-id -> exact data-testid -> longest prefix in catalog.prefixes -> nearest ancestor; pointer dwell = 220 ms cold / 40 ms warm; keyboard = :focus-visible only",
+      "units": "ms, count",
+      "toleranceOrBound": "607 exact entries + 29 prefixes = 636 catalog keys (+0 B P-18 JS); 100% static + live-DOM coverage; native title stashed to data-native-title",
+      "sourceFiles": [
+        "packages/app/src/ui/hover-help.ts"
+      ],
+      "exportedSymbols": [
+        "HOVER_HELP_STORAGE_KEY",
+        "HOVER_HELP_CATALOG_URL",
+        "resolveHelpEntry",
+        "stashNativeTitle",
+        "createHoverHelpController"
+      ],
+      "verificationTests": [
+        "packages/app/tests/hover-help-coverage.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-007",
+      "title": "Dissimilar-Modulus Multi-Layer Neutral Axis & Curved Lamination Kinematics (OR-17)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "k_eff = sum(E_i*t_i*y_i) / (T * sum(E_i*t_i)); Delta_L_face = +theta*(1 - k_eff)*T; Delta_L_liner = -theta*k_eff*T; eps_in = -k_eff*T / (R_in + k_eff*T)",
+      "units": "mm, MPa, rad, dimensionless",
+      "toleranceOrBound": "CURVED_LAMINATION_BUCKLE_STRAIN_THRESHOLD = 0.018 (1.8% inner compressive strain triggers ripple/buckle warning)",
+      "sourceFiles": [
+        "packages/leather/src/patterns/multi-layer-physics.ts"
+      ],
+      "exportedSymbols": [
+        "CURVED_LAMINATION_BUCKLE_STRAIN_THRESHOLD",
+        "LeatherLayerStackV2",
+        "computeDissimilarNeutralAxis",
+        "computeCurvedLaminationKinematics"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/patterns/multi-layer-physics.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-02"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-008",
+      "title": "Raised Bombe Crown Drape Expansion, Drop-In Liner Negative Ease & Remborde Corner Notch (OR-17)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "Trapezoid: Delta_W = 2*(sqrt(b^2+h^2)-b); Circular: R_d=(c^2+4h^2)/(8h), Delta_W=2*R_d*asin(c/(2*R_d))-c; Parabolic: u=4h/c, Delta_W=(c/2)*(sqrt(1+u^2)+asinh(u)/u)-c",
+      "units": "mm",
+      "toleranceOrBound": "Exact closed-form arc lengths <= 1e-12 mm; drop-in liner negative ease scales with shell wall thickness",
+      "sourceFiles": [
+        "packages/leather/src/patterns/multi-layer-physics.ts"
+      ],
+      "exportedSymbols": [
+        "computeBombeDrapeExpansion",
+        "generateBombeLongitudinalProfile",
+        "computeDropInLinerNegativeEase",
+        "computeRembordeCornerNotch"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/patterns/multi-layer-physics.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-02"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-009",
+      "title": "Global Belt Sizing Datums (D1-D4), Thick-Stack Compensation & Contoured Frustum Arc (OR-17)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "D3 = F + D1 + T_tip (F=50.8 US / 50 EU, T_tip=139.7 US / 150 EU); Delta_C = 2*pi*k_eff*T; R_unroll = r_waist / sin(alpha); phi = L / R_unroll",
+      "units": "mm, in, cm, deg, rad",
+      "toleranceOrBound": "Exact D1-D4 datum parity <= 1e-12 mm; US 26-60 in / EU 70-130 cm; Trotec 1016 mm auto-tiling threshold",
+      "sourceFiles": [
+        "packages/leather/src/patterns/belt-sizing-engine.ts"
+      ],
+      "exportedSymbols": [
+        "DEFAULT_US_BUCKLE_FOLD_MM",
+        "DEFAULT_EU_BUCKLE_FOLD_MM",
+        "convertBeltDatum",
+        "computeContouredBeltArc",
+        "computeBeltBlankLayout",
+        "convertGlobalBeltSize"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/patterns/belt-sizing-engine.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-02"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-010",
+      "title": "Mating-Seam Integer Hole Parity, Turk's Head Coprimality & Spiral Lace Disc Radius (OR-17)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "N_A === N_B = max(1, round((L_A + L_B) / (2 * p_target))); single-strand Turk's Head <=> gcd(L, B) = 1; R_disc = sqrt(r_0^2 + L_lace * w / pi)",
+      "units": "mm, count",
+      "toleranceOrBound": "Exact 1:1 hole parity across asymmetric curved/straight seams; exact spiral lace blank conservation <= 1e-12 mm",
+      "sourceFiles": [
+        "packages/leather/src/stitching/mating-parity.ts",
+        "packages/leather/src/stitching/generators.ts",
+        "packages/leather/src/stitching/stitch-lace-dfm.ts"
+      ],
+      "exportedSymbols": [
+        "solveMatingSeamParity",
+        "generateTurksHeadGeometry",
+        "computeSpiralLaceDiscRadius",
+        "computeStitchLaceBom"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/stitching/stitch-lace-dfm.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-01"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-011",
+      "title": "Leather & Stitch/Lace DFM Safety Rules (DFM-L01..L12, DFM-ST-01..07 & DFM-L04 CO2 Toxic Ban)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "normative",
+      "formula": "DFM-L01 core-to-stitch centerline >= 2.0 mm (steel core; 1.5 mm standard) vs DFM-ST-04 2D hole-edge to steel core >= 3.0 mm; DFM-L04 hard zero-byte CO2 ban if laserCutSafe===false (PVC/Kydex/FKM/ePTFE/G10/Poron) + chrome-tan HEPA; Cobra Class 4 <= 22.2 mm",
+      "units": "mm, tons",
+      "toleranceOrBound": "12 stack rules (DFM-L01..L12) + 7 stitch/lace rules (DFM-ST-01..07); COBRA_CLASS_4_MAX_STACK_MM = 22.2 mm (7/8 in)",
+      "sourceFiles": [
+        "packages/leather/src/dfm/leather-dfm.ts",
+        "packages/leather/src/stitching/stitch-lace-dfm.ts",
+        "packages/leather/src/materials/material-physics.ts"
+      ],
+      "exportedSymbols": [
+        "ALL_LEATHER_DFM_RULES",
+        "COBRA_CLASS_4_MAX_STACK_MM",
+        "validateLeatherStackDFM",
+        "validateStitchAndLaceFeature",
+        "isMaterialLaserSafe"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/dfm/leather-dfm.test.ts",
+        "packages/leather/tests/stitching/stitch-lace-dfm.test.ts",
+        "packages/leather/tests/materials/material-physics.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-01",
+        "L-02"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-INT-006",
+      "title": "Bidirectional Reciprocal Material Compensation, Multi-Stage Chains & Double-Compensation Guard (OR-16)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "exact-analytical",
+      "formula": "S_i = 1 / (1 + delta_i) (delta_i in [-0.30, +0.20]); S_net,i = prod(1/(1+delta_{k,i})) in [0.50, 2.00]; shrink delta<0 => S>1; expand delta>0 => S<1; active Mode B locks Mode A to [1,1,1]",
+      "units": "dimensionless, %",
+      "toleranceOrBound": "Relative accuracy <= 1e-12 vs closed form across 9 families / 60 presets; anisotropic B-Rep throws ANISOTROPIC_BREP_UNSUPPORTED; S^2 double-compensation blocked",
+      "sourceFiles": [
+        "packages/interchange/src/3d/material-compensation.ts",
+        "packages/kernel/src/document/feature-schema.ts"
+      ],
+      "exportedSymbols": [
+        "MATERIAL_STAGE_DELTA_MIN",
+        "MATERIAL_STAGE_DELTA_MAX",
+        "MATERIAL_NET_SCALE_MIN",
+        "MATERIAL_NET_SCALE_MAX",
+        "computeReciprocalScaleAxis",
+        "computeCompoundCompensationChain",
+        "evaluateMaterialCompensation",
+        "resolveMaterialCompensationConfig",
+        "normalizeMoldCompensationParams"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/material-compensation.test.ts",
+        "packages/kernel/tests/mold-compensation.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-09",
+        "X-10"
+      ],
+      "calibrationTests": [
+        "Test 2"
+      ]
+    },
+    {
+      "id": "EQ-INT-007",
+      "title": "8-Layer Leather CAM Safety Interlock, Clicker Tonnage Bridge & Tajima .DST Balanced-Ternary Encoding (OR-17)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "normative",
+      "formula": "f_lbf_per_mm = (f_tons_per_in * 2000) / 25.4; DST: 512 B header + 3-byte records at 10 units/mm (0.1 mm), d in [-121,+121] = sum(t_k * 3^k), EOF 0x00 0x00 0xF3",
+      "units": "mm, lbf/mm, tons/in, bytes",
+      "toleranceOrBound": "Zero-byte CO2 refusal on PVC/Kydex (DFM-L04); clicker 0.000 mm kerf & <= 1e-9 tons unit parity; .DST error-diffused drift <= 0.10 mm",
+      "sourceFiles": [
+        "packages/interchange/src/2d/leather-cam-layers.ts",
+        "packages/interchange/src/2d/clicker-die.ts",
+        "packages/interchange/src/2d/tajima-dst-exporter.ts"
+      ],
+      "exportedSymbols": [
+        "LEATHER_CAM_LAYER_MAP",
+        "evaluateLeatherCamSafety",
+        "tonnageFactorTonsPerInchToLbfPerMm",
+        "DST_HEADER_BYTES",
+        "DST_UNITS_PER_MM",
+        "DST_MAX_STEP_UNITS",
+        "encodeTajimaDstRecord",
+        "exportTajimaDst",
+        "parseTajimaDst"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/leather-cam-layers.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-06",
+        "X-07"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-INT-008",
+      "title": "Offline Virtual Machine Verifiers: Laser, 3DP/DLP, Clicker Die, Knife Plotter, Bridgeport DRO & Tajima .DST (OR-15)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "exact-analytical",
+      "formula": "Independent byte re-parse: VM-LASER (1e-3 scale, 1e-4 gap, DFM-L04), VM-3DP (<=2M tris, manifold, >=10 mm flask, 0.019 mm DLP), VM-DIE (1e-3, 0 kerf), VM-PLT (0.03/0.015), VM-DRO (1e-4, 0 G/M), VM-DST (<=0.10 mm)",
+      "units": "mm, mm^3, deg",
+      "toleranceOrBound": "MAX_VERIFY_TRIANGLES = 2_000_000; Saturn 4 Ultra XY = 0.019 mm; zero hardcoded 0.000 mm fabrication; 20/20 adversarial tamper traps",
+      "sourceFiles": [
+        "packages/interchange/src/verify/laser-2d-verifier.ts",
+        "packages/interchange/src/verify/mesh-3dp-verifier.ts",
+        "packages/interchange/src/verify/die-plotter-dro-dst-verifier.ts"
+      ],
+      "exportedSymbols": [
+        "verifyLaser2DArtifact",
+        "MAX_VERIFY_TRIANGLES",
+        "verifyMesh3dpArtifact",
+        "verifyClickerDieArtifact",
+        "verifyKnifePlotterArtifact",
+        "verifyManualDroArtifact",
+        "verifyTajimaDstArtifact"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/verify/verify-2d-die-dro.test.ts",
+        "packages/interchange/tests/verify/verify-3dp-and-coupons.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-06",
+        "X-07",
+        "X-08",
+        "X-09",
+        "X-10"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-INT-009",
+      "title": "FIPS-180-4 SHA-256 Verification Certificates, 1:1 Reference Overlays, Virtual Machine Catalog & Calibration Coupons (OR-15)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "normative",
+      "formula": "SHA-256(artifactBytes) (NIST FIPS-180-4, zero timestamps); 1:1 overlay SVG (50.00/100.00 mm bars); 15 machine presets across 11 classes; 4 physical calibration coupons",
+      "units": "mm, hex",
+      "toleranceOrBound": "SHA-256('') = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855; K-08 byte-identical JSON/MD/HTML; honest virtual-reference-default provenance",
+      "sourceFiles": [
+        "packages/interchange/src/verify/certificate.ts",
+        "packages/interchange/src/verify/coupon-generator.ts",
+        "packages/interchange/src/verify/virtual-machine-catalog.ts"
+      ],
+      "exportedSymbols": [
+        "sha256Hex",
+        "buildOfflineVerificationCertificate",
+        "buildPrintableReferenceOverlaySvg",
+        "ALL_CALIBRATION_COUPON_IDS",
+        "generateCalibrationCoupon",
+        "listVirtualMachinePresets"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/verify/verify-certificate-and-catalog.test.ts",
+        "packages/interchange/tests/verify/verify-3dp-and-coupons.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 1",
+        "Test 2",
+        "Test 6"
+      ]
+    },
+    {
+      "id": "EQ-CAM-007",
+      "title": "Offline Multi-Axis CNC Virtual Machine Verifier & Mandatory Stage B Air-Cut Interlock (OR-15, VM-CNC-01..06)",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "exact-analytical",
+      "formula": "7 CNC dialects (incl. native G02/G03 & Heidenhain CC/C/CP): tip <= 1e-4 mm (horology) / 1e-3 mm (machining), axis <= 0.01 deg, gougeVol === 0, holderCollisions === 0, rapidCrashes === 0",
+      "units": "mm, mm^3, deg",
+      "toleranceOrBound": "Mandatory Stage B +50.00 mm Z-shift air-cut banner whenever sourceTag !== 'owner-calibrated' or airCutVerified !== true; CAx-IF rel <= 1e-4 / centroid <= 1e-3 mm",
+      "sourceFiles": [
+        "packages/cam/src/verify/cnc-offline-verifier.ts"
+      ],
+      "exportedSymbols": [
+        "parseEmittedCncStream",
+        "verifyCncOfflineArtifact"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/verify/cnc-offline-verifier.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-05",
+        "C-07",
+        "C-08"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
+    },
+    {
+      "id": "EQ-CAL-002",
+      "title": "Shop Calibration Bidirectional Material Compensation Overrides & Legacy Alloy Bridge (OR-16)",
+      "chapter": "docs/manual/08-calibration-accuracy-audit-and-diagnostics.md",
+      "domain": "calibration",
+      "provenance": "empirical-calibrated",
+      "formula": "S_override = [sx, sy, sz] in [0.50, 2.00]^3 (from materials.compensationOverrides or legacy casting.alloyScaleFactors); S_total = L_cad / L_measured",
+      "units": "dimensionless, mm",
+      "toleranceOrBound": "Rejects non-finite or out-of-range (<0.50 or >2.00) scalar/anisotropic overrides; deterministic JSON export/import",
+      "sourceFiles": [
+        "packages/app/src/persistence/shop-calibration-store.ts"
+      ],
+      "exportedSymbols": [
+        "resolveMaterialCalibrationOverride",
+        "validateShopCalibrationProfile",
+        "serializeShopCalibrationProfile",
+        "parseShopCalibrationProfileJson"
+      ],
+      "verificationTests": [
+        "packages/app/tests/w13-material-calibration.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-09",
+        "X-10"
+      ],
+      "calibrationTests": [
+        "Test 2"
       ]
     }
   ]

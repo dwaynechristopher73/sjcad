@@ -17,7 +17,13 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/kernel',
     dir: 'packages/kernel',
     phase: 'phase-1',
-    shards: Object.freeze(['kernel-solver-topo', 'kernel-document', 'kernel-document-schema']),
+    shards: Object.freeze([
+      'kernel-solver-core',
+      'kernel-constraints-topo',
+      'kernel-document',
+      'kernel-feature-schema',
+      'kernel-persistence-params',
+    ]),
   }),
   Object.freeze({
     id: 'interchange',
@@ -25,7 +31,8 @@ export const MUTATION_PACKAGES = Object.freeze([
     dir: 'packages/interchange',
     phase: 'phase-2a',
     shards: Object.freeze([
-      'interchange-2d',
+      'interchange-2d-core',
+      'interchange-2d-cam',
       'interchange-3d',
       'interchange-verify-2d',
       'interchange-verify-3d-comp',
@@ -37,9 +44,11 @@ export const MUTATION_PACKAGES = Object.freeze([
     dir: 'packages/leather',
     phase: 'phase-2a',
     shards: Object.freeze([
-      'leather-patterns',
+      'leather-patterns-core',
+      'leather-patterns-templates',
       'leather-unroll-nest',
-      'leather-unroll',
+      'leather-unroll-analytic',
+      'leather-unroll-squish',
       'leather-knowledge-core',
       'leather-stitching-catalog',
       'leather-stitching-engines',
@@ -57,14 +66,20 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/assembly',
     dir: 'packages/assembly',
     phase: 'phase-2a',
-    shards: Object.freeze(['assembly-pure']),
+    shards: Object.freeze(['assembly-schema-se3', 'assembly-mate-solver']),
   }),
   Object.freeze({
     id: 'cam',
     packageName: '@sjcad/cam',
     dir: 'packages/cam',
     phase: 'phase-2a',
-    shards: Object.freeze(['cam-pure', 'cam-zmap', 'cam-milling-25d', 'cam-verify']),
+    shards: Object.freeze([
+      'cam-posts-ir',
+      'cam-multiaxis-sim',
+      'cam-zmap',
+      'cam-milling-25d',
+      'cam-verify',
+    ]),
   }),
 ]);
 

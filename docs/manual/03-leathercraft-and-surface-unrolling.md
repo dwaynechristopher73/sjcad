@@ -111,3 +111,53 @@ $$\tilde{K}_{\max} = \max(|K|) \cdot A_{\text{surface}} < \mathbf{10^{-3}} \impl
 - **Efficiency & Mandatory Post-Verification:**
   $$U_{\text{mat}} = \min\!\left(1,\; \frac{\sum A_{\text{placed}}}{\max(1, N_{\text{sheets}})\cdot A_{\text{usable}}}\right), \qquad U_{\text{bbox}} = \min\!\left(1,\; \frac{A_{\text{placed},0}}{W_{\text{bbox},0} H_{\text{bbox},0}}\right)$$
   Every final layout runs exact Clipper2 overlap and containment verification asserting pairwise overlap area $\le 10^{-5}\text{ mm}^2$ and out-of-bounds area $\le 10^{-5}\text{ mm}^2$.
+
+---
+
+## 4. Multi-Layer Leather Composite Physics, Global Belt Sizing, Stitching Parity & Leather DFM (`EQ-LEATH-007`..`EQ-LEATH-011`, `OR-17`)
+
+### A. Dissimilar-Modulus Neutral Axis & Curved Lamination Kinematics (`EQ-LEATH-007`)
+- **Provenance:** `exact-analytical` (`ADR 022` §3, `OR-17`, `L-02`)
+- **Source:** `packages/leather/src/patterns/multi-layer-physics.ts` (`CURVED_LAMINATION_BUCKLE_STRAIN_THRESHOLD = 0.018`, `LeatherLayerStackV2`, `computeDissimilarNeutralAxis`, `computeCurvedLaminationKinematics`)
+- **Transformed-Section Neutral Axis ($k_{\text{eff}}$):** In a multi-ply `LeatherLayerStackV2` (`face`, `interlining`, `core`, `hardware-backer`, `liner`) with ply thicknesses $t_i$, elastic moduli $E_i$ (MPa), and midplane heights $y_i$ measured from the inner-bend liner surface ($y = 0$), total thickness $T = \sum_{i=1}^n t_i$:
+  $$y_{\text{NA}} = \frac{\sum_{i=1}^{n} E_i t_i y_i}{\sum_{i=1}^{n} E_i t_i}, \qquad k_{\text{eff}} = \frac{y_{\text{NA}}}{T} \in (0, 1)$$
+  A stiff outer face or steel/Texon core pulls $k_{\text{eff}}$ away from geometric midpoint `0.50`, shifting neutral-axis length and indicating bimetallic hygroscopic curl risk.
+- **Curved Lamination ("Gluing on a Curve") & `1.8%` Buckle Threshold:** Bending a laminated strap by angle $\theta$ (rad) around inner mandrel radius $R_{\text{in}}$ requires pre-bend outer-face and inner-liner length differentials:
+  $$\Delta L_{\text{face}} = +\theta\,(1 - k_{\text{eff}})\,T, \qquad \Delta L_{\text{liner}} = -\theta\,k_{\text{eff}}\,T$$
+  When laminated flat instead of over a curved mandrel, the inner surface undergoes compressive strain:
+  $$\varepsilon_{\text{in}} = -\frac{k_{\text{eff}}\,T}{R_{\text{in}} + k_{\text{eff}}\,T}$$
+  Whenever $|\varepsilon_{\text{in}}| > \mathbf{0.018}$ (`1.8%`, `CURVED_LAMINATION_BUCKLE_STRAIN_THRESHOLD`), SJ Cad flags transverse liner rippling/buckling risk and recommends curved-mandrel lamination or an unglued `dry-hinge` slip zone.
+
+### B. Raised *Bombé* Crown Drape, Drop-In Bag Liners & *Rembordé* Corner Notches (`EQ-LEATH-008`)
+- **Provenance:** `exact-analytical` (`OR-17`, `L-02`)
+- **Source:** `packages/leather/src/patterns/multi-layer-physics.ts` (`computeBombeDrapeExpansion`, `generateBombeLongitudinalProfile`, `computeDropInLinerNegativeEase`, `computeRembordeCornerNotch`)
+- **Exact Raised *Bombé* Transverse Width Expansion $\Delta W$** (core chord $c$, crown height $h$, shoulder run $b$):
+  - **Trapezoidal filler:** $\Delta W = 2\left(\sqrt{b^2 + h^2} - b\right)$
+  - **Circular-arc dome:** $R_d = \dfrac{c^2 + 4h^2}{8h}$, $\theta_d = 2\arcsin\!\left(\dfrac{c}{2 R_d}\right)$, $\Delta W = R_d\,\theta_d - c$
+  - **Parabolic dome $y(x) = h(1 - (2x/c)^2)$:** Exact closed-form hyperbolic-sine arc integral:
+    $$u = \frac{4h}{c}, \qquad L = \frac{c}{2}\left[\sqrt{1 + u^2} + \frac{\operatorname{asinh}(u)}{u}\right], \qquad \Delta W = L - c$$
+- **Bag Liners & Turned-Edge Notches:** `computeDropInLinerNegativeEase` deducts exact shell-thickness clearance so floating drop-in liners nest smoothly without bunching; `computeRembordeCornerNotch` calculates skived pie-wedge corner relief cuts for clean turned edges.
+
+### C. Global Belt Sizing Datums (`D1`–`D4`) & Contoured Frustum Arc (`EQ-LEATH-009`)
+- **Provenance:** `exact-analytical` (`OR-09`, `OR-10`, `OR-17`, `L-02`)
+- **Source:** `packages/leather/src/patterns/belt-sizing-engine.ts` (`DEFAULT_US_BUCKLE_FOLD_MM = 50.8`, `DEFAULT_EU_BUCKLE_FOLD_MM = 50.0`, `convertBeltDatum`, `computeContouredBeltArc`, `computeBeltBlankLayout`, `convertGlobalBeltSize`)
+- **Canonical Four-Datum Belt Conversion (`D1`–`D4`):** Converts losslessly (`<= 1e-12 mm`) across `D1_buckle_fold_to_center` (canonical anchor, US `26–60 in` / EU `70–130 cm`), `D2_buckle_tip_to_center`, `D3_end_to_end_overall` ($D_3 = F + D_1 + T_{\text{tip}}$ with $F = 50.8\text{ mm}$ US / $50.0\text{ mm}$ EU and $T_{\text{tip}} = 139.7\text{ mm}$ US / $150.0\text{ mm}$ EU), and `D4_pant_waist_over_clothing`, incorporating thick-stack neutral-axis circumference growth $+2\pi k_{\text{eff}}(T - T_{\text{ref}})$ (`DEFAULT_BASELINE_DRESS_THICKNESS_MM = 3.2 mm`) and optional IWB holster girth (`+50.8 mm`).
+- **Contoured Curved Belt Frustum Arc:** For waist radius $r_{\text{waist}} = S / (2\pi)$ and torso half-cone taper angle $\alpha$, exact developable frustum unroll radius is $R_{\text{unroll}} = r_{\text{waist}} / \sin\alpha$, inner/outer edges $R_{\text{unroll}} \mp W/2$, angular sweep $\phi = L / R_{\text{unroll}}$, and camber rise $R_{\text{unroll}}(1 - \cos(\phi/2))$. Blanks exceeding `1016.0 mm` (`DEFAULT_BELT_LASER_BED_LENGTH_MM`) automatically flag Trotec Speedy 400 pass-through tiling.
+
+### D. Mating-Seam Integer Parity, Turk's Head & Spiral Lace Disc (`EQ-LEATH-010`)
+- **Provenance:** `exact-analytical` (`OR-17`, `L-01`)
+- **Source:** `packages/leather/src/stitching/{mating-parity,generators,stitch-lace-dfm}.ts` (`solveMatingSeamParity`, `generateTurksHeadGeometry`, `computeSpiralLaceDiscRadius`, `computeStitchLaceBom`)
+- **Mating-Seam Integer Hole Parity ($N_A \equiv N_B$):** When two joined leather panels have unequal edge arc lengths $L_A \neq L_B$ (e.g., curved gusset mated to a flat body), `solveMatingSeamParity` locks identical integer interval/hole counts from the mean seam length:
+  $$N_A \equiv N_B = \max\!\left(1,\; \operatorname{round}\!\left(\frac{L_A + L_B}{2\,p_{\text{target}}}\right)\right), \qquad p_A = \frac{L_A}{N}, \qquad p_B = \frac{L_B}{N}$$
+  guaranteeing 1:1 saddle-stitch / lacing alignment from start hole to final hole (warning when ease mismatch $|L_A - L_B|/\max(L_A, L_B) > 1.5\%$).
+- **Turk's Head Knot Coprimality:** A single-strand Turk's Head braid of $L$ leads and $B$ bights is weaveable if and only if $\gcd(L, B) = 1$.
+- **Spiral Lace-Disc Blank Conservation:** Cutting continuous lace of length $L_{\text{lace}}$ and width $w$ from a circular hide disc with inner core radius $r_0$ (default `20 mm`, blade-slit rotary cutter) requires exact outer radius:
+  $$R_{\text{disc}} = \sqrt{r_0^2 + \frac{L_{\text{lace}}\,w}{\pi}}$$
+
+### E. Leather & Stitch/Lace DFM Safety Rules (`EQ-LEATH-011`)
+- **Provenance:** `normative` (`OR-17`, shop safety & Cobra Class 4 / Herman Schwabe press hardware limits)
+- **Source:** `packages/leather/src/dfm/leather-dfm.ts`, `packages/leather/src/stitching/stitch-lace-dfm.ts`, `packages/leather/src/materials/material-physics.ts` (`ALL_LEATHER_DFM_RULES`, `COBRA_CLASS_4_MAX_STACK_MM = 22.2`, `validateLeatherStackDFM`, `validateStitchAndLaceFeature`, `isMaterialLaserSafe`)
+- **Stack DFM (`DFM-L01`..`DFM-L12`, `12` rules):**
+  - **`DFM-L01` vs `DFM-ST-04` Distinction:** `DFM-L01` enforces the nominal core-to-stitch centerline clearance (`>= 2.0 mm` for rigid spring-steel cores, `1.5 mm` standard) on laminated stacks, whereas `DFM-ST-04` enforces the stricter **`>= 3.0 mm`** 2D hole-edge envelope clearance to internal steel-core polygons (and `>= 2.0 mm` to hardware holes) across the `7` stitch/lace rules (`DFM-ST-01`..`DFM-ST-07`).
+  - **`DFM-L04` Toxic Fume Hard Interlock (Zero-Byte CO₂ Ban):** Any ply with `laserCutSafe === false` — including **PVC, Kydex, FKM/Viton, Gore-Tex ePTFE, Neoprene, G10/FR4 epoxy, Poron XRD urethane, and spring steel** — triggers a hard `FAIL` and **zero-byte CO₂ laser refusal** (`EQ-INT-007`) to prevent lethal chlorine/HCl/HF/cyanide fume generation. **Chrome-tanned hides** emit a mandatory **HEPA + activated-carbon fume extraction** advisory.
+  - **Machine Envelope Locks:** Cobra Class 4 maximum sewing stack height **`22.2 mm` (`7/8 in`)**; Herman Schwabe **`20T` and `40T`** clicker press tonnage verification via exact `2000 / 25.4` bridge (`EQ-INT-007`).

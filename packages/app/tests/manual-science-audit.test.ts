@@ -18,16 +18,26 @@ import {
 import {
   DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
   DEFAULT_CNC_ENVELOPE_MM,
+  DEFAULT_WCS_G54,
   POST_DIALECT_ORDER,
   STARTER_SHOP_TOOL_LIBRARY,
+  assembleCamProgram,
   computeAnalyticEngagementDeg,
   computeMaterialFeedsAndSpeeds,
+  computeToolpathMetrics,
   createHybridSurfaceModelFromMesh,
   cutterTipOffsetZ,
+  findStarterShopTool,
   format4dp,
   generate3DScallopToolpath,
+  postProcessCamProgram,
   solveForwardKinematics,
   solveInverseKinematics,
+  verifyCncOfflineArtifact,
+  type CamOperationResult,
+  type CamSetupSpec,
+  type PostProcessOptions,
+  type ToolpathMove,
 } from '@sjcad/cam';
 import {
   DEFAULT_FRICTION_JEWEL_INTERFERENCE_MM,
@@ -48,50 +58,116 @@ import {
   involute,
 } from '@sjcad/horology';
 import {
+  ALL_CALIBRATION_COUPON_IDS,
   CASTING_SHRINK_PRESETS,
   DEFAULT_CLICKER_PRESSES,
   DEFAULT_HPGL_UNITS_PER_MM,
   DEFAULT_LASER_BED_MM,
+  DST_HEADER_BYTES,
+  DST_MAX_STEP_UNITS,
+  DST_UNITS_PER_MM,
+  LEATHER_CAM_LAYER_MAP,
+  MAX_VERIFY_TRIANGLES,
   buildBridgeportDroTable,
+  buildOfflineVerificationCertificate,
+  buildPrintableReferenceOverlaySvg,
+  computeCompoundCompensationChain,
   computeDragKnifeArcCompensation,
   computeKerfFromCoupon,
+  computeReciprocalScaleAxis,
+  evaluateLeatherCamSafety,
+  evaluateMaterialCompensation,
+  exportClickerDie,
+  exportLeatherCamDocument,
+  exportStl,
+  exportTajimaDst,
+  exportToSvg,
   findForbiddenCncCodeTokens,
+  generateCalibrationCoupon,
+  getVirtualMachinePreset,
+  listMaterialCompensationPresets,
+  listVirtualMachinePresets,
+  mergeCalibrationIntoPreset,
+  parseTajimaDst,
+  resolveMaterialCompensationConfig,
+  sha256Hex,
+  tonnageFactorTonsPerInchToLbfPerMm,
+  verifyClickerDieArtifact,
+  verifyLaser2DArtifact,
+  verifyMesh3dpArtifact,
+  verifyTajimaDstArtifact,
+  type Export2DDocument,
 } from '@sjcad/interchange';
 import {
   ISO_METRIC_THREADS,
   PRECISION_PROFILES,
+  TopologyOperationError,
   VDA_4955_DEFAULT_THRESHOLD_MM,
   computeBendParameters,
   computeTwoFlangeFlatLength,
   createDoglegSketchSolver,
+  createOcctWasmKernel,
   evaluateNurbsCurve,
   evaluateNurbsSurface,
   evaluateParameterTable,
+  exportConfigurationsToCsv,
   fromCanonicalMm,
+  generateBeltSizeFamilyConfigurations,
   getMetricSpec,
   getPdqThresholdMm,
   getPdqToleranceLimitMm,
+  normalizeMoldCompensationParams,
+  parseConfigurationsFromCsv,
+  resolveConfigurationParameters,
   toCanonicalMm,
+  type ShapeId,
 } from '@sjcad/kernel';
 import {
+  ALL_LEATHER_DFM_RULES,
+  COBRA_CLASS_4_MAX_STACK_MM,
   COBRA_CLASS_4_SPI_MAX,
   COBRA_CLASS_4_SPI_MIN,
+  CURVED_LAMINATION_BUCKLE_STRAIN_THRESHOLD,
+  DEFAULT_EU_BUCKLE_FOLD_MM,
+  DEFAULT_US_BUCKLE_FOLD_MM,
   DEVELOPABLE_CURVATURE_THRESHOLD,
   LEATHER_OZ_TO_MM,
   SQUISH_ELASTICITY_PRESETS,
+  computeBombeDrapeExpansion,
+  computeContouredBeltArc,
+  computeCurvedLaminationKinematics,
+  computeDissimilarNeutralAxis,
+  computeSpiralLaceDiscRadius,
   computeStackThicknessBand,
+  convertBeltDatum,
   createConeFrustumInput,
+  generateTurksHeadGeometry,
+  isMaterialLaserSafe,
   mmToOz,
   ozToMm,
   pitchMmToSpi,
+  solveMatingSeamParity,
   spiToPitchMm,
   unrollAnalyticSurface,
+  validateLeatherStackDFM,
+  validateStitchAndLaceFeature,
+  type LeatherLayerStackV2,
 } from '@sjcad/leather';
 import {
   SHOP_CALIBRATION_SCHEMA_VERSION,
   createDefaultShopCalibrationProfile,
+  parseShopCalibrationProfileJson,
+  resolveMaterialCalibrationOverride,
+  serializeShopCalibrationProfile,
   validateShopCalibrationProfile,
+  type ShopCalibrationProfileV1,
 } from '../src/persistence/shop-calibration-store.js';
+import {
+  HOVER_HELP_CATALOG_URL,
+  HOVER_HELP_STORAGE_KEY,
+  type HelpCatalogV1,
+} from '../src/ui/hover-help.js';
+import { filterOwnerCalibratedOverlay } from '../src/ui/offline-verifier-panel.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const REGISTRY_PATH = path.join(REPO_ROOT, 'docs', 'manual', 'formula-registry.json');
@@ -130,9 +206,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
+    expect(registry.platformVersion).toBe('1.2.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBeGreaterThanOrEqual(30);
+    expect(registry.formulas.length).toBe(54);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -691,5 +768,504 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
       cnc: { ...baseProfile.cnc, sourceTag: 'owner-calibrated' as const, airCutVerified: true, couponMaxErrorMm: 0.03 },
     };
     expect(validateShopCalibrationProfile(safeCnc).ok).toBe(true);
+  });
+
+  it('EQ-CORE-006 & EQ-CORE-007: verifies 31-row configuration CSV round-trip and OR-14 Hover-Help catalog contract', () => {
+    // EQ-CORE-006: 18 US + 13 EU = 31 belt sizes, override resolution, LF-only RFC 4180 CSV round-trip
+    const beltTable = generateBeltSizeFamilyConfigurations({
+      waistSizeParameterName: 'waistSize',
+      beltWidthParameterName: 'beltWidth',
+      beltWidthMm: 38.1,
+    });
+    expect(beltTable.rows).toHaveLength(31);
+    const baseParams = [
+      { name: 'waistSize', expression: '34 in', unit: 'mm' as const },
+      { name: 'beltWidth', expression: '38.1 mm', unit: 'mm' as const },
+    ];
+    const us36 = beltTable.rows.find((r) => r.id === 'us-36')!;
+    const resolved = resolveConfigurationParameters(baseParams, us36);
+    const evalUs36 = evaluateParameterTable(resolved);
+    expect(evalUs36.values['waistSize']?.value).toBeCloseTo(36 * 25.4, 12);
+
+    const csv = exportConfigurationsToCsv(beltTable, baseParams);
+    expect(csv).not.toContain('\r');
+    const parsedRows = parseConfigurationsFromCsv(csv, baseParams);
+    expect(parsedRows).toHaveLength(31);
+    expect(parsedRows.map((r) => r.id)).toEqual(beltTable.rows.map((r) => r.id));
+
+    // EQ-CORE-007: OR-14 Universal Hover-Help constants & 636-key external catalog (+0 B P-18 JS)
+    expect(HOVER_HELP_STORAGE_KEY).toBe('sjcad:hover-help-enabled:v1');
+    expect(HOVER_HELP_CATALOG_URL).toBe('/knowledge/hover-help-v1.json');
+    const catalog = JSON.parse(
+      readFileSync(path.join(REPO_ROOT, 'packages', 'app', 'public', 'knowledge', 'hover-help-v1.json'), 'utf8'),
+    ) as HelpCatalogV1;
+    expect(catalog.schemaVersion).toBe(1);
+    expect(Object.keys(catalog.entries).length).toBeGreaterThanOrEqual(607);
+    expect(Object.keys(catalog.prefixes).length).toBeGreaterThanOrEqual(29);
+  });
+
+  it('EQ-LEATH-007..011: verifies dissimilar k_eff, 1.8% buckle, bombe DeltaW, D1-D4, N_A===N_B, Turks Head, spiral disc & DFM-L01/ST-04/L04', () => {
+    // EQ-LEATH-007: dissimilar-modulus neutral axis k_eff & curved lamination buckle strain threshold
+    expect(CURVED_LAMINATION_BUCKLE_STRAIN_THRESHOLD).toBe(0.018);
+    const stack: LeatherLayerStackV2 = {
+      id: 'audit-stack',
+      name: 'Veg Face + Chrome Liner',
+      grainOrientation: '0/0',
+      attachmentMode: 'full-glue',
+      plies: [
+        { id: 'face', label: 'Veg Face', role: 'face', thicknessMm: 2.0, elasticModulusMpa: 60 },
+        { id: 'liner', label: 'Chrome Liner', role: 'liner', thicknessMm: 1.0, elasticModulusMpa: 15 },
+      ],
+    };
+    // Liner y in [0, 1] -> y1 = 0.5; Face y in [1, 3] -> y2 = 2.0; T = 3.0
+    const expectedYna = (60 * 2.0 * 2.0 + 15 * 1.0 * 0.5) / (60 * 2.0 + 15 * 1.0);
+    const expectedKeff = expectedYna / 3.0;
+    const na = computeDissimilarNeutralAxis(stack);
+    expect(na.effectiveNeutralAxisFactorK).toBeCloseTo(expectedKeff, 12);
+
+    const bendAngleRad = Math.PI;
+    const rIn = 40;
+    const curved = computeCurvedLaminationKinematics({ bendAngleRad, innerMandrelRadiusMm: rIn, stack });
+    expect(curved.faceLengthAdjustmentMm).toBeCloseTo(bendAngleRad * (1 - expectedKeff) * 3.0, 12);
+    expect(curved.linerLengthAdjustmentMm).toBeCloseTo(-bendAngleRad * expectedKeff * 3.0, 12);
+    const expectedEpsIn = -(expectedKeff * 3.0) / (rIn + expectedKeff * 3.0);
+    expect(curved.innerCompressiveStrain).toBeCloseTo(expectedEpsIn, 12);
+    expect(Math.abs(curved.innerCompressiveStrain)).toBeGreaterThan(CURVED_LAMINATION_BUCKLE_STRAIN_THRESHOLD);
+    expect(curved.hasBuckleRisk).toBe(true);
+
+    // EQ-LEATH-008: exact trapezoidal, circular-dome & parabolic-dome bombe crown drape DeltaW
+    const trap = computeBombeDrapeExpansion({ profile: 'trapezoidal', coreWidthMm: 14, crownHeightMm: 2.0, shoulderRunMm: 3.0 });
+    expect(trap.deltaWidthMm).toBeCloseTo(2 * (Math.hypot(3.0, 2.0) - 3.0), 12);
+
+    const circ = computeBombeDrapeExpansion({ profile: 'circular-dome', coreWidthMm: 14, crownHeightMm: 2.0 });
+    const rd = (14 * 14 + 4 * 2 * 2) / (8 * 2);
+    const td = 2 * Math.asin(14 / (2 * rd));
+    expect(circ.deltaWidthMm).toBeCloseTo(rd * td - 14, 12);
+
+    const para = computeBombeDrapeExpansion({ profile: 'parabolic-dome', coreWidthMm: 14, crownHeightMm: 2.0 });
+    const u = (4 * 2.0) / 14;
+    const lPara = (14 / 2) * (Math.sqrt(1 + u * u) + Math.asinh(u) / u);
+    expect(para.deltaWidthMm).toBeCloseTo(lPara - 14, 12);
+
+    // EQ-LEATH-009: D1-D4 belt sizing & contoured frustum arc
+    expect(DEFAULT_US_BUCKLE_FOLD_MM).toBeCloseTo(50.8, 12);
+    expect(DEFAULT_EU_BUCKLE_FOLD_MM).toBe(50.0);
+    const d1ToD3 = convertBeltDatum({
+      valueMm: 36 * 25.4,
+      fromDatum: 'D1_buckle_fold_to_center',
+      toDatum: 'D3_end_to_end_overall',
+      buckleFoldMm: DEFAULT_US_BUCKLE_FOLD_MM,
+      tipLengthMm: 5.5 * 25.4,
+    });
+    expect(d1ToD3.convertedMm).toBeCloseTo(50.8 + 36 * 25.4 + 139.7, 12);
+    const d3BackToD1 = convertBeltDatum({
+      valueMm: d1ToD3.convertedMm,
+      fromDatum: 'D3_end_to_end_overall',
+      toDatum: 'D1_buckle_fold_to_center',
+      buckleFoldMm: DEFAULT_US_BUCKLE_FOLD_MM,
+      tipLengthMm: 5.5 * 25.4,
+    });
+    expect(d3BackToD1.convertedMm).toBeCloseTo(36 * 25.4, 12);
+
+    const contoured = computeContouredBeltArc({
+      waistCircumferenceMm: 900,
+      overallLengthMm: 1100,
+      widthMm: 35,
+      torsoTaperAngleDeg: 10,
+    });
+    const expectedRUnroll = (900 / (2 * Math.PI)) / Math.sin((10 * Math.PI) / 180);
+    expect(contoured.centerlineArcRadiusMm).toBeCloseTo(expectedRUnroll, 12);
+
+    // EQ-LEATH-010: Mating-seam parity N_A === N_B, Turk's Head gcd(L,B)=1 & spiral lace disc
+    const parity = solveMatingSeamParity({
+      panelAPath: [[0, 0], [100, 0]],
+      panelBPath: [[0, 0], [101, 0]],
+      targetPitchMm: 4.0,
+    });
+    expect(parity.panelAHoles.length).toBe(parity.panelBHoles.length);
+    expect(parity.sharedHoleCount).toBe(parity.panelAHoles.length);
+
+    const thSingle = generateTurksHeadGeometry(5, 3, 10, 3);
+    expect(thSingle.isSingleStrand).toBe(true);
+    expect(thSingle.strandCount).toBe(1);
+    const thMulti = generateTurksHeadGeometry(6, 4, 10, 3);
+    expect(thMulti.isSingleStrand).toBe(false);
+    expect(thMulti.strandCount).toBe(2);
+
+    const spiral = computeSpiralLaceDiscRadius(2000, 3.0, 20.0);
+    expect(spiral.outerRadiusMm).toBeCloseTo(Math.sqrt(20 * 20 + (2000 * 3.0) / Math.PI), 12);
+
+    // EQ-LEATH-011: 12 stack rules, Cobra 22.2 mm, DFM-L01 (2.0 mm steel core) vs DFM-ST-04 (3.0 mm hole-edge), DFM-L04 PVC/Kydex ban
+    expect(ALL_LEATHER_DFM_RULES).toHaveLength(12);
+    expect(COBRA_CLASS_4_MAX_STACK_MM).toBe(22.2);
+    expect(isMaterialLaserSafe('kydex-thermoplastic')).toBe(false);
+    expect(isMaterialLaserSafe('steel-301-spring')).toBe(false);
+
+    const steelCoreStack: LeatherLayerStackV2 = {
+      id: 'steel-belt',
+      name: 'Gun Belt Steel Core',
+      grainOrientation: '0/0',
+      attachmentMode: 'full-glue',
+      plies: [
+        { id: 'face', label: 'Bridle Face', role: 'face', thicknessMm: 2.4, elasticModulusMpa: 60, laserCutSafe: true },
+        { id: 'core', label: 'Spring Steel', role: 'core', thicknessMm: 0.5, elasticModulusMpa: 193_000, materialId: 'steel-301-spring', laserCutSafe: false },
+        { id: 'liner', label: 'Bridle Liner', role: 'liner', thicknessMm: 2.0, elasticModulusMpa: 55, laserCutSafe: true },
+      ],
+    };
+    // DFM-L01: 2.0 mm clearance passes when coreInset - stitchMargin === 2.0, fails at 1.9 mm
+    const l01Pass = validateLeatherStackDFM({
+      stack: steelCoreStack,
+      stitchEdgeMarginMm: 3.0,
+      coreGeometry: { isRigidCore: true, coreInsetMm: 5.0, minCoreStitchClearanceMm: 2.0 },
+    });
+    expect(l01Pass.issues.some((i) => i.ruleId === 'DFM-L01')).toBe(false);
+    const l01Fail = validateLeatherStackDFM({
+      stack: steelCoreStack,
+      stitchEdgeMarginMm: 3.0,
+      coreGeometry: { isRigidCore: true, coreInsetMm: 4.9, minCoreStitchClearanceMm: 2.0 },
+    });
+    expect(l01Fail.issues.some((i) => i.ruleId === 'DFM-L01')).toBe(true);
+
+    // DFM-ST-04: 2D hole-edge clearance to steel core requires >= 3.0 mm (2.5 mm triggers hard error!)
+    const st04Fail = validateStitchAndLaceFeature({
+      mode: 'hand',
+      pitchMm: 4.0,
+      holeLengthMm: 1.2,
+      edgeMarginMm: 3.5,
+      stackThicknessMm: 4.0,
+      holes: [{ position: [5.0, 2.5], radiusMm: 0.0 }],
+      steelCorePolygon: [[0, 5], [10, 5], [10, 15], [0, 15]],
+    });
+    expect(st04Fail.findings.some((f) => f.code === 'DFM-ST-04' && f.severity === 'error')).toBe(true);
+    const st04Pass = validateStitchAndLaceFeature({
+      mode: 'hand',
+      pitchMm: 4.0,
+      holeLengthMm: 1.2,
+      edgeMarginMm: 3.5,
+      stackThicknessMm: 4.0,
+      holes: [{ position: [5.0, 2.0], radiusMm: 0.0 }],
+      steelCorePolygon: [[0, 5], [10, 5], [10, 15], [0, 15]],
+    });
+    expect(st04Pass.findings.some((f) => f.code === 'DFM-ST-04')).toBe(false);
+  });
+
+  it('EQ-INT-006 & EQ-CAL-002: verifies reciprocal S=1/(1+delta), expanding S<1, S^2 guard, ANISOTROPIC_BREP_UNSUPPORTED & calibration overrides', async () => {
+    // 60 presets across 9 families all satisfy S_i === 1 / (1 + delta_i) within <= 1e-12 rel
+    const allPresets = listMaterialCompensationPresets();
+    expect(allPresets).toHaveLength(60);
+    expect(new Set(allPresets.map((p) => p.family)).size).toBe(9);
+    for (const preset of allPresets) {
+      const ev = evaluateMaterialCompensation({ materialId: preset.id });
+      for (let ax = 0; ax < 3; ax += 1) {
+        const delta = preset.linearChangeFraction[ax]!;
+        const expected = 1 / (1 + delta);
+        expect(Math.abs(ev.recommendedScale[ax]! - expected) / expected).toBeLessThanOrEqual(1e-12);
+      }
+      if (preset.behavior === 'shrinkage') {
+        expect(ev.recommendedScale[0]).toBeGreaterThan(1.0);
+      } else if (preset.behavior === 'expansion') {
+        // Negative-control trap (a): expanding material (delta > 0) scales strictly < 1.0!
+        expect(ev.recommendedScale[0]).toBeLessThan(1.0);
+        expect(ev.actionLabel).toBe('Scale DOWN (Expansion)');
+      } else {
+        expect(ev.recommendedScale).toEqual([1, 1, 1]);
+        expect(ev.shouldSuggest).toBe(false);
+      }
+    }
+
+    // Exact reciprocal vs naive 1 - delta on Porcelain (-13.5%) & Bismuth (+1.10%)
+    expect(computeReciprocalScaleAxis(-0.135)).toBeCloseTo(1 / 0.865, 12);
+    expect(computeReciprocalScaleAxis(0.011)).toBeCloseTo(1 / 1.011, 12);
+    expect(computeReciprocalScaleAxis(0.011)).toBeLessThan(1.0);
+
+    // Exact multi-stage compound product S_net = prod(1 / (1 + delta_k))
+    const chain = computeCompoundCompensationChain(['injection-lost-wax', 'sterling-925']);
+    const wax = allPresets.find((p) => p.id === 'injection-lost-wax')!;
+    const ag925 = allPresets.find((p) => p.id === 'sterling-925')!;
+    const expectedChainX = (1 / (1 + wax.linearChangeFraction[0])) * (1 / (1 + ag925.linearChangeFraction[0]));
+    expect(Math.abs(chain.netScale[0] - expectedChainX) / expectedChainX).toBeLessThanOrEqual(1e-12);
+
+    // Negative-control trap (b): Double-Compensation Guard blocks S^2 scaling to [1, 1, 1]
+    const blocked = resolveMaterialCompensationConfig({
+      enabled: true,
+      materialId: 'sterling-925',
+      alreadyCompensatedInTree: {
+        featureId: 'feat-mold-1',
+        featureName: 'Mold Compensation 1',
+        materialId: 'sterling-925',
+        role: 'positive-pattern',
+        scale: [1.03, 1.03, 1.03],
+      },
+    });
+    expect(blocked.doubleCompensationBlocked).toBe(true);
+    expect(blocked.scale).toEqual([1, 1, 1]);
+
+    // Mode B normalizeMoldCompensationParams + live OCCT ANISOTROPIC_BREP_UNSUPPORTED (with strict P-13 = 0 cleanup)
+    const normMold = normalizeMoldCompensationParams({
+      targetFeatureId: 'feat-box-1',
+      materialId: 'C83600',
+      role: 'positive-pattern',
+      scaleMode: 'auto-material',
+      resolvedScale: [1.0156, 1.0156, 1.0156],
+      anchor: 'origin',
+      enabled: true,
+      keepNominalBody: false,
+    });
+    expect(normMold.resolvedScale).toEqual([1.0156, 1.0156, 1.0156]);
+
+    const kernel = await createOcctWasmKernel();
+    const handles: ShapeId[] = [];
+    try {
+      const box = kernel.createBox({ width: 20, depth: 20, height: 20 });
+      handles.push(box);
+      let caught: unknown;
+      try {
+        kernel.scaleShapeAnisotropic(box, [0, 0, 0], [1.004, 1.01, 1.01]);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(TopologyOperationError);
+      expect((caught as TopologyOperationError).code).toBe('ANISOTROPIC_BREP_UNSUPPORTED');
+    } finally {
+      for (const h of handles) {
+        kernel.releaseShape(h);
+      }
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+
+    // EQ-CAL-002: ShopCalibrationProfileV1.materials.compensationOverrides bounds [0.50, 2.00] & serialization
+    const baseCal = createDefaultShopCalibrationProfile();
+    const withOverrides: ShopCalibrationProfileV1 = {
+      ...baseCal,
+      materials: {
+        compensationOverrides: {
+          'hydrocal-fgr95': { scale: 0.9985, behavior: 'expansion', sourceTag: 'owner-calibrated' },
+          'inj-pa66-gf30': { scale: [1.004, 1.01, 1.01], behavior: 'shrinkage', sourceTag: 'owner-calibrated' },
+        },
+      },
+    };
+    const parsedCal = parseShopCalibrationProfileJson(serializeShopCalibrationProfile(withOverrides));
+    expect(parsedCal.ok).toBe(true);
+    const ov = resolveMaterialCalibrationOverride(withOverrides, 'hydrocal-fgr95');
+    expect(ov?.scale).toEqual([0.9985, 0.9985, 0.9985]);
+    expect(
+      validateShopCalibrationProfile({
+        ...baseCal,
+        materials: {
+          compensationOverrides: { bad: { scale: 0.49, behavior: 'expansion', sourceTag: 'owner-calibrated' } },
+        },
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('EQ-INT-007..009 & EQ-CAM-007: verifies DFM-L04 zero-byte PVC ban, clicker tonnage, .DST <=0.10 mm, Saturn 4 Ultra 0.019 mm, honest provenance, NIST SHA-256 & VM-CNC Stage B air-cut', () => {
+    // EQ-INT-007: 8 leather CAM layers, DFM-L04 PVC/Kydex 0-byte refusal, chrome-tan HEPA, clicker tonnage bridge, .DST
+    expect(Object.keys(LEATHER_CAM_LAYER_MAP)).toHaveLength(8);
+    expect(tonnageFactorTonsPerInchToLbfPerMm(1)).toBeCloseTo(2000 / 25.4, 9);
+    // Parity check <= 1e-9 tons across 20T / 40T press scale
+    const lbfPerMm = tonnageFactorTonsPerInchToLbfPerMm(1.5);
+    const backToTonsPerIn = (lbfPerMm * 25.4) / 2000;
+    expect(Math.abs(backToTonsPerIn - 1.5)).toBeLessThanOrEqual(1e-9);
+
+    const rectContour = {
+      id: 'outer-rect',
+      role: 'outer' as const,
+      closed: true,
+      nestingDepth: 0,
+      curves: [
+        { kind: 'line' as const, start: [0, 0] as const, end: [50, 0] as const },
+        { kind: 'line' as const, start: [50, 0] as const, end: [50, 50] as const },
+        { kind: 'line' as const, start: [50, 50] as const, end: [0, 50] as const },
+        { kind: 'line' as const, start: [0, 50] as const, end: [0, 0] as const },
+      ],
+    };
+
+    // Negative-control trap (c): DFM-L04 PVC/Kydex CO2 laser export emits 0 bytes!
+    const pvcBlocked = exportLeatherCamDocument(
+      {
+        name: 'kydex-holster',
+        precisionProfile: 'leather',
+        plies: [{ plyId: 'shell', materialId: 'kydex-t-acrylic-pvc', laserCutSafe: false }],
+        layers: [{ layer: 'cut', contours: [rectContour] }],
+      },
+      { targetProcess: 'co2-laser', format: 'svg', kerfWidthMm: 0.14 },
+    );
+    expect(pvcBlocked.ok).toBe(false);
+    expect(pvcBlocked.payload).toBeNull();
+    expect(pvcBlocked.blockedMaterialIds).toContain('kydex-t-acrylic-pvc');
+
+    // Chrome-tan CO2 laser emits mandatory HEPA + activated carbon advisory
+    const chromeSafety = evaluateLeatherCamSafety('co2-laser', [
+      { plyId: 'face', materialId: 'chrome-calf', laserCutSafe: true, tannage: 'chrome-tan' },
+    ]);
+    expect(chromeSafety.allowed).toBe(true);
+    expect(chromeSafety.advisories.some((a) => /HEPA/i.test(a) && /carbon/i.test(a))).toBe(true);
+
+    // Tajima .DST: 512-byte header, 10 units/mm, 0x00 0x00 0xF3 EOF, <= 0.10 mm drift
+    expect(DST_HEADER_BYTES).toBe(512);
+    expect(DST_UNITS_PER_MM).toBe(10);
+    expect(DST_MAX_STEP_UNITS).toBe(121);
+    const stitchPts: readonly (readonly [number, number])[] = [
+      [0, 0],
+      [4.23, 0],
+      [8.46, 0],
+      [12.69, 0],
+      [16.92, 0],
+    ];
+    const dst = exportTajimaDst([{ pointsMm: stitchPts }], { defaultBackTackStitches: 0 });
+    expect(dst.bytes.length).toBeGreaterThan(DST_HEADER_BYTES);
+    expect(dst.bytes[dst.bytes.length - 3]).toBe(0x00);
+    expect(dst.bytes[dst.bytes.length - 2]).toBe(0x00);
+    expect(dst.bytes[dst.bytes.length - 1]).toBe(0xf3);
+    const parsedDst = parseTajimaDst(dst.bytes);
+    expect(parsedDst.header.hasEofHeaderMarker).toBe(true);
+    const dstReport = verifyTajimaDstArtifact({ dstBytes: dst.bytes, nominalStitchPointsMm: stitchPts });
+    expect(dstReport.overallStatus).toBe('PASS');
+    expect(dstReport.maxDimensionalErrorMm).toBeLessThanOrEqual(0.1);
+
+    // EQ-INT-008 & EQ-INT-009: NIST SHA-256, 4 coupons, 15 presets, Saturn 4 Ultra 0.019 mm & honest virtual-reference-default provenance
+    expect(MAX_VERIFY_TRIANGLES).toBe(2_000_000);
+    expect(sha256Hex('')).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+    expect(ALL_CALIBRATION_COUPON_IDS).toHaveLength(4);
+    expect(listVirtualMachinePresets().length).toBeGreaterThanOrEqual(15);
+
+    // Negative-control trap (d): filterOwnerCalibratedOverlay + Saturn 4 Ultra 0.019 mm & honest virtual-reference-default provenance
+    const saturn = getVirtualMachinePreset('elegoo-saturn-4-ultra')!;
+    expect(saturn.xyResolutionMm).toBe(0.019);
+    const uncalProfile = createDefaultShopCalibrationProfile();
+    const overlay = filterOwnerCalibratedOverlay(uncalProfile);
+    expect(overlay).toEqual({});
+    const mergedSaturn = mergeCalibrationIntoPreset(saturn, overlay);
+    expect(mergedSaturn.sourceTag).toBe('reference-default');
+    expect(mergedSaturn.xyResolutionMm).toBe(0.019);
+
+    // Verify 3DP coupon on Saturn 4 Ultra preserves honest virtual-reference-default provenance & passes
+    const cubeCoupon = generateCalibrationCoupon('printer-xyz-cube-3dp');
+    const cubeStl = exportStl(cubeCoupon.mesh3D!, { format: 'binary', solidName: 'printer-xyz-cube-3dp' });
+    const stlReport = verifyMesh3dpArtifact({
+      format: 'stl',
+      artifactBytes: cubeStl.payload as Uint8Array,
+      nominalBoundsMm: cubeCoupon.nominalBoundsMm,
+      machineProfileId: 'elegoo-saturn-4-ultra',
+      calibration: overlay,
+      chordToleranceMm: 0.004,
+    });
+    expect(stlReport.overallStatus).not.toBe('FAIL');
+    expect(stlReport.maxDimensionalErrorMm).toBeLessThanOrEqual(1e-4);
+    expect(stlReport.calibrationProvenance).toBe('virtual-reference-default');
+    expect(stlReport.checks.some((c) => c.id === 'VM-3DP-01' && c.status === 'PASS')).toBe(true);
+    expect(stlReport.checks.some((c) => c.id === 'VM-3DP-03' && c.status === 'PASS')).toBe(true);
+    // Negative-control tamper trap: wrong nominal bounds must FAIL VM-3DP-02 (zero 0.000 mm fabrication)
+    const stlTampered = verifyMesh3dpArtifact({
+      format: 'stl',
+      artifactBytes: cubeStl.payload as Uint8Array,
+      nominalBoundsMm: { min: [0, 0, 0], max: [25, 20, 20] },
+      machineProfileId: 'elegoo-saturn-4-ultra',
+      calibration: overlay,
+      chordToleranceMm: 0.004,
+    });
+    expect(stlTampered.overallStatus).toBe('FAIL');
+    expect(stlTampered.maxDimensionalErrorMm).toBeGreaterThan(4.9);
+
+    // Verify 2D Laser + Clicker Die + Certificate determinism + 1:1 printable overlay SVG
+    const doc2d: Export2DDocument = {
+      name: 'AuditSquare50',
+      precisionProfile: 'leather',
+      units: 'mm',
+      bounds: { min: [0, 0], max: [50, 50] },
+      layers: [{ operation: 'cut', name: 'CUT', contours: [rectContour] }],
+      annotations: [],
+    };
+    const svgOut = exportToSvg(doc2d);
+    const laserReport = verifyLaser2DArtifact({
+      format: 'svg',
+      artifactText: svgOut.content as string,
+      nominalBoundsMm: { widthMm: 50, heightMm: 50 },
+      expectedKerfMm: 0,
+    });
+    expect(laserReport.overallStatus).toBe('PASS');
+    const certA = buildOfflineVerificationCertificate(laserReport);
+    const certB = buildOfflineVerificationCertificate(laserReport);
+    expect(certA.json).toBe(certB.json);
+    const overlaySvg = buildPrintableReferenceOverlaySvg(doc2d);
+    expect(overlaySvg).toContain('50.00');
+    expect(overlaySvg).toContain('100.00');
+
+    const dieOut = exportClickerDie(doc2d, { tonnageFactorTonsPerInch: 1.0 });
+    expect(dieOut.ok).toBe(true);
+    const dieVerify = verifyClickerDieArtifact({
+      dxfText: dieOut.dxf!.content as string,
+      nominalBoundsMm: { widthMm: 50, heightMm: 50 },
+      tonnageFactorTonsPerInch: 1.0,
+    });
+    expect(dieVerify.report.overallStatus).toBe('PASS');
+
+    // EQ-CAM-007: VM-CNC-01..06 + mandatory Stage B +50.00 mm air-cut banner when uncalibrated + tamper FAIL
+    const mill = { ...findStarterShopTool('endmill-flat-6mm')!, defaultSpindleRpm: 5000 };
+    const setup: CamSetupSpec = {
+      id: 'audit-cnc',
+      name: 'Audit Pocket',
+      stock: { kind: 'box', boundingBoxMm: { min: [0, 0, -12], max: [50, 50, 0] }, materialId: 'al-6061-t6', sourceTag: 'reference-default' },
+      wcs: DEFAULT_WCS_G54,
+      clearanceZMm: 25,
+      retractZMm: 5,
+    };
+    const moves: readonly ToolpathMove[] = [
+      { kind: 'wcs', gCodeOffset: 'G54' },
+      { kind: 'tool-change', toolNumber: mill.toolNumber, lengthOffsetRegister: mill.lengthOffsetRegister, diameterOffsetRegister: mill.diameterOffsetRegister, toolName: mill.name },
+      { kind: 'spindle', state: 'cw', rpm: 5000 },
+      { kind: 'coolant', mode: 'flood' },
+      { kind: 'rapid', target: [15, 15, 25] },
+      { kind: 'rapid', target: [15, 15, 5] },
+      { kind: 'linear', target: [15, 15, -4], feedMmPerMin: 250, role: 'plunge' },
+      { kind: 'linear', target: [35, 15, -4], feedMmPerMin: 800, role: 'cut' },
+      { kind: 'linear', target: [35, 35, -4], feedMmPerMin: 800, role: 'cut' },
+      { kind: 'linear', target: [15, 35, -4], feedMmPerMin: 800, role: 'cut' },
+      { kind: 'linear', target: [15, 15, -4], feedMmPerMin: 800, role: 'cut' },
+      { kind: 'rapid', target: [15, 15, 25] },
+    ];
+    const op: CamOperationResult = {
+      operationId: 'op-1',
+      name: 'Pocket',
+      strategy: '2d-pocket',
+      axisTier: '2.5-axis',
+      tool: mill,
+      moves,
+      ...computeToolpathMetrics(moves),
+      maxEngagementAngleDeg: 40,
+      diagnostics: [],
+    };
+    const program = assembleCamProgram('AUDIT_CNC', 'Audit Pocket', setup, [op]);
+    const postOptions: PostProcessOptions = { dialect: 'haas-ngc', programNumber: 1001 };
+    const postOutput = postProcessCamProgram(program, postOptions);
+    const cncReport = verifyCncOfflineArtifact({
+      program,
+      postOutput,
+      postOptions,
+      precisionProfile: 'machining',
+      calibration: overlay,
+    });
+    expect(cncReport.overallStatus).not.toBe('FAIL');
+    expect(cncReport.calibrationProvenance).toBe('virtual-reference-default');
+    expect(
+      cncReport.checks.some(
+        (c) =>
+          c.id === 'VM-CNC-06' &&
+          c.status === 'WARN' &&
+          /\+50\.00\s*mm/i.test(c.measuredSummary) &&
+          /air-cut/i.test(c.measuredSummary),
+      ),
+    ).toBe(true);
+
+    // Tampered G-code coordinate must FAIL VM-CNC-01
+    const tamperedPost = { ...postOutput, code: postOutput.code.replace('X35.0000', 'X40.0000') };
+    const tamperedCnc = verifyCncOfflineArtifact({
+      program,
+      postOutput: tamperedPost,
+      postOptions,
+      precisionProfile: 'machining',
+      calibration: overlay,
+    });
+    expect(tamperedCnc.overallStatus).toBe('FAIL');
   });
 });

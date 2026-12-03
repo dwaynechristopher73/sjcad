@@ -16,19 +16,32 @@ This chapter documents every workbench tab and interaction control in `@sjcad/ap
 
 | Tab | Tool Groups & Capabilities |
 | :--- | :--- |
-| **`SOLID`** | **Sketch Features:** Extrude, Revolve · **Create Primitive:** Box, Cylinder, Sphere · **Modify:** Fillet, Chamfer, Shell, Boolean (Union/Subtract/Intersect) · **Construct:** Datum Plane, Datum Axis · **Pattern & Mirror:** Mirror, Linear Pattern, Circular Pattern · **Sweep & Loft:** Loft, Sweep (with guide curves) · **Solid Tools:** Hole/Thread, Draft, Rib, Split, Scale, Move/Copy · **History:** Undo, Redo |
+| **`SOLID`** | **Sketch Features:** Extrude, Revolve · **Create Primitive:** Box, Cylinder, Sphere · **Modify:** Fillet, Chamfer, Shell, Boolean (Union/Subtract/Intersect) · **Construct:** Datum Plane, Datum Axis · **Pattern & Mirror:** Mirror, Linear Pattern, Circular Pattern · **Sweep & Loft:** Loft, Sweep (with guide curves) · **Solid Tools:** Hole/Thread, Draft, Rib, Split, Scale, Move/Copy, **Mold Comp** (`mold_compensation`, `OR-16`) · **History:** Undo, Redo |
 | **`SKETCH`** | **Sketch Session:** New Sketch, Finish, Cancel, Normal To (`N`) · **Draw:** Select (`S`), Line (`L`), Rect (`R`), Circle (`C`), Arc (`A`), Point (`P`), Dimension (`D`), Construction (`X`) · **Constraints (10 core glyphs):** Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal, Concentric, Midpoint, Fix · **More ▾ Popover:** Ellipse, Slots, Polygon, Project, Text, Offset/Trim/Extend/Fillet/Mirror/Pattern, Symmetric, Collinear · **Spline & G2:** CV Spline, Fit Spline, G2 Continuity |
 | **`LEATHER`** | **Leather Studio** (parametric belts, wallets, watch straps, gussets, laminates, stitch lines, seam allowances, hide nesting) and **Unroll / Squish** 3D-to-2D surface flattening with strain heatmap |
 | **`ASSEMBLY`** | Multi-body instance DAG tree, Bill of Materials (BOM), parallel-axis mass/CoM/inertia rollup, and XCAF STEP AP242 assembly export/import |
 | **`MACHINERY`** | 19 3D `SE(3)` mates & joints, exact B-Rep interference/clash detection, parametric sheet-metal bends & flat patterns (with Test 5 K-factor override), and exact orthographic HLR 2D drawings |
 | **`HOROLOGY`** | Watch gear & pinion builders (involute + epicycloidal/ogival), friction jewel seats & ISO 286 fits, gear-pair mesh cycle verification, and `H-07` turning handoff package export |
 | **`CAM`** | Multi-axis toolpaths (2.5D, 3-axis, `3+2`, 5-axis swarf/surface), volumetric Z-Map & Tri-Dexel stock/holder-collision simulation, and `OR-08` 8-dialect CNC post-processors |
-| **`INSPECT`** | **Parameters & Calibration:** User Parameters (`fx`), Surface QA (Zebra, Curvature Map, Curvature Comb, Draft Angle, Deviation), **Shop Calibration Profile** (Tests 1–6) · **Live Readouts:** Visible Volume, Selected Volume, Bounding Box, Tessellation tris/verts, Feature count |
-| **`EXPORT`** | **Exact B-Rep (ISO-10303-21):** Schema (`AP214`/`AP242`/`AP203`), Scope (`visible`/`selected`), Export STEP · **Production 2D/3D Interchange:** Tier-1 Export drawer (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheet, Bridgeport DRO) + **Shop Output Folder** selector |
+| **`INSPECT`** | **Parameters & Calibration:** User Parameters (`fx`), Configurations (`G-11` #1), Surface QA (Zebra, Curvature Map, Curvature Comb, Draft Angle, Deviation), **Shop Calibration Profile** (Tests 1–6 + Material Compensation Overrides), **Offline Virtual Machine Verifier** (`OR-15`) · **Live Readouts:** Visible Volume, Selected Volume, Bounding Box, Tessellation tris/verts, Feature count |
+| **`EXPORT`** | **Exact B-Rep (ISO-10303-21):** Schema (`AP214`/`AP242`/`AP203`), Scope (`visible`/`selected`), Export STEP · **Production 2D/3D Interchange:** Tier-1 Export drawer (SVG, DXF, Clicker-Die, HPGL, Tajima `.DST`, STL, 3MF, Bidirectional Material Compensation `OR-16`, Setup Sheet, Bridgeport DRO, Batch Configurations) + **Shop Output Folder** selector |
 
 ### Keyboard Shortcuts
-- **Global:** `Ctrl+S` / `Cmd+S` Save · `Ctrl+Z` / `Cmd+Z` Undo · `Ctrl+Y` / `Cmd+Shift+Z` Redo · `Escape` close drawer / cancel active sketch tool.
+- **Global:** `Ctrl+S` / `Cmd+S` Save · `Ctrl+Z` / `Cmd+Z` Undo · `Ctrl+Y` / `Cmd+Shift+Z` Redo · `F1` toggle Universal Hover-Help (`OR-14`) · `Shift+?` (outside text inputs) toggle Universal Hover-Help · `Escape` dismiss Hover-Help / close drawer / cancel active sketch tool.
 - **Active 2D Sketch:** `S` Select · `L` Line · `R` Rectangle · `C` Circle · `A` Arc · `P` Point · `D` Dimension · `X` Toggle construction · `N` Align camera normal to sketch plane · `Enter` commit active spline · `Delete`/`Backspace` delete selection.
+
+### Universal Hover-Help Controller (`EQ-CORE-007`, `OR-14`)
+- **Provenance:** `exact-analytical` (`ADR 025` §2, `OR-14`)
+- **Source:** `packages/app/src/ui/hover-help.ts` (`HOVER_HELP_STORAGE_KEY`, `HOVER_HELP_CATALOG_URL`, `resolveHelpEntry`, `stashNativeTitle`, `createHoverHelpController`)
+- **Zero-JS-Bloat External Catalog:** All **`607` exact entries + `29` dynamic prefixes (`636` total keys)** live in `/knowledge/hover-help-v1.json` (`+0 B` `P-18` JS, precached offline by `sw.js`, fetched non-blocking post-ready for `+0 ms` `P-01`), audited by `packages/app/tests/hover-help-coverage.test.ts` and live-DOM E2E for **100% static + live-DOM interactive control coverage** with zero milestone (`M*`) jargon and exact shop-safety accuracy (`DFM-L04`, `OR-16` sign, `0 mm` die kerf, Stage B `+50 mm` air-cut).
+- **Deterministic Resolution Precedence (`resolveHelpEntry`):**
+  1. Exact or longest-prefix match on `data-help-id`
+  2. Exact or longest-prefix match on `data-testid`
+  3. Nearest ancestor `[data-help-id], [data-testid]` (only when the interactive child itself carries neither attribute)
+- **Modality Guard & Native `title` Stashing (`stashNativeTitle`):** Pointer hover uses **`220 ms` cold / `40 ms` warm dwell** (`0 ms` cancel); keyboard focus opens strictly on `:focus-visible` so mouse clicks never flash phantom tooltips. Native HTML `title` attributes are stashed to `data-native-title` and removed in **both `ON` and `OFF`** toggle states (`sjcad:hover-help-enabled:v1`, default `ON`, toggled via `F1` / `Shift+?` or top-bar button) to eliminate stacked browser tooltips.
+
+### Parametric Mold Compensation Feature (`SOLID -> Mold Comp`, `OR-16`)
+- **`mold_compensation` Feature Tree Node:** Available directly under `SOLID -> Mold Comp`, applying Mode B isotropic B-Rep compensation (`S = 1 / (1 + \delta)`) parametrically inside the feature history with deterministic undo/redo and `normalizeMoldCompensationParams` validation (`[0.50, 2.00]`). Whenever an active `mold_compensation` feature exists in the evaluated feature tree, its `ActiveMoldCompensationMeta` propagates automatically to Mode A exports so the **Double-Compensation Guard (`EQ-INT-006`)** prevents accidental $S^2$ double-scaling. Non-uniform anisotropic B-Rep scales are explicitly rejected with `ANISOTROPIC_BREP_UNSUPPORTED` (guiding the operator to Mode A `STL`/`3MF`/`SVG`/`DXF` exact per-axis scaling).
 
 ---
 
