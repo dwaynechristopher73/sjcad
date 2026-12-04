@@ -127,6 +127,39 @@ export function listBindableFieldsForFeature(
       ];
     case 'circularPattern':
       return [{ targetPath: 'count', label: 'Instance Count', dimension: 'scalar' }];
+    case 'sketch3d': {
+      const opts: BindableFieldOption[] = [];
+      for (const e of feature.params.entities) {
+        if (e.kind === 'helix3d') {
+          opts.push(
+            { targetPath: `entity.${e.id}.pitchMm`, label: `${e.id} Pitch`, dimension: 'length' },
+            { targetPath: `entity.${e.id}.heightMm`, label: `${e.id} Height`, dimension: 'length' },
+            { targetPath: `entity.${e.id}.radiusMm`, label: `${e.id} Radius`, dimension: 'length' },
+          );
+        } else if (e.kind === 'line3d' || e.kind === 'arc3d') {
+          for (const field of e.kind === 'arc3d' ? (['start', 'mid', 'end'] as const) : (['start', 'end'] as const)) {
+            for (const ax of ['x', 'y', 'z'] as const) {
+              opts.push({
+                targetPath: `entity.${e.id}.${field}.${ax}`,
+                label: `${e.id} ${field}.${ax.toUpperCase()}`,
+                dimension: 'length',
+              });
+            }
+          }
+        } else {
+          e.points.forEach((_, idx) => {
+            for (const ax of ['x', 'y', 'z'] as const) {
+              opts.push({
+                targetPath: `entity.${e.id}.points.${String(idx)}.${ax}`,
+                label: `${e.id} P${String(idx + 1)}.${ax.toUpperCase()}`,
+                dimension: 'length',
+              });
+            }
+          });
+        }
+      }
+      return opts;
+    }
     default:
       return [];
   }

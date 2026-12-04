@@ -136,8 +136,10 @@ import {
   computeDefaultRibDraft,
   computeDefaultScaleBodyDraft,
   computeDefaultShellDraft,
+  computeDefaultSketch3DDraft,
   computeDefaultSplitBodyDraft,
   computeDefaultSweepDraft,
+  convertSketch3DDraftDisplayUnit,
   createDraftFromFeature,
   listSketchFeatures,
   reconcileSelectedFeature,
@@ -904,6 +906,8 @@ function toggleDraftFaceFromViewport(face: FaceDescriptor): void {
     (draft.extentKind === 'upToFace' || draft.extentKind === 'offsetFromFace')
   ) {
     nextDraft = { ...draft, extentFace: faceDescriptorToSelector(face) };
+  } else if (draft.kind === 'sketch3d' && draft.entityKind === 'curveOnSurface3d') {
+    nextDraft = { ...draft, face: faceDescriptorToSelector(face), pickingFace: false };
   }
 
   if (nextDraft === null) {
@@ -1139,6 +1143,20 @@ function updatePreviewForDraft(
       resolveEdges: (featureId) => workerClient.inspectEdges(featureId),
       onToggleEdge: (edge) => toggleDraftEdgeFromViewport(edge),
     };
+  } else if (
+    draft.kind === 'sketch3d' &&
+    draft.entityKind === 'curveOnSurface3d' &&
+    draft.targetFeatureId.length > 0 &&
+    (draft.pickingFace || draft.face === null)
+  ) {
+    topoConfig = {
+      kind: 'face',
+      targetFeatureId: draft.targetFeatureId,
+      multiSelect: false,
+      selectedFaceIndices: new Set(draft.face !== null ? [draft.face.faceIndex] : []),
+      resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
+      onToggleFace: (face) => toggleDraftFaceFromViewport(face),
+    };
   }
   viewport.setTopologyPickMode(topoConfig);
 
@@ -1293,13 +1311,20 @@ function openCreateConstructPropertyManager(kind: ConstructFeatureKind): void {
     case 'sweep':
       draft = computeDefaultSweepDraft(state.evaluation, state.selectedFeatureId);
       break;
+    case 'sketch3d':
+      draft = computeDefaultSketch3DDraft(
+        state.evaluation,
+        state.selectedFeatureId,
+        state.displayUnit,
+      );
+      break;
   }
   const sessionKey = `create-${kind}-${String(pmSessionCounter++)}`;
   viewport?.setFaultyEdgeHighlights(null, []);
   updatePreviewForDraft(draft, null);
   setState((prev) => ({
     ...prev,
-    activeTab: 'solid',
+    activeTab: kind === 'sketch3d' ? 'sketch' : 'solid',
     leftPanel: {
       kind: 'property-manager',
       mode: 'create',
@@ -2236,9 +2261,20 @@ function handleChangeDisplayUnit(unit: DisplayUnit): void {
   if (state.displayUnit === unit) {
     return;
   }
+  const prevUnit = state.displayUnit;
   sketchSession.setPrecisionAndUnit(activePrecisionProfile(), unit);
   sketchOverlay?.setDisplayUnit(unit);
-  setState((prev) => ({ ...prev, displayUnit: unit }));
+  setState((prev) => ({
+    ...prev,
+    displayUnit: unit,
+    leftPanel:
+      prev.leftPanel.kind === 'property-manager' && prev.leftPanel.draft.kind === 'sketch3d'
+        ? {
+            ...prev.leftPanel,
+            draft: convertSketch3DDraftDisplayUnit(prev.leftPanel.draft, prevUnit, unit),
+          }
+        : prev.leftPanel,
+  }));
 }
 
 // Instantiate UI Components
@@ -2285,6 +2321,7 @@ const ribbon = new RibbonBar({
   onStartCreateCircularPattern: () => openCreateConstructPropertyManager('circularPattern'),
   onStartCreateLoft: () => openCreateConstructPropertyManager('loft'),
   onStartCreateSweep: () => openCreateConstructPropertyManager('sweep'),
+  onStartCreateSketch3D: () => openCreateConstructPropertyManager('sketch3d'),
   onStartCreateHole: () => openCreateM34cPropertyManager('hole'),
   onStartCreateDraft: () => openCreateM34cPropertyManager('draft'),
   onStartCreateRib: () => openCreateM34cPropertyManager('rib'),

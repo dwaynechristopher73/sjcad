@@ -89,6 +89,7 @@ export const RIBBON_BUTTON_SPECS: readonly RibbonButtonSpec[] = [
   { key: 'tool:dimension', icon: 'dimension', label: 'Dim', testId: 'sketch-tool-dimension', variant: 'compact', title: 'Place or edit driving dimension (D)' },
   { key: 'tool:spline-control', icon: 'arc', label: 'CV Spline', testId: 'sketch-tool-spline-control', variant: 'compact', title: 'Control-Point 2D B-Spline (click >=3 points, Enter or double-click to finish)' },
   { key: 'tool:spline-fit', icon: 'arc', label: 'Fit Spline', testId: 'sketch-tool-spline-fit', variant: 'compact', title: 'Fit-Point 2D Interpolating Spline (click >=3 points, Enter or double-click to finish)' },
+  { key: 'sketch3d', icon: 'sweep', label: '3D Sketch', testId: 'create-sketch3d-btn', variant: 'compact', title: 'Create parametric 3D Sketch spatial curve (spline, polyline, 3-point arc, line, helix, or curve on face)' },
   { key: 'sketchConstruction', icon: 'construction', label: 'Constr.', testId: 'sketch-toggle-construction', variant: 'compact', title: 'Toggle Construction geometry (X)' },
   { key: 'studioParams', icon: 'dimension', label: 'Params (fx)', testId: 'inspect-open-params-btn', variant: 'compact', title: 'Open Parameters (fx) & Timeline Reorder Studio' },
   { key: 'calibration', icon: 'inspect', label: 'Shop Calibration', testId: 'inspect-open-calibration-btn', variant: 'compact', title: 'Open Shop Calibration Profile (MEASUREMENT-KIT Tests 1–6)' },
@@ -122,6 +123,7 @@ export interface RibbonCallbacks {
   readonly onStartCreateCircularPattern: () => void;
   readonly onStartCreateLoft: () => void;
   readonly onStartCreateSweep: () => void;
+  readonly onStartCreateSketch3D?: () => void;
   readonly onStartCreateHole?: () => void;
   readonly onStartCreateDraft?: () => void;
   readonly onStartCreateRib?: () => void;
@@ -228,6 +230,7 @@ export class RibbonBar {
   readonly #sketchConstraintButtons: Record<CoreConstraintKind, HTMLButtonElement>;
   readonly #sketchAdvancedBtn: HTMLButtonElement;
   readonly #sketchG2Btn: HTMLButtonElement;
+  readonly #sketch3dBtn: HTMLButtonElement;
 
   readonly #inspectTotalVolume: HTMLSpanElement;
   readonly #inspectSelectedVolume: HTMLSpanElement;
@@ -422,6 +425,7 @@ export class RibbonBar {
       circularPattern: () => callbacks.onStartCreateCircularPattern(),
       loft: () => callbacks.onStartCreateLoft(),
       sweep: () => callbacks.onStartCreateSweep(),
+      sketch3d: () => callbacks.onStartCreateSketch3D?.(),
       hole: () => callbacks.onStartCreateHole?.(),
       draft: () => callbacks.onStartCreateDraft?.(),
       rib: () => callbacks.onStartCreateRib?.(),
@@ -592,6 +596,13 @@ export class RibbonBar {
       { testId: 'ribbon-group-sketch-spline' },
     );
 
+    this.#sketch3dBtn = b('sketch3d');
+    const sketch3dGroup = makeGroup(
+      '3D SKETCH',
+      [this.#sketch3dBtn],
+      { testId: 'ribbon-group-sketch-3d' },
+    );
+
     const sketchPanel = createEl(
       'div',
       { className: 'ribbon-panel ribbon-panel-sketch-hidden-scroll', testId: 'ribbon-panel-sketch' },
@@ -600,6 +611,7 @@ export class RibbonBar {
       sketchConstraintGroup,
       sketchAdvancedWrap,
       sketchSplineGroup,
+      sketch3dGroup,
     );
 
     // 5. Studio, Calibration & Vertical Workbench Controls
@@ -797,6 +809,7 @@ export class RibbonBar {
 
     this.#sketchG2Btn.disabled = !editingSketch;
     this.#sketchG2Btn.dataset['eligible'] = String(editingSketch && this.#callbacks.canApplySketchConstraint('g2'));
+    this.#sketch3dBtn.disabled = !ready || state.sketchMode !== 'inactive';
 
     // Update INSPECT / LEATHER / EXPORT Studio, Calibration & Shop Folder buttons
     const allowStudio = ready && !editingSketch;

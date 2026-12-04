@@ -49,10 +49,13 @@ import {
   computeDefaultLinearPatternDraft,
   computeDefaultLoftDraft,
   computeDefaultMirrorDraft,
+  computeDefaultSketch3DDraft,
   computeDefaultSweepDraft,
+  convertSketch3DDraftDisplayUnit,
   createConstructDraftFromFeature,
   listActiveDatumAxes,
   listActiveDatumPlanes,
+  listActiveSketch3DFeatures,
   listPlaneRefChoices,
   validateConstructDraft,
   type AxisDirPreset,
@@ -66,11 +69,15 @@ import {
   type DatumPlaneDraftMode,
   type EvaluatedDatumAxisFeature,
   type EvaluatedDatumPlaneFeature,
+  type EvaluatedSketch3DFeature,
   type LinearPatternDraft,
   type LoftDraft,
   type LoftSectionDraft,
   type MirrorDraft,
   type PlaneRefChoice,
+  type Sketch3DDraft,
+  type Sketch3DEntityKind,
+  type Sketch3DPointDraft,
   type SweepDraft,
   type SweepLawDraftKind,
 } from './m3-construct-drafts.js';
@@ -112,13 +119,16 @@ export {
   computeDefaultRibDraft,
   computeDefaultScaleBodyDraft,
   computeDefaultShellDraft,
+  computeDefaultSketch3DDraft,
   computeDefaultSplitBodyDraft,
   computeDefaultSweepDraft,
+  convertSketch3DDraftDisplayUnit,
   createConstructDraftFromFeature,
   createDressingDraftFromFeature,
   createM34cDraftFromFeature,
   listActiveDatumAxes,
   listActiveDatumPlanes,
+  listActiveSketch3DFeatures,
   listActiveSolidFeatures,
   listPlaneRefChoices,
   validateConstructDraft,
@@ -140,6 +150,7 @@ export {
   type DressingDraft,
   type EvaluatedDatumAxisFeature,
   type EvaluatedDatumPlaneFeature,
+  type EvaluatedSketch3DFeature,
   type FilletDraft,
   type HoleDraft,
   type LinearPatternDraft,
@@ -154,6 +165,9 @@ export {
   type RibDraft,
   type ScaleBodyDraft,
   type ShellDraft,
+  type Sketch3DDraft,
+  type Sketch3DEntityKind,
+  type Sketch3DPointDraft,
   type SplitBodyDraft,
   type SweepDraft,
   type SweepLawDraftKind,
@@ -427,6 +441,7 @@ export function listUpstreamSolidFeatures(
     }
     if (
       f.kind !== 'sketch' &&
+      f.kind !== 'sketch3d' &&
       f.kind !== 'datumPlane' &&
       f.kind !== 'datumAxis' &&
       isFeatureActive(f)
@@ -587,7 +602,8 @@ export function validateDraft(
     draft.kind === 'linearPattern' ||
     draft.kind === 'circularPattern' ||
     draft.kind === 'loft' ||
-    draft.kind === 'sweep'
+    draft.kind === 'sweep' ||
+    draft.kind === 'sketch3d'
   ) {
     return validateConstructDraft(draft, evaluation, displayUnit, editingFeatureId);
   }
@@ -1128,6 +1144,7 @@ export function createDraftFromFeature(
     case 'circularPattern':
     case 'loft':
     case 'sweep':
+    case 'sketch3d':
       return createConstructDraftFromFeature(feature, displayUnit);
     case 'hole':
     case 'draft':
@@ -1176,6 +1193,13 @@ export function formatFeatureSummary(
           : `${planeLabel} (suppressed)`;
       }
       return `${planeLabel} (${String(feature.profiles.length)} profiles, ${String(feature.solveResult.dof)} DOF)`;
+    }
+    case 'sketch3d': {
+      if (feature.wireframe === null) {
+        return feature.rolledBack ? '3D (rolled back)' : '3D (suppressed)';
+      }
+      const primaryKind = feature.params.entities[0]?.kind ?? 'curve';
+      return `${primaryKind} · ${formatLength(feature.wireframe.totalLengthMm, unit)} (${String(feature.wireframe.edgeCount)} edge${feature.wireframe.edgeCount === 1 ? '' : 's'})`;
     }
     case 'extrude': {
       const ext = feature.params.extent;

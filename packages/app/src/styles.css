@@ -2357,6 +2357,25 @@ select:focus-visible {
   gap: 5px;
 }
 
+.pm-sketch3d-points {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pm-sketch3d-pt-row {
+  display: grid;
+  grid-template-columns: 34px repeat(3, minmax(0, 1fr)) auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.pm-sketch3d-pt-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
 .pm-vec3-cell {
   display: flex;
   align-items: center;

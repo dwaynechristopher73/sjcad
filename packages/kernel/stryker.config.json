@@ -18,6 +18,7 @@
   "mutate": [
     "src/sketch/solver/**/*.ts",
     "src/sketch/profile-extractor.ts",
+    "src/sketch/sketch3d-schema.ts",
     "src/topology/topology-naming.ts",
     "src/datum/datum-geometry.ts",
     "src/document/**/*.ts",

@@ -473,6 +473,11 @@
       "category": "Modeling",
       "summary": "Hollow a solid body to a uniform wall thickness while removing selected open faces."
     },
+    "create-sketch3d-btn": {
+      "title": "3D Sketch",
+      "category": "Sketching",
+      "summary": "Create a parametric 3D spatial curve (spline, polyline, 3-point arc, line, helix, or curve on face) for 3D sweeps and guide rails."
+    },
     "create-sphere-btn": {
       "title": "Create Sphere",
       "category": "Modeling",
@@ -2149,6 +2154,91 @@
       "category": "Modeling",
       "summary": "Set the uniform wall thickness retained after hollowing the solid body."
     },
+    "pm-sketch3d-add-point": {
+      "title": "Add 3D Point",
+      "category": "Sketching",
+      "summary": "Append a new 3D coordinate row to the spatial spline, polyline, or curve-on-face point chain."
+    },
+    "pm-sketch3d-closed": {
+      "title": "Closed 3D Loop",
+      "category": "Sketching",
+      "summary": "Close the 3D spline, polyline, or curve-on-face seamlessly from the final point back to the first point (requires at least 3 points)."
+    },
+    "pm-sketch3d-construction": {
+      "title": "Construction 3D Curve",
+      "category": "Sketching",
+      "summary": "Mark this 3D curve as dashed reference construction geometry excluded from primary sweep wire assembly."
+    },
+    "pm-sketch3d-entity-kind": {
+      "title": "3D Curve Type",
+      "category": "Sketching",
+      "summary": "Choose the 3D spatial curve primitive: C2 cubic B-spline, polyline, 3-point spatial circular arc, line, cylindrical helix, or curve projected on a solid face."
+    },
+    "pm-sketch3d-face-chip": {
+      "title": "Selected Target Face",
+      "category": "Sketching",
+      "summary": "Displays the picked solid face for a Curve on Face 3D sketch and provides a quick button to clear the selection."
+    },
+    "pm-sketch3d-face-pick": {
+      "title": "Pick Target Surface Face",
+      "category": "Sketching",
+      "summary": "Toggle 3D viewport face picking to bind a Curve on Face onto the selected solid surface."
+    },
+    "pm-sketch3d-face-target": {
+      "title": "Target Surface Body",
+      "category": "Sketching",
+      "summary": "Select the active upstream solid body carrying the target face for a Curve on Face 3D sketch."
+    },
+    "pm-sketch3d-helix-axis-x": {
+      "title": "Helix Axis X",
+      "category": "Sketching",
+      "summary": "X component of the 3D helix axis direction vector (normalized automatically; must be non-zero)."
+    },
+    "pm-sketch3d-helix-axis-y": {
+      "title": "Helix Axis Y",
+      "category": "Sketching",
+      "summary": "Y component of the 3D helix axis direction vector (normalized automatically; must be non-zero)."
+    },
+    "pm-sketch3d-helix-axis-z": {
+      "title": "Helix Axis Z",
+      "category": "Sketching",
+      "summary": "Z component of the 3D helix axis direction vector (normalized automatically; must be non-zero)."
+    },
+    "pm-sketch3d-helix-height": {
+      "title": "Helix Height",
+      "category": "Sketching",
+      "summary": "Total axial height of the cylindrical helix in the active display unit; turns equal height divided by pitch."
+    },
+    "pm-sketch3d-helix-lefthanded": {
+      "title": "Left-Handed Helix",
+      "category": "Sketching",
+      "summary": "Reverse helix winding from standard right-handed to left-handed chirality."
+    },
+    "pm-sketch3d-helix-origin-x": {
+      "title": "Helix Origin X",
+      "category": "Sketching",
+      "summary": "X coordinate of the helix base center in the active display unit."
+    },
+    "pm-sketch3d-helix-origin-y": {
+      "title": "Helix Origin Y",
+      "category": "Sketching",
+      "summary": "Y coordinate of the helix base center in the active display unit."
+    },
+    "pm-sketch3d-helix-origin-z": {
+      "title": "Helix Origin Z",
+      "category": "Sketching",
+      "summary": "Z coordinate of the helix base center in the active display unit."
+    },
+    "pm-sketch3d-helix-pitch": {
+      "title": "Helix Pitch",
+      "category": "Sketching",
+      "summary": "Axial advance per full 360-degree revolution in the active display unit (must be positive)."
+    },
+    "pm-sketch3d-helix-radius": {
+      "title": "Helix Radius",
+      "category": "Sketching",
+      "summary": "Cylindrical radius from the helix axis to the curve centerline in the active display unit (must be positive)."
+    },
     "pm-split-keep": {
       "title": "Bodies to Keep",
       "category": "Modeling",
@@ -2253,6 +2343,11 @@
       "title": "Sweep Path Sketch",
       "category": "Modeling",
       "summary": "Select the sketch containing the path curve for the sweep."
+    },
+    "pm-sweep-spine-sketch3d": {
+      "title": "3D Sketch Sweep Spine",
+      "category": "Modeling",
+      "summary": "Select an active contiguous 3D Sketch spatial wire to drive the sweep path."
     },
     "pm-sweep-spine-target": {
       "title": "Spine Edge Body",
@@ -3241,6 +3336,16 @@
       "title": "Scale Allowance Preset",
       "category": "Modeling",
       "summary": "Apply a preset uniform scale multiplier for foundry casting or sizing compensation."
+    },
+    "pm-sketch3d-pt-": {
+      "title": "3D Point Coordinate",
+      "category": "Sketching",
+      "summary": "Enter the X, Y, or Z world coordinate for this 3D spatial point in the active display unit (mm, um, or in)."
+    },
+    "pm-sketch3d-pt-remove-": {
+      "title": "Remove 3D Point",
+      "category": "Sketching",
+      "summary": "Delete this 3D point row from the spatial curve point chain."
     },
     "sketch-dim-label-": {
       "title": "Edit Sketch Dimension",

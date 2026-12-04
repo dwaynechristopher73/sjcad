@@ -51,37 +51,37 @@ jobs:
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/sketch/profile-extractor.ts,src/topology/topology-naming.ts,src/datum/datum-geometry.ts,src/precision/precision-profile.ts'
+            mutate: 'src/sketch/profile-extractor.ts,src/topology/topology-naming.ts,src/datum/datum-geometry.ts,src/precision/precision-profile.ts,src/sketch/sketch3d-schema.ts'
           - shard: kernel-document-a
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:1-1999'
+            mutate: 'src/document/document-session.ts:1-2039'
           - shard: kernel-document-b
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:2000-3043'
+            mutate: 'src/document/document-session.ts:2040-3404'
           - shard: kernel-document-c
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:3044-4340'
+            mutate: 'src/document/document-session.ts:3405-4774'
           - shard: kernel-document-d
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:4341-999999'
+            mutate: 'src/document/document-session.ts:4775-999999'
           - shard: kernel-feature-schema-a
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/feature-schema.ts:1-1709'
+            mutate: 'src/document/feature-schema.ts:1-1765'
           - shard: kernel-feature-schema-b
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/feature-schema.ts:1710-999999'
+            mutate: 'src/document/feature-schema.ts:1766-999999'
           - shard: kernel-persistence
             pkg: kernel
             workspace: '@sjcad/kernel'

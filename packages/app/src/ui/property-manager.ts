@@ -94,6 +94,8 @@ function kindLabel(kind: FeatureDraft['kind']): string {
       return 'Loft';
     case 'sweep':
       return 'Sweep';
+    case 'sketch3d':
+      return '3D Sketch';
     case 'hole':
       return 'Hole';
     case 'draft':
@@ -1906,6 +1908,7 @@ export class PropertyManagerPanel {
       case 'circularPattern':
       case 'loft':
       case 'sweep':
+      case 'sketch3d':
         this.#constructController.build(draft);
         return;
       case 'hole':
@@ -2009,6 +2012,7 @@ export class PropertyManagerPanel {
       case 'circularPattern':
       case 'loft':
       case 'sweep':
+      case 'sketch3d':
         this.#constructController.sync(panel.draft);
         break;
       case 'hole':

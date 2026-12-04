@@ -29,6 +29,7 @@ import {
 import {
   displayUnitLabel,
   listActiveDatumAxes,
+  listActiveSketch3DFeatures,
   listActiveSolidFeatures,
   listPlaneRefChoices,
   listSketchFeatures,
@@ -46,6 +47,8 @@ import {
   type LoftDraft,
   type MirrorDraft,
   type PlaneRefChoice,
+  type Sketch3DDraft,
+  type Sketch3DEntityKind,
   type SweepDraft,
   type SweepLawDraftKind,
 } from './state.js';
@@ -339,6 +342,8 @@ interface SweepControls {
   readonly spineKindSelect: HTMLSelectElement;
   readonly spineSketchField: HTMLLabelElement;
   readonly spineSketchSelect: HTMLSelectElement;
+  readonly spineSketch3DField: HTMLLabelElement;
+  readonly spineSketch3DSelect: HTMLSelectElement;
   readonly spineEdgesBox: HTMLDivElement;
   readonly spineTargetSelect: HTMLSelectElement;
   readonly spineEdgesList: HTMLDivElement;
@@ -359,6 +364,38 @@ interface SweepControls {
   readonly twistInput: HTMLInputElement;
 }
 
+interface Sketch3DPointRowControls {
+  readonly x: HTMLInputElement;
+  readonly y: HTMLInputElement;
+  readonly z: HTMLInputElement;
+  readonly removeBtn: HTMLButtonElement;
+}
+
+interface Sketch3DControls {
+  readonly entityKindSelect: HTMLSelectElement;
+  readonly closedRow: HTMLLabelElement;
+  readonly closedCheckbox: HTMLInputElement;
+  readonly constructionCheckbox: HTMLInputElement;
+  readonly pointsGroup: HTMLFieldSetElement;
+  readonly pointsUnitEl: HTMLSpanElement;
+  readonly pointsList: HTMLDivElement;
+  readonly addPointBtn: HTMLButtonElement;
+  pointRows: Sketch3DPointRowControls[];
+  renderedSignature: string;
+  readonly helixGroup: HTMLFieldSetElement;
+  readonly originVec: Vec3Controls;
+  readonly axisVec: Vec3Controls;
+  readonly pitchInput: HTMLInputElement;
+  readonly pitchUnit: HTMLSpanElement | null;
+  readonly heightInput: HTMLInputElement;
+  readonly heightUnit: HTMLSpanElement | null;
+  readonly radiusInput: HTMLInputElement;
+  readonly radiusUnit: HTMLSpanElement | null;
+  readonly leftHandedCheckbox: HTMLInputElement;
+  readonly faceGroup: HTMLFieldSetElement;
+  readonly facePicker: PlanarFacePickerControls;
+}
+
 export class ConstructPropertyManagerController {
   readonly #host: ConstructPmHost;
   #datumPlane: DatumPlaneControls | null = null;
@@ -368,6 +405,7 @@ export class ConstructPropertyManagerController {
   #circularPattern: CircularPatternControls | null = null;
   #loft: LoftControls | null = null;
   #sweep: SweepControls | null = null;
+  #sketch3d: Sketch3DControls | null = null;
 
   constructor(host: ConstructPmHost) {
     this.#host = host;
@@ -381,6 +419,7 @@ export class ConstructPropertyManagerController {
     this.#circularPattern = null;
     this.#loft = null;
     this.#sweep = null;
+    this.#sketch3d = null;
   }
 
   #listSolidOptions(includeIds: readonly FeatureId[] = []): readonly SelectOption[] {
@@ -440,6 +479,9 @@ export class ConstructPropertyManagerController {
       case 'sweep':
         this.#buildSweep(draft);
         return;
+      case 'sketch3d':
+        this.#buildSketch3D(draft);
+        return;
     }
   }
 
@@ -465,6 +507,9 @@ export class ConstructPropertyManagerController {
         return;
       case 'sweep':
         this.#syncSweep(draft);
+        return;
+      case 'sketch3d':
+        this.#syncSketch3D(draft);
         return;
     }
   }
@@ -1527,6 +1572,9 @@ export class ConstructPropertyManagerController {
     const spineSketchRow = buildSelectRow('Spine Sketch', 'pm-sweep-spine-sketch', (val) =>
       update((c) => ({ ...c, spineSketchFeatureId: val })),
     );
+    const spineSketch3DRow = buildSelectRow('3D Sketch Spine', 'pm-sweep-spine-sketch3d', (val) =>
+      update((c) => ({ ...c, spineSketch3DFeatureId: val })),
+    );
     const spineTargetRow = buildSelectRow('Edge Body', 'pm-sweep-spine-target', (val) =>
       update((c) => ({ ...c, spineSourceFeatureId: val, spineEdges: [] })),
     );
@@ -1549,6 +1597,7 @@ export class ConstructPropertyManagerController {
     const spineGroup = createPmGroup('SPINE PATH',
       spineKindRow.row,
       spineSketchRow.row,
+      spineSketch3DRow.row,
       spineEdgesBox,
     );
 
@@ -1636,6 +1685,8 @@ export class ConstructPropertyManagerController {
       spineKindSelect: spineKindRow.select,
       spineSketchField: spineSketchRow.row,
       spineSketchSelect: spineSketchRow.select,
+      spineSketch3DField: spineSketch3DRow.row,
+      spineSketch3DSelect: spineSketch3DRow.select,
       spineEdgesBox,
       spineTargetSelect: spineTargetRow.select,
       spineEdgesList,
@@ -1684,14 +1735,25 @@ export class ConstructPropertyManagerController {
     }
     populateSelect(c.profileIdSelect, profileOpts, draft.profileId);
 
+    const sketch3Ds = listActiveSketch3DFeatures(evalDoc, editingId);
+    const sketch3DOpts: SelectOption[] =
+      sketch3Ds.length > 0
+        ? sketch3Ds.map((s) => ({
+            value: s.id,
+            label: `${s.name} (3D)`,
+          }))
+        : [{ value: '', label: 'No 3D sketches available' }];
+
     populateSelect(
       c.spineKindSelect,
       getUiSelectOptions('pmc-opts-19'),
       draft.spineKind,
     );
     c.spineSketchField.hidden = draft.spineKind !== 'sketchEntities';
+    c.spineSketch3DField.hidden = draft.spineKind !== 'sketch3d';
     c.spineEdgesBox.hidden = draft.spineKind !== 'solidEdges';
     populateSelect(c.spineSketchSelect, sketchOpts, draft.spineSketchFeatureId);
+    populateSelect(c.spineSketch3DSelect, sketch3DOpts, draft.spineSketch3DFeatureId ?? '');
 
     const solidOpts = this.#listSolidOptions([
       draft.spineSourceFeatureId,
@@ -1725,7 +1787,11 @@ export class ConstructPropertyManagerController {
 
     populateSelect(
       c.auxSpineSelect,
-      [{ value: '', label: 'None' }, ...sketchOpts],
+      [
+        { value: '', label: 'None' },
+        ...(sketches.length > 0 ? sketchOpts : []),
+        ...(sketch3Ds.length > 0 ? sketch3DOpts : []),
+      ],
       draft.auxSpineSketchFeatureId ?? '',
     );
     populateSelect(
@@ -1755,5 +1821,308 @@ export class ConstructPropertyManagerController {
     populateSelect(c.operationSelect, getBooleanOpOptions(), draft.operation);
     c.targetField.hidden = draft.operation === 'new';
     populateSelect(c.targetSelect, solidOpts, draft.targetFeatureIds[0] ?? '');
+  }
+
+  // ==================== 8. 3D SKETCH ====================
+  #buildSketch3D(draft: Sketch3DDraft): void {
+    const unit = displayUnitLabel(this.#host.getDisplayUnit());
+    const update = (fn: (cur: Sketch3DDraft) => Sketch3DDraft): void => {
+      const cur = this.#host.getDraft();
+      if (cur?.kind === 'sketch3d') this.#host.emitDraft(fn(cur));
+    };
+
+    const kindRow = buildSelectRow('Curve Type', 'pm-sketch3d-entity-kind', (val) =>
+      update((c) => {
+        const nextKind = val as Sketch3DEntityKind;
+        let pts = c.points;
+        if (nextKind === 'line3d') {
+          pts = pts.length >= 2 ? pts.slice(0, 2) : [...pts, { x: '30', y: '0', z: '10' }];
+        } else if (nextKind === 'arc3d') {
+          pts =
+            pts.length >= 3
+              ? pts.slice(0, 3)
+              : [...pts, { x: '20', y: '10', z: '10' }, { x: '40', y: '0', z: '0' }].slice(0, 3);
+        }
+        return {
+          ...c,
+          entityKind: nextKind,
+          points: pts,
+          pickingFace: nextKind === 'curveOnSurface3d',
+        };
+      }),
+    );
+    const closedRow = buildCheckboxRow(
+      'Closed 3D Loop',
+      draft.closed,
+      'pm-sketch3d-closed',
+      (checked) => update((c) => ({ ...c, closed: checked })),
+    );
+    const constrRow = buildCheckboxRow(
+      'Construction Curve',
+      draft.construction,
+      'pm-sketch3d-construction',
+      (checked) => update((c) => ({ ...c, construction: checked })),
+    );
+    const curveGroup = createPmGroup(
+      '3D CURVE ENTITY',
+      kindRow.row,
+      closedRow.row,
+      constrRow.row,
+    );
+
+    const pointsUnitEl = createEl('span', { className: 'pm-vec3-unit', text: unit });
+    const pointsList = createEl('div', { className: 'pm-sketch3d-points' });
+    const addPointBtn = createEl('button', {
+      className: 'pm-ref-face-btn',
+      text: '+ Add Point',
+      testId: 'pm-sketch3d-add-point',
+      attrs: { type: 'button' },
+    });
+    addPointBtn.addEventListener('click', () =>
+      update((c) => {
+        const last = c.points[c.points.length - 1];
+        const nextX = last !== undefined && Number.isFinite(Number(last.x)) ? String(Number(last.x) + 10) : '10';
+        return {
+          ...c,
+          points: [...c.points, { x: nextX, y: last?.y ?? '0', z: last?.z ?? '0' }],
+        };
+      }),
+    );
+    const pointsGroup = createPmGroup(
+      '3D POINTS',
+      createEl(
+        'div',
+        { className: 'pm-vec3-header' },
+        createEl('span', { className: 'pm-field-label', text: 'Coordinates (X / Y / Z)' }),
+        pointsUnitEl,
+      ),
+      pointsList,
+      addPointBtn,
+    );
+
+    const originVec = buildVec3Row(
+      'Origin',
+      [draft.originX, draft.originY, draft.originZ],
+      ['pm-sketch3d-helix-origin-x', 'pm-sketch3d-helix-origin-y', 'pm-sketch3d-helix-origin-z'],
+      (axis, v) =>
+        update((c) =>
+          axis === 0 ? { ...c, originX: v } : axis === 1 ? { ...c, originY: v } : { ...c, originZ: v },
+        ),
+      unit,
+    );
+    const axisVec = buildVec3Row(
+      'Axis Direction',
+      [draft.axisX, draft.axisY, draft.axisZ],
+      ['pm-sketch3d-helix-axis-x', 'pm-sketch3d-helix-axis-y', 'pm-sketch3d-helix-axis-z'],
+      (axis, v) =>
+        update((c) =>
+          axis === 0 ? { ...c, axisX: v } : axis === 1 ? { ...c, axisY: v } : { ...c, axisZ: v },
+        ),
+    );
+    const pitchRow = buildInputRow(
+      'Pitch',
+      draft.pitch,
+      'pm-sketch3d-helix-pitch',
+      (v) => update((c) => ({ ...c, pitch: v })),
+      unit,
+    );
+    const heightRow = buildInputRow(
+      'Height',
+      draft.height,
+      'pm-sketch3d-helix-height',
+      (v) => update((c) => ({ ...c, height: v })),
+      unit,
+    );
+    const radiusRow = buildInputRow(
+      'Radius',
+      draft.radius,
+      'pm-sketch3d-helix-radius',
+      (v) => update((c) => ({ ...c, radius: v })),
+      unit,
+    );
+    const leftHandedRow = buildCheckboxRow(
+      'Left-Handed Helix',
+      draft.leftHanded,
+      'pm-sketch3d-helix-lefthanded',
+      (checked) => update((c) => ({ ...c, leftHanded: checked })),
+    );
+    const helixGroup = createPmGroup(
+      'HELIX PARAMETERS',
+      originVec.wrap,
+      axisVec.wrap,
+      pitchRow.row,
+      heightRow.row,
+      radiusRow.row,
+      leftHandedRow.row,
+    );
+
+    const facePicker = buildPlanarFacePicker(
+      'pm-sketch3d',
+      (id) => update((c) => ({ ...c, targetFeatureId: id, face: null })),
+      () => update((c) => ({ ...c, pickingFace: !c.pickingFace })),
+    );
+    const faceGroup = createPmGroup('TARGET SURFACE', facePicker.box);
+
+    this.#host.container.append(
+      this.#makeNameGroup(draft.name, 'sketch3d'),
+      curveGroup,
+      faceGroup,
+      pointsGroup,
+      helixGroup,
+    );
+
+    this.#sketch3d = {
+      entityKindSelect: kindRow.select,
+      closedRow: closedRow.row,
+      closedCheckbox: closedRow.input,
+      constructionCheckbox: constrRow.input,
+      pointsGroup,
+      pointsUnitEl,
+      pointsList,
+      addPointBtn,
+      pointRows: [],
+      renderedSignature: '',
+      helixGroup,
+      originVec,
+      axisVec,
+      pitchInput: pitchRow.input,
+      pitchUnit: pitchRow.unitEl,
+      heightInput: heightRow.input,
+      heightUnit: heightRow.unitEl,
+      radiusInput: radiusRow.input,
+      radiusUnit: radiusRow.unitEl,
+      leftHandedCheckbox: leftHandedRow.input,
+      faceGroup,
+      facePicker,
+    };
+  }
+
+  #syncSketch3D(draft: Sketch3DDraft): void {
+    const c = this.#sketch3d;
+    if (c === null) return;
+    const unit = displayUnitLabel(this.#host.getDisplayUnit());
+    populateSelect(c.entityKindSelect, getUiSelectOptions('pmc-opts-sketch3d-kind'), draft.entityKind);
+
+    const isHelix = draft.entityKind === 'helix3d';
+    const isCos = draft.entityKind === 'curveOnSurface3d';
+    const supportsClosed =
+      draft.entityKind === 'spline3d' || draft.entityKind === 'polyline3d' || isCos;
+    const fixedCount = draft.entityKind === 'line3d' ? 2 : draft.entityKind === 'arc3d' ? 3 : null;
+    const minPoints = fixedCount ?? (draft.closed ? 3 : 2);
+
+    c.closedRow.hidden = !supportsClosed;
+    c.closedCheckbox.checked = draft.closed;
+    c.constructionCheckbox.checked = draft.construction;
+    c.pointsGroup.hidden = isHelix;
+    c.helixGroup.hidden = !isHelix;
+    c.faceGroup.hidden = !isCos;
+    c.addPointBtn.hidden = fixedCount !== null;
+
+    c.pointsUnitEl.textContent = unit;
+    if (c.originVec.unitEl !== null) c.originVec.unitEl.textContent = unit;
+    if (c.pitchUnit !== null) c.pitchUnit.textContent = unit;
+    if (c.heightUnit !== null) c.heightUnit.textContent = unit;
+    if (c.radiusUnit !== null) c.radiusUnit.textContent = unit;
+
+    const sig = `${draft.entityKind}:${String(draft.points.length)}:${String(minPoints)}`;
+    if (c.renderedSignature !== sig) {
+      c.renderedSignature = sig;
+      c.pointsList.replaceChildren();
+      const rows: Sketch3DPointRowControls[] = [];
+      const labels =
+        draft.entityKind === 'line3d'
+          ? ['Start', 'End']
+          : draft.entityKind === 'arc3d'
+            ? ['Start', 'Mid', 'End']
+            : null;
+      const updatePt = (idx: number, axis: 'x' | 'y' | 'z', val: string): void => {
+        const cur = this.#host.getDraft();
+        if (cur?.kind !== 'sketch3d') return;
+        const nextPts = cur.points.map((pt, i) => (i === idx ? { ...pt, [axis]: val } : pt));
+        this.#host.emitDraft({ ...cur, points: nextPts });
+      };
+      const visibleCount = fixedCount !== null ? Math.min(draft.points.length, fixedCount) : draft.points.length;
+      for (let i = 0; i < visibleCount; i += 1) {
+        const pt = draft.points[i]!;
+        const rowLabel = labels?.[i] ?? `P${String(i + 1)}`;
+        const makeAxisInput = (axis: 'x' | 'y' | 'z', val: string): HTMLInputElement => {
+          const inp = createEl('input', {
+            className: 'pm-input pm-vec3-input',
+            testId: `pm-sketch3d-pt-${axis}-${String(i)}`,
+            attrs: {
+              type: 'number',
+              step: 'any',
+              inputmode: 'decimal',
+              'aria-label': `${rowLabel} ${axis.toUpperCase()}`,
+            },
+          });
+          inp.value = val;
+          inp.addEventListener('input', () => updatePt(i, axis, inp.value));
+          return inp;
+        };
+        const ix = makeAxisInput('x', pt.x);
+        const iy = makeAxisInput('y', pt.y);
+        const iz = makeAxisInput('z', pt.z);
+        const removeBtn = createEl('button', {
+          className: 'pm-topo-chip-remove',
+          text: '×',
+          title: `Remove ${rowLabel}`,
+          testId: `pm-sketch3d-pt-remove-${String(i)}`,
+          attrs: { type: 'button', 'aria-label': `Remove ${rowLabel}` },
+        });
+        removeBtn.hidden = fixedCount !== null || draft.points.length <= minPoints;
+        removeBtn.addEventListener('click', () => {
+          const cur = this.#host.getDraft();
+          if (cur?.kind !== 'sketch3d' || cur.points.length <= minPoints) return;
+          this.#host.emitDraft({ ...cur, points: cur.points.filter((_, idx) => idx !== i) });
+        });
+        const rowEl = createEl(
+          'div',
+          { className: 'pm-sketch3d-pt-row' },
+          createEl('span', { className: 'pm-sketch3d-pt-label', text: rowLabel }),
+          ix,
+          iy,
+          iz,
+          removeBtn,
+        );
+        c.pointsList.append(rowEl);
+        rows.push({ x: ix, y: iy, z: iz, removeBtn });
+      }
+      c.pointRows = rows;
+    } else {
+      c.pointRows.forEach((row, i) => {
+        const pt = draft.points[i];
+        if (pt === undefined) return;
+        syncInput(row.x, pt.x);
+        syncInput(row.y, pt.y);
+        syncInput(row.z, pt.z);
+        row.removeBtn.hidden = fixedCount !== null || draft.points.length <= minPoints;
+      });
+    }
+
+    syncInput(c.originVec.x, draft.originX);
+    syncInput(c.originVec.y, draft.originY);
+    syncInput(c.originVec.z, draft.originZ);
+    syncInput(c.axisVec.x, draft.axisX);
+    syncInput(c.axisVec.y, draft.axisY);
+    syncInput(c.axisVec.z, draft.axisZ);
+    syncInput(c.pitchInput, draft.pitch);
+    syncInput(c.heightInput, draft.height);
+    syncInput(c.radiusInput, draft.radius);
+    c.leftHandedCheckbox.checked = draft.leftHanded;
+
+    const solidOpts = this.#listSolidOptions([draft.targetFeatureId]);
+    populateSelect(c.facePicker.targetSelect, solidOpts, draft.targetFeatureId);
+    c.facePicker.pickBtn.classList.toggle('active', draft.pickingFace);
+    c.facePicker.pickBtn.textContent = draft.pickingFace ? 'Picking Face…' : 'Pick Target Face';
+    syncFaceChip(
+      c.facePicker.chipEl,
+      draft.face,
+      'Click a solid face in 3D viewport',
+      () => {
+        const cur = this.#host.getDraft();
+        if (cur?.kind === 'sketch3d') this.#host.emitDraft({ ...cur, face: null });
+      },
+    );
   }
 }

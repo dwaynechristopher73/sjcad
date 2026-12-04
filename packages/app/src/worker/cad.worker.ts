@@ -780,23 +780,25 @@ function respondTransferable(
 function collectMeshTransferables(evaluation: DocumentEvaluation): Transferable[] {
   const seen = new Set<ArrayBuffer>();
   const transferables: Transferable[] = [];
+  const pushBuffer = (buffer: ArrayBufferLike): void => {
+    if (buffer instanceof ArrayBuffer && buffer.byteLength > 0 && !seen.has(buffer)) {
+      seen.add(buffer);
+      transferables.push(buffer);
+    }
+  };
   for (const feature of evaluation.features) {
+    if (feature.kind === 'sketch3d' && feature.wireframe !== null) {
+      pushBuffer(feature.wireframe.primarySegmentsMm.buffer);
+      pushBuffer(feature.wireframe.constructionSegmentsMm.buffer);
+    }
     if (feature.mesh === null) {
       continue;
     }
-    const buffers: ArrayBufferLike[] = [
-      feature.mesh.positions.buffer,
-      feature.mesh.normals.buffer,
-      feature.mesh.indices.buffer,
-    ];
+    pushBuffer(feature.mesh.positions.buffer);
+    pushBuffer(feature.mesh.normals.buffer);
+    pushBuffer(feature.mesh.indices.buffer);
     if (feature.mesh.faceGroups !== undefined) {
-      buffers.push(feature.mesh.faceGroups.buffer);
-    }
-    for (const buffer of buffers) {
-      if (buffer instanceof ArrayBuffer && !seen.has(buffer)) {
-        seen.add(buffer);
-        transferables.push(buffer);
-      }
+      pushBuffer(feature.mesh.faceGroups.buffer);
     }
   }
   return transferables;
