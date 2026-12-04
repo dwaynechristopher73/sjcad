@@ -7,6 +7,7 @@ import {
   type ParameterDimensionKind,
 } from '../parameters/index.js';
 import type { SketchConstraint, SketchEntity } from '../sketch/sketch-schema.js';
+import { normalizeSketch3DParams, type Sketch3DEntity } from '../sketch/sketch3d-schema.js';
 import {
   cloneFeatureNode,
   normalizeBoxParams,
@@ -147,6 +148,54 @@ function parseSketchTargetPath(
   return null;
 }
 
+type ParsedSketch3DTarget =
+  | { readonly kind: 'helixScalar'; readonly entityId: string; readonly field: 'pitchMm' | 'heightMm' | 'radiusMm' }
+  | { readonly kind: 'vec3'; readonly entityId: string; readonly field: 'start' | 'end' | 'mid' | 'origin'; readonly axis: 0 | 1 | 2 }
+  | { readonly kind: 'point'; readonly entityId: string; readonly pointIndex: number; readonly axis: 0 | 1 | 2 };
+
+function parseAxisToken(token: string): 0 | 1 | 2 | null {
+  if (token === 'x' || token === '0') return 0;
+  if (token === 'y' || token === '1') return 1;
+  if (token === 'z' || token === '2') return 2;
+  return null;
+}
+
+function parseSketch3DTargetPath(targetPath: string): ParsedSketch3DTarget | null {
+  const scalarMatch = /^entity\.(.+)\.(pitchMm|heightMm|radiusMm)$/.exec(targetPath);
+  if (scalarMatch !== null) {
+    return {
+      kind: 'helixScalar',
+      entityId: scalarMatch[1]!,
+      field: scalarMatch[2] as 'pitchMm' | 'heightMm' | 'radiusMm',
+    };
+  }
+  const vecMatch = /^entity\.(.+)\.(start|end|mid|origin)\.(x|y|z|0|1|2)$/.exec(targetPath);
+  if (vecMatch !== null) {
+    const axis = parseAxisToken(vecMatch[3]!);
+    if (axis !== null) {
+      return {
+        kind: 'vec3',
+        entityId: vecMatch[1]!,
+        field: vecMatch[2] as 'start' | 'end' | 'mid' | 'origin',
+        axis,
+      };
+    }
+  }
+  const ptMatch = /^entity\.(.+)\.points\.(\d+)\.(x|y|z|0|1|2)$/.exec(targetPath);
+  if (ptMatch !== null) {
+    const axis = parseAxisToken(ptMatch[3]!);
+    if (axis !== null) {
+      return {
+        kind: 'point',
+        entityId: ptMatch[1]!,
+        pointIndex: Number(ptMatch[2]),
+        axis,
+      };
+    }
+  }
+  return null;
+}
+
 /**
  * Determine the expected dimensional kind for `(feature, targetPath)`, throwing
  * `ParameterError('INVALID_BINDING_TARGET', ...)` when the path does not target a valid
@@ -222,6 +271,44 @@ export function getExpectedBindingDimension(
         return 'length';
       }
       if ((entity.kind === 'circle' || entity.kind === 'arc') && parsed.field === 'radius') {
+        return 'length';
+      }
+      break;
+    }
+
+    case 'sketch3d': {
+      const parsed = parseSketch3DTargetPath(targetPath);
+      if (parsed === null) {
+        break;
+      }
+      const entity = feature.params.entities.find((e) => e.id === parsed.entityId);
+      if (entity === undefined) {
+        throw new ParameterError(
+          'INVALID_BINDING_TARGET',
+          `Sketch3D "${feature.id}" has no entity with id "${parsed.entityId}"`,
+        );
+      }
+      if (parsed.kind === 'helixScalar' && entity.kind === 'helix3d') {
+        return 'length';
+      }
+      if (parsed.kind === 'vec3') {
+        if (
+          (entity.kind === 'line3d' && (parsed.field === 'start' || parsed.field === 'end')) ||
+          (entity.kind === 'arc3d' &&
+            (parsed.field === 'start' || parsed.field === 'mid' || parsed.field === 'end')) ||
+          (entity.kind === 'helix3d' && parsed.field === 'origin')
+        ) {
+          return 'length';
+        }
+      }
+      if (
+        parsed.kind === 'point' &&
+        (entity.kind === 'polyline3d' ||
+          entity.kind === 'spline3d' ||
+          entity.kind === 'curveOnSurface3d') &&
+        parsed.pointIndex >= 0 &&
+        parsed.pointIndex < entity.points.length
+      ) {
         return 'length';
       }
       break;
@@ -1116,6 +1203,65 @@ function applySingleBindingValue(feature: FeatureNode, targetPath: string, value
         }
       }
       return feature;
+    }
+
+    case 'sketch3d': {
+      const parsed = parseSketch3DTargetPath(targetPath);
+      if (parsed === null) {
+        return feature;
+      }
+      const nextEntities: Sketch3DEntity[] = feature.params.entities.map((entity) => {
+        if (entity.id !== parsed.entityId) {
+          return entity;
+        }
+        if (parsed.kind === 'helixScalar' && entity.kind === 'helix3d') {
+          return { ...entity, [parsed.field]: value };
+        }
+        if (parsed.kind === 'vec3') {
+          if (entity.kind === 'line3d' && (parsed.field === 'start' || parsed.field === 'end')) {
+            const nextVec: [number, number, number] = [...entity[parsed.field]];
+            nextVec[parsed.axis] = value;
+            return { ...entity, [parsed.field]: nextVec };
+          }
+          if (
+            entity.kind === 'arc3d' &&
+            (parsed.field === 'start' || parsed.field === 'mid' || parsed.field === 'end')
+          ) {
+            const nextVec: [number, number, number] = [...entity[parsed.field]];
+            nextVec[parsed.axis] = value;
+            return { ...entity, [parsed.field]: nextVec };
+          }
+          if (entity.kind === 'helix3d' && parsed.field === 'origin') {
+            const nextVec: [number, number, number] = [...entity.origin];
+            nextVec[parsed.axis] = value;
+            return { ...entity, origin: nextVec };
+          }
+        }
+        if (
+          parsed.kind === 'point' &&
+          (entity.kind === 'polyline3d' ||
+            entity.kind === 'spline3d' ||
+            entity.kind === 'curveOnSurface3d') &&
+          parsed.pointIndex >= 0 &&
+          parsed.pointIndex < entity.points.length
+        ) {
+          const nextPoints = entity.points.map((pt, idx) => {
+            if (idx !== parsed.pointIndex) return pt;
+            const copy: [number, number, number] = [pt[0], pt[1], pt[2]];
+            copy[parsed.axis] = value;
+            return copy;
+          });
+          return { ...entity, points: nextPoints };
+        }
+        return entity;
+      });
+      return {
+        ...feature,
+        params: normalizeSketch3DParams({
+          ...feature.params,
+          entities: nextEntities,
+        }),
+      };
     }
 
     case 'boolean':

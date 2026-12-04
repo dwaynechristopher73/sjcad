@@ -57,6 +57,12 @@ import {
   type Vec2,
 } from '../sketch/sketch-schema.js';
 import {
+  normalizeSketch3DParams,
+  type EvaluatedSketch3DSegmentSet,
+  type Sketch3DEntity,
+  type Sketch3DFeatureParams,
+} from '../sketch/sketch3d-schema.js';
+import {
   extractSketchProfiles,
   type SketchProfileId,
   type SketchProfileRegion,
@@ -245,6 +251,14 @@ interface CachedSketch {
   readonly frame: SketchPlaneFrame;
   readonly solveResult: SketchSolveResult;
   readonly profiles: readonly SketchProfileRegion[];
+}
+
+interface CachedSketch3D {
+  readonly signature: string;
+  readonly shapeId: ShapeId | null;
+  readonly boundingBox: BoundingBox | null;
+  readonly wireframe: EvaluatedSketch3DSegmentSet;
+  readonly params: Sketch3DFeatureParams;
 }
 
 interface CachedDatumPlane {
@@ -765,6 +779,15 @@ function buildFeatureNode(
         visible,
         suppressed,
       };
+    case 'sketch3d':
+      return {
+        id,
+        name,
+        kind: 'sketch3d',
+        params: normalizeSketch3DParams(input.params),
+        visible,
+        suppressed,
+      };
   }
 }
 
@@ -995,6 +1018,15 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         visible: existing.visible,
         suppressed,
       };
+    case 'sketch3d':
+      return {
+        id: existing.id,
+        name,
+        kind: 'sketch3d',
+        params: normalizeSketch3DParams(patch.params),
+        visible: existing.visible,
+        suppressed,
+      };
   }
 }
 
@@ -1010,6 +1042,7 @@ export class DocumentSession {
   readonly #tessellationResolver: DocumentTessellationResolver | undefined;
   readonly #bodyCache = new Map<FeatureId, CachedBody>();
   readonly #sketchCache = new Map<FeatureId, CachedSketch>();
+  readonly #sketch3DCache = new Map<FeatureId, CachedSketch3D>();
   readonly #datumPlaneCache = new Map<FeatureId, CachedDatumPlane>();
   readonly #datumAxisCache = new Map<FeatureId, CachedDatumAxis>();
   #consumedTargets = new Set<FeatureId>();
@@ -1087,6 +1120,7 @@ export class DocumentSession {
       scaleBody?: number;
       moveCopyBody?: number;
       mold_compensation?: number;
+      sketch3d?: number;
     } = {
       box: 1,
       cylinder: 1,
@@ -1195,6 +1229,12 @@ export class DocumentSession {
       }
     }
     if (!released.has(cached.shapeId)) {
+      this.#kernel.releaseShape(cached.shapeId);
+    }
+  }
+
+  #releaseCachedSketch3D(cached: CachedSketch3D): void {
+    if (cached.shapeId !== null) {
       this.#kernel.releaseShape(cached.shapeId);
     }
   }
@@ -2537,7 +2577,13 @@ export class DocumentSession {
     };
   }
 
-  #resolveSweepSpineSpec(spine: SweepSpineRef, featureId: FeatureId, label: string): SweepSpineSpec {
+  #resolveSweepSpineSpec(
+    spine: SweepSpineRef,
+    featureId: FeatureId,
+    label: string,
+    profile: PrecisionProfile,
+    tempShapeIds: ShapeId[],
+  ): SweepSpineSpec {
     if (spine.kind === 'sketchEntities') {
       const spineSketch = this.#sketchCache.get(spine.sketchFeatureId);
       if (spineSketch === undefined) {
@@ -2550,6 +2596,61 @@ export class DocumentSession {
         frame: spineSketch.frame,
         entities: spineSketch.solveResult.entities,
         ...(spine.entityIds !== undefined ? { entityIds: spine.entityIds } : {}),
+      };
+    }
+    if (spine.kind === 'sketch3d') {
+      const cached3D = this.#sketch3DCache.get(spine.sketch3dFeatureId);
+      if (cached3D === undefined) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          `Sweep "${featureId}" references missing or suppressed upstream ${label} 3D sketch "${spine.sketch3dFeatureId}"`,
+          { featureId },
+        );
+      }
+      if (spine.entityIds !== undefined && spine.entityIds.length > 0) {
+        const subsetIds = new Set(spine.entityIds);
+        const subsetEntities = cached3D.params.entities.filter((e) => subsetIds.has(e.id));
+        if (subsetEntities.length !== subsetIds.size) {
+          throw new TopologyOperationError(
+            'INVALID_SOLID_OPERATION',
+            `Sweep "${featureId}" ${label} references unknown entityIds on 3D sketch "${spine.sketch3dFeatureId}"`,
+            { featureId },
+          );
+        }
+        const subsetEdgeIds: ShapeId[] = [];
+        for (const entity of subsetEntities) {
+          const builtIds = this.#buildSketch3DEntityEdges(featureId, entity, profile, tempShapeIds);
+          subsetEdgeIds.push(...builtIds);
+        }
+        const tolMm = cached3D.params.wireToleranceMm ?? profile.wireHealingToleranceMm;
+        const assembled = this.#assembleSketch3DWireOrCompound(
+          subsetEdgeIds,
+          subsetEntities.length === 1 && subsetEntities[0]!.kind === 'helix3d',
+          tolMm,
+          tempShapeIds,
+        );
+        if (!assembled.isSingleContiguousWire || assembled.shapeId === null) {
+          throw new TopologyOperationError(
+            'INVALID_SOLID_OPERATION',
+            `Sweep "${featureId}" ${label} subset on 3D sketch "${spine.sketch3dFeatureId}" is not a single contiguous wire`,
+            { featureId },
+          );
+        }
+        return {
+          kind: 'wireShape',
+          wireShapeId: assembled.shapeId,
+        };
+      }
+      if (!cached3D.wireframe.isSingleContiguousWire || cached3D.shapeId === null) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          `Sweep "${featureId}" ${label} 3D sketch "${spine.sketch3dFeatureId}" is not a single contiguous wire`,
+          { featureId },
+        );
+      }
+      return {
+        kind: 'wireShape',
+        wireShapeId: cached3D.shapeId,
       };
     }
     const sourceBody = this.#bodyCache.get(spine.sourceFeatureId);
@@ -2655,22 +2756,34 @@ export class DocumentSession {
       featureId,
     );
     const profileRegion = profileRegions[0]!;
-    const spineSpec = this.#resolveSweepSpineSpec(params.spine, featureId, 'spine');
-    const auxSpineSpec =
-      params.auxSpine !== undefined
-        ? this.#resolveSweepSpineSpec(params.auxSpine, featureId, 'auxSpine')
-        : undefined;
-
-    const usesAdvanced =
-      params.mode === 'auxiliary' ||
-      auxSpineSpec !== undefined ||
-      params.guideContact !== undefined ||
-      params.curvilinearEquivalence !== undefined ||
-      params.twistAngleRad !== undefined;
-
     const tempShapeIds: ShapeId[] = [];
     let finalShapeId: ShapeId | undefined;
     try {
+      const spineSpec = this.#resolveSweepSpineSpec(
+        params.spine,
+        featureId,
+        'spine',
+        profile,
+        tempShapeIds,
+      );
+      const auxSpineSpec =
+        params.auxSpine !== undefined
+          ? this.#resolveSweepSpineSpec(
+              params.auxSpine,
+              featureId,
+              'auxSpine',
+              profile,
+              tempShapeIds,
+            )
+          : undefined;
+
+      const usesAdvanced =
+        params.mode === 'auxiliary' ||
+        auxSpineSpec !== undefined ||
+        params.guideContact !== undefined ||
+        params.curvilinearEquivalence !== undefined ||
+        params.twistAngleRad !== undefined;
+
       const swept = usesAdvanced
         ? buildAdvancedSweepFeature(
             this.#kernel,
@@ -3041,6 +3154,254 @@ export class DocumentSession {
     };
   }
 
+  #buildSketch3DEntityEdges(
+    featureId: FeatureId,
+    entity: Sketch3DEntity,
+    profile: PrecisionProfile,
+    tempShapeIds: ShapeId[],
+  ): readonly ShapeId[] {
+    switch (entity.kind) {
+      case 'line3d': {
+        const id = this.#kernel.createLine3DEdgeShape(entity.start, entity.end);
+        tempShapeIds.push(id);
+        return [id];
+      }
+      case 'polyline3d': {
+        const edgeIds: ShapeId[] = [];
+        for (let i = 0; i < entity.points.length - 1; i++) {
+          const id = this.#kernel.createLine3DEdgeShape(entity.points[i]!, entity.points[i + 1]!);
+          tempShapeIds.push(id);
+          edgeIds.push(id);
+        }
+        if (entity.closed === true) {
+          const closeId = this.#kernel.createLine3DEdgeShape(
+            entity.points[entity.points.length - 1]!,
+            entity.points[0]!,
+          );
+          tempShapeIds.push(closeId);
+          edgeIds.push(closeId);
+        }
+        return edgeIds;
+      }
+      case 'arc3d': {
+        const id = this.#kernel.createArc3DEdgeShape(entity.start, entity.mid, entity.end);
+        tempShapeIds.push(id);
+        return [id];
+      }
+      case 'spline3d': {
+        const id = this.#kernel.createInterpolatedCurveShape(entity.points, {
+          ...(entity.closed === true ? { periodic: true } : {}),
+          ...(entity.startTangent !== undefined && entity.endTangent !== undefined
+            ? { startTangent: entity.startTangent, endTangent: entity.endTangent }
+            : {}),
+        });
+        tempShapeIds.push(id);
+        return [id];
+      }
+      case 'helix3d': {
+        const id = this.#kernel.createHelixWireShape(
+          entity.origin,
+          entity.axis,
+          entity.pitchMm,
+          entity.heightMm,
+          entity.radiusMm,
+          entity.leftHanded === true,
+        );
+        tempShapeIds.push(id);
+        return [id];
+      }
+      case 'curveOnSurface3d': {
+        const targetBody = this.#bodyCache.get(entity.targetFeatureId);
+        if (targetBody === undefined) {
+          throw new TopologyOperationError(
+            'INVALID_SOLID_OPERATION',
+            `Sketch3D "${featureId}" curveOnSurface3d "${entity.id}" references missing upstream solid "${entity.targetFeatureId}"`,
+            { featureId },
+          );
+        }
+        const targetFaces = this.#kernel.getFaceDescriptors(targetBody.shapeId);
+        const targetTopology = this.#getBodyTopology(targetBody);
+        const faceIndex = resolveFaceSelector(entity.face, targetFaces, targetTopology, featureId);
+        const faceShapeId = this.#kernel.extractFaceShape(targetBody.shapeId, faceIndex);
+        tempShapeIds.push(faceShapeId);
+        const edgeId = this.#kernel.createEdgeOnSurfaceShape(
+          faceShapeId,
+          entity.points,
+          Math.min(profile.brepToleranceMm, 1e-3),
+          entity.closed === true,
+        );
+        tempShapeIds.push(edgeId);
+        return [edgeId];
+      }
+    }
+  }
+
+  #areEdgesSingleContiguousChain(edgeIds: readonly ShapeId[], wireToleranceMm: number): boolean {
+    const clusters: Vec3[] = [];
+    const edgeVerts: Array<readonly [number, number]> = [];
+    const clusterEdges: number[][] = [];
+    const findOrAddCluster = (pt: Vec3): number => {
+      for (let i = 0; i < clusters.length; i++) {
+        const c = clusters[i]!;
+        if (Math.hypot(pt[0] - c[0], pt[1] - c[1], pt[2] - c[2]) <= wireToleranceMm) {
+          return i;
+        }
+      }
+      clusters.push(pt);
+      clusterEdges.push([]);
+      return clusters.length - 1;
+    };
+
+    for (let eIdx = 0; eIdx < edgeIds.length; eIdx++) {
+      const id = edgeIds[eIdx]!;
+      const pStart = this.#kernel.evaluateEdgePointAndTangent(id, 0, 0).point;
+      const pEnd = this.#kernel.evaluateEdgePointAndTangent(id, 0, 1).point;
+      const v0 = findOrAddCluster(pStart);
+      const v1 = findOrAddCluster(pEnd);
+      edgeVerts.push([v0, v1]);
+      clusterEdges[v0]!.push(eIdx);
+      if (v1 !== v0) {
+        clusterEdges[v1]!.push(eIdx);
+      } else {
+        // Closed single edge cannot form a single simple chain with other edges.
+        return false;
+      }
+    }
+    for (const incident of clusterEdges) {
+      if (incident.length > 2) {
+        return false;
+      }
+    }
+    const visited = new Set<number>([0]);
+    const queue: number[] = [0];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      const [u, v] = edgeVerts[cur]!;
+      for (const nextEdge of [...clusterEdges[u]!, ...clusterEdges[v]!]) {
+        if (!visited.has(nextEdge)) {
+          visited.add(nextEdge);
+          queue.push(nextEdge);
+        }
+      }
+    }
+    return visited.size === edgeIds.length;
+  }
+
+  #assembleSketch3DWireOrCompound(
+    edgeIds: readonly ShapeId[],
+    isSingleHelixWire: boolean,
+    wireToleranceMm: number,
+    tempShapeIds: ShapeId[],
+  ): { readonly shapeId: ShapeId | null; readonly isSingleContiguousWire: boolean } {
+    if (edgeIds.length === 0) {
+      return { shapeId: null, isSingleContiguousWire: false };
+    }
+    if (edgeIds.length === 1) {
+      if (isSingleHelixWire) {
+        return { shapeId: edgeIds[0]!, isSingleContiguousWire: true };
+      }
+      const wireId = this.#kernel.createWireFromEdgesShape([edgeIds[0]!]);
+      tempShapeIds.push(wireId);
+      return { shapeId: wireId, isSingleContiguousWire: true };
+    }
+    if (this.#areEdgesSingleContiguousChain(edgeIds, wireToleranceMm)) {
+      try {
+        const wireId = this.#kernel.createWireFromEdgesShape(edgeIds);
+        tempShapeIds.push(wireId);
+        if (wireToleranceMm > 1e-3 || this.#kernel.isValidShape(wireId)) {
+          return { shapeId: wireId, isSingleContiguousWire: true };
+        }
+      } catch {
+        // Fall through to compound fallback when OCCT wire assembly declines.
+      }
+    }
+    const compoundId = this.#kernel.makeCompound(edgeIds);
+    tempShapeIds.push(compoundId);
+    return { shapeId: compoundId, isSingleContiguousWire: false };
+  }
+
+  #buildSketch3DShape(
+    featureId: FeatureId,
+    params: Sketch3DFeatureParams,
+    profile: PrecisionProfile,
+  ): Omit<CachedSketch3D, 'signature' | 'params'> {
+    const tempShapeIds: ShapeId[] = [];
+    let finalPrimaryShapeId: ShapeId | undefined;
+    try {
+      const primaryEntities = params.entities.filter((e) => e.construction !== true);
+      const constructionEntities = params.entities.filter((e) => e.construction === true);
+
+      const primaryEdgeIds: ShapeId[] = [];
+      for (const entity of primaryEntities) {
+        primaryEdgeIds.push(
+          ...this.#buildSketch3DEntityEdges(featureId, entity, profile, tempShapeIds),
+        );
+      }
+      const constructionEdgeIds: ShapeId[] = [];
+      for (const entity of constructionEntities) {
+        constructionEdgeIds.push(
+          ...this.#buildSketch3DEntityEdges(featureId, entity, profile, tempShapeIds),
+        );
+      }
+
+      const wireTolMm = params.wireToleranceMm ?? profile.wireHealingToleranceMm;
+      const assembled = this.#assembleSketch3DWireOrCompound(
+        primaryEdgeIds,
+        primaryEntities.length === 1 && primaryEntities[0]!.kind === 'helix3d',
+        wireTolMm,
+        tempShapeIds,
+      );
+      const sampleDeflectionMm = Math.max(0.02, profile.defaultTessellation.linearDeflectionMm);
+
+      let primarySegmentsMm: Float32Array = new Float32Array(0);
+      let totalLengthMm = 0;
+      let edgeCount = 0;
+      let boundingBox: BoundingBox | null = null;
+      if (assembled.shapeId !== null) {
+        const sampled = this.#kernel.sampleWireframePolylines(assembled.shapeId, {
+          deflectionMm: sampleDeflectionMm,
+        });
+        primarySegmentsMm = sampled.segmentsMm;
+        totalLengthMm = sampled.totalLengthMm;
+        edgeCount = sampled.edgeCount;
+        boundingBox = this.#kernel.getBoundingBox(assembled.shapeId);
+        finalPrimaryShapeId = assembled.shapeId;
+      }
+
+      let constructionSegmentsMm: Float32Array = new Float32Array(0);
+      if (constructionEdgeIds.length > 0) {
+        const cShapeId =
+          constructionEdgeIds.length === 1
+            ? constructionEdgeIds[0]!
+            : this.#kernel.makeCompound(constructionEdgeIds);
+        if (constructionEdgeIds.length > 1) {
+          tempShapeIds.push(cShapeId);
+        }
+        const sampledC = this.#kernel.sampleWireframePolylines(cShapeId, {
+          deflectionMm: sampleDeflectionMm,
+        });
+        constructionSegmentsMm = sampledC.segmentsMm;
+        if (boundingBox === null) {
+          boundingBox = this.#kernel.getBoundingBox(cShapeId);
+        }
+      }
+
+      return {
+        shapeId: finalPrimaryShapeId ?? null,
+        boundingBox,
+        wireframe: {
+          primarySegmentsMm,
+          constructionSegmentsMm,
+          totalLengthMm,
+          edgeCount,
+          isSingleContiguousWire: assembled.isSingleContiguousWire,
+        },
+      };
+    } finally {
+      this.#releaseTempShapes(tempShapeIds, finalPrimaryShapeId);
+    }
+  }
+
   #syncCache(): void {
     const profile = PRECISION_PROFILES[this.#state.precisionProfile];
     const activeIds = new Set<FeatureId>();
@@ -3091,6 +3452,12 @@ export class DocumentSession {
     for (const featureId of this.#sketchCache.keys()) {
       if (!activeIds.has(featureId) || inactiveIds.has(featureId)) {
         this.#sketchCache.delete(featureId);
+      }
+    }
+    for (const [featureId, cached] of this.#sketch3DCache.entries()) {
+      if (!activeIds.has(featureId) || inactiveIds.has(featureId)) {
+        this.#releaseCachedSketch3D(cached);
+        this.#sketch3DCache.delete(featureId);
       }
     }
     for (const featureId of this.#datumPlaneCache.keys()) {
@@ -3229,11 +3596,56 @@ export class DocumentSession {
         continue;
       }
 
+      if (feature.kind === 'sketch3d') {
+        const depSigs: string[] = [];
+        for (const entity of feature.params.entities) {
+          if (entity.kind === 'curveOnSurface3d') {
+            const tid = entity.targetFeatureId;
+            const tSig = computedSignatures.get(tid);
+            if (tSig === undefined || !this.#bodyCache.has(tid)) {
+              throw new TopologyOperationError(
+                'INVALID_SOLID_OPERATION',
+                `Sketch3D "${feature.id}" curveOnSurface3d "${entity.id}" references missing upstream solid "${tid}"`,
+                { featureId: feature.id },
+              );
+            }
+            depSigs.push(`${tid}@${tSig}`);
+          }
+        }
+        const signature = `${profile.id}|${getFeatureSignature(feature)}|deps:${depSigs.join(',')}`;
+        computedSignatures.set(feature.id, signature);
+        const existing3D = this.#sketch3DCache.get(feature.id);
+        if (existing3D !== undefined && existing3D.signature === signature) {
+          continue;
+        }
+        if (existing3D !== undefined) {
+          this.#releaseCachedSketch3D(existing3D);
+          this.#sketch3DCache.delete(feature.id);
+        }
+        const built3D = this.#buildSketch3DShape(feature.id, feature.params, profile);
+        this.#sketch3DCache.set(feature.id, {
+          signature,
+          ...built3D,
+          params: feature.params,
+        });
+        continue;
+      }
+
       if (feature.kind === 'extrude' || feature.kind === 'revolve') {
         const sketchId = feature.params.sketchFeatureId;
         const sketchCached = this.#sketchCache.get(sketchId);
         const sketchSig = computedSignatures.get(sketchId);
         if (sketchCached === undefined || sketchSig === undefined) {
+          if (
+            this.#sketch3DCache.has(sketchId) ||
+            this.#state.features.some((f) => f.id === sketchId && f.kind === 'sketch3d')
+          ) {
+            throw new TopologyOperationError(
+              'INVALID_SOLID_OPERATION',
+              `Planar operation "${feature.kind}" ("${feature.id}") cannot target non-planar 3D sketch "${sketchId}"; use Sweep or a planar 2D sketch instead`,
+              { featureId: feature.id },
+            );
+          }
           throw new Error(
             `Feature "${feature.id}" references missing upstream sketch "${sketchId}"`,
           );
@@ -3690,6 +4102,17 @@ export class DocumentSession {
             );
           }
           spineDepSig = `sk:${spSkId}@${spSkSig}`;
+        } else if (feature.params.spine.kind === 'sketch3d') {
+          const sp3dId = feature.params.spine.sketch3dFeatureId;
+          const sp3dSig = computedSignatures.get(sp3dId);
+          if (sp3dSig === undefined || !this.#sketch3DCache.has(sp3dId)) {
+            throw new TopologyOperationError(
+              'INVALID_SOLID_OPERATION',
+              `Sweep "${feature.id}" references missing or suppressed upstream 3D sketch spine "${sp3dId}"`,
+              { featureId: feature.id },
+            );
+          }
+          spineDepSig = `sk3d:${sp3dId}@${sp3dSig}`;
         } else {
           const srcId = feature.params.spine.sourceFeatureId;
           const srcSig = computedSignatures.get(srcId);
@@ -3712,6 +4135,17 @@ export class DocumentSession {
               );
             }
             auxSpineDepSig = `|aux:sk:${auxSkId}@${auxSkSig}`;
+          } else if (feature.params.auxSpine.kind === 'sketch3d') {
+            const aux3dId = feature.params.auxSpine.sketch3dFeatureId;
+            const aux3dSig = computedSignatures.get(aux3dId);
+            if (aux3dSig === undefined || !this.#sketch3DCache.has(aux3dId)) {
+              throw new TopologyOperationError(
+                'INVALID_SOLID_OPERATION',
+                `Sweep "${feature.id}" references missing or suppressed upstream 3D sketch auxSpine "${aux3dId}"`,
+                { featureId: feature.id },
+              );
+            }
+            auxSpineDepSig = `|aux:sk3d:${aux3dId}@${aux3dSig}`;
           } else {
             const auxSrcId = feature.params.auxSpine.sourceFeatureId;
             const auxSrcSig = computedSignatures.get(auxSrcId);
@@ -4344,6 +4778,10 @@ export class DocumentSession {
     }
     this.#bodyCache.clear();
     this.#sketchCache.clear();
+    for (const cached of this.#sketch3DCache.values()) {
+      this.#releaseCachedSketch3D(cached);
+    }
+    this.#sketch3DCache.clear();
     this.#datumPlaneCache.clear();
     this.#datumAxisCache.clear();
     this.#consumedTargets.clear();
@@ -4552,6 +4990,56 @@ export class DocumentSession {
           profiles: cachedSketch.profiles,
           volume: 0,
           boundingBox: null,
+          mesh: null,
+          vertexCount: 0,
+          triangleCount: 0,
+        });
+        continue;
+      }
+
+      if (cloned.kind === 'sketch3d') {
+        if (isInactive) {
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'sketch3d',
+            params: cloned.params,
+            visible: cloned.visible,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            wireframe: null,
+            volume: 0,
+            boundingBox: null,
+            mesh: null,
+            vertexCount: 0,
+            triangleCount: 0,
+          });
+          continue;
+        }
+        const cached3D = this.#sketch3DCache.get(cloned.id);
+        if (cached3D === undefined) {
+          throw new Error(`Internal error: missing cached 3D sketch for feature "${cloned.id}"`);
+        }
+        evaluatedFeatures.push({
+          id: cloned.id,
+          name: cloned.name,
+          kind: 'sketch3d',
+          params: cloned.params,
+          visible: cloned.visible,
+          suppressed: false,
+          suppressedByDependency: false,
+          rolledBack: false,
+          wireframe: {
+            primarySegmentsMm: new Float32Array(cached3D.wireframe.primarySegmentsMm),
+            constructionSegmentsMm: new Float32Array(cached3D.wireframe.constructionSegmentsMm),
+            totalLengthMm: cached3D.wireframe.totalLengthMm,
+            edgeCount: cached3D.wireframe.edgeCount,
+            isSingleContiguousWire: cached3D.wireframe.isSingleContiguousWire,
+          },
+          volume: 0,
+          boundingBox:
+            cached3D.boundingBox !== null ? cloneBoundingBox(cached3D.boundingBox) : null,
           mesh: null,
           vertexCount: 0,
           triangleCount: 0,
@@ -5256,6 +5744,11 @@ export class DocumentSession {
                   (prevCounters.mold_compensation ?? 1) + (kind === 'mold_compensation' ? 1 : 0),
               }
             : {}),
+          ...(kind === 'sketch3d' || prevCounters.sketch3d !== undefined
+            ? {
+                sketch3d: (prevCounters.sketch3d ?? 1) + (kind === 'sketch3d' ? 1 : 0),
+              }
+            : {}),
         };
 
         let nextFeatures: FeatureNode[];
@@ -5918,6 +6411,7 @@ export class DocumentSession {
       if (
         !feature.visible ||
         feature.kind === 'sketch' ||
+        feature.kind === 'sketch3d' ||
         feature.kind === 'datumPlane' ||
         feature.kind === 'datumAxis' ||
         this.#consumedTargets.has(feature.id)

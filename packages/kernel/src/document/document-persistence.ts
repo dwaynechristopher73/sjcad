@@ -53,6 +53,10 @@ import {
 } from './feature-schema.js';
 import type { BoxParams, CylinderParams, SphereParams } from '../port/brep-kernel.js';
 import {
+  normalizeSketch3DParams,
+  type Sketch3DFeatureParams,
+} from '../sketch/sketch3d-schema.js';
+import {
   cloneConfigurationTable,
   evaluateParameterTable,
   isParameterUnit,
@@ -141,6 +145,7 @@ const OPTIONAL_KIND_SEQUENCE_KEYS = [
   'scaleBody',
   'moveCopyBody',
   'mold_compensation',
+  'sketch3d',
 ] as const;
 
 const ALL_FEATURE_KINDS: readonly FeatureKind[] = [
@@ -599,6 +604,11 @@ function assertFeatureParamsRuntimeShape(kind: FeatureKind, params: Record<strin
           throw new RangeError(`Sweep "${id}" sketchEntities spine requires string sketchFeatureId`);
         }
         assertStringArrayIfDefined(spine['entityIds'], `Sweep "${id}" spine.entityIds`);
+      } else if (spine['kind'] === 'sketch3d') {
+        if (typeof spine['sketch3dFeatureId'] !== 'string') {
+          throw new RangeError(`Sweep "${id}" sketch3d spine requires string sketch3dFeatureId`);
+        }
+        assertStringArrayIfDefined(spine['entityIds'], `Sweep "${id}" spine.entityIds`);
       } else if (spine['kind'] === 'solidEdges') {
         if (typeof spine['sourceFeatureId'] !== 'string' || !Array.isArray(spine['edges'])) {
           throw new RangeError(`Sweep "${id}" solidEdges spine requires sourceFeatureId and edges`);
@@ -615,6 +625,13 @@ function assertFeatureParamsRuntimeShape(kind: FeatureKind, params: Record<strin
           if (typeof aux['sketchFeatureId'] !== 'string') {
             throw new RangeError(
               `Sweep "${id}" sketchEntities auxSpine requires string sketchFeatureId`,
+            );
+          }
+          assertStringArrayIfDefined(aux['entityIds'], `Sweep "${id}" auxSpine.entityIds`);
+        } else if (aux['kind'] === 'sketch3d') {
+          if (typeof aux['sketch3dFeatureId'] !== 'string') {
+            throw new RangeError(
+              `Sweep "${id}" sketch3d auxSpine requires string sketch3dFeatureId`,
             );
           }
           assertStringArrayIfDefined(aux['entityIds'], `Sweep "${id}" auxSpine.entityIds`);
@@ -938,6 +955,86 @@ function assertFeatureParamsRuntimeShape(kind: FeatureKind, params: Record<strin
       }
       if (typeof params['keepNominalBody'] !== 'boolean') {
         throw new RangeError(`MoldCompensation "${id}" requires boolean keepNominalBody`);
+      }
+      return;
+    }
+
+    case 'sketch3d': {
+      if (!Array.isArray(params['entities']) || params['entities'].length === 0) {
+        throw new RangeError(`Sketch3D "${id}" requires non-empty entities array`);
+      }
+      if (params['wireToleranceMm'] !== undefined && typeof params['wireToleranceMm'] !== 'number') {
+        throw new RangeError(`Sketch3D "${id}" wireToleranceMm must be numeric`);
+      }
+      for (const rawEntity of params['entities']) {
+        if (!isPlainRecord(rawEntity) || typeof rawEntity['id'] !== 'string') {
+          throw new RangeError(`Sketch3D "${id}" entity must be an object with string id`);
+        }
+        const eKind = rawEntity['kind'];
+        if (
+          rawEntity['construction'] !== undefined &&
+          typeof rawEntity['construction'] !== 'boolean'
+        ) {
+          throw new RangeError(`Sketch3D "${id}" entity construction must be boolean`);
+        }
+        if (eKind === 'line3d') {
+          assertVec3Array(rawEntity['start'], `Sketch3D "${id}" line3d start`);
+          assertVec3Array(rawEntity['end'], `Sketch3D "${id}" line3d end`);
+        } else if (eKind === 'arc3d') {
+          assertVec3Array(rawEntity['start'], `Sketch3D "${id}" arc3d start`);
+          assertVec3Array(rawEntity['mid'], `Sketch3D "${id}" arc3d mid`);
+          assertVec3Array(rawEntity['end'], `Sketch3D "${id}" arc3d end`);
+        } else if (eKind === 'polyline3d' || eKind === 'spline3d' || eKind === 'curveOnSurface3d') {
+          if (!Array.isArray(rawEntity['points'])) {
+            throw new RangeError(`Sketch3D "${id}" ${eKind} requires points array`);
+          }
+          for (const pt of rawEntity['points']) {
+            assertVec3Array(pt, `Sketch3D "${id}" ${eKind} point`);
+          }
+          if (rawEntity['closed'] !== undefined && typeof rawEntity['closed'] !== 'boolean') {
+            throw new RangeError(`Sketch3D "${id}" ${eKind} closed must be boolean`);
+          }
+          if (eKind === 'spline3d') {
+            if (rawEntity['startTangent'] !== undefined) {
+              assertVec3Array(rawEntity['startTangent'], `Sketch3D "${id}" spline3d startTangent`);
+            }
+            if (rawEntity['endTangent'] !== undefined) {
+              assertVec3Array(rawEntity['endTangent'], `Sketch3D "${id}" spline3d endTangent`);
+            }
+          } else if (eKind === 'curveOnSurface3d') {
+            if (typeof rawEntity['targetFeatureId'] !== 'string') {
+              throw new RangeError(
+                `Sketch3D "${id}" curveOnSurface3d requires string targetFeatureId`,
+              );
+            }
+            const face = rawEntity['face'];
+            if (!isPlainRecord(face) || typeof face['faceIndex'] !== 'number') {
+              throw new RangeError(`Sketch3D "${id}" curveOnSurface3d requires face selector`);
+            }
+            assertVec3Array(face['normalHint'], `Sketch3D "${id}" face.normalHint`);
+            assertVec3Array(face['centroidHint'], `Sketch3D "${id}" face.centroidHint`);
+          }
+        } else if (eKind === 'helix3d') {
+          assertVec3Array(rawEntity['origin'], `Sketch3D "${id}" helix3d origin`);
+          assertVec3Array(rawEntity['axis'], `Sketch3D "${id}" helix3d axis`);
+          if (
+            typeof rawEntity['pitchMm'] !== 'number' ||
+            typeof rawEntity['heightMm'] !== 'number' ||
+            typeof rawEntity['radiusMm'] !== 'number'
+          ) {
+            throw new RangeError(
+              `Sketch3D "${id}" helix3d requires numeric pitchMm, heightMm, and radiusMm`,
+            );
+          }
+          if (
+            rawEntity['leftHanded'] !== undefined &&
+            typeof rawEntity['leftHanded'] !== 'boolean'
+          ) {
+            throw new RangeError(`Sketch3D "${id}" helix3d leftHanded must be boolean`);
+          }
+        } else {
+          throw new RangeError(`Sketch3D "${id}" has unsupported entity kind "${String(eKind)}"`);
+        }
       }
       return;
     }
@@ -1282,6 +1379,15 @@ function validateAndNormalizeFeatureNode(
           params: normalizeMoldCompensationParams(
             rawParams as unknown as MoldCompensationFeatureParams,
           ),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'sketch3d':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'sketch3d',
+          params: normalizeSketch3DParams(rawParams as unknown as Sketch3DFeatureParams),
           visible: rawVisible,
           suppressed,
         };
