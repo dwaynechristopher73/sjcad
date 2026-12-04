@@ -235,8 +235,23 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
       await page.getByTestId(btnId).click();
       await expect(page.getByTestId('property-manager')).toBeVisible();
       await check(`pm:${btnId}`);
+      if (btnId === 'create-sweep-btn') {
+        await page.getByTestId('pm-sweep-spine-kind').selectOption('sketch3d');
+        await check('pm:create-sweep-btn:sketch3d-spine');
+      }
       await page.getByTestId('pm-cancel-btn').click();
     }
+
+    // 12. Wave 15 Sketch3D PropertyManager (spline3d, helix3d, curveOnSurface3d)
+    await page.getByTestId('ribbon-tab-sketch').click();
+    await page.getByTestId('create-sketch3d-btn').click();
+    await expect(page.getByTestId('property-manager')).toHaveAttribute('data-kind', 'sketch3d');
+    await check('pm:create-sketch3d-btn:spline3d');
+    await page.getByTestId('pm-sketch3d-entity-kind').selectOption('helix3d');
+    await check('pm:create-sketch3d-btn:helix3d');
+    await page.getByTestId('pm-sketch3d-entity-kind').selectOption('curveOnSurface3d');
+    await check('pm:create-sketch3d-btn:curveOnSurface3d');
+    await page.getByTestId('pm-cancel-btn').click();
 
     expect(allMissing, `Undocumented live-DOM controls:\n${allMissing.join('\n')}`).toEqual([]);
     expect(seenIds.size).toBeGreaterThan(250);
