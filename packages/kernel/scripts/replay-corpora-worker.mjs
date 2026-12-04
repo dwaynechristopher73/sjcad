@@ -338,6 +338,441 @@ function unwrapOrKeepSolids(kernel, fusedId) {
   return [fusedId];
 }
 
+function countShapeSolids(kernel, shapeId) {
+  const unwrapped = kernel.unwrapSolids(shapeId);
+  const count = unwrapped.length;
+  for (const id of unwrapped) {
+    kernel.releaseShape(id);
+  }
+  return count;
+}
+
+function maybeHealInvalidShape(kernel, rawId) {
+  let shapeId = rawId;
+  let valid = kernel.isValidShape(shapeId);
+  if (!valid && typeof kernel.healImportedShape === 'function') {
+    const healRes = kernel.healImportedShape(shapeId, { toleranceMm: BOOLEAN_FUZZY_TOL_MM });
+    if (healRes.shapeId !== shapeId) {
+      kernel.releaseShape(shapeId);
+      shapeId = healRes.shapeId;
+    }
+    valid = healRes.isValid;
+  }
+  return { shapeId, valid };
+}
+
+/**
+ * Robust multi-solid boolean union with zero handle leaks (`P-13 = 0`).
+ * Caller retains ownership of `shapeIds`; returns a newly created fused `ShapeId`
+ * (or compound fallback if pairwise fusion drops volume).
+ *
+ * Detects batch `booleanFuse` volume drops (`volAfter < 0.99 * max(volBefore)`) or
+ * empty-solid results (`solidCount === 0`), retrying `fuzzy = 0 -> 1e-4 -> 1e-3`,
+ * sequential pairwise fusion, and opt-in `healImportedShape(<= 1e-3)` strictly when invalid.
+ */
+export function robustBooleanFuse(kernel, shapeIds, options = {}) {
+  if (!Array.isArray(shapeIds) || shapeIds.length === 0) {
+    throw new RangeError('robustBooleanFuse requires at least one shapeId');
+  }
+  if (shapeIds.length === 1) {
+    return kernel.makeCompound([shapeIds[0]]);
+  }
+
+  const expectedSolidCount =
+    typeof options.expectedSolidCount === 'number' && options.expectedSolidCount > 0
+      ? options.expectedSolidCount
+      : 0;
+
+  let maxInputVol = 0;
+  const inputVols = [];
+  for (const id of shapeIds) {
+    const v = Math.max(0, kernel.getVolume(id));
+    inputVols.push(v);
+    if (v > maxInputVol) {
+      maxInputVol = v;
+    }
+  }
+  const minAcceptedVol = maxInputVol > 1e-9 ? 0.99 * maxInputVol : 0;
+
+  const isAcceptable = (id, enforceExpectedCount) => {
+    const vol = kernel.getVolume(id);
+    if (vol < minAcceptedVol) {
+      return false;
+    }
+    const solidCount = countShapeSolids(kernel, id);
+    if (solidCount === 0) {
+      return false;
+    }
+    if (enforceExpectedCount && expectedSolidCount > 1 && solidCount < expectedSolidCount) {
+      return false;
+    }
+    return kernel.isValidShape(id);
+  };
+
+  let bestId = null;
+  let bestScore = -1;
+
+  const considerCandidate = (candId) => {
+    const vol = kernel.getVolume(candId);
+    const valid = kernel.isValidShape(candId);
+    const solids = countShapeSolids(kernel, candId);
+    const score = (valid ? 1e12 : 0) + (solids > 0 ? 1e11 : 0) + Math.max(0, vol);
+    if (bestId === null || score > bestScore) {
+      if (bestId !== null) {
+        kernel.releaseShape(bestId);
+      }
+      bestId = candId;
+      bestScore = score;
+    } else {
+      kernel.releaseShape(candId);
+    }
+  };
+
+  try {
+    // Stage 1: Batch fuse (prefer fuzzy=0 first when multi-body expectedSolidCount > 1 to avoid
+    // falsely bridging sub-1e-3 gaps between distinct bodies)
+    const batchOrder =
+      expectedSolidCount > 1
+        ? [0, 1e-4, BOOLEAN_FUZZY_TOL_MM]
+        : [BOOLEAN_FUZZY_TOL_MM, 0, 1e-4];
+
+    for (const fz of batchOrder) {
+      let cand = null;
+      try {
+        cand = kernel.booleanFuse(shapeIds[0], shapeIds.slice(1), fz);
+      } catch {
+        cand = null;
+      }
+      if (cand !== null) {
+        if (isAcceptable(cand, true)) {
+          if (bestId !== null) {
+            kernel.releaseShape(bestId);
+            bestId = null;
+          }
+          return cand;
+        }
+        considerCandidate(cand);
+      }
+    }
+
+    // Stage 2: Sequential pairwise booleanFuse starting from largest solid (`fuzzy = 0 -> 1e-4 -> 1e-3`),
+    // with one deferred retry pass so solids bridged by later neighbors fuse cleanly before compound fallback.
+    const order = shapeIds
+      .map((id, idx) => ({ id, vol: inputVols[idx] }))
+      .sort((a, b) => b.vol - a.vol);
+
+    let acc = null;
+    let accOwned = false;
+    try {
+      acc = order[0].id;
+      let accVol = order[0].vol;
+
+      const tryPairwiseMerge = (targetId, targetVol) => {
+        const pairMinVol = 0.99 * Math.max(accVol, targetVol);
+        for (const fz of [0, 1e-4, BOOLEAN_FUZZY_TOL_MM]) {
+          let trial = null;
+          try {
+            trial = kernel.booleanFuse(acc, [targetId], fz);
+          } catch {
+            trial = null;
+          }
+          if (trial === null) continue;
+          const tVol = kernel.getVolume(trial);
+          const tSolids = countShapeSolids(kernel, trial);
+          if (tVol >= pairMinVol && tSolids > 0 && kernel.isValidShape(trial)) {
+            return trial;
+          }
+          if (tVol >= pairMinVol && tSolids > 0 && !kernel.isValidShape(trial)) {
+            const healed = maybeHealInvalidShape(kernel, trial);
+            if (
+              healed.valid &&
+              kernel.getVolume(healed.shapeId) >= pairMinVol &&
+              countShapeSolids(kernel, healed.shapeId) > 0
+            ) {
+              return healed.shapeId;
+            }
+            kernel.releaseShape(healed.shapeId);
+          } else {
+            kernel.releaseShape(trial);
+          }
+        }
+        return null;
+      };
+
+      let pending = order.slice(1);
+      for (let pass = 0; pass < 2 && pending.length > 0; pass += 1) {
+        const nextPending = [];
+        let progress = false;
+        for (const item of pending) {
+          const merged = tryPairwiseMerge(item.id, item.vol);
+          if (merged !== null) {
+            if (accOwned && acc !== null) {
+              kernel.releaseShape(acc);
+            }
+            acc = merged;
+            accOwned = true;
+            accVol = Math.max(accVol, kernel.getVolume(acc));
+            progress = true;
+          } else {
+            nextPending.push(item);
+          }
+        }
+        pending = nextPending;
+        if (!progress) break;
+      }
+
+      if (pending.length > 0) {
+        // Never drop valid solids silently: preserve remaining un-fusable solids in a compound
+        const compoundId = kernel.makeCompound([acc, ...pending.map((p) => p.id)]);
+        if (accOwned && acc !== null) {
+          kernel.releaseShape(acc);
+        }
+        acc = compoundId;
+        accOwned = true;
+      }
+
+      if (accOwned && acc !== null) {
+        const healedAcc = maybeHealInvalidShape(kernel, acc);
+        acc = healedAcc.shapeId;
+        if (isAcceptable(acc, false)) {
+          const out = acc;
+          acc = null;
+          accOwned = false;
+          if (bestId !== null) {
+            kernel.releaseShape(bestId);
+            bestId = null;
+          }
+          return out;
+        }
+        considerCandidate(acc);
+        acc = null;
+        accOwned = false;
+      }
+    } finally {
+      if (accOwned && acc !== null) {
+        kernel.releaseShape(acc);
+      }
+    }
+
+    if (bestId !== null) {
+      const healedBest = maybeHealInvalidShape(kernel, bestId);
+      bestId = null;
+      return healedBest.shapeId;
+    }
+    return kernel.makeCompound(shapeIds);
+  } catch (error) {
+    if (bestId !== null) {
+      kernel.releaseShape(bestId);
+    }
+    throw error;
+  }
+}
+
+function pointInExpandedAabb(pt, bb, pad = 0.25) {
+  return (
+    pt[0] >= bb.min[0] - pad &&
+    pt[0] <= bb.max[0] + pad &&
+    pt[1] >= bb.min[1] - pad &&
+    pt[1] <= bb.max[1] + pad &&
+    pt[2] >= bb.min[2] - pad &&
+    pt[2] <= bb.max[2] + pad
+  );
+}
+
+function matchCreatedSolidsToUuids(kernel, createdSolids, bindUuids, bodyReferencePoints) {
+  if (
+    createdSolids.length <= 1 ||
+    bindUuids.length <= 1 ||
+    !bodyReferencePoints ||
+    typeof bodyReferencePoints !== 'object'
+  ) {
+    return createdSolids.map((shapeId, i) => ({
+      uuid:
+        bindUuids.length === 0
+          ? null
+          : i < bindUuids.length
+            ? bindUuids[i]
+            : bindUuids[bindUuids.length - 1],
+      shapeId,
+    }));
+  }
+
+  const solidBbs = createdSolids.map((id) => kernel.getBoundingBox(id));
+  const assigned = new Array(createdSolids.length).fill(null);
+  const usedUuids = new Set();
+
+  for (let i = 0; i < createdSolids.length; i += 1) {
+    const bb = solidBbs[i];
+    let bestUuid = null;
+    let bestHits = 0;
+    for (const uuid of bindUuids) {
+      if (usedUuids.has(uuid)) continue;
+      const pts = bodyReferencePoints[uuid];
+      if (!Array.isArray(pts) || pts.length === 0) continue;
+      let hits = 0;
+      for (const pt of pts) {
+        if (pointInExpandedAabb(pt, bb)) {
+          hits += 1;
+        }
+      }
+      if (hits > bestHits) {
+        bestHits = hits;
+        bestUuid = uuid;
+      }
+    }
+    if (bestUuid !== null) {
+      assigned[i] = bestUuid;
+      usedUuids.add(bestUuid);
+    }
+  }
+
+  const remainingUuids = bindUuids.filter((u) => !usedUuids.has(u));
+  let remCursor = 0;
+  return createdSolids.map((shapeId, i) => {
+    const uuid =
+      assigned[i] ??
+      (remCursor < remainingUuids.length
+        ? remainingUuids[remCursor++]
+        : bindUuids[bindUuids.length - 1]);
+    return { uuid, shapeId };
+  });
+}
+
+function planesCoplanar(frameA, frameB) {
+  const nA = frameA.normal;
+  const nB = frameB.normal;
+  const dot = nA[0] * nB[0] + nA[1] * nB[1] + nA[2] * nB[2];
+  if (Math.abs(dot) < 1 - 1e-6) {
+    return false;
+  }
+  const dx = frameB.origin[0] - frameA.origin[0];
+  const dy = frameB.origin[1] - frameA.origin[1];
+  const dz = frameB.origin[2] - frameA.origin[2];
+  return Math.abs(dx * nA[0] + dy * nA[1] + dz * nA[2]) <= 1e-4;
+}
+
+/**
+ * Extrude a single planar face (or merged coplanar face) using `op`'s extent/taper parameters.
+ * Caller retains ownership of `faceId`.
+ */
+function extrudeProfileFaceForOp(kernel, faceId, n, op, spans) {
+  if (op.extentType === 'oneSide') {
+    const dist1 = op.extentOneKind === 'throughAll' ? spans.pos : op.distanceOneMm;
+    return extrudeFaceWithOptionalTaper(kernel, faceId, n, dist1, op.taperOneRad);
+  }
+  if (op.extentType === 'symmetric') {
+    const halfDist =
+      op.extentOneKind === 'throughAll'
+        ? Math.max(spans.pos, spans.neg)
+        : op.symmetricWholeLength
+          ? op.distanceOneMm * 0.5
+          : op.distanceOneMm;
+    if (Math.abs(op.taperOneRad) > 1e-9) {
+      const posSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, halfDist, op.taperOneRad);
+      let negSolid = null;
+      let fused = null;
+      try {
+        negSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, -halfDist, op.taperOneRad);
+        if (posSolid !== null && negSolid !== null) {
+          fused = robustBooleanFuse(kernel, [posSolid, negSolid]);
+        } else {
+          fused = posSolid ?? negSolid;
+        }
+        return fused;
+      } finally {
+        if (posSolid !== null && posSolid !== fused) kernel.releaseShape(posSolid);
+        if (negSolid !== null && negSolid !== fused) kernel.releaseShape(negSolid);
+      }
+    }
+    if (Math.abs(halfDist) > 1e-7) {
+      const shiftedFaceId = kernel.translateShape(faceId, [
+        -n[0] * halfDist,
+        -n[1] * halfDist,
+        -n[2] * halfDist,
+      ]);
+      try {
+        return kernel.extrudeShape(shiftedFaceId, [
+          n[0] * (2 * halfDist),
+          n[1] * (2 * halfDist),
+          n[2] * (2 * halfDist),
+        ]);
+      } finally {
+        kernel.releaseShape(shiftedFaceId);
+      }
+    }
+    return null;
+  }
+  if (op.extentType === 'twoSides') {
+    const dist1 = op.extentOneKind === 'throughAll' ? spans.pos : op.distanceOneMm;
+    const dist2 = op.extentTwoKind === 'throughAll' ? spans.neg : op.distanceTwoMm;
+    const z1 = dist1;
+    const z2 = -dist2;
+    const hasTaper =
+      (Number.isFinite(op.taperOneRad) && Math.abs(op.taperOneRad) > 1e-9) ||
+      (Number.isFinite(op.taperTwoRad) && Math.abs(op.taperTwoRad) > 1e-9);
+
+    if (!hasTaper) {
+      const zMin = Math.min(z1, z2);
+      const zMax = Math.max(z1, z2);
+      const span = zMax - zMin;
+      if (span > 1e-7) {
+        if (Math.abs(zMin) > 1e-7) {
+          const shiftedFaceId = kernel.translateShape(faceId, [
+            n[0] * zMin,
+            n[1] * zMin,
+            n[2] * zMin,
+          ]);
+          try {
+            return kernel.extrudeShape(shiftedFaceId, [n[0] * span, n[1] * span, n[2] * span]);
+          } finally {
+            kernel.releaseShape(shiftedFaceId);
+          }
+        }
+        return kernel.extrudeShape(faceId, [n[0] * span, n[1] * span, n[2] * span]);
+      }
+      return null;
+    }
+    if (z1 * z2 > 0) {
+      const bigIsOne = Math.abs(z1) >= Math.abs(z2);
+      const bigDist = bigIsOne ? z1 : z2;
+      const bigTaper = bigIsOne ? op.taperOneRad : op.taperTwoRad;
+      const smallDist = bigIsOne ? z2 : z1;
+      const smallTaper = bigIsOne ? op.taperTwoRad : op.taperOneRad;
+      const bigSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, bigDist, bigTaper);
+      let smallSolid = null;
+      let res = null;
+      try {
+        smallSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, smallDist, smallTaper);
+        if (bigSolid !== null && smallSolid !== null) {
+          res = kernel.booleanCut(bigSolid, [smallSolid], BOOLEAN_FUZZY_TOL_MM);
+        } else {
+          res = bigSolid ?? smallSolid;
+        }
+        return res;
+      } finally {
+        if (bigSolid !== null && bigSolid !== res) kernel.releaseShape(bigSolid);
+        if (smallSolid !== null && smallSolid !== res) kernel.releaseShape(smallSolid);
+      }
+    }
+    const s1 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z1, op.taperOneRad);
+    let s2 = null;
+    let res = null;
+    try {
+      s2 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z2, op.taperTwoRad);
+      if (s1 !== null && s2 !== null) {
+        res = robustBooleanFuse(kernel, [s1, s2]);
+      } else {
+        res = s1 ?? s2;
+      }
+      return res;
+    } finally {
+      if (s1 !== null && s1 !== res) kernel.releaseShape(s1);
+      if (s2 !== null && s2 !== res) kernel.releaseShape(s2);
+    }
+  }
+  return null;
+}
+
 /**
  * Execute translated Autodesk Fusion 360 Gallery `TranslatedFusionExtrudeOp[]` against `kernel`,
  * returning a newly constructed `{ shapeId, bodyCount }` (caller MUST release `shapeId`).
@@ -378,155 +813,161 @@ export function executeTranslatedFusionOps(kernel, ops) {
 
       const toolSolids = [];
       try {
-        for (const profile of op.profiles) {
-          const { frame, region } = profile;
-          const n = frame.normal;
-          const shiftedOrigin = [
-            frame.origin[0] + n[0] * op.startOffsetMm,
-            frame.origin[1] + n[1] * op.startOffsetMm,
-            frame.origin[2] + n[2] * op.startOffsetMm,
-          ];
-          const shiftedFrame = {
-            origin: shiftedOrigin,
-            xAxis: frame.xAxis,
-            yAxis: frame.yAxis,
-            normal: frame.normal,
-          };
+        const opHasTaper =
+          (Number.isFinite(op.taperOneRad) && Math.abs(op.taperOneRad) > 1e-9) ||
+          (Number.isFinite(op.taperTwoRad) && Math.abs(op.taperTwoRad) > 1e-9);
 
-          const spans =
-            op.extentOneKind === 'throughAll' || op.extentTwoKind === 'throughAll'
-              ? computeThroughAllSpans(kernel, activeShapeIds, shiftedOrigin, n)
-              : { pos: 0, neg: 0 };
-
-          const faceId = createProfileFaceWithBSplineFallback(
-            kernel,
-            shiftedFrame,
-            region,
-            PROFILE_WIRE_TOL_MM,
-          );
-
-          let profileSolidId = null;
+        // When a tapered ExtrudeFeature selects multiple coplanar profiles on the same sketch plane,
+        // fuse touching planar faces BEFORE drafting so shared internal seams do not taper apart.
+        let usedMergedTaperFaces = false;
+        if (opHasTaper && op.profiles.length > 1) {
+          const builtFaces = [];
+          const mergedFacesToRelease = [];
           try {
-            if (op.extentType === 'oneSide') {
-              const dist1 = op.extentOneKind === 'throughAll' ? spans.pos : op.distanceOneMm;
-              profileSolidId = extrudeFaceWithOptionalTaper(kernel, faceId, n, dist1, op.taperOneRad);
-            } else if (op.extentType === 'symmetric') {
-              const halfDist =
-                op.extentOneKind === 'throughAll'
-                  ? Math.max(spans.pos, spans.neg)
-                  : op.symmetricWholeLength
-                    ? op.distanceOneMm * 0.5
-                    : op.distanceOneMm;
-              if (Math.abs(op.taperOneRad) > 1e-9) {
-                const posSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, halfDist, op.taperOneRad);
-                let negSolid = null;
-                try {
-                  negSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, -halfDist, op.taperOneRad);
-                  if (posSolid !== null && negSolid !== null) {
-                    profileSolidId = kernel.booleanFuse(posSolid, [negSolid], BOOLEAN_FUZZY_TOL_MM);
-                  } else {
-                    profileSolidId = posSolid ?? negSolid;
+            for (const profile of op.profiles) {
+              const { frame, region } = profile;
+              const n = frame.normal;
+              const shiftedOrigin = [
+                frame.origin[0] + n[0] * op.startOffsetMm,
+                frame.origin[1] + n[1] * op.startOffsetMm,
+                frame.origin[2] + n[2] * op.startOffsetMm,
+              ];
+              const shiftedFrame = {
+                origin: shiftedOrigin,
+                xAxis: frame.xAxis,
+                yAxis: frame.yAxis,
+                normal: frame.normal,
+              };
+              const fId = createProfileFaceWithBSplineFallback(
+                kernel,
+                shiftedFrame,
+                region,
+                PROFILE_WIRE_TOL_MM,
+              );
+              builtFaces.push({ faceId: fId, frame: shiftedFrame, bb: kernel.getBoundingBox(fId) });
+            }
+
+            // Partition coplanar faces into touching connected groups
+            const visited = new Array(builtFaces.length).fill(false);
+            let anyGroupMerged = false;
+            const extrudeItems = [];
+            for (let i = 0; i < builtFaces.length; i += 1) {
+              if (visited[i]) continue;
+              const groupIdx = [i];
+              visited[i] = true;
+              const queue = [i];
+              while (queue.length > 0) {
+                const cur = queue.shift();
+                for (let j = 0; j < builtFaces.length; j += 1) {
+                  if (visited[j]) continue;
+                  if (
+                    planesCoplanar(builtFaces[cur].frame, builtFaces[j].frame) &&
+                    aabbOverlaps(builtFaces[cur].bb, builtFaces[j].bb, 1e-3)
+                  ) {
+                    visited[j] = true;
+                    groupIdx.push(j);
+                    queue.push(j);
                   }
-                } finally {
-                  if (posSolid !== null && posSolid !== profileSolidId) kernel.releaseShape(posSolid);
-                  if (negSolid !== null && negSolid !== profileSolidId) kernel.releaseShape(negSolid);
-                }
-              } else if (Math.abs(halfDist) > 1e-7) {
-                const shiftedFaceId = kernel.translateShape(faceId, [
-                  -n[0] * halfDist,
-                  -n[1] * halfDist,
-                  -n[2] * halfDist,
-                ]);
-                try {
-                  profileSolidId = kernel.extrudeShape(shiftedFaceId, [
-                    n[0] * (2 * halfDist),
-                    n[1] * (2 * halfDist),
-                    n[2] * (2 * halfDist),
-                  ]);
-                } finally {
-                  kernel.releaseShape(shiftedFaceId);
                 }
               }
-            } else if (op.extentType === 'twoSides') {
-              const dist1 = op.extentOneKind === 'throughAll' ? spans.pos : op.distanceOneMm;
-              const dist2 = op.extentTwoKind === 'throughAll' ? spans.neg : op.distanceTwoMm;
-              const z1 = dist1;
-              const z2 = -dist2;
-              const hasTaper =
-                (Number.isFinite(op.taperOneRad) && Math.abs(op.taperOneRad) > 1e-9) ||
-                (Number.isFinite(op.taperTwoRad) && Math.abs(op.taperTwoRad) > 1e-9);
 
-              if (!hasTaper) {
-                // Exact signed interval [min(z1, z2), max(z1, z2)] in a single extrusion
-                const zMin = Math.min(z1, z2);
-                const zMax = Math.max(z1, z2);
-                const span = zMax - zMin;
-                if (span > 1e-7) {
-                  if (Math.abs(zMin) > 1e-7) {
-                    const shiftedFaceId = kernel.translateShape(faceId, [
-                      n[0] * zMin,
-                      n[1] * zMin,
-                      n[2] * zMin,
-                    ]);
-                    try {
-                      profileSolidId = kernel.extrudeShape(shiftedFaceId, [
-                        n[0] * span,
-                        n[1] * span,
-                        n[2] * span,
-                      ]);
-                    } finally {
-                      kernel.releaseShape(shiftedFaceId);
-                    }
-                  } else {
-                    profileSolidId = kernel.extrudeShape(faceId, [
-                      n[0] * span,
-                      n[1] * span,
-                      n[2] * span,
-                    ]);
-                  }
-                }
-              } else if (z1 * z2 > 0) {
-                // Same-side tapered prisms: subtract smaller-magnitude prism from larger-magnitude prism
-                const bigIsOne = Math.abs(z1) >= Math.abs(z2);
-                const bigDist = bigIsOne ? z1 : z2;
-                const bigTaper = bigIsOne ? op.taperOneRad : op.taperTwoRad;
-                const smallDist = bigIsOne ? z2 : z1;
-                const smallTaper = bigIsOne ? op.taperTwoRad : op.taperOneRad;
-                const bigSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, bigDist, bigTaper);
-                let smallSolid = null;
+              if (groupIdx.length > 1) {
+                const groupFaceIds = groupIdx.map((idx) => builtFaces[idx].faceId);
+                let fusedFaceId = null;
                 try {
-                  smallSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, smallDist, smallTaper);
-                  if (bigSolid !== null && smallSolid !== null) {
-                    profileSolidId = kernel.booleanCut(bigSolid, [smallSolid], BOOLEAN_FUZZY_TOL_MM);
-                  } else {
-                    profileSolidId = bigSolid ?? smallSolid;
+                  fusedFaceId = kernel.booleanFuse(groupFaceIds[0], groupFaceIds.slice(1), 1e-4);
+                } catch {
+                  fusedFaceId = null;
+                }
+                const fusedFaceCount =
+                  fusedFaceId !== null && typeof kernel.getSubShapeCount === 'function'
+                    ? kernel.getSubShapeCount(fusedFaceId, 'face')
+                    : groupIdx.length;
+                if (
+                  fusedFaceId !== null &&
+                  fusedFaceCount > 0 &&
+                  fusedFaceCount < groupIdx.length &&
+                  kernel.isValidShape(fusedFaceId)
+                ) {
+                  mergedFacesToRelease.push(fusedFaceId);
+                  extrudeItems.push({ faceId: fusedFaceId, frame: builtFaces[groupIdx[0]].frame });
+                  anyGroupMerged = true;
+                } else {
+                  if (fusedFaceId !== null) {
+                    kernel.releaseShape(fusedFaceId);
                   }
-                } finally {
-                  if (bigSolid !== null && bigSolid !== profileSolidId) kernel.releaseShape(bigSolid);
-                  if (smallSolid !== null && smallSolid !== profileSolidId) kernel.releaseShape(smallSolid);
+                  for (const idx of groupIdx) {
+                    extrudeItems.push({ faceId: builtFaces[idx].faceId, frame: builtFaces[idx].frame });
+                  }
                 }
               } else {
-                const s1 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z1, op.taperOneRad);
-                let s2 = null;
-                try {
-                  s2 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z2, op.taperTwoRad);
-                  if (s1 !== null && s2 !== null) {
-                    profileSolidId = kernel.booleanFuse(s1, [s2], BOOLEAN_FUZZY_TOL_MM);
-                  } else {
-                    profileSolidId = s1 ?? s2;
-                  }
-                } finally {
-                  if (s1 !== null && s1 !== profileSolidId) kernel.releaseShape(s1);
-                  if (s2 !== null && s2 !== profileSolidId) kernel.releaseShape(s2);
+                extrudeItems.push({
+                  faceId: builtFaces[groupIdx[0]].faceId,
+                  frame: builtFaces[groupIdx[0]].frame,
+                });
+              }
+            }
+
+            if (anyGroupMerged) {
+              usedMergedTaperFaces = true;
+              for (const item of extrudeItems) {
+                const n = item.frame.normal;
+                const spans =
+                  op.extentOneKind === 'throughAll' || op.extentTwoKind === 'throughAll'
+                    ? computeThroughAllSpans(kernel, activeShapeIds, item.frame.origin, n)
+                    : { pos: 0, neg: 0 };
+                const profileSolidId = extrudeProfileFaceForOp(kernel, item.faceId, n, op, spans);
+                if (profileSolidId !== null) {
+                  toolSolids.push(profileSolidId);
                 }
               }
             }
           } finally {
-            kernel.releaseShape(faceId);
+            releaseList(mergedFacesToRelease);
+            for (const bf of builtFaces) {
+              kernel.releaseShape(bf.faceId);
+            }
           }
+        }
 
-          if (profileSolidId !== null) {
-            toolSolids.push(profileSolidId);
+        if (!usedMergedTaperFaces) {
+          for (const profile of op.profiles) {
+            const { frame, region } = profile;
+            const n = frame.normal;
+            const shiftedOrigin = [
+              frame.origin[0] + n[0] * op.startOffsetMm,
+              frame.origin[1] + n[1] * op.startOffsetMm,
+              frame.origin[2] + n[2] * op.startOffsetMm,
+            ];
+            const shiftedFrame = {
+              origin: shiftedOrigin,
+              xAxis: frame.xAxis,
+              yAxis: frame.yAxis,
+              normal: frame.normal,
+            };
+
+            const spans =
+              op.extentOneKind === 'throughAll' || op.extentTwoKind === 'throughAll'
+                ? computeThroughAllSpans(kernel, activeShapeIds, shiftedOrigin, n)
+                : { pos: 0, neg: 0 };
+
+            const faceId = createProfileFaceWithBSplineFallback(
+              kernel,
+              shiftedFrame,
+              region,
+              PROFILE_WIRE_TOL_MM,
+            );
+
+            let profileSolidId = null;
+            try {
+              profileSolidId = extrudeProfileFaceForOp(kernel, faceId, n, op, spans);
+            } finally {
+              kernel.releaseShape(faceId);
+            }
+
+            if (profileSolidId !== null) {
+              toolSolids.push(profileSolidId);
+            }
           }
         }
 
@@ -545,7 +986,9 @@ export function executeTranslatedFusionOps(kernel, ops) {
           // (prevents false body-count collapse on tangent-touching distinct bodies).
           let createdSolids;
           if (toolSolids.length > 1 && (bindUuids.length === 0 || bindUuids.length < toolSolids.length)) {
-            const fused = kernel.booleanFuse(toolSolids[0], toolSolids.slice(1), BOOLEAN_FUZZY_TOL_MM);
+            const fused = robustBooleanFuse(kernel, toolSolids, {
+              expectedSolidCount: bindUuids.length,
+            });
             releaseList(toolSolids);
             toolSolids.length = 0;
             createdSolids = unwrapOrKeepSolids(kernel, fused);
@@ -554,14 +997,14 @@ export function executeTranslatedFusionOps(kernel, ops) {
             toolSolids.length = 0;
           }
 
-          for (let i = 0; i < createdSolids.length; i += 1) {
-            const uuid =
-              bindUuids.length === 0
-                ? null
-                : i < bindUuids.length
-                  ? bindUuids[i]
-                  : bindUuids[bindUuids.length - 1];
-            activeEntries.push({ uuid, shapeId: createdSolids[i] });
+          const matchedEntries = matchCreatedSolidsToUuids(
+            kernel,
+            createdSolids,
+            bindUuids,
+            op.bodyReferencePoints,
+          );
+          for (const entry of matchedEntries) {
+            activeEntries.push(entry);
           }
         } else if (op.operation === 'join') {
           let targets = [];
@@ -607,9 +1050,10 @@ export function executeTranslatedFusionOps(kernel, ops) {
             survivingJoinUuids[0] ?? affectedIds[0] ?? targets[0]?.uuid ?? null;
 
           if (targets.length > 0) {
-            const base = targets[0].shapeId;
-            const others = [...targets.slice(1).map((e) => e.shapeId), ...toolSolids];
-            const fused = kernel.booleanFuse(base, others, BOOLEAN_FUZZY_TOL_MM);
+            const allJoinInputs = [...targets.map((e) => e.shapeId), ...toolSolids];
+            const fused = robustBooleanFuse(kernel, allJoinInputs, {
+              expectedSolidCount: survivingJoinUuids.length,
+            });
             releaseEntries(targets);
             releaseList(toolSolids);
             toolSolids.length = 0;
@@ -624,7 +1068,7 @@ export function executeTranslatedFusionOps(kernel, ops) {
             activeEntries = [...untouched, ...joinedEntries];
           } else if (activeEntries.length === 1 && !hasUuidTracking) {
             const prevUuid = activeEntries[0].uuid;
-            const fused = kernel.booleanFuse(activeEntries[0].shapeId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
+            const fused = robustBooleanFuse(kernel, [activeEntries[0].shapeId, ...toolSolids]);
             releaseEntries(activeEntries);
             releaseList(toolSolids);
             toolSolids.length = 0;
@@ -634,7 +1078,9 @@ export function executeTranslatedFusionOps(kernel, ops) {
             // Disjoint Join creating new body(ies): fuse touching profiles when fewer UUIDs than profiles
             let createdSolids;
             if (toolSolids.length > 1 && (affectedIds.length === 0 || affectedIds.length < toolSolids.length)) {
-              const fused = kernel.booleanFuse(toolSolids[0], toolSolids.slice(1), BOOLEAN_FUZZY_TOL_MM);
+              const fused = robustBooleanFuse(kernel, toolSolids, {
+                expectedSolidCount: affectedIds.length,
+              });
               releaseList(toolSolids);
               toolSolids.length = 0;
               createdSolids = unwrapOrKeepSolids(kernel, fused);
@@ -668,7 +1114,21 @@ export function executeTranslatedFusionOps(kernel, ops) {
               nextEntries.push(entry);
               continue;
             }
-            const cutId = kernel.booleanCut(entry.shapeId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
+            let cutId = kernel.booleanCut(entry.shapeId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
+            if (!kernel.isValidShape(cutId)) {
+              let altCut = null;
+              try {
+                altCut = kernel.booleanCut(entry.shapeId, toolSolids, 0);
+              } catch {
+                altCut = null;
+              }
+              if (altCut !== null && kernel.isValidShape(altCut)) {
+                kernel.releaseShape(cutId);
+                cutId = altCut;
+              } else if (altCut !== null) {
+                kernel.releaseShape(altCut);
+              }
+            }
             kernel.releaseShape(entry.shapeId);
             const pieces = healAndUnwrapResultSolids(kernel, cutId);
             for (let pi = 0; pi < pieces.length; pi += 1) {
@@ -689,40 +1149,55 @@ export function executeTranslatedFusionOps(kernel, ops) {
           const splitNewUuids = resultIds.filter((u) => !priorUuids.has(u));
           let splitUuidCursor = 0;
 
-          const matchedAnyByUuid =
-            hasUuidTracking && activeEntries.some((e) => e.uuid !== null && affectedSet.has(e.uuid));
-          const fallbackBbs = matchedAnyByUuid
-            ? null
-            : toolSolids.map((id) => kernel.getBoundingBox(id));
+          // Unify multi-profile touching intersect tools before booleanIntersect so internal
+          // profile seam faces do not split a single body into redundant fragments.
+          let intersectTools = toolSolids;
+          let unifiedToolId = null;
+          if (toolSolids.length > 1) {
+            unifiedToolId = robustBooleanFuse(kernel, toolSolids);
+            intersectTools = [unifiedToolId];
+          }
 
-          const nextEntries = [];
-          for (const entry of activeEntries) {
-            if (matchedAnyByUuid) {
-              if (entry.uuid === null || !affectedSet.has(entry.uuid)) {
-                // Strictly preserve untouched sibling bodies outside extrude_bodies
-                nextEntries.push(entry);
+          try {
+            const matchedAnyByUuid =
+              hasUuidTracking && activeEntries.some((e) => e.uuid !== null && affectedSet.has(e.uuid));
+            const fallbackBbs = matchedAnyByUuid
+              ? null
+              : intersectTools.map((id) => kernel.getBoundingBox(id));
+
+            const nextEntries = [];
+            for (const entry of activeEntries) {
+              if (matchedAnyByUuid) {
+                if (entry.uuid === null || !affectedSet.has(entry.uuid)) {
+                  // Strictly preserve untouched sibling bodies outside extrude_bodies
+                  nextEntries.push(entry);
+                  continue;
+                }
+              } else if (!fallbackBbs.some((tbb) => aabbOverlaps(kernel.getBoundingBox(entry.shapeId), tbb))) {
+                kernel.releaseShape(entry.shapeId);
                 continue;
               }
-            } else if (!fallbackBbs.some((tbb) => aabbOverlaps(kernel.getBoundingBox(entry.shapeId), tbb))) {
+              const intId = kernel.booleanIntersect(entry.shapeId, intersectTools, BOOLEAN_FUZZY_TOL_MM);
               kernel.releaseShape(entry.shapeId);
-              continue;
+              const pieces = healAndUnwrapResultSolids(kernel, intId);
+              for (let pi = 0; pi < pieces.length; pi += 1) {
+                const pieceUuid =
+                  pi === 0
+                    ? entry.uuid
+                    : splitUuidCursor < splitNewUuids.length
+                      ? splitNewUuids[splitUuidCursor++]
+                      : entry.uuid;
+                nextEntries.push({ uuid: pieceUuid, shapeId: pieces[pi] });
+              }
             }
-            const intId = kernel.booleanIntersect(entry.shapeId, toolSolids, BOOLEAN_FUZZY_TOL_MM);
-            kernel.releaseShape(entry.shapeId);
-            const pieces = healAndUnwrapResultSolids(kernel, intId);
-            for (let pi = 0; pi < pieces.length; pi += 1) {
-              const pieceUuid =
-                pi === 0
-                  ? entry.uuid
-                  : splitUuidCursor < splitNewUuids.length
-                    ? splitNewUuids[splitUuidCursor++]
-                    : entry.uuid;
-              nextEntries.push({ uuid: pieceUuid, shapeId: pieces[pi] });
+            activeEntries = nextEntries;
+          } finally {
+            if (unifiedToolId !== null) {
+              kernel.releaseShape(unifiedToolId);
             }
+            releaseList(toolSolids);
+            toolSolids.length = 0;
           }
-          releaseList(toolSolids);
-          toolSolids.length = 0;
-          activeEntries = nextEntries;
         }
       } catch (error) {
         releaseList(toolSolids);

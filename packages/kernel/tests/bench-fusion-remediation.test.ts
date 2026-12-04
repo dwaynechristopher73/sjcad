@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,6 +18,12 @@ import {
 import type { BRepProfileSegment, SketchProfileRegion } from '../src/sketch/profile-extractor.js';
 
 interface ReplayWorkerModule {
+  readonly F02_MAX_VOL_REL_ERROR: number;
+  readonly robustBooleanFuse: (
+    kernel: BRepKernel,
+    shapeIds: readonly ShapeId[],
+    options?: { readonly expectedSolidCount?: number },
+  ) => ShapeId;
   readonly executeTranslatedFusionOps: (
     kernel: BRepKernel,
     ops: readonly TranslatedFusionExtrudeOp[],
@@ -40,6 +46,7 @@ interface ReplayWorkerModule {
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const WORKER_SCRIPT_PATH = path.resolve(THIS_DIR, '..', 'scripts', 'replay-corpora-worker.mjs');
+const KERNEL_INDEX_PATH = path.resolve(THIS_DIR, '..', 'src', 'index.ts');
 
 const XY_FRAME: SketchPlaneFrame = {
   origin: [0, 0, 0],
@@ -1089,5 +1096,599 @@ describe('Wave 12 Track C — F-02 exact OCCT curves, UUID scoping, signed TwoSi
         if (built !== null) kernel.releaseShape(built.shapeId);
       }
     }
+  });
+
+  it('Wave 15 Track B — robustBooleanFuse sequential multi-profile union, multi-body expectedSolidCount preservation, and unified intersect tools (volRel <= 1e-8, P-13 = 0)', () => {
+    // 1) Direct robustBooleanFuse on 3 touching coplanar boxes -> single valid solid with exact volume
+    const b1 = kernel.createBox({ width: 10, depth: 10, height: 10, origin: [0, 0, 0] });
+    const b2 = kernel.createBox({ width: 10, depth: 10, height: 10, origin: [10, 0, 0] });
+    const b3 = kernel.createBox({ width: 10, depth: 10, height: 10, origin: [20, 0, 0] });
+    let fused: ShapeId | null = null;
+    try {
+      fused = workerMod.robustBooleanFuse(kernel, [b1, b2, b3], { expectedSolidCount: 1 });
+      expect(kernel.isValidShape(fused)).toBe(true);
+      const expectedVol = 3000;
+      const volRel = Math.abs(kernel.getVolume(fused) - expectedVol) / expectedVol;
+      expect(volRel).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (fused !== null) kernel.releaseShape(fused);
+      kernel.releaseShape(b1);
+      kernel.releaseShape(b2);
+      kernel.releaseShape(b3);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+
+    // Negative control: empty shapeIds throws cleanly with P-13 = 0
+    expect(() => workerMod.robustBooleanFuse(kernel, [])).toThrow(RangeError);
+
+    // 2) Sub-1e-3 gap multi-body preservation (mirrors 91555): 3 profiles where p0 & p1 touch,
+    //    p2 sits 0.0004 mm (< 1e-3 fuzzy) away from p1, and Fusion declares 2 body UUIDs ->
+    //    fuzzy=0 preserves bodyCount = 2 without false bridging!
+    const nearGapDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_gap2' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_gap2' },
+      ],
+      entities: {
+        sk_gap2: {
+          type: 'Sketch',
+          profiles: {
+            p0: { loops: [makeRectLoopCm(0, 0, 1, 1, true)] }, // [0,10] x [0,10]
+            p1: { loops: [makeRectLoopCm(1, 0, 2, 1, true)] }, // [10,20] x [0,10] (touches p0)
+            p2: { loops: [makeRectLoopCm(2.00004, 0, 3.00004, 1, true)] }, // 0.0004 mm gap from p1!
+          },
+        },
+        ext_gap2: {
+          type: 'ExtrudeFeature',
+          profiles: [
+            { sketch: 'sk_gap2', profile: 'p0' },
+            { sketch: 'sk_gap2', profile: 'p1' },
+            { sketch: 'sk_gap2', profile: 'p2' },
+          ],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+          extrude_bodies: ['b_left', 'b_right'],
+          bodies: { b_left: { index: 0 }, b_right: { index: 1 } },
+        },
+      },
+    };
+    const gapTr = translateFusionGalleryDesign(nearGapDesign, { unitScaleToMm: 10 });
+    expect(gapTr.ok).toBe(true);
+    const gapBuilt = workerMod.executeTranslatedFusionOps(kernel, gapTr.ops);
+    expect(gapBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(gapBuilt!.shapeId)).toBe(true);
+      expect(gapBuilt!.bodyCount).toBe(2);
+      const volRel = Math.abs(kernel.getVolume(gapBuilt!.shapeId) - 3000) / 3000;
+      expect(volRel).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (gapBuilt !== null) kernel.releaseShape(gapBuilt.shapeId);
+    }
+
+    // 3) Multi-profile Intersect unified tool solid (mirrors 52682): 2 touching intersect profiles
+    //    must unify before booleanIntersect so bodyCount stays 1 (not split into 2 fragments).
+    const intersectDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_base' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_base' },
+        { index: 2, type: 'Sketch', entity: 'sk_int' },
+        { index: 3, type: 'ExtrudeFeature', entity: 'ext_int' },
+      ],
+      entities: {
+        sk_base: { type: 'Sketch', profiles: { p0: { loops: [makeRectLoopCm(0, 0, 4, 2, true)] } } },
+        ext_base: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_base', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+          extrude_bodies: ['b0'],
+          bodies: { b0: { index: 0 } },
+        },
+        sk_int: {
+          type: 'Sketch',
+          profiles: {
+            t0: { loops: [makeRectLoopCm(0.5, 0, 2.0, 2, true)] }, // [5,20] x [0,20]
+            t1: { loops: [makeRectLoopCm(2.0, 0, 3.5, 2, true)] }, // [20,35] x [0,20] (touches t0 at x=20!)
+          },
+        },
+        ext_int: {
+          type: 'ExtrudeFeature',
+          profiles: [
+            { sketch: 'sk_int', profile: 't0' },
+            { sketch: 'sk_int', profile: 't1' },
+          ],
+          operation: 'IntersectFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+          extrude_bodies: ['b0'],
+          bodies: { b0: { index: 0 } },
+        },
+      },
+    };
+    const intTr = translateFusionGalleryDesign(intersectDesign, { unitScaleToMm: 10 });
+    expect(intTr.ok).toBe(true);
+    const intBuilt = workerMod.executeTranslatedFusionOps(kernel, intTr.ops);
+    expect(intBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(intBuilt!.shapeId)).toBe(true);
+      expect(intBuilt!.bodyCount).toBe(1);
+      // [5,35] x [0,20] x [0,10] = 6000 mm^3
+      const volRel = Math.abs(kernel.getVolume(intBuilt!.shapeId) - 6000) / 6000;
+      expect(volRel).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (intBuilt !== null) kernel.releaseShape(intBuilt.shapeId);
+    }
+  });
+
+  it('Wave 15 Track B — matches analytical TwoSides tapered frustums and coplanar multi-profile tapered faces to <= 1e-8 rel (P-13 = 0)', () => {
+    // 1) TwoSides tapered square frustums V = V1 + V2, where V_i = (h_i/3)*(A1 + A2 + sqrt(A1*A2))
+    const s0 = 20;
+    const a1 = s0 * s0;
+    const frustumVol = (h: number, taperRad: number): number => {
+      const sEnd = s0 + 2 * h * Math.tan(taperRad);
+      const a2 = sEnd * sEnd;
+      return (h / 3) * (a1 + a2 + Math.sqrt(a1 * a2));
+    };
+
+    const twoSideCases = [
+      { d1Cm: 1.2, t1: Math.PI / 18, d2Cm: 0.8, t2: Math.PI / 18 }, // +10 deg, +10 deg
+      { d1Cm: 1.2, t1: -Math.PI / 18, d2Cm: 0.8, t2: -Math.PI / 18 }, // -10 deg, -10 deg
+      { d1Cm: 1.5, t1: Math.PI / 18, d2Cm: 1.0, t2: -Math.PI / 18 }, // mixed +10 deg / -10 deg
+    ] as const;
+
+    for (const c of twoSideCases) {
+      const design: FusionGalleryDesignJson = {
+        sequence: [
+          { index: 0, type: 'Sketch', entity: 'sk_ts' },
+          { index: 1, type: 'ExtrudeFeature', entity: 'ext_ts' },
+        ],
+        entities: {
+          sk_ts: { type: 'Sketch', profiles: { p0: { loops: [makeRectLoopCm(-1, -1, 1, 1, true)] } } },
+          ext_ts: {
+            type: 'ExtrudeFeature',
+            profiles: [{ sketch: 'sk_ts', profile: 'p0' }],
+            operation: 'NewBodyFeatureOperation',
+            extent_type: 'TwoSidesFeatureExtentType',
+            extent_one: {
+              type: 'DistanceExtentDefinition',
+              distance: { value: c.d1Cm },
+              taper_angle: { value: c.t1 },
+            },
+            extent_two: {
+              type: 'DistanceExtentDefinition',
+              distance: { value: c.d2Cm },
+              taper_angle: { value: c.t2 },
+            },
+          },
+        },
+      };
+      const tr = translateFusionGalleryDesign(design, { unitScaleToMm: 10 });
+      expect(tr.ok).toBe(true);
+      const built = workerMod.executeTranslatedFusionOps(kernel, tr.ops);
+      expect(built).not.toBeNull();
+      try {
+        expect(kernel.isValidShape(built!.shapeId)).toBe(true);
+        expect(built!.bodyCount).toBe(1);
+        const expectedVol = frustumVol(c.d1Cm * 10, c.t1) + frustumVol(c.d2Cm * 10, c.t2);
+        const volRel = Math.abs(kernel.getVolume(built!.shapeId) - expectedVol) / expectedVol;
+        expect(volRel).toBeLessThanOrEqual(1e-8);
+        // Negative control: inverted taper sign on side 2 would differ by > 5%!
+        const invertedSide2Vol = frustumVol(c.d1Cm * 10, c.t1) + frustumVol(c.d2Cm * 10, -c.t2);
+        expect(Math.abs(kernel.getVolume(built!.shapeId) - invertedSide2Vol) / expectedVol).toBeGreaterThan(0.05);
+      } finally {
+        if (built !== null) kernel.releaseShape(built.shapeId);
+      }
+    }
+
+    // 2) Coplanar multi-profile concentric annulus + plug tapered together (mirrors 43010 & 136987):
+    //    outer R=10 mm with R=4 mm hole + inner R=4 mm plug extruded 10 mm with -5 deg taper ->
+    //    must merge planar faces before draftPrismShape to match solid frustum volume with bodyCount=1!
+    const hMm = 10;
+    const r0 = 10;
+    const taperRad = -(5 * Math.PI) / 180;
+    const r1 = r0 + hMm * Math.tan(taperRad);
+    const expectedConeFrustumVol =
+      (hMm / 3) * (Math.PI * r0 * r0 + Math.PI * r1 * r1 + Math.PI * r0 * r1);
+
+    const concentricDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_conc' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_conc' },
+      ],
+      entities: {
+        sk_conc: {
+          type: 'Sketch',
+          profiles: {
+            ring: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [{ type: 'Circle3D', curve: 'c_out', center_point: { x: 0, y: 0, z: 0 }, radius: 1.0 }],
+                },
+                {
+                  is_outer: false,
+                  profile_curves: [{ type: 'Circle3D', curve: 'c_in', center_point: { x: 0, y: 0, z: 0 }, radius: 0.4 }],
+                },
+              ],
+            },
+            plug: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [{ type: 'Circle3D', curve: 'c_plug', center_point: { x: 0, y: 0, z: 0 }, radius: 0.4 }],
+                },
+              ],
+            },
+          },
+        },
+        ext_conc: {
+          type: 'ExtrudeFeature',
+          profiles: [
+            { sketch: 'sk_conc', profile: 'ring' },
+            { sketch: 'sk_conc', profile: 'plug' },
+          ],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: {
+            type: 'DistanceExtentDefinition',
+            distance: { value: 1.0 },
+            taper_angle: { value: taperRad },
+          },
+          extrude_bodies: ['b_cone'],
+          bodies: { b_cone: { index: 0 } },
+        },
+      },
+    };
+    const concTr = translateFusionGalleryDesign(concentricDesign, { unitScaleToMm: 10 });
+    expect(concTr.ok).toBe(true);
+    const concBuilt = workerMod.executeTranslatedFusionOps(kernel, concTr.ops);
+    expect(concBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(concBuilt!.shapeId)).toBe(true);
+      expect(concBuilt!.bodyCount).toBe(1);
+      const volRel =
+        Math.abs(kernel.getVolume(concBuilt!.shapeId) - expectedConeFrustumVol) / expectedConeFrustumVol;
+      expect(volRel).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (concBuilt !== null) kernel.releaseShape(concBuilt.shapeId);
+    }
+  });
+
+  it('Wave 15 Track B — resolves untrimmed EllipticalArc3D crescents & normal-handedness without emitting complementary 2pi-sweep arcs (volRel <= 1e-8, P-13 = 0)', () => {
+    // 1) Untrimmed EllipticalArc3D crescent ring bounded by horizontal y = 0 line segments (mirrors 49016):
+    //    outer ellipse a=20, b=10 mm; inner ellipse a=16, b=8 mm; bottom half crescent (y <= 0).
+    //    Exact crescent area = 0.5 * pi * (20*10 - 16*8) = 36*pi mm^2 = 1.130973355... cm^2
+    const expectedCrescentAreaMm2 = 0.5 * Math.PI * (20 * 10 - 16 * 8);
+    const fullAnnulusAreaMm2 = Math.PI * (20 * 10 - 16 * 8);
+    const crescentDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_cresc' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_cresc' },
+      ],
+      entities: {
+        sk_cresc: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    // Untrimmed EllipticalArc3D (no start_angle/end_angle, no start_point/end_point!)
+                    {
+                      type: 'EllipticalArc3D',
+                      curve: 'ea_out',
+                      center_point: { x: 0, y: 0, z: 0 },
+                      major_axis: { x: 1, y: 0, z: 0 },
+                      major_axis_radius: 2.0,
+                      minor_axis_radius: 1.0,
+                      normal: { x: 0, y: 0, z: 1 },
+                    },
+                    {
+                      type: 'Line3D',
+                      curve: 'l_right',
+                      start_point: { x: 1.6, y: 0, z: 0 },
+                      end_point: { x: 2.0, y: 0, z: 0 },
+                    },
+                    {
+                      type: 'EllipticalArc3D',
+                      curve: 'ea_in',
+                      center_point: { x: 0, y: 0, z: 0 },
+                      major_axis: { x: 1, y: 0, z: 0 },
+                      major_axis_radius: 1.6,
+                      minor_axis_radius: 0.8,
+                      normal: { x: 0, y: 0, z: 1 },
+                    },
+                    {
+                      type: 'Line3D',
+                      curve: 'l_left',
+                      start_point: { x: -2.0, y: 0, z: 0 },
+                      end_point: { x: -1.6, y: 0, z: 0 },
+                    },
+                  ],
+                },
+              ],
+              properties: {
+                area: expectedCrescentAreaMm2 / 100, // in cm^2
+                centroid: { x: 0, y: -0.6, z: 0 }, // strictly bottom half (y < 0)
+              },
+            },
+          },
+        },
+        ext_cresc: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_cresc', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } }, // 10 mm
+        },
+      },
+    };
+    const crescTr = translateFusionGalleryDesign(crescentDesign, { unitScaleToMm: 10 });
+    expect(crescTr.ok).toBe(true);
+    const crescBuilt = workerMod.executeTranslatedFusionOps(kernel, crescTr.ops);
+    expect(crescBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(crescBuilt!.shapeId)).toBe(true);
+      const expectedVol = expectedCrescentAreaMm2 * 10;
+      const measuredVol = kernel.getVolume(crescBuilt!.shapeId);
+      expect(Math.abs(measuredVol - expectedVol) / expectedVol).toBeLessThanOrEqual(1e-8);
+      // Negative control: must NOT emit the full annulus (2x volume)!
+      expect(Math.abs(measuredVol - fullAnnulusAreaMm2 * 10) / expectedVol).toBeGreaterThan(0.9);
+      const bb = kernel.getBoundingBox(crescBuilt!.shapeId);
+      expect(bb.min[1]).toBeCloseTo(-10, 5);
+      expect(bb.max[1]).toBeCloseTo(0, 5);
+    } finally {
+      if (crescBuilt !== null) kernel.releaseShape(crescBuilt.shapeId);
+    }
+
+    // 2) Quarter EllipticalArc3D with inverted normal (0,0,-1) vs start_point/end_point handedness:
+    //    a = 20 mm, b = 10 mm, theta in [0, pi/2] in +Z frame -> quarter-ellipse area = (1/4)*pi*20*10 = 50*pi mm^2.
+    //    Complementary 3/4-ellipse arc would have area 150*pi mm^2 (3x larger) -> negative control rejects it!
+    const quarterExpectedArea = 0.25 * Math.PI * 20 * 10;
+    const complementaryArea = 0.75 * Math.PI * 20 * 10;
+    const handednessDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_qell' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_qell' },
+      ],
+      entities: {
+        sk_qell: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    {
+                      type: 'EllipticalArc3D',
+                      curve: 'ea_q',
+                      center_point: { x: 0, y: 0, z: 0 },
+                      major_axis: { x: 1, y: 0, z: 0 },
+                      major_radius: 2.0,
+                      minor_radius: 1.0,
+                      start_angle: 0,
+                      end_angle: Math.PI / 2,
+                      start_point: { x: 2.0, y: 0, z: 0 },
+                      end_point: { x: 0, y: 1.0, z: 0 },
+                      normal: { x: 0, y: 0, z: -1 }, // deliberately inverted normal vs start_point/end_point!
+                    },
+                    { type: 'Line3D', curve: 'l1', start_point: { x: 0, y: 1.0, z: 0 }, end_point: { x: 0, y: 0, z: 0 } },
+                    { type: 'Line3D', curve: 'l2', start_point: { x: 0, y: 0, z: 0 }, end_point: { x: 2.0, y: 0, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_qell: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_qell', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+        },
+      },
+    };
+    const hTr = translateFusionGalleryDesign(handednessDesign, { unitScaleToMm: 10 });
+    expect(hTr.ok).toBe(true);
+    expect(hTr.ops[0]!.profiles[0]!.region.area).toBeCloseTo(quarterExpectedArea, 10);
+    const hBuilt = workerMod.executeTranslatedFusionOps(kernel, hTr.ops);
+    expect(hBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(hBuilt!.shapeId)).toBe(true);
+      const expectedVol = quarterExpectedArea * 10;
+      const measuredVol = kernel.getVolume(hBuilt!.shapeId);
+      expect(Math.abs(measuredVol - expectedVol) / expectedVol).toBeLessThanOrEqual(1e-7);
+      // Negative control: complementary 2*pi - sweep arc MUST NOT be emitted!
+      expect(Math.abs(measuredVol - complementaryArea * 10) / expectedVol).toBeGreaterThan(1.5);
+    } finally {
+      if (hBuilt !== null) kernel.releaseShape(hBuilt.shapeId);
+    }
+  });
+
+  it('Wave 15 Track B — snaps sub-1e-3 mm arc-line micro-gaps, matches bodyReferencePoints UUIDs spatially, rejects malformed inputs cleanly with P-13 = 0, and guards unexported barrel + 1e-5 lock', () => {
+    // 1) Arc-line loop with 3e-6 mm micro-gap (above OCCT Precision::Confusion 1e-7 mm) -> snapped cleanly to valid solid
+    const microGapArcDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_mg' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_mg' },
+      ],
+      entities: {
+        sk_mg: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    {
+                      type: 'Arc3D',
+                      curve: 'a0',
+                      center_point: { x: 0, y: 0, z: 0 },
+                      radius: 1.0,
+                      start_point: { x: 1.0, y: 0, z: 0 },
+                      end_point: { x: -1.0, y: 0, z: 0 },
+                      start_angle: 0,
+                      end_angle: Math.PI,
+                      reference_vector: { x: 1, y: 0, z: 0 },
+                      normal: { x: 0, y: 0, z: 1 },
+                    },
+                    // Intentional 3e-7 cm = 3e-6 mm endpoint mismatch at (-10, 0) & (10, 0)
+                    { type: 'Line3D', curve: 'l0', start_point: { x: -1.0000003, y: 0.0000002, z: 0 }, end_point: { x: -1.0, y: -1.0, z: 0 } },
+                    { type: 'Line3D', curve: 'l1', start_point: { x: -1.0, y: -1.0, z: 0 }, end_point: { x: 1.0, y: -1.0, z: 0 } },
+                    { type: 'Line3D', curve: 'l2', start_point: { x: 1.0, y: -1.0, z: 0 }, end_point: { x: 1.0000002, y: -0.0000002, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_mg: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_mg', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+        },
+      },
+    };
+    const mgTr = translateFusionGalleryDesign(microGapArcDesign, { unitScaleToMm: 10 });
+    expect(mgTr.ok).toBe(true);
+    const mgBuilt = workerMod.executeTranslatedFusionOps(kernel, mgTr.ops);
+    expect(mgBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(mgBuilt!.shapeId)).toBe(true);
+      const expectedVol = (0.5 * Math.PI * 100 + 20 * 10) * 10;
+      const volRel = Math.abs(kernel.getVolume(mgBuilt!.shapeId) - expectedVol) / expectedVol;
+      expect(volRel).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (mgBuilt !== null) kernel.releaseShape(mgBuilt.shapeId);
+    }
+
+    // 2) Spatial bodyReferencePoints UUID matching (mirrors 115637):
+    //    2 disjoint bodies declared in REVERSE order in extrude_bodies vs profiles; point_on_face binds exact UUIDs
+    //    so downstream Cut targeting 'body_right' cuts ONLY the right body!
+    const spatialUuidDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_u' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_u' },
+        { index: 2, type: 'Sketch', entity: 'sk_c' },
+        { index: 3, type: 'ExtrudeFeature', entity: 'ext_c' },
+      ],
+      entities: {
+        sk_u: {
+          type: 'Sketch',
+          profiles: {
+            left: { loops: [makeRectLoopCm(0, 0, 1, 1, true)] }, // x in [0, 10]
+            right: { loops: [makeRectLoopCm(3, 0, 4, 1, true)] }, // x in [30, 40]
+          },
+        },
+        ext_u: {
+          type: 'ExtrudeFeature',
+          profiles: [
+            { sketch: 'sk_u', profile: 'left' },
+            { sketch: 'sk_u', profile: 'right' },
+          ],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+          // Deliberately reversed UUID order relative to profile array!
+          extrude_bodies: ['body_right', 'body_left'],
+          bodies: {
+            body_right: { index: 0, faces: ['f_right'] },
+            body_left: { index: 1, faces: ['f_left'] },
+          },
+          faces: {
+            f_right: { point_on_face: { x: 3.5, y: 0.5, z: 0.5 } },
+            f_left: { point_on_face: { x: 0.5, y: 0.5, z: 0.5 } },
+          },
+        },
+        sk_c: {
+          type: 'Sketch',
+          profiles: {
+            cut_both: { loops: [makeRectLoopCm(0.2, 0.2, 3.8, 0.8, true)] }, // overlaps BOTH bodies spatially!
+          },
+        },
+        ext_c: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_c', profile: 'cut_both' }],
+          operation: 'CutFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+          extrude_bodies: ['body_right'], // cut ONLY body_right!
+          bodies: { body_right: { index: 0 }, body_left: { index: 1 } },
+        },
+      },
+    };
+    const uTr = translateFusionGalleryDesign(spatialUuidDesign, { unitScaleToMm: 10 });
+    expect(uTr.ok).toBe(true);
+    const uBuilt = workerMod.executeTranslatedFusionOps(kernel, uTr.ops);
+    expect(uBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(uBuilt!.shapeId)).toBe(true);
+      expect(uBuilt!.bodyCount).toBe(2);
+      // body_left untouched = 1000 mm^3; body_right cut by [30,38]x[2,8]x[0,10] = 480 mm^3 -> 520 mm^3 => total 1520 mm^3
+      const volRel = Math.abs(kernel.getVolume(uBuilt!.shapeId) - 1520) / 1520;
+      expect(volRel).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (uBuilt !== null) kernel.releaseShape(uBuilt.shapeId);
+    }
+
+    // 3) Malformed / degenerate EllipticalArc3D & empty profile inputs fail cleanly with P-13 = 0
+    const badEllipseDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_bad' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_bad' },
+      ],
+      entities: {
+        sk_bad: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    {
+                      type: 'EllipticalArc3D',
+                      curve: 'bad_ea',
+                      center_point: { x: Number.NaN, y: 0, z: 0 },
+                      major_axis: { x: 0, y: 0, z: 0 },
+                      major_radius: -1,
+                      minor_radius: 0,
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_bad: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_bad', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+        },
+      },
+    };
+    const badRes = translateFusionGalleryDesign(badEllipseDesign, { unitScaleToMm: 10 });
+    expect(badRes.ok).toBe(false);
+    expect(badRes.ops).toHaveLength(0);
+    expect(workerMod.executeTranslatedFusionOps(kernel, [])).toBeNull();
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+
+    // 4) Explicit barrel & locked tolerance guard (+0 B P-18, F02_MAX_VOL_REL_ERROR = 1e-5 immutable!)
+    const indexSrc = readFileSync(KERNEL_INDEX_PATH, 'utf8');
+    expect(indexSrc).not.toContain('fusion-gallery-translator');
+    expect(indexSrc).not.toContain('translateFusionGalleryDesign');
+    expect(workerMod.F02_MAX_VOL_REL_ERROR).toBe(1e-5);
   });
 });

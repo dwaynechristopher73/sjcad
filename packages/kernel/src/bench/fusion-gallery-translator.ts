@@ -65,8 +65,15 @@ export interface FusionProfileLoop {
   readonly profile_curves?: readonly FusionProfileCurve[] | undefined;
 }
 
+export interface FusionProfileProperties {
+  readonly area?: number | undefined;
+  readonly centroid?: FusionVec3 | undefined;
+  readonly perimeter?: number | undefined;
+}
+
 export interface FusionSketchProfile {
   readonly loops?: readonly FusionProfileLoop[] | undefined;
+  readonly properties?: FusionProfileProperties | undefined;
 }
 
 export interface FusionExtentDefinition {
@@ -91,6 +98,13 @@ export interface FusionExtrudeProfileRef {
 export interface FusionBodyMeta {
   readonly index?: number | undefined;
   readonly name?: string | undefined;
+  readonly faces?: readonly string[] | undefined;
+}
+
+export interface FusionFaceMeta {
+  readonly index?: number | undefined;
+  readonly surface_type?: string | undefined;
+  readonly point_on_face?: FusionVec3 | undefined;
 }
 
 export interface FusionEntity {
@@ -106,6 +120,7 @@ export interface FusionEntity {
   readonly symmetric_measurement?: string | undefined;
   readonly extrude_bodies?: readonly string[] | undefined;
   readonly bodies?: Readonly<Record<string, FusionBodyMeta>> | undefined;
+  readonly faces?: Readonly<Record<string, FusionFaceMeta>> | undefined;
 }
 
 export interface FusionSequenceItem {
@@ -155,6 +170,8 @@ export interface TranslatedFusionExtrudeOp {
   readonly affectedBodyIds: readonly string[];
   /** Surviving body UUIDs declared on this ExtrudeFeature (`entity.bodies`, sorted by `index`). */
   readonly resultBodyIds: readonly string[];
+  /** Optional world-mm reference points on each declared body UUID (from `entity.bodies[*].faces` -> `entity.faces[*].point_on_face`). */
+  readonly bodyReferencePoints?: Readonly<Record<string, readonly Vec3[]>> | undefined;
 }
 
 export interface FusionTranslationOptions {
@@ -698,7 +715,7 @@ function translateEllipseCurve(
   let start = evalEllipse(startAngle);
   let end = isFull ? start : evalEllipse(endAngle);
 
-  // If explicit start_point/end_point exist on a partial elliptical arc, check reversed orientation
+  // If explicit start_point/end_point exist on a partial elliptical arc, verify handedness & orientation
   if (!isFull && isFiniteVec3(curve.start_point) && isFiniteVec3(curve.end_point)) {
     const sp = projectPointTo2dMm(toVec3(curve.start_point), resolved, coordMode, unitScaleToMm);
     const ep = projectPointTo2dMm(toVec3(curve.end_point), resolved, coordMode, unitScaleToMm);
@@ -712,6 +729,27 @@ function translateEllipseCurve(
       const evalRev = makeEval([ux, uy], ccw, majorR, minorR);
       start = evalRev(startAngle);
       end = evalRev(endAngle);
+    } else if (directErr > 2 * EXTENDED_CONNECT_TOL_MM && revErr > 2 * EXTENDED_CONNECT_TOL_MM) {
+      // Check opposite normal handedness (e.g., flipped/omitted curve.normal vs major_axis/reference_vector)
+      const flippedCcw = !ccw;
+      const evalFlip = makeEval([ux, uy], flippedCcw, majorR, minorR);
+      const fStart = evalFlip(startAngle);
+      const fEnd = evalFlip(endAngle);
+      const fDirectErr = dist2(fStart, sp) + dist2(fEnd, ep);
+      const fRevErr = dist2(fStart, ep) + dist2(fEnd, sp);
+      if (fDirectErr <= 2 * EXTENDED_CONNECT_TOL_MM && fDirectErr <= fRevErr) {
+        ccw = flippedCcw;
+        start = fStart;
+        end = fEnd;
+      } else if (fRevErr <= 2 * EXTENDED_CONNECT_TOL_MM) {
+        const sweep = endAngle - startAngle;
+        ccw = !flippedCcw;
+        startAngle = mod2Pi(-endAngle);
+        endAngle = startAngle + sweep;
+        const evalFlipRev = makeEval([ux, uy], ccw, majorR, minorR);
+        start = evalFlipRev(startAngle);
+        end = evalFlipRev(endAngle);
+      }
     }
   }
 
@@ -732,6 +770,133 @@ function translateEllipseCurve(
       },
     ],
   };
+}
+
+function isUntrimmedEllipticalArcCurve(curve: FusionProfileCurve): boolean {
+  if (curve.type !== 'EllipticalArc3D') {
+    return false;
+  }
+  const hasAngles =
+    typeof curve.start_angle === 'number' &&
+    typeof curve.end_angle === 'number' &&
+    Number.isFinite(curve.start_angle) &&
+    Number.isFinite(curve.end_angle) &&
+    Math.abs(curve.end_angle - curve.start_angle) > 1e-9;
+  const hasEndpoints = isFiniteVec3(curve.start_point) && isFiniteVec3(curve.end_point);
+  return !hasAngles && !hasEndpoints;
+}
+
+function buildUntrimmedEllipticalArcCandidates(
+  curve: FusionProfileCurve,
+  resolved: ResolvedSketchFrame,
+  coordMode: 'local' | 'world',
+  unitScaleToMm: number,
+  candidatePoints2D: readonly Vec2[],
+  sourceEntityId: string,
+): readonly Extract<BRepProfileSegment, { readonly kind: 'ellipse' }>[] | null {
+  if (!isFiniteVec3(curve.center_point)) {
+    return null;
+  }
+  const rawMajorR = curve.major_radius ?? curve.major_axis_radius ?? 0;
+  const rawMinorR = curve.minor_radius ?? curve.minor_axis_radius ?? 0;
+  let majorR = rawMajorR * unitScaleToMm;
+  let minorR = rawMinorR * unitScaleToMm;
+  if (
+    !Number.isFinite(majorR) ||
+    !Number.isFinite(minorR) ||
+    majorR <= ZERO_LENGTH_TOL_MM ||
+    minorR <= ZERO_LENGTH_TOL_MM
+  ) {
+    return null;
+  }
+  const center = projectPointTo2dMm(toVec3(curve.center_point), resolved, coordMode, unitScaleToMm);
+  const majorRaw = isFiniteVec3(curve.major_axis)
+    ? projectVectorTo2d(toVec3(curve.major_axis), resolved, coordMode)
+    : ([1, 0] as const);
+  const majorLen = Math.hypot(majorRaw[0], majorRaw[1]);
+  if (majorLen <= 1e-12) {
+    return null;
+  }
+  let ux = majorRaw[0] / majorLen;
+  let uy = majorRaw[1] / majorLen;
+  if (minorR > majorR) {
+    const tmp = majorR;
+    majorR = minorR;
+    minorR = tmp;
+    const prevUx = ux;
+    ux = -uy;
+    uy = prevUx;
+  }
+  const vx = -uy;
+  const vy = ux;
+
+  // Find distinct candidate points lying on this ellipse
+  const onEllipse: Vec2[] = [];
+  for (const pt of candidatePoints2D) {
+    const rx = pt[0] - center[0];
+    const ry = pt[1] - center[1];
+    const u = rx * ux + ry * uy;
+    const v = rx * vx + ry * vy;
+    const implicit = (u / majorR) * (u / majorR) + (v / minorR) * (v / minorR);
+    if (Math.abs(implicit - 1) <= 5e-3) {
+      if (!onEllipse.some((existing) => dist2(existing, pt) <= 1e-3)) {
+        onEllipse.push(pt);
+      }
+    }
+  }
+  if (onEllipse.length !== 2) {
+    return null;
+  }
+
+  const [pA, pB] = [onEllipse[0]!, onEllipse[1]!];
+  const toTheta = (p: Vec2): number => {
+    const rx = p[0] - center[0];
+    const ry = p[1] - center[1];
+    return mod2Pi(Math.atan2((rx * vx + ry * vy) / minorR, (rx * ux + ry * uy) / majorR));
+  };
+  const thetaA = toTheta(pA);
+  const thetaB = toTheta(pB);
+  const sweepAB = mod2Pi(thetaB - thetaA);
+  const sweepBA = TWO_PI - sweepAB;
+  if (sweepAB <= 1e-6 || sweepBA <= 1e-6) {
+    return null;
+  }
+
+  const evalCcw = (theta: number): Vec2 =>
+    cleanVec2(
+      center[0] + majorR * Math.cos(theta) * ux + minorR * Math.sin(theta) * vx,
+      center[1] + majorR * Math.cos(theta) * uy + minorR * Math.sin(theta) * vy,
+    );
+
+  const majorAxisDir = cleanVec2(ux, uy);
+  return [
+    {
+      kind: 'ellipse',
+      sourceEntityId,
+      center,
+      majorAxisDir,
+      majorRadius: majorR,
+      minorRadius: minorR,
+      startAngle: thetaA,
+      endAngle: thetaA + sweepAB,
+      ccw: true,
+      start: evalCcw(thetaA),
+      end: evalCcw(thetaA + sweepAB),
+    },
+    {
+      kind: 'ellipse',
+      sourceEntityId,
+      center,
+      majorAxisDir,
+      majorRadius: majorR,
+      minorRadius: minorR,
+      startAngle: thetaB,
+      endAngle: thetaB + sweepBA,
+      ccw: true,
+      start: evalCcw(thetaB),
+      end: evalCcw(thetaB + sweepBA),
+    },
+  ];
 }
 
 function discretizeNurbsPointsToLines(
@@ -1397,7 +1562,83 @@ function tryChainSegmentsAtTolerance(
     });
   }
 
-  return { ordered };
+  return { ordered: snapClosedLoopSegments(ordered) };
+}
+
+function setSegmentStart(seg: BRepProfileSegment, pt: Vec2): BRepProfileSegment {
+  if (seg.kind === 'line') {
+    return { ...seg, start: pt };
+  }
+  if (seg.kind === 'arc') {
+    return { ...seg, start: pt };
+  }
+  if (seg.kind === 'ellipse') {
+    return { ...seg, start: pt };
+  }
+  if (seg.kind === 'bspline') {
+    return {
+      ...seg,
+      start: pt,
+      controlPoints: seg.controlPoints.length > 0 ? [pt, ...seg.controlPoints.slice(1)] : seg.controlPoints,
+    };
+  }
+  return seg;
+}
+
+function setSegmentEnd(seg: BRepProfileSegment, pt: Vec2): BRepProfileSegment {
+  if (seg.kind === 'line') {
+    return { ...seg, end: pt };
+  }
+  if (seg.kind === 'arc') {
+    return { ...seg, end: pt };
+  }
+  if (seg.kind === 'ellipse') {
+    return { ...seg, end: pt };
+  }
+  if (seg.kind === 'bspline') {
+    return {
+      ...seg,
+      end: pt,
+      controlPoints:
+        seg.controlPoints.length > 0 ? [...seg.controlPoints.slice(0, -1), pt] : seg.controlPoints,
+    };
+  }
+  return seg;
+}
+
+/**
+ * Snap adjacent segment endpoints in an already-chained closed loop so vertices are bit-identical
+ * (`0.0 mm` gap) before OCCT `BRepBuilderAPI_MakeWire` / `ShapeFix_Wire`. Prevents sub-`1e-2 mm`
+ * micro-gaps above OCCT `Precision::Confusion() = 1e-7 mm` from flipping edge orientation.
+ */
+function snapClosedLoopSegments(segments: readonly BRepProfileSegment[]): readonly BRepProfileSegment[] {
+  if (segments.length < 2) {
+    return segments;
+  }
+  const snapped = [...segments];
+  for (let i = 0; i < snapped.length; i += 1) {
+    const nextIdx = (i + 1) % snapped.length;
+    const a = snapped[i]!;
+    const b = snapped[nextIdx]!;
+    const aEnd = segmentEnd(a);
+    const bStart = segmentStart(b);
+    if (aEnd === null || bStart === null) {
+      continue;
+    }
+    const gap = dist2(aEnd, bStart);
+    if (gap > 0 && gap <= EXTENDED_CONNECT_TOL_MM) {
+      if (a.kind === 'line' && b.kind !== 'line') {
+        snapped[i] = setSegmentEnd(a, bStart);
+      } else if (b.kind === 'line' && a.kind !== 'line') {
+        snapped[nextIdx] = setSegmentStart(b, aEnd);
+      } else {
+        const mid: Vec2 = [0.5 * (aEnd[0] + bStart[0]), 0.5 * (aEnd[1] + bStart[1])];
+        snapped[i] = setSegmentEnd(a, mid);
+        snapped[nextIdx] = setSegmentStart(b, mid);
+      }
+    }
+  }
+  return snapped;
 }
 
 /**
@@ -1695,11 +1936,12 @@ function pickLoopSamplePoint2D(loop: FusionLoop): Vec2 {
 
 function orientProfileLoop(lp: FusionLoop, wantCcw: boolean): FusionLoop {
   const needsRev = (wantCcw && lp.signedArea < 0) || (!wantCcw && lp.signedArea > 0);
-  if (!needsRev) return lp;
+  const rawSegs = needsRev ? [...lp.segments].reverse().map(reverseSegment) : lp.segments;
+  const snappedSegs = snapClosedLoopSegments(rawSegs);
   return {
     ...lp,
-    segments: [...lp.segments].reverse().map(reverseSegment),
-    signedArea: -lp.signedArea,
+    segments: snappedSegs,
+    signedArea: needsRev ? -lp.signedArea : lp.signedArea,
   };
 }
 
@@ -2316,6 +2558,7 @@ function translateProfileLoop(
   unitScaleToMm: number,
   chordTolMm: number,
   unsupportedReasons: string[],
+  profileProps?: FusionProfileProperties,
 ): {
   readonly loop?: FusionLoop;
   readonly extraHoleLoops?: readonly FusionLoop[];
@@ -2328,8 +2571,23 @@ function translateProfileLoop(
     return { isOuter };
   }
 
-  const rawSegments: BRepProfileSegment[] = [];
+  // Handle Fusion Gallery EllipticalArc3D entries that omit both start_angle/end_angle and
+  // start_point/end_point (e.g. crescent rings bounded by adjacent curves): infer exact endpoints
+  // from neighboring curves and select the arc combination matching profile properties (or minor arc).
+  const untrimmedEllIndices: number[] = [];
+  if (curves.length >= 2) {
+    for (let i = 0; i < curves.length; i += 1) {
+      if (isUntrimmedEllipticalArcCurve(curves[i]!)) {
+        untrimmedEllIndices.push(i);
+      }
+    }
+  }
+
+  const fixedSegmentsByCurve: (readonly BRepProfileSegment[] | null)[] = new Array(curves.length).fill(null);
   for (let i = 0; i < curves.length; i += 1) {
+    if (untrimmedEllIndices.includes(i)) {
+      continue;
+    }
     const curve = curves[i]!;
     const sourceId = curve.curve ?? `${loopId}_c${i}`;
 
@@ -2340,9 +2598,10 @@ function translateProfileLoop(
       }
       const start = projectPointTo2dMm(toVec3(curve.start_point), resolved, coordMode, unitScaleToMm);
       const end = projectPointTo2dMm(toVec3(curve.end_point), resolved, coordMode, unitScaleToMm);
-      if (dist2(start, end) > ZERO_LENGTH_TOL_MM) {
-        rawSegments.push({ kind: 'line', sourceEntityId: sourceId, start, end });
-      }
+      fixedSegmentsByCurve[i] =
+        dist2(start, end) > ZERO_LENGTH_TOL_MM
+          ? [{ kind: 'line', sourceEntityId: sourceId, start, end }]
+          : [];
     } else if (curve.type === 'Circle3D') {
       if (!isFiniteVec3(curve.center_point) || typeof curve.radius !== 'number' || !Number.isFinite(curve.radius)) {
         unsupportedReasons.push(`Circle3D "${sourceId}" missing center_point or radius`);
@@ -2354,20 +2613,22 @@ function translateProfileLoop(
         return { isOuter };
       }
       const center = projectPointTo2dMm(toVec3(curve.center_point), resolved, coordMode, unitScaleToMm);
-      rawSegments.push({
-        kind: 'circle',
-        sourceEntityId: sourceId,
-        center,
-        radius,
-        ccw: isOuter,
-      });
+      fixedSegmentsByCurve[i] = [
+        {
+          kind: 'circle',
+          sourceEntityId: sourceId,
+          center,
+          radius,
+          ccw: isOuter,
+        },
+      ];
     } else if (curve.type === 'Arc3D') {
       const arcRes = translateArcCurve(curve, resolved, coordMode, unitScaleToMm, isOuter, sourceId);
       if (arcRes.error !== undefined || arcRes.segment === undefined) {
         unsupportedReasons.push(arcRes.error ?? `Arc3D "${sourceId}" failed to translate`);
         return { isOuter };
       }
-      rawSegments.push(arcRes.segment);
+      fixedSegmentsByCurve[i] = [arcRes.segment];
     } else if (curve.type === 'Ellipse3D' || curve.type === 'EllipticalArc3D') {
       const ellRes = translateEllipseCurve(
         curve,
@@ -2381,7 +2642,7 @@ function translateProfileLoop(
         unsupportedReasons.push(ellRes.error ?? `Ellipse3D "${sourceId}" failed to translate`);
         return { isOuter };
       }
-      rawSegments.push(...ellRes.segments);
+      fixedSegmentsByCurve[i] = ellRes.segments;
     } else if (curve.type === 'NurbsCurve3D') {
       const nurbsRes = translateNurbsCurve(
         curve,
@@ -2395,10 +2656,135 @@ function translateProfileLoop(
         unsupportedReasons.push(nurbsRes.error);
         return { isOuter };
       }
-      rawSegments.push(...nurbsRes.segments);
+      fixedSegmentsByCurve[i] = nurbsRes.segments;
     } else {
       unsupportedReasons.push(`Unsupported Fusion profile curve type "${String(curve.type)}" in "${loopId}"`);
       return { isOuter };
+    }
+  }
+
+  const rawSegments: BRepProfileSegment[] = [];
+  if (untrimmedEllIndices.length > 0 && untrimmedEllIndices.length <= 4) {
+    // Collect endpoints from all fixed curves in this loop
+    const allFixedPts: Vec2[] = [];
+    for (const segs of fixedSegmentsByCurve) {
+      if (segs === null) continue;
+      for (const s of segs) {
+        const sp = segmentStart(s);
+        const ep = segmentEnd(s);
+        if (sp !== null) allFixedPts.push(sp);
+        if (ep !== null) allFixedPts.push(ep);
+      }
+    }
+
+    const candidatePairs: (readonly Extract<BRepProfileSegment, { readonly kind: 'ellipse' }>[] | null)[] = [];
+    for (const idx of untrimmedEllIndices) {
+      const curve = curves[idx]!;
+      const sourceId = curve.curve ?? `${loopId}_c${idx}`;
+      const neighborPts: Vec2[] = [];
+      for (const nbIdx of [(idx - 1 + curves.length) % curves.length, (idx + 1) % curves.length]) {
+        const nbSegs = fixedSegmentsByCurve[nbIdx];
+        if (nbSegs === null || nbSegs === undefined) continue;
+        for (const s of nbSegs) {
+          const sp = segmentStart(s);
+          const ep = segmentEnd(s);
+          if (sp !== null) neighborPts.push(sp);
+          if (ep !== null) neighborPts.push(ep);
+        }
+      }
+      const pair =
+        buildUntrimmedEllipticalArcCandidates(curve, resolved, coordMode, unitScaleToMm, neighborPts, sourceId) ??
+        buildUntrimmedEllipticalArcCandidates(curve, resolved, coordMode, unitScaleToMm, allFixedPts, sourceId);
+      candidatePairs.push(pair);
+    }
+
+    if (candidatePairs.every((p) => p !== null)) {
+      const expectedAreaMm2 =
+        typeof profileProps?.area === 'number' && Number.isFinite(profileProps.area) && profileProps.area > 0
+          ? profileProps.area * unitScaleToMm * unitScaleToMm
+          : undefined;
+      const expectedCentroid2D =
+        profileProps?.centroid !== undefined && isFiniteVec3(profileProps.centroid)
+          ? projectPointTo2dMm(toVec3(profileProps.centroid), resolved, coordMode, unitScaleToMm)
+          : undefined;
+
+      const totalCombos = 1 << untrimmedEllIndices.length;
+      let bestChoice: number[] | null = null;
+      let bestAreaErr = Number.POSITIVE_INFINITY;
+      let bestCentroidErr = Number.POSITIVE_INFINITY;
+      let bestTotalSweep = Number.POSITIVE_INFINITY;
+
+      for (let mask = 0; mask < totalCombos; mask += 1) {
+        const choice: number[] = [];
+        let totalSweep = 0;
+        const trialSegs: BRepProfileSegment[] = [];
+        for (let i = 0; i < curves.length; i += 1) {
+          const uPos = untrimmedEllIndices.indexOf(i);
+          if (uPos !== -1) {
+            const bit = (mask >> uPos) & 1;
+            choice.push(bit);
+            const chosen = candidatePairs[uPos]![bit]!;
+            totalSweep += Math.abs(chosen.endAngle - chosen.startAngle);
+            trialSegs.push(chosen);
+          } else {
+            const segs = fixedSegmentsByCurve[i];
+            if (segs !== null && segs !== undefined) {
+              trialSegs.push(...segs);
+            }
+          }
+        }
+        const chainedTrial = chainSegmentsIntoClosedLoop(trialSegs, loopId);
+        if (chainedTrial.error !== undefined || chainedTrial.ordered.length === 0) {
+          continue;
+        }
+        const absArea = Math.abs(computeAnalyticalLoopSignedArea(chainedTrial.ordered));
+        if (absArea <= 1e-9) {
+          continue;
+        }
+        if (expectedAreaMm2 !== undefined) {
+          const areaErr = Math.abs(absArea - expectedAreaMm2) / expectedAreaMm2;
+          let centroidErr = 0;
+          if (expectedCentroid2D !== undefined) {
+            const bb = computeLoopBoundingBox2D(chainedTrial.ordered);
+            const approxCenter: Vec2 = [0.5 * (bb.min[0] + bb.max[0]), 0.5 * (bb.min[1] + bb.max[1])];
+            centroidErr = dist2(approxCenter, expectedCentroid2D);
+          }
+          const isBetter =
+            areaErr + 1e-4 < bestAreaErr ||
+            (Math.abs(areaErr - bestAreaErr) <= 1e-4 && centroidErr < bestCentroidErr);
+          if (isBetter) {
+            bestAreaErr = areaErr;
+            bestCentroidErr = centroidErr;
+            bestTotalSweep = totalSweep;
+            bestChoice = choice;
+          }
+        } else if (totalSweep < bestTotalSweep) {
+          bestTotalSweep = totalSweep;
+          bestChoice = choice;
+        }
+      }
+
+      if (bestChoice !== null) {
+        for (let uPos = 0; uPos < untrimmedEllIndices.length; uPos += 1) {
+          fixedSegmentsByCurve[untrimmedEllIndices[uPos]!] = [candidatePairs[uPos]![bestChoice[uPos]!]!];
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < curves.length; i += 1) {
+    const segs = fixedSegmentsByCurve[i];
+    if (segs !== null && segs !== undefined) {
+      rawSegments.push(...segs);
+    } else {
+      const curve = curves[i]!;
+      const sourceId = curve.curve ?? `${loopId}_c${i}`;
+      const ellRes = translateEllipseCurve(curve, resolved, coordMode, unitScaleToMm, isOuter, sourceId);
+      if (ellRes.error !== undefined || ellRes.segments.length === 0) {
+        unsupportedReasons.push(ellRes.error ?? `Ellipse3D "${sourceId}" failed to translate`);
+        return { isOuter };
+      }
+      rawSegments.push(...ellRes.segments);
     }
   }
 
@@ -2709,6 +3095,7 @@ export function translateFusionGalleryDesign(
           unitScaleToMm,
           chordTolMm,
           unsupportedReasons,
+          rawLoops.length === 1 && rawLoop.is_outer !== false ? rawProfile.properties : undefined,
         );
         if (translatedLoop.loop === undefined) {
           profileFailed = true;
@@ -2837,6 +3224,30 @@ export function translateFusionGalleryDesign(
             .map(([id]) => id)
         : [];
 
+    const bodyReferencePoints: Record<string, Vec3[]> = {};
+    if (
+      entity.bodies !== undefined &&
+      entity.bodies !== null &&
+      typeof entity.bodies === 'object' &&
+      entity.faces !== undefined &&
+      entity.faces !== null &&
+      typeof entity.faces === 'object'
+    ) {
+      for (const [bodyId, meta] of Object.entries(entity.bodies)) {
+        if (!Array.isArray(meta?.faces) || meta.faces.length === 0) continue;
+        const pts: Vec3[] = [];
+        for (const faceId of meta.faces) {
+          const pof = entity.faces[faceId]?.point_on_face;
+          if (isFiniteVec3(pof)) {
+            pts.push([pof.x * unitScaleToMm, pof.y * unitScaleToMm, pof.z * unitScaleToMm]);
+          }
+        }
+        if (pts.length > 0) {
+          bodyReferencePoints[bodyId] = pts;
+        }
+      }
+    }
+
     ops.push({
       index: seqIndex,
       entityId: item.entity,
@@ -2853,6 +3264,7 @@ export function translateFusionGalleryDesign(
       startOffsetMm: startOffsetMm * handednessSign,
       affectedBodyIds,
       resultBodyIds,
+      ...(Object.keys(bodyReferencePoints).length > 0 ? { bodyReferencePoints } : {}),
     });
   }
 
