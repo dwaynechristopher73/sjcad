@@ -10,6 +10,7 @@ import type {
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createCatalogSelectField,
   createNumberField,
   createSelectField,
   populateSelectOptions,
@@ -185,14 +186,12 @@ export class SketchAdvancedPopover {
     this.#polygonSidesInput.min = '3';
     this.#polygonSidesInput.max = '64';
 
-    this.#polygonModeSelect = createSelectField({
+    this.#polygonModeSelect = createCatalogSelectField({
       testId: 'sketch-polygon-mode',
       ariaLabel: 'Polygon radius mode',
       className: 'sketch-adv-select',
-      items: [
-        { value: 'inscribed', label: 'Inscribed' },
-        { value: 'circumscribed', label: 'Circumscribed' },
-      ],
+      catalogKey: 'sketch-polygon-mode',
+      defaultValue: 'inscribed',
     });
     const syncPolygon = (): void => {
       callbacks.onChangePolygonOptions(
@@ -310,14 +309,12 @@ export class SketchAdvancedPopover {
     this.#textHeightInput = makeNumInput('sketch-text-height', '10', 'Text height mm');
     this.#textOriginXInput = makeNumInput('sketch-text-origin-x', '0', 'Text origin X mm');
     this.#textOriginYInput = makeNumInput('sketch-text-origin-y', '0', 'Text origin Y mm');
-    this.#textModeSelect = createSelectField({
+    this.#textModeSelect = createCatalogSelectField({
       testId: 'sketch-text-mode',
       ariaLabel: 'Sketch text mode',
       className: 'sketch-adv-select',
-      items: [
-        { value: 'outline', label: 'Outline' },
-        { value: 'stroke', label: 'Stroke' },
-      ],
+      catalogKey: 'sketch-text-mode',
+      defaultValue: 'outline',
     });
     this.#textApplyBtn = makeActionBtn(
       'Add Text',

@@ -5,14 +5,48 @@ import { describe, expect, it } from 'vitest';
 import {
   externalizeCamDialectDescriptors,
   externalizeCamPostFactory,
+  externalizeStaticTableForId,
   externalizeThreeShaderChunks,
   externalizeUiDraftPresets,
   KNOWLEDGE_HYDRATOR_SYMBOL_KEY,
   resolveKnowledgeStubSource,
   rewriteStaticCopyStrings,
   SHOP_CATALOG_LEAF_STUBS,
+  W15_STATIC_TABLE_SPECS,
   WAVE13_KNOWLEDGE_LEAF_STUBS,
+  type ChunkCopyBlocksData,
 } from '../knowledge-pack-vite-plugin.js';
+import { ISO_FASTENER_ENVELOPES } from '../../kernel/src/machinery/fasteners.js';
+import { ISO_DEEP_GROOVE_BEARINGS } from '../../kernel/src/machinery/bearings.js';
+import { ISO_METRIC_THREADS } from '../../kernel/src/features/hole-thread-builder.js';
+import { MACHINE_SPI_PRESETS } from '../../leather/src/stitch-line.js';
+import { SQUISH_ELASTICITY_PRESETS } from '../../leather/src/unroll/unroll-schema.js';
+import { DXF_LAYER_SPECS } from '../../interchange/src/2d/dxf-exporter.js';
+import { DEFAULT_HPGL_TOOL_SLOTS } from '../../interchange/src/2d/hpgl-exporter.js';
+import {
+  UI_CASTING_SHRINK_PRESETS,
+  UI_RESIN_CHORD_PRESETS,
+  UI_SCALE_QUICK_PRESETS,
+} from '../src/ui/shop-readiness.js';
+
+const WATCH_CASE_BUILDER_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../horology/src/horology-parts/watch-case-builder.ts',
+);
+
+function loadCanonicalCaseFinishPalette(): Readonly<
+  Record<string, { readonly colorHex: string; readonly accentHex: string; readonly roughness: number; readonly metalness: number }>
+> {
+  const src = readFileSync(WATCH_CASE_BUILDER_PATH, 'utf8');
+  const m = /const CASE_FINISH_PALETTE[^=]*=\s*(Object\.freeze\(\{[\s\S]*?\}\));/.exec(src);
+  if (m === null) {
+    throw new Error('Could not locate CASE_FINISH_PALETTE in watch-case-builder.ts');
+  }
+  return (new Function(`return ${m[1]!};`) as () => Record<
+    string,
+    { readonly colorHex: string; readonly accentHex: string; readonly roughness: number; readonly metalness: number }
+  >)();
+}
 import {
   DEFAULT_CNC_ENVELOPE_DATA,
   DEFAULT_MATERIAL_PRESETS_DATA,
@@ -151,6 +185,21 @@ interface ShopCatalogPack {
   readonly shaderChunks: Readonly<Record<string, string>>;
   readonly copyTable: readonly string[];
   readonly shortCopyTable?: readonly string[];
+  readonly tinyCopyTable?: readonly string[];
+  readonly isoFastenerEnvelopes?: typeof ISO_FASTENER_ENVELOPES;
+  readonly isoDeepGrooveBearings?: typeof ISO_DEEP_GROOVE_BEARINGS;
+  readonly machineSpiPresets?: typeof MACHINE_SPI_PRESETS;
+  readonly squishElasticityPresets?: typeof SQUISH_ELASTICITY_PRESETS;
+  readonly dxfLayerSpecs?: typeof DXF_LAYER_SPECS;
+  readonly isoMetricThreads?: typeof ISO_METRIC_THREADS;
+  readonly caseFinishPalette?: ReturnType<typeof loadCanonicalCaseFinishPalette>;
+  readonly camDialectOptions?: typeof CAM_DIALECT_OPTIONS;
+  readonly defaultHpglToolSlots?: typeof DEFAULT_HPGL_TOOL_SLOTS;
+  readonly uiShopReadiness?: typeof UI_CASTING_SHRINK_PRESETS;
+  readonly uiResinChordPresets?: typeof UI_RESIN_CHORD_PRESETS;
+  readonly uiRibbonButtons?: readonly unknown[];
+  readonly chunkCopyBlocksWorker?: ChunkCopyBlocksData;
+  readonly chunkCopyBlocksMain?: ChunkCopyBlocksData;
 }
 
 function assertNoNonFiniteNumbers(value: unknown, pathLabel: string): void {
@@ -536,5 +585,178 @@ function run(x) {
     );
     expect(stubbedDrafts).not.toContain('C83600');
     expect(stubbedDrafts).toContain('.uiDraftPresets=');
+  });
+
+  it('enforces W15-R1 1:1 Node vs Vite-stub hydration parity across all 10 externalized tables, UI_SCALE_QUICK_PRESETS, uiSelectOptions, tinyCopyTable, and chunkCopyBlocks', () => {
+    // 1. Explicitly confirm function-bearing / import-time-indexed tables are NEVER externalized
+    const externalizedNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
+    expect(externalizedNames.has('LACING_PATTERN_PHYSICS')).toBe(false);
+    expect(externalizedNames.has('NIHS_20_02_CLASSICAL_REFERENCE')).toBe(false);
+    expect(externalizedNames.has('PRECISION_PROFILES')).toBe(false);
+
+    // 2. Assert 1:1 JSON parity for all 10 mandated tables + UI_RESIN_CHORD_PRESETS
+    const canonicalCaseFinishPalette = loadCanonicalCaseFinishPalette();
+    const tableExpectations: readonly (readonly [string, unknown, unknown])[] = [
+      ['isoFastenerEnvelopes', pack.isoFastenerEnvelopes, ISO_FASTENER_ENVELOPES],
+      ['isoDeepGrooveBearings', pack.isoDeepGrooveBearings, ISO_DEEP_GROOVE_BEARINGS],
+      ['machineSpiPresets', pack.machineSpiPresets, MACHINE_SPI_PRESETS],
+      ['squishElasticityPresets', pack.squishElasticityPresets, SQUISH_ELASTICITY_PRESETS],
+      ['dxfLayerSpecs', pack.dxfLayerSpecs, DXF_LAYER_SPECS],
+      ['isoMetricThreads', pack.isoMetricThreads, ISO_METRIC_THREADS],
+      ['caseFinishPalette', pack.caseFinishPalette, canonicalCaseFinishPalette],
+      ['camDialectOptions', pack.camDialectOptions, CAM_DIALECT_OPTIONS],
+      ['defaultHpglToolSlots', pack.defaultHpglToolSlots, DEFAULT_HPGL_TOOL_SLOTS],
+      ['uiShopReadiness', pack.uiShopReadiness, UI_CASTING_SHRINK_PRESETS],
+      ['uiResinChordPresets', pack.uiResinChordPresets, UI_RESIN_CHORD_PRESETS],
+    ];
+    for (const [sectionKey, actual, expected] of tableExpectations) {
+      expect(actual, `shop-catalogs-v1.json::${sectionKey} must match Node export 1:1`).toEqual(
+        expected,
+      );
+    }
+
+    // 3. Execute every W15_STATIC_TABLE_SPECS Vite-stub hydrator in isolation and prove 1:1 parity
+    //    (including explicit UI_SCALE_QUICK_PRESETS derivation with zero undefined entries!)
+    const sym = Symbol.for(KNOWLEDGE_HYDRATOR_SYMBOL_KEY);
+    const prevReg = (globalThis as Record<symbol, unknown>)[sym];
+    try {
+      const freshReg: Record<string, (data: unknown) => void> = {};
+      (globalThis as Record<symbol, unknown>)[sym] = freshReg;
+
+      const stubSample = (spec: (typeof W15_STATIC_TABLE_SPECS)[number]): string => {
+        const extras = (spec.extraEmptyArrays ?? [])
+          .map((e) => `export const ${e} = ['placeholder'];`)
+          .join('\n');
+        const raw = `export const ${spec.varName} = ${spec.kind === 'object' ? '{ a: 1 }' : '[1]'};\n${extras}\n`;
+        return externalizeStaticTableForId(raw, `/repo${spec.suffix}`);
+      };
+
+      const expectedBySection: Readonly<Record<string, unknown>> = {
+        isoFastenerEnvelopes: ISO_FASTENER_ENVELOPES,
+        isoDeepGrooveBearings: ISO_DEEP_GROOVE_BEARINGS,
+        machineSpiPresets: MACHINE_SPI_PRESETS,
+        squishElasticityPresets: SQUISH_ELASTICITY_PRESETS,
+        dxfLayerSpecs: DXF_LAYER_SPECS,
+        isoMetricThreads: ISO_METRIC_THREADS,
+        caseFinishPalette: canonicalCaseFinishPalette,
+        camDialectOptions: CAM_DIALECT_OPTIONS,
+        defaultHpglToolSlots: DEFAULT_HPGL_TOOL_SLOTS,
+        uiShopReadiness: UI_CASTING_SHRINK_PRESETS,
+        uiResinChordPresets: UI_RESIN_CHORD_PRESETS,
+        uiRibbonButtons: pack.uiRibbonButtons,
+      };
+
+      const packRecord = pack as unknown as Record<string, unknown>;
+      for (const spec of W15_STATIC_TABLE_SPECS) {
+        const stubbed = stubSample(spec);
+        expect(stubbed).not.toContain('placeholder');
+        expect(stubbed).toContain(`.${spec.sectionKey}=`);
+
+        const exportsObj: Record<string, unknown> = {};
+        const cjs = stubbed.replace(
+          /export const ([A-Za-z0-9_]+)\s*=\s*([^;]+);/g,
+          'const $1 = $2; exports.$1 = $1;',
+        );
+        const runner = new Function('exports', cjs) as (exp: Record<string, unknown>) => void;
+        runner(exportsObj);
+
+        const hydrate = freshReg[spec.sectionKey];
+        expect(typeof hydrate, `Missing hydrator for ${spec.sectionKey}`).toBe('function');
+        hydrate!(packRecord[spec.sectionKey]);
+
+        expect(exportsObj[spec.varName], `Hydrated ${spec.varName} parity`).toEqual(
+          expectedBySection[spec.sectionKey],
+        );
+        if (spec.sectionKey === 'uiShopReadiness') {
+          const quick = exportsObj['UI_SCALE_QUICK_PRESETS'] as readonly unknown[];
+          expect(Array.isArray(quick)).toBe(true);
+          expect(quick).toHaveLength(UI_SCALE_QUICK_PRESETS.length);
+          expect(quick.every((item) => item !== undefined)).toBe(true);
+          expect(quick).toEqual(UI_SCALE_QUICK_PRESETS);
+        }
+      }
+    } finally {
+      if (prevReg === undefined) {
+        delete (globalThis as Record<symbol, unknown>)[sym];
+      } else {
+        (globalThis as Record<symbol, unknown>)[sym] = prevReg;
+      }
+    }
+
+    // 4. Verify W15-R1 new uiSelectOptions, uiRibbonButtons, tinyCopyTable, and chunkCopyBlocks bounds
+    for (const key of [
+      'sketch-polygon-mode',
+      'sketch-text-mode',
+      'ribbon-precision-profile',
+      'ribbon-display-unit',
+      'ribbon-export-schema',
+      'ribbon-export-scope',
+    ]) {
+      expect(pack.uiSelectOptions[key]?.length, `Missing uiSelectOptions.${key}`).toBeGreaterThan(0);
+    }
+    expect(pack.uiRibbonButtons?.length).toBeGreaterThanOrEqual(45);
+
+    const tinyTbl = pack.tinyCopyTable ?? [];
+    expect(tinyTbl.length).toBeGreaterThan(50);
+    expect(new Set(tinyTbl).size).toBe(tinyTbl.length);
+    for (const s of tinyTbl) {
+      expect(s.length).toBeGreaterThanOrEqual(4);
+      expect(s.length).toBeLessThanOrEqual(5);
+    }
+
+    const totalStringCount = pack.copyTable.length + (pack.shortCopyTable?.length ?? 0) + tinyTbl.length;
+    for (const [label, blockPack] of [
+      ['chunkCopyBlocksWorker', pack.chunkCopyBlocksWorker],
+      ['chunkCopyBlocksMain', pack.chunkCopyBlocksMain],
+    ] as const) {
+      expect(blockPack, `Missing ${label}`).toBeDefined();
+      const objCount = blockPack!.o?.length ?? 0;
+      const checkIdx = (idx: number): void => {
+        if (idx >= 0) {
+          expect(idx, `${label} string index out of bounds`).toBeLessThan(totalStringCount);
+        } else {
+          expect(-idx - 1, `${label} obj index out of bounds`).toBeLessThan(objCount);
+        }
+      };
+      for (const row of blockPack!.b) {
+        expect(row.length).toBeGreaterThan(0);
+        for (const idx of row) checkIdx(idx);
+      }
+      for (const idx of blockPack!.k) checkIdx(idx);
+    }
+
+    // 5. Negative-control trap: assert any missing key or divergent entry fails loudly
+    const assertW15Parity = (
+      section: Record<string, unknown>,
+      expected: Record<string, unknown>,
+      name: string,
+    ): void => {
+      for (const k of Object.keys(expected)) {
+        if (!(k in section)) throw new Error(`Missing W15 key "${k}" in ${name}`);
+        if (JSON.stringify(section[k]) !== JSON.stringify(expected[k])) {
+          throw new Error(`Divergent W15 entry "${k}" in ${name}`);
+        }
+      }
+    };
+    const brokenThreads = { ...pack.isoMetricThreads };
+    delete (brokenThreads as Record<string, unknown>)['M3'];
+    expect(() =>
+      assertW15Parity(
+        brokenThreads as unknown as Record<string, unknown>,
+        ISO_METRIC_THREADS as unknown as Record<string, unknown>,
+        'isoMetricThreads',
+      ),
+    ).toThrow(/Missing W15 key "M3"/);
+    const mutatedFinish = {
+      ...pack.caseFinishPalette,
+      'brushed-steel': { ...pack.caseFinishPalette!['brushed-steel']!, roughness: 0.99 },
+    };
+    expect(() =>
+      assertW15Parity(
+        mutatedFinish as unknown as Record<string, unknown>,
+        canonicalCaseFinishPalette as unknown as Record<string, unknown>,
+        'caseFinishPalette',
+      ),
+    ).toThrow(/Divergent W15 entry "brushed-steel"/);
   });
 });

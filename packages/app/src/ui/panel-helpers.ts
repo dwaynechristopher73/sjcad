@@ -65,6 +65,7 @@ export function createSelectField<T extends string>(options: {
   readonly ariaLabel: string;
   readonly items: readonly SelectOptionItem<T>[];
   readonly className?: string | undefined;
+  readonly title?: string | undefined;
   readonly onChange?: ((value: T) => void) | undefined;
 }): HTMLSelectElement {
   const select = createEl(
@@ -72,6 +73,7 @@ export function createSelectField<T extends string>(options: {
     {
       className: options.className ?? 'studio-select studio-input-grow',
       testId: options.testId,
+      ...(options.title !== undefined ? { title: options.title } : {}),
       attrs: { 'aria-label': options.ariaLabel },
     },
     ...options.items.map((item) =>
@@ -119,6 +121,7 @@ export function createCatalogSelectField<T extends string>(options: {
   readonly catalogKey: string;
   readonly defaultValue?: T | undefined;
   readonly className?: string | undefined;
+  readonly title?: string | undefined;
   readonly onChange?: ((value: T) => void) | undefined;
 }): HTMLSelectElement {
   const existing = uiSelectCatalog[options.catalogKey];
@@ -129,6 +132,7 @@ export function createCatalogSelectField<T extends string>(options: {
       (existing as readonly SelectOptionItem<T>[] | undefined) ??
       (options.defaultValue !== undefined ? [{ value: options.defaultValue, label: options.defaultValue }] : []),
     className: options.className,
+    title: options.title,
     onChange: options.onChange,
   });
   uiSelectBindings.push({ select, key: options.catalogKey, fallback: options.defaultValue });
@@ -481,6 +485,36 @@ export function createPmFieldSet(
   );
 }
 
+/** Compact `<div class="studio-hint">` / `<p class="pm-hint">` helper (`W15-R2`). */
+export function createHintText(
+  text: string,
+  className = 'studio-hint',
+  testId?: string,
+): HTMLDivElement {
+  return createEl('div', { className, text, ...(testId !== undefined ? { testId } : {}) });
+}
+
+/** Compact key-value readout span pair (`W15-R2`). */
+export function createMetricBox(
+  label: string,
+  testId: string,
+  boxClass = 'inspect-metric',
+  labelClass = 'metric-label',
+  valueClass = 'metric-value',
+): { readonly box: HTMLDivElement; readonly labelEl: HTMLSpanElement; readonly value: HTMLSpanElement } {
+  const labelEl = createEl('span', { className: labelClass, text: label });
+  const value = createEl('span', { className: valueClass, text: '—', testId });
+  const box = createEl('div', { className: boxClass }, labelEl, value);
+  return { box, labelEl, value };
+}
+
+/** Sync a `<select>` element's value if different (`W15-R2`). */
+export function syncSelectValue(select: HTMLSelectElement, value: string): void {
+  if (select.value !== value) {
+    select.value = value;
+  }
+}
+
 const DISPLAY_UNIT_TO_MM: Readonly<Record<DisplayUnit, number>> = {
   mm: 1,
   um: 1e-3,
@@ -536,6 +570,34 @@ export function parsePositiveNumber(label: string, raw: string): number | string
   const value = Number(trimmed);
   if (!Number.isFinite(value) || value <= 0) return `${label} must be a positive number`;
   return value;
+}
+
+/** Build a solid-body `<select>` option list with standard empty fallback (`W15-R2`). */
+export function buildNamedEntityOptions(
+  items: readonly { readonly id: string; readonly name: string }[],
+  emptyLabel: string,
+): readonly SelectOptionItem[] {
+  return items.length > 0
+    ? items.map((s) => ({ value: s.id, label: s.name }))
+    : [{ value: '', label: emptyLabel }];
+}
+
+/** Build a compact text input field (`W15-R2`). */
+export function createTextField(options: {
+  readonly testId: string;
+  readonly ariaLabel: string;
+  readonly placeholder?: string | undefined;
+  readonly value?: string | undefined;
+  readonly className?: string | undefined;
+}): HTMLInputElement {
+  const attrs: Record<string, string> = { type: 'text', 'aria-label': options.ariaLabel };
+  if (options.placeholder !== undefined) attrs['placeholder'] = options.placeholder;
+  if (options.value !== undefined) attrs['value'] = options.value;
+  return createEl('input', {
+    className: options.className ?? 'studio-input studio-input-grow',
+    testId: options.testId,
+    attrs,
+  });
 }
 
 /** Parse a non-negative finite number, returning the value or an error string. */

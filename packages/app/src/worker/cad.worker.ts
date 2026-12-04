@@ -256,7 +256,7 @@ import {
   divergingScalarToRgb,
   draftZoneToRgb,
   zebraIntensityToRgb,
-} from '../viewport/surface-analysis-overlay.js';
+} from '../viewport/surface-analysis-palette.js';
 import type {
   AssemblyBomRowPayload,
   AssemblyExplodeEvaluatedPayload,
@@ -682,6 +682,79 @@ function fillRgbArray(count: number, rgbAt: (i: number) => readonly [number, num
     out[i * 3 + 2] = b;
   }
   return out;
+}
+
+function isPositiveFinite(v: number | null | undefined): v is number {
+  return v !== undefined && v !== null && Number.isFinite(v) && v > 0;
+}
+
+function packBinaryTransfer(data: Uint8Array | string): {
+  readonly bytes: Uint8Array;
+  readonly buffer: ArrayBuffer;
+} {
+  const bytes = typeof data === 'string' ? encodeUtf8(data) : new Uint8Array(data);
+  return { bytes, buffer: bytes.buffer as ArrayBuffer };
+}
+
+function formatCompShrinkTag(
+  resolvedComp: ResolvedMaterialCompensation | undefined,
+  shrink: { readonly presetId: string; readonly scale: readonly [number, number, number]; readonly source: string },
+): string {
+  if (resolvedComp !== undefined && resolvedComp.doubleCompensationBlocked) {
+    return ', Mode B active (export locked 1.0000×)';
+  }
+  if (resolvedComp !== undefined && resolvedComp.enabled) {
+    return `, scale ${resolvedComp.scale[0].toFixed(4)}× (${resolvedComp.provenance})`;
+  }
+  return shrink.presetId !== 'none' ? `, scale ${shrink.scale[0].toFixed(4)}× (${shrink.source})` : '';
+}
+
+function buildStandardSetupSheet(opts: {
+  readonly documentTitle: string;
+  readonly partName: string;
+  readonly precisionProfileId: Parameters<typeof createManufacturingSetupSheet>[0]['precisionProfileId'];
+  readonly machineMode: SetupSheetMachineMode;
+  readonly bbox: BoundingBox;
+  readonly droHoles: NonNullable<Parameters<typeof createManufacturingSetupSheet>[0]['manualDro']>['holes'];
+  readonly materialGrade: string;
+  readonly stockForm: 'billet' | 'plate' | 'casting-blank';
+  readonly datumFaceName?: string | undefined;
+  readonly materialCompensation?: ResolvedMaterialCompensation | null | undefined;
+  readonly notes?: readonly string[] | undefined;
+  readonly roundStock?: boolean | undefined;
+}) {
+  const isDro = opts.machineMode === 'manual-knee-mill-dro';
+  const isCasting = opts.machineMode === 'casting-pattern';
+  const rawW = Math.max(1, opts.bbox.max[0] - opts.bbox.min[0]) + 4;
+  const rawD = Math.max(1, opts.bbox.max[1] - opts.bbox.min[1]) + 4;
+  const rawH = Math.max(1, opts.bbox.max[2] - opts.bbox.min[2]) + 2;
+  const dim = (v: number): number => (opts.roundStock === false ? v : Number(v.toFixed(2)));
+  const datumOriginMm: Vec3 = [opts.bbox.min[0], opts.bbox.min[1], opts.bbox.max[2]];
+  const droDesc = 'Top-Left-Front stock corner edge-finder DRO zero';
+  return createManufacturingSetupSheet({
+    documentTitle: opts.documentTitle,
+    partName: opts.partName,
+    xcafBodyName: opts.partName,
+    precisionProfileId: opts.precisionProfileId,
+    machineMode: opts.machineMode,
+    ...(opts.materialCompensation != null ? { materialCompensation: opts.materialCompensation } : {}),
+    rawStock: {
+      materialGrade: opts.materialGrade,
+      stockForm: opts.stockForm,
+      widthMm: dim(rawW),
+      depthMm: dim(rawD),
+      heightMm: dim(rawH),
+      stockAllowanceMm: 2,
+    },
+    datum: {
+      wcsCode: isDro || isCasting ? 'MANUAL-DRO-ZERO' : 'G54',
+      originMm: datumOriginMm,
+      description: isDro ? droDesc : 'Top-Left-Front stock corner datum',
+      xcafDatumFaceNames: [opts.datumFaceName ?? `${opts.partName}_Top_Z`],
+    },
+    ...(isDro ? { manualDro: { datumOriginMm, datumDescription: droDesc, holes: opts.droHoles } } : {}),
+    ...(opts.notes !== undefined ? { notes: opts.notes } : {}),
+  });
 }
 
 function postWorkerResponse(response: WorkerResponse, transferables?: Transferable[]): void {
@@ -1334,26 +1407,17 @@ function handleBuildLeatherPattern(
             : {}),
         });
         try {
-          preview3D = belt3d.parts.map((part) => {
-            const packed = packTessellatedMeshPayload(
+          preview3D = belt3d.parts.map((part) =>
+            packMultiSolidPrototype(
+              part.partId,
               kernel!.tessellate(part.shapeId, { linearDeflection: 0.25, angularDeflection: 0.25 }),
-            );
-            transferables.push(...packed.transferables);
-            return {
-              partId: part.partId,
-              mesh: {
-                positions: packed.positions,
-                normals: packed.normals,
-                indices: packed.indices,
-                vertexCount: packed.vertexCount,
-                triangleCount: packed.triangleCount,
-              },
-              defaultColorHex: part.colorHex,
-              roughness: part.roughness,
-              metalness: part.metalness,
-              instances: [{ instanceId: part.partId, matrix3x4: part.matrix3x4 }],
-            };
-          });
+              part.colorHex,
+              [{ instanceId: part.partId, matrix3x4: part.matrix3x4 }],
+              transferables,
+              part.roughness,
+              part.metalness,
+            ),
+          );
           title = `${title} · ${belt3d.leatherSwatch.name} · ${belt3d.buckleStyle}`;
         } finally {
           belt3d.releaseAll();
@@ -1716,15 +1780,12 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
     }
 
     case 'clicker-die': {
-      const hasFactor =
-        params.tonnageFactorTonsPerInch !== undefined &&
-        params.tonnageFactorTonsPerInch !== null &&
-        Number.isFinite(params.tonnageFactorTonsPerInch) &&
-        params.tonnageFactorTonsPerInch > 0;
       const dieRes = exportClickerDie(doc, {
         dxfVersion: params.dxfVersion ?? 'AC1009',
         presses: DEFAULT_CLICKER_PRESSES,
-        ...(hasFactor ? { tonnageFactorTonsPerInch: params.tonnageFactorTonsPerInch! } : {}),
+        ...(isPositiveFinite(params.tonnageFactorTonsPerInch)
+          ? { tonnageFactorTonsPerInch: params.tonnageFactorTonsPerInch }
+          : {}),
       });
       const dxfPayload = dieRes.dxf?.content ?? '';
       return {
@@ -1774,12 +1835,7 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
 
     case 'hpgl': {
       const knifeMode = params.hpglKnifeMode ?? 'drag';
-      const bladeOffsetMm =
-        params.hpglBladeOffsetMm !== undefined &&
-        Number.isFinite(params.hpglBladeOffsetMm) &&
-        params.hpglBladeOffsetMm > 0
-          ? params.hpglBladeOffsetMm
-          : 0.5;
+      const bladeOffsetMm = isPositiveFinite(params.hpglBladeOffsetMm) ? params.hpglBladeOffsetMm : 0.5;
       const knifeCompensation =
         knifeMode === 'drag'
           ? { mode: 'drag' as const, bladeOffsetMm }
@@ -1827,16 +1883,7 @@ function handleValidateClickerDieBatch(
     }),
   );
 
-  const hasBed =
-    params.pressBedWidthMm !== undefined &&
-    params.pressBedWidthMm !== null &&
-    params.pressBedHeightMm !== undefined &&
-    params.pressBedHeightMm !== null &&
-    Number.isFinite(params.pressBedWidthMm) &&
-    params.pressBedWidthMm > 0 &&
-    Number.isFinite(params.pressBedHeightMm) &&
-    params.pressBedHeightMm > 0;
-
+  const hasBed = isPositiveFinite(params.pressBedWidthMm) && isPositiveFinite(params.pressBedHeightMm);
   const presses: readonly ClickerPressSpec[] = hasBed
     ? DEFAULT_CLICKER_PRESSES.map((press) => ({
         ...press,
@@ -1845,15 +1892,11 @@ function handleValidateClickerDieBatch(
       }))
     : DEFAULT_CLICKER_PRESSES;
 
-  const hasFactor =
-    params.tonnageFactorTonsPerInch !== undefined &&
-    params.tonnageFactorTonsPerInch !== null &&
-    Number.isFinite(params.tonnageFactorTonsPerInch) &&
-    params.tonnageFactorTonsPerInch > 0;
-
   const report = validateClickerDieBatch(docs, {
     presses,
-    ...(hasFactor ? { tonnageFactorTonsPerInch: params.tonnageFactorTonsPerInch! } : {}),
+    ...(isPositiveFinite(params.tonnageFactorTonsPerInch)
+      ? { tonnageFactorTonsPerInch: params.tonnageFactorTonsPerInch }
+      : {}),
   });
 
   return {
@@ -2320,50 +2363,34 @@ function handleBuildInstancedPreview(
     for (let pi = 0; pi < protoSpecs.length; pi += 1) {
       const spec = protoSpecs[pi]!;
       const shapeId = track(spec.build());
-      const packed = packTessellatedMeshPayload(
-        k.tessellate(shapeId, {
-          linearDeflection: 0.12,
-          angularDeflection: 0.22,
-        }),
-      );
-      transferables.push(...packed.transferables);
-
       const count = pi === protoSpecs.length - 1 ? totalInstances - globalIdx : perProto;
-      const instances: {
-        readonly instanceId: string;
-        readonly matrix3x4: AffineMatrix3x4;
-      }[] = [];
+      const instances: { readonly instanceId: string; readonly matrix3x4: AffineMatrix3x4 }[] = [];
 
       for (let i = 0; i < count; i += 1) {
         const ix = globalIdx % nx;
         const iy = Math.floor(globalIdx / nx) % ny;
         const iz = Math.floor(globalIdx / (nx * ny));
-        const tx = (ix - (nx - 1) * 0.5) * spacing;
-        const ty = (iy - (ny - 1) * 0.5) * spacing;
-        const tz = (iz - 2) * spacing;
-        const angle = (ix * 0.17 + iy * 0.23) % (Math.PI * 2);
-        const c = Math.cos(angle);
-        const s = Math.sin(angle);
         instances.push({
           instanceId: `${spec.partId}-${String(globalIdx)}`,
-          matrix3x4: [c, -s, 0, tx, s, c, 0, ty, 0, 0, 1, tz],
+          matrix3x4: makeZAffine(
+            (ix * 0.17 + iy * 0.23) % (Math.PI * 2),
+            (ix - (nx - 1) * 0.5) * spacing,
+            (iy - (ny - 1) * 0.5) * spacing,
+            (iz - 2) * spacing,
+          ),
         });
         globalIdx += 1;
       }
 
-      totalTriangles += packed.triangleCount * count;
-      prototypes.push({
-        partId: spec.partId,
-        mesh: {
-          positions: packed.positions,
-          normals: packed.normals,
-          indices: packed.indices,
-          vertexCount: packed.vertexCount,
-          triangleCount: packed.triangleCount,
-        },
-        defaultColorHex: spec.colorHex,
+      const proto = packMultiSolidPrototype(
+        spec.partId,
+        k.tessellate(shapeId, { linearDeflection: 0.12, angularDeflection: 0.22 }),
+        spec.colorHex,
         instances,
-      });
+        transferables,
+      );
+      totalTriangles += proto.mesh.triangleCount * count;
+      prototypes.push(proto);
     }
 
     return {
@@ -3380,10 +3407,6 @@ function handleExportHlrOrSetupPackage(
     const hlrSvg = exportLightburnSvg(hlr.document, 8, 0.35);
     const hlrDxf = exportAc1015Dxf(hlr.document);
 
-    const widthMm = Math.max(1, bbox.max[0] - bbox.min[0]);
-    const depthMm = Math.max(1, bbox.max[1] - bbox.min[1]);
-    const heightMm = Math.max(1, bbox.max[2] - bbox.min[2]);
-    const datumOriginMm: Vec3 = [bbox.min[0], bbox.min[1], bbox.max[2]];
     const activeMoldComp =
       session !== null ? getActiveMoldCompForExport(session.evaluate()) : undefined;
     const hlrMatComp: ResolvedMaterialCompensation | null =
@@ -3394,32 +3417,16 @@ function handleExportHlrOrSetupPackage(
             alreadyCompensatedInTree: activeMoldComp,
           })
         : null;
-    const sheet = createManufacturingSetupSheet({
+    const sheet = buildStandardSetupSheet({
       documentTitle: title,
       partName: title,
-      xcafBodyName: title,
       precisionProfileId: 'machining',
       machineMode: 'manual-knee-mill-dro',
-      ...(hlrMatComp !== null ? { materialCompensation: hlrMatComp } : {}),
-      rawStock: {
-        materialGrade: params.source === 'active-sheet-metal' ? 'Sheet Metal Blank' : '6061-T6 Aluminum',
-        stockForm: params.source === 'active-sheet-metal' ? 'plate' : 'billet',
-        widthMm: Number((widthMm + 4).toFixed(2)),
-        depthMm: Number((depthMm + 4).toFixed(2)),
-        heightMm: Number((heightMm + 2).toFixed(2)),
-        stockAllowanceMm: 2.0,
-      },
-      datum: {
-        wcsCode: 'MANUAL-DRO-ZERO',
-        originMm: datumOriginMm,
-        description: 'Top-Left-Front stock corner edge-finder DRO zero',
-        xcafDatumFaceNames: [`${title}_Top_Z`],
-      },
-      manualDro: {
-        datumOriginMm,
-        datumDescription: 'Top-Left-Front stock corner edge-finder DRO zero',
-        holes: droHoles,
-      },
+      bbox,
+      droHoles,
+      materialGrade: params.source === 'active-sheet-metal' ? 'Sheet Metal Blank' : '6061-T6 Aluminum',
+      stockForm: params.source === 'active-sheet-metal' ? 'plate' : 'billet',
+      materialCompensation: hlrMatComp,
       notes: [
         `Orthographic HLR drawing: ${params.convention}, ${String(hlr.views.length)} view(s) (${params.views.join(', ')})`,
         `STEP AP242 B-Rep attached (${String(stepAp242.length)} B); manual knee-mill DRO zero (0 G-code tokens).`,
@@ -3544,114 +3551,81 @@ function handleExportTier13D(
     }
   };
 
-  switch (params.format) {
-    case 'stl': {
-      const exportMesh = resolveExportMesh(primarySolid.id, primarySolid.mesh);
-      const stl = exportStl(exportMesh, {
-        format: 'binary',
-        solidName: primarySolid.name,
-        ...(compConfig !== undefined
-          ? { compensation: compConfig }
-          : shrinkConfig !== undefined
-            ? { shrink: shrinkConfig }
-            : {}),
-        requireWatertight: false,
-      });
-      const bytes =
-        stl.payload instanceof Uint8Array
-          ? new Uint8Array(stl.payload)
-          : new TextEncoder().encode(stl.payload);
-      const resolvedComp = stl.compensation;
-      const shrinkTag =
-        resolvedComp !== undefined && resolvedComp.doubleCompensationBlocked
-          ? ', Mode B active (export locked 1.0000×)'
-          : resolvedComp !== undefined && resolvedComp.enabled
-            ? `, scale ${resolvedComp.scale[0].toFixed(4)}× (${resolvedComp.provenance})`
-            : stl.shrink.presetId !== 'none'
-              ? `, scale ${stl.shrink.scale[0].toFixed(4)}× (${stl.shrink.source})`
-              : '';
-      const chordTag = resinPreset !== undefined ? `, chord ${String(resinPreset.chordToleranceMm)} mm` : '';
-      const warnings =
-        resolvedComp?.warning !== undefined ? [resolvedComp.warning] : undefined;
-      return {
-        payload: {
-          format: 'stl',
-          filename: `${baseName}.stl`,
-          mimeType: 'application/octet-stream',
-          payloadBytes: bytes,
-          bytes: bytes.byteLength,
-          summary: `STL binary (${String(stl.triangleCount)} tris, ${stl.watertightness.isWatertight ? 'watertight' : 'open edges'}${shrinkTag}${chordTag})`,
-          watertight: stl.watertightness.isWatertight,
-          triangleCount: stl.triangleCount,
-          shrinkSummary: `${stl.shrink.displayName} (${stl.shrink.source})`,
-          ...(resolvedComp !== undefined ? { compensation: resolvedComp, doubleCompensationBlocked: resolvedComp.doubleCompensationBlocked } : {}),
-          ...(warnings !== undefined ? { warnings } : {}),
-        },
-        transferables: [bytes.buffer],
-      };
-    }
+  const compOrShrinkOpt =
+    compConfig !== undefined
+      ? { compensation: compConfig }
+      : shrinkConfig !== undefined
+        ? { shrink: shrinkConfig }
+        : {};
 
+  switch (params.format) {
+    case 'stl':
     case '3mf': {
-      const threeMf = exportThreeMf(
-        activeSolids.map((f) => ({ name: f.name, mesh: resolveExportMesh(f.id, f.mesh!) })),
-        {
-          title: docName,
-          ...(compConfig !== undefined
-            ? { compensation: compConfig }
-            : shrinkConfig !== undefined
-              ? { shrink: shrinkConfig }
-              : {}),
+      const isStl = params.format === 'stl';
+      let bytes: Uint8Array;
+      let buffer: ArrayBuffer;
+      let mimeType: string;
+      let summary: string;
+      let watertight: boolean;
+      let triangleCount: number;
+      let shrinkSummary: string;
+      let resolvedComp: ResolvedMaterialCompensation | undefined;
+      if (isStl) {
+        const stl = exportStl(resolveExportMesh(primarySolid.id, primarySolid.mesh), {
+          format: 'binary',
+          solidName: primarySolid.name,
+          ...compOrShrinkOpt,
           requireWatertight: false,
-        },
-      );
-      const bytes = new Uint8Array(threeMf.payload);
-      const allWatertight = threeMf.watertightnessReports.every((r) => r.isWatertight);
-      const resolvedComp = threeMf.compensation;
-      const shrinkTag =
-        resolvedComp !== undefined && resolvedComp.doubleCompensationBlocked
-          ? ', Mode B active (export locked 1.0000×)'
-          : resolvedComp !== undefined && resolvedComp.enabled
-            ? `, scale ${resolvedComp.scale[0].toFixed(4)}× (${resolvedComp.provenance})`
-            : threeMf.shrink.presetId !== 'none'
-              ? `, scale ${threeMf.shrink.scale[0].toFixed(4)}× (${threeMf.shrink.source})`
-              : '';
-      const warnings =
-        resolvedComp?.warning !== undefined ? [resolvedComp.warning] : undefined;
+        });
+        ({ bytes, buffer } = packBinaryTransfer(stl.payload));
+        resolvedComp = stl.compensation;
+        const shrinkTag = formatCompShrinkTag(resolvedComp, stl.shrink);
+        const chordTag = resinPreset !== undefined ? `, chord ${String(resinPreset.chordToleranceMm)} mm` : '';
+        mimeType = 'application/octet-stream';
+        watertight = stl.watertightness.isWatertight;
+        triangleCount = stl.triangleCount;
+        shrinkSummary = `${stl.shrink.displayName} (${stl.shrink.source})`;
+        summary = `STL binary (${String(triangleCount)} tris, ${watertight ? 'watertight' : 'open edges'}${shrinkTag}${chordTag})`;
+      } else {
+        const threeMf = exportThreeMf(
+          activeSolids.map((f) => ({ name: f.name, mesh: resolveExportMesh(f.id, f.mesh!) })),
+          { title: docName, ...compOrShrinkOpt, requireWatertight: false },
+        );
+        ({ bytes, buffer } = packBinaryTransfer(threeMf.payload));
+        resolvedComp = threeMf.compensation;
+        const shrinkTag = formatCompShrinkTag(resolvedComp, threeMf.shrink);
+        mimeType = threeMf.mimeType;
+        watertight = threeMf.watertightnessReports.every((r) => r.isWatertight);
+        triangleCount = threeMf.totalTriangleCount;
+        shrinkSummary = `${threeMf.shrink.displayName} (${threeMf.shrink.source})`;
+        summary = `3MF OPC (${String(threeMf.objectCount)} object(s), ${String(triangleCount)} tris${shrinkTag})`;
+      }
       return {
         payload: {
-          format: '3mf',
-          filename: `${baseName}.3mf`,
-          mimeType: threeMf.mimeType,
+          format: params.format,
+          filename: `${baseName}.${params.format}`,
+          mimeType,
           payloadBytes: bytes,
           bytes: bytes.byteLength,
-          summary: `3MF OPC (${String(threeMf.objectCount)} object(s), ${String(threeMf.totalTriangleCount)} tris${shrinkTag})`,
-          watertight: allWatertight,
-          triangleCount: threeMf.totalTriangleCount,
-          shrinkSummary: `${threeMf.shrink.displayName} (${threeMf.shrink.source})`,
+          summary,
+          watertight,
+          triangleCount,
+          shrinkSummary,
           ...(resolvedComp !== undefined ? { compensation: resolvedComp, doubleCompensationBlocked: resolvedComp.doubleCompensationBlocked } : {}),
-          ...(warnings !== undefined ? { warnings } : {}),
+          ...(resolvedComp?.warning !== undefined ? { warnings: [resolvedComp.warning] } : {}),
         },
-        transferables: [bytes.buffer],
+        transferables: [buffer],
       };
     }
 
     case 'setup-sheet-md':
     case 'setup-sheet-json': {
       const bbox = evaluation.boundingBox ?? { min: [0, 0, 0], max: [20, 30, 40] };
-      const widthMm = Math.max(1, bbox.max[0] - bbox.min[0]);
-      const depthMm = Math.max(1, bbox.max[1] - bbox.min[1]);
-      const heightMm = Math.max(1, bbox.max[2] - bbox.min[2]);
       const machineMode: SetupSheetMachineMode = params.machineMode ?? 'cnc-mill';
       const isDro = machineMode === 'manual-knee-mill-dro';
       const isCasting = machineMode === 'casting-pattern';
-
-      // Auto-harvest active non-suppressed Hole features via extractHoleDroMetadata() (OR-04)
       const droHoles = harvestDocumentDroHoles(evaluation, bbox);
-
-      const warnings: string[] = [];
-      if (isDro && droHoles.length === 0) {
-        warnings.push('No active Hole features found — DRO table contains 0 holes.');
-      }
+      const warnings = isDro && droHoles.length === 0 ? ['No active Hole features found — DRO table contains 0 holes.'] : [];
       const notes: string[] = [
         `Active visible bodies: ${activeSolids.map((s) => s.name).join(', ')}`,
         `Total visible volume: ${evaluation.totalVisibleVolume.toFixed(2)} mm^3`,
@@ -3663,62 +3637,30 @@ function handleExportTier13D(
             : `Casting shrink preset: ${shrinkConfig.presetId ?? 'none'} (Uncalibrated Reference Default — run MEASUREMENT-KIT Test 2)`,
         );
       }
-
-      const datumOriginMm: Vec3 = [bbox.min[0], bbox.min[1], bbox.max[2]];
-      const resolvedSheetComp =
-        compConfig !== undefined ? resolveMaterialCompensationConfig(compConfig) : null;
-      const sheet = createManufacturingSetupSheet({
+      const sheet = buildStandardSetupSheet({
         documentTitle: docName,
         partName: primarySolid.name,
-        xcafBodyName: primarySolid.name,
         precisionProfileId: evaluation.state.precisionProfile,
         machineMode,
-        ...(resolvedSheetComp !== null ? { materialCompensation: resolvedSheetComp } : {}),
-        rawStock: {
-          materialGrade: isCasting ? 'Investment Casting Pattern (Resin/Wax)' : '6061-T6 Aluminum',
-          stockForm: isCasting ? 'casting-blank' : 'billet',
-          widthMm: Number((widthMm + 4).toFixed(2)),
-          depthMm: Number((depthMm + 4).toFixed(2)),
-          heightMm: Number((heightMm + 2).toFixed(2)),
-          stockAllowanceMm: 2.0,
-        },
-        datum: {
-          wcsCode: isDro || isCasting ? 'MANUAL-DRO-ZERO' : 'G54',
-          originMm: datumOriginMm,
-          description: isDro
-            ? 'Top-Left-Front stock corner edge-finder DRO zero'
-            : 'Top-Left-Front stock corner datum',
-          xcafDatumFaceNames: [`${primarySolid.name}_Top_Z`],
-        },
-        ...(isDro
-          ? {
-              manualDro: {
-                datumOriginMm,
-                datumDescription: 'Top-Left-Front stock corner edge-finder DRO zero',
-                holes: droHoles,
-              },
-            }
-          : {}),
+        bbox,
+        droHoles,
+        materialGrade: isCasting ? 'Investment Casting Pattern (Resin/Wax)' : '6061-T6 Aluminum',
+        stockForm: isCasting ? 'casting-blank' : 'billet',
+        materialCompensation: compConfig !== undefined ? resolveMaterialCompensationConfig(compConfig) : null,
         notes,
       });
-      const text =
-        params.format === 'setup-sheet-md'
-          ? renderSetupSheetMarkdown(sheet)
-          : serializeSetupSheetJson(sheet);
-      const ext = params.format === 'setup-sheet-md' ? 'md' : 'json';
-      const mimeType =
-        params.format === 'setup-sheet-md'
-          ? 'text/markdown;charset=utf-8'
-          : 'application/json;charset=utf-8';
+      const isMd = params.format === 'setup-sheet-md';
+      const text = isMd ? renderSetupSheetMarkdown(sheet) : serializeSetupSheetJson(sheet);
+      const ext = isMd ? 'md' : 'json';
       return {
         payload: {
           format: params.format,
           filename: `${baseName}-${isDro ? 'bridgeport-dro' : 'setup-sheet'}.${ext}`,
-          mimeType,
+          mimeType: isMd ? 'text/markdown;charset=utf-8' : 'application/json;charset=utf-8',
           payloadText: text,
           bytes: text.length,
           summary: `${isDro ? `Bridgeport DRO (${String(droHoles.length)} holes, 0 G-code)` : `Setup Sheet (${machineMode})`} ${ext.toUpperCase()}`,
-          machineMode: params.machineMode ?? 'cnc-mill',
+          machineMode,
           droHoleCount: droHoles.length,
           ...(warnings.length > 0 ? { warnings } : {}),
         },
@@ -4140,26 +4082,20 @@ function handleExportHorologyStep(schema: StepSchema = 'AP242'): HorologyStepExp
   if (kernel === null || activeHorologyPreview === null) {
     throw new Error('Build a horology part or HG-2 pair before exporting STEP.');
   }
-  const k = kernel;
-  if (activeHorologyPreview.kind === 'single') {
-    const stepText = k.exportStep(activeHorologyPreview.shapeId, { schema });
-    const slug = activeHorologyPreview.title.replace(/[^a-zA-Z0-9._-]+/g, '-').toLowerCase() || 'horology-part';
-    return {
-      filename: `${slug}-${schema.toLowerCase()}.step`,
-      mimeType: 'application/step;charset=utf-8',
-      stepText,
-      bytes: stepText.length,
-      schema,
-      vda4955: activeHorologyPreview.vda4955,
-    };
-  }
-  const xcaf = buildHg2XcafTree(activeHorologyPreview);
-  const res = exportAssemblyToXcafStep(k, xcaf, { schema });
+  const preview = activeHorologyPreview;
+  const stepText =
+    preview.kind === 'single'
+      ? kernel.exportStep(preview.shapeId, { schema })
+      : exportAssemblyToXcafStep(kernel, buildHg2XcafTree(preview), { schema }).stepText;
+  const base =
+    preview.kind === 'single'
+      ? slugifyName(preview.title, 'horology-part', true)
+      : 'hg2-watch-gear-pair';
   return {
-    filename: `hg2-watch-gear-pair-${schema.toLowerCase()}.step`,
+    filename: `${base}-${schema.toLowerCase()}.step`,
     mimeType: 'application/step;charset=utf-8',
-    stepText: res.stepText,
-    bytes: res.stepText.length,
+    stepText,
+    bytes: stepText.length,
     schema,
     vda4955: activeHorologyPreview.vda4955,
   };
@@ -5492,29 +5428,20 @@ function handleBatchExportConfigurations(params: BatchExportRequestParams): {
   const transferables: Transferable[] = [];
   let zipBytes: ArrayBuffer | null = null;
   if (batch.zipBytes !== null) {
-    const copied = new Uint8Array(batch.zipBytes);
-    zipBytes = copied.buffer;
+    zipBytes = packBinaryTransfer(batch.zipBytes).buffer;
     transferables.push(zipBytes);
   }
 
   let artifacts: BatchExportArtifactTransfer[] | undefined;
   if (wantFiles) {
+    const pushArtifact = (filename: string, mimeType: string, data: Uint8Array | string): void => {
+      const { buffer } = packBinaryTransfer(data);
+      transferables.push(buffer);
+      artifacts!.push({ filename, mimeType, bytes: buffer });
+    };
     artifacts = [];
-    for (const art of batch.artifacts) {
-      const bytes =
-        typeof art.data === 'string' ? encodeUtf8(art.data) : new Uint8Array(art.data);
-      const buf = bytes.buffer as ArrayBuffer;
-      transferables.push(buf);
-      artifacts.push({ filename: art.filename, mimeType: art.mimeType, bytes: buf });
-    }
-    const manifestBytes = encodeUtf8(batch.manifestJson);
-    const manifestBuf = manifestBytes.buffer as ArrayBuffer;
-    transferables.push(manifestBuf);
-    artifacts.push({
-      filename: 'batch-manifest.json',
-      mimeType: 'application/json;charset=utf-8',
-      bytes: manifestBuf,
-    });
+    for (const art of batch.artifacts) pushArtifact(art.filename, art.mimeType, art.data);
+    pushArtifact('batch-manifest.json', 'application/json;charset=utf-8', batch.manifestJson);
   }
 
   return {
@@ -5629,49 +5556,43 @@ function requireWorkerPresets(): WorkerPresetsCatalog {
   return workerPresetsCache;
 }
 
-async function ensureLeatherKnowledgeHydrated(): Promise<void> {
-  if (leatherKnowledgeHydrated) return;
-  if (workerScope === null) {
-    leatherKnowledgeHydrated = true;
-    return;
-  }
-  const res = await fetch(`/knowledge/leather-knowledge-v1.json`);
+async function ensureLazyKnowledgePack<T>(
+  url: string,
+  alreadyLoaded: boolean,
+  onLoaded: (pack: T) => void,
+): Promise<boolean> {
+  if (alreadyLoaded) return true;
+  if (workerScope === null) return true;
+  const res = await fetch(url);
   if (!res.ok) {
-    throw new Error(`Failed to fetch /knowledge/leather-knowledge-v1.json (HTTP ${String(res.status)})`);
+    throw new Error(`Failed to fetch ${url} (HTTP ${String(res.status)})`);
   }
-  const pack = (await res.json()) as LeatherKnowledgePackV1;
-  hydrateLeatherKnowledgeCatalog(pack);
-  leatherKnowledgeHydrated = true;
+  onLoaded((await res.json()) as T);
+  return true;
+}
+
+async function ensureLeatherKnowledgeHydrated(): Promise<void> {
+  leatherKnowledgeHydrated = await ensureLazyKnowledgePack<LeatherKnowledgePackV1>(
+    '/knowledge/leather-knowledge-v1.json',
+    leatherKnowledgeHydrated,
+    hydrateLeatherKnowledgeCatalog,
+  );
 }
 
 async function ensureVirtualMachinesHydrated(): Promise<void> {
-  if (virtualMachinesHydrated) return;
-  if (workerScope === null) {
-    virtualMachinesHydrated = true;
-    return;
-  }
-  const res = await fetch(`/knowledge/virtual-machines-v1.json`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch /knowledge/virtual-machines-v1.json (HTTP ${String(res.status)})`);
-  }
-  const pack = (await res.json()) as VirtualMachineCatalogV1;
-  hydrateVirtualMachineCatalog(pack);
-  virtualMachinesHydrated = true;
+  virtualMachinesHydrated = await ensureLazyKnowledgePack<VirtualMachineCatalogV1>(
+    '/knowledge/virtual-machines-v1.json',
+    virtualMachinesHydrated,
+    hydrateVirtualMachineCatalog,
+  );
 }
 
 async function ensureMaterialCompensationHydrated(): Promise<void> {
-  if (materialCompHydrated) return;
-  if (workerScope === null) {
-    materialCompHydrated = true;
-    return;
-  }
-  const res = await fetch(`/knowledge/material-compensation-v1.json`);
-  if (!res.ok) {
-    throw new Error(`Failed to fetch /knowledge/material-compensation-v1.json (HTTP ${String(res.status)})`);
-  }
-  const pack = (await res.json()) as MaterialCompensationCatalogV1;
-  hydrateMaterialCompensationCatalog(pack);
-  materialCompHydrated = true;
+  materialCompHydrated = await ensureLazyKnowledgePack<MaterialCompensationCatalogV1>(
+    '/knowledge/material-compensation-v1.json',
+    materialCompHydrated,
+    hydrateMaterialCompensationCatalog,
+  );
 }
 
 export function getActiveMoldCompForExport(
@@ -6237,9 +6158,7 @@ export function handleExportLeatherCam(
       [{ pointsMm: pts, backTackStitches: 3 }],
       { label: 'SJCAD_BELT', generateClampJigDxf: true },
     );
-    const copied = new Uint8Array(dst.bytes.byteLength);
-    copied.set(dst.bytes);
-    const ab = copied.buffer;
+    const { buffer: ab } = packBinaryTransfer(dst.bytes);
     return {
       payload: {
         ok: true,
@@ -6358,6 +6277,14 @@ async function ensureShopCatalogsHydrated(): Promise<void> {
       if (s === undefined) throw new RangeError(`shortCopyTable[${String(i)}]`);
       return s;
     };
+  }
+  (globalThis as { __sjA?: readonly string[] }).__sjA = [
+    ...(Array.isArray(pack['copyTable']) ? (pack['copyTable'] as string[]) : []),
+    ...(Array.isArray(pack['shortCopyTable']) ? (pack['shortCopyTable'] as string[]) : []),
+    ...(Array.isArray(pack['tinyCopyTable']) ? (pack['tinyCopyTable'] as string[]) : []),
+  ];
+  if ('chunkCopyBlocksOcct' in pack) {
+    (globalThis as { __sjPackO?: unknown }).__sjPackO = pack['chunkCopyBlocksOcct'];
   }
   if (reg) {
     for (const [section, hydrate] of Object.entries(reg)) {
@@ -6631,24 +6558,17 @@ function handleVerifyMachineArtifact(
   } else if (cls === 'manual-dro') {
     const bbox = evaluation.boundingBox ?? { min: [0, 0, 0], max: [50, 50, 12] };
     const droHoles = harvestDocumentDroHoles(evaluation, bbox);
-    const datumOriginMm: Vec3 = [bbox.min[0], bbox.min[1], bbox.max[2]];
-    const desc = 'Top-Left-Front stock corner edge-finder DRO zero';
-    const sheet = createManufacturingSetupSheet({
+    const sheet = buildStandardSetupSheet({
       documentTitle: evaluation.state.name || 'Part1',
       partName: primarySolid?.name ?? 'Part1',
-      xcafBodyName: primarySolid?.name ?? 'Part1',
       precisionProfileId: profile,
       machineMode: 'manual-knee-mill-dro',
-      rawStock: {
-        materialGrade: '6061-T6 Aluminum',
-        stockForm: 'billet',
-        widthMm: Math.max(1, bbox.max[0] - bbox.min[0]) + 4,
-        depthMm: Math.max(1, bbox.max[1] - bbox.min[1]) + 4,
-        heightMm: Math.max(1, bbox.max[2] - bbox.min[2]) + 2,
-        stockAllowanceMm: 2,
-      },
-      datum: { wcsCode: 'MANUAL-DRO-ZERO', originMm: datumOriginMm, description: desc, xcafDatumFaceNames: ['Top_Z'] },
-      manualDro: { datumOriginMm, datumDescription: desc, holes: droHoles },
+      bbox,
+      droHoles,
+      materialGrade: '6061-T6 Aluminum',
+      stockForm: 'billet',
+      datumFaceName: 'Top_Z',
+      roundStock: false,
     });
     report = verifyManualDroArtifact({
       ...common,
@@ -6700,6 +6620,25 @@ function handleVerifyMachineArtifact(
   };
 }
 
+const evalOp = <K extends WorkerRequest['type']>(
+  fn: (req: Extract<WorkerRequest, { readonly type: K }>) => DocumentEvaluation,
+) => (r: Extract<WorkerRequest, { readonly type: K }>): void => postEvaluated(r.id, fn(r));
+
+const okOp = (type: WorkerOkResponseType, before?: () => void) => (r: { readonly id: number }): void => {
+  before?.();
+  postWorkerResponse({ id: r.id, ok: true, type } as WorkerResponse);
+};
+
+const payloadOp = <K extends WorkerRequest['type']>(
+  type: WorkerOkResponseType,
+  fn: (req: Extract<WorkerRequest, { readonly type: K }>) => { readonly payload: unknown; readonly transferables: Transferable[] },
+) => (r: Extract<WorkerRequest, { readonly type: K }>): void => respondPayloadResult(r.id, type, fn(r));
+
+const transferOp = <K extends WorkerRequest['type']>(
+  type: WorkerOkResponseType,
+  fn: (req: Extract<WorkerRequest, { readonly type: K }>) => unknown,
+) => (r: Extract<WorkerRequest, { readonly type: K }>): void => respondTransferable(r.id, type, fn(r));
+
 const REQUEST_HANDLERS: RequestHandlerMap = {
   INIT: async (r) => {
     await ensureShopCatalogsHydrated();
@@ -6732,9 +6671,9 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
           });
     postEvaluated(r.id, session.evaluate(), wasmInitMs);
   },
-  EXECUTE: (r) => postEvaluated(r.id, requireSession().execute(r.command)),
-  UNDO: (r) => postEvaluated(r.id, requireSession().undo()),
-  REDO: (r) => postEvaluated(r.id, requireSession().redo()),
+  EXECUTE: evalOp((r) => requireSession().execute(r.command)),
+  UNDO: evalOp(() => requireSession().undo()),
+  REDO: evalOp(() => requireSession().redo()),
   SERIALIZE_DOCUMENT: (r) =>
     postWorkerResponse({
       id: r.id,
@@ -6743,7 +6682,7 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
       json: requireSession().toJSON(),
       schemaVersion: CURRENT_DOCUMENT_SCHEMA_VERSION,
     }),
-  LOAD_DOCUMENT: (r) => postEvaluated(r.id, requireSession().loadState(deserializeDocument(r.json))),
+  LOAD_DOCUMENT: evalOp((r) => requireSession().loadState(deserializeDocument(r.json))),
   EXPORT_STEP: async (r) => {
     const activeSession = requireSession();
     const evaluation = activeSession.evaluate();
@@ -6766,31 +6705,20 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
         if (solid === undefined) {
           throw new Error('No visible solid body is available for compensated STEP export.');
         }
-        let importedId: ShapeId | null = null;
-        let scaledId: ShapeId | null = null;
-        try {
-          const baseStep = activeSession.exportStep({
-            featureId: solid.id,
-            ...(r.schema !== undefined ? { schema: r.schema } : {}),
-          });
-          importedId = k.importStep(baseStep);
+        const stepText = withTempShapes(k, (track) => {
+          const importedId = track(
+            k.importStep(activeSession.exportStep({ featureId: solid.id, ...(r.schema !== undefined ? { schema: r.schema } : {}) })),
+          );
           const center: Vec3 =
-            r.compensation.anchor === 'origin' ? [0, 0, 0] : k.getCenterOfMass(importedId);
+            r.compensation!.anchor === 'origin' ? [0, 0, 0] : k.getCenterOfMass(importedId);
           const [sx, sy, sz] = resolved.scale;
           const iso = Math.abs(sx - sy) <= 1e-12 && Math.abs(sy - sz) <= 1e-12;
-          scaledId = iso
-            ? k.scaleShape(importedId, center, sx).shapeId
-            : k.scaleShapeAnisotropic(importedId, center, resolved.scale).shapeId;
-          postWorkerResponse({
-            id: r.id,
-            ok: true,
-            type: 'STEP_EXPORTED',
-            stepText: k.exportStep(scaledId, { schema: r.schema ?? 'AP242' }),
-          });
-        } finally {
-          if (scaledId !== null) k.releaseShape(scaledId);
-          if (importedId !== null) k.releaseShape(importedId);
-        }
+          const scaledId = track(
+            iso ? k.scaleShape(importedId, center, sx).shapeId : k.scaleShapeAnisotropic(importedId, center, resolved.scale).shapeId,
+          );
+          return k.exportStep(scaledId, { schema: r.schema ?? 'AP242' });
+        });
+        postWorkerResponse({ id: r.id, ok: true, type: 'STEP_EXPORTED', stepText });
         return;
       }
     }
@@ -6818,7 +6746,7 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
       maxTargetIndex,
     });
   },
-  RUN_UNROLL_SQUISH: (r) => respondPayloadResult(r.id, 'UNROLL_SQUISH_RESULT', handleRunUnrollSquish(r.params)),
+  RUN_UNROLL_SQUISH: payloadOp('UNROLL_SQUISH_RESULT', (r) => handleRunUnrollSquish(r.params)),
   BUILD_LEATHER_PATTERN: async (r) => {
     if (r.params.dfmEval !== undefined) {
       await ensureLeatherKnowledgeHydrated();
@@ -6845,7 +6773,7 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
     }
     respondPayloadResult(r.id, 'LEATHER_PATTERN_BUILT', handleBuildLeatherPattern(r.params));
   },
-  RUN_LEATHER_NESTING: (r) => respondTransferable(r.id, 'LEATHER_NESTING_RESULT', handleRunLeatherNesting(r.params)),
+  RUN_LEATHER_NESTING: transferOp('LEATHER_NESTING_RESULT', (r) => handleRunLeatherNesting(r.params)),
   EXPORT_TIER1_2D: async (r) => {
     if (r.params.leatherCam !== undefined) {
       await ensureLeatherKnowledgeHydrated();
@@ -6887,83 +6815,59 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
     }
     respondPayloadResult(r.id, 'TIER1_3D_EXPORTED', handleExportTier13D(r.params));
   },
-  VALIDATE_CLICKER_DIE_BATCH: (r) => respondTransferable(r.id, 'CLICKER_DIE_BATCH_VALIDATED', handleValidateClickerDieBatch(r.params)),
-  PREVIEW_NURBS_SURFACE: (r) => respondPayloadResult(r.id, 'NURBS_SURFACE_PREVIEWED', handlePreviewNurbsSurface(r.preset)),
-  RUN_SURFACE_ANALYSIS: (r) => respondPayloadResult(r.id, 'SURFACE_ANALYSIS_RESULT', handleRunSurfaceAnalysis(r.params)),
-  BUILD_INSTANCED_PREVIEW: (r) => respondPayloadResult(r.id, 'INSTANCED_PREVIEW_BUILT', handleBuildInstancedPreview(r.instanceCount ?? 500)),
-  LOAD_ASSEMBLY_PRESET: (r) => respondPayloadResult(r.id, 'ASSEMBLY_UPDATED', handleLoadAssemblyPreset(r.presetId ?? 'voron-3level-mini')),
-  UPDATE_ASSEMBLY_INSTANCE: (r) => respondPayloadResult(r.id, 'ASSEMBLY_UPDATED', handleUpdateAssemblyInstance(r.parentAssemblyId, r.instanceId, r.visible, r.suppressed)),
-  EXPORT_ASSEMBLY_STEP: (r) => respondTransferable(r.id, 'ASSEMBLY_STEP_EXPORTED', handleExportAssemblyStep(r.schema ?? 'AP242')),
-  CLEAR_ASSEMBLY: (r) => {
-    disposeActiveAssembly();
-    postWorkerResponse({ id: r.id, ok: true, type: 'ASSEMBLY_CLEARED' });
-  },
+  VALIDATE_CLICKER_DIE_BATCH: transferOp('CLICKER_DIE_BATCH_VALIDATED', (r) => handleValidateClickerDieBatch(r.params)),
+  PREVIEW_NURBS_SURFACE: payloadOp('NURBS_SURFACE_PREVIEWED', (r) => handlePreviewNurbsSurface(r.preset)),
+  RUN_SURFACE_ANALYSIS: payloadOp('SURFACE_ANALYSIS_RESULT', (r) => handleRunSurfaceAnalysis(r.params)),
+  BUILD_INSTANCED_PREVIEW: payloadOp('INSTANCED_PREVIEW_BUILT', (r) => handleBuildInstancedPreview(r.instanceCount ?? 500)),
+  LOAD_ASSEMBLY_PRESET: payloadOp('ASSEMBLY_UPDATED', (r) => handleLoadAssemblyPreset(r.presetId ?? 'voron-3level-mini')),
+  UPDATE_ASSEMBLY_INSTANCE: payloadOp('ASSEMBLY_UPDATED', (r) => handleUpdateAssemblyInstance(r.parentAssemblyId, r.instanceId, r.visible, r.suppressed)),
+  EXPORT_ASSEMBLY_STEP: transferOp('ASSEMBLY_STEP_EXPORTED', (r) => handleExportAssemblyStep(r.schema ?? 'AP242')),
+  CLEAR_ASSEMBLY: okOp('ASSEMBLY_CLEARED', disposeActiveAssembly),
   SOLVE_ASSEMBLY_MATES: (r) => {
     const { result, scene, transferables } = handleSolveAssemblyMates(r.mates, r.applySolvedPoses);
     postWorkerResponse({ id: r.id, ok: true, type: 'ASSEMBLY_MATES_SOLVED', result, scene }, transferables);
   },
-  RUN_ASSEMBLY_INTERFERENCE: (r) =>
-    respondTransferable(r.id, 'ASSEMBLY_INTERFERENCE_RESULT', handleRunAssemblyInterference(r.clearanceLimitMm, r.includeClearPairs, r.seedDemoClash)),
-  EVALUATE_ASSEMBLY_EXPLODE: (r) =>
-    respondPayloadResult(
-      r.id,
-      'ASSEMBLY_EXPLODE_EVALUATED',
-      handleEvaluateAssemblyExplode(r.factor, r.strategy ?? 'auto', r.showTraceLines ?? true, r.spreadFactor),
-    ),
-  BUILD_SHEET_METAL_PREVIEW: (r) => respondPayloadResult(r.id, 'SHEET_METAL_PREVIEW_BUILT', handleBuildSheetMetalPreview(r.params)),
-  CLEAR_SHEET_METAL_PREVIEW: (r) => {
-    disposeActiveSheetMetal();
-    postWorkerResponse({ id: r.id, ok: true, type: 'SHEET_METAL_PREVIEW_CLEARED' });
-  },
-  EXPORT_SHEET_METAL_FLAT: (r) =>
-    respondTransferable(r.id, 'SHEET_METAL_FLAT_EXPORTED', handleExportSheetMetalFlat(r.format, r.includeBendTangents, r.includeBendCallouts)),
-  GENERATE_HLR_PREVIEW: (r) => respondTransferable(r.id, 'HLR_PREVIEW_GENERATED', handleGenerateHlrPreview(r.params)),
+  RUN_ASSEMBLY_INTERFERENCE: transferOp('ASSEMBLY_INTERFERENCE_RESULT', (r) => handleRunAssemblyInterference(r.clearanceLimitMm, r.includeClearPairs, r.seedDemoClash)),
+  EVALUATE_ASSEMBLY_EXPLODE: payloadOp('ASSEMBLY_EXPLODE_EVALUATED', (r) =>
+    handleEvaluateAssemblyExplode(r.factor, r.strategy ?? 'auto', r.showTraceLines ?? true, r.spreadFactor),
+  ),
+  BUILD_SHEET_METAL_PREVIEW: payloadOp('SHEET_METAL_PREVIEW_BUILT', (r) => handleBuildSheetMetalPreview(r.params)),
+  CLEAR_SHEET_METAL_PREVIEW: okOp('SHEET_METAL_PREVIEW_CLEARED', disposeActiveSheetMetal),
+  EXPORT_SHEET_METAL_FLAT: transferOp('SHEET_METAL_FLAT_EXPORTED', (r) => handleExportSheetMetalFlat(r.format, r.includeBendTangents, r.includeBendCallouts)),
+  GENERATE_HLR_PREVIEW: transferOp('HLR_PREVIEW_GENERATED', (r) => handleGenerateHlrPreview(r.params)),
   EXPORT_HLR_OR_SETUP_PACKAGE: async (r) => {
     if (session !== null && getActiveMoldCompForExport(session.evaluate()) !== undefined) {
       await ensureMaterialCompensationHydrated();
     }
     respondTransferable(r.id, 'HLR_PACKAGE_EXPORTED', handleExportHlrOrSetupPackage(r.format, r.params));
   },
-  BUILD_HOROLOGY_PART: (r) => respondPayloadResult(r.id, 'HOROLOGY_PART_BUILT', handleBuildHorologyPart(r.params)),
-  CLEAR_HOROLOGY_PREVIEW: (r) => {
-    disposeActiveHorologyPreview();
-    postWorkerResponse({ id: r.id, ok: true, type: 'HOROLOGY_PREVIEW_CLEARED' });
-  },
-  EXPORT_HOROLOGY_STEP: (r) => respondTransferable(r.id, 'HOROLOGY_STEP_EXPORTED', handleExportHorologyStep(r.schema ?? 'AP242')),
-  EVALUATE_HOROLOGY_FITS: (r) => respondTransferable(r.id, 'HOROLOGY_FITS_EVALUATED', handleEvaluateHorologyFits(r.params)),
-  BUILD_HG2_PAIR: (r) => respondPayloadResult(r.id, 'HG2_PAIR_BUILT', handleBuildHg2Pair(r.params)),
-  RUN_HG2_MESH_CYCLE: (r) => respondTransferable(r.id, 'HG2_MESH_CYCLE_RESULT', handleRunHg2MeshCycle(r.steps ?? 12)),
-  EXPORT_HG2_HANDOFF: (r) => respondTransferable(r.id, 'HG2_HANDOFF_EXPORTED', handleExportHg2Handoff(r.schema ?? 'AP242')),
-  GENERATE_CAM_TOOLPATH: (r) => respondPayloadResult(r.id, 'CAM_TOOLPATH_GENERATED', handleGenerateCamToolpath(r.params)),
-  RUN_CAM_SIMULATION: (r) => respondPayloadResult(r.id, 'CAM_SIMULATION_COMPLETE', handleRunCamSimulation(r.params)),
-  POST_PROCESS_CAM_PROGRAM: (r) => respondTransferable(r.id, 'CAM_POST_PROCESSED', handlePostProcessCamProgram(r.params)),
-  CLEAR_CAM_OVERLAY: (r) => {
-    disposeActiveCam();
-    postWorkerResponse({ id: r.id, ok: true, type: 'CAM_OVERLAY_CLEARED' });
-  },
-  IMPORT_CONFIGURATION_CSV: (r) => postEvaluated(r.id, handleImportConfigurationCsv(r.params)),
-  EXPORT_CONFIGURATION_CSV: (r) =>
-    respondTransferable(r.id, 'CONFIGURATION_CSV_EXPORTED', handleExportConfigurationCsv()),
-  BATCH_EXPORT_CONFIGURATIONS: (r) =>
-    respondPayloadResult(r.id, 'CONFIGURATIONS_BATCH_EXPORTED', handleBatchExportConfigurations(r.params)),
+  BUILD_HOROLOGY_PART: payloadOp('HOROLOGY_PART_BUILT', (r) => handleBuildHorologyPart(r.params)),
+  CLEAR_HOROLOGY_PREVIEW: okOp('HOROLOGY_PREVIEW_CLEARED', disposeActiveHorologyPreview),
+  EXPORT_HOROLOGY_STEP: transferOp('HOROLOGY_STEP_EXPORTED', (r) => handleExportHorologyStep(r.schema ?? 'AP242')),
+  EVALUATE_HOROLOGY_FITS: transferOp('HOROLOGY_FITS_EVALUATED', (r) => handleEvaluateHorologyFits(r.params)),
+  BUILD_HG2_PAIR: payloadOp('HG2_PAIR_BUILT', (r) => handleBuildHg2Pair(r.params)),
+  RUN_HG2_MESH_CYCLE: transferOp('HG2_MESH_CYCLE_RESULT', (r) => handleRunHg2MeshCycle(r.steps ?? 12)),
+  EXPORT_HG2_HANDOFF: transferOp('HG2_HANDOFF_EXPORTED', (r) => handleExportHg2Handoff(r.schema ?? 'AP242')),
+  GENERATE_CAM_TOOLPATH: payloadOp('CAM_TOOLPATH_GENERATED', (r) => handleGenerateCamToolpath(r.params)),
+  RUN_CAM_SIMULATION: payloadOp('CAM_SIMULATION_COMPLETE', (r) => handleRunCamSimulation(r.params)),
+  POST_PROCESS_CAM_PROGRAM: transferOp('CAM_POST_PROCESSED', (r) => handlePostProcessCamProgram(r.params)),
+  CLEAR_CAM_OVERLAY: okOp('CAM_OVERLAY_CLEARED', disposeActiveCam),
+  IMPORT_CONFIGURATION_CSV: evalOp((r) => handleImportConfigurationCsv(r.params)),
+  EXPORT_CONFIGURATION_CSV: transferOp('CONFIGURATION_CSV_EXPORTED', () => handleExportConfigurationCsv()),
+  BATCH_EXPORT_CONFIGURATIONS: payloadOp('CONFIGURATIONS_BATCH_EXPORTED', (r) => handleBatchExportConfigurations(r.params)),
   VERIFY_MACHINE_ARTIFACT: async (r) => {
     await Promise.all([ensureVirtualMachinesHydrated(), ensureMaterialCompensationHydrated()]);
     respondTransferable(r.id, 'MACHINE_ARTIFACT_VERIFIED', handleVerifyMachineArtifact(r.params));
   },
-  GENERATE_CALIBRATION_COUPON: (r) =>
-    respondPayloadResult(r.id, 'CALIBRATION_COUPON_GENERATED', handleGenerateCalibrationCoupon(r.params)),
+  GENERATE_CALIBRATION_COUPON: payloadOp('CALIBRATION_COUPON_GENERATED', (r) => handleGenerateCalibrationCoupon(r.params)),
   EVALUATE_MATERIAL_COMPENSATION: async (r) => {
     await Promise.all([
       ensureMaterialCompensationHydrated(),
       ...(r.params.includeVirtualMachines === true ? [ensureVirtualMachinesHydrated()] : []),
     ]);
-    respondTransferable(
-      r.id,
-      'MATERIAL_COMPENSATION_EVALUATED',
-      handleEvaluateMaterialCompensation(r.params),
-    );
+    respondTransferable(r.id, 'MATERIAL_COMPENSATION_EVALUATED', handleEvaluateMaterialCompensation(r.params));
   },
-  DISPOSE: (r) => {
+  DISPOSE: okOp('DISPOSED', () => {
     disposeAllActivePreviews();
     if (session !== null) {
       session.dispose(true);
@@ -6973,8 +6877,7 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
       kernel.dispose();
       kernel = null;
     }
-    postWorkerResponse({ id: r.id, ok: true, type: 'DISPOSED' });
-  },
+  }),
 };
 
 function buildWorkerErrorResponse(id: number, error: unknown): WorkerResponse {

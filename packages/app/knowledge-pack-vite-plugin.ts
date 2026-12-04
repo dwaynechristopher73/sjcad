@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import type { Plugin } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -293,8 +294,6 @@ function isEligibleCopyString(val: string, _mode: 'app' | 'headless-errors'): bo
   if (val.includes('/knowledge/') || val.includes('shop-catalogs') || val.includes('copyTable')) {
     return false;
   }
-  // Never replace CSS class lists (lowercase hyphen/space tokens only)
-  if (/^[a-z0-9_-]+(?: [a-z0-9_-]+)+$/.test(val)) return false;
   return true;
 }
 
@@ -754,6 +753,10 @@ export function externalizeThreeShaderChunks(code: string): string {
     /\b(vertexShader|fragmentShader):\s*ShaderChunk\.([a-zA-Z0-9_]+)/g,
     'get $1(){return ShaderChunk.$2;}',
   );
+  next = next.replace(
+    /\[\s*'00',\s*'01',\s*'02'[\s\S]*?'ff'\s*\]/,
+    'Array.from({length:256},(_,i)=>i.toString(16).padStart(2,"0"))',
+  );
   return next;
 }
 
@@ -792,6 +795,190 @@ export function externalizeCamPostFactory(code: string): string {
 }
 
 /**
+ * Wave 15 Stage 0 (`W15-R1`) provably JSON-safe declarative static table descriptors.
+ * Externalized strictly at Vite build time (`apply: 'build'`), keeping Node/Vitest exports
+ * synchronously populated and all `95` StrykerJS modules untouched.
+ *
+ * Explicitly EXCLUDES `LACING_PATTERN_PHYSICS` (arrow functions) and `NIHS_20_02_CLASSICAL_REFERENCE`
+ * (`resolveFactors` method + import-time indexing).
+ */
+export interface StaticTableExternalizationSpec {
+  readonly suffix: string;
+  readonly sectionKey: string;
+  readonly varName: string;
+  readonly kind: 'object' | 'array';
+  readonly extraEmptyArrays?: readonly string[] | undefined;
+  readonly postHydrateCode?: string | undefined;
+}
+
+export const W15_STATIC_TABLE_SPECS: readonly StaticTableExternalizationSpec[] = [
+  {
+    suffix: '/packages/kernel/src/machinery/fasteners.ts',
+    sectionKey: 'isoFastenerEnvelopes',
+    varName: 'ISO_FASTENER_ENVELOPES',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/kernel/src/machinery/bearings.ts',
+    sectionKey: 'isoDeepGrooveBearings',
+    varName: 'ISO_DEEP_GROOVE_BEARINGS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/leather/src/stitch-line.ts',
+    sectionKey: 'machineSpiPresets',
+    varName: 'MACHINE_SPI_PRESETS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/leather/src/unroll/unroll-schema.ts',
+    sectionKey: 'squishElasticityPresets',
+    varName: 'SQUISH_ELASTICITY_PRESETS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/2d/dxf-exporter.ts',
+    sectionKey: 'dxfLayerSpecs',
+    varName: 'DXF_LAYER_SPECS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/kernel/src/features/hole-thread-builder.ts',
+    sectionKey: 'isoMetricThreads',
+    varName: 'ISO_METRIC_THREADS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/horology/src/horology-parts/watch-case-builder.ts',
+    sectionKey: 'caseFinishPalette',
+    varName: 'CASE_FINISH_PALETTE',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/app/src/ui/cam-panel.ts',
+    sectionKey: 'camDialectOptions',
+    varName: 'CAM_DIALECT_OPTIONS',
+    kind: 'array',
+    extraEmptyArrays: ['CAM_TOOL_OPTIONS', 'CAM_MATERIAL_OPTIONS', 'CAM_STRATEGY_OPTIONS', 'CAM_WCS_OPTIONS'],
+  },
+  {
+    suffix: '/packages/interchange/src/2d/hpgl-exporter.ts',
+    sectionKey: 'defaultHpglToolSlots',
+    varName: 'DEFAULT_HPGL_TOOL_SLOTS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/app/src/ui/shop-readiness.ts',
+    sectionKey: 'uiShopReadiness',
+    varName: 'UI_CASTING_SHRINK_PRESETS',
+    kind: 'array',
+    extraEmptyArrays: ['UI_SCALE_QUICK_PRESETS'],
+    postHydrateCode:
+      'UI_SCALE_QUICK_PRESETS.splice(0,UI_SCALE_QUICK_PRESETS.length,UI_CASTING_SHRINK_PRESETS[0],UI_CASTING_SHRINK_PRESETS[1],UI_CASTING_SHRINK_PRESETS[5],UI_CASTING_SHRINK_PRESETS[7]);',
+  },
+  {
+    suffix: '/packages/app/src/ui/shop-readiness.ts',
+    sectionKey: 'uiResinChordPresets',
+    varName: 'UI_RESIN_CHORD_PRESETS',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/app/src/ui/ribbon.ts',
+    sectionKey: 'uiRibbonButtons',
+    varName: 'RIBBON_BUTTON_SPECS',
+    kind: 'array',
+  },
+];
+
+function findConstStatementEnd(code: string, eqPos: number): number {
+  let i = eqPos + 1;
+  const len = code.length;
+  let brace = 0;
+  let bracket = 0;
+  let paren = 0;
+  while (i < len) {
+    const sc = skipJsComment(code, i);
+    if (sc !== -1) {
+      i = sc;
+      continue;
+    }
+    const ch = code[i]!;
+    if (ch === "'" || ch === '"') {
+      i++;
+      while (i < len) {
+        if (code[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (code[i] === ch) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      i = scanTemplateLiteralEnd(code, i).end;
+      continue;
+    }
+    if (ch === '{') brace++;
+    else if (ch === '}') brace--;
+    else if (ch === '[') bracket++;
+    else if (ch === ']') bracket--;
+    else if (ch === '(') paren++;
+    else if (ch === ')') paren--;
+    else if (ch === ';' && brace === 0 && bracket === 0 && paren === 0) {
+      return i + 1;
+    }
+    i++;
+  }
+  return -1;
+}
+
+function replaceConstDecl(code: string, varName: string, emptyLiteral: '{}' | '[]'): { readonly code: string; readonly replaced: boolean } {
+  const re = new RegExp(`(export\\s+)?const\\s+${varName}\\s*=`);
+  const m = re.exec(code);
+  if (m === null) return { code, replaced: false };
+  const eqPos = m.index + m[0].length - 1;
+  const end = findConstStatementEnd(code, eqPos);
+  if (end === -1) return { code, replaced: false };
+  const prefix = m[1] ?? '';
+  return {
+    code: `${code.slice(0, m.index)}${prefix}const ${varName} = ${emptyLiteral};${code.slice(end)}`,
+    replaced: true,
+  };
+}
+
+/**
+ * Externalize any matching `W15_STATIC_TABLE_SPECS` declarative JSON table at Vite build time (`W15-R1`).
+ */
+export function externalizeStaticTableForId(code: string, id: string): string {
+  const clean = id.replaceAll('\\', '/').split('?')[0] ?? '';
+  let next = code;
+  let hydrators = '';
+  for (const spec of W15_STATIC_TABLE_SPECS) {
+    if (!clean.endsWith(spec.suffix)) continue;
+    const emptyLit = spec.kind === 'object' ? '{}' : '[]';
+    const primary = replaceConstDecl(next, spec.varName, emptyLit);
+    if (!primary.replaced) continue;
+    next = primary.code;
+    if (spec.extraEmptyArrays !== undefined) {
+      for (const extra of spec.extraEmptyArrays) {
+        next = replaceConstDecl(next, extra, '[]').code;
+      }
+    }
+    const body =
+      spec.kind === 'object'
+        ? `Object.assign(${spec.varName},d);`
+        : `${spec.varName}.splice(0,${spec.varName}.length,...d);`;
+    hydrators +=
+      `\n(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${spec.sectionKey}=(d)=>{${body}${spec.postHydrateCode ?? ''}};\n`;
+  }
+  return hydrators.length > 0 ? next + hydrators : code;
+}
+
+/**
  * Externalize declarative UI preset tables in `packages/app/src/ui/m34c-drafts.ts`
  * (`UI_MOLD_COMP_QUICK_PRESETS`, `UI_ISO_METRIC_THREAD_PRESETS`, `UI_CASTING_DRAFT_PRESETS`)
  * strictly at Vite build time (`W14-S1`) into `shop-catalogs-v1.json::uiDraftPresets` so
@@ -823,13 +1010,1153 @@ export function externalizeUiDraftPresets(code: string): string {
   return next + hydrator;
 }
 
+export interface ChunkCopyBlocksData {
+  readonly b: readonly (readonly number[])[];
+  readonly k: readonly number[];
+  readonly o?: readonly unknown[] | undefined;
+}
+
+export type ChunkCopyRole = 'worker' | 'main' | 'occt';
+
+const CHUNK_COPY_SKIP = new Set([
+  ...JS_TYPEOF_SKIP,
+  ...BOOTSTRAP_COPY_SKIP,
+  'default',
+  'tinyCopyTable',
+  'chunkCopyBlocksWorker',
+  'chunkCopyBlocksMain',
+  'chunkCopyBlocksOcct',
+  '__sjA',
+  '__sjPackO',
+  'utf8',
+  'utf-8',
+  'ascii',
+  'latin1',
+  'binary',
+  'arraybuffer',
+  'application/wasm',
+  'wasm',
+  'Module',
+  'memory',
+]);
+
+const BOOTSTRAP_FN_MARKERS = [
+  'shop-catalogs',
+  'sjcad.knowledge.hydrators',
+  'copyTable',
+  'shortCopyTable',
+  'tinyCopyTable',
+  'chunkCopyBlocks',
+  '__sjT',
+  '__sjS',
+  '__sjA',
+  '__sjPackO',
+  'SOLVE_SKETCH_PREVIEW',
+  'Missing #app',
+  'WebAssembly.instantiate',
+  'instantiateStreaming',
+  'locateFile',
+] as const;
+
+function isChunkCopyStringEligible(val: string, role: ChunkCopyRole): boolean {
+  const minLen = role === 'occt' ? 5 : 4;
+  if (val.length < minLen) return false;
+  if (CHUNK_COPY_SKIP.has(val)) return false;
+  if (/^(?:https?:|data:|blob:|\/|\.\.?\/)/.test(val)) return false;
+  if (
+    val.includes('[data-') ||
+    val.includes('/knowledge/') ||
+    val.includes('shop-catalogs') ||
+    val.includes('copyTable') ||
+    val.includes('.wasm') ||
+    val.includes('.json') ||
+    val.includes('.css') ||
+    val.includes('assets/')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isAstFunctionLike(n: ts.Node): n is ts.FunctionLikeDeclaration {
+  return (
+    ts.isFunctionDeclaration(n) ||
+    ts.isFunctionExpression(n) ||
+    ts.isArrowFunction(n) ||
+    ts.isMethodDeclaration(n) ||
+    ts.isConstructorDeclaration(n) ||
+    ts.isGetAccessorDeclaration(n) ||
+    ts.isSetAccessorDeclaration(n)
+  );
+}
+
+function isAstIife(n: ts.Node): boolean {
+  if (!ts.isFunctionExpression(n) && !ts.isArrowFunction(n)) return false;
+  let cur: ts.Node = n;
+  while (cur.parent !== undefined && ts.isParenthesizedExpression(cur.parent)) {
+    cur = cur.parent;
+  }
+  return cur.parent !== undefined && ts.isCallExpression(cur.parent) && cur.parent.expression === cur;
+}
+
+function hasBootstrapMarker(fn: ts.FunctionLikeDeclaration, code: string, sf: ts.SourceFile): boolean {
+  if (
+    fn.parent !== undefined &&
+    ts.isPropertyAssignment(fn.parent) &&
+    ts.isIdentifier(fn.parent.name) &&
+    fn.parent.name.text === 'INIT'
+  ) {
+    return true;
+  }
+  const bodyText = code.slice(fn.getStart(sf), fn.getEnd());
+  for (const marker of BOOTSTRAP_FN_MARKERS) {
+    if (bodyText.includes(marker)) return true;
+  }
+  return false;
+}
+
+function collectAstIdentifiers(node: ts.Node): Set<string> {
+  const out = new Set<string>();
+  const walk = (n: ts.Node): void => {
+    if (ts.isIdentifier(n)) out.add(n.text);
+    ts.forEachChild(n, walk);
+  };
+  walk(node);
+  return out;
+}
+
+interface ChunkCollectedItem {
+  readonly start: number;
+  readonly end: number;
+  readonly value: string;
+  readonly objValue?: unknown;
+  readonly objKey?: string | undefined;
+  readonly kind: 'expr' | 'quasi' | 'obj' | 'obj-flat' | 'arr-flat' | 'obj-deep';
+}
+
+function isPurePrimitiveAst(
+  n: ts.Node,
+  sjTNames: ReadonlySet<string>,
+  sjSNames: ReadonlySet<string>,
+  copyTable: readonly string[],
+  shortCopyTable: readonly string[],
+): boolean {
+  if (
+    ts.isStringLiteral(n) ||
+    ts.isNoSubstitutionTemplateLiteral(n) ||
+    ts.isNumericLiteral(n) ||
+    n.kind === ts.SyntaxKind.TrueKeyword ||
+    n.kind === ts.SyntaxKind.FalseKeyword ||
+    n.kind === ts.SyntaxKind.NullKeyword
+  ) {
+    return true;
+  }
+  if (
+    ts.isPrefixUnaryExpression(n) &&
+    (n.operator === ts.SyntaxKind.MinusToken || n.operator === ts.SyntaxKind.ExclamationToken)
+  ) {
+    return isPurePrimitiveAst(n.operand, sjTNames, sjSNames, copyTable, shortCopyTable);
+  }
+  if (
+    ts.isCallExpression(n) &&
+    ts.isIdentifier(n.expression) &&
+    n.arguments.length === 1 &&
+    ts.isNumericLiteral(n.arguments[0]!)
+  ) {
+    const nm = n.expression.text;
+    const idx = Number(n.arguments[0]!.text);
+    return (
+      (sjTNames.has(nm) && idx >= 0 && idx < copyTable.length) ||
+      (sjSNames.has(nm) && idx >= 0 && idx < shortCopyTable.length)
+    );
+  }
+  return false;
+}
+
+function collectPreHydrationNames(sf: ts.SourceFile, role: ChunkCopyRole): Set<string> {
+  if (role === 'occt') return new Set();
+  const topDecls = new Map<string, ts.Node>();
+  for (const st of sf.statements) {
+    if (ts.isFunctionDeclaration(st) && st.name !== undefined) {
+      topDecls.set(st.name.text, st);
+    } else if (ts.isClassDeclaration(st) && st.name !== undefined) {
+      topDecls.set(st.name.text, st);
+    } else if (ts.isVariableStatement(st)) {
+      for (const decl of st.declarationList.declarations) {
+        if (ts.isIdentifier(decl.name) && decl.initializer !== undefined) {
+          topDecls.set(decl.name.text, decl.initializer);
+        }
+      }
+    }
+  }
+
+  const called = new Set<string>();
+  const queue: string[] = [];
+  const enqueue = (name: string): void => {
+    if (!called.has(name)) {
+      called.add(name);
+      queue.push(name);
+    }
+  };
+
+  const scanEagerCalls = (node: ts.Node): void => {
+    if (isAstFunctionLike(node) && !isAstIife(node)) {
+      return;
+    }
+    if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
+      enqueue(node.expression.text);
+    }
+    if (
+      role === 'main' &&
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      ts.isIdentifier(node.expression.expression)
+    ) {
+      enqueue(node.expression.expression.text);
+    }
+    ts.forEachChild(node, scanEagerCalls);
+  };
+
+  for (const st of sf.statements) {
+    // In `main` (`index`), top-level `await ensureMainCatalogsHydrated()` is the hydration barrier:
+    // everything after that statement executes post-hydration.
+    if (
+      role === 'main' &&
+      ts.isExpressionStatement(st) &&
+      ts.isAwaitExpression(st.expression)
+    ) {
+      break;
+    }
+    scanEagerCalls(st);
+  }
+
+  while (queue.length > 0) {
+    const name = queue.shift()!;
+    const decl = topDecls.get(name);
+    if (decl === undefined) continue;
+    if (ts.isClassDeclaration(decl)) {
+      if (decl.heritageClauses !== undefined) {
+        for (const hc of decl.heritageClauses) {
+          for (const t of hc.types) {
+            if (ts.isIdentifier(t.expression)) enqueue(t.expression.text);
+          }
+        }
+      }
+      for (const m of decl.members) {
+        if (ts.isConstructorDeclaration(m) && m.body !== undefined) {
+          ts.forEachChild(m.body, scanEagerCalls);
+        } else if (ts.isPropertyDeclaration(m) && m.initializer !== undefined) {
+          scanEagerCalls(m.initializer);
+        } else if (role === 'main' && ts.isMethodDeclaration(m) && m.body !== undefined) {
+          ts.forEachChild(m.body, scanEagerCalls);
+        }
+      }
+    } else if (isAstFunctionLike(decl) && decl.body !== undefined) {
+      ts.forEachChild(decl.body, scanEagerCalls);
+    } else {
+      scanEagerCalls(decl);
+    }
+  }
+  return called;
+}
+
+function evalPureJsonAst(
+  n: ts.Node,
+  sjTNames: ReadonlySet<string>,
+  sjSNames: ReadonlySet<string>,
+  copyTable: readonly string[],
+  shortCopyTable: readonly string[],
+): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
+    return { ok: true, value: n.text };
+  }
+  if (ts.isNumericLiteral(n)) {
+    return { ok: true, value: Number(n.text) };
+  }
+  if (n.kind === ts.SyntaxKind.TrueKeyword) return { ok: true, value: true };
+  if (n.kind === ts.SyntaxKind.FalseKeyword) return { ok: true, value: false };
+  if (n.kind === ts.SyntaxKind.NullKeyword) return { ok: true, value: null };
+  if (ts.isPrefixUnaryExpression(n)) {
+    const inner = evalPureJsonAst(n.operand, sjTNames, sjSNames, copyTable, shortCopyTable);
+    if (!inner.ok) return { ok: false };
+    if (n.operator === ts.SyntaxKind.MinusToken && typeof inner.value === 'number') {
+      return { ok: true, value: -inner.value };
+    }
+    if (n.operator === ts.SyntaxKind.ExclamationToken) {
+      return { ok: true, value: !inner.value };
+    }
+    return { ok: false };
+  }
+  if (
+    ts.isCallExpression(n) &&
+    ts.isIdentifier(n.expression) &&
+    n.arguments.length === 1 &&
+    ts.isNumericLiteral(n.arguments[0]!)
+  ) {
+    const nm = n.expression.text;
+    const idx = Number(n.arguments[0]!.text);
+    if (sjTNames.has(nm) && idx >= 0 && idx < copyTable.length) {
+      return { ok: true, value: copyTable[idx]! };
+    }
+    if (sjSNames.has(nm) && idx >= 0 && idx < shortCopyTable.length) {
+      return { ok: true, value: shortCopyTable[idx]! };
+    }
+    return { ok: false };
+  }
+  if (ts.isArrayLiteralExpression(n)) {
+    const out: unknown[] = [];
+    for (const el of n.elements) {
+      const ev = evalPureJsonAst(el, sjTNames, sjSNames, copyTable, shortCopyTable);
+      if (!ev.ok) return { ok: false };
+      out.push(ev.value);
+    }
+    return { ok: true, value: out };
+  }
+  if (ts.isObjectLiteralExpression(n)) {
+    const out: Record<string, unknown> = {};
+    for (const prop of n.properties) {
+      if (!ts.isPropertyAssignment(prop)) return { ok: false };
+      let key: string;
+      if (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) || ts.isNumericLiteral(prop.name)) {
+        key = prop.name.text;
+      } else {
+        return { ok: false };
+      }
+      const ev = evalPureJsonAst(prop.initializer, sjTNames, sjSNames, copyTable, shortCopyTable);
+      if (!ev.ok) return { ok: false };
+      out[key] = ev.value;
+    }
+    return { ok: true, value: out };
+  }
+  return { ok: false };
+}
+
+interface ChunkStringPack {
+  readonly copyTable: readonly string[];
+  readonly shortCopyTable: readonly string[];
+  readonly tinyCopyTable: readonly string[];
+  readonly chunkCopyBlocksWorker?: ChunkCopyBlocksData | undefined;
+  readonly chunkCopyBlocksMain?: ChunkCopyBlocksData | undefined;
+  readonly chunkCopyBlocksOcct?: ChunkCopyBlocksData | undefined;
+}
+
+let cachedChunkPack: ChunkStringPack | null = null;
+
+function getChunkStringPack(): ChunkStringPack {
+  if (cachedChunkPack !== null) return cachedChunkPack;
+  const raw = JSON.parse(readFileSync(SHOP_CATALOGS_JSON_PATH, 'utf8')) as Partial<ChunkStringPack>;
+  cachedChunkPack = {
+    copyTable: Array.isArray(raw.copyTable) ? raw.copyTable : [],
+    shortCopyTable: Array.isArray(raw.shortCopyTable) ? raw.shortCopyTable : [],
+    tinyCopyTable: Array.isArray(raw.tinyCopyTable) ? raw.tinyCopyTable : [],
+    chunkCopyBlocksWorker: raw.chunkCopyBlocksWorker,
+    chunkCopyBlocksMain: raw.chunkCopyBlocksMain,
+    chunkCopyBlocksOcct: raw.chunkCopyBlocksOcct,
+  };
+  return cachedChunkPack;
+}
+
+function scanChunkCopyItems(
+  fileName: string,
+  code: string,
+  role: ChunkCopyRole,
+  copyTable: readonly string[],
+  shortCopyTable: readonly string[],
+): {
+  readonly sf: ts.SourceFile;
+  readonly fnGroups: ReadonlyMap<ts.Block, readonly ChunkCollectedItem[]>;
+  readonly orphans: readonly ChunkCollectedItem[];
+} {
+  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const preHydrationNames = collectPreHydrationNames(sf, role);
+  const sjTNames = new Set<string>();
+  const sjSNames = new Set<string>();
+  const safeObjFns = new Set<string>();
+  const findHelpers = (n: ts.Node): void => {
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined) {
+      const txt = code.slice(n.initializer.getStart(sf), n.initializer.getEnd());
+      if (txt.includes('globalThis.__sjT(')) sjTNames.add(n.name.text);
+      if (txt.includes('globalThis.__sjS(')) sjSNames.add(n.name.text);
+    }
+    if (role !== 'occt' && ts.isFunctionDeclaration(n) && n.name !== undefined && n.body !== undefined) {
+      const txt = code.slice(n.getStart(sf), n.getEnd());
+      if (
+        txt.includes('document.createElement(') ||
+        (txt.includes('aria-label') && txt.includes('type:"number"')) ||
+        txt.includes('catalogKey') ||
+        txt.includes('studio-select') ||
+        txt.includes('role:"alert"') ||
+        txt.includes('role:"tablist"')
+      ) {
+        safeObjFns.add(n.name.text);
+      }
+    }
+    ts.forEachChild(n, findHelpers);
+  };
+  findHelpers(sf);
+
+  const fnGroups = new Map<ts.Block, ChunkCollectedItem[]>();
+  const orphans: ChunkCollectedItem[] = [];
+
+  const pushItem = (block: ts.Block | null, item: ChunkCollectedItem): void => {
+    if (block !== null) {
+      let arr = fnGroups.get(block);
+      if (arr === undefined) {
+        arr = [];
+        fnGroups.set(block, arr);
+      }
+      arr.push(item);
+    } else {
+      orphans.push(item);
+    }
+  };
+
+  const walk = (n: ts.Node, outerBlock: ts.Block | null, inSafeFn: boolean): void => {
+    // Skip any class/function invoked eagerly at module evaluation before hydration completes!
+    if (ts.isClassDeclaration(n) && n.name !== undefined && preHydrationNames.has(n.name.text)) {
+      return;
+    }
+    if (ts.isFunctionDeclaration(n) && n.name !== undefined && preHydrationNames.has(n.name.text)) {
+      return;
+    }
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      preHydrationNames.has(n.name.text) &&
+      n.initializer !== undefined &&
+      isAstFunctionLike(n.initializer)
+    ) {
+      return;
+    }
+
+    let nextBlock = outerBlock;
+    let nextSafe = inSafeFn;
+    if (isAstFunctionLike(n)) {
+      if (isAstIife(n)) {
+        return;
+      }
+      if (hasBootstrapMarker(n, code, sf)) {
+        if (role === 'occt' && outerBlock === null) {
+          ts.forEachChild(n, (c) => walk(c, null, false));
+        }
+        return;
+      }
+      nextSafe = true;
+      if (outerBlock === null && n.body !== undefined && ts.isBlock(n.body)) {
+        nextBlock = n.body;
+      }
+      // Parameters (including default parameter initializers!) evaluate OUTSIDE `n.body`,
+      // so they MUST NOT reference the block-local `const $=_B[bid]` declared inside `n.body`!
+      for (const param of n.parameters) {
+        walk(param, outerBlock, nextSafe);
+      }
+      if (n.body !== undefined) {
+        walk(n.body, nextBlock, nextSafe);
+      }
+      return;
+    }
+    if (nextSafe) {
+      // Externalize pure-JSON read-only options objects passed to `createEl`, `createNumberField`,
+      // `createCatalogSelectField`, or `Object.freeze(...)` directly into `_B`/`_K`!
+      if (role !== 'occt' && ts.isCallExpression(n)) {
+        const callee = n.expression;
+        const isSafeCall =
+          (ts.isIdentifier(callee) && safeObjFns.has(callee.text)) ||
+          (ts.isPropertyAccessExpression(callee) &&
+            ts.isIdentifier(callee.expression) &&
+            callee.expression.text === 'Object' &&
+            callee.name.text === 'freeze');
+        if (isSafeCall) {
+          let matchedObjArg = false;
+          for (const arg of n.arguments) {
+            if (
+              (ts.isObjectLiteralExpression(arg) || ts.isArrayLiteralExpression(arg)) &&
+              arg.getEnd() - arg.getStart(sf) >= 10
+            ) {
+              const ev = evalPureJsonAst(arg, sjTNames, sjSNames, copyTable, shortCopyTable);
+              if (ev.ok) {
+                const objKey = JSON.stringify(ev.value);
+                pushItem(nextBlock, {
+                  start: arg.getStart(sf),
+                  end: arg.getEnd(),
+                  value: '',
+                  objValue: ev.value,
+                  objKey,
+                  kind: 'obj',
+                });
+                matchedObjArg = true;
+              } else {
+                walk(arg, nextBlock, nextSafe);
+              }
+            } else {
+              walk(arg, nextBlock, nextSafe);
+            }
+          }
+          if (matchedObjArg) {
+            walk(callee, nextBlock, nextSafe);
+            return;
+          }
+        }
+      }
+      // Also externalize any other pure-JSON object/array literal inside function bodies using
+      // mutation-safe shallow/deep clone wrappers (`{...$[k]}`, `[...$[k]]`, or `_c($[k])`).
+      if (role !== 'occt' && (ts.isObjectLiteralExpression(n) || ts.isArrayLiteralExpression(n))) {
+        const len = n.getEnd() - n.getStart(sf);
+        if (len >= 14) {
+          const ev = evalPureJsonAst(n, sjTNames, sjSNames, copyTable, shortCopyTable);
+          if (ev.ok) {
+            const isFlatObj =
+              ts.isObjectLiteralExpression(n) &&
+              n.properties.every(
+                (p) =>
+                  ts.isPropertyAssignment(p) &&
+                  isPurePrimitiveAst(p.initializer, sjTNames, sjSNames, copyTable, shortCopyTable),
+              );
+            const isFlatArr =
+              ts.isArrayLiteralExpression(n) &&
+              n.elements.every((el) =>
+                isPurePrimitiveAst(el, sjTNames, sjSNames, copyTable, shortCopyTable),
+              );
+            if (isFlatObj || isFlatArr || len >= 24) {
+              const objKey = JSON.stringify(ev.value);
+              pushItem(nextBlock, {
+                start: n.getStart(sf),
+                end: n.getEnd(),
+                value: '',
+                objValue: ev.value,
+                objKey,
+                kind: isFlatObj ? 'obj-flat' : isFlatArr ? 'arr-flat' : 'obj-deep',
+              });
+              return;
+            }
+          }
+        }
+      }
+      if (
+        ts.isCallExpression(n) &&
+        ts.isIdentifier(n.expression) &&
+        n.arguments.length === 1 &&
+        ts.isNumericLiteral(n.arguments[0]!)
+      ) {
+        const nm = n.expression.text;
+        const idx = Number(n.arguments[0]!.text);
+        if (sjTNames.has(nm) && idx >= 0 && idx < copyTable.length) {
+          pushItem(nextBlock, { start: n.getStart(sf), end: n.getEnd(), value: copyTable[idx]!, kind: 'expr' });
+          return;
+        }
+        if (sjSNames.has(nm) && idx >= 0 && idx < shortCopyTable.length) {
+          pushItem(nextBlock, { start: n.getStart(sf), end: n.getEnd(), value: shortCopyTable[idx]!, kind: 'expr' });
+          return;
+        }
+      }
+      if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
+        const p = n.parent;
+        const isDirective =
+          ts.isExpressionStatement(p) &&
+          (n.text === 'use strict' || n.text === 'use asm');
+        const isDynamicImport =
+          ts.isCallExpression(p) && p.expression.kind === ts.SyntaxKind.ImportKeyword;
+        const isOcctBracketKey =
+          role === 'occt' && ts.isElementAccessExpression(p) && p.argumentExpression === n;
+        const skipParent =
+          isDirective ||
+          isDynamicImport ||
+          isOcctBracketKey ||
+          (ts.isPropertyAssignment(p) && p.name === n) ||
+          (ts.isMethodDeclaration(p) && p.name === n) ||
+          (ts.isPropertyDeclaration(p) && p.name === n) ||
+          (ts.isGetAccessorDeclaration(p) && p.name === n) ||
+          (ts.isSetAccessorDeclaration(p) && p.name === n) ||
+          ts.isImportDeclaration(p) ||
+          ts.isExportDeclaration(p) ||
+          ts.isImportSpecifier(p) ||
+          ts.isExportSpecifier(p) ||
+          (ts.isTaggedTemplateExpression(p) && p.template === n);
+        if (!skipParent && isChunkCopyStringEligible(n.text, role)) {
+          pushItem(nextBlock, { start: n.getStart(sf), end: n.getEnd(), value: n.text, kind: 'expr' });
+          return;
+        }
+      }
+      if (ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
+        let p: ts.Node | undefined = n.parent;
+        while (p !== undefined && !ts.isTemplateExpression(p)) p = p.parent;
+        const isTagged =
+          p !== undefined &&
+          p.parent !== undefined &&
+          ts.isTaggedTemplateExpression(p.parent) &&
+          p.parent.template === p;
+        if (!isTagged && isChunkCopyStringEligible(n.text, role)) {
+          const rawStart = n.getStart(sf) + 1;
+          const rawEnd = ts.isTemplateTail(n) ? n.getEnd() - 1 : n.getEnd() - 2;
+          if (rawEnd > rawStart) {
+            pushItem(nextBlock, { start: rawStart, end: rawEnd, value: n.text, kind: 'quasi' });
+          }
+          return;
+        }
+      }
+    }
+    ts.forEachChild(n, (c) => walk(c, nextBlock, nextSafe));
+  };
+  walk(sf, null, false);
+  return { sf, fnGroups, orphans };
+}
+
+function getBlockInsertOffset(blk: ts.Block, sf: ts.SourceFile): number {
+  const first = blk.statements[0];
+  if (
+    first !== undefined &&
+    ts.isExpressionStatement(first) &&
+    ts.isStringLiteral(first.expression) &&
+    (first.expression.text === 'use strict' || first.expression.text === 'use asm')
+  ) {
+    return first.getEnd();
+  }
+  return blk.getStart(sf) + 1;
+}
+
 /**
- * Vite build-only plugin pair (ADR 022 `W12-R5a` / ADR 025 `W13-R1..R2`):
+ * Collect deterministic per-function `chunkCopyBlocks` and any newly captured strings (`>= 4` chars)
+ * from a minified Vite chunk (`W15-R1`).
+ */
+export function collectChunkCopyBlocks(
+  fileName: string,
+  code: string,
+  role: ChunkCopyRole,
+  tables: {
+    readonly copyTable: readonly string[];
+    readonly shortCopyTable: readonly string[];
+    readonly tinyCopyTable: readonly string[];
+  },
+): {
+  readonly copyTable: string[];
+  readonly shortCopyTable: string[];
+  readonly tinyCopyTable: string[];
+  readonly data: ChunkCopyBlocksData;
+} {
+  const copyTable = [...tables.copyTable];
+  const shortCopyTable = [...tables.shortCopyTable];
+  const tinyCopyTable = [...tables.tinyCopyTable];
+  const copySet = new Set(copyTable);
+  const shortSet = new Set(shortCopyTable);
+  const tinySet = new Set(tinyCopyTable);
+
+  const { fnGroups, orphans } = scanChunkCopyItems(fileName, code, role, copyTable, shortCopyTable);
+  const objs: unknown[] = [];
+  const objKeyToNegId = new Map<string, number>();
+  const ensureItem = (it: ChunkCollectedItem): void => {
+    if (it.objKey !== undefined) {
+      if (!objKeyToNegId.has(it.objKey)) {
+        const negId = -(objs.length + 1);
+        objKeyToNegId.set(it.objKey, negId);
+        objs.push(it.objValue);
+      }
+      return;
+    }
+    const s = it.value;
+    if (s.length >= 12) {
+      if (!copySet.has(s)) {
+        copySet.add(s);
+        copyTable.push(s);
+      }
+    } else if (s.length >= 6) {
+      if (!shortSet.has(s)) {
+        shortSet.add(s);
+        shortCopyTable.push(s);
+      }
+    } else if (s.length >= 4) {
+      if (!tinySet.has(s)) {
+        tinySet.add(s);
+        tinyCopyTable.push(s);
+      }
+    }
+  };
+  for (const items of fnGroups.values()) {
+    for (const it of items) ensureItem(it);
+  }
+  for (const it of orphans) ensureItem(it);
+
+  const allMap = new Map<string, number>();
+  let nextId = 0;
+  for (const s of copyTable) allMap.set(s, nextId++);
+  for (const s of shortCopyTable) allMap.set(s, nextId++);
+  for (const s of tinyCopyTable) allMap.set(s, nextId++);
+
+  const itemToId = (it: ChunkCollectedItem): number | undefined =>
+    it.objKey !== undefined ? objKeyToNegId.get(it.objKey) : allMap.get(it.value);
+
+  const minCount = role === 'worker' ? 3 : 2;
+  const blocks: number[][] = [];
+  const blockSigSet = new Set<string>();
+  const singleFreq = new Map<number, number>();
+
+  for (const items of fnGroups.values()) {
+    if (items.length >= minCount) {
+      const freq = new Map<number, number>();
+      for (const it of items) {
+        const id = itemToId(it);
+        if (id !== undefined) freq.set(id, (freq.get(id) ?? 0) + 1);
+      }
+      const row = [...freq.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+      const sig = row.join(',');
+      if (row.length > 0 && !blockSigSet.has(sig)) {
+        blockSigSet.add(sig);
+        blocks.push(row);
+      }
+    } else {
+      for (const it of items) {
+        const id = itemToId(it);
+        if (id !== undefined) singleFreq.set(id, (singleFreq.get(id) ?? 0) + 1);
+      }
+    }
+  }
+  for (const it of orphans) {
+    const id = itemToId(it);
+    if (id !== undefined) singleFreq.set(id, (singleFreq.get(id) ?? 0) + 1);
+  }
+  const singles = [...singleFreq.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const data: ChunkCopyBlocksData =
+    objs.length > 0 ? { b: blocks, k: singles, o: objs } : { b: blocks, k: singles };
+  return { copyTable, shortCopyTable, tinyCopyTable, data };
+}
+
+function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRole): string {
+  const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const usedIdents = collectAstIdentifiers(sf);
+
+  const pickSym = (...candidates: readonly string[]): string | null => {
+    for (const c of candidates) {
+      if (!usedIdents.has(c)) {
+        usedIdents.add(c);
+        return c;
+      }
+    }
+    return null;
+  };
+
+  const memberAliases: readonly (readonly [string, string, readonly string[]])[] =
+    role === 'worker'
+      ? [
+          ['Number', 'isFinite', ['_F', '$F', '_1']],
+          ['Number', 'isNaN', ['_Z', '$Z', '$a']],
+          ['Object', 'freeze', ['_O', '$O', '_2']],
+          ['Object', 'keys', ['_K0', '$K', '$b']],
+          ['Object', 'entries', ['_G', '$G', '$c']],
+          ['Object', 'assign', ['_W', '$W', '$d']],
+          ['Math', 'abs', ['_A', '$A', '_3']],
+          ['Math', 'max', ['_X', '$X', '_4']],
+          ['Math', 'min', ['_N', '$N', '_5']],
+          ['Math', 'hypot', ['_H', '$H', '_6']],
+          ['Math', 'sqrt', ['_Q', '$Q', '_7']],
+          ['Math', 'sin', ['_S', '$S', '_8']],
+          ['Math', 'cos', ['_C', '$C', '_9']],
+          ['Math', 'PI', ['_P', '$P', '_0']],
+          ['Math', 'floor', ['_U', '$U', '$e']],
+          ['Math', 'ceil', ['_V', '$V', '$f']],
+          ['Math', 'round', ['_M', '$M', '$g']],
+          ['Math', 'atan2', ['_T', '$T', '$h']],
+          ['Math', 'pow', ['_J', '$J', '$j']],
+          ['Array', 'isArray', ['_Y', '$Y', '$1']],
+          ['Array', 'from', ['_B0', '$k', '$m']],
+        ]
+      : [
+          ['Number', 'isFinite', ['_F', '$F', '_1']],
+          ['Math', 'abs', ['_A', '$A', '_3']],
+          ['Math', 'max', ['_X', '$X', '_4']],
+          ['Math', 'min', ['_N', '$N', '_5']],
+          ['Math', 'hypot', ['_H', '$H', '_6']],
+          ['Math', 'PI', ['_P', '$P', '_0']],
+        ];
+  const globalAliases: readonly (readonly [string, readonly string[]])[] =
+    role === 'worker'
+      ? [
+          ['Float64Array', ['_D', '$D', '$2']],
+          ['Float32Array', ['_L', '$L', '$3']],
+          ['Int32Array', ['_I', '$I', '$4']],
+          ['Uint32Array', ['$u', '$7']],
+          ['Uint8Array', ['$v', '$8']],
+        ]
+      : [];
+
+  const memberMap = new Map<string, string>();
+  const declMap = new Map<string, string>();
+  for (const [obj, prop, syms] of memberAliases) {
+    const sym = pickSym(...syms);
+    if (sym !== null) {
+      memberMap.set(`${obj}.${prop}`, sym);
+      declMap.set(`${obj}.${prop}`, `${sym}=${obj}.${prop}`);
+    }
+  }
+  const globalMap = new Map<string, string>();
+  for (const [name, syms] of globalAliases) {
+    const sym = pickSym(...syms);
+    if (sym !== null) {
+      globalMap.set(name, sym);
+      declMap.set(name, `${sym}=${name}`);
+    }
+  }
+  const strFnSym = pickSym('$g', '_g', '$w');
+  if (strFnSym !== null) declMap.set('CALL_String', `${strFnSym}=String`);
+  const numFnSym = role === 'worker' ? pickSym('$n', '_n', '$x') : null;
+  if (numFnSym !== null) declMap.set('CALL_Number', `${numFnSym}=Number`);
+  const mapCtorSym = role === 'worker' ? pickSym('$m', '_m', '$y') : null;
+  if (mapCtorSym !== null) declMap.set('NEW_Map', `${mapCtorSym}=Map`);
+  const setCtorSym = role === 'worker' ? pickSym('$s', '_s', '$z') : null;
+  if (setCtorSym !== null) declMap.set('NEW_Set', `${setCtorSym}=Set`);
+  const void0Sym = pickSym('_u', '$u', '$0', '_0', '$_u');
+  if (void0Sym !== null) declMap.set('VOID_0', `${void0Sym}=void 0`);
+
+  const rangeThrowSym = role === 'worker' ? pickSym('_R', '$R', '$5') : null;
+  const errThrowSym = role === 'worker' ? pickSym('_E', '$E', '$6') : null;
+  if (rangeThrowSym !== null) declMap.set('THROW_RangeError', `${rangeThrowSym}=(...a)=>{throw new RangeError(...a)}`);
+  if (errThrowSym !== null) declMap.set('THROW_Error', `${errThrowSym}=(...a)=>{throw new Error(...a)}`);
+
+  // Detect top-level custom Error class declarations for safe throw helpers in `worker`
+  const topClassNames = new Set<string>();
+  if (role === 'worker') {
+    for (const st of sf.statements) {
+      if (ts.isClassDeclaration(st) && st.name !== undefined) {
+        topClassNames.add(st.name.text);
+      }
+    }
+  }
+  const customThrowSyms = new Map<string, string>();
+  let customThrowIdx = 0;
+
+  const hits = new Map<string, { start: number; end: number; rep: string }[]>();
+  const recordHit = (key: string, start: number, end: number, rep: string): void => {
+    let list = hits.get(key);
+    if (list === undefined) {
+      list = [];
+      hits.set(key, list);
+    }
+    list.push({ start, end, rep });
+  };
+
+  const watchedRoots = new Set([
+    'Math', 'Number', 'Object', 'Array', 'String', 'Map', 'Set',
+    'Float64Array', 'Float32Array', 'Int32Array', 'Uint32Array', 'Uint8Array',
+    'RangeError', 'Error',
+  ]);
+  const walk = (n: ts.Node, shadowed: ReadonlySet<string>): void => {
+    let nextShadowed = shadowed;
+    if (isAstFunctionLike(n)) {
+      let added: Set<string> | null = null;
+      for (const param of n.parameters) {
+        if (ts.isIdentifier(param.name) && (watchedRoots.has(param.name.text) || topClassNames.has(param.name.text))) {
+          added ??= new Set(shadowed);
+          added.add(param.name.text);
+        }
+      }
+      if (added !== null) nextShadowed = added;
+    }
+    if (
+      void0Sym !== null &&
+      ts.isVoidExpression(n) &&
+      ts.isNumericLiteral(n.expression) &&
+      n.expression.text === '0'
+    ) {
+      const st = n.getStart(sf);
+      const prev = st > 0 ? code[st - 1]! : '';
+      const rep = /[A-Za-z0-9_$]/.test(prev) ? ` ${void0Sym}` : void0Sym;
+      recordHit('VOID_0', st, n.getEnd(), rep);
+      return;
+    }
+    if (
+      role === 'worker' &&
+      ts.isThrowStatement(n) &&
+      n.expression !== undefined &&
+      ts.isNewExpression(n.expression) &&
+      ts.isIdentifier(n.expression.expression) &&
+      n.expression.arguments !== undefined
+    ) {
+      const ctor = n.expression.expression.text;
+      if (!nextShadowed.has(ctor)) {
+        let sym: string | null =
+          ctor === 'RangeError' ? rangeThrowSym : ctor === 'Error' ? errThrowSym : null;
+        if (sym === null && topClassNames.has(ctor)) {
+          sym = customThrowSyms.get(ctor) ?? null;
+          if (sym === null && customThrowIdx < 12) {
+            const picked = pickSym(`_a`, `_b`, `_d`, `_e`, `_f`, `_h`, `_i`, `_j`, `_l`, `_o`, `_p`, `_q`, `$t${String(customThrowIdx)}`);
+            if (picked !== null) {
+              customThrowIdx++;
+              customThrowSyms.set(ctor, picked);
+              declMap.set(`THROW_${ctor}`, `${picked}=(...a)=>{throw new ${ctor}(...a)}`);
+              sym = picked;
+            }
+          }
+        }
+        if (sym !== null) {
+          const openParen = code.indexOf('(', n.expression.expression.getEnd());
+          if (openParen !== -1 && openParen < n.getEnd()) {
+            const st = n.getStart(sf);
+            const prev = st > 0 ? code[st - 1]! : '';
+            recordHit(
+              `THROW_${ctor}`,
+              st,
+              openParen,
+              /[A-Za-z0-9_$]/.test(prev) ? ` ${sym}` : sym,
+            );
+            for (const arg of n.expression.arguments) walk(arg, nextShadowed);
+            return;
+          }
+        }
+      }
+    }
+    if (
+      ts.isPropertyAccessExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      ts.isIdentifier(n.name) &&
+      !nextShadowed.has(n.expression.text)
+    ) {
+      const key = `${n.expression.text}.${n.name.text}`;
+      const sym = memberMap.get(key);
+      if (sym !== undefined) {
+        recordHit(key, n.getStart(sf), n.getEnd(), sym);
+        return;
+      }
+    }
+    if (ts.isIdentifier(n) && !nextShadowed.has(n.text)) {
+      const p = n.parent;
+      if (strFnSym !== null && n.text === 'String' && ts.isCallExpression(p) && p.expression === n) {
+        recordHit('CALL_String', n.getStart(sf), n.getEnd(), strFnSym);
+        return;
+      }
+      if (numFnSym !== null && n.text === 'Number' && ts.isCallExpression(p) && p.expression === n) {
+        recordHit('CALL_Number', n.getStart(sf), n.getEnd(), numFnSym);
+        return;
+      }
+      if (mapCtorSym !== null && n.text === 'Map' && ts.isNewExpression(p) && p.expression === n) {
+        recordHit('NEW_Map', n.getStart(sf), n.getEnd(), mapCtorSym);
+        return;
+      }
+      if (setCtorSym !== null && n.text === 'Set' && ts.isNewExpression(p) && p.expression === n) {
+        recordHit('NEW_Set', n.getStart(sf), n.getEnd(), setCtorSym);
+        return;
+      }
+      const sym = globalMap.get(n.text);
+      if (sym !== undefined) {
+        const isPropOrDecl =
+          (ts.isPropertyAccessExpression(p) && p.name === n) ||
+          (ts.isPropertyAssignment(p) && p.name === n) ||
+          (ts.isVariableDeclaration(p) && p.name === n) ||
+          (ts.isParameter(p) && p.name === n) ||
+          (ts.isFunctionDeclaration(p) && p.name === n) ||
+          (ts.isClassDeclaration(p) && p.name === n);
+        if (!isPropOrDecl) {
+          recordHit(n.text, n.getStart(sf), n.getEnd(), sym);
+          return;
+        }
+      }
+    }
+    ts.forEachChild(n, (c) => walk(c, nextShadowed));
+  };
+  walk(sf, new Set());
+
+  const edits: { start: number; end: number; rep: string }[] = [];
+  const decls: string[] = [];
+  const minThreshold = role === 'worker' ? 20 : 35;
+
+  for (const [key, list] of hits.entries()) {
+    const threshold = key.startsWith('THROW_') ? 18 : key === 'VOID_0' ? 50 : minThreshold;
+    if (list.length < threshold) continue;
+    const decl = declMap.get(key);
+    if (decl === undefined) continue;
+    decls.push(decl);
+    for (const item of list) edits.push(item);
+  }
+  if (edits.length === 0) return code;
+  edits.sort((a, b) => a.start - b.start || a.end - b.end);
+  const parts: string[] = [`const ${decls.join(',')};`];
+  let cur = 0;
+  for (const e of edits) {
+    if (e.start < cur) continue;
+    parts.push(code.slice(cur, e.start), e.rep);
+    cur = e.end;
+  }
+  parts.push(code.slice(cur));
+  return parts.join('');
+}
+
+/**
+ * Deterministic post-minify AST optimization pass (`W15-R1`):
+ * Replaces eligible function-body strings and `__sjT`/`__sjS` calls with content-signature-matched
+ * per-function `const $=_B[bid];` local array lookups (`$[0]`, `$[1]`, ...) hydrated from
+ * `shop-catalogs-v1.json`, plus safe AST-verified stdlib/throw aliasing in `cad.worker`.
+ */
+export function optimizeChunkWithCopyBlocks(
+  fileName: string,
+  code: string,
+  role: ChunkCopyRole,
+  pack: ChunkStringPack,
+): string {
+  const sectionKey =
+    role === 'worker'
+      ? 'chunkCopyBlocksWorker'
+      : role === 'main'
+        ? 'chunkCopyBlocksMain'
+        : 'chunkCopyBlocksOcct';
+  const committed =
+    role === 'worker'
+      ? pack.chunkCopyBlocksWorker
+      : role === 'main'
+        ? pack.chunkCopyBlocksMain
+        : pack.chunkCopyBlocksOcct;
+  if (committed === undefined) return code;
+
+  const allMap = new Map<string, number>();
+  let nextId = 0;
+  for (const s of pack.copyTable) allMap.set(s, nextId++);
+  for (const s of pack.shortCopyTable) allMap.set(s, nextId++);
+  for (const s of pack.tinyCopyTable) allMap.set(s, nextId++);
+
+  const objKeyToNegId = new Map<string, number>();
+  const committedObjs = committed.o ?? [];
+  for (let i = 0; i < committedObjs.length; i++) {
+    objKeyToNegId.set(JSON.stringify(committedObjs[i]), -(i + 1));
+  }
+  const itemToId = (it: ChunkCollectedItem): number | undefined =>
+    it.objKey !== undefined ? objKeyToNegId.get(it.objKey) : allMap.get(it.value);
+
+  const blockSigToId = new Map<string, number>();
+  for (let i = 0; i < committed.b.length; i++) {
+    blockSigToId.set(committed.b[i]!.join(','), i);
+  }
+  const singleIdToIdx = new Map<number, number>();
+  for (let i = 0; i < committed.k.length; i++) {
+    singleIdToIdx.set(committed.k[i]!, i);
+  }
+
+  const { sf, fnGroups, orphans } = scanChunkCopyItems(
+    fileName,
+    code,
+    role,
+    pack.copyTable,
+    pack.shortCopyTable,
+  );
+  const chunkIdents = collectAstIdentifiers(sf);
+  const bSym = !chunkIdents.has('_B') ? '_B' : '__sjB_c';
+  const kSym = !chunkIdents.has('_K') ? '_K' : '__sjK_c';
+  const cloneSym = !chunkIdents.has('_c')
+    ? '_c'
+    : !chunkIdents.has('$c')
+      ? '$c'
+      : !chunkIdents.has('_k')
+        ? '_k'
+        : !chunkIdents.has('$k')
+          ? '$k'
+          : '__sjC';
+  const minCount = role === 'worker' ? 3 : 2;
+  const edits: { start: number; end: number; rep: string }[] = [];
+  let usedB = false;
+  let usedK = false;
+  let usedClone = false;
+
+  const formatExprRep = (
+    start: number,
+    ref: string,
+    kind: ChunkCollectedItem['kind'],
+  ): string => {
+    if (kind === 'quasi') return `\${${ref}}`;
+    if (kind === 'obj-flat') return `{...${ref}}`;
+    if (kind === 'arr-flat') return `[...${ref}]`;
+    const expr = kind === 'obj-deep' ? ((usedClone = true), `${cloneSym}(${ref})`) : ref;
+    const prev = start > 0 ? code[start - 1]! : '';
+    return /[A-Za-z0-9_$]/.test(prev) ? ` ${expr}` : expr;
+  };
+
+  const emitSingle = (it: ChunkCollectedItem): void => {
+    const id = itemToId(it);
+    if (id === undefined) return;
+    const sIdx = singleIdToIdx.get(id);
+    if (sIdx === undefined) return;
+    usedK = true;
+    const ref = `${kSym}[${String(sIdx)}]`;
+    edits.push({ start: it.start, end: it.end, rep: formatExprRep(it.start, ref, it.kind) });
+  };
+
+  for (const [blk, items] of fnGroups.entries()) {
+    if (items.length >= minCount) {
+      const freq = new Map<number, number>();
+      let allMapped = true;
+      for (const it of items) {
+        const id = itemToId(it);
+        if (id === undefined) {
+          allMapped = false;
+          break;
+        }
+        freq.set(id, (freq.get(id) ?? 0) + 1);
+      }
+      if (allMapped) {
+        const row = [...freq.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+        const bid = blockSigToId.get(row.join(','));
+        if (bid !== undefined) {
+          const localIdx = new Map<number, number>();
+          row.forEach((id, idx) => localIdx.set(id, idx));
+          const blkIdents = collectAstIdentifiers(blk);
+          const vName = !blkIdents.has('_')
+            ? '_'
+            : !blkIdents.has('Q')
+              ? 'Q'
+              : !blkIdents.has('q')
+                ? 'q'
+                : !blkIdents.has('$')
+                  ? '$'
+                  : '$_';
+          const insPos = getBlockInsertOffset(blk, sf);
+          usedB = true;
+          edits.push({ start: insPos, end: insPos, rep: `const ${vName}=${bSym}[${String(bid)}];` });
+          for (const it of items) {
+            const id = itemToId(it)!;
+            const ref = `${vName}[${String(localIdx.get(id)!)}]`;
+            edits.push({ start: it.start, end: it.end, rep: formatExprRep(it.start, ref, it.kind) });
+          }
+          continue;
+        }
+      }
+    }
+    for (const it of items) emitSingle(it);
+  }
+  for (const it of orphans) emitSingle(it);
+
+  let next = code;
+  if (edits.length > 0 && (usedB || usedK)) {
+    edits.sort((a, b) => a.start - b.start || a.end - b.end);
+    const parts: string[] = [];
+    let cur = 0;
+    for (const e of edits) {
+      if (e.start < cur) continue;
+      parts.push(code.slice(cur, e.start), e.rep);
+      cur = e.end;
+    }
+    parts.push(code.slice(cur));
+    const hasObjs = committedObjs.length > 0;
+    const decode = hasObjs ? 'i=>i<0?o[-i-1]:a[i]' : 'i=>a[i]';
+    const unpackBody = `const a=globalThis.__sjA${hasObjs ? ',o=d.o' : ''};${usedB ? `${bSym}=d.b.map(r=>r.map(${decode}));` : ''}${usedK ? `${kSym}=d.k.map(${decode});` : ''}`;
+    const declVars = [usedB ? bSym : '', usedK ? kSym : ''].filter(Boolean).join(',');
+    const cloneDecl = usedClone
+      ? `const ${cloneSym}=v=>Array.isArray(v)?v.map(${cloneSym}):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,${cloneSym}(x)])):v;`
+      : '';
+    const preamble =
+      role === 'occt'
+        ? `${cloneDecl}let ${declVars};const __u=d=>{${unpackBody}};globalThis.__sjPackO?__u(globalThis.__sjPackO):(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${sectionKey}=__u;`
+        : `${cloneDecl}let ${declVars};(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${sectionKey}=d=>{${unpackBody}};`;
+    next = preamble + parts.join('');
+  }
+  if (role === 'worker' || role === 'main') {
+    next = applySafeChunkAliases(fileName, next, role);
+  }
+  return next;
+}
+
+/**
+ * Vite build-only plugin trio (ADR 022 `W12-R5a` / ADR 025 `W13-R1..R2` / ADR 027 `W15-R1`):
  *  1. `load` (`enforce: 'pre'`): swaps pure declarative `*-catalog-data.ts` leaves with tiny
  *     runtime hydration stores so `0 B` of static reference catalogs enter `dist/assets/*.js`.
  *  2. `transform` (post-TS): swaps committed static copy literals & template quasis from
- *     `/knowledge/shop-catalogs-v1.json` (`copyTable`) into compact `globalThis.__sjT(i)` lookups,
- *     and externalizes minified GLSL `ShaderChunk` strings to `shop-catalogs-v1.json::shaderChunks`.
+ *     `/knowledge/shop-catalogs-v1.json` (`copyTable`/`shortCopyTable`), externalizes `W15_STATIC_TABLE_SPECS`
+ *     tables, and externalizes minified GLSL `ShaderChunk` strings.
+ *  3. `generateBundle` (`enforce: 'post'`): deterministic post-minify AST `chunkCopyBlocks`
+ *     consolidation + safe `cad.worker` stdlib/throw aliasing.
  */
 export function knowledgePackVitePlugin(): Plugin[] {
   return [
@@ -876,6 +2203,7 @@ export function knowledgePackVitePlugin(): Plugin[] {
         if (clean.endsWith('/packages/app/src/ui/m34c-drafts.ts')) {
           workingCode = externalizeUiDraftPresets(workingCode);
         }
+        workingCode = externalizeStaticTableForId(workingCode, clean);
         const mode = APP_COPY_TARGET_RE.test(clean)
           ? 'app'
           : HEADLESS_ERROR_TARGET_RE.test(clean)
@@ -905,6 +2233,26 @@ export function knowledgePackVitePlugin(): Plugin[] {
           code: `import{${imports}}from${JSON.stringify(VIRTUAL_COPY_HELPER_ID)};\n${nextCode}`,
           map: null,
         };
+      },
+    },
+    {
+      name: 'sjcad-knowledge-chunk-blocks-plugin',
+      apply: 'build',
+      enforce: 'post',
+      generateBundle(_options, bundle) {
+        if (process.env['SJCAD_DISABLE_CHUNK_BLOCKS'] === '1') return;
+        const pack = getChunkStringPack();
+        for (const item of Object.values(bundle)) {
+          if (item.type !== 'chunk') continue;
+          const base = item.fileName.split('/').pop() ?? '';
+          const role: ChunkCopyRole | null = base.startsWith('cad.worker-')
+            ? 'worker'
+            : base.startsWith('index-')
+              ? 'main'
+              : null;
+          if (role === null) continue;
+          item.code = optimizeChunkWithCopyBlocks(item.fileName, item.code, role, pack);
+        }
       },
     },
   ];
