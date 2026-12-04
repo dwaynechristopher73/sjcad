@@ -108,6 +108,11 @@ interface RunLintModule {
   readonly LINT_GROUPS: readonly { readonly id: string; readonly args: readonly string[] }[];
 }
 
+interface ResolveMutationRangesModule {
+  resolveShardMutatePattern(pkgDir: string, pattern: string): string;
+  resolveShardMutatePatterns(pkgDir: string, patterns: readonly string[]): string[];
+}
+
 function makeMetric(total: number, pct: number): CoverageMetric {
   const covered = total === 0 ? 0 : Math.round((total * pct) / 100);
   return { total, covered, skipped: 0, pct };
@@ -278,6 +283,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
   let runMutationMod: RunMutationSummaryModule;
   let waveWorktreesMod: WaveWorktreesModule;
   let runLintMod: RunLintModule;
+  let resolveRangesMod: ResolveMutationRangesModule;
   const tempDirs: string[] = [];
 
   function makeTempDir(prefix: string): string {
@@ -299,6 +305,9 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     runLintMod = (await import(
       pathToFileURL(path.join(REPO_ROOT, 'scripts', 'run-lint.mjs')).href
     )) as RunLintModule;
+    resolveRangesMod = (await import(
+      pathToFileURL(path.join(REPO_ROOT, 'scripts', 'resolve-mutation-ranges.mjs')).href
+    )) as ResolveMutationRangesModule;
   });
 
   afterEach(() => {
@@ -666,14 +675,15 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         const duplicates: string[] = [];
 
         for (const shard of pkgShards) {
-          const patterns =
+          const rawPatterns =
             !shard.multiShard && shard.mutate.trim().length === 0
               ? strykerCfg.mutate
               : shard.mutate
                   .split(',')
                   .map((s) => s.trim())
                   .filter(Boolean);
-          expect(patterns.length, `Shard ${shard.shard} has no mutate patterns`).toBeGreaterThan(0);
+          expect(rawPatterns.length, `Shard ${shard.shard} has no mutate patterns`).toBeGreaterThan(0);
+          const patterns = resolveRangesMod.resolveShardMutatePatterns(pkgDir, rawPatterns);
 
           for (const pattern of patterns) {
             const rangeMatch = lineRangeRe.exec(pattern);
@@ -784,6 +794,100 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         scripts: Record<string, string>;
       };
       expect(rootPkg.scripts['verify']).not.toContain('mutation');
+      expect(mutationYml).toContain('resolve-mutation-ranges.mjs');
+    });
+
+    it('resolves symbolic @<symbol> mutation ranges across all 4 split files and rejects unknown or duplicate anchors', () => {
+      const kernelDir = path.join(REPO_ROOT, 'packages', 'kernel');
+      const leatherDir = path.join(REPO_ROOT, 'packages', 'leather');
+      const camDir = path.join(REPO_ROOT, 'packages', 'cam');
+
+      // Plain paths and numeric ranges pass through unchanged
+      expect(resolveRangesMod.resolveShardMutatePattern(kernelDir, 'src/topology/topology-naming.ts')).toBe(
+        'src/topology/topology-naming.ts',
+      );
+      expect(resolveRangesMod.resolveShardMutatePattern(kernelDir, 'src/document/feature-schema.ts:1-1765')).toBe(
+        'src/document/feature-schema.ts:1-1765',
+      );
+
+      // JSDoc walk-back on exported function (`nester.ts:@nestLeatherPatterns`) preserves exact contiguous split
+      const nestA = resolveRangesMod.resolveShardMutatePattern(leatherDir, 'src/nesting/nester.ts:1-@nestLeatherPatterns');
+      const nestB = resolveRangesMod.resolveShardMutatePattern(leatherDir, 'src/nesting/nester.ts:@nestLeatherPatterns-999999');
+      const nestAMatch = /^src\/nesting\/nester\.ts:1-(\d+)$/.exec(nestA);
+      const nestBMatch = /^src\/nesting\/nester\.ts:(\d+)-999999$/.exec(nestB);
+      expect(nestAMatch).not.toBeNull();
+      expect(nestBMatch).not.toBeNull();
+      expect(Number(nestBMatch![1])).toBe(Number(nestAMatch![1]) + 1);
+
+      // Private class methods in `document-session.ts` and top-level helper in `milling-25d.ts`
+      const docSplit = resolveRangesMod.resolveShardMutatePatterns(kernelDir, [
+        'src/document/document-session.ts:1-@#buildChamferShape',
+        'src/document/document-session.ts:@#buildChamferShape-@#syncCache',
+        'src/document/document-session.ts:@#syncCache-@#releaseAllCachedShapes',
+        'src/document/document-session.ts:@#releaseAllCachedShapes-999999',
+      ]);
+      expect(docSplit).toHaveLength(4);
+      expect(docSplit[3]).toMatch(/-999999$/);
+
+      const camSplit = resolveRangesMod.resolveShardMutatePatterns(camDir, [
+        'src/toolpaths/milling-25d.ts:1-@pointInPolygonRayCast',
+        'src/toolpaths/milling-25d.ts:@pointInPolygonRayCast-999999',
+      ]);
+      expect(camSplit).toHaveLength(2);
+      expect(camSplit[1]).toMatch(/-999999$/);
+
+      // Synthetic fixtures proving unknown, duplicate, and bad-boundary anchors throw loudly
+      const tmpPkg = makeTempDir('sjcad-resolve-ranges-');
+      writeFileSync(
+        path.join(tmpPkg, 'sample.ts'),
+        [
+          'export function alpha(): number {',
+          '  return 1;',
+          '}',
+          '',
+          '/** Attached docblock for beta. */',
+          'export function beta(): number {',
+          '  return 2;',
+          '}',
+          '',
+          'class Box {',
+          '  #first(): void {',
+          '    return;',
+          '  }',
+          '',
+          '  #second(): void {',
+          '    return;',
+          '  }',
+          '}',
+          '',
+          'function dup(): void {',
+          '  return;',
+          '}',
+          '',
+          'function dup(): void {',
+          '  return;',
+          '}',
+          'function noBlankBefore(): void {',
+          '  return;',
+          '}',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+
+      expect(resolveRangesMod.resolveShardMutatePattern(tmpPkg, 'sample.ts:1-@beta')).toBe('sample.ts:1-4');
+      expect(resolveRangesMod.resolveShardMutatePattern(tmpPkg, 'sample.ts:@beta-@#second')).toBe('sample.ts:5-14');
+      expect(resolveRangesMod.resolveShardMutatePattern(tmpPkg, 'sample.ts:@#second-999999')).toBe('sample.ts:15-999999');
+
+      expect(() => resolveRangesMod.resolveShardMutatePattern(tmpPkg, 'sample.ts:1-@doesNotExist')).toThrow(
+        /Unknown mutation-range anchor/,
+      );
+      expect(() => resolveRangesMod.resolveShardMutatePattern(tmpPkg, 'sample.ts:1-@dup')).toThrow(
+        /Ambiguous mutation-range anchor/,
+      );
+      expect(() => resolveRangesMod.resolveShardMutatePattern(tmpPkg, 'sample.ts:1-@noBlankBefore')).toThrow(
+        /Expected blank line/,
+      );
     });
 
     it('merges multi-shard reports into MutationSummaryReportV1, permits disjoint same-file line-range shards, and rejects overlapping mutant keys, runtimeError > 0, or floor breach', () => {

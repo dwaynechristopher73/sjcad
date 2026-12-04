@@ -1131,7 +1131,8 @@ interface ChunkCollectedItem {
   readonly value: string;
   readonly objValue?: unknown;
   readonly objKey?: string | undefined;
-  readonly kind: 'expr' | 'quasi' | 'obj' | 'obj-flat' | 'arr-flat' | 'obj-deep';
+  readonly kind: 'expr' | 'quasi' | 'obj' | 'obj-flat' | 'arr-flat' | 'obj-deep' | 'obj-spread' | 'tmpl';
+  readonly spans?: readonly (readonly [number, number])[] | undefined;
 }
 
 function isPurePrimitiveAst(
@@ -1383,8 +1384,14 @@ function scanChunkCopyItems(
       if (
         txt.includes('document.createElement(') ||
         (txt.includes('aria-label') && txt.includes('type:"number"')) ||
+        (txt.includes('aria-label') && txt.includes('type:"text"')) ||
         txt.includes('catalogKey') ||
         txt.includes('studio-select') ||
+        txt.includes('studio-status-line') ||
+        txt.includes('studio-metric-cell') ||
+        txt.includes('pm-pick-pill') ||
+        txt.includes('pm-select') ||
+        txt.includes('pm-field') ||
         txt.includes('role:"alert"') ||
         txt.includes('role:"tablist"')
       ) {
@@ -1456,43 +1463,92 @@ function scanChunkCopyItems(
       return;
     }
     if (nextSafe) {
-      // Externalize pure-JSON read-only options objects passed to `createEl`, `createNumberField`,
-      // `createCatalogSelectField`, or `Object.freeze(...)` directly into `_B`/`_K`!
-      if (role !== 'occt' && ts.isCallExpression(n)) {
+      // Externalize pure-JSON read-only options objects & contiguous pure argument runs
+      // (`createEl(..._[k], child)`, `el.setAttribute(..._[k])`, `new CustomError(..._[k])`).
+      if (role !== 'occt' && (ts.isCallExpression(n) || ts.isNewExpression(n))) {
         const callee = n.expression;
+        const args = n.arguments;
+        const isSpecialCallee =
+          callee.kind === ts.SyntaxKind.ImportKeyword ||
+          callee.kind === ts.SyntaxKind.SuperKeyword ||
+          (ts.isIdentifier(callee) &&
+            (callee.text === 'eval' || sjTNames.has(callee.text) || sjSNames.has(callee.text)));
         const isSafeCall =
-          (ts.isIdentifier(callee) && safeObjFns.has(callee.text)) ||
-          (ts.isPropertyAccessExpression(callee) &&
-            ts.isIdentifier(callee.expression) &&
-            callee.expression.text === 'Object' &&
-            callee.name.text === 'freeze');
-        if (isSafeCall) {
-          let matchedObjArg = false;
-          for (const arg of n.arguments) {
-            if (
-              (ts.isObjectLiteralExpression(arg) || ts.isArrayLiteralExpression(arg)) &&
-              arg.getEnd() - arg.getStart(sf) >= 10
-            ) {
-              const ev = evalPureJsonAst(arg, sjTNames, sjSNames, copyTable, shortCopyTable);
-              if (ev.ok) {
-                const objKey = JSON.stringify(ev.value);
-                pushItem(nextBlock, {
-                  start: arg.getStart(sf),
-                  end: arg.getEnd(),
-                  value: '',
-                  objValue: ev.value,
-                  objKey,
-                  kind: 'obj',
-                });
-                matchedObjArg = true;
-              } else {
-                walk(arg, nextBlock, nextSafe);
+          ts.isCallExpression(n) &&
+          ((ts.isIdentifier(callee) && safeObjFns.has(callee.text)) ||
+            (ts.isPropertyAccessExpression(callee) &&
+              ts.isIdentifier(callee.expression) &&
+              callee.expression.text === 'Object' &&
+              callee.name.text === 'freeze'));
+        if (!isSpecialCallee && args !== undefined && args.length > 0) {
+          const covered: boolean[] = new Array<boolean>(args.length).fill(false);
+          let matchedAny = false;
+          if (args.length >= 2) {
+            let i = 0;
+            while (i < args.length) {
+              let j = i;
+              const runVals: unknown[] = [];
+              while (j < args.length) {
+                const a = args[j]!;
+                if (ts.isSpreadElement(a)) break;
+                if (
+                  !isSafeCall &&
+                  !isPurePrimitiveAst(a, sjTNames, sjSNames, copyTable, shortCopyTable)
+                ) {
+                  break;
+                }
+                const ev = evalPureJsonAst(a, sjTNames, sjSNames, copyTable, shortCopyTable);
+                if (!ev.ok) break;
+                runVals.push(ev.value);
+                j++;
               }
-            } else {
-              walk(arg, nextBlock, nextSafe);
+              if (j - i >= 2) {
+                const start = args[i]!.getStart(sf);
+                const end = args[j - 1]!.getEnd();
+                if (end - start >= (role === 'main' ? 10 : 12)) {
+                  pushItem(nextBlock, {
+                    start,
+                    end,
+                    value: '',
+                    objValue: runVals,
+                    objKey: JSON.stringify(runVals),
+                    kind: 'obj-spread',
+                  });
+                  for (let k = i; k < j; k++) covered[k] = true;
+                  matchedAny = true;
+                }
+              }
+              i = j > i ? j : i + 1;
             }
           }
-          if (matchedObjArg) {
+          if (isSafeCall) {
+            for (let k = 0; k < args.length; k++) {
+              if (covered[k]) continue;
+              const arg = args[k]!;
+              if (
+                (ts.isObjectLiteralExpression(arg) || ts.isArrayLiteralExpression(arg)) &&
+                arg.getEnd() - arg.getStart(sf) >= 10
+              ) {
+                const ev = evalPureJsonAst(arg, sjTNames, sjSNames, copyTable, shortCopyTable);
+                if (ev.ok) {
+                  pushItem(nextBlock, {
+                    start: arg.getStart(sf),
+                    end: arg.getEnd(),
+                    value: '',
+                    objValue: ev.value,
+                    objKey: JSON.stringify(ev.value),
+                    kind: 'obj',
+                  });
+                  covered[k] = true;
+                  matchedAny = true;
+                }
+              }
+            }
+          }
+          if (matchedAny) {
+            for (let k = 0; k < args.length; k++) {
+              if (!covered[k]) walk(args[k]!, nextBlock, nextSafe);
+            }
             walk(callee, nextBlock, nextSafe);
             return;
           }
@@ -1502,7 +1558,7 @@ function scanChunkCopyItems(
       // mutation-safe shallow/deep clone wrappers (`{...$[k]}`, `[...$[k]]`, or `_c($[k])`).
       if (role !== 'occt' && (ts.isObjectLiteralExpression(n) || ts.isArrayLiteralExpression(n))) {
         const len = n.getEnd() - n.getStart(sf);
-        if (len >= 14) {
+        if (len >= (role === 'main' ? 10 : 14)) {
           const ev = evalPureJsonAst(n, sjTNames, sjSNames, copyTable, shortCopyTable);
           if (ev.ok) {
             const isFlatObj =
@@ -1517,7 +1573,7 @@ function scanChunkCopyItems(
               n.elements.every((el) =>
                 isPurePrimitiveAst(el, sjTNames, sjSNames, copyTable, shortCopyTable),
               );
-            if (isFlatObj || isFlatArr || len >= 24) {
+            if (isFlatObj || isFlatArr || len >= (role === 'main' ? 18 : 24)) {
               const objKey = JSON.stringify(ev.value);
               pushItem(nextBlock, {
                 start: n.getStart(sf),
@@ -1530,6 +1586,130 @@ function scanChunkCopyItems(
               return;
             }
           }
+        }
+      }
+      // Extract contiguous runs of pure-primitive (or read-only safe-call pure-JSON) properties
+      // inside mixed object literals as `..._[slot]`, preserving exact property & evaluation order.
+      if (
+        role !== 'occt' &&
+        ts.isObjectLiteralExpression(n) &&
+        n.properties.length >= 2 &&
+        !(ts.isBinaryExpression(n.parent) && n.parent.left === n)
+      ) {
+        const isSafeCallArg =
+          ts.isCallExpression(n.parent) &&
+          ((ts.isIdentifier(n.parent.expression) && safeObjFns.has(n.parent.expression.text)) ||
+            (ts.isPropertyAccessExpression(n.parent.expression) &&
+              ts.isIdentifier(n.parent.expression.expression) &&
+              n.parent.expression.expression.text === 'Object' &&
+              n.parent.expression.name.text === 'freeze'));
+        const props = n.properties;
+        const propKeyName = (p: ts.PropertyAssignment): string | null => {
+          if (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) || ts.isNumericLiteral(p.name)) {
+            return p.name.text;
+          }
+          return null;
+        };
+        let i = 0;
+        let extractedAny = false;
+        const covered: boolean[] = new Array<boolean>(props.length).fill(false);
+        while (i < props.length) {
+          let j = i;
+          const runObj: Record<string, unknown> = {};
+          const seenKeys = new Set<string>();
+          while (j < props.length) {
+            const p = props[j]!;
+            if (!ts.isPropertyAssignment(p)) break;
+            const k = propKeyName(p);
+            if (k === null || k === '__proto__' || seenKeys.has(k)) break;
+            if (
+              !isSafeCallArg &&
+              !isPurePrimitiveAst(p.initializer, sjTNames, sjSNames, copyTable, shortCopyTable)
+            ) {
+              break;
+            }
+            const ev = evalPureJsonAst(p.initializer, sjTNames, sjSNames, copyTable, shortCopyTable);
+            if (!ev.ok) break;
+            seenKeys.add(k);
+            runObj[k] = ev.value;
+            j++;
+          }
+          if (j - i >= 2 && !(i === 0 && j === props.length)) {
+            const start = props[i]!.getStart(sf);
+            const end = props[j - 1]!.getEnd();
+            if (end - start >= 12) {
+              pushItem(nextBlock, {
+                start,
+                end,
+                value: '',
+                objValue: runObj,
+                objKey: JSON.stringify(runObj),
+                kind: 'obj-spread',
+              });
+              for (let k = i; k < j; k++) covered[k] = true;
+              extractedAny = true;
+            }
+          }
+          i = j > i ? j : i + 1;
+        }
+        if (extractedAny) {
+          for (let k = 0; k < props.length; k++) {
+            if (!covered[k]) walk(props[k]!, nextBlock, nextSafe);
+          }
+          return;
+        }
+      }
+      // Extract contiguous runs of pure-primitive elements inside mixed array literals as `..._[slot]`.
+      if (
+        role !== 'occt' &&
+        ts.isArrayLiteralExpression(n) &&
+        n.elements.length >= 2 &&
+        !(ts.isBinaryExpression(n.parent) && n.parent.left === n)
+      ) {
+        const elems = n.elements;
+        let i = 0;
+        let extractedAny = false;
+        const covered: boolean[] = new Array<boolean>(elems.length).fill(false);
+        while (i < elems.length) {
+          let j = i;
+          const runVals: unknown[] = [];
+          while (j < elems.length) {
+            const el = elems[j]!;
+            if (
+              ts.isOmittedExpression(el) ||
+              ts.isSpreadElement(el) ||
+              !isPurePrimitiveAst(el, sjTNames, sjSNames, copyTable, shortCopyTable)
+            ) {
+              break;
+            }
+            const ev = evalPureJsonAst(el, sjTNames, sjSNames, copyTable, shortCopyTable);
+            if (!ev.ok) break;
+            runVals.push(ev.value);
+            j++;
+          }
+          if (j - i >= 2 && !(i === 0 && j === elems.length)) {
+            const start = elems[i]!.getStart(sf);
+            const end = elems[j - 1]!.getEnd();
+            if (end - start >= 12) {
+              pushItem(nextBlock, {
+                start,
+                end,
+                value: '',
+                objValue: runVals,
+                objKey: JSON.stringify(runVals),
+                kind: 'obj-spread',
+              });
+              for (let k = i; k < j; k++) covered[k] = true;
+              extractedAny = true;
+            }
+          }
+          i = j > i ? j : i + 1;
+        }
+        if (extractedAny) {
+          for (let k = 0; k < elems.length; k++) {
+            if (!covered[k]) walk(elems[k]!, nextBlock, nextSafe);
+          }
+          return;
         }
       }
       if (
@@ -1577,6 +1757,80 @@ function scanChunkCopyItems(
           return;
         }
       }
+      if (role !== 'occt' && ts.isTemplateExpression(n)) {
+        const p = n.parent;
+        const isTagged = ts.isTaggedTemplateExpression(p) && p.template === n;
+        if (!isTagged) {
+          const quasis: string[] = [n.head.text];
+          const dynExprs: ts.Expression[] = [];
+          let canPack = true;
+          for (const sp of n.templateSpans) {
+            const e = sp.expression;
+            let constStr: string | null = null;
+            if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) {
+              constStr = e.text;
+            } else if (
+              ts.isCallExpression(e) &&
+              ts.isIdentifier(e.expression) &&
+              e.arguments.length === 1 &&
+              ts.isNumericLiteral(e.arguments[0]!)
+            ) {
+              const nm = e.expression.text;
+              const idx = Number(e.arguments[0]!.text);
+              if (sjTNames.has(nm) && idx >= 0 && idx < copyTable.length) {
+                constStr = copyTable[idx]!;
+              } else if (sjSNames.has(nm) && idx >= 0 && idx < shortCopyTable.length) {
+                constStr = shortCopyTable[idx]!;
+              }
+            }
+            if (constStr !== null) {
+              quasis[quasis.length - 1] += constStr + sp.literal.text;
+            } else if (
+              ts.isBinaryExpression(e) &&
+              e.operatorToken.kind === ts.SyntaxKind.CommaToken
+            ) {
+              canPack = false;
+              break;
+            } else {
+              dynExprs.push(e);
+              quasis.push(sp.literal.text);
+            }
+          }
+          if (canPack) {
+            if (dynExprs.length === 0) {
+              const folded = quasis[0]!;
+              if (isChunkCopyStringEligible(folded, role)) {
+                pushItem(nextBlock, {
+                  start: n.getStart(sf),
+                  end: n.getEnd(),
+                  value: folded,
+                  kind: 'expr',
+                });
+                return;
+              }
+            } else {
+              const totalQuasiChars = quasis.reduce((acc, q) => acc + q.length, 0);
+              const rawLen = n.getEnd() - n.getStart(sf);
+              const dynLen = dynExprs.reduce((acc, e) => acc + (e.getEnd() - e.getStart(sf)) + 1, 0);
+              const estPackedLen = 8 + dynLen;
+              if (totalQuasiChars >= 2 && rawLen >= estPackedLen + 1) {
+                const objKey = JSON.stringify(quasis);
+                pushItem(nextBlock, {
+                  start: n.getStart(sf),
+                  end: n.getEnd(),
+                  value: '',
+                  objValue: quasis,
+                  objKey,
+                  kind: 'tmpl',
+                  spans: dynExprs.map((e) => [e.getStart(sf), e.getEnd()] as const),
+                });
+                for (const e of dynExprs) walk(e, nextBlock, nextSafe);
+                return;
+              }
+            }
+          }
+        }
+      }
       if (ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) {
         let p: ts.Node | undefined = n.parent;
         while (p !== undefined && !ts.isTemplateExpression(p)) p = p.parent;
@@ -1597,7 +1851,19 @@ function scanChunkCopyItems(
     }
     ts.forEachChild(n, (c) => walk(c, nextBlock, nextSafe));
   };
-  walk(sf, null, false);
+  let passedMainHydrationBarrier = false;
+  for (const st of sf.statements) {
+    if (
+      role === 'main' &&
+      !passedMainHydrationBarrier &&
+      ts.isExpressionStatement(st) &&
+      ts.isAwaitExpression(st.expression)
+    ) {
+      passedMainHydrationBarrier = true;
+      continue;
+    }
+    walk(st, null, passedMainHydrationBarrier);
+  }
   return { sf, fnGroups, orphans };
 }
 
@@ -1719,12 +1985,75 @@ export function collectChunkCopyBlocks(
   return { copyTable, shortCopyTable, tinyCopyTable, data };
 }
 
+/**
+ * Mandatory two-pass unified `chunkCopyBlocks` collector (`ADR 028` `W16-R1`):
+ *  - Pass 1 collects finalized unified `copyTable`, `shortCopyTable`, and `tinyCopyTable`
+ *    across ALL input chunks (`worker` + `main`).
+ *  - Pass 2 encodes every chunk's `ChunkCopyBlocksData` against those finalized unified tables
+ *    so `main` appending to `copyTable` never shifts `shortCopyTable`/`tinyCopyTable` indices
+ *    inside `worker` (preventing the single-pass `+2,859 B` index-shift regression).
+ */
+export function collectUnifiedChunkCopyBlocks(
+  chunks: readonly {
+    readonly fileName: string;
+    readonly code: string;
+    readonly role: ChunkCopyRole;
+  }[],
+  tables: {
+    readonly copyTable: readonly string[];
+    readonly shortCopyTable: readonly string[];
+    readonly tinyCopyTable: readonly string[];
+  },
+): {
+  readonly copyTable: string[];
+  readonly shortCopyTable: string[];
+  readonly tinyCopyTable: string[];
+  readonly byRole: Partial<Record<ChunkCopyRole, ChunkCopyBlocksData>>;
+} {
+  let unified = {
+    copyTable: [...tables.copyTable],
+    shortCopyTable: [...tables.shortCopyTable],
+    tinyCopyTable: [...tables.tinyCopyTable],
+  };
+  for (const chunk of chunks) {
+    const pass1 = collectChunkCopyBlocks(chunk.fileName, chunk.code, chunk.role, unified);
+    unified = {
+      copyTable: pass1.copyTable,
+      shortCopyTable: pass1.shortCopyTable,
+      tinyCopyTable: pass1.tinyCopyTable,
+    };
+  }
+  const byRole: Partial<Record<ChunkCopyRole, ChunkCopyBlocksData>> = {};
+  for (const chunk of chunks) {
+    const pass2 = collectChunkCopyBlocks(chunk.fileName, chunk.code, chunk.role, unified);
+    byRole[chunk.role] = pass2.data;
+  }
+  return {
+    copyTable: unified.copyTable,
+    shortCopyTable: unified.shortCopyTable,
+    tinyCopyTable: unified.tinyCopyTable,
+    byRole,
+  };
+}
+
 function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRole): string {
   const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const usedIdents = collectAstIdentifiers(sf);
 
+  const extraPool: string[] = [];
+  for (const p of ['$', '_']) {
+    for (const c of '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+      extraPool.push(`${p}${c}`);
+    }
+  }
   const pickSym = (...candidates: readonly string[]): string | null => {
     for (const c of candidates) {
+      if (!usedIdents.has(c)) {
+        usedIdents.add(c);
+        return c;
+      }
+    }
+    for (const c of extraPool) {
       if (!usedIdents.has(c)) {
         usedIdents.add(c);
         return c;
@@ -1738,9 +2067,14 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
       ? [
           ['Number', 'isFinite', ['_F', '$F', '_1']],
           ['Number', 'isNaN', ['_Z', '$Z', '$a']],
+          ['Number', 'isInteger', ['_I2', '$I2']],
+          ['Number', 'isSafeInteger', ['_I3', '$I3']],
+          ['Number', 'POSITIVE_INFINITY', ['_I0', '$I0']],
+          ['Number', 'NEGATIVE_INFINITY', ['_I1', '$I1']],
           ['Object', 'freeze', ['_O', '$O', '_2']],
           ['Object', 'keys', ['_K0', '$K', '$b']],
           ['Object', 'entries', ['_G', '$G', '$c']],
+          ['Object', 'values', ['_V0', '$V0']],
           ['Object', 'assign', ['_W', '$W', '$d']],
           ['Math', 'abs', ['_A', '$A', '_3']],
           ['Math', 'max', ['_X', '$X', '_4']],
@@ -1754,7 +2088,11 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
           ['Math', 'ceil', ['_V', '$V', '$f']],
           ['Math', 'round', ['_M', '$M', '$g']],
           ['Math', 'atan2', ['_T', '$T', '$h']],
+          ['Math', 'acos', ['_AC', '$AC']],
           ['Math', 'pow', ['_J', '$J', '$j']],
+          ['JSON', 'stringify', ['_JS', '$JS']],
+          ['Object', 'is', ['_OI', '$OI']],
+          ['Number', 'parseInt', ['_PI', '$PI']],
           ['Array', 'isArray', ['_Y', '$Y', '$1']],
           ['Array', 'from', ['_B0', '$k', '$m']],
         ]
@@ -1805,22 +2143,19 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
   const void0Sym = pickSym('_u', '$u', '$0', '_0', '$_u');
   if (void0Sym !== null) declMap.set('VOID_0', `${void0Sym}=void 0`);
 
-  const rangeThrowSym = role === 'worker' ? pickSym('_R', '$R', '$5') : null;
-  const errThrowSym = role === 'worker' ? pickSym('_E', '$E', '$6') : null;
+  const rangeThrowSym = pickSym('_R', '$R', '$5');
+  const errThrowSym = pickSym('_E', '$E', '$6');
   if (rangeThrowSym !== null) declMap.set('THROW_RangeError', `${rangeThrowSym}=(...a)=>{throw new RangeError(...a)}`);
   if (errThrowSym !== null) declMap.set('THROW_Error', `${errThrowSym}=(...a)=>{throw new Error(...a)}`);
 
-  // Detect top-level custom Error class declarations for safe throw helpers in `worker`
+  // Detect top-level custom Error class declarations for safe throw helpers
   const topClassNames = new Set<string>();
-  if (role === 'worker') {
-    for (const st of sf.statements) {
-      if (ts.isClassDeclaration(st) && st.name !== undefined) {
-        topClassNames.add(st.name.text);
-      }
+  for (const st of sf.statements) {
+    if (ts.isClassDeclaration(st) && st.name !== undefined) {
+      topClassNames.add(st.name.text);
     }
   }
   const customThrowSyms = new Map<string, string>();
-  let customThrowIdx = 0;
 
   const hits = new Map<string, { start: number; end: number; rep: string }[]>();
   const recordHit = (key: string, start: number, end: number, rep: string): void => {
@@ -1833,7 +2168,7 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
   };
 
   const watchedRoots = new Set([
-    'Math', 'Number', 'Object', 'Array', 'String', 'Map', 'Set',
+    'Math', 'Number', 'Object', 'Array', 'String', 'Map', 'Set', 'JSON',
     'Float64Array', 'Float32Array', 'Int32Array', 'Uint32Array', 'Uint8Array',
     'RangeError', 'Error',
   ]);
@@ -1862,7 +2197,6 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
       return;
     }
     if (
-      role === 'worker' &&
       ts.isThrowStatement(n) &&
       n.expression !== undefined &&
       ts.isNewExpression(n.expression) &&
@@ -1875,10 +2209,9 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
           ctor === 'RangeError' ? rangeThrowSym : ctor === 'Error' ? errThrowSym : null;
         if (sym === null && topClassNames.has(ctor)) {
           sym = customThrowSyms.get(ctor) ?? null;
-          if (sym === null && customThrowIdx < 12) {
-            const picked = pickSym(`_a`, `_b`, `_d`, `_e`, `_f`, `_h`, `_i`, `_j`, `_l`, `_o`, `_p`, `_q`, `$t${String(customThrowIdx)}`);
+          if (sym === null) {
+            const picked = pickSym(`_a`, `_b`, `_d`, `_e`, `_h`, `_i`, `_j`, `_l`, `_o`, `_p`, `_q`);
             if (picked !== null) {
-              customThrowIdx++;
               customThrowSyms.set(ctor, picked);
               declMap.set(`THROW_${ctor}`, `${picked}=(...a)=>{throw new ${ctor}(...a)}`);
               sym = picked;
@@ -1954,10 +2287,10 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
 
   const edits: { start: number; end: number; rep: string }[] = [];
   const decls: string[] = [];
-  const minThreshold = role === 'worker' ? 20 : 35;
+  const minThreshold = role === 'worker' ? 18 : 35;
 
   for (const [key, list] of hits.entries()) {
-    const threshold = key.startsWith('THROW_') ? 18 : key === 'VOID_0' ? 50 : minThreshold;
+    const threshold = key.startsWith('THROW_') ? 8 : key === 'VOID_0' ? 50 : minThreshold;
     if (list.length < threshold) continue;
     const decl = declMap.get(key);
     if (decl === undefined) continue;
@@ -2045,11 +2378,21 @@ export function optimizeChunkWithCopyBlocks(
         : !chunkIdents.has('$k')
           ? '$k'
           : '__sjC';
+  const fmtSym = !chunkIdents.has('_f')
+    ? '_f'
+    : !chunkIdents.has('$f')
+      ? '$f'
+      : !chunkIdents.has('_t')
+        ? '_t'
+        : !chunkIdents.has('$t')
+          ? '$t'
+          : '__sjF';
   const minCount = role === 'worker' ? 3 : 2;
   const edits: { start: number; end: number; rep: string }[] = [];
   let usedB = false;
   let usedK = false;
   let usedClone = false;
+  let usedFmt = false;
 
   const formatExprRep = (
     start: number,
@@ -2059,9 +2402,25 @@ export function optimizeChunkWithCopyBlocks(
     if (kind === 'quasi') return `\${${ref}}`;
     if (kind === 'obj-flat') return `{...${ref}}`;
     if (kind === 'arr-flat') return `[...${ref}]`;
+    if (kind === 'obj-spread') return `...${ref}`;
     const expr = kind === 'obj-deep' ? ((usedClone = true), `${cloneSym}(${ref})`) : ref;
     const prev = start > 0 ? code[start - 1]! : '';
     return /[A-Za-z0-9_$]/.test(prev) ? ` ${expr}` : expr;
+  };
+
+  const emitItemEdits = (it: ChunkCollectedItem, ref: string): void => {
+    if (it.kind === 'tmpl' && it.spans !== undefined && it.spans.length > 0) {
+      usedFmt = true;
+      const prev = it.start > 0 ? code[it.start - 1]! : '';
+      const lead = /[A-Za-z0-9_$]/.test(prev) ? ' ' : '';
+      edits.push({ start: it.start, end: it.spans[0]![0], rep: `${lead}${fmtSym}(${ref},` });
+      for (let j = 1; j < it.spans.length; j++) {
+        edits.push({ start: it.spans[j - 1]![1], end: it.spans[j]![0], rep: ',' });
+      }
+      edits.push({ start: it.spans[it.spans.length - 1]![1], end: it.end, rep: ')' });
+      return;
+    }
+    edits.push({ start: it.start, end: it.end, rep: formatExprRep(it.start, ref, it.kind) });
   };
 
   const emitSingle = (it: ChunkCollectedItem): void => {
@@ -2071,7 +2430,7 @@ export function optimizeChunkWithCopyBlocks(
     if (sIdx === undefined) return;
     usedK = true;
     const ref = `${kSym}[${String(sIdx)}]`;
-    edits.push({ start: it.start, end: it.end, rep: formatExprRep(it.start, ref, it.kind) });
+    emitItemEdits(it, ref);
   };
 
   for (const [blk, items] of fnGroups.entries()) {
@@ -2108,7 +2467,7 @@ export function optimizeChunkWithCopyBlocks(
           for (const it of items) {
             const id = itemToId(it)!;
             const ref = `${vName}[${String(localIdx.get(id)!)}]`;
-            edits.push({ start: it.start, end: it.end, rep: formatExprRep(it.start, ref, it.kind) });
+            emitItemEdits(it, ref);
           }
           continue;
         }
@@ -2136,10 +2495,13 @@ export function optimizeChunkWithCopyBlocks(
     const cloneDecl = usedClone
       ? `const ${cloneSym}=v=>Array.isArray(v)?v.map(${cloneSym}):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,${cloneSym}(x)])):v;`
       : '';
+    const fmtDecl = usedFmt
+      ? `const ${fmtSym}=(a,...v)=>{let s=a[0];for(let i=0;i<v.length;i++)s+=\`\${v[i]}\${a[i+1]}\`;return s};`
+      : '';
     const preamble =
       role === 'occt'
-        ? `${cloneDecl}let ${declVars};const __u=d=>{${unpackBody}};globalThis.__sjPackO?__u(globalThis.__sjPackO):(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${sectionKey}=__u;`
-        : `${cloneDecl}let ${declVars};(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${sectionKey}=d=>{${unpackBody}};`;
+        ? `${cloneDecl}${fmtDecl}let ${declVars};const __u=d=>{${unpackBody}};globalThis.__sjPackO?__u(globalThis.__sjPackO):(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${sectionKey}=__u;`
+        : `${cloneDecl}${fmtDecl}let ${declVars};(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${sectionKey}=d=>{${unpackBody}};`;
     next = preamble + parts.join('');
   }
   if (role === 'worker' || role === 'main') {
@@ -2189,6 +2551,13 @@ export function knowledgePackVitePlugin(): Plugin[] {
         const clean = id.replaceAll('\\', '/').split('?')[0] ?? '';
         if (clean.endsWith('/three/build/three.module.js')) {
           const next = externalizeThreeShaderChunks(code);
+          return next === code ? null : { code: next, map: null };
+        }
+        if (clean.endsWith('/three/build/three.core.js')) {
+          const next = code.replace(
+            /\[\s*'00',\s*'01',\s*'02'[\s\S]*?'ff'\s*\]/,
+            'Array.from({length:256},(_,i)=>i.toString(16).padStart(2,"0"))',
+          );
           return next === code ? null : { code: next, map: null };
         }
         if (clean.endsWith('/packages/cam/src/posts/dialects.ts')) {

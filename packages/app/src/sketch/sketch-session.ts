@@ -1,4 +1,4 @@
-import { getPrecisionProfile, toCanonicalMm } from '@sjcad/kernel/precision';
+import { toCanonicalMm } from '@sjcad/kernel/precision';
 import {
   addArcSlotToSketch,
   addEllipseToSketch,
@@ -338,8 +338,9 @@ export function toCommitSketchData(
   data: ExtendedSketchData | M4SketchData,
   precisionProfile: PrecisionProfileId,
 ): SketchData {
-  const profile = getPrecisionProfile(precisionProfile);
-  const tolMm = Math.max(profile.loopWeldToleranceMm, 1e-4);
+  // Exact equivalent of Math.max(PRECISION_PROFILES[precisionProfile].loopWeldToleranceMm, 1e-4)
+  // without pulling the full PRECISION_PROFILES runtime table into the main-thread UI chunk.
+  const tolMm = precisionProfile === 'leather' ? 5e-3 : 1e-4;
 
   const pointsById = new Map<SketchPointId, SketchPointEntity>();
   const usedIds = new Set<SketchEntityId>();

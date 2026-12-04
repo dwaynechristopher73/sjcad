@@ -3,9 +3,7 @@ import type {
   CircularPatternFeatureParams,
   CircularPatternSpacing,
   DatumAxisDefinition,
-  DatumAxisFeatureParams,
   DatumPlaneDefinition,
-  DatumPlaneFeatureParams,
   DisplayUnit,
   DocumentEvaluation,
   EvaluatedFeature,
@@ -1196,27 +1194,36 @@ export function validateConstructDraft(
   const activeSketch3Ds = listActiveSketch3DFeatures(evaluation, editingFeatureId);
   const hasUpstreamSolid = (id: FeatureId): boolean =>
     id.length > 0 && upstreamSolids.some((s) => s.id === id);
+  const fail = (error: string): DraftValidationResult => ({ ok: false, error });
+  const ok = <K extends ConstructDraft['kind']>(
+    input: Extract<DraftValidationResult, { readonly ok: true }>['input'] & { readonly kind: K },
+  ): DraftValidationResult => ({
+    ok: true,
+    input,
+    patch: input as Extract<DraftValidationResult, { readonly ok: true }>['patch'],
+    preview: null,
+  });
+  const resolvePlane = (
+    label: string,
+    choice: PlaneRefChoice,
+    srcId: FeatureId,
+    face: TopoFaceSelector | null,
+  ) => resolvePlaneRefChoice(label, choice, srcId, face, activeDatumPlanes, upstreamSolids);
 
   switch (draft.kind) {
     case 'datumPlane': {
       let definition: DatumPlaneDefinition;
       switch (draft.mode) {
         case 'offsetFromPlane': {
-          const basePlane = resolvePlaneRefChoice(
+          const basePlane = resolvePlane(
             'Base Plane',
             draft.basePlaneChoice,
             draft.baseFaceSourceFeatureId,
             draft.baseFace,
-            activeDatumPlanes,
-            upstreamSolids,
           );
-          if (typeof basePlane === 'string') {
-            return { ok: false, error: basePlane };
-          }
+          if (typeof basePlane === 'string') return fail(basePlane);
           const rawOffset = parseFinite('Offset', draft.offset);
-          if (typeof rawOffset === 'string') {
-            return { ok: false, error: rawOffset };
-          }
+          if (typeof rawOffset === 'string') return fail(rawOffset);
           definition = {
             kind: 'offsetFromPlane',
             basePlane,
@@ -1227,63 +1234,48 @@ export function validateConstructDraft(
         }
         case 'throughThreePoints': {
           const p1 = parsePointMm('Point 1', draft.p1x, draft.p1y, draft.p1z, displayUnit);
-          if (typeof p1 === 'string') return { ok: false, error: p1 };
+          if (typeof p1 === 'string') return fail(p1);
           const p2 = parsePointMm('Point 2', draft.p2x, draft.p2y, draft.p2z, displayUnit);
-          if (typeof p2 === 'string') return { ok: false, error: p2 };
+          if (typeof p2 === 'string') return fail(p2);
           const p3 = parsePointMm('Point 3', draft.p3x, draft.p3y, draft.p3z, displayUnit);
-          if (typeof p3 === 'string') return { ok: false, error: p3 };
+          if (typeof p3 === 'string') return fail(p3);
 
           const u: Vec3 = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
           const v: Vec3 = [p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]];
           const lenU = Math.hypot(u[0], u[1], u[2]);
           const lenV = Math.hypot(v[0], v[1], v[2]);
           if (lenU <= 1e-12 || lenV <= 1e-12) {
-            return { ok: false, error: 'Three-point datum plane requires three distinct points' };
+            return fail('Three-point datum plane requires three distinct points');
           }
-          const cx = u[1] * v[2] - u[2] * v[1];
-          const cy = u[2] * v[0] - u[0] * v[2];
-          const cz = u[0] * v[1] - u[1] * v[0];
-          const crossLen = Math.hypot(cx, cy, cz);
+          const crossLen = Math.hypot(
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+          );
           if (crossLen <= 1e-9 * lenU * lenV || crossLen <= 1e-12) {
-            return { ok: false, error: 'Three points must not be collinear' };
+            return fail('Three points must not be collinear');
           }
           definition = { kind: 'throughThreePoints', p1, p2, p3 };
           break;
         }
         case 'midPlane': {
-          const planeA = resolvePlaneRefChoice(
-            'Plane A',
-            draft.planeAChoice,
-            draft.planeAFaceSourceFeatureId,
-            draft.planeAFace,
-            activeDatumPlanes,
-            upstreamSolids,
-          );
-          if (typeof planeA === 'string') return { ok: false, error: planeA };
-          const planeB = resolvePlaneRefChoice(
-            'Plane B',
-            draft.planeBChoice,
-            draft.planeBFaceSourceFeatureId,
-            draft.planeBFace,
-            activeDatumPlanes,
-            upstreamSolids,
-          );
-          if (typeof planeB === 'string') return { ok: false, error: planeB };
+          const planeA = resolvePlane('Plane A', draft.planeAChoice, draft.planeAFaceSourceFeatureId, draft.planeAFace);
+          if (typeof planeA === 'string') return fail(planeA);
+          const planeB = resolvePlane('Plane B', draft.planeBChoice, draft.planeBFaceSourceFeatureId, draft.planeBFace);
+          if (typeof planeB === 'string') return fail(planeB);
           definition = { kind: 'midPlane', planeA, planeB };
           break;
         }
         case 'normalToEdgeAtParam': {
           if (!hasUpstreamSolid(draft.edgeSourceFeatureId)) {
-            return { ok: false, error: 'Select an active target solid for edge picking' };
+            return fail('Select an active target solid for edge picking');
           }
           if (draft.edge === null) {
-            return { ok: false, error: 'Pick an edge on the target solid in the 3D viewport' };
+            return fail('Pick an edge on the target solid in the 3D viewport');
           }
           const param = parseFinite('Normalized Parameter', draft.normalizedParam);
-          if (typeof param === 'string') return { ok: false, error: param };
-          if (param < 0 || param > 1) {
-            return { ok: false, error: 'Normalized parameter must lie in [0, 1]' };
-          }
+          if (typeof param === 'string') return fail(param);
+          if (param < 0 || param > 1) return fail('Normalized parameter must lie in [0, 1]');
           definition = {
             kind: 'normalToEdgeAtParam',
             sourceFeatureId: draft.edgeSourceFeatureId,
@@ -1293,44 +1285,29 @@ export function validateConstructDraft(
           break;
         }
       }
-      const params: DatumPlaneFeatureParams = { definition };
-      return {
-        ok: true,
-        input: { kind: 'datumPlane', ...optionalName, params },
-        patch: { kind: 'datumPlane', ...optionalName, params },
-        preview: null,
-      };
+      return ok({ kind: 'datumPlane', ...optionalName, params: { definition } });
     }
 
     case 'datumAxis': {
       let definition: DatumAxisDefinition;
       switch (draft.mode) {
         case 'twoPoints': {
-          const start = parsePointMm(
-            'Start',
-            draft.startX,
-            draft.startY,
-            draft.startZ,
-            displayUnit,
-          );
-          if (typeof start === 'string') return { ok: false, error: start };
+          const start = parsePointMm('Start', draft.startX, draft.startY, draft.startZ, displayUnit);
+          if (typeof start === 'string') return fail(start);
           const end = parsePointMm('End', draft.endX, draft.endY, draft.endZ, displayUnit);
-          if (typeof end === 'string') return { ok: false, error: end };
+          if (typeof end === 'string') return fail(end);
           if (Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]) <= 1e-12) {
-            return { ok: false, error: 'Start and end points must be distinct' };
+            return fail('Start and end points must be distinct');
           }
           definition = { kind: 'twoPoints', start, end };
           break;
         }
         case 'cylinderFaceAxis': {
           if (!hasUpstreamSolid(draft.faceSourceFeatureId)) {
-            return { ok: false, error: 'Select an active target solid for face picking' };
+            return fail('Select an active target solid for face picking');
           }
           if (draft.face === null) {
-            return {
-              ok: false,
-              error: 'Pick a cylindrical or conical face in the 3D viewport',
-            };
+            return fail('Pick a cylindrical or conical face in the 3D viewport');
           }
           definition = {
             kind: 'cylinderFaceAxis',
@@ -1340,99 +1317,53 @@ export function validateConstructDraft(
           break;
         }
         case 'planeIntersection': {
-          const planeA = resolvePlaneRefChoice(
-            'Plane A',
-            draft.planeAChoice,
-            draft.planeAFaceSourceFeatureId,
-            draft.planeAFace,
-            activeDatumPlanes,
-            upstreamSolids,
-          );
-          if (typeof planeA === 'string') return { ok: false, error: planeA };
-          const planeB = resolvePlaneRefChoice(
-            'Plane B',
-            draft.planeBChoice,
-            draft.planeBFaceSourceFeatureId,
-            draft.planeBFace,
-            activeDatumPlanes,
-            upstreamSolids,
-          );
-          if (typeof planeB === 'string') return { ok: false, error: planeB };
+          const planeA = resolvePlane('Plane A', draft.planeAChoice, draft.planeAFaceSourceFeatureId, draft.planeAFace);
+          if (typeof planeA === 'string') return fail(planeA);
+          const planeB = resolvePlane('Plane B', draft.planeBChoice, draft.planeBFaceSourceFeatureId, draft.planeBFace);
+          if (typeof planeB === 'string') return fail(planeB);
           definition = { kind: 'planeIntersection', planeA, planeB };
           break;
         }
       }
-      const params: DatumAxisFeatureParams = { definition };
-      return {
-        ok: true,
-        input: { kind: 'datumAxis', ...optionalName, params },
-        patch: { kind: 'datumAxis', ...optionalName, params },
-        preview: null,
-      };
+      return ok({ kind: 'datumAxis', ...optionalName, params: { definition } });
     }
 
     case 'mirror': {
       if (!hasUpstreamSolid(draft.targetFeatureId)) {
-        return { ok: false, error: 'Select an active target solid body to mirror' };
+        return fail('Select an active target solid body to mirror');
       }
-      const plane = resolvePlaneRefChoice(
-        'Mirror Plane',
-        draft.planeChoice,
-        draft.planeFaceSourceFeatureId,
-        draft.planeFace,
-        activeDatumPlanes,
-        upstreamSolids,
-      );
-      if (typeof plane === 'string') {
-        return { ok: false, error: plane };
-      }
+      const plane = resolvePlane('Mirror Plane', draft.planeChoice, draft.planeFaceSourceFeatureId, draft.planeFace);
+      if (typeof plane === 'string') return fail(plane);
       const params: MirrorFeatureParams = {
         targetFeatureId: draft.targetFeatureId,
         plane,
         keepOriginal: draft.keepOriginal,
         operation: draft.operation,
       };
-      return {
-        ok: true,
-        input: { kind: 'mirror', ...optionalName, params },
-        patch: { kind: 'mirror', ...optionalName, params },
-        preview: null,
-      };
+      return ok({ kind: 'mirror', ...optionalName, params });
     }
 
     case 'linearPattern': {
       if (!hasUpstreamSolid(draft.targetFeatureId)) {
-        return { ok: false, error: 'Select an active target solid body to pattern' };
+        return fail('Select an active target solid body to pattern');
       }
-      const direction1 = dirPresetToVec3(
-        'Direction 1',
-        draft.dir1Preset,
-        draft.dir1X,
-        draft.dir1Y,
-        draft.dir1Z,
-      );
-      if (typeof direction1 === 'string') return { ok: false, error: direction1 };
+      const direction1 = dirPresetToVec3('Direction 1', draft.dir1Preset, draft.dir1X, draft.dir1Y, draft.dir1Z);
+      if (typeof direction1 === 'string') return fail(direction1);
       const rawSpacing1 = parsePositive('Spacing 1', draft.spacing1);
-      if (typeof rawSpacing1 === 'string') return { ok: false, error: rawSpacing1 };
+      if (typeof rawSpacing1 === 'string') return fail(rawSpacing1);
       const count1 = parseIntegerInRange('Count 1', draft.count1, 1, 200);
-      if (typeof count1 === 'string') return { ok: false, error: count1 };
+      if (typeof count1 === 'string') return fail(count1);
 
       let direction2: Vec3 | undefined;
       let spacing2: number | undefined;
       let count2 = 1;
       if (draft.enableDir2) {
-        const d2 = dirPresetToVec3(
-          'Direction 2',
-          draft.dir2Preset,
-          draft.dir2X,
-          draft.dir2Y,
-          draft.dir2Z,
-        );
-        if (typeof d2 === 'string') return { ok: false, error: d2 };
+        const d2 = dirPresetToVec3('Direction 2', draft.dir2Preset, draft.dir2X, draft.dir2Y, draft.dir2Z);
+        if (typeof d2 === 'string') return fail(d2);
         const rawSpacing2 = parsePositive('Spacing 2', draft.spacing2);
-        if (typeof rawSpacing2 === 'string') return { ok: false, error: rawSpacing2 };
+        if (typeof rawSpacing2 === 'string') return fail(rawSpacing2);
         const c2 = parseIntegerInRange('Count 2', draft.count2, 1, 200);
-        if (typeof c2 === 'string') return { ok: false, error: c2 };
+        if (typeof c2 === 'string') return fail(c2);
         direction2 = d2;
         spacing2 = toCanonicalMm(rawSpacing2, displayUnit);
         count2 = c2;
@@ -1440,10 +1371,9 @@ export function validateConstructDraft(
 
       const totalInstances = count1 * count2;
       if (totalInstances < 2 || totalInstances > 200) {
-        return {
-          ok: false,
-          error: `Total instance count (Count 1 × Count 2 = ${String(totalInstances)}) must be in [2, 200]`,
-        };
+        return fail(
+          `Total instance count (Count 1 × Count 2 = ${String(totalInstances)}) must be in [2, 200]`,
+        );
       }
 
       const params: LinearPatternFeatureParams = {
@@ -1457,45 +1387,36 @@ export function validateConstructDraft(
         mode: draft.mode,
         includeSeed: draft.includeSeed,
       };
-      return {
-        ok: true,
-        input: { kind: 'linearPattern', ...optionalName, params },
-        patch: { kind: 'linearPattern', ...optionalName, params },
-        preview: null,
-      };
+      return ok({ kind: 'linearPattern', ...optionalName, params });
     }
 
     case 'circularPattern': {
       if (!hasUpstreamSolid(draft.targetFeatureId)) {
-        return { ok: false, error: 'Select an active target solid body to pattern' };
+        return fail('Select an active target solid body to pattern');
       }
       const count = parseIntegerInRange('Count', draft.count, 2, 200);
-      if (typeof count === 'string') return { ok: false, error: count };
+      if (typeof count === 'string') return fail(count);
 
       let axis: PatternAxisRef;
       if (draft.axisChoice.startsWith('datumAxis:')) {
         const datumFeatureId = draft.axisChoice.slice('datumAxis:'.length);
         if (!activeDatumAxes.some((a) => a.id === datumFeatureId)) {
-          return { ok: false, error: 'Selected Datum Axis is inactive or unavailable' };
+          return fail('Selected Datum Axis is inactive or unavailable');
         }
         axis = { kind: 'datumAxis', datumFeatureId };
-      } else if (draft.axisChoice === 'explicit:X') {
-        axis = { kind: 'explicit3D', origin: [0, 0, 0], direction: [1, 0, 0] };
-      } else if (draft.axisChoice === 'explicit:Y') {
-        axis = { kind: 'explicit3D', origin: [0, 0, 0], direction: [0, 1, 0] };
-      } else if (draft.axisChoice === 'explicit:Z') {
-        axis = { kind: 'explicit3D', origin: [0, 0, 0], direction: [0, 0, 1] };
+      } else if (draft.axisChoice === 'explicit:X' || draft.axisChoice === 'explicit:Y' || draft.axisChoice === 'explicit:Z') {
+        const dir: Vec3 =
+          draft.axisChoice === 'explicit:X'
+            ? [1, 0, 0]
+            : draft.axisChoice === 'explicit:Y'
+              ? [0, 1, 0]
+              : [0, 0, 1];
+        axis = { kind: 'explicit3D', origin: [0, 0, 0], direction: dir };
       } else {
-        const origin = parsePointMm(
-          'Axis Origin',
-          draft.originX,
-          draft.originY,
-          draft.originZ,
-          displayUnit,
-        );
-        if (typeof origin === 'string') return { ok: false, error: origin };
+        const origin = parsePointMm('Axis Origin', draft.originX, draft.originY, draft.originZ, displayUnit);
+        if (typeof origin === 'string') return fail(origin);
         const direction = parseDirectionVec3('Axis Direction', draft.dirX, draft.dirY, draft.dirZ);
-        if (typeof direction === 'string') return { ok: false, error: direction };
+        if (typeof direction === 'string') return fail(direction);
         axis = { kind: 'explicit3D', origin, direction };
       }
 
@@ -1504,10 +1425,8 @@ export function validateConstructDraft(
         spacing = { kind: 'equalFullCircle' };
       } else {
         const angleDeg = parseFinite('Angle', draft.angleDeg);
-        if (typeof angleDeg === 'string') return { ok: false, error: angleDeg };
-        if (Math.abs(angleDeg) <= 1e-9) {
-          return { ok: false, error: 'Angle must be non-zero' };
-        }
+        if (typeof angleDeg === 'string') return fail(angleDeg);
+        if (Math.abs(angleDeg) <= 1e-9) return fail('Angle must be non-zero');
         const rad = (angleDeg * Math.PI) / 180;
         spacing =
           draft.spacingKind === 'totalSpan'
@@ -1523,39 +1442,23 @@ export function validateConstructDraft(
         mode: draft.mode,
         includeSeed: draft.includeSeed,
       };
-      return {
-        ok: true,
-        input: { kind: 'circularPattern', ...optionalName, params },
-        patch: { kind: 'circularPattern', ...optionalName, params },
-        preview: null,
-      };
+      return ok({ kind: 'circularPattern', ...optionalName, params });
     }
 
     case 'loft': {
       if (draft.sections.length < 2) {
-        return { ok: false, error: 'Loft requires at least 2 sketch profile sections' };
+        return fail('Loft requires at least 2 sketch profile sections');
       }
       const sections: LoftSectionRef[] = [];
       for (let i = 0; i < draft.sections.length; i++) {
         const sec = draft.sections[i]!;
         const sketch = activeSketches.find((s) => s.id === sec.sketchFeatureId);
-        if (sketch === undefined) {
-          return { ok: false, error: `Section ${String(i + 1)}: select an active sketch` };
-        }
+        if (sketch === undefined) return fail(`Section ${String(i + 1)}: select an active sketch`);
         if (sketch.profiles.length === 0) {
-          return {
-            ok: false,
-            error: `Section ${String(i + 1)} ("${sketch.name}") has no closed profiles`,
-          };
+          return fail(`Section ${String(i + 1)} ("${sketch.name}") has no closed profiles`);
         }
-        if (
-          sec.profileId.length > 0 &&
-          !sketch.profiles.some((p) => p.id === sec.profileId)
-        ) {
-          return {
-            ok: false,
-            error: `Section ${String(i + 1)}: selected profile was not found in "${sketch.name}"`,
-          };
+        if (sec.profileId.length > 0 && !sketch.profiles.some((p) => p.id === sec.profileId)) {
+          return fail(`Section ${String(i + 1)}: selected profile was not found in "${sketch.name}"`);
         }
         sections.push({
           sketchFeatureId: sketch.id,
@@ -1566,7 +1469,7 @@ export function validateConstructDraft(
       const needsTargets = draft.operation !== 'new';
       const validTargets = draft.targetFeatureIds.filter((id) => hasUpstreamSolid(id));
       if (needsTargets && validTargets.length === 0) {
-        return { ok: false, error: 'Select a target solid body for boolean loft operation' };
+        return fail('Select a target solid body for boolean loft operation');
       }
 
       const params: LoftFeatureParams = {
@@ -1576,66 +1479,48 @@ export function validateConstructDraft(
         operation: draft.operation,
         ...(needsTargets ? { targetFeatureIds: validTargets } : {}),
       };
-      return {
-        ok: true,
-        input: { kind: 'loft', ...optionalName, params },
-        patch: { kind: 'loft', ...optionalName, params },
-        preview: null,
-      };
+      return ok({ kind: 'loft', ...optionalName, params });
     }
 
     case 'sweep': {
       const profileSketch = activeSketches.find((s) => s.id === draft.profileSketchFeatureId);
       if (profileSketch === undefined) {
-        return { ok: false, error: 'Select an active profile sketch with a closed profile' };
+        return fail('Select an active profile sketch with a closed profile');
       }
       if (profileSketch.profiles.length === 0) {
-        return {
-          ok: false,
-          error: `Profile sketch "${profileSketch.name}" has no closed profiles`,
-        };
+        return fail(`Profile sketch "${profileSketch.name}" has no closed profiles`);
       }
-      if (
-        draft.profileId.length > 0 &&
-        !profileSketch.profiles.some((p) => p.id === draft.profileId)
-      ) {
-        return { ok: false, error: 'Selected profile was not found in the profile sketch' };
+      if (draft.profileId.length > 0 && !profileSketch.profiles.some((p) => p.id === draft.profileId)) {
+        return fail('Selected profile was not found in the profile sketch');
       }
 
       let spine: SweepSpineRef;
       if (draft.spineKind === 'sketchEntities') {
         const spineSketch = activeSketches.find((s) => s.id === draft.spineSketchFeatureId);
-        if (spineSketch === undefined) {
-          return { ok: false, error: 'Select an active spine sketch' };
-        }
+        if (spineSketch === undefined) return fail('Select an active spine sketch');
         const hasCurves = spineSketch.solveResult?.entities.some(
           (e) => !e.construction && (e.kind === 'line' || e.kind === 'arc' || e.kind === 'circle'),
         );
         if (hasCurves !== true) {
-          return {
-            ok: false,
-            error: `Spine sketch "${spineSketch.name}" has no non-construction curve entities`,
-          };
+          return fail(`Spine sketch "${spineSketch.name}" has no non-construction curve entities`);
         }
         spine = { kind: 'sketchEntities', sketchFeatureId: spineSketch.id };
       } else if (draft.spineKind === 'sketch3d') {
         const sk3 = activeSketch3Ds.find((s) => s.id === (draft.spineSketch3DFeatureId ?? ''));
-        if (sk3 === undefined) {
-          return { ok: false, error: 'Select an active 3D Sketch spine' };
-        }
+        if (sk3 === undefined) return fail('Select an active 3D Sketch spine');
         if (sk3.wireframe === null || sk3.wireframe.edgeCount === 0) {
-          return { ok: false, error: `3D Sketch "${sk3.name}" has no primary 3D curve edges` };
+          return fail(`3D Sketch "${sk3.name}" has no primary 3D curve edges`);
         }
         if (!sk3.wireframe.isSingleContiguousWire) {
-          return { ok: false, error: `3D Sketch "${sk3.name}" must be a single contiguous wire for Sweep` };
+          return fail(`3D Sketch "${sk3.name}" must be a single contiguous wire for Sweep`);
         }
         spine = { kind: 'sketch3d', sketch3dFeatureId: sk3.id };
       } else {
         if (!hasUpstreamSolid(draft.spineSourceFeatureId)) {
-          return { ok: false, error: 'Select an active target solid for spine edge picking' };
+          return fail('Select an active target solid for spine edge picking');
         }
         if (draft.spineEdges.length === 0) {
-          return { ok: false, error: 'Pick at least one spine edge in the 3D viewport' };
+          return fail('Pick at least one spine edge in the 3D viewport');
         }
         spine = {
           kind: 'solidEdges',
@@ -1647,14 +1532,14 @@ export function validateConstructDraft(
       let up: Vec3 | undefined;
       if (draft.mode === 'fixedUp') {
         const parsedUp = parseDirectionVec3('Up Vector', draft.upX, draft.upY, draft.upZ);
-        if (typeof parsedUp === 'string') return { ok: false, error: parsedUp };
+        if (typeof parsedUp === 'string') return fail(parsedUp);
         up = parsedUp;
       }
 
       let auxSpine: SweepSpineRef | undefined;
       const auxId = (draft.auxSpineSketchFeatureId ?? '').trim();
       if (draft.mode === 'auxiliary' && auxId.length === 0) {
-        return { ok: false, error: 'Auxiliary Guide mode requires selecting an auxiliary guide sketch or 3D sketch' };
+        return fail('Auxiliary Guide mode requires selecting an auxiliary guide sketch or 3D sketch');
       }
       if (auxId.length > 0) {
         const auxSketch = activeSketches.find((s) => s.id === auxId);
@@ -1663,14 +1548,11 @@ export function validateConstructDraft(
           auxSpine = { kind: 'sketchEntities', sketchFeatureId: auxSketch.id };
         } else if (auxSketch3D !== undefined) {
           if (auxSketch3D.wireframe === null || !auxSketch3D.wireframe.isSingleContiguousWire) {
-            return {
-              ok: false,
-              error: `Auxiliary 3D Sketch "${auxSketch3D.name}" must be a single contiguous wire`,
-            };
+            return fail(`Auxiliary 3D Sketch "${auxSketch3D.name}" must be a single contiguous wire`);
           }
           auxSpine = { kind: 'sketch3d', sketch3dFeatureId: auxSketch3D.id };
         } else {
-          return { ok: false, error: 'Selected auxiliary guide sketch is inactive or unavailable' };
+          return fail('Selected auxiliary guide sketch is inactive or unavailable');
         }
       }
 
@@ -1678,31 +1560,27 @@ export function validateConstructDraft(
       const rawTwist = (draft.twistAngleDeg ?? '').trim();
       if (rawTwist.length > 0) {
         const deg = Number(rawTwist);
-        if (!Number.isFinite(deg)) {
-          return { ok: false, error: 'Sweep twist angle must be a finite number' };
-        }
-        if (Math.abs(deg) > 1e-9) {
-          twistAngleRad = (deg * Math.PI) / 180;
-        }
+        if (!Number.isFinite(deg)) return fail('Sweep twist angle must be a finite number');
+        if (Math.abs(deg) > 1e-9) twistAngleRad = (deg * Math.PI) / 180;
       }
 
       let law: SweepLawSpec | undefined;
-      if (draft.lawKind === 'constant') {
+      if (draft.lawKind === 'constant' || draft.lawKind === 'linear' || draft.lawKind === 'sCurve') {
         const startFactor = parsePositive('Start Scale', draft.lawStartFactor);
-        if (typeof startFactor === 'string') return { ok: false, error: startFactor };
-        law = { kind: 'none' };
-      } else if (draft.lawKind === 'linear' || draft.lawKind === 'sCurve') {
-        const startFactor = parsePositive('Start Scale', draft.lawStartFactor);
-        if (typeof startFactor === 'string') return { ok: false, error: startFactor };
-        const endFactor = parsePositive('End Scale', draft.lawEndFactor);
-        if (typeof endFactor === 'string') return { ok: false, error: endFactor };
-        law = { kind: draft.lawKind, endFactor };
+        if (typeof startFactor === 'string') return fail(startFactor);
+        if (draft.lawKind === 'constant') {
+          law = { kind: 'none' };
+        } else {
+          const endFactor = parsePositive('End Scale', draft.lawEndFactor);
+          if (typeof endFactor === 'string') return fail(endFactor);
+          law = { kind: draft.lawKind, endFactor };
+        }
       }
 
       const needsTargets = draft.operation !== 'new';
       const validTargets = draft.targetFeatureIds.filter((id) => hasUpstreamSolid(id));
       if (needsTargets && validTargets.length === 0) {
-        return { ok: false, error: 'Select a target solid body for boolean sweep operation' };
+        return fail('Select a target solid body for boolean sweep operation');
       }
 
       const params: SweepFeatureParams = {
@@ -1722,12 +1600,7 @@ export function validateConstructDraft(
         operation: draft.operation,
         ...(needsTargets ? { targetFeatureIds: validTargets } : {}),
       };
-      return {
-        ok: true,
-        input: { kind: 'sweep', ...optionalName, params },
-        patch: { kind: 'sweep', ...optionalName, params },
-        preview: null,
-      };
+      return ok({ kind: 'sweep', ...optionalName, params });
     }
 
     case 'sketch3d': {
@@ -1765,36 +1638,29 @@ export function validateConstructDraft(
       switch (draft.entityKind) {
         case 'line3d': {
           const pts = parsePointsChain(2, false);
-          if (typeof pts === 'string') return { ok: false, error: pts };
+          if (typeof pts === 'string') return fail(pts);
           primary = { id, kind: 'line3d', start: pts[0]!, end: pts[1]!, ...constructionFlag };
           break;
         }
         case 'arc3d': {
           const pts = parsePointsChain(3, false);
-          if (typeof pts === 'string') return { ok: false, error: pts };
+          if (typeof pts === 'string') return fail(pts);
           const [p1, p2, p3] = [pts[0]!, pts[1]!, pts[2]!];
-          const d13 = Math.hypot(p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]);
-          if (d13 <= 1e-6) {
-            return { ok: false, error: '3D Arc start and end points must be > 1e-6 mm apart' };
+          if (Math.hypot(p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]) <= 1e-6) {
+            return fail('3D Arc start and end points must be > 1e-6 mm apart');
           }
-          const ax = p2[0] - p1[0];
-          const ay = p2[1] - p1[1];
-          const az = p2[2] - p1[2];
-          const bx = p3[0] - p1[0];
-          const by = p3[1] - p1[1];
-          const bz = p3[2] - p1[2];
-          const crossNorm = Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
-          if (crossNorm <= 1e-9) {
-            return { ok: false, error: '3D Arc points are collinear — adjust the mid point off the line' };
+          const [ax, ay, az] = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
+          const [bx, by, bz] = [p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]];
+          if (Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx) <= 1e-9) {
+            return fail('3D Arc points are collinear — adjust the mid point off the line');
           }
           primary = { id, kind: 'arc3d', start: p1, mid: p2, end: p3, ...constructionFlag };
           break;
         }
         case 'polyline3d':
         case 'spline3d': {
-          const minCount = draft.closed ? 3 : 2;
-          const pts = parsePointsChain(minCount, draft.closed);
-          if (typeof pts === 'string') return { ok: false, error: pts };
+          const pts = parsePointsChain(draft.closed ? 3 : 2, draft.closed);
+          if (typeof pts === 'string') return fail(pts);
           primary = {
             id,
             kind: draft.entityKind,
@@ -1806,15 +1672,15 @@ export function validateConstructDraft(
         }
         case 'helix3d': {
           const origin = parsePointMm('Origin', draft.originX, draft.originY, draft.originZ, displayUnit);
-          if (typeof origin === 'string') return { ok: false, error: origin };
+          if (typeof origin === 'string') return fail(origin);
           const axis = parseDirectionVec3('Axis', draft.axisX, draft.axisY, draft.axisZ);
-          if (typeof axis === 'string') return { ok: false, error: axis };
+          if (typeof axis === 'string') return fail(axis);
           const rawPitch = parsePositive('Pitch', draft.pitch);
-          if (typeof rawPitch === 'string') return { ok: false, error: rawPitch };
+          if (typeof rawPitch === 'string') return fail(rawPitch);
           const rawHeight = parsePositive('Height', draft.height);
-          if (typeof rawHeight === 'string') return { ok: false, error: rawHeight };
+          if (typeof rawHeight === 'string') return fail(rawHeight);
           const rawRadius = parsePositive('Radius', draft.radius);
-          if (typeof rawRadius === 'string') return { ok: false, error: rawRadius };
+          if (typeof rawRadius === 'string') return fail(rawRadius);
           primary = {
             id,
             kind: 'helix3d',
@@ -1830,14 +1696,13 @@ export function validateConstructDraft(
         }
         case 'curveOnSurface3d': {
           if (!hasUpstreamSolid(draft.targetFeatureId)) {
-            return { ok: false, error: 'Select an active target solid for Curve on Face' };
+            return fail('Select an active target solid for Curve on Face');
           }
           if (draft.face === null) {
-            return { ok: false, error: 'Pick a target face in the 3D viewport for Curve on Face' };
+            return fail('Pick a target face in the 3D viewport for Curve on Face');
           }
-          const minCount = draft.closed ? 3 : 2;
-          const pts = parsePointsChain(minCount, draft.closed);
-          if (typeof pts === 'string') return { ok: false, error: pts };
+          const pts = parsePointsChain(draft.closed ? 3 : 2, draft.closed);
+          if (typeof pts === 'string') return fail(pts);
           primary = {
             id,
             kind: 'curveOnSurface3d',
@@ -1854,12 +1719,7 @@ export function validateConstructDraft(
       const params: Sketch3DFeatureParams = {
         entities: [primary, ...(draft.extraEntities ?? [])],
       };
-      return {
-        ok: true,
-        input: { kind: 'sketch3d', ...optionalName, params },
-        patch: { kind: 'sketch3d', ...optionalName, params },
-        preview: null,
-      };
+      return ok({ kind: 'sketch3d', ...optionalName, params });
     }
   }
 }

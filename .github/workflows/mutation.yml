@@ -56,32 +56,32 @@ jobs:
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:1-2039'
+            mutate: 'src/document/document-session.ts:1-@#buildChamferShape'
           - shard: kernel-document-b
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:2040-3404'
+            mutate: 'src/document/document-session.ts:@#buildChamferShape-@#syncCache'
           - shard: kernel-document-c
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:3405-4774'
+            mutate: 'src/document/document-session.ts:@#syncCache-@#releaseAllCachedShapes'
           - shard: kernel-document-d
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:4775-999999'
+            mutate: 'src/document/document-session.ts:@#releaseAllCachedShapes-999999'
           - shard: kernel-feature-schema-a
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/feature-schema.ts:1-1765'
+            mutate: 'src/document/feature-schema.ts:1-@cloneExtrudeExtent'
           - shard: kernel-feature-schema-b
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/feature-schema.ts:1766-999999'
+            mutate: 'src/document/feature-schema.ts:@cloneExtrudeExtent-999999'
           - shard: kernel-persistence
             pkg: kernel
             workspace: '@sjcad/kernel'
@@ -146,12 +146,12 @@ jobs:
             pkg: leather
             workspace: '@sjcad/leather'
             multi_shard: true
-            mutate: 'src/nesting/nester.ts:1-624'
+            mutate: 'src/nesting/nester.ts:1-@nestLeatherPatterns'
           - shard: leather-nest-engine-b
             pkg: leather
             workspace: '@sjcad/leather'
             multi_shard: true
-            mutate: 'src/nesting/nester.ts:625-999999'
+            mutate: 'src/nesting/nester.ts:@nestLeatherPatterns-999999'
           - shard: leather-unroll-analytic
             pkg: leather
             workspace: '@sjcad/leather'
@@ -221,12 +221,12 @@ jobs:
             pkg: cam
             workspace: '@sjcad/cam'
             multi_shard: true
-            mutate: 'src/toolpaths/milling-25d.ts:1-1124'
+            mutate: 'src/toolpaths/milling-25d.ts:1-@pointInPolygonRayCast'
           - shard: cam-milling-25d-b
             pkg: cam
             workspace: '@sjcad/cam'
             multi_shard: true
-            mutate: 'src/toolpaths/milling-25d.ts:1125-999999'
+            mutate: 'src/toolpaths/milling-25d.ts:@pointInPolygonRayCast-999999'
           - shard: cam-verify
             pkg: cam
             workspace: '@sjcad/cam'
@@ -273,14 +273,15 @@ jobs:
           fi
 
           if [ "$MULTI_SHARD" = "true" ] || [ -n "$TARGET_MUTATE" ]; then
-            TARGET_MUTATE="$TARGET_MUTATE" node -e '
-              const fs = require("node:fs");
-              const path = require("node:path");
+            TARGET_MUTATE="$TARGET_MUTATE" node --input-type=module -e '
+              import fs from "node:fs";
+              import path from "node:path";
+              import { resolveShardMutatePatterns } from "./scripts/resolve-mutation-ranges.mjs";
               const pkgDir = process.env.PKG_DIR;
               const baseCfg = JSON.parse(fs.readFileSync(path.join(pkgDir, "stryker.config.json"), "utf8"));
               const mutateArg = (process.env.TARGET_MUTATE || "").split(",").map((s) => s.trim()).filter(Boolean);
               if (mutateArg.length > 0) {
-                baseCfg.mutate = mutateArg;
+                baseCfg.mutate = resolveShardMutatePatterns(pkgDir, mutateArg);
               }
               // Defer package-level thresholds.break enforcement to the summarize job after merging shards.
               baseCfg.thresholds = { ...(baseCfg.thresholds || {}), break: 0 };
