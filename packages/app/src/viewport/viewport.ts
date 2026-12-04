@@ -1764,6 +1764,85 @@ export class CadViewport {
     this.#sketches.set(feature.id, sketchGroup);
   }
 
+  #addSketch3DFeature(feature: Extract<EvaluatedFeature, { readonly kind: 'sketch3d' }>): void {
+    if (
+      !feature.visible ||
+      feature.suppressed ||
+      feature.suppressedByDependency ||
+      feature.rolledBack ||
+      feature.wireframe === null
+    ) {
+      return;
+    }
+    const group = new THREE.Group();
+    group.name = `sketch3d-${feature.id}`;
+
+    let solidLines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | null = null;
+    if (feature.wireframe.primarySegmentsMm.length >= 6) {
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.BufferAttribute(feature.wireframe.primarySegmentsMm, 3));
+      const mat = new THREE.LineBasicMaterial({ color: SKETCH_WIRE_COLOR.clone() });
+      solidLines = new THREE.LineSegments(geom, mat);
+      solidLines.renderOrder = 3;
+      group.add(solidLines);
+    }
+
+    let constructionLines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineDashedMaterial> | null =
+      null;
+    if (feature.wireframe.constructionSegmentsMm.length >= 6) {
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute(
+        'position',
+        new THREE.BufferAttribute(feature.wireframe.constructionSegmentsMm, 3),
+      );
+      const mat = new THREE.LineDashedMaterial({
+        color: SKETCH_CONSTR_COLOR.clone(),
+        dashSize: 1.8,
+        gapSize: 1.2,
+      });
+      constructionLines = new THREE.LineSegments(geom, mat);
+      constructionLines.computeLineDistances();
+      constructionLines.renderOrder = 2;
+      group.add(constructionLines);
+    }
+
+    const fitPts: number[] = [];
+    for (const e of feature.params.entities) {
+      if (e.kind === 'line3d') {
+        fitPts.push(...e.start, ...e.end);
+      } else if (e.kind === 'arc3d') {
+        fitPts.push(...e.start, ...e.mid, ...e.end);
+      } else if (e.kind === 'helix3d') {
+        fitPts.push(...e.origin);
+      } else {
+        for (const p of e.points) fitPts.push(...p);
+      }
+    }
+    if (fitPts.length >= 3) {
+      const ptsGeom = new THREE.BufferGeometry();
+      ptsGeom.setAttribute('position', new THREE.Float32BufferAttribute(fitPts, 3));
+      const ptsMat = new THREE.PointsMaterial({
+        color: '#7dd3fc',
+        size: 5,
+        sizeAttenuation: false,
+      });
+      const pts = new THREE.Points(ptsGeom, ptsMat);
+      pts.renderOrder = 4;
+      group.add(pts);
+    }
+
+    const sketchGroup: SketchRenderGroup = {
+      featureId: feature.id,
+      group,
+      solidLines,
+      constructionLines,
+      profileMeshes: [],
+    };
+    this.#applySketchStyling(sketchGroup);
+    this.#sketchesGroup.add(group);
+    this.#sketches.set(feature.id, sketchGroup);
+  }
+
   #clearPreview(): void {
     if (this.#previewGroup === null) {
       return;
@@ -1794,6 +1873,7 @@ export class CadViewport {
     if (
       feature.kind === 'datumPlane' ||
       feature.kind === 'datumAxis' ||
+      feature.kind === 'sketch3d' ||
       !feature.visible ||
       feature.suppressed ||
       feature.suppressedByDependency ||
@@ -2300,6 +2380,8 @@ export class CadViewport {
     for (const feature of evaluation.features) {
       if (feature.kind === 'sketch') {
         this.#addSketchFeature(feature);
+      } else if (feature.kind === 'sketch3d') {
+        this.#addSketch3DFeature(feature);
       } else if (feature.kind !== 'datumPlane' && feature.kind !== 'datumAxis') {
         this.#addFeatureBody(feature);
       }

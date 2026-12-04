@@ -17,6 +17,8 @@ import type {
   OriginPlaneId,
   PatternAxisRef,
   PatternMode,
+  Sketch3DEntity,
+  Sketch3DFeatureParams,
   SketchPlaneRef,
   SketchProfileId,
   SweepFeatureParams,
@@ -48,6 +50,43 @@ export type EvaluatedDatumAxisFeature = Extract<
   EvaluatedFeature,
   { readonly kind: 'datumAxis' }
 >;
+
+export type EvaluatedSketch3DFeature = Extract<
+  EvaluatedFeature,
+  { readonly kind: 'sketch3d' }
+>;
+
+export type Sketch3DEntityKind = Sketch3DEntity['kind'];
+
+export interface Sketch3DPointDraft {
+  readonly x: string;
+  readonly y: string;
+  readonly z: string;
+}
+
+export interface Sketch3DDraft {
+  readonly kind: 'sketch3d';
+  readonly name: string;
+  readonly entityKind: Sketch3DEntityKind;
+  readonly entityId: string;
+  readonly points: readonly Sketch3DPointDraft[];
+  readonly closed: boolean;
+  readonly construction: boolean;
+  readonly originX: string;
+  readonly originY: string;
+  readonly originZ: string;
+  readonly axisX: string;
+  readonly axisY: string;
+  readonly axisZ: string;
+  readonly pitch: string;
+  readonly height: string;
+  readonly radius: string;
+  readonly leftHanded: boolean;
+  readonly targetFeatureId: FeatureId;
+  readonly face: TopoFaceSelector | null;
+  readonly pickingFace: boolean;
+  readonly extraEntities?: readonly Sketch3DEntity[] | undefined;
+}
 
 export type PlaneRefChoice =
   | 'origin:XY'
@@ -192,6 +231,7 @@ export interface SweepDraft {
   readonly profileId: SketchProfileId | '';
   readonly spineKind: SweepSpineRef['kind'];
   readonly spineSketchFeatureId: FeatureId;
+  readonly spineSketch3DFeatureId?: FeatureId | undefined;
   readonly spineSourceFeatureId: FeatureId;
   readonly spineEdges: readonly TopoEdgeSelector[];
   readonly mode: SweepModeKind;
@@ -217,7 +257,8 @@ export type ConstructDraft =
   | LinearPatternDraft
   | CircularPatternDraft
   | LoftDraft
-  | SweepDraft;
+  | SweepDraft
+  | Sketch3DDraft;
 
 export type ConstructFeatureKind = ConstructDraft['kind'];
 
@@ -226,7 +267,7 @@ function isActive(feature: EvaluatedFeature): boolean {
 }
 
 function isSolidKind(kind: EvaluatedFeature['kind']): boolean {
-  return kind !== 'sketch' && kind !== 'datumPlane' && kind !== 'datumAxis';
+  return kind !== 'sketch' && kind !== 'sketch3d' && kind !== 'datumPlane' && kind !== 'datumAxis';
 }
 
 function collectUpstreamSolids(
@@ -301,6 +342,26 @@ export function listActiveDatumAxes(
       break;
     }
     if (f.kind === 'datumAxis' && isActive(f) && f.axis !== null) {
+      result.push(f);
+    }
+  }
+  return result;
+}
+
+/** Lists active upstream 3D Sketch features (excluding suppressed/dependency-suppressed/rolledBack). */
+export function listActiveSketch3DFeatures(
+  evaluation: DocumentEvaluation | null,
+  beforeFeatureId: FeatureId | null = null,
+): readonly EvaluatedSketch3DFeature[] {
+  if (evaluation === null) {
+    return [];
+  }
+  const result: EvaluatedSketch3DFeature[] = [];
+  for (const f of evaluation.features) {
+    if (beforeFeatureId !== null && f.id === beforeFeatureId) {
+      break;
+    }
+    if (f.kind === 'sketch3d' && isActive(f) && f.wireframe !== null) {
       result.push(f);
     }
   }
@@ -649,12 +710,92 @@ export function computeDefaultLoftDraft(
   };
 }
 
+function formatSketch3DLength(mm: number, unit: DisplayUnit): string {
+  const v = fromCanonicalMm(mm, unit);
+  const rounded = Number(v.toPrecision(12));
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+function convertSketch3DLengthString(raw: string, fromUnit: DisplayUnit, toUnit: DisplayUnit): string {
+  if (fromUnit === toUnit) return raw;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return raw;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n)) return raw;
+  return formatSketch3DLength(toCanonicalMm(n, fromUnit), toUnit);
+}
+
+/** Losslessly convert all length/coordinate strings in a `Sketch3DDraft` between display units (`0.000 um` drift). */
+export function convertSketch3DDraftDisplayUnit(
+  draft: Sketch3DDraft,
+  fromUnit: DisplayUnit,
+  toUnit: DisplayUnit,
+): Sketch3DDraft {
+  if (fromUnit === toUnit) return draft;
+  const cv = (s: string): string => convertSketch3DLengthString(s, fromUnit, toUnit);
+  return {
+    ...draft,
+    points: draft.points.map((p) => ({ x: cv(p.x), y: cv(p.y), z: cv(p.z) })),
+    originX: cv(draft.originX),
+    originY: cv(draft.originY),
+    originZ: cv(draft.originZ),
+    pitch: cv(draft.pitch),
+    height: cv(draft.height),
+    radius: cv(draft.radius),
+  };
+}
+
+function vec3ToPointDraft(v: Vec3, unit: DisplayUnit): Sketch3DPointDraft {
+  return {
+    x: formatSketch3DLength(v[0], unit),
+    y: formatSketch3DLength(v[1], unit),
+    z: formatSketch3DLength(v[2], unit),
+  };
+}
+
+export function computeDefaultSketch3DDraft(
+  evaluation: DocumentEvaluation | null,
+  selectedFeatureId: FeatureId | null,
+  displayUnit: DisplayUnit = 'mm',
+): Sketch3DDraft {
+  const nextIndex = evaluation?.state.nextKindSequence.sketch3d ?? 1;
+  const targetFeatureId = pickDefaultSolidTargetId(evaluation, selectedFeatureId);
+  return {
+    kind: 'sketch3d',
+    name: `3D Sketch ${String(nextIndex)}`,
+    entityKind: 'spline3d',
+    entityId: 'c1',
+    points: [
+      vec3ToPointDraft([0, 0, 0], displayUnit),
+      vec3ToPointDraft([20, 10, 10], displayUnit),
+      vec3ToPointDraft([40, -5, 25], displayUnit),
+      vec3ToPointDraft([60, 0, 35], displayUnit),
+    ],
+    closed: false,
+    construction: false,
+    originX: formatSketch3DLength(0, displayUnit),
+    originY: formatSketch3DLength(0, displayUnit),
+    originZ: formatSketch3DLength(0, displayUnit),
+    axisX: '0',
+    axisY: '0',
+    axisZ: '1',
+    pitch: formatSketch3DLength(5, displayUnit),
+    height: formatSketch3DLength(20, displayUnit),
+    radius: formatSketch3DLength(10, displayUnit),
+    leftHanded: false,
+    targetFeatureId,
+    face: null,
+    pickingFace: false,
+  };
+}
+
 export function computeDefaultSweepDraft(
   evaluation: DocumentEvaluation | null,
   selectedFeatureId: FeatureId | null,
 ): SweepDraft {
   const nextIndex = evaluation?.state.nextKindSequence.sweep ?? 1;
   const sketches = collectActiveSketches(evaluation, null);
+  const sketch3Ds = listActiveSketch3DFeatures(evaluation, null);
   const withProfiles = sketches.filter((s) => s.profiles.length > 0);
   const selectedWithProfile =
     selectedFeatureId !== null
@@ -667,6 +808,13 @@ export function computeDefaultSweepDraft(
   // Prefer an open-path sketch (0 closed profiles) as spine, then any other active sketch.
   const openSpine = otherSketches.find((s) => s.profiles.length === 0);
   const spineSketch = openSpine ?? otherSketches[otherSketches.length - 1];
+  const selectedSketch3D =
+    selectedFeatureId !== null
+      ? sketch3Ds.find((s) => s.id === selectedFeatureId)
+      : undefined;
+  const defaultSketch3D = selectedSketch3D ?? sketch3Ds[sketch3Ds.length - 1];
+  const preferSketch3D =
+    defaultSketch3D !== undefined && (selectedSketch3D !== undefined || spineSketch === undefined);
   const defaultSolid = pickDefaultSolidTargetId(evaluation, selectedFeatureId);
 
   return {
@@ -674,8 +822,9 @@ export function computeDefaultSweepDraft(
     name: `Sweep ${String(nextIndex)}`,
     profileSketchFeatureId,
     profileId: '',
-    spineKind: 'sketchEntities',
+    spineKind: preferSketch3D ? 'sketch3d' : 'sketchEntities',
     spineSketchFeatureId: spineSketch?.id ?? '',
+    spineSketch3DFeatureId: defaultSketch3D?.id ?? '',
     spineSourceFeatureId: defaultSolid,
     spineEdges: [],
     mode: 'fixed',
@@ -932,6 +1081,8 @@ export function createConstructDraftFromFeature(
         spineKind: p.spine.kind,
         spineSketchFeatureId:
           p.spine.kind === 'sketchEntities' ? p.spine.sketchFeatureId : '',
+        spineSketch3DFeatureId:
+          p.spine.kind === 'sketch3d' ? p.spine.sketch3dFeatureId : '',
         spineSourceFeatureId: p.spine.kind === 'solidEdges' ? p.spine.sourceFeatureId : '',
         spineEdges: p.spine.kind === 'solidEdges' ? [...p.spine.edges] : [],
         mode: p.mode ?? 'fixed',
@@ -939,7 +1090,11 @@ export function createConstructDraftFromFeature(
         upY: formatNum(up[1]),
         upZ: formatNum(up[2]),
         auxSpineSketchFeatureId:
-          p.auxSpine?.kind === 'sketchEntities' ? p.auxSpine.sketchFeatureId : '',
+          p.auxSpine?.kind === 'sketchEntities'
+            ? p.auxSpine.sketchFeatureId
+            : p.auxSpine?.kind === 'sketch3d'
+              ? p.auxSpine.sketch3dFeatureId
+              : '',
         guideContact: p.guideContact ?? 'none',
         curvilinearEquivalence: p.curvilinearEquivalence === true,
         twistAngleDeg:
@@ -953,6 +1108,72 @@ export function createConstructDraftFromFeature(
         operation: p.operation ?? 'new',
         targetFeatureIds: p.targetFeatureIds ?? [],
       };
+    }
+
+    case 'sketch3d': {
+      const base = computeDefaultSketch3DDraft(null, null, displayUnit);
+      const primary = feature.params.entities[0];
+      if (primary === undefined) return { ...base, name: feature.name };
+      const extraEntities =
+        feature.params.entities.length > 1 ? feature.params.entities.slice(1) : undefined;
+      const common = {
+        ...base,
+        name: feature.name,
+        entityKind: primary.kind,
+        entityId: primary.id,
+        construction: primary.construction === true,
+        ...(extraEntities !== undefined ? { extraEntities } : {}),
+      };
+      switch (primary.kind) {
+        case 'line3d':
+          return {
+            ...common,
+            points: [
+              vec3ToPointDraft(primary.start, displayUnit),
+              vec3ToPointDraft(primary.end, displayUnit),
+            ],
+          };
+        case 'arc3d':
+          return {
+            ...common,
+            points: [
+              vec3ToPointDraft(primary.start, displayUnit),
+              vec3ToPointDraft(primary.mid, displayUnit),
+              vec3ToPointDraft(primary.end, displayUnit),
+            ],
+          };
+        case 'polyline3d':
+        case 'spline3d':
+          return {
+            ...common,
+            points: primary.points.map((pt) => vec3ToPointDraft(pt, displayUnit)),
+            closed: primary.closed === true,
+          };
+        case 'helix3d':
+          return {
+            ...common,
+            originX: formatSketch3DLength(primary.origin[0], displayUnit),
+            originY: formatSketch3DLength(primary.origin[1], displayUnit),
+            originZ: formatSketch3DLength(primary.origin[2], displayUnit),
+            axisX: formatNum(primary.axis[0]),
+            axisY: formatNum(primary.axis[1]),
+            axisZ: formatNum(primary.axis[2]),
+            pitch: formatSketch3DLength(primary.pitchMm, displayUnit),
+            height: formatSketch3DLength(primary.heightMm, displayUnit),
+            radius: formatSketch3DLength(primary.radiusMm, displayUnit),
+            leftHanded: primary.leftHanded === true,
+          };
+        case 'curveOnSurface3d':
+          return {
+            ...common,
+            targetFeatureId: primary.targetFeatureId,
+            face: primary.face,
+            points: primary.points.map((pt) => vec3ToPointDraft(pt, displayUnit)),
+            closed: primary.closed === true,
+          };
+        default:
+          return common;
+      }
     }
 
     default:
@@ -972,6 +1193,7 @@ export function validateConstructDraft(
   const activeDatumPlanes = listActiveDatumPlanes(evaluation, editingFeatureId);
   const activeDatumAxes = listActiveDatumAxes(evaluation, editingFeatureId);
   const activeSketches = collectActiveSketches(evaluation, editingFeatureId);
+  const activeSketch3Ds = listActiveSketch3DFeatures(evaluation, editingFeatureId);
   const hasUpstreamSolid = (id: FeatureId): boolean =>
     id.length > 0 && upstreamSolids.some((s) => s.id === id);
 
@@ -1396,6 +1618,18 @@ export function validateConstructDraft(
           };
         }
         spine = { kind: 'sketchEntities', sketchFeatureId: spineSketch.id };
+      } else if (draft.spineKind === 'sketch3d') {
+        const sk3 = activeSketch3Ds.find((s) => s.id === (draft.spineSketch3DFeatureId ?? ''));
+        if (sk3 === undefined) {
+          return { ok: false, error: 'Select an active 3D Sketch spine' };
+        }
+        if (sk3.wireframe === null || sk3.wireframe.edgeCount === 0) {
+          return { ok: false, error: `3D Sketch "${sk3.name}" has no primary 3D curve edges` };
+        }
+        if (!sk3.wireframe.isSingleContiguousWire) {
+          return { ok: false, error: `3D Sketch "${sk3.name}" must be a single contiguous wire for Sweep` };
+        }
+        spine = { kind: 'sketch3d', sketch3dFeatureId: sk3.id };
       } else {
         if (!hasUpstreamSolid(draft.spineSourceFeatureId)) {
           return { ok: false, error: 'Select an active target solid for spine edge picking' };
@@ -1420,14 +1654,24 @@ export function validateConstructDraft(
       let auxSpine: SweepSpineRef | undefined;
       const auxId = (draft.auxSpineSketchFeatureId ?? '').trim();
       if (draft.mode === 'auxiliary' && auxId.length === 0) {
-        return { ok: false, error: 'Auxiliary Guide mode requires selecting an auxiliary guide sketch' };
+        return { ok: false, error: 'Auxiliary Guide mode requires selecting an auxiliary guide sketch or 3D sketch' };
       }
       if (auxId.length > 0) {
         const auxSketch = activeSketches.find((s) => s.id === auxId);
-        if (auxSketch === undefined) {
+        const auxSketch3D = auxSketch === undefined ? activeSketch3Ds.find((s) => s.id === auxId) : undefined;
+        if (auxSketch !== undefined) {
+          auxSpine = { kind: 'sketchEntities', sketchFeatureId: auxSketch.id };
+        } else if (auxSketch3D !== undefined) {
+          if (auxSketch3D.wireframe === null || !auxSketch3D.wireframe.isSingleContiguousWire) {
+            return {
+              ok: false,
+              error: `Auxiliary 3D Sketch "${auxSketch3D.name}" must be a single contiguous wire`,
+            };
+          }
+          auxSpine = { kind: 'sketch3d', sketch3dFeatureId: auxSketch3D.id };
+        } else {
           return { ok: false, error: 'Selected auxiliary guide sketch is inactive or unavailable' };
         }
-        auxSpine = { kind: 'sketchEntities', sketchFeatureId: auxSketch.id };
       }
 
       let twistAngleRad: number | undefined;
@@ -1482,6 +1726,138 @@ export function validateConstructDraft(
         ok: true,
         input: { kind: 'sweep', ...optionalName, params },
         patch: { kind: 'sweep', ...optionalName, params },
+        preview: null,
+      };
+    }
+
+    case 'sketch3d': {
+      const id = draft.entityId.trim() || 'c1';
+      const constructionFlag = draft.construction ? { construction: true as const } : {};
+      const parsePointsChain = (minCount: number, closed: boolean): readonly Vec3[] | string => {
+        if (draft.points.length < minCount) {
+          return `3D Sketch requires at least ${String(minCount)} points`;
+        }
+        const pts: Vec3[] = [];
+        for (let i = 0; i < draft.points.length; i += 1) {
+          const p = draft.points[i]!;
+          const parsed = parsePointMm(`Point ${String(i + 1)}`, p.x, p.y, p.z, displayUnit);
+          if (typeof parsed === 'string') return parsed;
+          pts.push(parsed);
+        }
+        for (let i = 0; i < pts.length - 1; i += 1) {
+          const a = pts[i]!;
+          const b = pts[i + 1]!;
+          if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) <= 1e-6) {
+            return `Point ${String(i + 1)} and Point ${String(i + 2)} must be > 1e-6 mm apart`;
+          }
+        }
+        if (closed) {
+          const first = pts[0]!;
+          const last = pts[pts.length - 1]!;
+          if (Math.hypot(last[0] - first[0], last[1] - first[1], last[2] - first[2]) <= 1e-6) {
+            return 'Closing segment between last and first point must be > 1e-6 mm';
+          }
+        }
+        return pts;
+      };
+
+      let primary: Sketch3DEntity;
+      switch (draft.entityKind) {
+        case 'line3d': {
+          const pts = parsePointsChain(2, false);
+          if (typeof pts === 'string') return { ok: false, error: pts };
+          primary = { id, kind: 'line3d', start: pts[0]!, end: pts[1]!, ...constructionFlag };
+          break;
+        }
+        case 'arc3d': {
+          const pts = parsePointsChain(3, false);
+          if (typeof pts === 'string') return { ok: false, error: pts };
+          const [p1, p2, p3] = [pts[0]!, pts[1]!, pts[2]!];
+          const d13 = Math.hypot(p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]);
+          if (d13 <= 1e-6) {
+            return { ok: false, error: '3D Arc start and end points must be > 1e-6 mm apart' };
+          }
+          const ax = p2[0] - p1[0];
+          const ay = p2[1] - p1[1];
+          const az = p2[2] - p1[2];
+          const bx = p3[0] - p1[0];
+          const by = p3[1] - p1[1];
+          const bz = p3[2] - p1[2];
+          const crossNorm = Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+          if (crossNorm <= 1e-9) {
+            return { ok: false, error: '3D Arc points are collinear — adjust the mid point off the line' };
+          }
+          primary = { id, kind: 'arc3d', start: p1, mid: p2, end: p3, ...constructionFlag };
+          break;
+        }
+        case 'polyline3d':
+        case 'spline3d': {
+          const minCount = draft.closed ? 3 : 2;
+          const pts = parsePointsChain(minCount, draft.closed);
+          if (typeof pts === 'string') return { ok: false, error: pts };
+          primary = {
+            id,
+            kind: draft.entityKind,
+            points: pts,
+            ...(draft.closed ? { closed: true as const } : {}),
+            ...constructionFlag,
+          };
+          break;
+        }
+        case 'helix3d': {
+          const origin = parsePointMm('Origin', draft.originX, draft.originY, draft.originZ, displayUnit);
+          if (typeof origin === 'string') return { ok: false, error: origin };
+          const axis = parseDirectionVec3('Axis', draft.axisX, draft.axisY, draft.axisZ);
+          if (typeof axis === 'string') return { ok: false, error: axis };
+          const rawPitch = parsePositive('Pitch', draft.pitch);
+          if (typeof rawPitch === 'string') return { ok: false, error: rawPitch };
+          const rawHeight = parsePositive('Height', draft.height);
+          if (typeof rawHeight === 'string') return { ok: false, error: rawHeight };
+          const rawRadius = parsePositive('Radius', draft.radius);
+          if (typeof rawRadius === 'string') return { ok: false, error: rawRadius };
+          primary = {
+            id,
+            kind: 'helix3d',
+            origin,
+            axis,
+            pitchMm: toCanonicalMm(rawPitch, displayUnit),
+            heightMm: toCanonicalMm(rawHeight, displayUnit),
+            radiusMm: toCanonicalMm(rawRadius, displayUnit),
+            ...(draft.leftHanded ? { leftHanded: true as const } : {}),
+            ...constructionFlag,
+          };
+          break;
+        }
+        case 'curveOnSurface3d': {
+          if (!hasUpstreamSolid(draft.targetFeatureId)) {
+            return { ok: false, error: 'Select an active target solid for Curve on Face' };
+          }
+          if (draft.face === null) {
+            return { ok: false, error: 'Pick a target face in the 3D viewport for Curve on Face' };
+          }
+          const minCount = draft.closed ? 3 : 2;
+          const pts = parsePointsChain(minCount, draft.closed);
+          if (typeof pts === 'string') return { ok: false, error: pts };
+          primary = {
+            id,
+            kind: 'curveOnSurface3d',
+            targetFeatureId: draft.targetFeatureId,
+            face: draft.face,
+            points: pts,
+            ...(draft.closed ? { closed: true as const } : {}),
+            ...constructionFlag,
+          };
+          break;
+        }
+      }
+
+      const params: Sketch3DFeatureParams = {
+        entities: [primary, ...(draft.extraEntities ?? [])],
+      };
+      return {
+        ok: true,
+        input: { kind: 'sketch3d', ...optionalName, params },
+        patch: { kind: 'sketch3d', ...optionalName, params },
         preview: null,
       };
     }

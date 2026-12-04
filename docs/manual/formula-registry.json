@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.3.0",
+  "platformVersion": "1.4.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -1710,6 +1710,36 @@
       "calibrationTests": [
         "Test 2"
       ]
+    },
+    {
+      "id": "EQ-SKETCH-003",
+      "title": "3D Spatial Sketch Curves — Line, Circumcircle 3-Point Arc, C2 Cubic B-Spline, Helix & Surface-Constrained Curves (G-11 #3)",
+      "chapter": "docs/manual/02-workbench-and-3d-modeling.md",
+      "domain": "sketch",
+      "provenance": "exact-analytical",
+      "formula": "Arc3D: C = P1 + (|b|^2 (n x a) + |a|^2 (b x n)) / (2|n|^2), R = |P1 - C|, L_arc = R * theta (|n| > 1e-9 mm^2); Helix3D: L = (H / P) * sqrt((2*pi*R)^2 + P^2); Polyline3D: sum |P_{i+1} - P_i|",
+      "units": "mm, rad",
+      "toleranceOrBound": "Exact closed-form arc & helix arc length <= 1e-9 mm; distinct consecutive points > 1e-6 mm; non-collinear arc ||(mid-start) x (end-start)|| > 1e-9 mm^2; SweepMode.Auxiliary guide rail V = A * L",
+      "sourceFiles": [
+        "packages/kernel/src/sketch/sketch3d-schema.ts",
+        "packages/kernel/src/document/feature-schema.ts"
+      ],
+      "exportedSymbols": [
+        "computeArc3DCircumcircle",
+        "computePolyline3DLength",
+        "computeHelix3DArcLength",
+        "normalizeSketch3DParams"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/sketch3d.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "F-10",
+        "K-08",
+        "K-11"
+      ],
+      "calibrationTests": []
     }
   ]
 }

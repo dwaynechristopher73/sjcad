@@ -691,10 +691,20 @@ function run(x) {
       'ribbon-display-unit',
       'ribbon-export-schema',
       'ribbon-export-scope',
+      'pmc-opts-sketch3d-kind',
     ]) {
       expect(pack.uiSelectOptions[key]?.length, `Missing uiSelectOptions.${key}`).toBeGreaterThan(0);
     }
-    expect(pack.uiRibbonButtons?.length).toBeGreaterThanOrEqual(45);
+    expect(pack.uiSelectOptions['pmc-opts-19']?.some((o) => o.value === 'sketch3d')).toBe(true);
+    expect(pack.uiSelectOptions['pmc-opts-sketch3d-kind']?.map((o) => o.value)).toEqual([
+      'spline3d',
+      'polyline3d',
+      'arc3d',
+      'line3d',
+      'helix3d',
+      'curveOnSurface3d',
+    ]);
+    expect(pack.uiRibbonButtons?.length).toBeGreaterThanOrEqual(46);
 
     const tinyTbl = pack.tinyCopyTable ?? [];
     expect(tinyTbl.length).toBeGreaterThan(50);

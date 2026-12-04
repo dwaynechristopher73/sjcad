@@ -72,6 +72,7 @@ export type DressingDraft = FilletDraft | ChamferDraft | ShellDraft | BooleanDra
 function isSolidFeature(feature: EvaluatedFeature): boolean {
   return (
     feature.kind !== 'sketch' &&
+    feature.kind !== 'sketch3d' &&
     feature.kind !== 'datumPlane' &&
     feature.kind !== 'datumAxis'
   );

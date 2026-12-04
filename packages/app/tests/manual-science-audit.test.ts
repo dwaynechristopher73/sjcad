@@ -112,7 +112,10 @@ import {
   PRECISION_PROFILES,
   TopologyOperationError,
   VDA_4955_DEFAULT_THRESHOLD_MM,
+  computeArc3DCircumcircle,
   computeBendParameters,
+  computeHelix3DArcLength,
+  computePolyline3DLength,
   computeTwoFlangeFlatLength,
   createDoglegSketchSolver,
   createOcctWasmKernel,
@@ -126,6 +129,7 @@ import {
   getPdqThresholdMm,
   getPdqToleranceLimitMm,
   normalizeMoldCompensationParams,
+  normalizeSketch3DParams,
   parseConfigurationsFromCsv,
   resolveConfigurationParameters,
   toCanonicalMm,
@@ -215,10 +219,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.3.0');
+    expect(registry.platformVersion).toBe('1.4.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(55);
+    expect(registry.formulas.length).toBe(56);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -1389,5 +1393,57 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(computeAssemblyMassProperties(doc, partMassProps)).toEqual(massBefore);
     expect(extractAssemblyBom(doc, partBomMetrics)).toEqual(bomBefore);
     expect(flattenAssemblyInstances(doc)).toEqual(flatBefore);
+  });
+
+  it('EQ-SKETCH-003 (Wave 15 G-11 #3): verifies 3D spatial circumcircle arc, cylindrical helix arc length, 3D polyline length, and degenerate rejections', () => {
+    // 1. 90-degree spatial arc of R = 25 mm tilted 45 degrees about X axis
+    const R = 25;
+    const c45 = Math.SQRT1_2;
+    const s45 = Math.SQRT1_2;
+    const p1: [number, number, number] = [R, 0, 0];
+    const p2: [number, number, number] = [R * c45, R * s45 * c45, R * s45 * s45];
+    const p3: [number, number, number] = [0, R * c45, R * s45];
+    const arc = computeArc3DCircumcircle(p1, p2, p3);
+    expect(Math.abs(arc.radiusMm - R)).toBeLessThanOrEqual(1e-9);
+    expect(Math.hypot(arc.center[0], arc.center[1], arc.center[2])).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(arc.sweepAngleRad - Math.PI / 2)).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(arc.arcLengthMm - (Math.PI / 2) * R)).toBeLessThanOrEqual(1e-9);
+
+    // 2. Exact closed-form 3D cylindrical helix arc length: L = (H/P) * sqrt((2*pi*R)^2 + P^2)
+    const helixLen = computeHelix3DArcLength(10, 5, 20);
+    const expectedHelixLen = 4 * Math.hypot(20 * Math.PI, 5);
+    expect(Math.abs(helixLen - expectedHelixLen)).toBeLessThanOrEqual(1e-9);
+
+    // 3. Exact 3D polyline length (open & closed 3-4-5 spatial triangle)
+    expect(
+      Math.abs(
+        computePolyline3DLength([
+          [0, 0, 0],
+          [3, 0, 0],
+          [3, 4, 0],
+        ]) - 7,
+      ),
+    ).toBeLessThanOrEqual(1e-12);
+    expect(
+      Math.abs(
+        computePolyline3DLength(
+          [
+            [0, 0, 0],
+            [3, 0, 0],
+            [3, 4, 0],
+          ],
+          true,
+        ) - 12,
+      ),
+    ).toBeLessThanOrEqual(1e-12);
+
+    // 4. Negative controls: collinear arc3d and non-positive helix pitch rejected cleanly
+    expect(() => computeArc3DCircumcircle([0, 0, 0], [5, 5, 5], [10, 10, 10])).toThrow(/collinear/i);
+    expect(() => computeHelix3DArcLength(10, 0, 20)).toThrow(RangeError);
+    expect(() =>
+      normalizeSketch3DParams({
+        entities: [{ id: 'a1', kind: 'arc3d', start: [0, 0, 0], mid: [1, 0, 0], end: [2, 0, 0] }],
+      }),
+    ).toThrow(/collinear/i);
   });
 });

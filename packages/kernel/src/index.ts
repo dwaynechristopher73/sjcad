@@ -84,6 +84,8 @@ export {
   type SurfaceFrame3D,
   type SurfaceKind,
   type SurfaceUVBounds,
+  type SampledWireframePolylines,
+  type WireframeSampleOptions,
 } from './port/brep-kernel.js';
 
 export {
@@ -184,6 +186,7 @@ export {
   type DraftFeatureParams,
   type DraftNeutralPlaneRef,
   type EvaluatedFeature,
+  type EvaluatedSketch3DFeature,
   type EvaluatedSplitBodyFragment,
   type ExtrudeExtent,
   type ExtrudeFeatureParams,
@@ -215,6 +218,7 @@ export {
   type RibFeatureParams,
   type ScaleBodyFeatureParams,
   type ShellFeatureParams,
+  type Sketch3DFeatureNode,
   type SketchFeatureParams,
   type SplitBodyDocToolSpec,
   type SplitBodyFeatureParams,
@@ -466,3 +470,5 @@ export {
   type StepValidationProperties,
   type ValidateCorpusCacheOptions,
 } from './bench/corpus-manifest.js';
+
+export * from './sketch/sketch3d-schema.js';

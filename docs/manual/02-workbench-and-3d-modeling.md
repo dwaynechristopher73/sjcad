@@ -16,8 +16,8 @@ This chapter documents every workbench tab and interaction control in `@sjcad/ap
 
 | Tab | Tool Groups & Capabilities |
 | :--- | :--- |
-| **`SOLID`** | **Sketch Features:** Extrude, Revolve · **Create Primitive:** Box, Cylinder, Sphere · **Modify:** Fillet, Chamfer, Shell, Boolean (Union/Subtract/Intersect) · **Construct:** Datum Plane, Datum Axis · **Pattern & Mirror:** Mirror, Linear Pattern, Circular Pattern · **Sweep & Loft:** Loft, Sweep (with guide curves) · **Solid Tools:** Hole/Thread, Draft, Rib, Split, Scale, Move/Copy, **Mold Comp** (`mold_compensation`, `OR-16`) · **History:** Undo, Redo |
-| **`SKETCH`** | **Sketch Session:** New Sketch, Finish, Cancel, Normal To (`N`) · **Draw:** Select (`S`), Line (`L`), Rect (`R`), Circle (`C`), Arc (`A`), Point (`P`), Dimension (`D`), Construction (`X`) · **Constraints (10 core glyphs):** Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal, Concentric, Midpoint, Fix · **More ▾ Popover:** Ellipse, Slots, Polygon, Project, Text, Offset/Trim/Extend/Fillet/Mirror/Pattern, Symmetric, Collinear · **Spline & G2:** CV Spline, Fit Spline, G2 Continuity |
+| **`SOLID`** | **Sketch Features:** Extrude, Revolve · **Create Primitive:** Box, Cylinder, Sphere · **Modify:** Fillet, Chamfer, Shell, Boolean (Union/Subtract/Intersect) · **Construct:** Datum Plane, Datum Axis · **Pattern & Mirror:** Mirror, Linear Pattern, Circular Pattern · **Sweep & Loft:** Loft, Sweep (2D/3D Sketch spines & `SweepMode.Auxiliary` 3D guide rails) · **Solid Tools:** Hole/Thread, Draft, Rib, Split, Scale, Move/Copy, **Mold Comp** (`mold_compensation`, `OR-16`) · **History:** Undo, Redo |
+| **`SKETCH`** | **Sketch Session:** New Sketch, Finish, Cancel, Normal To (`N`) · **Draw:** Select (`S`), Line (`L`), Rect (`R`), Circle (`C`), Arc (`A`), Point (`P`), Dimension (`D`), Construction (`X`) · **Constraints (10 core glyphs):** Coincident, Horizontal, Vertical, Parallel, Perpendicular, Tangent, Equal, Concentric, Midpoint, Fix · **More ▾ Popover:** Ellipse, Slots, Polygon, Project, Text, Offset/Trim/Extend/Fillet/Mirror/Pattern, Symmetric, Collinear · **Spline & G2:** CV Spline, Fit Spline, G2 Continuity · **3D Sketch (`G-11` #3):** 3D Sketch spatial curve feature (`spline3d`, `polyline3d`, `arc3d`, `line3d`, `helix3d`, `curveOnSurface3d`) |
 | **`LEATHER`** | **Leather Studio** (parametric belts, wallets, watch straps, gussets, laminates, stitch lines, seam allowances, hide nesting) and **Unroll / Squish** 3D-to-2D surface flattening with strain heatmap |
 | **`ASSEMBLY`** | Multi-body instance DAG tree, Bill of Materials (BOM), parallel-axis mass/CoM/inertia rollup, and XCAF STEP AP242 assembly export/import |
 | **`MACHINERY`** | 19 3D `SE(3)` mates & joints, exact B-Rep interference/clash detection, parametric sheet-metal bends & flat patterns (with Test 5 K-factor override), and exact orthographic HLR 2D drawings |
@@ -101,6 +101,19 @@ All **21 user constraint kinds** and their exact canonical residuals:
   - **Under-constrained:** Right-nullspace per-point norm $\sqrt{\|N_x\|^2 + \|N_y\|^2} > 10^{-6}$.
   - **Redundant (`maxRes <= solverTol && rank < m`):** Column-pivoted Householder QR on $J^T$ with internal equations pinned first; trailing columns `rank .. m-1` identify exact `redundantConstraintIds`.
   - **Conflicting (`maxRes > solverTol`):** Projects residual $r$ onto left nullspace $U_0 = U_{:,\text{rank}..m-1}$ to isolate exact conflicting user constraints (`S-04`).
+
+### C. 3D Sketch & Spatial Guide Curves (`G-11` #3, `EQ-SKETCH-003`)
+- **Provenance:** `exact-analytical` (`ADR 027` §2, `G-11` #3)
+- **Source:** `packages/kernel/src/sketch/sketch3d-schema.ts`, `packages/kernel/src/document/feature-schema.ts` (`computeArc3DCircumcircle`, `computePolyline3DLength`, `computeHelix3DArcLength`, `normalizeSketch3DParams`)
+- **Canonical 3D Entity Primitives (Right-Handed Z-Up `mm`):** `line3d`, `polyline3d`, `arc3d`, `spline3d` ($C^2$ not-a-knot cubic B-spline interpolation via `occt.interpolatePoints`), `helix3d` (RH/LH cylindrical helix via `createHelixWireShape`), and `curveOnSurface3d` (face-constrained curve via `createEdgeOnSurfaceShape`), compiled directly to exact OCCT `TopoDS_Edge` / `TopoDS_Wire` / `TopoDS_Compound` with `+0 B` WASM.
+- **Exact 3-Point Spatial Circular Arc (`arc3d`):** Given non-collinear $P_1, P_2, P_3 \in \mathbb{R}^3$ with $a = P_2 - P_1$, $b = P_3 - P_1$, $n = a \times b$, and $\|n\|_2 > 10^{-9}\text{ mm}^2$:
+  $$C = P_1 + \frac{\|b\|_2^2\,(n \times a) + \|a\|_2^2\,(b \times n)}{2\,\|n\|_2^2}, \qquad R = \|P_1 - C\|_2, \qquad L_{\text{arc}} = R\,\theta$$
+  where $\theta \in (0, 2\pi)$ is the swept angle from $P_1$ through $P_2$ to $P_3$ in the orthonormal plane basis $(\hat{e}_1, \hat{e}_2, \hat{e}_3)$ with $\hat{e}_3 = n/\|n\|_2$ (exact to `<= 1e-9 mm` against OCCT `BRepGProp::LinearProperties`).
+- **Exact 3D Cylindrical Helix (`helix3d`):** For radius $R > 0$, pitch $P > 0$, height $H > 0$, turns $N = H / P$, handedness $s \in \{+1\text{ (RH)}, -1\text{ (LH)}\}$:
+  $$L_{\text{helix}} = N\sqrt{(2\pi R)^2 + P^2} = \frac{H}{P}\sqrt{(2\pi R)^2 + P^2}$$
+  A circular cross-section of radius $r < R$ swept normal to the helix without self-intersection satisfies exact Pappus-Guldinus volume $V = \pi r^2 L_{\text{helix}}$.
+- **Spatial Polyline (`polyline3d`):** $L_{\text{poly}} = \sum_{i=0}^{k-1}\|P_{i+1} - P_i\|_2$ (plus $\|P_0 - P_k\|_2$ when closed); consecutive vertices must satisfy $\|P_{i+1} - P_i\|_2 > 10^{-6}\text{ mm}$.
+- **Sweep Spines, `SweepMode.Auxiliary` Guide Rails & Planar-Only Guard:** Any contiguous `sketch3d` feature feeds `SweepFeatureParams.spine` (`kind: 'sketch3d'`) and/or `SweepFeatureParams.auxSpine` (`SweepMode.Auxiliary` 3D guide rail, aligning the section frame's local X-axis toward the auxiliary curve and preserving $V = A_{\text{profile}} \cdot L_{\text{spine}}$ on parallel constant-section sweeps). Non-planar `sketch3d` features are excluded from STEP solid exports and cleanly rejected by planar-only operations (`extrude`, `revolve`).
 
 ---
 

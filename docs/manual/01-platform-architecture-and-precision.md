@@ -21,7 +21,7 @@ SJ Cad strictly separates pure engineering math from browser UI and WebGL render
 Automated boundary enforcement runs on every `npm run verify` via `packages/kernel/tests/boundaries.test.ts` (verifying zero DOM/Three.js/storage imports in headless packages and single-file `occt-wasm` confinement).
 
 ### Off-Thread Web Worker Protocol & WASM Handle Arena
-- **Protocol (`packages/app/src/worker/protocol.ts`):** All geometry, solving, unrolling, assembly, horology, interchange, offline verification, material compensation, and CAM computations run inside `packages/app/src/worker/cad.worker.ts` across **52 strictly typed RPC commands** grouped into 12 domains:
+- **Protocol (`packages/app/src/worker/protocol.ts`):** All geometry, solving, unrolling, assembly, horology, interchange, offline verification, material compensation, and CAM computations run inside `packages/app/src/worker/cad.worker.ts` across **52 strictly typed RPC commands** (unchanged in `v1.4.0`; all **25** parametric `FeatureKind`s — 3 primitives + 22 feature kinds including `sketch3d` — flow through existing `EXECUTE` commands) grouped into 12 domains:
   1. *Lifecycle & Document Session (7):* `INIT`, `EXECUTE`, `UNDO`, `REDO`, `SERIALIZE_DOCUMENT`, `LOAD_DOCUMENT`, `DISPOSE`
   2. *B-Rep Inspection & Timeline (5):* `INSPECT_PLANAR_FACES`, `INSPECT_EDGES`, `INSPECT_FACES`, `GET_VALID_REORDER_RANGE`, `EXPORT_STEP`
   3. *2D Sketch Solver (1):* `SOLVE_SKETCH_PREVIEW`
@@ -34,7 +34,7 @@ Automated boundary enforcement runs on every `npm run verify` via `packages/kern
   10. *Multi-Axis CAM (4):* `GENERATE_CAM_TOOLPATH`, `RUN_CAM_SIMULATION`, `POST_PROCESS_CAM_PROGRAM`, `CLEAR_CAM_OVERLAY`
   11. *Parametric Configurations & Batch Export (3):* `IMPORT_CONFIGURATION_CSV`, `EXPORT_CONFIGURATION_CSV`, `BATCH_EXPORT_CONFIGURATIONS`
   12. *Offline Virtual Machine Verifier & Bidirectional Material Compensation (3):* `VERIFY_MACHINE_ARTIFACT`, `GENERATE_CALIBRATION_COUPON`, `EVALUATE_MATERIAL_COMPENSATION`
-- **Zero-Copy Transfer & Leak-Free Arena (`P-13 = 0`):** Tessellation arrays (`Float32Array` positions/normals, `Uint32Array` indices) are copied out of WASM linear memory into standalone `ArrayBuffer`s before Worker transfer so WASM memory is never detached. Temporary OCCT handles execute inside `checkpoint()` / `releaseSince(mark)` / `withTempShapes()` wrappers enforcing `getActiveShapeCount() === 0` and `getWasmShapeCount() === 0` after teardown.
+- **Zero-Copy Transfer & Leak-Free Arena (`P-13 = 0`):** Tessellation arrays (`Float32Array` positions/normals, `Uint32Array` indices) and `sketch3d` wireframe segment buffers (`primarySegmentsMm`, `constructionSegmentsMm`) are copied out of WASM linear memory into standalone `ArrayBuffer`s before zero-copy Worker `Transferable` transfer so WASM memory is never detached. Temporary OCCT handles execute inside `checkpoint()` / `releaseSince(mark)` / `withTempShapes()` wrappers enforcing `getActiveShapeCount() === 0` and `getWasmShapeCount() === 0` after teardown.
 
 ### 5 SW-Precached External Knowledge Packs (`/knowledge/*-v1.json`, `+0 B` `P-18` JS)
 To keep heavy domain tables, shop catalogs, and help copy strictly outside `dist/assets/*.js` (`+0 B` `P-18` JS) while running 100% offline under `COOP`/`COEP`, `packages/app/public/knowledge/` ships **5 deterministic JSON knowledge packs** automatically precached by `packages/app/pwa-sw-plugin.ts`:
