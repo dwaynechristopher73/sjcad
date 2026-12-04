@@ -47,6 +47,12 @@ import {
   evaluateParameterTable,
   type EvaluatedParameter,
 } from '../src/parameters/index.js';
+import {
+  getDirectFeatureDependencies,
+  getValidFeatureReorderRange,
+  TimelineReorderError,
+} from '../src/document/timeline-reorder.js';
+import { computeSvd } from '../src/sketch/solver/linear-algebra.js';
 
 const FACE_SEL: TopoFaceSelector = {
   topoTag: 'face-1',
@@ -1556,5 +1562,341 @@ describe('Wave 11 Q-01 Mutation Hardening — feature-schema.ts core normalizers
       min: [-3, 2, -5],
       max: [14, 20, 12],
     });
+  });
+
+  it('hardens document-persistence validation branches for extrude extents, splitBody, scaleBody, mold_compensation, and moveCopyBody (Wave 15 Q-01)', () => {
+    const parseDoc = (features: readonly Record<string, unknown>[]) =>
+      deserializeDocument(
+        JSON.stringify(
+          makeEnvelope({
+            schemaVersion: CURRENT_DOCUMENT_SCHEMA_VERSION,
+            name: 'PersistHardeningW15',
+            precisionProfile: 'machining',
+            features,
+            rollbackFeatureId: null,
+            nextFeatureSequence: features.length + 1,
+            nextKindSequence: {
+              box: 1,
+              cylinder: 1,
+              sphere: 1,
+              sketch: 1,
+              extrude: 1,
+              revolve: 1,
+              fillet: 1,
+              chamfer: 1,
+              shell: 1,
+              boolean: 1,
+              datumPlane: 1,
+              datumAxis: 1,
+              mirror: 1,
+              linearPattern: 1,
+              circularPattern: 1,
+              loft: 1,
+              sweep: 1,
+              hole: 1,
+              draft: 1,
+              rib: 1,
+              splitBody: 1,
+              scaleBody: 1,
+              moveCopyBody: 1,
+              mold_compensation: 1,
+            },
+          }),
+        ),
+      );
+
+    const makeNode = (id: string, kind: string, params: Record<string, unknown>) => ({
+      id,
+      name: id,
+      kind,
+      visible: true,
+      suppressed: false,
+      params,
+    });
+
+    const expectReject = (feature: Record<string, unknown>, pattern: RegExp) => {
+      expect(() => parseDoc([feature])).toThrow(pattern);
+    };
+
+    // Valid round-trips for extrude extents (upToFace, upToNext, offsetFromFace, thinFeature, taperAngleRad)
+    const validExtrudes = [
+      makeNode('e-utf', 'extrude', {
+        sketchFeatureId: 'sk-1',
+        operation: 'new',
+        extent: { kind: 'upToFace', targetFeatureId: 'b-1', face: FACE_SEL, direction: 'normal' },
+        taperAngleRad: 0.05,
+        thinFeature: { wallThicknessMm: 2, side: 'outward', joinType: 'arc' },
+        profileIds: ['p1'],
+        targetFeatureIds: ['b-1'],
+      }),
+      makeNode('e-utn', 'extrude', {
+        sketchFeatureId: 'sk-1',
+        operation: 'cut',
+        extent: { kind: 'upToNext', direction: 'reverse', targetFeatureId: 'b-1' },
+        targetFeatureIds: ['b-1'],
+      }),
+      makeNode('e-off', 'extrude', {
+        sketchFeatureId: 'sk-1',
+        operation: 'join',
+        extent: { kind: 'offsetFromFace', targetFeatureId: 'b-1', face: FACE_SEL, offsetMm: 3, direction: 'normal' },
+        thinFeature: { wallThicknessMm: 1.5, side: 'midplane', joinType: 'intersection' },
+        targetFeatureIds: ['b-1'],
+      }),
+    ];
+    expect(parseDoc(validExtrudes).features).toHaveLength(3);
+
+    // Invalid extrude branches
+    expectReject(
+      makeNode('e1', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'upToFace', targetFeatureId: 123, face: FACE_SEL } }),
+      /upToFace extent requires targetFeatureId and face/,
+    );
+    expectReject(
+      makeNode('e2', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'upToFace', targetFeatureId: 'b', face: null } }),
+      /upToFace extent requires targetFeatureId and face/,
+    );
+    expectReject(
+      makeNode('e3', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'upToFace', targetFeatureId: 'b', face: FACE_SEL, direction: 'both' } }),
+      /upToFace extent has invalid direction/,
+    );
+    expectReject(
+      makeNode('e4', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'upToFace', targetFeatureId: 'b', face: FACE_SEL, direction: 42 } }),
+      /upToFace extent has invalid direction/,
+    );
+    expectReject(
+      makeNode('e5', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'upToNext', direction: 'bad' } }),
+      /upToNext extent has invalid direction/,
+    );
+    expectReject(
+      makeNode('e6', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'upToNext', direction: 9 } }),
+      /upToNext extent has invalid direction/,
+    );
+    expectReject(
+      makeNode('e7', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'upToNext', direction: 'normal', targetFeatureId: 99 } }),
+      /upToNext targetFeatureId must be a string/,
+    );
+    expectReject(
+      makeNode('e8', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'offsetFromFace', targetFeatureId: 1, face: FACE_SEL, offsetMm: 2 } }),
+      /offsetFromFace extent requires/,
+    );
+    expectReject(
+      makeNode('e9', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'offsetFromFace', targetFeatureId: 'b', face: 'bad', offsetMm: 2 } }),
+      /offsetFromFace extent requires/,
+    );
+    expectReject(
+      makeNode('e10', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'offsetFromFace', targetFeatureId: 'b', face: FACE_SEL, offsetMm: '2' } }),
+      /offsetFromFace extent requires/,
+    );
+    expectReject(
+      makeNode('e11', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'offsetFromFace', targetFeatureId: 'b', face: FACE_SEL, offsetMm: 2, direction: 'bad' } }),
+      /offsetFromFace extent has invalid direction/,
+    );
+    expectReject(
+      makeNode('e12', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'offsetFromFace', targetFeatureId: 'b', face: FACE_SEL, offsetMm: 2, direction: 5 } }),
+      /offsetFromFace extent has invalid direction/,
+    );
+    expectReject(
+      makeNode('e13', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'blind', distance: 5, direction: 'normal' }, taperAngleRad: 'bad' }),
+      /taperAngleRad must be a number/,
+    );
+    expectReject(
+      makeNode('e14', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'blind', distance: 5, direction: 'normal' }, thinFeature: 'bad' }),
+      /invalid thinFeature specification/,
+    );
+    expectReject(
+      makeNode('e15', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'blind', distance: 5, direction: 'normal' }, thinFeature: { wallThicknessMm: '2', side: 'inward' } }),
+      /invalid thinFeature specification/,
+    );
+    expectReject(
+      makeNode('e16', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'blind', distance: 5, direction: 'normal' }, thinFeature: { wallThicknessMm: 2, side: 'bad' } }),
+      /invalid thinFeature specification/,
+    );
+    expectReject(
+      makeNode('e17', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'blind', distance: 5, direction: 'normal' }, thinFeature: { wallThicknessMm: 2, side: 'inward', joinType: 'bad' } }),
+      /thinFeature has invalid joinType/,
+    );
+    expectReject(
+      makeNode('e18', 'extrude', { sketchFeatureId: 'sk', operation: 'new', extent: { kind: 'blind', distance: 5, direction: 'normal' }, thinFeature: { wallThicknessMm: 2, side: 'inward', joinType: 7 } }),
+      /thinFeature has invalid joinType/,
+    );
+
+    // splitBody valid & invalid branches
+    const validSplits = [
+      makeNode('sp1', 'splitBody', { targetFeatureId: 'b-1', tool: { kind: 'planeRef', plane: { kind: 'origin', plane: 'XY' } }, keepSides: 'both', keepTools: false }),
+      makeNode('sp2', 'splitBody', { targetFeatureId: 'b-1', tool: { kind: 'plane', origin: [0, 0, 5], normal: [0, 0, 1] }, keepSides: 'positive', keepTools: true }),
+      makeNode('sp3', 'splitBody', { targetFeatureId: 'b-1', tool: { kind: 'toolFeatures', toolFeatureIds: ['b-2'] }, keepSides: 'negative' }),
+    ];
+    expect(parseDoc(validSplits).features).toHaveLength(3);
+    expectReject(makeNode('sp-e1', 'splitBody', { targetFeatureId: 1, tool: { kind: 'plane', origin: [0, 0, 0], normal: [0, 0, 1] } }), /requires string targetFeatureId/);
+    expectReject(makeNode('sp-e2', 'splitBody', { targetFeatureId: 'b', tool: null }), /requires a tool object/);
+    expectReject(makeNode('sp-e3', 'splitBody', { targetFeatureId: 'b', tool: { kind: 42 } }), /requires a tool object/);
+    expectReject(makeNode('sp-e4', 'splitBody', { targetFeatureId: 'b', tool: { kind: 'plane', origin: [0, 0], normal: [0, 0, 1] } }), /tool\.origin/);
+    expectReject(makeNode('sp-e5', 'splitBody', { targetFeatureId: 'b', tool: { kind: 'plane', origin: [0, 0, 0], normal: 'bad' } }), /tool\.normal/);
+    expectReject(makeNode('sp-e6', 'splitBody', { targetFeatureId: 'b', tool: { kind: 'toolFeatures', toolFeatureIds: 'bad' } }), /toolFeatures requires string\[\]/);
+    expectReject(makeNode('sp-e7', 'splitBody', { targetFeatureId: 'b', tool: { kind: 'toolFeatures', toolFeatureIds: [123] } }), /toolFeatures requires string\[\]/);
+    expectReject(makeNode('sp-e8', 'splitBody', { targetFeatureId: 'b', tool: { kind: 'unknownTool' } }), /invalid tool kind/);
+    expectReject(makeNode('sp-e9', 'splitBody', { targetFeatureId: 'b', tool: { kind: 'plane', origin: [0, 0, 0], normal: [0, 0, 1] }, keepSides: 'bad' }), /invalid keepSides/);
+    expectReject(makeNode('sp-e10', 'splitBody', { targetFeatureId: 'b', tool: { kind: 'plane', origin: [0, 0, 0], normal: [0, 0, 1] }, keepSides: 5 }), /invalid keepSides/);
+    expectReject(makeNode('sp-e11', 'splitBody', { targetFeatureId: 'b', tool: { kind: 'plane', origin: [0, 0, 0], normal: [0, 0, 1] }, keepTools: 'yes' }), /keepTools must be a boolean/);
+
+    // scaleBody valid & invalid branches
+    const validScales = [
+      makeNode('sc1', 'scaleBody', { targetFeatureId: 'b-1', factor: 1.05, anchor: 'centroid' }),
+      makeNode('sc2', 'scaleBody', { targetFeatureId: 'b-1', factor: 0.95, anchor: 'origin' }),
+      makeNode('sc3', 'scaleBody', { targetFeatureId: 'b-1', factor: 1.1, anchor: [1, 2, 3] }),
+    ];
+    expect(parseDoc(validScales).features).toHaveLength(3);
+    expectReject(makeNode('sc-e1', 'scaleBody', { targetFeatureId: 9, factor: 1.1 }), /requires string targetFeatureId/);
+    expectReject(makeNode('sc-e2', 'scaleBody', { targetFeatureId: 'b', factor: '1.1' }), /requires numeric factor/);
+    expectReject(makeNode('sc-e3', 'scaleBody', { targetFeatureId: 'b', factor: 1.1, anchor: 'bad' }), /anchor/);
+    expectReject(makeNode('sc-e4', 'scaleBody', { targetFeatureId: 'b', factor: 1.1, anchor: [1, 2] }), /anchor/);
+
+    // mold_compensation valid & invalid branches
+    const baseMold = {
+      targetFeatureId: 'b-1',
+      materialId: 'c83600-bronze',
+      role: 'mold-cavity',
+      stageIds: ['wax', 'metal'],
+      enabled: true,
+      scaleMode: 'auto-material',
+      resolvedScale: [1.02, 1.02, 1.02],
+      customScale: [1.01, 1.01, 1.01],
+      anchor: 'centroid',
+      keepNominalBody: false,
+    };
+    expect(
+      parseDoc([
+        makeNode('mc1', 'mold_compensation', baseMold),
+        makeNode('mc2', 'mold_compensation', { ...baseMold, role: 'positive-pattern', scaleMode: 'custom-isotropic', anchor: 'origin' }),
+        makeNode('mc3', 'mold_compensation', { ...baseMold, role: 'direct-part', scaleMode: 'custom-anisotropic', stageIds: undefined, customScale: undefined }),
+      ]).features,
+    ).toHaveLength(3);
+    expectReject(makeNode('mc-e1', 'mold_compensation', { ...baseMold, targetFeatureId: 1 }), /requires string targetFeatureId/);
+    expectReject(makeNode('mc-e2', 'mold_compensation', { ...baseMold, materialId: 1 }), /requires string materialId/);
+    expectReject(makeNode('mc-e3', 'mold_compensation', { ...baseMold, role: 'bad-role' }), /invalid role/);
+    expectReject(makeNode('mc-e4', 'mold_compensation', { ...baseMold, stageIds: 'not-array' }), /stageIds must be a string array/);
+    expectReject(makeNode('mc-e5', 'mold_compensation', { ...baseMold, stageIds: [123] }), /stageIds must be a string array/);
+    expectReject(makeNode('mc-e6', 'mold_compensation', { ...baseMold, enabled: 'true' }), /requires boolean enabled/);
+    expectReject(makeNode('mc-e7', 'mold_compensation', { ...baseMold, scaleMode: 'bad-mode' }), /invalid scaleMode/);
+    expectReject(makeNode('mc-e8', 'mold_compensation', { ...baseMold, resolvedScale: [1, 2] }), /resolvedScale/);
+    expectReject(makeNode('mc-e9', 'mold_compensation', { ...baseMold, customScale: [1, 2] }), /customScale/);
+    expectReject(makeNode('mc-e10', 'mold_compensation', { ...baseMold, anchor: 'bad-anchor' }), /invalid anchor/);
+    expectReject(makeNode('mc-e11', 'mold_compensation', { ...baseMold, keepNominalBody: 1 }), /requires boolean keepNominalBody/);
+
+    // moveCopyBody valid & invalid branches
+    const validMoves = [
+      makeNode('mv1', 'moveCopyBody', { targetFeatureId: 'b-1', copy: false, transform: { kind: 'translation', offsetMm: [1, 2, 3] } }),
+      makeNode('mv2', 'moveCopyBody', { targetFeatureId: 'b-1', copy: true, transform: { kind: 'rotation', axisOrigin: [0, 0, 0], axisDirection: [0, 0, 1], angleRad: 0.5 } }),
+      makeNode('mv3', 'moveCopyBody', { targetFeatureId: 'b-1', copy: false, transform: { kind: 'euler', translationMm: [1, 0, 0], rotationRad: [0, 0, 0.2], pivotMm: [5, 5, 0] } }),
+      makeNode('mv4', 'moveCopyBody', { targetFeatureId: 'b-1', copy: false, transform: { kind: 'matrix3x4', matrix: [1, 0, 0, 10, 0, 1, 0, 0, 0, 0, 1, 0] } }),
+    ];
+    expect(parseDoc(validMoves).features).toHaveLength(4);
+    expectReject(makeNode('mv-e1', 'moveCopyBody', { targetFeatureId: 1, copy: false, transform: { kind: 'translation', offsetMm: [1, 0, 0] } }), /requires string targetFeatureId/);
+    expectReject(makeNode('mv-e2', 'moveCopyBody', { targetFeatureId: 'b', copy: 'no', transform: { kind: 'translation', offsetMm: [1, 0, 0] } }), /requires boolean copy flag/);
+    expectReject(makeNode('mv-e3', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: null }), /requires a transform object/);
+    expectReject(makeNode('mv-e4', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: { kind: 5 } }), /requires a transform object/);
+    expectReject(makeNode('mv-e5', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: { kind: 'translation', offsetMm: [1, 2] } }), /transform\.offsetMm/);
+    expectReject(makeNode('mv-e6', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: { kind: 'rotation', axisOrigin: [0, 0], axisDirection: [0, 0, 1], angleRad: 1 } }), /transform\.axisOrigin/);
+    expectReject(makeNode('mv-e7', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: { kind: 'rotation', axisOrigin: [0, 0, 0], axisDirection: [0, 0], angleRad: 1 } }), /transform\.axisDirection/);
+    expectReject(makeNode('mv-e8', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: { kind: 'rotation', axisOrigin: [0, 0, 0], axisDirection: [0, 0, 1], angleRad: '1' } }), /rotation requires numeric angleRad/);
+    expectReject(makeNode('mv-e9', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: { kind: 'euler', translationMm: [1] } }), /transform\.translationMm/);
+    expectReject(makeNode('mv-e10', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: { kind: 'euler', rotationRad: [1] } }), /transform\.rotationRad/);
+    expectReject(makeNode('mv-e11', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: { kind: 'euler', pivotMm: [1] } }), /transform\.pivotMm/);
+    expectReject(makeNode('mv-e12', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: { kind: 'matrix3x4', matrix: [1, 0, 0] } }), /matrix3x4 requires 12/);
+    expectReject(makeNode('mv-e13', 'moveCopyBody', { targetFeatureId: 'b', copy: false, transform: { kind: 'badTransform' } }), /invalid transform kind/);
+  });
+
+  it('hardens timeline-reorder dependency edges and linear-algebra zero-matrix SVD path (Wave 15 Q-01)', () => {
+    const box: FeatureNode = { id: 'b1', name: 'Box 1', kind: 'box', visible: true, suppressed: false, params: { width: 10, depth: 10, height: 10, origin: [0, 0, 0] } };
+    const sk: FeatureNode = { ...makeSampleSketch(), id: 'sk1' };
+    const extUpToNextWithTarget: FeatureNode = {
+      id: 'e1',
+      name: 'Extrude 1',
+      kind: 'extrude',
+      visible: true,
+      suppressed: false,
+      params: { sketchFeatureId: 'sk1', operation: 'cut', extent: { kind: 'upToNext', direction: 'normal', targetFeatureId: 'b1' }, targetFeatureIds: ['b1', 'b1', 'unknown-id'] },
+    };
+    const extUpToNextNoTarget: FeatureNode = {
+      id: 'e2',
+      name: 'Extrude 2',
+      kind: 'extrude',
+      visible: true,
+      suppressed: false,
+      params: { sketchFeatureId: 'sk1', operation: 'new', extent: { kind: 'upToNext', direction: 'normal' } },
+    };
+    const cpDatum: FeatureNode = {
+      id: 'cp1',
+      name: 'CP 1',
+      kind: 'circularPattern',
+      visible: true,
+      suppressed: false,
+      params: { targetFeatureId: 'b1', mode: 'bodies', axis: { kind: 'datumAxis', datumFeatureId: 'da1' }, count: 3, spacing: { kind: 'equalFullCircle' } },
+    };
+    const draftExplicit: FeatureNode = {
+      id: 'dr1',
+      name: 'Draft 1',
+      kind: 'draft',
+      visible: true,
+      suppressed: false,
+      params: { targetFeatureId: 'b1', faces: [FACE_SEL], angleRad: 0.05, neutralPlane: { kind: 'explicit', origin: [0, 0, 0], normal: [0, 0, 1] } },
+    };
+    const splitPlane: FeatureNode = {
+      id: 'sp1',
+      name: 'Split 1',
+      kind: 'splitBody',
+      visible: true,
+      suppressed: false,
+      params: { targetFeatureId: 'b1', tool: { kind: 'plane', origin: [0, 0, 5], normal: [0, 0, 1] } },
+    };
+    const mold: FeatureNode = {
+      id: 'mc1',
+      name: 'Mold 1',
+      kind: 'mold_compensation',
+      visible: true,
+      suppressed: false,
+      params: {
+        targetFeatureId: 'e1',
+        materialId: 'c83600',
+        role: 'mold-cavity',
+        enabled: true,
+        scaleMode: 'auto-material',
+        resolvedScale: [1.02, 1.02, 1.02],
+        anchor: 'centroid',
+        keepNominalBody: false,
+      },
+    };
+    const boolDiamond: FeatureNode = {
+      id: 'bo1',
+      name: 'Bool 1',
+      kind: 'boolean',
+      visible: true,
+      suppressed: false,
+      params: { operation: 'union', baseFeatureId: 'e1', toolFeatureIds: ['mc1', 'b1'] },
+    };
+
+    expect(getDirectFeatureDependencies(extUpToNextWithTarget)).toEqual(['sk1', 'b1', 'b1', 'b1', 'unknown-id']);
+    expect(getDirectFeatureDependencies(extUpToNextNoTarget)).toEqual(['sk1']);
+    expect(getDirectFeatureDependencies(cpDatum)).toEqual(['b1', 'da1']);
+    expect(getDirectFeatureDependencies(draftExplicit)).toEqual(['b1']);
+    expect(getDirectFeatureDependencies(splitPlane)).toEqual(['b1']);
+    expect(getDirectFeatureDependencies(mold)).toEqual(['e1']);
+
+    // Diamond dependency graph (b1 -> e1 -> mc1 -> bo1 AND b1 -> bo1) exercises visited deduplication
+    const features = [box, sk, extUpToNextWithTarget, mold, boolDiamond];
+    expect(getValidFeatureReorderRange(features, 'b1')).toEqual([0, 1]);
+    expect(getValidFeatureReorderRange(features, 'bo1')).toEqual([4, 4]);
+    expect(() => getValidFeatureReorderRange(features, 'missing-feat')).toThrow(TimelineReorderError);
+
+    // Zero-matrix SVD exercises computeTallJacobiSvd maxAbs === 0 and createIdentityMatrix
+    const zeroSvd = computeSvd(new Float64Array(6), 3, 2, { fullU: true });
+    expect(Array.from(zeroSvd.s)).toEqual([0, 0]);
+    expect(zeroSvd.uCols).toBe(3);
+    expect(Array.from(zeroSvd.u)).toEqual([1, 0, 0, 0, 1, 0, 0, 0, 1]);
+    expect(Array.from(zeroSvd.v)).toEqual([1, 0, 0, 1]);
+
+    const zeroThinSvd = computeSvd(new Float64Array(6), 3, 2, { fullU: false });
+    expect(zeroThinSvd.uCols).toBe(2);
+    expect(Array.from(zeroThinSvd.u)).toEqual([1, 0, 0, 1, 0, 0]);
+    expect(Array.from(zeroThinSvd.v)).toEqual([1, 0, 0, 1]);
   });
 });

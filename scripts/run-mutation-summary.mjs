@@ -18,11 +18,18 @@ export const MUTATION_PACKAGES = Object.freeze([
     dir: 'packages/kernel',
     phase: 'phase-1',
     shards: Object.freeze([
-      'kernel-solver-core',
-      'kernel-constraints-topo',
-      'kernel-document',
-      'kernel-feature-schema',
-      'kernel-persistence-params',
+      'kernel-solver-dogleg',
+      'kernel-solver-la-sparse',
+      'kernel-constraints',
+      'kernel-profile-topo',
+      'kernel-document-a',
+      'kernel-document-b',
+      'kernel-document-c',
+      'kernel-document-d',
+      'kernel-feature-schema-a',
+      'kernel-feature-schema-b',
+      'kernel-persistence',
+      'kernel-params-reorder',
     ]),
   }),
   Object.freeze({
@@ -31,8 +38,10 @@ export const MUTATION_PACKAGES = Object.freeze([
     dir: 'packages/interchange',
     phase: 'phase-2a',
     shards: Object.freeze([
-      'interchange-2d-core',
-      'interchange-2d-cam',
+      'interchange-2d-dxf-svg',
+      'interchange-2d-ir-poly',
+      'interchange-2d-knife-hpgl',
+      'interchange-2d-cam-tiled',
       'interchange-3d',
       'interchange-verify-2d',
       'interchange-verify-3d-comp',
@@ -46,9 +55,12 @@ export const MUTATION_PACKAGES = Object.freeze([
     shards: Object.freeze([
       'leather-patterns-core',
       'leather-patterns-templates',
-      'leather-unroll-nest',
+      'leather-nest-geom-nfp',
+      'leather-nest-engine-a',
+      'leather-nest-engine-b',
       'leather-unroll-analytic',
-      'leather-unroll-squish',
+      'leather-unroll-squish-a',
+      'leather-unroll-squish-b',
       'leather-knowledge-core',
       'leather-stitching-catalog',
       'leather-stitching-engines',
@@ -74,10 +86,12 @@ export const MUTATION_PACKAGES = Object.freeze([
     dir: 'packages/cam',
     phase: 'phase-2a',
     shards: Object.freeze([
-      'cam-posts-ir',
+      'cam-ir-tools-dialects',
+      'cam-backplot',
       'cam-multiaxis-sim',
       'cam-zmap',
-      'cam-milling-25d',
+      'cam-milling-25d-a',
+      'cam-milling-25d-b',
       'cam-verify',
     ]),
   }),
@@ -173,14 +187,44 @@ function resolveEnvironmentMeta() {
 }
 
 /**
+ * Build a canonical mutant location key for cross-shard disjointness validation.
+ * Allows contiguous same-file line-range shards to merge cleanly while rejecting any
+ * overlapping or duplicate mutant spans across shards regardless of per-shard sequential IDs.
+ *
+ * @param {string} fileName
+ * @param {any} mutant
+ * @returns {string}
+ */
+export function buildMutantLocationKey(fileName, mutant) {
+  const loc = mutant?.location;
+  const startLine = loc?.start?.line;
+  const startCol = loc?.start?.column;
+  const endLine = loc?.end?.line;
+  const endCol = loc?.end?.column;
+  if (
+    typeof startLine === 'number' &&
+    typeof startCol === 'number' &&
+    typeof endLine === 'number' &&
+    typeof endCol === 'number'
+  ) {
+    const mutatorName = typeof mutant?.mutatorName === 'string' ? mutant.mutatorName : '';
+    const replacement = typeof mutant?.replacement === 'string' ? mutant.replacement : '';
+    return `${fileName}:${startLine}:${startCol}-${endLine}:${endCol}:${mutatorName}:${replacement}`;
+  }
+  return `${fileName}#${String(mutant?.id ?? '')}`;
+}
+
+/**
  * Compute exact StrykerJS mutant counts from one or more raw Stryker JSON reports for a single package.
  *
  * @param {Array<{ shardId: string; report: any; durationSeconds?: number }>} shardReports
  * @param {{ packageName: string; phase: 'phase-1' | 'phase-2a'; thresholdBreak: number; mutatedGlobs: string[] }} meta
  */
 function aggregatePackageShards(shardReports, meta) {
-  const seenFiles = new Set();
-  const duplicateFiles = [];
+  /** @type {Map<string, string>} */
+  const seenMutants = new Map();
+  /** @type {string[]} */
+  const duplicateMutants = [];
   const counts = {
     Killed: 0,
     Timeout: 0,
@@ -204,13 +248,14 @@ function aggregatePackageShards(shardReports, meta) {
       );
     }
     for (const [fileName, fileData] of Object.entries(files)) {
-      if (seenFiles.has(fileName)) {
-        duplicateFiles.push(fileName);
-        continue;
-      }
-      seenFiles.add(fileName);
       const mutants = Array.isArray(fileData?.mutants) ? fileData.mutants : [];
       for (const mutant of mutants) {
+        const key = buildMutantLocationKey(fileName, mutant);
+        if (seenMutants.has(key)) {
+          duplicateMutants.push(`${key} (${seenMutants.get(key)} & ${entry.shardId})`);
+          continue;
+        }
+        seenMutants.set(key, entry.shardId);
         const status = mutant?.status;
         if (typeof status === 'string' && status in counts) {
           counts[status] += 1;
@@ -238,9 +283,11 @@ function aggregatePackageShards(shardReports, meta) {
     coveredValid === 0 ? 0 : Number(((detected / coveredValid) * 100).toFixed(2));
 
   const failures = [];
-  if (duplicateFiles.length > 0) {
+  if (duplicateMutants.length > 0) {
+    const preview = duplicateMutants.slice(0, 5).join(', ');
+    const suffix = duplicateMutants.length > 5 ? ` (+${duplicateMutants.length - 5} more)` : '';
     failures.push(
-      `${meta.packageName}: duplicate file(s) across shards (${duplicateFiles.join(', ')})`,
+      `${meta.packageName}: ${duplicateMutants.length} duplicate/overlapping mutant(s) across shards (${preview}${suffix})`,
     );
   }
   if (counts.RuntimeError > 0) {

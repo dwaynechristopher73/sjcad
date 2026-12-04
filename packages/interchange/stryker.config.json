@@ -12,8 +12,8 @@
   },
   "checkers": ["typescript"],
   "tsconfigFile": "tsconfig.json",
-  "timeoutMS": 15000,
-  "timeoutFactor": 2.5,
+  "timeoutMS": 5000,
+  "timeoutFactor": 2.0,
   "mutate": [
     "src/2d/clicker-die.ts",
     "src/2d/clipper2-polygon-kernel.ts",
