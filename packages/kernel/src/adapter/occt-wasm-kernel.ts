@@ -148,24 +148,6 @@ const ARC_SPLIT_THRESHOLD_RAD = 1.5 * Math.PI;
 const RAD_TO_DEG = 180 / Math.PI;
 const IDENTITY_AFFINE_3X4: AffineMatrix3x4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
 
-const XCAF_GEOM_TOL_KIND_TO_CODE: Readonly<Record<XcafGeomToleranceKind, number>> = {
-  angularity: 1,
-  circularRunout: 2,
-  circularity: 3,
-  coaxiality: 4,
-  concentricity: 5,
-  cylindricity: 6,
-  flatness: 7,
-  parallelism: 8,
-  perpendicularity: 9,
-  position: 10,
-  profileOfLine: 11,
-  profileOfSurface: 12,
-  straightness: 13,
-  symmetry: 14,
-  totalRunout: 15,
-};
-
 const XCAF_GEOM_TOL_CODE_TO_KIND: readonly (XcafGeomToleranceKind | 'none')[] = [
   'none',
   'angularity',
@@ -184,6 +166,11 @@ const XCAF_GEOM_TOL_CODE_TO_KIND: readonly (XcafGeomToleranceKind | 'none')[] = 
   'symmetry',
   'totalRunout',
 ];
+
+const XCAF_GEOM_TOL_KIND_TO_CODE: Readonly<Record<XcafGeomToleranceKind, number>> =
+  Object.fromEntries(
+    XCAF_GEOM_TOL_CODE_TO_KIND.slice(1).map((k, idx) => [k, idx + 1]),
+  ) as Record<XcafGeomToleranceKind, number>;
 
 function toOcctVec3(v: Vec3): OcctVec3 {
   return { x: v[0], y: v[1], z: v[2] };
@@ -839,6 +826,77 @@ class OcctWasmBRepKernel implements BRepKernel {
         // Best-effort cleanup of intermediate handles during error unwinding.
       }
     }
+  }
+
+  #withCheckpoint<T>(fn: () => T): T {
+    const mark = this.#occt.checkpoint();
+    try {
+      return fn();
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
+  #withFaceQuery<T>(
+    shapeId: ShapeId,
+    faceIndex: number,
+    opName: string,
+    fn: (face: ShapeHandle) => T,
+  ): T {
+    const handle = this.#resolveHandle(shapeId);
+    return this.#withCheckpoint(() => fn(this.#resolveFaceSubHandle(handle, faceIndex, opName)));
+  }
+
+  #withFaceUvQuery<T>(
+    shapeId: ShapeId,
+    u: number,
+    v: number,
+    faceIndex: number,
+    opName: string,
+    fn: (face: ShapeHandle) => T,
+  ): T {
+    const handle = this.#resolveHandle(shapeId);
+    if (!Number.isFinite(u) || !Number.isFinite(v)) {
+      throw new RangeError(`${opName} (u, v) must be finite, received (${String(u)}, ${String(v)})`);
+    }
+    return this.#withCheckpoint(() => fn(this.#resolveFaceSubHandle(handle, faceIndex, opName)));
+  }
+
+  #remapEvolutionToRoot(
+    evo: {
+      readonly resultFaceCount: number;
+      readonly resultEdgeCount: number;
+      readonly modifiedIndexed: readonly number[];
+      readonly generatedIndexed: readonly number[];
+      readonly deletedIndexed: readonly number[];
+      readonly edgeModifiedIndexed: readonly number[];
+      readonly edgeGeneratedIndexed: readonly number[];
+      readonly edgeDeletedIndexed: readonly number[];
+      readonly firstShapeIndexed: readonly number[];
+      readonly lastShapeIndexed: readonly number[];
+      readonly spineGeneratedIndexed: readonly number[];
+      readonly unmodifiedFaces?: readonly (readonly [number, number, number])[] | undefined;
+    },
+    solidFaceToRoot: readonly number[],
+    solidEdgeToRoot: readonly number[],
+  ): BRepEvolution {
+    const unmodifiedRoot = (evo.unmodifiedFaces ?? []).map(
+      ([inIdx, fp, rp]) => [inIdx, solidFaceToRoot[fp] ?? fp, rp] as const,
+    );
+    return {
+      resultFaceCount: evo.resultFaceCount,
+      resultEdgeCount: evo.resultEdgeCount,
+      modifiedIndexed: remapIndexedArray(evo.modifiedIndexed, [solidFaceToRoot], undefined, undefined),
+      generatedIndexed: remapIndexedArray(evo.generatedIndexed, [solidFaceToRoot], undefined, undefined),
+      deletedIndexed: remapDeletedPairs(evo.deletedIndexed, [solidFaceToRoot]),
+      edgeModifiedIndexed: remapIndexedArray(evo.edgeModifiedIndexed, [solidEdgeToRoot], undefined, undefined),
+      edgeGeneratedIndexed: remapIndexedArray(evo.edgeGeneratedIndexed, [solidEdgeToRoot], undefined, undefined),
+      edgeDeletedIndexed: remapDeletedPairs(evo.edgeDeletedIndexed, [solidEdgeToRoot]),
+      firstShapeIndexed: [...evo.firstShapeIndexed],
+      lastShapeIndexed: [...evo.lastShapeIndexed],
+      spineGeneratedIndexed: [...evo.spineGeneratedIndexed],
+      ...(unmodifiedRoot.length > 0 ? { unmodifiedFaces: unmodifiedRoot } : {}),
+    };
   }
 
   #applyOrigin(rawHandle: ShapeHandle, origin: Vec3 | undefined): ShapeHandle {
@@ -1954,23 +2012,11 @@ class OcctWasmBRepKernel implements BRepKernel {
         temps.push(resultHandle);
 
         const unmodifiedSolid = this.#collectUnmodifiedFaces([solid], resultHandle, evo);
-        const unmodifiedRoot = unmodifiedSolid.map(
-          ([inIdx, fp, rp]) => [inIdx, solidFaceToRoot[fp] ?? fp, rp] as const,
+        const mappedEvo = this.#remapEvolutionToRoot(
+          convertEvolutionData(evo, unmodifiedSolid),
+          solidFaceToRoot,
+          solidEdgeToRoot,
         );
-        const mappedEvo: BRepEvolution = {
-          resultFaceCount: evo.resultCounts[0] ?? 0,
-          resultEdgeCount: evo.resultCounts[1] ?? 0,
-          modifiedIndexed: remapIndexedArray(evo.modifiedIndexed, [solidFaceToRoot], undefined, undefined),
-          generatedIndexed: remapIndexedArray(evo.generatedIndexed, [solidFaceToRoot], undefined, undefined),
-          deletedIndexed: remapDeletedPairs(evo.deletedIndexed, [solidFaceToRoot]),
-          edgeModifiedIndexed: remapIndexedArray(evo.edgeModifiedIndexed, [solidEdgeToRoot], undefined, undefined),
-          edgeGeneratedIndexed: remapIndexedArray(evo.edgeGeneratedIndexed, [solidEdgeToRoot], undefined, undefined),
-          edgeDeletedIndexed: remapDeletedPairs(evo.edgeDeletedIndexed, [solidEdgeToRoot]),
-          firstShapeIndexed: [...evo.firstShapeIndexed],
-          lastShapeIndexed: [...evo.lastShapeIndexed],
-          spineGeneratedIndexed: [...evo.spineGeneratedIndexed],
-          ...(unmodifiedRoot.length > 0 ? { unmodifiedFaces: unmodifiedRoot } : {}),
-        };
         finalHandle = resultHandle;
         return {
           shapeId: this.#registerHandle(finalHandle),
@@ -2270,23 +2316,11 @@ class OcctWasmBRepKernel implements BRepKernel {
         temps.push(resultHandle);
 
         const unmodifiedSolid = this.#collectUnmodifiedFaces([solid], resultHandle, evo);
-        const unmodifiedRoot = unmodifiedSolid.map(
-          ([inIdx, fp, rp]) => [inIdx, solidFaceToRoot[fp] ?? fp, rp] as const,
+        const mappedEvo = this.#remapEvolutionToRoot(
+          convertEvolutionData(evo, unmodifiedSolid),
+          solidFaceToRoot,
+          solidEdgeToRoot,
         );
-        const mappedEvo: BRepEvolution = {
-          resultFaceCount: evo.resultCounts[0] ?? 0,
-          resultEdgeCount: evo.resultCounts[1] ?? 0,
-          modifiedIndexed: remapIndexedArray(evo.modifiedIndexed, [solidFaceToRoot], undefined, undefined),
-          generatedIndexed: remapIndexedArray(evo.generatedIndexed, [solidFaceToRoot], undefined, undefined),
-          deletedIndexed: remapDeletedPairs(evo.deletedIndexed, [solidFaceToRoot]),
-          edgeModifiedIndexed: remapIndexedArray(evo.edgeModifiedIndexed, [solidEdgeToRoot], undefined, undefined),
-          edgeGeneratedIndexed: remapIndexedArray(evo.edgeGeneratedIndexed, [solidEdgeToRoot], undefined, undefined),
-          edgeDeletedIndexed: remapDeletedPairs(evo.edgeDeletedIndexed, [solidEdgeToRoot]),
-          firstShapeIndexed: [...evo.firstShapeIndexed],
-          lastShapeIndexed: [...evo.lastShapeIndexed],
-          spineGeneratedIndexed: [...evo.spineGeneratedIndexed],
-          ...(unmodifiedRoot.length > 0 ? { unmodifiedFaces: unmodifiedRoot } : {}),
-        };
         finalHandle = resultHandle;
         return {
           shapeId: this.#registerHandle(finalHandle),
@@ -2582,43 +2616,7 @@ class OcctWasmBRepKernel implements BRepKernel {
           );
         }
         const resultHandle = out.result;
-        const unmodifiedRoot = (out.evo.unmodifiedFaces ?? []).map(
-          ([inIdx, fp, rp]) => [inIdx, solidFaceToRoot[fp] ?? fp, rp] as const,
-        );
-        const mappedEvo: BRepEvolution = {
-          resultFaceCount: out.evo.resultFaceCount,
-          resultEdgeCount: out.evo.resultEdgeCount,
-          modifiedIndexed: remapIndexedArray(
-            out.evo.modifiedIndexed,
-            [solidFaceToRoot],
-            undefined,
-            undefined,
-          ),
-          generatedIndexed: remapIndexedArray(
-            out.evo.generatedIndexed,
-            [solidFaceToRoot],
-            undefined,
-            undefined,
-          ),
-          deletedIndexed: remapDeletedPairs(out.evo.deletedIndexed, [solidFaceToRoot]),
-          edgeModifiedIndexed: remapIndexedArray(
-            out.evo.edgeModifiedIndexed,
-            [solidEdgeToRoot],
-            undefined,
-            undefined,
-          ),
-          edgeGeneratedIndexed: remapIndexedArray(
-            out.evo.edgeGeneratedIndexed,
-            [solidEdgeToRoot],
-            undefined,
-            undefined,
-          ),
-          edgeDeletedIndexed: remapDeletedPairs(out.evo.edgeDeletedIndexed, [solidEdgeToRoot]),
-          firstShapeIndexed: [...out.evo.firstShapeIndexed],
-          lastShapeIndexed: [...out.evo.lastShapeIndexed],
-          spineGeneratedIndexed: [...out.evo.spineGeneratedIndexed],
-          ...(unmodifiedRoot.length > 0 ? { unmodifiedFaces: unmodifiedRoot } : {}),
-        };
+        const mappedEvo = this.#remapEvolutionToRoot(out.evo, solidFaceToRoot, solidEdgeToRoot);
         finalHandle = resultHandle;
         return {
           shapeId: this.#registerHandle(finalHandle),
@@ -3970,22 +3968,7 @@ class OcctWasmBRepKernel implements BRepKernel {
         const evolution: BRepEvolution =
           solid === handle
             ? out.evo
-            : {
-                ...out.evo,
-                modifiedIndexed: remapIndexedArray(out.evo.modifiedIndexed, [solidFaceToRoot], undefined, undefined),
-                generatedIndexed: remapIndexedArray(out.evo.generatedIndexed, [solidFaceToRoot], undefined, undefined),
-                deletedIndexed: remapDeletedPairs(out.evo.deletedIndexed, [solidFaceToRoot]),
-                edgeModifiedIndexed: remapIndexedArray(out.evo.edgeModifiedIndexed, [solidEdgeToRoot], undefined, undefined),
-                edgeGeneratedIndexed: remapIndexedArray(out.evo.edgeGeneratedIndexed, [solidEdgeToRoot], undefined, undefined),
-                edgeDeletedIndexed: remapDeletedPairs(out.evo.edgeDeletedIndexed, [solidEdgeToRoot]),
-                ...(out.evo.unmodifiedFaces !== undefined
-                  ? {
-                      unmodifiedFaces: out.evo.unmodifiedFaces.map(
-                        ([inIdx, fp, rp]) => [inIdx, solidFaceToRoot[fp] ?? fp, rp] as const,
-                      ),
-                    }
-                  : {}),
-              };
+            : this.#remapEvolutionToRoot(out.evo, solidFaceToRoot, solidEdgeToRoot);
         return {
           shapeId: this.#registerHandle(finalHandle),
           evolution,
@@ -5064,38 +5047,23 @@ class OcctWasmBRepKernel implements BRepKernel {
 
   getCenterOfMass(shapeId: ShapeId): Vec3 {
     const handle = this.#resolveHandle(shapeId);
-    const mark = this.#occt.checkpoint();
-    try {
-      const p = this.#occt.getCenterOfMass(handle);
-      return [p.x, p.y, p.z];
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    return this.#withCheckpoint(() => fromOcctVec3(this.#occt.getCenterOfMass(handle)));
   }
 
   getInertia(shapeId: ShapeId): InertiaTensor3x3 {
     const handle = this.#resolveHandle(shapeId);
-    const mark = this.#occt.checkpoint();
-    try {
+    return this.#withCheckpoint(() => {
       const m = this.#occt.getInertia(handle);
       if (m.length !== 9) {
         throw new Error(`Expected 9 inertia tensor components, received ${String(m.length)}`);
       }
       return [m[0]!, m[1]!, m[2]!, m[3]!, m[4]!, m[5]!, m[6]!, m[7]!, m[8]!];
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    });
   }
 
   getShapeMaxTolerances(shapeId: ShapeId): ShapeMaxTolerances {
     const handle = this.#resolveHandle(shapeId);
-    const mark = this.#occt.checkpoint();
-    try {
-      const brepText = this.#occt.toBREP(handle);
-      return parseBrepMaxTolerances(brepText);
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    return this.#withCheckpoint(() => parseBrepMaxTolerances(this.#occt.toBREP(handle)));
   }
 
   isValidShape(shapeId: ShapeId): boolean {
@@ -7506,15 +7474,9 @@ class OcctWasmBRepKernel implements BRepKernel {
   }
 
   getFaceSurfaceData(shapeId: ShapeId, faceIndex = 0): ExactSurfaceGeometry {
-    const handle = this.#resolveHandle(shapeId);
-    const mark = this.#occt.checkpoint();
-    try {
-      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceSurfaceData');
-      const data = this.#occt.surfaceData(face);
-      return this.#convertOcctSurfaceData(data);
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    return this.#withFaceQuery(shapeId, faceIndex, 'getFaceSurfaceData', (face) =>
+      this.#convertOcctSurfaceData(this.#occt.surfaceData(face)),
+    );
   }
 
   getFaceSurfaceCurvature(
@@ -7523,90 +7485,46 @@ class OcctWasmBRepKernel implements BRepKernel {
     v: number,
     faceIndex = 0,
   ): SurfaceCurvatureSample {
-    const handle = this.#resolveHandle(shapeId);
-    if (!Number.isFinite(u) || !Number.isFinite(v)) {
-      throw new RangeError(
-        `getFaceSurfaceCurvature (u, v) must be finite, received (${String(u)}, ${String(v)})`,
-      );
-    }
-    const mark = this.#occt.checkpoint();
-    try {
-      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceSurfaceCurvature');
-      const isReversed = this.#occt.shapeOrientation(face) === 'reversed';
-      const raw = this.#occt.surfaceCurvature(face, u, v);
-      return this.#decodeCurvatureSample(raw, isReversed);
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    return this.#withFaceUvQuery(shapeId, u, v, faceIndex, 'getFaceSurfaceCurvature', (face) =>
+      this.#decodeCurvatureSample(
+        this.#occt.surfaceCurvature(face, u, v),
+        this.#occt.shapeOrientation(face) === 'reversed',
+      ),
+    );
   }
 
   getFaceSurfaceNormal(shapeId: ShapeId, u: number, v: number, faceIndex = 0): Vec3 {
-    const handle = this.#resolveHandle(shapeId);
-    if (!Number.isFinite(u) || !Number.isFinite(v)) {
-      throw new RangeError(
-        `getFaceSurfaceNormal (u, v) must be finite, received (${String(u)}, ${String(v)})`,
-      );
-    }
-    const mark = this.#occt.checkpoint();
-    try {
-      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceSurfaceNormal');
-      return vecNormalizeSafe(fromOcctVec3(this.#occt.surfaceNormal(face, u, v)));
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    return this.#withFaceUvQuery(shapeId, u, v, faceIndex, 'getFaceSurfaceNormal', (face) =>
+      vecNormalizeSafe(fromOcctVec3(this.#occt.surfaceNormal(face, u, v))),
+    );
   }
 
   getFacePointOnSurface(shapeId: ShapeId, u: number, v: number, faceIndex = 0): Vec3 {
-    const handle = this.#resolveHandle(shapeId);
-    if (!Number.isFinite(u) || !Number.isFinite(v)) {
-      throw new RangeError(
-        `getFacePointOnSurface (u, v) must be finite, received (${String(u)}, ${String(v)})`,
-      );
-    }
-    const mark = this.#occt.checkpoint();
-    try {
-      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFacePointOnSurface');
-      return fromOcctVec3(this.#occt.pointOnSurface(face, u, v));
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    return this.#withFaceUvQuery(shapeId, u, v, faceIndex, 'getFacePointOnSurface', (face) =>
+      fromOcctVec3(this.#occt.pointOnSurface(face, u, v)),
+    );
   }
 
   getFaceUvBounds(shapeId: ShapeId, faceIndex = 0): SurfaceUVBounds {
-    const handle = this.#resolveHandle(shapeId);
-    const mark = this.#occt.checkpoint();
-    try {
-      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceUvBounds');
+    return this.#withFaceQuery(shapeId, faceIndex, 'getFaceUvBounds', (face) => {
       const b = this.#occt.uvBounds(face);
       return { uMin: b.uMin, uMax: b.uMax, vMin: b.vMin, vMax: b.vMax };
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    });
   }
 
   getFaceUvFromPoint(shapeId: ShapeId, point: Vec3, faceIndex = 0): Vec2 {
-    const handle = this.#resolveHandle(shapeId);
     validateVec3('point', point);
-    const mark = this.#occt.checkpoint();
-    try {
-      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'getFaceUvFromPoint');
+    return this.#withFaceQuery(shapeId, faceIndex, 'getFaceUvFromPoint', (face) => {
       const uv = this.#occt.uvFromPoint(face, toOcctVec3(point));
       return [uv.u, uv.v];
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    });
   }
 
   projectPointOnFace(shapeId: ShapeId, point: Vec3, faceIndex = 0): Vec3 {
-    const handle = this.#resolveHandle(shapeId);
     validateVec3('point', point);
-    const mark = this.#occt.checkpoint();
-    try {
-      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'projectPointOnFace');
-      return fromOcctVec3(this.#occt.projectPointOnFace(face, toOcctVec3(point)));
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    return this.#withFaceQuery(shapeId, faceIndex, 'projectPointOnFace', (face) =>
+      fromOcctVec3(this.#occt.projectPointOnFace(face, toOcctVec3(point))),
+    );
   }
 
   classifyFacePoint(
@@ -7615,36 +7533,25 @@ class OcctWasmBRepKernel implements BRepKernel {
     v: number,
     faceIndex = 0,
   ): PointFaceClassification {
-    const handle = this.#resolveHandle(shapeId);
-    if (!Number.isFinite(u) || !Number.isFinite(v)) {
-      throw new RangeError(
-        `classifyFacePoint (u, v) must be finite, received (${String(u)}, ${String(v)})`,
-      );
-    }
-    const mark = this.#occt.checkpoint();
-    try {
-      const face = this.#resolveFaceSubHandle(handle, faceIndex, 'classifyFacePoint');
-      return this.#occt.classifyPointOnFace(face, u, v);
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    return this.#withFaceUvQuery(shapeId, u, v, faceIndex, 'classifyFacePoint', (face) =>
+      this.#occt.classifyPointOnFace(face, u, v),
+    );
   }
 
   getMinimumDistance(aId: ShapeId, bId: ShapeId): number {
     const hA = this.#resolveHandle(aId);
     const hB = this.#resolveHandle(bId);
-    const mark = this.#occt.checkpoint();
-    try {
-      const dist = this.#occt.distanceBetween(hA, hB);
-      if (!Number.isFinite(dist)) {
-        throw new TopologyOperationError('INVALID_SOLID_OPERATION', 'Non-finite minimum distance');
+    return this.#withCheckpoint(() => {
+      try {
+        const dist = this.#occt.distanceBetween(hA, hB);
+        if (!Number.isFinite(dist)) {
+          throw new TopologyOperationError('INVALID_SOLID_OPERATION', 'Non-finite minimum distance');
+        }
+        return dist < 0 ? 0 : dist;
+      } catch (error: unknown) {
+        rethrowOcctAsTopoError(error);
       }
-      return dist < 0 ? 0 : dist;
-    } catch (error: unknown) {
-      rethrowOcctAsTopoError(error);
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    });
   }
 
   measureOverlapVolume(
@@ -7657,33 +7564,32 @@ class OcctWasmBRepKernel implements BRepKernel {
     if (!Number.isFinite(volumeThresholdMm3) || volumeThresholdMm3 < 0) {
       throw new RangeError(`Invalid volumeThresholdMm3: ${String(volumeThresholdMm3)}`);
     }
-    const mark = this.#occt.checkpoint();
-    try {
-      const evo = this.#occt.booleanOp(BooleanOp.Common, [hA], [hB], { fuzzyValue: 0 });
-      if (
-        Number(evo.result) === 0 ||
-        this.#occt.isNull(evo.result) ||
-        this.#occt.subShapeCount(evo.result, 'solid') === 0
-      ) {
-        return EMPTY_OVERLAP_METRICS;
+    return this.#withCheckpoint(() => {
+      try {
+        const evo = this.#occt.booleanOp(BooleanOp.Common, [hA], [hB], { fuzzyValue: 0 });
+        if (
+          Number(evo.result) === 0 ||
+          this.#occt.isNull(evo.result) ||
+          this.#occt.subShapeCount(evo.result, 'solid') === 0
+        ) {
+          return EMPTY_OVERLAP_METRICS;
+        }
+        const vol = Math.abs(this.#occt.getVolume(evo.result));
+        if (!(vol > volumeThresholdMm3)) {
+          return EMPTY_OVERLAP_METRICS;
+        }
+        const com = this.#occt.getCenterOfMass(evo.result);
+        const b = this.#occt.getBoundingBox(evo.result, { precise: true });
+        return {
+          hasOverlap: true,
+          volumeMm3: vol,
+          centroidMm: [com.x, com.y, com.z],
+          boundingBoxMm: { min: [b.xmin, b.ymin, b.zmin], max: [b.xmax, b.ymax, b.zmax] },
+        };
+      } catch (error: unknown) {
+        rethrowOcctAsTopoError(error);
       }
-      const vol = Math.abs(this.#occt.getVolume(evo.result));
-      if (!(vol > volumeThresholdMm3)) {
-        return EMPTY_OVERLAP_METRICS;
-      }
-      const com = this.#occt.getCenterOfMass(evo.result);
-      const b = this.#occt.getBoundingBox(evo.result, { precise: true });
-      return {
-        hasOverlap: true,
-        volumeMm3: vol,
-        centroidMm: [com.x, com.y, com.z],
-        boundingBoxMm: { min: [b.xmin, b.ymin, b.zmin], max: [b.xmax, b.ymax, b.zmax] },
-      };
-    } catch (error: unknown) {
-      rethrowOcctAsTopoError(error);
-    } finally {
-      this.#occt.releaseSince(mark);
-    }
+    });
   }
 
   projectShapeHlr(shapeId: ShapeId, options: HlrProjectionOptions): HlrProjectionResult {

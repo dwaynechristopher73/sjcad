@@ -15,6 +15,7 @@ import type {
 import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
 import {
+  buildNamedEntityOptions,
   createPmGroup,
   createPmInputRow,
   createPmSelectRow,
@@ -815,10 +816,7 @@ export class PropertyManagerPanel {
     }
 
     const solids = listUpstreamSolidFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-    const solidOpts =
-      solids.length > 0
-        ? solids.map((s) => ({ value: s.id, label: s.name }))
-        : [{ value: '', label: 'No upstream solids' }];
+    const solidOpts = buildNamedEntityOptions(solids, 'No upstream solids');
 
     c.faceExtentBox.hidden = !isFaceExtent;
     this.#populateSelectOptions(
@@ -1027,10 +1025,7 @@ export class PropertyManagerPanel {
 
     c.targetField.hidden = draft.operation === 'new';
     const solids = listUpstreamSolidFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-    const solidOpts =
-      solids.length > 0
-        ? solids.map((s) => ({ value: s.id, label: s.name }))
-        : [{ value: '', label: 'No upstream solids' }];
+    const solidOpts = buildNamedEntityOptions(solids, 'No upstream solids');
     this.#populateSelectOptions(c.targetSelect, solidOpts, draft.targetFeatureIds[0] ?? '');
   }
 
@@ -1298,10 +1293,7 @@ export class PropertyManagerPanel {
     if (c === null) return;
 
     const solids = this.#listTargetSolidCandidates([draft.targetFeatureId]);
-    const solidOpts =
-      solids.length > 0
-        ? solids.map((s) => ({ value: s.id, label: s.name }))
-        : [{ value: '', label: 'No solid bodies available' }];
+    const solidOpts = buildNamedEntityOptions(solids, 'No solid bodies available');
     this.#populateSelectOptions(c.targetSelect, solidOpts, draft.targetFeatureId);
 
     c.edgeCountEl.textContent = `${String(draft.edges.length)} selected`;
@@ -1516,10 +1508,7 @@ export class PropertyManagerPanel {
     if (c === null) return;
 
     const solids = this.#listTargetSolidCandidates([draft.targetFeatureId]);
-    const solidOpts =
-      solids.length > 0
-        ? solids.map((s) => ({ value: s.id, label: s.name }))
-        : [{ value: '', label: 'No solid bodies available' }];
+    const solidOpts = buildNamedEntityOptions(solids, 'No solid bodies available');
     this.#populateSelectOptions(c.targetSelect, solidOpts, draft.targetFeatureId);
 
     c.edgeCountEl.textContent = `${String(draft.edges.length)} selected`;
@@ -1707,10 +1696,7 @@ export class PropertyManagerPanel {
     if (c === null) return;
 
     const solids = this.#listTargetSolidCandidates([draft.targetFeatureId]);
-    const solidOpts =
-      solids.length > 0
-        ? solids.map((s) => ({ value: s.id, label: s.name }))
-        : [{ value: '', label: 'No solid bodies available' }];
+    const solidOpts = buildNamedEntityOptions(solids, 'No solid bodies available');
     this.#populateSelectOptions(c.targetSelect, solidOpts, draft.targetFeatureId);
 
     const count = draft.facesToRemove.length;

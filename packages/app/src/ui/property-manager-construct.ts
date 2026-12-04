@@ -16,6 +16,7 @@ import type {
 import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
 import {
+  buildNamedEntityOptions,
   createPmCheckboxRow as buildCheckboxRow,
   createPmGroup,
   createPmInputRow as buildInputRow,
@@ -393,9 +394,7 @@ export class ConstructPropertyManagerController {
       const match = upstream.find((s) => s.id === id);
       if (match !== undefined) candidates.push(match);
     }
-    return candidates.length > 0
-      ? candidates.map((s) => ({ value: s.id, label: s.name }))
-      : [{ value: '', label: 'No solid bodies available' }];
+    return buildNamedEntityOptions(candidates, 'No solid bodies available');
   }
 
   #makeNameGroup(name: string, kind: ConstructDraft['kind']): HTMLFieldSetElement {

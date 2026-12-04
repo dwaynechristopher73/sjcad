@@ -53,6 +53,8 @@ import {
   type StrainHeatmapOverlayData,
 } from './strain-heatmap.js';
 import {
+  disposeGroupChildren,
+  disposeObject3D,
   SurfaceAnalysisOverlayController,
   type SurfaceAnalysisOverlayPayload,
 } from './surface-analysis-overlay.js';
@@ -1565,33 +1567,12 @@ export class CadViewport {
     this.#faceHighlightMesh.geometry.deleteAttribute('position');
     this.#faceHighlightMesh.geometry.deleteAttribute('normal');
     this.#topologyPicker.detachBodyAttributes();
-    for (const body of this.#bodies.values()) {
-      this.#bodiesGroup.remove(body.solidMesh);
-      this.#bodiesGroup.remove(body.edgeLines);
-      body.solidMesh.geometry.dispose();
-      body.solidMesh.material.dispose();
-      body.edgeLines.geometry.dispose();
-      body.edgeLines.material.dispose();
-    }
+    disposeGroupChildren(this.#bodiesGroup);
     this.#bodies.clear();
   }
 
   #clearSketches(): void {
-    for (const sketch of this.#sketches.values()) {
-      this.#sketchesGroup.remove(sketch.group);
-      if (sketch.solidLines !== null) {
-        sketch.solidLines.geometry.dispose();
-        sketch.solidLines.material.dispose();
-      }
-      if (sketch.constructionLines !== null) {
-        sketch.constructionLines.geometry.dispose();
-        sketch.constructionLines.material.dispose();
-      }
-      for (const p of sketch.profileMeshes) {
-        p.mesh.geometry.dispose();
-        p.mesh.material.dispose();
-      }
-    }
+    disposeGroupChildren(this.#sketchesGroup);
     this.#sketches.clear();
   }
 
@@ -1788,18 +1769,7 @@ export class CadViewport {
       return;
     }
     this.#scene.remove(this.#previewGroup);
-    this.#previewGroup.traverse((obj) => {
-      if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          for (const mat of obj.material) {
-            mat.dispose();
-          }
-        } else {
-          obj.material.dispose();
-        }
-      }
-    });
+    disposeObject3D(this.#previewGroup);
     this.#previewGroup = null;
   }
 
@@ -2565,16 +2535,7 @@ export class CadViewport {
       return;
     }
     this.#scene.remove(this.#strainHeatmapGroup);
-    this.#strainHeatmapGroup.traverse((obj) => {
-      if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          for (const mat of obj.material) mat.dispose();
-        } else {
-          obj.material.dispose();
-        }
-      }
-    });
+    disposeObject3D(this.#strainHeatmapGroup);
     this.#strainHeatmapGroup = null;
     this.#strainHeatmapBounds = null;
   }
@@ -2905,22 +2866,20 @@ export class CadViewport {
     this.#planarFacesByFeature.clear();
     this.#clearBodies();
     this.#clearSketches();
-    this.#scene.remove(this.#datumRenderer.group);
-    this.#datumRenderer.dispose();
-    this.#scene.remove(this.#topologyPicker.root);
-    this.#topologyPicker.dispose();
-    this.#faceHighlightMesh.geometry.dispose();
-    this.#faceHighlightMesh.material.dispose();
     this.#clearStrainHeatmap();
-    this.#scene.remove(this.#surfaceAnalysisOverlay.group);
-    this.#surfaceAnalysisOverlay.dispose();
-    this.#scene.remove(this.#camOverlay.group);
-    this.#camOverlay.dispose();
-    this.#scene.remove(this.#assemblyRenderer.group);
-    this.#assemblyRenderer.dispose();
-    this.#scene.remove(this.#stitchLaceRenderer.group);
-    this.#stitchLaceRenderer.dispose();
     this.#clearPreview();
+    disposeObject3D(this.#faceHighlightMesh);
+    for (const [obj, target] of [
+      [this.#datumRenderer.group, this.#datumRenderer],
+      [this.#topologyPicker.root, this.#topologyPicker],
+      [this.#surfaceAnalysisOverlay.group, this.#surfaceAnalysisOverlay],
+      [this.#camOverlay.group, this.#camOverlay],
+      [this.#assemblyRenderer.group, this.#assemblyRenderer],
+      [this.#stitchLaceRenderer.group, this.#stitchLaceRenderer],
+    ] as const) {
+      this.#scene.remove(obj);
+      target.dispose();
+    }
     this.#reference.dispose();
     this.#renderer.dispose();
   }

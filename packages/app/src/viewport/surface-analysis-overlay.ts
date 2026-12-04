@@ -10,109 +10,65 @@
  */
 
 import * as THREE from 'three';
-import type { BoundingBox, Vec3 } from '@sjcad/kernel';
+import type { BoundingBox } from '@sjcad/kernel';
 import { createPullArrowGroup } from './preview-geometry.js';
+import type { SurfaceAnalysisOverlayPayload } from './surface-analysis-palette.js';
 
-export type SurfaceAnalysisMode = 'zebra' | 'curvature' | 'comb' | 'draft' | 'deviation';
-export type CurvatureMetricChannel = 'gaussian' | 'mean' | 'kMin' | 'kMax';
+export {
+  divergingScalarToRgb,
+  draftZoneToRgb,
+  zebraIntensityToRgb,
+  type CurvatureMetricChannel,
+  type SurfaceAnalysisMode,
+  type SurfaceAnalysisOverlayPayload,
+} from './surface-analysis-palette.js';
 
-export interface SurfaceAnalysisOverlayPayload {
-  readonly mode: SurfaceAnalysisMode;
-  /** Optional base mesh (positions + normals + indices) for Zebra / Curvature / Draft / Deviation shading. */
-  readonly positions?: Float32Array | undefined;
-  readonly normals?: Float32Array | undefined;
-  readonly indices?: Uint32Array | undefined;
-  /** Per-vertex RGB colors in `[0, 1]^3` matching `positions.length`. */
-  readonly colors?: Float32Array | undefined;
-  /** Optional 3D curvature comb quill segments (`[x0,y0,z0, x1,y1,z1, ...]`). */
-  readonly combQuillSegments?: Float32Array | undefined;
-  /** Optional 3D curvature comb outer tip envelope (`[x0,y0,z0, ...]`). */
-  readonly combEnvelopePoints?: Float32Array | undefined;
-  /** Optional 3D sample point markers + colors (for Curvature / Draft / Deviation point clouds). */
-  readonly samplePoints?: Float32Array | undefined;
-  readonly samplePointColors?: Float32Array | undefined;
-  /** Optional `OR-03` pull direction arrow for Draft-Angle Map. */
-  readonly pullDirection?: Vec3 | undefined;
-  /** Optional undercut marker positions (`[x,y,z, ...]`). */
-  readonly undercutPoints?: Float32Array | undefined;
-  readonly boundingBox?: BoundingBox | null | undefined;
+/** Dispose geometry and material(s) on any Three.js renderable node (`W15-R4`). */
+export function disposeObject3D(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    if (
+      obj instanceof THREE.Mesh ||
+      obj instanceof THREE.Line ||
+      obj instanceof THREE.LineSegments ||
+      obj instanceof THREE.Points
+    ) {
+      obj.geometry.dispose();
+      if (Array.isArray(obj.material)) {
+        for (const m of obj.material) m.dispose();
+      } else {
+        obj.material.dispose();
+      }
+    }
+  });
 }
 
-function clamp01(v: number): number {
-  if (!Number.isFinite(v) || v <= 0) return 0;
-  if (v >= 1) return 1;
-  return v;
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-/** High-contrast Zebra reflection stripe color (`0` = charcoal, `1` = crisp ivory). */
-export function zebraIntensityToRgb(intensity: number): readonly [number, number, number] {
-  const s = clamp01(intensity);
-  const v = s >= 0.5 ? 0.96 : 0.09;
-  return [v, v, v];
-}
-
-/** Diverging blue -> cyan -> emerald -> amber -> crimson colormap for signed curvature / deviation. */
-export function divergingScalarToRgb(
-  value: number,
-  maxAbs: number,
-): readonly [number, number, number] {
-  const safeMax = Number.isFinite(maxAbs) && maxAbs > 1e-9 ? maxAbs : 1;
-  const safeVal = Number.isFinite(value) ? value : 0;
-  const t = Math.max(-1, Math.min(1, safeVal / safeMax));
-  if (t <= -0.5) {
-    const u = (t + 1) / 0.5;
-    return [lerp(0.14, 0.08, u), lerp(0.38, 0.72, u), lerp(0.94, 0.88, u)];
-  }
-  if (t < 0) {
-    const u = (t + 0.5) / 0.5;
-    return [lerp(0.08, 0.14, u), lerp(0.72, 0.78, u), lerp(0.88, 0.42, u)];
-  }
-  if (t <= 0.5) {
-    const u = t / 0.5;
-    return [lerp(0.14, 0.96, u), lerp(0.78, 0.64, u), lerp(0.42, 0.06, u)];
-  }
-  const u = (t - 0.5) / 0.5;
-  return [lerp(0.96, 0.94, u), lerp(0.64, 0.24, u), lerp(0.06, 0.24, u)];
-}
-
-/** 3-zone `OR-03` Draft-Angle classification RGB (`positive` green, `neutral` amber, `undercut` red). */
-export function draftZoneToRgb(
-  zone: 'positive' | 'neutral' | 'undercut',
-): readonly [number, number, number] {
-  switch (zone) {
-    case 'positive':
-      return [0.16, 0.82, 0.42];
-    case 'neutral':
-      return [0.96, 0.70, 0.10];
-    case 'undercut':
-      return [0.94, 0.22, 0.24];
-  }
-}
-
-function disposeGroupChildren(group: THREE.Group): void {
+/** Remove and dispose all children from a Three.js group (`W15-R4`). */
+export function disposeGroupChildren(group: THREE.Group): void {
   while (group.children.length > 0) {
     const child = group.children[0]!;
     group.remove(child);
-    child.traverse((obj) => {
-      if (
-        obj instanceof THREE.Mesh ||
-        obj instanceof THREE.Line ||
-        obj instanceof THREE.LineSegments ||
-        obj instanceof THREE.Points
-      ) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) {
-          for (const m of obj.material) m.dispose();
-        } else {
-          obj.material.dispose();
-        }
-      }
-    });
+    disposeObject3D(child);
   }
+}
+
+function buildOverlayBufferGeometry(
+  positions: Float32Array,
+  normals?: Float32Array,
+  colors?: Float32Array,
+  indices?: Uint32Array,
+): THREE.BufferGeometry {
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  if (normals !== undefined) {
+    geom.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(normals), 3));
+  }
+  if (colors !== undefined) {
+    geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(colors), 3));
+  }
+  if (indices !== undefined) {
+    geom.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
+  }
+  return geom;
 }
 
 /** Manages all 5 `M4.1` `U-02` analysis overlays + NURBS preview surface mesh inside `CadViewport`. */
@@ -164,10 +120,7 @@ export class SurfaceAnalysisOverlayController {
       return;
     }
 
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(mesh.positions), 3));
-    geom.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(mesh.normals), 3));
-    geom.setIndex(new THREE.BufferAttribute(new Uint32Array(mesh.indices), 1));
+    const geom = buildOverlayBufferGeometry(mesh.positions, mesh.normals, undefined, mesh.indices);
 
     const mat = new THREE.MeshStandardMaterial({
       color: '#5ca9e6',
@@ -199,6 +152,11 @@ export class SurfaceAnalysisOverlayController {
       return;
     }
 
+    const addObj = <T extends THREE.Object3D>(obj: T, order: number): void => {
+      obj.renderOrder = order;
+      this.#analysisGroup.add(obj);
+    };
+
     // 1. Vertex-colored analysis surface mesh (Zebra, Curvature, Draft, Deviation)
     if (
       payload.positions !== undefined &&
@@ -208,63 +166,44 @@ export class SurfaceAnalysisOverlayController {
       payload.positions.length >= 9 &&
       payload.indices.length >= 3
     ) {
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute('position', new THREE.BufferAttribute(new Float32Array(payload.positions), 3));
-      geom.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(payload.normals), 3));
-      geom.setAttribute('color', new THREE.BufferAttribute(new Float32Array(payload.colors), 3));
-      geom.setIndex(new THREE.BufferAttribute(new Uint32Array(payload.indices), 1));
-
-      const isZebra = payload.mode === 'zebra';
-      const mat = isZebra
-        ? new THREE.MeshBasicMaterial({
-            vertexColors: true,
-            side: THREE.DoubleSide,
-            polygonOffset: true,
-            polygonOffsetFactor: -1.5,
-            polygonOffsetUnits: -1.5,
-          })
-        : new THREE.MeshStandardMaterial({
-            vertexColors: true,
-            roughness: 0.5,
-            metalness: 0.05,
-            side: THREE.DoubleSide,
-            polygonOffset: true,
-            polygonOffsetFactor: -1.5,
-            polygonOffsetUnits: -1.5,
-          });
-      const overlayMesh = new THREE.Mesh(geom, mat);
-      overlayMesh.renderOrder = 6;
-      this.#analysisGroup.add(overlayMesh);
+      const geom = buildOverlayBufferGeometry(
+        payload.positions,
+        payload.normals,
+        payload.colors,
+        payload.indices,
+      );
+      const sharedOpts = {
+        vertexColors: true,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1.5,
+        polygonOffsetUnits: -1.5,
+      } as const;
+      const mat =
+        payload.mode === 'zebra'
+          ? new THREE.MeshBasicMaterial(sharedOpts)
+          : new THREE.MeshStandardMaterial({ ...sharedOpts, roughness: 0.5, metalness: 0.05 });
+      addObj(new THREE.Mesh(geom, mat), 6);
     }
 
     // 2. 3D Curvature Comb quills + outer tip envelope
     if (payload.combQuillSegments !== undefined && payload.combQuillSegments.length >= 6) {
-      const quillGeom = new THREE.BufferGeometry();
-      quillGeom.setAttribute(
-        'position',
-        new THREE.BufferAttribute(new Float32Array(payload.combQuillSegments), 3),
+      addObj(
+        new THREE.LineSegments(
+          buildOverlayBufferGeometry(payload.combQuillSegments),
+          new THREE.LineBasicMaterial({ color: '#facc15', depthTest: false }),
+        ),
+        9,
       );
-      const quillMat = new THREE.LineBasicMaterial({
-        color: '#facc15',
-        depthTest: false,
-      });
-      const quills = new THREE.LineSegments(quillGeom, quillMat);
-      quills.renderOrder = 9;
-      this.#analysisGroup.add(quills);
     }
     if (payload.combEnvelopePoints !== undefined && payload.combEnvelopePoints.length >= 6) {
-      const envGeom = new THREE.BufferGeometry();
-      envGeom.setAttribute(
-        'position',
-        new THREE.BufferAttribute(new Float32Array(payload.combEnvelopePoints), 3),
+      addObj(
+        new THREE.Line(
+          buildOverlayBufferGeometry(payload.combEnvelopePoints),
+          new THREE.LineBasicMaterial({ color: '#f97316', depthTest: false }),
+        ),
+        10,
       );
-      const envMat = new THREE.LineBasicMaterial({
-        color: '#f97316',
-        depthTest: false,
-      });
-      const envelope = new THREE.Line(envGeom, envMat);
-      envelope.renderOrder = 10;
-      this.#analysisGroup.add(envelope);
     }
 
     // 3. Optional colored sample markers (curvature / deviation / draft samples)
@@ -273,42 +212,24 @@ export class SurfaceAnalysisOverlayController {
       payload.samplePointColors !== undefined &&
       payload.samplePoints.length >= 3
     ) {
-      const ptsGeom = new THREE.BufferGeometry();
-      ptsGeom.setAttribute(
-        'position',
-        new THREE.BufferAttribute(new Float32Array(payload.samplePoints), 3),
+      addObj(
+        new THREE.Points(
+          buildOverlayBufferGeometry(payload.samplePoints, undefined, payload.samplePointColors),
+          new THREE.PointsMaterial({ size: 6, sizeAttenuation: false, vertexColors: true, depthTest: false }),
+        ),
+        8,
       );
-      ptsGeom.setAttribute(
-        'color',
-        new THREE.BufferAttribute(new Float32Array(payload.samplePointColors), 3),
-      );
-      const ptsMat = new THREE.PointsMaterial({
-        size: 6,
-        sizeAttenuation: false,
-        vertexColors: true,
-        depthTest: false,
-      });
-      const points = new THREE.Points(ptsGeom, ptsMat);
-      points.renderOrder = 8;
-      this.#analysisGroup.add(points);
     }
 
     // 4. Undercut highlight markers (OR-03)
     if (payload.undercutPoints !== undefined && payload.undercutPoints.length >= 3) {
-      const ucGeom = new THREE.BufferGeometry();
-      ucGeom.setAttribute(
-        'position',
-        new THREE.BufferAttribute(new Float32Array(payload.undercutPoints), 3),
+      addObj(
+        new THREE.Points(
+          buildOverlayBufferGeometry(payload.undercutPoints),
+          new THREE.PointsMaterial({ color: '#ff2d55', size: 8, sizeAttenuation: false, depthTest: false }),
+        ),
+        11,
       );
-      const ucMat = new THREE.PointsMaterial({
-        color: '#ff2d55',
-        size: 8,
-        sizeAttenuation: false,
-        depthTest: false,
-      });
-      const ucPoints = new THREE.Points(ucGeom, ucMat);
-      ucPoints.renderOrder = 11;
-      this.#analysisGroup.add(ucPoints);
     }
 
     // 5. 3D Pull Direction Arrow (OR-03 Draft-Angle Map)
@@ -336,9 +257,7 @@ export class SurfaceAnalysisOverlayController {
                 Math.hypot(bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]) * 0.4,
               )
             : 24;
-        const arrow = createPullArrowGroup(dir, center, span, 0x38bdf8, span * 0.28, span * 0.14);
-        arrow.renderOrder = 12;
-        this.#analysisGroup.add(arrow);
+        addObj(createPullArrowGroup(dir, center, span, 0x38bdf8, span * 0.28, span * 0.14), 12);
       }
     }
 

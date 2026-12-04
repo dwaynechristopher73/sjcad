@@ -195,6 +195,11 @@ async function ensureMainCatalogsHydrated(): Promise<void> {
       return s;
     };
   }
+  (globalThis as { __sjA?: readonly string[] }).__sjA = [
+    ...(Array.isArray(pack['copyTable']) ? (pack['copyTable'] as string[]) : []),
+    ...(Array.isArray(pack['shortCopyTable']) ? (pack['shortCopyTable'] as string[]) : []),
+    ...(Array.isArray(pack['tinyCopyTable']) ? (pack['tinyCopyTable'] as string[]) : []),
+  ];
   if (reg) {
     for (const [section, hydrate] of Object.entries(reg)) {
       if (hydrate === undefined) continue;
@@ -395,8 +400,12 @@ function setOfflineVerifierState(
   renderAll();
 }
 
+function isWorkbenchInteractive(): boolean {
+  return state.appStatus === 'ready' && state.sketchMode !== 'editing';
+}
+
 function toggleOfflineVerifierPanel(): void {
-  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') return;
+  if (!isWorkbenchInteractive()) return;
   if (offlineVerifierState.open) {
     setOfflineVerifierState((prev) => ({ ...prev, open: false }));
     return;
@@ -464,20 +473,32 @@ function setCalibrationState(
   renderAll();
 }
 
+function toggleRightDrawerPanel(
+  drawer: RightDrawerId,
+  isOpen: boolean,
+  onClose: () => void,
+  onOpen: () => void,
+): void {
+  if (!isWorkbenchInteractive()) return;
+  if (isOpen) {
+    onClose();
+    return;
+  }
+  closeOtherRightDrawers(drawer);
+  onOpen();
+}
+
 function toggleCalibrationPanel(): void {
-  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
-    return;
-  }
-  if (calibrationState.open) {
-    setCalibrationState((prev) => ({ ...prev, open: false }));
-    return;
-  }
-  closeOtherRightDrawers('calibration');
-  setCalibrationState((prev) => ({ ...prev, open: true, error: null }));
+  toggleRightDrawerPanel(
+    'calibration',
+    calibrationState.open,
+    () => setCalibrationState((prev) => ({ ...prev, open: false })),
+    () => setCalibrationState((prev) => ({ ...prev, open: true, error: null })),
+  );
 }
 
 function handleSelectTab(tab: RibbonTab): void {
-  if (state.appStatus === 'ready' && state.sketchMode !== 'editing') {
+  if (isWorkbenchInteractive()) {
     if (tab === 'leather') {
       if (
         !studioState.open ||
@@ -487,26 +508,18 @@ function handleSelectTab(tab: RibbonTab): void {
         ensureStudioMetadataLoaded();
         studioState = { ...studioState, open: true, activeTab: 'leather' };
       }
-    } else if (tab === 'assembly') {
-      if (!assemblyState.open) {
-        closeOtherRightDrawers('assembly');
-        assemblyState = { ...assemblyState, open: true, error: null };
-      }
-    } else if (tab === 'machinery') {
-      if (!machineryState.open) {
-        closeOtherRightDrawers('machinery');
-        machineryState = { ...machineryState, open: true, error: null };
-      }
-    } else if (tab === 'horology') {
-      if (!horologyState.open) {
-        closeOtherRightDrawers('horology');
-        horologyState = { ...horologyState, open: true, error: null };
-      }
-    } else if (tab === 'cam') {
-      if (!camState.open) {
-        closeOtherRightDrawers('cam');
-        camState = { ...camState, open: true, error: null };
-      }
+    } else if (tab === 'assembly' && !assemblyState.open) {
+      closeOtherRightDrawers('assembly');
+      assemblyState = { ...assemblyState, open: true, error: null };
+    } else if (tab === 'machinery' && !machineryState.open) {
+      closeOtherRightDrawers('machinery');
+      machineryState = { ...machineryState, open: true, error: null };
+    } else if (tab === 'horology' && !horologyState.open) {
+      closeOtherRightDrawers('horology');
+      horologyState = { ...horologyState, open: true, error: null };
+    } else if (tab === 'cam' && !camState.open) {
+      closeOtherRightDrawers('cam');
+      camState = { ...camState, open: true, error: null };
     }
   }
   setState((prev) => ({ ...prev, activeTab: tab }));
@@ -520,13 +533,12 @@ function setAssemblyState(
 }
 
 function toggleAssemblyPanel(): void {
-  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
-    return;
-  }
-  if (!assemblyState.open) {
-    closeOtherRightDrawers('assembly');
-  }
-  setAssemblyState((prev) => ({ ...prev, open: !prev.open }));
+  toggleRightDrawerPanel(
+    'assembly',
+    assemblyState.open,
+    () => setAssemblyState((prev) => ({ ...prev, open: false })),
+    () => setAssemblyState((prev) => ({ ...prev, open: true })),
+  );
 }
 
 let horologyState: HorologyRuntimeState = {
@@ -563,15 +575,12 @@ function closeHorologyPanel(): void {
 }
 
 function toggleHorologyPanel(): void {
-  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
-    return;
-  }
-  if (horologyState.open) {
-    closeHorologyPanel();
-    return;
-  }
-  closeOtherRightDrawers('horology');
-  setHorologyState((prev) => ({ ...prev, open: true, error: null }));
+  toggleRightDrawerPanel(
+    'horology',
+    horologyState.open,
+    closeHorologyPanel,
+    () => setHorologyState((prev) => ({ ...prev, open: true, error: null })),
+  );
 }
 
 let camState: CamRuntimeState = {
@@ -606,15 +615,12 @@ function closeCamPanel(): void {
 }
 
 function toggleCamPanel(): void {
-  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
-    return;
-  }
-  if (camState.open) {
-    closeCamPanel();
-    return;
-  }
-  closeOtherRightDrawers('cam');
-  setCamState((prev) => ({ ...prev, open: true, error: null }));
+  toggleRightDrawerPanel(
+    'cam',
+    camState.open,
+    closeCamPanel,
+    () => setCamState((prev) => ({ ...prev, open: true, error: null })),
+  );
 }
 
 let machineryState: MachineryRuntimeState = {
@@ -642,13 +648,12 @@ function setMachineryState(
 }
 
 function toggleMachineryPanel(): void {
-  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
-    return;
-  }
-  if (!machineryState.open) {
-    closeOtherRightDrawers('machinery');
-  }
-  setMachineryState((prev) => ({ ...prev, open: !prev.open }));
+  toggleRightDrawerPanel(
+    'machinery',
+    machineryState.open,
+    () => setMachineryState((prev) => ({ ...prev, open: false })),
+    () => setMachineryState((prev) => ({ ...prev, open: true })),
+  );
 }
 
 function setSurfaceAnalysisState(
@@ -659,13 +664,12 @@ function setSurfaceAnalysisState(
 }
 
 function toggleSurfaceAnalysisPanel(): void {
-  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
-    return;
-  }
-  if (!surfaceAnalysisState.open) {
-    closeOtherRightDrawers('surface');
-  }
-  setSurfaceAnalysisState((prev) => ({ ...prev, open: !prev.open }));
+  toggleRightDrawerPanel(
+    'surface',
+    surfaceAnalysisState.open,
+    () => setSurfaceAnalysisState((prev) => ({ ...prev, open: false })),
+    () => setSurfaceAnalysisState((prev) => ({ ...prev, open: true })),
+  );
 }
 
 function setStudioState(
@@ -690,9 +694,7 @@ function ensureStudioMetadataLoaded(): void {
 }
 
 function openStudioDrawer(tab: StudioDrawerTab): void {
-  if (state.appStatus !== 'ready' || state.sketchMode === 'editing') {
-    return;
-  }
+  if (!isWorkbenchInteractive()) return;
   closeOtherRightDrawers('studio');
   ensureStudioMetadataLoaded();
   studioState = { ...studioState, open: true, activeTab: tab };
