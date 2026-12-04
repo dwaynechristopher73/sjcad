@@ -157,11 +157,24 @@ function buildPassingCoverageSummary(mod: RunCoverageModule) {
   };
 }
 
-function makeStrykerReport(fileMutants: Readonly<Record<string, readonly string[]>>) {
-  const files: Record<string, { mutants: { id: string; status: string }[] }> = {};
-  for (const [fileName, statuses] of Object.entries(fileMutants)) {
+interface SyntheticMutant {
+  readonly id: string;
+  readonly status: string;
+  readonly mutatorName?: string;
+  readonly replacement?: string;
+  readonly location?: {
+    readonly start: { readonly line: number; readonly column: number };
+    readonly end: { readonly line: number; readonly column: number };
+  };
+}
+
+function makeStrykerReport(fileMutants: Readonly<Record<string, readonly (string | SyntheticMutant)[]>>) {
+  const files: Record<string, { mutants: SyntheticMutant[] }> = {};
+  for (const [fileName, entries] of Object.entries(fileMutants)) {
     files[fileName] = {
-      mutants: statuses.map((status, idx) => ({ id: `${fileName}:${String(idx)}`, status })),
+      mutants: entries.map((entry, idx) =>
+        typeof entry === 'string' ? { id: `${fileName}:${String(idx)}`, status: entry } : entry,
+      ),
     };
   }
   return { schemaVersion: '1', files };
@@ -485,11 +498,20 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     });
   });
 
-  describe('Q-01: Phase 1 + 2A StrykerJS configs, 26-shard matrix, 6/6 testTimeout & run-mutation-summary.mjs', () => {
-    it('configures all 5 Phase 2A packages with 79 existing pure-TS modules, 6/6 vitest testTimeout >= 15000, and 26-shard mutation.yml excluded from PR verify', () => {
+  describe('Q-01: Phase 1 + 2A StrykerJS configs, 40-shard matrix, 6/6 timeout tuning & run-mutation-summary.mjs', () => {
+    it('configures all 6 packages with timeoutMS=5000, timeoutFactor=2, 6/6 vitest testTimeout >= 15000, 40-shard --concurrency 2 mutation.yml, and contiguous blank-line range partitions', () => {
       const allSixDirs = ['kernel', 'interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
+      const lockedFloors: Readonly<Record<(typeof allSixDirs)[number], number>> = {
+        kernel: 58,
+        interchange: 36,
+        leather: 36,
+        horology: 33,
+        assembly: 59,
+        cam: 25,
+      };
       for (const dir of allSixDirs) {
-        const vitestStrykerPath = path.join(REPO_ROOT, 'packages', dir, 'vitest.stryker.config.ts');
+        const pkgDir = path.join(REPO_ROOT, 'packages', dir);
+        const vitestStrykerPath = path.join(pkgDir, 'vitest.stryker.config.ts');
         expect(existsSync(vitestStrykerPath), `Missing ${vitestStrykerPath}`).toBe(true);
         const cfgSrc = readFileSync(vitestStrykerPath, 'utf8');
         const timeoutMatch = /testTimeout\s*:\s*([0-9_]+)/.exec(cfgSrc);
@@ -498,6 +520,26 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         expect(timeoutMs, `packages/${dir}/vitest.stryker.config.ts testTimeout must be >= 15000`).toBeGreaterThanOrEqual(
           15000,
         );
+
+        const strykerPath = path.join(pkgDir, 'stryker.config.json');
+        expect(existsSync(strykerPath), `Missing ${strykerPath}`).toBe(true);
+        const strykerCfg = JSON.parse(readFileSync(strykerPath, 'utf8')) as {
+          timeoutMS?: number;
+          timeoutFactor?: number;
+          dryRunTimeoutMinutes?: number;
+          thresholds: { break: number };
+        };
+        expect(strykerCfg.timeoutMS, `packages/${dir}/stryker.config.json timeoutMS`).toBe(5000);
+        expect(strykerCfg.timeoutFactor, `packages/${dir}/stryker.config.json timeoutFactor`).toBe(2);
+        expect(strykerCfg.thresholds.break, `packages/${dir}/stryker.config.json thresholds.break`).toBe(
+          lockedFloors[dir],
+        );
+        if (dir === 'kernel' || dir === 'cam') {
+          expect(
+            strykerCfg.dryRunTimeoutMinutes,
+            `packages/${dir}/stryker.config.json dryRunTimeoutMinutes`,
+          ).toBe(15);
+        }
       }
 
       const phase2aDirs = ['interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
@@ -533,35 +575,52 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(totalPureModules).toBe(80);
 
       const mutationYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'mutation.yml'), 'utf8');
+      expect(mutationYml).toContain('stryker.shard.tmp.json --concurrency 2');
+      expect(mutationYml).toContain('npm run test:mutation --workspace="$WORKSPACE_NAME" -- --concurrency 2');
+
       const expectedShards = [
-        'kernel-solver-core',
-        'kernel-constraints-topo',
-        'kernel-document',
-        'kernel-feature-schema',
-        'kernel-persistence-params',
-        'interchange-2d-core',
-        'interchange-2d-cam',
+        'kernel-solver-dogleg',
+        'kernel-solver-la-sparse',
+        'kernel-constraints',
+        'kernel-profile-topo',
+        'kernel-document-a',
+        'kernel-document-b',
+        'kernel-document-c',
+        'kernel-document-d',
+        'kernel-feature-schema-a',
+        'kernel-feature-schema-b',
+        'kernel-persistence',
+        'kernel-params-reorder',
+        'interchange-2d-dxf-svg',
+        'interchange-2d-ir-poly',
+        'interchange-2d-knife-hpgl',
+        'interchange-2d-cam-tiled',
         'interchange-3d',
         'interchange-verify-2d',
         'interchange-verify-3d-comp',
         'leather-patterns-core',
         'leather-patterns-templates',
-        'leather-unroll-nest',
+        'leather-nest-geom-nfp',
+        'leather-nest-engine-a',
+        'leather-nest-engine-b',
         'leather-unroll-analytic',
-        'leather-unroll-squish',
+        'leather-unroll-squish-a',
+        'leather-unroll-squish-b',
         'leather-knowledge-core',
         'leather-stitching-catalog',
         'leather-stitching-engines',
         'horology-pure',
         'assembly-schema-se3',
         'assembly-mate-solver',
-        'cam-posts-ir',
+        'cam-ir-tools-dialects',
+        'cam-backplot',
         'cam-multiaxis-sim',
         'cam-zmap',
-        'cam-milling-25d',
+        'cam-milling-25d-a',
+        'cam-milling-25d-b',
         'cam-verify',
       ];
-      expect(expectedShards).toHaveLength(26);
+      expect(expectedShards).toHaveLength(40);
       for (const shard of expectedShards) {
         expect(mutationYml).toContain(`shard: ${shard}`);
       }
@@ -569,18 +628,30 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         (acc, pkg) => acc + pkg.shards.length,
         0,
       );
-      expect(totalConfiguredShards).toBe(26);
+      expect(totalConfiguredShards).toBe(40);
       expect(mutationYml).toContain('summarize:');
       expect(mutationYml).toContain('scripts/run-mutation-summary.mjs');
 
-      // Programmatic partition check: every package's mutation.yml shard union === stryker.config.json::mutate (0 missing, 0 duplicate)
+      // Programmatic partition check: every package's mutation.yml shard union === stryker.config.json::mutate
+      // (0 missing, 0 duplicate full-files, and exact contiguous blank-line [1..L1],[L1+1..L2],..,[Lk+1..999999] partitions for split files)
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(26);
+      expect(parsedShards).toHaveLength(40);
       expect(parsedShards.map((s) => s.shard)).toEqual(expectedShards);
       const summaryShards = runMutationMod.MUTATION_PACKAGES.flatMap((p) => p.shards);
       expect(summaryShards).toEqual(expectedShards);
 
+      const horologyShard = parsedShards.find((s) => s.shard === 'horology-pure');
+      expect(horologyShard).toEqual({
+        shard: 'horology-pure',
+        pkg: 'horology',
+        multiShard: false,
+        mutate: '',
+      });
+
+      const lineRangeRe = /^(.+):(\d+)-(\d+)$/;
+      const EOF_SENTINEL = 999999;
       let totalMutatedFiles = 0;
+      let splitFileCount = 0;
       for (const dir of allSixDirs) {
         const pkgDir = path.join(REPO_ROOT, 'packages', dir);
         const strykerCfg = JSON.parse(readFileSync(path.join(pkgDir, 'stryker.config.json'), 'utf8')) as {
@@ -590,8 +661,10 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         const pkgShards = parsedShards.filter((s) => s.pkg === dir);
         expect(pkgShards.length, `No shards in mutation.yml for ${dir}`).toBeGreaterThan(0);
 
-        const seen = new Map<string, string>();
+        const fullFileOwner = new Map<string, string>();
+        const rangedIntervals = new Map<string, { start: number; end: number; shard: string }[]>();
         const duplicates: string[] = [];
+
         for (const shard of pkgShards) {
           const patterns =
             !shard.multiShard && shard.mutate.trim().length === 0
@@ -600,25 +673,109 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
                   .split(',')
                   .map((s) => s.trim())
                   .filter(Boolean);
-          const shardFiles = expandRepoGlobs(pkgDir, patterns);
-          expect(shardFiles.length, `Shard ${shard.shard} matched 0 files`).toBeGreaterThan(0);
-          for (const f of shardFiles) {
-            if (seen.has(f)) {
-              duplicates.push(`${dir}/${f} (${seen.get(f)!} & ${shard.shard})`);
+          expect(patterns.length, `Shard ${shard.shard} has no mutate patterns`).toBeGreaterThan(0);
+
+          for (const pattern of patterns) {
+            const rangeMatch = lineRangeRe.exec(pattern);
+            if (rangeMatch !== null) {
+              const filePat = rangeMatch[1]!;
+              const start = Number(rangeMatch[2]!);
+              const end = Number(rangeMatch[3]!);
+              expect(start, `Invalid range start in ${shard.shard}: ${pattern}`).toBeGreaterThanOrEqual(1);
+              expect(end, `Invalid range end in ${shard.shard}: ${pattern}`).toBeGreaterThanOrEqual(start);
+              const matched = expandRepoGlobs(pkgDir, [filePat]);
+              expect(matched, `Line-range pattern ${pattern} in ${shard.shard} must match 1 file`).toHaveLength(1);
+              const f = matched[0]!;
+              const list = rangedIntervals.get(f) ?? [];
+              list.push({ start, end, shard: shard.shard });
+              rangedIntervals.set(f, list);
             } else {
-              seen.set(f, shard.shard);
+              const shardFiles = expandRepoGlobs(pkgDir, [pattern]);
+              expect(shardFiles.length, `Pattern ${pattern} in ${shard.shard} matched 0 files`).toBeGreaterThan(0);
+              for (const f of shardFiles) {
+                if (fullFileOwner.has(f)) {
+                  duplicates.push(`${dir}/${f} (${fullFileOwner.get(f)!} & ${shard.shard})`);
+                } else {
+                  fullFileOwner.set(f, shard.shard);
+                }
+              }
             }
           }
         }
 
-        const missing = [...expectedPkgFiles].filter((f) => !seen.has(f));
-        const extra = [...seen.keys()].filter((f) => !expectedPkgFiles.has(f));
+        // Verify no file is both full-file and line-range sharded
+        for (const f of rangedIntervals.keys()) {
+          if (fullFileOwner.has(f)) {
+            duplicates.push(`${dir}/${f} (full:${fullFileOwner.get(f)!} & ranged)`);
+          }
+        }
+
+        // Verify exact contiguous blank-line method/top-level boundary partitions for every split file
+        for (const [f, intervals] of rangedIntervals.entries()) {
+          splitFileCount += 1;
+          const sorted = [...intervals].sort((a, b) => a.start - b.start);
+          expect(sorted.length, `Split file ${dir}/${f} must have >= 2 shards`).toBeGreaterThanOrEqual(2);
+          expect(sorted[0]!.start, `Split file ${dir}/${f} must start at line 1`).toBe(1);
+          expect(
+            sorted[sorted.length - 1]!.end,
+            `Split file ${dir}/${f} final shard must use ${EOF_SENTINEL} EOF sentinel`,
+          ).toBe(EOF_SENTINEL);
+
+          const fileLines = readFileSync(path.join(pkgDir, f), 'utf8').split(/\r?\n/);
+          const fileLineCount = fileLines.length;
+          for (let i = 0; i < sorted.length - 1; i += 1) {
+            const cur = sorted[i]!;
+            const next = sorted[i + 1]!;
+            expect(
+              next.start,
+              `Gap or overlap in ${dir}/${f} between ${cur.shard} (..${cur.end}) and ${next.shard} (${next.start}..)`,
+            ).toBe(cur.end + 1);
+            expect(
+              cur.end,
+              `Split boundary L=${cur.end} in ${dir}/${f} must be < fileLineCount (${fileLineCount})`,
+            ).toBeLessThan(fileLineCount);
+
+            // Split line Li must be a blank line strictly outside multi-line block interiors
+            const splitLine = fileLines[cur.end - 1] ?? '';
+            expect(
+              splitLine.trim(),
+              `Split boundary ${dir}/${f}:${cur.end} (${cur.shard}) must be a blank line`,
+            ).toBe('');
+
+            // Previous non-blank line closes a top-level or class-member block (indent 0 or 2 spaces, ends with "}")
+            let prevIdx = cur.end - 2;
+            while (prevIdx >= 0 && (fileLines[prevIdx] ?? '').trim() === '') {
+              prevIdx -= 1;
+            }
+            const prevLine = prevIdx >= 0 ? (fileLines[prevIdx] ?? '') : '';
+            expect(
+              prevLine,
+              `Line before split ${dir}/${f}:${cur.end} must close a top-level/class-member declaration`,
+            ).toMatch(/^ {0,2}\}$/);
+
+            // Next non-blank line starts at top-level or class-member indentation (0 or 2 spaces)
+            let nextIdx = cur.end;
+            while (nextIdx < fileLines.length && (fileLines[nextIdx] ?? '').trim() === '') {
+              nextIdx += 1;
+            }
+            const nextLine = nextIdx < fileLines.length ? (fileLines[nextIdx] ?? '') : '';
+            expect(
+              nextLine,
+              `Line after split ${dir}/${f}:${cur.end} must begin a top-level/class-member declaration or docblock`,
+            ).toMatch(/^ {0,2}(\/\*\*|export |function |async |private |public |protected |static |readonly |#|class |interface |type |const )/);
+          }
+        }
+
+        const coveredFiles = new Set<string>([...fullFileOwner.keys(), ...rangedIntervals.keys()]);
+        const missing = [...expectedPkgFiles].filter((f) => !coveredFiles.has(f));
+        const extra = [...coveredFiles].filter((f) => !expectedPkgFiles.has(f));
         expect(duplicates, `Duplicate shard files in ${dir}`).toEqual([]);
         expect(missing, `Missing stryker.config.json files in ${dir}`).toEqual([]);
         expect(extra, `Extra shard files not in stryker.config.json in ${dir}`).toEqual([]);
         totalMutatedFiles += expectedPkgFiles.size;
       }
       expect(totalMutatedFiles).toBe(95);
+      expect(splitFileCount).toBe(4);
 
       const ciYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
       expect(ciYml).not.toContain('stryker');
@@ -629,17 +786,17 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(rootPkg.scripts['verify']).not.toContain('mutation');
     });
 
-    it('merges multi-shard reports into MutationSummaryReportV1 and rejects runtimeError > 0 or floor breach', () => {
+    it('merges multi-shard reports into MutationSummaryReportV1, permits disjoint same-file line-range shards, and rejects overlapping mutant keys, runtimeError > 0, or floor breach', () => {
       const passing = runMutationMod.summarizeMutationReports(
         [
           {
-            shardId: 'kernel-solver-core',
+            shardId: 'kernel-solver-dogleg',
             report: makeStrykerReport({
               'src/sketch/solver/dogleg-solver.ts': ['Killed', 'Killed', 'Timeout', 'Survived'],
             }),
           },
           {
-            shardId: 'kernel-document',
+            shardId: 'kernel-document-a',
             report: makeStrykerReport({
               'src/document/document-session.ts': ['Killed', 'Killed', 'Survived', 'CompileError'],
             }),
@@ -661,6 +818,148 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(passing.kernelScore).toBe(71.43);
       expect(passing.packages['@sjcad/kernel']?.passedThreshold).toBe(true);
       expect(passing.packages['@sjcad/horology']?.mutationScore).toBe(75);
+
+      // Disjoint same-file line-range shards for src/document/document-session.ts MUST pass & sum accurately
+      const disjointSameFile = runMutationMod.summarizeMutationReports(
+        [
+          {
+            shardId: 'kernel-document-a',
+            report: makeStrykerReport({
+              'src/document/document-session.ts': [
+                {
+                  id: '1',
+                  status: 'Killed',
+                  mutatorName: 'ArithmeticOperator',
+                  replacement: '-',
+                  location: { start: { line: 120, column: 10 }, end: { line: 120, column: 15 } },
+                },
+                {
+                  id: '2',
+                  status: 'Timeout',
+                  mutatorName: 'ConditionalExpression',
+                  replacement: 'true',
+                  location: { start: { line: 450, column: 8 }, end: { line: 450, column: 24 } },
+                },
+                {
+                  id: '3',
+                  status: 'Survived',
+                  mutatorName: 'BooleanLiteral',
+                  replacement: 'false',
+                  location: { start: { line: 1990, column: 12 }, end: { line: 1990, column: 16 } },
+                },
+              ],
+            }),
+          },
+          {
+            shardId: 'kernel-document-b',
+            report: makeStrykerReport({
+              'src/document/document-session.ts': [
+                {
+                  id: '1',
+                  status: 'Killed',
+                  mutatorName: 'ArithmeticOperator',
+                  replacement: '-',
+                  location: { start: { line: 2010, column: 10 }, end: { line: 2010, column: 15 } },
+                },
+                {
+                  id: '2',
+                  status: 'Killed',
+                  mutatorName: 'EqualityOperator',
+                  replacement: '!==',
+                  location: { start: { line: 2500, column: 14 }, end: { line: 2500, column: 17 } },
+                },
+              ],
+            }),
+          },
+        ],
+        { commit: 'abc1234', commitFullSha: 'a'.repeat(40), hostClass: 'ci' },
+      );
+      expect(disjointSameFile.allThresholdsPassed).toBe(true);
+      expect(disjointSameFile.failures).toEqual([]);
+      // 4 detected (3 Killed + 1 Timeout) / 5 valid = 80%
+      expect(disjointSameFile.kernelScore).toBe(80);
+      expect(disjointSameFile.packages['@sjcad/kernel']?.totalMutants).toBe(5);
+      expect(disjointSameFile.packages['@sjcad/kernel']?.passedThreshold).toBe(true);
+
+      // Overlapping/duplicate mutant location key across two shards on the same file MUST FAIL
+      // even when Stryker assigns different per-shard sequential IDs ('1' vs '99')
+      const overlapDir = makeTempDir('sjcad-mut-overlap-');
+      const shardADir = path.join(overlapDir, 'mutation-report-kernel-document-a');
+      const shardBDir = path.join(overlapDir, 'mutation-report-kernel-document-b');
+      mkdirSync(shardADir, { recursive: true });
+      mkdirSync(shardBDir, { recursive: true });
+      const reportA = makeStrykerReport({
+        'src/document/document-session.ts': [
+          {
+            id: '1',
+            status: 'Killed',
+            mutatorName: 'ArithmeticOperator',
+            replacement: '-',
+            location: { start: { line: 1995, column: 10 }, end: { line: 1995, column: 15 } },
+          },
+          {
+            id: '2',
+            status: 'Killed',
+            mutatorName: 'BooleanLiteral',
+            replacement: 'false',
+            location: { start: { line: 2005, column: 6 }, end: { line: 2005, column: 10 } },
+          },
+        ],
+      });
+      const reportB = makeStrykerReport({
+        'src/document/document-session.ts': [
+          {
+            id: '99',
+            status: 'Killed',
+            mutatorName: 'BooleanLiteral',
+            replacement: 'false',
+            location: { start: { line: 2005, column: 6 }, end: { line: 2005, column: 10 } },
+          },
+          {
+            id: '100',
+            status: 'Killed',
+            mutatorName: 'EqualityOperator',
+            replacement: '!==',
+            location: { start: { line: 2100, column: 12 }, end: { line: 2100, column: 15 } },
+          },
+        ],
+      });
+
+      const overlapInMemory = runMutationMod.summarizeMutationReports(
+        [
+          { shardId: 'kernel-document-a', report: reportA },
+          { shardId: 'kernel-document-b', report: reportB },
+        ],
+        { commit: 'abc1234', commitFullSha: 'a'.repeat(40), hostClass: 'ci' },
+      );
+      expect(overlapInMemory.allThresholdsPassed).toBe(false);
+      expect(overlapInMemory.packages['@sjcad/kernel']?.passedThreshold).toBe(false);
+      expect(
+        overlapInMemory.failures.some(
+          (f) => f.includes('duplicate/overlapping mutant') && f.includes('src/document/document-session.ts:2005:6-2005:10'),
+        ),
+      ).toBe(true);
+
+      writeFileSync(path.join(shardADir, 'mutation.json'), JSON.stringify(reportA), 'utf8');
+      writeFileSync(path.join(shardBDir, 'mutation.json'), JSON.stringify(reportB), 'utf8');
+      const overlapOutPath = path.join(overlapDir, 'summary.json');
+      const overlapCli = spawnSync(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, 'scripts', 'run-mutation-summary.mjs'),
+          `--in-dir=${overlapDir}`,
+          `--out=${overlapOutPath}`,
+          '--host-class=ci',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      );
+      expect(overlapCli.status).toBe(1);
+      const overlapEmitted = JSON.parse(readFileSync(overlapOutPath, 'utf8')) as {
+        allThresholdsPassed: boolean;
+        failures: string[];
+      };
+      expect(overlapEmitted.allThresholdsPassed).toBe(false);
+      expect(overlapEmitted.failures.some((f) => f.includes('duplicate/overlapping mutant'))).toBe(true);
 
       // RuntimeError > 0 MUST fail even with high mutation score!
       const dir = makeTempDir('sjcad-mut-err-');
@@ -700,13 +999,13 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       const lowKernel = runMutationMod.summarizeMutationReports(
         [
           {
-            shardId: 'kernel-solver-core',
+            shardId: 'kernel-solver-dogleg',
             report: makeStrykerReport({
               'src/sketch/solver/dogleg-solver.ts': ['Killed', 'Survived', 'Survived'],
             }),
           },
           {
-            shardId: 'kernel-document',
+            shardId: 'kernel-document-a',
             report: makeStrykerReport({
               'src/document/document-session.ts': ['Killed', 'Survived'],
             }),
