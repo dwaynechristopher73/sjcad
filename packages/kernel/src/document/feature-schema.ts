@@ -54,6 +54,12 @@ import type {
   SketchPlaneRef,
   Vec2,
 } from '../sketch/sketch-schema.js';
+import {
+  normalizeSketch3DParams,
+  type EvaluatedSketch3DSegmentSet,
+  type Sketch3DEntityId,
+  type Sketch3DFeatureParams,
+} from '../sketch/sketch3d-schema.js';
 import type {
   SketchProfileId,
   SketchProfileRegion,
@@ -105,7 +111,8 @@ export type FeatureKind =
   | 'splitBody'
   | 'scaleBody'
   | 'moveCopyBody'
-  | 'mold_compensation';
+  | 'mold_compensation'
+  | 'sketch3d';
 
 /** Boolean combination mode for sketch-driven solid features. */
 export type BooleanOperationKind = 'new' | 'join' | 'cut' | 'intersect';
@@ -328,6 +335,12 @@ export type SweepSpineRef =
       readonly kind: 'solidEdges';
       readonly sourceFeatureId: FeatureId;
       readonly edges: readonly TopoEdgeSelector[];
+    }
+  | {
+      readonly kind: 'sketch3d';
+      readonly sketch3dFeatureId: FeatureId;
+      /** Optional entity subset filter; omitted uses the full primary wire of the 3D sketch. */
+      readonly entityIds?: readonly Sketch3DEntityId[] | undefined;
     };
 
 /** Parameters for a path Sweep feature. */
@@ -718,7 +731,18 @@ export type FeatureNode =
       readonly params: MoldCompensationFeatureParams;
       readonly visible: boolean;
       readonly suppressed?: boolean | undefined;
-    };
+    }
+  | Sketch3DFeatureNode;
+
+/** Parametric 3D Sketch feature node (`kind: 'sketch3d'`). */
+export interface Sketch3DFeatureNode {
+  readonly id: FeatureId;
+  readonly name: string;
+  readonly kind: 'sketch3d';
+  readonly params: Sketch3DFeatureParams;
+  readonly visible: boolean;
+  readonly suppressed?: boolean | undefined;
+}
 
 /** Input payload for adding a new parametric feature. */
 export type FeatureInput =
@@ -889,6 +913,13 @@ export type FeatureInput =
       readonly params: MoldCompensationFeatureParams;
       readonly visible?: boolean | undefined;
       readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'sketch3d';
+      readonly name?: string | undefined;
+      readonly params: Sketch3DFeatureParams;
+      readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     };
 
 /** Patch payload for updating an existing parametric feature. */
@@ -1012,6 +1043,11 @@ export type FeatureUpdatePatch =
       readonly kind: 'mold_compensation';
       readonly name?: string | undefined;
       readonly params: MoldCompensationFeatureParams;
+    }
+  | {
+      readonly kind: 'sketch3d';
+      readonly name?: string | undefined;
+      readonly params: Sketch3DFeatureParams;
     };
 
 /** Per-kind monotonic naming counters stored inside DocumentState for deterministic undo/redo. */
@@ -1040,6 +1076,7 @@ export interface KindSequenceCounters {
   readonly scaleBody?: number | undefined;
   readonly moveCopyBody?: number | undefined;
   readonly mold_compensation?: number | undefined;
+  readonly sketch3d?: number | undefined;
 }
 
 /** Immutable serializable document state for the parametric feature tree. */
@@ -1507,10 +1544,29 @@ export type EvaluatedFeature = (
       readonly vertexCount: number;
       readonly triangleCount: number;
     }
+  | EvaluatedSketch3DFeature
 ) & {
   /** Active unsuppressed Mode B mold compensation lineage (Double-Compensation Guard). */
   readonly activeMoldCompensation?: ActiveMoldCompensationMeta | undefined;
 };
+
+/** Evaluated snapshot for a parametric 3D Sketch feature (`kind: 'sketch3d'`). */
+export interface EvaluatedSketch3DFeature {
+  readonly id: FeatureId;
+  readonly name: string;
+  readonly kind: 'sketch3d';
+  readonly params: Sketch3DFeatureParams;
+  readonly visible: boolean;
+  readonly suppressed: boolean;
+  readonly suppressedByDependency: boolean;
+  readonly rolledBack: boolean;
+  readonly wireframe: EvaluatedSketch3DSegmentSet | null;
+  readonly volume: 0;
+  readonly boundingBox: BoundingBox | null;
+  readonly mesh: null;
+  readonly vertexCount: 0;
+  readonly triangleCount: 0;
+}
 
 /** Evaluated B-Rep and tessellation snapshot returned to callers and Workers. */
 export interface DocumentEvaluation {
@@ -2384,6 +2440,16 @@ function cloneSweepSpineRef(spine: SweepSpineRef): SweepSpineRef {
       ...(spine.entityIds !== undefined ? { entityIds: [...spine.entityIds] } : {}),
     };
   }
+  if (spine.kind === 'sketch3d') {
+    if (spine.sketch3dFeatureId.trim().length === 0) {
+      throw new RangeError('Sweep sketch3d spine requires a non-empty sketch3dFeatureId');
+    }
+    return {
+      kind: 'sketch3d',
+      sketch3dFeatureId: spine.sketch3dFeatureId,
+      ...(spine.entityIds !== undefined ? { entityIds: [...spine.entityIds] } : {}),
+    };
+  }
   if (spine.sourceFeatureId.trim().length === 0) {
     throw new RangeError('Sweep solidEdges spine requires a non-empty sourceFeatureId');
   }
@@ -3236,6 +3302,15 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         visible: node.visible,
         suppressed,
       };
+    case 'sketch3d':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'sketch3d',
+        params: normalizeSketch3DParams(node.params),
+        visible: node.visible,
+        suppressed,
+      };
   }
 }
 
@@ -3289,6 +3364,9 @@ export function cloneDocumentState(state: DocumentState): DocumentState {
         : {}),
       ...(state.nextKindSequence.mold_compensation !== undefined
         ? { mold_compensation: state.nextKindSequence.mold_compensation }
+        : {}),
+      ...(state.nextKindSequence.sketch3d !== undefined
+        ? { sketch3d: state.nextKindSequence.sketch3d }
         : {}),
     },
     ...(parameters !== undefined ? { parameters } : {}),
@@ -3347,6 +3425,8 @@ export function defaultFeatureName(kind: FeatureKind, index: number): string {
       return `Move/Copy Body ${String(index)}`;
     case 'mold_compensation':
       return `Mold Compensation ${String(index)}`;
+    case 'sketch3d':
+      return `3D Sketch ${String(index)}`;
   }
 }
 
@@ -3401,6 +3481,8 @@ export function getFeatureSignature(node: FeatureNode): string {
       return `moveCopyBody:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'mold_compensation':
       return `mold_compensation:${JSON.stringify(node.params)}${suppressedSuffix}`;
+    case 'sketch3d':
+      return `sketch3d:${JSON.stringify(node.params)}${suppressedSuffix}`;
   }
 }
 

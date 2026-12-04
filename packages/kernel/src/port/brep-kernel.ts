@@ -96,6 +96,21 @@ export interface TessellationOptions {
   readonly relative?: boolean | undefined;
 }
 
+/** Options for sampling a wire/edge/compound shape into packed world-mm wireframe line segments. */
+export interface WireframeSampleOptions {
+  /** Chord deflection in canonical mm (defaults to profile linearDeflectionMm). */
+  readonly deflectionMm: number;
+}
+
+/** Packed world-mm polyline segments and analytical arc length sampled from a B-Rep wire/edge/compound. */
+export interface SampledWireframePolylines {
+  /** Packed [x0,y0,z0, x1,y1,z1, ...] world-mm segment pairs ready for zero-copy Transferable. */
+  readonly segmentsMm: Float32Array;
+  /** Exact analytical arc length computed by OCCT BRepGProp::LinearProperties (`occt.getLength`). */
+  readonly totalLengthMm: number;
+  readonly edgeCount: number;
+}
+
 /** Options for opt-in multi-stage B-Rep shape healing (`healImportedShape`). */
 export interface HealImportedShapeOptions {
   /** Primary solid healing tolerance in mm (strictly in `(0, 1e-3]`; defaults to `1e-4`, escalating to `1e-3`). */
@@ -982,6 +997,12 @@ export interface BRepKernel {
     points: readonly Vec3[],
     options?: InterpolatedCurveOptions,
   ): ShapeId;
+  createLine3DEdgeShape(start: Vec3, end: Vec3): ShapeId;
+  createArc3DEdgeShape(start: Vec3, mid: Vec3, end: Vec3): ShapeId;
+  sampleWireframePolylines(
+    shapeId: ShapeId,
+    options: WireframeSampleOptions,
+  ): SampledWireframePolylines;
   createWireFromEdgesShape(edgeShapeIds: readonly ShapeId[]): ShapeId;
   getEdgeNurbsData(shapeId: ShapeId, edgeIndex?: number): NurbsCurveSpec;
   createNurbsSurfaceShape(spec: NurbsSurfaceSpec): ShapeId;

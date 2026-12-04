@@ -276,6 +276,8 @@ function featureNodeToInput(node: FeatureNode): FeatureInput {
       return { kind: 'moveCopyBody', name: node.name, visible: node.visible, params: node.params };
     case 'mold_compensation':
       return { kind: 'mold_compensation', name: node.name, visible: node.visible, params: node.params };
+    case 'sketch3d':
+      return { kind: 'sketch3d', name: node.name, visible: node.visible, params: node.params };
   }
 }
 

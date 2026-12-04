@@ -73,6 +73,7 @@ import {
   type PointFaceClassification,
   type ProfileFaceWithEdges,
   type RibSideMode,
+  type SampledWireframePolylines,
   type SewShapesOptions,
   type ShapeId,
   type ShapeMaxTolerances,
@@ -100,6 +101,7 @@ import {
   type ThreadGrooveParams,
   type TorusParams,
   type Vec3,
+  type WireframeSampleOptions,
   type XcafColor3,
   type XcafDatumSpec,
   type XcafExportNode,
@@ -111,6 +113,7 @@ import {
   type XcafLocation,
   type XcafStepExportOptions,
 } from '../port/brep-kernel.js';
+import { computeArc3DCircumcircle } from '../sketch/sketch3d-schema.js';
 import type {
   PlanarFaceSelector,
   SketchEntity,
@@ -6705,19 +6708,116 @@ class OcctWasmBRepKernel implements BRepKernel {
     return this.#registerHandle(handle);
   }
 
+  createLine3DEdgeShape(start: Vec3, end: Vec3): ShapeId {
+    this.#assertActive();
+    validateVec3('start', start);
+    validateVec3('end', end);
+    if (Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]) <= 1e-6) {
+      throw new RangeError('createLine3DEdgeShape requires endpoints > 1e-6 mm apart');
+    }
+    let handle: ShapeHandle;
+    try {
+      handle = this.#occt.makeLineEdge(toOcctVec3(start), toOcctVec3(end));
+    } catch (error: unknown) {
+      rethrowOcctAsTopoError(error);
+    }
+    return this.#registerHandle(handle);
+  }
+
+  createArc3DEdgeShape(start: Vec3, mid: Vec3, end: Vec3): ShapeId {
+    this.#assertActive();
+    computeArc3DCircumcircle(start, mid, end);
+    let handle: ShapeHandle;
+    try {
+      handle = this.#occt.makeArcEdge(toOcctVec3(start), toOcctVec3(mid), toOcctVec3(end));
+    } catch (error: unknown) {
+      rethrowOcctAsTopoError(error);
+    }
+    return this.#registerHandle(handle);
+  }
+
+  sampleWireframePolylines(
+    shapeId: ShapeId,
+    options: WireframeSampleOptions,
+  ): SampledWireframePolylines {
+    const handle = this.#resolveHandle(shapeId);
+    if (!Number.isFinite(options.deflectionMm) || options.deflectionMm <= 0) {
+      throw new RangeError(
+        `sampleWireframePolylines deflectionMm must be positive finite, received ${String(options.deflectionMm)}`,
+      );
+    }
+    const mark = this.#occt.checkpoint();
+    try {
+      const wf = this.#occt.wireframe(handle, options.deflectionMm);
+      const rawLength = this.#occt.getLength(handle);
+      let totalSegments = 0;
+      for (let g = 0; g + 2 < wf.edgeGroups.length; g += 3) {
+        const vertCount = Math.floor(wf.edgeGroups[g + 1]! / 3);
+        if (vertCount >= 2) {
+          totalSegments += vertCount - 1;
+        }
+      }
+      const segmentsMm = new Float32Array(totalSegments * 6);
+      let out = 0;
+      for (let g = 0; g + 2 < wf.edgeGroups.length; g += 3) {
+        const startFloat = wf.edgeGroups[g]!;
+        const vertCount = Math.floor(wf.edgeGroups[g + 1]! / 3);
+        for (let v = 0; v < vertCount - 1; v++) {
+          const i = startFloat + v * 3;
+          segmentsMm[out++] = wf.points[i]!;
+          segmentsMm[out++] = wf.points[i + 1]!;
+          segmentsMm[out++] = wf.points[i + 2]!;
+          segmentsMm[out++] = wf.points[i + 3]!;
+          segmentsMm[out++] = wf.points[i + 4]!;
+          segmentsMm[out++] = wf.points[i + 5]!;
+        }
+      }
+      return {
+        segmentsMm,
+        totalLengthMm: Number.isFinite(rawLength) ? rawLength : 0,
+        edgeCount: wf.edgeCount,
+      };
+    } catch (error: unknown) {
+      rethrowOcctAsTopoError(error);
+    } finally {
+      this.#occt.releaseSince(mark);
+    }
+  }
+
   createWireFromEdgesShape(edgeShapeIds: readonly ShapeId[]): ShapeId {
     this.#assertActive();
     if (edgeShapeIds.length === 0) {
       throw new RangeError('createWireFromEdgesShape requires at least one edge');
     }
-    const edgeHandles = edgeShapeIds.map((id) => this.#resolveHandle(id));
-    let wireHandle: ShapeHandle;
+    const rawHandles = edgeShapeIds.map((id) => this.#resolveHandle(id));
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
     try {
-      wireHandle = this.#occt.makeWire(edgeHandles);
-    } catch (error: unknown) {
-      rethrowOcctAsTopoError(error);
+      const edgeHandles: ShapeHandle[] = [];
+      for (const h of rawHandles) {
+        if (this.#occt.isEdge(h)) {
+          edgeHandles.push(h);
+        } else {
+          const subEdges = this.#occt.getSubShapes(h, 'edge');
+          temps.push(...subEdges);
+          edgeHandles.push(...subEdges);
+        }
+      }
+      if (edgeHandles.length === 0) {
+        throw new RangeError('createWireFromEdgesShape found zero edges in provided shapes');
+      }
+      let wireHandle: ShapeHandle;
+      try {
+        wireHandle = this.#occt.makeWire(edgeHandles);
+      } catch (error: unknown) {
+        rethrowOcctAsTopoError(error);
+      }
+      temps.push(wireHandle);
+      finalHandle = wireHandle;
+      return this.#registerHandle(wireHandle);
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
     }
-    return this.#registerHandle(wireHandle);
   }
 
   getEdgeNurbsData(shapeId: ShapeId, edgeIndex = 0): NurbsCurveSpec {

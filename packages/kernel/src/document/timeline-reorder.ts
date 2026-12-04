@@ -111,6 +111,15 @@ export function getDirectFeatureDependencies(feature: FeatureNode): readonly Fea
       return getDatumAxisDependencies(feature.params.definition);
     case 'sketch':
       return collectPlaneRefDependencies(feature.params.plane);
+    case 'sketch3d': {
+      const deps: FeatureId[] = [];
+      for (const entity of feature.params.entities) {
+        if (entity.kind === 'curveOnSurface3d') {
+          deps.push(entity.targetFeatureId);
+        }
+      }
+      return deps;
+    }
     case 'extrude': {
       const extentDeps: FeatureId[] = [];
       if (
@@ -159,19 +168,19 @@ export function getDirectFeatureDependencies(feature: FeatureNode): readonly Fea
         ...(feature.params.targetFeatureIds ?? []),
       ];
     case 'sweep': {
+      const resolveSpineDep = (
+        ref: Extract<FeatureNode, { readonly kind: 'sweep' }>['params']['spine'],
+      ): FeatureId =>
+        ref.kind === 'sketchEntities'
+          ? ref.sketchFeatureId
+          : ref.kind === 'sketch3d'
+            ? ref.sketch3dFeatureId
+            : ref.sourceFeatureId;
       const auxDep =
-        feature.params.auxSpine !== undefined
-          ? [
-              feature.params.auxSpine.kind === 'sketchEntities'
-                ? feature.params.auxSpine.sketchFeatureId
-                : feature.params.auxSpine.sourceFeatureId,
-            ]
-          : [];
+        feature.params.auxSpine !== undefined ? [resolveSpineDep(feature.params.auxSpine)] : [];
       return [
         feature.params.profileSketchFeatureId,
-        feature.params.spine.kind === 'sketchEntities'
-          ? feature.params.spine.sketchFeatureId
-          : feature.params.spine.sourceFeatureId,
+        resolveSpineDep(feature.params.spine),
         ...auxDep,
         ...(feature.params.targetFeatureIds ?? []),
       ];
