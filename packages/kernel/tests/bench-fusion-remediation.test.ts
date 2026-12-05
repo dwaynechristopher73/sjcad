@@ -1691,4 +1691,370 @@ describe('Wave 12 Track C — F-02 exact OCCT curves, UUID scoping, signed TwoSi
     expect(indexSrc).not.toContain('translateFusionGalleryDesign');
     expect(workerMod.F02_MAX_VOL_REL_ERROR).toBe(1e-5);
   });
+
+  it('Wave 17 Track B — pre-fuses untapered coplanar multi-profile faces with exact area preservation, clamps inward-taper cone apex, and resolves tiny-chord Arc3D direction', () => {
+    // 1) Untapered coplanar 3-profile grid sharing edges with 1 target body UUID -> pre-fuses to bodyCount = 1, volRel <= 1e-8
+    const coplanarGridDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_grid' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_grid' },
+      ],
+      entities: {
+        sk_grid: {
+          type: 'Sketch',
+          profiles: {
+            p0: { loops: [makeRectLoopCm(0, 0, 1, 1, true)] },
+            p1: { loops: [makeRectLoopCm(1, 0, 2, 1, true)] },
+            p2: { loops: [makeRectLoopCm(2, 0, 3, 1, true)] },
+          },
+        },
+        ext_grid: {
+          type: 'ExtrudeFeature',
+          profiles: [
+            { sketch: 'sk_grid', profile: 'p0' },
+            { sketch: 'sk_grid', profile: 'p1' },
+            { sketch: 'sk_grid', profile: 'p2' },
+          ],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'SymmetricFeatureExtentType',
+          extent_one: { type: 'SymmetricExtentDefinition', distance: { value: 0.5 }, is_full_length: false },
+          extrude_bodies: ['single_body'],
+          bodies: { single_body: { index: 0 } },
+        },
+      },
+    };
+    const gridTr = translateFusionGalleryDesign(coplanarGridDesign, { unitScaleToMm: 10 });
+    expect(gridTr.ok).toBe(true);
+    const gridBuilt = workerMod.executeTranslatedFusionOps(kernel, gridTr.ops);
+    expect(gridBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(gridBuilt!.shapeId)).toBe(true);
+      expect(gridBuilt!.bodyCount).toBe(1);
+      // 30 x 10 x 10 mm = 3000 mm^3
+      expect(Math.abs(kernel.getVolume(gridBuilt!.shapeId) - 3000) / 3000).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (gridBuilt !== null) kernel.releaseShape(gridBuilt.shapeId);
+    }
+
+    // 2) Tiny-chord / huge-radius Arc3D (R = 500 mm, rawDelta = 0.0005 rad) must NOT flip to 359.97 deg complement
+    const R = 50; // 500 mm in cm
+    const dTheta = 0.0005;
+    const pStart = { x: R, y: 0, z: 0 };
+    const pEnd = { x: R * Math.cos(dTheta), y: R * Math.sin(dTheta), z: 0 };
+    const pCorner = { x: R - 1, y: 0.5 * R * Math.sin(dTheta), z: 0 };
+    const tinyArcDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_arc' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_arc' },
+      ],
+      entities: {
+        sk_arc: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    {
+                      type: 'Arc3D',
+                      curve: 'tiny_arc',
+                      center_point: { x: 0, y: 0, z: 0 },
+                      radius: R,
+                      start_point: pStart,
+                      end_point: pEnd,
+                      start_angle: 0,
+                      end_angle: dTheta,
+                      reference_vector: { x: 1, y: 0, z: 0 },
+                      normal: { x: 0, y: 0, z: 1 },
+                    },
+                    { type: 'Line3D', curve: 'l1', start_point: pEnd, end_point: pCorner },
+                    { type: 'Line3D', curve: 'l2', start_point: pCorner, end_point: pStart },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_arc: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_arc', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+        },
+      },
+    };
+    const arcTr = translateFusionGalleryDesign(tinyArcDesign, { unitScaleToMm: 10 });
+    expect(arcTr.ok).toBe(true);
+    const arcSeg = arcTr.ops[0]!.profiles[0]!.region.outerLoop.segments.find((s) => s.kind === 'arc');
+    expect(arcSeg).toBeDefined();
+    if (arcSeg !== undefined && arcSeg.kind === 'arc') {
+      expect(Math.abs(Math.abs(arcSeg.sweepAngle) - dTheta)).toBeLessThan(1e-6);
+    }
+    const arcBuilt = workerMod.executeTranslatedFusionOps(kernel, arcTr.ops);
+    expect(arcBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(arcBuilt!.shapeId)).toBe(true);
+      const triAreaMm2 =
+        0.5 *
+        Math.abs(
+          (pEnd.x - pStart.x) * (pCorner.y - pStart.y) - (pCorner.x - pStart.x) * (pEnd.y - pStart.y),
+        ) *
+        100;
+      const segAreaMm2 = 0.5 * 500 * 500 * (dTheta - Math.sin(dTheta));
+      const expectedVol = (triAreaMm2 + segAreaMm2) * 10;
+      expect(Math.abs(kernel.getVolume(arcBuilt!.shapeId) - expectedVol) / expectedVol).toBeLessThanOrEqual(
+        1e-8,
+      );
+    } finally {
+      if (arcBuilt !== null) kernel.releaseShape(arcBuilt.shapeId);
+    }
+
+    // 3) Extreme inward-taper circle (R = 1 mm, dist = 1 mm, taper = -70 deg -> h_apex = 0.36397 mm) clamps cleanly to cone apex
+    const taperRad = (-70 * Math.PI) / 180;
+    const coneApexDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_cone' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_cone' },
+      ],
+      entities: {
+        sk_cone: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Circle3D', curve: 'c0', center_point: { x: 0, y: 0, z: 0 }, radius: 0.1 }, // R = 1 mm
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_cone: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_cone', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: {
+            type: 'DistanceExtentDefinition',
+            distance: { value: 0.1 }, // 1.0 mm > h_apex = 0.36397 mm
+            taper_angle: { value: taperRad },
+          },
+        },
+      },
+    };
+    const coneTr = translateFusionGalleryDesign(coneApexDesign, { unitScaleToMm: 10 });
+    expect(coneTr.ok).toBe(true);
+    const coneBuilt = workerMod.executeTranslatedFusionOps(kernel, coneTr.ops);
+    expect(coneBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(coneBuilt!.shapeId)).toBe(true);
+      const hApex = 1.0 / Math.tan(Math.abs(taperRad));
+      const expectedConeVol = (Math.PI * 1.0 * 1.0 * hApex) / 3;
+      expect(
+        Math.abs(kernel.getVolume(coneBuilt!.shapeId) - expectedConeVol) / expectedConeVol,
+      ).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (coneBuilt !== null) kernel.releaseShape(coneBuilt.shapeId);
+    }
+
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+  });
+
+  it('Wave 17 Track B — resolves untrimmed EllipticalArc3D adjacent to NurbsCurve3D, deduplicates split full-ellipse hole quarters, and detects constant-offset world-plane sketches', () => {
+    // 1) Untrimmed EllipticalArc3D bounded by a NurbsCurve3D omitting start_point/end_point (must read control_points[0]/[last])
+    const ellNurbsDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_en' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_en' },
+      ],
+      entities: {
+        sk_en: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              properties: { area: 0.5 * Math.PI * 2 * 1 },
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    {
+                      type: 'EllipticalArc3D',
+                      curve: 'ea_untrimmed',
+                      center_point: { x: 0, y: 0, z: 0 },
+                      major_axis: { x: 1, y: 0, z: 0 },
+                      major_axis_radius: 2.0, // 20 mm
+                      minor_axis_radius: 1.0, // 10 mm
+                      normal: { x: 0, y: 0, z: 1 },
+                    },
+                    {
+                      type: 'NurbsCurve3D',
+                      curve: 'nb_close',
+                      degree: 1,
+                      // Deliberately omit start_point and end_point: endpoints must be read from control_points
+                      control_points: [
+                        { x: -2.0, y: 0, z: 0 },
+                        { x: 2.0, y: 0, z: 0 },
+                      ],
+                      knots: [0, 0, 1, 1],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_en: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_en', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+        },
+      },
+    };
+    const enTr = translateFusionGalleryDesign(ellNurbsDesign, { unitScaleToMm: 10 });
+    expect(enTr.ok).toBe(true);
+    const enBuilt = workerMod.executeTranslatedFusionOps(kernel, enTr.ops);
+    expect(enBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(enBuilt!.shapeId)).toBe(true);
+      const expectedVol = 0.5 * Math.PI * 20 * 10 * 10;
+      expect(Math.abs(kernel.getVolume(enBuilt!.shapeId) - expectedVol) / expectedVol).toBeLessThanOrEqual(
+        1e-8,
+      );
+    } finally {
+      if (enBuilt !== null) kernel.releaseShape(enBuilt.shapeId);
+    }
+
+    // 2) Duplicate untrimmed full-ellipse quarters in an inner hole loop collapse to 1 hole (not 4x subtracted)
+    const dupHoleCurve = {
+      type: 'EllipticalArc3D' as const,
+      curve: 'dup_ell_hole',
+      center_point: { x: 0, y: 0, z: 0 },
+      major_axis: { x: 1, y: 0, z: 0 },
+      major_axis_radius: 1.0, // 10 mm
+      minor_axis_radius: 0.5, // 5 mm
+      normal: { x: 0, y: 0, z: 1 },
+    };
+    const dupHoleDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_dh' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_dh' },
+      ],
+      entities: {
+        sk_dh: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    {
+                      type: 'Ellipse3D',
+                      curve: 'outer_ell',
+                      center_point: { x: 0, y: 0, z: 0 },
+                      major_axis: { x: 1, y: 0, z: 0 },
+                      major_axis_radius: 2.0, // 20 mm
+                      minor_axis_radius: 1.0, // 10 mm
+                      normal: { x: 0, y: 0, z: 1 },
+                    },
+                  ],
+                },
+                {
+                  is_outer: false,
+                  profile_curves: [dupHoleCurve, dupHoleCurve, dupHoleCurve, dupHoleCurve],
+                },
+              ],
+            },
+          },
+        },
+        ext_dh: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_dh', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 0.5 } },
+        },
+      },
+    };
+    const dhTr = translateFusionGalleryDesign(dupHoleDesign, { unitScaleToMm: 10 });
+    expect(dhTr.ok).toBe(true);
+    expect(dhTr.ops[0]!.profiles[0]!.region.holeLoops).toHaveLength(1);
+    const dhBuilt = workerMod.executeTranslatedFusionOps(kernel, dhTr.ops);
+    expect(dhBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(dhBuilt!.shapeId)).toBe(true);
+      const expectedVol = Math.PI * (20 * 10 - 10 * 5) * 5;
+      expect(Math.abs(kernel.getVolume(dhBuilt!.shapeId) - expectedVol) / expectedVol).toBeLessThanOrEqual(
+        1e-8,
+      );
+    } finally {
+      if (dhBuilt !== null) kernel.releaseShape(dhBuilt.shapeId);
+    }
+
+    // 3) Constant-offset world-space sketch (origin=(0,0,0), normal=(0,1,0), points all on plane y=50 cm)
+    const offsetWorldDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_ow' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_ow' },
+      ],
+      entities: {
+        sk_ow: {
+          type: 'Sketch',
+          transform: {
+            origin: { x: 0, y: 0, z: 0 },
+            x_axis: { x: 1, y: 0, z: 0 },
+            y_axis: { x: 0, y: 0, z: -1 },
+            z_axis: { x: 0, y: 1, z: 0 },
+          },
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Line3D', curve: 'w0', start_point: { x: 0, y: 50, z: 10 }, end_point: { x: 2, y: 50, z: 10 } },
+                    { type: 'Line3D', curve: 'w1', start_point: { x: 2, y: 50, z: 10 }, end_point: { x: 2, y: 50, z: 13 } },
+                    { type: 'Line3D', curve: 'w2', start_point: { x: 2, y: 50, z: 13 }, end_point: { x: 0, y: 50, z: 13 } },
+                    { type: 'Line3D', curve: 'w3', start_point: { x: 0, y: 50, z: 13 }, end_point: { x: 0, y: 50, z: 10 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_ow: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_ow', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 4.0 } }, // 40 mm
+        },
+      },
+    };
+    const owTr = translateFusionGalleryDesign(offsetWorldDesign, { unitScaleToMm: 10 });
+    expect(owTr.ok).toBe(true);
+    const owBuilt = workerMod.executeTranslatedFusionOps(kernel, owTr.ops);
+    expect(owBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(owBuilt!.shapeId)).toBe(true);
+      // 20 x 30 x 40 mm = 24000 mm^3 at y in [500, 540]
+      expect(Math.abs(kernel.getVolume(owBuilt!.shapeId) - 24000) / 24000).toBeLessThanOrEqual(1e-8);
+      const bb = kernel.getBoundingBox(owBuilt!.shapeId);
+      expect(bb.min[1]).toBeCloseTo(500, 5);
+      expect(bb.max[1]).toBeCloseTo(540, 5);
+    } finally {
+      if (owBuilt !== null) kernel.releaseShape(owBuilt.shapeId);
+    }
+
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+  });
 });

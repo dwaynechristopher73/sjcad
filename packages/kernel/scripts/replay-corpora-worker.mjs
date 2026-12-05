@@ -270,14 +270,45 @@ function computeThroughAllSpans(kernel, activeBodies, planeOrigin, planeNormal) 
   return { pos, neg };
 }
 
-function extrudeFaceWithOptionalTaper(kernel, faceId, normal, signedDistMm, taperRad) {
+function clampCircularInwardTaperDistance(region, signedDistMm, taperRad) {
+  if (
+    region === null ||
+    region === undefined ||
+    !Number.isFinite(taperRad) ||
+    taperRad >= -1e-9 ||
+    !Number.isFinite(signedDistMm) ||
+    Math.abs(signedDistMm) <= 1e-7
+  ) {
+    return signedDistMm;
+  }
+  if (
+    region.holeLoops.length === 0 &&
+    region.outerLoop.segments.length === 1 &&
+    region.outerLoop.segments[0].kind === 'circle'
+  ) {
+    const radius = region.outerLoop.segments[0].radius;
+    const tanAlpha = Math.tan(Math.abs(taperRad));
+    if (Number.isFinite(radius) && radius > 1e-7 && Number.isFinite(tanAlpha) && tanAlpha > 1e-9) {
+      const apexHeight = radius / tanAlpha;
+      if (Math.abs(signedDistMm) >= apexHeight * (1 - 1e-5)) {
+        // Truncate strictly 1e-4 before the singular zero-radius apex: top radius = 1e-4 * R,
+        // missing tip volume fraction = (1e-4)^3 = 1e-12 << 1e-5, preserving valid watertight B-Rep.
+        return Math.sign(signedDistMm) * apexHeight * (1 - 1e-4);
+      }
+    }
+  }
+  return signedDistMm;
+}
+
+function extrudeFaceWithOptionalTaper(kernel, faceId, normal, signedDistMm, taperRad, region = null) {
   if (!Number.isFinite(signedDistMm) || Math.abs(signedDistMm) <= 1e-7) {
     return null;
   }
+  const effectiveDistMm = clampCircularInwardTaperDistance(region, signedDistMm, taperRad);
   const vec = [
-    normal[0] * signedDistMm,
-    normal[1] * signedDistMm,
-    normal[2] * signedDistMm,
+    normal[0] * effectiveDistMm,
+    normal[1] * effectiveDistMm,
+    normal[2] * effectiveDistMm,
   ];
   if (Number.isFinite(taperRad) && Math.abs(taperRad) > 1e-9) {
     // Fusion 360 positive taper_angle flares OUTWARD along the extrusion vector, whereas
@@ -655,10 +686,10 @@ function planesCoplanar(frameA, frameB) {
  * Extrude a single planar face (or merged coplanar face) using `op`'s extent/taper parameters.
  * Caller retains ownership of `faceId`.
  */
-function extrudeProfileFaceForOp(kernel, faceId, n, op, spans) {
+function extrudeProfileFaceForOp(kernel, faceId, n, op, spans, region = null) {
   if (op.extentType === 'oneSide') {
     const dist1 = op.extentOneKind === 'throughAll' ? spans.pos : op.distanceOneMm;
-    return extrudeFaceWithOptionalTaper(kernel, faceId, n, dist1, op.taperOneRad);
+    return extrudeFaceWithOptionalTaper(kernel, faceId, n, dist1, op.taperOneRad, region);
   }
   if (op.extentType === 'symmetric') {
     const halfDist =
@@ -668,11 +699,11 @@ function extrudeProfileFaceForOp(kernel, faceId, n, op, spans) {
           ? op.distanceOneMm * 0.5
           : op.distanceOneMm;
     if (Math.abs(op.taperOneRad) > 1e-9) {
-      const posSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, halfDist, op.taperOneRad);
+      const posSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, halfDist, op.taperOneRad, region);
       let negSolid = null;
       let fused = null;
       try {
-        negSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, -halfDist, op.taperOneRad);
+        negSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, -halfDist, op.taperOneRad, region);
         if (posSolid !== null && negSolid !== null) {
           fused = robustBooleanFuse(kernel, [posSolid, negSolid]);
         } else {
@@ -738,11 +769,11 @@ function extrudeProfileFaceForOp(kernel, faceId, n, op, spans) {
       const bigTaper = bigIsOne ? op.taperOneRad : op.taperTwoRad;
       const smallDist = bigIsOne ? z2 : z1;
       const smallTaper = bigIsOne ? op.taperTwoRad : op.taperOneRad;
-      const bigSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, bigDist, bigTaper);
+      const bigSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, bigDist, bigTaper, region);
       let smallSolid = null;
       let res = null;
       try {
-        smallSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, smallDist, smallTaper);
+        smallSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, smallDist, smallTaper, region);
         if (bigSolid !== null && smallSolid !== null) {
           res = kernel.booleanCut(bigSolid, [smallSolid], BOOLEAN_FUZZY_TOL_MM);
         } else {
@@ -754,11 +785,11 @@ function extrudeProfileFaceForOp(kernel, faceId, n, op, spans) {
         if (smallSolid !== null && smallSolid !== res) kernel.releaseShape(smallSolid);
       }
     }
-    const s1 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z1, op.taperOneRad);
+    const s1 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z1, op.taperOneRad, region);
     let s2 = null;
     let res = null;
     try {
-      s2 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z2, op.taperTwoRad);
+      s2 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z2, op.taperTwoRad, region);
       if (s1 !== null && s2 !== null) {
         res = robustBooleanFuse(kernel, [s1, s2]);
       } else {
@@ -817,10 +848,27 @@ export function executeTranslatedFusionOps(kernel, ops) {
           (Number.isFinite(op.taperOneRad) && Math.abs(op.taperOneRad) > 1e-9) ||
           (Number.isFinite(op.taperTwoRad) && Math.abs(op.taperTwoRad) > 1e-9);
 
-        // When a tapered ExtrudeFeature selects multiple coplanar profiles on the same sketch plane,
-        // fuse touching planar faces BEFORE drafting so shared internal seams do not taper apart.
-        let usedMergedTaperFaces = false;
-        if (opHasTaper && op.profiles.length > 1) {
+        // Pre-fuse touching coplanar planar faces BEFORE extruding when:
+        //  (a) the extrude is tapered (`opHasTaper`) so shared internal seams do not taper apart, OR
+        //  (b) an untapered multi-profile `newBody`/`join` declares fewer target solids than profiles
+        //      (preventing OCCT 3D booleanFuse from leaving extra solids along tangent seam walls).
+        const existingUuidsPre = new Set(activeEntries.map((e) => e.uuid).filter((u) => u !== null));
+        const newUuidsPre = affectedIds.filter((u) => !existingUuidsPre.has(u));
+        const expectedSolidCountPre =
+          op.operation === 'newBody' || (activeEntries.length === 0 && op.operation === 'join')
+            ? newUuidsPre.length > 0
+              ? newUuidsPre.length
+              : affectedIds.length
+            : affectedIds.filter((u) => resultIds.length === 0 || resultSet.has(u)).length;
+        const shouldPreFuseCoplanarFaces =
+          op.profiles.length > 1 &&
+          (opHasTaper ||
+            ((op.operation === 'newBody' || op.operation === 'join') &&
+              expectedSolidCountPre > 0 &&
+              expectedSolidCountPre < op.profiles.length));
+
+        let usedMergedCoplanarFaces = false;
+        if (shouldPreFuseCoplanarFaces) {
           const builtFaces = [];
           const mergedFacesToRelease = [];
           try {
@@ -844,7 +892,13 @@ export function executeTranslatedFusionOps(kernel, ops) {
                 region,
                 PROFILE_WIRE_TOL_MM,
               );
-              builtFaces.push({ faceId: fId, frame: shiftedFrame, bb: kernel.getBoundingBox(fId) });
+              builtFaces.push({
+                faceId: fId,
+                frame: shiftedFrame,
+                region,
+                bb: kernel.getBoundingBox(fId),
+                area: kernel.getSurfaceArea(fId),
+              });
             }
 
             // Partition coplanar faces into touching connected groups
@@ -873,6 +927,10 @@ export function executeTranslatedFusionOps(kernel, ops) {
 
               if (groupIdx.length > 1) {
                 const groupFaceIds = groupIdx.map((idx) => builtFaces[idx].faceId);
+                let sumInputArea = 0;
+                for (const idx of groupIdx) {
+                  sumInputArea += Math.max(0, builtFaces[idx].area);
+                }
                 let fusedFaceId = null;
                 try {
                   fusedFaceId = kernel.booleanFuse(groupFaceIds[0], groupFaceIds.slice(1), 1e-4);
@@ -883,40 +941,61 @@ export function executeTranslatedFusionOps(kernel, ops) {
                   fusedFaceId !== null && typeof kernel.getSubShapeCount === 'function'
                     ? kernel.getSubShapeCount(fusedFaceId, 'face')
                     : groupIdx.length;
+                const fusedArea = fusedFaceId !== null ? kernel.getSurfaceArea(fusedFaceId) : 0;
+                const areaPreserved =
+                  sumInputArea > 1e-9 &&
+                  Math.abs(fusedArea - sumInputArea) / sumInputArea <= 1e-6;
                 if (
                   fusedFaceId !== null &&
                   fusedFaceCount > 0 &&
                   fusedFaceCount < groupIdx.length &&
+                  areaPreserved &&
                   kernel.isValidShape(fusedFaceId)
                 ) {
                   mergedFacesToRelease.push(fusedFaceId);
-                  extrudeItems.push({ faceId: fusedFaceId, frame: builtFaces[groupIdx[0]].frame });
+                  extrudeItems.push({
+                    faceId: fusedFaceId,
+                    frame: builtFaces[groupIdx[0]].frame,
+                    region: null,
+                  });
                   anyGroupMerged = true;
                 } else {
                   if (fusedFaceId !== null) {
                     kernel.releaseShape(fusedFaceId);
                   }
                   for (const idx of groupIdx) {
-                    extrudeItems.push({ faceId: builtFaces[idx].faceId, frame: builtFaces[idx].frame });
+                    extrudeItems.push({
+                      faceId: builtFaces[idx].faceId,
+                      frame: builtFaces[idx].frame,
+                      region: builtFaces[idx].region,
+                    });
                   }
                 }
               } else {
                 extrudeItems.push({
                   faceId: builtFaces[groupIdx[0]].faceId,
                   frame: builtFaces[groupIdx[0]].frame,
+                  region: builtFaces[groupIdx[0]].region,
                 });
               }
             }
 
             if (anyGroupMerged) {
-              usedMergedTaperFaces = true;
+              usedMergedCoplanarFaces = true;
               for (const item of extrudeItems) {
                 const n = item.frame.normal;
                 const spans =
                   op.extentOneKind === 'throughAll' || op.extentTwoKind === 'throughAll'
                     ? computeThroughAllSpans(kernel, activeShapeIds, item.frame.origin, n)
                     : { pos: 0, neg: 0 };
-                const profileSolidId = extrudeProfileFaceForOp(kernel, item.faceId, n, op, spans);
+                const profileSolidId = extrudeProfileFaceForOp(
+                  kernel,
+                  item.faceId,
+                  n,
+                  op,
+                  spans,
+                  item.region,
+                );
                 if (profileSolidId !== null) {
                   toolSolids.push(profileSolidId);
                 }
@@ -930,7 +1009,7 @@ export function executeTranslatedFusionOps(kernel, ops) {
           }
         }
 
-        if (!usedMergedTaperFaces) {
+        if (!usedMergedCoplanarFaces) {
           for (const profile of op.profiles) {
             const { frame, region } = profile;
             const n = frame.normal;
@@ -960,7 +1039,7 @@ export function executeTranslatedFusionOps(kernel, ops) {
 
             let profileSolidId = null;
             try {
-              profileSolidId = extrudeProfileFaceForOp(kernel, faceId, n, op, spans);
+              profileSolidId = extrudeProfileFaceForOp(kernel, faceId, n, op, spans, region);
             } finally {
               kernel.releaseShape(faceId);
             }

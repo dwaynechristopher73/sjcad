@@ -5964,6 +5964,117 @@ class OcctWasmBRepKernel implements BRepKernel {
             }
           }
         }
+        // Stage 5: Bounded per-solid healing (<= 1e-3 mm) preserving every solid & face
+        if (!bestValid) {
+          const origSolids = this.#occt.getSubShapes(handle, 'solid');
+          for (const s of origSolids) {
+            temps.push(s);
+          }
+          if (origSolids.length >= 1) {
+            let solidFaceSum = 0;
+            for (const s of origSolids) {
+              solidFaceSum += this.#occt.subShapeCount(s, 'face');
+            }
+            // Only re-compound when solids account for 100% of faces (never drop loose shells/faces)
+            if (solidFaceSum === faceCount) {
+              const stage5Tol = 1e-3;
+              const healedSolids: ShapeHandle[] = [];
+              let allSolidsValid = true;
+              for (const s of origSolids) {
+                if (this.#occt.isValid(s)) {
+                  healedSolids.push(s);
+                  continue;
+                }
+                let fixedSolid: ShapeHandle | null = null;
+                const fs1 = tryStep(() => this.#occt.fixShape(s));
+                if (fs1 !== null && this.#occt.isValid(fs1) && this.#occt.subShapeCount(fs1, 'solid') >= 1) {
+                  fixedSolid = fs1;
+                }
+                if (fixedSolid === null) {
+                  const fb2 = fs1 ?? s;
+                  const fs2 = tryStep(() => this.#occt.removeDegenerateEdges(fb2)) ?? fb2;
+                  const fs3 = tryStep(() => this.#occt.fixFaceOrientations(fs2)) ?? fs2;
+                  const fs4 = tryStep(() => this.#occt.fixShape(fs3));
+                  if (fs4 !== null && this.#occt.isValid(fs4) && this.#occt.subShapeCount(fs4, 'solid') >= 1) {
+                    fixedSolid = fs4;
+                  } else {
+                    const hs = tryStep(() => this.#occt.healSolid(fs4 ?? fb2, stage5Tol));
+                    if (hs !== null && this.#occt.isValid(hs) && this.#occt.subShapeCount(hs, 'solid') >= 1) {
+                      fixedSolid = hs;
+                    }
+                  }
+                }
+                if (fixedSolid === null) {
+                  const sf = this.#occt.getSubShapes(s, 'face');
+                  for (const f of sf) {
+                    temps.push(f);
+                  }
+                  if (sf.length > 0 && sf.length <= 500) {
+                    const rebuiltFaces: ShapeHandle[] = [];
+                    let allFacesValid = true;
+                    let hadInvalidFace = false;
+                    for (const f of sf) {
+                      if (this.#occt.isValid(f)) {
+                        rebuiltFaces.push(f);
+                        continue;
+                      }
+                      hadInvalidFace = true;
+                      let hf = tryStep(() => this.#occt.healFace(f, stage5Tol));
+                      if (hf === null || !this.#occt.isValid(hf)) {
+                        hf = tryStep(() => this.#occt.fixShape(f));
+                      }
+                      if (hf !== null && this.#occt.isValid(hf)) {
+                        rebuiltFaces.push(hf);
+                      } else {
+                        allFacesValid = false;
+                        break;
+                      }
+                    }
+                    if (hadInvalidFace && allFacesValid) {
+                      const sewnSolid = tryStep(() => this.#occt.sewAndSolidify(rebuiltFaces, stage5Tol));
+                      if (
+                        sewnSolid !== null &&
+                        this.#occt.isValid(sewnSolid) &&
+                        this.#occt.subShapeCount(sewnSolid, 'solid') >= 1
+                      ) {
+                        fixedSolid = sewnSolid;
+                      } else if (sewnSolid !== null) {
+                        const sfFix = tryStep(() => this.#occt.fixShape(sewnSolid));
+                        if (
+                          sfFix !== null &&
+                          this.#occt.isValid(sfFix) &&
+                          this.#occt.subShapeCount(sfFix, 'solid') >= 1
+                        ) {
+                          fixedSolid = sfFix;
+                        }
+                      }
+                    }
+                  }
+                }
+                if (fixedSolid === null) {
+                  allSolidsValid = false;
+                  break;
+                }
+                healedSolids.push(fixedSolid);
+              }
+              if (allSolidsValid && healedSolids.length === origSolids.length) {
+                const recomp =
+                  healedSolids.length === 1
+                    ? healedSolids[0]!
+                    : tryStep(() => this.#occt.makeCompound(healedSolids));
+                if (
+                  recomp !== null &&
+                  this.#occt.isValid(recomp) &&
+                  this.#occt.subShapeCount(recomp, 'solid') === origSolids.length &&
+                  this.#occt.subShapeCount(recomp, 'face') === faceCount
+                ) {
+                  bestHandle = recomp;
+                  bestValid = true;
+                }
+              }
+            }
+          }
+        }
       }
       if (bestHandle === null) {
         return { shapeId, healed: false, isValid: false };

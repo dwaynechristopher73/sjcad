@@ -394,4 +394,126 @@ describe('Wave 12 Track C — X-05 staged healImportedShape(), tessellateRelativ
       relative: true,
     });
   });
+
+  it('Wave 17 Track B — Stage 5 per-solid healing preserves solidCount and loose faces strictly at <= 1e-3 mm with RangeError guard and P-13 = 0', () => {
+    // 1. Multi-solid compound containing 1 valid box solid + 1 unhealable bowtie face (solidFaceSum < faceCount):
+    //    Stage 5 MUST NEVER drop the loose face or drop any solid, MUST reject toleranceMm > 1e-3, and MUST leak 0 handles.
+    const validBox = kernel.createBox({ width: 10, depth: 10, height: 10 });
+    const validBox2 = kernel.createBox({ width: 10, depth: 10, height: 10, origin: [25, 0, 0] });
+    const badBowtie = kernel.createPlanarFaceFromProfile(
+      { origin: [0, 0, 20], xAxis: [1, 0, 0], yAxis: [0, 1, 0], normal: [0, 0, 1] },
+      {
+        id: 'w17_bt',
+        outerLoop: {
+          id: 'w17_bt_loop',
+          segments: [
+            { kind: 'line', sourceEntityId: 'b0', start: [0, 0], end: [10, 10] },
+            { kind: 'line', sourceEntityId: 'b1', start: [10, 10], end: [10, 0] },
+            { kind: 'line', sourceEntityId: 'b2', start: [10, 0], end: [0, 10] },
+            { kind: 'line', sourceEntityId: 'b3', start: [0, 10], end: [0, 0] },
+          ],
+          signedArea: 1,
+          boundingBox2D: { min: [0, 0], max: [10, 10] },
+        },
+        holeLoops: [],
+        area: 1,
+        depth: 0,
+      },
+      1e-4,
+    );
+    const mixedCompound = kernel.makeCompound([validBox, validBox2, badBowtie]);
+    kernel.releaseShape(validBox);
+    kernel.releaseShape(validBox2);
+    kernel.releaseShape(badBowtie);
+
+    let healedMixedId: ShapeId | null = null;
+    try {
+      expect(kernel.getSubShapeCount(mixedCompound, 'solid')).toBe(2);
+      expect(kernel.getSubShapeCount(mixedCompound, 'face')).toBe(13); // 6 + 6 + 1 loose invalid face
+      expect(kernel.isValidShape(mixedCompound)).toBe(false);
+
+      // Strict (0, 1e-3] RangeError lock verified on multi-solid invalid compound
+      expect(() => kernel.healImportedShape(mixedCompound, { toleranceMm: 1.001e-3 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(mixedCompound, { toleranceMm: 0 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(mixedCompound, { toleranceMm: -1e-4 })).toThrow(RangeError);
+
+      const res = kernel.healImportedShape(mixedCompound, { toleranceMm: 1e-3, maxFacesForDeepHeal: 2000 });
+      if (res.shapeId !== mixedCompound) {
+        healedMixedId = res.shapeId;
+      }
+      // Must NEVER drop either valid solid or the loose face (fixShape splits bowtie into 2 valid triangles -> 14 faces)
+      expect(res.isValid).toBe(true);
+      expect(kernel.getSubShapeCount(res.shapeId, 'solid')).toBe(2);
+      expect(kernel.getSubShapeCount(res.shapeId, 'face')).toBeGreaterThanOrEqual(13);
+    } finally {
+      if (healedMixedId !== null) kernel.releaseShape(healedMixedId);
+      kernel.releaseShape(mixedCompound);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+
+    // 2. Multi-solid compound with 1 valid solid + 1 invalid self-intersecting extruded bowtie solid:
+    //    exercises Stages 1-5 and MUST preserve solidCount >= 2 (never silently dropping the invalid solid) with P-13 = 0.
+    const validSolid = kernel.createBox({ width: 10, depth: 10, height: 10, origin: [40, 0, 0] });
+    const btFace = kernel.createPlanarFaceFromProfile(
+      { origin: [0, 0, 0], xAxis: [1, 0, 0], yAxis: [0, 1, 0], normal: [0, 0, 1] },
+      {
+        id: 'w17_bt_solid',
+        outerLoop: {
+          id: 'w17_bt_solid_loop',
+          segments: [
+            { kind: 'line', sourceEntityId: 'bs0', start: [0, 0], end: [10, 10] },
+            { kind: 'line', sourceEntityId: 'bs1', start: [10, 10], end: [10, 0] },
+            { kind: 'line', sourceEntityId: 'bs2', start: [10, 0], end: [0, 10] },
+            { kind: 'line', sourceEntityId: 'bs3', start: [0, 10], end: [0, 0] },
+          ],
+          signedArea: 1,
+          boundingBox2D: { min: [0, 0], max: [10, 10] },
+        },
+        holeLoops: [],
+        area: 1,
+        depth: 0,
+      },
+      1e-4,
+    );
+    const badSolid = kernel.extrudeShape(btFace, [0, 0, 10]);
+    kernel.releaseShape(btFace);
+    const multiSolidInvalid = kernel.makeCompound([validSolid, badSolid]);
+    kernel.releaseShape(validSolid);
+    kernel.releaseShape(badSolid);
+    let healedMultiId: ShapeId | null = null;
+    try {
+      const origSolids = kernel.getSubShapeCount(multiSolidInvalid, 'solid');
+      expect(origSolids).toBeGreaterThanOrEqual(2);
+      const res = kernel.healImportedShape(multiSolidInvalid, { toleranceMm: 1e-3, maxFacesForDeepHeal: 2000 });
+      if (res.shapeId !== multiSolidInvalid) {
+        healedMultiId = res.shapeId;
+      }
+      expect(res.healed).toBe(true);
+      expect(kernel.getSubShapeCount(res.shapeId, 'solid')).toBeGreaterThanOrEqual(origSolids);
+    } finally {
+      if (healedMultiId !== null) kernel.releaseShape(healedMultiId);
+      kernel.releaseShape(multiSolidInvalid);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+
+    // 3. Multi-solid compound of 2 valid solids fast-paths cleanly with 0 allocations and exact solidCount = 2
+    const sA = kernel.createBox({ width: 10, depth: 10, height: 10 });
+    const sB = kernel.createCylinder({ radius: 5, height: 12, origin: [30, 0, 0] });
+    const twoSolids = kernel.makeCompound([sA, sB]);
+    kernel.releaseShape(sA);
+    kernel.releaseShape(sB);
+    try {
+      const res = kernel.healImportedShape(twoSolids, { toleranceMm: 1e-3 });
+      expect(res.shapeId).toBe(twoSolids);
+      expect(res.isValid).toBe(true);
+      expect(res.healed).toBe(false);
+      expect(kernel.getSubShapeCount(res.shapeId, 'solid')).toBe(2);
+    } finally {
+      kernel.releaseShape(twoSolids);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+  });
 });
