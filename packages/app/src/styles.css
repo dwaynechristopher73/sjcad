@@ -3547,6 +3547,41 @@ summary.studio-section-title {
   gap: 8px;
   align-items: center;
 }
+.mach-d02-details {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 5px;
+  padding: 6px 8px;
+  background: rgba(15, 23, 42, 0.45);
+}
+.mach-d02-summary {
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  color: #93c5fd;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+.mach-d02-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.mach-d02-body .studio-row {
+  min-width: 0;
+}
+.mach-d02-body .studio-row > *,
+.mach-d02-body label {
+  min-width: 0;
+  flex: 1 1 0;
+}
+.mach-d02-body input[type='number'],
+.mach-d02-body input[type='text'],
+.mach-d02-body select {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
 
 /* ==================== HOROLOGY WORKBENCH PANEL ==================== */
 .horo-ok-badge {

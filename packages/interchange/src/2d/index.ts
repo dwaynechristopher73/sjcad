@@ -181,3 +181,7 @@ export * from './hlr-projection.js';
 export * from './sheet-metal-export.js';
 export * from './leather-cam-layers.js';
 export * from './tajima-dst-exporter.js';
+export * from './technical-drawing-schema.js';
+export * from './technical-drawing-layout.js';
+export * from './pdf-writer.js';
+export * from './technical-drawing-brep.js';

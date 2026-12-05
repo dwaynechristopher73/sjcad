@@ -155,6 +155,7 @@ import {
   findForbiddenCncCodeTokens,
   generateCalibrationCoupon,
   generateMultiViewHlrDrawing,
+  generateTechnicalDrawing,
   hydrateMaterialCompensationCatalog,
   hydrateVirtualMachineCatalog,
   isIdentityCompensationScale,
@@ -180,8 +181,10 @@ import {
   type AssemblyXcafNode,
   type ClickerPressSpec,
   type Contour2D,
+  type DrawingBomRow,
   type DroHoleInput,
   type Export2DDocument,
+  type TechnicalDrawingArtifact,
   type Layer2D,
   type LeatherCamPlyDescriptor,
   type MaterialCompensationCatalogV1,
@@ -3274,9 +3277,71 @@ function withHlrTargetShape<T>(
     readonly title: string;
     readonly bbox: BoundingBox;
     readonly droHoles: readonly DroHoleInput[];
+    readonly bomRows?: readonly DrawingBomRow[] | undefined;
+    readonly materialName?: string | undefined;
   }) => T,
 ): T {
   const k = requireKernel();
+  if (source === 'active-assembly') {
+    if (activeAssembly === null) {
+      throw new Error(
+        'No active assembly loaded. Load an assembly preset in Mates & Clash first.',
+      );
+    }
+    const asm = activeAssembly;
+    const visibleLeaves = flattenAssemblyInstances(asm.doc, {
+      includeSuppressed: false,
+      includeHidden: false,
+    });
+    const bom = extractAssemblyBom(asm.doc, asm.partBomMetrics, {
+      includeSuppressed: false,
+      includeHidden: true,
+    });
+    const bomRows: DrawingBomRow[] = bom.rows.map((r, idx) => ({
+      itemNumber: idx + 1,
+      partNumber: r.partNumber,
+      description: r.name,
+      material: r.materialName,
+      quantity: r.quantity,
+      massGrams: r.totalMassGrams,
+    }));
+    const ownedIds: ShapeId[] = [];
+    try {
+      const locatedIds: ShapeId[] = [];
+      for (const leaf of visibleLeaves) {
+        const protoId = asm.prototypeShapes.get(leaf.partDefinitionId);
+        if (protoId !== undefined) {
+          const locId = k.locateShape(protoId, leaf.worldMatrix3x4);
+          ownedIds.push(locId);
+          locatedIds.push(locId);
+        }
+      }
+      if (locatedIds.length === 0) {
+        throw new Error('Active assembly has no visible solid parts to project.');
+      }
+      const compoundId =
+        locatedIds.length === 1
+          ? locatedIds[0]!
+          : (() => {
+              const cid = k.makeCompound(locatedIds);
+              ownedIds.push(cid);
+              return cid;
+            })();
+      return fn({
+        kernel: k,
+        shapeId: compoundId,
+        title: asm.doc.name,
+        bbox: k.getBoundingBox(compoundId),
+        droHoles: [],
+        bomRows,
+        materialName: 'Multi-Material Assembly',
+      });
+    } finally {
+      for (const id of ownedIds) {
+        k.releaseShape(id);
+      }
+    }
+  }
   if (source === 'active-sheet-metal') {
     if (activeSheetMetal === null) {
       throw new Error(
@@ -3299,6 +3364,7 @@ function withHlrTargetShape<T>(
       title: activeSheetMetal.flatPattern.partName,
       bbox: activeSheetMetal.boundingBox,
       droHoles,
+      materialName: 'Sheet Metal Blank',
     });
   }
 
@@ -3311,6 +3377,7 @@ function withHlrTargetShape<T>(
       title: target.title,
       bbox: target.bbox,
       droHoles,
+      materialName: '6061-T6 Aluminum',
     });
   });
   if (result === null) {
@@ -3319,11 +3386,126 @@ function withHlrTargetShape<T>(
   return result;
 }
 
+function buildTechnicalDrawingForTarget(
+  k: BRepKernel,
+  shapeId: ShapeId,
+  title: string,
+  bbox: BoundingBox,
+  params: HlrPreviewRequestParams,
+  bomRows: readonly DrawingBomRow[] | undefined,
+  materialName: string | undefined,
+): TechnicalDrawingArtifact {
+  const ds = params.drawingSheet;
+  const profile =
+    params.source === 'active-document' && session !== null
+      ? session.evaluate().state.precisionProfile
+      : 'machining';
+  const cx = 0.5 * (bbox.min[0] + bbox.max[0]);
+  const cy = 0.5 * (bbox.min[1] + bbox.max[1]);
+  const cz = 0.5 * (bbox.min[2] + bbox.max[2]);
+  const secAxis = ds?.sectionAxis ?? 'Y';
+  const secOff = ds?.sectionOffsetMm ?? 0;
+  const planeNormal: Vec3 =
+    secAxis === 'X' ? [1, 0, 0] : secAxis === 'Z' ? [0, 0, 1] : [0, 1, 0];
+  const planeOriginMm: Vec3 = [
+    cx + (secAxis === 'X' ? secOff : 0),
+    cy + (secAxis === 'Y' ? secOff : 0),
+    cz + (secAxis === 'Z' ? secOff : 0),
+  ];
+  const parentView = params.views[0] ?? 'front';
+  const resolvedMaterial = ds?.material?.trim() || materialName || '6061-T6 Aluminum';
+  const resolvedPartNum = ds?.partNumber?.trim() || 'SJ-1001';
+  const resolvedTitle = ds?.title?.trim() || title;
+  const effectiveBomRows: readonly DrawingBomRow[] =
+    bomRows !== undefined && bomRows.length > 0
+      ? bomRows
+      : [
+          {
+            itemNumber: 1,
+            partNumber: resolvedPartNum,
+            description: resolvedTitle,
+            material: resolvedMaterial,
+            quantity: 1,
+          },
+        ];
+  return generateTechnicalDrawing(k, shapeId, {
+    precisionProfile: profile,
+    displayUnit: ds?.displayUnit ?? 'mm',
+    sheetFormat: ds?.sheetFormat ?? 'ISO-A3',
+    orientation: ds?.orientation ?? 'landscape',
+    projectionConvention: params.convention,
+    scale: ds?.scale ?? 'auto',
+    views: params.views,
+    includeHiddenLines: params.includeHiddenLines,
+    includeCenterlines: true,
+    autoDimensions: ds?.autoDimensions ?? true,
+    ...(ds?.sectionEnabled
+      ? {
+          sectionView: {
+            label: 'A',
+            parentView,
+            planeOriginMm,
+            planeNormal,
+          },
+        }
+      : {}),
+    ...(ds?.detailEnabled
+      ? {
+          detailView: {
+            label: 'B',
+            parentView,
+            centerModelMm: [ds.detailCenterXMm, ds.detailCenterYMm] as const,
+            radiusModelMm: ds.detailRadiusMm,
+            scaleMultiplier: ds.detailScaleMultiplier,
+          },
+        }
+      : {}),
+    titleBlock: {
+      title: resolvedTitle,
+      partNumber: resolvedPartNum,
+      revision: ds?.revision?.trim() || 'A',
+      material: resolvedMaterial,
+    },
+    bomRows: effectiveBomRows,
+  });
+}
+
 function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPayload {
   if (params.views.length === 0) {
     throw new RangeError('Select at least one orthographic or isometric view before generating HLR.');
   }
-  return withHlrTargetShape(params.source, ({ kernel: k, shapeId, title }) => {
+  return withHlrTargetShape(params.source, ({ kernel: k, shapeId, title, bbox, bomRows, materialName }) => {
+    if (params.drawingSheet?.enabled === true) {
+      const art = buildTechnicalDrawingForTarget(k, shapeId, title, bbox, params, bomRows, materialName);
+      return {
+        title,
+        source: params.source,
+        convention: params.convention,
+        includeHiddenLines: params.includeHiddenLines,
+        svgPreview: art.svg,
+        views: params.views.map((view) => ({
+          view,
+          visibleEdgeCount: art.dimensionCount,
+          hiddenEdgeCount: art.sectionHatchLineCount,
+          deduplicatedHiddenCount: 0,
+        })),
+        bounds2D: {
+          widthMm: art.sheet.widthMm,
+          heightMm: art.sheet.heightMm,
+        },
+        totalVisibleEdges: art.dimensionCount,
+        totalHiddenEdges: art.sectionHatchLineCount,
+        drawingMeta: {
+          sheetFormat: art.sheet.format,
+          scaleLabel: art.scaleLabel,
+          displayUnit: art.displayUnit,
+          viewCount: art.viewCount,
+          dimensionCount: art.dimensionCount,
+          sectionHatchLineCount: art.sectionHatchLineCount,
+          bomRowCount: art.bomRowCount,
+        },
+      };
+    }
     const hlr = generateMultiViewHlrDrawing(k, shapeId, {
       title,
       precisionProfile: 'machining',
@@ -3371,8 +3553,42 @@ function handleExportHlrOrSetupPackage(
   if (params.views.length === 0) {
     throw new RangeError('Select at least one orthographic or isometric view before exporting HLR.');
   }
-  return withHlrTargetShape(params.source, ({ kernel: k, shapeId, title, bbox, droHoles }) => {
+  return withHlrTargetShape(params.source, ({ kernel: k, shapeId, title, bbox, droHoles, bomRows, materialName }) => {
     const slug = slugifyName(title, 'part', true);
+    if (format === 'drawing-pdf' || format === 'drawing-svg' || format === 'drawing-dxf') {
+      const art = buildTechnicalDrawingForTarget(k, shapeId, title, bbox, params, bomRows, materialName);
+      const fmtSlug = art.sheet.format.toLowerCase();
+      if (format === 'drawing-pdf') {
+        const bytes =
+          art.pdfBytes.byteOffset === 0 && art.pdfBytes.byteLength === art.pdfBytes.buffer.byteLength
+            ? art.pdfBytes
+            : art.pdfBytes.slice();
+        return {
+          filename: `${slug}-drawing-${fmtSlug}.pdf`,
+          mimeType: 'application/pdf',
+          payloadText: '',
+          payloadBytes: bytes,
+          bytes: bytes.byteLength,
+          summary: `1:1 PDF 1.4 (${art.sheet.format}, ${art.scaleLabel}, ${String(art.viewCount)} views, ${String(art.dimensionCount)} dims, ${String(art.bomRowCount)} BOM)`,
+        };
+      }
+      if (format === 'drawing-svg') {
+        return {
+          filename: `${slug}-drawing-${fmtSlug}.svg`,
+          mimeType: 'image/svg+xml;charset=utf-8',
+          payloadText: art.svg,
+          bytes: art.svg.length,
+          summary: `Drawing SVG (${art.sheet.format}, ${art.scaleLabel}, ${String(art.viewCount)} views, ${String(art.dimensionCount)} dims)`,
+        };
+      }
+      return {
+        filename: `${slug}-drawing-${fmtSlug}.dxf`,
+        mimeType: 'application/dxf;charset=utf-8',
+        payloadText: art.dxf,
+        bytes: art.dxf.length,
+        summary: `Drawing DXF AC1015 (${art.sheet.format}, ${art.scaleLabel}, ${String(art.viewCount)} views, ${String(art.dimensionCount)} dims)`,
+      };
+    }
     const hlr = generateMultiViewHlrDrawing(k, shapeId, {
       title,
       precisionProfile: 'machining',
@@ -6841,7 +7057,10 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
     if (session !== null && getActiveMoldCompForExport(session.evaluate()) !== undefined) {
       await ensureMaterialCompensationHydrated();
     }
-    respondTransferable(r.id, 'HLR_PACKAGE_EXPORTED', handleExportHlrOrSetupPackage(r.format, r.params));
+    const res = handleExportHlrOrSetupPackage(r.format, r.params);
+    const transferables: Transferable[] | undefined =
+      res.payloadBytes !== undefined ? [res.payloadBytes.buffer] : undefined;
+    respondTransferable(r.id, 'HLR_PACKAGE_EXPORTED', res, transferables);
   },
   BUILD_HOROLOGY_PART: payloadOp('HOROLOGY_PART_BUILT', (r) => handleBuildHorologyPart(r.params)),
   CLEAR_HOROLOGY_PREVIEW: okOp('HOROLOGY_PREVIEW_CLEARED', disposeActiveHorologyPreview),

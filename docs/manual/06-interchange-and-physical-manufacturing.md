@@ -132,3 +132,31 @@ Every physical part starts with a file crossing from SJ Cad to a laser cutter, c
 - **Pure-TS FIPS-180-4 SHA-256 (`sha256Hex`):** Computes exact cryptographic digests (`SHA-256('') = e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`) identically in Node and Web Workers (`0` `node:crypto` imports, `0` timestamps) for deterministic JSON/Markdown/HTML verification certificates (`buildOfflineVerificationCertificate`) and 1:1 printable reference overlay SVGs with `50.00 mm` and `100.00 mm` calibration ruler bars (`buildPrintableReferenceOverlaySvg`).
 - **Honest `virtual-reference-default` Provenance:** `listVirtualMachinePresets()` exposes `15` presets across `11` machine classes (`elegoo-saturn-4-ultra` `xyResolutionMm === 0.019`). In `@sjcad/app`, `filterOwnerCalibratedOverlay` strips uncalibrated domains from `ShopCalibrationProfileV1` so virtual presets never masquerade as `owner-calibrated` — preserving honest `virtual-reference-default` provenance until real shop tests pass.
 - **4 Physical Calibration Coupons (`ALL_CALIBRATION_COUPON_IDS`):** `laser-kerf-test-1` (Test 1), `mold-cast-bar-test-2` (Test 2), `printer-xyz-cube-3dp` (3DP XYZ/DLP), and `cnc-pocket-boss-test-6` (Test 6).
+
+---
+
+## 9. Dimensioned 2D Technical Drawings (`EQ-INT-010`, `D-02` / `G-08`)
+
+- **Provenance:** `exact-analytical` (`ADR 029` §4, `D-01`, `D-02`, `K-08`)
+- **Source:** `packages/interchange/src/2d/{technical-drawing-schema,technical-drawing-layout,technical-drawing-brep}.ts` (`ISO_5455_SCALES`, `resolveAutoDrawingScale`, `generateSectionHatchLines`, `clipCurvesToDetailCircle`, `packDimensionLanes`, `composeTechnicalDrawingSheet`, `generateTechnicalDrawing`)
+- **ISO 5455 Standard Auto-Scale Solver (`resolveAutoDrawingScale`):** Given usable drawing area $(W_{\text{use}}, H_{\text{use}})$ (sheet minus margins and title-block/BOM band) and raw unscaled multi-view bounds $(W_{\text{raw}}, H_{\text{raw}})$:
+  $$s_{\max} = \min\!\left(\frac{W_{\text{use}}}{W_{\text{raw}}},\; \frac{H_{\text{use}}}{H_{\text{raw}}}\right), \qquad s^* = \max\{\,s \in \text{ISO\_5455\_SCALES} \mid s \le 0.88\,s_{\max}\,\}$$
+  where `ISO_5455_SCALES = [10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]` and the `0.88` safety factor reserves perimeter clearance for dimension lanes and view titles.
+- **Planar B-Rep Section Cut & ISO 128-50 45° Scanline Hatching (`generateSectionHatchLines`):** Slices the 3D solid via `BRepKernel::splitShapeWithPlane` inside `try/finally` (`P-13 = 0`), extracts coplanar cut-face outer + inner hole boundary loops, rotates vertices by $-\alpha$ ($\alpha = 45^\circ$), clips horizontal scanlines $y_k = y_{\min} + (k + 0.5)\,p_{\text{hatch}}$ with exact even-odd parity (`0` hatch bleed `> 1e-4 mm` outside cut material), and rotates segments back by $+\alpha$.
+- **Analytical Circular Detail Clipping & True-1:1 Dimension Truth (`clipCurvesToDetailCircle`):** Analytically clips line segments (quadratic line-circle) and circular arcs (radical-axis intersection) to circle $(c_x, c_y, R_{\text{clip}})$ to `<= 1e-12 mm`, magnifying plotted curves by relative factor `scaleMultiplier` (`× base scale`) while **always displaying true 1:1 model dimensions** (never `S`-multiplied false values).
+- **Collision-Free Greedy Interval-Lane Dimension Packing (`packDimensionLanes`):** Sorts dimensions per `(viewId, side)` innermost-to-outermost per ISO 129-1 §5.3 and assigns the lowest non-overlapping lane $k$ at offset $d_k = 8.0 + 7.0\,k\text{ mm}$ (`0` colliding dimension lines or labels), formatting values in `mm`, `µm`, or `in` (`25.4` exact; horology `0.1 µm` / machining `1 µm` / leather `0.01 mm`; `0.000 µm` round-trip drift).
+- **Non-Cut Layer Isolation:** Drawing `SVG` (`width`/`height`/`viewBox` in `mm`) and `AC1015` `DXF` (`$INSUNITS = 4`, `auditDxf` `0` errors) strictly isolate `DIMENSION`, `HATCH`, `TITLEBLOCK`, `BOM`, and `HIDDEN` off `CUT`/`VISIBLE` layers so laser cutters never double-burn annotations, while accepting plain serializable `A-07` `DrawingBomRow[]` with zero `@sjcad/assembly` coupling.
+
+---
+
+## 10. Deterministic 1:1 True-Scale PDF 1.4 Vector Engine (`EQ-INT-011`, `K-08`)
+
+- **Provenance:** `normative` (ISO 32000-1, `D-02`, `K-08`, `E-02`)
+- **Source:** `packages/interchange/src/2d/pdf-writer.ts` (`PDF_PT_PER_MM`, `mmToPdfPt`, `arcToCubicBeziers`, `writeVectorPdf14`, `parsePdf14Metrics`)
+- **Exact ISO 32000-1 Physical Scale (`PDF_PT_PER_MM`):** With `1 pt = 1/72 in` and exact `1 in = 25.4 mm`:
+  $$\text{PDF\_PT\_PER\_MM} = \frac{72}{25.4} = \frac{360}{127} \approx 2.8346456692913384\text{ pt/mm}$$
+  Sheet `/MediaBox [0 0 W_pt H_pt]` and all vector coordinates $(x_{\text{pt}}, y_{\text{pt}}) = (x_{\text{mm}} \cdot \text{PDF\_PT\_PER\_MM},\; y_{\text{mm}} \cdot \text{PDF\_PT\_PER\_MM})$ preserve exact 1:1 print scale (`<= 1e-9 mm` `/MediaBox` round-trip, `<= 1e-4 mm` on `100.00 mm` calibration gauge) with zero CSS-DPI distortion.
+- **Exact Cubic Bézier Circular Arc Conversion (`arcToCubicBeziers`):** Circular arcs of radius $R$ and sweep $\Delta\theta$ subdivide into sub-arcs of sweep $|\delta| \le 30^\circ$ ($\pi/6\text{ rad}$) with tangent-matching cubic handle length:
+  $$k(\delta) = \frac{4}{3}\tan\!\left(\frac{\delta}{4}\right), \qquad \frac{\Delta R_{\max}}{R} \approx \frac{4}{27}\sin^6\!\left(\frac{\delta}{4}\right) \le 3.5 \times 10^{-7}$$
+  giving $\le 0.035\text{ }\mu\text{m}$ radial deviation on a $100\text{ mm}$ circle.
+- **Zero-Dependency `K-08` Byte Determinism (`writeVectorPdf14` & `parsePdf14Metrics`):** Emits standard Type1 `/Helvetica` & `/Helvetica-Bold` (`0` npm dependencies, `+0 B` WASM), strictly LF-only (`\n`), fixed deterministic `/CreationDate (D:20260101000000Z)` / `/Producer (SJ Cad 1.6.0)` / trailer `/ID` (zero `Date.now()`), `normalizeZero` (`0` `-0.0000`), and exact 10-digit byte-counted `xref` offsets verified by independent read-back parser `parsePdf14Metrics`.

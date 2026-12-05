@@ -75,11 +75,16 @@ import {
   DST_HEADER_BYTES,
   DST_MAX_STEP_UNITS,
   DST_UNITS_PER_MM,
+  ISO_5455_SCALES,
   LEATHER_CAM_LAYER_MAP,
   MAX_VERIFY_TRIANGLES,
+  PDF_PT_PER_MM,
+  arcToCubicBeziers,
   buildBridgeportDroTable,
   buildOfflineVerificationCertificate,
   buildPrintableReferenceOverlaySvg,
+  clipCurvesToDetailCircle,
+  composeTechnicalDrawingSheet,
   computeCompoundCompensationChain,
   computeDragKnifeArcCompensation,
   computeKerfFromCoupon,
@@ -93,11 +98,16 @@ import {
   exportToSvg,
   findForbiddenCncCodeTokens,
   generateCalibrationCoupon,
+  generateSectionHatchLines,
   getVirtualMachinePreset,
   listMaterialCompensationPresets,
   listVirtualMachinePresets,
   mergeCalibrationIntoPreset,
+  mmToPdfPt,
+  packDimensionLanes,
+  parsePdf14Metrics,
   parseTajimaDst,
+  resolveAutoDrawingScale,
   resolveMaterialCompensationConfig,
   sha256Hex,
   tonnageFactorTonsPerInchToLbfPerMm,
@@ -105,6 +115,7 @@ import {
   verifyLaser2DArtifact,
   verifyMesh3dpArtifact,
   verifyTajimaDstArtifact,
+  writeVectorPdf14,
   type Export2DDocument,
 } from '@sjcad/interchange';
 import {
@@ -223,10 +234,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.5.0');
+    expect(registry.platformVersion).toBe('1.6.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(58);
+    expect(registry.formulas.length).toBe(60);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -1525,5 +1536,161 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(Math.abs(det - expectedDet)).toBeLessThanOrEqual(1e-12);
     expect(() => computeAnisotropicScaleMatrix([0, 1, 1], anchor)).toThrow(RangeError);
     expect(() => computeAffineVolumeDeterminant([1, 0, 0])).toThrow(RangeError);
+  });
+
+  it('EQ-INT-010 & EQ-INT-011 (Wave 17 D-02 / G-08): verifies ISO 5455 auto-scale, 45° scanline hatch & detail clip <= 1e-9 mm, exact 72/25.4 PDF_PT_PER_MM <= 1e-12, cubic Bézier radial error <= 1e-6 * R, and K-08 deterministic PDF 1.4', () => {
+    // EQ-INT-010: ISO 5455 auto-scale solver
+    expect(ISO_5455_SCALES).toEqual([10, 5, 2, 1, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01]);
+    // 0.88 * min(380/160, 250/100) = 0.88 * 2.375 = 2.09 >= 2 -> 2:1
+    expect(resolveAutoDrawingScale(380, 250, 160, 100)).toBe(2);
+    // 0.88 * min(380/360, 220/200) = 0.88 * 1.055 = 0.929 < 1 -> 1:2 (0.5)
+    expect(resolveAutoDrawingScale(380, 220, 360, 200)).toBe(0.5);
+
+    // EQ-INT-010: 45-degree scanline hatch inside 40x40 square with 16x16 centered hole (0 bleed <= 1e-9 mm)
+    const outer = [
+      [0, 0],
+      [40, 0],
+      [40, 40],
+      [0, 40],
+    ] as const;
+    const hole = [
+      [12, 12],
+      [28, 12],
+      [28, 28],
+      [12, 28],
+    ] as const;
+    const hatches = generateSectionHatchLines([outer, hole], 4, 45);
+    expect(hatches.length).toBeGreaterThan(10);
+    for (const [start, end] of hatches) {
+      const mx = 0.5 * (start[0] + end[0]);
+      const my = 0.5 * (start[1] + end[1]);
+      expect(start[0]).toBeGreaterThanOrEqual(-1e-9);
+      expect(start[0]).toBeLessThanOrEqual(40 + 1e-9);
+      expect(end[1]).toBeGreaterThanOrEqual(-1e-9);
+      expect(end[1]).toBeLessThanOrEqual(40 + 1e-9);
+      const insideHole = mx > 12 + 1e-9 && mx < 28 - 1e-9 && my > 12 + 1e-9 && my < 28 - 1e-9;
+      expect(insideHole).toBe(false);
+    }
+
+    // EQ-INT-010: Analytical line-circle detail clipping <= 1e-9 mm
+    const clipped = clipCurvesToDetailCircle(
+      [{ kind: 'line', start: [-30, 0], end: [30, 0] }],
+      [0, 0],
+      10,
+      [0, 0],
+      1,
+    );
+    expect(clipped).toHaveLength(1);
+    expect(clipped[0]?.kind).toBe('line');
+    if (clipped[0]?.kind === 'line') {
+      expect(Math.abs(clipped[0].start[0] - -10)).toBeLessThanOrEqual(1e-9);
+      expect(Math.abs(clipped[0].end[0] - 10)).toBeLessThanOrEqual(1e-9);
+      expect(Math.abs(clipped[0].start[1])).toBeLessThanOrEqual(1e-9);
+    }
+
+    // EQ-INT-010: Greedy collision-free interval lane packing
+    const lanes = packDimensionLanes([
+      { id: 'd-overall', viewId: 'front', side: 'bottom', spanStartMm: 0, spanEndMm: 100, label: '100.00' },
+      { id: 'd-inner', viewId: 'front', side: 'bottom', spanStartMm: 10, spanEndMm: 40, label: '30.00' },
+    ]);
+    const innerLane = lanes.find((l) => l.id === 'd-inner');
+    const outerLane = lanes.find((l) => l.id === 'd-overall');
+    expect(innerLane?.laneIndex).toBe(0);
+    expect(outerLane?.laneIndex).toBe(1);
+    expect(outerLane!.offsetMm).toBeGreaterThan(innerLane!.offsetMm);
+
+    // EQ-INT-011: Exact ISO 32000-1 PDF_PT_PER_MM = 72 / 25.4 <= 1e-12
+    expect(Math.abs(PDF_PT_PER_MM - 72 / 25.4)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(mmToPdfPt(25.4) - 72)).toBeLessThanOrEqual(1e-12);
+
+    // EQ-INT-011: Cubic Bezier arc radial error <= 1e-6 * R on R = 100 mm full circle
+    const R = 100;
+    const cubics = arcToCubicBeziers([0, 0], R, 0, 2 * Math.PI);
+    expect(cubics.length).toBeGreaterThanOrEqual(12);
+    let maxRadialErr = 0;
+    for (const seg of cubics) {
+      for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+        const mt = 1 - t;
+        const x =
+          mt * mt * mt * seg.p0[0] +
+          3 * mt * mt * t * seg.p1[0] +
+          3 * mt * t * t * seg.p2[0] +
+          t * t * t * seg.p3[0];
+        const y =
+          mt * mt * mt * seg.p0[1] +
+          3 * mt * mt * t * seg.p1[1] +
+          3 * mt * t * t * seg.p2[1] +
+          t * t * t * seg.p3[1];
+        const err = Math.abs(Math.hypot(x, y) - R);
+        if (err > maxRadialErr) maxRadialErr = err;
+      }
+    }
+    expect(maxRadialErr).toBeLessThanOrEqual(1e-6 * R);
+
+    // EQ-INT-011 & K-08: Deterministic 1:1 PDF 1.4 round-trip via composeTechnicalDrawingSheet + writeVectorPdf14 + parsePdf14Metrics
+    const pdfA = writeVectorPdf14({
+      widthMm: 297,
+      heightMm: 210,
+      title: 'Audit Gauge',
+      paths: [
+        {
+          curves: [
+            { kind: 'line', start: [20, 20], end: [120, 20] },
+            { kind: 'line', start: [120, 20], end: [120, 80] },
+            { kind: 'line', start: [120, 80], end: [20, 80] },
+            { kind: 'line', start: [20, 80], end: [20, 20] },
+          ],
+          style: { widthMm: 0.35, color: { r: 0, g: 0, b: 0 } },
+        },
+      ],
+      fills: [],
+      texts: [{ text: '100.00', positionMm: [70, 15], fontSizeMm: 3.5 }],
+    });
+    const pdfB = writeVectorPdf14({
+      widthMm: 297,
+      heightMm: 210,
+      title: 'Audit Gauge',
+      paths: [
+        {
+          curves: [
+            { kind: 'line', start: [20, 20], end: [120, 20] },
+            { kind: 'line', start: [120, 20], end: [120, 80] },
+            { kind: 'line', start: [120, 80], end: [20, 80] },
+            { kind: 'line', start: [20, 80], end: [20, 20] },
+          ],
+          style: { widthMm: 0.35, color: { r: 0, g: 0, b: 0 } },
+        },
+      ],
+      fills: [],
+      texts: [{ text: '100.00', positionMm: [70, 15], fontSizeMm: 3.5 }],
+    });
+    expect(Buffer.compare(Buffer.from(pdfA), Buffer.from(pdfB))).toBe(0);
+    const metrics = parsePdf14Metrics(pdfA);
+    expect(metrics.header).toBe('%PDF-1.4');
+    expect(metrics.xrefValid).toBe(true);
+    expect(Math.abs(metrics.widthMm - 297)).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(metrics.heightMm - 210)).toBeLessThanOrEqual(1e-9);
+
+    const sheet = composeTechnicalDrawingSheet({
+      options: {
+        precisionProfile: 'machining',
+        sheetFormat: 'ISO-A4',
+        titleBlock: { title: 'Audit', partNumber: 'AUD-1', revision: 'A', material: '6061-T6' },
+      },
+      views: [
+        {
+          id: 'front',
+          label: 'FRONT',
+          kind: 'orthographic',
+          rawBoundsModelMm: { min: [0, 0], max: [50, 30] },
+          visibleCurves: [{ kind: 'line', start: [0, 0], end: [50, 0] }],
+          smoothCurves: [],
+          hiddenCurves: [],
+        },
+      ],
+      dimensions: [],
+    });
+    expect(sheet.pdfBytes.byteLength).toBeGreaterThan(200);
+    expect(parsePdf14Metrics(sheet.pdfBytes).xrefValid).toBe(true);
   });
 });

@@ -69,6 +69,9 @@ import type {
   ClickerDieBatchReport,
   ClickerDieReport,
   ClickerPressSpec,
+  DrawingDisplayUnit,
+  DrawingSheetFormatId,
+  DrawingSheetOrientation,
   DxfAuditReport,
   DxfVersion,
   KerfPreset,
@@ -657,13 +660,37 @@ export interface SheetMetalFlatExportPayload {
   readonly bytes: number;
 }
 
-export type HlrSourceKind = 'active-document' | 'active-sheet-metal';
+export type HlrSourceKind = 'active-document' | 'active-sheet-metal' | 'active-assembly';
+
+export type DrawingSectionAxis = 'X' | 'Y' | 'Z';
+
+export interface TechnicalDrawingRequestParams {
+  readonly enabled: boolean;
+  readonly sheetFormat: DrawingSheetFormatId;
+  readonly orientation?: DrawingSheetOrientation | undefined;
+  readonly scale: number | 'auto';
+  readonly displayUnit: DrawingDisplayUnit;
+  readonly autoDimensions: boolean;
+  readonly sectionEnabled: boolean;
+  readonly sectionAxis: DrawingSectionAxis;
+  readonly sectionOffsetMm: number;
+  readonly detailEnabled: boolean;
+  readonly detailCenterXMm: number;
+  readonly detailCenterYMm: number;
+  readonly detailRadiusMm: number;
+  readonly detailScaleMultiplier: number;
+  readonly title: string;
+  readonly partNumber: string;
+  readonly revision: string;
+  readonly material?: string | undefined;
+}
 
 export interface HlrPreviewRequestParams {
   readonly source: HlrSourceKind;
   readonly convention: ProjectionAngleConvention;
   readonly views: readonly StandardViewName[];
   readonly includeHiddenLines: boolean;
+  readonly drawingSheet?: TechnicalDrawingRequestParams | undefined;
 }
 
 export interface HlrViewSummaryPayload {
@@ -671,6 +698,16 @@ export interface HlrViewSummaryPayload {
   readonly visibleEdgeCount: number;
   readonly hiddenEdgeCount: number;
   readonly deduplicatedHiddenCount: number;
+}
+
+export interface TechnicalDrawingMetaPayload {
+  readonly sheetFormat: DrawingSheetFormatId;
+  readonly scaleLabel: string;
+  readonly displayUnit: DrawingDisplayUnit;
+  readonly viewCount: number;
+  readonly dimensionCount: number;
+  readonly sectionHatchLineCount: number;
+  readonly bomRowCount: number;
 }
 
 export interface HlrPreviewPayload {
@@ -686,14 +723,22 @@ export interface HlrPreviewPayload {
   };
   readonly totalVisibleEdges: number;
   readonly totalHiddenEdges: number;
+  readonly drawingMeta?: TechnicalDrawingMetaPayload | undefined;
 }
 
-export type HlrPackageExportFormat = 'hlr-svg' | 'hlr-dxf' | 'machining-setup-package';
+export type HlrPackageExportFormat =
+  | 'hlr-svg'
+  | 'hlr-dxf'
+  | 'machining-setup-package'
+  | 'drawing-svg'
+  | 'drawing-dxf'
+  | 'drawing-pdf';
 
 export interface HlrPackageExportPayload {
   readonly filename: string;
   readonly mimeType: string;
   readonly payloadText: string;
+  readonly payloadBytes?: Uint8Array | undefined;
   readonly bytes: number;
   readonly summary: string;
 }
