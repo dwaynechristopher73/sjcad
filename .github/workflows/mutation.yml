@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (40-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (61-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 40 parallel shards)'
+        description: 'Optional single shard to run (empty = all 61 parallel shards)'
         required: false
         default: ''
         type: string
@@ -32,81 +32,136 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - shard: kernel-solver-dogleg
+          - shard: kernel-solver-dogleg-a
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/sketch/solver/dogleg-solver.ts'
+            mutate: 'src/sketch/solver/dogleg-solver.ts:1-@analyzeConvergedFullRank'
+            vitest_config: 'vitest.stryker-pure.config.ts'
+          - shard: kernel-solver-dogleg-b
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/sketch/solver/dogleg-solver.ts:@analyzeConvergedFullRank-999999'
+            vitest_config: 'vitest.stryker-pure.config.ts'
           - shard: kernel-solver-la-sparse
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
             mutate: 'src/sketch/solver/linear-algebra.ts,src/sketch/solver/sketch-solver.ts,src/sketch/solver/sparse-linear-algebra.ts'
+            vitest_config: 'vitest.stryker-pure.config.ts'
           - shard: kernel-constraints
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
             mutate: 'src/sketch/solver/constraints.ts'
-          - shard: kernel-profile-topo
+            vitest_config: 'vitest.stryker-pure.config.ts'
+          - shard: kernel-profile-extract
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/sketch/profile-extractor.ts,src/topology/topology-naming.ts,src/datum/datum-geometry.ts,src/precision/precision-profile.ts,src/sketch/sketch3d-schema.ts'
+            mutate: 'src/sketch/profile-extractor.ts,src/precision/precision-profile.ts'
+            vitest_config: 'vitest.stryker-pure.config.ts'
+          - shard: kernel-topo-naming
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/topology/topology-naming.ts'
+          - shard: kernel-sketch3d-datum
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/sketch/sketch3d-schema.ts,src/datum/datum-geometry.ts'
           - shard: kernel-document-a
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:1-@#buildChamferShape'
+            mutate: 'src/document/document-session.ts:1-@#assertActive'
           - shard: kernel-document-b
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:@#buildChamferShape-@#syncCache'
+            mutate: 'src/document/document-session.ts:@#assertActive-@#buildChamferShape'
           - shard: kernel-document-c
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:@#syncCache-@#releaseAllCachedShapes'
+            mutate: 'src/document/document-session.ts:@#buildChamferShape-@#syncCache'
           - shard: kernel-document-d
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:@#releaseAllCachedShapes-999999'
+            mutate: 'src/document/document-session.ts:@#syncCache-@#syncSingleFeature'
+          - shard: kernel-document-e
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/document-session.ts:@#syncSingleFeature-@#releaseAllCachedShapes'
+          - shard: kernel-document-f
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/document-session.ts:@#releaseAllCachedShapes-@evaluate'
+          - shard: kernel-document-g
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/document-session.ts:@evaluate-999999'
           - shard: kernel-feature-schema-a
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/feature-schema.ts:1-@cloneExtrudeExtent'
+            mutate: 'src/document/feature-schema.ts:1-@normalizeHoleParams'
           - shard: kernel-feature-schema-b
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/feature-schema.ts:@cloneExtrudeExtent-999999'
-          - shard: kernel-persistence
+            mutate: 'src/document/feature-schema.ts:@normalizeHoleParams-999999'
+          - shard: kernel-persistence-a
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-persistence.ts'
+            mutate: 'src/document/document-persistence.ts:1-@validateAndNormalizeFeatureNode'
+          - shard: kernel-persistence-b
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/document-persistence.ts:@validateAndNormalizeFeatureNode-999999'
           - shard: kernel-params-reorder
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
             mutate: 'src/document/feature-registry.ts,src/document/parameter-bindings.ts,src/document/timeline-reorder.ts'
-          - shard: interchange-2d-dxf-svg
+          - shard: interchange-2d-dxf
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
-            mutate: 'src/2d/dxf-exporter.ts,src/2d/dxf-importer.ts,src/2d/svg-exporter.ts'
-          - shard: interchange-2d-ir-poly
+            mutate: 'src/2d/dxf-exporter.ts,src/2d/dxf-importer.ts'
+          - shard: interchange-2d-svg
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
-            mutate: 'src/2d/clicker-die.ts,src/2d/clipper2-polygon-kernel.ts,src/2d/export-2d-ir.ts,src/2d/polygon-kernel.ts'
-          - shard: interchange-2d-knife-hpgl
+            mutate: 'src/2d/svg-exporter.ts'
+          - shard: interchange-2d-ir-die
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
-            mutate: 'src/2d/hpgl-exporter.ts,src/2d/knife-kinematics.ts,src/2d/kerf-library.ts'
+            mutate: 'src/2d/clicker-die.ts,src/2d/export-2d-ir.ts'
+          - shard: interchange-2d-poly
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/2d/clipper2-polygon-kernel.ts,src/2d/polygon-kernel.ts'
+          - shard: interchange-2d-knife
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/2d/knife-kinematics.ts'
+          - shard: interchange-2d-hpgl-kerf
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/2d/hpgl-exporter.ts,src/2d/kerf-library.ts'
           - shard: interchange-2d-cam-tiled
             pkg: interchange
             workspace: '@sjcad/interchange'
@@ -117,21 +172,31 @@ jobs:
             workspace: '@sjcad/interchange'
             multi_shard: true
             mutate: 'src/3d/cax-if-postprocessor.ts,src/3d/mesh-watertight.ts,src/3d/setup-sheet.ts,src/3d/shrink-presets.ts,src/3d/stl-exporter.ts,src/3d/threemf-exporter.ts,src/3d/zip-writer.ts'
-          - shard: interchange-verify-2d
+          - shard: interchange-verify-laser
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
-            mutate: 'src/verify/laser-2d-verifier.ts,src/verify/die-plotter-dro-dst-verifier.ts,src/verify/virtual-machine-catalog.ts'
+            mutate: 'src/verify/laser-2d-verifier.ts'
+          - shard: interchange-verify-machines
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/verify/die-plotter-dro-dst-verifier.ts,src/verify/virtual-machine-catalog.ts'
           - shard: interchange-verify-3d-comp
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
             mutate: 'src/verify/mesh-3dp-verifier.ts,src/verify/certificate.ts,src/verify/coupon-generator.ts,src/3d/material-compensation.ts'
-          - shard: leather-patterns-core
+          - shard: leather-patterns-stitch
             pkg: leather
             workspace: '@sjcad/leather'
             multi_shard: true
-            mutate: 'src/hide-library.ts,src/stitch-line.ts,src/patterns/pattern-schema.ts,src/patterns/seam-allowance.ts,src/patterns/skiving-and-hardware.ts'
+            mutate: 'src/hide-library.ts,src/stitch-line.ts'
+          - shard: leather-patterns-seam
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/patterns/pattern-schema.ts,src/patterns/seam-allowance.ts,src/patterns/skiving-and-hardware.ts'
           - shard: leather-patterns-templates
             pkg: leather
             workspace: '@sjcad/leather'
@@ -152,21 +217,36 @@ jobs:
             workspace: '@sjcad/leather'
             multi_shard: true
             mutate: 'src/nesting/nester.ts:@nestLeatherPatterns-999999'
-          - shard: leather-unroll-analytic
+          - shard: leather-unroll-analytic-a
             pkg: leather
             workspace: '@sjcad/leather'
             multi_shard: true
-            mutate: 'src/unroll/analytic-unroll.ts,src/unroll/developability.ts,src/unroll/hide-flatten-preset.ts,src/unroll/ruled-unroll.ts,src/unroll/unroll-math.ts,src/unroll/unroll-schema.ts'
-          - shard: leather-unroll-squish-a
+            mutate: 'src/unroll/analytic-unroll.ts,src/unroll/developability.ts,src/unroll/hide-flatten-preset.ts'
+          - shard: leather-unroll-analytic-b
             pkg: leather
             workspace: '@sjcad/leather'
             multi_shard: true
-            mutate: 'src/unroll/sparse-ldl.ts,src/unroll/squish-back.ts'
-          - shard: leather-unroll-squish-b
+            mutate: 'src/unroll/ruled-unroll.ts,src/unroll/unroll-math.ts,src/unroll/unroll-schema.ts'
+          - shard: leather-unroll-sparse-ldl
             pkg: leather
             workspace: '@sjcad/leather'
             multi_shard: true
-            mutate: 'src/unroll/squish-solver.ts'
+            mutate: 'src/unroll/sparse-ldl.ts'
+          - shard: leather-unroll-squish-back
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/unroll/squish-back.ts'
+          - shard: leather-unroll-squish-b1
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/unroll/squish-solver.ts:1-@computeTargetSigma'
+          - shard: leather-unroll-squish-b2
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/unroll/squish-solver.ts:@computeTargetSigma-999999'
           - shard: leather-knowledge-core
             pkg: leather
             workspace: '@sjcad/leather'
@@ -192,26 +272,46 @@ jobs:
             workspace: '@sjcad/assembly'
             multi_shard: true
             mutate: 'src/se3.ts,src/assembly-schema.ts,src/mate-schema.ts,src/exploded-view.ts'
-          - shard: assembly-mate-solver
+          - shard: assembly-mate-residuals
             pkg: assembly
             workspace: '@sjcad/assembly'
             multi_shard: true
-            mutate: 'src/mate-residuals.ts,src/mate-solver.ts'
-          - shard: cam-ir-tools-dialects
+            mutate: 'src/mate-residuals.ts'
+          - shard: assembly-mate-solver-a
+            pkg: assembly
+            workspace: '@sjcad/assembly'
+            multi_shard: true
+            mutate: 'src/mate-solver.ts:1-@solveSparseLDLT'
+          - shard: assembly-mate-solver-b
+            pkg: assembly
+            workspace: '@sjcad/assembly'
+            multi_shard: true
+            mutate: 'src/mate-solver.ts:@solveSparseLDLT-999999'
+          - shard: cam-ir-tools
             pkg: cam
             workspace: '@sjcad/cam'
             multi_shard: true
-            mutate: 'src/ir/cam-ir.ts,src/library/tool-library.ts,src/posts/dialects.ts,src/posts/gcode-core.ts'
+            mutate: 'src/ir/cam-ir.ts,src/library/tool-library.ts,src/posts/dialects.ts'
+          - shard: cam-gcode-core
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: true
+            mutate: 'src/posts/gcode-core.ts'
           - shard: cam-backplot
             pkg: cam
             workspace: '@sjcad/cam'
             multi_shard: true
             mutate: 'src/posts/backplot-verifier.ts'
-          - shard: cam-multiaxis-sim
+          - shard: cam-kinematics-knife
             pkg: cam
             workspace: '@sjcad/cam'
             multi_shard: true
-            mutate: 'src/kinematics/multiaxis-kinematics.ts,src/sim/tridexel-collision.ts,src/toolpaths/knife-cam-adapter.ts'
+            mutate: 'src/kinematics/multiaxis-kinematics.ts,src/toolpaths/knife-cam-adapter.ts'
+          - shard: cam-tridexel
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: true
+            mutate: 'src/sim/tridexel-collision.ts'
           - shard: cam-zmap
             pkg: cam
             workspace: '@sjcad/cam'
@@ -226,7 +326,17 @@ jobs:
             pkg: cam
             workspace: '@sjcad/cam'
             multi_shard: true
-            mutate: 'src/toolpaths/milling-25d.ts:@pointInPolygonRayCast-999999'
+            mutate: 'src/toolpaths/milling-25d.ts:@pointInPolygonRayCast-@generate2DAdaptiveToolpath'
+          - shard: cam-milling-25d-c
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: true
+            mutate: 'src/toolpaths/milling-25d.ts:@generate2DAdaptiveToolpath-@DrillCycleOperationOptions'
+          - shard: cam-milling-25d-d
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: true
+            mutate: 'src/toolpaths/milling-25d.ts:@DrillCycleOperationOptions-999999'
           - shard: cam-verify
             pkg: cam
             workspace: '@sjcad/cam'
@@ -265,6 +375,7 @@ jobs:
           WORKSPACE_NAME: ${{ matrix.workspace }}
           MULTI_SHARD: ${{ matrix.multi_shard }}
           SHARD_MUTATE: ${{ matrix.mutate }}
+          VITEST_CONFIG: ${{ matrix.vitest_config }}
           INPUT_MUTATE: ${{ inputs.mutate }}
         run: |
           TARGET_MUTATE="$SHARD_MUTATE"
@@ -272,8 +383,8 @@ jobs:
             TARGET_MUTATE="$INPUT_MUTATE"
           fi
 
-          if [ "$MULTI_SHARD" = "true" ] || [ -n "$TARGET_MUTATE" ]; then
-            TARGET_MUTATE="$TARGET_MUTATE" node --input-type=module -e '
+          if [ "$MULTI_SHARD" = "true" ] || [ -n "$TARGET_MUTATE" ] || [ -n "$VITEST_CONFIG" ]; then
+            TARGET_MUTATE="$TARGET_MUTATE" VITEST_CONFIG="$VITEST_CONFIG" node --input-type=module -e '
               import fs from "node:fs";
               import path from "node:path";
               import { resolveShardMutatePatterns } from "./scripts/resolve-mutation-ranges.mjs";
@@ -282,6 +393,9 @@ jobs:
               const mutateArg = (process.env.TARGET_MUTATE || "").split(",").map((s) => s.trim()).filter(Boolean);
               if (mutateArg.length > 0) {
                 baseCfg.mutate = resolveShardMutatePatterns(pkgDir, mutateArg);
+              }
+              if (process.env.VITEST_CONFIG) {
+                baseCfg.vitest = { ...(baseCfg.vitest || {}), configFile: process.env.VITEST_CONFIG };
               }
               // Defer package-level thresholds.break enforcement to the summarize job after merging shards.
               baseCfg.thresholds = { ...(baseCfg.thresholds || {}), break: 0 };
@@ -336,7 +450,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 40 Shards & Enforce Package Thresholds
+    name: Merge 61 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest
@@ -360,9 +474,9 @@ jobs:
         env:
           INPUT_SHARD: ${{ inputs.shard }}
         run: |
-          REQUIRE_ALL=""
+          REQUIRE_FLAGS=""
           if [ -z "$INPUT_SHARD" ]; then
-            REQUIRE_ALL="--require-all-packages"
+            REQUIRE_FLAGS="--require-all-packages --require-all-shards"
           fi
           node scripts/run-mutation-summary.mjs \
             --in-dir=mutation-artifacts \
@@ -370,7 +484,7 @@ jobs:
             --markdown-out=mutation-artifacts/mutation-summary.md \
             --host-class=ci \
             --github-summary \
-            $REQUIRE_ALL
+            $REQUIRE_FLAGS
 
       - name: Upload aggregated MutationSummaryReportV1 artifact
         if: always()

@@ -9,7 +9,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Canonical 6 mutation-tested headless packages (Phase 1 kernel + Phase 2A 5 pure-TS packages).
+ * Canonical 6 mutation-tested headless packages and 61 CI shards (ADR 028 §3.2 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
  */
 export const MUTATION_PACKAGES = Object.freeze([
   Object.freeze({
@@ -18,17 +18,24 @@ export const MUTATION_PACKAGES = Object.freeze([
     dir: 'packages/kernel',
     phase: 'phase-1',
     shards: Object.freeze([
-      'kernel-solver-dogleg',
+      'kernel-solver-dogleg-a',
+      'kernel-solver-dogleg-b',
       'kernel-solver-la-sparse',
       'kernel-constraints',
-      'kernel-profile-topo',
+      'kernel-profile-extract',
+      'kernel-topo-naming',
+      'kernel-sketch3d-datum',
       'kernel-document-a',
       'kernel-document-b',
       'kernel-document-c',
       'kernel-document-d',
+      'kernel-document-e',
+      'kernel-document-f',
+      'kernel-document-g',
       'kernel-feature-schema-a',
       'kernel-feature-schema-b',
-      'kernel-persistence',
+      'kernel-persistence-a',
+      'kernel-persistence-b',
       'kernel-params-reorder',
     ]),
   }),
@@ -38,12 +45,16 @@ export const MUTATION_PACKAGES = Object.freeze([
     dir: 'packages/interchange',
     phase: 'phase-2a',
     shards: Object.freeze([
-      'interchange-2d-dxf-svg',
-      'interchange-2d-ir-poly',
-      'interchange-2d-knife-hpgl',
+      'interchange-2d-dxf',
+      'interchange-2d-svg',
+      'interchange-2d-ir-die',
+      'interchange-2d-poly',
+      'interchange-2d-knife',
+      'interchange-2d-hpgl-kerf',
       'interchange-2d-cam-tiled',
       'interchange-3d',
-      'interchange-verify-2d',
+      'interchange-verify-laser',
+      'interchange-verify-machines',
       'interchange-verify-3d-comp',
     ]),
   }),
@@ -53,14 +64,18 @@ export const MUTATION_PACKAGES = Object.freeze([
     dir: 'packages/leather',
     phase: 'phase-2a',
     shards: Object.freeze([
-      'leather-patterns-core',
+      'leather-patterns-stitch',
+      'leather-patterns-seam',
       'leather-patterns-templates',
       'leather-nest-geom-nfp',
       'leather-nest-engine-a',
       'leather-nest-engine-b',
-      'leather-unroll-analytic',
-      'leather-unroll-squish-a',
-      'leather-unroll-squish-b',
+      'leather-unroll-analytic-a',
+      'leather-unroll-analytic-b',
+      'leather-unroll-sparse-ldl',
+      'leather-unroll-squish-back',
+      'leather-unroll-squish-b1',
+      'leather-unroll-squish-b2',
       'leather-knowledge-core',
       'leather-stitching-catalog',
       'leather-stitching-engines',
@@ -78,7 +93,12 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/assembly',
     dir: 'packages/assembly',
     phase: 'phase-2a',
-    shards: Object.freeze(['assembly-schema-se3', 'assembly-mate-solver']),
+    shards: Object.freeze([
+      'assembly-schema-se3',
+      'assembly-mate-residuals',
+      'assembly-mate-solver-a',
+      'assembly-mate-solver-b',
+    ]),
   }),
   Object.freeze({
     id: 'cam',
@@ -86,12 +106,16 @@ export const MUTATION_PACKAGES = Object.freeze([
     dir: 'packages/cam',
     phase: 'phase-2a',
     shards: Object.freeze([
-      'cam-ir-tools-dialects',
+      'cam-ir-tools',
+      'cam-gcode-core',
       'cam-backplot',
-      'cam-multiaxis-sim',
+      'cam-kinematics-knife',
+      'cam-tridexel',
       'cam-zmap',
       'cam-milling-25d-a',
       'cam-milling-25d-b',
+      'cam-milling-25d-c',
+      'cam-milling-25d-d',
       'cam-verify',
     ]),
   }),
@@ -119,6 +143,118 @@ export function resolveMutationPackage(key) {
     PACKAGE_BY_NAME.get(clean) ??
     null
   );
+}
+
+/**
+ * Convert a StrykerJS glob pattern into a RegExp matching package-relative POSIX file paths.
+ *
+ * @param {string} pattern
+ * @returns {RegExp}
+ */
+function globToRegExp(pattern) {
+  let out = '^';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i];
+    if (ch === '*' && pattern[i + 1] === '*') {
+      if (pattern[i + 2] === '/') {
+        out += '(?:.*/)?';
+        i += 2;
+      } else {
+        out += '.*';
+        i += 1;
+      }
+    } else if (ch === '*') {
+      out += '[^/]*';
+    } else if (ch === '?') {
+      out += '[^/]';
+    } else if ('.+^${}()|[]\\'.includes(ch)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+  out += '$';
+  return new RegExp(out);
+}
+
+/**
+ * Expand `stryker.config.json::mutate` globs inside `pkgAbsDir` via a zero-dep recursive walker.
+ *
+ * @param {string} pkgAbsDir
+ * @param {readonly string[]} mutatedGlobs
+ * @returns {string[]}
+ */
+export function expandPackageMutateGlobs(pkgAbsDir, mutatedGlobs) {
+  if (!existsSync(pkgAbsDir) || mutatedGlobs.length === 0) {
+    return [];
+  }
+  const positiveMatchers = [];
+  const negativeMatchers = [];
+  for (const raw of mutatedGlobs) {
+    const trimmed = String(raw).trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+    if (trimmed.startsWith('!')) {
+      const negPat = trimmed.slice(1).replace(/^\.\//, '');
+      if (negPat.length > 0) {
+        negativeMatchers.push(globToRegExp(negPat));
+      }
+    } else {
+      const posPat = trimmed.replace(/:\d+-\d+$/, '').replace(/^\.\//, '');
+      positiveMatchers.push(globToRegExp(posPat));
+    }
+  }
+  if (positiveMatchers.length === 0) {
+    return [];
+  }
+
+  const skipDirNames = new Set(['node_modules', '.git', 'dist', 'coverage', 'reports', '.stryker-tmp']);
+  const results = [];
+
+  /**
+   * @param {string} absDir
+   * @param {string} relPrefix
+   */
+  function walk(absDir, relPrefix) {
+    for (const entry of readdirSync(absDir, { withFileTypes: true })) {
+      const rel = relPrefix.length === 0 ? entry.name : `${relPrefix}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (skipDirNames.has(entry.name)) {
+          continue;
+        }
+        walk(path.join(absDir, entry.name), rel);
+      } else if (entry.isFile()) {
+        if (positiveMatchers.some((re) => re.test(rel)) && !negativeMatchers.some((re) => re.test(rel))) {
+          results.push(rel);
+        }
+      }
+    }
+  }
+
+  walk(pkgAbsDir, '');
+  return results.sort();
+}
+
+/**
+ * Normalize a Stryker `report.files` key to a package-relative POSIX path (`src/...`).
+ *
+ * @param {string} rawKey
+ * @param {string} pkgDir
+ * @param {string} pkgAbsDir
+ * @returns {string}
+ */
+function normalizeReportFileKey(rawKey, pkgDir, pkgAbsDir) {
+  let normalized = String(rawKey);
+  if (path.isAbsolute(normalized)) {
+    normalized = path.relative(pkgAbsDir, normalized);
+  }
+  normalized = normalized.replace(/\\/g, '/').replace(/^\.\//, '');
+  const pkgPrefix = `${pkgDir.replace(/\\/g, '/').replace(/\/$/, '')}/`;
+  if (normalized.startsWith(pkgPrefix)) {
+    normalized = normalized.slice(pkgPrefix.length);
+  }
+  return normalized;
 }
 
 /**
@@ -218,13 +354,29 @@ export function buildMutantLocationKey(fileName, mutant) {
  * Compute exact StrykerJS mutant counts from one or more raw Stryker JSON reports for a single package.
  *
  * @param {Array<{ shardId: string; report: any; durationSeconds?: number }>} shardReports
- * @param {{ packageName: string; phase: 'phase-1' | 'phase-2a'; thresholdBreak: number; mutatedGlobs: string[] }} meta
+ * @param {{
+ *   id: string;
+ *   dir: string;
+ *   packageName: string;
+ *   phase: 'phase-1' | 'phase-2a';
+ *   thresholdBreak: number;
+ *   mutatedGlobs: string[];
+ *   expectedShards: readonly string[];
+ *   enforceShardCompleteness: boolean;
+ *   verifyMutatedFiles: boolean;
+ * }} meta
  */
 function aggregatePackageShards(shardReports, meta) {
   /** @type {Map<string, string>} */
   const seenMutants = new Map();
   /** @type {string[]} */
   const duplicateMutants = [];
+  /** @type {Set<string>} */
+  const observedFiles = new Set();
+  /** @type {Map<string, number>} */
+  const shardIdCounts = new Map();
+  const pkgAbsDir = path.join(REPO_ROOT, meta.dir);
+
   const counts = {
     Killed: 0,
     Timeout: 0,
@@ -238,6 +390,7 @@ function aggregatePackageShards(shardReports, meta) {
   let durationSeconds = 0;
 
   for (const entry of shardReports) {
+    shardIdCounts.set(entry.shardId, (shardIdCounts.get(entry.shardId) ?? 0) + 1);
     if (typeof entry.durationSeconds === 'number' && Number.isFinite(entry.durationSeconds)) {
       durationSeconds += entry.durationSeconds;
     }
@@ -248,9 +401,11 @@ function aggregatePackageShards(shardReports, meta) {
       );
     }
     for (const [fileName, fileData] of Object.entries(files)) {
+      const normalizedFile = normalizeReportFileKey(fileName, meta.dir, pkgAbsDir);
+      observedFiles.add(normalizedFile);
       const mutants = Array.isArray(fileData?.mutants) ? fileData.mutants : [];
       for (const mutant of mutants) {
-        const key = buildMutantLocationKey(fileName, mutant);
+        const key = buildMutantLocationKey(normalizedFile, mutant);
         if (seenMutants.has(key)) {
           duplicateMutants.push(`${key} (${seenMutants.get(key)} & ${entry.shardId})`);
           continue;
@@ -283,6 +438,39 @@ function aggregatePackageShards(shardReports, meta) {
     coveredValid === 0 ? 0 : Number(((detected / coveredValid) * 100).toFixed(2));
 
   const failures = [];
+
+  // Layer A: Reject duplicate shard uploads in any package, and enforce canonical shard IDs when active.
+  const duplicateShardIds = [...shardIdCounts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([id]) => id)
+    .sort();
+  if (duplicateShardIds.length > 0) {
+    failures.push(
+      `${meta.packageName}: duplicate shard report(s): ${duplicateShardIds.join(', ')}`,
+    );
+  }
+  if (meta.enforceShardCompleteness) {
+    const missingShards = meta.expectedShards.filter((id) => !shardIdCounts.has(id));
+    if (missingShards.length > 0) {
+      failures.push(
+        `${meta.packageName}: missing ${missingShards.length} required shard(s): ${missingShards.join(', ')}`,
+      );
+    }
+  }
+
+  // Layer B: Verify exact stryker.config.json::mutate file coverage in complete-package contexts.
+  if (meta.verifyMutatedFiles) {
+    const expectedFiles = expandPackageMutateGlobs(pkgAbsDir, meta.mutatedGlobs);
+    const missingFiles = expectedFiles.filter((f) => !observedFiles.has(f));
+    if (missingFiles.length > 0) {
+      const preview = missingFiles.slice(0, 8).join(', ');
+      const suffix = missingFiles.length > 8 ? ` (+${missingFiles.length - 8} more)` : '';
+      failures.push(
+        `${meta.packageName}: missing ${missingFiles.length} mutated file(s) from stryker.config.json: ${preview}${suffix}`,
+      );
+    }
+  }
+
   if (duplicateMutants.length > 0) {
     const preview = duplicateMutants.slice(0, 5).join(', ');
     const suffix = duplicateMutants.length > 5 ? ` (+${duplicateMutants.length - 5} more)` : '';
@@ -340,6 +528,8 @@ function aggregatePackageShards(shardReports, meta) {
  *   hostClass?: 'desktop' | 'ci';
  *   strykerVersion?: string;
  *   requireAllPackages?: boolean;
+ *   requireAllShards?: boolean;
+ *   verifyMutatedFiles?: boolean;
  *   thresholdOverrides?: Record<string, number>;
  * }} [options]
  */
@@ -351,6 +541,8 @@ export function summarizeMutationReports(inputs, options = {}) {
   const hostClass = options.hostClass ?? (process.env.GITHUB_ACTIONS === 'true' ? 'ci' : 'desktop');
   const strykerVersion = options.strykerVersion ?? envMeta.strykerVersion;
   const requireAllPackages = options.requireAllPackages === true;
+  const requireAllShards = options.requireAllShards === true;
+  const verifyMutatedFilesOption = options.verifyMutatedFiles;
   const thresholdOverrides = options.thresholdOverrides ?? {};
 
   /** @type {Map<string, Array<{ shardId: string; report: any; durationSeconds?: number }>>} */
@@ -382,7 +574,7 @@ export function summarizeMutationReports(inputs, options = {}) {
   for (const pkg of MUTATION_PACKAGES) {
     const shardList = grouped.get(pkg.packageName);
     if (!shardList || shardList.length === 0) {
-      if (requireAllPackages) {
+      if (requireAllPackages || requireAllShards) {
         failures.push(`Missing required mutation report for ${pkg.packageName}`);
       }
       continue;
@@ -392,11 +584,25 @@ export function summarizeMutationReports(inputs, options = {}) {
     const thresholdBreak =
       typeof override === 'number' && Number.isFinite(override) ? override : cfg.thresholdBreak;
 
+    const isWholePackageSingleReport =
+      shardList.length === 1 && shardList[0]?.shardId === pkg.id;
+    const enforceShardCompleteness =
+      requireAllShards || (requireAllPackages && !isWholePackageSingleReport);
+    const isCompletePackageContext =
+      requireAllPackages || requireAllShards || isWholePackageSingleReport;
+    const shouldVerifyMutatedFiles =
+      verifyMutatedFilesOption !== undefined ? verifyMutatedFilesOption === true : isCompletePackageContext;
+
     const { metrics, failures: pkgFailures } = aggregatePackageShards(shardList, {
+      id: pkg.id,
+      dir: pkg.dir,
       packageName: pkg.packageName,
       phase: pkg.phase,
       thresholdBreak,
       mutatedGlobs: cfg.mutatedGlobs,
+      expectedShards: pkg.shards,
+      enforceShardCompleteness,
+      verifyMutatedFiles: shouldVerifyMutatedFiles,
     });
     packages[pkg.packageName] = metrics;
     totalDetected += metrics.detected;
@@ -526,6 +732,7 @@ function parseCliArgs(argv) {
   let markdownOutPath = null;
   let hostClass = undefined;
   let requireAllPackages = false;
+  let requireAllShards = false;
   let writeGithubSummary = false;
 
   for (const arg of argv) {
@@ -542,12 +749,22 @@ function parseCliArgs(argv) {
       }
     } else if (arg === '--require-all-packages') {
       requireAllPackages = true;
+    } else if (arg === '--require-all-shards') {
+      requireAllShards = true;
     } else if (arg === '--github-summary') {
       writeGithubSummary = true;
     }
   }
 
-  return { inDir, outPath, markdownOutPath, hostClass, requireAllPackages, writeGithubSummary };
+  return {
+    inDir,
+    outPath,
+    markdownOutPath,
+    hostClass,
+    requireAllPackages,
+    requireAllShards,
+    writeGithubSummary,
+  };
 }
 
 function main() {
@@ -556,6 +773,7 @@ function main() {
   const summary = summarizeMutationReports(inputs, {
     ...(cli.hostClass !== undefined ? { hostClass: cli.hostClass } : {}),
     requireAllPackages: cli.requireAllPackages,
+    requireAllShards: cli.requireAllShards,
   });
 
   const markdown = renderMutationSummaryMarkdown(summary);
