@@ -262,7 +262,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 | `X-12` (Proprietary CAD formats & IGES) | Parasolid, SLDPRT, F3D, CATIA, NX, and DWG are proprietary/licensed formats; IGES is legacy superseded by STEP AP242. | Never (licensing) |
 | `C-11` (Physical shop-floor cut accuracy) | Machine/spindle/fixturing dependent; verified manually by owner in shop, not CI-testable. | Shop validation |
 | `D-02` (Full dimensioned 2D drawings, `G-08` / `Q3`) | Deferred to keep focus on core 3D/Leather/Horology/CAM verticals; `M5.3` ships exact orthographic HLR DXF/SVG (`D-01`). | Post-`M7` |
-| *Scoped sub-facets & `G-11`* | `K-06` (`> 10 m` envelope), `F-03` (Parasolid-class blend overflow/setback), `U-01` (G3/Class-A), `C-07` (post-processor library breadth beyond 8 dialects), `C-08` (Vericut G-code-level machine sim), and `G-11` (exploded views, 3D sketch, direct face edit; configurations/design tables `#1` shipped in Wave 10 `ADR 020`; `Q6`). | Every milestone close |
+| *Scoped sub-facets (`G-11` 100% CLOSED)* | `K-06` (`> 10 m` envelope), `F-03` (Parasolid-class blend overflow/setback), `U-01` (G3/Class-A), `C-07` (post-processor library breadth beyond 8 dialects), and `C-08` (Vericut G-code-level machine sim). All **`4/4` (`100%`) of `G-11`** are now **SHIPPED**: #1 Configurations & Design Tables (Wave 10 `ADR 020`), #2 Non-Destructive Exploded Views (Wave 14 `ADR 026`), #3 3D Sketch & Spatial Guide Curves (Wave 15 `ADR 027`), and #4 Direct Face Edit (Wave 16 `ADR 028` / `occt-wasm@5.18.6-sjcad.2`). | Every milestone close |
 
 ---
 

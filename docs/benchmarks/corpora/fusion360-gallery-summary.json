@@ -5,8 +5,8 @@
   "pinnedRef": "AutodeskAILab/Fusion360GalleryDataset@r1.0.1-test-1725",
   "manifestChecksumsPinned": true,
   "licenseAccepted": true,
-  "commit": "2709f77",
-  "generatedAtIso": "2026-12-04T08:56:46.222Z",
+  "commit": "50bae28",
+  "generatedAtIso": "2026-12-05T09:25:44.018Z",
   "hostClass": "desktop",
   "totalModels": 1725,
   "passedModels": 1674,
@@ -19,6 +19,6 @@
     "unit": "pct",
     "testCount": 1725,
     "passedTestCount": 1674,
-    "notes": "1674/1725 Fusion designs replayed & valid (97.04%; replayed=1714; max vol rel 7.53e+1; 0 crashes; peakRSS=0.788GB; 0 leaked handles)"
+    "notes": "1674/1725 Fusion designs replayed & valid (97.04%; replayed=1714; max vol rel 7.53e+1; 0 crashes; peakRSS=0.797GB; 0 leaked handles)"
   }
 }
