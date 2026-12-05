@@ -406,6 +406,12 @@
       "category": "Modeling",
       "summary": "Construct an auxiliary reference plane by offset, three points, mid-plane between faces, or normal to an edge."
     },
+    "create-direct-edit-btn": {
+      "title": "Direct Face Edit",
+      "category": "Modeling",
+      "summary": "Offset, translate, rotate, or delete and heal selected B-Rep solid faces directly while preserving persistent topology history.",
+      "tip": "Works on imported STEP solids as well as parametric features; use Delete & Heal on bounded fillets, chamfers, holes, or pockets."
+    },
     "create-draft-btn": {
       "title": "Draft Faces",
       "category": "Modeling",
@@ -1518,6 +1524,87 @@
       "category": "Modeling",
       "summary": "Select the solid body owning the planar face used as the second mid-plane reference."
     },
+    "pm-direct-edit-angle": {
+      "title": "Face Rotation Angle",
+      "category": "Modeling",
+      "summary": "Enter the signed rotation angle in degrees around the chosen pivot axis (strictly within -85 deg to +85 deg).",
+      "tip": "Positive angles follow the right-hand rule around the rotation axis direction."
+    },
+    "pm-direct-edit-axis-x": {
+      "title": "Rotation Axis Direction X",
+      "category": "Modeling",
+      "summary": "Enter the X component of the world-space rotation axis direction vector.",
+      "tip": "Axis direction is normalized automatically and must not be parallel to the selected face normal."
+    },
+    "pm-direct-edit-axis-y": {
+      "title": "Rotation Axis Direction Y",
+      "category": "Modeling",
+      "summary": "Enter the Y component of the world-space rotation axis direction vector.",
+      "tip": "Axis direction is normalized automatically and must not be parallel to the selected face normal."
+    },
+    "pm-direct-edit-axis-z": {
+      "title": "Rotation Axis Direction Z",
+      "category": "Modeling",
+      "summary": "Enter the Z component of the world-space rotation axis direction vector.",
+      "tip": "Axis direction is normalized automatically and must not be parallel to the selected face normal."
+    },
+    "pm-direct-edit-distance": {
+      "title": "Face Offset Distance",
+      "category": "Modeling",
+      "summary": "Enter the signed offset distance along the outward face normal in active display units (positive outward, negative inward).",
+      "tip": "For cylindrical bores, negative values enlarge the hole diameter while positive values shrink it."
+    },
+    "pm-direct-edit-dx": {
+      "title": "Face Translation Delta X",
+      "category": "Modeling",
+      "summary": "Enter the world X displacement component for Move Face (Translate) in active display units.",
+      "tip": "Planar faces move by the normal projection d = delta dot n so adjacent walls extend and trim cleanly."
+    },
+    "pm-direct-edit-dy": {
+      "title": "Face Translation Delta Y",
+      "category": "Modeling",
+      "summary": "Enter the world Y displacement component for Move Face (Translate) in active display units.",
+      "tip": "Planar faces move by the normal projection d = delta dot n so adjacent walls extend and trim cleanly."
+    },
+    "pm-direct-edit-dz": {
+      "title": "Face Translation Delta Z",
+      "category": "Modeling",
+      "summary": "Enter the world Z displacement component for Move Face (Translate) in active display units.",
+      "tip": "Planar faces move by the normal projection d = delta dot n so adjacent walls extend and trim cleanly."
+    },
+    "pm-direct-edit-join": {
+      "title": "Offset Corner Join Style",
+      "category": "Modeling",
+      "summary": "Choose Intersection for crisp mechanical corners or Arc for rounded transitions where offset faces meet.",
+      "tip": "Intersection preserves sharp machined edges; Arc avoids self-intersection on tight convex corners."
+    },
+    "pm-direct-edit-op": {
+      "title": "Direct Face Edit Operation",
+      "category": "Modeling",
+      "summary": "Choose Offset Face, Move Face (Translate), Move Face (Rotate), or Delete Face (Heal).",
+      "tip": "Every direct edit remains parametric in the Feature Tree with full undo, redo, and parameter binding support."
+    },
+    "pm-direct-edit-origin-x": {
+      "title": "Rotation Pivot X",
+      "category": "Modeling",
+      "summary": "Enter the X coordinate of a pivot point on the face rotation axis in active display units."
+    },
+    "pm-direct-edit-origin-y": {
+      "title": "Rotation Pivot Y",
+      "category": "Modeling",
+      "summary": "Enter the Y coordinate of a pivot point on the face rotation axis in active display units."
+    },
+    "pm-direct-edit-origin-z": {
+      "title": "Rotation Pivot Z",
+      "category": "Modeling",
+      "summary": "Enter the Z coordinate of a pivot point on the face rotation axis in active display units."
+    },
+    "pm-direct-edit-target": {
+      "title": "Direct Edit Target Body",
+      "category": "Modeling",
+      "summary": "Select the active solid body whose faces will be offset, moved, rotated, or defeatured.",
+      "tip": "Changing the target body clears previously picked faces so selectors stay bound to the active solid."
+    },
     "pm-draft-angle": {
       "title": "Draft Angle",
       "category": "Modeling",
@@ -1962,7 +2049,7 @@
       "title": "Compensation Scale Mode",
       "category": "Modeling",
       "summary": "Use the material preset scale automatically or enter custom isotropic or anisotropic X/Y/Z scale factors.",
-      "tip": "Anisotropic B-Rep scaling is guarded against silent axis averaging; use Mode A STL/3MF for anisotropic meshes."
+      "tip": "Anisotropic [Sx, Sy, Sz] B-Rep scaling runs natively via affine gp_GTrsf for STEP AP242 as well as STL and 3MF exports."
     },
     "pm-mold-sx": {
       "title": "Custom Scale Factor X",

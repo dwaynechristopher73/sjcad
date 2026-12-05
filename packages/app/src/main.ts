@@ -122,6 +122,7 @@ import {
   computeDefaultCircularPatternDraft,
   computeDefaultDatumAxisDraft,
   computeDefaultDatumPlaneDraft,
+  computeDefaultDirectEditDraft,
   computeDefaultDraft,
   computeDefaultDraftFeatureDraft,
   computeDefaultExtrudeDraft,
@@ -139,6 +140,7 @@ import {
   computeDefaultSketch3DDraft,
   computeDefaultSplitBodyDraft,
   computeDefaultSweepDraft,
+  convertDirectEditDraftDisplayUnit,
   convertSketch3DDraftDisplayUnit,
   createDraftFromFeature,
   listSketchFeatures,
@@ -839,7 +841,7 @@ function toggleDraftFaceFromViewport(face: FaceDescriptor): void {
         )
       : [...draft.facesToRemove, faceDescriptorToSelector(face)];
     nextDraft = { ...draft, facesToRemove: nextFaces };
-  } else if (draft.kind === 'draft') {
+  } else if (draft.kind === 'draft' || draft.kind === 'directEdit') {
     const exists = draft.faces.some(
       (f) =>
         f.faceIndex === face.faceIndex ||
@@ -1011,7 +1013,7 @@ function updatePreviewForDraft(
       resolveFaces: (featureId) => workerClient.inspectFaces(featureId),
       onToggleFace: (face) => toggleDraftFaceFromViewport(face),
     };
-  } else if (draft.kind === 'draft' && draft.targetFeatureId.length > 0) {
+  } else if ((draft.kind === 'draft' || draft.kind === 'directEdit') && draft.targetFeatureId.length > 0) {
     topoConfig = {
       kind: 'face',
       targetFeatureId: draft.targetFeatureId,
@@ -1367,6 +1369,9 @@ function openCreateM34cPropertyManager(kind: M34cFeatureKind): void {
       break;
     case 'mold_compensation':
       draft = computeDefaultMoldCompensationDraft(state.evaluation, state.selectedFeatureId);
+      break;
+    case 'directEdit':
+      draft = computeDefaultDirectEditDraft(state.evaluation, state.selectedFeatureId, state.displayUnit);
       break;
   }
   const sessionKey = `create-${kind}-${String(pmSessionCounter++)}`;
@@ -2273,7 +2278,12 @@ function handleChangeDisplayUnit(unit: DisplayUnit): void {
             ...prev.leftPanel,
             draft: convertSketch3DDraftDisplayUnit(prev.leftPanel.draft, prevUnit, unit),
           }
-        : prev.leftPanel,
+        : prev.leftPanel.kind === 'property-manager' && prev.leftPanel.draft.kind === 'directEdit'
+          ? {
+              ...prev.leftPanel,
+              draft: convertDirectEditDraftDisplayUnit(prev.leftPanel.draft, prevUnit, unit),
+            }
+          : prev.leftPanel,
   }));
 }
 
@@ -2329,6 +2339,7 @@ const ribbon = new RibbonBar({
   onStartCreateScaleBody: () => openCreateM34cPropertyManager('scaleBody'),
   onStartCreateMoveCopyBody: () => openCreateM34cPropertyManager('moveCopyBody'),
   onStartCreateMoldComp: () => openCreateM34cPropertyManager('mold_compensation'),
+  onStartCreateDirectEdit: () => openCreateM34cPropertyManager('directEdit'),
   onToggleSurfaceAnalysisPanel: () => toggleSurfaceAnalysisPanel(),
   isSurfaceAnalysisPanelOpen: () => surfaceAnalysisState.open,
   onToggleAssemblyPanel: () => toggleAssemblyPanel(),

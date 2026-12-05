@@ -111,10 +111,14 @@ import {
   ISO_METRIC_THREADS,
   PRECISION_PROFILES,
   VDA_4955_DEFAULT_THRESHOLD_MM,
+  computeAffineVolumeDeterminant,
+  computeAnisotropicScaleMatrix,
   computeArc3DCircumcircle,
   computeBendParameters,
   computeHelix3DArcLength,
+  computePlanarFaceNormalOffsetMm,
   computePolyline3DLength,
+  computeRotationNeutralPlaneNormal,
   computeTwoFlangeFlatLength,
   createDoglegSketchSolver,
   createOcctWasmKernel,
@@ -127,6 +131,7 @@ import {
   getMetricSpec,
   getPdqThresholdMm,
   getPdqToleranceLimitMm,
+  normalizeDirectFaceEditParams,
   normalizeMoldCompensationParams,
   normalizeSketch3DParams,
   parseConfigurationsFromCsv,
@@ -218,10 +223,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.4.0');
+    expect(registry.platformVersion).toBe('1.5.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(56);
+    expect(registry.formulas.length).toBe(58);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -1446,5 +1451,79 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
         entities: [{ id: 'a1', kind: 'arc3d', start: [0, 0, 0], mid: [1, 0, 0], end: [2, 0, 0] }],
       }),
     ).toThrow(/collinear/i);
+  });
+
+  it('EQ-BREP-001 & EQ-BREP-002 (Wave 16 G-11 #4 & OR-16): verifies direct face edit closed-form math, anisotropic gp_GTrsf affine matrix, determinant volume conservation, and negative controls', () => {
+    // EQ-BREP-001: Planar normal-offset projection d_F = delta . n_hat (<= 1e-9 mm)
+    expect(Math.abs(computePlanarFaceNormalOffsetMm([3, 4, 5], [0, 0, 1]) - 5)).toBeLessThanOrEqual(1e-9);
+    expect(
+      Math.abs(computePlanarFaceNormalOffsetMm([10, 0, 0], [Math.SQRT1_2, Math.SQRT1_2, 0]) - 10 * Math.SQRT1_2),
+    ).toBeLessThanOrEqual(1e-9);
+    expect(() => computePlanarFaceNormalOffsetMm([1, 2, 3], [0, 0, 0])).toThrow(RangeError);
+
+    // EQ-BREP-001: Face rotation neutral-plane unit normal n_neutral = normalize(a x n) (<= 1e-12)
+    const neutral = computeRotationNeutralPlaneNormal([1, 0, 0], [0, 0, 1]);
+    expect(Math.hypot(neutral[0] - 0, neutral[1] - -1, neutral[2] - 0)).toBeLessThanOrEqual(1e-12);
+    expect(() => computeRotationNeutralPlaneNormal([0, 0, 1], [0, 0, -1])).toThrow(RangeError);
+
+    // EQ-BREP-001: Parameter normalization & negative controls
+    const sampleFace = {
+      faceIndex: 0,
+      normalHint: [0, 0, 1] as const,
+      centroidHint: [10, 10, 20] as const,
+    };
+    const normOffset = normalizeDirectFaceEditParams({
+      operation: 'offsetFace',
+      targetFeatureId: 'box-1',
+      faces: [sampleFace],
+      distanceMm: 5,
+    });
+    expect(normOffset.operation).toBe('offsetFace');
+    if (normOffset.operation === 'offsetFace') {
+      expect(normOffset.joinType).toBe('intersection');
+    }
+    expect(() =>
+      normalizeDirectFaceEditParams({
+        operation: 'offsetFace',
+        targetFeatureId: 'box-1',
+        faces: [sampleFace],
+        distanceMm: 0,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      normalizeDirectFaceEditParams({
+        operation: 'moveFaceRotate',
+        targetFeatureId: 'box-1',
+        faces: [sampleFace],
+        axisOriginMm: [0, 0, 0],
+        axisDirection: [1, 0, 0],
+        angleRad: (86 * Math.PI) / 180,
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      normalizeDirectFaceEditParams({
+        operation: 'deleteFace',
+        targetFeatureId: 'box-1',
+        faces: [sampleFace],
+        heal: false,
+      }),
+    ).toThrow(RangeError);
+
+    // EQ-BREP-002: Anisotropic 3x4 affine scale matrix & determinant volume conservation (<= 1e-12)
+    const s: readonly [number, number, number] = [1.004, 1.01, 1.015];
+    const anchor: readonly [number, number, number] = [10, 15, 20];
+    const mat = computeAnisotropicScaleMatrix(s, anchor);
+    expect(Math.abs(mat[0] - 1.004)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(mat[3] - 10 * (1 - 1.004))).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(mat[5] - 1.01)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(mat[7] - 15 * (1 - 1.01))).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(mat[10] - 1.015)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(mat[11] - 20 * (1 - 1.015))).toBeLessThanOrEqual(1e-12);
+
+    const det = computeAffineVolumeDeterminant(mat);
+    const expectedDet = 1.004 * 1.01 * 1.015;
+    expect(Math.abs(det - expectedDet)).toBeLessThanOrEqual(1e-12);
+    expect(() => computeAnisotropicScaleMatrix([0, 1, 1], anchor)).toThrow(RangeError);
+    expect(() => computeAffineVolumeDeterminant([1, 0, 0])).toThrow(RangeError);
   });
 });

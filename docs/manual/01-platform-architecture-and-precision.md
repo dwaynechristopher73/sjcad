@@ -21,7 +21,7 @@ SJ Cad strictly separates pure engineering math from browser UI and WebGL render
 Automated boundary enforcement runs on every `npm run verify` via `packages/kernel/tests/boundaries.test.ts` (verifying zero DOM/Three.js/storage imports in headless packages and single-file `occt-wasm` confinement).
 
 ### Off-Thread Web Worker Protocol & WASM Handle Arena
-- **Protocol (`packages/app/src/worker/protocol.ts`):** All geometry, solving, unrolling, assembly, horology, interchange, offline verification, material compensation, and CAM computations run inside `packages/app/src/worker/cad.worker.ts` across **52 strictly typed RPC commands** (unchanged in `v1.4.0`; all **25** parametric `FeatureKind`s — 3 primitives + 22 feature kinds including `sketch3d` — flow through existing `EXECUTE` commands) grouped into 12 domains:
+- **Protocol (`packages/app/src/worker/protocol.ts`):** All geometry, solving, unrolling, assembly, horology, interchange, offline verification, material compensation, and CAM computations run inside `packages/app/src/worker/cad.worker.ts` across **52 strictly typed RPC commands** (unchanged in `v1.5.0`, powered by custom `occt-wasm@5.18.6-sjcad.2`; all **26** parametric `FeatureKind`s — 3 primitives + 23 feature kinds including `sketch3d` and `directEdit` — flow through existing `EXECUTE` commands) grouped into 12 domains:
   1. *Lifecycle & Document Session (7):* `INIT`, `EXECUTE`, `UNDO`, `REDO`, `SERIALIZE_DOCUMENT`, `LOAD_DOCUMENT`, `DISPOSE`
   2. *B-Rep Inspection & Timeline (5):* `INSPECT_PLANAR_FACES`, `INSPECT_EDGES`, `INSPECT_FACES`, `GET_VALID_REORDER_RANGE`, `EXPORT_STEP`
   3. *2D Sketch Solver (1):* `SOLVE_SKETCH_PREVIEW`

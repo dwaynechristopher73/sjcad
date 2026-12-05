@@ -21,6 +21,7 @@
     "src/sketch/sketch3d-schema.ts",
     "src/topology/topology-naming.ts",
     "src/datum/datum-geometry.ts",
+    "src/features/direct-edit-schema.ts",
     "src/document/**/*.ts",
     "src/precision/**/*.ts"
   ],

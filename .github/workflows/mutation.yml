@@ -71,7 +71,7 @@ jobs:
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/sketch/sketch3d-schema.ts,src/datum/datum-geometry.ts'
+            mutate: 'src/sketch/sketch3d-schema.ts,src/datum/datum-geometry.ts,src/features/direct-edit-schema.ts'
           - shard: kernel-document-a
             pkg: kernel
             workspace: '@sjcad/kernel'
