@@ -5442,15 +5442,22 @@ export class DocumentSession {
     );
   }
 
-  /** Apply a serializable document command, pushing the previous state onto the undo stack. */
-  execute(command: DocumentCommand): DocumentEvaluation {
-    this.#assertActive();
-    const prevState = cloneDocumentState(this.#state);
-    const prevRedo = this.#redoStack.map(cloneDocumentState);
-
-    let nextState: DocumentState;
-    let addedId: FeatureId | null = null;
-
+  #executeFeatureCommand(
+    command: Extract<
+      DocumentCommand,
+      {
+        type:
+          | 'ADD_FEATURE'
+          | 'UPDATE_FEATURE'
+          | 'DELETE_FEATURE'
+          | 'TOGGLE_FEATURE_VISIBILITY'
+          | 'SET_FEATURE_SUPPRESSED'
+          | 'SET_ROLLBACK'
+          | 'SET_PRECISION_PROFILE'
+          | 'REORDER_FEATURE';
+      }
+    >,
+  ): { readonly nextState: DocumentState; readonly addedId: FeatureId | null } {
     switch (command.type) {
       case 'ADD_FEATURE': {
         const nextFeatureSequence = this.#state.nextFeatureSequence;
@@ -5544,18 +5551,19 @@ export class DocumentSession {
           nextFeatures = [...this.#state.features.map(cloneFeatureNode), newNode];
         }
 
-        nextState = {
-          ...cloneDocumentState(this.#state),
-          features: nextFeatures,
-          rollbackFeatureId: nextRollbackFeatureId,
-          nextFeatureSequence:
-            explicitId !== undefined && explicitId.length > 0
-              ? nextFeatureSequence
-              : nextFeatureSequence + 1,
-          nextKindSequence,
+        return {
+          nextState: {
+            ...cloneDocumentState(this.#state),
+            features: nextFeatures,
+            rollbackFeatureId: nextRollbackFeatureId,
+            nextFeatureSequence:
+              explicitId !== undefined && explicitId.length > 0
+                ? nextFeatureSequence
+                : nextFeatureSequence + 1,
+            nextKindSequence,
+          },
+          addedId: id,
         };
-        addedId = id;
-        break;
       }
 
       case 'UPDATE_FEATURE': {
@@ -5569,11 +5577,13 @@ export class DocumentSession {
         const nextFeatures = this.#state.features.map((feature, i) =>
           i === index ? updatedNode : cloneFeatureNode(feature),
         );
-        nextState = {
-          ...cloneDocumentState(this.#state),
-          features: nextFeatures,
+        return {
+          nextState: {
+            ...cloneDocumentState(this.#state),
+            features: nextFeatures,
+          },
+          addedId: null,
         };
-        break;
       }
 
       case 'DELETE_FEATURE': {
@@ -5616,21 +5626,23 @@ export class DocumentSession {
                 }),
               })
             : undefined;
-        nextState = {
-          schemaVersion: base.schemaVersion,
-          name: base.name,
-          precisionProfile: base.precisionProfile,
-          features: nextFeatures,
-          rollbackFeatureId: nextRollbackFeatureId,
-          nextFeatureSequence: base.nextFeatureSequence,
-          nextKindSequence: base.nextKindSequence,
-          ...(base.parameters !== undefined && base.parameters.length > 0
-            ? { parameters: base.parameters }
-            : {}),
-          ...(remainingBindings.length > 0 ? { parameterBindings: remainingBindings } : {}),
-          ...(prunedConfigs !== undefined ? { configurations: prunedConfigs } : {}),
+        return {
+          nextState: {
+            schemaVersion: base.schemaVersion,
+            name: base.name,
+            precisionProfile: base.precisionProfile,
+            features: nextFeatures,
+            rollbackFeatureId: nextRollbackFeatureId,
+            nextFeatureSequence: base.nextFeatureSequence,
+            nextKindSequence: base.nextKindSequence,
+            ...(base.parameters !== undefined && base.parameters.length > 0
+              ? { parameters: base.parameters }
+              : {}),
+            ...(remainingBindings.length > 0 ? { parameterBindings: remainingBindings } : {}),
+            ...(prunedConfigs !== undefined ? { configurations: prunedConfigs } : {}),
+          },
+          addedId: null,
         };
-        break;
       }
 
       case 'TOGGLE_FEATURE_VISIBILITY': {
@@ -5648,11 +5660,13 @@ export class DocumentSession {
           }
           return { ...cloned, visible: targetVisible };
         });
-        nextState = {
-          ...cloneDocumentState(this.#state),
-          features: nextFeatures,
+        return {
+          nextState: {
+            ...cloneDocumentState(this.#state),
+            features: nextFeatures,
+          },
+          addedId: null,
         };
-        break;
       }
 
       case 'SET_FEATURE_SUPPRESSED': {
@@ -5670,11 +5684,13 @@ export class DocumentSession {
           }
           return { ...cloned, suppressed: targetSuppressed };
         });
-        nextState = {
-          ...cloneDocumentState(this.#state),
-          features: nextFeatures,
+        return {
+          nextState: {
+            ...cloneDocumentState(this.#state),
+            features: nextFeatures,
+          },
+          addedId: null,
         };
-        break;
       }
 
       case 'SET_ROLLBACK': {
@@ -5684,22 +5700,56 @@ export class DocumentSession {
         ) {
           throw new Error(`Unknown rollback feature id: "${command.featureId}"`);
         }
-        nextState = {
-          ...cloneDocumentState(this.#state),
-          rollbackFeatureId: command.featureId,
+        return {
+          nextState: {
+            ...cloneDocumentState(this.#state),
+            rollbackFeatureId: command.featureId,
+          },
+          addedId: null,
         };
-        break;
       }
 
       case 'SET_PRECISION_PROFILE': {
         const targetProfile = getPrecisionProfile(command.profile).id;
-        nextState = {
-          ...cloneDocumentState(this.#state),
-          precisionProfile: targetProfile,
+        return {
+          nextState: {
+            ...cloneDocumentState(this.#state),
+            precisionProfile: targetProfile,
+          },
+          addedId: null,
         };
-        break;
       }
 
+      case 'REORDER_FEATURE': {
+        const validation = validateFeatureReorder(
+          this.#state.features,
+          command.featureId,
+          command.targetIndex,
+        );
+        return {
+          nextState: {
+            ...cloneDocumentState(this.#state),
+            features: validation.reorderedFeatures,
+          },
+          addedId: null,
+        };
+      }
+    }
+  }
+
+  #executeParameterCommand(
+    command: Extract<
+      DocumentCommand,
+      {
+        type:
+          | 'SET_PARAMETER'
+          | 'DELETE_PARAMETER'
+          | 'SET_FEATURE_PARAMETER_BINDING'
+          | 'CLEAR_FEATURE_PARAMETER_BINDING';
+      }
+    >,
+  ): DocumentState {
+    switch (command.type) {
       case 'SET_PARAMETER': {
         const normalized = normalizeUserParameterSpec(command.parameter);
         const currentParams = (this.#state.parameters ?? []).map(normalizeUserParameterSpec);
@@ -5730,11 +5780,10 @@ export class DocumentSession {
           );
         }
 
-        nextState = {
+        return {
           ...cloneDocumentState(this.#state),
           parameters: nextParams,
         };
-        break;
       }
 
       case 'DELETE_PARAMETER': {
@@ -5852,7 +5901,7 @@ export class DocumentSession {
             this.#validateConfigurationRows(nextConfigs.rows, remainingParams, nextBindings);
           }
         }
-        nextState = {
+        return {
           schemaVersion: base.schemaVersion,
           name: base.name,
           precisionProfile: base.precisionProfile,
@@ -5864,7 +5913,6 @@ export class DocumentSession {
           ...(nextBindings.length > 0 ? { parameterBindings: nextBindings } : {}),
           ...(nextConfigs !== undefined ? { configurations: nextConfigs } : {}),
         };
-        break;
       }
 
       case 'SET_FEATURE_PARAMETER_BINDING': {
@@ -5902,11 +5950,10 @@ export class DocumentSession {
             : a.targetPath.localeCompare(b.targetPath),
         );
 
-        nextState = {
+        return {
           ...cloneDocumentState(this.#state),
           parameterBindings: nextBindings,
         };
-        break;
       }
 
       case 'CLEAR_FEATURE_PARAMETER_BINDING': {
@@ -5916,7 +5963,7 @@ export class DocumentSession {
           .filter((b) => !(b.featureId === targetFeatureId && b.targetPath === targetPath))
           .map(normalizeFeatureParameterBinding);
         const base = cloneDocumentState(this.#state);
-        nextState = {
+        return {
           schemaVersion: base.schemaVersion,
           name: base.name,
           precisionProfile: base.precisionProfile,
@@ -5930,22 +5977,23 @@ export class DocumentSession {
           ...(nextBindings.length > 0 ? { parameterBindings: nextBindings } : {}),
           ...(base.configurations !== undefined ? { configurations: base.configurations } : {}),
         };
-        break;
       }
+    }
+  }
 
-      case 'REORDER_FEATURE': {
-        const validation = validateFeatureReorder(
-          this.#state.features,
-          command.featureId,
-          command.targetIndex,
-        );
-        nextState = {
-          ...cloneDocumentState(this.#state),
-          features: validation.reorderedFeatures,
-        };
-        break;
+  #executeConfigurationCommand(
+    command: Extract<
+      DocumentCommand,
+      {
+        type:
+          | 'SET_ACTIVE_CONFIGURATION'
+          | 'UPSERT_CONFIGURATION'
+          | 'DELETE_CONFIGURATION'
+          | 'IMPORT_CONFIGURATION_TABLE';
       }
-
+    >,
+  ): DocumentState {
+    switch (command.type) {
       case 'SET_ACTIVE_CONFIGURATION': {
         const base = cloneDocumentState(this.#state);
         const current = base.configurations;
@@ -5954,7 +6002,7 @@ export class DocumentSession {
             current !== undefined && current.rows.length > 0
               ? { activeConfigurationId: null, rows: current.rows }
               : undefined;
-          nextState = {
+          return {
             schemaVersion: base.schemaVersion,
             name: base.name,
             precisionProfile: base.precisionProfile,
@@ -5968,7 +6016,6 @@ export class DocumentSession {
               : {}),
             ...(nextConfigs !== undefined ? { configurations: nextConfigs } : {}),
           };
-          break;
         }
 
         const targetRow = current?.rows.find((r) => r.id === command.configurationId);
@@ -5979,14 +6026,13 @@ export class DocumentSession {
           );
         }
         this.#validateConfigurationRows([targetRow], base.parameters, base.parameterBindings);
-        nextState = {
+        return {
           ...base,
           configurations: {
             activeConfigurationId: targetRow.id,
             rows: current.rows,
           },
         };
-        break;
       }
 
       case 'UPSERT_CONFIGURATION': {
@@ -6007,11 +6053,10 @@ export class DocumentSession {
           activeConfigurationId: base.configurations?.activeConfigurationId ?? null,
           rows: nextRows,
         };
-        nextState = {
+        return {
           ...base,
           configurations: nextConfigs,
         };
-        break;
       }
 
       case 'DELETE_CONFIGURATION': {
@@ -6032,7 +6077,7 @@ export class DocumentSession {
           activeConfigurationId: nextActiveId,
           rows: remainingRows,
         });
-        nextState = {
+        return {
           schemaVersion: base.schemaVersion,
           name: base.name,
           precisionProfile: base.precisionProfile,
@@ -6046,7 +6091,6 @@ export class DocumentSession {
             : {}),
           ...(nextConfigs !== undefined ? { configurations: nextConfigs } : {}),
         };
-        break;
       }
 
       case 'IMPORT_CONFIGURATION_TABLE': {
@@ -6103,7 +6147,7 @@ export class DocumentSession {
           activeConfigurationId: nextActiveId,
           rows: mergedRows,
         });
-        nextState = {
+        return {
           schemaVersion: base.schemaVersion,
           name: base.name,
           precisionProfile: base.precisionProfile,
@@ -6117,8 +6161,47 @@ export class DocumentSession {
             : {}),
           ...(nextConfigs !== undefined ? { configurations: nextConfigs } : {}),
         };
+      }
+    }
+  }
+
+  /** Apply a serializable document command, pushing the previous state onto the undo stack. */
+  execute(command: DocumentCommand): DocumentEvaluation {
+    this.#assertActive();
+    const prevState = cloneDocumentState(this.#state);
+    const prevRedo = this.#redoStack.map(cloneDocumentState);
+
+    let nextState: DocumentState;
+    let addedId: FeatureId | null = null;
+
+    switch (command.type) {
+      case 'ADD_FEATURE':
+      case 'UPDATE_FEATURE':
+      case 'DELETE_FEATURE':
+      case 'TOGGLE_FEATURE_VISIBILITY':
+      case 'SET_FEATURE_SUPPRESSED':
+      case 'SET_ROLLBACK':
+      case 'SET_PRECISION_PROFILE':
+      case 'REORDER_FEATURE': {
+        const result = this.#executeFeatureCommand(command);
+        nextState = result.nextState;
+        addedId = result.addedId;
         break;
       }
+
+      case 'SET_PARAMETER':
+      case 'DELETE_PARAMETER':
+      case 'SET_FEATURE_PARAMETER_BINDING':
+      case 'CLEAR_FEATURE_PARAMETER_BINDING':
+        nextState = this.#executeParameterCommand(command);
+        break;
+
+      case 'SET_ACTIVE_CONFIGURATION':
+      case 'UPSERT_CONFIGURATION':
+      case 'DELETE_CONFIGURATION':
+      case 'IMPORT_CONFIGURATION_TABLE':
+        nextState = this.#executeConfigurationCommand(command);
+        break;
     }
 
     this.#undoStack.push(prevState);

@@ -571,6 +571,18 @@ function assertFeatureParamsRuntimeShape(kind: FeatureKind, params: Record<strin
       return;
     }
 
+    default:
+      assertAdvancedFeatureParamsRuntimeShape(kind, params, id);
+      return;
+  }
+}
+
+function assertAdvancedFeatureParamsRuntimeShape(
+  kind: FeatureKind,
+  params: Record<string, unknown>,
+  id: string,
+): void {
+  switch (kind) {
     case 'loft': {
       if (!Array.isArray(params['sections'])) {
         throw new RangeError(`Loft "${id}" requires sections array`);
