@@ -393,24 +393,35 @@ function detectCoordinateMode(
   fallbackProfile: FusionSketchProfile,
   resolved: ResolvedSketchFrame,
   preference: 'auto' | 'local' | 'world',
-): 'local' | 'world' {
+): { readonly mode: 'local' | 'world'; readonly worldPlaneOffsetRaw: number } {
   if (preference === 'local' || preference === 'world') {
-    return preference;
+    return { mode: preference, worldPlaneOffsetRaw: 0 };
   }
   const { pts, normals } = collectSketchSamplePointsAndNormals(sketchProfiles, fallbackProfile);
   if (pts.length === 0) {
-    return 'local';
+    return { mode: 'local', worldPlaneOffsetRaw: 0 };
   }
   let maxAbsZ = 0;
   let maxPlaneDist = 0;
+  let minPlaneDot = Number.POSITIVE_INFINITY;
+  let maxPlaneDot = Number.NEGATIVE_INFINITY;
   for (const pt of pts) {
     const az = Math.abs(pt[2]);
     if (az > maxAbsZ) maxAbsZ = az;
-    const planeDist = Math.abs(dot3(sub3(pt, resolved.rawOrigin), resolved.frame.normal));
+    const planeDot = dot3(sub3(pt, resolved.rawOrigin), resolved.frame.normal);
+    if (planeDot < minPlaneDot) minPlaneDot = planeDot;
+    if (planeDot > maxPlaneDot) maxPlaneDot = planeDot;
+    const planeDist = Math.abs(planeDot);
     if (planeDist > maxPlaneDist) maxPlaneDist = planeDist;
   }
   if (maxAbsZ > 1e-5 && maxPlaneDist <= 1e-4) {
-    return 'world';
+    return { mode: 'world', worldPlaneOffsetRaw: 0 };
+  }
+  // World-space sketch whose points lie on a single parallel plane offset along sketch normal
+  // (e.g. origin=(0,0,0), normal=(0,1,0), all points at constant y=91.44 -> spread <= 1e-4).
+  if (maxAbsZ > 1e-5 && maxPlaneDot - minPlaneDot <= 1e-4) {
+    const avgOffset = 0.5 * (minPlaneDot + maxPlaneDot);
+    return { mode: 'world', worldPlaneOffsetRaw: Math.abs(avgOffset) > 1e-4 ? avgOffset : 0 };
   }
   if (maxAbsZ <= 1e-5) {
     // Disambiguate sketches whose plane intersects z=0 with non-Z normal using curve normals across the sketch
@@ -424,12 +435,12 @@ function detectCoordinateMode(
         worldAlign += Math.abs(dot3(u, resolved.frame.normal));
       }
       if (worldAlign > localAlign + 0.1 * normals.length) {
-        return 'world';
+        return { mode: 'world', worldPlaneOffsetRaw: 0 };
       }
     }
-    return 'local';
+    return { mode: 'local', worldPlaneOffsetRaw: 0 };
   }
-  return 'local';
+  return { mode: 'local', worldPlaneOffsetRaw: 0 };
 }
 
 function projectPointTo2dMm(
@@ -786,14 +797,22 @@ function isUntrimmedEllipticalArcCurve(curve: FusionProfileCurve): boolean {
   return !hasAngles && !hasEndpoints;
 }
 
-function buildUntrimmedEllipticalArcCandidates(
+interface CanonicalEllipse2D {
+  readonly center: Vec2;
+  readonly ux: number;
+  readonly uy: number;
+  readonly vx: number;
+  readonly vy: number;
+  readonly majorR: number;
+  readonly minorR: number;
+}
+
+function resolveCanonicalEllipse2D(
   curve: FusionProfileCurve,
   resolved: ResolvedSketchFrame,
   coordMode: 'local' | 'world',
   unitScaleToMm: number,
-  candidatePoints2D: readonly Vec2[],
-  sourceEntityId: string,
-): readonly Extract<BRepProfileSegment, { readonly kind: 'ellipse' }>[] | null {
+): CanonicalEllipse2D | null {
   if (!isFiniteVec3(curve.center_point)) {
     return null;
   }
@@ -827,8 +846,113 @@ function buildUntrimmedEllipticalArcCandidates(
     ux = -uy;
     uy = prevUx;
   }
-  const vx = -uy;
-  const vy = ux;
+  return { center, ux, uy, vx: -uy, vy: ux, majorR, minorR };
+}
+
+function areIdenticalCanonicalEllipses2D(a: CanonicalEllipse2D, b: CanonicalEllipse2D): boolean {
+  if (dist2(a.center, b.center) > 1e-4) return false;
+  if (Math.abs(a.majorR - b.majorR) > 1e-4 || Math.abs(a.minorR - b.minorR) > 1e-4) return false;
+  if (Math.abs(a.majorR - a.minorR) <= 1e-4) return true;
+  const axisDot = Math.abs(a.ux * b.ux + a.uy * b.uy);
+  return axisDot >= 1 - 1e-5;
+}
+
+function intersectCanonicalEllipses2D(a: CanonicalEllipse2D, b: CanonicalEllipse2D): Vec2[] {
+  const evalA = (theta: number): Vec2 =>
+    cleanVec2(
+      a.center[0] + a.majorR * Math.cos(theta) * a.ux + a.minorR * Math.sin(theta) * a.vx,
+      a.center[1] + a.majorR * Math.cos(theta) * a.uy + a.minorR * Math.sin(theta) * a.vy,
+    );
+  const implicitB = (pt: Vec2): number => {
+    const rx = pt[0] - b.center[0];
+    const ry = pt[1] - b.center[1];
+    const u = (rx * b.ux + ry * b.uy) / b.majorR;
+    const v = (rx * b.vx + ry * b.vy) / b.minorR;
+    return u * u + v * v - 1;
+  };
+
+  const samples = 360;
+  const step = TWO_PI / samples;
+  const vals = new Array<number>(samples + 1);
+  for (let i = 0; i <= samples; i += 1) {
+    vals[i] = implicitB(evalA(i * step));
+  }
+
+  const hits: Vec2[] = [];
+  const pushUnique = (pt: Vec2): void => {
+    if (!hits.some((h) => dist2(h, pt) <= 1e-3)) {
+      hits.push(pt);
+    }
+  };
+
+  for (let i = 0; i < samples; i += 1) {
+    const f0 = vals[i]!;
+    const f1 = vals[i + 1]!;
+    let t0 = i * step;
+    let t1 = (i + 1) * step;
+    if (Math.abs(f0) <= 1e-9) {
+      pushUnique(evalA(t0));
+      continue;
+    }
+    if ((f0 < 0 && f1 > 0) || (f0 > 0 && f1 < 0)) {
+      let aVal = f0;
+      for (let it = 0; it < 40; it += 1) {
+        const tm = 0.5 * (t0 + t1);
+        const fm = implicitB(evalA(tm));
+        if (Math.abs(fm) <= 1e-12) {
+          t0 = tm;
+          t1 = tm;
+          break;
+        }
+        if ((aVal < 0 && fm < 0) || (aVal > 0 && fm > 0)) {
+          t0 = tm;
+          aVal = fm;
+        } else {
+          t1 = tm;
+        }
+      }
+      const pt = evalA(0.5 * (t0 + t1));
+      if (Math.abs(implicitB(pt)) <= 1e-4) {
+        pushUnique(pt);
+      }
+    } else if (i > 0) {
+      // Near-tangency local extremum check
+      const fPrev = vals[i - 1]!;
+      if (Math.abs(f0) < 5e-3 && Math.abs(f0) <= Math.abs(fPrev) && Math.abs(f0) <= Math.abs(f1)) {
+        let lo = (i - 1) * step;
+        let hi = (i + 1) * step;
+        for (let it = 0; it < 30; it += 1) {
+          const m1 = lo + (hi - lo) / 3;
+          const m2 = hi - (hi - lo) / 3;
+          if (Math.abs(implicitB(evalA(m1))) < Math.abs(implicitB(evalA(m2)))) {
+            hi = m2;
+          } else {
+            lo = m1;
+          }
+        }
+        const pt = evalA(0.5 * (lo + hi));
+        if (Math.abs(implicitB(pt)) <= 5e-4) {
+          pushUnique(pt);
+        }
+      }
+    }
+  }
+  return hits;
+}
+
+function buildUntrimmedEllipticalArcCandidates(
+  curve: FusionProfileCurve,
+  resolved: ResolvedSketchFrame,
+  coordMode: 'local' | 'world',
+  unitScaleToMm: number,
+  candidatePoints2D: readonly Vec2[],
+  sourceEntityId: string,
+): readonly Extract<BRepProfileSegment, { readonly kind: 'ellipse' }>[] | null {
+  const ell = resolveCanonicalEllipse2D(curve, resolved, coordMode, unitScaleToMm);
+  if (ell === null) {
+    return null;
+  }
+  const { center, ux, uy, vx, vy, majorR, minorR } = ell;
 
   // Find distinct candidate points lying on this ellipse
   const onEllipse: Vec2[] = [];
@@ -844,59 +968,64 @@ function buildUntrimmedEllipticalArcCandidates(
       }
     }
   }
-  if (onEllipse.length !== 2) {
+  if (onEllipse.length < 2 || onEllipse.length > 6) {
     return null;
   }
 
-  const [pA, pB] = [onEllipse[0]!, onEllipse[1]!];
   const toTheta = (p: Vec2): number => {
     const rx = p[0] - center[0];
     const ry = p[1] - center[1];
     return mod2Pi(Math.atan2((rx * vx + ry * vy) / minorR, (rx * ux + ry * uy) / majorR));
   };
-  const thetaA = toTheta(pA);
-  const thetaB = toTheta(pB);
-  const sweepAB = mod2Pi(thetaB - thetaA);
-  const sweepBA = TWO_PI - sweepAB;
-  if (sweepAB <= 1e-6 || sweepBA <= 1e-6) {
-    return null;
-  }
-
   const evalCcw = (theta: number): Vec2 =>
     cleanVec2(
       center[0] + majorR * Math.cos(theta) * ux + minorR * Math.sin(theta) * vx,
       center[1] + majorR * Math.cos(theta) * uy + minorR * Math.sin(theta) * vy,
     );
-
   const majorAxisDir = cleanVec2(ux, uy);
-  return [
-    {
-      kind: 'ellipse',
-      sourceEntityId,
-      center,
-      majorAxisDir,
-      majorRadius: majorR,
-      minorRadius: minorR,
-      startAngle: thetaA,
-      endAngle: thetaA + sweepAB,
-      ccw: true,
-      start: evalCcw(thetaA),
-      end: evalCcw(thetaA + sweepAB),
-    },
-    {
-      kind: 'ellipse',
-      sourceEntityId,
-      center,
-      majorAxisDir,
-      majorRadius: majorR,
-      minorRadius: minorR,
-      startAngle: thetaB,
-      endAngle: thetaB + sweepBA,
-      ccw: true,
-      start: evalCcw(thetaB),
-      end: evalCcw(thetaB + sweepBA),
-    },
-  ];
+
+  const candidates: Extract<BRepProfileSegment, { readonly kind: 'ellipse' }>[] = [];
+  for (let i = 0; i < onEllipse.length; i += 1) {
+    const thetaA = toTheta(onEllipse[i]!);
+    for (let j = i + 1; j < onEllipse.length; j += 1) {
+      const thetaB = toTheta(onEllipse[j]!);
+      const sweepAB = mod2Pi(thetaB - thetaA);
+      const sweepBA = TWO_PI - sweepAB;
+      if (sweepAB <= 1e-6 || sweepBA <= 1e-6) {
+        continue;
+      }
+      candidates.push(
+        {
+          kind: 'ellipse',
+          sourceEntityId,
+          center,
+          majorAxisDir,
+          majorRadius: majorR,
+          minorRadius: minorR,
+          startAngle: thetaA,
+          endAngle: thetaA + sweepAB,
+          ccw: true,
+          start: evalCcw(thetaA),
+          end: evalCcw(thetaA + sweepAB),
+        },
+        {
+          kind: 'ellipse',
+          sourceEntityId,
+          center,
+          majorAxisDir,
+          majorRadius: majorR,
+          minorRadius: minorR,
+          startAngle: thetaB,
+          endAngle: thetaB + sweepBA,
+          ccw: true,
+          start: evalCcw(thetaB),
+          end: evalCcw(thetaB + sweepBA),
+        },
+      );
+    }
+  }
+
+  return candidates.length >= 2 ? candidates : null;
 }
 
 function discretizeNurbsPointsToLines(
@@ -1294,21 +1423,47 @@ function translateArcCurve(
         const pEndEval = projectPointTo2dMm(eval3D(curve.end_angle!), resolved, coordMode, unitScaleToMm);
         const pMidEval = projectPointTo2dMm(eval3D(thetaMid), resolved, coordMode, unitScaleToMm);
         const evalTol = Math.max(1e-2, 1e-3 * radius);
+        const directErr = dist2(pStartEval, start) + dist2(pEndEval, end);
+        const reversedErr = dist2(pStartEval, end) + dist2(pEndEval, start);
         const matchesDirect =
           dist2(pStartEval, start) <= evalTol && dist2(pEndEval, end) <= evalTol;
         const matchesReversed =
           dist2(pStartEval, end) <= evalTol && dist2(pEndEval, start) <= evalTol;
 
         if (matchesDirect || matchesReversed) {
+          const isReversed = matchesReversed && (!matchesDirect || reversedErr + 1e-9 < directErr);
           const normalDotZ = getNormalDotZ(curve.normal, resolved, coordMode);
-          const ccwDir = (rawDelta >= 0 ? 1 : -1) * (normalDotZ >= 0 ? 1 : -1) * (matchesReversed ? -1 : 1);
+          const ccwDir = (rawDelta >= 0 ? 1 : -1) * (normalDotZ >= 0 ? 1 : -1) * (isReversed ? -1 : 1);
           const absSweep = Math.abs(rawDelta);
           if (absSweep >= TWO_PI - 1e-6) {
             return {
               segment: { kind: 'circle', sourceEntityId, center, radius, ccw: isOuter },
             };
           }
-          sweepAngle = ccwDir >= 0 ? (ccwSweep > 1e-9 ? ccwSweep : absSweep) : (cwSweep < -1e-9 ? cwSweep : -absSweep);
+          const candCcw = ccwSweep > 1e-9 ? ccwSweep : absSweep;
+          const candCw = cwSweep < -1e-9 ? cwSweep : -absSweep;
+          const ccwAngleErr = Math.abs(candCcw - absSweep);
+          const cwAngleErr = Math.abs(Math.abs(candCw) - absSweep);
+          const ccwMid: Vec2 = [
+            center[0] + radius * Math.cos(startAngle2D + 0.5 * candCcw),
+            center[1] + radius * Math.sin(startAngle2D + 0.5 * candCcw),
+          ];
+          const cwMid: Vec2 = [
+            center[0] + radius * Math.cos(startAngle2D + 0.5 * candCw),
+            center[1] + radius * Math.sin(startAngle2D + 0.5 * candCw),
+          ];
+          const ccwMidErr = dist2(ccwMid, pMidEval);
+          const cwMidErr = dist2(cwMid, pMidEval);
+
+          if (Math.abs(ccwAngleErr - cwAngleErr) > 1e-2) {
+            // Unambiguous non-semicircle arc: choose the sweep matching |end_angle - start_angle|
+            sweepAngle = ccwAngleErr < cwAngleErr ? candCcw : candCw;
+          } else if (Math.abs(ccwMidErr - cwMidErr) > 1e-5) {
+            // Near-semicircle tie-break using exact 3D parametric midpoint
+            sweepAngle = ccwMidErr < cwMidErr ? candCcw : candCw;
+          } else {
+            sweepAngle = ccwDir >= 0 ? candCcw : candCw;
+          }
           mid = pMidEval;
           return {
             segment: {
@@ -2664,41 +2819,106 @@ function translateProfileLoop(
   }
 
   const rawSegments: BRepProfileSegment[] = [];
-  if (untrimmedEllIndices.length > 0 && untrimmedEllIndices.length <= 4) {
-    // Collect endpoints from all fixed curves in this loop
+  let collapsedDuplicateUntrimmedEllipse = false;
+  if (untrimmedEllIndices.length === curves.length && curves.length >= 2) {
+    // Fusion Gallery occasionally splits a full ellipse loop into N identical untrimmed
+    // EllipticalArc3D entries sharing the exact same ellipse geometry (e.g. 4 quarters of one hole).
+    // Collapse them into a single full ellipse rather than N overlapping closed loops.
+    const firstEll = resolveCanonicalEllipse2D(curves[0]!, resolved, coordMode, unitScaleToMm);
+    if (firstEll !== null) {
+      let allIdentical = true;
+      for (let i = 1; i < curves.length; i += 1) {
+        const nextEll = resolveCanonicalEllipse2D(curves[i]!, resolved, coordMode, unitScaleToMm);
+        if (nextEll === null || !areIdenticalCanonicalEllipses2D(firstEll, nextEll)) {
+          allIdentical = false;
+          break;
+        }
+      }
+      if (allIdentical) {
+        const sourceId = curves[0]!.curve ?? `${loopId}_c0`;
+        const ellRes = translateEllipseCurve(
+          curves[0]!,
+          resolved,
+          coordMode,
+          unitScaleToMm,
+          isOuter,
+          sourceId,
+        );
+        if (ellRes.error !== undefined || ellRes.segments.length === 0) {
+          unsupportedReasons.push(ellRes.error ?? `Ellipse3D "${sourceId}" failed to translate`);
+          return { isOuter };
+        }
+        rawSegments.push(...ellRes.segments);
+        collapsedDuplicateUntrimmedEllipse = true;
+      }
+    }
+  }
+
+  if (!collapsedDuplicateUntrimmedEllipse && untrimmedEllIndices.length > 0 && untrimmedEllIndices.length <= 4) {
+    // Collect endpoints from all fixed curves in this loop (including raw NurbsCurve3D control_points endpoints)
     const allFixedPts: Vec2[] = [];
-    for (const segs of fixedSegmentsByCurve) {
-      if (segs === null) continue;
+    const appendRawCurveEndpoints = (c: FusionProfileCurve, target: Vec2[]): void => {
+      if (c.type === 'NurbsCurve3D' && Array.isArray(c.control_points) && c.control_points.length >= 2) {
+        const cp0 = c.control_points[0];
+        const cpEnd = c.control_points[c.control_points.length - 1];
+        if (isFiniteVec3(cp0)) {
+          target.push(projectPointTo2dMm(toVec3(cp0), resolved, coordMode, unitScaleToMm));
+        }
+        if (isFiniteVec3(cpEnd)) {
+          target.push(projectPointTo2dMm(toVec3(cpEnd), resolved, coordMode, unitScaleToMm));
+        }
+      }
+    };
+    for (let i = 0; i < fixedSegmentsByCurve.length; i += 1) {
+      const segs = fixedSegmentsByCurve[i];
+      if (segs === null || segs === undefined) continue;
       for (const s of segs) {
         const sp = segmentStart(s);
         const ep = segmentEnd(s);
         if (sp !== null) allFixedPts.push(sp);
         if (ep !== null) allFixedPts.push(ep);
       }
+      appendRawCurveEndpoints(curves[i]!, allFixedPts);
     }
 
-    const candidatePairs: (readonly Extract<BRepProfileSegment, { readonly kind: 'ellipse' }>[] | null)[] = [];
+    const candidateLists: (readonly Extract<BRepProfileSegment, { readonly kind: 'ellipse' }>[] | null)[] = [];
     for (const idx of untrimmedEllIndices) {
       const curve = curves[idx]!;
       const sourceId = curve.curve ?? `${loopId}_c${idx}`;
       const neighborPts: Vec2[] = [];
+      const curEll = resolveCanonicalEllipse2D(curve, resolved, coordMode, unitScaleToMm);
       for (const nbIdx of [(idx - 1 + curves.length) % curves.length, (idx + 1) % curves.length]) {
         const nbSegs = fixedSegmentsByCurve[nbIdx];
-        if (nbSegs === null || nbSegs === undefined) continue;
-        for (const s of nbSegs) {
-          const sp = segmentStart(s);
-          const ep = segmentEnd(s);
-          if (sp !== null) neighborPts.push(sp);
-          if (ep !== null) neighborPts.push(ep);
+        if (nbSegs !== null && nbSegs !== undefined) {
+          for (const s of nbSegs) {
+            const sp = segmentStart(s);
+            const ep = segmentEnd(s);
+            if (sp !== null) neighborPts.push(sp);
+            if (ep !== null) neighborPts.push(ep);
+          }
+          appendRawCurveEndpoints(curves[nbIdx]!, neighborPts);
+        } else if (curEll !== null && untrimmedEllIndices.includes(nbIdx)) {
+          // Two consecutive untrimmed EllipticalArc3D curves: intersect the two ellipses analytically
+          const nbEll = resolveCanonicalEllipse2D(curves[nbIdx]!, resolved, coordMode, unitScaleToMm);
+          if (nbEll !== null && !areIdenticalCanonicalEllipses2D(curEll, nbEll)) {
+            neighborPts.push(...intersectCanonicalEllipses2D(curEll, nbEll));
+          }
         }
       }
-      const pair =
+      const list =
         buildUntrimmedEllipticalArcCandidates(curve, resolved, coordMode, unitScaleToMm, neighborPts, sourceId) ??
-        buildUntrimmedEllipticalArcCandidates(curve, resolved, coordMode, unitScaleToMm, allFixedPts, sourceId);
-      candidatePairs.push(pair);
+        buildUntrimmedEllipticalArcCandidates(
+          curve,
+          resolved,
+          coordMode,
+          unitScaleToMm,
+          [...neighborPts, ...allFixedPts],
+          sourceId,
+        );
+      candidateLists.push(list);
     }
 
-    if (candidatePairs.every((p) => p !== null)) {
+    if (candidateLists.every((p) => p !== null && p.length > 0)) {
       const expectedAreaMm2 =
         typeof profileProps?.area === 'number' && Number.isFinite(profileProps.area) && profileProps.area > 0
           ? profileProps.area * unitScaleToMm * unitScaleToMm
@@ -2708,83 +2928,96 @@ function translateProfileLoop(
           ? projectPointTo2dMm(toVec3(profileProps.centroid), resolved, coordMode, unitScaleToMm)
           : undefined;
 
-      const totalCombos = 1 << untrimmedEllIndices.length;
-      let bestChoice: number[] | null = null;
-      let bestAreaErr = Number.POSITIVE_INFINITY;
-      let bestCentroidErr = Number.POSITIVE_INFINITY;
-      let bestTotalSweep = Number.POSITIVE_INFINITY;
+      let totalCombos = 1;
+      for (const list of candidateLists) {
+        totalCombos *= list!.length;
+      }
 
-      for (let mask = 0; mask < totalCombos; mask += 1) {
-        const choice: number[] = [];
-        let totalSweep = 0;
-        const trialSegs: BRepProfileSegment[] = [];
-        for (let i = 0; i < curves.length; i += 1) {
-          const uPos = untrimmedEllIndices.indexOf(i);
-          if (uPos !== -1) {
-            const bit = (mask >> uPos) & 1;
-            choice.push(bit);
-            const chosen = candidatePairs[uPos]![bit]!;
-            totalSweep += Math.abs(chosen.endAngle - chosen.startAngle);
-            trialSegs.push(chosen);
-          } else {
-            const segs = fixedSegmentsByCurve[i];
-            if (segs !== null && segs !== undefined) {
-              trialSegs.push(...segs);
+      if (totalCombos > 0 && totalCombos <= 1024) {
+        let bestChoice: number[] | null = null;
+        let bestAreaErr = Number.POSITIVE_INFINITY;
+        let bestCentroidErr = Number.POSITIVE_INFINITY;
+        let bestTotalSweep = Number.POSITIVE_INFINITY;
+
+        for (let comboIdx = 0; comboIdx < totalCombos; comboIdx += 1) {
+          const choice: number[] = [];
+          let rem = comboIdx;
+          for (let uPos = 0; uPos < candidateLists.length; uPos += 1) {
+            const len = candidateLists[uPos]!.length;
+            choice.push(rem % len);
+            rem = Math.floor(rem / len);
+          }
+
+          let totalSweep = 0;
+          const trialSegs: BRepProfileSegment[] = [];
+          for (let i = 0; i < curves.length; i += 1) {
+            const uPos = untrimmedEllIndices.indexOf(i);
+            if (uPos !== -1) {
+              const chosen = candidateLists[uPos]![choice[uPos]!]!;
+              totalSweep += Math.abs(chosen.endAngle - chosen.startAngle);
+              trialSegs.push(chosen);
+            } else {
+              const segs = fixedSegmentsByCurve[i];
+              if (segs !== null && segs !== undefined) {
+                trialSegs.push(...segs);
+              }
             }
           }
-        }
-        const chainedTrial = chainSegmentsIntoClosedLoop(trialSegs, loopId);
-        if (chainedTrial.error !== undefined || chainedTrial.ordered.length === 0) {
-          continue;
-        }
-        const absArea = Math.abs(computeAnalyticalLoopSignedArea(chainedTrial.ordered));
-        if (absArea <= 1e-9) {
-          continue;
-        }
-        if (expectedAreaMm2 !== undefined) {
-          const areaErr = Math.abs(absArea - expectedAreaMm2) / expectedAreaMm2;
-          let centroidErr = 0;
-          if (expectedCentroid2D !== undefined) {
-            const bb = computeLoopBoundingBox2D(chainedTrial.ordered);
-            const approxCenter: Vec2 = [0.5 * (bb.min[0] + bb.max[0]), 0.5 * (bb.min[1] + bb.max[1])];
-            centroidErr = dist2(approxCenter, expectedCentroid2D);
+          const chainedTrial = chainSegmentsIntoClosedLoop(trialSegs, loopId);
+          if (chainedTrial.error !== undefined || chainedTrial.ordered.length === 0) {
+            continue;
           }
-          const isBetter =
-            areaErr + 1e-4 < bestAreaErr ||
-            (Math.abs(areaErr - bestAreaErr) <= 1e-4 && centroidErr < bestCentroidErr);
-          if (isBetter) {
-            bestAreaErr = areaErr;
-            bestCentroidErr = centroidErr;
+          const absArea = Math.abs(computeAnalyticalLoopSignedArea(chainedTrial.ordered));
+          if (absArea <= 1e-9) {
+            continue;
+          }
+          if (expectedAreaMm2 !== undefined) {
+            const areaErr = Math.abs(absArea - expectedAreaMm2) / expectedAreaMm2;
+            let centroidErr = 0;
+            if (expectedCentroid2D !== undefined) {
+              const bb = computeLoopBoundingBox2D(chainedTrial.ordered);
+              const approxCenter: Vec2 = [0.5 * (bb.min[0] + bb.max[0]), 0.5 * (bb.min[1] + bb.max[1])];
+              centroidErr = dist2(approxCenter, expectedCentroid2D);
+            }
+            const isBetter =
+              areaErr + 1e-4 < bestAreaErr ||
+              (Math.abs(areaErr - bestAreaErr) <= 1e-4 && centroidErr < bestCentroidErr);
+            if (isBetter) {
+              bestAreaErr = areaErr;
+              bestCentroidErr = centroidErr;
+              bestTotalSweep = totalSweep;
+              bestChoice = choice;
+            }
+          } else if (totalSweep < bestTotalSweep) {
             bestTotalSweep = totalSweep;
             bestChoice = choice;
           }
-        } else if (totalSweep < bestTotalSweep) {
-          bestTotalSweep = totalSweep;
-          bestChoice = choice;
         }
-      }
 
-      if (bestChoice !== null) {
-        for (let uPos = 0; uPos < untrimmedEllIndices.length; uPos += 1) {
-          fixedSegmentsByCurve[untrimmedEllIndices[uPos]!] = [candidatePairs[uPos]![bestChoice[uPos]!]!];
+        if (bestChoice !== null) {
+          for (let uPos = 0; uPos < untrimmedEllIndices.length; uPos += 1) {
+            fixedSegmentsByCurve[untrimmedEllIndices[uPos]!] = [candidateLists[uPos]![bestChoice[uPos]!]!];
+          }
         }
       }
     }
   }
 
-  for (let i = 0; i < curves.length; i += 1) {
-    const segs = fixedSegmentsByCurve[i];
-    if (segs !== null && segs !== undefined) {
-      rawSegments.push(...segs);
-    } else {
-      const curve = curves[i]!;
-      const sourceId = curve.curve ?? `${loopId}_c${i}`;
-      const ellRes = translateEllipseCurve(curve, resolved, coordMode, unitScaleToMm, isOuter, sourceId);
-      if (ellRes.error !== undefined || ellRes.segments.length === 0) {
-        unsupportedReasons.push(ellRes.error ?? `Ellipse3D "${sourceId}" failed to translate`);
-        return { isOuter };
+  if (!collapsedDuplicateUntrimmedEllipse) {
+    for (let i = 0; i < curves.length; i += 1) {
+      const segs = fixedSegmentsByCurve[i];
+      if (segs !== null && segs !== undefined) {
+        rawSegments.push(...segs);
+      } else {
+        const curve = curves[i]!;
+        const sourceId = curve.curve ?? `${loopId}_c${i}`;
+        const ellRes = translateEllipseCurve(curve, resolved, coordMode, unitScaleToMm, isOuter, sourceId);
+        if (ellRes.error !== undefined || ellRes.segments.length === 0) {
+          unsupportedReasons.push(ellRes.error ?? `Ellipse3D "${sourceId}" failed to translate`);
+          return { isOuter };
+        }
+        rawSegments.push(...ellRes.segments);
       }
-      rawSegments.push(...ellRes.segments);
     }
   }
 
@@ -3073,7 +3306,28 @@ export function translateFusionGalleryDesign(
         break;
       }
 
-      const coordMode = detectCoordinateMode(sketchProfiles, rawProfile, resolvedFrame, coordPref);
+      const { mode: coordMode, worldPlaneOffsetRaw } = detectCoordinateMode(
+        sketchProfiles,
+        rawProfile,
+        resolvedFrame,
+        coordPref,
+      );
+      const effectiveFrame: SketchPlaneFrame =
+        coordMode === 'world' && Math.abs(worldPlaneOffsetRaw) > 1e-4
+          ? {
+              origin: [
+                resolvedFrame.frame.origin[0] +
+                  resolvedFrame.frame.normal[0] * worldPlaneOffsetRaw * unitScaleToMm,
+                resolvedFrame.frame.origin[1] +
+                  resolvedFrame.frame.normal[1] * worldPlaneOffsetRaw * unitScaleToMm,
+                resolvedFrame.frame.origin[2] +
+                  resolvedFrame.frame.normal[2] * worldPlaneOffsetRaw * unitScaleToMm,
+              ],
+              xAxis: resolvedFrame.frame.xAxis,
+              yAxis: resolvedFrame.frame.yAxis,
+              normal: resolvedFrame.frame.normal,
+            }
+          : resolvedFrame.frame;
       const rawLoops = rawProfile.loops ?? [];
       if (rawLoops.length === 0) {
         unsupportedReasons.push(`Profile "${ref.profile}" in sketch "${ref.sketch}" has no loops`);
@@ -3188,7 +3442,7 @@ export function translateFusionGalleryDesign(
         translatedProfiles.push({
           sketchId: ref.sketch,
           profileId: outerLoops.length === 1 ? ref.profile : `${ref.profile}_r${oi}`,
-          frame: resolvedFrame.frame,
+          frame: effectiveFrame,
           region,
         });
       }
