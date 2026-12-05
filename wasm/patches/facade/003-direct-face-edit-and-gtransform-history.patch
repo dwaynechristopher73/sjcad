@@ -1,0 +1,611 @@
+diff --git i/facade/generated/bindings.cpp w/facade/generated/bindings.cpp
+index a778af7..c253284 100644
+--- i/facade/generated/bindings.cpp
++++ w/facade/generated/bindings.cpp
+@@ -396,6 +396,10 @@ EMSCRIPTEN_BINDINGS(occt_wasm) {
+         .function("shellWithHistoryAndJoin", &OcctKernel::shellWithHistoryAndJoin)
+         .function("offsetWithHistoryAndJoin", &OcctKernel::offsetWithHistoryAndJoin)
+         .function("thickenWithHistory", &OcctKernel::thickenWithHistory)
++        .function("offsetFacesWithHistory", &OcctKernel::offsetFacesWithHistory)
++        .function("defeatureWithHistory", &OcctKernel::defeatureWithHistory)
++        .function("moveFacesWithHistory", &OcctKernel::moveFacesWithHistory)
++        .function("gtransformWithHistory", &OcctKernel::gtransformWithHistory)
+ 
+         // tessellate
+         .function("tessellate", &OcctKernel::tessellate)
+diff --git i/facade/generated/kernel.cpp w/facade/generated/kernel.cpp
+index f64925f..1173a39 100644
+--- i/facade/generated/kernel.cpp
++++ w/facade/generated/kernel.cpp
+@@ -5932,6 +5932,535 @@ EvolutionData OcctKernel::thickenWithHistory(uint32_t shapeId, double thickness,
+     }
+ }
+ 
++namespace {
++
++const char* brepOffsetErrorToString(BRepOffset_Error err) {
++    switch (err) {
++    case BRepOffset_NoError: return "BRepOffset_NoError";
++    case BRepOffset_UnknownError: return "BRepOffset_UnknownError";
++    case BRepOffset_BadNormalsOnGeometry: return "BRepOffset_BadNormalsOnGeometry";
++    case BRepOffset_C0Geometry: return "BRepOffset_C0Geometry";
++    case BRepOffset_NullOffset: return "BRepOffset_NullOffset";
++    case BRepOffset_NotConnectedShell: return "BRepOffset_NotConnectedShell";
++    case BRepOffset_CannotTrimEdges: return "BRepOffset_CannotTrimEdges";
++    case BRepOffset_CannotFuseVertices: return "BRepOffset_CannotFuseVertices";
++    case BRepOffset_CannotExtentEdge: return "BRepOffset_CannotExtentEdge";
++    case BRepOffset_UserBreak: return "BRepOffset_UserBreak";
++    case BRepOffset_MixedConnectivity: return "BRepOffset_MixedConnectivity";
++    default: return "BRepOffset_UnknownError";
++    }
++}
++
++class OffsetMakerHistory : public BRepBuilderAPI_MakeShape {
++  public:
++    explicit OffsetMakerHistory(BRepOffset_MakeOffset& maker) : maker_(maker) {}
++    const NCollection_List<TopoDS_Shape>& Generated(const TopoDS_Shape& s) override {
++        return maker_.Generated(s);
++    }
++    const NCollection_List<TopoDS_Shape>& Modified(const TopoDS_Shape& s) override {
++        return maker_.Modified(s);
++    }
++    bool IsDeleted(const TopoDS_Shape& s) override { return maker_.IsDeleted(s); }
++
++  private:
++    BRepOffset_MakeOffset& maker_;
++};
++
++gp_Vec outwardPlanarFaceNormal(const TopoDS_Face& face, const char* op) {
++    BRepAdaptor_Surface surf(face);
++    if (surf.GetType() != GeomAbs_Plane) {
++        throw std::runtime_error(std::string(op) + ": expected planar face");
++    }
++    gp_Pnt pt;
++    gp_Vec d1u, d1v;
++    surf.D1(0.0, 0.0, pt, d1u, d1v);
++    gp_Vec normal = d1u.Crossed(d1v);
++    if (normal.Magnitude() <= gp::Resolution()) {
++        throw std::runtime_error(std::string(op) + ": degenerate planar face normal");
++    }
++    normal.Normalize();
++    if (face.Orientation() == TopAbs_REVERSED) {
++        normal.Reverse();
++    }
++    return normal;
++}
++
++} // namespace
++
++EvolutionData OcctKernel::offsetFacesWithHistory(uint32_t solidId, std::vector<uint32_t> faceIds,
++                                                 std::vector<double> distances, double tolerance,
++                                                 int joinType, std::vector<int> inputFaceHashes,
++                                                 int hashUpperBound) {
++    try {
++        const GeomAbs_JoinType jt = solidJoinType(joinType, "offsetFacesWithHistory");
++        if (faceIds.empty()) {
++            throw std::runtime_error("offsetFacesWithHistory: faceIds must be non-empty");
++        }
++        if (faceIds.size() != distances.size()) {
++            throw std::runtime_error(
++                "offsetFacesWithHistory: faceIds and distances must have the same length");
++        }
++        if (!std::isfinite(tolerance) || tolerance <= 0.0) {
++            throw std::runtime_error("offsetFacesWithHistory: tolerance must be positive finite");
++        }
++        double maxAbsDist = 0.0;
++        double firstNonZero = 0.0;
++        for (double d : distances) {
++            if (!std::isfinite(d)) {
++                throw std::runtime_error("offsetFacesWithHistory: distances must be finite");
++            }
++            const double ad = std::abs(d);
++            if (ad > maxAbsDist) {
++                maxAbsDist = ad;
++            }
++            if (firstNonZero == 0.0 && ad > 1e-9) {
++                firstNonZero = d;
++            }
++        }
++        if (maxAbsDist <= 1e-9) {
++            throw std::runtime_error(
++                "offsetFacesWithHistory: at least one non-zero distance is required");
++        }
++
++        const auto& solid = get(solidId);
++        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solidFaces;
++        TopExp::MapShapes(solid, TopAbs_FACE, solidFaces);
++        if (solidFaces.IsEmpty()) {
++            throw std::runtime_error("offsetFacesWithHistory: target shape has no faces");
++        }
++
++        std::vector<TopoDS_Face> selectedFaces;
++        selectedFaces.reserve(faceIds.size());
++        NCollection_Map<TopoDS_Shape, TopTools_ShapeMapHasher> selectedSet;
++        for (uint32_t fid : faceIds) {
++            const TopoDS_Shape& s = get(fid);
++            if (s.ShapeType() != TopAbs_FACE) {
++                throw std::runtime_error("offsetFacesWithHistory: shape " + std::to_string(fid) +
++                                         " is not a face");
++            }
++            if (!solidFaces.Contains(s)) {
++                throw std::runtime_error("offsetFacesWithHistory: face " + std::to_string(fid) +
++                                         " does not belong to target solid");
++            }
++            selectedFaces.push_back(TopoDS::Face(s));
++            selectedSet.Add(s);
++        }
++
++        auto runOffset = [&](BRepOffset_MakeOffset& mk, double globalOffset,
++                             bool bindUnselectedZero) {
++            mk.Initialize(solid, globalOffset, tolerance, BRepOffset_Skin, Standard_False,
++                          Standard_False, jt, Standard_False, Standard_False);
++            if (bindUnselectedZero) {
++                for (int i = 1; i <= solidFaces.Extent(); ++i) {
++                    const TopoDS_Shape& f = solidFaces.FindKey(i);
++                    if (!selectedSet.Contains(f)) {
++                        mk.SetOffsetOnFace(TopoDS::Face(f), 0.0);
++                    }
++                }
++            }
++            for (size_t i = 0; i < selectedFaces.size(); ++i) {
++                mk.SetOffsetOnFace(selectedFaces[i], distances[i]);
++            }
++            mk.MakeOffsetShape();
++        };
++
++        BRepOffset_MakeOffset mkPrimary;
++        runOffset(mkPrimary, 0.0, false);
++        BRepOffset_MakeOffset* activeMk = &mkPrimary;
++        BRepOffset_MakeOffset mkFallback;
++        if (!mkPrimary.IsDone() || mkPrimary.Shape().IsNull() ||
++            mkPrimary.Error() != BRepOffset_NoError) {
++            runOffset(mkFallback, firstNonZero, true);
++            if (mkFallback.IsDone() && !mkFallback.Shape().IsNull() &&
++                mkFallback.Error() == BRepOffset_NoError) {
++                activeMk = &mkFallback;
++            }
++        }
++
++        if (!activeMk->IsDone() || activeMk->Shape().IsNull()) {
++            throw std::runtime_error(std::string("offsetFacesWithHistory: operation failed (") +
++                                     brepOffsetErrorToString(activeMk->Error()) + ")");
++        }
++
++        const TopoDS_Shape& resultShape = activeMk->Shape();
++        BatchScope result(*this, 1);
++        uint32_t resultId = result.add(resultShape);
++        OffsetMakerHistory histMaker(*activeMk);
++        EvolutionData evo =
++            buildEvolution(histMaker, resultId, get(resultId), {solid}, inputFaceHashes, hashUpperBound);
++        result.take();
++        return evo;
++    } catch (const Standard_Failure& e) {
++        throw std::runtime_error(std::string("offsetFacesWithHistory: ") + e.what());
++    }
++}
++
++EvolutionData OcctKernel::defeatureWithHistory(uint32_t solidId, std::vector<uint32_t> faceIds,
++                                               double tolerance, std::vector<int> inputFaceHashes,
++                                               int hashUpperBound) {
++    try {
++        if (faceIds.empty()) {
++            throw std::runtime_error("defeatureWithHistory: faceIds must be non-empty");
++        }
++        if (!std::isfinite(tolerance) || tolerance < 0.0) {
++            throw std::runtime_error("defeatureWithHistory: tolerance must be non-negative finite");
++        }
++
++        const auto& solid = get(solidId);
++        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solidFaces;
++        TopExp::MapShapes(solid, TopAbs_FACE, solidFaces);
++        if (solidFaces.IsEmpty()) {
++            throw std::runtime_error("defeatureWithHistory: target shape has no faces");
++        }
++
++        NCollection_List<TopoDS_Shape> facesToRemove;
++        std::vector<TopoDS_Shape> requestedFaces;
++        requestedFaces.reserve(faceIds.size());
++        for (uint32_t fid : faceIds) {
++            const TopoDS_Shape& s = get(fid);
++            if (s.ShapeType() != TopAbs_FACE) {
++                throw std::runtime_error("defeatureWithHistory: shape " + std::to_string(fid) +
++                                         " is not a face");
++            }
++            if (!solidFaces.Contains(s)) {
++                throw std::runtime_error("defeatureWithHistory: face " + std::to_string(fid) +
++                                         " does not belong to target solid");
++            }
++            facesToRemove.Append(s);
++            requestedFaces.push_back(s);
++        }
++
++        BRepAlgoAPI_Defeaturing maker;
++        maker.SetShape(solid);
++        maker.AddFacesToRemove(facesToRemove);
++        maker.SetToFillHistory(Standard_True);
++        maker.SetRunParallel(Standard_True);
++        if (tolerance > 0.0) {
++            maker.SetFuzzyValue(tolerance);
++        }
++        maker.Build();
++        if (!maker.IsDone() || maker.HasErrors() || maker.Shape().IsNull()) {
++            throw std::runtime_error(
++                "defeatureWithHistory: selected faces cannot be healed cleanly");
++        }
++
++        const TopoDS_Shape& resultShape = maker.Shape();
++        bool anyDeleted = false;
++        for (const auto& f : requestedFaces) {
++            if (maker.IsDeleted(f)) {
++                anyDeleted = true;
++                break;
++            }
++        }
++        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> resultFaces;
++        TopExp::MapShapes(resultShape, TopAbs_FACE, resultFaces);
++        if (!anyDeleted || resultShape.IsSame(solid) ||
++            resultFaces.Extent() >= solidFaces.Extent()) {
++            throw std::runtime_error(
++                "defeatureWithHistory: selected faces cannot be healed cleanly");
++        }
++
++        BatchScope result(*this, 1);
++        uint32_t resultId = result.add(resultShape);
++        EvolutionData evo =
++            buildEvolution(maker, resultId, get(resultId), {solid}, inputFaceHashes, hashUpperBound);
++        result.take();
++        return evo;
++    } catch (const Standard_Failure& e) {
++        throw std::runtime_error(std::string("defeatureWithHistory: ") + e.what());
++    }
++}
++
++EvolutionData OcctKernel::moveFacesWithHistory(uint32_t solidId, std::vector<uint32_t> faceIds,
++                                               int mode, std::vector<double> params,
++                                               double tolerance, int joinType,
++                                               std::vector<int> inputFaceHashes,
++                                               int hashUpperBound) {
++    try {
++        if (faceIds.empty()) {
++            throw std::runtime_error("moveFacesWithHistory: faceIds must be non-empty");
++        }
++        if (!std::isfinite(tolerance) || tolerance <= 0.0) {
++            throw std::runtime_error("moveFacesWithHistory: tolerance must be positive finite");
++        }
++
++        const auto& solid = get(solidId);
++        NCollection_IndexedMap<TopoDS_Shape, TopTools_ShapeMapHasher> solidFaces;
++        TopExp::MapShapes(solid, TopAbs_FACE, solidFaces);
++        if (solidFaces.IsEmpty()) {
++            throw std::runtime_error("moveFacesWithHistory: target shape has no faces");
++        }
++
++        std::vector<TopoDS_Face> selectedFaces;
++        selectedFaces.reserve(faceIds.size());
++        bool allPlanar = true;
++        for (uint32_t fid : faceIds) {
++            const TopoDS_Shape& s = get(fid);
++            if (s.ShapeType() != TopAbs_FACE) {
++                throw std::runtime_error("moveFacesWithHistory: shape " + std::to_string(fid) +
++                                         " is not a face");
++            }
++            if (!solidFaces.Contains(s)) {
++                throw std::runtime_error("moveFacesWithHistory: face " + std::to_string(fid) +
++                                         " does not belong to target solid");
++            }
++            const TopoDS_Face f = TopoDS::Face(s);
++            BRepAdaptor_Surface surf(f);
++            if (surf.GetType() != GeomAbs_Plane) {
++                allPlanar = false;
++            }
++            selectedFaces.push_back(f);
++        }
++
++        if (mode == 0) {
++            if (params.size() != 3) {
++                throw std::runtime_error(
++                    "moveFacesWithHistory: translate mode requires params = [dx, dy, dz]");
++            }
++            for (double v : params) {
++                if (!std::isfinite(v)) {
++                    throw std::runtime_error(
++                        "moveFacesWithHistory: translation params must be finite");
++                }
++            }
++            const double dx = params[0], dy = params[1], dz = params[2];
++            const double mag = std::hypot(dx, std::hypot(dy, dz));
++            if (mag <= 1e-9) {
++                throw std::runtime_error(
++                    "moveFacesWithHistory: translation vector magnitude must exceed 1e-9 mm");
++            }
++
++            if (allPlanar) {
++                std::vector<double> projected;
++                projected.reserve(selectedFaces.size());
++                double maxAbsD = 0.0;
++                for (const TopoDS_Face& face : selectedFaces) {
++                    const gp_Vec normal = outwardPlanarFaceNormal(face, "moveFacesWithHistory");
++                    const double d = dx * normal.X() + dy * normal.Y() + dz * normal.Z();
++                    projected.push_back(d);
++                    maxAbsD = std::max(maxAbsD, std::abs(d));
++                }
++                if (maxAbsD <= 1e-9) {
++                    throw std::runtime_error(
++                        "moveFacesWithHistory: translation has zero normal displacement on selected planar faces");
++                }
++                return offsetFacesWithHistory(solidId, std::move(faceIds), std::move(projected),
++                                              tolerance, joinType, std::move(inputFaceHashes),
++                                              hashUpperBound);
++            }
++
++            // Rigid non-planar feature cluster relocation (e.g. cylindrical through-hole / boss):
++            // defeature -> isolate removed volume -> translate -> re-apply boolean + merged history.
++            NCollection_List<TopoDS_Shape> facesToRemove;
++            for (const TopoDS_Face& f : selectedFaces) {
++                facesToRemove.Append(f);
++            }
++            BRepAlgoAPI_Defeaturing defeat;
++            defeat.SetShape(solid);
++            defeat.AddFacesToRemove(facesToRemove);
++            defeat.SetToFillHistory(Standard_True);
++            defeat.SetRunParallel(Standard_True);
++            defeat.SetFuzzyValue(tolerance);
++            defeat.Build();
++            if (!defeat.IsDone() || defeat.HasErrors() || defeat.Shape().IsNull()) {
++                throw std::runtime_error(
++                    "DIRECT_EDIT_UNSUPPORTED_FACE_MOVE: non-planar faces cannot be isolated for translation");
++            }
++            const TopoDS_Shape healed = defeat.Shape();
++            bool anyDeleted = false;
++            for (const TopoDS_Face& f : selectedFaces) {
++                if (defeat.IsDeleted(f)) {
++                    anyDeleted = true;
++                    break;
++                }
++            }
++            if (!anyDeleted || healed.IsSame(solid)) {
++                throw std::runtime_error(
++                    "DIRECT_EDIT_UNSUPPORTED_FACE_MOVE: non-planar faces cannot be isolated for translation");
++            }
++
++            GProp_GProps origProps, healedProps;
++            BRepGProp::VolumeProperties(solid, origProps);
++            BRepGProp::VolumeProperties(healed, healedProps);
++            const double volOrig = origProps.Mass();
++            const double volHealed = healedProps.Mass();
++            const double volDiff = volHealed - volOrig;
++            if (std::abs(volDiff) <= 1e-6) {
++                throw std::runtime_error(
++                    "DIRECT_EDIT_UNSUPPORTED_FACE_MOVE: cannot classify feature volume for translation");
++            }
++            const bool isCavity = volDiff > 0.0;
++
++            BRepAlgoAPI_Cut extractOp;
++            NCollection_List<TopoDS_Shape> argList, toolList;
++            argList.Append(isCavity ? healed : solid);
++            toolList.Append(isCavity ? solid : healed);
++            extractOp.SetArguments(argList);
++            extractOp.SetTools(toolList);
++            extractOp.SetRunParallel(Standard_True);
++            extractOp.SetUseOBB(Standard_True);
++            extractOp.SetToFillHistory(Standard_False);
++            extractOp.Build();
++            if (!extractOp.IsDone() || extractOp.HasErrors() || extractOp.Shape().IsNull()) {
++                throw std::runtime_error(
++                    "DIRECT_EDIT_UNSUPPORTED_FACE_MOVE: failed to isolate feature solid");
++            }
++
++            gp_Trsf shift;
++            shift.SetTranslation(gp_Vec(dx, dy, dz));
++            BRepBuilderAPI_Transform moveFeat(extractOp.Shape(), shift, Standard_True);
++            if (!moveFeat.IsDone() || moveFeat.Shape().IsNull()) {
++                throw std::runtime_error(
++                    "DIRECT_EDIT_UNSUPPORTED_FACE_MOVE: failed to translate isolated feature");
++            }
++
++            std::unique_ptr<BRepAlgoAPI_BooleanOperation> reapplyOp;
++            if (isCavity) {
++                reapplyOp = std::make_unique<BRepAlgoAPI_Cut>();
++            } else {
++                reapplyOp = std::make_unique<BRepAlgoAPI_Fuse>();
++            }
++            NCollection_List<TopoDS_Shape> reapplyArgs, reapplyTools;
++            reapplyArgs.Append(healed);
++            reapplyTools.Append(moveFeat.Shape());
++            reapplyOp->SetArguments(reapplyArgs);
++            reapplyOp->SetTools(reapplyTools);
++            reapplyOp->SetRunParallel(Standard_True);
++            reapplyOp->SetUseOBB(Standard_True);
++            reapplyOp->SetToFillHistory(Standard_True);
++            reapplyOp->Build();
++            if (!reapplyOp->IsDone() || reapplyOp->HasErrors() || reapplyOp->Shape().IsNull()) {
++                throw std::runtime_error(
++                    "DIRECT_EDIT_UNSUPPORTED_FACE_MOVE: failed to re-apply translated feature");
++            }
++            const TopoDS_Shape relocated = unwrapSingletonSolid(reapplyOp->Shape());
++            if (!BRepCheck_Analyzer(relocated).IsValid()) {
++                throw std::runtime_error(
++                    "DIRECT_EDIT_UNSUPPORTED_FACE_MOVE: relocated solid failed validity check");
++            }
++
++            Handle(BRepTools_History) merged = new BRepTools_History();
++            if (!defeat.History().IsNull()) {
++                merged->Merge(defeat.History());
++            }
++            if (!reapplyOp->History().IsNull()) {
++                merged->Merge(reapplyOp->History());
++            }
++            BatchScope result(*this, 1);
++            uint32_t resultId = result.add(relocated);
++            HistoryMaker histMaker(merged);
++            EvolutionData evo = buildEvolution(histMaker, resultId, get(resultId), {solid},
++                                               inputFaceHashes, hashUpperBound);
++            result.take();
++            return evo;
++        }
++
++        if (mode == 1) {
++            if (params.size() != 7) {
++                throw std::runtime_error(
++                    "moveFacesWithHistory: rotate mode requires params = [px, py, pz, ax, ay, az, angleRad]");
++            }
++            for (double v : params) {
++                if (!std::isfinite(v)) {
++                    throw std::runtime_error("moveFacesWithHistory: rotate params must be finite");
++                }
++            }
++            const gp_Pnt pivot(params[0], params[1], params[2]);
++            gp_Vec axisVec(params[3], params[4], params[5]);
++            if (axisVec.Magnitude() <= 1e-9) {
++                throw std::runtime_error(
++                    "moveFacesWithHistory: rotation axis direction must be non-zero");
++            }
++            axisVec.Normalize();
++            const double angleRad = params[6];
++            constexpr double kMaxRotateRad = 85.0 * M_PI / 180.0;
++            if (std::abs(angleRad) <= 1e-9 || std::abs(angleRad) >= kMaxRotateRad) {
++                throw std::runtime_error(
++                    "moveFacesWithHistory: rotation angle must satisfy 0 < |angleRad| < 85 deg");
++            }
++
++            BRepOffsetAPI_DraftAngle maker(solid);
++            for (size_t i = 0; i < selectedFaces.size(); ++i) {
++                const TopoDS_Face& face = selectedFaces[i];
++                const gp_Vec normal = outwardPlanarFaceNormal(face, "moveFacesWithHistory");
++                const gp_Vec cross = axisVec.Crossed(normal);
++                if (cross.Magnitude() <= 1e-6) {
++                    throw std::runtime_error(
++                        "moveFacesWithHistory: rotation axis is parallel to face normal");
++                }
++                const gp_Dir neutralNormal(cross);
++                const gp_Pln neutralPlane(pivot, neutralNormal);
++                maker.Add(face, neutralNormal, angleRad, neutralPlane);
++                if (!maker.AddDone()) {
++                    throw std::runtime_error("moveFacesWithHistory: face " +
++                                             std::to_string(faceIds[i]) + " cannot be rotated");
++                }
++            }
++            maker.Build();
++            if (!maker.IsDone() || maker.Shape().IsNull()) {
++                throw std::runtime_error("moveFacesWithHistory: rotate operation failed");
++            }
++            BatchScope result(*this, 1);
++            uint32_t resultId = result.add(maker.Shape());
++            EvolutionData evo = buildEvolution(maker, resultId, get(resultId), {solid},
++                                               inputFaceHashes, hashUpperBound);
++            result.take();
++            return evo;
++        }
++
++        throw std::runtime_error("moveFacesWithHistory: mode must be 0 (translate) or 1 (rotate)");
++    } catch (const Standard_Failure& e) {
++        throw std::runtime_error(std::string("moveFacesWithHistory: ") + e.what());
++    }
++}
++
++EvolutionData OcctKernel::gtransformWithHistory(uint32_t shapeId, std::vector<double> matrix12,
++                                                std::vector<int> inputFaceHashes,
++                                                int hashUpperBound) {
++    try {
++        if (matrix12.size() != 12) {
++            throw std::runtime_error(
++                "gtransformWithHistory: matrix12 must have 12 elements (3x4)");
++        }
++        for (double v : matrix12) {
++            if (!std::isfinite(v)) {
++                throw std::runtime_error("gtransformWithHistory: matrix12 entries must be finite");
++            }
++        }
++        const double det =
++            matrix12[0] * (matrix12[5] * matrix12[10] - matrix12[6] * matrix12[9]) -
++            matrix12[1] * (matrix12[4] * matrix12[10] - matrix12[6] * matrix12[8]) +
++            matrix12[2] * (matrix12[4] * matrix12[9] - matrix12[5] * matrix12[8]);
++        if (!std::isfinite(det) || std::abs(det) <= 1e-12) {
++            throw std::runtime_error(
++                "gtransformWithHistory: matrix determinant magnitude must exceed 1e-12");
++        }
++
++        const auto& shape = get(shapeId);
++        gp_GTrsf gt;
++        gt.SetValue(1, 1, matrix12[0]); gt.SetValue(1, 2, matrix12[1]); gt.SetValue(1, 3, matrix12[2]); gt.SetValue(1, 4, matrix12[3]);
++        gt.SetValue(2, 1, matrix12[4]); gt.SetValue(2, 2, matrix12[5]); gt.SetValue(2, 3, matrix12[6]); gt.SetValue(2, 4, matrix12[7]);
++        gt.SetValue(3, 1, matrix12[8]); gt.SetValue(3, 2, matrix12[9]); gt.SetValue(3, 3, matrix12[10]); gt.SetValue(3, 4, matrix12[11]);
++
++        BRepBuilderAPI_GTransform maker(shape, gt, Standard_True);
++        if (!maker.IsDone() || maker.Shape().IsNull()) {
++            throw std::runtime_error("gtransformWithHistory: transform failed");
++        }
++        TopoDS_Shape resultShape = maker.Shape();
++        // Drop any copied face triangulation whose cached location could be double-applied.
++        BRepTools::Clean(resultShape);
++
++        BatchScope result(*this, 1);
++        uint32_t resultId = result.add(resultShape);
++        EvolutionData evo = buildEvolution(maker, resultId, get(resultId), {shape},
++                                           inputFaceHashes, hashUpperBound);
++        result.take();
++        return evo;
++    } catch (const Standard_Failure& e) {
++        throw std::runtime_error(std::string("gtransformWithHistory: ") + e.what());
++    }
++}
++
+ // === tessellate ===
+ 
+ MeshData OcctKernel::tessellate(uint32_t id, double linearDeflection, double angularDeflection) {
+diff --git i/facade/include/occt_kernel.h w/facade/include/occt_kernel.h
+index 1cfe726..971aaea 100644
+--- i/facade/include/occt_kernel.h
++++ w/facade/include/occt_kernel.h
+@@ -673,6 +673,18 @@ class OcctKernel {
+                                            int joinType);
+     EvolutionData thickenWithHistory(uint32_t shapeId, double thickness, double tolerance,
+                                      std::vector<int> inputFaceHashes, int hashUpperBound);
++    EvolutionData offsetFacesWithHistory(uint32_t solidId, std::vector<uint32_t> faceIds,
++                                         std::vector<double> distances, double tolerance,
++                                         int joinType, std::vector<int> inputFaceHashes,
++                                         int hashUpperBound);
++    EvolutionData defeatureWithHistory(uint32_t solidId, std::vector<uint32_t> faceIds,
++                                       double tolerance, std::vector<int> inputFaceHashes,
++                                       int hashUpperBound);
++    EvolutionData moveFacesWithHistory(uint32_t solidId, std::vector<uint32_t> faceIds, int mode,
++                                       std::vector<double> params, double tolerance, int joinType,
++                                       std::vector<int> inputFaceHashes, int hashUpperBound);
++    EvolutionData gtransformWithHistory(uint32_t shapeId, std::vector<double> matrix12,
++                                        std::vector<int> inputFaceHashes, int hashUpperBound);
+ 
+     // --- Projection (HLR) ---
+     ProjectionData projectEdges(uint32_t shapeId, double ox, double oy, double oz, double dx,
+diff --git i/facade/src/kernel.cpp w/facade/src/kernel.cpp
+index 4983b6b..8556949 100644
+--- i/facade/src/kernel.cpp
++++ w/facade/src/kernel.cpp
+@@ -1607,6 +1607,28 @@ TopoDS_Shape OcctKernel::normalizeSolidOrientation(const TopoDS_Shape& shape) {
+ // selects per-edge size-relative deflection vs. absolute.
+ MeshData OcctKernel::buildMeshData(const TopoDS_Shape& shape, double linearDeflection,
+                                    double angularDeflection, bool relative) {
++    Bnd_Box bbox;
++    BRepBndLib::Add(shape, bbox);
++    if (!bbox.IsVoid()) {
++        if (bbox.IsOpen()) {
++            throw std::runtime_error(
++                "tessellate: shape bounding box exceeds 1e12 mm safe mesh limit");
++        }
++        double xmin = 0.0, ymin = 0.0, zmin = 0.0;
++        double xmax = 0.0, ymax = 0.0, zmax = 0.0;
++        bbox.Get(xmin, ymin, zmin, xmax, ymax, zmax);
++        const double dx = xmax - xmin;
++        const double dy = ymax - ymin;
++        const double dz = zmax - zmin;
++        const double diag = std::hypot(dx, std::hypot(dy, dz));
++        if (!std::isfinite(xmin) || !std::isfinite(ymin) || !std::isfinite(zmin) ||
++            !std::isfinite(xmax) || !std::isfinite(ymax) || !std::isfinite(zmax) ||
++            !std::isfinite(diag) || diag > 1.0e12) {
++            throw std::runtime_error(
++                "tessellate: shape bounding box exceeds 1e12 mm safe mesh limit");
++        }
++    }
++
+     BRepMesh_IncrementalMesh mesher(shape, linearDeflection, relative, angularDeflection, false);
+     if (!mesher.IsDone()) {
+         throw std::runtime_error("tessellate: meshing failed");

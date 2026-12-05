@@ -1,0 +1,139 @@
+diff --git i/ts/package.json w/ts/package.json
+index db8e791..b93b0c9 100644
+--- i/ts/package.json
++++ w/ts/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "occt-wasm",
+-  "version": "5.18.6-sjcad.1",
++  "version": "5.18.6-sjcad.2",
+   "description": "OpenCascade (OCCT) compiled to WebAssembly with a clean TypeScript API",
+   "type": "module",
+   "sideEffects": false,
+diff --git i/ts/src/index.ts w/ts/src/index.ts
+index 3027ebe..4b960ee 100644
+--- i/ts/src/index.ts
++++ w/ts/src/index.ts
+@@ -2703,6 +2703,107 @@ export class OcctKernel {
+         });
+     }
+ 
++    /** Offset selected faces of a solid by per-face signed distances with full evolution history. */
++    offsetFacesWithHistory(
++        solid: ShapeHandle,
++        faces: readonly ShapeHandle[],
++        distances: readonly number[],
++        tolerance: number,
++        inputFaceHashes: readonly number[],
++        hashUpperBound: number,
++        joinType: JoinType.Arc | JoinType.Intersection = JoinType.Intersection,
++    ): EvolutionData {
++        return wrap("offsetFacesWithHistory", () =>
++            this.#withU32([...faces], (faceVec) =>
++                this.#withF64([...distances], (distVec) =>
++                    this.#withI32([...inputFaceHashes], (hashes) =>
++                        this.#extractEvolution(
++                            this.#raw.offsetFacesWithHistory(
++                                solid,
++                                faceVec,
++                                distVec,
++                                tolerance,
++                                RAW_JOIN_CODE[joinType],
++                                hashes,
++                                hashUpperBound,
++                            ),
++                        ),
++                    ),
++                ),
++            ),
++        );
++    }
++
++    /** Remove and heal selected feature faces with full evolution history (rejects silent no-ops). */
++    defeatureWithHistory(
++        solid: ShapeHandle,
++        faces: readonly ShapeHandle[],
++        tolerance: number,
++        inputFaceHashes: readonly number[],
++        hashUpperBound: number,
++    ): EvolutionData {
++        return wrap("defeatureWithHistory", () =>
++            this.#withU32([...faces], (faceVec) =>
++                this.#withI32([...inputFaceHashes], (hashes) =>
++                    this.#extractEvolution(
++                        this.#raw.defeatureWithHistory(solid, faceVec, tolerance, hashes, hashUpperBound),
++                    ),
++                ),
++            ),
++        );
++    }
++
++    /** Move selected faces via translate (mode 0, params [dx,dy,dz]) or rotate (mode 1, params [px,py,pz,ax,ay,az,angleRad]) with full evolution history. */
++    moveFacesWithHistory(
++        solid: ShapeHandle,
++        faces: readonly ShapeHandle[],
++        mode: 0 | 1,
++        params: readonly number[],
++        tolerance: number,
++        inputFaceHashes: readonly number[],
++        hashUpperBound: number,
++        joinType: JoinType.Arc | JoinType.Intersection = JoinType.Intersection,
++    ): EvolutionData {
++        return wrap("moveFacesWithHistory", () =>
++            this.#withU32([...faces], (faceVec) =>
++                this.#withF64([...params], (paramVec) =>
++                    this.#withI32([...inputFaceHashes], (hashes) =>
++                        this.#extractEvolution(
++                            this.#raw.moveFacesWithHistory(
++                                solid,
++                                faceVec,
++                                mode,
++                                paramVec,
++                                tolerance,
++                                RAW_JOIN_CODE[joinType],
++                                hashes,
++                                hashUpperBound,
++                            ),
++                        ),
++                    ),
++                ),
++            ),
++        );
++    }
++
++    /** Apply a general 3x4 affine transformation (gp_GTrsf, |det(A)| > 1e-12) with full evolution history. */
++    gtransformWithHistory(
++        shape: ShapeHandle,
++        matrix12: readonly number[],
++        inputFaceHashes: readonly number[],
++        hashUpperBound: number,
++    ): EvolutionData {
++        return wrap("gtransformWithHistory", () =>
++            this.#withF64([...matrix12], (matVec) =>
++                this.#withI32([...inputFaceHashes], (hashes) =>
++                    this.#extractEvolution(
++                        this.#raw.gtransformWithHistory(shape, matVec, hashes, hashUpperBound),
++                    ),
++                ),
++            ),
++        );
++    }
++
+     // =======================================================================
+     // Extrusion Law
+     // =======================================================================
+diff --git i/ts/src/raw-types.ts w/ts/src/raw-types.ts
+index 37d29ee..6a1afa0 100644
+--- i/ts/src/raw-types.ts
++++ w/ts/src/raw-types.ts
+@@ -484,6 +484,10 @@ export interface OcctRawKernel {
+     shellWithHistoryAndJoin(solidId: number, faceIds: EmbindVectorU32, thickness: number, tolerance: number, inputFaceHashes: EmbindVectorI32, hashUpperBound: number, joinType: number): RawEvolutionData;
+     offsetWithHistoryAndJoin(solidId: number, distance: number, tolerance: number, inputFaceHashes: EmbindVectorI32, hashUpperBound: number, joinType: number): RawEvolutionData;
+     thickenWithHistory(shapeId: number, thickness: number, tolerance: number, inputFaceHashes: EmbindVectorI32, hashUpperBound: number): RawEvolutionData;
++    offsetFacesWithHistory(solidId: number, faceIds: EmbindVectorU32, distances: EmbindVectorF64, tolerance: number, joinType: number, inputFaceHashes: EmbindVectorI32, hashUpperBound: number): RawEvolutionData;
++    defeatureWithHistory(solidId: number, faceIds: EmbindVectorU32, tolerance: number, inputFaceHashes: EmbindVectorI32, hashUpperBound: number): RawEvolutionData;
++    moveFacesWithHistory(solidId: number, faceIds: EmbindVectorU32, mode: number, params: EmbindVectorF64, tolerance: number, joinType: number, inputFaceHashes: EmbindVectorI32, hashUpperBound: number): RawEvolutionData;
++    gtransformWithHistory(shapeId: number, matrix12: EmbindVectorF64, inputFaceHashes: EmbindVectorI32, hashUpperBound: number): RawEvolutionData;
+ 
+     // Null shape
+     makeNullShape(): number;

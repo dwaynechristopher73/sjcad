@@ -1,6 +1,6 @@
 # Third-Party Notices — SJ Cad Custom `occt-wasm` Distribution
 
-SJ Cad distributes a reproducible, patched build of `occt-wasm` (`5.18.6-sjcad.1`) compiled from upstream open-source projects using the patchset under `wasm/patches/`.
+SJ Cad distributes a reproducible, patched build of `occt-wasm` (`5.18.6-sjcad.2`) compiled from upstream open-source projects using the patchset under `wasm/patches/`.
 
 ## 1. Open CASCADE Technology (OCCT) `V8.0.2` (patched)
 - **Upstream Repository:** `https://github.com/andymai/OCCT` (fork of `Open-Cascade-SAS/OCCT` `V8.0.2`, pinned commit `a9620f61e167ebaef90a15d61d25ebe00a6a8720`)
@@ -20,6 +20,7 @@ SJ Cad distributes a reproducible, patched build of `occt-wasm` (`5.18.6-sjcad.1
   - Drops unused GLTF (`TKDEGLTF`/`TKRWMesh`), OCCT STL (`TKDESTL`), and JS PNG rasterizer (`png.js`) bindings.
   - Fixes `#curvatureDataFromEmbind` unpacking order (`mean`, `gaussian`, `max`, `min`).
   - Adds `xcafAddComponentMatrix`, `xcafAddComponentRef`, `xcafAddDatum`, `xcafAddGeomTolerance`, `xcafGetGeomTolerances`, and `shutdownThreadPool` with clean pthread pool teardown in `Symbol.dispose`.
+  - Adds `offsetFacesWithHistory`, `defeatureWithHistory` (with explicit non-deletion guard), `moveFacesWithHistory` (planar normal-projected translate / rigid cluster relocate & right-hand-rule pivot rotate), `gtransformWithHistory`, and a `1e12 mm` bounding-box guard in `tessellate`/`tessellateRelative` (`buildMeshData`) linked strictly against existing OCCT toolkits (`0` new toolkits; `libTKFeat.a` remains excluded).
   - Adds conservative O(E+V) pre-check in `unifyCopy` (avoiding redundant `SharedCopy`/`ShapeUpgrade_UnifySameDomain` when no adjacent coplanar/non-planar faces or collinear/non-linear 2-valent edges exist) and a `mallinfo` stub for Emscripten `-sMALLOC=mimalloc`.
 
 ## 3. Emscripten SDK (`5.0.3`) & Binaryen (`wasm-opt`)
