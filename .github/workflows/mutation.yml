@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (61-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (66-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 61 parallel shards)'
+        description: 'Optional single shard to run (empty = all 66 parallel shards)'
         required: false
         default: ''
         type: string
@@ -44,11 +44,17 @@ jobs:
             multi_shard: true
             mutate: 'src/sketch/solver/dogleg-solver.ts:@analyzeConvergedFullRank-999999'
             vitest_config: 'vitest.stryker-pure.config.ts'
-          - shard: kernel-solver-la-sparse
+          - shard: kernel-solver-la
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/sketch/solver/linear-algebra.ts,src/sketch/solver/sketch-solver.ts,src/sketch/solver/sparse-linear-algebra.ts'
+            mutate: 'src/sketch/solver/linear-algebra.ts,src/sketch/solver/sketch-solver.ts'
+            vitest_config: 'vitest.stryker-pure.config.ts'
+          - shard: kernel-solver-sparse
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/sketch/solver/sparse-linear-algebra.ts'
             vitest_config: 'vitest.stryker-pure.config.ts'
           - shard: kernel-constraints
             pkg: kernel
@@ -106,7 +112,17 @@ jobs:
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:@evaluate-999999'
+            mutate: 'src/document/document-session.ts:@evaluate-@execute'
+          - shard: kernel-document-h
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/document-session.ts:@execute-@undo'
+          - shard: kernel-document-i
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/document-session.ts:@undo-999999'
           - shard: kernel-feature-schema-a
             pkg: kernel
             workspace: '@sjcad/kernel'
@@ -127,11 +143,16 @@ jobs:
             workspace: '@sjcad/kernel'
             multi_shard: true
             mutate: 'src/document/document-persistence.ts:@validateAndNormalizeFeatureNode-999999'
-          - shard: kernel-params-reorder
+          - shard: kernel-params
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/feature-registry.ts,src/document/parameter-bindings.ts,src/document/timeline-reorder.ts'
+            mutate: 'src/document/feature-registry.ts,src/document/parameter-bindings.ts'
+          - shard: kernel-reorder
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/timeline-reorder.ts'
           - shard: interchange-2d-dxf
             pkg: interchange
             workspace: '@sjcad/interchange'
@@ -142,11 +163,16 @@ jobs:
             workspace: '@sjcad/interchange'
             multi_shard: true
             mutate: 'src/2d/svg-exporter.ts'
-          - shard: interchange-2d-ir-die
+          - shard: interchange-2d-clicker-die
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
-            mutate: 'src/2d/clicker-die.ts,src/2d/export-2d-ir.ts'
+            mutate: 'src/2d/clicker-die.ts'
+          - shard: interchange-2d-export-ir
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/2d/export-2d-ir.ts'
           - shard: interchange-2d-poly
             pkg: interchange
             workspace: '@sjcad/interchange'
@@ -450,7 +476,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 61 Shards & Enforce Package Thresholds
+    name: Merge 66 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

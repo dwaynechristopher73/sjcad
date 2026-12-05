@@ -2,6 +2,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,7 +10,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Canonical 6 mutation-tested headless packages and 61 CI shards (ADR 028 §3.2 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
+ * Canonical 6 mutation-tested headless packages and 66 CI shards (ADR 028 §3.2 + Wave 16 Stage Close — Phase 1 kernel + Phase 2A 5 pure-TS packages).
  */
 export const MUTATION_PACKAGES = Object.freeze([
   Object.freeze({
@@ -20,7 +21,8 @@ export const MUTATION_PACKAGES = Object.freeze([
     shards: Object.freeze([
       'kernel-solver-dogleg-a',
       'kernel-solver-dogleg-b',
-      'kernel-solver-la-sparse',
+      'kernel-solver-la',
+      'kernel-solver-sparse',
       'kernel-constraints',
       'kernel-profile-extract',
       'kernel-topo-naming',
@@ -32,11 +34,14 @@ export const MUTATION_PACKAGES = Object.freeze([
       'kernel-document-e',
       'kernel-document-f',
       'kernel-document-g',
+      'kernel-document-h',
+      'kernel-document-i',
       'kernel-feature-schema-a',
       'kernel-feature-schema-b',
       'kernel-persistence-a',
       'kernel-persistence-b',
-      'kernel-params-reorder',
+      'kernel-params',
+      'kernel-reorder',
     ]),
   }),
   Object.freeze({
@@ -47,7 +52,8 @@ export const MUTATION_PACKAGES = Object.freeze([
     shards: Object.freeze([
       'interchange-2d-dxf',
       'interchange-2d-svg',
-      'interchange-2d-ir-die',
+      'interchange-2d-clicker-die',
+      'interchange-2d-export-ir',
       'interchange-2d-poly',
       'interchange-2d-knife',
       'interchange-2d-hpgl-kerf',
@@ -234,6 +240,35 @@ export function expandPackageMutateGlobs(pkgAbsDir, mutatedGlobs) {
 
   walk(pkgAbsDir, '');
   return results.sort();
+}
+
+/**
+ * Return true strictly when a TypeScript file contains zero executable runtime statements
+ * (pure `type` / `interface` / `import type` declarations) so StrykerJS legitimately emits
+ * zero mutants and omits the file from `report.files`. Fail-closed (`false`) on any syntax
+ * unsupported by Node's built-in type stripper or I/O error.
+ *
+ * @param {string} absPath
+ * @returns {boolean}
+ */
+export function isTypeOnlyTsFile(absPath) {
+  if ((!absPath.endsWith('.ts') && !absPath.endsWith('.tsx')) || !existsSync(absPath)) {
+    return false;
+  }
+  if (typeof stripTypeScriptTypes !== 'function') {
+    return false;
+  }
+  try {
+    const source = readFileSync(absPath, 'utf8');
+    const stripped = stripTypeScriptTypes(source, { mode: 'strip' })
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '')
+      .replace(/;\s*/g, '')
+      .trim();
+    return stripped.length === 0;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -459,9 +494,13 @@ function aggregatePackageShards(shardReports, meta) {
   }
 
   // Layer B: Verify exact stryker.config.json::mutate file coverage in complete-package contexts.
+  // Pure TypeScript type-only files (zero runtime JS statements -> zero StrykerJS mutants emitted)
+  // are legitimately omitted from Stryker report.files and are verified via Node's built-in type stripper.
   if (meta.verifyMutatedFiles) {
     const expectedFiles = expandPackageMutateGlobs(pkgAbsDir, meta.mutatedGlobs);
-    const missingFiles = expectedFiles.filter((f) => !observedFiles.has(f));
+    const missingFiles = expectedFiles.filter(
+      (f) => !observedFiles.has(f) && !isTypeOnlyTsFile(path.resolve(pkgAbsDir, f)),
+    );
     if (missingFiles.length > 0) {
       const preview = missingFiles.slice(0, 8).join(', ');
       const suffix = missingFiles.length > 8 ? ` (+${missingFiles.length - 8} more)` : '';
