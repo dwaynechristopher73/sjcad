@@ -9,13 +9,24 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Exact 5 disjoint workspace ESLint groups (ADR 026 §3.1 — preserving all 12 `typeAwareBlock`
- * configs and `--max-warnings=0` enforcement across the entire repository).
+ * Exact 6 disjoint workspace ESLint groups (ADR 028 §3.4 — splitting `kernel-and-scripts` into
+ * `kernel-src-and-scripts` + `kernel-tests` while preserving all 12 `typeAwareBlock` configs
+ * and `--max-warnings=0` enforcement across the entire repository).
  */
 export const LINT_GROUPS = Object.freeze([
   Object.freeze({
-    id: 'kernel-and-scripts',
-    args: Object.freeze(['packages/kernel', 'scripts', 'eslint.config.mjs', '--max-warnings=0']),
+    id: 'kernel-src-and-scripts',
+    args: Object.freeze([
+      'packages/kernel/src',
+      'packages/kernel/scripts',
+      'scripts',
+      'eslint.config.mjs',
+      '--max-warnings=0',
+    ]),
+  }),
+  Object.freeze({
+    id: 'kernel-tests',
+    args: Object.freeze(['packages/kernel/tests', '--max-warnings=0']),
   }),
   Object.freeze({
     id: 'domain-interchange-leather',
@@ -101,7 +112,7 @@ function runGroup(group, eslintBin, extraArgs) {
 }
 
 /**
- * Run all 5 disjoint ESLint groups in parallel.
+ * Run all 6 disjoint ESLint groups in parallel.
  *
  * @param {readonly string[]} [extraArgs]
  */

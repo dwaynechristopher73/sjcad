@@ -53,6 +53,9 @@ import {
   TimelineReorderError,
 } from '../src/document/timeline-reorder.js';
 import { computeSvd } from '../src/sketch/solver/linear-algebra.js';
+import { extractSketchProfiles } from '../src/sketch/profile-extractor.js';
+import { createRectangleSketchPrimitives, type SketchEntity } from '../src/sketch/sketch-schema.js';
+import { PRECISION_PROFILES } from '../src/precision/precision-profile.js';
 
 const FACE_SEL: TopoFaceSelector = {
   topoTag: 'face-1',
@@ -1898,5 +1901,91 @@ describe('Wave 11 Q-01 Mutation Hardening — feature-schema.ts core normalizers
     expect(zeroThinSvd.uCols).toBe(2);
     expect(Array.from(zeroThinSvd.u)).toEqual([1, 0, 0, 1, 0, 0]);
     expect(Array.from(zeroThinSvd.v)).toEqual([1, 0, 0, 1]);
+  });
+});
+
+describe('Wave 16 Q-01 Pure-TS Score Protection — profile-extractor.ts', () => {
+  const machTol = PRECISION_PROFILES.machining.loopWeldToleranceMm;
+  const horologyTol = PRECISION_PROFILES.horology.loopWeldToleranceMm;
+  const leatherTol = PRECISION_PROFILES.leather.loopWeldToleranceMm;
+
+  it('extracts concentric/separated/nested circles, exact arc midpoints, long-line split dedupe, and sub-1 mm^2 watch-scale loops', () => {
+    // 1. Concentric circles (d = 0) + separated circle (d > r1 + r2) + nested non-concentric circle (d < |r1 - r2|)
+    // Guards intersectCircularCircular (d > tol && d <= r1+r2+tol && d >= |r1-r2|-tol) and isLoopStrictlyContainedIn
+    const circleEntities: SketchEntity[] = [
+      { id: 'c-o', kind: 'point', x: 0, y: 0, construction: false },
+      { id: 'c-out', kind: 'circle', centerPointId: 'c-o', radius: 10, construction: false },
+      { id: 'c-in', kind: 'circle', centerPointId: 'c-o', radius: 5, construction: false },
+      { id: 'c-sep-p', kind: 'point', x: 30, y: 0, construction: false },
+      { id: 'c-sep', kind: 'circle', centerPointId: 'c-sep-p', radius: 4, construction: false },
+      { id: 'c-nest-p', kind: 'point', x: 30.5, y: 0, construction: false },
+      { id: 'c-nest', kind: 'circle', centerPointId: 'c-nest-p', radius: 1.5, construction: false },
+    ];
+    const circleRegions = extractSketchProfiles(circleEntities, machTol);
+    expect(circleRegions).toHaveLength(2);
+    const circleAreas = circleRegions.map((r) => r.area).sort((a, b) => a - b);
+    expect(circleAreas[0]!).toBeCloseTo(Math.PI * (16 - 2.25), 6);
+    expect(circleAreas[1]!).toBeCloseTo(Math.PI * (100 - 25), 6);
+    expect(circleRegions.every((r) => r.holeLoops.length === 1)).toBe(true);
+
+    // 2. Two identical-area squares + concentric identical-radius guard for isLoopStrictlyContainedIn area tolerance
+    const sqA = createRectangleSketchPrimitives([0, 0], 10, 10, { idPrefix: 'sqa' });
+    const sqB = createRectangleSketchPrimitives([20, 0], 10, 10, { idPrefix: 'sqb' });
+    const sqRegions = extractSketchProfiles([...sqA.entities, ...sqB.entities], machTol);
+    expect(sqRegions).toHaveLength(2);
+    expect(sqRegions.every((r) => r.holeLoops.length === 0 && Math.abs(r.area - 100) < 1e-6)).toBe(true);
+
+    // 3. Semicircle D-shape arc verifying exact arc segment midpoint (midAngle = startAngle + 0.5 * sweepAngle)
+    const arcEntities: SketchEntity[] = [
+      { id: 'ac', kind: 'point', x: 0, y: 0, construction: false },
+      { id: 'as', kind: 'point', x: 10, y: 0, construction: false },
+      { id: 'ae', kind: 'point', x: -10, y: 0, construction: false },
+      {
+        id: 'arc1',
+        kind: 'arc',
+        centerPointId: 'ac',
+        startPointId: 'as',
+        endPointId: 'ae',
+        radius: 10,
+        ccw: true,
+        construction: false,
+      },
+      { id: 'chord', kind: 'line', startPointId: 'ae', endPointId: 'as', construction: false },
+    ];
+    const arcRegions = extractSketchProfiles(arcEntities, machTol);
+    expect(arcRegions).toHaveLength(1);
+    expect(arcRegions[0]!.area).toBeCloseTo(0.5 * Math.PI * 100, 5);
+    const arcSeg = arcRegions[0]!.outerLoop.segments.find((s) => s.kind === 'arc');
+    expect(arcSeg).toBeDefined();
+    if (arcSeg?.kind === 'arc') {
+      expect(arcSeg.mid[0]).toBeCloseTo(0, 6);
+      expect(arcSeg.mid[1]).toBeCloseTo(10, 6);
+    }
+
+    // 4. Long line (L = 1000 mm) split by two closely spaced vertical ribs under leather tolerance (0.05 mm):
+    // guards dedupeSortedNumbers(prim.splits, toleranceMm / prim.length) vs toleranceMm * prim.length
+    const longRect = createRectangleSketchPrimitives([0, 0], 1000, 10, { idPrefix: 'lr' });
+    const longEntities: SketchEntity[] = [
+      ...longRect.entities,
+      { id: 's1a', kind: 'point', x: 100, y: 0, construction: false },
+      { id: 's1b', kind: 'point', x: 100, y: 10, construction: false },
+      { id: 's1', kind: 'line', startPointId: 's1a', endPointId: 's1b', construction: false },
+      { id: 's2a', kind: 'point', x: 102, y: 0, construction: false },
+      { id: 's2b', kind: 'point', x: 102, y: 10, construction: false },
+      { id: 's2', kind: 'line', startPointId: 's2a', endPointId: 's2b', construction: false },
+    ];
+    const longRegions = extractSketchProfiles(longEntities, leatherTol);
+    expect(longRegions).toHaveLength(3);
+    const longAreas = longRegions.map((r) => r.area).sort((a, b) => a - b);
+    expect(longAreas[0]!).toBeCloseTo(20, 4);
+    expect(longAreas[1]!).toBeCloseTo(1000, 4);
+    expect(longAreas[2]!).toBeCloseTo(8980, 4);
+
+    // 5. Watch-scale sub-1 mm^2 square (0.5 x 0.5 = 0.25 mm^2) under horology tolerance (1e-4 mm):
+    // guards minAreaSq = toleranceMm * toleranceMm vs toleranceMm / toleranceMm (= 1.0)
+    const microSq = createRectangleSketchPrimitives([0, 0], 0.5, 0.5, { idPrefix: 'ms' });
+    const microRegions = extractSketchProfiles(microSq.entities, horologyTol);
+    expect(microRegions).toHaveLength(1);
+    expect(microRegions[0]!.area).toBeCloseTo(0.25, 9);
   });
 });
