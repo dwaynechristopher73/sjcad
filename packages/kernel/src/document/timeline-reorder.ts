@@ -152,6 +152,7 @@ export function getDirectFeatureDependencies(feature: FeatureNode): readonly Fea
     case 'scaleBody':
     case 'moveCopyBody':
     case 'mold_compensation':
+    case 'directEdit':
       return [feature.params.targetFeatureId];
     case 'boolean':
       return [feature.params.baseFeatureId, ...feature.params.toolFeatureIds];

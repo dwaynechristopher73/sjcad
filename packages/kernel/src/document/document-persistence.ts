@@ -53,6 +53,10 @@ import {
 } from './feature-schema.js';
 import type { BoxParams, CylinderParams, SphereParams } from '../port/brep-kernel.js';
 import {
+  normalizeDirectFaceEditParams,
+  type DirectFaceEditFeatureParams,
+} from '../features/direct-edit-schema.js';
+import {
   normalizeSketch3DParams,
   type Sketch3DFeatureParams,
 } from '../sketch/sketch3d-schema.js';
@@ -146,6 +150,7 @@ const OPTIONAL_KIND_SEQUENCE_KEYS = [
   'moveCopyBody',
   'mold_compensation',
   'sketch3d',
+  'directEdit',
 ] as const;
 
 const ALL_FEATURE_KINDS: readonly FeatureKind[] = [
@@ -1039,6 +1044,61 @@ function assertFeatureParamsRuntimeShape(kind: FeatureKind, params: Record<strin
       return;
     }
 
+    case 'directEdit': {
+      if (typeof params['targetFeatureId'] !== 'string') {
+        throw new RangeError(`DirectEdit "${id}" requires string targetFeatureId`);
+      }
+      if (!Array.isArray(params['faces']) || params['faces'].length === 0) {
+        throw new RangeError(`DirectEdit "${id}" requires non-empty faces array`);
+      }
+      for (const face of params['faces']) {
+        if (!isPlainRecord(face) || typeof face['faceIndex'] !== 'number') {
+          throw new RangeError(`DirectEdit "${id}" face selector must be an object with numeric faceIndex`);
+        }
+        assertVec3Array(face['normalHint'], `DirectEdit "${id}" face.normalHint`);
+        assertVec3Array(face['centroidHint'], `DirectEdit "${id}" face.centroidHint`);
+        if (face['areaHint'] !== undefined && typeof face['areaHint'] !== 'number') {
+          throw new RangeError(`DirectEdit "${id}" face.areaHint must be numeric`);
+        }
+        if (face['topoTag'] !== undefined && typeof face['topoTag'] !== 'string') {
+          throw new RangeError(`DirectEdit "${id}" face.topoTag must be a string`);
+        }
+      }
+      const op = params['operation'];
+      if (op === 'offsetFace') {
+        if (typeof params['distanceMm'] !== 'number') {
+          throw new RangeError(`DirectEdit "${id}" offsetFace requires numeric distanceMm`);
+        }
+        if (
+          params['joinType'] !== undefined &&
+          (typeof params['joinType'] !== 'string' || !SHELL_JOIN_TYPES.has(params['joinType']))
+        ) {
+          throw new RangeError(`DirectEdit "${id}" has invalid joinType "${String(params['joinType'])}"`);
+        }
+      } else if (op === 'moveFaceTranslate') {
+        assertVec3Array(params['deltaMm'], `DirectEdit "${id}" deltaMm`);
+        if (
+          params['joinType'] !== undefined &&
+          (typeof params['joinType'] !== 'string' || !SHELL_JOIN_TYPES.has(params['joinType']))
+        ) {
+          throw new RangeError(`DirectEdit "${id}" has invalid joinType "${String(params['joinType'])}"`);
+        }
+      } else if (op === 'moveFaceRotate') {
+        assertVec3Array(params['axisOriginMm'], `DirectEdit "${id}" axisOriginMm`);
+        assertVec3Array(params['axisDirection'], `DirectEdit "${id}" axisDirection`);
+        if (typeof params['angleRad'] !== 'number') {
+          throw new RangeError(`DirectEdit "${id}" moveFaceRotate requires numeric angleRad`);
+        }
+      } else if (op === 'deleteFace') {
+        if (params['heal'] !== undefined && typeof params['heal'] !== 'boolean') {
+          throw new RangeError(`DirectEdit "${id}" deleteFace heal must be boolean`);
+        }
+      } else {
+        throw new RangeError(`DirectEdit "${id}" has unsupported operation "${String(op)}"`);
+      }
+      return;
+    }
+
     case 'moveCopyBody': {
       if (typeof params['targetFeatureId'] !== 'string') {
         throw new RangeError(`MoveCopyBody "${id}" requires string targetFeatureId`);
@@ -1388,6 +1448,17 @@ function validateAndNormalizeFeatureNode(
           name: rawName,
           kind: 'sketch3d',
           params: normalizeSketch3DParams(rawParams as unknown as Sketch3DFeatureParams),
+          visible: rawVisible,
+          suppressed,
+        };
+      case 'directEdit':
+        return {
+          id: rawId,
+          name: rawName,
+          kind: 'directEdit',
+          params: normalizeDirectFaceEditParams(
+            rawParams as unknown as DirectFaceEditFeatureParams,
+          ),
           visible: rawVisible,
           suppressed,
         };

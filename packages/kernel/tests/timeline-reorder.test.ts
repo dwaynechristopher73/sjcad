@@ -129,6 +129,8 @@ function featureNodeToInput(node: FeatureNode): FeatureInput {
       return { ...base, kind: 'mold_compensation', params: node.params };
     case 'sketch3d':
       return { ...base, kind: 'sketch3d', params: node.params };
+    case 'directEdit':
+      return { ...base, kind: 'directEdit', params: node.params };
   }
 }
 

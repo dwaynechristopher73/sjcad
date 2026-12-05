@@ -8,6 +8,7 @@ import type {
   NeutralPlaneSpec,
   PlanarFaceInfo,
   ShapeId,
+  ShapeWithEvolution,
   StandaloneBooleanOp,
   StepExportOptions,
   SweepSpineSpec,
@@ -56,6 +57,10 @@ import {
   type SketchPointEntity,
   type Vec2,
 } from '../sketch/sketch-schema.js';
+import {
+  normalizeDirectFaceEditParams,
+  type DirectFaceEditFeatureParams,
+} from '../features/direct-edit-schema.js';
 import {
   normalizeSketch3DParams,
   type EvaluatedSketch3DSegmentSet,
@@ -788,6 +793,15 @@ function buildFeatureNode(
         visible,
         suppressed,
       };
+    case 'directEdit':
+      return {
+        id,
+        name,
+        kind: 'directEdit',
+        params: normalizeDirectFaceEditParams(input.params),
+        visible,
+        suppressed,
+      };
   }
 }
 
@@ -1027,6 +1041,15 @@ function applyFeaturePatch(existing: FeatureNode, patch: FeatureUpdatePatch): Fe
         visible: existing.visible,
         suppressed,
       };
+    case 'directEdit':
+      return {
+        id: existing.id,
+        name,
+        kind: 'directEdit',
+        params: normalizeDirectFaceEditParams(patch.params),
+        visible: existing.visible,
+        suppressed,
+      };
   }
 }
 
@@ -1121,6 +1144,7 @@ export class DocumentSession {
       moveCopyBody?: number;
       mold_compensation?: number;
       sketch3d?: number;
+      directEdit?: number;
     } = {
       box: 1,
       cylinder: 1,
@@ -3154,6 +3178,83 @@ export class DocumentSession {
     };
   }
 
+  #buildDirectFaceEditShape(
+    featureId: FeatureId,
+    params: DirectFaceEditFeatureParams,
+    targetBody: CachedBody,
+    profile: PrecisionProfile,
+  ): BuiltSolidResult {
+    const targetTopology = this.#getBodyTopology(targetBody);
+    const targetFaces = this.#kernel.getFaceDescriptors(targetBody.shapeId);
+    const faceIndices = params.faces.map((sel) =>
+      resolveFaceSelector(sel, targetFaces, targetTopology, featureId),
+    );
+
+    let built: ShapeWithEvolution;
+    switch (params.operation) {
+      case 'offsetFace':
+        built = this.#kernel.offsetFacesShape(
+          targetBody.shapeId,
+          faceIndices,
+          faceIndices.map(() => params.distanceMm),
+          {
+            toleranceMm: profile.brepToleranceMm,
+            joinType: params.joinType ?? 'intersection',
+          },
+        );
+        break;
+      case 'moveFaceTranslate':
+        built = this.#kernel.moveFacesShape(
+          targetBody.shapeId,
+          faceIndices,
+          {
+            mode: 'translate',
+            deltaMm: params.deltaMm,
+            joinType: params.joinType ?? 'intersection',
+          },
+          { toleranceMm: profile.brepToleranceMm },
+        );
+        break;
+      case 'moveFaceRotate':
+        built = this.#kernel.moveFacesShape(
+          targetBody.shapeId,
+          faceIndices,
+          {
+            mode: 'rotate',
+            axisOriginMm: params.axisOriginMm,
+            axisDirection: params.axisDirection,
+            angleRad: params.angleRad,
+          },
+          { toleranceMm: profile.brepToleranceMm },
+        );
+        break;
+      case 'deleteFace':
+        built = this.#kernel.deleteFacesHealShape(targetBody.shapeId, faceIndices, {
+          toleranceMm: profile.brepToleranceMm,
+        });
+        break;
+    }
+
+    const resultShapeId = built.shapeId;
+    const evolution = built.evolution;
+    return {
+      shapeId: resultShapeId,
+      resolveTopology: () => {
+        const resultFaces = this.#kernel.getFaceDescriptors(resultShapeId);
+        const resultEdges = this.#kernel.getEdgeDescriptors(resultShapeId);
+        return propagateTopologyTags(
+          featureId,
+          'directEdit',
+          [targetTopology],
+          evolution,
+          resultFaces,
+          resultEdges,
+          [targetFaces],
+        );
+      },
+    };
+  }
+
   #buildSketch3DEntityEdges(
     featureId: FeatureId,
     entity: Sketch3DEntity,
@@ -3546,7 +3647,8 @@ export class DocumentSession {
         case 'mirror':
         case 'linearPattern':
         case 'circularPattern':
-        case 'rib': {
+        case 'rib':
+        case 'directEdit': {
           const upstream = activeMoldCompByFeature.get(feature.params.targetFeatureId);
           if (upstream !== undefined) {
             activeMoldCompByFeature.set(feature.id, upstream);
@@ -4403,6 +4505,23 @@ export class DocumentSession {
       this.#syncBuiltBody(feature.id, signature, () =>
         this.#buildMoveCopyBodyShape(feature.id, feature.params, targetBody),
       );
+      return;
+    }
+
+    if (feature.kind === 'directEdit') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'DirectEdit',
+        feature.id,
+        targetId,
+        computedSignatures,
+      );
+      consumedTargets.add(targetId);
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildDirectFaceEditShape(feature.id, feature.params, targetBody, profile),
+      );
     }
   }
 
@@ -5113,6 +5232,23 @@ export class DocumentSession {
             triangleCount,
           });
           break;
+        case 'directEdit':
+          evaluatedFeatures.push({
+            id: cloned.id,
+            name: cloned.name,
+            kind: 'directEdit',
+            params: cloned.params,
+            visible: cloned.visible,
+            suppressed,
+            suppressedByDependency,
+            rolledBack,
+            volume,
+            boundingBox: bbox,
+            mesh,
+            vertexCount,
+            triangleCount,
+          });
+          break;
       }
       if (!suppressed && !rolledBack && evaluatedFeatures.length > 0) {
         const activeComp = this.#activeMoldCompByFeature.get(cloned.id);
@@ -5381,6 +5517,11 @@ export class DocumentSession {
           ...(kind === 'sketch3d' || prevCounters.sketch3d !== undefined
             ? {
                 sketch3d: (prevCounters.sketch3d ?? 1) + (kind === 'sketch3d' ? 1 : 0),
+              }
+            : {}),
+          ...(kind === 'directEdit' || prevCounters.directEdit !== undefined
+            ? {
+                directEdit: (prevCounters.directEdit ?? 1) + (kind === 'directEdit' ? 1 : 0),
               }
             : {}),
         };

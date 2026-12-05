@@ -55,6 +55,10 @@ import type {
   Vec2,
 } from '../sketch/sketch-schema.js';
 import {
+  normalizeDirectFaceEditParams,
+  type DirectFaceEditFeatureParams,
+} from '../features/direct-edit-schema.js';
+import {
   normalizeSketch3DParams,
   type EvaluatedSketch3DSegmentSet,
   type Sketch3DEntityId,
@@ -112,7 +116,8 @@ export type FeatureKind =
   | 'scaleBody'
   | 'moveCopyBody'
   | 'mold_compensation'
-  | 'sketch3d';
+  | 'sketch3d'
+  | 'directEdit';
 
 /** Boolean combination mode for sketch-driven solid features. */
 export type BooleanOperationKind = 'new' | 'join' | 'cut' | 'intersect';
@@ -732,7 +737,8 @@ export type FeatureNode =
       readonly visible: boolean;
       readonly suppressed?: boolean | undefined;
     }
-  | Sketch3DFeatureNode;
+  | Sketch3DFeatureNode
+  | DirectFaceEditFeatureNode;
 
 /** Parametric 3D Sketch feature node (`kind: 'sketch3d'`). */
 export interface Sketch3DFeatureNode {
@@ -740,6 +746,16 @@ export interface Sketch3DFeatureNode {
   readonly name: string;
   readonly kind: 'sketch3d';
   readonly params: Sketch3DFeatureParams;
+  readonly visible: boolean;
+  readonly suppressed?: boolean | undefined;
+}
+
+/** Parametric Direct Face Edit feature node (`kind: 'directEdit'`, G-11 #4). */
+export interface DirectFaceEditFeatureNode {
+  readonly id: FeatureId;
+  readonly name: string;
+  readonly kind: 'directEdit';
+  readonly params: DirectFaceEditFeatureParams;
   readonly visible: boolean;
   readonly suppressed?: boolean | undefined;
 }
@@ -920,6 +936,13 @@ export type FeatureInput =
       readonly params: Sketch3DFeatureParams;
       readonly visible?: boolean | undefined;
       readonly suppressed?: boolean | undefined;
+    }
+  | {
+      readonly kind: 'directEdit';
+      readonly name?: string | undefined;
+      readonly params: DirectFaceEditFeatureParams;
+      readonly visible?: boolean | undefined;
+      readonly suppressed?: boolean | undefined;
     };
 
 /** Patch payload for updating an existing parametric feature. */
@@ -1048,6 +1071,11 @@ export type FeatureUpdatePatch =
       readonly kind: 'sketch3d';
       readonly name?: string | undefined;
       readonly params: Sketch3DFeatureParams;
+    }
+  | {
+      readonly kind: 'directEdit';
+      readonly name?: string | undefined;
+      readonly params: DirectFaceEditFeatureParams;
     };
 
 /** Per-kind monotonic naming counters stored inside DocumentState for deterministic undo/redo. */
@@ -1077,6 +1105,7 @@ export interface KindSequenceCounters {
   readonly moveCopyBody?: number | undefined;
   readonly mold_compensation?: number | undefined;
   readonly sketch3d?: number | undefined;
+  readonly directEdit?: number | undefined;
 }
 
 /** Immutable serializable document state for the parametric feature tree. */
@@ -1545,10 +1574,28 @@ export type EvaluatedFeature = (
       readonly triangleCount: number;
     }
   | EvaluatedSketch3DFeature
+  | EvaluatedDirectFaceEditFeature
 ) & {
   /** Active unsuppressed Mode B mold compensation lineage (Double-Compensation Guard). */
   readonly activeMoldCompensation?: ActiveMoldCompensationMeta | undefined;
 };
+
+/** Evaluated snapshot for a parametric Direct Face Edit feature (`kind: 'directEdit'`). */
+export interface EvaluatedDirectFaceEditFeature {
+  readonly id: FeatureId;
+  readonly name: string;
+  readonly kind: 'directEdit';
+  readonly params: DirectFaceEditFeatureParams;
+  readonly visible: boolean;
+  readonly suppressed: boolean;
+  readonly suppressedByDependency: boolean;
+  readonly rolledBack: boolean;
+  readonly volume: number;
+  readonly boundingBox: BoundingBox | null;
+  readonly mesh: TessellatedMesh | null;
+  readonly vertexCount: number;
+  readonly triangleCount: number;
+}
 
 /** Evaluated snapshot for a parametric 3D Sketch feature (`kind: 'sketch3d'`). */
 export interface EvaluatedSketch3DFeature {
@@ -3311,6 +3358,15 @@ export function cloneFeatureNode(node: FeatureNode): FeatureNode {
         visible: node.visible,
         suppressed,
       };
+    case 'directEdit':
+      return {
+        id: node.id,
+        name: node.name,
+        kind: 'directEdit',
+        params: normalizeDirectFaceEditParams(node.params),
+        visible: node.visible,
+        suppressed,
+      };
   }
 }
 
@@ -3367,6 +3423,9 @@ export function cloneDocumentState(state: DocumentState): DocumentState {
         : {}),
       ...(state.nextKindSequence.sketch3d !== undefined
         ? { sketch3d: state.nextKindSequence.sketch3d }
+        : {}),
+      ...(state.nextKindSequence.directEdit !== undefined
+        ? { directEdit: state.nextKindSequence.directEdit }
         : {}),
     },
     ...(parameters !== undefined ? { parameters } : {}),
@@ -3427,6 +3486,8 @@ export function defaultFeatureName(kind: FeatureKind, index: number): string {
       return `Mold Compensation ${String(index)}`;
     case 'sketch3d':
       return `3D Sketch ${String(index)}`;
+    case 'directEdit':
+      return `Direct Edit ${String(index)}`;
   }
 }
 
@@ -3483,6 +3544,8 @@ export function getFeatureSignature(node: FeatureNode): string {
       return `mold_compensation:${JSON.stringify(node.params)}${suppressedSuffix}`;
     case 'sketch3d':
       return `sketch3d:${JSON.stringify(node.params)}${suppressedSuffix}`;
+    case 'directEdit':
+      return `directEdit:${JSON.stringify(node.params)}${suppressedSuffix}`;
   }
 }
 

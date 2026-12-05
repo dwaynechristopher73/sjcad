@@ -45,6 +45,7 @@ import {
   type ChamferEdgeSpec,
   type ConeParams,
   type CylinderParams,
+  type DirectFaceOpOptions,
   type EdgeDescriptorOptions,
   type EdgePointTangent,
   type ExactSurfaceGeometry,
@@ -61,10 +62,12 @@ import {
   type HealImportedShapeOptions,
   type HealImportedShapeResult,
   type LoftSectionInput,
+  type MoveFacesSpec,
   type NeutralPlaneSpec,
   type NurbsCurveSpec,
   type NurbsSurfaceSpec,
   type Offset2DJoinType,
+  type OffsetFacesOptions,
   type OpenLoftOptions,
   type OpenSweepOptions,
   type PatternMode,
@@ -113,6 +116,10 @@ import {
   type XcafLocation,
   type XcafStepExportOptions,
 } from '../port/brep-kernel.js';
+import {
+  computeAffineVolumeDeterminant,
+  computeAnisotropicScaleMatrix,
+} from '../features/direct-edit-schema.js';
 import { computeArc3DCircumcircle } from '../sketch/sketch3d-schema.js';
 import type {
   PlanarFaceSelector,
@@ -4852,11 +4859,362 @@ class OcctWasmBRepKernel implements BRepKernel {
     if (Math.abs(sx - sy) <= 1e-12 && Math.abs(sy - sz) <= 1e-12) {
       return this.scaleShape(shapeId, center, sx);
     }
-    // Step 0 live OCCT spike proved occt-wasm@5.18.6-sjcad.1::transformWithHistory uses gp_Trsf::SetValues,
-    // which silently orthonormalizes non-uniform diagonals into uniform cbrt(sx*sy*sz). Never silently average!
-    throw new TopologyOperationError(
-      'ANISOTROPIC_BREP_UNSUPPORTED',
-      `Anisotropic B-Rep scaling [${sx.toFixed(6)}, ${sy.toFixed(6)}, ${sz.toFixed(6)}] is unsupported in occt-wasm@5.18.6-sjcad.1 (uniform isotropic B-Rep only). Use Mode A STL/3MF/SVG/DXF export for exact per-axis anisotropic compensation.`,
+    return this.generalTransformShape(shapeId, computeAnisotropicScaleMatrix(scale, center));
+  }
+
+  generalTransformShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeWithEvolution {
+    this.#assertActive();
+    const handle = this.#resolveHandle(shapeId);
+    const det = computeAffineVolumeDeterminant(matrix3x4);
+    if (!Number.isFinite(det) || Math.abs(det) <= 1e-12) {
+      throw new RangeError(
+        `GeneralTransform matrix3x4 linear submatrix is singular (det=${String(det)})`,
+      );
+    }
+
+    const inputFaceHashes = this.#occt.subShapeHashes(handle, 'face', EVOLUTION_HASH_UPPER_BOUND);
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      let evo: EvolutionData;
+      try {
+        evo = this.#occt.gtransformWithHistory(
+          handle,
+          [...matrix3x4],
+          inputFaceHashes,
+          EVOLUTION_HASH_UPPER_BOUND,
+        );
+      } catch (error: unknown) {
+        rethrowOcctAsTopoError(error);
+      }
+      let resultHandle = evo.result;
+      temps.push(resultHandle);
+      if (det < 0 || !this.#occt.isValid(resultHandle) || this.#occt.getVolume(resultHandle) <= 0) {
+        const fixed = this.#occt.fixFaceOrientations(resultHandle);
+        temps.push(fixed);
+        resultHandle = fixed;
+      }
+      if (!this.#occt.isValid(resultHandle) || this.#occt.getVolume(resultHandle) <= 0) {
+        throw new TopologyOperationError(
+          'INVALID_SOLID_OPERATION',
+          'GeneralTransform operation produced an invalid or degenerate solid',
+        );
+      }
+      const unmodified = this.#collectUnmodifiedFaces([handle], resultHandle, evo);
+      finalHandle = resultHandle;
+      return {
+        shapeId: this.#registerHandle(finalHandle),
+        evolution: convertEvolutionData(evo, unmodified),
+      };
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  #runPerSolidFaceOp(
+    opName: string,
+    shapeId: ShapeId,
+    faceIndices: readonly number[],
+    runOnSolid: (
+      solid: ShapeHandle,
+      selectedFaces: ShapeHandle[],
+      selectedPositions: readonly number[],
+      inputFaceHashes: number[],
+    ) => EvolutionData,
+  ): ShapeWithEvolution {
+    this.#assertActive();
+    const handle = this.#resolveHandle(shapeId);
+    if (faceIndices.length === 0) {
+      throw new RangeError(`${opName} requires at least one face index`);
+    }
+    for (let i = 0; i < faceIndices.length; i++) {
+      const idx = faceIndices[i]!;
+      if (!Number.isInteger(idx) || idx < 0) {
+        throw new RangeError(
+          `${opName} faceIndices[${String(i)}] must be a non-negative integer, received ${String(idx)}`,
+        );
+      }
+    }
+
+    const temps: ShapeHandle[] = [];
+    let finalHandle: ShapeHandle | undefined;
+    try {
+      const allRootFaces = this.#occt.getSubShapes(handle, 'face');
+      temps.push(...allRootFaces);
+
+      const requested: { readonly pos: number; readonly rootFace: ShapeHandle }[] = [];
+      for (let i = 0; i < faceIndices.length; i++) {
+        const fi = faceIndices[i]!;
+        if (fi >= allRootFaces.length) {
+          throw new TopologyOperationError(
+            'MISSING_TOPOLOGY_REF',
+            `${opName} faceIndex ${String(fi)} is out of bounds (${String(allRootFaces.length)} faces)`,
+          );
+        }
+        requested.push({ pos: i, rootFace: allRootFaces[fi]! });
+      }
+
+      const solids = this.#extractSolids(handle, temps);
+
+      const execSolid = (
+        solid: ShapeHandle,
+        targetHandles: ShapeHandle[],
+        targetPositions: readonly number[],
+      ): { readonly result: ShapeHandle; readonly evo: BRepEvolution } => {
+        const inputFaceHashes = this.#occt.subShapeHashes(solid, 'face', EVOLUTION_HASH_UPPER_BOUND);
+        let evo: EvolutionData;
+        try {
+          evo = runOnSolid(solid, targetHandles, targetPositions, inputFaceHashes);
+        } catch (error: unknown) {
+          rethrowOcctAsTopoError(error);
+        }
+        const res = evo.result;
+        temps.push(res);
+        if (!this.#occt.isValid(res)) {
+          throw new TopologyOperationError(
+            'INVALID_SOLID_OPERATION',
+            `${opName} operation produced an invalid or self-intersecting solid`,
+          );
+        }
+        const vol = this.#occt.getVolume(res);
+        if (!Number.isFinite(vol) || vol <= 0) {
+          throw new TopologyOperationError(
+            'INVALID_SOLID_OPERATION',
+            `${opName} operation produced an inverted or zero-volume solid`,
+          );
+        }
+        const unmodified = this.#collectUnmodifiedFaces([solid], res, evo);
+        return { result: res, evo: convertEvolutionData(evo, unmodified) };
+      };
+
+      if (solids.length === 1) {
+        const solid = solids[0]!;
+        const solidFaceToRoot = this.#mapSubShapeIndices(solid, handle, 'face');
+        const solidEdgeToRoot = this.#mapSubShapeIndices(solid, handle, 'edge');
+        const solidFaces = this.#occt.getSubShapes(solid, 'face');
+        temps.push(...solidFaces);
+
+        const targetHandles: ShapeHandle[] = [];
+        const targetPositions: number[] = [];
+        for (const item of requested) {
+          const match =
+            solid === handle
+              ? item.rootFace
+              : solidFaces.find((sf) => this.#occt.isSame(sf, item.rootFace));
+          if (match !== undefined) {
+            targetHandles.push(match);
+            targetPositions.push(item.pos);
+          }
+        }
+        if (targetHandles.length === 0) {
+          throw new TopologyOperationError(
+            'MISSING_TOPOLOGY_REF',
+            `None of the ${opName} faces belonged to the unwrapped solid`,
+          );
+        }
+
+        const out = execSolid(solid, targetHandles, targetPositions);
+        finalHandle = out.result;
+        const evolution: BRepEvolution =
+          solid === handle
+            ? out.evo
+            : this.#remapEvolutionToRoot(out.evo, solidFaceToRoot, solidEdgeToRoot);
+        return {
+          shapeId: this.#registerHandle(finalHandle),
+          evolution,
+        };
+      }
+
+      const outputSolids: ShapeHandle[] = [];
+      const perSolidEvos: {
+        readonly solid: ShapeHandle;
+        readonly outputSolid: ShapeHandle;
+        readonly evo: BRepEvolution | null;
+        readonly faceToRoot: readonly number[];
+        readonly edgeToRoot: readonly number[];
+      }[] = [];
+
+      for (const solid of solids) {
+        const solidFaces = this.#occt.getSubShapes(solid, 'face');
+        temps.push(...solidFaces);
+        const faceToRoot = this.#mapSubShapeIndices(solid, handle, 'face');
+        const edgeToRoot = this.#mapSubShapeIndices(solid, handle, 'edge');
+
+        const targetHandles: ShapeHandle[] = [];
+        const targetPositions: number[] = [];
+        for (const item of requested) {
+          const match = solidFaces.find((sf) => this.#occt.isSame(sf, item.rootFace));
+          if (match !== undefined) {
+            targetHandles.push(match);
+            targetPositions.push(item.pos);
+          }
+        }
+        if (targetHandles.length === 0) {
+          outputSolids.push(solid);
+          perSolidEvos.push({ solid, outputSolid: solid, evo: null, faceToRoot, edgeToRoot });
+        } else {
+          const out = execSolid(solid, targetHandles, targetPositions);
+          outputSolids.push(out.result);
+          perSolidEvos.push({
+            solid,
+            outputSolid: out.result,
+            evo: out.evo,
+            faceToRoot,
+            edgeToRoot,
+          });
+        }
+      }
+
+      const compound = this.#occt.makeCompound(outputSolids);
+      temps.push(compound);
+      const combinedEvo = this.#combineMultiSolidEvolutions(handle, compound, perSolidEvos);
+      finalHandle = compound;
+      return {
+        shapeId: this.#registerHandle(finalHandle),
+        evolution: combinedEvo,
+      };
+    } finally {
+      this.#releaseHandles(temps, finalHandle);
+    }
+  }
+
+  offsetFacesShape(
+    shapeId: ShapeId,
+    faceIndices: readonly number[],
+    distancesMm: readonly number[],
+    options: OffsetFacesOptions,
+  ): ShapeWithEvolution {
+    if (!Number.isFinite(options.toleranceMm) || options.toleranceMm <= 0) {
+      throw new RangeError(
+        `OffsetFaces toleranceMm must be a positive finite number, received ${String(options.toleranceMm)}`,
+      );
+    }
+    if (distancesMm.length !== faceIndices.length) {
+      throw new RangeError(
+        `OffsetFaces distancesMm length (${String(distancesMm.length)}) must match faceIndices length (${String(faceIndices.length)})`,
+      );
+    }
+    for (let i = 0; i < distancesMm.length; i++) {
+      const d = distancesMm[i]!;
+      if (!Number.isFinite(d) || Math.abs(d) <= 1e-6) {
+        throw new RangeError(
+          `OffsetFaces distancesMm[${String(i)}] must be finite with |d| > 1e-6, received ${String(d)}`,
+        );
+      }
+    }
+    const join = toOcctJoinType(options.joinType ?? 'intersection');
+    return this.#runPerSolidFaceOp(
+      'OffsetFaces',
+      shapeId,
+      faceIndices,
+      (solid, selectedFaces, selectedPositions, inputFaceHashes) =>
+        this.#occt.offsetFacesWithHistory(
+          solid,
+          selectedFaces,
+          selectedPositions.map((pos) => distancesMm[pos]!),
+          options.toleranceMm,
+          inputFaceHashes,
+          EVOLUTION_HASH_UPPER_BOUND,
+          join,
+        ),
+    );
+  }
+
+  moveFacesShape(
+    shapeId: ShapeId,
+    faceIndices: readonly number[],
+    spec: MoveFacesSpec,
+    options: DirectFaceOpOptions,
+  ): ShapeWithEvolution {
+    if (!Number.isFinite(options.toleranceMm) || options.toleranceMm <= 0) {
+      throw new RangeError(
+        `MoveFaces toleranceMm must be a positive finite number, received ${String(options.toleranceMm)}`,
+      );
+    }
+    if (spec.mode === 'translate') {
+      validateVec3('deltaMm', spec.deltaMm);
+      if (vecNorm(spec.deltaMm) <= 1e-6) {
+        throw new RangeError('MoveFaces translate deltaMm must have norm > 1e-6');
+      }
+      const params = [spec.deltaMm[0], spec.deltaMm[1], spec.deltaMm[2]];
+      const join = toOcctJoinType(spec.joinType ?? 'intersection');
+      return this.#runPerSolidFaceOp(
+        'MoveFaces',
+        shapeId,
+        faceIndices,
+        (solid, selectedFaces, _positions, inputFaceHashes) =>
+          this.#occt.moveFacesWithHistory(
+            solid,
+            selectedFaces,
+            0,
+            params,
+            options.toleranceMm,
+            inputFaceHashes,
+            EVOLUTION_HASH_UPPER_BOUND,
+            join,
+          ),
+      );
+    }
+
+    validateVec3('axisOriginMm', spec.axisOriginMm);
+    const unitAxis = vecNormalize('axisDirection', spec.axisDirection);
+    if (
+      !Number.isFinite(spec.angleRad) ||
+      Math.abs(spec.angleRad) <= 1e-9 ||
+      Math.abs(spec.angleRad) >= MAX_DRAFT_ANGLE_RAD
+    ) {
+      throw new RangeError(
+        `MoveFaces rotate angleRad must be finite with 0 < |angleRad| < 85 deg, received ${String(spec.angleRad)}`,
+      );
+    }
+    const params = [
+      spec.axisOriginMm[0],
+      spec.axisOriginMm[1],
+      spec.axisOriginMm[2],
+      unitAxis[0],
+      unitAxis[1],
+      unitAxis[2],
+      spec.angleRad,
+    ];
+    return this.#runPerSolidFaceOp(
+      'MoveFaces',
+      shapeId,
+      faceIndices,
+      (solid, selectedFaces, _positions, inputFaceHashes) =>
+        this.#occt.moveFacesWithHistory(
+          solid,
+          selectedFaces,
+          1,
+          params,
+          options.toleranceMm,
+          inputFaceHashes,
+          EVOLUTION_HASH_UPPER_BOUND,
+        ),
+    );
+  }
+
+  deleteFacesHealShape(
+    shapeId: ShapeId,
+    faceIndices: readonly number[],
+    options: DirectFaceOpOptions,
+  ): ShapeWithEvolution {
+    if (!Number.isFinite(options.toleranceMm) || options.toleranceMm <= 0) {
+      throw new RangeError(
+        `DeleteFacesHeal toleranceMm must be a positive finite number, received ${String(options.toleranceMm)}`,
+      );
+    }
+    return this.#runPerSolidFaceOp(
+      'DeleteFacesHeal',
+      shapeId,
+      faceIndices,
+      (solid, selectedFaces, _positions, inputFaceHashes) =>
+        this.#occt.defeatureWithHistory(
+          solid,
+          selectedFaces,
+          options.toleranceMm,
+          inputFaceHashes,
+          EVOLUTION_HASH_UPPER_BOUND,
+        ),
     );
   }
 
