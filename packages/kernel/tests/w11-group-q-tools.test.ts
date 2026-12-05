@@ -629,24 +629,35 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'kernel-document-a',
         'kernel-document-b',
         'kernel-document-c',
-        'kernel-document-d',
+        'kernel-document-d1',
+        'kernel-document-d2',
         'kernel-document-e',
         'kernel-document-f',
         'kernel-document-g',
-        'kernel-document-h',
+        'kernel-document-h1',
+        'kernel-document-h2',
+        'kernel-document-h3',
         'kernel-document-i',
-        'kernel-feature-schema-a',
-        'kernel-feature-schema-b',
-        'kernel-persistence-a',
+        'kernel-feature-schema-a1',
+        'kernel-feature-schema-a2',
+        'kernel-feature-schema-b1',
+        'kernel-feature-schema-b2',
+        'kernel-persistence-a1',
+        'kernel-persistence-a2',
         'kernel-persistence-b',
         'kernel-params',
         'kernel-reorder',
-        'interchange-2d-dxf',
+        'interchange-2d-dxf-exp-a',
+        'interchange-2d-dxf-exp-b',
+        'interchange-2d-dxf-imp',
         'interchange-2d-svg',
         'interchange-2d-clicker-die',
-        'interchange-2d-export-ir',
+        'interchange-2d-export-ir-a',
+        'interchange-2d-export-ir-b',
         'interchange-2d-poly',
-        'interchange-2d-knife',
+        'interchange-2d-knife-a',
+        'interchange-2d-knife-b',
+        'interchange-2d-knife-c',
         'interchange-2d-hpgl-kerf',
         'interchange-2d-cam-tiled',
         'interchange-3d',
@@ -654,7 +665,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'interchange-verify-machines',
         'interchange-verify-3d-comp',
         'leather-patterns-stitch',
-        'leather-patterns-seam',
+        'leather-patterns-schema-seam',
+        'leather-patterns-skiving',
         'leather-patterns-templates',
         'leather-nest-geom-nfp',
         'leather-nest-engine-a',
@@ -662,7 +674,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'leather-unroll-analytic-a',
         'leather-unroll-analytic-b',
         'leather-unroll-sparse-ldl',
-        'leather-unroll-squish-back',
+        'leather-unroll-squish-back-a',
+        'leather-unroll-squish-back-b',
         'leather-unroll-squish-b1',
         'leather-unroll-squish-b2',
         'leather-knowledge-core',
@@ -674,18 +687,22 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'assembly-mate-solver-a',
         'assembly-mate-solver-b',
         'cam-ir-tools',
-        'cam-gcode-core',
-        'cam-backplot',
+        'cam-gcode-core-a',
+        'cam-gcode-core-b',
+        'cam-backplot-a',
+        'cam-backplot-b',
         'cam-kinematics-knife',
-        'cam-tridexel',
+        'cam-tridexel-a',
+        'cam-tridexel-b',
         'cam-zmap',
         'cam-milling-25d-a',
-        'cam-milling-25d-b',
+        'cam-milling-25d-b1',
+        'cam-milling-25d-b2',
         'cam-milling-25d-c',
         'cam-milling-25d-d',
         'cam-verify',
       ];
-      expect(expectedShards).toHaveLength(66);
+      expect(expectedShards).toHaveLength(83);
       for (const shard of expectedShards) {
         expect(mutationYml).toContain(`shard: ${shard}`);
       }
@@ -693,14 +710,14 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         (acc, pkg) => acc + pkg.shards.length,
         0,
       );
-      expect(totalConfiguredShards).toBe(66);
+      expect(totalConfiguredShards).toBe(83);
       expect(mutationYml).toContain('summarize:');
       expect(mutationYml).toContain('scripts/run-mutation-summary.mjs');
 
       // Programmatic partition check: every package's mutation.yml shard union === stryker.config.json::mutate
       // (0 missing, 0 duplicate full-files, and exact contiguous blank-line [1..L1],[L1+1..L2],..,[Lk+1..999999] partitions for split files)
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(66);
+      expect(parsedShards).toHaveLength(83);
       expect(parsedShards.map((s) => s.shard)).toEqual(expectedShards);
       const summaryShards = runMutationMod.MUTATION_PACKAGES.flatMap((p) => p.shards);
       expect(summaryShards).toEqual(expectedShards);
@@ -841,7 +858,9 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
             expect(
               nextLine,
               `Line after split ${dir}/${f}:${cur.end} must begin a top-level/class-member declaration or docblock`,
-            ).toMatch(/^ {0,2}(\/\*\*|export |function |async |private |public |protected |static |readonly |#|class |interface |type |const )/);
+            ).toMatch(
+              /^ {0,2}(\/\*\*|export |function |async |private |public |protected |static |readonly |#|class |interface |type |const )|^ {2}[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>]*>)?\s*\(/,
+            );
           }
         }
 
@@ -854,7 +873,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         totalMutatedFiles += expectedPkgFiles.size;
       }
       expect(totalMutatedFiles).toBe(97);
-      expect(splitFileCount).toBe(8);
+      expect(splitFileCount).toBe(15);
 
       const ciYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
       expect(ciYml).not.toContain('stryker');
@@ -866,8 +885,9 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(mutationYml).toContain('resolve-mutation-ranges.mjs');
     });
 
-    it('resolves symbolic @<symbol> mutation ranges across all 8 split files and rejects unknown or duplicate anchors', () => {
+    it('resolves symbolic @<symbol> mutation ranges across all 15 split files and rejects unknown or duplicate anchors', () => {
       const kernelDir = path.join(REPO_ROOT, 'packages', 'kernel');
+      const interchangeDir = path.join(REPO_ROOT, 'packages', 'interchange');
       const leatherDir = path.join(REPO_ROOT, 'packages', 'leather');
       const assemblyDir = path.join(REPO_ROOT, 'packages', 'assembly');
       const camDir = path.join(REPO_ROOT, 'packages', 'cam');
@@ -889,7 +909,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(nestBMatch).not.toBeNull();
       expect(Number(nestBMatch![1])).toBe(Number(nestAMatch![1]) + 1);
 
-      // All 8 split files resolve contiguously with 999999 EOF sentinels
+      // All 15 split files resolve contiguously with 999999 EOF sentinels
       const doglegSplit = resolveRangesMod.resolveShardMutatePatterns(kernelDir, [
         'src/sketch/solver/dogleg-solver.ts:1-@analyzeConvergedFullRank',
         'src/sketch/solver/dogleg-solver.ts:@analyzeConvergedFullRank-999999',
@@ -901,27 +921,64 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'src/document/document-session.ts:1-@#assertActive',
         'src/document/document-session.ts:@#assertActive-@#buildChamferShape',
         'src/document/document-session.ts:@#buildChamferShape-@#syncCache',
-        'src/document/document-session.ts:@#syncCache-@#syncSingleFeature',
+        'src/document/document-session.ts:@#syncCache-@#syncPrimaryFeature',
+        'src/document/document-session.ts:@#syncPrimaryFeature-@#syncSingleFeature',
         'src/document/document-session.ts:@#syncSingleFeature-@#releaseAllCachedShapes',
         'src/document/document-session.ts:@#releaseAllCachedShapes-@evaluate',
-        'src/document/document-session.ts:@evaluate-999999',
+        'src/document/document-session.ts:@evaluate-@#executeFeatureCommand',
+        'src/document/document-session.ts:@#executeFeatureCommand-@#executeParameterCommand',
+        'src/document/document-session.ts:@#executeParameterCommand-@#executeConfigurationCommand',
+        'src/document/document-session.ts:@#executeConfigurationCommand-@undo',
+        'src/document/document-session.ts:@undo-999999',
       ]);
-      expect(docSplit).toHaveLength(7);
-      expect(docSplit[6]).toMatch(/-999999$/);
+      expect(docSplit).toHaveLength(12);
+      expect(docSplit[11]).toMatch(/-999999$/);
 
       const featureSchemaSplit = resolveRangesMod.resolveShardMutatePatterns(kernelDir, [
-        'src/document/feature-schema.ts:1-@normalizeHoleParams',
-        'src/document/feature-schema.ts:@normalizeHoleParams-999999',
+        'src/document/feature-schema.ts:1-@normalizeBooleanParams',
+        'src/document/feature-schema.ts:@normalizeBooleanParams-@normalizeHoleParams',
+        'src/document/feature-schema.ts:@normalizeHoleParams-@cloneFeatureNode',
+        'src/document/feature-schema.ts:@cloneFeatureNode-999999',
       ]);
-      expect(featureSchemaSplit).toHaveLength(2);
-      expect(featureSchemaSplit[1]).toMatch(/-999999$/);
+      expect(featureSchemaSplit).toHaveLength(4);
+      expect(featureSchemaSplit[3]).toMatch(/-999999$/);
 
       const persistenceSplit = resolveRangesMod.resolveShardMutatePatterns(kernelDir, [
-        'src/document/document-persistence.ts:1-@validateAndNormalizeFeatureNode',
+        'src/document/document-persistence.ts:1-@assertAdvancedFeatureParamsRuntimeShape',
+        'src/document/document-persistence.ts:@assertAdvancedFeatureParamsRuntimeShape-@validateAndNormalizeFeatureNode',
         'src/document/document-persistence.ts:@validateAndNormalizeFeatureNode-999999',
       ]);
-      expect(persistenceSplit).toHaveLength(2);
-      expect(persistenceSplit[1]).toMatch(/-999999$/);
+      expect(persistenceSplit).toHaveLength(3);
+      expect(persistenceSplit[2]).toMatch(/-999999$/);
+
+      const dxfSplit = resolveRangesMod.resolveShardMutatePatterns(interchangeDir, [
+        'src/2d/dxf-exporter.ts:1-@exportToDxf',
+        'src/2d/dxf-exporter.ts:@exportToDxf-999999',
+      ]);
+      expect(dxfSplit).toHaveLength(2);
+      expect(dxfSplit[1]).toMatch(/-999999$/);
+
+      const exportIrSplit = resolveRangesMod.resolveShardMutatePatterns(interchangeDir, [
+        'src/2d/export-2d-ir.ts:1-@sortContoursInnerBeforeOuter',
+        'src/2d/export-2d-ir.ts:@sortContoursInnerBeforeOuter-999999',
+      ]);
+      expect(exportIrSplit).toHaveLength(2);
+      expect(exportIrSplit[1]).toMatch(/-999999$/);
+
+      const knifeSplit = resolveRangesMod.resolveShardMutatePatterns(interchangeDir, [
+        'src/2d/knife-kinematics.ts:1-@compensateDragKnifeContour',
+        'src/2d/knife-kinematics.ts:@compensateDragKnifeContour-@simulateDragKnifeTip',
+        'src/2d/knife-kinematics.ts:@simulateDragKnifeTip-999999',
+      ]);
+      expect(knifeSplit).toHaveLength(3);
+      expect(knifeSplit[2]).toMatch(/-999999$/);
+
+      const squishBackSplit = resolveRangesMod.resolveShardMutatePatterns(leatherDir, [
+        'src/unroll/squish-back.ts:1-@squishBackPoint',
+        'src/unroll/squish-back.ts:@squishBackPoint-999999',
+      ]);
+      expect(squishBackSplit).toHaveLength(2);
+      expect(squishBackSplit[1]).toMatch(/-999999$/);
 
       const squishSplit = resolveRangesMod.resolveShardMutatePatterns(leatherDir, [
         'src/unroll/squish-solver.ts:1-@computeTargetSigma',
@@ -937,14 +994,36 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(mateSolverSplit).toHaveLength(2);
       expect(mateSolverSplit[1]).toMatch(/-999999$/);
 
+      const gcodeSplit = resolveRangesMod.resolveShardMutatePatterns(camDir, [
+        'src/posts/gcode-core.ts:1-@ActiveWp',
+        'src/posts/gcode-core.ts:@ActiveWp-999999',
+      ]);
+      expect(gcodeSplit).toHaveLength(2);
+      expect(gcodeSplit[1]).toMatch(/-999999$/);
+
+      const backplotSplit = resolveRangesMod.resolveShardMutatePatterns(camDir, [
+        'src/posts/backplot-verifier.ts:1-@ParsedMotion',
+        'src/posts/backplot-verifier.ts:@ParsedMotion-999999',
+      ]);
+      expect(backplotSplit).toHaveLength(2);
+      expect(backplotSplit[1]).toMatch(/-999999$/);
+
+      const tridexelSplit = resolveRangesMod.resolveShardMutatePatterns(camDir, [
+        'src/sim/tridexel-collision.ts:1-@buildPreviewMesh',
+        'src/sim/tridexel-collision.ts:@buildPreviewMesh-999999',
+      ]);
+      expect(tridexelSplit).toHaveLength(2);
+      expect(tridexelSplit[1]).toMatch(/-999999$/);
+
       const camSplit = resolveRangesMod.resolveShardMutatePatterns(camDir, [
         'src/toolpaths/milling-25d.ts:1-@pointInPolygonRayCast',
-        'src/toolpaths/milling-25d.ts:@pointInPolygonRayCast-@generate2DAdaptiveToolpath',
+        'src/toolpaths/milling-25d.ts:@pointInPolygonRayCast-@measureInstantEngagementDeg',
+        'src/toolpaths/milling-25d.ts:@measureInstantEngagementDeg-@generate2DAdaptiveToolpath',
         'src/toolpaths/milling-25d.ts:@generate2DAdaptiveToolpath-@DrillCycleOperationOptions',
         'src/toolpaths/milling-25d.ts:@DrillCycleOperationOptions-999999',
       ]);
-      expect(camSplit).toHaveLength(4);
-      expect(camSplit[3]).toMatch(/-999999$/);
+      expect(camSplit).toHaveLength(5);
+      expect(camSplit[4]).toMatch(/-999999$/);
 
       // Synthetic fixtures proving unknown, duplicate, and bad-boundary anchors throw loudly
       const tmpPkg = makeTempDir('sjcad-resolve-ranges-');
@@ -1235,13 +1314,13 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     it('enforces two-layer completeness guard (Layer A exact canonical shards + duplicate rejection; Layer B exact stryker.config.json::mutate files) with zero false positives on single-shard dispatch and desktop runs', () => {
       const mutationYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'mutation.yml'), 'utf8');
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(66);
+      expect(parsedShards).toHaveLength(83);
 
       /**
-       * Build a complete synthetic 66-shard report map covering all 97 configured stryker.config.json
+       * Build a complete synthetic 83-shard report map covering all 97 configured stryker.config.json
        * files with non-overlapping line-numbered mutants so Layer A and Layer B both pass when intact.
        */
-      function buildComplete66ShardInputs(): { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] {
+      function buildComplete83ShardInputs(): { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] {
         const inputs: { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] = [];
         let uniqueLine = 10;
         for (const shard of parsedShards) {
@@ -1297,10 +1376,10 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         }
       }
 
-      const fullInputs = buildComplete66ShardInputs();
-      expect(fullInputs).toHaveLength(66);
+      const fullInputs = buildComplete83ShardInputs();
+      expect(fullInputs).toHaveLength(83);
 
-      // Baseline positive control: complete 66/66 shards + 97/97 files passes unit & CLI with --require-all-packages --require-all-shards
+      // Baseline positive control: complete 83/83 shards + 97/97 files passes unit & CLI with --require-all-packages --require-all-shards
       const completeUnit = runMutationMod.summarizeMutationReports(fullInputs, {
         commit: 'abc1234',
         commitFullSha: 'a'.repeat(40),
@@ -1337,7 +1416,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(withoutTypeOnlyUnit.allThresholdsPassed).toBe(true);
       expect(withoutTypeOnlyUnit.failures).toEqual([]);
 
-      const completeDir = makeTempDir('sjcad-mut-complete-66-');
+      const completeDir = makeTempDir('sjcad-mut-complete-83-');
       writeShardDir(completeDir, fullInputs);
       const completeOut = path.join(completeDir, 'summary.json');
       const completeCli = spawnSync(
@@ -1387,9 +1466,9 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(missingFullCli.status).toBe(1);
       expect(missingFullCli.stderr).toContain('kernel-solver-la');
 
-      // Negative control #2 (A12 §3.3): dropping 1 line-range half (`cam-milling-25d-b` while keeping a/c/d!)
+      // Negative control #2 (A12 §3.3): dropping 1 line-range shard (`cam-milling-25d-b1` while keeping a/b2/c/d!)
       // MUST fail unit & CLI exit 1 even though `src/toolpaths/milling-25d.ts` IS present in report.files!
-      const missingHalfInputs = fullInputs.filter((x) => x.shardId !== 'cam-milling-25d-b');
+      const missingHalfInputs = fullInputs.filter((x) => x.shardId !== 'cam-milling-25d-b1');
       const missingHalfUnit = runMutationMod.summarizeMutationReports(missingHalfInputs, {
         commit: 'abc1234',
         commitFullSha: 'a'.repeat(40),
@@ -1401,7 +1480,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(missingHalfUnit.packages['@sjcad/cam']?.passedThreshold).toBe(false);
       expect(
         missingHalfUnit.failures.some(
-          (f) => f.includes('@sjcad/cam') && f.includes('missing 1 required shard(s): cam-milling-25d-b'),
+          (f) => f.includes('@sjcad/cam') && f.includes('missing 1 required shard(s): cam-milling-25d-b1'),
         ),
       ).toBe(true);
 
@@ -1419,7 +1498,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(missingHalfCli.status).toBe(1);
-      expect(missingHalfCli.stderr).toContain('cam-milling-25d-b');
+      expect(missingHalfCli.stderr).toContain('cam-milling-25d-b1');
 
       // Duplicate shard ID rejection (Layer A)
       const duplicateShardUnit = runMutationMod.summarizeMutationReports(

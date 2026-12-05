@@ -41,6 +41,8 @@ export default defineConfig({
       'tests/m4-1-nurbs-surfacing.test.ts',
       'tests/m5-3-sheet-metal.test.ts',
       'tests/infra-wasm-1-custom-occt.test.ts',
+      'tests/infra-wasm-2-direct-edit.test.ts',
+      'tests/corpus/**',
       'tests/step-healing.test.ts',
       'tests/bench-fusion-remediation.test.ts',
       'tests/box-kernel.test.ts',
