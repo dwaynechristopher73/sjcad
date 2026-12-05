@@ -474,6 +474,31 @@ export interface NeutralPlaneSpec {
   readonly normal: Vec3;
 }
 
+/** Options for per-face B-Rep offsetting (`offsetFacesShape`). */
+export interface OffsetFacesOptions {
+  readonly toleranceMm: number;
+  readonly joinType?: ShellJoinType | undefined;
+}
+
+/** Move Face transformation specification (`moveFacesShape`). */
+export type MoveFacesSpec =
+  | {
+      readonly mode: 'translate';
+      readonly deltaMm: Vec3;
+      readonly joinType?: ShellJoinType | undefined;
+    }
+  | {
+      readonly mode: 'rotate';
+      readonly axisOriginMm: Vec3;
+      readonly axisDirection: Vec3;
+      readonly angleRad: number;
+    };
+
+/** Options for Direct Face Edit move/defeature operations. */
+export interface DirectFaceOpOptions {
+  readonly toleranceMm: number;
+}
+
 /** Trapezoidal helical thread groove specification in canonical millimeters. */
 export interface ThreadGrooveParams {
   readonly pitchMm: number;
@@ -952,6 +977,28 @@ export interface BRepKernel {
     scale: readonly [number, number, number],
   ): ShapeWithEvolution;
   transformShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeWithEvolution;
+  /** Apply a general 3x4 affine transformation (gp_GTrsf, |det(A)| > 1e-12) with full evolution history. */
+  generalTransformShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeWithEvolution;
+  /** Offset selected faces along outward normals via BRepOffset_MakeOffset::SetOffsetOnFace with full history. */
+  offsetFacesShape(
+    shapeId: ShapeId,
+    faceIndices: readonly number[],
+    distancesMm: readonly number[],
+    options: OffsetFacesOptions,
+  ): ShapeWithEvolution;
+  /** Move selected faces via translation or pivot-axis rotation with full evolution history. */
+  moveFacesShape(
+    shapeId: ShapeId,
+    faceIndices: readonly number[],
+    spec: MoveFacesSpec,
+    options: DirectFaceOpOptions,
+  ): ShapeWithEvolution;
+  /** Remove and heal selected feature faces via BRepAlgoAPI_Defeaturing with full history (rejects silent no-ops). */
+  deleteFacesHealShape(
+    shapeId: ShapeId,
+    faceIndices: readonly number[],
+    options: DirectFaceOpOptions,
+  ): ShapeWithEvolution;
   /** Create an O(1) topology-sharing located instance of a shape using a row-major 3x4 affine matrix. */
   locateShape(shapeId: ShapeId, matrix3x4: AffineMatrix3x4): ShapeId;
   getVolume(shapeId: ShapeId): number;

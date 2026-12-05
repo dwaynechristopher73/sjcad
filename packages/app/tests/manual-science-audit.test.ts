@@ -110,7 +110,6 @@ import {
 import {
   ISO_METRIC_THREADS,
   PRECISION_PROFILES,
-  TopologyOperationError,
   VDA_4955_DEFAULT_THRESHOLD_MM,
   computeArc3DCircumcircle,
   computeBendParameters,
@@ -962,7 +961,7 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(st04Pass.findings.some((f) => f.code === 'DFM-ST-04')).toBe(false);
   });
 
-  it('EQ-INT-006 & EQ-CAL-002: verifies reciprocal S=1/(1+delta), expanding S<1, S^2 guard, ANISOTROPIC_BREP_UNSUPPORTED & calibration overrides', async () => {
+  it('EQ-INT-006 & EQ-CAL-002: verifies reciprocal S=1/(1+delta), expanding S<1, S^2 guard, anisotropic gp_GTrsf B-Rep scaling & calibration overrides', async () => {
     // 60 presets across 9 families all satisfy S_i === 1 / (1 + delta_i) within <= 1e-12 rel
     const allPresets = listMaterialCompensationPresets();
     expect(allPresets).toHaveLength(60);
@@ -1013,7 +1012,7 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(blocked.doubleCompensationBlocked).toBe(true);
     expect(blocked.scale).toEqual([1, 1, 1]);
 
-    // Mode B normalizeMoldCompensationParams + live OCCT ANISOTROPIC_BREP_UNSUPPORTED (with strict P-13 = 0 cleanup)
+    // Mode B normalizeMoldCompensationParams + live OCCT anisotropic gp_GTrsf scaling (with strict P-13 = 0 cleanup)
     const normMold = normalizeMoldCompensationParams({
       targetFeatureId: 'feat-box-1',
       materialId: 'C83600',
@@ -1031,20 +1030,22 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     try {
       const box = kernel.createBox({ width: 20, depth: 20, height: 20 });
       handles.push(box);
-      let caught: unknown;
-      try {
-        kernel.scaleShapeAnisotropic(box, [0, 0, 0], [1.004, 1.01, 1.01]);
-      } catch (err) {
-        caught = err;
-      }
-      expect(caught).toBeInstanceOf(TopologyOperationError);
-      expect((caught as TopologyOperationError).code).toBe('ANISOTROPIC_BREP_UNSUPPORTED');
+      const scaled = kernel.scaleShapeAnisotropic(box, [0, 0, 0], [1.004, 1.01, 1.01]);
+      handles.push(scaled.shapeId);
+      expect(kernel.isValidShape(scaled.shapeId)).toBe(true);
+      const expectedVol = 8000 * 1.004 * 1.01 * 1.01;
+      expect(Math.abs(kernel.getVolume(scaled.shapeId) - expectedVol) / expectedVol).toBeLessThanOrEqual(1e-8);
+      const bb = kernel.getBoundingBox(scaled.shapeId);
+      expect(Math.abs(bb.max[0] - bb.min[0] - 20.08)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(bb.max[1] - bb.min[1] - 20.2)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(bb.max[2] - bb.min[2] - 20.2)).toBeLessThanOrEqual(1e-6);
     } finally {
       for (const h of handles) {
         kernel.releaseShape(h);
       }
     }
     expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
 
     // EQ-CAL-002: ShopCalibrationProfileV1.materials.compensationOverrides bounds [0.50, 2.00] & serialization
     const baseCal = createDefaultShopCalibrationProfile();

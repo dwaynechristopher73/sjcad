@@ -17,7 +17,6 @@ import {
 } from '../src/document/parameter-bindings.js';
 import { getDirectFeatureDependencies } from '../src/document/timeline-reorder.js';
 import type { BRepKernel, ShapeId } from '../src/port/brep-kernel.js';
-import { TopologyOperationError } from '../src/topology/topology-naming.js';
 
 function makeMoldParams(
   targetFeatureId: string,
@@ -47,7 +46,7 @@ describe('Wave 13 Track B — Step 0 Anisotropic Spike & Mode B mold_compensatio
     kernel.dispose();
   });
 
-  it('Step 0 empirical OCCT spike: proves transformShape coerces anisotropic [1.004,1.010,1.010] to uniform cbrt(det), so scaleShapeAnisotropic rejects anisotropic with ANISOTROPIC_BREP_UNSUPPORTED', () => {
+  it('Wave 16 gp_GTrsf upgrade: scaleShapeAnisotropic scales [1.004,1.010,1.015] natively without averaging & round-trips STEP AP242', () => {
     const matrix: readonly [
       number, number, number, number,
       number, number, number, number,
@@ -67,8 +66,7 @@ describe('Wave 13 Track B — Step 0 Anisotropic Spike & Mode B mold_compensatio
       const filleted = kernel.filletShape(box, [{ edgeIndex: edges[0]!.edgeIndex, radius: 3 }], 1e-3);
       track(filleted.shapeId);
 
-      // Empirical proof: occt-wasm@5.18.6-sjcad.1::transformWithHistory uses gp_Trsf::SetValues
-      // which orthonormalizes non-uniform diagonal into uniform scale cbrt(1.004*1.01*1.01) = 1.0079960265x!
+      // Historical reference: transformShape (gp_Trsf::SetValues) orthonormalizes non-uniform diagonal to cbrt(det).
       const cbrtScale = Math.cbrt(1.004 * 1.01 * 1.01);
       for (const shape of [box, cyl, filleted.shapeId]) {
         const transformed = kernel.transformShape(shape, matrix);
@@ -77,11 +75,9 @@ describe('Wave 13 Track B — Step 0 Anisotropic Spike & Mode B mold_compensatio
         const dx = bbox.max[0] - bbox.min[0];
         const dy = bbox.max[1] - bbox.min[1];
         const dz = bbox.max[2] - bbox.min[2];
-        // All 3 axes were silently coerced to 50 * cbrtScale (50.399801 mm instead of 50.200 x 50.500 x 50.500 mm)
         expect(Math.abs(dx - 50 * cbrtScale)).toBeLessThan(1e-5);
         expect(Math.abs(dy - 50 * cbrtScale)).toBeLessThan(1e-5);
         expect(Math.abs(dz - 50 * cbrtScale)).toBeLessThan(1e-5);
-        expect(Math.abs(dx - 50.2)).toBeGreaterThan(0.19);
       }
 
       // Isotropic fast-path on scaleShapeAnisotropic delegates cleanly to scaleShape (<= 1e-6 mm)
@@ -93,18 +89,39 @@ describe('Wave 13 Track B — Step 0 Anisotropic Spike & Mode B mold_compensatio
       expect(Math.abs(isoBox.max[1] - isoBox.min[1] - 50.78)).toBeLessThanOrEqual(1e-6);
       expect(Math.abs(isoBox.max[2] - isoBox.min[2] - 50.78)).toBeLessThanOrEqual(1e-6);
 
-      // Anisotropic B-Rep MUST throw structured ANISOTROPIC_BREP_UNSUPPORTED (NEVER silently average!)
-      let caught: unknown;
-      try {
-        kernel.scaleShapeAnisotropic(box, [0, 0, 0], [1.004, 1.01, 1.01]);
-      } catch (err) {
-        caught = err;
-      }
-      expect(caught).toBeInstanceOf(TopologyOperationError);
-      expect((caught as TopologyOperationError).code).toBe('ANISOTROPIC_BREP_UNSUPPORTED');
+      // Wave 16: Anisotropic B-Rep scaling via gp_GTrsf preserves exact per-axis dimensions & volume (<= 1e-8 rel)
+      const aniso = kernel.scaleShapeAnisotropic(box, [25, 25, 25], [1.004, 1.01, 1.015]);
+      track(aniso.shapeId);
+      expect(kernel.isValidShape(aniso.shapeId)).toBe(true);
+      const anisoBox = kernel.getBoundingBox(aniso.shapeId);
+      expect(Math.abs(anisoBox.max[0] - anisoBox.min[0] - 50.2)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(anisoBox.max[1] - anisoBox.min[1] - 50.5)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(anisoBox.max[2] - anisoBox.min[2] - 50.75)).toBeLessThanOrEqual(1e-6);
+      const expectedAnisoVol = 50 * 50 * 50 * 1.004 * 1.01 * 1.015;
+      expect(
+        Math.abs(kernel.getVolume(aniso.shapeId) - expectedAnisoVol) / expectedAnisoVol,
+      ).toBeLessThanOrEqual(1e-8);
+      // Anchor [25, 25, 25] stays fixed
+      expect(Math.abs(0.5 * (anisoBox.min[0] + anisoBox.max[0]) - 25)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(0.5 * (anisoBox.min[1] + anisoBox.max[1]) - 25)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(0.5 * (anisoBox.min[2] + anisoBox.max[2]) - 25)).toBeLessThanOrEqual(1e-6);
+
+      // STEP AP242 deterministic round-trip (K-08) on anisotropic B-Rep solid
+      const stepA = kernel.exportStep(aniso.shapeId, { schema: 'AP242' });
+      const stepB = kernel.exportStep(aniso.shapeId, { schema: 'AP242' });
+      expect(stepA).toBe(stepB);
+      const reimported = track(kernel.importStep(stepA));
+      expect(kernel.isValidShape(reimported)).toBe(true);
+      const reVol = kernel.getVolume(reimported);
+      expect(Math.abs(reVol - expectedAnisoVol) / expectedAnisoVol).toBeLessThanOrEqual(1e-6);
+      const reBox = kernel.getBoundingBox(reimported);
+      expect(Math.abs(reBox.max[0] - reBox.min[0] - 50.2)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(reBox.max[1] - reBox.min[1] - 50.5)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(reBox.max[2] - reBox.min[2] - 50.75)).toBeLessThanOrEqual(1e-6);
 
       // Non-positive / non-finite scale factors rejected with RangeError
       expect(() => kernel.scaleShapeAnisotropic(box, [0, 0, 0], [0, 1, 1])).toThrow(RangeError);
+      expect(() => kernel.scaleShapeAnisotropic(box, [0, 0, 0], [-1, 1, 1])).toThrow(RangeError);
       expect(() => kernel.scaleShapeAnisotropic(box, [0, 0, 0], [1, Number.NaN, 1])).toThrow(RangeError);
     } finally {
       for (const h of handles) {
@@ -199,7 +216,7 @@ describe('Wave 13 Track B — Step 0 Anisotropic Spike & Mode B mold_compensatio
     expect(kernel.getWasmShapeCount()).toBe(0);
   });
 
-  it('handles enabled: false & [1,1,1] zero-handle passthrough, keepNominalBody: true, and rejects anisotropic Mode B', () => {
+  it('handles enabled: false & [1,1,1] zero-handle passthrough, keepNominalBody: true, and native anisotropic gp_GTrsf Mode B', () => {
     const session = new DocumentSession(kernel);
     try {
       const boxEval = session.execute({
@@ -259,26 +276,30 @@ describe('Wave 13 Track B — Step 0 Anisotropic Spike & Mode B mold_compensatio
       expect(Math.abs(nominalFeat.boundingBox!.max[0] - nominalFeat.boundingBox!.min[0] - 50)).toBeLessThanOrEqual(1e-6);
       expect(Math.abs(scaledFeat.boundingBox!.max[0] - scaledFeat.boundingBox!.min[0] - 50.78)).toBeLessThanOrEqual(1e-6);
 
-      // Anisotropic Mode B throws structured ANISOTROPIC_BREP_UNSUPPORTED & rolls back cleanly
-      let caught: unknown;
-      try {
-        session.execute({
-          type: 'UPDATE_FEATURE',
-          featureId: compId,
-          patch: {
-            kind: 'mold_compensation',
-            params: makeMoldParams(boxId, {
-              materialId: 'inj-pa66-gf30',
-              scaleMode: 'custom-anisotropic',
-              resolvedScale: [1.004, 1.01, 1.01],
-            }),
-          },
-        });
-      } catch (err) {
-        caught = err;
-      }
-      expect(caught).toBeInstanceOf(TopologyOperationError);
-      expect((caught as TopologyOperationError).code).toBe('ANISOTROPIC_BREP_UNSUPPORTED');
+      // Wave 16: Anisotropic Mode B evaluates natively via gp_GTrsf with exact per-axis spans & volume
+      const anisoEval = session.execute({
+        type: 'UPDATE_FEATURE',
+        featureId: compId,
+        patch: {
+          kind: 'mold_compensation',
+          params: makeMoldParams(boxId, {
+            materialId: 'inj-pa66-gf30',
+            scaleMode: 'custom-anisotropic',
+            resolvedScale: [1.004, 1.01, 1.015],
+            anchor: 'centroid',
+          }),
+        },
+      });
+      const anisoFeat = anisoEval.features.find((f) => f.id === compId)!;
+      expect(anisoFeat.activeMoldCompensation?.scale).toEqual([1.004, 1.01, 1.015]);
+      const aBox = anisoFeat.boundingBox!;
+      expect(Math.abs(aBox.max[0] - aBox.min[0] - 50.2)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(aBox.max[1] - aBox.min[1] - 50.5)).toBeLessThanOrEqual(1e-6);
+      expect(Math.abs(aBox.max[2] - aBox.min[2] - 50.75)).toBeLessThanOrEqual(1e-6);
+      const expectedModeBVol = 50 * 50 * 50 * 1.004 * 1.01 * 1.015;
+      expect(
+        Math.abs(anisoFeat.volume - expectedModeBVol) / expectedModeBVol,
+      ).toBeLessThanOrEqual(1e-8);
     } finally {
       session.dispose(false);
     }

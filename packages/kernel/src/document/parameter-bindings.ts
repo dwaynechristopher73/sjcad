@@ -7,6 +7,7 @@ import {
   type ParameterDimensionKind,
 } from '../parameters/index.js';
 import type { SketchConstraint, SketchEntity } from '../sketch/sketch-schema.js';
+import { normalizeDirectFaceEditParams } from '../features/direct-edit-schema.js';
 import { normalizeSketch3DParams, type Sketch3DEntity } from '../sketch/sketch3d-schema.js';
 import {
   cloneFeatureNode,
@@ -544,6 +545,28 @@ export function getExpectedBindingDimension(
         }
         if (parseAxisIndexWithPrefix(targetPath, 'transform.rotationRad.') !== null) {
           return 'angle';
+        }
+      }
+      break;
+    }
+
+    case 'directEdit': {
+      const p = feature.params;
+      if (p.operation === 'offsetFace' && targetPath === 'distanceMm') {
+        return 'length';
+      }
+      if (
+        p.operation === 'moveFaceTranslate' &&
+        parseAxisIndexWithPrefix(targetPath, 'deltaMm.') !== null
+      ) {
+        return 'length';
+      }
+      if (p.operation === 'moveFaceRotate') {
+        if (targetPath === 'angleRad') {
+          return 'angle';
+        }
+        if (parseAxisIndexWithPrefix(targetPath, 'axisOriginMm.') !== null) {
+          return 'length';
         }
       }
       break;
@@ -1262,6 +1285,61 @@ function applySingleBindingValue(feature: FeatureNode, targetPath: string, value
           entities: nextEntities,
         }),
       };
+    }
+
+    case 'directEdit': {
+      const p = feature.params;
+      if (p.operation === 'offsetFace' && targetPath === 'distanceMm') {
+        return {
+          ...feature,
+          params: normalizeDirectFaceEditParams({
+            ...p,
+            distanceMm: value,
+          }),
+        };
+      }
+      if (p.operation === 'moveFaceTranslate') {
+        const idx = parseAxisIndexWithPrefix(targetPath, 'deltaMm.');
+        if (idx !== null) {
+          const nextDelta: [number, number, number] = [p.deltaMm[0], p.deltaMm[1], p.deltaMm[2]];
+          nextDelta[idx] = value;
+          return {
+            ...feature,
+            params: normalizeDirectFaceEditParams({
+              ...p,
+              deltaMm: nextDelta,
+            }),
+          };
+        }
+      }
+      if (p.operation === 'moveFaceRotate') {
+        if (targetPath === 'angleRad') {
+          return {
+            ...feature,
+            params: normalizeDirectFaceEditParams({
+              ...p,
+              angleRad: value,
+            }),
+          };
+        }
+        const idx = parseAxisIndexWithPrefix(targetPath, 'axisOriginMm.');
+        if (idx !== null) {
+          const nextOrigin: [number, number, number] = [
+            p.axisOriginMm[0],
+            p.axisOriginMm[1],
+            p.axisOriginMm[2],
+          ];
+          nextOrigin[idx] = value;
+          return {
+            ...feature,
+            params: normalizeDirectFaceEditParams({
+              ...p,
+              axisOriginMm: nextOrigin,
+            }),
+          };
+        }
+      }
+      return feature;
     }
 
     case 'boolean':

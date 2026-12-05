@@ -2,7 +2,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   createOcctWasmKernel,
   DocumentSession,
-  TopologyOperationError,
   type BRepKernel,
   type ShapeId,
 } from '@sjcad/kernel';
@@ -134,17 +133,29 @@ describe('OR-16 Mode A & Mode B OCCT Export Integration (STL, 3MF, STEP, Double-
       expect(kernel.getActiveShapeCount()).toBe(activeBeforeStep);
       expect(kernel.getWasmShapeCount()).toBe(wasmBeforeStep);
 
-      // 5. Mode A Anisotropic STEP rejects with structured ANISOTROPIC_BREP_UNSUPPORTED & zero leaks
-      let stepErr: unknown;
-      try {
-        exportStepWithCaxIf(kernel, box, {
-          compensation: { enabled: true, materialId: 'inj-pa66-gf30' },
-        });
-      } catch (err) {
-        stepErr = err;
-      }
-      expect(stepErr).toBeInstanceOf(TopologyOperationError);
-      expect((stepErr as TopologyOperationError).code).toBe('ANISOTROPIC_BREP_UNSUPPORTED');
+      // 5. Mode A Anisotropic STEP (inj-pa66-gf30: [-0.4%, -1.0%, -1.0%]) scales natively via gp_GTrsf & round-trips with zero leaks
+      const stepAniso = exportStepWithCaxIf(kernel, box, {
+        schema: 'AP242',
+        bodyName: 'CubePA66GF30',
+        compensation: { enabled: true, materialId: 'inj-pa66-gf30' },
+      });
+      expect(stepAniso.consistency.passed).toBe(true);
+      const sxPa66 = 1 / (1 - 0.004);
+      const syPa66 = 1 / (1 - 0.01);
+      const szPa66 = 1 / (1 - 0.01);
+      expect(
+        Math.abs(stepAniso.metrics.bounds.max[0] - stepAniso.metrics.bounds.min[0] - 50 * sxPa66),
+      ).toBeLessThanOrEqual(1e-6);
+      expect(
+        Math.abs(stepAniso.metrics.bounds.max[1] - stepAniso.metrics.bounds.min[1] - 50 * syPa66),
+      ).toBeLessThanOrEqual(1e-6);
+      expect(
+        Math.abs(stepAniso.metrics.bounds.max[2] - stepAniso.metrics.bounds.min[2] - 50 * szPa66),
+      ).toBeLessThanOrEqual(1e-6);
+      const expectedPa66Vol = 50 * 50 * 50 * sxPa66 * syPa66 * szPa66;
+      expect(
+        Math.abs(stepAniso.metrics.volumeMm3 - expectedPa66Vol) / expectedPa66Vol,
+      ).toBeLessThanOrEqual(1e-6);
       expect(kernel.getActiveShapeCount()).toBe(activeBeforeStep);
       expect(kernel.getWasmShapeCount()).toBe(wasmBeforeStep);
     } finally {

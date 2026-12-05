@@ -146,7 +146,8 @@ export type TopologyOpKind =
   | 'linearPattern'
   | 'circularPattern'
   | 'loft'
-  | 'sweep';
+  | 'sweep'
+  | 'directEdit';
 
 const SPLIT_TIE_TOL_MM = 1e-5;
 
