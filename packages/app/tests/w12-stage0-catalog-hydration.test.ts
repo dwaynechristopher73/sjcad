@@ -3,12 +3,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
+  collectUnifiedChunkCopyBlocks,
   externalizeCamDialectDescriptors,
   externalizeCamPostFactory,
   externalizeStaticTableForId,
   externalizeThreeShaderChunks,
   externalizeUiDraftPresets,
   KNOWLEDGE_HYDRATOR_SYMBOL_KEY,
+  optimizeChunkWithCopyBlocks,
   resolveKnowledgeStubSource,
   rewriteStaticCopyStrings,
   SHOP_CATALOG_LEAF_STUBS,
@@ -768,5 +770,100 @@ function run(x) {
         'caseFinishPalette',
       ),
     ).toThrow(/Divergent W15 entry "brushed-steel"/);
+  });
+
+  it('collectUnifiedChunkCopyBlocks uses two-pass table finalization so worker short/tiny indices never shift when main appends copyTable', () => {
+    const workerCode = 'export function wFn(x){return[x?"alpha1":"beta22","gamma3","delta4"];}';
+    const mainCode = 'export function mFn(x){return[x?"a very long main-only banner string":"another long main-only copy label"];}';
+    const res = collectUnifiedChunkCopyBlocks(
+      [
+        { fileName: 'cad.worker-test.js', code: workerCode, role: 'worker' },
+        { fileName: 'index-test.js', code: mainCode, role: 'main' },
+      ],
+      { copyTable: ['existing long copy string'], shortCopyTable: [], tinyCopyTable: [] },
+    );
+
+    expect(res.copyTable.length).toBeGreaterThanOrEqual(3);
+    expect(res.byRole.worker).toBeDefined();
+    expect(res.byRole.main).toBeDefined();
+
+    // Optimize worker chunk using finalized unified tables: worker block MUST match (no index shift!)
+    const optimizedWorker = optimizeChunkWithCopyBlocks('cad.worker-test.js', workerCode, 'worker', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksWorker: res.byRole.worker,
+      chunkCopyBlocksMain: res.byRole.main,
+    });
+    expect(optimizedWorker).toContain('_B[0]');
+    expect(optimizedWorker).not.toContain('"alpha1"');
+    expect(optimizedWorker).not.toContain('"beta22"');
+
+    // Verify all decoded worker block entries match original literals (strings or arr-spread tuples)
+    const allStrings = [...res.copyTable, ...res.shortCopyTable, ...res.tinyCopyTable];
+    const objs = res.byRole.worker!.o ?? [];
+    const decodedWorkerTokens = res.byRole.worker!.b[0]!.flatMap((idx) =>
+      idx < 0 ? (objs[-idx - 1] as string[]) : [allStrings[idx]],
+    );
+    expect(new Set(decodedWorkerTokens)).toEqual(new Set(['alpha1', 'beta22', 'gamma3', 'delta4']));
+  });
+
+  it('optimizeChunkWithCopyBlocks preserves exact runtime output for packed templates, obj-spread, arr-spread, and arg-spread', () => {
+    const src = [
+      'function run(name, val, dyn) {',
+      '  const msg = `Feature "${name}" depth=${val} mm (inner=${`[${val}]`})`;',
+      '  const obj = { ok: true, kind: "extrude", unit: "mm", value: val, profile: "horology", mode: "solid" };',
+      '  const arr = ["alpha", "beta", "gamma", dyn];',
+      '  const pair = [msg, obj, arr, Math.max(10, 20, 30, val)];',
+      '  return pair;',
+      '}',
+    ].join('\n');
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'cad.worker-rt.js', code: src, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const opt = optimizeChunkWithCopyBlocks('cad.worker-rt.js', src, 'worker', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksWorker: res.byRole.worker,
+    });
+    expect(opt).toContain('_f(');
+    expect(opt).toContain('...');
+
+    const symKey = Symbol.for('sjcad.knowledge.hydrators');
+    const prevA = (globalThis as Record<string, unknown>)['__sjA'];
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+    try {
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...res.copyTable,
+        ...res.shortCopyTable,
+        ...res.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runOpt = new Function(`${opt}\nreturn run;`)() as (
+        n: string,
+        v: number,
+        d: string,
+      ) => [string, Record<string, unknown>, unknown[], number];
+      const reg = (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!;
+      reg['chunkCopyBlocksWorker']!(res.byRole.worker);
+      const out = runOpt('Plate', 12.5, 'tail');
+      expect(out[0]).toBe('Feature "Plate" depth=12.5 mm (inner=[12.5])');
+      expect(out[1]).toEqual({
+        ok: true,
+        kind: 'extrude',
+        unit: 'mm',
+        value: 12.5,
+        profile: 'horology',
+        mode: 'solid',
+      });
+      expect(Object.keys(out[1])).toEqual(['ok', 'kind', 'unit', 'value', 'profile', 'mode']);
+      expect(out[2]).toEqual(['alpha', 'beta', 'gamma', 'tail']);
+      expect(out[3]).toBe(30);
+    } finally {
+      (globalThis as Record<string, unknown>)['__sjA'] = prevA;
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
   });
 });

@@ -21,7 +21,13 @@ import type {
   Vec2,
   Vec3,
 } from '@sjcad/kernel';
-import { resolveOriginPlaneFrame } from '@sjcad/kernel/sketch-schema';
+
+/** Canonical zero-offset origin plane frame (matches `resolveOriginPlaneFrame(plane, 0)`). */
+export function resolveOriginPlaneFrame0(plane: 'XY' | 'XZ' | 'YZ'): SketchPlaneFrame {
+  if (plane === 'XY') return { origin: [0, 0, 0], xAxis: [1, 0, 0], yAxis: [0, 1, 0], normal: [0, 0, 1] };
+  if (plane === 'XZ') return { origin: [0, 0, 0], xAxis: [1, 0, 0], yAxis: [0, 0, 1], normal: [0, -1, 0] };
+  return { origin: [0, 0, 0], xAxis: [0, 1, 0], yAxis: [0, 0, 1], normal: [1, 0, 0] };
+}
 import {
   computeBoundingFrame,
   computeCameraPose,
@@ -1089,7 +1095,7 @@ export class CadViewport {
     if (hit.kind === 'origin') {
       const kernelPlane = mapViewportOriginPlaneToKernel(hit.originPlaneId);
       const planeRef: SketchPlaneRef = { kind: 'origin', plane: kernelPlane };
-      const frame = resolveOriginPlaneFrame(kernelPlane, 0);
+      const frame = resolveOriginPlaneFrame0(kernelPlane);
       callbacks.onPickPlane(planeRef, frame);
       return;
     }

@@ -15,7 +15,6 @@ import type {
   StepSchema,
   TopologyErrorCode,
 } from '@sjcad/kernel';
-import { resolveOriginPlaneFrame } from '@sjcad/kernel/sketch-schema';
 import { isPerfModeEnabled, recordPerfMark } from './perf-telemetry.js';
 import { createAutosaveStore } from './persistence/autosave-store.js';
 import {
@@ -33,6 +32,7 @@ import {
 import { registerServiceWorker } from './pwa/register-sw.js';
 import {
   CadViewport,
+  resolveOriginPlaneFrame0,
   edgeDescriptorToSelector,
   faceDescriptorToSelector,
   type DisplayMode,
@@ -1522,7 +1522,7 @@ function pickOriginPlaneFromTree(plane: OriginPlaneId): void {
   }
   const kernelPlane = mapViewportOriginPlaneToKernel(plane);
   const planeRef: SketchPlaneRef = { kind: 'origin', plane: kernelPlane };
-  const frame = resolveOriginPlaneFrame(kernelPlane, 0);
+  const frame = resolveOriginPlaneFrame0(kernelPlane);
   beginSketchOnPlane(planeRef, frame);
 }
 

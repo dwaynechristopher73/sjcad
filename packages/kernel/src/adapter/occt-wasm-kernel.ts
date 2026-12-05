@@ -2972,20 +2972,20 @@ class OcctWasmBRepKernel implements BRepKernel {
     }
   }
 
-  linearPatternShape(
+  #patternShape<T>(
+    label: string,
     shapeId: ShapeId,
-    offsets: readonly Vec3[],
+    items: readonly T[],
     mode: PatternMode,
     includeSeed: boolean,
     booleanOptions: BooleanOpOptions,
+    makeLocated: (handle: ShapeHandle, item: T) => ShapeHandle,
+    makeFusedCopy: (handle: ShapeHandle, item: T, seedHashes: number[]) => ShapeHandle,
   ): ShapeWithEvolution {
     const handle = this.#resolveHandle(shapeId);
-    for (let i = 0; i < offsets.length; i++) {
-      validateVec3(`offsets[${String(i)}]`, offsets[i]!);
-    }
     if (!Number.isFinite(booleanOptions.fuzzyToleranceMm) || booleanOptions.fuzzyToleranceMm < 0) {
       throw new RangeError(
-        `LinearPattern fuzzyToleranceMm must be non-negative finite, received ${String(booleanOptions.fuzzyToleranceMm)}`,
+        `${label} fuzzyToleranceMm must be non-negative finite, received ${String(booleanOptions.fuzzyToleranceMm)}`,
       );
     }
     if (
@@ -2993,21 +2993,30 @@ class OcctWasmBRepKernel implements BRepKernel {
       booleanOptions.simplifyAngularToleranceRad < 0
     ) {
       throw new RangeError(
-        `LinearPattern simplifyAngularToleranceRad must be non-negative finite, received ${String(booleanOptions.simplifyAngularToleranceRad)}`,
+        `${label} simplifyAngularToleranceRad must be non-negative finite, received ${String(booleanOptions.simplifyAngularToleranceRad)}`,
       );
     }
-    const totalInstances = (includeSeed ? 1 : 0) + offsets.length;
-    if (totalInstances === 0) {
-      throw new RangeError('LinearPattern must produce at least one instance');
+    if ((includeSeed ? 1 : 0) + items.length === 0) {
+      throw new RangeError(`${label} must produce at least one instance`);
     }
 
     const temps: ShapeHandle[] = [];
     let finalHandle: ShapeHandle | undefined;
     try {
+      const finishSingleOrEmpty = (h: ShapeHandle): ShapeWithEvolution => {
+        finalHandle = h;
+        return {
+          shapeId: this.#registerHandle(finalHandle),
+          evolution: emptyEvolution(
+            this.#occt.subShapeCount(h, 'face'),
+            this.#occt.subShapeCount(h, 'edge'),
+          ),
+        };
+      };
+      const copies: ShapeHandle[] = [];
       if (mode === 'bodies') {
-        const copies: ShapeHandle[] = [];
-        for (const offset of offsets) {
-          const placed = this.#occt.located(handle, translationMatrix12(offset));
+        for (const item of items) {
+          const placed = makeLocated(handle, item);
           temps.push(placed);
           copies.push(placed);
         }
@@ -3015,55 +3024,25 @@ class OcctWasmBRepKernel implements BRepKernel {
         let resultHandle: ShapeHandle;
         if (allBodies.length === 1) {
           resultHandle = includeSeed ? this.#occt.copy(handle) : copies[0]!;
-          if (includeSeed) {
-            temps.push(resultHandle);
-          }
+          if (includeSeed) temps.push(resultHandle);
         } else {
           resultHandle = this.#occt.makeCompound(allBodies);
           temps.push(resultHandle);
         }
-        const evo = emptyEvolution(
-          this.#occt.subShapeCount(resultHandle, 'face'),
-          this.#occt.subShapeCount(resultHandle, 'edge'),
-        );
-        finalHandle = resultHandle;
-        return {
-          shapeId: this.#registerHandle(finalHandle),
-          evolution: evo,
-        };
+        return finishSingleOrEmpty(resultHandle);
       }
 
-      // mode === 'fuse': generate copies via translateWithHistory and boolean-fuse with history.
       const seedHashes = this.#occt.subShapeHashes(handle, 'face', EVOLUTION_HASH_UPPER_BOUND);
-      const copies: ShapeHandle[] = [];
-      for (const offset of offsets) {
-        const tEvo = this.#occt.translateWithHistory(
-          handle,
-          offset[0],
-          offset[1],
-          offset[2],
-          seedHashes,
-          EVOLUTION_HASH_UPPER_BOUND,
-        );
-        temps.push(tEvo.result);
-        copies.push(tEvo.result);
+      for (const item of items) {
+        const res = makeFusedCopy(handle, item, seedHashes);
+        temps.push(res);
+        copies.push(res);
       }
-
       const instances = includeSeed ? [handle, ...copies] : copies;
       if (instances.length === 1) {
         const single = includeSeed ? this.#occt.copy(handle) : copies[0]!;
-        if (includeSeed) {
-          temps.push(single);
-        }
-        const evo = emptyEvolution(
-          this.#occt.subShapeCount(single, 'face'),
-          this.#occt.subShapeCount(single, 'edge'),
-        );
-        finalHandle = single;
-        return {
-          shapeId: this.#registerHandle(finalHandle),
-          evolution: evo,
-        };
+        if (includeSeed) temps.push(single);
+        return finishSingleOrEmpty(single);
       }
 
       const inputFaceHashes: number[] = [];
@@ -3085,15 +3064,45 @@ class OcctWasmBRepKernel implements BRepKernel {
       const resultHandle = fuseEvo.result;
       temps.push(resultHandle);
       const unmodified = this.#collectUnmodifiedFaces(instances, resultHandle, fuseEvo);
-      const evolution = convertEvolutionData(fuseEvo, unmodified);
       finalHandle = resultHandle;
       return {
         shapeId: this.#registerHandle(finalHandle),
-        evolution,
+        evolution: convertEvolutionData(fuseEvo, unmodified),
       };
     } finally {
       this.#releaseHandles(temps, finalHandle);
     }
+  }
+
+  linearPatternShape(
+    shapeId: ShapeId,
+    offsets: readonly Vec3[],
+    mode: PatternMode,
+    includeSeed: boolean,
+    booleanOptions: BooleanOpOptions,
+  ): ShapeWithEvolution {
+    this.#resolveHandle(shapeId);
+    for (let i = 0; i < offsets.length; i++) {
+      validateVec3(`offsets[${String(i)}]`, offsets[i]!);
+    }
+    return this.#patternShape(
+      'LinearPattern',
+      shapeId,
+      offsets,
+      mode,
+      includeSeed,
+      booleanOptions,
+      (h, offset) => this.#occt.located(h, translationMatrix12(offset)),
+      (h, offset, seedHashes) =>
+        this.#occt.translateWithHistory(
+          h,
+          offset[0],
+          offset[1],
+          offset[2],
+          seedHashes,
+          EVOLUTION_HASH_UPPER_BOUND,
+        ).result,
+    );
   }
 
   circularPatternShape(
@@ -3105,7 +3114,7 @@ class OcctWasmBRepKernel implements BRepKernel {
     includeSeed: boolean,
     booleanOptions: BooleanOpOptions,
   ): ShapeWithEvolution {
-    const handle = this.#resolveHandle(shapeId);
+    this.#resolveHandle(shapeId);
     validateVec3('axisOrigin', axisOrigin);
     const unitAxis = vecNormalize('axisDirection', axisDirection);
     for (let i = 0; i < anglesRad.length; i++) {
@@ -3115,117 +3124,18 @@ class OcctWasmBRepKernel implements BRepKernel {
         );
       }
     }
-    if (!Number.isFinite(booleanOptions.fuzzyToleranceMm) || booleanOptions.fuzzyToleranceMm < 0) {
-      throw new RangeError(
-        `CircularPattern fuzzyToleranceMm must be non-negative finite, received ${String(booleanOptions.fuzzyToleranceMm)}`,
-      );
-    }
-    if (
-      !Number.isFinite(booleanOptions.simplifyAngularToleranceRad) ||
-      booleanOptions.simplifyAngularToleranceRad < 0
-    ) {
-      throw new RangeError(
-        `CircularPattern simplifyAngularToleranceRad must be non-negative finite, received ${String(booleanOptions.simplifyAngularToleranceRad)}`,
-      );
-    }
-    const totalInstances = (includeSeed ? 1 : 0) + anglesRad.length;
-    if (totalInstances === 0) {
-      throw new RangeError('CircularPattern must produce at least one instance');
-    }
-
-    const temps: ShapeHandle[] = [];
-    let finalHandle: ShapeHandle | undefined;
-    try {
-      if (mode === 'bodies') {
-        const copies: ShapeHandle[] = [];
-        for (const angle of anglesRad) {
-          const placed = this.#occt.located(handle, rotationMatrix12(axisOrigin, unitAxis, angle));
-          temps.push(placed);
-          copies.push(placed);
-        }
-        const allBodies = includeSeed ? [handle, ...copies] : copies;
-        let resultHandle: ShapeHandle;
-        if (allBodies.length === 1) {
-          resultHandle = includeSeed ? this.#occt.copy(handle) : copies[0]!;
-          if (includeSeed) {
-            temps.push(resultHandle);
-          }
-        } else {
-          resultHandle = this.#occt.makeCompound(allBodies);
-          temps.push(resultHandle);
-        }
-        const evo = emptyEvolution(
-          this.#occt.subShapeCount(resultHandle, 'face'),
-          this.#occt.subShapeCount(resultHandle, 'edge'),
-        );
-        finalHandle = resultHandle;
-        return {
-          shapeId: this.#registerHandle(finalHandle),
-          evolution: evo,
-        };
-      }
-
-      // mode === 'fuse': generate copies via rotateWithHistory (explicit angle, never raw circularPattern).
-      const seedHashes = this.#occt.subShapeHashes(handle, 'face', EVOLUTION_HASH_UPPER_BOUND);
-      const occtAxis = { point: toOcctVec3(axisOrigin), direction: toOcctVec3(unitAxis) };
-      const copies: ShapeHandle[] = [];
-      for (const angle of anglesRad) {
-        const rEvo = this.#occt.rotateWithHistory(
-          handle,
-          occtAxis,
-          angle,
-          seedHashes,
-          EVOLUTION_HASH_UPPER_BOUND,
-        );
-        temps.push(rEvo.result);
-        copies.push(rEvo.result);
-      }
-
-      const instances = includeSeed ? [handle, ...copies] : copies;
-      if (instances.length === 1) {
-        const single = includeSeed ? this.#occt.copy(handle) : copies[0]!;
-        if (includeSeed) {
-          temps.push(single);
-        }
-        const evo = emptyEvolution(
-          this.#occt.subShapeCount(single, 'face'),
-          this.#occt.subShapeCount(single, 'edge'),
-        );
-        finalHandle = single;
-        return {
-          shapeId: this.#registerHandle(finalHandle),
-          evolution: evo,
-        };
-      }
-
-      const inputFaceHashes: number[] = [];
-      for (const inst of instances) {
-        inputFaceHashes.push(...this.#occt.subShapeHashes(inst, 'face', EVOLUTION_HASH_UPPER_BOUND));
-      }
-      let fuseEvo: EvolutionData;
-      try {
-        fuseEvo = this.#runBooleanWithSimplifyFallback(BooleanOp.Fuse, [instances[0]!], instances.slice(1), {
-          fuzzyValue: booleanOptions.fuzzyToleranceMm,
-          simplifyAngularTolerance: booleanOptions.simplifyAngularToleranceRad,
-          hashUpperBound: EVOLUTION_HASH_UPPER_BOUND,
-          inputFaceHashes,
-        });
-      } catch (error: unknown) {
-        rethrowOcctAsTopoError(error);
-      }
-
-      const resultHandle = fuseEvo.result;
-      temps.push(resultHandle);
-      const unmodified = this.#collectUnmodifiedFaces(instances, resultHandle, fuseEvo);
-      const evolution = convertEvolutionData(fuseEvo, unmodified);
-      finalHandle = resultHandle;
-      return {
-        shapeId: this.#registerHandle(finalHandle),
-        evolution,
-      };
-    } finally {
-      this.#releaseHandles(temps, finalHandle);
-    }
+    const occtAxis = { point: toOcctVec3(axisOrigin), direction: toOcctVec3(unitAxis) };
+    return this.#patternShape(
+      'CircularPattern',
+      shapeId,
+      anglesRad,
+      mode,
+      includeSeed,
+      booleanOptions,
+      (h, angle) => this.#occt.located(h, rotationMatrix12(axisOrigin, unitAxis, angle)),
+      (h, angle, seedHashes) =>
+        this.#occt.rotateWithHistory(h, occtAxis, angle, seedHashes, EVOLUTION_HASH_UPPER_BOUND).result,
+    );
   }
 
   loftShape(sections: readonly LoftSectionInput[], options: LoftOptions): ShapeWithEvolution {

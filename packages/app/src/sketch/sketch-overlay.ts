@@ -118,8 +118,30 @@ interface PooledDimensionLeaderNode {
   readonly extB: SVGLineElement;
 }
 
-function createSvgEl<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
-  return document.createElementNS(SVG_NS, tag);
+function createSvgEl<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  className?: string,
+  attrs?: Readonly<Record<string, string>>,
+  hidden?: boolean,
+): SVGElementTagNameMap[K] {
+  const el = document.createElementNS(SVG_NS, tag);
+  if (className !== undefined) el.setAttribute('class', className);
+  if (attrs !== undefined) {
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  }
+  if (hidden === true) el.style.display = 'none';
+  return el;
+}
+
+function setSvgAttrs(el: SVGElement, attrs: Readonly<Record<string, string>>): void {
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+}
+
+function setSvgLine(el: SVGLineElement, x1: string, y1: string, x2: string, y2: string): void {
+  el.setAttribute('x1', x1);
+  el.setAttribute('y1', y1);
+  el.setAttribute('x2', x2);
+  el.setAttribute('y2', y2);
 }
 
 function mod2Pi(angle: number): number {
@@ -128,76 +150,55 @@ function mod2Pi(angle: number): number {
   return a;
 }
 
+const CONSTRAINT_GLYPH_MAP: Readonly<Record<M4SketchConstraint['kind'], string>> = {
+  horizontal: 'H',
+  vertical: 'V',
+  perpendicular: '⊥',
+  parallel: '∥',
+  tangent: 'T',
+  equal: '=',
+  concentric: '◎',
+  midpoint: 'M',
+  fix: 'F',
+  coincident: '●',
+  pointOnLine: '×',
+  pointOnCircle: '×',
+  distance: 'D',
+  horizontalDistance: 'D',
+  verticalDistance: 'D',
+  radius: 'R',
+  diameter: 'Ø',
+  angle: '∠',
+  symmetric: '⇄',
+  collinear: '═',
+  g2: 'G2',
+};
+
+const DOF_STROKE_COLOR: Readonly<Record<EntityDofState, string>> = {
+  fully_constrained: '#34d399',
+  under_constrained: '#38bdf8',
+  conflicting: '#f87171',
+  redundant: '#fbbf24',
+  construction: '#94a3b8',
+};
+
+const CONSTRAINT_STATE_COLOR: Readonly<Record<'active' | 'redundant' | 'conflicting' | 'driven', string>> = {
+  conflicting: '#f87171',
+  redundant: '#fbbf24',
+  driven: '#94a3b8',
+  active: '#38bdf8',
+};
+
 function constraintGlyphText(kind: M4SketchConstraint['kind']): string {
-  switch (kind) {
-    case 'horizontal':
-      return 'H';
-    case 'vertical':
-      return 'V';
-    case 'perpendicular':
-      return '⊥';
-    case 'parallel':
-      return '∥';
-    case 'tangent':
-      return 'T';
-    case 'equal':
-      return '=';
-    case 'concentric':
-      return '◎';
-    case 'midpoint':
-      return 'M';
-    case 'fix':
-      return 'F';
-    case 'coincident':
-      return '●';
-    case 'pointOnLine':
-    case 'pointOnCircle':
-      return '×';
-    case 'distance':
-    case 'horizontalDistance':
-    case 'verticalDistance':
-      return 'D';
-    case 'radius':
-      return 'R';
-    case 'diameter':
-      return 'Ø';
-    case 'angle':
-      return '∠';
-    case 'symmetric':
-      return '⇄';
-    case 'collinear':
-      return '═';
-    case 'g2':
-      return 'G2';
-  }
+  return CONSTRAINT_GLYPH_MAP[kind];
 }
 
 function strokeColorForState(state: EntityDofState): string {
-  switch (state) {
-    case 'fully_constrained':
-      return '#34d399';
-    case 'under_constrained':
-      return '#38bdf8';
-    case 'conflicting':
-      return '#f87171';
-    case 'redundant':
-      return '#fbbf24';
-    case 'construction':
-      return '#94a3b8';
-  }
+  return DOF_STROKE_COLOR[state];
 }
 
 function constraintColorForState(state: 'active' | 'redundant' | 'conflicting' | 'driven'): string {
-  switch (state) {
-    case 'conflicting':
-      return '#f87171';
-    case 'redundant':
-      return '#fbbf24';
-    case 'driven':
-      return '#94a3b8';
-    case 'active':
-      return '#38bdf8';
-  }
+  return CONSTRAINT_STATE_COLOR[state];
 }
 
 function constraintReferencedEntities(c: M4SketchConstraint): readonly SketchEntityId[] {
@@ -318,60 +319,26 @@ export class SketchOverlayLayer {
     this.svgElement.dataset['testid'] = 'sketch-overlay';
     this.svgElement.dataset['active'] = 'false';
 
-    this.#gridGroup = createSvgEl('g');
-    this.#gridGroup.setAttribute('class', 'sketch-grid-layer');
-
-    this.#originAxisX = createSvgEl('line');
-    this.#originAxisX.setAttribute('class', 'sketch-origin-axis-x');
-    this.#originAxisY = createSvgEl('line');
-    this.#originAxisY.setAttribute('class', 'sketch-origin-axis-y');
-    this.#originDot = createSvgEl('circle');
-    this.#originDot.setAttribute('class', 'sketch-origin-dot');
-    this.#originDot.setAttribute('r', '4');
-
-    this.#profilesGroup = createSvgEl('g');
-    this.#profilesGroup.setAttribute('class', 'sketch-profiles-layer');
-
-    this.#guidesGroup = createSvgEl('g');
-    this.#guidesGroup.setAttribute('class', 'sketch-guides-layer');
-
-    this.#guideAlignLine = createSvgEl('line');
-    this.#guideAlignLine.setAttribute('class', 'sketch-align-guide');
-    this.#guideAlignLine.style.display = 'none';
-
-    this.#rubberLine = createSvgEl('line');
-    this.#rubberLine.setAttribute('class', 'sketch-rubberband');
-    this.#rubberLine.style.display = 'none';
-
-    this.#rubberRect = createSvgEl('rect');
-    this.#rubberRect.setAttribute('class', 'sketch-rubberband');
-    this.#rubberRect.style.display = 'none';
-
-    this.#rubberCircle = createSvgEl('circle');
-    this.#rubberCircle.setAttribute('class', 'sketch-rubberband');
-    this.#rubberCircle.style.display = 'none';
-
-    this.#rubberArc = createSvgEl('path');
-    this.#rubberArc.setAttribute('class', 'sketch-rubberband');
-    this.#rubberArc.style.display = 'none';
-
-    this.#rubberEllipse = createSvgEl('ellipse');
-    this.#rubberEllipse.setAttribute('class', 'sketch-rubberband');
-    this.#rubberEllipse.style.display = 'none';
-
-    this.#rubberPolygon = createSvgEl('polygon');
-    this.#rubberPolygon.setAttribute('class', 'sketch-rubberband');
-    this.#rubberPolygon.style.display = 'none';
-
-    this.#rubberSplinePoly = createSvgEl('polyline');
-    this.#rubberSplinePoly.setAttribute('class', 'sketch-spline-control-poly');
-    this.#rubberSplinePoly.setAttribute('fill', 'none');
-    this.#rubberSplinePoly.setAttribute('stroke-dasharray', '4 3');
-    this.#rubberSplinePoly.style.display = 'none';
-
-    this.#rubberSplineCurve = createSvgEl('path');
-    this.#rubberSplineCurve.setAttribute('class', 'sketch-rubberband');
-    this.#rubberSplineCurve.style.display = 'none';
+    this.#gridGroup = createSvgEl('g', 'sketch-grid-layer');
+    this.#originAxisX = createSvgEl('line', 'sketch-origin-axis-x');
+    this.#originAxisY = createSvgEl('line', 'sketch-origin-axis-y');
+    this.#originDot = createSvgEl('circle', 'sketch-origin-dot', { r: '4' });
+    this.#profilesGroup = createSvgEl('g', 'sketch-profiles-layer');
+    this.#guidesGroup = createSvgEl('g', 'sketch-guides-layer');
+    this.#guideAlignLine = createSvgEl('line', 'sketch-align-guide', undefined, true);
+    this.#rubberLine = createSvgEl('line', 'sketch-rubberband', undefined, true);
+    this.#rubberRect = createSvgEl('rect', 'sketch-rubberband', undefined, true);
+    this.#rubberCircle = createSvgEl('circle', 'sketch-rubberband', undefined, true);
+    this.#rubberArc = createSvgEl('path', 'sketch-rubberband', undefined, true);
+    this.#rubberEllipse = createSvgEl('ellipse', 'sketch-rubberband', undefined, true);
+    this.#rubberPolygon = createSvgEl('polygon', 'sketch-rubberband', undefined, true);
+    this.#rubberSplinePoly = createSvgEl(
+      'polyline',
+      'sketch-spline-control-poly',
+      { fill: 'none', 'stroke-dasharray': '4 3' },
+      true,
+    );
+    this.#rubberSplineCurve = createSvgEl('path', 'sketch-rubberband', undefined, true);
 
     this.#guidesGroup.append(
       this.#guideAlignLine,
@@ -385,32 +352,17 @@ export class SketchOverlayLayer {
       this.#rubberSplineCurve,
     );
 
-    this.#entitiesGroup = createSvgEl('g');
-    this.#entitiesGroup.setAttribute('class', 'sketch-entities-layer');
+    this.#entitiesGroup = createSvgEl('g', 'sketch-entities-layer');
+    this.#pointsGroup = createSvgEl('g', 'sketch-points-layer');
+    this.#constraintsGroup = createSvgEl('g', 'sketch-constraints-layer');
+    this.#dimensionsGroup = createSvgEl('g', 'sketch-dimensions-layer');
 
-    this.#pointsGroup = createSvgEl('g');
-    this.#pointsGroup.setAttribute('class', 'sketch-points-layer');
-
-    this.#constraintsGroup = createSvgEl('g');
-    this.#constraintsGroup.setAttribute('class', 'sketch-constraints-layer');
-
-    this.#dimensionsGroup = createSvgEl('g');
-    this.#dimensionsGroup.setAttribute('class', 'sketch-dimensions-layer');
-
-    this.#snapIndicatorGroup = createSvgEl('g');
-    this.#snapIndicatorGroup.setAttribute('class', 'sketch-snap-indicator');
+    this.#snapIndicatorGroup = createSvgEl('g', 'sketch-snap-indicator', undefined, true);
     this.#snapIndicatorGroup.dataset['testid'] = 'sketch-snap-indicator';
     this.#snapIndicatorGroup.dataset['snapKind'] = 'none';
-    this.#snapIndicatorGroup.style.display = 'none';
 
-    this.#snapMarkerCircle = createSvgEl('circle');
-    this.#snapMarkerCircle.setAttribute('class', 'sketch-snap-ring');
-    this.#snapMarkerCircle.setAttribute('r', '7');
-
-    this.#snapMarkerLabel = createSvgEl('text');
-    this.#snapMarkerLabel.setAttribute('class', 'sketch-snap-label');
-    this.#snapMarkerLabel.setAttribute('x', '10');
-    this.#snapMarkerLabel.setAttribute('y', '-8');
+    this.#snapMarkerCircle = createSvgEl('circle', 'sketch-snap-ring', { r: '7' });
+    this.#snapMarkerLabel = createSvgEl('text', 'sketch-snap-label', { x: '10', y: '-8' });
 
     this.#snapIndicatorGroup.append(this.#snapMarkerCircle, this.#snapMarkerLabel);
 
@@ -974,81 +926,45 @@ export class SketchOverlayLayer {
       this.#entityPool.delete(entity.id);
     }
 
-    const group = createSvgEl('g');
-    group.setAttribute('class', 'sketch-entity-group');
+    const group = createSvgEl('g', 'sketch-entity-group');
     group.dataset['testid'] = `sketch-entity-${entity.id}`;
     group.dataset['entityId'] = entity.id;
     group.dataset['kind'] = entity.kind;
 
+    const makeTriple = <K extends 'line' | 'circle' | 'ellipse' | 'path'>(tag: K) => {
+      const halo = createSvgEl(tag, 'sketch-selection-halo');
+      const stroke = createSvgEl(tag, 'sketch-entity-stroke');
+      const hit = createSvgEl(tag, 'sketch-entity-hit');
+      return { halo, stroke, hit };
+    };
+
+    let node: PooledEntityNode;
     if (entity.kind === 'line') {
-      const halo = createSvgEl('line');
-      halo.setAttribute('class', 'sketch-selection-halo');
-      const stroke = createSvgEl('line');
-      stroke.setAttribute('class', 'sketch-entity-stroke');
-      const hit = createSvgEl('line');
-      hit.setAttribute('class', 'sketch-entity-hit');
-      group.append(halo, stroke, hit);
-      this.#entitiesGroup.append(group);
-      const node: PooledLineNode = { kind: 'line', group, halo, stroke, hit };
-      this.#entityPool.set(entity.id, node);
-      return node;
+      const t = makeTriple('line');
+      group.append(t.halo, t.stroke, t.hit);
+      node = { kind: 'line', group, ...t };
+    } else if (entity.kind === 'circle') {
+      const t = makeTriple('circle');
+      group.append(t.halo, t.stroke, t.hit);
+      node = { kind: 'circle', group, ...t };
+    } else if (entity.kind === 'ellipse') {
+      const t = makeTriple('ellipse');
+      group.append(t.halo, t.stroke, t.hit);
+      node = { kind: 'ellipse', group, ...t };
+    } else if (entity.kind === 'spline') {
+      const controlPoly = createSvgEl('polyline', 'sketch-spline-control-poly', {
+        fill: 'none',
+        'stroke-dasharray': '4 3',
+      });
+      const t = makeTriple('path');
+      group.append(controlPoly, t.halo, t.stroke, t.hit);
+      node = { kind: 'spline', group, controlPoly, ...t };
+    } else {
+      const t = makeTriple('path');
+      group.append(t.halo, t.stroke, t.hit);
+      node = { kind: 'arc', group, ...t };
     }
-
-    if (entity.kind === 'circle') {
-      const halo = createSvgEl('circle');
-      halo.setAttribute('class', 'sketch-selection-halo');
-      const stroke = createSvgEl('circle');
-      stroke.setAttribute('class', 'sketch-entity-stroke');
-      const hit = createSvgEl('circle');
-      hit.setAttribute('class', 'sketch-entity-hit');
-      group.append(halo, stroke, hit);
-      this.#entitiesGroup.append(group);
-      const node: PooledCircleNode = { kind: 'circle', group, halo, stroke, hit };
-      this.#entityPool.set(entity.id, node);
-      return node;
-    }
-
-    if (entity.kind === 'ellipse') {
-      const halo = createSvgEl('ellipse');
-      halo.setAttribute('class', 'sketch-selection-halo');
-      const stroke = createSvgEl('ellipse');
-      stroke.setAttribute('class', 'sketch-entity-stroke');
-      const hit = createSvgEl('ellipse');
-      hit.setAttribute('class', 'sketch-entity-hit');
-      group.append(halo, stroke, hit);
-      this.#entitiesGroup.append(group);
-      const node: PooledEllipseNode = { kind: 'ellipse', group, halo, stroke, hit };
-      this.#entityPool.set(entity.id, node);
-      return node;
-    }
-
-    if (entity.kind === 'spline') {
-      const controlPoly = createSvgEl('polyline');
-      controlPoly.setAttribute('class', 'sketch-spline-control-poly');
-      controlPoly.setAttribute('fill', 'none');
-      controlPoly.setAttribute('stroke-dasharray', '4 3');
-      const halo = createSvgEl('path');
-      halo.setAttribute('class', 'sketch-selection-halo');
-      const stroke = createSvgEl('path');
-      stroke.setAttribute('class', 'sketch-entity-stroke');
-      const hit = createSvgEl('path');
-      hit.setAttribute('class', 'sketch-entity-hit');
-      group.append(controlPoly, halo, stroke, hit);
-      this.#entitiesGroup.append(group);
-      const node: PooledSplineNode = { kind: 'spline', group, controlPoly, halo, stroke, hit };
-      this.#entityPool.set(entity.id, node);
-      return node;
-    }
-
-    const halo = createSvgEl('path');
-    halo.setAttribute('class', 'sketch-selection-halo');
-    const stroke = createSvgEl('path');
-    stroke.setAttribute('class', 'sketch-entity-stroke');
-    const hit = createSvgEl('path');
-    hit.setAttribute('class', 'sketch-entity-hit');
-    group.append(halo, stroke, hit);
     this.#entitiesGroup.append(group);
-    const node: PooledArcNode = { kind: 'arc', group, halo, stroke, hit };
     this.#entityPool.set(entity.id, node);
     return node;
   }
@@ -1058,22 +974,13 @@ export class SketchOverlayLayer {
     if (existing !== undefined) {
       return existing;
     }
-    const group = createSvgEl('g');
-    group.setAttribute('class', 'sketch-point-group');
+    const group = createSvgEl('g', 'sketch-point-group');
     group.dataset['testid'] = `sketch-point-${id}`;
     group.dataset['pointId'] = id;
 
-    const hit = createSvgEl('circle');
-    hit.setAttribute('class', 'sketch-point-hit');
-    hit.setAttribute('r', '10');
-
-    const halo = createSvgEl('circle');
-    halo.setAttribute('class', 'sketch-point-halo');
-    halo.setAttribute('r', '7');
-
-    const dot = createSvgEl('circle');
-    dot.setAttribute('class', 'sketch-point-dot');
-    dot.setAttribute('r', '3.5');
+    const hit = createSvgEl('circle', 'sketch-point-hit', { r: '10' });
+    const halo = createSvgEl('circle', 'sketch-point-halo', { r: '7' });
+    const dot = createSvgEl('circle', 'sketch-point-dot', { r: '3.5' });
 
     group.append(hit, halo, dot);
     this.#pointsGroup.append(group);
@@ -1182,10 +1089,7 @@ export class SketchOverlayLayer {
         const x2 = e.x.toFixed(2);
         const y2 = e.y.toFixed(2);
         for (const lineEl of [node.halo, node.stroke, node.hit]) {
-          lineEl.setAttribute('x1', x1);
-          lineEl.setAttribute('y1', y1);
-          lineEl.setAttribute('x2', x2);
-          lineEl.setAttribute('y2', y2);
+          setSvgLine(lineEl, x1, y1, x2, y2);
         }
       } else if (entity.kind === 'circle' && node.kind === 'circle') {
         const cPt = pointsById.get(entity.centerPointId);
@@ -1319,25 +1223,24 @@ export class SketchOverlayLayer {
     if (existing !== undefined) {
       return existing;
     }
-    const group = createSvgEl('g');
-    group.setAttribute('class', 'sketch-constraint-glyph');
+    const group = createSvgEl('g', 'sketch-constraint-glyph');
     group.dataset['testid'] = `sketch-constraint-${c.id}`;
     group.dataset['constraintId'] = c.id;
     group.dataset['kind'] = c.kind;
 
     const wide = c.kind === 'g2';
-    const bg = createSvgEl('rect');
-    bg.setAttribute('class', 'sketch-constraint-bg');
-    bg.setAttribute('x', wide ? '-12' : '-9');
-    bg.setAttribute('y', '-9');
-    bg.setAttribute('width', wide ? '24' : '18');
-    bg.setAttribute('height', '18');
-    bg.setAttribute('rx', '4');
+    const bg = createSvgEl('rect', 'sketch-constraint-bg', {
+      x: wide ? '-12' : '-9',
+      y: '-9',
+      width: wide ? '24' : '18',
+      height: '18',
+      rx: '4',
+    });
 
-    const text = createSvgEl('text');
-    text.setAttribute('class', 'sketch-constraint-text');
-    text.setAttribute('text-anchor', 'middle');
-    text.setAttribute('dominant-baseline', 'central');
+    const text = createSvgEl('text', 'sketch-constraint-text', {
+      'text-anchor': 'middle',
+      'dominant-baseline': 'central',
+    });
     text.textContent = constraintGlyphText(c.kind);
 
     group.append(bg, text);
@@ -1786,30 +1689,25 @@ export class SketchOverlayLayer {
       const stroke = selected ? '#facc15' : constraintColorForState(state);
 
       leader.group.style.display = '';
-      leader.line.setAttribute('x1', geom.leaderStart[0].toFixed(1));
-      leader.line.setAttribute('y1', geom.leaderStart[1].toFixed(1));
-      leader.line.setAttribute('x2', geom.leaderEnd[0].toFixed(1));
-      leader.line.setAttribute('y2', geom.leaderEnd[1].toFixed(1));
+      setSvgLine(
+        leader.line,
+        geom.leaderStart[0].toFixed(1),
+        geom.leaderStart[1].toFixed(1),
+        geom.leaderEnd[0].toFixed(1),
+        geom.leaderEnd[1].toFixed(1),
+      );
       leader.line.setAttribute('stroke', stroke);
 
-      if (geom.extA !== null) {
-        leader.extA.style.display = '';
-        leader.extA.setAttribute('x1', geom.extA[0].toFixed(1));
-        leader.extA.setAttribute('y1', geom.extA[1].toFixed(1));
-        leader.extA.setAttribute('x2', geom.extA[2].toFixed(1));
-        leader.extA.setAttribute('y2', geom.extA[3].toFixed(1));
-      } else {
-        leader.extA.style.display = 'none';
-      }
-
-      if (geom.extB !== null) {
-        leader.extB.style.display = '';
-        leader.extB.setAttribute('x1', geom.extB[0].toFixed(1));
-        leader.extB.setAttribute('y1', geom.extB[1].toFixed(1));
-        leader.extB.setAttribute('x2', geom.extB[2].toFixed(1));
-        leader.extB.setAttribute('y2', geom.extB[3].toFixed(1));
-      } else {
-        leader.extB.style.display = 'none';
+      for (const [el, ext] of [
+        [leader.extA, geom.extA],
+        [leader.extB, geom.extB],
+      ] as const) {
+        if (ext !== null) {
+          el.style.display = '';
+          setSvgLine(el, ext[0].toFixed(1), ext[1].toFixed(1), ext[2].toFixed(1), ext[3].toFixed(1));
+        } else {
+          el.style.display = 'none';
+        }
       }
 
       const rect = this.#viewport.getViewportRect();
@@ -1888,15 +1786,19 @@ export class SketchOverlayLayer {
     screenDet: number,
     mmPerPx: number,
   ): void {
-    this.#rubberLine.style.display = 'none';
-    this.#rubberRect.style.display = 'none';
-    this.#rubberCircle.style.display = 'none';
-    this.#rubberArc.style.display = 'none';
-    this.#rubberEllipse.style.display = 'none';
-    this.#rubberPolygon.style.display = 'none';
-    this.#rubberSplineCurve.style.display = 'none';
-    this.#rubberSplinePoly.style.display = 'none';
-    this.#guideAlignLine.style.display = 'none';
+    for (const el of [
+      this.#rubberLine,
+      this.#rubberRect,
+      this.#rubberCircle,
+      this.#rubberArc,
+      this.#rubberEllipse,
+      this.#rubberPolygon,
+      this.#rubberSplineCurve,
+      this.#rubberSplinePoly,
+      this.#guideAlignLine,
+    ]) {
+      el.style.display = 'none';
+    }
 
     const rb = snapshot.rubberBand;
     if (rb !== null) {
@@ -1907,10 +1809,7 @@ export class SketchOverlayLayer {
           const b = this.#viewport.projectSketchToScreen(rb.end[0], rb.end[1]);
           if (a !== null && b !== null) {
             this.#rubberLine.style.display = '';
-            this.#rubberLine.setAttribute('x1', a.x.toFixed(2));
-            this.#rubberLine.setAttribute('y1', a.y.toFixed(2));
-            this.#rubberLine.setAttribute('x2', b.x.toFixed(2));
-            this.#rubberLine.setAttribute('y2', b.y.toFixed(2));
+            setSvgLine(this.#rubberLine, a.x.toFixed(2), a.y.toFixed(2), b.x.toFixed(2), b.y.toFixed(2));
           }
           break;
         }
@@ -1919,10 +1818,12 @@ export class SketchOverlayLayer {
           const b = this.#viewport.projectSketchToScreen(rb.corner1[0], rb.corner1[1]);
           if (a !== null && b !== null) {
             this.#rubberRect.style.display = '';
-            this.#rubberRect.setAttribute('x', Math.min(a.x, b.x).toFixed(2));
-            this.#rubberRect.setAttribute('y', Math.min(a.y, b.y).toFixed(2));
-            this.#rubberRect.setAttribute('width', Math.abs(b.x - a.x).toFixed(2));
-            this.#rubberRect.setAttribute('height', Math.abs(b.y - a.y).toFixed(2));
+            setSvgAttrs(this.#rubberRect, {
+              x: Math.min(a.x, b.x).toFixed(2),
+              y: Math.min(a.y, b.y).toFixed(2),
+              width: Math.abs(b.x - a.x).toFixed(2),
+              height: Math.abs(b.y - a.y).toFixed(2),
+            });
           }
           break;
         }
@@ -1930,12 +1831,11 @@ export class SketchOverlayLayer {
           const c = this.#viewport.projectSketchToScreen(rb.center[0], rb.center[1]);
           if (c !== null) {
             this.#rubberCircle.style.display = '';
-            this.#rubberCircle.setAttribute('cx', c.x.toFixed(2));
-            this.#rubberCircle.setAttribute('cy', c.y.toFixed(2));
-            this.#rubberCircle.setAttribute(
-              'r',
-              Math.max(rb.radius / Math.max(mmPerPx, 1e-9), 0.5).toFixed(2),
-            );
+            setSvgAttrs(this.#rubberCircle, {
+              cx: c.x.toFixed(2),
+              cy: c.y.toFixed(2),
+              r: Math.max(rb.radius / Math.max(mmPerPx, 1e-9), 0.5).toFixed(2),
+            });
           }
           break;
         }

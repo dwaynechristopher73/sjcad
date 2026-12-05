@@ -3505,1181 +3505,7 @@ export class DocumentSession {
       if (feature !== rawFeature) {
         resolvedFeatures.set(feature.id, feature);
       }
-      if (feature.kind === 'box' || feature.kind === 'cylinder' || feature.kind === 'sphere') {
-        const signature = `${profile.id}|${getFeatureSignature(feature)}`;
-        computedSignatures.set(feature.id, signature);
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#kernel.releaseShape(existing.shapeId);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const shapeId =
-          feature.kind === 'box'
-            ? this.#kernel.createBox(feature.params)
-            : feature.kind === 'cylinder'
-              ? this.#kernel.createCylinder(feature.params)
-              : this.#kernel.createSphere(feature.params);
-
-        try {
-          const volume = this.#kernel.getVolume(shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(shapeId);
-          const featureId = feature.id;
-          const primitiveKind = feature.kind;
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(signature, shapeId, volume, boundingBox, () => {
-              const faces = this.#kernel.getFaceDescriptors(shapeId);
-              const edges = this.#kernel.getEdgeDescriptors(shapeId);
-              return buildPrimitiveTopologyTags(featureId, primitiveKind, faces, edges);
-            }),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'datumPlane') {
-        const resolved = this.#evaluateDatumPlane(feature.id, feature.params, computedSignatures);
-        const signature = `${profile.id}|${resolved.depSig}|${getFeatureSignature(feature)}`;
-        computedSignatures.set(feature.id, signature);
-        const existing = this.#datumPlaneCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        this.#datumPlaneCache.set(feature.id, { signature, frame: resolved.frame });
-        continue;
-      }
-
-      if (feature.kind === 'datumAxis') {
-        const resolved = this.#evaluateDatumAxis(feature.id, feature.params, computedSignatures);
-        const signature = `${profile.id}|${resolved.depSig}|${getFeatureSignature(feature)}`;
-        computedSignatures.set(feature.id, signature);
-        const existing = this.#datumAxisCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        this.#datumAxisCache.set(feature.id, { signature, axis: resolved.axis });
-        continue;
-      }
-
-      if (feature.kind === 'sketch') {
-        const resolvedPlane = this.#resolvePlaneRef(
-          feature.params.plane,
-          feature.id,
-          computedSignatures,
-        );
-        const signature = `${profile.id}|${resolvedPlane.depSig}|${getFeatureSignature(feature)}`;
-        computedSignatures.set(feature.id, signature);
-        const existingSketch = this.#sketchCache.get(feature.id);
-        if (existingSketch !== undefined && existingSketch.signature === signature) {
-          continue;
-        }
-
-        const solveResult = this.#sketchSolver.solve(
-          feature.params.entities,
-          feature.params.constraints,
-          { profile },
-        );
-        const profiles = extractSketchProfiles(solveResult.entities, profile.loopWeldToleranceMm);
-        this.#sketchCache.set(feature.id, {
-          signature,
-          frame: resolvedPlane.frame,
-          solveResult,
-          profiles,
-        });
-        continue;
-      }
-
-      if (feature.kind === 'sketch3d') {
-        const depSigs: string[] = [];
-        for (const entity of feature.params.entities) {
-          if (entity.kind === 'curveOnSurface3d') {
-            const tid = entity.targetFeatureId;
-            const tSig = computedSignatures.get(tid);
-            if (tSig === undefined || !this.#bodyCache.has(tid)) {
-              throw new TopologyOperationError(
-                'INVALID_SOLID_OPERATION',
-                `Sketch3D "${feature.id}" curveOnSurface3d "${entity.id}" references missing upstream solid "${tid}"`,
-                { featureId: feature.id },
-              );
-            }
-            depSigs.push(`${tid}@${tSig}`);
-          }
-        }
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|deps:${depSigs.join(',')}`;
-        computedSignatures.set(feature.id, signature);
-        const existing3D = this.#sketch3DCache.get(feature.id);
-        if (existing3D !== undefined && existing3D.signature === signature) {
-          continue;
-        }
-        if (existing3D !== undefined) {
-          this.#releaseCachedSketch3D(existing3D);
-          this.#sketch3DCache.delete(feature.id);
-        }
-        const built3D = this.#buildSketch3DShape(feature.id, feature.params, profile);
-        this.#sketch3DCache.set(feature.id, {
-          signature,
-          ...built3D,
-          params: feature.params,
-        });
-        continue;
-      }
-
-      if (feature.kind === 'extrude' || feature.kind === 'revolve') {
-        const sketchId = feature.params.sketchFeatureId;
-        const sketchCached = this.#sketchCache.get(sketchId);
-        const sketchSig = computedSignatures.get(sketchId);
-        if (sketchCached === undefined || sketchSig === undefined) {
-          if (
-            this.#sketch3DCache.has(sketchId) ||
-            this.#state.features.some((f) => f.id === sketchId && f.kind === 'sketch3d')
-          ) {
-            throw new TopologyOperationError(
-              'INVALID_SOLID_OPERATION',
-              `Planar operation "${feature.kind}" ("${feature.id}") cannot target non-planar 3D sketch "${sketchId}"; use Sweep or a planar 2D sketch instead`,
-              { featureId: feature.id },
-            );
-          }
-          throw new Error(
-            `Feature "${feature.id}" references missing upstream sketch "${sketchId}"`,
-          );
-        }
-
-        let axisDepSig = '';
-        if (feature.kind === 'revolve' && feature.params.axis.kind === 'datumAxis') {
-          const axisId = feature.params.axis.datumFeatureId;
-          const axisSig = computedSignatures.get(axisId);
-          if (axisSig === undefined || !this.#datumAxisCache.has(axisId)) {
-            throw new Error(
-              `Revolve "${feature.id}" references missing upstream datum axis "${axisId}"`,
-            );
-          }
-          axisDepSig = `|ax:${axisId}@${axisSig}`;
-        }
-
-        let extentDepSig = '';
-        if (feature.kind === 'extrude') {
-          if (
-            feature.params.extent.kind === 'upToFace' ||
-            feature.params.extent.kind === 'offsetFromFace'
-          ) {
-            const extTid = feature.params.extent.targetFeatureId;
-            const extSig = computedSignatures.get(extTid);
-            if (extSig === undefined || !this.#bodyCache.has(extTid)) {
-              throw new Error(
-                `Extrude "${feature.id}" references missing upstream extent target "${extTid}"`,
-              );
-            }
-            extentDepSig = `|extTgt:${extTid}@${extSig}`;
-          } else if (
-            feature.params.extent.kind === 'upToNext' &&
-            feature.params.extent.targetFeatureId !== undefined
-          ) {
-            const extTid = feature.params.extent.targetFeatureId;
-            const extSig = computedSignatures.get(extTid);
-            if (extSig === undefined || !this.#bodyCache.has(extTid)) {
-              throw new Error(
-                `Extrude "${feature.id}" references missing upstream upToNext target "${extTid}"`,
-              );
-            }
-            extentDepSig = `|extTgt:${extTid}@${extSig}`;
-          }
-        }
-
-        const targetIds = feature.params.targetFeatureIds ?? [];
-        const targetSigs: string[] = [];
-        for (const tid of targetIds) {
-          const targetSig = computedSignatures.get(tid);
-          if (targetSig === undefined || !this.#bodyCache.has(tid)) {
-            throw new Error(
-              `Feature "${feature.id}" references missing upstream solid target "${tid}"`,
-            );
-          }
-          targetSigs.push(`${tid}@${targetSig}`);
-          if (feature.params.operation !== 'new') {
-            consumedTargets.add(tid);
-          }
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|sk:${sketchSig}${axisDepSig}${extentDepSig}|tgt:${targetSigs.join(',')}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#releaseCachedBody(existing);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built =
-          feature.kind === 'extrude'
-            ? this.#buildExtrudeShape(feature.id, feature.params, sketchCached, profile)
-            : this.#buildRevolveShape(feature.id, feature.params, sketchCached, profile);
-
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'fillet' || feature.kind === 'chamfer' || feature.kind === 'shell') {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `Feature "${feature.id}" references missing upstream solid target "${targetId}"`,
-          );
-        }
-        consumedTargets.add(targetId);
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#kernel.releaseShape(existing.shapeId);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built =
-          feature.kind === 'fillet'
-            ? this.#buildFilletShape(feature.id, feature.params, targetBody, profile)
-            : feature.kind === 'chamfer'
-              ? this.#buildChamferShape(feature.id, feature.params, targetBody, profile)
-              : this.#buildShellShape(feature.id, feature.params, targetBody, profile);
-
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'boolean') {
-        const baseId = feature.params.baseFeatureId;
-        const baseBody = this.#bodyCache.get(baseId);
-        const baseSig = computedSignatures.get(baseId);
-        if (baseBody === undefined || baseSig === undefined) {
-          throw new Error(
-            `Boolean "${feature.id}" references missing upstream base solid "${baseId}"`,
-          );
-        }
-        consumedTargets.add(baseId);
-
-        const toolBodies: CachedBody[] = [];
-        const toolSigs: string[] = [];
-        for (const tid of feature.params.toolFeatureIds) {
-          const toolBody = this.#bodyCache.get(tid);
-          const toolSig = computedSignatures.get(tid);
-          if (toolBody === undefined || toolSig === undefined) {
-            throw new Error(
-              `Boolean "${feature.id}" references missing upstream tool solid "${tid}"`,
-            );
-          }
-          toolBodies.push(toolBody);
-          toolSigs.push(`${tid}@${toolSig}`);
-          if (feature.params.keepTools !== true) {
-            consumedTargets.add(tid);
-          }
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|base:${baseId}@${baseSig}|tools:${toolSigs.join(',')}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#kernel.releaseShape(existing.shapeId);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildBooleanShape(
-          feature.id,
-          feature.params,
-          baseBody,
-          toolBodies,
-          profile,
-        );
-
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'mirror') {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `Mirror "${feature.id}" references missing upstream solid "${targetId}"`,
-          );
-        }
-        const resolvedPlane = this.#resolvePlaneRef(
-          feature.params.plane,
-          feature.id,
-          computedSignatures,
-        );
-        if (feature.params.operation === 'join' || feature.params.keepOriginal === false) {
-          consumedTargets.add(targetId);
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|pl:${resolvedPlane.depSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#kernel.releaseShape(existing.shapeId);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildMirrorShape(
-          feature.id,
-          feature.params,
-          targetBody,
-          resolvedPlane.frame,
-          profile,
-        );
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'linearPattern') {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `LinearPattern "${feature.id}" references missing upstream solid "${targetId}"`,
-          );
-        }
-        if (feature.params.includeSeed !== false) {
-          consumedTargets.add(targetId);
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#kernel.releaseShape(existing.shapeId);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildLinearPatternShape(feature.id, feature.params, targetBody, profile);
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'circularPattern') {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `CircularPattern "${feature.id}" references missing upstream solid "${targetId}"`,
-          );
-        }
-        const resolvedAxis = this.#resolveAxisRef(
-          feature.params.axis,
-          feature.id,
-          computedSignatures,
-        );
-        if (feature.params.includeSeed !== false) {
-          consumedTargets.add(targetId);
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|ax:${resolvedAxis.depSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#kernel.releaseShape(existing.shapeId);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildCircularPatternShape(
-          feature.id,
-          feature.params,
-          targetBody,
-          resolvedAxis.axis,
-          profile,
-        );
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'loft') {
-        const sectionSigs: string[] = [];
-        for (const sec of feature.params.sections) {
-          const skSig = computedSignatures.get(sec.sketchFeatureId);
-          if (skSig === undefined || !this.#sketchCache.has(sec.sketchFeatureId)) {
-            throw new Error(
-              `Loft "${feature.id}" references missing upstream sketch "${sec.sketchFeatureId}"`,
-            );
-          }
-          sectionSigs.push(`${sec.sketchFeatureId}@${skSig}`);
-        }
-
-        const operation = feature.params.operation ?? 'new';
-        const targetIds = feature.params.targetFeatureIds ?? [];
-        const targetSigs: string[] = [];
-        for (const tid of targetIds) {
-          const tSig = computedSignatures.get(tid);
-          if (tSig === undefined || !this.#bodyCache.has(tid)) {
-            throw new Error(
-              `Loft "${feature.id}" references missing upstream solid target "${tid}"`,
-            );
-          }
-          targetSigs.push(`${tid}@${tSig}`);
-          if (operation !== 'new') {
-            consumedTargets.add(tid);
-          }
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|sec:${sectionSigs.join(',')}|tgt:${targetSigs.join(',')}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#kernel.releaseShape(existing.shapeId);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildLoftShape(feature.id, feature.params, profile);
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'sweep') {
-        const profileSkId = feature.params.profileSketchFeatureId;
-        const profileSkSig = computedSignatures.get(profileSkId);
-        if (profileSkSig === undefined || !this.#sketchCache.has(profileSkId)) {
-          throw new Error(
-            `Sweep "${feature.id}" references missing upstream profile sketch "${profileSkId}"`,
-          );
-        }
-
-        let spineDepSig: string;
-        if (feature.params.spine.kind === 'sketchEntities') {
-          const spSkId = feature.params.spine.sketchFeatureId;
-          const spSkSig = computedSignatures.get(spSkId);
-          if (spSkSig === undefined || !this.#sketchCache.has(spSkId)) {
-            throw new Error(
-              `Sweep "${feature.id}" references missing upstream spine sketch "${spSkId}"`,
-            );
-          }
-          spineDepSig = `sk:${spSkId}@${spSkSig}`;
-        } else if (feature.params.spine.kind === 'sketch3d') {
-          const sp3dId = feature.params.spine.sketch3dFeatureId;
-          const sp3dSig = computedSignatures.get(sp3dId);
-          if (sp3dSig === undefined || !this.#sketch3DCache.has(sp3dId)) {
-            throw new TopologyOperationError(
-              'INVALID_SOLID_OPERATION',
-              `Sweep "${feature.id}" references missing or suppressed upstream 3D sketch spine "${sp3dId}"`,
-              { featureId: feature.id },
-            );
-          }
-          spineDepSig = `sk3d:${sp3dId}@${sp3dSig}`;
-        } else {
-          const srcId = feature.params.spine.sourceFeatureId;
-          const srcSig = computedSignatures.get(srcId);
-          if (srcSig === undefined || !this.#bodyCache.has(srcId)) {
-            throw new Error(
-              `Sweep "${feature.id}" references missing upstream solid spine "${srcId}"`,
-            );
-          }
-          spineDepSig = `solid:${srcId}@${srcSig}`;
-        }
-
-        let auxSpineDepSig = '';
-        if (feature.params.auxSpine !== undefined) {
-          if (feature.params.auxSpine.kind === 'sketchEntities') {
-            const auxSkId = feature.params.auxSpine.sketchFeatureId;
-            const auxSkSig = computedSignatures.get(auxSkId);
-            if (auxSkSig === undefined || !this.#sketchCache.has(auxSkId)) {
-              throw new Error(
-                `Sweep "${feature.id}" references missing upstream auxSpine sketch "${auxSkId}"`,
-              );
-            }
-            auxSpineDepSig = `|aux:sk:${auxSkId}@${auxSkSig}`;
-          } else if (feature.params.auxSpine.kind === 'sketch3d') {
-            const aux3dId = feature.params.auxSpine.sketch3dFeatureId;
-            const aux3dSig = computedSignatures.get(aux3dId);
-            if (aux3dSig === undefined || !this.#sketch3DCache.has(aux3dId)) {
-              throw new TopologyOperationError(
-                'INVALID_SOLID_OPERATION',
-                `Sweep "${feature.id}" references missing or suppressed upstream 3D sketch auxSpine "${aux3dId}"`,
-                { featureId: feature.id },
-              );
-            }
-            auxSpineDepSig = `|aux:sk3d:${aux3dId}@${aux3dSig}`;
-          } else {
-            const auxSrcId = feature.params.auxSpine.sourceFeatureId;
-            const auxSrcSig = computedSignatures.get(auxSrcId);
-            if (auxSrcSig === undefined || !this.#bodyCache.has(auxSrcId)) {
-              throw new Error(
-                `Sweep "${feature.id}" references missing upstream solid auxSpine "${auxSrcId}"`,
-              );
-            }
-            auxSpineDepSig = `|aux:solid:${auxSrcId}@${auxSrcSig}`;
-          }
-        }
-
-        const operation = feature.params.operation ?? 'new';
-        const targetIds = feature.params.targetFeatureIds ?? [];
-        const targetSigs: string[] = [];
-        for (const tid of targetIds) {
-          const tSig = computedSignatures.get(tid);
-          if (tSig === undefined || !this.#bodyCache.has(tid)) {
-            throw new Error(
-              `Sweep "${feature.id}" references missing upstream solid target "${tid}"`,
-            );
-          }
-          targetSigs.push(`${tid}@${tSig}`);
-          if (operation !== 'new') {
-            consumedTargets.add(tid);
-          }
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|prof:${profileSkId}@${profileSkSig}|spine:${spineDepSig}${auxSpineDepSig}|tgt:${targetSigs.join(',')}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#releaseCachedBody(existing);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildSweepShape(feature.id, feature.params, profile);
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'hole') {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `Hole "${feature.id}" references missing upstream solid target "${targetId}"`,
-          );
-        }
-        consumedTargets.add(targetId);
-
-        let resolvedOrigin: Vec3;
-        let resolvedAxis: Vec3;
-        let placementDepSig: string;
-        if (feature.params.placement.kind === 'plane2D') {
-          const resolvedPlane = this.#resolvePlaneRef(
-            feature.params.placement.plane,
-            feature.id,
-            computedSignatures,
-          );
-          resolvedOrigin = point2DTo3D(resolvedPlane.frame, feature.params.placement.center2D);
-          resolvedAxis =
-            feature.params.placement.flipAxis === true
-              ? resolvedPlane.frame.normal
-              : scaleVec3(resolvedPlane.frame.normal, -1);
-          placementDepSig = `plane2D:${resolvedPlane.depSig}`;
-        } else {
-          resolvedOrigin = feature.params.placement.origin;
-          resolvedAxis = feature.params.placement.axis;
-          placementDepSig = 'explicit3D';
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|pl:${placementDepSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#releaseCachedBody(existing);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildHoleShape(
-          feature.id,
-          feature.params,
-          targetBody,
-          resolvedOrigin,
-          resolvedAxis,
-          profile,
-        );
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-              {
-                holeDroMetadata: built.holeDroMetadata,
-                holeThreadMetadata: built.holeThreadMetadata,
-              },
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'draft') {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `Draft "${feature.id}" references missing upstream solid target "${targetId}"`,
-          );
-        }
-        consumedTargets.add(targetId);
-
-        let neutralPlane: NeutralPlaneSpec;
-        let npDepSig: string;
-        if (feature.params.neutralPlane.kind === 'explicit') {
-          neutralPlane = {
-            origin: feature.params.neutralPlane.origin,
-            normal: feature.params.neutralPlane.normal,
-          };
-          npDepSig = 'explicit';
-        } else {
-          const resolvedPlane = this.#resolvePlaneRef(
-            feature.params.neutralPlane,
-            feature.id,
-            computedSignatures,
-          );
-          neutralPlane = {
-            origin: resolvedPlane.frame.origin,
-            normal: resolvedPlane.frame.normal,
-          };
-          npDepSig = resolvedPlane.depSig;
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|np:${npDepSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#releaseCachedBody(existing);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildDraftShape(feature.id, feature.params, targetBody, neutralPlane);
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'rib') {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `Rib "${feature.id}" references missing upstream solid target "${targetId}"`,
-          );
-        }
-        const sketchId = feature.params.sketchFeatureId;
-        const sketchCached = this.#sketchCache.get(sketchId);
-        const sketchSig = computedSignatures.get(sketchId);
-        if (sketchCached === undefined || sketchSig === undefined) {
-          throw new Error(
-            `Rib "${feature.id}" references missing upstream sketch "${sketchId}"`,
-          );
-        }
-        consumedTargets.add(targetId);
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|sk:${sketchId}@${sketchSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#releaseCachedBody(existing);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildRibShape(
-          feature.id,
-          feature.params,
-          targetBody,
-          sketchCached,
-          profile,
-        );
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'splitBody') {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `SplitBody "${feature.id}" references missing upstream solid target "${targetId}"`,
-          );
-        }
-        consumedTargets.add(targetId);
-
-        let resolvedTool: SplitBodyToolSpec;
-        let toolDepSig: string;
-        if (feature.params.tool.kind === 'planeRef') {
-          const resolvedPlane = this.#resolvePlaneRef(
-            feature.params.tool.plane,
-            feature.id,
-            computedSignatures,
-          );
-          resolvedTool = {
-            kind: 'plane',
-            origin: resolvedPlane.frame.origin,
-            normal: resolvedPlane.frame.normal,
-          };
-          toolDepSig = `planeRef:${resolvedPlane.depSig}`;
-        } else if (feature.params.tool.kind === 'plane') {
-          resolvedTool = {
-            kind: 'plane',
-            origin: feature.params.tool.origin,
-            normal: feature.params.tool.normal,
-          };
-          toolDepSig = 'plane';
-        } else {
-          const toolShapeIds: ShapeId[] = [];
-          const toolSigs: string[] = [];
-          for (const tid of feature.params.tool.toolFeatureIds) {
-            const toolBody = this.#bodyCache.get(tid);
-            const toolSig = computedSignatures.get(tid);
-            if (toolBody === undefined || toolSig === undefined) {
-              throw new Error(
-                `SplitBody "${feature.id}" references missing upstream tool solid "${tid}"`,
-              );
-            }
-            toolShapeIds.push(toolBody.shapeId);
-            toolSigs.push(`${tid}@${toolSig}`);
-            if (feature.params.keepTools !== true) {
-              consumedTargets.add(tid);
-            }
-          }
-          resolvedTool = { kind: 'tools', toolShapeIds };
-          toolDepSig = `tools:${toolSigs.join(',')}`;
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|tool:${toolDepSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#releaseCachedBody(existing);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildSplitBodyShape(
-          feature.id,
-          feature.params,
-          targetBody,
-          resolvedTool,
-        );
-        try {
-          const volume =
-            built.splitFragments !== undefined
-              ? built.splitFragments.reduce((sum, f) => sum + f.volume, 0)
-              : this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-              { splitFragments: built.splitFragments },
-            ),
-          );
-        } catch (error: unknown) {
-          const toRelease = new Set<ShapeId>([built.shapeId]);
-          if (built.splitFragments !== undefined) {
-            for (const frag of built.splitFragments) {
-              toRelease.add(frag.shapeId);
-            }
-          }
-          this.#releaseTempShapes([...toRelease]);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'scaleBody') {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `ScaleBody "${feature.id}" references missing upstream solid target "${targetId}"`,
-          );
-        }
-        consumedTargets.add(targetId);
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#releaseCachedBody(existing);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildScaleBodyShape(feature.id, feature.params, targetBody);
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      if (feature.kind === 'mold_compensation') {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `MoldCompensation "${feature.id}" references missing upstream solid target "${targetId}"`,
-          );
-        }
-        if (!feature.params.keepNominalBody) {
-          consumedTargets.add(targetId);
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const [sx, sy, sz] = feature.params.resolvedScale;
-        const isPassthrough =
-          !feature.params.enabled ||
-          (Math.abs(sx - 1) <= 1e-12 && Math.abs(sy - 1) <= 1e-12 && Math.abs(sz - 1) <= 1e-12);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (
-          existing !== undefined &&
-          existing.signature === signature &&
-          (!isPassthrough || (existing.borrowedShape === true && existing.shapeId === targetBody.shapeId))
-        ) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#releaseCachedBody(existing);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        if (isPassthrough) {
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              targetBody.shapeId,
-              targetBody.volume,
-              cloneBoundingBox(targetBody.boundingBox),
-              () => this.#getBodyTopology(targetBody),
-              { borrowedShape: true },
-            ),
-          );
-          continue;
-        }
-
-        const built = this.#buildMoldCompensationShape(feature.id, feature.params, targetBody);
-        try {
-          if (!this.#kernel.isValidShape(built.shapeId)) {
-            throw new TopologyOperationError(
-              'INVALID_SOLID_OPERATION',
-              `MoldCompensation "${feature.id}" produced an invalid B-Rep solid`,
-              { featureId: feature.id },
-            );
-          }
-          const volume = this.#kernel.getVolume(built.shapeId);
-          if (!Number.isFinite(volume) || volume <= 0) {
-            throw new TopologyOperationError(
-              'INVALID_SOLID_OPERATION',
-              `MoldCompensation "${feature.id}" produced a non-positive volume solid`,
-              { featureId: feature.id },
-            );
-          }
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-        continue;
-      }
-
-      // Move/Copy Body feature: 'moveCopyBody'
-      {
-        const targetId = feature.params.targetFeatureId;
-        const targetBody = this.#bodyCache.get(targetId);
-        const targetSig = computedSignatures.get(targetId);
-        if (targetBody === undefined || targetSig === undefined) {
-          throw new Error(
-            `MoveCopyBody "${feature.id}" references missing upstream solid target "${targetId}"`,
-          );
-        }
-        if (!feature.params.copy) {
-          consumedTargets.add(targetId);
-        }
-
-        const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
-        computedSignatures.set(feature.id, signature);
-
-        const existing = this.#bodyCache.get(feature.id);
-        if (existing !== undefined && existing.signature === signature) {
-          continue;
-        }
-        if (existing !== undefined) {
-          this.#releaseCachedBody(existing);
-          this.#bodyCache.delete(feature.id);
-        }
-
-        const built = this.#buildMoveCopyBodyShape(feature.id, feature.params, targetBody);
-        try {
-          const volume = this.#kernel.getVolume(built.shapeId);
-          const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
-          this.#bodyCache.set(
-            feature.id,
-            this.#createCachedBody(
-              signature,
-              built.shapeId,
-              volume,
-              boundingBox,
-              built.resolveTopology,
-            ),
-          );
-        } catch (error: unknown) {
-          this.#kernel.releaseShape(built.shapeId);
-          throw error;
-        }
-      }
+      this.#syncSingleFeature(feature, profile, computedSignatures, consumedTargets);
     }
 
     const activeMoldCompByFeature = new Map<FeatureId, ActiveMoldCompensationMeta>();
@@ -4770,6 +3596,814 @@ export class DocumentSession {
     this.#evaluatedParameters = evaluatedParameters;
     this.#resolvedFeatures = resolvedFeatures;
     this.#activeMoldCompByFeature = activeMoldCompByFeature;
+  }
+
+  #requireTargetBody(
+    label: string,
+    featureId: FeatureId,
+    targetId: FeatureId,
+    computedSignatures: ReadonlyMap<FeatureId, string>,
+    noun = 'upstream solid target',
+  ): { readonly body: CachedBody; readonly sig: string } {
+    const body = this.#bodyCache.get(targetId);
+    const sig = computedSignatures.get(targetId);
+    if (body === undefined || sig === undefined) {
+      throw new Error(`${label} "${featureId}" references missing ${noun} "${targetId}"`);
+    }
+    return { body, sig };
+  }
+
+  #syncBuiltBody(
+    featureId: FeatureId,
+    signature: string,
+    build: () => BuiltSolidResult,
+    extra?: (built: BuiltSolidResult) => {
+      readonly volume?: number;
+      readonly meta?: {
+        readonly holeDroMetadata?: HoleDroMetadata | undefined;
+        readonly holeThreadMetadata?: ResolvedHoleThreadMetadata | null | undefined;
+        readonly splitFragments?: readonly CachedSplitFragment[] | undefined;
+        readonly borrowedShape?: boolean | undefined;
+      };
+      readonly validateShape?: (shapeId: ShapeId) => void;
+      readonly validateVolume?: (volume: number) => void;
+    },
+  ): void {
+    const existing = this.#bodyCache.get(featureId);
+    if (existing !== undefined && existing.signature === signature) {
+      return;
+    }
+    if (existing !== undefined) {
+      this.#releaseCachedBody(existing);
+      this.#bodyCache.delete(featureId);
+    }
+
+    const built = build();
+    try {
+      const cfg = extra !== undefined ? extra(built) : undefined;
+      if (cfg?.validateShape !== undefined) {
+        cfg.validateShape(built.shapeId);
+      }
+      const volume = cfg?.volume ?? this.#kernel.getVolume(built.shapeId);
+      if (cfg?.validateVolume !== undefined) {
+        cfg.validateVolume(volume);
+      }
+      const boundingBox = this.#kernel.getBoundingBox(built.shapeId);
+      this.#bodyCache.set(
+        featureId,
+        this.#createCachedBody(
+          signature,
+          built.shapeId,
+          volume,
+          boundingBox,
+          built.resolveTopology,
+          cfg?.meta,
+        ),
+      );
+    } catch (error: unknown) {
+      if (built.splitFragments !== undefined) {
+        const toRelease = new Set<ShapeId>([built.shapeId]);
+        for (const frag of built.splitFragments) {
+          toRelease.add(frag.shapeId);
+        }
+        this.#releaseTempShapes([...toRelease]);
+      } else {
+        this.#kernel.releaseShape(built.shapeId);
+      }
+      throw error;
+    }
+  }
+
+  #collectTargetSigs(
+    label: string,
+    featureId: FeatureId,
+    targetIds: readonly FeatureId[],
+    computedSignatures: ReadonlyMap<FeatureId, string>,
+    consume: boolean,
+    consumedTargets: Set<FeatureId>,
+    noun = 'upstream solid target',
+  ): { readonly bodies: CachedBody[]; readonly sigs: string[] } {
+    const bodies: CachedBody[] = [];
+    const sigs: string[] = [];
+    for (const tid of targetIds) {
+      const { body, sig } = this.#requireTargetBody(label, featureId, tid, computedSignatures, noun);
+      bodies.push(body);
+      sigs.push(`${tid}@${sig}`);
+      if (consume) {
+        consumedTargets.add(tid);
+      }
+    }
+    return { bodies, sigs };
+  }
+
+  #syncPrimaryFeature(
+    feature: FeatureNode,
+    profile: PrecisionProfile,
+    computedSignatures: Map<FeatureId, string>,
+    consumedTargets: Set<FeatureId>,
+  ): boolean {
+    if (feature.kind === 'box' || feature.kind === 'cylinder' || feature.kind === 'sphere') {
+      const signature = `${profile.id}|${getFeatureSignature(feature)}`;
+      computedSignatures.set(feature.id, signature);
+      const featureId = feature.id;
+      const primitiveKind = feature.kind;
+      this.#syncBuiltBody(feature.id, signature, () => {
+        const shapeId =
+          feature.kind === 'box'
+            ? this.#kernel.createBox(feature.params)
+            : feature.kind === 'cylinder'
+              ? this.#kernel.createCylinder(feature.params)
+              : this.#kernel.createSphere(feature.params);
+        return {
+          shapeId,
+          resolveTopology: () =>
+            buildPrimitiveTopologyTags(
+              featureId,
+              primitiveKind,
+              this.#kernel.getFaceDescriptors(shapeId),
+              this.#kernel.getEdgeDescriptors(shapeId),
+            ),
+        };
+      });
+      return true;
+    }
+
+    if (feature.kind === 'datumPlane') {
+      const resolved = this.#evaluateDatumPlane(feature.id, feature.params, computedSignatures);
+      const signature = `${profile.id}|${resolved.depSig}|${getFeatureSignature(feature)}`;
+      computedSignatures.set(feature.id, signature);
+      const existing = this.#datumPlaneCache.get(feature.id);
+      if (existing === undefined || existing.signature !== signature) {
+        this.#datumPlaneCache.set(feature.id, { signature, frame: resolved.frame });
+      }
+      return true;
+    }
+
+    if (feature.kind === 'datumAxis') {
+      const resolved = this.#evaluateDatumAxis(feature.id, feature.params, computedSignatures);
+      const signature = `${profile.id}|${resolved.depSig}|${getFeatureSignature(feature)}`;
+      computedSignatures.set(feature.id, signature);
+      const existing = this.#datumAxisCache.get(feature.id);
+      if (existing === undefined || existing.signature !== signature) {
+        this.#datumAxisCache.set(feature.id, { signature, axis: resolved.axis });
+      }
+      return true;
+    }
+
+    if (feature.kind === 'sketch') {
+      const resolvedPlane = this.#resolvePlaneRef(
+        feature.params.plane,
+        feature.id,
+        computedSignatures,
+      );
+      const signature = `${profile.id}|${resolvedPlane.depSig}|${getFeatureSignature(feature)}`;
+      computedSignatures.set(feature.id, signature);
+      const existingSketch = this.#sketchCache.get(feature.id);
+      if (existingSketch === undefined || existingSketch.signature !== signature) {
+        const solveResult = this.#sketchSolver.solve(
+          feature.params.entities,
+          feature.params.constraints,
+          { profile },
+        );
+        const profiles = extractSketchProfiles(solveResult.entities, profile.loopWeldToleranceMm);
+        this.#sketchCache.set(feature.id, {
+          signature,
+          frame: resolvedPlane.frame,
+          solveResult,
+          profiles,
+        });
+      }
+      return true;
+    }
+
+    if (feature.kind === 'sketch3d') {
+      const depSigs: string[] = [];
+      for (const entity of feature.params.entities) {
+        if (entity.kind === 'curveOnSurface3d') {
+          const tid = entity.targetFeatureId;
+          const tSig = computedSignatures.get(tid);
+          if (tSig === undefined || !this.#bodyCache.has(tid)) {
+            throw new TopologyOperationError(
+              'INVALID_SOLID_OPERATION',
+              `Sketch3D "${feature.id}" curveOnSurface3d "${entity.id}" references missing upstream solid "${tid}"`,
+              { featureId: feature.id },
+            );
+          }
+          depSigs.push(`${tid}@${tSig}`);
+        }
+      }
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|deps:${depSigs.join(',')}`;
+      computedSignatures.set(feature.id, signature);
+      const existing3D = this.#sketch3DCache.get(feature.id);
+      if (existing3D === undefined || existing3D.signature !== signature) {
+        if (existing3D !== undefined) {
+          this.#releaseCachedSketch3D(existing3D);
+          this.#sketch3DCache.delete(feature.id);
+        }
+        const built3D = this.#buildSketch3DShape(feature.id, feature.params, profile);
+        this.#sketch3DCache.set(feature.id, {
+          signature,
+          ...built3D,
+          params: feature.params,
+        });
+      }
+      return true;
+    }
+
+    if (feature.kind === 'extrude' || feature.kind === 'revolve') {
+      const sketchId = feature.params.sketchFeatureId;
+      const sketchCached = this.#sketchCache.get(sketchId);
+      const sketchSig = computedSignatures.get(sketchId);
+      if (sketchCached === undefined || sketchSig === undefined) {
+        if (
+          this.#sketch3DCache.has(sketchId) ||
+          this.#state.features.some((f) => f.id === sketchId && f.kind === 'sketch3d')
+        ) {
+          throw new TopologyOperationError(
+            'INVALID_SOLID_OPERATION',
+            `Planar operation "${feature.kind}" ("${feature.id}") cannot target non-planar 3D sketch "${sketchId}"; use Sweep or a planar 2D sketch instead`,
+            { featureId: feature.id },
+          );
+        }
+        throw new Error(
+          `Feature "${feature.id}" references missing upstream sketch "${sketchId}"`,
+        );
+      }
+
+      let axisDepSig = '';
+      if (feature.kind === 'revolve' && feature.params.axis.kind === 'datumAxis') {
+        const axisId = feature.params.axis.datumFeatureId;
+        const axisSig = computedSignatures.get(axisId);
+        if (axisSig === undefined || !this.#datumAxisCache.has(axisId)) {
+          throw new Error(
+            `Revolve "${feature.id}" references missing upstream datum axis "${axisId}"`,
+          );
+        }
+        axisDepSig = `|ax:${axisId}@${axisSig}`;
+      }
+
+      let extentDepSig = '';
+      if (feature.kind === 'extrude') {
+        const ext = feature.params.extent;
+        if (ext.kind === 'upToFace' || ext.kind === 'offsetFromFace') {
+          const { sig } = this.#requireTargetBody(
+            'Extrude',
+            feature.id,
+            ext.targetFeatureId,
+            computedSignatures,
+            'upstream extent target',
+          );
+          extentDepSig = `|extTgt:${ext.targetFeatureId}@${sig}`;
+        } else if (ext.kind === 'upToNext' && ext.targetFeatureId !== undefined) {
+          const { sig } = this.#requireTargetBody(
+            'Extrude',
+            feature.id,
+            ext.targetFeatureId,
+            computedSignatures,
+            'upstream upToNext target',
+          );
+          extentDepSig = `|extTgt:${ext.targetFeatureId}@${sig}`;
+        }
+      }
+
+      const { sigs: targetSigs } = this.#collectTargetSigs(
+        'Feature',
+        feature.id,
+        feature.params.targetFeatureIds ?? [],
+        computedSignatures,
+        feature.params.operation !== 'new',
+        consumedTargets,
+      );
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|sk:${sketchSig}${axisDepSig}${extentDepSig}|tgt:${targetSigs.join(',')}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        feature.kind === 'extrude'
+          ? this.#buildExtrudeShape(feature.id, feature.params, sketchCached, profile)
+          : this.#buildRevolveShape(feature.id, feature.params, sketchCached, profile),
+      );
+      return true;
+    }
+
+    if (feature.kind === 'fillet' || feature.kind === 'chamfer' || feature.kind === 'shell') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'Feature',
+        feature.id,
+        targetId,
+        computedSignatures,
+      );
+      consumedTargets.add(targetId);
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        feature.kind === 'fillet'
+          ? this.#buildFilletShape(feature.id, feature.params, targetBody, profile)
+          : feature.kind === 'chamfer'
+            ? this.#buildChamferShape(feature.id, feature.params, targetBody, profile)
+            : this.#buildShellShape(feature.id, feature.params, targetBody, profile),
+      );
+      return true;
+    }
+
+    if (feature.kind === 'boolean') {
+      const baseId = feature.params.baseFeatureId;
+      const { body: baseBody, sig: baseSig } = this.#requireTargetBody(
+        'Boolean',
+        feature.id,
+        baseId,
+        computedSignatures,
+        'upstream base solid',
+      );
+      consumedTargets.add(baseId);
+      const { bodies: toolBodies, sigs: toolSigs } = this.#collectTargetSigs(
+        'Boolean',
+        feature.id,
+        feature.params.toolFeatureIds,
+        computedSignatures,
+        feature.params.keepTools !== true,
+        consumedTargets,
+        'upstream tool solid',
+      );
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|base:${baseId}@${baseSig}|tools:${toolSigs.join(',')}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildBooleanShape(feature.id, feature.params, baseBody, toolBodies, profile),
+      );
+      return true;
+    }
+
+    if (feature.kind === 'mirror') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'Mirror',
+        feature.id,
+        targetId,
+        computedSignatures,
+        'upstream solid',
+      );
+      const resolvedPlane = this.#resolvePlaneRef(
+        feature.params.plane,
+        feature.id,
+        computedSignatures,
+      );
+      if (feature.params.operation === 'join' || feature.params.keepOriginal === false) {
+        consumedTargets.add(targetId);
+      }
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|pl:${resolvedPlane.depSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildMirrorShape(feature.id, feature.params, targetBody, resolvedPlane.frame, profile),
+      );
+      return true;
+    }
+
+    if (feature.kind === 'linearPattern') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'LinearPattern',
+        feature.id,
+        targetId,
+        computedSignatures,
+        'upstream solid',
+      );
+      if (feature.params.includeSeed !== false) {
+        consumedTargets.add(targetId);
+      }
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildLinearPatternShape(feature.id, feature.params, targetBody, profile),
+      );
+      return true;
+    }
+
+    if (feature.kind === 'circularPattern') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'CircularPattern',
+        feature.id,
+        targetId,
+        computedSignatures,
+        'upstream solid',
+      );
+      const resolvedAxis = this.#resolveAxisRef(
+        feature.params.axis,
+        feature.id,
+        computedSignatures,
+      );
+      if (feature.params.includeSeed !== false) {
+        consumedTargets.add(targetId);
+      }
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|ax:${resolvedAxis.depSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildCircularPatternShape(
+          feature.id,
+          feature.params,
+          targetBody,
+          resolvedAxis.axis,
+          profile,
+        ),
+      );
+      return true;
+    }
+
+    return false;
+  }
+
+  #syncSingleFeature(
+    feature: FeatureNode,
+    profile: PrecisionProfile,
+    computedSignatures: Map<FeatureId, string>,
+    consumedTargets: Set<FeatureId>,
+  ): void {
+    if (this.#syncPrimaryFeature(feature, profile, computedSignatures, consumedTargets)) {
+      return;
+    }
+
+    if (feature.kind === 'loft') {
+      const sectionSigs: string[] = [];
+      for (const sec of feature.params.sections) {
+        const skSig = computedSignatures.get(sec.sketchFeatureId);
+        if (skSig === undefined || !this.#sketchCache.has(sec.sketchFeatureId)) {
+          throw new Error(
+            `Loft "${feature.id}" references missing upstream sketch "${sec.sketchFeatureId}"`,
+          );
+        }
+        sectionSigs.push(`${sec.sketchFeatureId}@${skSig}`);
+      }
+      const operation = feature.params.operation ?? 'new';
+      const { sigs: targetSigs } = this.#collectTargetSigs(
+        'Loft',
+        feature.id,
+        feature.params.targetFeatureIds ?? [],
+        computedSignatures,
+        operation !== 'new',
+        consumedTargets,
+      );
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|sec:${sectionSigs.join(',')}|tgt:${targetSigs.join(',')}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildLoftShape(feature.id, feature.params, profile),
+      );
+      return;
+    }
+
+    if (feature.kind === 'sweep') {
+      const profileSkId = feature.params.profileSketchFeatureId;
+      const profileSkSig = computedSignatures.get(profileSkId);
+      if (profileSkSig === undefined || !this.#sketchCache.has(profileSkId)) {
+        throw new Error(
+          `Sweep "${feature.id}" references missing upstream profile sketch "${profileSkId}"`,
+        );
+      }
+
+      const resolveSpineDep = (
+        ref: SweepFeatureParams['spine'],
+        roleLabel: 'spine' | 'auxSpine',
+      ): string => {
+        if (ref.kind === 'sketchEntities') {
+          const skSig = computedSignatures.get(ref.sketchFeatureId);
+          if (skSig === undefined || !this.#sketchCache.has(ref.sketchFeatureId)) {
+            throw new Error(
+              `Sweep "${feature.id}" references missing upstream ${roleLabel} sketch "${ref.sketchFeatureId}"`,
+            );
+          }
+          return `sk:${ref.sketchFeatureId}@${skSig}`;
+        }
+        if (ref.kind === 'sketch3d') {
+          const sp3dSig = computedSignatures.get(ref.sketch3dFeatureId);
+          if (sp3dSig === undefined || !this.#sketch3DCache.has(ref.sketch3dFeatureId)) {
+            throw new TopologyOperationError(
+              'INVALID_SOLID_OPERATION',
+              `Sweep "${feature.id}" references missing or suppressed upstream 3D sketch ${roleLabel} "${ref.sketch3dFeatureId}"`,
+              { featureId: feature.id },
+            );
+          }
+          return `sk3d:${ref.sketch3dFeatureId}@${sp3dSig}`;
+        }
+        const { sig } = this.#requireTargetBody(
+          'Sweep',
+          feature.id,
+          ref.sourceFeatureId,
+          computedSignatures,
+          `upstream solid ${roleLabel}`,
+        );
+        return `solid:${ref.sourceFeatureId}@${sig}`;
+      };
+
+      const spineDepSig = resolveSpineDep(feature.params.spine, 'spine');
+      const auxSpineDepSig =
+        feature.params.auxSpine !== undefined
+          ? `|aux:${resolveSpineDep(feature.params.auxSpine, 'auxSpine')}`
+          : '';
+      const operation = feature.params.operation ?? 'new';
+      const { sigs: targetSigs } = this.#collectTargetSigs(
+        'Sweep',
+        feature.id,
+        feature.params.targetFeatureIds ?? [],
+        computedSignatures,
+        operation !== 'new',
+        consumedTargets,
+      );
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|prof:${profileSkId}@${profileSkSig}|spine:${spineDepSig}${auxSpineDepSig}|tgt:${targetSigs.join(',')}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildSweepShape(feature.id, feature.params, profile),
+      );
+      return;
+    }
+
+    if (feature.kind === 'hole') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'Hole',
+        feature.id,
+        targetId,
+        computedSignatures,
+      );
+      consumedTargets.add(targetId);
+
+      let resolvedOrigin: Vec3;
+      let resolvedAxis: Vec3;
+      let placementDepSig: string;
+      if (feature.params.placement.kind === 'plane2D') {
+        const resolvedPlane = this.#resolvePlaneRef(
+          feature.params.placement.plane,
+          feature.id,
+          computedSignatures,
+        );
+        resolvedOrigin = point2DTo3D(resolvedPlane.frame, feature.params.placement.center2D);
+        resolvedAxis =
+          feature.params.placement.flipAxis === true
+            ? resolvedPlane.frame.normal
+            : scaleVec3(resolvedPlane.frame.normal, -1);
+        placementDepSig = `plane2D:${resolvedPlane.depSig}`;
+      } else {
+        resolvedOrigin = feature.params.placement.origin;
+        resolvedAxis = feature.params.placement.axis;
+        placementDepSig = 'explicit3D';
+      }
+
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|pl:${placementDepSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(
+        feature.id,
+        signature,
+        () =>
+          this.#buildHoleShape(
+            feature.id,
+            feature.params,
+            targetBody,
+            resolvedOrigin,
+            resolvedAxis,
+            profile,
+          ),
+        (built) => ({
+          meta: {
+            holeDroMetadata: built.holeDroMetadata,
+            holeThreadMetadata: built.holeThreadMetadata,
+          },
+        }),
+      );
+      return;
+    }
+
+    if (feature.kind === 'draft') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'Draft',
+        feature.id,
+        targetId,
+        computedSignatures,
+      );
+      consumedTargets.add(targetId);
+
+      let neutralPlane: NeutralPlaneSpec;
+      let npDepSig: string;
+      if (feature.params.neutralPlane.kind === 'explicit') {
+        neutralPlane = {
+          origin: feature.params.neutralPlane.origin,
+          normal: feature.params.neutralPlane.normal,
+        };
+        npDepSig = 'explicit';
+      } else {
+        const resolvedPlane = this.#resolvePlaneRef(
+          feature.params.neutralPlane,
+          feature.id,
+          computedSignatures,
+        );
+        neutralPlane = {
+          origin: resolvedPlane.frame.origin,
+          normal: resolvedPlane.frame.normal,
+        };
+        npDepSig = resolvedPlane.depSig;
+      }
+
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|np:${npDepSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildDraftShape(feature.id, feature.params, targetBody, neutralPlane),
+      );
+      return;
+    }
+
+    if (feature.kind === 'rib') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'Rib',
+        feature.id,
+        targetId,
+        computedSignatures,
+      );
+      const sketchId = feature.params.sketchFeatureId;
+      const sketchCached = this.#sketchCache.get(sketchId);
+      const sketchSig = computedSignatures.get(sketchId);
+      if (sketchCached === undefined || sketchSig === undefined) {
+        throw new Error(`Rib "${feature.id}" references missing upstream sketch "${sketchId}"`);
+      }
+      consumedTargets.add(targetId);
+
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|sk:${sketchId}@${sketchSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildRibShape(feature.id, feature.params, targetBody, sketchCached, profile),
+      );
+      return;
+    }
+
+    if (feature.kind === 'splitBody') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'SplitBody',
+        feature.id,
+        targetId,
+        computedSignatures,
+      );
+      consumedTargets.add(targetId);
+
+      let resolvedTool: SplitBodyToolSpec;
+      let toolDepSig: string;
+      if (feature.params.tool.kind === 'planeRef') {
+        const resolvedPlane = this.#resolvePlaneRef(
+          feature.params.tool.plane,
+          feature.id,
+          computedSignatures,
+        );
+        resolvedTool = {
+          kind: 'plane',
+          origin: resolvedPlane.frame.origin,
+          normal: resolvedPlane.frame.normal,
+        };
+        toolDepSig = `planeRef:${resolvedPlane.depSig}`;
+      } else if (feature.params.tool.kind === 'plane') {
+        resolvedTool = {
+          kind: 'plane',
+          origin: feature.params.tool.origin,
+          normal: feature.params.tool.normal,
+        };
+        toolDepSig = 'plane';
+      } else {
+        const { bodies: toolBodies, sigs: toolSigs } = this.#collectTargetSigs(
+          'SplitBody',
+          feature.id,
+          feature.params.tool.toolFeatureIds,
+          computedSignatures,
+          feature.params.keepTools !== true,
+          consumedTargets,
+          'upstream tool solid',
+        );
+        resolvedTool = { kind: 'tools', toolShapeIds: toolBodies.map((b) => b.shapeId) };
+        toolDepSig = `tools:${toolSigs.join(',')}`;
+      }
+
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}|tool:${toolDepSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(
+        feature.id,
+        signature,
+        () => this.#buildSplitBodyShape(feature.id, feature.params, targetBody, resolvedTool),
+        (built) => ({
+          ...(built.splitFragments !== undefined
+            ? { volume: built.splitFragments.reduce((sum, f) => sum + f.volume, 0) }
+            : {}),
+          meta: { splitFragments: built.splitFragments },
+        }),
+      );
+      return;
+    }
+
+    if (feature.kind === 'scaleBody') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'ScaleBody',
+        feature.id,
+        targetId,
+        computedSignatures,
+      );
+      consumedTargets.add(targetId);
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildScaleBodyShape(feature.id, feature.params, targetBody),
+      );
+      return;
+    }
+
+    if (feature.kind === 'mold_compensation') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'MoldCompensation',
+        feature.id,
+        targetId,
+        computedSignatures,
+      );
+      if (!feature.params.keepNominalBody) {
+        consumedTargets.add(targetId);
+      }
+
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
+      computedSignatures.set(feature.id, signature);
+
+      const [sx, sy, sz] = feature.params.resolvedScale;
+      const isPassthrough =
+        !feature.params.enabled ||
+        (Math.abs(sx - 1) <= 1e-12 && Math.abs(sy - 1) <= 1e-12 && Math.abs(sz - 1) <= 1e-12);
+
+      if (isPassthrough) {
+        const existing = this.#bodyCache.get(feature.id);
+        if (
+          existing !== undefined &&
+          existing.signature === signature &&
+          existing.borrowedShape === true &&
+          existing.shapeId === targetBody.shapeId
+        ) {
+          return;
+        }
+        if (existing !== undefined) {
+          this.#releaseCachedBody(existing);
+          this.#bodyCache.delete(feature.id);
+        }
+        this.#bodyCache.set(
+          feature.id,
+          this.#createCachedBody(
+            signature,
+            targetBody.shapeId,
+            targetBody.volume,
+            cloneBoundingBox(targetBody.boundingBox),
+            () => this.#getBodyTopology(targetBody),
+            { borrowedShape: true },
+          ),
+        );
+        return;
+      }
+
+      this.#syncBuiltBody(
+        feature.id,
+        signature,
+        () => this.#buildMoldCompensationShape(feature.id, feature.params, targetBody),
+        () => ({
+          validateShape: (shapeId) => {
+            if (!this.#kernel.isValidShape(shapeId)) {
+              throw new TopologyOperationError(
+                'INVALID_SOLID_OPERATION',
+                `MoldCompensation "${feature.id}" produced an invalid B-Rep solid`,
+                { featureId: feature.id },
+              );
+            }
+          },
+          validateVolume: (volume) => {
+            if (!Number.isFinite(volume) || volume <= 0) {
+              throw new TopologyOperationError(
+                'INVALID_SOLID_OPERATION',
+                `MoldCompensation "${feature.id}" produced a non-positive volume solid`,
+                { featureId: feature.id },
+              );
+            }
+          },
+        }),
+      );
+      return;
+    }
+
+    // Move/Copy Body feature: 'moveCopyBody'
+    if (feature.kind === 'moveCopyBody') {
+      const targetId = feature.params.targetFeatureId;
+      const { body: targetBody, sig: targetSig } = this.#requireTargetBody(
+        'MoveCopyBody',
+        feature.id,
+        targetId,
+        computedSignatures,
+      );
+      if (!feature.params.copy) {
+        consumedTargets.add(targetId);
+      }
+      const signature = `${profile.id}|${getFeatureSignature(feature)}|tgt:${targetId}@${targetSig}`;
+      computedSignatures.set(feature.id, signature);
+      this.#syncBuiltBody(feature.id, signature, () =>
+        this.#buildMoveCopyBodyShape(feature.id, feature.params, targetBody),
+      );
+    }
   }
 
   #releaseAllCachedShapes(): void {
