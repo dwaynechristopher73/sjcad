@@ -100,7 +100,7 @@ Every physical part starts with a file crossing from SJ Cad to a laser cutter, c
   - **Expanding ($\delta_i > 0 \Rightarrow S_i < 1$):** Scale **DOWN** (e.g., Bismuth `+1.10%` $\to S \approx 0.98911968\times$, Investment Plaster `+1.10%`).
   - **Stable ($|\delta_i| < 0.001 \Rightarrow S_i = 1.0$):** Keep **1:1** (`shouldSuggest: false`).
 - **Double-Compensation Guard ($S^2$ Trap Prevention):** When an active Mode B `mold_compensation` feature (`SOLID -> Mold Comp`) already exists in the Feature Tree, `ActiveMoldCompensationMeta` propagates to Mode A export resolution (`resolveMaterialCompensationConfig`) and automatically locks Mode A scale to **`[1, 1, 1]`** (`doubleCompensationBlocked: true`) unless `allowDoubleCompensationOverride === true`, preventing silent $S^2$ scrap (e.g., `+1.54 mm` overshoot on a `50 mm` Ag925 watch case).
-- **Anisotropic B-Rep Honesty (`ANISOTROPIC_BREP_UNSUPPORTED`):** Because `occt-wasm@5.18.6-sjcad.1::transformWithHistory` (`gp_Trsf::SetValues`) coerces non-uniform scales to isotropic $\sqrt[3]{\det}$, Mode B `mold_compensation` and STEP explicitly reject anisotropic `[sx, sy, sz]` with structured `ANISOTROPIC_BREP_UNSUPPORTED` (never silently averaging `(sx + sy + sz) / 3`). Anisotropic polymers and composites apply exact per-axis `[sx, sy, sz]` natively through Mode A `STL`/`3MF`/`SVG`/`DXF`.
+- **Native Anisotropic B-Rep Support (`occt-wasm@5.18.6-sjcad.2`, `EQ-BREP-002`):** Mode B `mold_compensation` and `STEP AP242` exports natively apply exact per-axis anisotropic `[sx, sy, sz]` scaling via `BRepBuilderAPI_GTransform` (`gp_GTrsf` / `gtransformWithHistory`, preserving exact $V' = S_x S_y S_z V$ and bounding spans without ever averaging axes) alongside Mode A `STL`/`3MF`/`SVG`/`DXF` exports.
 
 ---
 

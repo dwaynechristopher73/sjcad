@@ -28,6 +28,7 @@ import {
   UI_CASTING_DRAFT_PRESETS,
   UI_ISO_METRIC_THREAD_PRESETS,
   UI_MOLD_COMP_QUICK_PRESETS,
+  type DirectEditDraft,
   type DraftFeatureDraft,
   type HoleDraft,
   type M34cDraft,
@@ -143,6 +144,27 @@ export class M34cPropertyManagerController {
     readonly previewEl: HTMLDivElement;
   } | null = null;
 
+  #directEditControls: {
+    readonly targetSelect: HTMLSelectElement;
+    readonly opSelect: HTMLSelectElement;
+    readonly faceListEl: HTMLDivElement;
+    readonly offsetDiv: HTMLDivElement;
+    readonly distanceRow: InputRow;
+    readonly translateDiv: HTMLDivElement;
+    readonly dxRow: InputRow;
+    readonly dyRow: InputRow;
+    readonly dzRow: InputRow;
+    readonly joinRow: HTMLLabelElement;
+    readonly joinSelect: HTMLSelectElement;
+    readonly rotateDiv: HTMLDivElement;
+    readonly originXRow: InputRow;
+    readonly originYRow: InputRow;
+    readonly originZRow: InputRow;
+    readonly angleRow: InputRow;
+    readonly deleteHintEl: HTMLDivElement;
+  } | null = null;
+  #lastDirectEditUnit: DisplayUnit | null = null;
+
   constructor(host: M34cPmHost) {
     this.#host = host;
   }
@@ -155,6 +177,8 @@ export class M34cPropertyManagerController {
     this.#scaleControls = null;
     this.#moveCopyControls = null;
     this.#moldCompControls = null;
+    this.#directEditControls = null;
+    this.#lastDirectEditUnit = null;
   }
 
   #patch<K extends M34cDraft['kind']>(
@@ -257,6 +281,9 @@ export class M34cPropertyManagerController {
       case 'mold_compensation':
         this.#buildMoldComp(draft);
         return;
+      case 'directEdit':
+        this.#buildDirectEdit(draft);
+        return;
     }
   }
 
@@ -282,6 +309,9 @@ export class M34cPropertyManagerController {
         return;
       case 'mold_compensation':
         this.#syncMoldComp(draft);
+        return;
+      case 'directEdit':
+        this.#syncDirectEdit(draft);
         return;
     }
   }
@@ -456,6 +486,7 @@ export class M34cPropertyManagerController {
           className: 'pm-topo-remove',
           text: '×',
           title: `Remove face #${String(face.faceIndex)}`,
+          testId: `pm-face-chip-remove-${String(face.faceIndex)}`,
           attrs: { type: 'button' },
         });
         removeBtn.addEventListener('click', () => {
@@ -732,11 +763,20 @@ export class M34cPropertyManagerController {
     c.enabledCheckbox.checked = draft.enabled;
     c.keepNominalCheckbox.checked = draft.keepNominalBody;
     const preset = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === draft.materialId);
-    const s =
+    const sx =
       draft.scaleMode === 'auto-material'
         ? (preset?.scale[0] ?? Number(draft.scaleX))
         : Number(draft.scaleX);
-    const effScale = draft.enabled && Number.isFinite(s) ? s : 1;
+    const sy =
+      draft.scaleMode === 'custom-anisotropic' ? Number(draft.scaleY) : sx;
+    const sz =
+      draft.scaleMode === 'custom-anisotropic' ? Number(draft.scaleZ) : sx;
+    const effX = draft.enabled && Number.isFinite(sx) ? sx : 1;
+    const effY = draft.enabled && Number.isFinite(sy) ? sy : 1;
+    const effZ = draft.enabled && Number.isFinite(sz) ? sz : 1;
+    const isAniso =
+      draft.scaleMode === 'custom-anisotropic' &&
+      (Math.abs(effX - effY) > 1e-6 || Math.abs(effX - effZ) > 1e-6);
     const unit = this.#host.getDisplayUnit();
     const target = listActiveSolidFeatures(this.#host.getEvaluation()).find(
       (f) => f.id === draft.targetFeatureId,
@@ -745,8 +785,175 @@ export class M34cPropertyManagerController {
       target?.boundingBox !== null && target?.boundingBox !== undefined
         ? Math.max(1, target.boundingBox.max[0] - target.boundingBox.min[0])
         : 50;
-    const action =
-      effScale > 1.0005 ? 'Scale UP (Shrinkage)' : effScale < 0.9995 ? 'Scale DOWN (Expansion)' : '1:1 Stable';
-    c.previewEl.textContent = `${action} · ${effScale.toFixed(4)}× · Ref ${formatCompensatedDimensionParity(nomX, 1, unit)} → ${formatCompensatedDimensionParity(nomX, effScale, unit)}`;
+    const action = isAniso
+      ? 'Anisotropic B-Rep (gp_GTrsf)'
+      : effX > 1.0005
+        ? 'Scale UP (Shrinkage)'
+        : effX < 0.9995
+          ? 'Scale DOWN (Expansion)'
+          : '1:1 Stable';
+    const scaleText = isAniso
+      ? `[${effX.toFixed(4)}, ${effY.toFixed(4)}, ${effZ.toFixed(4)}]×`
+      : `${effX.toFixed(4)}×`;
+    c.previewEl.textContent = `${action} · ${scaleText} · Ref ${formatCompensatedDimensionParity(nomX, 1, unit)} → ${formatCompensatedDimensionParity(nomX, effX, unit)}`;
+  }
+
+  // =========================================================================
+  // 8. DIRECT FACE EDIT (G-11 #4: Offset / Move / Rotate / Delete & Heal)
+  // =========================================================================
+  #buildDirectEdit(draft: DirectEditDraft): void {
+    const u = displayUnitLabel(this.#host.getDisplayUnit());
+    const nameRow = this.#fieldInput('directEdit', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
+    const targetRow = createPmSelectRow('Target Body', 'pm-direct-edit-target', (v) => {
+      this.#patch('directEdit', { targetFeatureId: v, faces: [] });
+    });
+    const opRow = this.#fieldSelect(
+      'directEdit',
+      'operation',
+      'Operation',
+      'pm-direct-edit-op',
+      getUiSelectOptions('pm-direct-edit-op'),
+      draft.operation,
+    );
+    const faceListEl = createEl('div', { className: 'pm-topo-list', testId: 'pm-direct-edit-faces' });
+
+    const distanceRow = this.#fieldInput('directEdit', 'distance', 'Offset Distance', draft.distance, 'pm-direct-edit-distance', u);
+    const offsetDiv = createEl('div', { className: 'pm-subgroup' }, distanceRow.row);
+
+    const dxRow = this.#fieldInput('directEdit', 'dx', 'Delta X', draft.dx, 'pm-direct-edit-dx', u);
+    const dyRow = this.#fieldInput('directEdit', 'dy', 'Delta Y', draft.dy, 'pm-direct-edit-dy', u);
+    const dzRow = this.#fieldInput('directEdit', 'dz', 'Delta Z', draft.dz, 'pm-direct-edit-dz', u);
+    const translateDiv = createEl('div', { className: 'pm-subgroup' }, dxRow.row, dyRow.row, dzRow.row);
+
+    const joinRow = this.#fieldSelect(
+      'directEdit',
+      'joinType',
+      'Corner Join',
+      'pm-direct-edit-join',
+      getUiSelectOptions('pm-direct-edit-join'),
+      draft.joinType,
+    );
+
+    const originXRow = this.#fieldInput('directEdit', 'axisOriginX', 'Pivot X', draft.axisOriginX, 'pm-direct-edit-origin-x', u);
+    const originYRow = this.#fieldInput('directEdit', 'axisOriginY', 'Pivot Y', draft.axisOriginY, 'pm-direct-edit-origin-y', u);
+    const originZRow = this.#fieldInput('directEdit', 'axisOriginZ', 'Pivot Z', draft.axisOriginZ, 'pm-direct-edit-origin-z', u);
+    const axisXRow = this.#fieldInput('directEdit', 'axisDirX', 'Axis X', draft.axisDirX, 'pm-direct-edit-axis-x');
+    const axisYRow = this.#fieldInput('directEdit', 'axisDirY', 'Axis Y', draft.axisDirY, 'pm-direct-edit-axis-y');
+    const axisZRow = this.#fieldInput('directEdit', 'axisDirZ', 'Axis Z', draft.axisDirZ, 'pm-direct-edit-axis-z');
+    const angleRow = this.#fieldInput('directEdit', 'angleDeg', 'Angle', draft.angleDeg, 'pm-direct-edit-angle', '°');
+    const rotateDiv = createEl(
+      'div',
+      { className: 'pm-subgroup' },
+      originXRow.row,
+      originYRow.row,
+      originZRow.row,
+      axisXRow.row,
+      axisYRow.row,
+      axisZRow.row,
+      angleRow.row,
+    );
+
+    const deleteHintEl = createEl('div', {
+      className: 'pm-subhint',
+      text: 'Removes bounded fillets, chamfers, holes, pockets, or bosses and heals adjacent faces.',
+      testId: 'pm-direct-edit-delete-hint',
+    });
+
+    this.#host.container.append(
+      makeGroup('DIRECT FACE EDIT', nameRow.row, targetRow.row, opRow.row),
+      makeGroup('FACES TO EDIT (CLICK IN 3D)', faceListEl),
+      makeGroup('PARAMETERS', offsetDiv, translateDiv, joinRow.row, rotateDiv, deleteHintEl),
+    );
+
+    this.#directEditControls = {
+      targetSelect: targetRow.select,
+      opSelect: opRow.select,
+      faceListEl,
+      offsetDiv,
+      distanceRow,
+      translateDiv,
+      dxRow,
+      dyRow,
+      dzRow,
+      joinRow: joinRow.row,
+      joinSelect: joinRow.select,
+      rotateDiv,
+      originXRow,
+      originYRow,
+      originZRow,
+      angleRow,
+      deleteHintEl,
+    };
+  }
+
+  #syncDirectEdit(draft: DirectEditDraft): void {
+    const c = this.#directEditControls;
+    if (c === null) return;
+    populateSelect(c.targetSelect, this.#solidOptions(), draft.targetFeatureId);
+    c.opSelect.value = draft.operation;
+    c.joinSelect.value = draft.joinType;
+
+    c.offsetDiv.hidden = draft.operation !== 'offsetFace';
+    c.translateDiv.hidden = draft.operation !== 'moveFaceTranslate';
+    c.joinRow.hidden = draft.operation !== 'offsetFace' && draft.operation !== 'moveFaceTranslate';
+    c.rotateDiv.hidden = draft.operation !== 'moveFaceRotate';
+    c.deleteHintEl.hidden = draft.operation !== 'deleteFace';
+
+    const curUnit = this.#host.getDisplayUnit();
+    const unitChanged = this.#lastDirectEditUnit !== null && this.#lastDirectEditUnit !== curUnit;
+    this.#lastDirectEditUnit = curUnit;
+    const u = displayUnitLabel(curUnit);
+    const syncLen = (row: InputRow, value: string): void => {
+      if (row.unitEl !== null) row.unitEl.textContent = u;
+      if ((unitChanged || document.activeElement !== row.input) && row.input.value !== value) {
+        row.input.value = value;
+      }
+    };
+    syncLen(c.distanceRow, draft.distance);
+    syncLen(c.dxRow, draft.dx);
+    syncLen(c.dyRow, draft.dy);
+    syncLen(c.dzRow, draft.dz);
+    syncLen(c.originXRow, draft.axisOriginX);
+    syncLen(c.originYRow, draft.axisOriginY);
+    syncLen(c.originZRow, draft.axisOriginZ);
+    if (document.activeElement !== c.angleRow.input && c.angleRow.input.value !== draft.angleDeg) {
+      c.angleRow.input.value = draft.angleDeg;
+    }
+
+    c.faceListEl.replaceChildren();
+    if (draft.faces.length === 0) {
+      c.faceListEl.append(
+        createEl('div', {
+          className: 'pm-topo-empty',
+          text: 'Click one or more faces of the target solid in the 3D viewport to select.',
+        }),
+      );
+    } else {
+      for (const face of draft.faces) {
+        const removeBtn = createEl('button', {
+          className: 'pm-topo-remove',
+          text: '×',
+          title: `Remove face #${String(face.faceIndex)}`,
+          testId: `pm-face-chip-remove-${String(face.faceIndex)}`,
+          attrs: { type: 'button' },
+        });
+        removeBtn.addEventListener('click', () => {
+          const cur = this.#host.getDraft();
+          if (cur?.kind !== 'directEdit') return;
+          this.#host.emitDraft({
+            ...cur,
+            faces: cur.faces.filter((f) => f.faceIndex !== face.faceIndex),
+          });
+        });
+        c.faceListEl.append(
+          createEl(
+            'div',
+            { className: 'pm-topo-chip', testId: `pm-direct-edit-face-${String(face.faceIndex)}` },
+            createEl('span', { className: 'pm-topo-chip-label', text: `Face #${String(face.faceIndex)}` }),
+            removeBtn,
+          ),
+        );
+      }
+    }
   }
 }

@@ -7,6 +7,9 @@
  */
 
 import type {
+  DirectFaceEditFeatureParams,
+  DirectFaceEditKind,
+  DirectFaceOffsetJoinType,
   DisplayUnit,
   DocumentEvaluation,
   DraftFeatureParams,
@@ -51,7 +54,8 @@ export type M34cFeatureKind =
   | 'splitBody'
   | 'scaleBody'
   | 'moveCopyBody'
-  | 'mold_compensation';
+  | 'mold_compensation'
+  | 'directEdit';
 
 export interface UiMoldCompPreset {
   readonly id: string;
@@ -223,6 +227,26 @@ export interface MoldCompensationDraft {
   readonly keepNominalBody: boolean;
 }
 
+export interface DirectEditDraft {
+  readonly kind: 'directEdit';
+  readonly name: string;
+  readonly targetFeatureId: FeatureId;
+  readonly operation: DirectFaceEditKind;
+  readonly faces: readonly TopoFaceSelector[];
+  readonly distance: string;
+  readonly joinType: DirectFaceOffsetJoinType;
+  readonly dx: string;
+  readonly dy: string;
+  readonly dz: string;
+  readonly axisOriginX: string;
+  readonly axisOriginY: string;
+  readonly axisOriginZ: string;
+  readonly axisDirX: string;
+  readonly axisDirY: string;
+  readonly axisDirZ: string;
+  readonly angleDeg: string;
+}
+
 export type M34cDraft =
   | HoleDraft
   | DraftFeatureDraft
@@ -230,7 +254,8 @@ export type M34cDraft =
   | SplitBodyDraft
   | ScaleBodyDraft
   | MoveCopyBodyDraft
-  | MoldCompensationDraft;
+  | MoldCompensationDraft
+  | DirectEditDraft;
 
 export interface HoleDroPreview {
   readonly positionText: string;
@@ -463,6 +488,69 @@ export function computeDefaultSplitBodyDraft(
     explicitNormalY: '0',
     explicitNormalZ: '1',
     keepSides: 'both',
+  };
+}
+
+function formatLosslessDisplayMm(mm: number, unit: DisplayUnit): string {
+  const v = fromCanonicalMm(mm, unit);
+  const rounded = Number(v.toPrecision(14));
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+function convertDisplayLengthString(raw: string, fromUnit: DisplayUnit, toUnit: DisplayUnit): string {
+  if (fromUnit === toUnit) return raw;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return raw;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n)) return raw;
+  return formatLosslessDisplayMm(toCanonicalMm(n, fromUnit), toUnit);
+}
+
+/** Losslessly convert all length/coordinate strings in a `DirectEditDraft` between display units (`0.000 um` drift). */
+export function convertDirectEditDraftDisplayUnit(
+  draft: DirectEditDraft,
+  fromUnit: DisplayUnit,
+  toUnit: DisplayUnit,
+): DirectEditDraft {
+  if (fromUnit === toUnit) return draft;
+  const cvt = (raw: string): string => convertDisplayLengthString(raw, fromUnit, toUnit);
+  return {
+    ...draft,
+    distance: cvt(draft.distance),
+    dx: cvt(draft.dx),
+    dy: cvt(draft.dy),
+    dz: cvt(draft.dz),
+    axisOriginX: cvt(draft.axisOriginX),
+    axisOriginY: cvt(draft.axisOriginY),
+    axisOriginZ: cvt(draft.axisOriginZ),
+  };
+}
+
+export function computeDefaultDirectEditDraft(
+  evaluation: DocumentEvaluation | null,
+  preferredFeatureId: FeatureId | null,
+  unit: DisplayUnit = 'mm',
+): DirectEditDraft {
+  const nextIdx = evaluation?.state.nextKindSequence.directEdit ?? 1;
+  const target = getDefaultTargetSolid(evaluation, preferredFeatureId);
+  return {
+    kind: 'directEdit',
+    name: `DirectEdit ${String(nextIdx)}`,
+    targetFeatureId: target?.id ?? '',
+    operation: 'offsetFace',
+    faces: [],
+    distance: formatLosslessDisplayMm(5, unit),
+    joinType: 'intersection',
+    dx: '0',
+    dy: '0',
+    dz: formatLosslessDisplayMm(5, unit),
+    axisOriginX: '0',
+    axisOriginY: '0',
+    axisOriginZ: '0',
+    axisDirX: '1',
+    axisDirY: '0',
+    axisDirZ: '0',
+    angleDeg: '10',
   };
 }
 
@@ -713,6 +801,59 @@ export function createM34cDraftFromFeature(
         anchor: p.anchor,
         keepNominalBody: p.keepNominalBody,
       };
+    }
+
+    case 'directEdit': {
+      const p = feature.params;
+      const base: DirectEditDraft = {
+        kind: 'directEdit',
+        name: feature.name,
+        targetFeatureId: p.targetFeatureId,
+        operation: p.operation,
+        faces: [...p.faces],
+        distance: formatLosslessDisplayMm(5, unit),
+        joinType: 'intersection',
+        dx: '0',
+        dy: '0',
+        dz: formatLosslessDisplayMm(5, unit),
+        axisOriginX: '0',
+        axisOriginY: '0',
+        axisOriginZ: '0',
+        axisDirX: '1',
+        axisDirY: '0',
+        axisDirZ: '0',
+        angleDeg: '10',
+      };
+      if (p.operation === 'offsetFace') {
+        return {
+          ...base,
+          distance: formatLosslessDisplayMm(p.distanceMm, unit),
+          joinType: p.joinType ?? 'intersection',
+        };
+      }
+      if (p.operation === 'moveFaceTranslate') {
+        return {
+          ...base,
+          dx: formatLosslessDisplayMm(p.deltaMm[0], unit),
+          dy: formatLosslessDisplayMm(p.deltaMm[1], unit),
+          dz: formatLosslessDisplayMm(p.deltaMm[2], unit),
+          joinType: p.joinType ?? 'intersection',
+        };
+      }
+      if (p.operation === 'moveFaceRotate') {
+        const deg = Number(((p.angleRad * 180) / Math.PI).toPrecision(12));
+        return {
+          ...base,
+          axisOriginX: formatLosslessDisplayMm(p.axisOriginMm[0], unit),
+          axisOriginY: formatLosslessDisplayMm(p.axisOriginMm[1], unit),
+          axisOriginZ: formatLosslessDisplayMm(p.axisOriginMm[2], unit),
+          axisDirX: String(p.axisDirection[0]),
+          axisDirY: String(p.axisDirection[1]),
+          axisDirZ: String(p.axisDirection[2]),
+          angleDeg: String(Object.is(deg, -0) ? 0 : deg),
+        };
+      }
+      return base;
     }
   }
 }
@@ -1052,6 +1193,95 @@ export function validateM34cDraft(
         ok: true,
         input: { kind: 'mold_compensation', name, params },
         patch: { kind: 'mold_compensation', name, params },
+        preview: null,
+      };
+    }
+
+    case 'directEdit': {
+      if (draft.faces.length === 0) {
+        return { ok: false, error: 'Pick at least one face on the target solid in the 3D viewport.' };
+      }
+      let params: DirectFaceEditFeatureParams;
+      switch (draft.operation) {
+        case 'offsetFace': {
+          const distRes = parseDisplayLengthToMm(draft.distance, unit, 'Offset distance', false);
+          if (!distRes.ok) return distRes;
+          if (Math.abs(distRes.mm) <= 1e-6) {
+            return { ok: false, error: 'Offset distance must be non-zero (|d| > 1e-6 mm).' };
+          }
+          params = {
+            operation: 'offsetFace',
+            targetFeatureId: draft.targetFeatureId,
+            faces: draft.faces,
+            distanceMm: distRes.mm,
+            joinType: draft.joinType,
+          };
+          break;
+        }
+        case 'moveFaceTranslate': {
+          const vecRes = parseDisplayVec3Mm(draft.dx, draft.dy, draft.dz, unit, 'Translation');
+          if (!vecRes.ok) return vecRes;
+          if (Math.hypot(vecRes.vec[0], vecRes.vec[1], vecRes.vec[2]) <= 1e-6) {
+            return { ok: false, error: 'Translation vector must be non-zero (||delta|| > 1e-6 mm).' };
+          }
+          params = {
+            operation: 'moveFaceTranslate',
+            targetFeatureId: draft.targetFeatureId,
+            faces: draft.faces,
+            deltaMm: vecRes.vec,
+            joinType: draft.joinType,
+          };
+          break;
+        }
+        case 'moveFaceRotate': {
+          const origRes = parseDisplayVec3Mm(
+            draft.axisOriginX,
+            draft.axisOriginY,
+            draft.axisOriginZ,
+            unit,
+            'Pivot',
+          );
+          if (!origRes.ok) return origRes;
+          const axisRes = parseVec3Numbers(
+            draft.axisDirX,
+            draft.axisDirY,
+            draft.axisDirZ,
+            'Rotation axis',
+            { requireNonZero: true, zeroError: 'Rotation axis direction must be non-zero.' },
+          );
+          if (!axisRes.ok) return axisRes;
+          const angRes = parseFiniteNumber(draft.angleDeg, 'Rotation angle');
+          if (!angRes.ok) return angRes;
+          if (Math.abs(angRes.value) <= 1e-6 || Math.abs(angRes.value) >= 85) {
+            return {
+              ok: false,
+              error: 'Rotation angle must be non-zero and strictly within (-85°, +85°).',
+            };
+          }
+          params = {
+            operation: 'moveFaceRotate',
+            targetFeatureId: draft.targetFeatureId,
+            faces: draft.faces,
+            axisOriginMm: origRes.vec,
+            axisDirection: axisRes.vec,
+            angleRad: (angRes.value * Math.PI) / 180,
+          };
+          break;
+        }
+        case 'deleteFace': {
+          params = {
+            operation: 'deleteFace',
+            targetFeatureId: draft.targetFeatureId,
+            faces: draft.faces,
+            heal: true,
+          };
+          break;
+        }
+      }
+      return {
+        ok: true,
+        input: { kind: 'directEdit', name, params },
+        patch: { kind: 'directEdit', name, params },
         preview: null,
       };
     }

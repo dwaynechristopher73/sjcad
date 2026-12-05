@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.4.0",
+  "platformVersion": "1.5.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -1515,7 +1515,7 @@
       "provenance": "exact-analytical",
       "formula": "S_i = 1 / (1 + delta_i) (delta_i in [-0.30, +0.20]); S_net,i = prod(1/(1+delta_{k,i})) in [0.50, 2.00]; shrink delta<0 => S>1; expand delta>0 => S<1; active Mode B locks Mode A to [1,1,1]",
       "units": "dimensionless, %",
-      "toleranceOrBound": "Relative accuracy <= 1e-12 vs closed form across 9 families / 60 presets; anisotropic B-Rep throws ANISOTROPIC_BREP_UNSUPPORTED; S^2 double-compensation blocked",
+      "toleranceOrBound": "Relative accuracy <= 1e-12 vs closed form across 9 families / 60 presets; native anisotropic gp_GTrsf B-Rep scaling (occt-wasm@5.18.6-sjcad.2, EQ-BREP-002) alongside Mode A exports; S^2 double-compensation blocked",
       "sourceFiles": [
         "packages/interchange/src/3d/material-compensation.ts",
         "packages/kernel/src/document/feature-schema.ts"
@@ -1740,6 +1740,66 @@
         "K-11"
       ],
       "calibrationTests": []
+    },
+    {
+      "id": "EQ-BREP-001",
+      "title": "Direct Face Edit — Normal-Projected Offset, Rotation Neutral-Plane Mapping & Defeature Persistent Topology Evolution (G-11 #4)",
+      "chapter": "docs/manual/02-workbench-and-3d-modeling.md",
+      "domain": "kernel",
+      "provenance": "exact-analytical",
+      "formula": "d_F = deltaMm . n_hat_F (|d| > 1e-6 mm); n_neutral = (a_hat x n_hat_F) / ||a_hat x n_hat_F||_2 (||a_hat x n_hat_F||_2 > 1e-6, 0 < |theta| < 85 deg); cylindrical boss R' = R + d, bore R' = R - d",
+      "units": "mm, rad",
+      "toleranceOrBound": "Planar offset & neutral-plane normal exact <= 1e-9 mm / <= 1e-12; cylindrical offset <= 1e-7 rel vol; defeatureWithHistory rejects unhealable outer faces with zero silent no-ops; full F-06 EvolutionData",
+      "sourceFiles": [
+        "packages/kernel/src/features/direct-edit-schema.ts",
+        "packages/kernel/src/document/feature-schema.ts"
+      ],
+      "exportedSymbols": [
+        "computePlanarFaceNormalOffsetMm",
+        "computeRotationNeutralPlaneNormal",
+        "normalizeDirectFaceEditParams"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/direct-face-edit.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "F-06",
+        "K-04",
+        "K-11"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-BREP-002",
+      "title": "Anisotropic Affine B-Rep Transformation (gp_GTrsf) & Determinant Volume Conservation (OR-16)",
+      "chapter": "docs/manual/02-workbench-and-3d-modeling.md",
+      "domain": "kernel",
+      "provenance": "exact-analytical",
+      "formula": "M = [Sx, 0, 0, Cx*(1-Sx); 0, Sy, 0, Cy*(1-Sy); 0, 0, Sz, Cz*(1-Sz)] (Sk > 0); det(A) = Sx*Sy*Sz; V' = |det(A)| * V",
+      "units": "dimensionless, mm, mm^3",
+      "toleranceOrBound": "Exact affine matrix & det(A) <= 1e-12; OCCT BRepBuilderAPI_GTransform volume rel <= 1e-8 and bbox spans <= 1e-6 mm (planar) / <= 1e-5 mm (NURBS); deterministic K-08 STEP AP242",
+      "sourceFiles": [
+        "packages/kernel/src/features/direct-edit-schema.ts",
+        "packages/kernel/src/document/feature-schema.ts"
+      ],
+      "exportedSymbols": [
+        "computeAnisotropicScaleMatrix",
+        "computeAffineVolumeDeterminant",
+        "normalizeMoldCompensationParams"
+      ],
+      "verificationTests": [
+        "packages/kernel/tests/direct-face-edit.test.ts",
+        "packages/kernel/tests/mold-compensation.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "K-08",
+        "K-11"
+      ],
+      "calibrationTests": [
+        "Test 2"
+      ]
     }
   ]
 }

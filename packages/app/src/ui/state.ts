@@ -82,6 +82,7 @@ import {
   type SweepLawDraftKind,
 } from './m3-construct-drafts.js';
 import {
+  computeDefaultDirectEditDraft,
   computeDefaultDraftFeatureDraft,
   computeDefaultHoleDraft,
   computeDefaultMoldCompensationDraft,
@@ -89,8 +90,10 @@ import {
   computeDefaultRibDraft,
   computeDefaultScaleBodyDraft,
   computeDefaultSplitBodyDraft,
+  convertDirectEditDraftDisplayUnit,
   createM34cDraftFromFeature,
   validateM34cDraft,
+  type DirectEditDraft,
   type DraftFeatureDraft,
   type HoleDraft,
   type M34cDraft,
@@ -108,6 +111,7 @@ export {
   computeDefaultCircularPatternDraft,
   computeDefaultDatumAxisDraft,
   computeDefaultDatumPlaneDraft,
+  computeDefaultDirectEditDraft,
   computeDefaultDraftFeatureDraft,
   computeDefaultFilletDraft,
   computeDefaultHoleDraft,
@@ -122,6 +126,7 @@ export {
   computeDefaultSketch3DDraft,
   computeDefaultSplitBodyDraft,
   computeDefaultSweepDraft,
+  convertDirectEditDraftDisplayUnit,
   convertSketch3DDraftDisplayUnit,
   createConstructDraftFromFeature,
   createDressingDraftFromFeature,
@@ -146,6 +151,7 @@ export {
   type DatumAxisDraftMode,
   type DatumPlaneDraft,
   type DatumPlaneDraftMode,
+  type DirectEditDraft,
   type DraftFeatureDraft,
   type DressingDraft,
   type EvaluatedDatumAxisFeature,
@@ -614,7 +620,8 @@ export function validateDraft(
     draft.kind === 'splitBody' ||
     draft.kind === 'scaleBody' ||
     draft.kind === 'moveCopyBody' ||
-    draft.kind === 'mold_compensation'
+    draft.kind === 'mold_compensation' ||
+    draft.kind === 'directEdit'
   ) {
     return validateM34cDraft(draft, displayUnit);
   }
@@ -1153,6 +1160,7 @@ export function createDraftFromFeature(
     case 'scaleBody':
     case 'moveCopyBody':
     case 'mold_compensation':
+    case 'directEdit':
       return createM34cDraftFromFeature(feature, displayUnit);
     case 'sketch':
       return null;
@@ -1272,10 +1280,31 @@ export function formatFeatureSummary(
       return `${String(feature.params.factor)}× uniform`;
     case 'moveCopyBody':
       return feature.params.copy ? 'copy body' : 'move body';
-    case 'mold_compensation':
-      return feature.params.enabled
-        ? `${feature.params.materialId} (${feature.params.resolvedScale[0].toFixed(4)}×)`
-        : `${feature.params.materialId} (disabled 1:1)`;
+    case 'mold_compensation': {
+      if (!feature.params.enabled) {
+        return `${feature.params.materialId} (disabled 1:1)`;
+      }
+      const [sx, sy, sz] = feature.params.resolvedScale;
+      const isAniso = Math.abs(sx - sy) > 1e-6 || Math.abs(sx - sz) > 1e-6;
+      return isAniso
+        ? `${feature.params.materialId} (${sx.toFixed(4)}/${sy.toFixed(4)}/${sz.toFixed(4)}×)`
+        : `${feature.params.materialId} (${sx.toFixed(4)}×)`;
+    }
+    case 'directEdit': {
+      const p = feature.params;
+      const n = p.faces.length;
+      const fTxt = `${String(n)} face${n === 1 ? '' : 's'}`;
+      if (p.operation === 'offsetFace') {
+        return `Offset ${formatLength(p.distanceMm, unit)} (${fTxt})`;
+      }
+      if (p.operation === 'moveFaceTranslate') {
+        return `Move [${formatLength(p.deltaMm[0], unit)}, ${formatLength(p.deltaMm[1], unit)}, ${formatLength(p.deltaMm[2], unit)}] (${fTxt})`;
+      }
+      if (p.operation === 'moveFaceRotate') {
+        return `Rotate ${((p.angleRad * 180) / Math.PI).toFixed(1)}° (${fTxt})`;
+      }
+      return `Delete & Heal (${fTxt})`;
+    }
     default:
       return (feature as { readonly kind: string }).kind;
   }

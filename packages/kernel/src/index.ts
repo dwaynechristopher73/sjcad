@@ -179,12 +179,14 @@ export {
   type CircularPatternSpacing,
   type DatumAxisFeatureParams,
   type DatumPlaneFeatureParams,
+  type DirectFaceEditFeatureNode,
   type DocumentCommand,
   type DocumentEvaluation,
   type DocumentState,
   type DocumentStepExportOptions,
   type DraftFeatureParams,
   type DraftNeutralPlaneRef,
+  type EvaluatedDirectFaceEditFeature,
   type EvaluatedFeature,
   type EvaluatedSketch3DFeature,
   type EvaluatedSplitBodyFragment,
@@ -472,3 +474,4 @@ export {
 } from './bench/corpus-manifest.js';
 
 export * from './sketch/sketch3d-schema.js';
+export * from './features/direct-edit-schema.js';

@@ -160,6 +160,28 @@ export function listBindableFieldsForFeature(
       }
       return opts;
     }
+    case 'directEdit': {
+      const p = feature.params;
+      if (p.operation === 'offsetFace') {
+        return [{ targetPath: 'distanceMm', label: 'Offset Distance', dimension: 'length' }];
+      }
+      if (p.operation === 'moveFaceTranslate') {
+        return [
+          { targetPath: 'deltaMm.x', label: 'Delta X', dimension: 'length' },
+          { targetPath: 'deltaMm.y', label: 'Delta Y', dimension: 'length' },
+          { targetPath: 'deltaMm.z', label: 'Delta Z', dimension: 'length' },
+        ];
+      }
+      if (p.operation === 'moveFaceRotate') {
+        return [
+          { targetPath: 'axisOriginMm.x', label: 'Pivot X', dimension: 'length' },
+          { targetPath: 'axisOriginMm.y', label: 'Pivot Y', dimension: 'length' },
+          { targetPath: 'axisOriginMm.z', label: 'Pivot Z', dimension: 'length' },
+          { targetPath: 'angleRad', label: 'Rotation Angle', dimension: 'angle' },
+        ];
+      }
+      return [];
+    }
     default:
       return [];
   }

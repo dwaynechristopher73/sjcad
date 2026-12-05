@@ -69,6 +69,7 @@ export const RIBBON_BUTTON_SPECS: readonly RibbonButtonSpec[] = [
   { key: 'scaleBody', icon: 'box', label: 'Scale', testId: 'create-scale-body-btn', variant: 'compact', title: 'Uniformly scale solid body about centroid, origin, or custom anchor' },
   { key: 'moveCopyBody', icon: 'mirror', label: 'Move/Copy', testId: 'create-move-copy-body-btn', variant: 'compact', title: 'Translate/rotate or copy solid body' },
   { key: 'moldComp', icon: 'box', label: 'Mold Comp', testId: 'create-mold-comp-btn', variant: 'compact', title: 'Add parametric Mode B mold shrinkage or expansion compensation feature' },
+  { key: 'directEdit', icon: 'chamfer', label: 'Direct Edit', testId: 'create-direct-edit-btn', variant: 'compact', title: 'Direct Face Edit: Offset, Move (translate/rotate), or Delete & Heal faces' },
   { key: 'surfaceAnalysis', icon: 'inspect', label: 'Surface QA', testId: 'open-surface-analysis-btn', variant: 'compact', title: 'Open Surface & Analysis (Zebra, Curvature, Comb, Draft OR-03, Deviation) & Instanced Preview' },
   { key: 'assembly', icon: 'box', label: 'Assembly', testId: 'open-assembly-panel-btn', variant: 'accent', title: 'Open Interactive Assembly Tree, BOM, Mass/Inertia & AP242 XCAF STEP Workbench' },
   { key: 'machinery', icon: 'extrude', label: 'Machinery', testId: 'open-machinery-panel-btn', variant: 'accent', title: 'Open Machinery Workbench (3D Mates, B-Rep Clash, Sheet Metal & Orthographic HLR)' },
@@ -131,6 +132,7 @@ export interface RibbonCallbacks {
   readonly onStartCreateScaleBody?: () => void;
   readonly onStartCreateMoveCopyBody?: () => void;
   readonly onStartCreateMoldComp?: () => void;
+  readonly onStartCreateDirectEdit?: () => void;
   readonly onToggleSurfaceAnalysisPanel?: () => void;
   readonly isSurfaceAnalysisPanelOpen?: () => boolean;
   readonly onToggleAssemblyPanel?: () => void;
@@ -433,6 +435,7 @@ export class RibbonBar {
       scaleBody: () => callbacks.onStartCreateScaleBody?.(),
       moveCopyBody: () => callbacks.onStartCreateMoveCopyBody?.(),
       moldComp: () => callbacks.onStartCreateMoldComp?.(),
+      directEdit: () => callbacks.onStartCreateDirectEdit?.(),
       surfaceAnalysis: () => callbacks.onToggleSurfaceAnalysisPanel?.(),
       assembly: () => callbacks.onToggleAssemblyPanel?.(),
       machinery: () => callbacks.onToggleMachineryPanel?.(),
@@ -480,7 +483,7 @@ export class RibbonBar {
     this.#solidCreateBtns = bs(
       'box', 'cylinder', 'sphere', 'extrude', 'revolve', 'fillet', 'chamfer', 'shell', 'boolean',
       'datumPlane', 'datumAxis', 'mirror', 'linearPattern', 'circularPattern', 'loft', 'sweep',
-      'hole', 'draft', 'rib', 'splitBody', 'scaleBody', 'moveCopyBody', 'moldComp',
+      'hole', 'draft', 'rib', 'splitBody', 'scaleBody', 'moveCopyBody', 'moldComp', 'directEdit',
     );
     this.#panelToggleBtns = [
       [b('surfaceAnalysis'), callbacks.isSurfaceAnalysisPanelOpen],
@@ -518,7 +521,7 @@ export class RibbonBar {
       makeGroup('CONSTRUCT', bs('datumPlane', 'datumAxis')),
       makeGroup('PATTERN & MIRROR', bs('mirror', 'linearPattern', 'circularPattern')),
       makeGroup('SWEEP & LOFT', bs('loft', 'sweep')),
-      makeGroup('SOLID TOOLS', bs('hole', 'draft', 'rib', 'splitBody', 'scaleBody', 'moveCopyBody', 'moldComp'), { testId: 'ribbon-group-m34c' }),
+      makeGroup('SOLID TOOLS', bs('hole', 'draft', 'rib', 'splitBody', 'scaleBody', 'moveCopyBody', 'moldComp', 'directEdit'), { testId: 'ribbon-group-m34c' }),
       makeGroup('HISTORY', [this.#ribbonUndoBtn, this.#ribbonRedoBtn]),
     );
 

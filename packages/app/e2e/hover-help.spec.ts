@@ -228,16 +228,24 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
       'create-draft-btn',
       'create-scale-body-btn',
       'create-mold-comp-btn',
+      'create-direct-edit-btn',
       'create-datum-plane-btn',
       'create-loft-btn',
       'create-sweep-btn',
     ]) {
+      await page.getByTestId(btnId).scrollIntoViewIfNeeded();
       await page.getByTestId(btnId).click();
       await expect(page.getByTestId('property-manager')).toBeVisible();
       await check(`pm:${btnId}`);
       if (btnId === 'create-sweep-btn') {
         await page.getByTestId('pm-sweep-spine-kind').selectOption('sketch3d');
         await check('pm:create-sweep-btn:sketch3d-spine');
+      }
+      if (btnId === 'create-direct-edit-btn') {
+        for (const op of ['moveFaceTranslate', 'moveFaceRotate', 'deleteFace'] as const) {
+          await page.getByTestId('pm-direct-edit-op').selectOption(op);
+          await check(`pm:create-direct-edit-btn:${op}`);
+        }
       }
       await page.getByTestId('pm-cancel-btn').click();
     }
