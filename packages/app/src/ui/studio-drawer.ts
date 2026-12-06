@@ -44,18 +44,27 @@ import type { StrainHeatmapChannel } from '../viewport/strain-heatmap.js';
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createBadge,
   createButtonRow,
+  createCatalogSelectField,
+  createDataTable,
+  createDetailsSection,
+  createDivRow,
   createDrawerHeader,
+  createEmptySelect,
+  createFieldGroup,
+  createHintText,
   createLabeledCheckbox,
   createLabeledRow,
   createNumberField,
   createPanelSection,
   createSelectField,
   createStatusBanner,
+  createStatusLine,
+  createStudioRow,
+  createTextField,
   formatByteCount,
   populateSelectOptions,
-  createCatalogSelectField,
-  createStudioRow,
 } from './panel-helpers.js';
 import {
   formatCompensatedDimensionParity,
@@ -418,18 +427,50 @@ export class StudioDrawer {
       this.#tabButtons.export2d,
     );
 
+    const inlineLbl = (text: string) => createBadge(text, 'studio-inline-label');
+    const metricVal = (testId: string) => createBadge('—', 'studio-metric-val', testId);
+    const metricCell = (label: string, valEl: HTMLElement) =>
+      createDivRow('studio-metric-cell', createBadge(label, 'studio-metric-k'), valEl);
+    const sel = createEmptySelect;
+    const tinyNum = (
+      testId: string,
+      opts: Omit<Parameters<typeof createTextField>[0], 'testId'>,
+    ) => createTextField({ testId, ...opts });
+    const makeActionBtn = (
+      baseLabel: string,
+      testId: string,
+      title: string,
+      panel: HTMLElement,
+      scrollBlock: ScrollLogicalPosition,
+    ): HTMLButtonElement => {
+      const btn = createEl('button', {
+        className: 'studio-inline-toggle',
+        text: `${baseLabel} ▸`,
+        title,
+        testId,
+        attrs: { type: 'button', 'aria-expanded': 'false' },
+      });
+      btn.addEventListener('click', () => {
+        const nextOpen = panel.hidden;
+        panel.hidden = !nextOpen;
+        btn.setAttribute('aria-expanded', String(nextOpen));
+        btn.textContent = `${baseLabel} ${nextOpen ? '▾' : '▸'}`;
+        if (nextOpen) panel.scrollIntoView({ block: scrollBlock, behavior: 'instant' });
+      });
+      return btn;
+    };
+
     // ==================== PANE 1: PARAMETERS & TIMELINE REORDER ====================
     this.#paramsAlertEl = createStatusBanner('studio-params-alert');
 
-    this.#paramNameInput = createEl('input', {
+    this.#paramNameInput = tinyNum('param-name-input', {
       className: 'studio-input',
-      testId: 'param-name-input',
-      attrs: { type: 'text', placeholder: 'Name (e.g. W)', 'aria-label': 'Parameter name' },
+      placeholder: 'Name (e.g. W)',
+      ariaLabel: 'Parameter name',
     });
-    this.#paramExprInput = createEl('input', {
-      className: 'studio-input studio-input-grow',
-      testId: 'param-expr-input',
-      attrs: { type: 'text', placeholder: 'Expr (e.g. 35 mm)', 'aria-label': 'Parameter expression' },
+    this.#paramExprInput = tinyNum('param-expr-input', {
+      placeholder: 'Expr (e.g. 35 mm)',
+      ariaLabel: 'Parameter expression',
     });
     this.#paramUnitSelect = createSelectField({
       className: 'studio-select',
@@ -461,31 +502,16 @@ export class StudioDrawer {
     );
 
     this.#paramTableBody = createEl('tbody');
-    const paramTable = createEl(
-      'table',
-      { className: 'studio-table', testId: 'param-table' },
-      createEl(
-        'thead',
-        {},
-        createEl('tr', {}, ...['Name', 'Expression', 'Evaluated', ''].map((t) => createEl('th', { text: t }))),
-      ),
-      this.#paramTableBody,
-    );
+    const paramTable = createDataTable(['Name', 'Expression', 'Evaluated', ''], this.#paramTableBody, 'studio-table', 'param-table');
 
-    this.#bindingFeatureSelect = createEl('select', {
-      className: 'studio-select',
-      testId: 'binding-feature-select',
-      attrs: { 'aria-label': 'Target feature for parameter binding' },
+    this.#bindingFeatureSelect = sel('binding-feature-select', 'Target feature for parameter binding', 'studio-select', () => {
+      this.#lastBindingFieldKey = '';
+      if (this.#lastWorkbenchState !== null) this.#syncBindingFieldOptions(this.#lastWorkbenchState);
     });
-    this.#bindingFieldSelect = createEl('select', {
-      className: 'studio-select',
-      testId: 'binding-field-select',
-      attrs: { 'aria-label': 'Target field for parameter binding' },
-    });
-    this.#bindingExprInput = createEl('input', {
-      className: 'studio-input studio-input-grow',
-      testId: 'binding-expr-input',
-      attrs: { type: 'text', placeholder: 'Expression (e.g. W)', 'aria-label': 'Binding expression' },
+    this.#bindingFieldSelect = sel('binding-field-select', 'Target field for parameter binding', 'studio-select');
+    this.#bindingExprInput = tinyNum('binding-expr-input', {
+      placeholder: 'Expression (e.g. W)',
+      ariaLabel: 'Binding expression',
     });
     this.#bindingApplyBtn = createActionButton(
       'Bind',
@@ -505,30 +531,24 @@ export class StudioDrawer {
       },
       'studio-btn studio-btn-accent',
     );
-    this.#bindingListEl = createEl('div', { className: 'studio-binding-list', testId: 'binding-list' });
+    this.#bindingListEl = createFieldGroup('studio-binding-list', 'binding-list');
 
-    this.#reorderFeatureSelect = createEl('select', {
-      className: 'studio-select studio-input-grow',
-      testId: 'reorder-feature-select',
-      attrs: { 'aria-label': 'Feature to reorder in timeline' },
+    this.#reorderFeatureSelect = sel('reorder-feature-select', 'Feature to reorder in timeline', undefined, () => {
+      if (this.#lastWorkbenchState !== null) this.#renderReorderSection(this.#lastWorkbenchState);
     });
-    this.#reorderRangeLabel = createEl('span', {
-      className: 'studio-hint-text',
-      text: 'Valid range: —',
-      testId: 'reorder-range-label',
-    });
-    this.#reorderEarlierBtn = createEl('button', {
-      className: 'studio-btn',
-      text: '← Move Earlier',
-      testId: 'reorder-move-earlier-btn',
-      attrs: { type: 'button' },
-    });
-    this.#reorderLaterBtn = createEl('button', {
-      className: 'studio-btn',
-      text: 'Move Later →',
-      testId: 'reorder-move-later-btn',
-      attrs: { type: 'button' },
-    });
+    this.#reorderRangeLabel = createBadge('Valid range: —', 'studio-hint-text', 'reorder-range-label');
+    const stepReorder = (delta: -1 | 1): void => {
+      const featureId = this.#reorderFeatureSelect.value;
+      const evaluation = this.#lastWorkbenchState?.evaluation ?? null;
+      const summary = computeReorderRangeSummary(evaluation, featureId, this.#lastStudioState?.reorderRangesByFeature);
+      if (summary === null || evaluation === null) return;
+      const nextIdx = summary.currentIndex + delta;
+      if (nextIdx >= 0 && nextIdx < evaluation.state.features.length) {
+        this.#callbacks.onReorderFeature(featureId, nextIdx);
+      }
+    };
+    this.#reorderEarlierBtn = createActionButton('← Move Earlier', 'reorder-move-earlier-btn', () => stepReorder(-1));
+    this.#reorderLaterBtn = createActionButton('Move Later →', 'reorder-move-later-btn', () => stepReorder(1));
     this.#reorderTargetInput = createNumberField({
       className: 'studio-input studio-input-narrow',
       testId: 'reorder-target-index-input',
@@ -537,11 +557,12 @@ export class StudioDrawer {
       min: '0',
       step: '1',
     });
-    this.#reorderMoveToBtn = createEl('button', {
-      className: 'studio-btn',
-      text: 'Move To #',
-      testId: 'reorder-move-to-btn',
-      attrs: { type: 'button' },
+    this.#reorderMoveToBtn = createActionButton('Move To #', 'reorder-move-to-btn', () => {
+      const featureId = this.#reorderFeatureSelect.value;
+      const targetIndex = Number.parseInt(this.#reorderTargetInput.value, 10);
+      if (featureId.length > 0 && Number.isInteger(targetIndex)) {
+        this.#callbacks.onReorderFeature(featureId, targetIndex);
+      }
     });
 
     this.#configActiveSelect = createSelectField({
@@ -550,19 +571,14 @@ export class StudioDrawer {
       items: [{ value: '', label: 'Base Document (No Overrides)' }],
       onChange: (val) => callbacks.onSetActiveConfiguration?.(val.length > 0 ? val : null),
     });
-    this.#configIdInput = createEl('input', {
+    this.#configIdInput = tinyNum('config-id-input', {
       className: 'studio-input studio-input-narrow',
-      testId: 'config-id-input',
-      attrs: { type: 'text', placeholder: 'ID (e.g. us-36)', 'aria-label': 'Configuration ID' },
+      placeholder: 'ID (e.g. us-36)',
+      ariaLabel: 'Configuration ID',
     });
-    this.#configOverridesInput = createEl('input', {
-      className: 'studio-input studio-input-grow',
-      testId: 'config-overrides-input',
-      attrs: {
-        type: 'text',
-        placeholder: 'Overrides (e.g. W=40 mm; H=50 mm)',
-        'aria-label': 'Configuration parameter overrides',
-      },
+    this.#configOverridesInput = tinyNum('config-overrides-input', {
+      placeholder: 'Overrides (e.g. W=40 mm; H=50 mm)',
+      ariaLabel: 'Configuration parameter overrides',
     });
     this.#configSaveBtn = createActionButton(
       'Save',
@@ -578,11 +594,7 @@ export class StudioDrawer {
           this.#showLocalParamError('INVALID_SYNTAX', parsed.error);
           return;
         }
-        callbacks.onUpsertConfiguration?.({
-          id,
-          name: id,
-          parameterOverrides: parsed.overrides,
-        });
+        callbacks.onUpsertConfiguration?.({ id, name: id, parameterOverrides: parsed.overrides });
       },
       'studio-btn studio-btn-accent',
     );
@@ -593,15 +605,10 @@ export class StudioDrawer {
     this.#configCsvFileInput.addEventListener('change', () => {
       const file = this.#configCsvFileInput.files?.[0];
       this.#configCsvFileInput.value = '';
-      if (file === undefined) return;
-      void file.text().then((txt) => callbacks.onImportConfigurationCsv?.(txt));
+      if (file !== undefined) void file.text().then((txt) => callbacks.onImportConfigurationCsv?.(txt));
     });
-    this.#configImportCsvBtn = createActionButton('Import CSV', 'config-import-csv-btn', () => {
-      this.#configCsvFileInput.click();
-    });
-    this.#configExportCsvBtn = createActionButton('Export CSV', 'config-export-csv-btn', () => {
-      callbacks.onExportConfigurationCsv?.();
-    });
+    this.#configImportCsvBtn = createActionButton('Import CSV', 'config-import-csv-btn', () => this.#configCsvFileInput.click());
+    this.#configExportCsvBtn = createActionButton('Export CSV', 'config-export-csv-btn', () => callbacks.onExportConfigurationCsv?.());
     this.#configBeltPresetBtn = createActionButton(
       'Belt Family (31)',
       'config-belt-preset-btn',
@@ -610,58 +617,44 @@ export class StudioDrawer {
       'Load 31-size US (26–60 in) + EU (70–130 cm) belt design table',
     );
     this.#configTableBody = createEl('tbody');
-    const configTable = createEl(
-      'div',
-      { className: 'studio-config-table-wrap' },
-      createEl(
-        'table',
-        { className: 'studio-table', testId: 'config-table' },
-        createEl(
-          'thead',
-          {},
-          createEl('tr', {}, ...['ID', 'Overrides', ''].map((t) => createEl('th', { text: t }))),
-        ),
-        this.#configTableBody,
-      ),
+    const configTable = createDivRow(
+      'studio-config-table-wrap',
+      createDataTable(['ID', 'Overrides', ''], this.#configTableBody, 'studio-table', 'config-table'),
     );
 
-    const configSection = createEl(
-      'details',
-      { className: 'studio-section', testId: 'config-section', attrs: { open: 'true' } },
-      createEl('summary', { className: 'studio-section-title', text: 'CONFIGURATIONS & DESIGN TABLE' }),
+    const configSection = createDetailsSection(
+      'CONFIGURATIONS & DESIGN TABLE',
+      'studio-section',
+      'studio-section-title',
+      'config-section',
+      true,
       createLabeledRow('Active', this.#configActiveSelect),
-      createButtonRow('studio-row', this.#configIdInput, this.#configOverridesInput, this.#configSaveBtn),
-      createButtonRow(
-        'studio-row',
-        this.#configImportCsvBtn,
-        this.#configExportCsvBtn,
-        this.#configBeltPresetBtn,
-        this.#configCsvFileInput,
-      ),
+      createStudioRow(this.#configIdInput, this.#configOverridesInput, this.#configSaveBtn),
+      createStudioRow(this.#configImportCsvBtn, this.#configExportCsvBtn, this.#configBeltPresetBtn, this.#configCsvFileInput),
       configTable,
     );
 
-    const paramsPane = createEl(
-      'div',
-      { className: 'studio-pane', testId: 'studio-pane-params' },
+    const paramsPane = createFieldGroup(
+      'studio-pane',
+      'studio-pane-params',
       this.#paramsAlertEl,
       createPanelSection(
         'USER PARAMETERS & EQUATIONS',
-        createStudioRow( this.#paramNameInput, this.#paramExprInput, this.#paramUnitSelect, this.#paramSaveBtn),
+        createStudioRow(this.#paramNameInput, this.#paramExprInput, this.#paramUnitSelect, this.#paramSaveBtn),
         paramTable,
       ),
       createPanelSection(
         'FEATURE PARAMETER BINDINGS',
-        createStudioRow( this.#bindingFeatureSelect, this.#bindingFieldSelect),
-        createStudioRow( this.#bindingExprInput, this.#bindingApplyBtn),
+        createStudioRow(this.#bindingFeatureSelect, this.#bindingFieldSelect),
+        createStudioRow(this.#bindingExprInput, this.#bindingApplyBtn),
         this.#bindingListEl,
       ),
       configSection,
       createPanelSection(
         'TIMELINE REORDER (DEPENDENCY-SAFE)',
-        createStudioRow( this.#reorderFeatureSelect),
+        createStudioRow(this.#reorderFeatureSelect),
         this.#reorderRangeLabel,
-        createStudioRow( this.#reorderEarlierBtn, this.#reorderLaterBtn),
+        createStudioRow(this.#reorderEarlierBtn, this.#reorderLaterBtn),
         createLabeledRow('Target index:', this.#reorderTargetInput, this.#reorderMoveToBtn),
       ),
     );
@@ -679,11 +672,7 @@ export class StudioDrawer {
       catalogKey: 'unroll-preset-select',
       defaultValue: 'leather-vegtan',
     });
-    this.#unrollHideSelect = createEl('select', {
-      className: 'studio-select studio-input-grow',
-      testId: 'unroll-hide-select',
-      attrs: { 'aria-label': 'Hide material profile for strain check' },
-    });
+    this.#unrollHideSelect = sel('unroll-hide-select', 'Hide material profile for strain check');
     this.#unrollStretchOverrideInput = createEl('input', {
       className: 'studio-input studio-input-narrow',
       testId: 'unroll-stretch-override-input',
@@ -725,25 +714,22 @@ export class StudioDrawer {
     this.#unrollClearBtn = createActionButton('Clear 3D', 'unroll-clear-btn', () => callbacks.onClearHeatmap());
     this.#unrollErrorEl = createStatusBanner('unroll-error', { role: undefined });
 
-    const metricCell = (label: string, valEl: HTMLElement): HTMLDivElement =>
-      createEl('div', { className: 'studio-metric-cell' }, createEl('span', { className: 'studio-metric-k', text: label }), valEl);
-
-    this.#unrollAlgoBadge = createEl('span', { className: 'studio-metric-val', text: '—', testId: 'unroll-algo-badge' });
-    this.#unrollEdgeErrVal = createEl('span', { className: 'studio-metric-val', text: '—', testId: 'unroll-edge-err-val' });
-    this.#unrollStrainVal = createEl('span', { className: 'studio-metric-val', text: '—', testId: 'unroll-strain-val' });
-    this.#unrollHideBadge = createEl('span', { className: 'studio-badge', text: 'Not run', testId: 'unroll-hide-badge' });
-    this.#unrollSquishBackVal = createEl('span', { className: 'studio-metric-val', text: '—', testId: 'unroll-squishback-val' });
+    this.#unrollAlgoBadge = metricVal('unroll-algo-badge');
+    this.#unrollEdgeErrVal = metricVal('unroll-edge-err-val');
+    this.#unrollStrainVal = metricVal('unroll-strain-val');
+    this.#unrollHideBadge = createBadge('Not run', 'studio-badge', 'unroll-hide-badge');
+    this.#unrollSquishBackVal = metricVal('unroll-squishback-val');
     this.#unrollLegendMin = createEl('span', { text: '-0.0%' });
     this.#unrollLegendMax = createEl('span', { text: '+0.0%' });
-    this.#unrollSvgPreview = createEl(
-      'div',
-      { className: 'studio-svg-box', testId: 'unroll-svg-preview' },
-      createEl('div', { className: 'studio-preview-empty', text: 'Run Unroll / Squish to preview 2D flat pattern' }),
+    this.#unrollSvgPreview = createFieldGroup(
+      'studio-svg-box',
+      'unroll-svg-preview',
+      createHintText('Run Unroll / Squish to preview 2D flat pattern', 'studio-preview-empty'),
     );
 
-    const unrollPane = createEl(
-      'div',
-      { className: 'studio-pane', testId: 'studio-pane-unroll' },
+    const unrollPane = createFieldGroup(
+      'studio-pane',
+      'studio-pane-unroll',
       this.#unrollErrorEl,
       createPanelSection(
         '3D SURFACE FLATTENING & STRAIN',
@@ -751,21 +737,20 @@ export class StudioDrawer {
         createLabeledRow('Preset', this.#unrollPresetSelect),
         createLabeledRow('Hide', this.#unrollHideSelect),
         createLabeledRow('Limit %', this.#unrollStretchOverrideInput, this.#unrollChannelSelect),
-        createStudioRow( this.#unrollRunBtn, this.#unrollClearBtn),
+        createStudioRow(this.#unrollRunBtn, this.#unrollClearBtn),
       ),
       createEl(
         'section',
         { className: 'studio-section', testId: 'unroll-metrics' },
-        createEl(
-          'div',
-          { className: 'studio-metric-grid' },
+        createDivRow(
+          'studio-metric-grid',
           metricCell('Algorithm', this.#unrollAlgoBadge),
           metricCell('Max Edge Err', this.#unrollEdgeErrVal),
           metricCell('Max Areal / Stretch', this.#unrollStrainVal),
           metricCell('Hide Preset (OR-13)', this.#unrollHideBadge),
         ),
-        createEl('div', { className: 'studio-metric-row' }, createEl('span', { className: 'studio-metric-k', text: 'SquishBack:' }), this.#unrollSquishBackVal),
-        createEl('div', { className: 'studio-legend', testId: 'unroll-legend' }, this.#unrollLegendMin, createEl('div', { className: 'studio-legend-bar' }), this.#unrollLegendMax),
+        createDivRow('studio-metric-row', createBadge('SquishBack:', 'studio-metric-k'), this.#unrollSquishBackVal),
+        createFieldGroup('studio-legend', 'unroll-legend', this.#unrollLegendMin, createDivRow('studio-legend-bar'), this.#unrollLegendMax),
       ),
       this.#unrollSvgPreview,
     );
@@ -777,16 +762,10 @@ export class StudioDrawer {
       catalogKey: 'leather-template-select',
       defaultValue: 'belt',
     });
-    this.#leatherHideSelect = createEl('select', {
-      className: 'studio-select studio-input-grow',
-      testId: 'leather-hide-select',
-      attrs: { 'aria-label': 'Owner Hide Library Profile' },
+    this.#leatherHideSelect = sel('leather-hide-select', 'Owner Hide Library Profile', undefined, () => {
+      this.#renderHideMeta(this.#lastStudioState?.metadata ?? null);
     });
-    this.#leatherHideMeta = createEl('div', {
-      className: 'studio-hint-text',
-      text: 'Loading owner hide library…',
-      testId: 'leather-hide-meta',
-    });
+    this.#leatherHideMeta = createHintText('Loading owner hide library…', 'studio-hint-text', 'leather-hide-meta');
 
     this.#beltSystemSelect = createCatalogSelectField({
       className: 'studio-select',
@@ -817,7 +796,7 @@ export class StudioDrawer {
       catalogKey: 'leather-belt-style',
       defaultValue: 'dress',
     });
-    this.#beltOptionsRow = createStudioRow( this.#beltSystemSelect, this.#beltSizeInput, this.#beltWidthSelect, this.#beltStyleSelect);
+    this.#beltOptionsRow = createStudioRow(this.#beltSystemSelect, this.#beltSizeInput, this.#beltWidthSelect, this.#beltStyleSelect);
     this.#beltColorSelect = createCatalogSelectField({
       className: 'studio-select studio-input-grow',
       testId: 'leather-belt-color',
@@ -864,7 +843,7 @@ export class StudioDrawer {
       min: '25',
       max: '260',
     });
-    this.#gussetOptionsRow = createStudioRow( this.#gussetKindSelect, createEl('span', { className: 'studio-inline-label', text: 'Depth' }), this.#gussetDepthInput);
+    this.#gussetOptionsRow = createStudioRow(this.#gussetKindSelect, inlineLbl('Depth'), this.#gussetDepthInput);
 
     const syncTemplateOptionVisibility = (): void => {
       const kind = this.#leatherTemplateSelect.value as LeatherStudioTemplateKind;
@@ -906,11 +885,7 @@ export class StudioDrawer {
     );
 
     this.#leatherErrorEl = createStatusBanner('leather-error', { role: undefined });
-    this.#leatherPatternSummary = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Select a template and click Build Pattern.',
-      testId: 'leather-pattern-summary',
-    });
+    this.#leatherPatternSummary = createStatusLine('leather-pattern-summary', 'Select a template and click Build Pattern.');
 
     this.#nestingSheetWInput = createNumberField({
       className: 'studio-input studio-input-narrow',
@@ -963,14 +938,14 @@ export class StudioDrawer {
       'studio-btn studio-btn-accent',
     );
 
-    this.#nestingUtilVal = createEl('span', { className: 'studio-metric-val', text: '—', testId: 'nesting-utilization-val' });
-    this.#nestingGrainErrVal = createEl('span', { className: 'studio-metric-val', text: '—', testId: 'nesting-grain-err-val' });
-    this.#nestingPlacedVal = createEl('span', { className: 'studio-metric-val', text: '—', testId: 'nesting-placed-val' });
-    this.#nestingVerifyBadge = createEl('span', { className: 'studio-badge', text: 'Idle', testId: 'nesting-verify-badge' });
-    this.#leatherSvgPreview = createEl(
-      'div',
-      { className: 'studio-svg-box', testId: 'leather-svg-preview' },
-      createEl('div', { className: 'studio-preview-empty', text: 'Build a pattern or run L-04 Hide Nesting to preview' }),
+    this.#nestingUtilVal = metricVal('nesting-utilization-val');
+    this.#nestingGrainErrVal = metricVal('nesting-grain-err-val');
+    this.#nestingPlacedVal = metricVal('nesting-placed-val');
+    this.#nestingVerifyBadge = createBadge('Idle', 'studio-badge', 'nesting-verify-badge');
+    this.#leatherSvgPreview = createFieldGroup(
+      'studio-svg-box',
+      'leather-svg-preview',
+      createHintText('Build a pattern or run L-04 Hide Nesting to preview', 'studio-preview-empty'),
     );
 
     const openDfmBtn = createActionButton(
@@ -980,13 +955,13 @@ export class StudioDrawer {
       'studio-btn studio-btn-accent',
     );
 
-    const leatherPane = createEl(
-      'div',
-      { className: 'studio-pane', testId: 'studio-pane-leather' },
+    const leatherPane = createFieldGroup(
+      'studio-pane',
+      'studio-pane-leather',
       this.#leatherErrorEl,
       createPanelSection(
         'LEATHERCRAFT TEMPLATES & HIDE LIBRARY',
-        createStudioRow( this.#leatherTemplateSelect, this.#leatherBuildBtn),
+        createStudioRow(this.#leatherTemplateSelect, this.#leatherBuildBtn),
         this.#beltOptionsRow,
         this.#beltFinishRow,
         this.#walletOptionsRow,
@@ -998,12 +973,12 @@ export class StudioDrawer {
       ),
       createPanelSection(
         'DETERMINISTIC HIDE NESTING (L-04, SCARS & GRAIN LOCK)',
-        createLabeledRow('Hide mm', this.#nestingSheetWInput, createEl('span', { className: 'studio-inline-label', text: '×' }), this.#nestingSheetHInput, createEl('span', { className: 'studio-inline-label', text: 'Qty' }), this.#nestingQtyInput),
-        createStudioRow( this.#nestingGrainLockSelect, createEl('label', { className: 'studio-check-label' }, this.#nestingIncludeScarsCheckbox, createEl('span', { text: 'Scars' }))),
-        createStudioRow( this.#nestingRunBtn),
-        createEl(
-          'div',
-          { className: 'studio-metric-grid', testId: 'nesting-metrics' },
+        createLabeledRow('Hide mm', this.#nestingSheetWInput, inlineLbl('×'), this.#nestingSheetHInput, inlineLbl('Qty'), this.#nestingQtyInput),
+        createStudioRow(this.#nestingGrainLockSelect, createEl('label', { className: 'studio-check-label' }, this.#nestingIncludeScarsCheckbox, createEl('span', { text: 'Scars' }))),
+        createStudioRow(this.#nestingRunBtn),
+        createFieldGroup(
+          'studio-metric-grid',
+          'nesting-metrics',
           metricCell('Hide / BBox Util.', this.#nestingUtilVal),
           metricCell('Placed Parts', this.#nestingPlacedVal),
           metricCell('Max Grain Err', this.#nestingGrainErrVal),
@@ -1015,11 +990,11 @@ export class StudioDrawer {
     );
 
     // ==================== PANE 4: TIER-1 PRODUCTION EXPORT ====================
-    this.#tier1SourceLabel = createEl('span', {
-      className: 'studio-hint-text',
-      text: 'Active 2D Source: Default Bifold Wallet (or latest Studio pattern)',
-      testId: 'tier1-source-label',
-    });
+    this.#tier1SourceLabel = createBadge(
+      'Active 2D Source: Default Bifold Wallet (or latest Studio pattern)',
+      'studio-hint-text',
+      'tier1-source-label',
+    );
     this.#tier1ErrorEl = createStatusBanner('tier1-error', { role: undefined });
 
     this.#tier1SvgPaletteSelect = createCatalogSelectField({
@@ -1028,11 +1003,7 @@ export class StudioDrawer {
       catalogKey: 'tier1-svg-palette',
       defaultValue: 'lightburn-default',
     });
-    this.#tier1KerfSelect = createEl('select', {
-      className: 'studio-select studio-input-grow',
-      testId: 'tier1-kerf-preset',
-      attrs: { 'aria-label': 'Laser Kerf Preset' },
-    });
+    this.#tier1KerfSelect = sel('tier1-kerf-preset', 'Laser Kerf Preset');
     this.#tier1ExportSvgBtn = createActionButton(
       'Export Laser SVG',
       'tier1-export-svg-btn',
@@ -1044,7 +1015,7 @@ export class StudioDrawer {
         }),
       'studio-btn studio-btn-accent',
     );
-    this.#tier1SvgStatus = createEl('div', { className: 'studio-status-line', text: 'Ready for 1:1 true-scale SVG export.', testId: 'tier1-svg-status' });
+    this.#tier1SvgStatus = createStatusLine('tier1-svg-status', 'Ready for 1:1 true-scale SVG export.');
 
     this.#tier1DxfVersionSelect = createCatalogSelectField({
       testId: 'tier1-dxf-version',
@@ -1063,17 +1034,12 @@ export class StudioDrawer {
         }),
       'studio-btn studio-btn-accent',
     );
-    this.#tier1DxfStatus = createEl('div', { className: 'studio-status-line', text: 'Ready for DXF export + auditDxf check.', testId: 'tier1-dxf-status' });
+    this.#tier1DxfStatus = createStatusLine('tier1-dxf-status', 'Ready for DXF export + auditDxf check.');
 
-    this.#tier1ClickerTonnageInput = createEl('input', {
-      className: 'studio-input studio-input-grow',
-      testId: 'tier1-clicker-tonnage-input',
-      attrs: {
-        type: 'text',
-        value: '',
-        placeholder: 'tons/in (blank = unknown_factor)',
-        'aria-label': 'Optional die-maker tonnage factor in tons per inch',
-      },
+    this.#tier1ClickerTonnageInput = tinyNum('tier1-clicker-tonnage-input', {
+      value: '',
+      placeholder: 'tons/in (blank = unknown_factor)',
+      ariaLabel: 'Optional die-maker tonnage factor in tons per inch',
     });
     this.#tier1ExportClickerBtn = createActionButton(
       'Export Clicker-Die',
@@ -1081,8 +1047,7 @@ export class StudioDrawer {
       () => {
         const parsed = parseOptionalTonnageFactorInput(this.#tier1ClickerTonnageInput.value);
         if (!parsed.ok) {
-          this.#tier1ErrorEl.textContent = parsed.error;
-          this.#tier1ErrorEl.hidden = false;
+          this.#setError(this.#tier1ErrorEl, parsed.error);
           return;
         }
         this.#tier1ErrorEl.hidden = true;
@@ -1094,12 +1059,11 @@ export class StudioDrawer {
       },
       'studio-btn studio-btn-accent',
     );
-    this.#tier1ClickerStatus = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Zero-kerf (0.00 mm) steel-rule die DXF. Blank factor emits honest unknown_factor.',
-      testId: 'tier1-clicker-status',
-    });
-    this.#tier1ClickerPresses = createEl('div', { className: 'studio-press-list', testId: 'tier1-clicker-presses' });
+    this.#tier1ClickerStatus = createStatusLine(
+      'tier1-clicker-status',
+      'Zero-kerf (0.00 mm) steel-rule die DXF. Blank factor emits honest unknown_factor.',
+    );
+    this.#tier1ClickerPresses = createFieldGroup('studio-press-list', 'tier1-clicker-presses');
 
     this.#tier1ExportTiledBtn = createActionButton('Export Tiled Belt (1016×610)', 'tier1-export-tiled-btn', () =>
       callbacks.onExportTier12D({
@@ -1107,18 +1071,17 @@ export class StudioDrawer {
         svgPalette: this.#tier1SvgPaletteSelect.value as LaserPalettePreset,
       }),
     );
-    this.#tier1TiledStatus = createEl('div', { className: 'studio-status-line', text: 'Trotec Speedy 400 class bed (1016 × 610 mm).', testId: 'tier1-tiled-status' });
+    this.#tier1TiledStatus = createStatusLine('tier1-tiled-status', 'Trotec Speedy 400 class bed (1016 × 610 mm).');
 
     this.#tier1ExportStlBtn = createActionButton('STL', 'tier1-export-stl-btn', () => dispatch3D('stl'));
     this.#tier1Export3mfBtn = createActionButton('3MF', 'tier1-export-3mf-btn', () => dispatch3D('3mf'));
     this.#tier1ExportSetupMdBtn = createActionButton('Setup MD', 'tier1-export-setup-md-btn', () => dispatch3D('setup-sheet-md'));
     this.#tier1ExportSetupJsonBtn = createActionButton('Setup JSON', 'tier1-export-setup-json-btn', () => dispatch3D('setup-sheet-json'));
 
-    this.#tier13dStatus = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Export watertight STL / 3MF or Companion Setup Sheet for active 3D solid.',
-      testId: 'tier1-3d-status',
-    });
+    this.#tier13dStatus = createStatusLine(
+      'tier1-3d-status',
+      'Export watertight STL / 3MF or Companion Setup Sheet for active 3D solid.',
+    );
 
     // OR-03 Casting Shrink / OR-16 Bidirectional Material Advisor & Double-Compensation Guard
     const shrinkSelect = createSelectField({
@@ -1141,36 +1104,24 @@ export class StudioDrawer {
         })),
       ],
     });
-    this.#compSuggestionBanner = createEl('div', {
-      className: 'studio-badge-warn',
-      testId: 'tier1-comp-suggestion-banner',
-    });
+    this.#compSuggestionBanner = createFieldGroup('studio-badge-warn', 'tier1-comp-suggestion-banner');
     this.#compSuggestionBanner.hidden = true;
-    this.#doubleCompBanner = createEl('div', {
-      className: 'studio-badge-warn',
-      testId: 'tier1-double-comp-banner',
-    });
+    this.#doubleCompBanner = createFieldGroup('studio-badge-warn', 'tier1-double-comp-banner');
     this.#doubleCompBanner.hidden = true;
     const dblOverride = createLabeledCheckbox(
       'Override 1:1 Lock (allow stacked S² export)',
       'tier1-double-comp-override',
       false,
-      undefined,
+      (checked) => {
+        this.#compMaterialSel.disabled = !checked;
+        this.#shrinkSelect.disabled = !checked;
+      },
       'mach-check-label',
     );
     this.#doubleCompOverrideChk = dblOverride.checkbox;
     this.#doubleCompOverrideRow = dblOverride.row;
     this.#doubleCompOverrideRow.hidden = true;
-    this.#doubleCompOverrideChk.addEventListener('change', () => {
-      const locked = !this.#doubleCompOverrideChk.checked;
-      this.#compMaterialSel.disabled = locked;
-      this.#shrinkSelect.disabled = locked;
-    });
-    const shrinkWarningBadge = createEl('div', {
-      className: 'studio-badge studio-badge-warn',
-      text: REFERENCE_DEFAULT_SHRINK_WARNING,
-      testId: 'tier1-shrink-warning',
-    });
+    const shrinkWarningBadge = createHintText(REFERENCE_DEFAULT_SHRINK_WARNING, 'studio-badge studio-badge-warn', 'tier1-shrink-warning');
     shrinkWarningBadge.hidden = true;
 
     const shrinkLCadInput = createEl('input', {
@@ -1183,17 +1134,13 @@ export class StudioDrawer {
       testId: 'tier1-shrink-lmetal',
       attrs: { type: 'number', step: 'any', value: '49.23', placeholder: 'L_metal mm', 'aria-label': 'Cast metal bar length mm' },
     });
-    const shrinkCustomReadout = createEl('span', {
-      className: 'studio-hint-text',
-      text: 'S_total = 1.01564×',
-      testId: 'tier1-shrink-custom-readout',
-    });
-    const shrinkCustomRow = createEl(
-      'div',
-      { className: 'studio-row', testId: 'tier1-shrink-custom-row' },
-      createEl('span', { className: 'studio-inline-label', text: 'L_cad' }),
+    const shrinkCustomReadout = createBadge('S_total = 1.01564×', 'studio-hint-text', 'tier1-shrink-custom-readout');
+    const shrinkCustomRow = createFieldGroup(
+      'studio-row',
+      'tier1-shrink-custom-row',
+      inlineLbl('L_cad'),
       shrinkLCadInput,
-      createEl('span', { className: 'studio-inline-label', text: 'L_met' }),
+      inlineLbl('L_met'),
       shrinkLMetalInput,
     );
     shrinkCustomRow.hidden = true;
@@ -1223,18 +1170,7 @@ export class StudioDrawer {
           ? `Shop-Measured S_total = ${res.sTotal.toFixed(5)}× (${res.lCadMm} / ${res.lMetalMm} mm)`
           : res.error;
       }
-      const matPreset = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === this.#compMaterialSel.value);
-      if (matPreset === undefined || matPreset.behavior === 'stable') {
-        this.#compSuggestionBanner.hidden = true;
-        this.#compSuggestionBanner.textContent = '';
-      } else {
-        const dir =
-          matPreset.behavior === 'shrinkage'
-            ? 'Scale UP (Shrinkage)'
-            : 'Scale DOWN (Expansion)';
-        this.#compSuggestionBanner.hidden = false;
-        this.#compSuggestionBanner.textContent = `${dir}: ${matPreset.deltaPct} → ${matPreset.scale[0].toFixed(4)}× (50 mm → ${formatCompensatedDimensionParity(50, matPreset.scale[0], this.#lastDisplayUnit)})`;
-      }
+      this.#syncCompSuggestionBanner();
     };
     shrinkSelect.addEventListener('change', syncShopReadinessUi);
     this.#compMaterialSel.addEventListener('change', syncShopReadinessUi);
@@ -1250,8 +1186,7 @@ export class StudioDrawer {
       if (choice === 'custom') {
         const res = computeReciprocalShrinkFactor(shrinkLCadInput.value, shrinkLMetalInput.value);
         if (!res.ok) {
-          this.#tier1ErrorEl.textContent = res.error;
-          this.#tier1ErrorEl.hidden = false;
+          this.#setError(this.#tier1ErrorEl, res.error);
           return null;
         }
         shrinkFields = { customShrinkLCadMm: res.lCadMm, customShrinkLMetalMm: res.lMetalMm };
@@ -1275,9 +1210,9 @@ export class StudioDrawer {
       if (req !== null) callbacks.onExportTier13D(req);
     };
 
-    const shopReadinessPanel = createEl(
-      'div',
-      { className: 'studio-shop-panel', testId: 'tier1-shop-panel' },
+    const shopReadinessPanel = createFieldGroup(
+      'studio-shop-panel',
+      'tier1-shop-panel',
       this.#doubleCompBanner,
       this.#doubleCompOverrideRow,
       createLabeledRow('Material', this.#compMaterialSel),
@@ -1291,22 +1226,13 @@ export class StudioDrawer {
     );
     shopReadinessPanel.hidden = true;
 
-    const shopToggleBtn = createEl('button', {
-      className: 'studio-inline-toggle',
-      text: 'Shrink / DRO ▸',
-      title: 'Reveal OR-03 Casting Shrink / Resin Chord & OR-04 Bridgeport DRO options',
-      testId: 'tier1-shop-toggle-btn',
-      attrs: { type: 'button', 'aria-expanded': 'false' },
-    });
-    shopToggleBtn.addEventListener('click', () => {
-      const nextOpen = shopReadinessPanel.hidden;
-      shopReadinessPanel.hidden = !nextOpen;
-      shopToggleBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
-      shopToggleBtn.textContent = nextOpen ? 'Shrink / DRO ▾' : 'Shrink / DRO ▸';
-      if (nextOpen) {
-        shopReadinessPanel.scrollIntoView({ block: 'nearest', behavior: 'instant' });
-      }
-    });
+    const shopToggleBtn = makeActionBtn(
+      'Shrink / DRO',
+      'tier1-shop-toggle-btn',
+      'Reveal OR-03 Casting Shrink / Resin Chord & OR-04 Bridgeport DRO options',
+      shopReadinessPanel,
+      'nearest',
+    );
 
     // M4.4 Below-the-Fold: HPGL/PLT Plotter Export + Multi-Die Batch Validation
     this.#tier1HpglKnifeModeSelect = createCatalogSelectField({
@@ -1337,11 +1263,10 @@ export class StudioDrawer {
       },
       'studio-btn studio-btn-accent',
     );
-    this.#tier1HpglStatus = createEl('div', {
-      className: 'studio-status-line',
-      text: '40 plu/mm (1016 plu/in) HPGL/PLT with drag-knife / tangential kinematics.',
-      testId: 'tier1-hpgl-status',
-    });
+    this.#tier1HpglStatus = createStatusLine(
+      'tier1-hpgl-status',
+      '40 plu/mm (1016 plu/in) HPGL/PLT with drag-knife / tangential kinematics.',
+    );
 
     this.#tier1BatchBedWInput = createEl('input', {
       className: 'studio-input studio-input-narrow',
@@ -1353,15 +1278,10 @@ export class StudioDrawer {
       testId: 'tier1-batch-bed-h',
       attrs: { type: 'number', placeholder: 'H (mm)', min: '1', 'aria-label': 'Optional press bed height mm' },
     });
-    this.#tier1BatchTonnageInput = createEl('input', {
-      className: 'studio-input studio-input-grow',
-      testId: 'tier1-batch-tonnage-input',
-      attrs: {
-        type: 'text',
-        value: '',
-        placeholder: 'tons/in (blank = unknown_factor)',
-        'aria-label': 'Optional multi-die tonnage factor tons per inch',
-      },
+    this.#tier1BatchTonnageInput = tinyNum('tier1-batch-tonnage-input', {
+      value: '',
+      placeholder: 'tons/in (blank = unknown_factor)',
+      ariaLabel: 'Optional multi-die tonnage factor tons per inch',
     });
     this.#tier1BatchValidateBtn = createActionButton(
       'Validate Die Batch',
@@ -1369,82 +1289,56 @@ export class StudioDrawer {
       () => {
         const parsed = parseOptionalTonnageFactorInput(this.#tier1BatchTonnageInput.value);
         if (!parsed.ok) {
-          this.#tier1ErrorEl.textContent = parsed.error;
-          this.#tier1ErrorEl.hidden = false;
+          this.#setError(this.#tier1ErrorEl, parsed.error);
           return;
         }
         this.#tier1ErrorEl.hidden = true;
-      const bw = Number(this.#tier1BatchBedWInput.value);
-      const bh = Number(this.#tier1BatchBedHInput.value);
-      callbacks.onValidateClickerDieBatch?.({
-        tonnageFactorTonsPerInch: parsed.value,
-        ...(Number.isFinite(bw) && bw > 0 && Number.isFinite(bh) && bh > 0
-          ? { pressBedWidthMm: bw, pressBedHeightMm: bh }
-          : {}),
-      });
-    });
-    this.#tier1BatchStatus = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Multi-die press envelope (0°/90°) & 20T / Herman Schwabe 40T check (Zero-Fabrication).',
-      testId: 'tier1-batch-status',
-    });
-    this.#tier1BatchPresses = createEl('div', {
-      className: 'studio-press-list',
-      testId: 'tier1-batch-presses',
-    });
+        const bw = Number(this.#tier1BatchBedWInput.value);
+        const bh = Number(this.#tier1BatchBedHInput.value);
+        callbacks.onValidateClickerDieBatch?.({
+          tonnageFactorTonsPerInch: parsed.value,
+          ...(Number.isFinite(bw) && bw > 0 && Number.isFinite(bh) && bh > 0
+            ? { pressBedWidthMm: bw, pressBedHeightMm: bh }
+            : {}),
+        });
+      },
+    );
+    this.#tier1BatchStatus = createStatusLine(
+      'tier1-batch-status',
+      'Multi-die press envelope (0°/90°) & 20T / Herman Schwabe 40T check (Zero-Fabrication).',
+    );
+    this.#tier1BatchPresses = createFieldGroup('studio-press-list', 'tier1-batch-presses');
 
-    const m44Panel = createEl(
-      'div',
-      { className: 'studio-m44-panel', testId: 'tier1-m44-panel' },
+    const m44Panel = createFieldGroup(
+      'studio-m44-panel',
+      'tier1-m44-panel',
       createEl(
         'section',
         { className: 'studio-section', testId: 'tier1-hpgl-section' },
-        createEl('div', { className: 'studio-section-title', text: 'HPGL / PLT PLOTTER & KNIFE KINEMATICS' }),
-        createStudioRow( this.#tier1HpglKnifeModeSelect),
-        createEl(
-          'div',
-          { className: 'studio-row' },
-          createEl('span', { className: 'studio-inline-label', text: 'Offset mm' }),
-          this.#tier1HpglBladeOffsetInput,
-          this.#tier1ExportHpglBtn,
-        ),
+        createHintText('HPGL / PLT PLOTTER & KNIFE KINEMATICS', 'studio-section-title'),
+        createStudioRow(this.#tier1HpglKnifeModeSelect),
+        createLabeledRow('Offset mm', this.#tier1HpglBladeOffsetInput, this.#tier1ExportHpglBtn),
         this.#tier1HpglStatus,
       ),
       createEl(
         'section',
         { className: 'studio-section', testId: 'tier1-batch-section' },
-        createEl('div', { className: 'studio-section-title', text: 'MULTI-DIE BATCH PRESS VALIDATION (OR-02 / OR-11)' }),
-        createEl(
-          'div',
-          { className: 'studio-row' },
-          createEl('span', { className: 'studio-inline-label', text: 'Bed mm' }),
-          this.#tier1BatchBedWInput,
-          createEl('span', { className: 'studio-inline-label', text: '×' }),
-          this.#tier1BatchBedHInput,
-        ),
-        createStudioRow( this.#tier1BatchTonnageInput, this.#tier1BatchValidateBtn),
+        createHintText('MULTI-DIE BATCH PRESS VALIDATION (OR-02 / OR-11)', 'studio-section-title'),
+        createLabeledRow('Bed mm', this.#tier1BatchBedWInput, inlineLbl('×'), this.#tier1BatchBedHInput),
+        createStudioRow(this.#tier1BatchTonnageInput, this.#tier1BatchValidateBtn),
         this.#tier1BatchStatus,
         this.#tier1BatchPresses,
       ),
     );
     m44Panel.hidden = true;
 
-    const m44ToggleBtn = createEl('button', {
-      className: 'studio-inline-toggle',
-      text: 'HPGL / Batch ▸',
-      title: 'Reveal HPGL/PLT Plotter & Multi-Die Batch Validation',
-      testId: 'tier1-m44-toggle-btn',
-      attrs: { type: 'button', 'aria-expanded': 'false' },
-    });
-    m44ToggleBtn.addEventListener('click', () => {
-      const nextOpen = m44Panel.hidden;
-      m44Panel.hidden = !nextOpen;
-      m44ToggleBtn.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
-      m44ToggleBtn.textContent = nextOpen ? 'HPGL / Batch ▾' : 'HPGL / Batch ▸';
-      if (nextOpen) {
-        m44Panel.scrollIntoView({ block: 'start', behavior: 'instant' });
-      }
-    });
+    const m44ToggleBtn = makeActionBtn(
+      'HPGL / Batch',
+      'tier1-m44-toggle-btn',
+      'Reveal HPGL/PLT Plotter & Multi-Die Batch Validation',
+      m44Panel,
+      'start',
+    );
 
     this.#batchExportFormatSelect = createCatalogSelectField<BatchExportFormat>({
       testId: 'batch-export-format-select',
@@ -1455,10 +1349,7 @@ export class StudioDrawer {
     this.#batchExportRunBtn = createActionButton(
       'Batch Export',
       'batch-export-run-btn',
-      () =>
-        callbacks.onBatchExportConfigurations?.(
-          this.#batchExportFormatSelect.value as BatchExportFormat,
-        ),
+      () => callbacks.onBatchExportConfigurations?.(this.#batchExportFormatSelect.value as BatchExportFormat),
       'studio-btn studio-btn-accent',
     );
     this.#batchExportStatus = createStatusBanner('batch-export-status', {
@@ -1467,9 +1358,9 @@ export class StudioDrawer {
       hidden: false,
     });
 
-    const exportPane = createEl(
-      'div',
-      { className: 'studio-pane', testId: 'studio-pane-export2d' },
+    const exportPane = createFieldGroup(
+      'studio-pane',
+      'studio-pane-export2d',
       this.#tier1SourceLabel,
       this.#tier1ErrorEl,
       createPanelSection(
@@ -1480,40 +1371,31 @@ export class StudioDrawer {
       createEl(
         'section',
         { className: 'studio-section' },
-        createEl(
-          'div',
-          { className: 'studio-section-title studio-section-title-row' },
+        createDivRow(
+          'studio-section-title studio-section-title-row',
           createEl('span', { text: '1:1 LASER SVG & KERF PRESET' }),
           createEl('span', { className: 'studio-inline-toggle-group' }, shopToggleBtn, m44ToggleBtn),
         ),
-        createStudioRow( this.#tier1SvgPaletteSelect),
-        createStudioRow( this.#tier1KerfSelect, this.#tier1ExportSvgBtn),
+        createStudioRow(this.#tier1SvgPaletteSelect),
+        createStudioRow(this.#tier1KerfSelect, this.#tier1ExportSvgBtn),
         this.#tier1SvgStatus,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'PRODUCTION DXF (AC1015 / AC1009)' }),
-        createStudioRow( this.#tier1DxfVersionSelect, this.#tier1ExportDxfBtn),
+      createPanelSection(
+        'PRODUCTION DXF (AC1015 / AC1009)',
+        createStudioRow(this.#tier1DxfVersionSelect, this.#tier1ExportDxfBtn),
         this.#tier1DxfStatus,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'CLICKER-DIE ZERO-KERF DXF (OR-02 / OR-11)' }),
-        createStudioRow( this.#tier1ClickerTonnageInput, this.#tier1ExportClickerBtn),
+      createPanelSection(
+        'CLICKER-DIE ZERO-KERF DXF (OR-02 / OR-11)',
+        createStudioRow(this.#tier1ClickerTonnageInput, this.#tier1ExportClickerBtn),
         this.#tier1ClickerStatus,
         this.#tier1ClickerPresses,
       ),
-      createEl(
-        'section',
-        { className: 'studio-section' },
-        createEl('div', { className: 'studio-section-title', text: 'TILED BELT & 3D INTERCHANGE (STL / 3MF / SETUP)' }),
-        createStudioRow( this.#tier1ExportTiledBtn),
+      createPanelSection(
+        'TILED BELT & 3D INTERCHANGE (STL / 3MF / SETUP)',
+        createStudioRow(this.#tier1ExportTiledBtn),
         this.#tier1TiledStatus,
-        createEl(
-          'div',
-          { className: 'studio-row' },
+        createStudioRow(
           this.#tier1ExportStlBtn,
           this.#tier1Export3mfBtn,
           this.#tier1ExportSetupMdBtn,
@@ -1532,14 +1414,7 @@ export class StudioDrawer {
       export2d: exportPane,
     };
 
-    const body = createEl(
-      'div',
-      { className: 'studio-drawer-body' },
-      paramsPane,
-      unrollPane,
-      leatherPane,
-      exportPane,
-    );
+    const body = createDivRow('studio-drawer-body', paramsPane, unrollPane, leatherPane, exportPane);
 
     this.element = createEl(
       'section',
@@ -1554,61 +1429,55 @@ export class StudioDrawer {
     );
     this.element.hidden = true;
     this.element.addEventListener('pointerdown', (e) => e.stopPropagation());
-
-    // Bind dynamic feature-field syncing and reorder buttons
-    this.#bindingFeatureSelect.addEventListener('change', () => {
-      this.#lastBindingFieldKey = '';
-      if (this.#lastWorkbenchState !== null) {
-        this.#syncBindingFieldOptions(this.#lastWorkbenchState);
-      }
-    });
-    this.#reorderFeatureSelect.addEventListener('change', () => {
-      if (this.#lastWorkbenchState !== null) {
-        this.#renderReorderSection(this.#lastWorkbenchState);
-      }
-    });
-    this.#reorderEarlierBtn.addEventListener('click', () => {
-      const featureId = this.#reorderFeatureSelect.value;
-      const evaluation = this.#lastWorkbenchState?.evaluation ?? null;
-      const summary = computeReorderRangeSummary(
-        evaluation,
-        featureId,
-        this.#lastStudioState?.reorderRangesByFeature,
-      );
-      if (summary !== null && summary.currentIndex > 0) {
-        this.#callbacks.onReorderFeature(featureId, summary.currentIndex - 1);
-      }
-    });
-    this.#reorderLaterBtn.addEventListener('click', () => {
-      const featureId = this.#reorderFeatureSelect.value;
-      const evaluation = this.#lastWorkbenchState?.evaluation ?? null;
-      const summary = computeReorderRangeSummary(
-        evaluation,
-        featureId,
-        this.#lastStudioState?.reorderRangesByFeature,
-      );
-      if (
-        summary !== null &&
-        evaluation !== null &&
-        summary.currentIndex < evaluation.state.features.length - 1
-      ) {
-        this.#callbacks.onReorderFeature(featureId, summary.currentIndex + 1);
-      }
-    });
-    this.#reorderMoveToBtn.addEventListener('click', () => {
-      const featureId = this.#reorderFeatureSelect.value;
-      const targetIndex = Number.parseInt(this.#reorderTargetInput.value, 10);
-      if (featureId.length > 0 && Number.isInteger(targetIndex)) {
-        this.#callbacks.onReorderFeature(featureId, targetIndex);
-      }
-    });
-    this.#leatherHideSelect.addEventListener('change', () => {
-      this.#renderHideMeta(this.#lastStudioState?.metadata ?? null);
-    });
   }
 
   #lastWorkbenchState: WorkbenchState | null = null;
   #lastStudioState: StudioDrawerRuntimeState | null = null;
+
+  #setError(el: HTMLElement, msg: string | null): void {
+    el.hidden = msg === null;
+    if (msg !== null) el.textContent = msg;
+  }
+
+  #syncCompSuggestionBanner(): void {
+    const matPreset = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === this.#compMaterialSel.value);
+    if (matPreset === undefined || matPreset.behavior === 'stable') {
+      this.#compSuggestionBanner.hidden = true;
+      this.#compSuggestionBanner.textContent = '';
+    } else {
+      const dir = matPreset.behavior === 'shrinkage' ? 'Scale UP (Shrinkage)' : 'Scale DOWN (Expansion)';
+      this.#compSuggestionBanner.hidden = false;
+      this.#compSuggestionBanner.textContent = `${dir}: ${matPreset.deltaPct} → ${matPreset.scale[0].toFixed(4)}× (50 mm → ${formatCompensatedDimensionParity(50, matPreset.scale[0], this.#lastDisplayUnit)})`;
+    }
+  }
+
+  #renderPressChecks(
+    container: HTMLElement,
+    pressChecks: readonly {
+      readonly pressName: string;
+      readonly capacityTons: number;
+      readonly fits: boolean;
+      readonly marginTons: number;
+      readonly bedStatus?: string | undefined;
+      readonly requires90DegRotation?: boolean | null | undefined;
+    }[],
+    metadata: StudioMetadataPayload | null,
+    includeBed: boolean,
+  ): void {
+    container.replaceChildren();
+    if (pressChecks.length > 0) {
+      for (const pc of pressChecks) {
+        const text = includeBed
+          ? `${pc.pressName} (${String(pc.capacityTons)}T): ${pc.fits ? 'FITS' : 'EXCEEDS'} (${pc.marginTons.toFixed(2)}T) · Bed: ${pc.bedStatus ?? ''}${pc.requires90DegRotation === true ? ' [90° rot]' : ''}`
+          : `${pc.pressName} (${String(pc.capacityTons)}T): ${pc.fits ? 'FITS' : 'EXCEEDS'} (margin ${pc.marginTons.toFixed(2)}T)`;
+        container.append(createHintText(text, pc.fits ? 'studio-press-row studio-press-ok' : 'studio-press-row studio-press-over'));
+      }
+    } else {
+      for (const press of metadata?.clickerPresses ?? []) {
+        container.append(createHintText(`${press.name} (${String(press.capacityTons)}T): awaiting measured tons/in factor`, 'studio-press-row'));
+      }
+    }
+  }
 
   #showLocalParamError(code: string, message: string): void {
     this.#paramsAlertEl.hidden = false;
@@ -1617,55 +1486,29 @@ export class StudioDrawer {
   }
 
   #syncMetadataOptions(metadata: StudioMetadataPayload | null): void {
-    if (metadata === null) {
-      return;
-    }
+    if (metadata === null) return;
     const key = `${metadata.hides.map((h) => h.id).join(',')}|${metadata.kerfPresets.map((k) => k.id).join(',')}`;
-    if (key === this.#lastMetadataKey) {
-      return;
-    }
+    if (key === this.#lastMetadataKey) return;
     this.#lastMetadataKey = key;
 
-    const populateHides = (select: HTMLSelectElement): void => {
-      const prev = select.value;
-      select.replaceChildren();
-      for (const hide of metadata.hides) {
-        select.append(
-          createEl('option', {
-            text: `${hide.tanneryDisplayName} — ${hide.name}`,
-            attrs: { value: hide.id },
-          }),
-        );
-      }
-      if (metadata.hides.some((h) => h.id === prev)) {
-        select.value = prev;
-      } else if (metadata.hides[0] !== undefined) {
-        select.value = metadata.hides[0].id;
-      }
-    };
-    populateHides(this.#unrollHideSelect);
-    populateHides(this.#leatherHideSelect);
-
-    this.#tier1KerfSelect.replaceChildren();
-    for (const preset of metadata.kerfPresets) {
-      this.#tier1KerfSelect.append(
-        createEl('option', {
-          text: `${preset.material} (${preset.kerfWidthMm.toFixed(2)} mm)`,
-          attrs: { value: preset.id },
-        }),
-      );
-    }
+    const hideOpts = metadata.hides.map((h) => ({ value: h.id, label: `${h.tanneryDisplayName} — ${h.name}` }));
+    populateSelectOptions(this.#unrollHideSelect, hideOpts, this.#unrollHideSelect.value, true);
+    populateSelectOptions(this.#leatherHideSelect, hideOpts, this.#leatherHideSelect.value, true);
+    populateSelectOptions(
+      this.#tier1KerfSelect,
+      metadata.kerfPresets.map((p) => ({ value: p.id, label: `${p.material} (${p.kerfWidthMm.toFixed(2)} mm)` })),
+      this.#tier1KerfSelect.value,
+      true,
+    );
     this.#renderHideMeta(metadata);
   }
 
   #renderHideMeta(metadata: StudioMetadataPayload | null): void {
     const hide = metadata?.hides.find((h) => h.id === this.#leatherHideSelect.value);
-    if (hide === undefined) {
-      this.#leatherHideMeta.textContent = 'Select a stocked owner hide profile.';
-      return;
-    }
     this.#leatherHideMeta.textContent =
-      `${hide.tanneryDisplayName} · ${hide.tannage} · ${hide.grain} · ${String(hide.typicalWeightRangeOz[0])}–${String(hide.typicalWeightRangeOz[1])} oz · Stretch: ${hide.measurementStatus}`;
+      hide === undefined
+        ? 'Select a stocked owner hide profile.'
+        : `${hide.tanneryDisplayName} · ${hide.tannage} · ${hide.grain} · ${String(hide.typicalWeightRangeOz[0])}–${String(hide.typicalWeightRangeOz[1])} oz · Stretch: ${hide.measurementStatus}`;
   }
 
   #syncFeatureSelectors(wb: WorkbenchState): void {
@@ -1673,22 +1516,16 @@ export class StudioDrawer {
     const key = features.map((f) => `${f.id}:${f.name}:${f.kind}`).join('|');
     if (key !== this.#lastFeatureOptionKey) {
       this.#lastFeatureOptionKey = key;
-      const syncSelect = (sel: HTMLSelectElement, preferSelected: boolean): void => {
-        const prev = sel.value;
-        sel.replaceChildren();
-        for (const f of features) {
-          sel.append(createEl('option', { text: `${f.name} (${f.kind})`, attrs: { value: f.id } }));
-        }
-        if (preferSelected && wb.selectedFeatureId !== null && features.some((f) => f.id === wb.selectedFeatureId)) {
-          sel.value = wb.selectedFeatureId;
-        } else if (features.some((f) => f.id === prev)) {
-          sel.value = prev;
-        } else if (features[0] !== undefined) {
-          sel.value = features[0].id;
-        }
-      };
-      syncSelect(this.#bindingFeatureSelect, false);
-      syncSelect(this.#reorderFeatureSelect, true);
+      const opts = features.map((f) => ({ value: f.id, label: `${f.name} (${f.kind})` }));
+      populateSelectOptions(this.#bindingFeatureSelect, opts, this.#bindingFeatureSelect.value, true);
+      populateSelectOptions(
+        this.#reorderFeatureSelect,
+        opts,
+        wb.selectedFeatureId !== null && features.some((f) => f.id === wb.selectedFeatureId)
+          ? wb.selectedFeatureId
+          : this.#reorderFeatureSelect.value,
+        true,
+      );
       this.#lastBindingFieldKey = '';
     }
     this.#syncBindingFieldOptions(wb);
@@ -1699,24 +1536,13 @@ export class StudioDrawer {
     const feature = wb.evaluation?.features.find((f) => f.id === featureId);
     const fields = feature !== undefined ? listBindableFieldsForFeature(feature) : [];
     const key = `${featureId}|${fields.map((f) => f.targetPath).join(',')}`;
-    if (key === this.#lastBindingFieldKey) {
-      return;
-    }
+    if (key === this.#lastBindingFieldKey) return;
     this.#lastBindingFieldKey = key;
-    const prev = this.#bindingFieldSelect.value;
-    this.#bindingFieldSelect.replaceChildren();
-    if (fields.length === 0) {
-      this.#bindingFieldSelect.append(createEl('option', { text: 'No bindable fields', attrs: { value: '' } }));
-    } else {
-      for (const f of fields) {
-        this.#bindingFieldSelect.append(
-          createEl('option', { text: `${f.label} (${f.targetPath})`, attrs: { value: f.targetPath } }),
-        );
-      }
-      if (fields.some((f) => f.targetPath === prev)) {
-        this.#bindingFieldSelect.value = prev;
-      }
-    }
+    const opts =
+      fields.length === 0
+        ? [{ value: '', label: 'No bindable fields' }]
+        : fields.map((f) => ({ value: f.targetPath, label: `${f.label} (${f.targetPath})` }));
+    populateSelectOptions(this.#bindingFieldSelect, opts, this.#bindingFieldSelect.value, true);
   }
 
   #renderReorderSection(wb: WorkbenchState): void {
@@ -1754,9 +1580,7 @@ export class StudioDrawer {
       this.#panes[tab].hidden = !active;
     }
 
-    if (!studio.open) {
-      return;
-    }
+    if (!studio.open) return;
 
     this.#syncMetadataOptions(studio.metadata);
     this.#syncFeatureSelectors(wb);
@@ -1773,51 +1597,38 @@ export class StudioDrawer {
       studio.paramsAlert ??
       (tableError !== null ? { code: 'PARAMETER_ERROR', message: tableError } : null);
     if (alertToShow !== null) {
-      this.#paramsAlertEl.hidden = false;
-      this.#paramsAlertEl.dataset['errorCode'] = alertToShow.code;
-      this.#paramsAlertEl.textContent = `${alertToShow.code}: ${alertToShow.message}`;
+      this.#showLocalParamError(alertToShow.code, alertToShow.message);
     } else {
       this.#paramsAlertEl.hidden = true;
       delete this.#paramsAlertEl.dataset['errorCode'];
     }
 
+    const emptyRow = (colspan: string, text: string) =>
+      createEl('tr', {}, createEl('td', { className: 'studio-table-empty', text, attrs: { colspan } }));
+
     const visibleRows = rows.filter((r) => !r.name.startsWith('_sj_'));
     this.#paramSaveBtn.disabled = disableActions;
     this.#paramTableBody.replaceChildren();
     if (visibleRows.length === 0) {
-      this.#paramTableBody.append(
-        createEl(
-          'tr',
-          {},
-          createEl('td', {
-            className: 'studio-table-empty',
-            text: 'No user parameters yet. Add e.g. W = 35 mm.',
-            attrs: { colspan: '4' },
-          }),
-        ),
-      );
+      this.#paramTableBody.append(emptyRow('4', 'No user parameters yet. Add e.g. W = 35 mm.'));
     } else {
       for (const row of visibleRows) {
-        const delBtn = createEl('button', {
-          className: 'studio-mini-btn studio-mini-btn-danger',
-          text: '×',
-          title: `Delete parameter ${row.name}`,
-          testId: `param-delete-${row.name}`,
-          attrs: { type: 'button', 'aria-label': `Delete parameter ${row.name}` },
-        });
+        const delBtn = createActionButton(
+          '×',
+          `param-delete-${row.name}`,
+          () => this.#callbacks.onDeleteParameter(row.name),
+          'studio-mini-btn studio-mini-btn-danger',
+          `Delete parameter ${row.name}`,
+        );
+        delBtn.setAttribute('aria-label', `Delete parameter ${row.name}`);
         delBtn.disabled = disableActions;
-        delBtn.addEventListener('click', () => this.#callbacks.onDeleteParameter(row.name));
         this.#paramTableBody.append(
           createEl(
             'tr',
             { testId: `param-row-${row.name}` },
             createEl('td', { className: 'studio-mono', text: row.name }),
             createEl('td', { className: 'studio-mono', text: row.expression }),
-            createEl('td', {
-              className: 'studio-mono',
-              text: row.formattedCanonical,
-              testId: `param-val-${row.name}`,
-            }),
+            createEl('td', { className: 'studio-mono', text: row.formattedCanonical, testId: `param-val-${row.name}` }),
             createEl('td', {}, delBtn),
           ),
         );
@@ -1828,33 +1639,22 @@ export class StudioDrawer {
     const bindings = wb.evaluation?.state.parameterBindings ?? [];
     this.#bindingListEl.replaceChildren();
     if (bindings.length === 0) {
-      this.#bindingListEl.append(
-        createEl('div', { className: 'studio-hint-text', text: 'No active feature bindings.' }),
-      );
+      this.#bindingListEl.append(createHintText('No active feature bindings.', 'studio-hint-text'));
     } else {
       const nameById = new Map((wb.evaluation?.features ?? []).map((f) => [f.id, f.name]));
       for (const b of bindings) {
-        const clearBtn = createEl('button', {
-          className: 'studio-mini-btn',
-          text: 'Unbind',
-          testId: `binding-clear-${b.featureId}-${b.targetPath}`,
-          attrs: { type: 'button' },
-        });
-        clearBtn.disabled = disableActions;
-        clearBtn.addEventListener('click', () =>
-          this.#callbacks.onClearBinding(b.featureId, b.targetPath),
+        const clearBtn = createActionButton(
+          'Unbind',
+          `binding-clear-${b.featureId}-${b.targetPath}`,
+          () => this.#callbacks.onClearBinding(b.featureId, b.targetPath),
+          'studio-mini-btn',
         );
+        clearBtn.disabled = disableActions;
         this.#bindingListEl.append(
-          createEl(
-            'div',
-            {
-              className: 'studio-binding-chip',
-              testId: `binding-row-${b.featureId}-${b.targetPath}`,
-            },
-            createEl('span', {
-              className: 'studio-mono',
-              text: `${nameById.get(b.featureId) ?? b.featureId}.${b.targetPath} = ${b.expression}`,
-            }),
+          createFieldGroup(
+            'studio-binding-chip',
+            `binding-row-${b.featureId}-${b.targetPath}`,
+            createBadge(`${nameById.get(b.featureId) ?? b.featureId}.${b.targetPath} = ${b.expression}`, 'studio-mono'),
             clearBtn,
           ),
         );
@@ -1882,17 +1682,7 @@ export class StudioDrawer {
 
     this.#configTableBody.replaceChildren();
     if (configRows.length === 0) {
-      this.#configTableBody.append(
-        createEl(
-          'tr',
-          {},
-          createEl('td', {
-            className: 'studio-table-empty',
-            text: 'No configurations yet. Add a row or click Belt Family (31).',
-            attrs: { colspan: '3' },
-          }),
-        ),
-      );
+      this.#configTableBody.append(emptyRow('3', 'No configurations yet. Add a row or click Belt Family (31).'));
     } else {
       for (const row of configRows) {
         const isActive = row.id === activeConfigId;
@@ -1911,14 +1701,8 @@ export class StudioDrawer {
         this.#configTableBody.append(
           createEl(
             'tr',
-            {
-              testId: `config-row-${row.id}`,
-              dataset: { active: String(isActive) },
-            },
-            createEl('td', {
-              className: 'studio-mono',
-              text: isActive ? `● ${row.id}` : row.id,
-            }),
+            { testId: `config-row-${row.id}`, dataset: { active: String(isActive) } },
+            createEl('td', { className: 'studio-mono', text: isActive ? `● ${row.id}` : row.id }),
             createEl('td', { className: 'studio-mono', text: overrideTxt }),
             createEl('td', {}, delBtn),
           ),
@@ -1932,28 +1716,16 @@ export class StudioDrawer {
     if (this.#unrollChannelSelect.value !== studio.heatmapChannel) {
       this.#unrollChannelSelect.value = studio.heatmapChannel;
     }
-    if (studio.unrollError !== null) {
-      this.#unrollErrorEl.hidden = false;
-      this.#unrollErrorEl.textContent = studio.unrollError;
-    } else {
-      this.#unrollErrorEl.hidden = true;
-    }
+    this.#setError(this.#unrollErrorEl, studio.unrollError);
     const ur = studio.unrollResult;
     if (ur !== null) {
       this.#unrollAlgoBadge.textContent = `${ur.algorithmUsed} (${ur.developabilityClass})`;
       this.#unrollEdgeErrVal.textContent = `${ur.maxBoundaryEdgeErrorMm.toFixed(4)} mm`;
       this.#unrollStrainVal.textContent = `${ur.maxArealStrainPct.toFixed(2)}% / ${ur.maxLinearStretchPct.toFixed(2)}%`;
       const hv = ur.hideValidation;
-      if (hv.withinLimits === null) {
-        this.#unrollHideBadge.textContent = 'Unmeasured (Zero-Fab)';
-        this.#unrollHideBadge.dataset['withinLimits'] = 'unmeasured';
-      } else if (hv.withinLimits) {
-        this.#unrollHideBadge.textContent = 'Within Limits';
-        this.#unrollHideBadge.dataset['withinLimits'] = 'true';
-      } else {
-        this.#unrollHideBadge.textContent = 'Exceeds Limit';
-        this.#unrollHideBadge.dataset['withinLimits'] = 'false';
-      }
+      this.#unrollHideBadge.textContent =
+        hv.withinLimits === null ? 'Unmeasured (Zero-Fab)' : hv.withinLimits ? 'Within Limits' : 'Exceeds Limit';
+      this.#unrollHideBadge.dataset['withinLimits'] = hv.withinLimits === null ? 'unmeasured' : String(hv.withinLimits);
       this.#unrollSquishBackVal.textContent =
         `Err ${ur.squishBack.maxRoundTripErrorMm.toFixed(4)} mm · Inside: ${String(ur.squishBack.allInsideDomain)} · MaxBnd: ${ur.squishBack.maxBoundaryDistanceMm.toFixed(4)} mm (${String(ur.squishBack.sampleCount)} pts)`;
       const maxPct = Math.max(ur.maxArealStrainPct, ur.maxLinearStretchPct, 0.1);
@@ -1969,12 +1741,7 @@ export class StudioDrawer {
     // 3. Leathercraft & Nesting Pane
     this.#leatherBuildBtn.disabled = disableActions;
     this.#nestingRunBtn.disabled = disableActions;
-    if (studio.leatherError !== null) {
-      this.#leatherErrorEl.hidden = false;
-      this.#leatherErrorEl.textContent = studio.leatherError;
-    } else {
-      this.#leatherErrorEl.hidden = true;
-    }
+    this.#setError(this.#leatherErrorEl, studio.leatherError);
     if (studio.leatherPattern !== null) {
       const lp = studio.leatherPattern;
       const tiledSuffix =
@@ -2000,7 +1767,7 @@ export class StudioDrawer {
     }
 
     // 4. Tier-1 Export Pane
-    const sourceText =
+    this.#tier1SourceLabel.textContent =
       studio.leatherNesting !== null
         ? `Active 2D Source: Nested Hide (${studio.leatherNesting.hideName})`
         : studio.leatherPattern !== null
@@ -2008,26 +1775,24 @@ export class StudioDrawer {
           : studio.unrollResult !== null
             ? `Active 2D Source: Unroll ${studio.unrollResult.surfacePreset}`
             : 'Active 2D Source: Default Bifold Wallet (LG-2)';
-    this.#tier1SourceLabel.textContent = sourceText;
-    if (studio.exportError !== null) {
-      this.#tier1ErrorEl.hidden = false;
-      this.#tier1ErrorEl.textContent = studio.exportError;
-    } else {
-      this.#tier1ErrorEl.hidden = true;
-    }
+    this.#setError(this.#tier1ErrorEl, studio.exportError);
 
-    this.#tier1ExportSvgBtn.disabled = disableActions;
-    this.#tier1ExportDxfBtn.disabled = disableActions;
-    this.#tier1ExportClickerBtn.disabled = disableActions;
-    this.#tier1ExportTiledBtn.disabled = disableActions;
-    this.#tier1ExportStlBtn.disabled = disableActions;
-    this.#tier1Export3mfBtn.disabled = disableActions;
-    this.#tier1ExportSetupMdBtn.disabled = disableActions;
-    this.#tier1ExportSetupJsonBtn.disabled = disableActions;
-    this.#tier1ExportHpglBtn.disabled = disableActions;
-    this.#tier1BatchValidateBtn.disabled = disableActions;
+    for (const btn of [
+      this.#tier1ExportSvgBtn,
+      this.#tier1ExportDxfBtn,
+      this.#tier1ExportClickerBtn,
+      this.#tier1ExportTiledBtn,
+      this.#tier1ExportStlBtn,
+      this.#tier1Export3mfBtn,
+      this.#tier1ExportSetupMdBtn,
+      this.#tier1ExportSetupJsonBtn,
+      this.#tier1ExportHpglBtn,
+      this.#tier1BatchValidateBtn,
+    ]) {
+      btn.disabled = disableActions;
+    }
     this.#batchExportRunBtn.disabled = disableActions || configRows.length === 0;
-    if (studio.lastBatchConfigExport !== undefined && studio.lastBatchConfigExport !== null) {
+    if (studio.lastBatchConfigExport != null) {
       const bc = studio.lastBatchConfigExport;
       this.#batchExportStatus.textContent = bc.message;
       this.#batchExportStatus.dataset['state'] = bc.state;
@@ -2042,12 +1807,8 @@ export class StudioDrawer {
       this.#tier1SvgStatus.dataset['state'] = 'valid';
     }
     if (studio.lastDxfExport !== null) {
-      const d = studio.lastDxfExport;
-      const audit = d.dxfAudit;
-      const totalEnts =
-        audit !== undefined
-          ? Object.values(audit.entityCounts).reduce((a, b) => a + b, 0)
-          : 0;
+      const audit = studio.lastDxfExport.dxfAudit;
+      const totalEnts = audit !== undefined ? Object.values(audit.entityCounts).reduce((a, b) => a + b, 0) : 0;
       const auditTxt =
         audit !== undefined
           ? `auditDxf ${audit.ok ? 'PASS' : 'FAIL'} (${String(audit.errors.length)} err, ${String(totalEnts)} entities, $INSUNITS=${String(audit.insunits ?? 'n/a')})`
@@ -2064,27 +1825,7 @@ export class StudioDrawer {
           ? 'Tonnage: unknown_factor (Zero-Fabrication — enter die-maker tons/in to check presses)'
           : `Required: ${r.requiredTons?.toFixed(2) ?? '?'} tons (${r.tonnageStatus})`;
       this.#tier1ClickerStatus.textContent = `Kerf: ${r.kerfEnforcedMm.toFixed(2)} mm · Rule: ${r.totalRuleLengthMm.toFixed(1)} mm (${r.totalRuleLengthIn.toFixed(2)} in) · ${String(r.closedContourCount)} closed · ${tonnageMsg}`;
-
-      this.#tier1ClickerPresses.replaceChildren();
-      if (r.pressChecks.length > 0) {
-        for (const pc of r.pressChecks) {
-          this.#tier1ClickerPresses.append(
-            createEl('div', {
-              className: pc.fits ? 'studio-press-row studio-press-ok' : 'studio-press-row studio-press-over',
-              text: `${pc.pressName} (${String(pc.capacityTons)}T): ${pc.fits ? 'FITS' : 'EXCEEDS'} (margin ${pc.marginTons.toFixed(2)}T)`,
-            }),
-          );
-        }
-      } else if (studio.metadata !== null) {
-        for (const press of studio.metadata.clickerPresses) {
-          this.#tier1ClickerPresses.append(
-            createEl('div', {
-              className: 'studio-press-row',
-              text: `${press.name} (${String(press.capacityTons)}T): awaiting measured tons/in factor`,
-            }),
-          );
-        }
-      }
+      this.#renderPressChecks(this.#tier1ClickerPresses, r.pressChecks, studio.metadata, false);
     }
     if (studio.lastTiledExport?.tiledSummary !== undefined) {
       const t = studio.lastTiledExport.tiledSummary;
@@ -2093,16 +1834,11 @@ export class StudioDrawer {
     }
     if (studio.last3DExport !== null) {
       const e3 = studio.last3DExport;
-      const warnSuffix =
-        e3.warnings !== undefined && e3.warnings.length > 0 ? ` · Note: ${e3.warnings.join('; ')}` : '';
+      const warnSuffix = e3.warnings !== undefined && e3.warnings.length > 0 ? ` · Note: ${e3.warnings.join('; ')}` : '';
       this.#tier13dStatus.textContent = `3D PASS: ${e3.filename} — ${e3.summary} (${String(e3.bytes)} B)${warnSuffix}`;
       this.#tier13dStatus.dataset['state'] = 'valid';
-      if (e3.machineMode !== undefined) {
-        this.#tier13dStatus.dataset['machineMode'] = e3.machineMode;
-      }
-      if (e3.droHoleCount !== undefined) {
-        this.#tier13dStatus.dataset['droHoleCount'] = String(e3.droHoleCount);
-      }
+      if (e3.machineMode !== undefined) this.#tier13dStatus.dataset['machineMode'] = e3.machineMode;
+      if (e3.droHoleCount !== undefined) this.#tier13dStatus.dataset['droHoleCount'] = String(e3.droHoleCount);
     }
     this.#lastDisplayUnit = wb.displayUnit;
     const activeMoldComp = wb.evaluation?.features.find(
@@ -2128,28 +1864,16 @@ export class StudioDrawer {
       this.#compMaterialSel.disabled = false;
       this.#shrinkSelect.disabled = false;
     }
-    const curMatPreset = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === this.#compMaterialSel.value);
-    if (curMatPreset !== undefined && curMatPreset.behavior !== 'stable') {
-      const dir =
-        curMatPreset.behavior === 'shrinkage'
-          ? 'Scale UP (Shrinkage)'
-          : 'Scale DOWN (Expansion)';
-      this.#compSuggestionBanner.hidden = false;
-      this.#compSuggestionBanner.textContent = `${dir}: ${curMatPreset.deltaPct} → ${curMatPreset.scale[0].toFixed(4)}× (50 mm → ${formatCompensatedDimensionParity(50, curMatPreset.scale[0], this.#lastDisplayUnit)})`;
-    }
-    if (studio.lastHpglExport !== undefined && studio.lastHpglExport !== null) {
+    if (this.#compMaterialSel.value !== 'none') this.#syncCompSuggestionBanner();
+    if (studio.lastHpglExport != null) {
       const h = studio.lastHpglExport;
       const hs = h.hpglSummary;
-      const warnSuffix =
-        hs !== undefined && hs.warningCodes.length > 0
-          ? ` · Warnings: ${hs.warningCodes.join(', ')}`
-          : '';
+      const warnSuffix = hs !== undefined && hs.warningCodes.length > 0 ? ` · Warnings: ${hs.warningCodes.join(', ')}` : '';
       this.#tier1HpglStatus.textContent = `HPGL PASS (${String(hs?.unitsPerMm ?? 40)} plu/mm): ${h.filename} (${String(h.bytes)} B, ${String(hs?.penCount ?? 0)} pens, ${String(hs?.strokeCount ?? 0)} strokes, ${String(hs?.backPlotErrors ?? 0)} err)${warnSuffix}`;
-      this.#tier1HpglStatus.dataset['state'] =
-        hs !== undefined && hs.backPlotErrors === 0 ? 'valid' : 'error';
+      this.#tier1HpglStatus.dataset['state'] = hs !== undefined && hs.backPlotErrors === 0 ? 'valid' : 'error';
       this.#tier1HpglStatus.dataset['warningCodes'] = hs?.warningCodes.join(',') ?? '';
     }
-    if (studio.lastBatchReport !== undefined && studio.lastBatchReport !== null) {
+    if (studio.lastBatchReport != null) {
       const r = studio.lastBatchReport.report;
       this.#tier1BatchStatus.dataset['tonnageStatus'] = r.tonnageStatus;
       this.#tier1BatchStatus.dataset['bedStatus'] = r.bedStatus;
@@ -2159,28 +1883,7 @@ export class StudioDrawer {
           ? 'Tonnage: unknown_factor (Zero-Fabrication)'
           : `Required: ${r.requiredTons?.toFixed(2) ?? '?'}T (${r.tonnageStatus})`;
       this.#tier1BatchStatus.textContent = `Batch (${String(r.documentCount)} dies, ${String(r.closedContourCount)} closed): Rule ${r.totalRuleLengthMm.toFixed(1)} mm (${r.totalRuleLengthIn.toFixed(2)} in) · Bed: ${r.bedStatus} · ${tonText}`;
-
-      this.#tier1BatchPresses.replaceChildren();
-      if (r.pressChecks.length > 0) {
-        for (const pc of r.pressChecks) {
-          const rotTag = pc.requires90DegRotation === true ? ' [90° rot]' : '';
-          this.#tier1BatchPresses.append(
-            createEl('div', {
-              className: pc.fits ? 'studio-press-row studio-press-ok' : 'studio-press-row studio-press-over',
-              text: `${pc.pressName} (${String(pc.capacityTons)}T): ${pc.fits ? 'FITS' : 'EXCEEDS'} (${pc.marginTons.toFixed(2)}T) · Bed: ${pc.bedStatus}${rotTag}`,
-            }),
-          );
-        }
-      } else {
-        for (const press of studio.metadata?.clickerPresses ?? []) {
-          this.#tier1BatchPresses.append(
-            createEl('div', {
-              className: 'studio-press-row',
-              text: `${press.name} (${String(press.capacityTons)}T): awaiting measured tons/in factor`,
-            }),
-          );
-        }
-      }
+      this.#renderPressChecks(this.#tier1BatchPresses, r.pressChecks, studio.metadata, true);
     }
   }
 

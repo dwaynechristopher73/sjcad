@@ -9,9 +9,13 @@ import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createBadge,
   createButtonRow,
   createCatalogSelectField,
+  createDivRow,
   createDrawerHeader,
+  createFieldGroup,
+  createHintText,
   createLabeledField,
   createNumberField,
   createStatusBanner,
@@ -252,25 +256,20 @@ export class CamPanel {
       }),
     );
     this.#clrBtn = mkB('studio-secondary-btn', 'Clear Overlay', 'cam-clear-btn', () => cb.onClearOverlay());
-    this.#tpStat = createEl('div', { className: 'studio-result-box', testId: 'cam-toolpath-status', dataset: { state: 'idle' } });
-    this.#metEl = createEl('div', { className: 'studio-hint', testId: 'cam-metrics-readout' });
-    this.#geomBadgeEl = createEl('div', {
-      className: 'studio-badge-warn',
-      testId: 'cam-geometry-source-badge',
-      dataset: { geometrySource: 'idle' },
-    });
-    this.#geomBadgeEl.hidden = true;
-    this.#warningsEl = createEl('div', { className: 'mach-dfm-item', testId: 'cam-warnings' });
+    this.#tpStat = createStatusBanner('cam-toolpath-status', { className: 'studio-result-box', hidden: false, dataset: { state: 'idle' } });
+    this.#metEl = createFieldGroup('studio-hint', 'cam-metrics-readout');
+    this.#geomBadgeEl = createStatusBanner('cam-geometry-source-badge', { className: 'studio-badge-warn', hidden: true, dataset: { geometrySource: 'idle' } });
+    this.#warningsEl = createFieldGroup('mach-dfm-item', 'cam-warnings');
     this.#warningsEl.hidden = true;
 
-    const tpPane = createEl(
-      'div',
-      { className: 'studio-pane', testId: 'cam-toolpaths-pane' },
-      createEl('div', { className: 'mach-dfm-item', text: 'reference-default feeds/speeds (6k–10k rpm shop CNC class — verify before cutting)', testId: 'cam-material-badge' }),
+    const tpPane = createFieldGroup(
+      'studio-pane',
+      'cam-toolpaths-pane',
+      createHintText('reference-default feeds/speeds (6k–10k rpm shop CNC class — verify before cutting)', 'mach-dfm-item', 'cam-material-badge'),
       mkF('Strategy', this.#stratSel),
       mkF('Tool', this.#toolSel),
-      createEl('div', { className: 'studio-grid-2' }, mkF('Material', this.#matSel), mkF('WCS', this.#wcsSel)),
-      createEl('div', { className: 'studio-grid-3' }, this.#sdLbl, this.#soLbl, mkF('Engage °', this.#engIn)),
+      createDivRow('studio-grid-2', mkF('Material', this.#matSel), mkF('WCS', this.#wcsSel)),
+      createDivRow('studio-grid-3', this.#sdLbl, this.#soLbl, mkF('Engage °', this.#engIn)),
       createButtonRow('studio-btn-row', this.#genBtn, this.#clrBtn),
       this.#tpStat,
       this.#metEl,
@@ -278,16 +277,9 @@ export class CamPanel {
       this.#warningsEl,
     );
 
-    this.#engSel = createCatalogSelectField<CamSimEngineId>({
-      testId: 'cam-sim-engine-select',
-      ariaLabel: 'Sim Engine',
-      catalogKey: 'cam-sim-engine-select',
-      defaultValue: 'zmap',
-    });
+    this.#engSel = createCatalogSelectField<CamSimEngineId>({ testId: 'cam-sim-engine-select', ariaLabel: 'Sim Engine', catalogKey: 'cam-sim-engine-select', defaultValue: 'zmap' });
     this.#pitchIn = createNumberField({ testId: 'cam-sim-pitch', ariaLabel: 'Pitch', value: 0.5, step: '0.1', min: '0.01', max: '10' });
-    bindLen(this.#pitchIn, (mm) => {
-      this.#pitchMm = mm;
-    });
+    bindLen(this.#pitchIn, (mm) => { this.#pitchMm = mm; });
     this.#pitchLbl = mkF('Pitch (mm)', this.#pitchIn);
     this.#fixChk = createEl('input', { testId: 'cam-sim-fixture-checkbox', attrs: { type: 'checkbox' } });
     this.#prevChk = createEl('input', { testId: 'cam-sim-preview-checkbox', attrs: { type: 'checkbox', checked: 'true' } });
@@ -301,39 +293,34 @@ export class CamPanel {
         includeStockPreview: this.#prevChk.checked,
       }),
     );
-    this.#ramEl = createEl('div', { className: 'horo-ok-badge', testId: 'cam-sim-ram-badge', dataset: { clamped: 'false', bytes: '0' } });
-    this.#simStat = createEl('div', { className: 'studio-result-box', testId: 'cam-sim-status', dataset: { state: 'idle' } });
+    this.#ramEl = createStatusBanner('cam-sim-ram-badge', { className: 'horo-ok-badge', hidden: false, dataset: { clamped: 'false', bytes: '0' } });
+    this.#simStat = createStatusBanner('cam-sim-status', { className: 'studio-result-box', hidden: false, dataset: { state: 'idle' } });
 
-    const simPane = createEl(
-      'div',
-      { className: 'studio-pane', testId: 'cam-sim-pane' },
-      createEl('div', { className: 'studio-grid-2' }, mkF('Engine', this.#engSel), this.#pitchLbl),
-      createEl('label', { className: 'studio-checkbox-label' }, this.#fixChk, createEl('span', { text: 'Seed Fixture Clamp Keep-Out (C-08)' })),
-      createEl('label', { className: 'studio-checkbox-label' }, this.#prevChk, createEl('span', { text: '3D Stock Preview Mesh' })),
+    const simPane = createFieldGroup(
+      'studio-pane',
+      'cam-sim-pane',
+      createDivRow('studio-grid-2', mkF('Engine', this.#engSel), this.#pitchLbl),
+      createEl('label', { className: 'studio-checkbox-label' }, this.#fixChk, createBadge('Seed Fixture Clamp Keep-Out (C-08)', '')),
+      createEl('label', { className: 'studio-checkbox-label' }, this.#prevChk, createBadge('3D Stock Preview Mesh', '')),
       this.#simBtn,
       this.#ramEl,
       this.#simStat,
     );
 
     this.#diaSel = createCatalogSelectField<PostDialectId>({ testId: 'cam-dialect-select', ariaLabel: 'Dialect', catalogKey: 'cam-dialect-select', defaultValue: 'haas-ngc' });
-    this.#unitSel = createCatalogSelectField<'mm' | 'in'>({
-      testId: 'cam-units-select',
-      ariaLabel: 'Units',
-      catalogKey: 'cam-units-select',
-      defaultValue: 'mm',
-    });
+    this.#unitSel = createCatalogSelectField<'mm' | 'in'>({ testId: 'cam-units-select', ariaLabel: 'Units', catalogKey: 'cam-units-select', defaultValue: 'mm' });
     this.#postBtn = mkB('studio-primary-btn', 'Post-Process & Back-Plot', 'cam-post-btn', () =>
       cb.onPostProcess({ dialect: this.#diaSel.value as PostDialectId, outputUnits: this.#unitSel.value as 'mm' | 'in', programNumber: 1001 }),
     );
     this.#dlBtn = mkB('studio-secondary-btn', 'Download NC', 'cam-download-btn', () => cb.onDownloadPost());
-    this.#bpEl = createEl('div', { className: 'horo-ok-badge', testId: 'cam-backplot-badge', dataset: { passed: 'false' } });
-    this.#postStat = createEl('div', { className: 'studio-result-box', testId: 'cam-post-status', dataset: { state: 'idle' } });
+    this.#bpEl = createStatusBanner('cam-backplot-badge', { className: 'horo-ok-badge', hidden: false, dataset: { passed: 'false' } });
+    this.#postStat = createStatusBanner('cam-post-status', { className: 'studio-result-box', hidden: false, dataset: { state: 'idle' } });
     this.#preEl = createEl('pre', { className: 'horo-sheet-pre', testId: 'cam-gcode-preview' });
 
-    const postPane = createEl(
-      'div',
-      { className: 'studio-pane', testId: 'cam-post-pane' },
-      createEl('div', { className: 'mach-dfm-item', text: 'OR-08 reference-default (TODO-OWNER CNC): Haas Mini Mill / Tormach 1100MX class — dry-run at 25% rapid', testId: 'cam-or08-badge' }),
+    const postPane = createFieldGroup(
+      'studio-pane',
+      'cam-post-pane',
+      createHintText('OR-08 reference-default (TODO-OWNER CNC): Haas Mini Mill / Tormach 1100MX class — dry-run at 25% rapid', 'mach-dfm-item', 'cam-or08-badge'),
       mkF('Dialect (OR-08)', this.#diaSel),
       mkF('Units', this.#unitSel),
       createButtonRow('studio-btn-row', this.#postBtn, this.#dlBtn),
@@ -363,18 +350,16 @@ export class CamPanel {
     this.#soLbl.firstElementChild!.textContent = nextUnit === 'mm' ? 'Stepover' : `Stepover (${s})`;
     this.#pitchLbl.firstElementChild!.textContent = `Pitch (${s})`;
     const isMm = nextUnit === 'mm';
-    this.#sdIn.step = isMm ? '0.5' : 'any';
-    this.#soIn.step = isMm ? '0.25' : 'any';
-    this.#pitchIn.step = isMm ? '0.1' : 'any';
-    this.#sdIn.removeAttribute('min');
-    this.#sdIn.removeAttribute('max');
-    this.#soIn.removeAttribute('min');
-    this.#soIn.removeAttribute('max');
-    this.#pitchIn.removeAttribute('min');
-    this.#pitchIn.removeAttribute('max');
-    if (Number.isFinite(this.#stepdownMm)) this.#sdIn.value = fmtUnitVal(this.#stepdownMm, nextUnit);
-    if (Number.isFinite(this.#stepoverMm)) this.#soIn.value = fmtUnitVal(this.#stepoverMm, nextUnit);
-    if (Number.isFinite(this.#pitchMm)) this.#pitchIn.value = fmtUnitVal(this.#pitchMm, nextUnit);
+    for (const [inp, step, mm] of [
+      [this.#sdIn, '0.5', this.#stepdownMm],
+      [this.#soIn, '0.25', this.#stepoverMm],
+      [this.#pitchIn, '0.1', this.#pitchMm],
+    ] as const) {
+      inp.step = isMm ? step : 'any';
+      inp.removeAttribute('min');
+      inp.removeAttribute('max');
+      if (Number.isFinite(mm)) inp.value = fmtUnitVal(mm, nextUnit);
+    }
   }
 
   render(state: CamRuntimeState, displayUnit?: DisplayUnit): void {

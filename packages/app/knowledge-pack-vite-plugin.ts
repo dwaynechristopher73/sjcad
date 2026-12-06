@@ -888,6 +888,157 @@ export const W15_STATIC_TABLE_SPECS: readonly StaticTableExternalizationSpec[] =
     varName: 'RIBBON_BUTTON_SPECS',
     kind: 'array',
   },
+  // Wave 18 Stage 0 (W18-R4) verified JSON-safe, zero-module-init-dereference static tables
+  {
+    suffix: '/packages/cam/src/kinematics/multiaxis-kinematics.ts',
+    sectionKey: 'default5AxisKinematics',
+    varName: 'DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/2d/technical-drawing-schema.ts',
+    sectionKey: 'drawingSheetPortraitMm',
+    varName: 'DRAWING_SHEET_PORTRAIT_MM',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/2d/technical-drawing-schema.ts',
+    sectionKey: 'iso5455Scales',
+    varName: 'ISO_5455_SCALES',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/interchange/src/2d/clicker-die.ts',
+    sectionKey: 'defaultClickerPresses',
+    varName: 'DEFAULT_CLICKER_PRESSES',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/cam/src/ir/cam-ir.ts',
+    sectionKey: 'defaultWcsG54',
+    varName: 'DEFAULT_WCS_G54',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/2d/svg-exporter.ts',
+    sectionKey: 'lightburnPalette',
+    varName: 'LIGHTBURN_PALETTE',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/2d/svg-exporter.ts',
+    sectionKey: 'trotecEpilogPalette',
+    varName: 'TROTEC_EPILOG_PALETTE',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/horology/src/iso-286.ts',
+    sectionKey: 'iso286MainSteps',
+    varName: 'ISO_286_MAIN_STEPS',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/kernel/src/features/draft-builder.ts',
+    sectionKey: 'castingDraftPresetsRad',
+    varName: 'CASTING_DRAFT_PRESETS_RAD',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/leather/src/stitching/catalog.ts',
+    sectionKey: 'usThreadTable',
+    varName: 'US_THREAD_TABLE',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/leather/src/stitching/catalog.ts',
+    sectionKey: 'frenchCableTable',
+    varName: 'FRENCH_CABLE_TABLE',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/leather/src/stitching/catalog.ts',
+    sectionKey: 'japaneseBanteTable',
+    varName: 'JAPANESE_BANTE_TABLE',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/leather/src/dfm/leather-dfm.ts',
+    sectionKey: 'allLeatherDfmRules',
+    varName: 'ALL_LEATHER_DFM_RULES',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/kernel/src/adapter/occt-wasm-kernel.ts',
+    sectionKey: 'occtHlrCategories',
+    varName: 'HLR_CATEGORIES',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/app/src/ui/leather-dfm-panel.ts',
+    sectionKey: 'defaultLeatherDfmParams',
+    varName: 'DEFAULT_LEATHER_DFM_PARAMS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/app/src/ui/view-cube.ts',
+    sectionKey: 'viewCubeFaces',
+    varName: 'CUBE_FACES',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/app/src/ui/view-cube.ts',
+    sectionKey: 'viewCubeQuickViews',
+    varName: 'QUICK_VIEWS',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/app/src/ui/ribbon.ts',
+    sectionKey: 'uiRibbonTabs',
+    varName: 'RIBBON_TAB_SPECS',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/app/src/ui/property-manager.ts',
+    sectionKey: 'pmKindLabels',
+    varName: 'KIND_LABELS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/app/src/ui/feature-tree.ts',
+    sectionKey: 'originPlaneSpecs',
+    varName: 'ORIGIN_PLANES',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/app/src/ui/state.ts',
+    sectionKey: 'uiRibbonTabIds',
+    varName: 'RIBBON_TABS',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/app/src/sketch/sketch-overlay.ts',
+    sectionKey: 'sketchConstraintGlyphs',
+    varName: 'CONSTRAINT_GLYPH_MAP',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/app/src/sketch/sketch-overlay.ts',
+    sectionKey: 'sketchDofStrokeColors',
+    varName: 'DOF_STROKE_COLOR',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/app/src/sketch/sketch-overlay.ts',
+    sectionKey: 'sketchConstraintStateColors',
+    varName: 'CONSTRAINT_STATE_COLOR',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/app/src/viewport/viewport.ts',
+    sectionKey: 'viewportSketchFrustums',
+    varName: 'SKETCH_FRUSTUM_BY_PROFILE',
+    kind: 'object',
+  },
 ];
 
 function findConstStatementEnd(code: string, eqPos: number): number {
@@ -1131,8 +1282,43 @@ interface ChunkCollectedItem {
   readonly value: string;
   readonly objValue?: unknown;
   readonly objKey?: string | undefined;
-  readonly kind: 'expr' | 'quasi' | 'obj' | 'obj-flat' | 'arr-flat' | 'obj-deep' | 'obj-spread' | 'tmpl';
+  readonly kind: 'expr' | 'quasi' | 'obj' | 'obj-flat' | 'arr-flat' | 'obj-deep' | 'obj-spread' | 'tmpl' | 'obj-keys';
   readonly spans?: readonly (readonly [number, number])[] | undefined;
+}
+
+function isInAssignmentTarget(node: ts.Node): boolean {
+  let cur: ts.Node = node;
+  while (cur.parent !== undefined) {
+    const p = cur.parent;
+    if (
+      ts.isParenthesizedExpression(p) ||
+      ts.isArrayLiteralExpression(p) ||
+      ts.isObjectLiteralExpression(p) ||
+      ts.isPropertyAssignment(p) ||
+      ts.isShorthandPropertyAssignment(p) ||
+      ts.isSpreadElement(p) ||
+      ts.isSpreadAssignment(p)
+    ) {
+      cur = p;
+      continue;
+    }
+    if (
+      ts.isBinaryExpression(p) &&
+      p.left === cur &&
+      p.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      p.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+    ) {
+      return true;
+    }
+    if ((ts.isForOfStatement(p) || ts.isForInStatement(p)) && p.initializer === cur) {
+      return true;
+    }
+    if (ts.isObjectBindingPattern(p) || ts.isArrayBindingPattern(p)) {
+      return true;
+    }
+    return false;
+  }
+  return false;
 }
 
 function isPurePrimitiveAst(
@@ -1388,10 +1574,14 @@ function scanChunkCopyItems(
         txt.includes('catalogKey') ||
         txt.includes('studio-select') ||
         txt.includes('studio-status-line') ||
+        txt.includes('studio-hint-text') ||
         txt.includes('studio-metric-cell') ||
         txt.includes('pm-pick-pill') ||
+        txt.includes('pm-close-btn') ||
         txt.includes('pm-select') ||
         txt.includes('pm-field') ||
+        txt.includes('thead') ||
+        txt.includes('details') ||
         txt.includes('role:"alert"') ||
         txt.includes('role:"tablist"')
       ) {
@@ -1586,6 +1776,70 @@ function scanChunkCopyItems(
               return;
             }
           }
+        }
+      }
+      // Externalize long property-key tuples on mixed object literals (`W18-R4`: `_o(_[slot], v0, v1, ...)`),
+      // preserving exact left-to-right value evaluation order and exact `Object.keys()` insertion order.
+      if (
+        role !== 'occt' &&
+        ts.isObjectLiteralExpression(n) &&
+        n.properties.length >= 3 &&
+        !isInAssignmentTarget(n)
+      ) {
+        const keys: string[] = [];
+        const valNodes: ts.Node[] = [];
+        const valSpans: (readonly [number, number])[] = [];
+        const seen = new Set<string>();
+        let ok = true;
+        let keyChars = 0;
+        for (const p of n.properties) {
+          if (ts.isPropertyAssignment(p)) {
+            if (
+              (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) || ts.isNumericLiteral(p.name)) &&
+              !(ts.isBinaryExpression(p.initializer) && p.initializer.operatorToken.kind === ts.SyntaxKind.CommaToken)
+            ) {
+              const k = p.name.text;
+              if (k === '__proto__' || seen.has(k)) {
+                ok = false;
+                break;
+              }
+              seen.add(k);
+              keys.push(k);
+              keyChars += k.length + 1;
+              valNodes.push(p.initializer);
+              valSpans.push([p.initializer.getStart(sf), p.initializer.getEnd()] as const);
+            } else {
+              ok = false;
+              break;
+            }
+          } else if (ts.isShorthandPropertyAssignment(p) && p.objectAssignmentInitializer === undefined) {
+            const k = p.name.text;
+            if (k === '__proto__' || seen.has(k)) {
+              ok = false;
+              break;
+            }
+            seen.add(k);
+            keys.push(k);
+            keyChars += k.length + 1;
+            valNodes.push(p.name);
+            valSpans.push([p.name.getStart(sf), p.name.getEnd()] as const);
+          } else {
+            ok = false;
+            break;
+          }
+        }
+        if (ok && keyChars >= 20) {
+          pushItem(nextBlock, {
+            start: n.getStart(sf),
+            end: n.getEnd(),
+            value: '',
+            objValue: keys,
+            objKey: JSON.stringify(keys),
+            kind: 'obj-keys',
+            spans: valSpans,
+          });
+          for (const vn of valNodes) walk(vn, nextBlock, nextSafe);
+          return;
         }
       }
       // Extract contiguous runs of pure-primitive (or read-only safe-call pure-JSON) properties
@@ -1880,6 +2134,167 @@ function getBlockInsertOffset(blk: ts.Block, sf: ts.SourceFile): number {
   return blk.getStart(sf) + 1;
 }
 
+interface SequentialBlockPlan {
+  readonly block: ts.Block;
+  readonly items: readonly ChunkCollectedItem[];
+  readonly startOffset: number;
+}
+
+interface BlockSlotLayout {
+  readonly row: readonly number[];
+  readonly indexedMap: ReadonlyMap<number, number>;
+  readonly seqPlans: readonly SequentialBlockPlan[];
+  readonly seqItemToBlock: ReadonlyMap<ChunkCollectedItem, ts.Block>;
+}
+
+function isSeqControlBarrier(n: ts.Node): boolean {
+  return (
+    ts.isIfStatement(n) ||
+    ts.isSwitchStatement(n) ||
+    ts.isTryStatement(n) ||
+    ts.isForStatement(n) ||
+    ts.isForInStatement(n) ||
+    ts.isForOfStatement(n) ||
+    ts.isWhileStatement(n) ||
+    ts.isDoStatement(n) ||
+    ts.isWithStatement(n) ||
+    ts.isConditionalExpression(n) ||
+    isAstFunctionLike(n) ||
+    ts.isClassLike(n) ||
+    ts.isBindingElement(n) ||
+    ts.isCaseClause(n) ||
+    ts.isDefaultClause(n)
+  );
+}
+
+function isShortCircuitOp(kind: ts.SyntaxKind): boolean {
+  return (
+    kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+    kind === ts.SyntaxKind.BarBarToken ||
+    kind === ts.SyntaxKind.QuestionQuestionToken ||
+    kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken ||
+    kind === ts.SyntaxKind.BarBarEqualsToken ||
+    kind === ts.SyntaxKind.QuestionQuestionEqualsToken
+  );
+}
+
+function findEnclosingStraightBlock(
+  blk: ts.Block,
+  sf: ts.SourceFile,
+  start: number,
+  end: number,
+): ts.Block | null {
+  // Locate deepest AST node inside `blk` enclosing `[start, end]`.
+  let deepest: ts.Node = blk;
+  const descend = (n: ts.Node): void => {
+    const ns = n.getStart(sf);
+    const ne = n.getEnd();
+    if (ns <= start && ne >= end) {
+      deepest = n;
+      ts.forEachChild(n, descend);
+    }
+  };
+  ts.forEachChild(blk, descend);
+  if (deepest === blk) return null;
+
+  let cur: ts.Node = deepest;
+  while (cur !== blk) {
+    if (ts.isBlock(cur)) return cur;
+    if (isSeqControlBarrier(cur)) return null;
+    if (
+      ts.isOptionalChain(cur) ||
+      ((ts.isCallExpression(cur) ||
+        ts.isPropertyAccessExpression(cur) ||
+        ts.isElementAccessExpression(cur)) &&
+        cur.questionDotToken !== undefined)
+    ) {
+      return null;
+    }
+    const parent = cur.parent;
+    if (parent === undefined) return null;
+    if (ts.isBinaryExpression(parent) && isShortCircuitOp(parent.operatorToken.kind) && parent.right === cur) {
+      return null;
+    }
+    cur = parent;
+  }
+  return blk;
+}
+
+/**
+ * Deterministic block slot planner (`W18-R4`):
+ * Places non-straight-line items at `row[0..indexedCount-1]` (frequency-ordered, deduplicated),
+ * and appends AST-proven strictly straight-line per-block runs (`>= minSeq` items) contiguously
+ * in exact runtime evaluation order (`start` ascending) so each qualifying `{}` block can emit
+ * zero-allocation `let p=<offset>;` + `_[p++]` with zero index entropy.
+ */
+function planBlockSlotLayout(
+  blk: ts.Block,
+  items: readonly ChunkCollectedItem[],
+  itemIds: readonly number[],
+  sf: ts.SourceFile,
+  role: ChunkCopyRole,
+): BlockSlotLayout {
+  const minSeq = role === 'main' ? 4 : 5;
+  const byBlock = new Map<ts.Block, { item: ChunkCollectedItem; id: number }[]>();
+  const nonSeq: { item: ChunkCollectedItem; id: number }[] = [];
+
+  if (role !== 'occt') {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]!;
+      const id = itemIds[i]!;
+      const targetBlk = findEnclosingStraightBlock(blk, sf, it.start, it.end);
+      if (targetBlk !== null) {
+        let arr = byBlock.get(targetBlk);
+        if (arr === undefined) {
+          arr = [];
+          byBlock.set(targetBlk, arr);
+        }
+        arr.push({ item: it, id });
+      } else {
+        nonSeq.push({ item: it, id });
+      }
+    }
+  } else {
+    for (let i = 0; i < items.length; i++) {
+      nonSeq.push({ item: items[i]!, id: itemIds[i]! });
+    }
+  }
+
+  const qualBlocks: { block: ts.Block; entries: { item: ChunkCollectedItem; id: number }[] }[] = [];
+  for (const [b, entries] of byBlock.entries()) {
+    entries.sort((a, c) => a.item.start - c.item.start || a.item.end - c.item.end);
+    if (entries.length >= minSeq) {
+      qualBlocks.push({ block: b, entries });
+    } else {
+      for (const e of entries) nonSeq.push(e);
+    }
+  }
+  qualBlocks.sort((a, b) => a.block.getStart(sf) - b.block.getStart(sf));
+
+  const freq = new Map<number, number>();
+  for (const e of nonSeq) {
+    freq.set(e.id, (freq.get(e.id) ?? 0) + 1);
+  }
+  const row: number[] = [...freq.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const indexedMap = new Map<number, number>();
+  row.forEach((id, idx) => indexedMap.set(id, idx));
+
+  const seqPlans: SequentialBlockPlan[] = [];
+  const seqItemToBlock = new Map<ChunkCollectedItem, ts.Block>();
+  for (const qb of qualBlocks) {
+    const startOffset = row.length;
+    const seqItems: ChunkCollectedItem[] = [];
+    for (const e of qb.entries) {
+      row.push(e.id);
+      seqItems.push(e.item);
+      seqItemToBlock.set(e.item, qb.block);
+    }
+    seqPlans.push({ block: qb.block, items: seqItems, startOffset });
+  }
+
+  return { row, indexedMap, seqPlans, seqItemToBlock };
+}
+
 /**
  * Collect deterministic per-function `chunkCopyBlocks` and any newly captured strings (`>= 4` chars)
  * from a minified Vite chunk (`W15-R1`).
@@ -1906,7 +2321,7 @@ export function collectChunkCopyBlocks(
   const shortSet = new Set(shortCopyTable);
   const tinySet = new Set(tinyCopyTable);
 
-  const { fnGroups, orphans } = scanChunkCopyItems(fileName, code, role, copyTable, shortCopyTable);
+  const { sf, fnGroups, orphans } = scanChunkCopyItems(fileName, code, role, copyTable, shortCopyTable);
   const objs: unknown[] = [];
   const objKeyToNegId = new Map<string, number>();
   const ensureItem = (it: ChunkCollectedItem): void => {
@@ -1955,24 +2370,31 @@ export function collectChunkCopyBlocks(
   const blockSigSet = new Set<string>();
   const singleFreq = new Map<number, number>();
 
-  for (const items of fnGroups.values()) {
+  for (const [blk, items] of fnGroups.entries()) {
     if (items.length >= minCount) {
-      const freq = new Map<number, number>();
+      const mappedIds: number[] = [];
+      let allMapped = true;
       for (const it of items) {
         const id = itemToId(it);
-        if (id !== undefined) freq.set(id, (freq.get(id) ?? 0) + 1);
+        if (id === undefined) {
+          allMapped = false;
+          break;
+        }
+        mappedIds.push(id);
       }
-      const row = [...freq.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-      const sig = row.join(',');
-      if (row.length > 0 && !blockSigSet.has(sig)) {
-        blockSigSet.add(sig);
-        blocks.push(row);
+      if (allMapped) {
+        const layout = planBlockSlotLayout(blk, items, mappedIds, sf, role);
+        const sig = layout.row.join(',');
+        if (layout.row.length > 0 && !blockSigSet.has(sig)) {
+          blockSigSet.add(sig);
+          blocks.push([...layout.row]);
+        }
+        continue;
       }
-    } else {
-      for (const it of items) {
-        const id = itemToId(it);
-        if (id !== undefined) singleFreq.set(id, (singleFreq.get(id) ?? 0) + 1);
-      }
+    }
+    for (const it of items) {
+      const id = itemToId(it);
+      if (id !== undefined) singleFreq.set(id, (singleFreq.get(id) ?? 0) + 1);
     }
   }
   for (const it of orphans) {
@@ -2367,32 +2789,36 @@ export function optimizeChunkWithCopyBlocks(
     pack.shortCopyTable,
   );
   const chunkIdents = collectAstIdentifiers(sf);
-  const bSym = !chunkIdents.has('_B') ? '_B' : '__sjB_c';
-  const kSym = !chunkIdents.has('_K') ? '_K' : '__sjK_c';
-  const cloneSym = !chunkIdents.has('_c')
-    ? '_c'
-    : !chunkIdents.has('$c')
-      ? '$c'
-      : !chunkIdents.has('_k')
-        ? '_k'
-        : !chunkIdents.has('$k')
-          ? '$k'
-          : '__sjC';
-  const fmtSym = !chunkIdents.has('_f')
-    ? '_f'
-    : !chunkIdents.has('$f')
-      ? '$f'
-      : !chunkIdents.has('_t')
-        ? '_t'
-        : !chunkIdents.has('$t')
-          ? '$t'
-          : '__sjF';
+  const pickShortSym = (preferred: readonly string[], fallback: string): string => {
+    for (const c of preferred) {
+      if (!chunkIdents.has(c)) {
+        chunkIdents.add(c);
+        return c;
+      }
+    }
+    for (const p of ['$', '_']) {
+      for (const ch of 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
+        const cand = `${p}${ch}`;
+        if (!chunkIdents.has(cand)) {
+          chunkIdents.add(cand);
+          return cand;
+        }
+      }
+    }
+    return fallback;
+  };
+  const bSym = pickShortSym(['_B', '$B'], '__sjB_c');
+  const kSym = pickShortSym(['_K', '$K'], '__sjK_c');
+  const cloneSym = pickShortSym(['_c', '$c', '_k', '$k'], '__sjC');
+  const fmtSym = pickShortSym(['_f', '$f', '_t', '$t'], '__sjF');
+  const objSym = pickShortSym(['_o', '$o', '_m', '$m'], '__sjO');
   const minCount = role === 'worker' ? 3 : 2;
   const edits: { start: number; end: number; rep: string }[] = [];
   let usedB = false;
   let usedK = false;
   let usedClone = false;
   let usedFmt = false;
+  let usedObj = false;
 
   const formatExprRep = (
     start: number,
@@ -2409,11 +2835,11 @@ export function optimizeChunkWithCopyBlocks(
   };
 
   const emitItemEdits = (it: ChunkCollectedItem, ref: string): void => {
-    if (it.kind === 'tmpl' && it.spans !== undefined && it.spans.length > 0) {
-      usedFmt = true;
+    if ((it.kind === 'tmpl' || it.kind === 'obj-keys') && it.spans !== undefined && it.spans.length > 0) {
+      const fnSym = it.kind === 'tmpl' ? ((usedFmt = true), fmtSym) : ((usedObj = true), objSym);
       const prev = it.start > 0 ? code[it.start - 1]! : '';
       const lead = /[A-Za-z0-9_$]/.test(prev) ? ' ' : '';
-      edits.push({ start: it.start, end: it.spans[0]![0], rep: `${lead}${fmtSym}(${ref},` });
+      edits.push({ start: it.start, end: it.spans[0]![0], rep: `${lead}${fnSym}(${ref},` });
       for (let j = 1; j < it.spans.length; j++) {
         edits.push({ start: it.spans[j - 1]![1], end: it.spans[j]![0], rep: ',' });
       }
@@ -2435,7 +2861,7 @@ export function optimizeChunkWithCopyBlocks(
 
   for (const [blk, items] of fnGroups.entries()) {
     if (items.length >= minCount) {
-      const freq = new Map<number, number>();
+      const mappedIds: number[] = [];
       let allMapped = true;
       for (const it of items) {
         const id = itemToId(it);
@@ -2443,14 +2869,12 @@ export function optimizeChunkWithCopyBlocks(
           allMapped = false;
           break;
         }
-        freq.set(id, (freq.get(id) ?? 0) + 1);
+        mappedIds.push(id);
       }
       if (allMapped) {
-        const row = [...freq.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-        const bid = blockSigToId.get(row.join(','));
+        const layout = planBlockSlotLayout(blk, items, mappedIds, sf, role);
+        const bid = blockSigToId.get(layout.row.join(','));
         if (bid !== undefined) {
-          const localIdx = new Map<number, number>();
-          row.forEach((id, idx) => localIdx.set(id, idx));
           const blkIdents = collectAstIdentifiers(blk);
           const vName = !blkIdents.has('_')
             ? '_'
@@ -2463,10 +2887,36 @@ export function optimizeChunkWithCopyBlocks(
                   : '$_';
           const insPos = getBlockInsertOffset(blk, sf);
           usedB = true;
-          edits.push({ start: insPos, end: insPos, rep: `const ${vName}=${bSym}[${String(bid)}];` });
+          const cursorByBlock = new Map<ts.Block, string>();
+          let outerCursorDecl = '';
+          for (const sp of layout.seqPlans) {
+            const subIdents = sp.block === blk ? blkIdents : collectAstIdentifiers(sp.block);
+            let pName = '$p';
+            for (const cand of ['p', 'v', 'w', 'z', 'y', 'x', 'g', 'j', 'h', 'q', '$p', '_p']) {
+              if (cand !== vName && !subIdents.has(cand)) {
+                pName = cand;
+                break;
+              }
+            }
+            cursorByBlock.set(sp.block, pName);
+            if (sp.block === blk) {
+              outerCursorDecl = `let ${pName}=${String(sp.startOffset)};`;
+            } else {
+              const subIns = getBlockInsertOffset(sp.block, sf);
+              edits.push({ start: subIns, end: subIns, rep: `let ${pName}=${String(sp.startOffset)};` });
+            }
+          }
+          edits.push({
+            start: insPos,
+            end: insPos,
+            rep: `const ${vName}=${bSym}[${String(bid)}];${outerCursorDecl}`,
+          });
           for (const it of items) {
-            const id = itemToId(it)!;
-            const ref = `${vName}[${String(localIdx.get(id)!)}]`;
+            const seqBlk = layout.seqItemToBlock.get(it);
+            const ref =
+              seqBlk !== undefined
+                ? `${vName}[${cursorByBlock.get(seqBlk)!}++]`
+                : `${vName}[${String(layout.indexedMap.get(itemToId(it)!)!)}]`;
             emitItemEdits(it, ref);
           }
           continue;
@@ -2498,10 +2948,13 @@ export function optimizeChunkWithCopyBlocks(
     const fmtDecl = usedFmt
       ? `const ${fmtSym}=(a,...v)=>{let s=a[0];for(let i=0;i<v.length;i++)s+=\`\${v[i]}\${a[i+1]}\`;return s};`
       : '';
+    const objDecl = usedObj
+      ? `const ${objSym}=(k,...v)=>{const o={};for(let i=0;i<k.length;i++)o[k[i]]=v[i];return o};`
+      : '';
     const preamble =
       role === 'occt'
-        ? `${cloneDecl}${fmtDecl}let ${declVars};const __u=d=>{${unpackBody}};globalThis.__sjPackO?__u(globalThis.__sjPackO):(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${sectionKey}=__u;`
-        : `${cloneDecl}${fmtDecl}let ${declVars};(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${sectionKey}=d=>{${unpackBody}};`;
+        ? `${cloneDecl}${fmtDecl}${objDecl}let ${declVars};const __u=d=>{${unpackBody}};globalThis.__sjPackO?__u(globalThis.__sjPackO):(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${sectionKey}=__u;`
+        : `${cloneDecl}${fmtDecl}${objDecl}let ${declVars};(globalThis[Symbol.for(${JSON.stringify(KNOWLEDGE_HYDRATOR_SYMBOL_KEY)})]??={}).${sectionKey}=d=>{${unpackBody}};`;
     next = preamble + parts.join('');
   }
   if (role === 'worker' || role === 'main') {

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
   collectUnifiedChunkCopyBlocks,
@@ -25,6 +26,19 @@ import { MACHINE_SPI_PRESETS } from '../../leather/src/stitch-line.js';
 import { SQUISH_ELASTICITY_PRESETS } from '../../leather/src/unroll/unroll-schema.js';
 import { DXF_LAYER_SPECS } from '../../interchange/src/2d/dxf-exporter.js';
 import { DEFAULT_HPGL_TOOL_SLOTS } from '../../interchange/src/2d/hpgl-exporter.js';
+import { DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS } from '../../cam/src/kinematics/multiaxis-kinematics.js';
+import { DEFAULT_WCS_G54 } from '../../cam/src/ir/cam-ir.js';
+import {
+  DRAWING_SHEET_PORTRAIT_MM,
+  ISO_5455_SCALES,
+} from '../../interchange/src/2d/technical-drawing-schema.js';
+import { DEFAULT_CLICKER_PRESSES } from '../../interchange/src/2d/clicker-die.js';
+import { LIGHTBURN_PALETTE, TROTEC_EPILOG_PALETTE } from '../../interchange/src/2d/svg-exporter.js';
+import { ISO_286_MAIN_STEPS } from '../../horology/src/iso-286.js';
+import { CASTING_DRAFT_PRESETS_RAD } from '../../kernel/src/features/draft-builder.js';
+import { ALL_LEATHER_DFM_RULES } from '../../leather/src/dfm/leather-dfm.js';
+import { DEFAULT_LEATHER_DFM_PARAMS } from '../src/ui/leather-dfm-panel.js';
+import { RIBBON_TABS } from '../src/ui/state.js';
 import {
   UI_CASTING_SHRINK_PRESETS,
   UI_RESIN_CHORD_PRESETS,
@@ -48,6 +62,33 @@ function loadCanonicalCaseFinishPalette(): Readonly<
     string,
     { readonly colorHex: string; readonly accentHex: string; readonly roughness: number; readonly metalness: number }
   >)();
+}
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+function transpileTsToEsNext(src: string): string {
+  return ts.transpileModule(src, {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+  }).outputText;
+}
+
+function loadCanonicalConstFromTs(suffix: string, varName: string): unknown {
+  const absPath = path.resolve(REPO_ROOT, suffix.slice(1));
+  const js = transpileTsToEsNext(readFileSync(absPath, 'utf8'));
+  const sf = ts.createSourceFile(absPath, js, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+  for (const stmt of sf.statements) {
+    if (!ts.isVariableStatement(stmt)) continue;
+    for (const decl of stmt.declarationList.declarations) {
+      if (ts.isIdentifier(decl.name) && decl.name.text === varName && decl.initializer !== undefined) {
+        const initText = js.slice(decl.initializer.getStart(sf), decl.initializer.getEnd());
+        return (new Function(`return (${initText});`) as () => unknown)();
+      }
+    }
+  }
+  throw new Error(`Could not locate const ${varName} in ${suffix}`);
 }
 import {
   DEFAULT_CNC_ENVELOPE_DATA,
@@ -646,6 +687,32 @@ function run(x) {
         uiShopReadiness: UI_CASTING_SHRINK_PRESETS,
         uiResinChordPresets: UI_RESIN_CHORD_PRESETS,
         uiRibbonButtons: pack.uiRibbonButtons,
+        // W18-R4 extended static tables (12 exported + 13 canonical TS-AST verified)
+        default5AxisKinematics: DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
+        drawingSheetPortraitMm: DRAWING_SHEET_PORTRAIT_MM,
+        iso5455Scales: ISO_5455_SCALES,
+        defaultClickerPresses: DEFAULT_CLICKER_PRESSES,
+        defaultWcsG54: DEFAULT_WCS_G54,
+        lightburnPalette: LIGHTBURN_PALETTE,
+        trotecEpilogPalette: TROTEC_EPILOG_PALETTE,
+        iso286MainSteps: ISO_286_MAIN_STEPS,
+        castingDraftPresetsRad: CASTING_DRAFT_PRESETS_RAD,
+        usThreadTable: loadCanonicalConstFromTs('/packages/leather/src/stitching/catalog.ts', 'US_THREAD_TABLE'),
+        frenchCableTable: loadCanonicalConstFromTs('/packages/leather/src/stitching/catalog.ts', 'FRENCH_CABLE_TABLE'),
+        japaneseBanteTable: loadCanonicalConstFromTs('/packages/leather/src/stitching/catalog.ts', 'JAPANESE_BANTE_TABLE'),
+        allLeatherDfmRules: ALL_LEATHER_DFM_RULES,
+        occtHlrCategories: loadCanonicalConstFromTs('/packages/kernel/src/adapter/occt-wasm-kernel.ts', 'HLR_CATEGORIES'),
+        defaultLeatherDfmParams: DEFAULT_LEATHER_DFM_PARAMS,
+        viewCubeFaces: loadCanonicalConstFromTs('/packages/app/src/ui/view-cube.ts', 'CUBE_FACES'),
+        viewCubeQuickViews: loadCanonicalConstFromTs('/packages/app/src/ui/view-cube.ts', 'QUICK_VIEWS'),
+        uiRibbonTabs: loadCanonicalConstFromTs('/packages/app/src/ui/ribbon.ts', 'RIBBON_TAB_SPECS'),
+        pmKindLabels: loadCanonicalConstFromTs('/packages/app/src/ui/property-manager.ts', 'KIND_LABELS'),
+        originPlaneSpecs: loadCanonicalConstFromTs('/packages/app/src/ui/feature-tree.ts', 'ORIGIN_PLANES'),
+        uiRibbonTabIds: RIBBON_TABS,
+        sketchConstraintGlyphs: loadCanonicalConstFromTs('/packages/app/src/sketch/sketch-overlay.ts', 'CONSTRAINT_GLYPH_MAP'),
+        sketchDofStrokeColors: loadCanonicalConstFromTs('/packages/app/src/sketch/sketch-overlay.ts', 'DOF_STROKE_COLOR'),
+        sketchConstraintStateColors: loadCanonicalConstFromTs('/packages/app/src/sketch/sketch-overlay.ts', 'CONSTRAINT_STATE_COLOR'),
+        viewportSketchFrustums: loadCanonicalConstFromTs('/packages/app/src/viewport/viewport.ts', 'SKETCH_FRUSTUM_BY_PROFILE'),
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -861,6 +928,104 @@ function run(x) {
       expect(Object.keys(out[1])).toEqual(['ok', 'kind', 'unit', 'value', 'profile', 'mode']);
       expect(out[2]).toEqual(['alpha', 'beta', 'gamma', 'tail']);
       expect(out[3]).toBe(30);
+    } finally {
+      (globalThis as Record<string, unknown>)['__sjA'] = prevA;
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
+  });
+
+  it('W18-R4 externalizes all extended static tables with 1:1 Node vs shop-catalogs-v1.json parity', () => {
+    const rawPack = JSON.parse(readFileSync(SHOP_CATALOG_JSON_PATH, 'utf8')) as Record<string, unknown>;
+    for (const spec of W15_STATIC_TABLE_SPECS) {
+      expect(rawPack[spec.sectionKey], `Missing W18-R4 section ${spec.sectionKey}`).toBeDefined();
+      const absPath = path.resolve(REPO_ROOT, spec.suffix.slice(1));
+      const jsCode = transpileTsToEsNext(readFileSync(absPath, 'utf8'));
+      const transformed = externalizeStaticTableForId(jsCode, absPath);
+      expect(transformed, `Expected ${spec.varName} to externalize in ${spec.suffix}`).toContain(
+        `.${spec.sectionKey}=(d)=>{`,
+      );
+    }
+    expect(rawPack['default5AxisKinematics']).toEqual(DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS);
+    expect(rawPack['drawingSheetPortraitMm']).toEqual(DRAWING_SHEET_PORTRAIT_MM);
+    expect(rawPack['iso5455Scales']).toEqual(ISO_5455_SCALES);
+    expect(rawPack['defaultClickerPresses']).toEqual(DEFAULT_CLICKER_PRESSES);
+    expect(rawPack['defaultWcsG54']).toEqual(DEFAULT_WCS_G54);
+    expect(rawPack['lightburnPalette']).toEqual(LIGHTBURN_PALETTE);
+    expect(rawPack['trotecEpilogPalette']).toEqual(TROTEC_EPILOG_PALETTE);
+    expect(rawPack['iso286MainSteps']).toEqual(ISO_286_MAIN_STEPS);
+    expect(rawPack['castingDraftPresetsRad']).toEqual(CASTING_DRAFT_PRESETS_RAD);
+    expect(rawPack['allLeatherDfmRules']).toEqual(ALL_LEATHER_DFM_RULES);
+    expect(rawPack['defaultLeatherDfmParams']).toEqual(DEFAULT_LEATHER_DFM_PARAMS);
+    expect(rawPack['uiRibbonTabIds']).toEqual(RIBBON_TABS);
+  });
+
+  it('W18-R4 obj-keys and straight-line sequential _[p++] preserve exact Object.keys order, destructuring, branches, loops, and optional chains', () => {
+    const src = [
+      'function run(flag, maybeObj, alphaKey, betaKey, gammaKey, deltaVal) {',
+      '  const tags = [];',
+      '  tags.push("first-item");',
+      '  tags.push("second-item");',
+      '  tags.push("third-item");',
+      '  tags.push("fourth-item");',
+      '  tags.push("fifth-item");',
+      '  if (flag) {',
+      '    tags.push("branch-a");',
+      '    tags.push("branch-b");',
+      '    tags.push("branch-c");',
+      '    tags.push("branch-d");',
+      '  }',
+      '  const optHit = maybeObj?.tag("opt-branch-label") ?? "fallback-label";',
+      '  const scHit = flag && ("short-circuit-label");',
+      '  const nested = { alphaKey, betaKey, gammaKey, deltaLabel: deltaVal, innerObj: { firstField: alphaKey, secondField: betaKey, thirdField: gammaKey } };',
+      '  let aOut = "", bOut = "", cOut = "";',
+      '  ({ alphaKey: aOut, betaKey: bOut, gammaKey: cOut } = nested);',
+      '  const loopOut = [];',
+      '  for (let i = 0; i < 2; i++) {',
+      '    loopOut.push([i, "loop-a", "loop-b", "loop-c", "loop-d", "loop-e"]);',
+      '  }',
+      '  return { tags, optHit, scHit, nested, destructured: [aOut, bOut, cOut], loopOut };',
+      '}',
+    ].join('\n');
+
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'index-w18r4.js', code: src, role: 'main' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const opt = optimizeChunkWithCopyBlocks('index-w18r4.js', src, 'main', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksMain: res.byRole.main,
+    });
+    expect(opt).toContain('_o(');
+    expect(opt).toContain('++]');
+
+    const symKey = Symbol.for('sjcad.knowledge.hydrators');
+    const prevA = (globalThis as Record<string, unknown>)['__sjA'];
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+    try {
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...res.copyTable,
+        ...res.shortCopyTable,
+        ...res.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runRef = new Function(`${src}\nreturn run;`)() as (...args: unknown[]) => Record<string, unknown>;
+      const runOpt = new Function(`${opt}\nreturn run;`)() as (...args: unknown[]) => Record<string, unknown>;
+      const reg = (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!;
+      reg['chunkCopyBlocksMain']!(res.byRole.main);
+
+      for (const flag of [false, true]) {
+        for (const maybe of [null, { tag: (s: string) => `hit:${s}` }]) {
+          const expected = runRef(flag, maybe, 'A', 'B', 'C', 42);
+          const actual = runOpt(flag, maybe, 'A', 'B', 'C', 42);
+          expect(actual).toEqual(expected);
+          expect(Object.keys(actual)).toEqual(Object.keys(expected));
+          expect(Object.keys(actual['nested'] as Record<string, unknown>)).toEqual(
+            Object.keys(expected['nested'] as Record<string, unknown>),
+          );
+        }
+      }
     } finally {
       (globalThis as Record<string, unknown>)['__sjA'] = prevA;
       (globalThis as Record<symbol, unknown>)[symKey] = prevReg;

@@ -11,11 +11,17 @@ import { createEl } from './dom.js';
 import {
   createActionButton,
   createCatalogSelectField,
+  createDataTable,
+  createDivRow,
   createDrawerHeader,
+  createFieldGroup,
+  createHintText,
   createMachCheckLabel,
   createPanelSection,
   createStatusBanner,
+  createStatusLine,
   createStudioRow,
+  createTableRow,
 } from './panel-helpers.js';
 import type {
   AssemblyBomRowPayload,
@@ -252,39 +258,14 @@ export class AssemblyWorkbenchPanel {
     );
     this.#clearBtn = createActionButton('Clear', 'asm-clear-btn', () => callbacks.onClear());
 
-    this.#treeEl = createEl('div', { className: 'asm-tree', testId: 'asm-tree' });
-    this.#massEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Load an assembly preset to compute parallel-axis mass & CoM.',
-      testId: 'asm-mass-readout',
-    });
-    this.#inertiaEl = createEl('div', {
-      className: 'studio-hint-text',
-      text: '',
-      testId: 'asm-inertia-readout',
-    });
+    this.#treeEl = createFieldGroup('asm-tree', 'asm-tree');
+    this.#massEl = createStatusLine('asm-mass-readout', 'Load an assembly preset to compute parallel-axis mass & CoM.');
+    this.#inertiaEl = createHintText('', 'studio-hint-text', 'asm-inertia-readout');
 
     this.#bomBodyEl = createEl('tbody');
-    const bomTable = createEl(
-      'table',
-      { className: 'asm-bom-table', testId: 'asm-bom-table' },
-      createEl(
-        'thead',
-        {},
-        createEl(
-          'tr',
-          {},
-          ...['P/N', 'Part', 'Qty', 'Unit g', 'Total g'].map((t) => createEl('th', { text: t })),
-        ),
-      ),
-      this.#bomBodyEl,
-    );
+    const bomTable = createDataTable(['P/N', 'Part', 'Qty', 'Unit g', 'Total g'], this.#bomBodyEl, 'asm-bom-table', 'asm-bom-table');
 
-    this.#stepStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'AP242 XCAF STEP export preserves hierarchy & part colors.',
-      testId: 'asm-step-status',
-    });
+    this.#stepStatusEl = createStatusLine('asm-step-status', 'AP242 XCAF STEP export preserves hierarchy & part colors.');
 
     const emitExplode = (patch: Partial<AssemblyExplodeSnapshot>): void => {
       const cur = this.#lastState?.explode.current ?? createInitialAssemblyExplodeState().current;
@@ -347,15 +328,10 @@ export class AssemblyWorkbenchPanel {
       'asm-explode-redo-btn',
       () => callbacks.onExplodeRedo(),
     );
-    this.#explodeReadoutEl = createEl('div', {
-      className: 'studio-status-line',
-      text: formatAssemblyExplodeReadout(createInitialAssemblyExplodeState(), 'mm'),
-      testId: 'asm-explode-readout',
-    });
+    this.#explodeReadoutEl = createStatusLine('asm-explode-readout', formatAssemblyExplodeReadout(createInitialAssemblyExplodeState(), 'mm'));
 
-    const body = createEl(
-      'div',
-      { className: 'studio-drawer-body' },
+    const body = createDivRow(
+      'studio-drawer-body',
       this.#errorEl,
       createPanelSection(
         'MULTI-LEVEL ASSEMBLY SESSION',
@@ -568,17 +544,12 @@ export class AssemblyWorkbenchPanel {
 
       this.#bomBodyEl.replaceChildren();
       for (const row of st.scene.bom) {
-        this.#bomBodyEl.append(
-          createEl(
-            'tr',
-            { testId: `asm-bom-row-${row.partDefinitionId}` },
-            createEl('td', { text: row.partNumber || '—' }),
-            createEl('td', { text: row.name, title: row.materialName }),
-            createEl('td', { text: String(row.quantity) }),
-            createEl('td', { text: row.unitMassGrams.toFixed(1) }),
-            createEl('td', { text: row.totalMassGrams.toFixed(1) }),
-          ),
+        const tr = createTableRow(
+          [row.partNumber || '—', row.name, String(row.quantity), row.unitMassGrams.toFixed(1), row.totalMassGrams.toFixed(1)],
+          `asm-bom-row-${row.partDefinitionId}`,
         );
+        if (row.materialName) (tr.children[1] as HTMLElement).title = row.materialName;
+        this.#bomBodyEl.append(tr);
       }
     } else {
       this.#massEl.textContent = 'Load an assembly preset to compute parallel-axis mass & CoM.';

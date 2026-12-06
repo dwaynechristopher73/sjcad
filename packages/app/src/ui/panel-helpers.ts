@@ -6,7 +6,7 @@
  */
 
 import type { DisplayUnit } from '@sjcad/kernel';
-import { createEl } from './dom.js';
+import { createEl, createIcon } from './dom.js';
 
 export interface SelectOptionItem<T extends string = string> {
   readonly value: T;
@@ -513,6 +513,154 @@ export function syncSelectValue(select: HTMLSelectElement, value: string): void 
   if (select.value !== value) {
     select.value = value;
   }
+}
+
+/** Compact `<div class="...">` container row / field group (`W18-R1`). */
+export function createDivRow(
+  className: string,
+  ...children: readonly (Node | string | null | undefined)[]
+): HTMLDivElement {
+  return createEl('div', { className }, ...children);
+}
+
+/** Compact `<div class="..." data-testid="...">` field group (`W18-R1`). */
+export function createFieldGroup(
+  className: string,
+  testId?: string,
+  ...children: readonly (Node | string | null | undefined)[]
+): HTMLDivElement {
+  return createEl('div', { className, ...(testId !== undefined ? { testId } : {}) }, ...children);
+}
+
+/** Compact `<span class="...">` badge / metric span (`W18-R1`). */
+export function createBadge(
+  text: string,
+  className = 'studio-badge',
+  testId?: string,
+): HTMLSpanElement {
+  return createEl('span', { className, text, ...(testId !== undefined ? { testId } : {}) });
+}
+
+/** Compact `<div class="studio-status-line">` status line (`W18-R1`). */
+export function createStatusLine(
+  testId?: string,
+  text?: string,
+  className = 'studio-status-line',
+): HTMLDivElement {
+  return createEl('div', {
+    className,
+    ...(testId !== undefined ? { testId } : {}),
+    ...(text !== undefined ? { text } : {}),
+  });
+}
+
+/** Compact `<tr>` builder from text or cell descriptors (`W18-R1`). */
+export function createTableRow(
+  cells: readonly (string | Node | { readonly text?: string; readonly className?: string; readonly child?: Node })[],
+  testId?: string,
+): HTMLTableRowElement {
+  return createEl(
+    'tr',
+    testId !== undefined ? { testId } : {},
+    ...cells.map((c) => {
+      if (typeof c === 'string') return createEl('td', { text: c });
+      if (c instanceof Node) return createEl('td', {}, c);
+      return createEl(
+        'td',
+        {
+          ...(c.className !== undefined ? { className: c.className } : {}),
+          ...(c.text !== undefined ? { text: c.text } : {}),
+        },
+        c.child,
+      );
+    }),
+  );
+}
+
+/** Compact `<table class="..."><thead/><tbody>` builder (`W18-R1`). */
+export function createDataTable(
+  headers: readonly string[],
+  tbody: HTMLTableSectionElement,
+  className = 'studio-table',
+  testId?: string,
+): HTMLTableElement {
+  return createEl(
+    'table',
+    { className, ...(testId !== undefined ? { testId } : {}) },
+    createEl('thead', {}, createEl('tr', {}, ...headers.map((t) => createEl('th', { text: t })))),
+    tbody,
+  );
+}
+
+/** Compact empty `<select>` wired with `aria-label` (`W18-R1`). */
+export function createEmptySelect(
+  testId: string,
+  ariaLabel: string,
+  className = 'studio-select studio-input-grow',
+  onChange?: (value: string) => void,
+): HTMLSelectElement {
+  const select = createEl('select', { className, testId, attrs: { 'aria-label': ariaLabel } });
+  if (onChange !== undefined) {
+    select.addEventListener('change', () => onChange(select.value));
+  }
+  return select;
+}
+
+/** Compact PropertyManager `<div class="pm-pick-pill">` helper (`W18-R1`). */
+export function createPmPickPill(
+  mode: 'edge' | 'face',
+  text: string,
+  ...extra: readonly (Node | string | null | undefined)[]
+): HTMLDivElement {
+  return createEl(
+    'div',
+    { className: 'pm-pick-pill', dataset: { mode } },
+    createEl('span', { className: 'pm-pick-dot' }),
+    createEl('span', { className: 'pm-pick-text', text }),
+    ...extra,
+  );
+}
+
+/** Compact PropertyManager close-icon remove button (`W18-R1`). */
+export function createPmCloseIconBtn(
+  title: string,
+  ariaLabel: string,
+  onClick: () => void,
+  testId?: string,
+): HTMLButtonElement {
+  const btn = createEl(
+    'button',
+    {
+      className: 'pm-topo-chip-remove',
+      title,
+      ...(testId !== undefined ? { testId } : {}),
+      attrs: { type: 'button', 'aria-label': ariaLabel },
+    },
+    createIcon('close', 12),
+  );
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+/** Compact `<details>` disclosure section (`W18-R1`). */
+export function createDetailsSection(
+  summaryText: string,
+  className: string,
+  summaryClassName: string,
+  testId?: string,
+  open = false,
+  ...children: readonly (Node | string | null | undefined)[]
+): HTMLDetailsElement {
+  return createEl(
+    'details',
+    {
+      className,
+      ...(testId !== undefined ? { testId } : {}),
+      ...(open ? { attrs: { open: 'true' } } : {}),
+    },
+    createEl('summary', { className: summaryClassName, text: summaryText }),
+    ...children,
+  );
 }
 
 const DISPLAY_UNIT_TO_MM: Readonly<Record<DisplayUnit, number>> = {

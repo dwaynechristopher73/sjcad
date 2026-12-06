@@ -4,11 +4,7 @@ import type {
   DocumentEvaluation,
   EvaluatedFeature,
   FeatureId,
-  ShellDirection,
-  ShellJoinType,
   SketchProfileId,
-  StandaloneBooleanOp,
-  ThinWallSide,
   TopoEdgeSelector,
   TopoFaceSelector,
 } from '@sjcad/kernel';
@@ -16,11 +12,22 @@ import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
 import {
   buildNamedEntityOptions,
+  createActionButton,
+  createBadge,
+  createDetailsSection,
+  createDivRow,
+  createFieldGroup,
+  createHintText,
+  createPmCheckboxRow,
+  createPmCloseIconBtn,
   createPmGroup,
   createPmInputRow,
+  createPmPickPill,
   createPmSelectRow,
+  createStatusBanner,
   getUiSelectOptions,
   populateSelectOptions,
+  syncInputValue,
 } from './panel-helpers.js';
 import { ConstructPropertyManagerController } from './property-manager-construct.js';
 import { M34cPropertyManagerController } from './property-manager-m34c.js';
@@ -39,7 +46,6 @@ import {
   type FilletDraft,
   type LeftPanelMode,
   type PrimitiveDraft,
-  type RevolveAxisChoice,
   type RevolveDraft,
   type ShellDraft,
 } from './state.js';
@@ -60,60 +66,33 @@ type PrimitiveFieldKey =
   | 'originY'
   | 'originZ';
 
-function kindLabel(kind: FeatureDraft['kind']): string {
-  switch (kind) {
-    case 'box':
-      return 'Box';
-    case 'cylinder':
-      return 'Cylinder';
-    case 'sphere':
-      return 'Sphere';
-    case 'extrude':
-      return 'Extrude';
-    case 'revolve':
-      return 'Revolve';
-    case 'fillet':
-      return 'Fillet';
-    case 'chamfer':
-      return 'Chamfer';
-    case 'shell':
-      return 'Shell';
-    case 'boolean':
-      return 'Boolean';
-    case 'datumPlane':
-      return 'Datum Plane';
-    case 'datumAxis':
-      return 'Datum Axis';
-    case 'mirror':
-      return 'Mirror';
-    case 'linearPattern':
-      return 'Linear Pattern';
-    case 'circularPattern':
-      return 'Circular Pattern';
-    case 'loft':
-      return 'Loft';
-    case 'sweep':
-      return 'Sweep';
-    case 'sketch3d':
-      return '3D Sketch';
-    case 'hole':
-      return 'Hole';
-    case 'draft':
-      return 'Draft';
-    case 'rib':
-      return 'Rib';
-    case 'splitBody':
-      return 'Split Body';
-    case 'scaleBody':
-      return 'Scale Body';
-    case 'moveCopyBody':
-      return 'Move / Copy Body';
-    case 'mold_compensation':
-      return 'Mold Compensation';
-    case 'directEdit':
-      return 'Direct Edit';
-  }
-}
+const KIND_LABELS: Readonly<Record<FeatureDraft['kind'], string>> = {
+  box: 'Box',
+  cylinder: 'Cylinder',
+  sphere: 'Sphere',
+  extrude: 'Extrude',
+  revolve: 'Revolve',
+  fillet: 'Fillet',
+  chamfer: 'Chamfer',
+  shell: 'Shell',
+  boolean: 'Boolean',
+  datumPlane: 'Datum Plane',
+  datumAxis: 'Datum Axis',
+  mirror: 'Mirror',
+  linearPattern: 'Linear Pattern',
+  circularPattern: 'Circular Pattern',
+  loft: 'Loft',
+  sweep: 'Sweep',
+  sketch3d: '3D Sketch',
+  hole: 'Hole',
+  draft: 'Draft',
+  rib: 'Rib',
+  splitBody: 'Split Body',
+  scaleBody: 'Scale Body',
+  moveCopyBody: 'Move / Copy Body',
+  mold_compensation: 'Mold Compensation',
+  directEdit: 'Direct Edit',
+};
 
 interface ExtrudeControls {
   readonly sketchSelect: HTMLSelectElement;
@@ -234,82 +213,42 @@ export class PropertyManagerPanel {
   constructor(callbacks: PropertyManagerCallbacks) {
     this.#callbacks = callbacks;
 
-    this.#titleEl = createEl('span', { className: 'sidebar-title', text: 'PropertyManager' });
+    this.#titleEl = createBadge('PropertyManager', 'sidebar-title');
 
     this.#okBtn = createEl(
       'button',
-      {
-        className: 'pm-btn pm-btn-ok',
-        title: 'Confirm feature (Enter)',
-        testId: 'pm-ok-btn',
-        attrs: { type: 'submit' },
-      },
+      { className: 'pm-btn pm-btn-ok', title: 'Confirm feature (Enter)', testId: 'pm-ok-btn', attrs: { type: 'submit' } },
       createIcon('check', 15),
       createEl('span', { text: 'OK' }),
     );
-
     this.#cancelBtn = createEl(
       'button',
-      {
-        className: 'pm-btn pm-btn-cancel',
-        title: 'Cancel (Escape)',
-        testId: 'pm-cancel-btn',
-        attrs: { type: 'button' },
-      },
+      { className: 'pm-btn pm-btn-cancel', title: 'Cancel (Escape)', testId: 'pm-cancel-btn', attrs: { type: 'button' } },
       createIcon('close', 15),
       createEl('span', { text: 'Cancel' }),
     );
     this.#cancelBtn.addEventListener('click', () => this.#callbacks.onCancel());
 
-    const header = createEl(
-      'div',
-      { className: 'sidebar-header pm-header' },
-      this.#titleEl,
-    );
-
-    const actionBar = createEl(
-      'div',
-      { className: 'pm-action-bar' },
-      this.#okBtn,
-      this.#cancelBtn,
-    );
-
-    this.#fieldsContainer = createEl('div', { className: 'pm-fields' });
-    this.#constructController = new ConstructPropertyManagerController({
+    this.#fieldsContainer = createDivRow('pm-fields');
+    const host = {
       container: this.#fieldsContainer,
       getDraft: () => this.#currentDraft,
-      emitDraft: (draft) => this.#emitDraft(draft),
+      emitDraft: (draft: FeatureDraft) => this.#emitDraft(draft),
       getEvaluation: () => this.#currentEvaluation,
       getEditingFeatureId: () => this.#currentEditingFeatureId,
       getDisplayUnit: () => this.#currentDisplayUnit,
-    });
-    this.#m34cController = new M34cPropertyManagerController({
-      container: this.#fieldsContainer,
-      getDraft: () => this.#currentDraft,
-      emitDraft: (draft) => this.#emitDraft(draft),
-      getEvaluation: () => this.#currentEvaluation,
-      getEditingFeatureId: () => this.#currentEditingFeatureId,
-      getDisplayUnit: () => this.#currentDisplayUnit,
-    });
-    this.#errorEl = createEl('div', {
-      className: 'pm-error',
-      testId: 'pm-error',
-      attrs: { role: 'alert' },
-    });
-    this.#errorEl.hidden = true;
-
-    const hint = createEl('div', {
-      className: 'pm-hint',
-      text: 'Enter to confirm · Esc to cancel',
-    });
+    };
+    this.#constructController = new ConstructPropertyManagerController(host);
+    this.#m34cController = new M34cPropertyManagerController(host);
+    this.#errorEl = createStatusBanner('pm-error', { className: 'pm-error', role: 'alert', hidden: true });
 
     this.#formEl = createEl(
       'form',
       { className: 'pm-form' },
-      actionBar,
+      createDivRow('pm-action-bar', this.#okBtn, this.#cancelBtn),
       this.#errorEl,
       this.#fieldsContainer,
-      hint,
+      createHintText('Enter to confirm · Esc to cancel', 'pm-hint'),
     );
     this.#formEl.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -323,10 +262,10 @@ export class PropertyManagerPanel {
       }
     });
 
-    this.element = createEl(
-      'div',
-      { className: 'property-manager', testId: 'property-manager' },
-      header,
+    this.element = createFieldGroup(
+      'property-manager',
+      'property-manager',
+      createDivRow('sidebar-header pm-header', this.#titleEl),
       this.#formEl,
     );
   }
@@ -336,42 +275,61 @@ export class PropertyManagerPanel {
     this.#callbacks.onDraftChange(nextDraft);
   }
 
-  #updatePrimitiveField(key: PrimitiveFieldKey, value: string): void {
-    if (
-      this.#currentDraft === null ||
-      (this.#currentDraft.kind !== 'box' &&
-        this.#currentDraft.kind !== 'cylinder' &&
-        this.#currentDraft.kind !== 'sphere')
-    ) {
-      return;
+  #patchDraft<K extends FeatureDraft['kind']>(
+    kind: K,
+    patch: Partial<Extract<FeatureDraft, { readonly kind: K }>>,
+  ): void {
+    if (this.#currentDraft?.kind === kind) {
+      this.#emitDraft({ ...this.#currentDraft, ...patch } as FeatureDraft);
     }
-    const nextDraft = { ...this.#currentDraft, [key]: value } as PrimitiveDraft;
-    this.#emitDraft(nextDraft);
+  }
+
+  #patchCb<K extends FeatureDraft['kind']>(
+    kind: K,
+    key: keyof Extract<FeatureDraft, { readonly kind: K }>,
+  ): (v: string) => void {
+    return (v) => this.#patchDraft(kind, { [key]: v } as Partial<Extract<FeatureDraft, { readonly kind: K }>>);
+  }
+
+  #makeNameGroup<K extends FeatureDraft['kind']>(kind: K, name: string): HTMLFieldSetElement {
+    return createPmGroup('FEATURE', this.#buildInputRow('Name', name, 'pm-input-name', this.#patchCb(kind, 'name' as never), undefined, true).row);
+  }
+
+  #updatePrimitiveField(key: PrimitiveFieldKey, value: string): void {
+    const k = this.#currentDraft?.kind;
+    if (k === 'box' || k === 'cylinder' || k === 'sphere') {
+      this.#emitDraft({ ...this.#currentDraft!, [key]: value } as PrimitiveDraft);
+    }
   }
 
   #buildInputRow = createPmInputRow;
   #buildSelectRow = createPmSelectRow;
+  #populateSelectOptions = populateSelectOptions;
+
+  #sketchOptions(): readonly { readonly value: string; readonly label: string }[] {
+    const sketches = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
+    return sketches.length > 0
+      ? sketches.map((s) => ({
+          value: s.id,
+          label: `${s.name} (${String(s.profiles.length)} ${s.profiles.length === 1 ? 'profile' : 'profiles'})`,
+        }))
+      : [{ value: '', label: 'No sketches available' }];
+  }
 
   #toggleProfileSelection(profileId: SketchProfileId): void {
     const draft = this.#currentDraft;
-    if (draft === null || (draft.kind !== 'extrude' && draft.kind !== 'revolve')) {
-      return;
-    }
+    if (draft === null || (draft.kind !== 'extrude' && draft.kind !== 'revolve')) return;
     const sketches = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-    const sketch = sketches.find((s) => s.id === draft.sketchFeatureId);
-    const allIds = sketch?.profiles.map((p) => p.id) ?? [];
+    const allIds = sketches.find((s) => s.id === draft.sketchFeatureId)?.profiles.map((p) => p.id) ?? [];
 
     let nextIds: SketchProfileId[];
     if (draft.profileIds.length === 0) {
-      // Switching from implicit "all" to explicit single profile selection
       nextIds = [profileId];
     } else if (draft.profileIds.includes(profileId)) {
       nextIds = draft.profileIds.filter((id) => id !== profileId);
     } else {
       nextIds = [...draft.profileIds, profileId];
-      if (allIds.length > 0 && nextIds.length === allIds.length) {
-        nextIds = [];
-      }
+      if (allIds.length > 0 && nextIds.length === allIds.length) nextIds = [];
     }
     this.#emitDraft({ ...draft, profileIds: nextIds });
   }
@@ -382,24 +340,15 @@ export class PropertyManagerPanel {
     selectedProfileIds: readonly SketchProfileId[],
   ): void {
     container.replaceChildren();
-    const sketches = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-    const sketch = sketches.find((s) => s.id === sketchFeatureId);
+    const sketch = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId).find(
+      (s) => s.id === sketchFeatureId,
+    );
     if (sketch === undefined) {
-      container.append(
-        createEl('div', {
-          className: 'pm-profile-empty',
-          text: 'No sketch selected. Create a closed sketch first.',
-        }),
-      );
+      container.append(createHintText('No sketch selected. Create a closed sketch first.', 'pm-profile-empty'));
       return;
     }
     if (sketch.profiles.length === 0) {
-      container.append(
-        createEl('div', {
-          className: 'pm-profile-empty',
-          text: `${sketch.name} has no closed profiles.`,
-        }),
-      );
+      container.append(createHintText(`${sketch.name} has no closed profiles.`, 'pm-profile-empty'));
       return;
     }
 
@@ -420,335 +369,123 @@ export class PropertyManagerPanel {
           attrs: { type: 'button' },
         },
         createEl('span', { text: `Profile ${String(i + 1)}` }),
-        createEl('span', {
-          className: 'pm-profile-meta',
-          text: `${region.area.toFixed(1)} mm²${holeText}`,
-        }),
+        createBadge(`${region.area.toFixed(1)} mm²${holeText}`, 'pm-profile-meta'),
       );
       chip.addEventListener('click', () => this.#toggleProfileSelection(region.id));
       container.append(chip);
     }
   }
 
-  #populateSelectOptions = populateSelectOptions;
-
   #buildPrimitiveFields(draft: PrimitiveDraft): void {
-    const identityGroup = createPmGroup('FEATURE',
-      this.#buildInputRow(
-        'Name',
-        draft.name,
-        'pm-input-name',
-        (v) => this.#updatePrimitiveField('name', v),
-        undefined,
-        true,
-      ).row,
-    );
+    const buildInputRow = (label: string, val: string, tid: string, key: PrimitiveFieldKey, unit?: string, isText = false) =>
+      this.#buildInputRow(label, val, tid, (v) => this.#updatePrimitiveField(key, v), unit, isText).row;
 
-    const dimsGroup = createPmGroup('DIMENSIONS',
-    );
-
-    switch (draft.kind) {
-      case 'box':
-        dimsGroup.append(
-          this.#buildInputRow(
-            'Width (X)',
-            draft.width,
-            'pm-input-width',
-            (v) => this.#updatePrimitiveField('width', v),
-            'mm',
-          ).row,
-          this.#buildInputRow(
-            'Depth (Y)',
-            draft.depth,
-            'pm-input-depth',
-            (v) => this.#updatePrimitiveField('depth', v),
-            'mm',
-          ).row,
-          this.#buildInputRow(
-            'Height (Z)',
-            draft.height,
-            'pm-input-height',
-            (v) => this.#updatePrimitiveField('height', v),
-            'mm',
-          ).row,
-        );
-        break;
-      case 'cylinder':
-        dimsGroup.append(
-          this.#buildInputRow(
-            'Radius',
-            draft.radius,
-            'pm-input-radius',
-            (v) => this.#updatePrimitiveField('radius', v),
-            'mm',
-          ).row,
-          this.#buildInputRow(
-            'Height (Z)',
-            draft.height,
-            'pm-input-height',
-            (v) => this.#updatePrimitiveField('height', v),
-            'mm',
-          ).row,
-        );
-        break;
-      case 'sphere':
-        dimsGroup.append(
-          this.#buildInputRow(
-            'Radius',
-            draft.radius,
-            'pm-input-radius',
-            (v) => this.#updatePrimitiveField('radius', v),
-            'mm',
-          ).row,
-        );
-        break;
+    const dimsGroup = createPmGroup('DIMENSIONS');
+    if (draft.kind === 'box') {
+      dimsGroup.append(
+        buildInputRow('Width (X)', draft.width, 'pm-input-width', 'width', 'mm'),
+        buildInputRow('Depth (Y)', draft.depth, 'pm-input-depth', 'depth', 'mm'),
+        buildInputRow('Height (Z)', draft.height, 'pm-input-height', 'height', 'mm'),
+      );
+    } else if (draft.kind === 'cylinder') {
+      dimsGroup.append(
+        buildInputRow('Radius', draft.radius, 'pm-input-radius', 'radius', 'mm'),
+        buildInputRow('Height (Z)', draft.height, 'pm-input-height', 'height', 'mm'),
+      );
+    } else {
+      dimsGroup.append(buildInputRow('Radius', draft.radius, 'pm-input-radius', 'radius', 'mm'));
     }
 
-    const originGroup = createPmGroup('ORIGIN / POSITION',
-      this.#buildInputRow(
-        'Origin X',
-        draft.originX,
-        'pm-input-origin-x',
-        (v) => this.#updatePrimitiveField('originX', v),
-        'mm',
-      ).row,
-      this.#buildInputRow(
-        'Origin Y',
-        draft.originY,
-        'pm-input-origin-y',
-        (v) => this.#updatePrimitiveField('originY', v),
-        'mm',
-      ).row,
-      this.#buildInputRow(
-        'Origin Z',
-        draft.originZ,
-        'pm-input-origin-z',
-        (v) => this.#updatePrimitiveField('originZ', v),
-        'mm',
-      ).row,
+    this.#fieldsContainer.append(
+      createPmGroup('FEATURE', buildInputRow('Name', draft.name, 'pm-input-name', 'name', undefined, true)),
+      dimsGroup,
+      createPmGroup(
+        'ORIGIN / POSITION',
+        buildInputRow('Origin X', draft.originX, 'pm-input-origin-x', 'originX', 'mm'),
+        buildInputRow('Origin Y', draft.originY, 'pm-input-origin-y', 'originY', 'mm'),
+        buildInputRow('Origin Z', draft.originZ, 'pm-input-origin-z', 'originZ', 'mm'),
+      ),
     );
-
-    this.#fieldsContainer.append(identityGroup, dimsGroup, originGroup);
   }
 
   #buildExtrudeFields(draft: ExtrudeDraft): void {
-    const nameRow = this.#buildInputRow(
-      'Name',
-      draft.name,
-      'pm-input-name',
-      (v) => {
-        if (this.#currentDraft?.kind === 'extrude') {
-          this.#emitDraft({ ...this.#currentDraft, name: v });
-        }
-      },
-      undefined,
-      true,
-    );
-
+    const unitLbl = displayUnitLabel(this.#currentDisplayUnit);
     const sketchRow = this.#buildSelectRow('Sketch', 'pm-extrude-sketch-select', (sketchId) => {
       if (this.#currentDraft?.kind !== 'extrude') return;
-      const sketches = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-      const chosen = sketches.find((s) => s.id === sketchId);
-      const targets = defaultTargetIdsForSketch(
-        chosen,
-        this.#currentEvaluation,
-        this.#currentEditingFeatureId,
-      );
+      const chosen = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId).find((s) => s.id === sketchId);
       this.#emitDraft({
         ...this.#currentDraft,
         sketchFeatureId: sketchId,
         profileIds: [],
-        targetFeatureIds: targets,
+        targetFeatureIds: defaultTargetIdsForSketch(chosen, this.#currentEvaluation, this.#currentEditingFeatureId),
       });
     });
 
-    const profileList = createEl('div', {
-      className: 'pm-profile-list',
-      testId: 'pm-extrude-profile-list',
-    });
-
-    const profileGroup = createPmGroup('PROFILE',
+    const profileList = createFieldGroup('pm-profile-list', 'pm-extrude-profile-list');
+    const profileGroup = createPmGroup(
+      'PROFILE',
       sketchRow.row,
       profileList,
-      createEl('div', {
-        className: 'pm-subhint',
-        text: 'Click profiles above or directly in the 3D viewport',
-      }),
+      createHintText('Click profiles above or directly in the 3D viewport', 'pm-subhint'),
     );
 
     const operationRow = this.#buildSelectRow('Operation', 'pm-extrude-operation', (val) => {
       const current = this.#currentDraft;
       if (current?.kind !== 'extrude') return;
       const op = val as BooleanOperationKind;
-      const sketches = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-      const sketch = sketches.find((s) => s.id === current.sketchFeatureId);
-      // When switching to Cut on a planar face with Blind extent, default inward ('reverse').
-      let nextDir = current.direction;
-      if (
-        op === 'cut' &&
-        current.extentKind === 'blind' &&
-        sketch?.params.plane.kind === 'planarFace' &&
-        current.direction === 'normal'
-      ) {
-        nextDir = 'reverse';
-      }
+      const sketch = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId).find((s) => s.id === current.sketchFeatureId);
+      const nextDir =
+        op === 'cut' && current.extentKind === 'blind' && sketch?.params.plane.kind === 'planarFace' && current.direction === 'normal'
+          ? 'reverse'
+          : current.direction;
       this.#emitDraft({ ...current, operation: op, direction: nextDir });
     });
 
     const extentRow = this.#buildSelectRow('Extent', 'pm-extrude-extent', (val) => {
       if (this.#currentDraft?.kind !== 'extrude') return;
       const extentKind = val as ExtrudeDraft['extentKind'];
-      let nextDir = this.#currentDraft.direction;
-      if (extentKind === 'through') {
-        nextDir = 'both';
-      } else if (nextDir === 'both') {
-        nextDir = 'normal';
-      }
+      const nextDir = extentKind === 'through' ? 'both' : this.#currentDraft.direction === 'both' ? 'normal' : this.#currentDraft.direction;
       this.#emitDraft({ ...this.#currentDraft, extentKind, direction: nextDir });
     });
 
-    const directionRow = this.#buildSelectRow('Direction', 'pm-extrude-direction', (val) => {
-      if (this.#currentDraft?.kind !== 'extrude') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        direction: val as 'normal' | 'reverse' | 'both',
-      });
-    });
-
-    const depthRow = this.#buildInputRow(
-      'Depth',
-      draft.distance,
-      'pm-extrude-depth',
-      (v) => {
-        if (this.#currentDraft?.kind === 'extrude') {
-          this.#emitDraft({ ...this.#currentDraft, distance: v });
-        }
-      },
-      displayUnitLabel(this.#currentDisplayUnit),
+    const directionRow = this.#buildSelectRow('Direction', 'pm-extrude-direction', this.#patchCb('extrude', 'direction'));
+    const depthRow = this.#buildInputRow('Depth', draft.distance, 'pm-extrude-depth', this.#patchCb('extrude', 'distance'), unitLbl);
+    const targetRow = this.#buildSelectRow('Target Body', 'pm-extrude-target-select', (val) =>
+      this.#patchDraft('extrude', { targetFeatureIds: val.length > 0 ? [val] : [] }),
     );
 
-    const targetRow = this.#buildSelectRow('Target Body', 'pm-extrude-target-select', (val) => {
-      if (this.#currentDraft?.kind !== 'extrude') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        targetFeatureIds: val.length > 0 ? [val] : [],
-      });
-    });
-
-    // Widened M3.4c Face Extent controls (hidden unless upToFace / offsetFromFace)
-    const faceTargetRow = this.#buildSelectRow('Face Body', 'pm-extrude-face-body', (val) => {
-      if (this.#currentDraft?.kind !== 'extrude') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        extentFaceSourceFeatureId: val,
-        extentFace: null,
-      });
-    });
-    const faceChipEl = createEl('div', {
-      className: 'pm-topo-list',
-      testId: 'pm-extrude-face-chip',
-    });
-    const offsetRow = this.#buildInputRow(
-      'Face Offset',
-      draft.offsetMm ?? '0',
-      'pm-extrude-face-offset',
-      (v) => {
-        if (this.#currentDraft?.kind === 'extrude') {
-          this.#emitDraft({ ...this.#currentDraft, offsetMm: v });
-        }
-      },
-      displayUnitLabel(this.#currentDisplayUnit),
+    const faceTargetRow = this.#buildSelectRow('Face Body', 'pm-extrude-face-body', (val) =>
+      this.#patchDraft('extrude', { extentFaceSourceFeatureId: val, extentFace: null }),
     );
-    const faceExtentBox = createEl(
-      'div',
-      { className: 'pm-subblock', testId: 'pm-extrude-face-extent-box' },
-      faceTargetRow.row,
-      faceChipEl,
-      offsetRow.row,
-    );
+    const faceChipEl = createFieldGroup('pm-topo-list', 'pm-extrude-face-chip');
+    const offsetRow = this.#buildInputRow('Face Offset', draft.offsetMm ?? '0', 'pm-extrude-face-offset', this.#patchCb('extrude', 'offsetMm'), unitLbl);
+    const faceExtentBox = createFieldGroup('pm-subblock', 'pm-extrude-face-extent-box', faceTargetRow.row, faceChipEl, offsetRow.row);
     faceExtentBox.hidden = true;
 
-    // Collapsible M3.4c Taper & Thin-Wall section (collapsed by default -> 0 drift on 02-08 goldens)
-    const taperRow = this.#buildInputRow(
-      'Taper Angle',
-      draft.taperAngleDeg ?? '0',
-      'pm-extrude-taper-deg',
-      (v) => {
-        if (this.#currentDraft?.kind === 'extrude') {
-          this.#emitDraft({ ...this.#currentDraft, taperAngleDeg: v });
-        }
-      },
-      '°',
+    const taperRow = this.#buildInputRow('Taper Angle', draft.taperAngleDeg ?? '0', 'pm-extrude-taper-deg', this.#patchCb('extrude', 'taperAngleDeg'), '°');
+    const thinToggle = createPmCheckboxRow('Thin Feature (Hollow Wall)', draft.thinEnabled === true, 'pm-extrude-thin-enabled', (checked) =>
+      this.#patchDraft('extrude', { thinEnabled: checked }),
     );
-    const thinCheckbox = createEl('input', {
-      className: 'pm-checkbox',
-      testId: 'pm-extrude-thin-enabled',
-      attrs: { type: 'checkbox' },
-    });
-    thinCheckbox.checked = draft.thinEnabled === true;
-    thinCheckbox.addEventListener('change', () => {
-      if (this.#currentDraft?.kind === 'extrude') {
-        this.#emitDraft({ ...this.#currentDraft, thinEnabled: thinCheckbox.checked });
-      }
-    });
-    const thinToggleRow = createEl(
-      'label',
-      { className: 'pm-checkbox-field' },
-      thinCheckbox,
-      createEl('span', { className: 'pm-checkbox-label', text: 'Thin Feature (Hollow Wall)' }),
-    );
-    const thinThickRow = this.#buildInputRow(
-      'Wall Thick.',
-      draft.thinWallThickness ?? '2',
-      'pm-extrude-thin-thickness',
-      (v) => {
-        if (this.#currentDraft?.kind === 'extrude') {
-          this.#emitDraft({ ...this.#currentDraft, thinWallThickness: v });
-        }
-      },
-      displayUnitLabel(this.#currentDisplayUnit),
-    );
-    const thinSideRow = this.#buildSelectRow('Wall Side', 'pm-extrude-thin-side', (v) => {
-      if (this.#currentDraft?.kind === 'extrude') {
-        this.#emitDraft({ ...this.#currentDraft, thinSide: v as ThinWallSide });
-      }
-    });
-    const thinJoinRow = this.#buildSelectRow('Corner Join', 'pm-extrude-thin-join', (v) => {
-      if (this.#currentDraft?.kind === 'extrude') {
-        this.#emitDraft({ ...this.#currentDraft, thinJoinType: v as 'arc' | 'intersection' });
-      }
-    });
-    const thinSubBox = createEl(
-      'div',
-      { className: 'pm-subblock' },
-      thinThickRow.row,
-      thinSideRow.row,
-      thinJoinRow.row,
-    );
-    const advancedDetails = createEl(
-      'details',
-      { className: 'pm-details', testId: 'pm-extrude-advanced' },
-      createEl('summary', { className: 'pm-details-summary', text: 'Advanced Extents / Thin / Taper' }),
+    const thinThickRow = this.#buildInputRow('Wall Thick.', draft.thinWallThickness ?? '2', 'pm-extrude-thin-thickness', this.#patchCb('extrude', 'thinWallThickness'), unitLbl);
+    const thinSideRow = this.#buildSelectRow('Wall Side', 'pm-extrude-thin-side', this.#patchCb('extrude', 'thinSide'));
+    const thinJoinRow = this.#buildSelectRow('Corner Join', 'pm-extrude-thin-join', this.#patchCb('extrude', 'thinJoinType'));
+    const thinSubBox = createDivRow('pm-subblock', thinThickRow.row, thinSideRow.row, thinJoinRow.row);
+    const advancedDetails = createDetailsSection(
+      'Advanced Extents / Thin / Taper',
+      'pm-details',
+      'pm-details-summary',
+      'pm-extrude-advanced',
+      false,
       taperRow.row,
-      thinToggleRow,
+      thinToggle.row,
       thinSubBox,
     );
 
-    const identityGroup = createPmGroup('FEATURE',
-      nameRow.row,
+    this.#fieldsContainer.append(
+      this.#makeNameGroup('extrude', draft.name),
+      profileGroup,
+      createPmGroup('EXTENT & OPERATION', operationRow.row, extentRow.row, directionRow.row, depthRow.row, faceExtentBox, targetRow.row, advancedDetails),
     );
-
-    const extrudeGroup = createPmGroup('EXTENT & OPERATION',
-      operationRow.row,
-      extentRow.row,
-      directionRow.row,
-      depthRow.row,
-      faceExtentBox,
-      targetRow.row,
-      advancedDetails,
-    );
-
-    this.#fieldsContainer.append(identityGroup, profileGroup, extrudeGroup);
     this.#extrudeControls = {
       sketchSelect: sketchRow.select,
       profileList,
@@ -768,7 +505,7 @@ export class PropertyManagerPanel {
       offsetInput: offsetRow.input,
       offsetUnit: offsetRow.unitEl!,
       taperInput: taperRow.input,
-      thinCheckbox,
+      thinCheckbox: thinToggle.input,
       thinSubBox,
       thinThicknessInput: thinThickRow.input,
       thinThicknessUnit: thinThickRow.unitEl!,
@@ -781,201 +518,82 @@ export class PropertyManagerPanel {
     const c = this.#extrudeControls;
     if (c === null) return;
 
-    const sketches = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-    const sketchOpts =
-      sketches.length > 0
-        ? sketches.map((s) => ({
-            value: s.id,
-            label: `${s.name} (${String(s.profiles.length)} ${s.profiles.length === 1 ? 'profile' : 'profiles'})`,
-          }))
-        : [{ value: '', label: 'No sketches available' }];
-    this.#populateSelectOptions(c.sketchSelect, sketchOpts, draft.sketchFeatureId);
+    this.#populateSelectOptions(c.sketchSelect, this.#sketchOptions(), draft.sketchFeatureId);
     this.#renderProfileChips(c.profileList, draft.sketchFeatureId, draft.profileIds);
+    this.#populateSelectOptions(c.operationSelect, getUiSelectOptions('pm-opts-1'), draft.operation);
+    this.#populateSelectOptions(c.extentSelect, getUiSelectOptions('pm-opts-2'), draft.extentKind);
 
-    this.#populateSelectOptions(
-      c.operationSelect,
-      getUiSelectOptions('pm-opts-1'),
-      draft.operation,
-    );
-
-    this.#populateSelectOptions(
-      c.extentSelect,
-      getUiSelectOptions('pm-opts-2'),
-      draft.extentKind,
-    );
-
-    const dirOpts =
-      draft.extentKind === 'through'
-        ? getUiSelectOptions('pm-opts-3')
-        : getUiSelectOptions('pm-opts-4');
     c.directionField.hidden = draft.extentKind === 'symmetric';
-    this.#populateSelectOptions(c.directionSelect, dirOpts, draft.direction);
+    this.#populateSelectOptions(
+      c.directionSelect,
+      getUiSelectOptions(draft.extentKind === 'through' ? 'pm-opts-3' : 'pm-opts-4'),
+      draft.direction,
+    );
 
     const isFaceExtent = draft.extentKind === 'upToFace' || draft.extentKind === 'offsetFromFace';
     c.depthField.hidden = draft.extentKind !== 'blind' && draft.extentKind !== 'symmetric';
     const unitLbl = displayUnitLabel(this.#currentDisplayUnit);
     c.depthUnit.textContent = unitLbl;
-    if (document.activeElement !== c.depthInput && c.depthInput.value !== draft.distance) {
-      c.depthInput.value = draft.distance;
-    }
+    syncInputValue(c.depthInput, draft.distance);
 
-    const solids = listUpstreamSolidFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-    const solidOpts = buildNamedEntityOptions(solids, 'No upstream solids');
-
-    c.faceExtentBox.hidden = !isFaceExtent;
-    this.#populateSelectOptions(
-      c.faceTargetSelect,
-      solidOpts,
-      draft.extentFaceSourceFeatureId ?? draft.targetFeatureIds[0] ?? '',
+    const solidOpts = buildNamedEntityOptions(
+      listUpstreamSolidFeatures(this.#currentEvaluation, this.#currentEditingFeatureId),
+      'No upstream solids',
     );
+    c.faceExtentBox.hidden = !isFaceExtent;
+    this.#populateSelectOptions(c.faceTargetSelect, solidOpts, draft.extentFaceSourceFeatureId ?? draft.targetFeatureIds[0] ?? '');
     c.faceChipEl.replaceChildren(
-      createEl('div', {
-        className: draft.extentFace ? 'pm-topo-chip' : 'pm-topo-empty',
-        text:
-          draft.extentFace !== null && draft.extentFace !== undefined
-            ? `Face #${String(draft.extentFace.faceIndex)}`
-            : 'Click a target face on the solid in the 3D viewport.',
-      }),
+      createHintText(
+        draft.extentFace != null
+          ? `Face #${String(draft.extentFace.faceIndex)}`
+          : 'Click a target face on the solid in the 3D viewport.',
+        draft.extentFace ? 'pm-topo-chip' : 'pm-topo-empty',
+      ),
     );
     c.offsetField.hidden = draft.extentKind !== 'offsetFromFace';
     c.offsetUnit.textContent = unitLbl;
-    if (document.activeElement !== c.offsetInput && c.offsetInput.value !== (draft.offsetMm ?? '0')) {
-      c.offsetInput.value = draft.offsetMm ?? '0';
-    }
+    syncInputValue(c.offsetInput, draft.offsetMm ?? '0');
 
-    const needsTargets =
-      draft.operation !== 'new' ||
-      draft.extentKind === 'through' ||
-      draft.extentKind === 'upToNext';
-    c.targetField.hidden = !needsTargets;
+    c.targetField.hidden = !(draft.operation !== 'new' || draft.extentKind === 'through' || draft.extentKind === 'upToNext');
     this.#populateSelectOptions(c.targetSelect, solidOpts, draft.targetFeatureIds[0] ?? '');
 
-    if (document.activeElement !== c.taperInput && c.taperInput.value !== (draft.taperAngleDeg ?? '0')) {
-      c.taperInput.value = draft.taperAngleDeg ?? '0';
-    }
+    syncInputValue(c.taperInput, draft.taperAngleDeg ?? '0');
     c.thinCheckbox.checked = draft.thinEnabled === true;
     c.thinSubBox.hidden = draft.thinEnabled !== true;
     c.thinThicknessUnit.textContent = unitLbl;
-    if (
-      document.activeElement !== c.thinThicknessInput &&
-      c.thinThicknessInput.value !== (draft.thinWallThickness ?? '2')
-    ) {
-      c.thinThicknessInput.value = draft.thinWallThickness ?? '2';
-    }
-    this.#populateSelectOptions(
-      c.thinSideSelect,
-      getUiSelectOptions('pm-opts-5'),
-      draft.thinSide ?? 'inward',
-    );
-    this.#populateSelectOptions(
-      c.thinJoinSelect,
-      getUiSelectOptions('pm-opts-6'),
-      draft.thinJoinType ?? 'arc',
-    );
+    syncInputValue(c.thinThicknessInput, draft.thinWallThickness ?? '2');
+    this.#populateSelectOptions(c.thinSideSelect, getUiSelectOptions('pm-opts-5'), draft.thinSide ?? 'inward');
+    this.#populateSelectOptions(c.thinJoinSelect, getUiSelectOptions('pm-opts-6'), draft.thinJoinType ?? 'arc');
   }
 
   #buildRevolveFields(draft: RevolveDraft): void {
-    const nameRow = this.#buildInputRow(
-      'Name',
-      draft.name,
-      'pm-input-name',
-      (v) => {
-        if (this.#currentDraft?.kind === 'revolve') {
-          this.#emitDraft({ ...this.#currentDraft, name: v });
-        }
-      },
-      undefined,
-      true,
-    );
-
     const sketchRow = this.#buildSelectRow('Sketch', 'pm-revolve-sketch-select', (sketchId) => {
       if (this.#currentDraft?.kind !== 'revolve') return;
-      const sketches = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-      const chosen = sketches.find((s) => s.id === sketchId);
-      const axisChoices = listSketchAxisChoices(
-        chosen,
-        this.#currentEvaluation,
-        this.#currentEditingFeatureId,
-      );
-      const targets = defaultTargetIdsForSketch(
-        chosen,
-        this.#currentEvaluation,
-        this.#currentEditingFeatureId,
-      );
+      const chosen = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId).find((s) => s.id === sketchId);
+      const axisChoices = listSketchAxisChoices(chosen, this.#currentEvaluation, this.#currentEditingFeatureId);
       this.#emitDraft({
         ...this.#currentDraft,
         sketchFeatureId: sketchId,
         profileIds: [],
         axisChoice: axisChoices[0]?.value ?? 'axis:sketch-y',
-        targetFeatureIds: targets,
+        targetFeatureIds: defaultTargetIdsForSketch(chosen, this.#currentEvaluation, this.#currentEditingFeatureId),
       });
     });
 
-    const profileList = createEl('div', {
-      className: 'pm-profile-list',
-      testId: 'pm-revolve-profile-list',
-    });
-
-    const profileGroup = createPmGroup('PROFILE',
-      sketchRow.row,
-      profileList,
-      createEl('div', {
-        className: 'pm-subhint',
-        text: 'Click profiles above or directly in the 3D viewport',
-      }),
+    const profileList = createFieldGroup('pm-profile-list', 'pm-revolve-profile-list');
+    const axisRow = this.#buildSelectRow('Axis', 'pm-revolve-axis-select', this.#patchCb('revolve', 'axisChoice'));
+    const angleRow = this.#buildInputRow('Angle', draft.angleDeg, 'pm-revolve-angle', this.#patchCb('revolve', 'angleDeg'), 'deg');
+    const directionRow = this.#buildSelectRow('Direction', 'pm-revolve-direction', this.#patchCb('revolve', 'direction'));
+    const operationRow = this.#buildSelectRow('Operation', 'pm-revolve-operation', this.#patchCb('revolve', 'operation'));
+    const targetRow = this.#buildSelectRow('Target Body', 'pm-revolve-target-select', (val) =>
+      this.#patchDraft('revolve', { targetFeatureIds: val.length > 0 ? [val] : [] }),
     );
 
-    const axisRow = this.#buildSelectRow('Axis', 'pm-revolve-axis-select', (val) => {
-      if (this.#currentDraft?.kind !== 'revolve') return;
-      this.#emitDraft({ ...this.#currentDraft, axisChoice: val as RevolveAxisChoice });
-    });
-
-    const angleRow = this.#buildInputRow(
-      'Angle',
-      draft.angleDeg,
-      'pm-revolve-angle',
-      (v) => {
-        if (this.#currentDraft?.kind === 'revolve') {
-          this.#emitDraft({ ...this.#currentDraft, angleDeg: v });
-        }
-      },
-      'deg',
+    this.#fieldsContainer.append(
+      this.#makeNameGroup('revolve', draft.name),
+      createPmGroup('PROFILE', sketchRow.row, profileList, createHintText('Click profiles above or directly in the 3D viewport', 'pm-subhint')),
+      createPmGroup('AXIS & SWEEP', axisRow.row, angleRow.row, directionRow.row, operationRow.row, targetRow.row),
     );
-
-    const directionRow = this.#buildSelectRow('Direction', 'pm-revolve-direction', (val) => {
-      if (this.#currentDraft?.kind !== 'revolve') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        direction: val as 'positive' | 'negative' | 'symmetric',
-      });
-    });
-
-    const operationRow = this.#buildSelectRow('Operation', 'pm-revolve-operation', (val) => {
-      if (this.#currentDraft?.kind !== 'revolve') return;
-      this.#emitDraft({ ...this.#currentDraft, operation: val as BooleanOperationKind });
-    });
-
-    const targetRow = this.#buildSelectRow('Target Body', 'pm-revolve-target-select', (val) => {
-      if (this.#currentDraft?.kind !== 'revolve') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        targetFeatureIds: val.length > 0 ? [val] : [],
-      });
-    });
-
-    const identityGroup = createPmGroup('FEATURE',
-      nameRow.row,
-    );
-
-    const revolveGroup = createPmGroup('AXIS & SWEEP',
-      axisRow.row,
-      angleRow.row,
-      directionRow.row,
-      operationRow.row,
-      targetRow.row,
-    );
-
-    this.#fieldsContainer.append(identityGroup, profileGroup, revolveGroup);
     this.#revolveControls = {
       sketchSelect: sketchRow.select,
       profileList,
@@ -993,44 +611,25 @@ export class PropertyManagerPanel {
     if (c === null) return;
 
     const sketches = listSketchFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-    const sketchOpts =
-      sketches.length > 0
-        ? sketches.map((s) => ({
-            value: s.id,
-            label: `${s.name} (${String(s.profiles.length)} ${s.profiles.length === 1 ? 'profile' : 'profiles'})`,
-          }))
-        : [{ value: '', label: 'No sketches available' }];
-    this.#populateSelectOptions(c.sketchSelect, sketchOpts, draft.sketchFeatureId);
+    this.#populateSelectOptions(c.sketchSelect, this.#sketchOptions(), draft.sketchFeatureId);
     this.#renderProfileChips(c.profileList, draft.sketchFeatureId, draft.profileIds);
 
     const chosenSketch = sketches.find((s) => s.id === draft.sketchFeatureId);
-    const axisOpts = listSketchAxisChoices(
-      chosenSketch,
-      this.#currentEvaluation,
-      this.#currentEditingFeatureId,
-    );
-    this.#populateSelectOptions(c.axisSelect, axisOpts, draft.axisChoice);
-
-    if (document.activeElement !== c.angleInput && c.angleInput.value !== draft.angleDeg) {
-      c.angleInput.value = draft.angleDeg;
-    }
-
     this.#populateSelectOptions(
-      c.directionSelect,
-      getUiSelectOptions('pm-opts-7'),
-      draft.direction,
+      c.axisSelect,
+      listSketchAxisChoices(chosenSketch, this.#currentEvaluation, this.#currentEditingFeatureId),
+      draft.axisChoice,
     );
-
-    this.#populateSelectOptions(
-      c.operationSelect,
-      getUiSelectOptions('pm-opts-1'),
-      draft.operation,
-    );
+    syncInputValue(c.angleInput, draft.angleDeg);
+    this.#populateSelectOptions(c.directionSelect, getUiSelectOptions('pm-opts-7'), draft.direction);
+    this.#populateSelectOptions(c.operationSelect, getUiSelectOptions('pm-opts-1'), draft.operation);
 
     c.targetField.hidden = draft.operation === 'new';
-    const solids = listUpstreamSolidFeatures(this.#currentEvaluation, this.#currentEditingFeatureId);
-    const solidOpts = buildNamedEntityOptions(solids, 'No upstream solids');
-    this.#populateSelectOptions(c.targetSelect, solidOpts, draft.targetFeatureIds[0] ?? '');
+    this.#populateSelectOptions(
+      c.targetSelect,
+      buildNamedEntityOptions(listUpstreamSolidFeatures(this.#currentEvaluation, this.#currentEditingFeatureId), 'No upstream solids'),
+      draft.targetFeatureIds[0] ?? '',
+    );
   }
 
   #listTargetSolidCandidates(includeIds: readonly FeatureId[] = []): readonly EvaluatedFeature[] {
@@ -1052,62 +651,63 @@ export class PropertyManagerPanel {
     return candidates;
   }
 
+  #renderTopoChips(
+    container: HTMLDivElement,
+    mode: 'edge' | 'face',
+    items: readonly { readonly index: number; readonly meta: string }[],
+    emptyText: string,
+    onRemove: (index: number) => void,
+  ): void {
+    container.replaceChildren();
+    if (items.length === 0) {
+      container.append(createHintText(emptyText, 'pm-topo-empty'));
+      return;
+    }
+    const cap = mode === 'edge' ? 'Edge' : 'Face';
+    const dataKey = mode === 'edge' ? 'edgeIndex' : 'faceIndex';
+    const makeActionBtn = (title: string, testId: string, ariaLabel: string, onClick: () => void) =>
+      createPmCloseIconBtn(title, ariaLabel, onClick, testId);
+    for (const item of items) {
+      const idxStr = String(item.index);
+      const removeBtn =
+        mode === 'edge'
+          ? makeActionBtn(`Remove ${cap} #${idxStr}`, `pm-edge-chip-remove-${idxStr}`, `Remove ${mode} ${idxStr}`, () => onRemove(item.index))
+          : makeActionBtn(`Remove ${cap} #${idxStr}`, `pm-face-chip-remove-${idxStr}`, `Remove ${mode} ${idxStr}`, () => onRemove(item.index));
+      container.append(
+        createEl(
+          'div',
+          {
+            className: `pm-topo-chip pm-${mode}-chip`,
+            testId: `pm-${mode}-chip-${idxStr}`,
+            dataset: { [dataKey]: idxStr },
+          },
+          createEl(
+            'span',
+            { className: 'pm-topo-chip-main' },
+            createBadge(`${cap} #${idxStr}`, 'pm-topo-chip-label'),
+            item.meta.length > 0 ? createBadge(item.meta, 'pm-topo-chip-meta') : null,
+          ),
+          removeBtn,
+        ),
+      );
+    }
+  }
+
   #renderEdgeChips(
     container: HTMLDivElement,
     edges: readonly TopoEdgeSelector[],
     onRemove: (edgeIndex: number) => void,
   ): void {
-    container.replaceChildren();
-    if (edges.length === 0) {
-      container.append(
-        createEl('div', {
-          className: 'pm-topo-empty',
-          text: 'No edges selected — click edges on the target solid in the 3D viewport.',
-        }),
-      );
-      return;
-    }
-
-    for (const edge of edges) {
-      const metaText =
-        edge.lengthHint !== undefined
-          ? formatLength(edge.lengthHint, this.#currentDisplayUnit)
-          : edge.topoTag ?? '';
-
-      const removeBtn = createEl(
-        'button',
-        {
-          className: 'pm-topo-chip-remove',
-          title: `Remove Edge #${String(edge.edgeIndex)}`,
-          testId: `pm-edge-chip-remove-${String(edge.edgeIndex)}`,
-          attrs: { type: 'button', 'aria-label': `Remove edge ${String(edge.edgeIndex)}` },
-        },
-        createIcon('close', 12),
-      );
-      removeBtn.addEventListener('click', () => onRemove(edge.edgeIndex));
-
-      const chip = createEl(
-        'div',
-        {
-          className: 'pm-topo-chip pm-edge-chip',
-          testId: `pm-edge-chip-${String(edge.edgeIndex)}`,
-          dataset: { edgeIndex: String(edge.edgeIndex) },
-        },
-        createEl(
-          'span',
-          { className: 'pm-topo-chip-main' },
-          createEl('span', {
-            className: 'pm-topo-chip-label',
-            text: `Edge #${String(edge.edgeIndex)}`,
-          }),
-          metaText.length > 0
-            ? createEl('span', { className: 'pm-topo-chip-meta', text: metaText })
-            : null,
-        ),
-        removeBtn,
-      );
-      container.append(chip);
-    }
+    this.#renderTopoChips(
+      container,
+      'edge',
+      edges.map((e) => ({
+        index: e.edgeIndex,
+        meta: e.lengthHint !== undefined ? formatLength(e.lengthHint, this.#currentDisplayUnit) : e.topoTag ?? '',
+      })),
+      'No edges selected — click edges on the target solid in the 3D viewport.',
+      onRemove,
+    );
   }
 
   #renderFaceChips(
@@ -1115,170 +715,70 @@ export class PropertyManagerPanel {
     faces: readonly TopoFaceSelector[],
     onRemove: (faceIndex: number) => void,
   ): void {
-    container.replaceChildren();
-    if (faces.length === 0) {
-      container.append(
-        createEl('div', {
-          className: 'pm-topo-empty',
-          text: '0 faces selected (closed hollow shell). Click 3D faces to remove them.',
-        }),
-      );
-      return;
-    }
+    this.#renderTopoChips(
+      container,
+      'face',
+      faces.map((f) => ({
+        index: f.faceIndex,
+        meta: f.areaHint !== undefined ? `${f.areaHint.toFixed(1)} mm²` : f.topoTag ?? '',
+      })),
+      '0 faces selected (closed hollow shell). Click 3D faces to remove them.',
+      onRemove,
+    );
+  }
 
-    for (const face of faces) {
-      const metaText =
-        face.areaHint !== undefined ? `${face.areaHint.toFixed(1)} mm²` : face.topoTag ?? '';
-
-      const removeBtn = createEl(
-        'button',
-        {
-          className: 'pm-topo-chip-remove',
-          title: `Remove Face #${String(face.faceIndex)}`,
-          testId: `pm-face-chip-remove-${String(face.faceIndex)}`,
-          attrs: { type: 'button', 'aria-label': `Remove face ${String(face.faceIndex)}` },
-        },
-        createIcon('close', 12),
-      );
-      removeBtn.addEventListener('click', () => onRemove(face.faceIndex));
-
-      const chip = createEl(
-        'div',
-        {
-          className: 'pm-topo-chip pm-face-chip',
-          testId: `pm-face-chip-${String(face.faceIndex)}`,
-          dataset: { faceIndex: String(face.faceIndex) },
-        },
-        createEl(
-          'span',
-          { className: 'pm-topo-chip-main' },
-          createEl('span', {
-            className: 'pm-topo-chip-label',
-            text: `Face #${String(face.faceIndex)}`,
-          }),
-          metaText.length > 0
-            ? createEl('span', { className: 'pm-topo-chip-meta', text: metaText })
-            : null,
-        ),
-        removeBtn,
-      );
-      container.append(chip);
-    }
+  #buildPickBar(
+    mode: 'edge' | 'face',
+    label: string,
+    initialCountText: string,
+    clearBtn: HTMLButtonElement,
+    listTestId: string,
+  ): {
+    readonly countEl: HTMLSpanElement;
+    readonly clearBtn: HTMLButtonElement;
+    readonly pickBar: HTMLDivElement;
+    readonly listEl: HTMLDivElement;
+  } {
+    const countEl = createBadge(initialCountText, 'pm-pick-count');
+    const pickBar = createPmPickPill(mode, label, countEl, clearBtn);
+    const listEl = createFieldGroup('pm-topo-list', listTestId);
+    return { countEl, clearBtn, pickBar, listEl };
   }
 
   #buildFilletFields(draft: FilletDraft): void {
-    const nameRow = this.#buildInputRow(
-      'Name',
-      draft.name,
-      'pm-input-name',
-      (v) => {
-        if (this.#currentDraft?.kind === 'fillet') {
-          this.#emitDraft({ ...this.#currentDraft, name: v });
-        }
-      },
-      undefined,
-      true,
-    );
-
     const targetRow = this.#buildSelectRow('Target Solid', 'pm-fillet-target-select', (val) => {
-      if (this.#currentDraft?.kind !== 'fillet') return;
-      if (val === this.#currentDraft.targetFeatureId) return;
-      this.#emitDraft({ ...this.#currentDraft, targetFeatureId: val, edges: [] });
-    });
-
-    const edgeCountEl = createEl('span', { className: 'pm-pick-count', text: '0 selected' });
-    const clearEdgesBtn = createEl('button', {
-      className: 'pm-clear-btn',
-      text: 'Clear',
-      testId: 'pm-fillet-clear-edges-btn',
-      attrs: { type: 'button' },
-    });
-    clearEdgesBtn.addEventListener('click', () => {
-      if (this.#currentDraft?.kind === 'fillet' && this.#currentDraft.edges.length > 0) {
-        this.#emitDraft({ ...this.#currentDraft, edges: [] });
+      if (this.#currentDraft?.kind === 'fillet' && val !== this.#currentDraft.targetFeatureId) {
+        this.#emitDraft({ ...this.#currentDraft, targetFeatureId: val, edges: [] });
       }
     });
-
-    const pickBar = createEl(
-      'div',
-      { className: 'pm-pick-pill', dataset: { mode: 'edge' } },
-      createEl('span', { className: 'pm-pick-dot' }),
-      createEl('span', { className: 'pm-pick-text', text: '3D Edge Pick' }),
-      edgeCountEl,
-      clearEdgesBtn,
+    const pick = this.#buildPickBar(
+      'edge',
+      '3D Edge Pick',
+      '0 selected',
+      createActionButton('Clear', 'pm-fillet-clear-edges-btn', () => {
+        if (this.#currentDraft?.kind === 'fillet' && this.#currentDraft.edges.length > 0) {
+          this.#emitDraft({ ...this.#currentDraft, edges: [] });
+        }
+      }, 'pm-clear-btn'),
+      'pm-fillet-edge-list',
     );
 
-    const edgeList = createEl('div', {
-      className: 'pm-topo-list',
-      testId: 'pm-fillet-edge-list',
-    });
-
-    const radiusModeRow = this.#buildSelectRow('Radius Mode', 'pm-fillet-radius-mode', (val) => {
-      if (this.#currentDraft?.kind !== 'fillet') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        radiusMode: val as 'constant' | 'variable',
-      });
-    });
-
+    const radiusModeRow = this.#buildSelectRow('Radius Mode', 'pm-fillet-radius-mode', this.#patchCb('fillet', 'radiusMode'));
     const unitLabel = displayUnitLabel(this.#currentDisplayUnit);
-    const radiusRow = this.#buildInputRow(
-      'Radius',
-      draft.radius,
-      'pm-fillet-radius',
-      (v) => {
-        if (this.#currentDraft?.kind === 'fillet') {
-          this.#emitDraft({ ...this.#currentDraft, radius: v });
-        }
-      },
-      unitLabel,
-    );
-    const radiusStartRow = this.#buildInputRow(
-      'Start Radius',
-      draft.radiusStart,
-      'pm-fillet-radius-start',
-      (v) => {
-        if (this.#currentDraft?.kind === 'fillet') {
-          this.#emitDraft({ ...this.#currentDraft, radiusStart: v });
-        }
-      },
-      unitLabel,
-    );
-    const radiusEndRow = this.#buildInputRow(
-      'End Radius',
-      draft.radiusEnd,
-      'pm-fillet-radius-end',
-      (v) => {
-        if (this.#currentDraft?.kind === 'fillet') {
-          this.#emitDraft({ ...this.#currentDraft, radiusEnd: v });
-        }
-      },
-      unitLabel,
-    );
+    const radiusRow = this.#buildInputRow('Radius', draft.radius, 'pm-fillet-radius', this.#patchCb('fillet', 'radius'), unitLabel);
+    const radiusStartRow = this.#buildInputRow('Start Radius', draft.radiusStart, 'pm-fillet-radius-start', this.#patchCb('fillet', 'radiusStart'), unitLabel);
+    const radiusEndRow = this.#buildInputRow('End Radius', draft.radiusEnd, 'pm-fillet-radius-end', this.#patchCb('fillet', 'radiusEnd'), unitLabel);
 
-    const identityGroup = createPmGroup('FEATURE',
-      nameRow.row,
+    this.#fieldsContainer.append(
+      this.#makeNameGroup('fillet', draft.name),
+      createPmGroup('TARGET & EDGES', targetRow.row, pick.pickBar, pick.listEl),
+      createPmGroup('FILLET RADIUS', radiusModeRow.row, radiusRow.row, radiusStartRow.row, radiusEndRow.row),
     );
-
-    const selectionGroup = createPmGroup('TARGET & EDGES',
-      targetRow.row,
-      pickBar,
-      edgeList,
-    );
-
-    const paramsGroup = createPmGroup('FILLET RADIUS',
-      radiusModeRow.row,
-      radiusRow.row,
-      radiusStartRow.row,
-      radiusEndRow.row,
-    );
-
-    this.#fieldsContainer.append(identityGroup, selectionGroup, paramsGroup);
     this.#filletControls = {
       targetSelect: targetRow.select,
-      edgeCountEl,
-      clearEdgesBtn,
-      edgeList,
+      edgeCountEl: pick.countEl,
+      clearEdgesBtn: pick.clearBtn,
+      edgeList: pick.listEl,
       radiusModeSelect: radiusModeRow.select,
       radiusField: radiusRow.row,
       radiusInput: radiusRow.input,
@@ -1296,25 +796,20 @@ export class PropertyManagerPanel {
     const c = this.#filletControls;
     if (c === null) return;
 
-    const solids = this.#listTargetSolidCandidates([draft.targetFeatureId]);
-    const solidOpts = buildNamedEntityOptions(solids, 'No solid bodies available');
-    this.#populateSelectOptions(c.targetSelect, solidOpts, draft.targetFeatureId);
-
+    this.#populateSelectOptions(
+      c.targetSelect,
+      buildNamedEntityOptions(this.#listTargetSolidCandidates([draft.targetFeatureId]), 'No solid bodies available'),
+      draft.targetFeatureId,
+    );
     c.edgeCountEl.textContent = `${String(draft.edges.length)} selected`;
     c.clearEdgesBtn.hidden = draft.edges.length === 0;
     this.#renderEdgeChips(c.edgeList, draft.edges, (edgeIndex) => {
-      if (this.#currentDraft?.kind !== 'fillet') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        edges: this.#currentDraft.edges.filter((e) => e.edgeIndex !== edgeIndex),
-      });
+      if (this.#currentDraft?.kind === 'fillet') {
+        this.#emitDraft({ ...this.#currentDraft, edges: this.#currentDraft.edges.filter((e) => e.edgeIndex !== edgeIndex) });
+      }
     });
 
-    this.#populateSelectOptions(
-      c.radiusModeSelect,
-      getUiSelectOptions('pm-opts-8'),
-      draft.radiusMode,
-    );
+    this.#populateSelectOptions(c.radiusModeSelect, getUiSelectOptions('pm-opts-8'), draft.radiusMode);
 
     const unit = displayUnitLabel(this.#currentDisplayUnit);
     const isVariable = draft.radiusMode === 'variable';
@@ -1324,73 +819,28 @@ export class PropertyManagerPanel {
     c.radiusUnit.textContent = unit;
     c.radiusStartUnit.textContent = unit;
     c.radiusEndUnit.textContent = unit;
-
-    if (document.activeElement !== c.radiusInput && c.radiusInput.value !== draft.radius) {
-      c.radiusInput.value = draft.radius;
-    }
-    if (
-      document.activeElement !== c.radiusStartInput &&
-      c.radiusStartInput.value !== draft.radiusStart
-    ) {
-      c.radiusStartInput.value = draft.radiusStart;
-    }
-    if (document.activeElement !== c.radiusEndInput && c.radiusEndInput.value !== draft.radiusEnd) {
-      c.radiusEndInput.value = draft.radiusEnd;
-    }
+    syncInputValue(c.radiusInput, draft.radius);
+    syncInputValue(c.radiusStartInput, draft.radiusStart);
+    syncInputValue(c.radiusEndInput, draft.radiusEnd);
   }
 
   #buildChamferFields(draft: ChamferDraft): void {
-    const nameRow = this.#buildInputRow(
-      'Name',
-      draft.name,
-      'pm-input-name',
-      (v) => {
-        if (this.#currentDraft?.kind === 'chamfer') {
-          this.#emitDraft({ ...this.#currentDraft, name: v });
-        }
-      },
-      undefined,
-      true,
-    );
-
     const targetRow = this.#buildSelectRow('Target Solid', 'pm-chamfer-target-select', (val) => {
-      if (this.#currentDraft?.kind !== 'chamfer') return;
-      if (val === this.#currentDraft.targetFeatureId) return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        targetFeatureId: val,
-        edges: [],
-        referenceFace: null,
-        pickingRefFace: false,
-      });
-    });
-
-    const edgeCountEl = createEl('span', { className: 'pm-pick-count', text: '0 selected' });
-    const clearEdgesBtn = createEl('button', {
-      className: 'pm-clear-btn',
-      text: 'Clear',
-      testId: 'pm-chamfer-clear-edges-btn',
-      attrs: { type: 'button' },
-    });
-    clearEdgesBtn.addEventListener('click', () => {
-      if (this.#currentDraft?.kind === 'chamfer' && this.#currentDraft.edges.length > 0) {
-        this.#emitDraft({ ...this.#currentDraft, edges: [] });
+      if (this.#currentDraft?.kind === 'chamfer' && val !== this.#currentDraft.targetFeatureId) {
+        this.#emitDraft({ ...this.#currentDraft, targetFeatureId: val, edges: [], referenceFace: null, pickingRefFace: false });
       }
     });
-
-    const pickBar = createEl(
-      'div',
-      { className: 'pm-pick-pill', dataset: { mode: 'edge' } },
-      createEl('span', { className: 'pm-pick-dot' }),
-      createEl('span', { className: 'pm-pick-text', text: '3D Edge Pick' }),
-      edgeCountEl,
-      clearEdgesBtn,
+    const pick = this.#buildPickBar(
+      'edge',
+      '3D Edge Pick',
+      '0 selected',
+      createActionButton('Clear', 'pm-chamfer-clear-edges-btn', () => {
+        if (this.#currentDraft?.kind === 'chamfer' && this.#currentDraft.edges.length > 0) {
+          this.#emitDraft({ ...this.#currentDraft, edges: [] });
+        }
+      }, 'pm-clear-btn'),
+      'pm-chamfer-edge-list',
     );
-
-    const edgeList = createEl('div', {
-      className: 'pm-topo-list',
-      testId: 'pm-chamfer-edge-list',
-    });
 
     const modeRow = this.#buildSelectRow('Mode', 'pm-chamfer-mode', (val) => {
       if (this.#currentDraft?.kind !== 'chamfer') return;
@@ -1403,95 +853,37 @@ export class PropertyManagerPanel {
     });
 
     const unitLabel = displayUnitLabel(this.#currentDisplayUnit);
-    const distanceRow = this.#buildInputRow(
-      'Distance',
-      draft.distance,
-      'pm-chamfer-distance',
-      (v) => {
+    const distanceRow = this.#buildInputRow('Distance', draft.distance, 'pm-chamfer-distance', this.#patchCb('chamfer', 'distance'), unitLabel);
+    const distance2Row = this.#buildInputRow('Distance 2', draft.distance2, 'pm-chamfer-distance2', this.#patchCb('chamfer', 'distance2'), unitLabel);
+    const angleRow = this.#buildInputRow('Angle', draft.angleDeg, 'pm-chamfer-angle', this.#patchCb('chamfer', 'angleDeg'), 'deg');
+
+    const pickRefFaceBtn = createActionButton(
+      'Pick Ref Face',
+      'pm-chamfer-pick-ref-face-btn',
+      () => {
         if (this.#currentDraft?.kind === 'chamfer') {
-          this.#emitDraft({ ...this.#currentDraft, distance: v });
+          this.#emitDraft({ ...this.#currentDraft, pickingRefFace: !this.#currentDraft.pickingRefFace });
         }
       },
-      unitLabel,
+      'pm-ref-face-btn',
     );
-    const distance2Row = this.#buildInputRow(
-      'Distance 2',
-      draft.distance2,
-      'pm-chamfer-distance2',
-      (v) => {
-        if (this.#currentDraft?.kind === 'chamfer') {
-          this.#emitDraft({ ...this.#currentDraft, distance2: v });
-        }
-      },
-      unitLabel,
-    );
-    const angleRow = this.#buildInputRow(
-      'Angle',
-      draft.angleDeg,
-      'pm-chamfer-angle',
-      (v) => {
-        if (this.#currentDraft?.kind === 'chamfer') {
-          this.#emitDraft({ ...this.#currentDraft, angleDeg: v });
-        }
-      },
-      'deg',
-    );
-
-    const pickRefFaceBtn = createEl('button', {
-      className: 'pm-ref-face-btn',
-      text: 'Pick Ref Face',
-      testId: 'pm-chamfer-pick-ref-face-btn',
-      attrs: { type: 'button' },
-    });
-    pickRefFaceBtn.addEventListener('click', () => {
-      if (this.#currentDraft?.kind !== 'chamfer') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        pickingRefFace: !this.#currentDraft.pickingRefFace,
-      });
-    });
-
-    const refFaceChip = createEl('div', {
-      className: 'pm-ref-face-chip',
-      testId: 'pm-chamfer-ref-face',
-    });
-
-    const refFaceSection = createEl(
-      'div',
-      { className: 'pm-ref-face-section' },
-      createEl(
-        'div',
-        { className: 'pm-ref-face-row' },
-        createEl('span', { className: 'pm-field-label', text: 'Ref Face' }),
-        pickRefFaceBtn,
-      ),
+    const refFaceChip = createFieldGroup('pm-ref-face-chip', 'pm-chamfer-ref-face');
+    const refFaceSection = createDivRow(
+      'pm-ref-face-section',
+      createDivRow('pm-ref-face-row', createBadge('Ref Face', 'pm-field-label'), pickRefFaceBtn),
       refFaceChip,
     );
 
-    const identityGroup = createPmGroup('FEATURE',
-      nameRow.row,
+    this.#fieldsContainer.append(
+      this.#makeNameGroup('chamfer', draft.name),
+      createPmGroup('TARGET & EDGES', targetRow.row, pick.pickBar, pick.listEl),
+      createPmGroup('CHAMFER SETBACK', modeRow.row, distanceRow.row, distance2Row.row, angleRow.row, refFaceSection),
     );
-
-    const selectionGroup = createPmGroup('TARGET & EDGES',
-      targetRow.row,
-      pickBar,
-      edgeList,
-    );
-
-    const paramsGroup = createPmGroup('CHAMFER SETBACK',
-      modeRow.row,
-      distanceRow.row,
-      distance2Row.row,
-      angleRow.row,
-      refFaceSection,
-    );
-
-    this.#fieldsContainer.append(identityGroup, selectionGroup, paramsGroup);
     this.#chamferControls = {
       targetSelect: targetRow.select,
-      edgeCountEl,
-      clearEdgesBtn,
-      edgeList,
+      edgeCountEl: pick.countEl,
+      clearEdgesBtn: pick.clearBtn,
+      edgeList: pick.listEl,
       modeSelect: modeRow.select,
       distanceLabelEl: distanceRow.labelEl,
       distanceInput: distanceRow.input,
@@ -1511,25 +903,20 @@ export class PropertyManagerPanel {
     const c = this.#chamferControls;
     if (c === null) return;
 
-    const solids = this.#listTargetSolidCandidates([draft.targetFeatureId]);
-    const solidOpts = buildNamedEntityOptions(solids, 'No solid bodies available');
-    this.#populateSelectOptions(c.targetSelect, solidOpts, draft.targetFeatureId);
-
+    this.#populateSelectOptions(
+      c.targetSelect,
+      buildNamedEntityOptions(this.#listTargetSolidCandidates([draft.targetFeatureId]), 'No solid bodies available'),
+      draft.targetFeatureId,
+    );
     c.edgeCountEl.textContent = `${String(draft.edges.length)} selected`;
     c.clearEdgesBtn.hidden = draft.edges.length === 0;
     this.#renderEdgeChips(c.edgeList, draft.edges, (edgeIndex) => {
-      if (this.#currentDraft?.kind !== 'chamfer') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        edges: this.#currentDraft.edges.filter((e) => e.edgeIndex !== edgeIndex),
-      });
+      if (this.#currentDraft?.kind === 'chamfer') {
+        this.#emitDraft({ ...this.#currentDraft, edges: this.#currentDraft.edges.filter((e) => e.edgeIndex !== edgeIndex) });
+      }
     });
 
-    this.#populateSelectOptions(
-      c.modeSelect,
-      getUiSelectOptions('pm-opts-9'),
-      draft.mode,
-    );
+    this.#populateSelectOptions(c.modeSelect, getUiSelectOptions('pm-opts-9'), draft.mode);
 
     const unit = displayUnitLabel(this.#currentDisplayUnit);
     c.distanceLabelEl.textContent = draft.mode === 'twoDistance' ? 'Distance 1' : 'Distance';
@@ -1537,157 +924,73 @@ export class PropertyManagerPanel {
     c.distance2Field.hidden = draft.mode !== 'twoDistance';
     c.distance2Unit.textContent = unit;
     c.angleField.hidden = draft.mode !== 'distanceAngle';
+    syncInputValue(c.distanceInput, draft.distance);
+    syncInputValue(c.distance2Input, draft.distance2);
+    syncInputValue(c.angleInput, draft.angleDeg);
 
-    if (document.activeElement !== c.distanceInput && c.distanceInput.value !== draft.distance) {
-      c.distanceInput.value = draft.distance;
-    }
-    if (document.activeElement !== c.distance2Input && c.distance2Input.value !== draft.distance2) {
-      c.distance2Input.value = draft.distance2;
-    }
-    if (document.activeElement !== c.angleInput && c.angleInput.value !== draft.angleDeg) {
-      c.angleInput.value = draft.angleDeg;
-    }
-
-    const asymmetric = draft.mode !== 'symmetric';
-    c.refFaceSection.hidden = !asymmetric;
+    c.refFaceSection.hidden = draft.mode === 'symmetric';
     c.pickRefFaceBtn.dataset['active'] = String(draft.pickingRefFace);
     c.pickRefFaceBtn.classList.toggle('active', draft.pickingRefFace);
     c.pickRefFaceBtn.textContent = draft.pickingRefFace ? 'Picking Face…' : 'Pick Ref Face';
 
     c.refFaceChip.replaceChildren();
     if (draft.referenceFace !== null) {
-      const clearFaceBtn = createEl(
-        'button',
-        {
-          className: 'pm-topo-chip-remove',
-          title: 'Clear reference face (use Auto)',
-          testId: 'pm-chamfer-ref-face-clear',
-          attrs: { type: 'button', 'aria-label': 'Clear reference face' },
-        },
-        createIcon('close', 12),
-      );
-      clearFaceBtn.addEventListener('click', () => {
-        if (this.#currentDraft?.kind !== 'chamfer') return;
-        this.#emitDraft({
-          ...this.#currentDraft,
-          referenceFace: null,
-          pickingRefFace: false,
-        });
-      });
       c.refFaceChip.dataset['assigned'] = 'true';
+      const makeActionBtn = (title: string, testId: string, ariaLabel: string, onClick: () => void) =>
+        createPmCloseIconBtn(title, ariaLabel, onClick, testId);
       c.refFaceChip.append(
-        createEl('span', {
-          className: 'pm-topo-chip-label',
-          text: `Face #${String(draft.referenceFace.faceIndex)}`,
-        }),
-        clearFaceBtn,
+        createBadge(`Face #${String(draft.referenceFace.faceIndex)}`, 'pm-topo-chip-label'),
+        makeActionBtn(
+          'Clear reference face (use Auto)',
+          'pm-chamfer-ref-face-clear',
+          'Clear reference face',
+          () => this.#patchDraft('chamfer', { referenceFace: null, pickingRefFace: false }),
+        ),
       );
     } else {
       c.refFaceChip.dataset['assigned'] = 'false';
-      c.refFaceChip.append(
-        createEl('span', {
-          className: 'pm-ref-face-auto',
-          text: 'Auto (first adjacent face)',
-        }),
-      );
+      c.refFaceChip.append(createBadge('Auto (first adjacent face)', 'pm-ref-face-auto'));
     }
   }
 
   #buildShellFields(draft: ShellDraft): void {
-    const nameRow = this.#buildInputRow(
-      'Name',
-      draft.name,
-      'pm-input-name',
-      (v) => {
-        if (this.#currentDraft?.kind === 'shell') {
-          this.#emitDraft({ ...this.#currentDraft, name: v });
-        }
-      },
-      undefined,
-      true,
-    );
-
     const targetRow = this.#buildSelectRow('Target Solid', 'pm-shell-target-select', (val) => {
-      if (this.#currentDraft?.kind !== 'shell') return;
-      if (val === this.#currentDraft.targetFeatureId) return;
-      this.#emitDraft({ ...this.#currentDraft, targetFeatureId: val, facesToRemove: [] });
-    });
-
-    const faceCountEl = createEl('span', { className: 'pm-pick-count', text: '0 faces' });
-    const clearFacesBtn = createEl('button', {
-      className: 'pm-clear-btn',
-      text: 'Clear',
-      testId: 'pm-shell-clear-faces-btn',
-      attrs: { type: 'button' },
-    });
-    clearFacesBtn.addEventListener('click', () => {
-      if (this.#currentDraft?.kind === 'shell' && this.#currentDraft.facesToRemove.length > 0) {
-        this.#emitDraft({ ...this.#currentDraft, facesToRemove: [] });
+      if (this.#currentDraft?.kind === 'shell' && val !== this.#currentDraft.targetFeatureId) {
+        this.#emitDraft({ ...this.#currentDraft, targetFeatureId: val, facesToRemove: [] });
       }
     });
-
-    const pickBar = createEl(
-      'div',
-      { className: 'pm-pick-pill', dataset: { mode: 'face' } },
-      createEl('span', { className: 'pm-pick-dot' }),
-      createEl('span', { className: 'pm-pick-text', text: '3D Face Pick' }),
-      faceCountEl,
-      clearFacesBtn,
-    );
-
-    const faceList = createEl('div', {
-      className: 'pm-topo-list',
-      testId: 'pm-shell-face-list',
-    });
-
-    const thicknessRow = this.#buildInputRow(
-      'Thickness',
-      draft.thickness,
-      'pm-shell-thickness',
-      (v) => {
-        if (this.#currentDraft?.kind === 'shell') {
-          this.#emitDraft({ ...this.#currentDraft, thickness: v });
+    const pick = this.#buildPickBar(
+      'face',
+      '3D Face Pick',
+      '0 faces',
+      createActionButton('Clear', 'pm-shell-clear-faces-btn', () => {
+        if (this.#currentDraft?.kind === 'shell' && this.#currentDraft.facesToRemove.length > 0) {
+          this.#emitDraft({ ...this.#currentDraft, facesToRemove: [] });
         }
-      },
-      displayUnitLabel(this.#currentDisplayUnit),
+      }, 'pm-clear-btn'),
+      'pm-shell-face-list',
     );
 
-    const directionRow = this.#buildSelectRow('Direction', 'pm-shell-direction', (val) => {
-      if (this.#currentDraft?.kind !== 'shell') return;
-      this.#emitDraft({ ...this.#currentDraft, direction: val as ShellDirection });
-    });
+    const thicknessRow = this.#buildInputRow('Thickness', draft.thickness, 'pm-shell-thickness', this.#patchCb('shell', 'thickness'), displayUnitLabel(this.#currentDisplayUnit));
+    const directionRow = this.#buildSelectRow('Direction', 'pm-shell-direction', this.#patchCb('shell', 'direction'));
+    const joinTypeRow = this.#buildSelectRow('Corner Join', 'pm-shell-join-type', this.#patchCb('shell', 'joinType'));
 
-    const joinTypeRow = this.#buildSelectRow('Corner Join', 'pm-shell-join-type', (val) => {
-      if (this.#currentDraft?.kind !== 'shell') return;
-      this.#emitDraft({ ...this.#currentDraft, joinType: val as ShellJoinType });
-    });
-
-    const identityGroup = createPmGroup('FEATURE',
-      nameRow.row,
+    this.#fieldsContainer.append(
+      this.#makeNameGroup('shell', draft.name),
+      createPmGroup(
+        'TARGET & FACES TO REMOVE',
+        targetRow.row,
+        pick.pickBar,
+        pick.listEl,
+        createHintText('Leave 0 faces selected for a closed hollow solid', 'pm-subhint'),
+      ),
+      createPmGroup('WALL PARAMETERS', thicknessRow.row, directionRow.row, joinTypeRow.row),
     );
-
-    const selectionGroup = createPmGroup('TARGET & FACES TO REMOVE',
-      targetRow.row,
-      pickBar,
-      faceList,
-      createEl('div', {
-        className: 'pm-subhint',
-        text: 'Leave 0 faces selected for a closed hollow solid',
-      }),
-    );
-
-    const paramsGroup = createPmGroup('WALL PARAMETERS',
-      thicknessRow.row,
-      directionRow.row,
-      joinTypeRow.row,
-    );
-
-    this.#fieldsContainer.append(identityGroup, selectionGroup, paramsGroup);
     this.#shellControls = {
       targetSelect: targetRow.select,
-      faceCountEl,
-      clearFacesBtn,
-      faceList,
+      faceCountEl: pick.countEl,
+      clearFacesBtn: pick.clearBtn,
+      faceList: pick.listEl,
       thicknessInput: thicknessRow.input,
       thicknessUnit: thicknessRow.unitEl!,
       directionSelect: directionRow.select,
@@ -1699,110 +1002,52 @@ export class PropertyManagerPanel {
     const c = this.#shellControls;
     if (c === null) return;
 
-    const solids = this.#listTargetSolidCandidates([draft.targetFeatureId]);
-    const solidOpts = buildNamedEntityOptions(solids, 'No solid bodies available');
-    this.#populateSelectOptions(c.targetSelect, solidOpts, draft.targetFeatureId);
-
+    this.#populateSelectOptions(
+      c.targetSelect,
+      buildNamedEntityOptions(this.#listTargetSolidCandidates([draft.targetFeatureId]), 'No solid bodies available'),
+      draft.targetFeatureId,
+    );
     const count = draft.facesToRemove.length;
     c.faceCountEl.textContent = `${String(count)} ${count === 1 ? 'face' : 'faces'}`;
     c.clearFacesBtn.hidden = count === 0;
     this.#renderFaceChips(c.faceList, draft.facesToRemove, (faceIndex) => {
-      if (this.#currentDraft?.kind !== 'shell') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        facesToRemove: this.#currentDraft.facesToRemove.filter((f) => f.faceIndex !== faceIndex),
-      });
+      if (this.#currentDraft?.kind === 'shell') {
+        this.#emitDraft({ ...this.#currentDraft, facesToRemove: this.#currentDraft.facesToRemove.filter((f) => f.faceIndex !== faceIndex) });
+      }
     });
 
     c.thicknessUnit.textContent = displayUnitLabel(this.#currentDisplayUnit);
-    if (document.activeElement !== c.thicknessInput && c.thicknessInput.value !== draft.thickness) {
-      c.thicknessInput.value = draft.thickness;
-    }
-
-    this.#populateSelectOptions(
-      c.directionSelect,
-      getUiSelectOptions('pm-opts-10'),
-      draft.direction,
-    );
-
-    this.#populateSelectOptions(
-      c.joinTypeSelect,
-      getUiSelectOptions('pm-opts-11'),
-      draft.joinType,
-    );
+    syncInputValue(c.thicknessInput, draft.thickness);
+    this.#populateSelectOptions(c.directionSelect, getUiSelectOptions('pm-opts-10'), draft.direction);
+    this.#populateSelectOptions(c.joinTypeSelect, getUiSelectOptions('pm-opts-11'), draft.joinType);
   }
 
   #buildBooleanFields(draft: BooleanDraft): void {
-    const nameRow = this.#buildInputRow(
-      'Name',
-      draft.name,
-      'pm-input-name',
-      (v) => {
-        if (this.#currentDraft?.kind === 'boolean') {
-          this.#emitDraft({ ...this.#currentDraft, name: v });
-        }
-      },
-      undefined,
-      true,
-    );
-
-    const operationRow = this.#buildSelectRow('Operation', 'pm-boolean-operation', (val) => {
-      if (this.#currentDraft?.kind !== 'boolean') return;
-      this.#emitDraft({ ...this.#currentDraft, operation: val as StandaloneBooleanOp });
-    });
-
+    const operationRow = this.#buildSelectRow('Operation', 'pm-boolean-operation', this.#patchCb('boolean', 'operation'));
     const baseRow = this.#buildSelectRow('Base Body', 'pm-boolean-base-select', (val) => {
-      if (this.#currentDraft?.kind !== 'boolean') return;
-      this.#emitDraft({
-        ...this.#currentDraft,
-        targetFeatureId: val,
-        toolFeatureIds: this.#currentDraft.toolFeatureIds.filter((id) => id !== val),
-      });
+      if (this.#currentDraft?.kind === 'boolean') {
+        this.#emitDraft({
+          ...this.#currentDraft,
+          targetFeatureId: val,
+          toolFeatureIds: this.#currentDraft.toolFeatureIds.filter((id) => id !== val),
+        });
+      }
     });
-
-    const toolList = createEl('div', {
-      className: 'pm-topo-list',
-      testId: 'pm-boolean-tool-list',
-    });
-
-    const keepToolsCheckbox = createEl('input', {
-      className: 'pm-checkbox',
-      testId: 'pm-boolean-keep-tools',
-      attrs: { type: 'checkbox' },
-    });
-    keepToolsCheckbox.checked = draft.keepTools;
-    keepToolsCheckbox.addEventListener('change', () => {
-      if (this.#currentDraft?.kind !== 'boolean') return;
-      this.#emitDraft({ ...this.#currentDraft, keepTools: keepToolsCheckbox.checked });
-    });
-
-    const keepToolsRow = createEl(
-      'label',
-      { className: 'pm-checkbox-field' },
-      keepToolsCheckbox,
-      createEl('span', { className: 'pm-checkbox-label', text: 'Keep tool bodies' }),
+    const toolList = createFieldGroup('pm-topo-list', 'pm-boolean-tool-list');
+    const keepTools = createPmCheckboxRow('Keep tool bodies', draft.keepTools, 'pm-boolean-keep-tools', (checked) =>
+      this.#patchDraft('boolean', { keepTools: checked }),
     );
 
-    const identityGroup = createPmGroup('FEATURE',
-      nameRow.row,
+    this.#fieldsContainer.append(
+      this.#makeNameGroup('boolean', draft.name),
+      createPmGroup('OPERATION & BASE', operationRow.row, baseRow.row, keepTools.row),
+      createPmGroup('TOOL BODIES', toolList),
     );
-
-    const booleanGroup = createPmGroup('OPERATION & BASE',
-      operationRow.row,
-      baseRow.row,
-      keepToolsRow,
-    );
-
-    const toolsGroup = createPmGroup('TOOL BODIES',
-      toolList,
-    );
-
-    this.#fieldsContainer.append(identityGroup, booleanGroup, toolsGroup);
     this.#booleanControls = {
       operationSelect: operationRow.select,
       baseSelect: baseRow.select,
       toolList,
-      keepToolsCheckbox,
+      keepToolsCheckbox: keepTools.input,
     };
   }
 
@@ -1810,33 +1055,15 @@ export class PropertyManagerPanel {
     const c = this.#booleanControls;
     if (c === null) return;
 
-    this.#populateSelectOptions(
-      c.operationSelect,
-      getUiSelectOptions('pm-opts-12'),
-      draft.operation,
-    );
-
-    const solids = this.#listTargetSolidCandidates([
-      draft.targetFeatureId,
-      ...draft.toolFeatureIds,
-    ]);
-    const baseOpts =
-      solids.length > 0
-        ? solids.map((s) => ({ value: s.id, label: s.name }))
-        : [{ value: '', label: 'No solid bodies available' }];
-    this.#populateSelectOptions(c.baseSelect, baseOpts, draft.targetFeatureId);
-
+    this.#populateSelectOptions(c.operationSelect, getUiSelectOptions('pm-opts-12'), draft.operation);
+    const solids = this.#listTargetSolidCandidates([draft.targetFeatureId, ...draft.toolFeatureIds]);
+    this.#populateSelectOptions(c.baseSelect, buildNamedEntityOptions(solids, 'No solid bodies available'), draft.targetFeatureId);
     c.keepToolsCheckbox.checked = draft.keepTools;
 
     const toolCandidates = solids.filter((s) => s.id !== draft.targetFeatureId);
     c.toolList.replaceChildren();
     if (toolCandidates.length === 0) {
-      c.toolList.append(
-        createEl('div', {
-          className: 'pm-topo-empty',
-          text: 'Create another solid body to select as a boolean tool.',
-        }),
-      );
+      c.toolList.append(createHintText('Create another solid body to select as a boolean tool.', 'pm-topo-empty'));
       return;
     }
 
@@ -1848,33 +1075,27 @@ export class PropertyManagerPanel {
           className: 'pm-bool-tool-chip',
           testId: `pm-boolean-tool-${solid.id}`,
           dataset: { selected: String(checked), featureId: solid.id },
-          attrs: {
-            type: 'button',
-            role: 'checkbox',
-            'aria-checked': String(checked),
-          },
+          attrs: { type: 'button', role: 'checkbox', 'aria-checked': String(checked) },
         },
-        createEl('span', {
-          className: 'pm-bool-tool-box',
-          text: checked ? '✓' : '',
-        }),
-        createEl('span', { className: 'pm-topo-chip-label', text: solid.name }),
-        createEl('span', { className: 'pm-topo-chip-meta', text: solid.kind }),
+        createBadge(checked ? '✓' : '', 'pm-bool-tool-box'),
+        createBadge(solid.name, 'pm-topo-chip-label'),
+        createBadge(solid.kind, 'pm-topo-chip-meta'),
       );
       toggle.addEventListener('click', () => {
         if (this.#currentDraft?.kind !== 'boolean') return;
         const already = this.#currentDraft.toolFeatureIds.includes(solid.id);
-        const nextTools = already
-          ? this.#currentDraft.toolFeatureIds.filter((id) => id !== solid.id)
-          : [...this.#currentDraft.toolFeatureIds, solid.id];
-        this.#emitDraft({ ...this.#currentDraft, toolFeatureIds: nextTools });
+        this.#emitDraft({
+          ...this.#currentDraft,
+          toolFeatureIds: already
+            ? this.#currentDraft.toolFeatureIds.filter((id) => id !== solid.id)
+            : [...this.#currentDraft.toolFeatureIds, solid.id],
+        });
       });
       c.toolList.append(toggle);
     }
   }
 
-  #buildFields(draft: FeatureDraft): void {
-    this.#fieldsContainer.replaceChildren();
+  #resetControls(): void {
     this.#extrudeControls = null;
     this.#revolveControls = null;
     this.#filletControls = null;
@@ -1883,26 +1104,19 @@ export class PropertyManagerPanel {
     this.#booleanControls = null;
     this.#constructController.reset();
     this.#m34cController.reset();
+  }
+
+  #buildFields(draft: FeatureDraft): void {
+    this.#fieldsContainer.replaceChildren();
+    this.#resetControls();
 
     switch (draft.kind) {
-      case 'extrude':
-        this.#buildExtrudeFields(draft);
-        return;
-      case 'revolve':
-        this.#buildRevolveFields(draft);
-        return;
-      case 'fillet':
-        this.#buildFilletFields(draft);
-        return;
-      case 'chamfer':
-        this.#buildChamferFields(draft);
-        return;
-      case 'shell':
-        this.#buildShellFields(draft);
-        return;
-      case 'boolean':
-        this.#buildBooleanFields(draft);
-        return;
+      case 'extrude': this.#buildExtrudeFields(draft); return;
+      case 'revolve': this.#buildRevolveFields(draft); return;
+      case 'fillet': this.#buildFilletFields(draft); return;
+      case 'chamfer': this.#buildChamferFields(draft); return;
+      case 'shell': this.#buildShellFields(draft); return;
+      case 'boolean': this.#buildBooleanFields(draft); return;
       case 'datumPlane':
       case 'datumAxis':
       case 'mirror':
@@ -1944,24 +1158,14 @@ export class PropertyManagerPanel {
       this.#activeSessionKey = null;
       this.#currentDraft = null;
       this.#currentEditingFeatureId = null;
-      this.#extrudeControls = null;
-      this.#revolveControls = null;
-      this.#filletControls = null;
-      this.#chamferControls = null;
-      this.#shellControls = null;
-      this.#booleanControls = null;
-      this.#constructController.reset();
-      this.#m34cController.reset();
+      this.#resetControls();
       return;
     }
 
     this.#currentEditingFeatureId = panel.featureId;
     this.element.dataset['mode'] = panel.mode;
     this.element.dataset['kind'] = panel.draft.kind;
-    this.#titleEl.textContent =
-      panel.mode === 'create'
-        ? `Create ${kindLabel(panel.draft.kind)}`
-        : `Edit ${kindLabel(panel.draft.kind)}`;
+    this.#titleEl.textContent = `${panel.mode === 'create' ? 'Create' : 'Edit'} ${KIND_LABELS[panel.draft.kind]}`;
 
     this.#okBtn.disabled = busy;
     this.#cancelBtn.disabled = busy;
@@ -1969,7 +1173,7 @@ export class PropertyManagerPanel {
     if (panel.error !== null) {
       this.#errorEl.hidden = false;
       this.#errorEl.textContent = panel.error;
-      if (panel.errorCode !== undefined && panel.errorCode !== null) {
+      if (panel.errorCode != null) {
         this.#errorEl.dataset['errorCode'] = panel.errorCode;
       } else {
         delete this.#errorEl.dataset['errorCode'];
@@ -1990,24 +1194,12 @@ export class PropertyManagerPanel {
     }
 
     switch (panel.draft.kind) {
-      case 'extrude':
-        this.#syncExtrudeControls(panel.draft);
-        break;
-      case 'revolve':
-        this.#syncRevolveControls(panel.draft);
-        break;
-      case 'fillet':
-        this.#syncFilletControls(panel.draft);
-        break;
-      case 'chamfer':
-        this.#syncChamferControls(panel.draft);
-        break;
-      case 'shell':
-        this.#syncShellControls(panel.draft);
-        break;
-      case 'boolean':
-        this.#syncBooleanControls(panel.draft);
-        break;
+      case 'extrude': this.#syncExtrudeControls(panel.draft); break;
+      case 'revolve': this.#syncRevolveControls(panel.draft); break;
+      case 'fillet': this.#syncFilletControls(panel.draft); break;
+      case 'chamfer': this.#syncChamferControls(panel.draft); break;
+      case 'shell': this.#syncShellControls(panel.draft); break;
+      case 'boolean': this.#syncBooleanControls(panel.draft); break;
       case 'datumPlane':
       case 'datumAxis':
       case 'mirror':

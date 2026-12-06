@@ -1,6 +1,7 @@
 import type { EvaluatedFeature, FeatureId } from '@sjcad/kernel';
 import type { OriginPlaneId } from '../viewport/reference-geometry.js';
-import { createEl, createIcon, resolveFeatureIcon } from './dom.js';
+import { createEl, createIcon, resolveFeatureIcon, type IconName } from './dom.js';
+import { createBadge, createDivRow, createFieldGroup } from './panel-helpers.js';
 import { formatFeatureSummary, type WorkbenchState } from './state.js';
 
 export interface FeatureTreeCallbacks {
@@ -24,6 +25,15 @@ const ORIGIN_PLANES: readonly {
   { id: 'right', label: 'Right Plane', axes: 'YZ' },
 ];
 
+function createTreeText(name: string, meta: string): HTMLSpanElement {
+  return createEl(
+    'span',
+    { className: 'tree-item-text' },
+    createBadge(name, 'tree-item-name'),
+    createBadge(meta, 'tree-item-meta'),
+  );
+}
+
 export class FeatureTreePanel {
   readonly element: HTMLElement;
   readonly #callbacks: FeatureTreeCallbacks;
@@ -35,51 +45,29 @@ export class FeatureTreePanel {
   constructor(callbacks: FeatureTreeCallbacks) {
     this.#callbacks = callbacks;
 
-    this.#partLabelEl = createEl('span', { className: 'tree-part-name', text: 'Part1' });
-    this.#bodyCountEl = createEl('span', { className: 'tree-count-pill', text: '0' });
+    this.#partLabelEl = createBadge('Part1', 'tree-part-name');
+    this.#bodyCountEl = createBadge('0', 'tree-count-pill');
 
-    const header = createEl(
-      'div',
-      { className: 'sidebar-header' },
-      createEl(
-        'div',
-        { className: 'sidebar-title-group' },
-        createIcon('part', 15),
-        createEl('span', { className: 'sidebar-title', text: 'FeatureManager' }),
-      ),
+    const header = createDivRow(
+      'sidebar-header',
+      createDivRow('sidebar-title-group', createIcon('part', 15), createBadge('FeatureManager', 'sidebar-title')),
       this.#bodyCountEl,
     );
+    const rootRow = createDivRow('tree-root-row', createIcon('part', 14), this.#partLabelEl);
 
-    const rootRow = createEl(
-      'div',
-      { className: 'tree-root-row' },
-      createIcon('part', 14),
-      this.#partLabelEl,
-    );
+    const makeSection = (title: string, cls: string, list: HTMLUListElement) =>
+      createEl('section', { className: cls }, createEl('h2', { className: 'tree-section-title', text: title }), list);
 
     this.#originListEl = createEl('ul', { className: 'tree-list' });
-    const originSection = createEl(
-      'section',
-      { className: 'tree-section' },
-      createEl('h2', { className: 'tree-section-title', text: 'ORIGIN' }),
-      this.#originListEl,
-    );
-
     this.#featureListEl = createEl('ul', { className: 'tree-list' });
-    const featuresSection = createEl(
-      'section',
-      { className: 'tree-section tree-section-grow' },
-      createEl('h2', { className: 'tree-section-title', text: 'SOLID BODIES / FEATURES' }),
-      this.#featureListEl,
-    );
 
-    this.element = createEl(
-      'div',
-      { className: 'feature-tree', testId: 'feature-tree' },
+    this.element = createFieldGroup(
+      'feature-tree',
+      'feature-tree',
       header,
       rootRow,
-      originSection,
-      featuresSection,
+      makeSection('ORIGIN', 'tree-section', this.#originListEl),
+      makeSection('SOLID BODIES / FEATURES', 'tree-section tree-section-grow', this.#featureListEl),
     );
   }
 
@@ -98,7 +86,16 @@ export class FeatureTreePanel {
       feature.frame !== null;
 
     const row = createEl('li', {
-      className: selected ? 'tree-item tree-item-selected' : 'tree-item',
+      className: [
+        'tree-item',
+        selected && 'tree-item-selected',
+        isPickableDatumPlane && 'tree-datum-pickable',
+        !feature.visible && 'tree-item-hidden',
+        isSuppressedVisual && 'tree-item-suppressed',
+        feature.rolledBack && 'tree-item-rolled-back',
+      ]
+        .filter(Boolean)
+        .join(' '),
       testId: `tree-feature-${feature.id}`,
       dataset: {
         selected: String(selected),
@@ -110,18 +107,6 @@ export class FeatureTreePanel {
         ...(isPickableDatumPlane ? { pickable: 'true' } : {}),
       },
     });
-    if (isPickableDatumPlane) {
-      row.classList.add('tree-datum-pickable');
-    }
-    if (!feature.visible) {
-      row.classList.add('tree-item-hidden');
-    }
-    if (isSuppressedVisual) {
-      row.classList.add('tree-item-suppressed');
-    }
-    if (feature.rolledBack) {
-      row.classList.add('tree-item-rolled-back');
-    }
 
     const mainTitle = isPickableDatumPlane
       ? `Start sketch on ${feature.name}`
@@ -133,22 +118,13 @@ export class FeatureTreePanel {
 
     const mainBtn = createEl(
       'button',
-      {
-        className: 'tree-item-main',
-        title: mainTitle,
-        attrs: { type: 'button' },
-      },
+      { className: 'tree-item-main', title: mainTitle, attrs: { type: 'button' } },
       createIcon(resolveFeatureIcon(feature.kind), 15),
-      createEl(
-        'span',
-        { className: 'tree-item-text' },
-        createEl('span', { className: 'tree-item-name', text: feature.name }),
-        createEl('span', {
-          className: 'tree-item-meta',
-          text: isPickableDatumPlane
-            ? `Click to sketch on ${feature.name}`
-            : formatFeatureSummary(feature, state.displayUnit),
-        }),
+      createTreeText(
+        feature.name,
+        isPickableDatumPlane
+          ? `Click to sketch on ${feature.name}`
+          : formatFeatureSummary(feature, state.displayUnit),
       ),
     );
     mainBtn.addEventListener('click', () => {
@@ -159,98 +135,86 @@ export class FeatureTreePanel {
       this.#callbacks.onSelectFeature(feature.id);
     });
     mainBtn.addEventListener('dblclick', () => {
-      if (!disabled && !isInactive) {
-        this.#callbacks.onEditFeature(feature.id);
-      }
+      if (!disabled && !isInactive) this.#callbacks.onEditFeature(feature.id);
     });
 
-    const toggleBtn = createEl(
-      'button',
-      {
-        className: feature.visible ? 'tree-action-btn' : 'tree-action-btn tree-action-muted',
-        title: feature.visible ? 'Hide body' : 'Show body',
-        testId: `tree-feature-toggle-${feature.id}`,
-        attrs: {
-          type: 'button',
-          'aria-label': feature.visible ? `Hide ${feature.name}` : `Show ${feature.name}`,
-          'aria-pressed': String(feature.visible),
+    const mkB = (
+      className: string,
+      title: string,
+      testId: string,
+      ariaLabel: string,
+      icon: IconName,
+      isDisabled: boolean,
+      onClick: () => void,
+      pressed?: boolean,
+    ): HTMLButtonElement => {
+      const btn = createEl(
+        'button',
+        {
+          className,
+          title,
+          testId,
+          attrs: {
+            type: 'button',
+            'aria-label': ariaLabel,
+            ...(pressed !== undefined ? { 'aria-pressed': String(pressed) } : {}),
+          },
         },
-      },
-      createIcon(feature.visible ? 'eye' : 'eye-off', 14),
-    );
-    toggleBtn.disabled = disabled;
-    toggleBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      this.#callbacks.onToggleFeatureVisibility(feature.id);
-    });
+        createIcon(icon, 14),
+      );
+      btn.disabled = isDisabled;
+      btn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        onClick();
+      });
+      return btn;
+    };
 
-    const suppressBtn = createEl(
-      'button',
-      {
-        className: feature.suppressed
-          ? 'tree-action-btn tree-action-suppressed'
-          : 'tree-action-btn',
-        title: feature.suppressed
-          ? `Unsuppress ${feature.name}`
-          : `Suppress ${feature.name}`,
-        testId: `tree-suppress-${feature.id}`,
-        attrs: {
-          type: 'button',
-          'aria-label': feature.suppressed
-            ? `Unsuppress ${feature.name}`
-            : `Suppress ${feature.name}`,
-          'aria-pressed': String(feature.suppressed),
+    const suppressLabel = feature.suppressed
+      ? `Unsuppress ${feature.name}`
+      : `Suppress ${feature.name}`;
+    const actions = createDivRow(
+      'tree-item-actions',
+      mkB(
+        feature.visible ? 'tree-action-btn' : 'tree-action-btn tree-action-muted',
+        feature.visible ? 'Hide body' : 'Show body',
+        `tree-feature-toggle-${feature.id}`,
+        feature.visible ? `Hide ${feature.name}` : `Show ${feature.name}`,
+        feature.visible ? 'eye' : 'eye-off',
+        disabled,
+        () => this.#callbacks.onToggleFeatureVisibility(feature.id),
+        feature.visible,
+      ),
+      mkB(
+        feature.suppressed ? 'tree-action-btn tree-action-suppressed' : 'tree-action-btn',
+        suppressLabel,
+        `tree-suppress-${feature.id}`,
+        suppressLabel,
+        'suppress',
+        disabled || feature.rolledBack,
+        () => this.#callbacks.onToggleFeatureSuppressed(feature.id),
+        feature.suppressed,
+      ),
+      mkB(
+        'tree-action-btn',
+        isInactive ? `Cannot edit inactive feature ${feature.name}` : `Edit ${feature.name}`,
+        `tree-feature-edit-${feature.id}`,
+        `Edit ${feature.name}`,
+        'edit',
+        disabled || isInactive,
+        () => {
+          if (!isInactive) this.#callbacks.onEditFeature(feature.id);
         },
-      },
-      createIcon('suppress', 14),
-    );
-    suppressBtn.disabled = disabled || feature.rolledBack;
-    suppressBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      this.#callbacks.onToggleFeatureSuppressed(feature.id);
-    });
-
-    const editBtn = createEl(
-      'button',
-      {
-        className: 'tree-action-btn',
-        title: isInactive ? `Cannot edit inactive feature ${feature.name}` : `Edit ${feature.name}`,
-        testId: `tree-feature-edit-${feature.id}`,
-        attrs: { type: 'button', 'aria-label': `Edit ${feature.name}` },
-      },
-      createIcon('edit', 14),
-    );
-    editBtn.disabled = disabled || isInactive;
-    editBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      if (!isInactive) {
-        this.#callbacks.onEditFeature(feature.id);
-      }
-    });
-
-    const deleteBtn = createEl(
-      'button',
-      {
-        className: 'tree-action-btn tree-action-danger',
-        title: `Delete ${feature.name}`,
-        testId: `tree-feature-delete-${feature.id}`,
-        attrs: { type: 'button', 'aria-label': `Delete ${feature.name}` },
-      },
-      createIcon('trash', 14),
-    );
-    deleteBtn.disabled = disabled;
-    deleteBtn.addEventListener('click', (event) => {
-      event.stopPropagation();
-      this.#callbacks.onDeleteFeature(feature.id);
-    });
-
-    const actions = createEl(
-      'div',
-      { className: 'tree-item-actions' },
-      toggleBtn,
-      suppressBtn,
-      editBtn,
-      deleteBtn,
+      ),
+      mkB(
+        'tree-action-btn tree-action-danger',
+        `Delete ${feature.name}`,
+        `tree-feature-delete-${feature.id}`,
+        `Delete ${feature.name}`,
+        'trash',
+        disabled,
+        () => this.#callbacks.onDeleteFeature(feature.id),
+      ),
     );
 
     row.append(mainBtn, actions);
@@ -289,14 +253,9 @@ export class FeatureTreePanel {
           attrs: { type: 'button', 'aria-pressed': String(visible) },
         },
         createIcon('plane', 14),
-        createEl(
-          'span',
-          { className: 'tree-item-text' },
-          createEl('span', { className: 'tree-item-name', text: plane.label }),
-          createEl('span', {
-            className: 'tree-item-meta',
-            text: pickingPlane ? `Click to sketch on ${plane.axes}` : `${plane.axes} Reference Plane`,
-          }),
+        createTreeText(
+          plane.label,
+          pickingPlane ? `Click to sketch on ${plane.axes}` : `${plane.axes} Reference Plane`,
         ),
       );
       btn.addEventListener('click', () => {
