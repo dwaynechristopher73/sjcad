@@ -10,7 +10,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Canonical 6 mutation-tested headless packages and 87 CI shards (ADR 029 §2.2 / H13-T2 / H13-T6 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
+ * Canonical 6 mutation-tested headless packages and 89 CI shards (ADR 030 §2 / H14-T3 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
  */
 export const MUTATION_PACKAGES = Object.freeze([
   Object.freeze({
@@ -74,9 +74,11 @@ export const MUTATION_PACKAGES = Object.freeze([
       'interchange-2d-drawing-pdf',
       'interchange-2d-drawing-layout',
       'interchange-3d',
-      'interchange-verify-laser',
+      'interchange-verify-laser-svg',
+      'interchange-verify-laser-dxf',
       'interchange-verify-machines',
-      'interchange-verify-3d-comp',
+      'interchange-verify-3d-mesh',
+      'interchange-verify-coupon-comp',
     ]),
   }),
   Object.freeze({
