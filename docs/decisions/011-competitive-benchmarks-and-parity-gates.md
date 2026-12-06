@@ -25,22 +25,22 @@ This ADR locks the **107-metric registry** (corrected against actual code on `ma
 ## Decisions
 
 ### 1. Parity Tiers & Published Scorecard Metrics
-Every metric in the registry carries exactly one primary tier (`MetricTier` enum in `packages/kernel/src/bench/metric-registry.ts`). *(Amended per ADR `013` Group `Q`, ADR `020` `S-06` promotion, and **Wave 17 `ADR 029` `D-02` promotion**: **112 Metrics** = **`81 MUST-MATCH` | `25 BEAT` | `6 DECLARED-GAP`**)*:
-- **`MUST-MATCH` (`MUST_MATCH` — 81 metrics; originally 75):** SJ Cad must equal the competitor baseline to claim parity. A failed `MUST-MATCH` metric blocks its owning milestone.
+Every metric in the registry carries exactly one primary tier (`MetricTier` enum in `packages/kernel/src/bench/metric-registry.ts`). *(Amended per ADR `013` Group `Q`, ADR `020` `S-06` promotion, Wave 17 `ADR 029` `D-02` promotion, and **Wave 18 `ADR 030` `H-07` promotion**: **112 Metrics** = **`82 MUST-MATCH` | `25 BEAT` | `5 DECLARED-GAP`**)*:
+- **`MUST-MATCH` (`MUST_MATCH` — 82 metrics; originally 75):** SJ Cad must equal the competitor baseline to claim parity. A failed `MUST-MATCH` metric blocks its owning milestone.
 - **`BEAT` (`BEAT` — 25 metrics; originally 24):** SJ Cad exceeds the competitor baseline (e.g., local-first zero-account execution, byte-deterministic outputs, native NIHS 20-02 horology, native leathercraft/LightBurn/HPGL workflows, minimal-conflict diagnostics, zero silent wrong-face rebinds). Counted in the **Lead Score**; failures are reported explicitly without silently hiding regressions.
-- **`DECLARED-GAP` (`DECLARED_GAP` — 6 primary metrics; originally 8 + 5 scoped sub-facets + `G-11` [now `4/4` closed]):** SJ Cad explicitly will not match for a documented engineering, licensing, or product-scope reason (`gapReason` mandatory). Listed publicly in every scorecard and reviewed at every milestone close.
+- **`DECLARED-GAP` (`DECLARED_GAP` — 5 primary metrics; originally 8 + 5 scoped sub-facets + `G-11` [now `4/4` closed]):** SJ Cad explicitly will not match for a documented engineering, licensing, or product-scope reason (`gapReason` mandatory). Listed publicly in every scorecard and reviewed at every milestone close.
 
 Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline scores plus full gap & unmeasured accounting:
-- **Parity Score:** `MUST-MATCH passed / 81` (never counting `notYetMeasured` as passed).
+- **Parity Score:** `MUST-MATCH passed / 82` (never counting `notYetMeasured` as passed).
 - **Lead Score:** `BEAT passed / 25` (never counting `notYetMeasured` as passed).
 - **Declared Gaps:** explicit list of all `DECLARED-GAP` IDs and scoped sub-facets.
 - **Not Yet Measured:** explicit list of all registered metrics without a real recorded run.
 
 ### 2. Gate Types, Timing Methodology & CI Regression Rule
-*(Amended per ADR `013`, ADR `020`, and Wave 17 `ADR 029`: **`75 verify` | `26 bench` | `11 report_only`** = **112 metrics**)*:
-- **`verify` (`V` — 75 metrics; originally 71):** Deterministic accuracy, validity, conformance, handle-leak (`P-13`), bundle-size (`P-18`), dimensioned 2D technical drawings (`D-02`), and E2E zero-error (`E-05`) gates that execute inside `npm run verify`. Every Vitest `verify` metric test name starts with its metric ID (e.g. `K-03 chained known-answer volume`, `D-02 dimensioned 2D drawing sheet`) so `SCORECARD.md` is generated strictly from real test output.
-- **`bench` (`B` — 26 metrics; originally 24):** Timed throughput, latency, FPS, memory, large-corpus replay, `Q-01` mutation (`87`-shard `100%` live 2-vCPU CI closure in Wave 17), and `Q-05` Layer 2 hands-on benchmarks executing inside `npm run bench` so wall-clock jitter never makes `npm run verify` flaky. Timed metrics execute **1 warm-up run + `>= 5` measured runs**, reporting the **median** and storing all samples.
-- **`report_only` (`R` — 11 metrics; originally 12):** Capability coverage matrices, cross-OS parity reports, and declared-gap audits recorded in reports without blocking automated gates.
+*(Amended per ADR `013`, ADR `020`, Wave 17 `ADR 029`, and Wave 18 `ADR 030`: **`76 verify` | `26 bench` | `10 report_only`** = **112 metrics**)*:
+- **`verify` (`V` — 76 metrics; originally 71):** Deterministic accuracy, validity, conformance, handle-leak (`P-13`), bundle-size (`P-18`), dimensioned 2D technical drawings (`D-02`), 2-axis turning & Swiss-type lathe CAM (`H-07`), and E2E zero-error (`E-05`) gates that execute inside `npm run verify`. Every Vitest `verify` metric test name starts with its metric ID (e.g. `K-03 chained known-answer volume`, `D-02 dimensioned 2D drawing sheet`, `H-07 turning Swiss arbor`) so `SCORECARD.md` is generated strictly from real test output.
+- **`bench` (`B` — 26 metrics; originally 24):** Timed throughput, latency, FPS, memory, large-corpus replay, `Q-01` mutation (`91`-shard `104`-module `100%` live 2-vCPU CI closure in Wave 18), and `Q-05` Layer 2 hands-on benchmarks executing inside `npm run bench` so wall-clock jitter never makes `npm run verify` flaky. Timed metrics execute **1 warm-up run + `>= 5` measured runs**, reporting the **median** and storing all samples.
+- **`report_only` (`R` — 10 metrics; originally 12):** Capability coverage matrices, cross-OS parity reports, and declared-gap audits recorded in reports without blocking automated gates.
 - **CI Regression Gate:** On host class `ci` (GitHub Actions Ubuntu runner, no GPU), any `bench` metric whose 5-run median is **`> 25%` slower** than the stored `ci` baseline fails the regression check. FPS metrics (`A-03`, `P-09`, `P-10`) run in headed Chromium on `desktop` only; `ci` records `N/A (no GPU)`.
 - **Leak Invariant:** Every benchmark suite ends with `getActiveShapeCount() === 0` verifying **both** the JS handle map (`#handles.size === 0`) **and** native WASM arena count (`occt.shapeCount === 0`, `P-13` audit hardening).
 
@@ -83,7 +83,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 
 ---
 
-## 8. Master Corrected Metric Registry (Original: 107 Metrics -> Amended per ADR `013` Group `Q` + ADR `020` `S-06` Promotion + **Wave 17 ADR `029` `D-02` Promotion**: **112 Metrics** — **`81 MUST-MATCH` | `25 BEAT` | `6 DECLARED-GAP`**; **`75 verify` | `26 bench` | `11 report_only`**)
+## 8. Master Corrected Metric Registry (Original: 107 Metrics -> Amended per ADR `013` Group `Q` + ADR `020` `S-06` Promotion + Wave 17 ADR `029` `D-02` Promotion + **Wave 18 ADR `030` `H-07` Promotion**: **112 Metrics** — **`82 MUST-MATCH` | `25 BEAT` | `5 DECLARED-GAP`**; **`76 verify` | `26 bench` | `10 report_only`**)
 
 > **Legend:** `Gate`: `verify` (`V`), `bench` (`B`), `report_only` (`R`). `Host`: `any`, `desktop`, `ci`. Profile targets are `horology / machining / leather`. Every `[B]` and `[C]` competitor reference is tagged `Unverified — needs spike`; only `[A]` values are verified fact.
 
@@ -177,7 +177,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 | `H-04` | Tolerance stack-up (worst-case, RSS, Cp, Cpk) vs closed form | Error `<= 1e-9` | `BEAT` | `verify` | `any` | `M6.2` | `[B]` Unverified — needs spike |
 | `H-05` | ISO 286 limits/fits (`H7`, `g6`, `f7`, `p6`) against normative tables (`1–500 mm`) | `100%` exact table match | `MUST-MATCH` | `verify` | `any` | `M6.2` | `[B]` Unverified — needs spike |
 | `H-06` | Sub-threshold feature export warning report (`< 0.020 mm` VDA 4955 threshold) | Report emitted; exact count matches fixture | `BEAT` | `verify` | `any` | `M6.1` | `[A]` VDA 4955 `0.020 mm` default |
-| `H-07` | Turning / Swiss-type CAM for watch arbors, pinions & screws (`Q4` / `G-09`) | None (Tier-1 STEP AP242 + setup sheet handoff) | `DECLARED-GAP` | `report_only` | `any` | `—` | `[A]` Fusion turning update |
+| `H-07` | 2-axis turning & Swiss-type guide-bushing lathe CAM for watch arbors, pinions & machined shafts (OD/ID rough `G71`, finish `G70`, groove/part `G75`, single-point threading `G76`/`G32`, `X=2R` diameter mode, `G50`/`G96`/`G97`, 3 dialects Haas NGC / Fanuc 0i-TF / LinuxCNC PathPilot 15L + independent FK back-plot; `G-09` **CLOSED** per ADR `030`) | `<= 1e-4 mm` horology / `<= 1e-3 mm` machining (`0` gouges, `6/6` chuck safety, `K-08` identical; verified `4.5e-5 mm` / `4.83e-5 mm`) | `MUST-MATCH` | `verify` | `any` | `Wave 18` | `[A/B]` Verified (`ADR 030` / `v1.7.0`) |
 
 ### Group X — Interchange (14 metrics)
 
@@ -258,7 +258,7 @@ Every generated scorecard (`docs/benchmarks/SCORECARD.md`) reports two headline 
 | ~~`S-06` (`1,000` coupled sketch vars)~~ | **PROMOTED TO `MUST-MATCH` (`Wave 10`, ADR `020`):** Pure-TS sparse `LDL^T` + `DENSE_DIAGNOSTIC_MAX_VARS = 256` sparse Phase 3 fallback achieves `<= 8 ms` p95 (`<= 50 ms` target), residual `<= 1e-6 mm`, `0` branch flips (`80 MUST-MATCH | 25 BEAT | 7 DECLARED-GAP`). | Closed in Wave 10 |
 | `A-04` (`>= 2,000` parts capacity) | Browser wasm32 `4 GB` memory ceiling `[A]` and incomplete Safari Memory64 support; owner settled `500 parts >= 30 FPS` as `MUST-MATCH`. | `M5.1` assembly load |
 | `A-09` (Rigid-body dynamics: forces, contact, friction) | Outside `NORTH-STAR.md` mission (kinematic motion + collision covered in `M6.3`). | Post-`M7` |
-| `H-07` (Turning / Swiss-type CAM, `G-09` / `Q4`) | Excluded from native CAM scope; watch arbors/pinions/screws use Tier-1 STEP AP242 + setup sheet handoff. | Post-`M7` |
+| ~~`H-07` (Turning / Swiss-type CAM, `G-09` / `Q4`)~~ | **PROMOTED TO `MUST-MATCH` (`Wave 18`, ADR `030`, `v1.7.0`):** Pure-TS 2-axis turning & Swiss-type guide-bushing CAM engine (`EQ-CAM-008`/`EQ-CAM-009`, OD/ID `G71`/`G70`, groove/part `G75`, constant-chip-area threading `G76`/`G32`, `X=2R` diameter mode, `G50`/`G96`/`G97`, Haas NGC / Fanuc 0i-TF / LinuxCNC PathPilot 15L posts + independent FK back-plot `<= 1e-4 mm` horology / `0` gouges / `6/6` chuck safety / `K-08` `3×` SHA-256 parity; `82 MUST-MATCH | 25 BEAT | 5 DECLARED-GAP`). | Closed in Wave 18 (`v1.7.0`) |
 | `X-04` (Semantic PMI / GD&T in STEP AP242) | `occt-wasm@5.18.1` does not bind `XCAFDoc_DimTolTool`; mitigated via companion `setup-sheet.json`/`.md` (`M3.3`). | `occt-wasm` upgrade |
 | `X-12` (Proprietary CAD formats & IGES) | Parasolid, SLDPRT, F3D, CATIA, NX, and DWG are proprietary/licensed formats; IGES is legacy superseded by STEP AP242. | Never (licensing) |
 | `C-11` (Physical shop-floor cut accuracy) | Machine/spindle/fixturing dependent; verified manually by owner in shop, not CI-testable. | Shop validation |
