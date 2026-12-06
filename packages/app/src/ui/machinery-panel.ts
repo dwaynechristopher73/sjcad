@@ -10,7 +10,12 @@
 
 import type { SheetMetalMaterialPresetId } from '@sjcad/kernel';
 import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
-import type { ProjectionAngleConvention, StandardViewName } from '@sjcad/interchange';
+import type {
+  DrawingDisplayUnit,
+  DrawingSheetFormatId,
+  ProjectionAngleConvention,
+  StandardViewName,
+} from '@sjcad/interchange';
 import type { CalibrationSourceTag } from '../persistence/shop-calibration-store.js';
 import { createEl } from './dom.js';
 import {
@@ -32,6 +37,7 @@ import type {
   AssemblyMateSummaryInput,
   AssemblyPresetId,
   AssemblyScenePayload,
+  DrawingSectionAxis,
   HlrPackageExportFormat,
   HlrPackageExportPayload,
   HlrPreviewPayload,
@@ -43,6 +49,7 @@ import type {
   SheetMetalPresetId,
   SheetMetalPreviewPayload,
   SheetMetalPreviewRequestParams,
+  TechnicalDrawingRequestParams,
 } from '../worker/protocol.js';
 
 export type MachineryTab = 'mates-clash' | 'sheet-metal' | 'hlr';
@@ -207,8 +214,39 @@ export function validateHlrViewSelection(
   return { ok: true };
 }
 
-/** Pure formatter for HLR multi-view summary (Node-testable). */
+/** Pure validator for Dimensioned 2D Technical Drawing Sheet (D-02) draft parameters (Node-testable). */
+export function validateTechnicalDrawingDraft(
+  draft: TechnicalDrawingRequestParams,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  if (draft.scale !== 'auto' && (!Number.isFinite(draft.scale) || draft.scale <= 0)) {
+    return { ok: false, error: 'Drawing scale must be Auto or a positive finite ratio.' };
+  }
+  if (draft.sectionEnabled && !Number.isFinite(draft.sectionOffsetMm)) {
+    return { ok: false, error: 'Section A-A plane offset must be a finite length.' };
+  }
+  if (draft.detailEnabled) {
+    if (!Number.isFinite(draft.detailCenterXMm) || !Number.isFinite(draft.detailCenterYMm)) {
+      return { ok: false, error: 'Detail B center coordinates must be finite lengths.' };
+    }
+    if (!Number.isFinite(draft.detailRadiusMm) || draft.detailRadiusMm <= 0) {
+      return { ok: false, error: 'Detail B clip radius must be a positive finite length.' };
+    }
+    if (!Number.isFinite(draft.detailScaleMultiplier) || draft.detailScaleMultiplier <= 0) {
+      return { ok: false, error: 'Detail B magnification must be a positive factor.' };
+    }
+  }
+  if (draft.title.trim().length === 0 || draft.partNumber.trim().length === 0) {
+    return { ok: false, error: 'Title block Title and Part # must be non-empty.' };
+  }
+  return { ok: true };
+}
+
+/** Pure formatter for HLR multi-view or D-02 dimensioned drawing summary (Node-testable). */
 export function formatHlrSummary(res: HlrPreviewPayload): string {
+  if (res.drawingMeta !== undefined) {
+    const m = res.drawingMeta;
+    return `${m.sheetFormat} (${m.scaleLabel}, ${m.displayUnit}) · ${String(m.viewCount)} views · ${String(m.dimensionCount)} dims · ${String(m.sectionHatchLineCount)} hatch · ${String(m.bomRowCount)} BOM`;
+  }
   const perView = res.views
     .map((v) => `${v.view.toUpperCase()}(${String(v.visibleEdgeCount)}v/${String(v.hiddenEdgeCount)}h)`)
     .join(' · ');
@@ -287,6 +325,29 @@ export class MachineryPanel {
   readonly #hlrExportSvgBtn: HTMLButtonElement;
   readonly #hlrExportPkgBtn: HTMLButtonElement;
   readonly #hlrExportStatusEl: HTMLDivElement;
+  // Tab 3 D-02 Dimensioned Technical Drawing Sheet controls (collapsed <details> by default)
+  readonly #d02FormatSelect: HTMLSelectElement;
+  readonly #d02ScaleSelect: HTMLSelectElement;
+  readonly #d02AutoDimsCb: HTMLInputElement;
+  readonly #d02SectionCb: HTMLInputElement;
+  readonly #d02SectionAxisSelect: HTMLSelectElement;
+  readonly #d02SectionOffsetLbl: HTMLLabelElement;
+  readonly #d02SectionOffsetInput: HTMLInputElement;
+  readonly #d02DetailCb: HTMLInputElement;
+  readonly #d02DetailScaleSelect: HTMLSelectElement;
+  readonly #d02DetailCxLbl: HTMLLabelElement;
+  readonly #d02DetailCxInput: HTMLInputElement;
+  readonly #d02DetailCyLbl: HTMLLabelElement;
+  readonly #d02DetailCyInput: HTMLInputElement;
+  readonly #d02DetailRadiusLbl: HTMLLabelElement;
+  readonly #d02DetailRadiusInput: HTMLInputElement;
+  readonly #d02TitleInput: HTMLInputElement;
+  readonly #d02PartNumInput: HTMLInputElement;
+  readonly #d02RevisionInput: HTMLInputElement;
+  readonly #d02GenerateBtn: HTMLButtonElement;
+  readonly #d02ExportPdfBtn: HTMLButtonElement;
+  readonly #d02ExportSvgBtn: HTMLButtonElement;
+  readonly #d02ExportDxfBtn: HTMLButtonElement;
 
   #displayUnit: DisplayUnit = 'mm';
   #clearanceMm = 0;
@@ -294,6 +355,10 @@ export class MachineryPanel {
   #smThicknessMm = 2;
   #smRadiusMm = 2;
   #smFlangeLenMm = 45;
+  #d02SectionOffsetMm = 0;
+  #d02DetailCxMm = 0;
+  #d02DetailCyMm = 0;
+  #d02DetailRadiusMm = 15;
   #calibratedAlloyKFactors:
     | Readonly<Record<string, { readonly kFactor: number; readonly sourceTag: CalibrationSourceTag }>>
     | undefined;
@@ -694,6 +759,155 @@ export class MachineryPanel {
     );
     this.#hlrExportStatusEl = createEl('div', { className: 'studio-hint-text', text: '', testId: 'mach-hlr-export-status' });
 
+    // D-02 Dimensioned Technical Drawing Sheet controls inside collapsed <details>
+    this.#d02FormatSelect = createCatalogSelectField<DrawingSheetFormatId>({
+      testId: 'mach-d02-format',
+      ariaLabel: 'Drawing Sheet Format',
+      catalogKey: 'mach-d02-format',
+      defaultValue: 'ISO-A3',
+    });
+    this.#d02ScaleSelect = createCatalogSelectField<string>({
+      testId: 'mach-d02-scale',
+      ariaLabel: 'Base Sheet Scale',
+      catalogKey: 'mach-d02-scale',
+      defaultValue: 'auto',
+    });
+    this.#d02AutoDimsCb = createEl('input', { testId: 'mach-d02-auto-dims', attrs: { type: 'checkbox' } });
+    this.#d02AutoDimsCb.checked = true;
+    this.#d02SectionCb = createEl('input', { testId: 'mach-d02-section-enabled', attrs: { type: 'checkbox' } });
+    this.#d02SectionAxisSelect = createCatalogSelectField<DrawingSectionAxis>({
+      testId: 'mach-d02-section-axis',
+      ariaLabel: 'Section A-A Axis',
+      catalogKey: 'mach-d02-section-axis',
+      defaultValue: 'Y',
+    });
+    this.#d02SectionOffsetInput = createNumberField({
+      testId: 'mach-d02-section-offset',
+      ariaLabel: 'Section A-A Offset',
+      value: 0,
+      step: '1',
+    });
+    this.#d02DetailCb = createEl('input', { testId: 'mach-d02-detail-enabled', attrs: { type: 'checkbox' } });
+    this.#d02DetailScaleSelect = createCatalogSelectField<string>({
+      testId: 'mach-d02-detail-scale',
+      ariaLabel: 'Detail Magnification (× base scale)',
+      catalogKey: 'mach-d02-detail-scale',
+      defaultValue: '2',
+    });
+    this.#d02DetailCxInput = createNumberField({
+      testId: 'mach-d02-detail-cx',
+      ariaLabel: 'Detail Center X',
+      value: 0,
+      step: '1',
+    });
+    this.#d02DetailCyInput = createNumberField({
+      testId: 'mach-d02-detail-cy',
+      ariaLabel: 'Detail Center Y',
+      value: 0,
+      step: '1',
+    });
+    this.#d02DetailRadiusInput = createNumberField({
+      testId: 'mach-d02-detail-radius',
+      ariaLabel: 'Detail Clip Radius',
+      value: 15,
+      min: '0.01',
+      step: '1',
+    });
+    bindLen(this.#d02SectionOffsetInput, (mm) => {
+      this.#d02SectionOffsetMm = mm;
+    });
+    bindLen(this.#d02DetailCxInput, (mm) => {
+      this.#d02DetailCxMm = mm;
+    });
+    bindLen(this.#d02DetailCyInput, (mm) => {
+      this.#d02DetailCyMm = mm;
+    });
+    bindLen(this.#d02DetailRadiusInput, (mm) => {
+      this.#d02DetailRadiusMm = mm;
+    });
+    this.#d02SectionOffsetLbl = createMachFieldLabel('Offset (mm)', this.#d02SectionOffsetInput);
+    this.#d02DetailCxLbl = createMachFieldLabel('Detail X (mm)', this.#d02DetailCxInput);
+    this.#d02DetailCyLbl = createMachFieldLabel('Detail Y (mm)', this.#d02DetailCyInput);
+    this.#d02DetailRadiusLbl = createMachFieldLabel('Detail R (mm)', this.#d02DetailRadiusInput);
+
+    this.#d02TitleInput = createEl('input', {
+      className: 'studio-input studio-input-grow',
+      testId: 'mach-d02-title',
+      attrs: { type: 'text', 'aria-label': 'Drawing Title', value: 'Machined Part', placeholder: 'Drawing Title' },
+    });
+    this.#d02PartNumInput = createEl('input', {
+      className: 'studio-input studio-input-grow',
+      testId: 'mach-d02-part-number',
+      attrs: { type: 'text', 'aria-label': 'Part Number', value: 'SJ-1001', placeholder: 'Part #' },
+    });
+    this.#d02RevisionInput = createEl('input', {
+      className: 'studio-input studio-input-grow',
+      testId: 'mach-d02-revision',
+      attrs: { type: 'text', 'aria-label': 'Revision', value: 'A', placeholder: 'Rev' },
+    });
+    this.#d02GenerateBtn = createActionButton(
+      'Generate Drawing Sheet (D-02)',
+      'mach-d02-generate-btn',
+      () => callbacks.onGenerateHlr(this.#collectHlrParams(true)),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#d02ExportPdfBtn = createActionButton(
+      'Export Drawing PDF (1:1)',
+      'mach-d02-export-pdf-btn',
+      () => callbacks.onExportHlrOrPackage('drawing-pdf', this.#collectHlrParams(true)),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#d02ExportSvgBtn = createActionButton(
+      'Export Drawing SVG',
+      'mach-d02-export-svg-btn',
+      () => callbacks.onExportHlrOrPackage('drawing-svg', this.#collectHlrParams(true)),
+      'studio-btn studio-input-grow',
+    );
+    this.#d02ExportDxfBtn = createActionButton(
+      'Export Drawing DXF',
+      'mach-d02-export-dxf-btn',
+      () => callbacks.onExportHlrOrPackage('drawing-dxf', this.#collectHlrParams(true)),
+      'studio-btn studio-input-grow',
+    );
+
+    const d02Details = createEl(
+      'details',
+      { className: 'mach-d02-details', testId: 'mach-d02-details' },
+      createEl('summary', {
+        className: 'mach-d02-summary',
+        text: 'Dimensioned Technical Drawing Sheet (D-02 — PDF / SVG / DXF)',
+        testId: 'mach-d02-summary',
+      }),
+      createEl(
+        'div',
+        { className: 'mach-d02-body' },
+        createStudioRow(this.#d02FormatSelect, this.#d02ScaleSelect),
+        createEl(
+          'div',
+          { className: 'mach-views-row' },
+          createMachCheckLabel(this.#d02AutoDimsCb, 'Auto Dimensions'),
+          createMachCheckLabel(this.#d02SectionCb, 'Section A-A'),
+          createMachCheckLabel(this.#d02DetailCb, 'Detail B'),
+        ),
+        createStudioRow(
+          createMachFieldLabel('Section Axis', this.#d02SectionAxisSelect),
+          this.#d02SectionOffsetLbl,
+        ),
+        createStudioRow(
+          createMachFieldLabel('Detail Magnification (× base scale)', this.#d02DetailScaleSelect),
+        ),
+        createStudioRow(this.#d02DetailCxLbl, this.#d02DetailCyLbl, this.#d02DetailRadiusLbl),
+        createStudioRow(
+          createMachFieldLabel('Title', this.#d02TitleInput),
+          createMachFieldLabel('Part #', this.#d02PartNumInput),
+          createMachFieldLabel('Rev', this.#d02RevisionInput),
+        ),
+        createStudioRow(this.#d02GenerateBtn),
+        createStudioRow(this.#d02ExportPdfBtn),
+        createStudioRow(this.#d02ExportSvgBtn, this.#d02ExportDxfBtn),
+      ),
+    );
+
     this.#hlrPane = createEl(
       'div',
       { className: 'mach-pane', testId: 'mach-hlr-pane' },
@@ -720,6 +934,7 @@ export class MachineryPanel {
         createStudioRow( this.#hlrExportPkgBtn),
         this.#hlrExportStatusEl,
       ),
+      d02Details,
     );
     this.#hlrPane.hidden = true;
 
@@ -761,35 +976,81 @@ export class MachineryPanel {
     this.#smThicknessLbl.firstChild!.textContent = `Thick (${s})`;
     this.#smRadiusLbl.firstChild!.textContent = isMm ? 'Inside R' : `Inside R (${s})`;
     this.#smFlangeLenLbl.firstChild!.textContent = isMm ? 'Flange L' : `Flange L (${s})`;
+    this.#d02SectionOffsetLbl.firstChild!.textContent = `Offset (${s})`;
+    this.#d02DetailCxLbl.firstChild!.textContent = `Detail X (${s})`;
+    this.#d02DetailCyLbl.firstChild!.textContent = `Detail Y (${s})`;
+    this.#d02DetailRadiusLbl.firstChild!.textContent = `Detail R (${s})`;
 
     this.#clearanceInput.step = isMm ? '0.5' : 'any';
     this.#smThicknessInput.step = isMm ? '0.5' : 'any';
     this.#smRadiusInput.step = isMm ? '0.5' : 'any';
     this.#smFlangeLenInput.step = isMm ? '5' : 'any';
     this.#quickMateValueInput.step = isMm ? '1' : 'any';
+    this.#d02SectionOffsetInput.step = isMm ? '1' : 'any';
+    this.#d02DetailCxInput.step = isMm ? '1' : 'any';
+    this.#d02DetailCyInput.step = isMm ? '1' : 'any';
+    this.#d02DetailRadiusInput.step = isMm ? '1' : 'any';
 
     if (Number.isFinite(this.#clearanceMm)) this.#clearanceInput.value = fmtUnitVal(this.#clearanceMm, nextUnit);
     if (Number.isFinite(this.#smThicknessMm)) this.#smThicknessInput.value = fmtUnitVal(this.#smThicknessMm, nextUnit);
     if (Number.isFinite(this.#smRadiusMm)) this.#smRadiusInput.value = fmtUnitVal(this.#smRadiusMm, nextUnit);
     if (Number.isFinite(this.#smFlangeLenMm)) this.#smFlangeLenInput.value = fmtUnitVal(this.#smFlangeLenMm, nextUnit);
+    if (Number.isFinite(this.#d02SectionOffsetMm)) {
+      this.#d02SectionOffsetInput.value = fmtUnitVal(this.#d02SectionOffsetMm, nextUnit);
+    }
+    if (Number.isFinite(this.#d02DetailCxMm)) {
+      this.#d02DetailCxInput.value = fmtUnitVal(this.#d02DetailCxMm, nextUnit);
+    }
+    if (Number.isFinite(this.#d02DetailCyMm)) {
+      this.#d02DetailCyInput.value = fmtUnitVal(this.#d02DetailCyMm, nextUnit);
+    }
+    if (Number.isFinite(this.#d02DetailRadiusMm)) {
+      this.#d02DetailRadiusInput.value = fmtUnitVal(this.#d02DetailRadiusMm, nextUnit);
+    }
     const kind = this.#quickMateKindSelect.value as QuickAddMateKind;
     if ((kind === 'distance' || kind === 'limits') && Number.isFinite(this.#quickMateVal)) {
       this.#quickMateValueInput.value = fmtUnitVal(this.#quickMateVal, nextUnit);
     }
   }
 
-  #collectHlrParams(): HlrPreviewRequestParams {
+  #collectHlrParams(includeDrawingSheet = false): HlrPreviewRequestParams {
     const views: StandardViewName[] = [];
     for (const v of ['front', 'top', 'right', 'iso'] as const) {
       if (this.#hlrViewCheckboxes[v].checked) {
         views.push(v);
       }
     }
+    const rawScale = this.#d02ScaleSelect.value;
+    const parsedScale: number | 'auto' = rawScale === 'auto' ? 'auto' : Number(rawScale);
+    const displayUnit: DrawingDisplayUnit =
+      this.#displayUnit === 'um' || this.#displayUnit === 'in' ? this.#displayUnit : 'mm';
     return {
       source: this.#hlrSourceSelect.value as HlrSourceKind,
       convention: this.#hlrConventionSelect.value as ProjectionAngleConvention,
       views,
       includeHiddenLines: this.#hlrHiddenCheckbox.checked,
+      ...(includeDrawingSheet
+        ? {
+            drawingSheet: {
+              enabled: true,
+              sheetFormat: this.#d02FormatSelect.value as DrawingSheetFormatId,
+              scale: parsedScale,
+              displayUnit,
+              autoDimensions: this.#d02AutoDimsCb.checked,
+              sectionEnabled: this.#d02SectionCb.checked,
+              sectionAxis: this.#d02SectionAxisSelect.value as DrawingSectionAxis,
+              sectionOffsetMm: this.#d02SectionOffsetMm,
+              detailEnabled: this.#d02DetailCb.checked,
+              detailCenterXMm: this.#d02DetailCxMm,
+              detailCenterYMm: this.#d02DetailCyMm,
+              detailRadiusMm: this.#d02DetailRadiusMm,
+              detailScaleMultiplier: Number(this.#d02DetailScaleSelect.value) || 2,
+              title: this.#d02TitleInput.value.trim() || 'Machined Part',
+              partNumber: this.#d02PartNumInput.value.trim() || 'SJ-1001',
+              revision: this.#d02RevisionInput.value.trim() || 'A',
+            },
+          }
+        : {}),
     };
   }
 
@@ -1074,6 +1335,10 @@ export class MachineryPanel {
     this.#hlrExportDxfBtn.disabled = st.busy;
     this.#hlrExportSvgBtn.disabled = st.busy;
     this.#hlrExportPkgBtn.disabled = st.busy;
+    this.#d02GenerateBtn.disabled = st.busy;
+    this.#d02ExportPdfBtn.disabled = st.busy;
+    this.#d02ExportSvgBtn.disabled = st.busy;
+    this.#d02ExportDxfBtn.disabled = st.busy;
 
     const hlr = st.hlrPreview;
     if (hlr !== null) {

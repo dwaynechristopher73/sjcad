@@ -84,6 +84,7 @@ import {
 import {
   MachineryPanel,
   validateHlrViewSelection,
+  validateTechnicalDrawingDraft,
   type MachineryRuntimeState,
 } from './ui/machinery-panel.js';
 import {
@@ -2952,6 +2953,13 @@ const machineryPanel = new MachineryPanel({
       setMachineryState((prev) => ({ ...prev, error: valid.error }));
       return;
     }
+    if (params.drawingSheet?.enabled) {
+      const dsValid = validateTechnicalDrawingDraft(params.drawingSheet);
+      if (!dsValid.ok) {
+        setMachineryState((prev) => ({ ...prev, error: dsValid.error }));
+        return;
+      }
+    }
     runMachineryTask(
       () => workerClient.generateHlrPreview(params),
       (result) => ({ hlrPreview: result }),
@@ -2963,10 +2971,17 @@ const machineryPanel = new MachineryPanel({
       setMachineryState((prev) => ({ ...prev, error: valid.error }));
       return;
     }
+    if (params.drawingSheet?.enabled) {
+      const dsValid = validateTechnicalDrawingDraft(params.drawingSheet);
+      if (!dsValid.ok) {
+        setMachineryState((prev) => ({ ...prev, error: dsValid.error }));
+        return;
+      }
+    }
     runMachineryTask(
       () => workerClient.exportHlrOrSetupPackage(format, params),
       (res) => {
-        exportArtifact(res.filename, res.payloadText, res.mimeType);
+        exportArtifact(res.filename, res.payloadBytes ?? res.payloadText, res.mimeType);
         return { lastHlrExport: res };
       },
     );

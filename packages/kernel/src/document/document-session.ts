@@ -5442,6 +5442,115 @@ export class DocumentSession {
     );
   }
 
+  #executeAddFeatureCommand(
+    command: Extract<DocumentCommand, { type: 'ADD_FEATURE' }>,
+  ): { readonly nextState: DocumentState; readonly addedId: FeatureId } {
+    const nextFeatureSequence = this.#state.nextFeatureSequence;
+    const explicitId = command.id?.trim();
+    const id =
+      explicitId !== undefined && explicitId.length > 0
+        ? explicitId
+        : `feat-${String(nextFeatureSequence)}`;
+
+    if (this.#state.features.some((f) => f.id === id)) {
+      throw new Error(`Duplicate feature id: "${id}"`);
+    }
+
+    const kind = command.feature.kind;
+    const kindIndex = this.#state.nextKindSequence[kind] ?? 1;
+    const newNode = buildFeatureNode(command.feature, id, defaultFeatureName(kind, kindIndex));
+
+    const prevCounters = this.#state.nextKindSequence;
+    const nextKindSequence: KindSequenceCounters = {
+      box: prevCounters.box + (kind === 'box' ? 1 : 0),
+      cylinder: prevCounters.cylinder + (kind === 'cylinder' ? 1 : 0),
+      sphere: prevCounters.sphere + (kind === 'sphere' ? 1 : 0),
+      sketch: prevCounters.sketch + (kind === 'sketch' ? 1 : 0),
+      extrude: prevCounters.extrude + (kind === 'extrude' ? 1 : 0),
+      revolve: prevCounters.revolve + (kind === 'revolve' ? 1 : 0),
+      fillet: prevCounters.fillet + (kind === 'fillet' ? 1 : 0),
+      chamfer: prevCounters.chamfer + (kind === 'chamfer' ? 1 : 0),
+      shell: prevCounters.shell + (kind === 'shell' ? 1 : 0),
+      boolean: prevCounters.boolean + (kind === 'boolean' ? 1 : 0),
+      datumPlane: prevCounters.datumPlane + (kind === 'datumPlane' ? 1 : 0),
+      datumAxis: prevCounters.datumAxis + (kind === 'datumAxis' ? 1 : 0),
+      mirror: prevCounters.mirror + (kind === 'mirror' ? 1 : 0),
+      linearPattern: prevCounters.linearPattern + (kind === 'linearPattern' ? 1 : 0),
+      circularPattern: prevCounters.circularPattern + (kind === 'circularPattern' ? 1 : 0),
+      loft: prevCounters.loft + (kind === 'loft' ? 1 : 0),
+      sweep: prevCounters.sweep + (kind === 'sweep' ? 1 : 0),
+      ...(kind === 'hole' || prevCounters.hole !== undefined
+        ? { hole: (prevCounters.hole ?? 1) + (kind === 'hole' ? 1 : 0) }
+        : {}),
+      ...(kind === 'draft' || prevCounters.draft !== undefined
+        ? { draft: (prevCounters.draft ?? 1) + (kind === 'draft' ? 1 : 0) }
+        : {}),
+      ...(kind === 'rib' || prevCounters.rib !== undefined
+        ? { rib: (prevCounters.rib ?? 1) + (kind === 'rib' ? 1 : 0) }
+        : {}),
+      ...(kind === 'splitBody' || prevCounters.splitBody !== undefined
+        ? { splitBody: (prevCounters.splitBody ?? 1) + (kind === 'splitBody' ? 1 : 0) }
+        : {}),
+      ...(kind === 'scaleBody' || prevCounters.scaleBody !== undefined
+        ? { scaleBody: (prevCounters.scaleBody ?? 1) + (kind === 'scaleBody' ? 1 : 0) }
+        : {}),
+      ...(kind === 'moveCopyBody' || prevCounters.moveCopyBody !== undefined
+        ? {
+            moveCopyBody:
+              (prevCounters.moveCopyBody ?? 1) + (kind === 'moveCopyBody' ? 1 : 0),
+          }
+        : {}),
+      ...(kind === 'mold_compensation' || prevCounters.mold_compensation !== undefined
+        ? {
+            mold_compensation:
+              (prevCounters.mold_compensation ?? 1) + (kind === 'mold_compensation' ? 1 : 0),
+          }
+        : {}),
+      ...(kind === 'sketch3d' || prevCounters.sketch3d !== undefined
+        ? {
+            sketch3d: (prevCounters.sketch3d ?? 1) + (kind === 'sketch3d' ? 1 : 0),
+          }
+        : {}),
+      ...(kind === 'directEdit' || prevCounters.directEdit !== undefined
+        ? {
+            directEdit: (prevCounters.directEdit ?? 1) + (kind === 'directEdit' ? 1 : 0),
+          }
+        : {}),
+    };
+
+    let nextFeatures: FeatureNode[];
+    let nextRollbackFeatureId: FeatureId | null = this.#state.rollbackFeatureId;
+    if (this.#state.rollbackFeatureId !== null) {
+      const rollbackIndex = this.#state.features.findIndex(
+        (f) => f.id === this.#state.rollbackFeatureId,
+      );
+      if (rollbackIndex === -1) {
+        throw new Error(
+          `Invalid rollbackFeatureId "${this.#state.rollbackFeatureId}" in DocumentState`,
+        );
+      }
+      nextFeatures = this.#state.features.map(cloneFeatureNode);
+      nextFeatures.splice(rollbackIndex + 1, 0, newNode);
+      nextRollbackFeatureId = id;
+    } else {
+      nextFeatures = [...this.#state.features.map(cloneFeatureNode), newNode];
+    }
+
+    return {
+      nextState: {
+        ...cloneDocumentState(this.#state),
+        features: nextFeatures,
+        rollbackFeatureId: nextRollbackFeatureId,
+        nextFeatureSequence:
+          explicitId !== undefined && explicitId.length > 0
+            ? nextFeatureSequence
+            : nextFeatureSequence + 1,
+        nextKindSequence,
+      },
+      addedId: id,
+    };
+  }
+
   #executeFeatureCommand(
     command: Extract<
       DocumentCommand,
@@ -5459,112 +5568,8 @@ export class DocumentSession {
     >,
   ): { readonly nextState: DocumentState; readonly addedId: FeatureId | null } {
     switch (command.type) {
-      case 'ADD_FEATURE': {
-        const nextFeatureSequence = this.#state.nextFeatureSequence;
-        const explicitId = command.id?.trim();
-        const id =
-          explicitId !== undefined && explicitId.length > 0
-            ? explicitId
-            : `feat-${String(nextFeatureSequence)}`;
-
-        if (this.#state.features.some((f) => f.id === id)) {
-          throw new Error(`Duplicate feature id: "${id}"`);
-        }
-
-        const kind = command.feature.kind;
-        const kindIndex = this.#state.nextKindSequence[kind] ?? 1;
-        const newNode = buildFeatureNode(command.feature, id, defaultFeatureName(kind, kindIndex));
-
-        const prevCounters = this.#state.nextKindSequence;
-        const nextKindSequence: KindSequenceCounters = {
-          box: prevCounters.box + (kind === 'box' ? 1 : 0),
-          cylinder: prevCounters.cylinder + (kind === 'cylinder' ? 1 : 0),
-          sphere: prevCounters.sphere + (kind === 'sphere' ? 1 : 0),
-          sketch: prevCounters.sketch + (kind === 'sketch' ? 1 : 0),
-          extrude: prevCounters.extrude + (kind === 'extrude' ? 1 : 0),
-          revolve: prevCounters.revolve + (kind === 'revolve' ? 1 : 0),
-          fillet: prevCounters.fillet + (kind === 'fillet' ? 1 : 0),
-          chamfer: prevCounters.chamfer + (kind === 'chamfer' ? 1 : 0),
-          shell: prevCounters.shell + (kind === 'shell' ? 1 : 0),
-          boolean: prevCounters.boolean + (kind === 'boolean' ? 1 : 0),
-          datumPlane: prevCounters.datumPlane + (kind === 'datumPlane' ? 1 : 0),
-          datumAxis: prevCounters.datumAxis + (kind === 'datumAxis' ? 1 : 0),
-          mirror: prevCounters.mirror + (kind === 'mirror' ? 1 : 0),
-          linearPattern: prevCounters.linearPattern + (kind === 'linearPattern' ? 1 : 0),
-          circularPattern: prevCounters.circularPattern + (kind === 'circularPattern' ? 1 : 0),
-          loft: prevCounters.loft + (kind === 'loft' ? 1 : 0),
-          sweep: prevCounters.sweep + (kind === 'sweep' ? 1 : 0),
-          ...(kind === 'hole' || prevCounters.hole !== undefined
-            ? { hole: (prevCounters.hole ?? 1) + (kind === 'hole' ? 1 : 0) }
-            : {}),
-          ...(kind === 'draft' || prevCounters.draft !== undefined
-            ? { draft: (prevCounters.draft ?? 1) + (kind === 'draft' ? 1 : 0) }
-            : {}),
-          ...(kind === 'rib' || prevCounters.rib !== undefined
-            ? { rib: (prevCounters.rib ?? 1) + (kind === 'rib' ? 1 : 0) }
-            : {}),
-          ...(kind === 'splitBody' || prevCounters.splitBody !== undefined
-            ? { splitBody: (prevCounters.splitBody ?? 1) + (kind === 'splitBody' ? 1 : 0) }
-            : {}),
-          ...(kind === 'scaleBody' || prevCounters.scaleBody !== undefined
-            ? { scaleBody: (prevCounters.scaleBody ?? 1) + (kind === 'scaleBody' ? 1 : 0) }
-            : {}),
-          ...(kind === 'moveCopyBody' || prevCounters.moveCopyBody !== undefined
-            ? {
-                moveCopyBody:
-                  (prevCounters.moveCopyBody ?? 1) + (kind === 'moveCopyBody' ? 1 : 0),
-              }
-            : {}),
-          ...(kind === 'mold_compensation' || prevCounters.mold_compensation !== undefined
-            ? {
-                mold_compensation:
-                  (prevCounters.mold_compensation ?? 1) + (kind === 'mold_compensation' ? 1 : 0),
-              }
-            : {}),
-          ...(kind === 'sketch3d' || prevCounters.sketch3d !== undefined
-            ? {
-                sketch3d: (prevCounters.sketch3d ?? 1) + (kind === 'sketch3d' ? 1 : 0),
-              }
-            : {}),
-          ...(kind === 'directEdit' || prevCounters.directEdit !== undefined
-            ? {
-                directEdit: (prevCounters.directEdit ?? 1) + (kind === 'directEdit' ? 1 : 0),
-              }
-            : {}),
-        };
-
-        let nextFeatures: FeatureNode[];
-        let nextRollbackFeatureId: FeatureId | null = this.#state.rollbackFeatureId;
-        if (this.#state.rollbackFeatureId !== null) {
-          const rollbackIndex = this.#state.features.findIndex(
-            (f) => f.id === this.#state.rollbackFeatureId,
-          );
-          if (rollbackIndex === -1) {
-            throw new Error(
-              `Invalid rollbackFeatureId "${this.#state.rollbackFeatureId}" in DocumentState`,
-            );
-          }
-          nextFeatures = this.#state.features.map(cloneFeatureNode);
-          nextFeatures.splice(rollbackIndex + 1, 0, newNode);
-          nextRollbackFeatureId = id;
-        } else {
-          nextFeatures = [...this.#state.features.map(cloneFeatureNode), newNode];
-        }
-
-        return {
-          nextState: {
-            ...cloneDocumentState(this.#state),
-            features: nextFeatures,
-            rollbackFeatureId: nextRollbackFeatureId,
-            nextFeatureSequence:
-              explicitId !== undefined && explicitId.length > 0
-                ? nextFeatureSequence
-                : nextFeatureSequence + 1,
-            nextKindSequence,
-          },
-          addedId: id,
-        };
-      }
+      case 'ADD_FEATURE':
+        return this.#executeAddFeatureCommand(command);
 
       case 'UPDATE_FEATURE': {
         const index = this.#state.features.findIndex((f) => f.id === command.featureId);

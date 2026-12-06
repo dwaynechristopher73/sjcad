@@ -60,8 +60,8 @@ export interface RegistryCounts {
 }
 
 /**
- * Canonical 112-metric competitive benchmark registry locked in ADR 011 §8, ADR 013 §9, and ADR 020 §3
- * (80 MUST_MATCH | 25 BEAT | 7 DECLARED_GAP; 74 verify | 26 bench | 12 report_only).
+ * Canonical 112-metric competitive benchmark registry locked in ADR 011 §8, ADR 013 §9, ADR 020 §3, and ADR 029 §4.2
+ * (81 MUST_MATCH | 25 BEAT | 6 DECLARED_GAP; 75 verify | 26 bench | 11 report_only).
  */
 export const METRIC_REGISTRY: readonly MetricSpec[] = [
   // ---------------------------------------------------------------------------
@@ -1641,19 +1641,18 @@ export const METRIC_REGISTRY: readonly MetricSpec[] = [
   {
     id: 'D-02',
     title: 'Full dimensioned 2D drawings (sections, details, title blocks, BOM tables; Q3 / G-08)',
-    unit: 'count',
-    comparator: 'eq',
-    target: 0,
-    targetSummary: 'Deferred (M5.3 ships HLR DXF/SVG only)',
-    tier: 'DECLARED_GAP',
-    gate: 'report_only',
+    unit: 'mm',
+    comparator: 'lte',
+    target: 1e-4,
+    targetSummary:
+      'Orthographic + section A-A + detail B + ISO 129-1 dims + title block + BOM; pos err <= 1e-4 mm; 1:1 PDF/SVG/DXF K-08 identical',
+    tier: 'MUST_MATCH',
+    gate: 'verify',
     hostClass: 'any',
     competitorBaseline:
       'SolidWorks auto-drawing [A]; full dimensioned 2D drawings [B] Unverified — needs spike',
     source: 'B',
-    milestone: '—',
-    gapReason:
-      'Deferred per Q3 / G-08 to keep focus on core 3D/Leather/Horology/CAM verticals; M5.3 ships exact orthographic HLR DXF/SVG (D-01).',
+    milestone: 'Wave 17',
   },
 
   // ---------------------------------------------------------------------------

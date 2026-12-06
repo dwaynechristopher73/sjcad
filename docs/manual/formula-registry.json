@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.5.0",
+  "platformVersion": "1.6.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -1800,6 +1800,70 @@
       "calibrationTests": [
         "Test 2"
       ]
+    },
+    {
+      "id": "EQ-INT-010",
+      "title": "Dimensioned 2D Technical Drawings — ISO 5455 Auto-Scale, ISO 128-50 45° Scanline Section Hatching, Analytical Detail Circle Clipping & ISO 129-1 Interval-Lane Dimension Packing (D-02 / G-08)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "exact-analytical",
+      "formula": "s* = max{s in ISO_5455_SCALES | s <= 0.88 * min(W_use/W_raw, H_use/H_raw)}; 45-deg scanline even-odd hatch inside planar cut loops (outer + holes); analytical line-circle & arc-circle clip <= 1e-12 mm; detail scale S magnifies geometry while displaying true 1:1 model dims; greedy lane offset d_k = 8.0 + 7.0*k mm",
+      "units": "mm, deg, dimensionless",
+      "toleranceOrBound": "View projection & section cut <= 1e-4 mm; hatch bleed = 0 (> 1e-4 mm); detail clip <= 1e-12 mm; 0 overlapping dimension lanes; horology 0.1 um / machining 1 um / leather 0.01 mm display precision; 0.000 um mm/um/in round-trip drift; non-cut layer isolation off CUT/VISIBLE; P-13 = 0",
+      "sourceFiles": [
+        "packages/interchange/src/2d/technical-drawing-schema.ts",
+        "packages/interchange/src/2d/technical-drawing-layout.ts",
+        "packages/interchange/src/2d/technical-drawing-brep.ts"
+      ],
+      "exportedSymbols": [
+        "ISO_5455_SCALES",
+        "resolveAutoDrawingScale",
+        "generateSectionHatchLines",
+        "clipCurvesToDetailCircle",
+        "packDimensionLanes",
+        "composeTechnicalDrawingSheet",
+        "generateTechnicalDrawing"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/2d/technical-drawing-pure.test.ts",
+        "packages/interchange/tests/2d/technical-drawing-brep.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "D-01",
+        "D-02",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-INT-011",
+      "title": "Deterministic Zero-Dependency 1:1 True-Scale PDF 1.4 Vector Engine (ISO 32000-1)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "normative",
+      "formula": "PDF_PT_PER_MM = 72 / 25.4 = 360 / 127 ~= 2.8346456692913384 pt/mm; MediaBox = [0 0 W_mm*PT_PER_MM H_mm*PT_PER_MM]; cubic Bezier circular arc handle k(delta) = (4/3)*tan(delta/4) for |delta| <= 30 deg (radial error <= 3.5e-7 * R); exact 10-digit xref byte offsets",
+      "units": "mm, pt, rad",
+      "toleranceOrBound": "PDF_PT_PER_MM exact <= 1e-12; /MediaBox round-trip <= 1e-9 mm; 100 mm calibration gauge <= 1e-4 mm; cubic Bezier radial error <= 1e-6 * R; LF-only zero wall-clock timestamps; 100% K-08 byte-identical across runs & 3 OSes",
+      "sourceFiles": [
+        "packages/interchange/src/2d/pdf-writer.ts"
+      ],
+      "exportedSymbols": [
+        "PDF_PT_PER_MM",
+        "mmToPdfPt",
+        "arcToCubicBeziers",
+        "writeVectorPdf14",
+        "parsePdf14Metrics"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/2d/pdf-writer.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "D-02",
+        "K-08"
+      ],
+      "calibrationTests": []
     }
   ]
 }

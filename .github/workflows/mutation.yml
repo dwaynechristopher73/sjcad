@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (83-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (85-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 83 parallel shards)'
+        description: 'Optional single shard to run (empty = all 85 parallel shards)'
         required: false
         default: ''
         type: string
@@ -117,8 +117,13 @@ jobs:
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/document/document-session.ts:@evaluate-@#executeFeatureCommand'
-          - shard: kernel-document-h1
+            mutate: 'src/document/document-session.ts:@evaluate-@#executeAddFeatureCommand'
+          - shard: kernel-document-h1a
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/document/document-session.ts:@#executeAddFeatureCommand-@#executeFeatureCommand'
+          - shard: kernel-document-h1b
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
@@ -248,6 +253,11 @@ jobs:
             workspace: '@sjcad/interchange'
             multi_shard: true
             mutate: 'src/2d/leather-cam-layers.ts,src/2d/sheet-metal-export.ts,src/2d/tajima-dst-exporter.ts,src/2d/tiled-export.ts'
+          - shard: interchange-2d-drawing-pdf
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/2d/technical-drawing-schema.ts,src/2d/technical-drawing-layout.ts,src/2d/pdf-writer.ts'
           - shard: interchange-3d
             pkg: interchange
             workspace: '@sjcad/interchange'
@@ -561,7 +571,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 83 Shards & Enforce Package Thresholds
+    name: Merge 85 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

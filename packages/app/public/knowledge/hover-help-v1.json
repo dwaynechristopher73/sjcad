@@ -943,6 +943,96 @@
       "category": "Machinery & Sheet Metal",
       "summary": "Close the Machinery, Mates, Sheet Metal, and Technical Drawing panel."
     },
+    "mach-d02-auto-dims": {
+      "title": "Auto-Extract ISO 129-1 Dimensions",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Automatically extract overall orthographic bounds, cylindrical diameters, and fillet radii with collision-free lanes."
+    },
+    "mach-d02-detail-cx": {
+      "title": "Detail Circle Center X",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the horizontal X center of the Detail B magnification circle in the active display unit."
+    },
+    "mach-d02-detail-cy": {
+      "title": "Detail Circle Center Y",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the vertical Y center of the Detail B magnification circle in the active display unit."
+    },
+    "mach-d02-detail-enabled": {
+      "title": "Include Magnified Detail View B",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Clip and magnify a circular detail region while preserving true 1:1 model dimension readouts."
+    },
+    "mach-d02-detail-radius": {
+      "title": "Detail Clip Circle Radius",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the circular clip radius around Detail B in the active display unit."
+    },
+    "mach-d02-detail-scale": {
+      "title": "Detail Magnification (× Base Scale)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the relative magnification factor multiplied onto the base sheet scale for Detail B."
+    },
+    "mach-d02-export-dxf-btn": {
+      "title": "Export Dimensioned Drawing DXF",
+      "category": "Export & Shop Output",
+      "summary": "Download the full bordered drawing sheet as a 1:1 AC1015 millimeter DXF with annotations isolated off cut layers."
+    },
+    "mach-d02-export-pdf-btn": {
+      "title": "Export 1:1 Drawing PDF",
+      "category": "Export & Shop Output",
+      "summary": "Download a deterministic 1:1 true-scale PDF 1.4 blueprint (72/25.4 pt/mm) for shop printing or caliper verification."
+    },
+    "mach-d02-export-svg-btn": {
+      "title": "Export Dimensioned Drawing SVG",
+      "category": "Export & Shop Output",
+      "summary": "Download the full bordered drawing sheet with title block, dimensions, and BOM as a 1:1 millimeter SVG."
+    },
+    "mach-d02-format": {
+      "title": "Drawing Sheet Paper Size",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select standard ISO A4, ISO A3, ANSI A, or ANSI B sheet dimensions in true canonical millimeters."
+    },
+    "mach-d02-generate-btn": {
+      "title": "Generate Dimensioned Drawing Sheet",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Generate a full multi-view technical drawing sheet with title block, dimensions, section/detail views, and BOM off-thread."
+    },
+    "mach-d02-part-number": {
+      "title": "Title Block Part Number",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Enter the part or assembly number printed in the drawing title block and BOM header."
+    },
+    "mach-d02-revision": {
+      "title": "Title Block Revision",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Enter the drawing revision letter or code printed in the title block."
+    },
+    "mach-d02-scale": {
+      "title": "Base Sheet Drawing Scale",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose ISO 5455 Auto-Scale or lock an explicit paper-to-model scale ratio for the drawing sheet."
+    },
+    "mach-d02-section-axis": {
+      "title": "Section A-A Cutting Plane Axis",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose the X, Y, or Z normal axis defining the 3D planar section cut for Section A-A."
+    },
+    "mach-d02-section-enabled": {
+      "title": "Include Planar Section View A-A",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Slice the active 3D solid with a cutting plane and generate an ISO 128-50 45-degree hatched section view."
+    },
+    "mach-d02-section-offset": {
+      "title": "Section A-A Plane Offset",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Shift the Section A-A cutting plane relative to the solid center in the active display unit."
+    },
+    "mach-d02-title": {
+      "title": "Title Block Drawing Title",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Enter the descriptive part or assembly title printed in the technical drawing title block."
+    },
     "mach-hlr-convention": {
       "title": "Projection Angle Standard",
       "category": "Machinery & Sheet Metal",

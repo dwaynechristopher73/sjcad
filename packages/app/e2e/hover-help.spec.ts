@@ -157,6 +157,12 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
     await expect(page.getByTestId('machinery-panel')).toBeVisible();
     for (const mtab of ['mach-tab-mates-clash', 'mach-tab-sheet-metal', 'mach-tab-hlr']) {
       await page.getByTestId(mtab).click();
+      if (mtab === 'mach-tab-hlr') {
+        const d02Details = page.getByTestId('mach-d02-details');
+        if ((await d02Details.getAttribute('open')) === null) {
+          await page.getByTestId('mach-d02-summary').click();
+        }
+      }
       await check(`panel:${mtab}`);
     }
     await page.getByTestId('mach-close-btn').click();
