@@ -60,8 +60,8 @@ export interface RegistryCounts {
 }
 
 /**
- * Canonical 112-metric competitive benchmark registry locked in ADR 011 §8, ADR 013 §9, ADR 020 §3, and ADR 029 §4.2
- * (81 MUST_MATCH | 25 BEAT | 6 DECLARED_GAP; 75 verify | 26 bench | 11 report_only).
+ * Canonical 112-metric competitive benchmark registry locked in ADR 011 §8, ADR 013 §9, ADR 020 §3, ADR 029 §4.2, and ADR 030 §4.2
+ * (82 MUST_MATCH | 25 BEAT | 5 DECLARED_GAP; 76 verify | 26 bench | 10 report_only).
  */
 export const METRIC_REGISTRY: readonly MetricSpec[] = [
   // ---------------------------------------------------------------------------
@@ -946,18 +946,17 @@ export const METRIC_REGISTRY: readonly MetricSpec[] = [
   {
     id: 'H-07',
     title: 'Turning / Swiss-type CAM for watch arbors, pinions & screws (Q4 / G-09)',
-    unit: 'count',
-    comparator: 'eq',
-    target: 0,
-    targetSummary: 'None (Tier-1 STEP AP242 + setup sheet handoff)',
-    tier: 'DECLARED_GAP',
-    gate: 'report_only',
+    unit: 'mm',
+    comparator: 'lte',
+    target: 1e-4,
+    targetSummary:
+      'OD/ID rough (G71), finish (G70), groove/part (G75), single-point thread (G76/G32), Swiss Z-zone; FK back-plot tip error <= 1e-4 mm (horology) / 1e-3 mm (machining), 0 gouges, 6/6 chuck safety, K-08 identical',
+    tier: 'MUST_MATCH',
+    gate: 'verify',
     hostClass: 'any',
     competitorBaseline: 'Fusion 360 Turning / mill-turn CAM module [A]',
     source: 'A',
-    milestone: '—',
-    gapReason:
-      'Excluded from native CAM scope per Q4 / G-09; watch arbors, pinions, and screws use Tier-1 STEP AP242 + setup sheet handoff.',
+    milestone: 'Wave 18',
   },
 
   // ---------------------------------------------------------------------------

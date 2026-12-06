@@ -326,6 +326,78 @@
       "category": "CAM & Toolpaths",
       "summary": "Select endmill, ball-nose, bull-nose, or drill cutter geometry from the shop tool library."
     },
+    "cam-turning-blade-width": {
+      "category": "CAM & Toolpaths",
+      "title": "Groove & Parting Blade Width",
+      "summary": "Sets the cutting insert width for OD grooving and parting cutoff operations.",
+      "tip": "Left-edge parting datum shifts cutoff Z by minus blade width so finished part length stays exact."
+    },
+    "cam-turning-chuck-z": {
+      "category": "CAM & Toolpaths",
+      "title": "Chuck / Collet Clearance Z",
+      "summary": "Defines the negative Z safety plane ahead of the lathe chuck jaws or collet face.",
+      "tip": "All turning rapid and cutting moves must stay at or above this Z boundary to prevent collisions."
+    },
+    "cam-turning-css": {
+      "category": "CAM & Toolpaths",
+      "title": "Constant Surface Speed (G96)",
+      "summary": "Sets the target cutting surface speed in meters per minute for turning passes.",
+      "tip": "Always paired with the G50 maximum RPM clamp; single-point threading automatically locks fixed RPM (G97)."
+    },
+    "cam-turning-dialect-select": {
+      "category": "CAM & Toolpaths",
+      "title": "Lathe Post-Processor Dialect",
+      "summary": "Selects the target 2-axis CNC lathe controller dialect (Haas, Fanuc/Swiss, or LinuxCNC).",
+      "tip": "All shipped lathe dialects are reference-default presets; run dry-run Graphics before cutting bar stock."
+    },
+    "cam-turning-download-btn": {
+      "category": "CAM & Toolpaths",
+      "title": "Download Turning NC Program",
+      "summary": "Saves the back-plot-verified lathe NC file (.nc or .ngc) to your computer or shop output folder.",
+      "tip": "Enabled after Post & Back-Plot Turning NC succeeds with 6/6 lathe safety interlocks."
+    },
+    "cam-turning-generate-btn": {
+      "category": "CAM & Toolpaths",
+      "title": "Generate Turning Program",
+      "summary": "Builds a 2-axis or Swiss guide-bushing turning toolpath off-thread in the CAD Web Worker.",
+      "tip": "Extracts the meridian profile from an active revolved solid or uses a labeled stepped reference arbor/shaft."
+    },
+    "cam-turning-machine-style": {
+      "category": "CAM & Toolpaths",
+      "title": "Lathe Workholding Style",
+      "summary": "Switches between Conventional Chuck turning and Swiss Guide-Bushing Z-zone sequencing.",
+      "tip": "Swiss Guide-Bushing partitions slender arbors into sequential Z-zones (length <= 3x stock OD) to prevent deflection."
+    },
+    "cam-turning-max-rpm": {
+      "category": "CAM & Toolpaths",
+      "title": "Spindle Speed Clamp (G50)",
+      "summary": "Caps maximum spindle RPM during G96 Constant Surface Speed cuts as diameter approaches zero.",
+      "tip": "Emitted as G50 S<max> (Haas/Fanuc) or G96 D<max> (LinuxCNC) before every CSS cutting block."
+    },
+    "cam-turning-op-select": {
+      "category": "CAM & Toolpaths",
+      "title": "Turning Operation Preset",
+      "summary": "Chooses a complete turning/Swiss cycle or an individual rough, finish, groove, thread, or parting pass.",
+      "tip": "Complete Turning sequences facing, OD roughing, TNR finishing, grooving, constant-chip-area threading, and parting."
+    },
+    "cam-turning-post-btn": {
+      "category": "CAM & Toolpaths",
+      "title": "Post & Back-Plot Turning NC",
+      "summary": "Posts deterministic diameter-mode lathe G-code and runs independent 2-axis XZ forward-kinematic back-plot verification.",
+      "tip": "Checks diameter mode (X=2R), G50 before G96, G97 during threading, 0 radial gouges, parting width, and chuck clearance."
+    },
+    "cam-turning-stock-od": {
+      "category": "CAM & Toolpaths",
+      "title": "Bar Stock Outer Diameter",
+      "summary": "Sets the raw cylindrical bar stock outer diameter in the active display unit.",
+      "tip": "Converts cleanly between mm, um, and in with zero canonical rounding drift."
+    },
+    "cam-turning-thread-pitch": {
+      "category": "CAM & Toolpaths",
+      "title": "External Thread Pitch",
+      "summary": "Sets the synchronized axial pitch for 60-degree constant-chip-area external threading passes.",
+      "tip": "Supports both metric industrial threads and miniature horology watch screws under fixed-RPM G97."
+    },
     "cam-units-select": {
       "title": "G-Code Output Units",
       "category": "CAM & Toolpaths",

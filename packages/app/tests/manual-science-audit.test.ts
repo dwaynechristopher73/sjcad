@@ -30,23 +30,34 @@ import {
   DEFAULT_WCS_G54,
   POST_DIALECT_ORDER,
   STARTER_SHOP_TOOL_LIBRARY,
+  TURNING_DIALECT_ORDER,
   assembleCamProgram,
   computeAnalyticEngagementDeg,
+  computeConstantChipAreaThreadPasses,
+  computeCssSpindleRpm,
   computeMaterialFeedsAndSpeeds,
+  computeSwissZones,
+  computeTnrOffset,
   computeToolpathMetrics,
   createHybridSurfaceModelFromMesh,
   cutterTipOffsetZ,
   findStarterShopTool,
+  findTurningToolPreset,
   format4dp,
   generate3DScallopToolpath,
+  generateTurningProgram,
   postProcessCamProgram,
+  postProcessTurningProgram,
   solveForwardKinematics,
   solveInverseKinematics,
   verifyCncOfflineArtifact,
+  verifyTurningBackPlot,
   type CamOperationResult,
   type CamSetupSpec,
   type PostProcessOptions,
   type ToolpathMove,
+  type TurningProfile2D,
+  type TurningStockSpec,
 } from '@sjcad/cam';
 import {
   DEFAULT_FRICTION_JEWEL_INTERFERENCE_MM,
@@ -234,10 +245,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.6.0');
+    expect(registry.platformVersion).toBe('1.7.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(60);
+    expect(registry.formulas.length).toBe(62);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -1692,5 +1703,109 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     });
     expect(sheet.pdfBytes.byteLength).toBeGreaterThan(200);
     expect(parsePdf14Metrics(sheet.pdfBytes).xrefValid).toBe(true);
+  });
+
+  it('EQ-CAM-008..009: verifies 2-axis turning CSS/TNR/constant-chip-area threading, Swiss Z-zones, and 3-dialect FK back-plot (H-07)', () => {
+    // EQ-CAM-008: Constant Surface Speed G96 with mandatory G50 RPM clamp
+    const rpm20 = computeCssSpindleRpm(150, 20, 6000);
+    expect(Math.abs(rpm20 - (1000 * 150) / (Math.PI * 20))).toBeLessThanOrEqual(1e-12);
+    expect(computeCssSpindleRpm(150, 0.2, 6000)).toBe(6000);
+
+    // EQ-CAM-008: ISO 1832 Tool Nose Radius Compensation (Q=3) on 45-degree chamfer <= 1e-12 mm
+    const rn = 0.4;
+    const tnr45 = computeTnrOffset(rn, 3, Math.PI / 4);
+    const expected45 = rn * (Math.SQRT1_2 - 1);
+    expect(Math.abs(tnr45.dRMm - expected45)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(tnr45.dZMm - expected45)).toBeLessThanOrEqual(1e-12);
+
+    // EQ-CAM-008: Constant-chip-area 60-deg threading equality <= 1e-12 mm^2
+    const passes = computeConstantChipAreaThreadPasses({
+      designation: 'M6x1.0',
+      majorDiameterMm: 6.0,
+      pitchMm: 1.0,
+      zStartMm: -1.0,
+      zEndMm: -8.0,
+      passCount: 6,
+      springPassCount: 2,
+    });
+    const roughPasses = passes.filter((p) => !p.isSpringPass);
+    const springPasses = passes.filter((p) => p.isSpringPass);
+    expect(roughPasses).toHaveLength(6);
+    expect(springPasses).toHaveLength(2);
+    const area0 = roughPasses[0]!.chipAreaMm2;
+    for (const p of roughPasses) {
+      expect(Math.abs(p.chipAreaMm2 - area0)).toBeLessThanOrEqual(1e-12);
+    }
+
+    // EQ-CAM-008: Swiss guide-bushing Z-zone partitioning L_zone <= 3 * D_stock
+    const zones = computeSwissZones(0, -12, 2.5, 3.0);
+    expect(zones.length).toBeGreaterThanOrEqual(2);
+    for (const z of zones) {
+      expect(z.lengthMm).toBeLessThanOrEqual(3.0 * 2.5 + 1e-9);
+    }
+
+    // EQ-CAM-009: 3-dialect Haas/Fanuc/LinuxCNC post + independent FK back-plot <= 1e-5 mm, 6/6 safety, K-08 3x SHA-256
+    const profile: TurningProfile2D = {
+      odSegments: [
+        { kind: 'line', r0Mm: 0, z0Mm: 0, r1Mm: 0.4, z1Mm: 0 },
+        { kind: 'line', r0Mm: 0.4, z0Mm: 0, r1Mm: 0.4, z1Mm: -3 },
+        { kind: 'line', r0Mm: 0.4, z0Mm: -3, r1Mm: 0.8, z1Mm: -3 },
+        { kind: 'line', r0Mm: 0.8, z0Mm: -3, r1Mm: 0.8, z1Mm: -10 },
+      ],
+      idSegments: [],
+      zFrontMm: 0,
+      zBackMm: -10,
+      maxOdMm: 1.6,
+      minIdMm: 0,
+    };
+    const stock: TurningStockSpec = {
+      stockOdMm: 2.0,
+      stockLengthMm: 25,
+      frontFaceAllowanceMm: 0.2,
+      chuckClearanceZMm: -16,
+      machineStyle: 'swiss-guide-bushing',
+      guideBushingMaxStickoutRatio: 3.0,
+      materialId: 'brass-c36000',
+      sourceTag: 'reference-default',
+    };
+    const program = generateTurningProgram({
+      id: 'audit-swiss-arbor',
+      precisionProfile: 'horology',
+      profile,
+      stock,
+      odTool: findTurningToolPreset('turn-od-horology-r005')!,
+      grooveTool: findTurningToolPreset('turn-groove-horology-02mm')!,
+      threadTool: findTurningToolPreset('turn-thread-60deg')!,
+      partingTool: findTurningToolPreset('turn-parting-horology-05mm')!,
+      grooves: [{ zFrontMm: -4.0, zBackMm: -4.4, bottomRadiusMm: 0.6, topRadiusMm: 0.8 }],
+      threads: [{ designation: 'S0.9x0.225', majorDiameterMm: 0.9, pitchMm: 0.225, zStartMm: -0.5, zEndMm: -2.5 }],
+      parting: { zPartBackMm: -10, outerRadiusMm: 0.8, bladeDatumEdge: 'left' },
+    });
+    expect(program.swissZoneCount).toBeGreaterThanOrEqual(2);
+
+    for (const dialect of TURNING_DIALECT_ORDER) {
+      const p1 = postProcessTurningProgram(program, { dialect, units: 'mm', coordinateMode: 'diameter' });
+      const p2 = postProcessTurningProgram(program, { dialect, units: 'mm', coordinateMode: 'diameter' });
+      const p3 = postProcessTurningProgram(program, { dialect, units: 'mm', coordinateMode: 'diameter' });
+      expect(sha256Hex(p1.gcode)).toBe(sha256Hex(p2.gcode));
+      expect(sha256Hex(p2.gcode)).toBe(sha256Hex(p3.gcode));
+      expect(p1.sourceTag).toBe('reference-default');
+
+      const bp = verifyTurningBackPlot(p1.gcode, program, {
+        dialect,
+        expectedUnits: 'mm',
+        expectedCoordinateMode: 'diameter',
+        partingBladeDatumEdge: 'left',
+      });
+      expect(bp.passed, `${dialect}: ${bp.failures.join('; ')}`).toBe(true);
+      expect(bp.maxTipErrorMm).toBeLessThanOrEqual(1e-5);
+      expect(bp.gougeCount).toBe(0);
+      expect(bp.safety.hasG18PlaneAndSafeStartup).toBe(true);
+      expect(bp.safety.hasExplicitUnitAndDiaRadMode).toBe(true);
+      expect(bp.safety.hasG50SpindleClampBeforeCss).toBe(true);
+      expect(bp.safety.hasFixedRpmDuringThreading).toBe(true);
+      expect(bp.safety.hasZeroChuckJawCollisions).toBe(true);
+      expect(bp.safety.hasCleanProgramEndAndRetract).toBe(true);
+    }
   });
 });

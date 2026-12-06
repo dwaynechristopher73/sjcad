@@ -1580,8 +1580,8 @@ function scanChunkCopyItems(
         txt.includes('pm-close-btn') ||
         txt.includes('pm-select') ||
         txt.includes('pm-field') ||
-        txt.includes('thead') ||
-        txt.includes('details') ||
+        (role === 'main' && (txt.includes('"thead"') || txt.includes("'thead'"))) ||
+        (role === 'main' && (txt.includes('"details"') || txt.includes("'details'"))) ||
         txt.includes('role:"alert"') ||
         txt.includes('role:"tablist"')
       ) {
@@ -2162,6 +2162,7 @@ function isSeqControlBarrier(n: ts.Node): boolean {
     isAstFunctionLike(n) ||
     ts.isClassLike(n) ||
     ts.isBindingElement(n) ||
+    isInAssignmentTarget(n) ||
     ts.isCaseClause(n) ||
     ts.isDefaultClause(n)
   );

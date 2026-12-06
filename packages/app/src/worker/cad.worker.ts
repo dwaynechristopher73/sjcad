@@ -233,22 +233,31 @@ import {
   DEFAULT_CNC_ENVELOPE_MM,
   DEFAULT_MATERIAL_PRESETS,
   DEFAULT_WCS_G54,
+  extractTurningProfileFromBRep,
+  findTurningToolPreset,
   generate2DAdaptiveToolpath,
   generate2DContourToolpath,
   generate3DParallelToolpath,
   generate5AxisSwarfToolpath,
   generateTiltedWorkplane3Plus2Operation,
+  generateTurningProgram,
   HolderCollisionDetector,
   postProcessCamProgram,
+  postProcessTurningProgram,
   STARTER_SHOP_TOOL_LIBRARY,
   TriDexelSimulator,
+  TURNING_DIALECT_DESCRIPTORS,
   verifyCncOfflineArtifact,
+  verifyTurningBackPlot,
   type CamFixtureKeepOutBox,
   type CamOperationResult,
   type CamProgram,
   type CamSetupSpec,
   type CamToolDefinition,
   type PostDialectId,
+  type TurningProfile2D,
+  type TurningProgram,
+  type TurningStockSpec,
 } from '@sjcad/cam';
 import {
   createHorologyViewportTessellationResolver,
@@ -4869,8 +4878,10 @@ interface ActiveCamSession {
 }
 
 let activeCamSession: ActiveCamSession | null = null;
+let activeTurningProgram: TurningProgram | null = null;
 const disposeActiveCam = (): void => {
   activeCamSession = null;
+  activeTurningProgram = null;
 };
 
 function buildRoundedRectContour2D(x0: number, y0: number, x1: number, y1: number, r: number): Contour2D {
@@ -5415,10 +5426,322 @@ export function generateCamToolpathForContext(
   };
 }
 
+function buildReferenceTurningProfile(
+  stockOdMm: number,
+  chuckClearanceZMm: number,
+  bladeWidthMm: number,
+  machineStyle: 'conventional-chuck' | 'swiss-guide-bushing',
+): TurningProfile2D {
+  const stockR = stockOdMm / 2;
+  const r2 = Math.max(0.35, Math.min(stockR * 0.85, stockR - Math.min(1.0, stockR * 0.15)));
+  const r1 = Math.max(0.2, Math.min(r2 * 0.72, r2 - Math.min(1.5, r2 * 0.25)));
+  const maxSafeLen = Math.max(4, Math.abs(chuckClearanceZMm) - bladeWidthMm - 2.0);
+  const targetLen =
+    machineStyle === 'swiss-guide-bushing'
+      ? Math.min(maxSafeLen, Math.max(10, stockOdMm * 3.35))
+      : Math.min(maxSafeLen, Math.max(8, stockOdMm * 1.8));
+  const zBack = -Math.round(targetLen * 100) / 100;
+  const zMid = -Math.round(targetLen * 0.42 * 100) / 100;
+  const ch = Math.min(0.4, r1 * 0.25, Math.abs(zMid) * 0.15);
+  return {
+    odSegments: [
+      { kind: 'line', r0Mm: 0, z0Mm: 0, r1Mm: r1 - ch, z1Mm: 0 },
+      { kind: 'line', r0Mm: r1 - ch, z0Mm: 0, r1Mm: r1, z1Mm: -ch },
+      { kind: 'line', r0Mm: r1, z0Mm: -ch, r1Mm: r1, z1Mm: zMid },
+      { kind: 'line', r0Mm: r1, z0Mm: zMid, r1Mm: r2, z1Mm: zMid },
+      { kind: 'line', r0Mm: r2, z0Mm: zMid, r1Mm: r2, z1Mm: zBack },
+    ],
+    idSegments: [],
+    zFrontMm: 0,
+    zBackMm: zBack,
+    maxOdMm: r2 * 2,
+    minIdMm: 0,
+  };
+}
+
+function buildTurningOverlay(program: TurningProgram): {
+  readonly overlay: CamToolpathOverlayPayload;
+  readonly moveCount: number;
+  readonly linearMoveCount: number;
+  readonly analyticArcCount: number;
+  readonly totalCutLengthMm: number;
+  readonly rapidLengthMm: number;
+} {
+  const rapid: number[] = [];
+  const cut: number[] = [];
+  let moveCount = 0;
+  let linearMoveCount = 0;
+  let analyticArcCount = 0;
+  let totalCutLengthMm = 0;
+  let rapidLengthMm = 0;
+  let minX = Number.POSITIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  const grow = (r: number, z: number): void => {
+    if (r < minX) minX = r;
+    if (r > maxX) maxX = r;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  };
+  let curR = program.stock.stockOdMm / 2 + 2;
+  let curZ = program.profile.zFrontMm + 2;
+  for (const op of program.operations) {
+    for (const m of op.moves) {
+      if (m.rMm === undefined && m.zMm === undefined) continue;
+      const nr = m.rMm ?? curR;
+      const nz = m.zMm ?? curZ;
+      moveCount += 1;
+      const dist = Math.hypot(nr - curR, nz - curZ);
+      grow(curR, curZ);
+      grow(nr, nz);
+      if (m.kind === 'rapid') {
+        rapid.push(curR, 0, curZ, nr, 0, nz);
+        rapidLengthMm += dist;
+      } else if (m.kind === 'linear' || m.kind === 'thread-pass') {
+        cut.push(curR, 0, curZ, nr, 0, nz);
+        linearMoveCount += 1;
+        totalCutLengthMm += dist;
+      } else if (m.kind === 'arc-cw' || m.kind === 'arc-ccw') {
+        analyticArcCount += 1;
+        const cR = curR + (m.centerOffsetRMm ?? 0);
+        const cZ = curZ + (m.centerOffsetZMm ?? 0);
+        const rad = Math.hypot(curR - cR, curZ - cZ);
+        const a0 = Math.atan2(curR - cR, curZ - cZ);
+        let a1 = Math.atan2(nr - cR, nz - cZ);
+        const cw = m.kind === 'arc-cw';
+        if (cw && a1 >= a0) a1 -= 2 * Math.PI;
+        if (!cw && a1 <= a0) a1 += 2 * Math.PI;
+        const segs = 12;
+        let pr = curR;
+        let pz = curZ;
+        for (let i = 1; i <= segs; i += 1) {
+          const ang = a0 + ((a1 - a0) * i) / segs;
+          const sr = i === segs ? nr : cR + rad * Math.sin(ang);
+          const sz = i === segs ? nz : cZ + rad * Math.cos(ang);
+          cut.push(pr, 0, pz, sr, 0, sz);
+          totalCutLengthMm += Math.hypot(sr - pr, sz - pz);
+          grow(sr, sz);
+          pr = sr;
+          pz = sz;
+        }
+      }
+      curR = nr;
+      curZ = nz;
+    }
+  }
+  if (!Number.isFinite(minX)) {
+    minX = 0;
+    maxX = program.stock.stockOdMm / 2;
+    minZ = program.profile.zBackMm;
+    maxZ = 0;
+  }
+  const rapidSegments = new Float32Array(rapid);
+  const cutSegments = new Float32Array(cut);
+  const axisTickSegments = new Float32Array(0);
+  return {
+    overlay: {
+      rapidSegments,
+      cutSegments,
+      axisTickSegments,
+      boundingBox: { min: [-maxX, -maxX, minZ], max: [maxX, maxX, maxZ] },
+    },
+    moveCount,
+    linearMoveCount,
+    analyticArcCount,
+    totalCutLengthMm,
+    rapidLengthMm,
+  };
+}
+
+function handleGenerateTurningToolpath(
+  params: CamGenerateRequestParams,
+  k: BRepKernel,
+  activeSession: DocumentSession | null,
+): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[]; readonly program: TurningProgram } {
+  const t = params.turning!;
+  if (
+    !Number.isFinite(t.stockOdMm) ||
+    t.stockOdMm <= 0 ||
+    !Number.isFinite(t.chuckClearanceZMm) ||
+    t.chuckClearanceZMm >= 0 ||
+    !Number.isFinite(t.threadPitchMm) ||
+    t.threadPitchMm <= 0 ||
+    !Number.isFinite(t.grooveBladeWidthMm) ||
+    t.grooveBladeWidthMm <= 0 ||
+    !Number.isFinite(t.cssMPerMin) ||
+    t.cssMPerMin <= 0 ||
+    !Number.isFinite(t.maxRpmG50) ||
+    t.maxRpmG50 < 100
+  ) {
+    throw new RangeError('Turning parameters must be valid finite numbers (stockOd > 0, chuckClearanceZ < 0, pitch/blade/CSS > 0, maxRPM >= 100).');
+  }
+  const docProfile = activeSession?.evaluate().state.precisionProfile;
+  const precisionProfile =
+    docProfile ?? (t.machineStyle === 'swiss-guide-bushing' && t.stockOdMm <= 6 ? 'horology' : 'machining');
+
+  let geometrySource: CamGeometrySource = 'demo-fallback';
+  let geometrySourceLabel = `Demo Proxy Geometry — stepped ${t.machineStyle === 'swiss-guide-bushing' ? 'Swiss arbor' : 'lathe shaft'} (create/select a revolved solid to turn your part)`;
+  const extracted =
+    activeSession !== null
+      ? withActiveDocumentSolidShape(
+          (target) => {
+            try {
+              const prof = extractTurningProfileFromBRep(target.kernel, target.shapeId);
+              if (prof.maxOdMm <= t.stockOdMm + 1e-6 && prof.zBackMm - t.grooveBladeWidthMm >= t.chuckClearanceZMm + 1e-4) {
+                geometrySource = 'active-document';
+                geometrySourceLabel = `Active revolved solid: ${target.title} (Ø${prof.maxOdMm.toFixed(2)} × ${(prof.zFrontMm - prof.zBackMm).toFixed(2)} mm)`;
+                return prof;
+              }
+            } catch {
+              // Non-axisymmetric active solid falls back cleanly to stepped reference profile
+            }
+            return null;
+          },
+          { kernel: k, session: activeSession },
+        )
+      : null;
+
+  const profile =
+    extracted ?? buildReferenceTurningProfile(t.stockOdMm, t.chuckClearanceZMm, t.grooveBladeWidthMm, t.machineStyle);
+  const stockLengthMm = Math.max(Math.abs(t.chuckClearanceZMm) + 12, profile.zFrontMm - profile.zBackMm + t.grooveBladeWidthMm + 15);
+  const stock: TurningStockSpec = {
+    stockOdMm: t.stockOdMm,
+    stockLengthMm,
+    frontFaceAllowanceMm: t.stockOdMm <= 6 ? 0.2 : 0.5,
+    chuckClearanceZMm: t.chuckClearanceZMm,
+    machineStyle: t.machineStyle,
+    guideBushingMaxStickoutRatio: 3.0,
+    materialId: params.materialId,
+    sourceTag: 'reference-default',
+  };
+
+  const isMicro = t.stockOdMm <= 6.0 || precisionProfile === 'horology';
+  const odTool = findTurningToolPreset(isMicro ? 'turn-od-horology-r005' : 'turn-od-cnmg-r04')!;
+  const grooveBase = findTurningToolPreset(isMicro ? 'turn-groove-horology-02mm' : 'turn-groove-2mm')!;
+  const partBase = findTurningToolPreset(isMicro ? 'turn-parting-horology-05mm' : 'turn-parting-2mm')!;
+  const grooveTool = { ...grooveBase, bladeWidthMm: t.grooveBladeWidthMm };
+  const partingTool = { ...partBase, bladeWidthMm: t.grooveBladeWidthMm };
+  const threadTool = findTurningToolPreset('turn-thread-60deg')!;
+
+  const partLen = profile.zFrontMm - profile.zBackMm;
+  const frontSeg = profile.odSegments.find((s) => s.kind === 'line' && Math.abs(s.r0Mm - s.r1Mm) < 1e-6 && s.r0Mm > 0);
+  const frontR = frontSeg !== undefined ? frontSeg.r0Mm : profile.maxOdMm * 0.35;
+  const rearR = profile.maxOdMm / 2;
+  const gWidth = Math.max(t.grooveBladeWidthMm, t.grooveBladeWidthMm * 1.15);
+  const gFrontZ = Math.max(profile.zBackMm + gWidth + 1.0, -partLen * 0.58);
+  const gBackZ = gFrontZ - gWidth;
+  const threadZStart = -Math.min(0.6, partLen * 0.05);
+  const threadZEnd = Math.max(profile.zBackMm + 2.0, -partLen * 0.36);
+
+  const op = t.operation;
+  const includeAll = op === 'turn-swiss-complete';
+  const program = generateTurningProgram({
+    id: `h07-${op}`,
+    precisionProfile,
+    wcsOffset: params.wcsOffset,
+    profile,
+    stock,
+    odTool,
+    surfaceSpeedMPerMin: t.cssMPerMin,
+    maxRpmClamp: t.maxRpmG50,
+    includeFacing: includeAll || op === 'turn-od-rough',
+    includeOdRough: includeAll || op === 'turn-od-rough',
+    includeOdFinish: includeAll || op === 'turn-od-finish',
+    ...(includeAll || op === 'turn-od-groove'
+      ? {
+          grooveTool,
+          grooves: [
+            {
+              zFrontMm: gFrontZ,
+              zBackMm: gBackZ,
+              topRadiusMm: rearR,
+              bottomRadiusMm: Math.max(rearR * 0.55, rearR - Math.min(1.2, rearR * 0.25)),
+            },
+          ],
+        }
+      : {}),
+    ...(includeAll || op === 'turn-od-thread'
+      ? {
+          threadTool,
+          threads: [
+            {
+              designation: `M${(frontR * 2).toFixed(1)}x${t.threadPitchMm.toFixed(3)}`,
+              majorDiameterMm: frontR * 2,
+              pitchMm: t.threadPitchMm,
+              zStartMm: threadZStart,
+              zEndMm: threadZEnd,
+            },
+          ],
+        }
+      : {}),
+    ...(includeAll || op === 'turn-parting'
+      ? {
+          partingTool,
+          parting: {
+            zPartBackMm: profile.zBackMm,
+            outerRadiusMm: rearR,
+            bladeDatumEdge: 'left',
+          },
+        }
+      : {}),
+  });
+
+  const built = buildTurningOverlay(program);
+  const matPreset = DEFAULT_MATERIAL_PRESETS[params.materialId];
+  return {
+    program,
+    payload: {
+      programId: program.id,
+      strategy: op,
+      axisTier: '2.5-axis',
+      toolId: odTool.id,
+      toolName: odTool.name,
+      materialId: params.materialId,
+      materialName: matPreset.name,
+      wcsOffset: params.wcsOffset,
+      spindleRpm: Math.round(t.maxRpmG50),
+      feedRateMmPerMin: Math.round(t.cssMPerMin),
+      moveCount: built.moveCount,
+      linearMoveCount: built.linearMoveCount,
+      analyticArcCount: built.analyticArcCount,
+      totalCutLengthMm: built.totalCutLengthMm,
+      rapidLengthMm: built.rapidLengthMm,
+      estimatedTimeSec: program.totalEstimatedTimeSec,
+      maxEngagementAngleDeg: 0,
+      maxAxisStepDeg: 0,
+      sourceTag: 'reference-default',
+      warnings: program.warnings,
+      overlay: built.overlay,
+      geometrySource,
+      geometrySourceLabel,
+      turningMeta: {
+        machineStyle: t.machineStyle,
+        swissZoneCount: program.swissZoneCount,
+        operationCount: program.operations.length,
+        stockOdMm: t.stockOdMm,
+        chuckClearanceZMm: t.chuckClearanceZMm,
+      },
+    },
+    transferables: [
+      built.overlay.rapidSegments.buffer,
+      built.overlay.cutSegments.buffer,
+      built.overlay.axisTickSegments.buffer,
+    ],
+  };
+}
+
 function handleGenerateCamToolpath(
   params: CamGenerateRequestParams,
 ): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[] } {
+  if (params.turning?.enabled === true) {
+    const res = handleGenerateTurningToolpath(params, requireKernel(), session);
+    activeCamSession = null;
+    activeTurningProgram = res.program;
+    return { payload: res.payload, transferables: res.transferables };
+  }
   const res = generateCamToolpathForContext(params, { kernel: requireKernel(), session });
+  activeTurningProgram = null;
   activeCamSession = res.sessionState;
   return { payload: res.payload, transferables: res.transferables };
 }
@@ -5536,6 +5859,55 @@ function handleRunCamSimulation(
 }
 
 function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResultPayload {
+  if (params.turningDialect !== undefined) {
+    if (activeTurningProgram === null) throw new Error('Generate an H-07 turning program first.');
+    const units = params.outputUnits ?? 'mm';
+    const out = postProcessTurningProgram(activeTurningProgram, {
+      dialect: params.turningDialect,
+      units,
+      coordinateMode: 'diameter',
+      programNumber: params.programNumber ?? 1001,
+      emitCannedThreadCycle: params.emitCannedThreadCycle ?? false,
+    });
+    const bp = verifyTurningBackPlot(out.gcode, activeTurningProgram, {
+      dialect: params.turningDialect,
+      expectedUnits: units,
+      expectedCoordinateMode: 'diameter',
+      partingBladeDatumEdge: 'left',
+    });
+    const desc = TURNING_DIALECT_DESCRIPTORS[params.turningDialect];
+    return {
+      dialect: out.dialect,
+      displayName: desc.label,
+      fileExtension: out.fileExtension,
+      filename: `sjcad-${activeTurningProgram.id}-${out.dialect}${out.fileExtension}`,
+      code: out.gcode,
+      lineCount: out.lineCount,
+      bytes: out.byteLength,
+      sourceTag: out.sourceTag,
+      or08OwnerNote:
+        'OR-08 REFERENCE-DEFAULT LATHE (TODO-OWNER): No physical lathe configured — verify chuck clearance & dry-run before cutting.',
+      warnings: out.warnings,
+      backPlot: {
+        dialect: 'haas-ngc',
+        passed: bp.passed,
+        parsedMotionCount: bp.moveCount,
+        maxTipErrorMm: bp.maxTipErrorMm,
+        maxAxisErrorDeg: 0,
+        maxArcRadiusErrorMm: bp.maxArcRadiusErrorMm,
+        safetyChecks: {
+          hasSafeStartupModalBlock: bp.safety.hasG18PlaneAndSafeStartup,
+          hasExplicitUnitLock: bp.safety.hasExplicitUnitAndDiaRadMode,
+          hasSafeZFirstRetractBeforeToolChange: bp.safety.hasG50SpindleClampBeforeCss,
+          hasCleanProgramEnd: bp.safety.hasCleanProgramEndAndRetract,
+          hasBalancedTcpcAndWorkplaneCancel: bp.safety.hasFixedRpmDuringThreading,
+          rotaryWithinLimits: bp.safety.hasZeroChuckJawCollisions,
+        },
+        parseErrors: bp.failures,
+      },
+      turningBackPlot: bp,
+    };
+  }
   if (activeCamSession === null) throw new Error('Generate a CAM toolpath first.');
   const { program } = activeCamSession;
   const opts = {

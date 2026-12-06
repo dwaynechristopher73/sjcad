@@ -45,6 +45,9 @@ import type {
   CamWcsOffset,
   PostDialectId,
   PostProcessOutput,
+  TurningBackPlotReport,
+  TurningDialectId,
+  TurningMachineStyle,
 } from '@sjcad/cam';
 import type {
   BeltMeasurementDatum,
@@ -991,12 +994,33 @@ export interface Hg2HandoffExportPayload {
   readonly summary: string;
 }
 
+export type CamTurningOpPresetId =
+  | 'turn-swiss-complete'
+  | 'turn-od-rough'
+  | 'turn-od-finish'
+  | 'turn-od-groove'
+  | 'turn-od-thread'
+  | 'turn-parting';
+
 export type CamUiStrategyId =
   | '2d-contour'
   | '2d-adaptive'
   | '3d-parallel'
   | '3plus2-positional'
-  | '5-axis-swarf';
+  | '5-axis-swarf'
+  | CamTurningOpPresetId;
+
+export interface CamTurningGenerateParams {
+  readonly enabled: true;
+  readonly operation: CamTurningOpPresetId;
+  readonly machineStyle: TurningMachineStyle;
+  readonly stockOdMm: number;
+  readonly chuckClearanceZMm: number;
+  readonly threadPitchMm: number;
+  readonly grooveBladeWidthMm: number;
+  readonly cssMPerMin: number;
+  readonly maxRpmG50: number;
+}
 
 export type CamSimEngineId = 'zmap' | 'tridexel';
 
@@ -1028,9 +1052,18 @@ export interface CamGenerateRequestParams {
   readonly stepdownMm: number;
   readonly stepoverMm: number;
   readonly targetEngagementDeg: number;
+  readonly turning?: CamTurningGenerateParams | undefined;
 }
 
 export type CamGeometrySource = 'active-document' | 'demo-fallback';
+
+export interface CamTurningSummaryMeta {
+  readonly machineStyle: TurningMachineStyle;
+  readonly swissZoneCount: number;
+  readonly operationCount: number;
+  readonly stockOdMm: number;
+  readonly chuckClearanceZMm: number;
+}
 
 export interface CamGenerateResultPayload {
   readonly programId: string;
@@ -1057,6 +1090,7 @@ export interface CamGenerateResultPayload {
   readonly geometrySource?: CamGeometrySource | undefined;
   readonly geometrySourceLabel?: string | undefined;
   readonly effectiveStepoverMm?: number | undefined;
+  readonly turningMeta?: CamTurningSummaryMeta | undefined;
 }
 
 export interface CamSimRequestParams {
@@ -1086,10 +1120,12 @@ export interface CamPostRequestParams {
   readonly outputUnits?: 'mm' | 'in' | undefined;
   readonly programNumber?: number | undefined;
   readonly safeRetractMode?: 'g53-z0' | 'g28-z0' | 'clearance-z' | undefined;
+  readonly turningDialect?: TurningDialectId | undefined;
+  readonly emitCannedThreadCycle?: boolean | undefined;
 }
 
 export interface CamPostResultPayload {
-  readonly dialect: PostDialectId;
+  readonly dialect: PostDialectId | TurningDialectId;
   readonly displayName: string;
   readonly fileExtension: PostProcessOutput['fileExtension'];
   readonly filename: string;
@@ -1100,6 +1136,7 @@ export interface CamPostResultPayload {
   readonly or08OwnerNote: string;
   readonly warnings: readonly string[];
   readonly backPlot: BackPlotVerificationReport;
+  readonly turningBackPlot?: TurningBackPlotReport | undefined;
 }
 
 export interface ConfigurationCsvImportRequestParams {
