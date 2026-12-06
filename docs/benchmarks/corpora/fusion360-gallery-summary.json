@@ -5,20 +5,20 @@
   "pinnedRef": "AutodeskAILab/Fusion360GalleryDataset@r1.0.1-test-1725",
   "manifestChecksumsPinned": true,
   "licenseAccepted": true,
-  "commit": "50bae28",
-  "generatedAtIso": "2026-12-05T09:25:44.018Z",
+  "commit": "dffa67e",
+  "generatedAtIso": "2026-12-06T02:40:24.250Z",
   "hostClass": "desktop",
   "totalModels": 1725,
-  "passedModels": 1674,
+  "passedModels": 1683,
   "crashes": 0,
   "leakedHandles": 0,
   "result": {
     "id": "F-02",
-    "value": 97.04,
+    "value": 97.57,
     "pass": false,
     "unit": "pct",
     "testCount": 1725,
-    "passedTestCount": 1674,
-    "notes": "1674/1725 Fusion designs replayed & valid (97.04%; replayed=1714; max vol rel 7.53e+1; 0 crashes; peakRSS=0.797GB; 0 leaked handles)"
+    "passedTestCount": 1683,
+    "notes": "1683/1725 Fusion designs replayed & valid (97.57%; replayed=1717; max vol rel 6.27e+0; 0 crashes; peakRSS=0.583GB; 0 leaked handles)"
   }
 }

@@ -3,7 +3,7 @@
 > **Rule (`.agents/rules/04-next-chat-prompt.md`):** Side-Track sessions (injected research, doc/ADR amendments, bug reports, or ad-hoc changes) **NEVER** edit `docs/prompts/NEXT-CHAT.md` and **NEVER** emit a competing `Next Chat Prompt`. Instead, they append a 1-line note under **Pending Injected Notes** below. Every Primary Session launched from `docs/prompts/NEXT-CHAT.md` reads this file at startup, absorbs relevant notes from `main`, and moves handled items to **Processed Injected Notes** at close-out.
 
 ## Pending Injected Notes
-*(Empty — all injected side-track notes absorbed and processed through Wave 15 Stage Close `v1.4.0`.)*
+*(Empty — all injected side-track notes absorbed and processed through Wave 17 Stage Close `v1.6.0`.)*
 
 ## Processed Injected Notes
 - `2026-12-03` | `chore/wave-14-close` (`57fd837` / `eab547f`, CI runs `47073731828` & `47118286967` PASS) | `[resolved in Wave 14 Stage Close before v1.3.0 tag]` **Pre-Existing `E-02` Node-Mirror Parity Bug from PR #132 (`efacdb0`, CI run `47011426133`):** Mirrored `z.creaseSegments` shifting from `packages/app/src/worker/cad.worker.ts::offsetPatternsForPreview` into `packages/app/perf/emit-e02-determinism.ts` (`L96-102`, `L336-348`, `+0 B` `P-18` perf-only file); verified local `matchesNodeKernel: true` and live 3-OS GitHub Actions `cross-os-determinism.yml` runs `47073731828` (`57fd837`) & `47118286967` (`eab547f`) `100%` PASS (`linux`/`darwin`/`win32` byte-identical `AP214`/`AP242`/`SVG`/`DXF` matching Node kernel).
