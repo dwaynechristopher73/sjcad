@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (85-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (87-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 85 parallel shards)'
+        description: 'Optional single shard to run (empty = all 87 parallel shards)'
         required: false
         default: ''
         type: string
@@ -68,11 +68,16 @@ jobs:
             multi_shard: true
             mutate: 'src/sketch/profile-extractor.ts,src/precision/precision-profile.ts'
             vitest_config: 'vitest.stryker-pure.config.ts'
-          - shard: kernel-topo-naming
+          - shard: kernel-topo-naming-a
             pkg: kernel
             workspace: '@sjcad/kernel'
             multi_shard: true
-            mutate: 'src/topology/topology-naming.ts'
+            mutate: 'src/topology/topology-naming.ts:1-@buildPathSweepTopologyTags'
+          - shard: kernel-topo-naming-b
+            pkg: kernel
+            workspace: '@sjcad/kernel'
+            multi_shard: true
+            mutate: 'src/topology/topology-naming.ts:@buildPathSweepTopologyTags-999999'
           - shard: kernel-sketch3d-datum
             pkg: kernel
             workspace: '@sjcad/kernel'
@@ -257,7 +262,12 @@ jobs:
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
-            mutate: 'src/2d/technical-drawing-schema.ts,src/2d/technical-drawing-layout.ts,src/2d/pdf-writer.ts'
+            mutate: 'src/2d/technical-drawing-schema.ts,src/2d/pdf-writer.ts'
+          - shard: interchange-2d-drawing-layout
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/2d/technical-drawing-layout.ts'
           - shard: interchange-3d
             pkg: interchange
             workspace: '@sjcad/interchange'

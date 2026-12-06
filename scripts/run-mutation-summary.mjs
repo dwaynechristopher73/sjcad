@@ -10,7 +10,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Canonical 6 mutation-tested headless packages and 85 CI shards (ADR 029 §2.2 / H13-T2 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
+ * Canonical 6 mutation-tested headless packages and 87 CI shards (ADR 029 §2.2 / H13-T2 / H13-T6 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
  */
 export const MUTATION_PACKAGES = Object.freeze([
   Object.freeze({
@@ -25,7 +25,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'kernel-solver-sparse',
       'kernel-constraints',
       'kernel-profile-extract',
-      'kernel-topo-naming',
+      'kernel-topo-naming-a',
+      'kernel-topo-naming-b',
       'kernel-sketch3d-datum',
       'kernel-document-a',
       'kernel-document-b',
@@ -71,6 +72,7 @@ export const MUTATION_PACKAGES = Object.freeze([
       'interchange-2d-hpgl-kerf',
       'interchange-2d-cam-tiled',
       'interchange-2d-drawing-pdf',
+      'interchange-2d-drawing-layout',
       'interchange-3d',
       'interchange-verify-laser',
       'interchange-verify-machines',
