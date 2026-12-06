@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (89-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (91-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 89 parallel shards)'
+        description: 'Optional single shard to run (empty = all 91 parallel shards)'
         required: false
         default: ''
         type: string
@@ -483,6 +483,16 @@ jobs:
             workspace: '@sjcad/cam'
             multi_shard: true
             mutate: 'src/verify/cnc-offline-verifier.ts'
+          - shard: cam-turning-core
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: true
+            mutate: 'src/turning/turning-schema.ts,src/turning/turning-2axis.ts'
+          - shard: cam-turning-post-backplot
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: true
+            mutate: 'src/turning/turning-post.ts,src/turning/turning-backplot.ts'
     steps:
       - name: Skip unselected shard on manual dispatch
         id: filter
@@ -591,7 +601,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 89 Shards & Enforce Package Thresholds
+    name: Merge 91 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

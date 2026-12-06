@@ -111,3 +111,41 @@ This chapter documents the complete machining science in `@sjcad/cam`: feeds and
   4. **`VM-CNC-04` (Envelope, Spindle & Feed Bounds):** Audits machine X/Y/Z travel, rotary A/B/C limits, max RPM, and max feed rate against the active virtual machine preset (`virtual-machines-v1.json`) or calibrated shop profile.
   5. **`VM-CNC-05` (Companion CAx-IF STEP Consistency):** Optionally verifies companion AP214/AP242 STEP volume/area (`CAXIF_REL_TOL = 1e-4`) and centroid (`CAXIF_CENTROID_TOL_MM = 1e-3 mm`).
   6. **`VM-CNC-06` (Mandatory Stage B `+50.00 mm` Air-Cut Interlock):** Whenever `sourceTag !== 'owner-calibrated'` OR `airCutVerified !== true`, `verifyCncOfflineArtifact` emits a mandatory **Stage B `+50.00 mm` Z-shift air-cut** safety warning banner (`airCutRequired: true`), preventing uncommissioned metal cuts.
+
+---
+
+## 8. 2-Axis Turning & Swiss-Type Lathe Kinematics (`EQ-CAM-008`, `H-07` / `G-09`)
+
+- **Provenance:** `exact-analytical` (`ADR 030` §4, `H-07` promoted `MUST-MATCH <= 1e-4 mm` horology / `<= 1e-3 mm` machining; all shipped lathe machine & insert presets carry honest `sourceTag: 'reference-default'` per `OR-08`)
+- **Source:** `packages/cam/src/turning/{turning-schema,turning-2axis,turning-profile-brep}.ts` (`computeCssSpindleRpm`, `computeTnrOffset`, `computeTnrFilletRadius`, `computeConstantChipAreaThreadPasses`, `computeSwissZones`, `generateTurningOperation`, `generateTurningProgram`, `extractTurningProfileFromBRep`)
+- **Canonical Lathe Coordinates:** Spindle axis is `Z` (`Z = 0` at finished part front face, `Z < 0` toward chuck/collet); internal radial coordinate is `R >= 0` (`G18` XZ plane).
+- **Constant Surface Speed (`G96`) & Mandatory `G50` Clamp:** For cutting speed $V_c$ (`m/min`), instantaneous diameter $D = 2R > 0$ (`mm`), and spindle ceiling $N_{\max}$ (`rpm`):
+  $$N(D) = \min\!\left(N_{\max},\;\frac{1000\,V_c}{\pi D}\right), \qquad F_{\min}(D) = N(D)\cdot f_{\text{rev}}$$
+  Every `G96` block MUST be preceded by `G50 S<N_max>` (Haas/Fanuc) or `G96 D<N_max> S<V_c>` (LinuxCNC), preventing runaway spindle overspeed as $D \to 0$ on slender watch arbors. Single-point threading (`G76`/`G32`/`G33`) strictly locks fixed spindle speed (`G97`).
+- **ISO 1832 Tool Nose Radius Compensation (`TNR`, Virtual Tip `Q in {1..8}`):** For right-hand OD inserts (`Q = 3`, shift $s = (-1, -1)$) with nose radius $r_n$ on a surface with outward normal angle $\alpha$ (`0` = `+R` cylinder, $\pi/2$ = `+Z` face):
+  $$\Delta R = r_n(\cos\alpha - 1), \qquad \Delta Z = r_n(\sin\alpha - 1)$$
+  At a $45^\circ$ chamfer ($\alpha = \pi/4$), $\Delta R = \Delta Z = r_n(\frac{\sqrt{2}}{2} - 1) \approx -0.292893\,r_n$. On `G18` shoulder fillets of radius $R_f$, nose-center radius adjusts analytically to $R_f + r_n$ (convex) or $R_f - r_n$ (concave, rejecting $R_f < r_n - 10^{-6}\text{ mm}$ with `CamValidationError('INVALID_TOOL_GEOMETRY')`).
+- **ISO 68-1 / NIHS 06-10 Constant-Chip-Area 60° Threading:** With practical external radial depth $h_{\text{ext}} = \frac{17}{24}\frac{\sqrt{3}}{2}P \approx 0.6134347\,P$ (overridable via `threadDepthMm` for NIHS `06-10` miniature watch screws), pass $k \in \{1,\dots,N\}$ cuts to:
+  $$d_k = h_{\text{ext}}\sqrt{\frac{k}{N}}, \qquad \Delta A_k = (d_k^2 - d_{k-1}^2)\tan 30^\circ = \frac{h_{\text{ext}}^2 \tan 30^\circ}{N} = \text{const}, \qquad \Delta z_k = d_k\tan(29.5^\circ)$$
+  followed by $N_{\text{spring}} \ge 2$ zero-infeed spring passes at $d = h_{\text{ext}}$.
+- **Swiss Sliding-Headstock Guide-Bushing Z-Zone Sequencing:** In `swiss-guide-bushing` mode, `[zBackMm, zFrontMm]` is partitioned front-to-back into sequential axial zones satisfying $L_{\text{zone}} \le 3\,D_{\text{stock}}$ (`guideBushingMaxStickoutRatio`), machining rough -> finish -> groove -> thread within each supported zone before advancing the bar and parting off (`bladeDatumEdge: 'left'` shifts Z by `-bladeWidthMm` so finished length matches `zFrontMm - zBackMm` exactly).
+
+---
+
+## 9. 3-Dialect Lathe Post-Processor & Independent 2-Axis FK Back-Plot (`EQ-CAM-009`, `H-07` / `G-09`)
+
+- **Provenance:** `normative` (`ADR 030` §4, Brief `H14-T4A`, `H-07`, `C-07`, `K-08`)
+- **Source:** `packages/cam/src/turning/{turning-post,turning-backplot}.ts` (`TURNING_DIALECT_ORDER`, `TURNING_DIALECT_DESCRIPTORS`, `postProcessTurningProgram`, `verifyTurningBackPlot`)
+- **Three Deterministic `K-08` Lathe Dialects (`sourceTag: 'reference-default'`):**
+  1. **`haas-lathe` (`.nc`):** `%`, `O<num>`, `G18 G21/G20 G40 G80 G99`, `T0101`, `G50 S<max>` + `G96 S<Vc> M03`, diameter `X = 2R`, `I`/`K` incremental XZ arcs, `G97` + `G32`/`G76`, `G53 G00 X0.0000 Z0.0000`, `M30`.
+  2. **`fanuc-lathe` (`.nc`):** `%`, `O<num>`, `G18 G21/G20 G40 G80 G99`, `T0101`, `G50 S<max>` + `G96 S<Vc> M03`, `G97` + `G32`/two-line `G76`, `G28 U0.0000 W0.0000`, `M30`.
+  3. **`linuxcnc-lathe` (`.ngc`):** Explicit **`G7`** (`X = 2R`) or **`G8`** (`X = R`), `G18 G21/G20 G40 G80 G90 G95`, `G96 D<max> S<Vc> M03`, `G97` + `G33 K<pitch>`/`G76`, `G53 G00 X0.0000 Z0.0000`, `M30`.
+- **Independent 2-Axis XZ Forward-Kinematic Back-Plot & 6/6 Lathe Safety Interlocks (`verifyTurningBackPlot`):** Zero code shared with `turning-post.ts`. Re-parses `G7`/`G8`, `G20`/`G21`, `G18`, `G40`, `G99`/`G95`, `G00`–`G03` (`I`/`K`), `G50`/`G96`/`G97`, `G32`/`G33`/`G76`, and home retracts, enforcing:
+  1. **`hasG18PlaneAndSafeStartup`** (`G18`, `G40`, `G99`/`G95` active),
+  2. **`hasExplicitUnitAndDiaRadMode`** (`G21`/`G20` matches expected units; `G7`/`G8` explicit on LinuxCNC; radius-mode `X = R` injection fails loudly),
+  3. **`hasG50SpindleClampBeforeCss`** (every `G96` preceded by `G50 S<=maxRpm` or `G96 D<=maxRpm`),
+  4. **`hasFixedRpmDuringThreading`** (`G97` active on every `G32`/`G33`/`G76` block),
+  5. **`hasZeroChuckJawCollisions`** (every move satisfies $Z \ge Z_{\text{chuckClearance}} - 10^{-4}\text{ mm}$),
+  6. **`hasCleanProgramEndAndRetract`** (safe machine-home retract + `M05` + `M30`/`M02`),
+  plus tip error `<= 1e-4 mm` (horology) / `<= 1e-3 mm` (machining), `0` radial stock gouges, exact `G76` pitch/root depth, and parting `bladeWidthMm` length preservation.
+- **Lathe Shop Commissioning Notice (`OR-08`):** No physical lathe is currently calibrated in `OWNER-INPUTS.md`. All lathe programs emit `reference-default` warnings and require dry-run Graphics + Single-Block air-cut chuck-clearance verification before cutting bar stock.

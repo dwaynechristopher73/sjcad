@@ -10,7 +10,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Canonical 6 mutation-tested headless packages and 89 CI shards (ADR 030 §2 / H14-T3 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
+ * Canonical 6 mutation-tested headless packages and 91 CI shards (ADR 030 §2/§4.2 / H14-T3 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
  */
 export const MUTATION_PACKAGES = Object.freeze([
   Object.freeze({
@@ -146,6 +146,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'cam-milling-25d-c',
       'cam-milling-25d-d',
       'cam-verify',
+      'cam-turning-core',
+      'cam-turning-post-backplot',
     ]),
   }),
 ]);

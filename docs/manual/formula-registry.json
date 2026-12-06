@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.6.0",
+  "platformVersion": "1.7.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -1864,6 +1864,71 @@
         "K-08"
       ],
       "calibrationTests": []
+    },
+    {
+      "id": "EQ-CAM-008",
+      "title": "2-Axis Turning & Swiss-Type Lathe Kinematics — Constant Surface Speed (G96/G50), ISO 1832 Tool Nose Radius Compensation (TNR), Constant-Chip-Area 60° Threading (G76/G32) & Swiss Guide-Bushing Z-Zone Sequencing (H-07 / G-09)",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "exact-analytical",
+      "formula": "N(D) = min(N_max, 1000*V_c/(pi*D)); dR = r_n*(cos(alpha)-1), dZ = r_n*(sin(alpha)-1) (Q=3); d_k = h_ext*sqrt(k/N) with h_ext = (17/24)*(sqrt(3)/2)*P ~= 0.6134347*P; L_zone <= 3*D_stock",
+      "units": "mm, m/min, rpm, deg, mm^2",
+      "toleranceOrBound": "TNR contour err <= 1e-4 mm (horology) / <= 1e-3 mm (machining); 45-deg TNR & chip-area equality <= 1e-12; concave fillet R_f < r_n rejected; fixed RPM G97 mandatory on threading; sourceTag 'reference-default'",
+      "sourceFiles": [
+        "packages/cam/src/turning/turning-schema.ts",
+        "packages/cam/src/turning/turning-2axis.ts"
+      ],
+      "exportedSymbols": [
+        "computeCssSpindleRpm",
+        "computeTnrOffset",
+        "computeConstantChipAreaThreadPasses",
+        "generateTurningOperation",
+        "generateTurningProgram"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/turning/turning-pure.test.ts",
+        "packages/cam/tests/turning/turning-brep.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-07",
+        "C-03",
+        "C-05"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
+    },
+    {
+      "id": "EQ-CAM-009",
+      "title": "3-Dialect Lathe Post-Processor (G7/G8, G18 XZ Arcs), Independent 2-Axis Forward-Kinematic Back-Plot & 2D Radial Stock Gouge Verification (H-07 / G-09)",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "normative",
+      "formula": "X_dia = 2*R (G7), X_rad = R (G8); R_arc = hypot(I, K); err_tip = max ||P_fk - P_ir||_2 <= 1e-4 mm; Z_move >= Z_chuckClearance - 1e-4; Z_parting = zPartBackMm - w_blade (left datum)",
+      "units": "mm, in, rpm",
+      "toleranceOrBound": "FK tip error <= 1e-4 mm (horology) / <= 1e-3 mm (machining), 0 radial gouges, 6/6 lathe safety interlocks (G18/G40/G99-G95, G21/G20+G7/G8, G50 before G96, G97 threading, chuck Z-plane, retract+M30), K-08 3x SHA-256 identical",
+      "sourceFiles": [
+        "packages/cam/src/turning/turning-post.ts",
+        "packages/cam/src/turning/turning-backplot.ts"
+      ],
+      "exportedSymbols": [
+        "postProcessTurningProgram",
+        "verifyTurningBackPlot"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/turning/turning-post-backplot.test.ts",
+        "packages/cam/tests/turning/turning-brep.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-07",
+        "C-07",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
     }
   ]
 }

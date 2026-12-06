@@ -4,7 +4,14 @@
  * `@sjcad/kernel` root barrel (`P-18` Single-Side Worker Import Guard).
  */
 
-import type { CamMaterialPresetId, CamWcsOffset, PostDialectId } from '@sjcad/cam';
+import type {
+  CamMaterialPresetId,
+  CamWcsOffset,
+  PostDialectId,
+  TurningBackPlotReport,
+  TurningDialectId,
+  TurningMachineStyle,
+} from '@sjcad/cam';
 import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
@@ -31,6 +38,8 @@ import type {
   CamSimEngineId,
   CamSimRequestParams,
   CamSimResultPayload,
+  CamTurningGenerateParams,
+  CamTurningOpPresetId,
   CamUiStrategyId,
 } from '../worker/protocol.js';
 
@@ -111,9 +120,52 @@ function fmtUnitVal(mm: number, u: DisplayUnit): string {
   return String(Number(fromCanonicalMm(mm, u).toFixed(dec)));
 }
 
+export const CAM_TURNING_REF_BADGE_TEXT =
+  'TODO-OWNER (reference-default): No physical lathe configured — verify chuck clearance & dry-run before cutting';
+
+export function validateCamTurningInput(
+  t: CamTurningGenerateParams,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  if (!Number.isFinite(t.stockOdMm) || t.stockOdMm <= 0 || t.stockOdMm > 500) {
+    return { ok: false, error: 'Stock OD must be in (0, 500] mm.' };
+  }
+  if (!Number.isFinite(t.chuckClearanceZMm) || t.chuckClearanceZMm >= -2) {
+    return { ok: false, error: 'Chuck clearance Z must be <= -2 mm.' };
+  }
+  if (!Number.isFinite(t.threadPitchMm) || t.threadPitchMm <= 0 || t.threadPitchMm > 10) {
+    return { ok: false, error: 'Thread pitch must be in (0, 10] mm.' };
+  }
+  if (!Number.isFinite(t.grooveBladeWidthMm) || t.grooveBladeWidthMm <= 0 || t.grooveBladeWidthMm > 20) {
+    return { ok: false, error: 'Blade width must be in (0, 20] mm.' };
+  }
+  if (!Number.isFinite(t.cssMPerMin) || t.cssMPerMin <= 0 || t.cssMPerMin > 1000) {
+    return { ok: false, error: 'CSS must be in (0, 1000] m/min.' };
+  }
+  if (!Number.isFinite(t.maxRpmG50) || t.maxRpmG50 < 100 || t.maxRpmG50 > 30000) {
+    return { ok: false, error: 'Max RPM (G50) must be in [100, 30000].' };
+  }
+  return { ok: true };
+}
+
+export function formatTurningBackPlotSummary(bp: TurningBackPlotReport): string {
+  const s = bp.safety;
+  const safeCnt = [
+    s.hasG18PlaneAndSafeStartup,
+    s.hasExplicitUnitAndDiaRadMode,
+    s.hasG50SpindleClampBeforeCss,
+    s.hasFixedRpmDuringThreading,
+    s.hasZeroChuckJawCollisions,
+    s.hasCleanProgramEndAndRetract,
+  ].filter(Boolean).length;
+  return `${bp.passed ? 'H-07 BACK-PLOT PASS' : 'H-07 BACK-PLOT FAIL'} · ${bp.dialect} · tipErr ${bp.maxTipErrorMm.toExponential(2)} mm · gouges ${String(bp.gougeCount)} · safety ${String(safeCnt)}/6`;
+}
+
 export function validateCamGenerateInput(
   p: CamGenerateRequestParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  if (p.turning?.enabled === true) {
+    return validateCamTurningInput(p.turning);
+  }
   if (!Number.isFinite(p.stepdownMm) || p.stepdownMm <= 0 || p.stepdownMm > 50) {
     return { ok: false, error: 'Stepdown must be in (0, 50] mm.' };
   }
@@ -181,6 +233,24 @@ export class CamPanel {
   readonly #metEl: HTMLDivElement;
   readonly #geomBadgeEl: HTMLDivElement;
   readonly #warningsEl: HTMLDivElement;
+  readonly #turnOpSel: HTMLSelectElement;
+  readonly #turnStyleSel: HTMLSelectElement;
+  readonly #turnDiaSel: HTMLSelectElement;
+  readonly #turnOdIn: HTMLInputElement;
+  readonly #turnChuckIn: HTMLInputElement;
+  readonly #turnPitchIn: HTMLInputElement;
+  readonly #turnBladeIn: HTMLInputElement;
+  readonly #turnCssIn: HTMLInputElement;
+  readonly #turnRpmIn: HTMLInputElement;
+  readonly #turnOdLbl: HTMLLabelElement;
+  readonly #turnChuckLbl: HTMLLabelElement;
+  readonly #turnPitchLbl: HTMLLabelElement;
+  readonly #turnBladeLbl: HTMLLabelElement;
+  readonly #turnGenBtn: HTMLButtonElement;
+  readonly #turnPostBtn: HTMLButtonElement;
+  readonly #turnDlBtn: HTMLButtonElement;
+  readonly #turnStatEl: HTMLDivElement;
+  readonly #turnPreEl: HTMLPreElement;
   readonly #engSel: HTMLSelectElement;
   readonly #pitchIn: HTMLInputElement;
   readonly #pitchLbl: HTMLLabelElement;
@@ -201,6 +271,10 @@ export class CamPanel {
   #stepdownMm = 2.5;
   #stepoverMm = 2.0;
   #pitchMm = 0.5;
+  #turnStockOdMm = 12.0;
+  #turnChuckZMm = -48.0;
+  #turnThreadPitchMm = 1.0;
+  #turnBladeWidthMm = 2.0;
 
   constructor(cb: CamPanelCallbacks) {
     const mkF = (t: string, el: HTMLElement): HTMLLabelElement => createLabeledField(t, el);
@@ -262,6 +336,79 @@ export class CamPanel {
     this.#warningsEl = createFieldGroup('mach-dfm-item', 'cam-warnings');
     this.#warningsEl.hidden = true;
 
+    this.#turnOpSel = createCatalogSelectField<CamTurningOpPresetId>({ testId: 'cam-turning-op-select', ariaLabel: 'Turning Operation', catalogKey: 'cam-turning-op-select', defaultValue: 'turn-swiss-complete' });
+    this.#turnStyleSel = createCatalogSelectField<TurningMachineStyle>({ testId: 'cam-turning-machine-style', ariaLabel: 'Lathe Machine Style', catalogKey: 'cam-turning-machine-style', defaultValue: 'conventional-chuck' });
+    this.#turnDiaSel = createCatalogSelectField<TurningDialectId>({ testId: 'cam-turning-dialect-select', ariaLabel: 'Lathe Dialect', catalogKey: 'cam-turning-dialect-select', defaultValue: 'haas-lathe' });
+    this.#turnOdIn = createNumberField({ testId: 'cam-turning-stock-od', ariaLabel: 'Stock OD', value: 12, step: '0.5', min: '0.5', max: '500' });
+    this.#turnChuckIn = createNumberField({ testId: 'cam-turning-chuck-z', ariaLabel: 'Chuck Clearance Z', value: -48, step: '1', min: '-500', max: '-2' });
+    this.#turnPitchIn = createNumberField({ testId: 'cam-turning-thread-pitch', ariaLabel: 'Thread Pitch', value: 1.0, step: '0.05', min: '0.1', max: '10' });
+    this.#turnBladeIn = createNumberField({ testId: 'cam-turning-blade-width', ariaLabel: 'Groove / Parting Blade Width', value: 2.0, step: '0.1', min: '0.1', max: '20' });
+    this.#turnCssIn = createNumberField({ testId: 'cam-turning-css', ariaLabel: 'CSS m/min', value: 150, step: '5', min: '1', max: '1000' });
+    this.#turnRpmIn = createNumberField({ testId: 'cam-turning-max-rpm', ariaLabel: 'Max RPM G50', value: 6000, step: '100', min: '100', max: '30000' });
+    bindLen(this.#turnOdIn, (mm) => { this.#turnStockOdMm = mm; });
+    bindLen(this.#turnChuckIn, (mm) => { this.#turnChuckZMm = mm; });
+    bindLen(this.#turnPitchIn, (mm) => { this.#turnThreadPitchMm = mm; });
+    bindLen(this.#turnBladeIn, (mm) => { this.#turnBladeWidthMm = mm; });
+    this.#turnOdLbl = mkF('Stock OD (mm)', this.#turnOdIn);
+    this.#turnChuckLbl = mkF('Chuck Z (mm)', this.#turnChuckIn);
+    this.#turnPitchLbl = mkF('Thread Pitch (mm)', this.#turnPitchIn);
+    this.#turnBladeLbl = mkF('Blade Width (mm)', this.#turnBladeIn);
+
+    this.#turnGenBtn = mkB('studio-primary-btn', 'Generate Turning Program (H-07)', 'cam-turning-generate-btn', () => {
+      const op = this.#turnOpSel.value as CamTurningOpPresetId;
+      cb.onGenerateToolpath({
+        toolId: this.#toolSel.value,
+        materialId: this.#matSel.value as CamMaterialPresetId,
+        strategy: op,
+        wcsOffset: this.#wcsSel.value as CamWcsOffset,
+        stepdownMm: this.#stepdownMm,
+        stepoverMm: this.#stepoverMm,
+        targetEngagementDeg: Number(this.#engIn.value),
+        turning: {
+          enabled: true,
+          operation: op,
+          machineStyle: this.#turnStyleSel.value as TurningMachineStyle,
+          stockOdMm: this.#turnStockOdMm,
+          chuckClearanceZMm: this.#turnChuckZMm,
+          threadPitchMm: this.#turnThreadPitchMm,
+          grooveBladeWidthMm: this.#turnBladeWidthMm,
+          cssMPerMin: Number(this.#turnCssIn.value),
+          maxRpmG50: Number(this.#turnRpmIn.value),
+        },
+      });
+    });
+    this.#turnPostBtn = mkB('studio-secondary-btn', 'Post & Back-Plot Turning NC', 'cam-turning-post-btn', () =>
+      cb.onPostProcess({
+        dialect: 'haas-ngc',
+        turningDialect: this.#turnDiaSel.value as TurningDialectId,
+        outputUnits: this.#unitSel.value as 'mm' | 'in',
+        programNumber: 1001,
+      }),
+    );
+    this.#turnDlBtn = mkB('studio-secondary-btn', 'Download Turning NC', 'cam-turning-download-btn', () => cb.onDownloadPost());
+    this.#turnStatEl = createStatusBanner('cam-turning-status', { className: 'studio-result-box', hidden: false, dataset: { state: 'idle' } });
+    this.#turnPreEl = createEl('pre', { className: 'horo-sheet-pre', testId: 'cam-turning-gcode-preview' });
+    this.#turnPreEl.hidden = true;
+
+    const turningDetails = createEl(
+      'details',
+      { className: 'mach-d02-details', testId: 'cam-turning-details' },
+      createEl('summary', { className: 'mach-d02-summary', text: '2-Axis Turning & Swiss-Type Lathe (H-07)', testId: 'cam-turning-summary' }),
+      createDivRow(
+        'mach-d02-body',
+        createHintText(CAM_TURNING_REF_BADGE_TEXT, 'mach-dfm-item', 'cam-turning-reference-badge'),
+        createDivRow('studio-grid-2', mkF('Operation', this.#turnOpSel), mkF('Machine Style', this.#turnStyleSel)),
+        mkF('Lathe Dialect', this.#turnDiaSel),
+        createDivRow('studio-grid-2', this.#turnOdLbl, this.#turnChuckLbl),
+        createDivRow('studio-grid-2', this.#turnPitchLbl, this.#turnBladeLbl),
+        createDivRow('studio-grid-2', mkF('CSS (m/min)', this.#turnCssIn), mkF('Max RPM (G50)', this.#turnRpmIn)),
+        this.#turnGenBtn,
+        createButtonRow('studio-btn-row', this.#turnPostBtn, this.#turnDlBtn),
+        this.#turnStatEl,
+        this.#turnPreEl,
+      ),
+    );
+
     const tpPane = createFieldGroup(
       'studio-pane',
       'cam-toolpaths-pane',
@@ -275,6 +422,7 @@ export class CamPanel {
       this.#metEl,
       this.#geomBadgeEl,
       this.#warningsEl,
+      turningDetails,
     );
 
     this.#engSel = createCatalogSelectField<CamSimEngineId>({ testId: 'cam-sim-engine-select', ariaLabel: 'Sim Engine', catalogKey: 'cam-sim-engine-select', defaultValue: 'zmap' });
@@ -349,11 +497,19 @@ export class CamPanel {
     this.#sdLbl.firstElementChild!.textContent = nextUnit === 'mm' ? 'Stepdown' : `Stepdown (${s})`;
     this.#soLbl.firstElementChild!.textContent = nextUnit === 'mm' ? 'Stepover' : `Stepover (${s})`;
     this.#pitchLbl.firstElementChild!.textContent = `Pitch (${s})`;
+    this.#turnOdLbl.firstElementChild!.textContent = `Stock OD (${s})`;
+    this.#turnChuckLbl.firstElementChild!.textContent = `Chuck Z (${s})`;
+    this.#turnPitchLbl.firstElementChild!.textContent = `Thread Pitch (${s})`;
+    this.#turnBladeLbl.firstElementChild!.textContent = `Blade Width (${s})`;
     const isMm = nextUnit === 'mm';
     for (const [inp, step, mm] of [
       [this.#sdIn, '0.5', this.#stepdownMm],
       [this.#soIn, '0.25', this.#stepoverMm],
       [this.#pitchIn, '0.1', this.#pitchMm],
+      [this.#turnOdIn, '0.5', this.#turnStockOdMm],
+      [this.#turnChuckIn, '1', this.#turnChuckZMm],
+      [this.#turnPitchIn, '0.05', this.#turnThreadPitchMm],
+      [this.#turnBladeIn, '0.1', this.#turnBladeWidthMm],
     ] as const) {
       inp.step = isMm ? step : 'any';
       inp.removeAttribute('min');
@@ -380,11 +536,16 @@ export class CamPanel {
     this.#errorEl.textContent = state.error ?? '';
 
     const hasTp = state.toolpath !== null;
+    const hasTurn = state.toolpath?.turningMeta !== undefined;
+    const hasTurnPost = state.post?.turningBackPlot !== undefined;
     this.#genBtn.disabled = state.busy;
     this.#clrBtn.disabled = state.busy || (!hasTp && state.sim === null);
-    this.#simBtn.disabled = state.busy || !hasTp;
-    this.#postBtn.disabled = state.busy || !hasTp;
+    this.#simBtn.disabled = state.busy || !hasTp || hasTurn;
+    this.#postBtn.disabled = state.busy || !hasTp || hasTurn;
     this.#dlBtn.disabled = state.busy || state.post === null;
+    this.#turnGenBtn.disabled = state.busy;
+    this.#turnPostBtn.disabled = state.busy || !hasTurn;
+    this.#turnDlBtn.disabled = state.busy || !hasTurnPost;
 
     if (state.toolpath !== null) {
       const t = state.toolpath;
@@ -439,6 +600,41 @@ export class CamPanel {
       this.#ramEl.textContent = 'RAM Cap: <= 64 MiB auto-clamp';
       this.#simStat.dataset['state'] = 'idle';
       this.#simStat.textContent = hasTp ? 'Ready to simulate.' : 'Generate a toolpath first.';
+    }
+
+    if (state.post?.turningBackPlot !== undefined) {
+      const p = state.post;
+      const bp = p.turningBackPlot!;
+      Object.assign(this.#turnStatEl.dataset, {
+        state: bp.passed ? 'valid' : 'invalid',
+        dialect: bp.dialect,
+        passed: String(bp.passed),
+        gouges: String(bp.gougeCount),
+      });
+      this.#turnStatEl.textContent = `${formatTurningBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`;
+      const lines = p.code.split('\n');
+      this.#turnPreEl.hidden = false;
+      this.#turnPreEl.textContent =
+        lines.length > 36 ? `${lines.slice(0, 36).join('\n')}\n... (${String(lines.length - 36)} more lines)` : p.code;
+      this.#turnDlBtn.textContent = `Download ${p.fileExtension}`;
+    } else if (state.toolpath?.turningMeta !== undefined) {
+      const tm = state.toolpath.turningMeta;
+      Object.assign(this.#turnStatEl.dataset, {
+        state: 'generated',
+        style: tm.machineStyle,
+        zones: String(tm.swissZoneCount),
+        ops: String(tm.operationCount),
+      });
+      this.#turnStatEl.textContent = `H-07 ready · ${tm.machineStyle} · ${String(tm.operationCount)} ops · ${String(tm.swissZoneCount)} Swiss zone(s) · ${String(state.toolpath.moveCount)} moves`;
+      this.#turnPreEl.hidden = true;
+      this.#turnPreEl.textContent = '';
+      this.#turnDlBtn.textContent = 'Download Turning NC';
+    } else {
+      this.#turnStatEl.dataset['state'] = 'idle';
+      this.#turnStatEl.textContent = 'Expand and click Generate Turning Program (H-07).';
+      this.#turnPreEl.hidden = true;
+      this.#turnPreEl.textContent = '';
+      this.#turnDlBtn.textContent = 'Download Turning NC';
     }
 
     if (state.post !== null) {

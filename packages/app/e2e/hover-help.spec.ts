@@ -187,6 +187,12 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
     await expect(page.getByTestId('cam-panel')).toBeVisible();
     for (const ctab of ['cam-tab-toolpaths', 'cam-tab-sim', 'cam-tab-post']) {
       await page.getByTestId(ctab).click();
+      if (ctab === 'cam-tab-toolpaths') {
+        const turnDetails = page.getByTestId('cam-turning-details');
+        if ((await turnDetails.getAttribute('open')) === null) {
+          await page.getByTestId('cam-turning-summary').click();
+        }
+      }
       await check(`panel:${ctab}`);
     }
     await page.getByTestId('cam-close-btn').click();
