@@ -44,6 +44,7 @@ if (typeof registerHooks === 'function' && !globalThis[TS_HOOK_KEY]) {
 
 const { computeRelativeError } = await import('../src/bench/corpus-manifest.ts');
 const {
+  convertRegionEllipsesToRationalBSplines,
   discretizeRegionBSplinesFallback,
   isFusionGalleryDesignJson,
   translateFusionGalleryDesign,
@@ -300,7 +301,517 @@ function clampCircularInwardTaperDistance(region, signedDistMm, taperRad) {
   return signedDistMm;
 }
 
-function extrudeFaceWithOptionalTaper(kernel, faceId, normal, signedDistMm, taperRad, region = null) {
+function point2DTo3DOnFrame(frame, pt2) {
+  return [
+    frame.origin[0] + pt2[0] * frame.xAxis[0] + pt2[1] * frame.yAxis[0],
+    frame.origin[1] + pt2[0] * frame.xAxis[1] + pt2[1] * frame.yAxis[1],
+    frame.origin[2] + pt2[0] * frame.xAxis[2] + pt2[1] * frame.yAxis[2],
+  ];
+}
+
+function makeShiftedFrame(frame, distAlongNormalMm) {
+  const n = frame.normal;
+  return {
+    origin: [
+      frame.origin[0] + n[0] * distAlongNormalMm,
+      frame.origin[1] + n[1] * distAlongNormalMm,
+      frame.origin[2] + n[2] * distAlongNormalMm,
+    ],
+    xAxis: frame.xAxis,
+    yAxis: frame.yAxis,
+    normal: frame.normal,
+  };
+}
+
+function lineDirAndOutwardNormal(seg) {
+  const dx = seg.end[0] - seg.start[0];
+  const dy = seg.end[1] - seg.start[1];
+  const len = Math.hypot(dx, dy);
+  if (len <= 1e-12) return null;
+  const tx = dx / len;
+  const ty = dy / len;
+  // For CCW outer loop, outward normal is right-hand perpendicular [ty, -tx]
+  return { tx, ty, nx: ty, ny: -tx, len };
+}
+
+function intersectOffsetLines(a, b, s) {
+  const d1 = lineDirAndOutwardNormal(a);
+  const d2 = lineDirAndOutwardNormal(b);
+  if (d1 === null || d2 === null) return null;
+  const c1 = d1.nx * a.start[0] + d1.ny * a.start[1] + s;
+  const c2 = d2.nx * b.start[0] + d2.ny * b.start[1] + s;
+  const det = d1.nx * d2.ny - d1.ny * d2.nx;
+  if (Math.abs(det) <= 1e-10) {
+    // Nearly collinear: shift shared endpoint along averaged normal
+    const mx = 0.5 * (d1.nx + d2.nx);
+    const my = 0.5 * (d1.ny + d2.ny);
+    const ml = Math.hypot(mx, my);
+    if (ml <= 1e-12) return [a.end[0] + s * d1.nx, a.end[1] + s * d1.ny];
+    return [a.end[0] + (s * mx) / ml, a.end[1] + (s * my) / ml];
+  }
+  return [(c1 * d2.ny - c2 * d1.ny) / det, (d1.nx * c2 - d2.nx * c1) / det];
+}
+
+function intersectOffsetLineAndCircle(lineSeg, arcSeg, s, origCorner) {
+  const d = lineDirAndOutwardNormal(lineSeg);
+  if (d === null) return null;
+  const rNew = arcSeg.sweepAngle > 0 ? arcSeg.radius + s : arcSeg.radius - s;
+  if (rNew <= 1e-7) return [arcSeg.center[0], arcSeg.center[1]];
+  // Signed distance from arc center to shifted line
+  const cLine = d.nx * lineSeg.start[0] + d.ny * lineSeg.start[1] + s;
+  const signedDist = d.nx * arcSeg.center[0] + d.ny * arcSeg.center[1] - cLine;
+  const projX = arcSeg.center[0] - signedDist * d.nx;
+  const projY = arcSeg.center[1] - signedDist * d.ny;
+  const disc = rNew * rNew - signedDist * signedDist;
+  if (disc <= 1e-10) {
+    // Tangent junction (exact!)
+    return [projX, projY];
+  }
+  const h = Math.sqrt(disc);
+  const p1 = [projX + h * d.tx, projY + h * d.ty];
+  const p2 = [projX - h * d.tx, projY - h * d.ty];
+  const d1 = Math.hypot(p1[0] - origCorner[0], p1[1] - origCorner[1]);
+  const d2 = Math.hypot(p2[0] - origCorner[0], p2[1] - origCorner[1]);
+  return d1 <= d2 ? p1 : p2;
+}
+
+function intersectOffsetCircles(arcA, arcB, s, origCorner) {
+  const rA = arcA.sweepAngle > 0 ? arcA.radius + s : arcA.radius - s;
+  const rB = arcB.sweepAngle > 0 ? arcB.radius + s : arcB.radius - s;
+  const dx = arcB.center[0] - arcA.center[0];
+  const dy = arcB.center[1] - arcA.center[1];
+  const dist = Math.hypot(dx, dy);
+  if (dist <= 1e-12 || rA <= 1e-7 || rB <= 1e-7) return null;
+  const a = (rA * rA - rB * rB + dist * dist) / (2 * dist);
+  const hSq = Math.max(0, rA * rA - a * a);
+  const h = Math.sqrt(hSq);
+  const mx = arcA.center[0] + (a * dx) / dist;
+  const my = arcA.center[1] + (a * dy) / dist;
+  const p1 = [mx + (h * -dy) / dist, my + (h * dx) / dist];
+  const p2 = [mx - (h * -dy) / dist, my - (h * dx) / dist];
+  const d1 = Math.hypot(p1[0] - origCorner[0], p1[1] - origCorner[1]);
+  const d2 = Math.hypot(p2[0] - origCorner[0], p2[1] - origCorner[1]);
+  return d1 <= d2 ? p1 : p2;
+}
+
+function normalizeAngleDiffSigned(startAng, endAng, wantPositive) {
+  const twoPi = 2 * Math.PI;
+  let diff = (endAng - startAng) % twoPi;
+  if (wantPositive) {
+    if (diff <= 0) diff += twoPi;
+  } else {
+    if (diff >= 0) diff -= twoPi;
+  }
+  return diff;
+}
+
+function buildOffsetRegionFromSegments(segments, s, dropThreshold = 1e-5) {
+  // Filter out arcs whose offset radius collapses to <= dropThreshold
+  const active = [];
+  for (const seg of segments) {
+    if (seg.kind === 'arc') {
+      const rNew = seg.sweepAngle > 0 ? seg.radius + s : seg.radius - s;
+      if (rNew <= dropThreshold) {
+        continue;
+      }
+    }
+    active.push(seg);
+  }
+  if (active.length < 2) return null;
+
+  const n = active.length;
+  const corners = new Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const prev = active[(i - 1 + n) % n];
+    const curr = active[i];
+    const origCorner = curr.start;
+    let pt = null;
+    if (prev.kind === 'line' && curr.kind === 'line') {
+      pt = intersectOffsetLines(prev, curr, s);
+    } else if (prev.kind === 'line' && curr.kind === 'arc') {
+      pt = intersectOffsetLineAndCircle(prev, curr, s, origCorner);
+    } else if (prev.kind === 'arc' && curr.kind === 'line') {
+      pt = intersectOffsetLineAndCircle(curr, prev, s, origCorner);
+    } else if (prev.kind === 'arc' && curr.kind === 'arc') {
+      pt = intersectOffsetCircles(prev, curr, s, origCorner);
+    }
+    if (pt === null || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) {
+      return null;
+    }
+    corners[i] = pt;
+  }
+
+  // Verify no line edge inverted (reversed direction) and drop collapsed short edges
+  const outSegs = [];
+  const collapsedLineIndices = [];
+  for (let i = 0; i < n; i += 1) {
+    const seg = active[i];
+    const p0 = corners[i];
+    const p1 = corners[(i + 1) % n];
+    if (seg.kind === 'line') {
+      const dOrig = lineDirAndOutwardNormal(seg);
+      if (dOrig === null) continue;
+      const projLen = (p1[0] - p0[0]) * dOrig.tx + (p1[1] - p0[1]) * dOrig.ty;
+      if (projLen < -1e-4) {
+        return { inverted: true, segments: [] };
+      }
+      if (projLen <= dropThreshold) {
+        collapsedLineIndices.push(i);
+        continue;
+      }
+      outSegs.push({
+        kind: 'line',
+        sourceEntityId: seg.sourceEntityId,
+        start: p0,
+        end: p1,
+      });
+    } else if (seg.kind === 'arc') {
+      const rNew = seg.sweepAngle > 0 ? seg.radius + s : seg.radius - s;
+      const sa = Math.atan2(p0[1] - seg.center[1], p0[0] - seg.center[0]);
+      const ea = Math.atan2(p1[1] - seg.center[1], p1[0] - seg.center[0]);
+      const sweep = normalizeAngleDiffSigned(sa, ea, seg.sweepAngle > 0);
+      if (Math.abs(sweep) <= 1e-6 || rNew * Math.abs(sweep) <= dropThreshold) {
+        collapsedLineIndices.push(i);
+        continue;
+      }
+      const midAng = sa + 0.5 * sweep;
+      outSegs.push({
+        kind: 'arc',
+        sourceEntityId: seg.sourceEntityId,
+        center: seg.center,
+        radius: rNew,
+        start: p0,
+        mid: [seg.center[0] + rNew * Math.cos(midAng), seg.center[1] + rNew * Math.sin(midAng)],
+        end: p1,
+        startAngle: sa,
+        sweepAngle: sweep,
+      });
+    }
+  }
+
+  // If any line collapsed to <= dropThreshold, rebuild corners strictly over surviving primitives
+  if (collapsedLineIndices.length > 0) {
+    const survivingSrc = active.filter((_, idx) => !collapsedLineIndices.includes(idx));
+    if (survivingSrc.length < 2) return null;
+    return buildOffsetRegionFromSegments(survivingSrc, s, dropThreshold);
+  }
+
+  if (outSegs.length < 2) return null;
+  // Compute signed area (approximate with arc chords/sectors) & bbox
+  let area2 = 0;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const seg of outSegs) {
+    area2 += seg.start[0] * seg.end[1] - seg.end[0] * seg.start[1];
+    for (const p of seg.kind === 'arc' ? [seg.start, seg.mid, seg.end] : [seg.start, seg.end]) {
+      if (p[0] < minX) minX = p[0];
+      if (p[1] < minY) minY = p[1];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] > maxY) maxY = p[1];
+    }
+    if (seg.kind === 'arc') {
+      const r = seg.radius;
+      const sw = seg.sweepAngle;
+      area2 += r * r * (sw - Math.sin(sw));
+    }
+  }
+  const signedArea = 0.5 * area2;
+  if (!(signedArea > 1e-6)) return null;
+  return {
+    inverted: false,
+    segments: outSegs,
+    region: {
+      id: 'taper_slice',
+      outerLoop: {
+        id: 'taper_slice_outer',
+        segments: outSegs,
+        signedArea,
+        boundingBox2D: { min: [minX, minY], max: [maxX, maxY] },
+      },
+      holeLoops: [],
+      area: signedArea,
+      depth: 0,
+    },
+  };
+}
+
+function hasArcCollapseBeforeOffset(region, targetOffset) {
+  if (
+    region === null ||
+    region === undefined ||
+    region.holeLoops.length > 0 ||
+    !Number.isFinite(targetOffset) ||
+    Math.abs(targetOffset) <= 1e-7
+  ) {
+    return false;
+  }
+  for (const seg of region.outerLoop.segments) {
+    if (seg.kind !== 'arc') continue;
+    if (seg.sweepAngle > 0 && targetOffset < 0 && -targetOffset >= seg.radius - 1e-4) {
+      return true;
+    }
+    if (seg.sweepAngle < 0 && targetOffset > 0 && targetOffset >= seg.radius - 1e-4) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findNextOffsetCollapseStep(segments, remSignedOffset) {
+  const absRem = Math.abs(remSignedOffset);
+  const sign = Math.sign(remSignedOffset);
+  let best = absRem;
+
+  // 1. Shrinking arc collapse events
+  for (const seg of segments) {
+    if (seg.kind === 'arc') {
+      const shrinking = (seg.sweepAngle > 0 && sign < 0) || (seg.sweepAngle < 0 && sign > 0);
+      if (shrinking && seg.radius > 1e-6 && seg.radius < best) {
+        best = seg.radius;
+      }
+    }
+  }
+
+  // 2. Analytic line-edge collapse events for line-line-line triples
+  const n = segments.length;
+  for (let i = 0; i < n; i += 1) {
+    const prev = segments[(i - 1 + n) % n];
+    const curr = segments[i];
+    const next = segments[(i + 1) % n];
+    if (prev.kind !== 'line' || curr.kind !== 'line' || next.kind !== 'line') continue;
+    const dCurr = lineDirAndOutwardNormal(curr);
+    if (dCurr === null) continue;
+    const p0a = intersectOffsetLines(prev, curr, 0);
+    const p0b = intersectOffsetLines(prev, curr, sign);
+    const p1a = intersectOffsetLines(curr, next, 0);
+    const p1b = intersectOffsetLines(curr, next, sign);
+    if (p0a === null || p0b === null || p1a === null || p1b === null) continue;
+    const v0x = p0b[0] - p0a[0];
+    const v0y = p0b[1] - p0a[1];
+    const v1x = p1b[0] - p1a[0];
+    const v1y = p1b[1] - p1a[1];
+    const rate = (v1x - v0x) * dCurr.tx + (v1y - v0y) * dCurr.ty;
+    if (rate < -1e-9) {
+      const sHit = -dCurr.len / rate;
+      if (sHit > 1e-7 && sHit < best) {
+        best = sHit;
+      }
+    }
+  }
+
+  // 3. Verify no inversion before `best`; if inverted (e.g., line-arc corner collapse), bisect to exact event.
+  // Note: `probe === null` at exact analytic `best` means complete apex collapse — do not bisect below apex!
+  const probe = buildOffsetRegionFromSegments(segments, sign * best, 1e-6);
+  if (probe === null || !probe.inverted) {
+    return best;
+  }
+  let lo = 0;
+  let hi = best;
+  for (let it = 0; it < 44; it += 1) {
+    const mid = 0.5 * (lo + hi);
+    const res = buildOffsetRegionFromSegments(segments, sign * mid, 1e-6);
+    if (res !== null && !res.inverted) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo > 1e-6 ? lo : best;
+}
+
+function extrudeTaperedEllipseLoft(kernel, frame, ellipseSeg, signedDistMm, taperRad) {
+  const targetOffset = Math.abs(signedDistMm) * Math.tan(taperRad);
+  const a = ellipseSeg.majorRadius;
+  const b = ellipseSeg.minorRadius;
+  // Minimum radius of curvature of ellipse is b^2 / a; reject inward offsets exceeding evolute cusp
+  if (targetOffset < 0 && -targetOffset >= (b * b) / a - 1e-4) {
+    return null;
+  }
+  const [ux, uy] = ellipseSeg.majorAxisDir;
+  const vx = ellipseSeg.ccw ? -uy : uy;
+  const vy = ellipseSeg.ccw ? ux : -ux;
+  const N = 128;
+  const M = 8;
+  const wires = [];
+  let solid = null;
+  try {
+    for (let m = 0; m <= M; m += 1) {
+      const frac = m / M;
+      const off = targetOffset * frac;
+      const secFrame = makeShiftedFrame(frame, signedDistMm * frac);
+      const pts = [];
+      for (let i = 0; i < N; i += 1) {
+        const th = (2 * Math.PI * i) / N;
+        const c = Math.cos(th);
+        const s = Math.sin(th);
+        const lu = a * c;
+        const lv = b * s;
+        // Outward unit normal in local (u, v): proportional to (b*cos(th), a*sin(th))
+        const nu0 = b * c;
+        const nv0 = a * s;
+        const nLen = Math.hypot(nu0, nv0);
+        const luOff = lu + (off * nu0) / nLen;
+        const lvOff = lv + (off * nv0) / nLen;
+        const pt2 = [
+          ellipseSeg.center[0] + luOff * ux + lvOff * vx,
+          ellipseSeg.center[1] + luOff * uy + lvOff * vy,
+        ];
+        pts.push(point2DTo3DOnFrame(secFrame, pt2));
+      }
+      wires.push(kernel.createBSplineWireShape(pts, true));
+    }
+    solid = kernel.loftWiresShape(wires, { isSolid: true, ruled: true });
+    if (kernel.isValidShape(solid) && kernel.getVolume(solid) > 1e-9) {
+      const out = solid;
+      solid = null;
+      return out;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (solid !== null) kernel.releaseShape(solid);
+    for (const w of wires) {
+      kernel.releaseShape(w);
+    }
+  }
+}
+
+function extrudeTaperedByOffsetSlices(kernel, baseFrame, region, signedDistMm, taperRad) {
+  if (
+    baseFrame === null ||
+    baseFrame === undefined ||
+    region === null ||
+    region === undefined ||
+    region.holeLoops.length > 0
+  ) {
+    return null;
+  }
+  const initSegs = region.outerLoop.segments;
+  if (initSegs.length === 1 && initSegs[0].kind === 'ellipse') {
+    return extrudeTaperedEllipseLoft(kernel, baseFrame, initSegs[0], signedDistMm, taperRad);
+  }
+  if (!initSegs.every((s) => s.kind === 'line' || s.kind === 'arc')) {
+    return null;
+  }
+
+  const tanAlpha = Math.tan(taperRad);
+  const absTan = Math.abs(tanAlpha);
+  if (!Number.isFinite(absTan) || absTan <= 1e-9) {
+    return null;
+  }
+  const distSign = Math.sign(signedDistMm);
+  const offSign = Math.sign(tanAlpha);
+  let remOffset = Math.abs(signedDistMm) * absTan;
+  let curZ = 0;
+  let curSegs = initSegs;
+  let curRegion = region;
+  const slices = [];
+
+  try {
+    for (let step = 0; step < 32 && remOffset > 1e-6; step += 1) {
+      const sStep = findNextOffsetCollapseStep(curSegs, offSign * remOffset);
+      if (!(sStep > 1e-6)) {
+        break;
+      }
+      const hitsEvent = sStep < remOffset - 1e-6;
+      const nextProbe = buildOffsetRegionFromSegments(curSegs, offSign * sStep, 1e-4);
+      const isTerminalApex = nextProbe === null || nextProbe.inverted || nextProbe.segments.length < 3;
+      // Back off slightly before singular zero-radius/apex collapse so OCCT draftPrismShape builds exact analytical faces
+      const effectiveStep = isTerminalApex
+        ? sStep * (1 - 1e-4)
+        : hitsEvent
+          ? sStep * (1 - 1e-5)
+          : sStep;
+      const dzAbs = effectiveStep / absTan;
+      const dzSigned = distSign * dzAbs;
+      const sliceFrame = makeShiftedFrame(baseFrame, curZ);
+
+      let sliceFace = null;
+      let sliceSolid = null;
+      try {
+        sliceFace = kernel.createPlanarFaceFromProfile(sliceFrame, curRegion, PROFILE_WIRE_TOL_MM);
+        const vec = [
+          sliceFrame.normal[0] * dzSigned,
+          sliceFrame.normal[1] * dzSigned,
+          sliceFrame.normal[2] * dzSigned,
+        ];
+        try {
+          sliceSolid = kernel.draftPrismShape(sliceFace, vec, -taperRad);
+        } catch {
+          sliceSolid = null;
+        }
+        if (sliceSolid === null || !kernel.isValidShape(sliceSolid) || kernel.getVolume(sliceSolid) <= 1e-9) {
+          if (sliceSolid !== null) {
+            kernel.releaseShape(sliceSolid);
+            sliceSolid = null;
+          }
+          // Ruled solid loft fallback between bottom and offset top planar faces
+          const topProbe = buildOffsetRegionFromSegments(curSegs, offSign * effectiveStep, 1e-6);
+          if (topProbe !== null && !topProbe.inverted && topProbe.region !== undefined) {
+            const topFrame = makeShiftedFrame(baseFrame, curZ + dzSigned);
+            const topFace = kernel.createPlanarFaceFromProfile(topFrame, topProbe.region, PROFILE_WIRE_TOL_MM);
+            try {
+              sliceSolid = kernel.loftWiresShape([sliceFace, topFace], { isSolid: true, ruled: true });
+            } catch {
+              sliceSolid = null;
+            } finally {
+              kernel.releaseShape(topFace);
+            }
+          }
+        }
+        if (sliceSolid === null || !kernel.isValidShape(sliceSolid) || kernel.getVolume(sliceSolid) <= 1e-9) {
+          if (sliceSolid !== null) {
+            kernel.releaseShape(sliceSolid);
+          }
+          return null;
+        }
+        slices.push(sliceSolid);
+        sliceSolid = null;
+      } finally {
+        if (sliceSolid !== null) kernel.releaseShape(sliceSolid);
+        if (sliceFace !== null) kernel.releaseShape(sliceFace);
+      }
+
+      curZ += dzSigned;
+      remOffset -= effectiveStep;
+      if (isTerminalApex || remOffset <= 1e-6) {
+        break;
+      }
+      curSegs = nextProbe.segments;
+      curRegion = nextProbe.region;
+    }
+
+    if (slices.length === 0) return null;
+    if (slices.length === 1) {
+      const out = slices[0];
+      slices.length = 0;
+      return out;
+    }
+    const fused = robustBooleanFuse(kernel, slices);
+    if (kernel.isValidShape(fused) && kernel.getVolume(fused) > 1e-9) {
+      return fused;
+    }
+    kernel.releaseShape(fused);
+    return null;
+  } finally {
+    for (const s of slices) {
+      kernel.releaseShape(s);
+    }
+  }
+}
+
+function extrudeFaceWithOptionalTaper(
+  kernel,
+  faceId,
+  normal,
+  signedDistMm,
+  taperRad,
+  region = null,
+  frame = null,
+) {
   if (!Number.isFinite(signedDistMm) || Math.abs(signedDistMm) <= 1e-7) {
     return null;
   }
@@ -311,9 +822,41 @@ function extrudeFaceWithOptionalTaper(kernel, faceId, normal, signedDistMm, tape
     normal[2] * effectiveDistMm,
   ];
   if (Number.isFinite(taperRad) && Math.abs(taperRad) > 1e-9) {
+    const targetOffset = Math.abs(effectiveDistMm) * Math.tan(taperRad);
+    // When an arc collapses before full height (e.g. concave fillet on outward taper or convex fillet
+    // on inward taper), OCCT BRepOffsetAPI_DraftAngle can silently produce inverted/zero-area faces:
+    // slice cleanly at analytical collapse events first.
+    if (frame !== null && hasArcCollapseBeforeOffset(region, targetOffset)) {
+      const sliced = extrudeTaperedByOffsetSlices(kernel, frame, region, effectiveDistMm, taperRad);
+      if (sliced !== null) {
+        return sliced;
+      }
+    }
     // Fusion 360 positive taper_angle flares OUTWARD along the extrusion vector, whereas
     // OCCT BRepOffsetAPI_DraftAngle (`draftPrismShape`) positive angle tapers INWARD.
-    return kernel.draftPrismShape(faceId, vec, -taperRad);
+    let draftSolid = null;
+    let draftError = null;
+    try {
+      draftSolid = kernel.draftPrismShape(faceId, vec, -taperRad);
+    } catch (err) {
+      draftError = err;
+    }
+    if (draftSolid !== null && kernel.isValidShape(draftSolid) && kernel.getVolume(draftSolid) > 1e-9) {
+      return draftSolid;
+    }
+    if (draftSolid !== null) {
+      kernel.releaseShape(draftSolid);
+    }
+    if (frame !== null && region !== null) {
+      const fallback = extrudeTaperedByOffsetSlices(kernel, frame, region, effectiveDistMm, taperRad);
+      if (fallback !== null) {
+        return fallback;
+      }
+    }
+    if (draftError !== null) {
+      throw draftError;
+    }
+    throw new Error('Draft prism produced an invalid or self-intersecting solid');
   }
   return kernel.extrudeShape(faceId, vec);
 }
@@ -325,16 +868,59 @@ function regionContainsBSpline(region) {
   return region.holeLoops.some((loop) => loop.segments.some((s) => s.kind === 'bspline'));
 }
 
+function regionContainsEllipse(region) {
+  if (region.outerLoop.segments.some((s) => s.kind === 'ellipse')) {
+    return true;
+  }
+  return region.holeLoops.some((loop) => loop.segments.some((s) => s.kind === 'ellipse'));
+}
+
 function createProfileFaceWithBSplineFallback(kernel, frame, region, tolMm) {
+  let faceId = null;
   try {
-    return kernel.createPlanarFaceFromProfile(frame, region, tolMm);
+    faceId = kernel.createPlanarFaceFromProfile(frame, region, tolMm);
   } catch (error) {
+    if (regionContainsEllipse(region)) {
+      try {
+        const rbRegion = convertRegionEllipsesToRationalBSplines(region);
+        const rbFace = kernel.createPlanarFaceFromProfile(frame, rbRegion, tolMm);
+        if (kernel.isValidShape(rbFace)) {
+          return rbFace;
+        }
+        kernel.releaseShape(rbFace);
+      } catch {
+        // Fall through to BSpline discretization or original error
+      }
+    }
     if (!regionContainsBSpline(region)) {
       throw error;
     }
     const fallbackRegion = discretizeRegionBSplinesFallback(region);
     return kernel.createPlanarFaceFromProfile(frame, fallbackRegion, tolMm);
   }
+
+  // If native makeEllipseArc wire assembly yielded an invalid planar face (e.g. consecutive untrimmed
+  // elliptical arcs), rebuild with exact rational quadratic Bezier BSplines (1e-16 geometric parity).
+  if (!kernel.isValidShape(faceId) && regionContainsEllipse(region)) {
+    let rbFace = null;
+    try {
+      const rbRegion = convertRegionEllipsesToRationalBSplines(region);
+      rbFace = kernel.createPlanarFaceFromProfile(frame, rbRegion, tolMm);
+      if (kernel.isValidShape(rbFace)) {
+        kernel.releaseShape(faceId);
+        const out = rbFace;
+        rbFace = null;
+        return out;
+      }
+    } catch {
+      // Keep original face on failure
+    } finally {
+      if (rbFace !== null) {
+        kernel.releaseShape(rbFace);
+      }
+    }
+  }
+  return faceId;
 }
 
 function healAndUnwrapResultSolids(kernel, rawShapeId) {
@@ -686,10 +1272,10 @@ function planesCoplanar(frameA, frameB) {
  * Extrude a single planar face (or merged coplanar face) using `op`'s extent/taper parameters.
  * Caller retains ownership of `faceId`.
  */
-function extrudeProfileFaceForOp(kernel, faceId, n, op, spans, region = null) {
+function extrudeProfileFaceForOp(kernel, faceId, n, op, spans, region = null, frame = null) {
   if (op.extentType === 'oneSide') {
     const dist1 = op.extentOneKind === 'throughAll' ? spans.pos : op.distanceOneMm;
-    return extrudeFaceWithOptionalTaper(kernel, faceId, n, dist1, op.taperOneRad, region);
+    return extrudeFaceWithOptionalTaper(kernel, faceId, n, dist1, op.taperOneRad, region, frame);
   }
   if (op.extentType === 'symmetric') {
     const halfDist =
@@ -699,11 +1285,11 @@ function extrudeProfileFaceForOp(kernel, faceId, n, op, spans, region = null) {
           ? op.distanceOneMm * 0.5
           : op.distanceOneMm;
     if (Math.abs(op.taperOneRad) > 1e-9) {
-      const posSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, halfDist, op.taperOneRad, region);
+      const posSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, halfDist, op.taperOneRad, region, frame);
       let negSolid = null;
       let fused = null;
       try {
-        negSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, -halfDist, op.taperOneRad, region);
+        negSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, -halfDist, op.taperOneRad, region, frame);
         if (posSolid !== null && negSolid !== null) {
           fused = robustBooleanFuse(kernel, [posSolid, negSolid]);
         } else {
@@ -769,11 +1355,11 @@ function extrudeProfileFaceForOp(kernel, faceId, n, op, spans, region = null) {
       const bigTaper = bigIsOne ? op.taperOneRad : op.taperTwoRad;
       const smallDist = bigIsOne ? z2 : z1;
       const smallTaper = bigIsOne ? op.taperTwoRad : op.taperOneRad;
-      const bigSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, bigDist, bigTaper, region);
+      const bigSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, bigDist, bigTaper, region, frame);
       let smallSolid = null;
       let res = null;
       try {
-        smallSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, smallDist, smallTaper, region);
+        smallSolid = extrudeFaceWithOptionalTaper(kernel, faceId, n, smallDist, smallTaper, region, frame);
         if (bigSolid !== null && smallSolid !== null) {
           res = kernel.booleanCut(bigSolid, [smallSolid], BOOLEAN_FUZZY_TOL_MM);
         } else {
@@ -785,11 +1371,11 @@ function extrudeProfileFaceForOp(kernel, faceId, n, op, spans, region = null) {
         if (smallSolid !== null && smallSolid !== res) kernel.releaseShape(smallSolid);
       }
     }
-    const s1 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z1, op.taperOneRad, region);
+    const s1 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z1, op.taperOneRad, region, frame);
     let s2 = null;
     let res = null;
     try {
-      s2 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z2, op.taperTwoRad, region);
+      s2 = extrudeFaceWithOptionalTaper(kernel, faceId, n, z2, op.taperTwoRad, region, frame);
       if (s1 !== null && s2 !== null) {
         res = robustBooleanFuse(kernel, [s1, s2]);
       } else {
@@ -995,6 +1581,7 @@ export function executeTranslatedFusionOps(kernel, ops) {
                   op,
                   spans,
                   item.region,
+                  item.frame,
                 );
                 if (profileSolidId !== null) {
                   toolSolids.push(profileSolidId);
@@ -1039,7 +1626,7 @@ export function executeTranslatedFusionOps(kernel, ops) {
 
             let profileSolidId = null;
             try {
-              profileSolidId = extrudeProfileFaceForOp(kernel, faceId, n, op, spans, region);
+              profileSolidId = extrudeProfileFaceForOp(kernel, faceId, n, op, spans, region, shiftedFrame);
             } finally {
               kernel.releaseShape(faceId);
             }

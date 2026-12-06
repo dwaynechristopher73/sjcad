@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
+  convertRegionEllipsesToRationalBSplines,
   translateFusionGalleryDesign,
   type FusionGalleryDesignJson,
   type FusionProfileLoop,
@@ -2052,6 +2053,366 @@ describe('Wave 12 Track C — F-02 exact OCCT curves, UUID scoping, signed TwoSi
       expect(bb.max[1]).toBeCloseTo(540, 5);
     } finally {
       if (owBuilt !== null) kernel.releaseShape(owBuilt.shapeId);
+    }
+
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+  });
+
+  it('Wave 18 Track B — Cluster F18-A/B/C: coplanar 3D plane fit + non-coplanar negative control, local-Z offset, rational Bezier ellipses, and tapered offset-slicing/apex/ellipse-loft (P-13 = 0)', () => {
+    expect(workerMod.F02_MAX_VOL_REL_ERROR).toBe(1e-5);
+
+    // 1) Cluster F18-A: Coplanar 3D sketch-local triangle perpendicular to sketch XY (x=6.656 cm constant, maxRes <= 1e-14 mm)
+    const coplanar3dDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_c3d' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_c3d' },
+      ],
+      entities: {
+        sk_c3d: {
+          type: 'Sketch',
+          transform: {
+            origin: { x: 0, y: 4, z: 0 },
+            x_axis: { x: -1, y: 0, z: 0 },
+            y_axis: { x: 0, y: 0, z: 1 },
+            z_axis: { x: 0, y: 1, z: 0 },
+          },
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Line3D', curve: 'c0', start_point: { x: 6.656, y: 0, z: 0 }, end_point: { x: 6.656, y: 1.2, z: 0 } },
+                    { type: 'Line3D', curve: 'c1', start_point: { x: 6.656, y: 1.2, z: 0 }, end_point: { x: 6.656, y: 0, z: 0.4 } },
+                    { type: 'Line3D', curve: 'c2', start_point: { x: 6.656, y: 0, z: 0.4 }, end_point: { x: 6.656, y: 0, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_c3d: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_c3d', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 0.5 } }, // 5 mm along world (-1,0,0)
+        },
+      },
+    };
+    const c3dTr = translateFusionGalleryDesign(coplanar3dDesign, { unitScaleToMm: 10 });
+    expect(c3dTr.ok).toBe(true);
+    const c3dBuilt = workerMod.executeTranslatedFusionOps(kernel, c3dTr.ops);
+    expect(c3dBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(c3dBuilt!.shapeId)).toBe(true);
+      // Right triangle: legs 12 mm x 4 mm => area = 24 mm^2, height = 5 mm => vol = 120 mm^3
+      expect(Math.abs(kernel.getVolume(c3dBuilt!.shapeId) - 120) / 120).toBeLessThanOrEqual(1e-8);
+      const bb = kernel.getBoundingBox(c3dBuilt!.shapeId);
+      expect(bb.min[0]).toBeCloseTo(-71.56, 4);
+      expect(bb.max[0]).toBeCloseTo(-66.56, 4);
+    } finally {
+      if (c3dBuilt !== null) kernel.releaseShape(c3dBuilt.shapeId);
+    }
+
+    // 2) Negative control: non-coplanar 3D skew quad (residual = 0.7 mm >> 1e-4 mm) MUST NOT fit a plane!
+    const skew3dDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_skew' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_skew' },
+      ],
+      entities: {
+        sk_skew: {
+          type: 'Sketch',
+          transform: {
+            origin: { x: 0, y: 0, z: 0 },
+            x_axis: { x: 1, y: 0, z: 0 },
+            y_axis: { x: 0, y: 1, z: 0 },
+            z_axis: { x: 0, y: 0, z: 1 },
+          },
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Line3D', curve: 's0', start_point: { x: 1, y: 0, z: 0 }, end_point: { x: 1, y: 1, z: 0 } },
+                    { type: 'Line3D', curve: 's1', start_point: { x: 1, y: 1, z: 0 }, end_point: { x: 1.2, y: 1, z: 1 } }, // non-coplanar!
+                    { type: 'Line3D', curve: 's2', start_point: { x: 1.2, y: 1, z: 1 }, end_point: { x: 1, y: 0, z: 1 } },
+                    { type: 'Line3D', curve: 's3', start_point: { x: 1, y: 0, z: 1 }, end_point: { x: 1, y: 0, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_skew: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_skew', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 1.0 } },
+        },
+      },
+    };
+    const skewTr = translateFusionGalleryDesign(skew3dDesign, { unitScaleToMm: 10 });
+    // Plane fit strictly rejected because maxResidual > 1e-4 mm -> frame normal remains unshifted [0,0,1]
+    if (skewTr.ok) {
+      expect(skewTr.ops[0]!.profiles[0]!.frame.normal).toEqual([0, 0, 1]);
+    }
+
+    // 3) Cluster F18-C: Constant non-zero local-Z plane offset (z = -1.9 cm = -19 mm along sketch normal)
+    const localZOffsetDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_lz' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_lz' },
+      ],
+      entities: {
+        sk_lz: {
+          type: 'Sketch',
+          transform: {
+            origin: { x: 0, y: 0, z: 0 },
+            x_axis: { x: 0, y: 0, z: -1 },
+            y_axis: { x: 0, y: 1, z: 0 },
+            z_axis: { x: 1, y: 0, z: 0 },
+          },
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Line3D', curve: 'z0', start_point: { x: 2, y: 0, z: -1.9 }, end_point: { x: 5, y: 0, z: -1.9 } },
+                    { type: 'Line3D', curve: 'z1', start_point: { x: 5, y: 0, z: -1.9 }, end_point: { x: 5, y: 1, z: -1.9 } },
+                    { type: 'Line3D', curve: 'z2', start_point: { x: 5, y: 1, z: -1.9 }, end_point: { x: 2, y: 1, z: -1.9 } },
+                    { type: 'Line3D', curve: 'z3', start_point: { x: 2, y: 1, z: -1.9 }, end_point: { x: 2, y: 0, z: -1.9 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_lz: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_lz', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: { type: 'DistanceExtentDefinition', distance: { value: 0.3 } }, // +3 mm along +X
+        },
+      },
+    };
+    const lzTr = translateFusionGalleryDesign(localZOffsetDesign, { unitScaleToMm: 10 });
+    expect(lzTr.ok).toBe(true);
+    const lzBuilt = workerMod.executeTranslatedFusionOps(kernel, lzTr.ops);
+    expect(lzBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(lzBuilt!.shapeId)).toBe(true);
+      expect(Math.abs(kernel.getVolume(lzBuilt!.shapeId) - 900) / 900).toBeLessThanOrEqual(1e-8);
+      const bb = kernel.getBoundingBox(lzBuilt!.shapeId);
+      expect(bb.min[0]).toBeCloseTo(-19, 5);
+      expect(bb.max[0]).toBeCloseTo(-16, 5);
+    } finally {
+      if (lzBuilt !== null) kernel.releaseShape(lzBuilt.shapeId);
+    }
+
+    // 4) Cluster F18-C: Exact rational quadratic Bezier ellipse conversion (`volRel <= 1e-8`)
+    const ellRegion: SketchProfileRegion<BRepProfileSegment> = {
+      id: 'rb_ell',
+      outerLoop: {
+        id: 'rb_ell_outer',
+        segments: [
+          {
+            kind: 'ellipse',
+            sourceEntityId: 'e0',
+            center: [0, 0],
+            majorAxisDir: [1, 0],
+            majorRadius: 25,
+            minorRadius: 12,
+            startAngle: 0,
+            endAngle: 2 * Math.PI,
+            ccw: true,
+            start: [25, 0],
+            end: [25, 0],
+          },
+        ],
+        signedArea: Math.PI * 25 * 12,
+        boundingBox2D: { min: [-25, -12], max: [25, 12] },
+      },
+      holeLoops: [],
+      area: Math.PI * 25 * 12,
+      depth: 0,
+    };
+    const rbRegion = convertRegionEllipsesToRationalBSplines(ellRegion);
+    expect(rbRegion.outerLoop.segments).toHaveLength(4);
+    expect(rbRegion.outerLoop.segments.every((s) => s.kind === 'bspline' && s.degree === 2)).toBe(true);
+    const rbFace = kernel.createPlanarFaceFromProfile(XY_FRAME, rbRegion, 1e-4);
+    let rbSolid: ShapeId | null = null;
+    try {
+      rbSolid = kernel.extrudeShape(rbFace, [0, 0, 10]);
+      expect(kernel.isValidShape(rbSolid)).toBe(true);
+      const expectedVol = Math.PI * 25 * 12 * 10;
+      expect(Math.abs(kernel.getVolume(rbSolid) - expectedVol) / expectedVol).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (rbSolid !== null) kernel.releaseShape(rbSolid);
+      kernel.releaseShape(rbFace);
+    }
+
+    // 5) Cluster F18-B: Inward-taper convex-fillet arc-collapse offset slicing (rounded rect r=1 mm, -15 deg, d=9.3 mm)
+    const roundedRectTaperDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_rr' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_rr' },
+      ],
+      entities: {
+        sk_rr: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Arc3D', curve: 'a0', center_point: { x: 1.99, y: -0.8, z: 0 }, radius: 0.1, start_point: { x: 1.99, y: -0.9, z: 0 }, end_point: { x: 2.09, y: -0.8, z: 0 }, start_angle: 0, end_angle: Math.PI / 2, reference_vector: { x: 0, y: -1, z: 0 }, normal: { x: 0, y: 0, z: 1 } },
+                    { type: 'Line3D', curve: 'l0', start_point: { x: 2.09, y: -0.8, z: 0 }, end_point: { x: 2.09, y: 0.8, z: 0 } },
+                    { type: 'Arc3D', curve: 'a1', center_point: { x: 1.99, y: 0.8, z: 0 }, radius: 0.1, start_point: { x: 2.09, y: 0.8, z: 0 }, end_point: { x: 1.99, y: 0.9, z: 0 }, start_angle: 0, end_angle: Math.PI / 2, reference_vector: { x: 1, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 1 } },
+                    { type: 'Line3D', curve: 'l1', start_point: { x: 1.99, y: 0.9, z: 0 }, end_point: { x: -1.99, y: 0.9, z: 0 } },
+                    { type: 'Arc3D', curve: 'a2', center_point: { x: -1.99, y: 0.8, z: 0 }, radius: 0.1, start_point: { x: -1.99, y: 0.9, z: 0 }, end_point: { x: -2.09, y: 0.8, z: 0 }, start_angle: 0, end_angle: Math.PI / 2, reference_vector: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 0, z: 1 } },
+                    { type: 'Line3D', curve: 'l2', start_point: { x: -2.09, y: 0.8, z: 0 }, end_point: { x: -2.09, y: -0.8, z: 0 } },
+                    { type: 'Arc3D', curve: 'a3', center_point: { x: -1.99, y: -0.8, z: 0 }, radius: 0.1, start_point: { x: -2.09, y: -0.8, z: 0 }, end_point: { x: -1.99, y: -0.9, z: 0 }, start_angle: 0, end_angle: Math.PI / 2, reference_vector: { x: -1, y: 0, z: 0 }, normal: { x: 0, y: 0, z: 1 } },
+                    { type: 'Line3D', curve: 'l3', start_point: { x: -1.99, y: -0.9, z: 0 }, end_point: { x: 1.99, y: -0.9, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_rr: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_rr', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: {
+            type: 'DistanceExtentDefinition',
+            distance: { value: 0.93 }, // 9.3 mm
+            taper_angle: { value: (-15 * Math.PI) / 180 },
+          },
+        },
+      },
+    };
+    const rrTr = translateFusionGalleryDesign(roundedRectTaperDesign, { unitScaleToMm: 10 });
+    expect(rrTr.ok).toBe(true);
+    const rrBuilt = workerMod.executeTranslatedFusionOps(kernel, rrTr.ops);
+    expect(rrBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(rrBuilt!.shapeId)).toBe(true);
+      expect(Math.abs(kernel.getVolume(rrBuilt!.shapeId) - 5687.3919) / 5687.3919).toBeLessThanOrEqual(1e-5);
+    } finally {
+      if (rrBuilt !== null) kernel.releaseShape(rrBuilt.shapeId);
+    }
+
+    // 6) Cluster F18-B: Triangle inward-taper apex-collapse clamp (exact pyramid volume <= 1e-8)
+    const triApexDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_tri' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_tri' },
+      ],
+      entities: {
+        sk_tri: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Line3D', curve: 't0', start_point: { x: 0, y: 0, z: 0 }, end_point: { x: 3, y: 0, z: 0 } },
+                    { type: 'Line3D', curve: 't1', start_point: { x: 3, y: 0, z: 0 }, end_point: { x: 1.5, y: 2.598076211353316, z: 0 } },
+                    { type: 'Line3D', curve: 't2', start_point: { x: 1.5, y: 2.598076211353316, z: 0 }, end_point: { x: 0, y: 0, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_tri: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_tri', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: {
+            type: 'DistanceExtentDefinition',
+            distance: { value: 2.0 }, // 20 mm > exact pyramid apex height
+            taper_angle: { value: (-60 * Math.PI) / 180 },
+          },
+        },
+      },
+    };
+    const triTr = translateFusionGalleryDesign(triApexDesign, { unitScaleToMm: 10 });
+    expect(triTr.ok).toBe(true);
+    const triBuilt = workerMod.executeTranslatedFusionOps(kernel, triTr.ops);
+    expect(triBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(triBuilt!.shapeId)).toBe(true);
+      // Equilateral triangle side 30 mm: area = 225*sqrt(3), inradius = 5*sqrt(3), h_apex = inradius / tan(60 deg) = 5 mm
+      const expectedPyramidVol = (225 * Math.sqrt(3) * 5) / 3;
+      expect(Math.abs(kernel.getVolume(triBuilt!.shapeId) - expectedPyramidVol) / expectedPyramidVol).toBeLessThanOrEqual(1e-8);
+    } finally {
+      if (triBuilt !== null) kernel.releaseShape(triBuilt.shapeId);
+    }
+
+    // 7) Cluster F18-B: Outward-tapered Ellipse3D multi-section parallel-offset ruled loft (P-13 = 0)
+    const ellTaperDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_et' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_et' },
+      ],
+      entities: {
+        sk_et: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    {
+                      type: 'Ellipse3D',
+                      curve: 'et0',
+                      center_point: { x: 0, y: 0, z: 0 },
+                      major_axis: { x: 1, y: 0, z: 0 },
+                      major_axis_radius: 5.0, // 50 mm
+                      minor_axis_radius: 1.5, // 15 mm
+                      normal: { x: 0, y: 0, z: 1 },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_et: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_et', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: {
+            type: 'DistanceExtentDefinition',
+            distance: { value: 3.5 }, // 35 mm
+            taper_angle: { value: (30 * Math.PI) / 180 },
+          },
+        },
+      },
+    };
+    const etTr = translateFusionGalleryDesign(ellTaperDesign, { unitScaleToMm: 10 });
+    expect(etTr.ok).toBe(true);
+    const etBuilt = workerMod.executeTranslatedFusionOps(kernel, etTr.ops);
+    expect(etBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(etBuilt!.shapeId)).toBe(true);
+      expect(Math.abs(kernel.getVolume(etBuilt!.shapeId) - 174982.7517) / 174982.7517).toBeLessThanOrEqual(5e-4);
+    } finally {
+      if (etBuilt !== null) kernel.releaseShape(etBuilt.shapeId);
     }
 
     expect(kernel.getActiveShapeCount()).toBe(0);

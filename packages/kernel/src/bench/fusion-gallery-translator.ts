@@ -393,35 +393,51 @@ function detectCoordinateMode(
   fallbackProfile: FusionSketchProfile,
   resolved: ResolvedSketchFrame,
   preference: 'auto' | 'local' | 'world',
-): { readonly mode: 'local' | 'world'; readonly worldPlaneOffsetRaw: number } {
+): {
+  readonly mode: 'local' | 'world';
+  readonly worldPlaneOffsetRaw: number;
+  readonly localPlaneOffsetRaw: number;
+  readonly localZSpreadRaw: number;
+} {
   if (preference === 'local' || preference === 'world') {
-    return { mode: preference, worldPlaneOffsetRaw: 0 };
+    return { mode: preference, worldPlaneOffsetRaw: 0, localPlaneOffsetRaw: 0, localZSpreadRaw: 0 };
   }
   const { pts, normals } = collectSketchSamplePointsAndNormals(sketchProfiles, fallbackProfile);
   if (pts.length === 0) {
-    return { mode: 'local', worldPlaneOffsetRaw: 0 };
+    return { mode: 'local', worldPlaneOffsetRaw: 0, localPlaneOffsetRaw: 0, localZSpreadRaw: 0 };
   }
   let maxAbsZ = 0;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
   let maxPlaneDist = 0;
   let minPlaneDot = Number.POSITIVE_INFINITY;
   let maxPlaneDot = Number.NEGATIVE_INFINITY;
   for (const pt of pts) {
-    const az = Math.abs(pt[2]);
+    const z = pt[2];
+    const az = Math.abs(z);
     if (az > maxAbsZ) maxAbsZ = az;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
     const planeDot = dot3(sub3(pt, resolved.rawOrigin), resolved.frame.normal);
     if (planeDot < minPlaneDot) minPlaneDot = planeDot;
     if (planeDot > maxPlaneDot) maxPlaneDot = planeDot;
     const planeDist = Math.abs(planeDot);
     if (planeDist > maxPlaneDist) maxPlaneDist = planeDist;
   }
+  const localZSpreadRaw = maxZ - minZ;
   if (maxAbsZ > 1e-5 && maxPlaneDist <= 1e-4) {
-    return { mode: 'world', worldPlaneOffsetRaw: 0 };
+    return { mode: 'world', worldPlaneOffsetRaw: 0, localPlaneOffsetRaw: 0, localZSpreadRaw };
   }
   // World-space sketch whose points lie on a single parallel plane offset along sketch normal
   // (e.g. origin=(0,0,0), normal=(0,1,0), all points at constant y=91.44 -> spread <= 1e-4).
   if (maxAbsZ > 1e-5 && maxPlaneDot - minPlaneDot <= 1e-4) {
     const avgOffset = 0.5 * (minPlaneDot + maxPlaneDot);
-    return { mode: 'world', worldPlaneOffsetRaw: Math.abs(avgOffset) > 1e-4 ? avgOffset : 0 };
+    return {
+      mode: 'world',
+      worldPlaneOffsetRaw: Math.abs(avgOffset) > 1e-4 ? avgOffset : 0,
+      localPlaneOffsetRaw: 0,
+      localZSpreadRaw,
+    };
   }
   if (maxAbsZ <= 1e-5) {
     // Disambiguate sketches whose plane intersects z=0 with non-Z normal using curve normals across the sketch
@@ -435,12 +451,136 @@ function detectCoordinateMode(
         worldAlign += Math.abs(dot3(u, resolved.frame.normal));
       }
       if (worldAlign > localAlign + 0.1 * normals.length) {
-        return { mode: 'world', worldPlaneOffsetRaw: 0 };
+        return { mode: 'world', worldPlaneOffsetRaw: 0, localPlaneOffsetRaw: 0, localZSpreadRaw };
       }
     }
-    return { mode: 'local', worldPlaneOffsetRaw: 0 };
+    return { mode: 'local', worldPlaneOffsetRaw: 0, localPlaneOffsetRaw: 0, localZSpreadRaw };
   }
-  return { mode: 'local', worldPlaneOffsetRaw: 0 };
+  // Sketch-local points lying on a single constant-z parallel plane (e.g. z = -1.9 cm != 0, spread <= 1e-4)
+  if (localZSpreadRaw <= 1e-4) {
+    const avgZ = 0.5 * (minZ + maxZ);
+    return {
+      mode: 'local',
+      worldPlaneOffsetRaw: 0,
+      localPlaneOffsetRaw: Math.abs(avgZ) > 1e-4 ? avgZ : 0,
+      localZSpreadRaw,
+    };
+  }
+  return { mode: 'local', worldPlaneOffsetRaw: 0, localPlaneOffsetRaw: 0, localZSpreadRaw };
+}
+
+interface FittedCoplanarPlane {
+  readonly centroid: Vec3;
+  readonly normal: Vec3;
+  readonly maxResidualRaw: number;
+}
+
+/**
+ * Fit an exact 3D plane to a point set using the maximal-area triangle from the farthest vertex pair.
+ * Returns `null` when points are collinear/degenerate.
+ */
+function fitCoplanarPlane3D(pts: readonly Vec3[]): FittedCoplanarPlane | null {
+  if (pts.length < 3) {
+    return null;
+  }
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  for (const p of pts) {
+    cx += p[0];
+    cy += p[1];
+    cz += p[2];
+  }
+  const centroid: Vec3 = [cx / pts.length, cy / pts.length, cz / pts.length];
+
+  const p0 = pts[0]!;
+  let p1 = p0;
+  let maxDistSq = 0;
+  for (const p of pts) {
+    const d = sub3(p, p0);
+    const dSq = dot3(d, d);
+    if (dSq > maxDistSq) {
+      maxDistSq = dSq;
+      p1 = p;
+    }
+  }
+  if (maxDistSq <= 1e-18) {
+    return null;
+  }
+  const v1 = sub3(p1, p0);
+  let bestCross: Vec3 | null = null;
+  let bestAreaSq = 0;
+  for (const p of pts) {
+    const cr = cross3(v1, sub3(p, p0));
+    const aSq = dot3(cr, cr);
+    if (aSq > bestAreaSq) {
+      bestAreaSq = aSq;
+      bestCross = cr;
+    }
+  }
+  if (bestCross === null || bestAreaSq <= 1e-18) {
+    return null;
+  }
+  const rawN = normalize3(bestCross);
+  if (rawN === null) {
+    return null;
+  }
+  // Canonical deterministic sign before optional feature-face orientation refinement
+  const flipSign =
+    Math.abs(rawN[0]) > 1e-6
+      ? rawN[0] < 0
+      : Math.abs(rawN[1]) > 1e-6
+        ? rawN[1] < 0
+        : rawN[2] < 0;
+  const normal: Vec3 = flipSign ? [-rawN[0], -rawN[1], -rawN[2]] : rawN;
+
+  let maxResidualRaw = 0;
+  for (const p of pts) {
+    const res = Math.abs(dot3(sub3(p, centroid), normal));
+    if (res > maxResidualRaw) {
+      maxResidualRaw = res;
+    }
+  }
+  return { centroid, normal, maxResidualRaw };
+}
+
+function buildOrthonormalBasisFromNormal(normal: Vec3): { readonly xAxis: Vec3; readonly yAxis: Vec3 } | null {
+  const ref: Vec3 = Math.abs(normal[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
+  const xAxis = normalize3(cross3(ref, normal));
+  if (xAxis === null) {
+    return null;
+  }
+  const yAxis = normalize3(cross3(normal, xAxis));
+  if (yAxis === null) {
+    return null;
+  }
+  return { xAxis, yAxis };
+}
+
+function transformLocalPointToWorld(
+  localPt: Vec3,
+  resolved: ResolvedSketchFrame,
+): Vec3 {
+  const { rawOrigin, frame, handednessSign } = resolved;
+  const zAxis = scale3(frame.normal, handednessSign);
+  return [
+    rawOrigin[0] + localPt[0] * frame.xAxis[0] + localPt[1] * frame.yAxis[0] + localPt[2] * zAxis[0],
+    rawOrigin[1] + localPt[0] * frame.xAxis[1] + localPt[1] * frame.yAxis[1] + localPt[2] * zAxis[1],
+    rawOrigin[2] + localPt[0] * frame.xAxis[2] + localPt[1] * frame.yAxis[2] + localPt[2] * zAxis[2],
+  ];
+}
+
+function transformLocalVectorToWorld(
+  localVec: Vec3,
+  resolved: ResolvedSketchFrame,
+): Vec3 {
+  const { frame, handednessSign } = resolved;
+  const zAxis = scale3(frame.normal, handednessSign);
+  return [
+    localVec[0] * frame.xAxis[0] + localVec[1] * frame.yAxis[0] + localVec[2] * zAxis[0],
+    localVec[0] * frame.xAxis[1] + localVec[1] * frame.yAxis[1] + localVec[2] * zAxis[1],
+    localVec[0] * frame.xAxis[2] + localVec[1] * frame.yAxis[2] + localVec[2] * zAxis[2],
+  ];
 }
 
 function projectPointTo2dMm(
@@ -1161,6 +1301,75 @@ export function discretizeRegionBSplinesFallback(
       ...loop,
       segments: segs,
     };
+  };
+  return {
+    ...region,
+    outerLoop: convertLoop(region.outerLoop),
+    holeLoops: region.holeLoops.map(convertLoop),
+  };
+}
+
+/**
+ * Convert an analytical `'ellipse'` segment into exact rational quadratic Bézier (`degree = 2`)
+ * `'bspline'` arcs (`weights = [1, cos(Δθ/2), 1]`, splitting sweeps `> π/2` into `<= 4` exact arcs).
+ * Geometrically identical to the exact ellipse to IEEE-754 machine precision while preserving exact
+ * shared endpoints between consecutive elliptical/BSpline segments when OCCT `makeEllipseArc` wire
+ * assembly produces an invalid face.
+ */
+export function convertRegionEllipsesToRationalBSplines(region: FusionRegion): FusionRegion {
+  const convertEllipse = (
+    seg: Extract<BRepProfileSegment, { readonly kind: 'ellipse' }>,
+  ): readonly BRepProfileSegment[] => {
+    const sweep = seg.endAngle - seg.startAngle;
+    const isFull = Math.abs(sweep) >= TWO_PI - 1e-6;
+    const nSub = Math.max(isFull ? 4 : 1, Math.ceil(Math.abs(sweep) / (0.5 * Math.PI)));
+    const [ux, uy] = seg.majorAxisDir;
+    const vx = seg.ccw ? -uy : uy;
+    const vy = seg.ccw ? ux : -ux;
+    const evalPt = (theta: number): Vec2 =>
+      cleanVec2(
+        seg.center[0] + seg.majorRadius * Math.cos(theta) * ux + seg.minorRadius * Math.sin(theta) * vx,
+        seg.center[1] + seg.majorRadius * Math.cos(theta) * uy + seg.minorRadius * Math.sin(theta) * vy,
+      );
+    const out: BRepProfileSegment[] = [];
+    for (let k = 0; k < nSub; k += 1) {
+      const t0 = seg.startAngle + (sweep * k) / nSub;
+      const t1 = seg.startAngle + (sweep * (k + 1)) / nSub;
+      const tm = 0.5 * (t0 + t1);
+      const w1 = Math.cos(0.5 * (t1 - t0));
+      const p0 = !isFull && k === 0 ? seg.start : evalPt(t0);
+      const p2 = !isFull && k === nSub - 1 ? seg.end : evalPt(t1);
+      const p1 = cleanVec2(
+        seg.center[0] +
+          (seg.majorRadius * Math.cos(tm) * ux + seg.minorRadius * Math.sin(tm) * vx) / w1,
+        seg.center[1] +
+          (seg.majorRadius * Math.cos(tm) * uy + seg.minorRadius * Math.sin(tm) * vy) / w1,
+      );
+      out.push({
+        kind: 'bspline',
+        sourceEntityId: `${seg.sourceEntityId}_rb${k}`,
+        degree: 2,
+        controlPoints: [p0, p1, p2],
+        weights: [1, w1, 1],
+        knots: [0, 1],
+        multiplicities: [3, 3],
+        periodic: false,
+        start: p0,
+        end: p2,
+      });
+    }
+    return out;
+  };
+  const convertLoop = (loop: FusionLoop): FusionLoop => {
+    const segs: BRepProfileSegment[] = [];
+    for (const seg of loop.segments) {
+      if (seg.kind === 'ellipse') {
+        segs.push(...convertEllipse(seg));
+      } else {
+        segs.push(seg);
+      }
+    }
+    return { ...loop, segments: segs };
   };
   return {
     ...region,
@@ -3306,28 +3515,109 @@ export function translateFusionGalleryDesign(
         break;
       }
 
-      const { mode: coordMode, worldPlaneOffsetRaw } = detectCoordinateMode(
-        sketchProfiles,
-        rawProfile,
-        resolvedFrame,
-        coordPref,
-      );
-      const effectiveFrame: SketchPlaneFrame =
-        coordMode === 'world' && Math.abs(worldPlaneOffsetRaw) > 1e-4
-          ? {
-              origin: [
-                resolvedFrame.frame.origin[0] +
-                  resolvedFrame.frame.normal[0] * worldPlaneOffsetRaw * unitScaleToMm,
-                resolvedFrame.frame.origin[1] +
-                  resolvedFrame.frame.normal[1] * worldPlaneOffsetRaw * unitScaleToMm,
-                resolvedFrame.frame.origin[2] +
-                  resolvedFrame.frame.normal[2] * worldPlaneOffsetRaw * unitScaleToMm,
-              ],
-              xAxis: resolvedFrame.frame.xAxis,
-              yAxis: resolvedFrame.frame.yAxis,
-              normal: resolvedFrame.frame.normal,
+      const {
+        mode: coordMode,
+        worldPlaneOffsetRaw,
+        localPlaneOffsetRaw,
+        localZSpreadRaw,
+      } = detectCoordinateMode(sketchProfiles, rawProfile, resolvedFrame, coordPref);
+      let translateResolved: ResolvedSketchFrame = resolvedFrame;
+      let translateCoordMode: 'local' | 'world' = coordMode;
+      let effectiveFrame: SketchPlaneFrame = resolvedFrame.frame;
+
+      const planeOffsetRaw =
+        coordMode === 'world' ? worldPlaneOffsetRaw : localPlaneOffsetRaw * resolvedFrame.handednessSign;
+      if (Math.abs(planeOffsetRaw) > 1e-4) {
+        effectiveFrame = {
+          origin: [
+            resolvedFrame.frame.origin[0] +
+              resolvedFrame.frame.normal[0] * planeOffsetRaw * unitScaleToMm,
+            resolvedFrame.frame.origin[1] +
+              resolvedFrame.frame.normal[1] * planeOffsetRaw * unitScaleToMm,
+            resolvedFrame.frame.origin[2] +
+              resolvedFrame.frame.normal[2] * planeOffsetRaw * unitScaleToMm,
+          ],
+          xAxis: resolvedFrame.frame.xAxis,
+          yAxis: resolvedFrame.frame.yAxis,
+          normal: resolvedFrame.frame.normal,
+        };
+      } else if (coordMode === 'local' && localZSpreadRaw > 1e-4) {
+        // Cluster F18-A: Coplanar 3D sketch-local profile whose plane is perpendicular/off-normal
+        // relative to sketch XY (`maxResidual <= 1e-4 mm`). Project onto fitted local 3D plane and
+        // map that plane cleanly into world space via `sketch.transform` (strictly rejecting non-coplanar loops).
+        const { pts: profPts } = collectSketchSamplePointsAndNormals(null, rawProfile);
+        const fitted = fitCoplanarPlane3D(profPts);
+        if (
+          fitted !== null &&
+          fitted.maxResidualRaw * unitScaleToMm <= 1e-4 &&
+          Math.abs(fitted.normal[2]) <= 1e-3
+        ) {
+          let localN = fitted.normal;
+          const worldOriginRaw = transformLocalPointToWorld(fitted.centroid, resolvedFrame);
+          const worldOriginMm = scale3(worldOriginRaw, unitScaleToMm);
+          let worldN = normalize3(transformLocalVectorToWorld(localN, resolvedFrame));
+          if (worldN !== null) {
+            // Refine normal sign using ExtrudeFeature face reference points when available
+            if (
+              extOne.kind === 'distance' &&
+              Math.abs(extOne.distanceMm) > 1e-6 &&
+              entity.faces !== undefined &&
+              entity.faces !== null &&
+              typeof entity.faces === 'object'
+            ) {
+              const targetSign = Math.sign(extOne.distanceMm * resolvedFrame.handednessSign);
+              let posVotes = 0;
+              let negVotes = 0;
+              for (const meta of Object.values(entity.faces)) {
+                if (!isFiniteVec3(meta?.point_on_face)) continue;
+                const pMm = scale3(toVec3(meta.point_on_face), unitScaleToMm);
+                const proj = dot3(sub3(pMm, worldOriginMm), worldN);
+                if (Math.abs(proj) <= Math.abs(extOne.distanceMm) + 1e-2 && Math.abs(proj) > 1e-3) {
+                  if (Math.sign(proj) === targetSign) posVotes += 1;
+                  else negVotes += 1;
+                }
+              }
+              if (negVotes > posVotes) {
+                localN = [-localN[0], -localN[1], -localN[2]];
+                worldN = [-worldN[0], -worldN[1], -worldN[2]];
+              }
             }
-          : resolvedFrame.frame;
+            const localBasis = buildOrthonormalBasisFromNormal(localN);
+            if (localBasis !== null) {
+              const worldX = normalize3(transformLocalVectorToWorld(localBasis.xAxis, resolvedFrame));
+              const worldY = normalize3(transformLocalVectorToWorld(localBasis.yAxis, resolvedFrame));
+              if (worldX !== null && worldY !== null) {
+                const worldCross = normalize3(cross3(worldX, worldY));
+                const rightHandedY: Vec3 =
+                  worldCross !== null && dot3(worldCross, worldN) < 0
+                    ? [-worldY[0], -worldY[1], -worldY[2]]
+                    : worldY;
+                const localYForProj: Vec3 =
+                  worldCross !== null && dot3(worldCross, worldN) < 0
+                    ? [-localBasis.yAxis[0], -localBasis.yAxis[1], -localBasis.yAxis[2]]
+                    : localBasis.yAxis;
+                effectiveFrame = {
+                  origin: worldOriginMm,
+                  xAxis: worldX,
+                  yAxis: rightHandedY,
+                  normal: worldN,
+                };
+                translateResolved = {
+                  frame: {
+                    origin: scale3(fitted.centroid, unitScaleToMm),
+                    xAxis: localBasis.xAxis,
+                    yAxis: localYForProj,
+                    normal: localN,
+                  },
+                  rawOrigin: fitted.centroid,
+                  handednessSign: 1,
+                };
+                translateCoordMode = 'world';
+              }
+            }
+          }
+        }
+      }
       const rawLoops = rawProfile.loops ?? [];
       if (rawLoops.length === 0) {
         unsupportedReasons.push(`Profile "${ref.profile}" in sketch "${ref.sketch}" has no loops`);
@@ -3344,8 +3634,8 @@ export function translateFusionGalleryDesign(
         const translatedLoop = translateProfileLoop(
           rawLoop,
           loopId,
-          resolvedFrame,
-          coordMode,
+          translateResolved,
+          translateCoordMode,
           unitScaleToMm,
           chordTolMm,
           unsupportedReasons,
