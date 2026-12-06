@@ -78,7 +78,7 @@ function makeFullMachiningProgram(): TurningProgram {
     includeIdBore: true,
     grooves: [{ zFrontMm: -10, zBackMm: -12.5, bottomRadiusMm: 8.5, topRadiusMm: 10 }],
     threads: [{ designation: 'M20x1.5', majorDiameterMm: 20, pitchMm: 1.5, zStartMm: -2.0, zEndMm: -9.5 }],
-    parting: { zPartBackMm: -30, outerRadiusMm: 15, innerRadiusMm: 6, bladeDatumEdge: 'right' },
+    parting: { zPartBackMm: -30, outerRadiusMm: 15, innerRadiusMm: 6, bladeDatumEdge: 'left' },
   });
 }
 
@@ -138,7 +138,7 @@ function makeHorologySwissProgram(): TurningProgram {
         threadDepthMm: 0.135,
       },
     ],
-    parting: { zPartBackMm: -12.0, outerRadiusMm: 1.2, bladeDatumEdge: 'right' },
+    parting: { zPartBackMm: -12.0, outerRadiusMm: 1.2, bladeDatumEdge: 'left' },
   });
 }
 
@@ -235,11 +235,12 @@ describe('H-07 3-Dialect Lathe Post-Processor & Independent Back-Plot (Pure-TS, 
       if (dialect === 'haas-lathe') {
         expect(outIn.gcode).toMatch(/G76 X\d+\.\d{6} Z-0\.374016 K\d+\.\d{6} D\d+\.\d{6} A60 F0\.059055/);
       } else if (dialect === 'fanuc-lathe') {
-        expect(outIn.gcode).toMatch(/G76 P\d{2}0060 Q\d+ R0\.0200/);
-        expect(outIn.gcode).toMatch(/G76 X\d+\.\d{6} Z-0\.374016 P\d+ Q\d+ F0\.059055/);
+        // Fanuc G20 inch mode: P020060 (exact 2 spring passes), R0.0008 (0.02 mm / 25.4), P/Q in 0.0001 in increments!
+        expect(outIn.gcode).toMatch(/G76 P020060 Q\d+ R0\.0008/);
+        expect(outIn.gcode).toMatch(/G76 X\d+\.\d{6} Z-0\.374016 P362 Q\d+ F0\.059055/);
       } else {
         expect(outIn.gcode).toContain('G8 G18 G20 G40 G80 G90 G95');
-        expect(outIn.gcode).toMatch(/G76 P0\.059055 Z-0\.374016 I-\d+\.\d{6} J\d+\.\d{6} R2\.0 K\d+\.\d{6} H\d+/);
+        expect(outIn.gcode).toMatch(/G76 P0\.059055 Z-0\.374016 I-\d+\.\d{6} J\d+\.\d{6} R2\.0 K\d+\.\d{6} H2/);
       }
       const bpIn = verifyTurningBackPlot(outIn.gcode, prog, {
         dialect,
@@ -250,8 +251,34 @@ describe('H-07 3-Dialect Lathe Post-Processor & Independent Back-Plot (Pure-TS, 
       expect(bpIn.parsedUnits).toBe('in');
       expect(bpIn.parsedCoordinateMode).toBe('radius');
       expect(bpIn.maxTipErrorMm).toBeLessThanOrEqual(1e-4);
+      expect(bpIn.threadRootErrorMm).toBeLessThanOrEqual(1e-4);
       expect(bpIn.maxArcRadiusErrorMm).toBeLessThanOrEqual(1e-4);
       expect(bpIn.gougeCount).toBe(0);
+
+      // Canned G76 in mm across ALL 3 dialects (zero backplot bypasses!)
+      const outMmG76 = postProcessTurningProgram(prog, {
+        dialect,
+        units: 'mm',
+        coordinateMode: 'diameter',
+        emitCannedThreadCycle: true,
+      });
+      if (dialect === 'fanuc-lathe') {
+        expect(outMmG76.gcode).toMatch(/G76 P020060 Q\d+ R0\.0200/);
+        expect(outMmG76.gcode).toMatch(/G76 X\d+\.\d{4} Z-9\.5000 P920 Q\d+ F1\.5000/);
+      } else if (dialect === 'linuxcnc-lathe') {
+        // Drive line clearR=11.0 (X22.0000), majorR=10.0 => I = -1.0000, K = 0.9202 => 11.0 - 1.0 - 0.9202 = 9.0798 === minorR!
+        expect(outMmG76.gcode).toContain('G00 X22.0000 Z1.7500\nG76 P1.5000 Z-9.5000 I-1.0000 ');
+        expect(outMmG76.gcode).toMatch(/H2\n/);
+      }
+      const bpMmG76 = verifyTurningBackPlot(outMmG76.gcode, prog, {
+        dialect,
+        expectedUnits: 'mm',
+        expectedCoordinateMode: 'diameter',
+      });
+      expect(bpMmG76.passed, `${dialect} mm/G76 failures: ${bpMmG76.failures.join('; ')}`).toBe(true);
+      expect(bpMmG76.maxTipErrorMm).toBeLessThanOrEqual(1e-4);
+      expect(bpMmG76.threadRootErrorMm).toBeLessThanOrEqual(1e-4);
+      expect(bpMmG76.gougeCount).toBe(0);
     }
 
     // Horology Swiss arbor passes <= 1e-4 mm across all 3 dialects
@@ -420,26 +447,27 @@ describe('H14-T4A Adversarial Negative-Control Traps (ALL 7 Lathe Safety & Metro
     expect(idReport.maxGougeMm).toBeGreaterThanOrEqual(0.04);
   });
 
-  it('Trap 5: Uncompensated parting bladeWidthMm and missing parting moves FAIL back-plot (while left datum passes)', () => {
+  it('Trap 5: Uncompensated parting bladeWidthMm (left chuck-side edge default) and missing parting moves FAIL (while right edge datum passes)', () => {
     const prog = makeFullMachiningProgram();
     const posted = postProcessTurningProgram(prog, { dialect: 'haas-lathe' });
+    // Default 'left' datum cuts at Z-32.0000 (zBack=-30 - bladeW=2); tamper parting Z to -30.0000 (uncompensated -> part cut short!)
     const uncompensated = posted.gcode.replaceAll('Z-32.0000', 'Z-30.0000');
     expect(uncompensated).not.toBe(posted.gcode);
     const report = verifyTurningBackPlot(uncompensated, prog, {
       dialect: 'haas-lathe',
-      partingBladeDatumEdge: 'right',
+      partingBladeDatumEdge: 'left',
     });
     expect(report.passed).toBe(false);
     expect(report.partingLengthValid).toBe(false);
     expect(report.partingLengthErrorMm).toBeCloseTo(2.0, 4);
 
-    // With left-datum check against left-datum unshifted code, parting length error is 0
-    const leftReport = verifyTurningBackPlot(uncompensated, prog, {
+    // With 'right' (part-side edge zeroed) check against unshifted Z-30.0000 code, parting length error is 0
+    const rightReport = verifyTurningBackPlot(uncompensated, prog, {
       dialect: 'haas-lathe',
-      partingBladeDatumEdge: 'left',
+      partingBladeDatumEdge: 'right',
     });
-    expect(leftReport.partingLengthValid).toBe(true);
-    expect(leftReport.partingLengthErrorMm).toBeLessThanOrEqual(1e-4);
+    expect(rightReport.partingLengthValid).toBe(true);
+    expect(rightReport.partingLengthErrorMm).toBeLessThanOrEqual(1e-4);
 
     // Drop parting plunge moves -> missing parting plunge failure + motion count mismatch
     const partIdx = posted.gcode.indexOf('T0505');
@@ -689,5 +717,114 @@ describe('H14-T4A Adversarial Negative-Control Traps (ALL 7 Lathe Safety & Metro
     const badRootBp = verifyTurningBackPlot(badRoot, full, { dialect: 'haas-lathe' });
     expect(badRootBp.passed).toBe(false);
     expect(badRootBp.threadRootErrorMm).toBeCloseTo(0.25, 3);
+  });
+
+  it('C1 & C3 Regressions: catches corrupted Fanuc inch G76 P, corrupted LinuxCNC G76 I/K/H & pre-G76 OD crash, and verifies 0-gouge stepped ID bore', () => {
+    const prog = makeFullMachiningProgram();
+
+    // C1-a: Corrupted Fanuc G20 inch P depth (e.g., 2.54x unscaled mm integer P920 instead of 0.0001 in P362) FAILS!
+    const fanucIn = postProcessTurningProgram(prog, {
+      dialect: 'fanuc-lathe',
+      units: 'in',
+      coordinateMode: 'diameter',
+      emitCannedThreadCycle: true,
+    });
+    const fanucBadInchP = fanucIn.gcode.replace('P362 ', 'P920 ');
+    expect(fanucBadInchP).not.toBe(fanucIn.gcode);
+    const fanucBadBp = verifyTurningBackPlot(fanucBadInchP, prog, {
+      dialect: 'fanuc-lathe',
+      expectedUnits: 'in',
+      expectedCoordinateMode: 'diameter',
+    });
+    expect(fanucBadBp.passed).toBe(false);
+    expect(fanucBadBp.failures.some((f) => f.includes('G76 thread depth'))).toBe(true);
+
+    // C1-b: Corrupted LinuxCNC G76 I peak offset (e.g. -0.9202 instead of -1.0000) FAILS root parity!
+    const linuxMm = postProcessTurningProgram(prog, {
+      dialect: 'linuxcnc-lathe',
+      units: 'mm',
+      coordinateMode: 'diameter',
+      emitCannedThreadCycle: true,
+    });
+    const linuxBadI = linuxMm.gcode.replace('I-1.0000 ', 'I-2.0000 ');
+    expect(linuxBadI).not.toBe(linuxMm.gcode);
+    const linuxBadIBp = verifyTurningBackPlot(linuxBadI, prog, {
+      dialect: 'linuxcnc-lathe',
+      expectedUnits: 'mm',
+      expectedCoordinateMode: 'diameter',
+    });
+    expect(linuxBadIBp.passed).toBe(false);
+    expect(linuxBadIBp.threadRootErrorMm).toBeCloseTo(1.0, 3);
+
+    // C1-c: Corrupted LinuxCNC G76 spring pass count (H3 vs H2) FAILS!
+    const linuxBadH = linuxMm.gcode.replace(' H2\n', ' H3\n');
+    expect(linuxBadH).not.toBe(linuxMm.gcode);
+    const linuxBadHBp = verifyTurningBackPlot(linuxBadH, prog, {
+      dialect: 'linuxcnc-lathe',
+      expectedUnits: 'mm',
+      expectedCoordinateMode: 'diameter',
+    });
+    expect(linuxBadHBp.passed).toBe(false);
+    expect(linuxBadHBp.failures.some((f) => f.includes('G76 spring pass count'))).toBe(true);
+
+    // C1-d: Pre-G76 rapid inside thread majorRadiusMm (X19.5 < majorDia 20.0) FAILS!
+    const linuxCrashDrive = linuxMm.gcode.replace('G00 X22.0000 Z1.7500\nG76', 'G00 X19.5000 Z1.7500\nG76');
+    expect(linuxCrashDrive).not.toBe(linuxMm.gcode);
+    const linuxCrashBp = verifyTurningBackPlot(linuxCrashDrive, prog, {
+      dialect: 'linuxcnc-lathe',
+      expectedUnits: 'mm',
+      expectedCoordinateMode: 'diameter',
+    });
+    expect(linuxCrashBp.passed).toBe(false);
+    expect(linuxCrashBp.failures.some((f) => f.includes('Pre-G76 drive-line radius'))).toBe(true);
+
+    // C3: Monotone stepped ID bore (Ø16 -> Ø12 from Ø10 pilot) passes rough + finish across ALL 3 dialects with 0 gouges!
+    const steppedBoreProfile: TurningProfile2D = {
+      odSegments: [
+        { kind: 'line', r0Mm: 15, z0Mm: 0, r1Mm: 15, z1Mm: -25 },
+      ],
+      idSegments: [
+        { kind: 'line', r0Mm: 8, z0Mm: 0, r1Mm: 8, z1Mm: -12 },
+        { kind: 'line', r0Mm: 8, z0Mm: -12, r1Mm: 6, z1Mm: -12 },
+        { kind: 'line', r0Mm: 6, z0Mm: -12, r1Mm: 6, z1Mm: -25 },
+      ],
+      zFrontMm: 0,
+      zBackMm: -25,
+      maxOdMm: 30,
+      minIdMm: 12,
+    };
+    const steppedBoreProg = generateTurningProgram({
+      id: 'C3-STEPPED-ID-BORE',
+      precisionProfile: 'machining',
+      stock: {
+        stockOdMm: 34,
+        stockIdMm: 10,
+        stockLengthMm: 50,
+        frontFaceAllowanceMm: 0.2,
+        chuckClearanceZMm: -35,
+        machineStyle: 'conventional-chuck',
+        materialId: 'al-6061-t6',
+        sourceTag: 'reference-default',
+      },
+      profile: steppedBoreProfile,
+      odTool: findTurningToolPreset('turn-od-cnmg-r04')!,
+      idTool: findTurningToolPreset('turn-id-bore-8mm')!,
+      includeFacing: false,
+      includeOdRough: false,
+      includeOdFinish: false,
+      includeIdBore: true,
+    });
+    for (const dialect of TURNING_DIALECT_ORDER) {
+      const posted = postProcessTurningProgram(steppedBoreProg, { dialect, units: 'mm', coordinateMode: 'diameter' });
+      const bp = verifyTurningBackPlot(posted.gcode, steppedBoreProg, {
+        dialect,
+        expectedUnits: 'mm',
+        expectedCoordinateMode: 'diameter',
+      });
+      expect(bp.passed, `C3 stepped ID bore ${dialect}: ${bp.failures.join('; ')}`).toBe(true);
+      expect(bp.gougeCount).toBe(0);
+      expect(bp.maxGougeMm).toBe(0);
+      expect(bp.maxTipErrorMm).toBeLessThanOrEqual(1e-4);
+    }
   });
 });

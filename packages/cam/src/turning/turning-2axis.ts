@@ -708,12 +708,15 @@ export function generateTurningOperation(req: TurningOperationRequest): TurningO
     validateTurningThreadSpec(threadSpec);
     assertChuckSafe(threadSpec.zEndMm, req.stock, 'Thread zEndMm');
     const passes = computeConstantChipAreaThreadPasses(threadSpec);
+    const totalDepthMm = threadSpec.threadDepthMm ?? ISO_68_1_EXTERNAL_THREAD_DEPTH_FACTOR * threadSpec.pitchMm;
+    const majorRadiusMm = threadSpec.majorDiameterMm / 2;
+    const springPassCount = threadSpec.springPassCount ?? 2;
     const threadRpm =
       req.fixedRpm ??
       Math.round(computeCssSpindleRpm(Math.min(vc, 60), threadSpec.majorDiameterMm, Math.min(maxRpm, 1800)));
     assertPositiveParam('fixedRpm', threadRpm);
     const leadIn = threadSpec.leadInMm ?? 2.5 * threadSpec.pitchMm;
-    const clearR = threadSpec.majorDiameterMm / 2 + Math.max(0.5, retract);
+    const clearR = majorRadiusMm + Math.max(0.5, retract);
 
     // MANDATORY: fixed RPM G97 ONLY during threading (NEVER G96!)
     moves.push({ kind: 'spindle-rpm', rpm: threadRpm });
@@ -743,6 +746,17 @@ export function generateTurningOperation(req: TurningOperationRequest): TurningO
       moves,
       estimatedTimeSec: estimateMovesTimeSec(moves, threadRpm),
       swissZoneIndex: req.swissZoneIndex,
+      threadCycleMeta: {
+        majorRadiusMm,
+        minorRadiusMm: majorRadiusMm - totalDepthMm,
+        totalDepthMm,
+        firstCutDepthMm: passes[0]!.incrementalDepthMm,
+        springPassCount,
+        pitchMm: threadSpec.pitchMm,
+        zStartMm: threadSpec.zStartMm,
+        zEndMm: threadSpec.zEndMm,
+        clearanceRadiusMm: clearR,
+      },
       diagnostics,
     };
   }
@@ -848,15 +862,34 @@ export function generateTurningOperation(req: TurningOperationRequest): TurningO
     moves.push({ kind: 'rapid', rMm: safeIdR, zMm: safeFrontZ, role: 'approach' });
 
     if (req.kind === 'turn-id-rough') {
-      const maxProfileR = mono.reduce((acc, s) => Math.max(acc, s.r0Mm, s.r1Mm), stockIdR);
+      const axialSegs = mono.filter((s) => Math.abs(s.z1Mm - s.z0Mm) > 1e-6);
+      const radiusSource = axialSegs.length > 0 ? axialSegs : mono;
+      const maxProfileR = radiusSource.reduce((acc, s) => Math.max(acc, s.r0Mm, s.r1Mm), stockIdR);
       const targetMaxR = Math.max(stockIdR, maxProfileR - uR);
       const radialRemove = Math.max(0, targetMaxR - stockIdR);
       const passCount = radialRemove > 1e-6 ? Math.max(1, Math.ceil((radialRemove - 1e-9) / doc)) : 1;
+      const zLead = zWinFront + retract;
+      const zLimitBack = Math.max(zWinBack, req.profile.zBackMm);
       for (let i = 1; i <= passCount; i += 1) {
         const rPass = Math.min(targetMaxR, stockIdR + (radialRemove * i) / passCount);
-        const zCutEnd = Math.max(zWinBack, req.profile.zBackMm);
+        // Front-to-back monotone ID profile Z-scan preserving radial uR & axial uZ ahead of internal steps
+        const sampleCount = 64;
+        let zStop = zWinFront;
+        let runningMonoR = Infinity;
+        for (let s = 0; s <= sampleCount; s += 1) {
+          const zSample = zWinFront - ((zWinFront - zLimitBack) * s) / sampleCount;
+          const rHere = evaluateTurningProfileRadiusAtZ(mono, zSample, 'id');
+          if (rHere !== null) runningMonoR = Math.min(runningMonoR, rHere);
+          if (runningMonoR - uR >= rPass - 1e-6) {
+            zStop = zSample;
+          } else {
+            break;
+          }
+        }
+        const zCutEnd = zStop > zLimitBack + 1e-6 ? Math.min(zWinFront, zStop + uZ) : zLimitBack;
+        if (zWinFront - zCutEnd <= 1e-6) continue;
         assertChuckSafe(zCutEnd, req.stock, 'ID rough pass');
-        moves.push({ kind: 'rapid', rMm: rPass, zMm: zWinFront + retract, role: 'approach' });
+        moves.push({ kind: 'rapid', rMm: rPass, zMm: zLead, role: 'approach' });
         moves.push({ kind: 'linear', rMm: rPass, zMm: zCutEnd, feedMmPerRev: feed, role: 'rough' });
         moves.push({ kind: 'linear', rMm: safeIdR, zMm: zCutEnd, feedMmPerRev: feed, role: 'retract' });
         moves.push({ kind: 'rapid', rMm: safeIdR, zMm: safeFrontZ, role: 'retract' });
@@ -933,11 +966,12 @@ export function generateTurningOperation(req: TurningOperationRequest): TurningO
     if (p.outerRadiusMm <= innerR || innerR < 0) {
       throw new CamValidationError('INVALID_OPERATION', 'parting requires 0 <= innerRadiusMm < outerRadiusMm', 'parting');
     }
-    // EXPLICIT bladeWidthMm cutoff Z-datum compensation:
-    // When right (part-side) blade edge is zeroed (default), cut at zPartBackMm - bladeW
-    // so the right edge cleanly separates the finished part at exact zPartBackMm!
-    const datumEdge = p.bladeDatumEdge ?? 'right';
-    const zCut = datumEdge === 'left' ? p.zPartBackMm : p.zPartBackMm - bladeW;
+    // EXPLICIT bladeWidthMm cutoff Z-datum compensation (consistent with turn-od-groove):
+    // - 'left' (default): chuck-side (-Z) edge zeroed at Z0 -> cut at zPartBackMm - bladeW
+    //   so the part-side (+Z) edge cleanly separates the finished part at exact zPartBackMm!
+    // - 'right': part-side (+Z) edge zeroed at Z0 -> cut unshifted at zPartBackMm.
+    const datumEdge = p.bladeDatumEdge ?? 'left';
+    const zCut = datumEdge === 'right' ? p.zPartBackMm : p.zPartBackMm - bladeW;
     assertChuckSafe(zCut, req.stock, 'Parting cutoff Z (after bladeWidthMm compensation)');
     const peck = p.peckDepthMm ?? Math.min(doc, Math.max(0.1, (p.outerRadiusMm - innerR) / 3));
     assertPositiveParam('peckDepthMm', peck);

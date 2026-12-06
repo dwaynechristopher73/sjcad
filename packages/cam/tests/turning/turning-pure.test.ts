@@ -629,7 +629,7 @@ describe('H-07 2-Axis Turning Kinematics & EQ-CAM-008 Math (Pure-TS)', () => {
       coolant: 'mist',
       grooves: [{ zFrontMm: -10, zBackMm: -13, bottomRadiusMm: 8.5, topRadiusMm: 10, chamferMm: 0.2 }],
       threads: [{ designation: 'M20x1.5', majorDiameterMm: 20, pitchMm: 1.5, zStartMm: -1.5, zEndMm: -9.5 }],
-      parting: { zPartBackMm: -30, outerRadiusMm: 15, innerRadiusMm: 6, chamferMm: 0.3, bladeDatumEdge: 'right' },
+      parting: { zPartBackMm: -30, outerRadiusMm: 15, innerRadiusMm: 6, chamferMm: 0.3, bladeDatumEdge: 'left' },
     });
     expect(prog.wcsOffset).toBe('G55');
     expect(prog.swissZoneCount).toBe(1);
@@ -662,33 +662,37 @@ describe('H-07 2-Axis Turning Kinematics & EQ-CAM-008 Math (Pure-TS)', () => {
     expect(roughCuts.length).toBeGreaterThanOrEqual(4);
     expect(roughOp.moves.some((m) => m.kind === 'linear' && m.role === 'retract')).toBe(true);
 
-    // Threading uses G97 ONLY
+    // Threading uses G97 ONLY and populates exact threadCycleMeta (C1)
     const threadOp = prog.operations.find((o) => o.kind === 'turn-od-thread')!;
     expect(threadOp.moves.some((m) => m.kind === 'spindle-rpm')).toBe(true);
     expect(threadOp.moves.some((m) => m.kind === 'spindle-css')).toBe(false);
     expect(threadOp.moves.filter((m) => m.kind === 'thread-pass').length).toBeGreaterThanOrEqual(6);
+    expect(threadOp.threadCycleMeta).toBeDefined();
+    expect(threadOp.threadCycleMeta!.majorRadiusMm).toBeCloseTo(10.0, 9);
+    expect(threadOp.threadCycleMeta!.springPassCount).toBe(2);
+    expect(threadOp.threadCycleMeta!.clearanceRadiusMm).toBeGreaterThan(10.0);
 
     // Groove multi-step + chamfer
     const grooveOp = prog.operations.find((o) => o.kind === 'turn-od-groove')!;
     expect(grooveOp.moves.some((m) => m.role === 'chamfer')).toBe(true);
     expect(grooveOp.moves.filter((m) => m.role === 'groove').length).toBeGreaterThanOrEqual(4);
 
-    // Parting bladeWidthMm compensation ('right' -> -32, 'left' -> -30)
+    // Parting bladeWidthMm compensation (C2: 'left' chuck-side edge default -> -32, 'right' part-side edge -> -30)
     const partOp = prog.operations.find((o) => o.kind === 'turn-parting')!;
     expect(partOp.moves.some((m) => m.role === 'chamfer')).toBe(true);
     for (const pm of partOp.moves.filter((m) => m.role === 'parting')) {
       expect(pm.zMm).toBeCloseTo(-32.0, 9);
     }
-    const leftPart = generateTurningOperation({
-      operationId: 'part-left',
-      name: 'Part Left',
+    const rightPart = generateTurningOperation({
+      operationId: 'part-right',
+      name: 'Part Right',
       kind: 'turn-parting',
       tool: partingTool,
       stock,
       profile: prof,
-      parting: { zPartBackMm: -30, outerRadiusMm: 15, innerRadiusMm: 6, bladeDatumEdge: 'left' },
+      parting: { zPartBackMm: -30, outerRadiusMm: 15, innerRadiusMm: 6, bladeDatumEdge: 'right' },
     });
-    expect(leftPart.moves.find((m) => m.role === 'parting')?.zMm).toBeCloseTo(-30.0, 9);
+    expect(rightPart.moves.find((m) => m.role === 'parting')?.zMm).toBeCloseTo(-30.0, 9);
 
     // OD & ID non-monotone undercut guards
     const undercutProfile: TurningProfile2D = {
@@ -782,7 +786,7 @@ describe('H-07 2-Axis Turning Kinematics & EQ-CAM-008 Math (Pure-TS)', () => {
       profile: arcSpanProfile,
       odTool: horologyOdTool,
       partingTool: horologyPartTool,
-      parting: { zPartBackMm: -14, outerRadiusMm: 0.8, bladeDatumEdge: 'right' },
+      parting: { zPartBackMm: -14, outerRadiusMm: 0.8, bladeDatumEdge: 'left' },
     });
     expect(swissProg.swissZoneCount).toBe(3);
     expect(swissProg.warnings.some((w) => w.includes('REFERENCE-DEFAULT'))).toBe(false);
@@ -988,7 +992,7 @@ describe('H-07 2-Axis Turning Kinematics & EQ-CAM-008 Math (Pure-TS)', () => {
           tool: partingTool,
           stock: makeMachiningStock({ chuckClearanceZMm: -31 }),
           profile: prof,
-          parting: { zPartBackMm: -30, outerRadiusMm: 15, bladeDatumEdge: 'right' },
+          parting: { zPartBackMm: -30, outerRadiusMm: 15, bladeDatumEdge: 'left' },
         }),
       'KINEMATICS_LIMIT_EXCEEDED',
       'chuckClearanceZMm',
@@ -1171,5 +1175,42 @@ describe('H-07 2-Axis Turning Kinematics & EQ-CAM-008 Math (Pure-TS)', () => {
     expect(grooveOps[2]!.name).toContain('(Swiss Zone 3/3)');
     const threadOps = swissMulti.operations.filter((o) => o.kind === 'turn-od-thread');
     expect(threadOps.map((o) => o.swissZoneIndex)).toEqual([0, 1]);
+
+    // Defect C3 regression: Monotone stepped ID bore (Ø16 -> Ø12 from Ø10 pilot) stops ahead of internal step (0 gouge!)
+    const steppedIdProfile: TurningProfile2D = {
+      odSegments: [
+        { kind: 'line', r0Mm: 15, z0Mm: 0, r1Mm: 15, z1Mm: -25 },
+      ],
+      idSegments: [
+        { kind: 'line', r0Mm: 8, z0Mm: 0, r1Mm: 8, z1Mm: -12 },
+        { kind: 'line', r0Mm: 8, z0Mm: -12, r1Mm: 6, z1Mm: -12 },
+        { kind: 'line', r0Mm: 6, z0Mm: -12, r1Mm: 6, z1Mm: -25 },
+      ],
+      zFrontMm: 0,
+      zBackMm: -25,
+      maxOdMm: 30,
+      minIdMm: 12,
+    };
+    const steppedIdRough = generateTurningOperation({
+      operationId: 'stepped-id-rough',
+      name: 'Stepped ID Bore Rough',
+      kind: 'turn-id-rough',
+      tool: idTool,
+      stock: makeMachiningStock({ stockOdMm: 34, stockIdMm: 10, chuckClearanceZMm: -35 }),
+      profile: steppedIdProfile,
+      depthOfCutMm: 0.7,
+      finishAllowanceRMm: 0.2,
+      finishAllowanceZMm: 0.1,
+    });
+    const steppedIdCuts = steppedIdRough.moves.filter((m) => m.kind === 'linear' && m.role === 'rough');
+    expect(steppedIdCuts.length).toBe(4); // stockIdR=5 -> targetMaxR=7.8, doc=0.7 -> [5.7, 6.4, 7.1, 7.8]
+    expect(steppedIdCuts[0]!.rMm).toBeCloseTo(5.7, 6);
+    expect(steppedIdCuts[0]!.zMm).toBeCloseTo(-25.0, 6); // clears Ø12 (R=6 - uR=0.2 = 5.8 >= 5.7) all the way through
+    for (const c of steppedIdCuts.slice(1)) {
+      expect(c.rMm!).toBeGreaterThan(5.8);
+      // MUST stop ahead of Z=-12 internal shoulder preserving uZ=0.1 -> zCutEnd >= -11.9!
+      expect(c.zMm!).toBeGreaterThan(-12.0);
+      expect(c.zMm!).toBeLessThan(-11.4);
+    }
   });
 });

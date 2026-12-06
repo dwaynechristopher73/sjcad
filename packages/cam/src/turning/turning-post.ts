@@ -15,7 +15,7 @@ import {
   validateTurningProgram,
   type TurningCoordinateMode,
   type TurningDialectId,
-  type TurningMove,
+  type TurningOperationResult,
   type TurningProgram,
 } from './turning-schema.js';
 
@@ -131,33 +131,24 @@ function utf8ByteLength(str: string): number {
   return bytes;
 }
 
-/** Emit a canned `G76` threading cycle for a single `turn-od-thread` operation. */
+/** Emit a dialect-native canned `G76` threading cycle directly from exact `op.threadCycleMeta`. */
 function emitCannedG76(
   dialect: TurningDialectId,
-  moves: readonly TurningMove[],
+  op: TurningOperationResult,
+  units: 'mm' | 'in',
   unitScale: number,
   coordScale: number,
   decimals: number,
 ): string[] {
-  const threadMoves = moves.filter((m) => m.kind === 'thread-pass');
-  if (threadMoves.length === 0) return [];
-  const first = threadMoves[0]!;
-  const last = threadMoves[threadMoves.length - 1]!;
-  const pitch = (last.pitchMm ?? 1.0) / unitScale;
-  const minorR = last.rMm ?? 0;
-  const zEnd = (last.zMm ?? 0) / unitScale;
-  const firstPassR = first.rMm ?? minorR;
-  // Estimate major radius from first cut depth: d1 = d_total / sqrt(N)
-  const springCount = threadMoves.filter((m) => Math.abs((m.rMm ?? 0) - minorR) <= 1e-7).length;
-  const roughCount = Math.max(1, threadMoves.length - Math.max(1, springCount - 1));
-  const totalDepthMm =
-    roughCount > 1
-      ? Math.max(1e-4, (firstPassR - minorR) / (1 - 1 / Math.sqrt(roughCount)))
-      : Math.max(1e-4, firstPassR - minorR);
-  const firstCutMm = totalDepthMm / Math.sqrt(roughCount);
-  const xMinor = (minorR * coordScale) / unitScale;
-  const depthUnit = totalDepthMm / unitScale;
-  const firstUnit = firstCutMm / unitScale;
+  const meta = op.threadCycleMeta;
+  if (meta === undefined) {
+    throw new CamValidationError('INVALID_OPERATION', 'threadCycleMeta is required for canned G76 cycle', 'threadCycleMeta');
+  }
+  const pitch = meta.pitchMm / unitScale;
+  const zEnd = meta.zEndMm / unitScale;
+  const xMinor = (meta.minorRadiusMm * coordScale) / unitScale;
+  const depthUnit = meta.totalDepthMm / unitScale;
+  const firstUnit = meta.firstCutDepthMm / unitScale;
 
   if (dialect === 'haas-lathe') {
     return [
@@ -165,18 +156,24 @@ function emitCannedG76(
     ];
   }
   if (dialect === 'fanuc-lathe') {
-    const pCode = `${pad2(Math.max(1, springCount))}0060`;
-    const depthUm = Math.round(totalDepthMm * 1000);
-    const firstUm = Math.round(firstCutMm * 1000);
+    const pCode = `${pad2(meta.springPassCount)}0060`;
+    // Fanuc G76 integer P/Q use 0.001 mm increments in G21 (mm) and 0.0001 in increments in G20 (in)
+    const incScale = units === 'in' ? 10_000 / MM_PER_INCH : 1000;
+    const depthInc = Math.max(1, Math.round(meta.totalDepthMm * incScale));
+    const firstInc = Math.max(1, Math.round(meta.firstCutDepthMm * incScale));
+    const minCutInc = Math.max(units === 'in' ? 1 : 10, Math.round(firstInc * 0.25));
+    const finishAllow = fmt(0.02 / unitScale, 4);
     return [
-      `G76 P${pCode} Q${String(Math.max(10, Math.round(firstUm * 0.25)))} R0.0200`,
-      `G76 X${fmt(xMinor, decimals)} Z${fmt(zEnd, decimals)} P${String(depthUm)} Q${String(firstUm)} F${fmt(pitch, decimals)}`,
+      `G76 P${pCode} Q${String(minCutInc)} R${finishAllow}`,
+      `G76 X${fmt(xMinor, decimals)} Z${fmt(zEnd, decimals)} P${String(depthInc)} Q${String(firstInc)} F${fmt(pitch, decimals)}`,
     ];
   }
-  // linuxcnc-lathe: G76 P<pitch> Z<zEnd> I<peakOffset> J<initialCut> R2.0 K<fullDepth> H<spring>
-  const peakOffset = -(totalDepthMm / unitScale);
+  // linuxcnc-lathe: G76 P<pitch> Z<zEnd> I<peakOffsetFromDriveLine> J<initialCut> R2.0 K<fullDepth> H<spring>
+  // Drive line is at clearanceRadiusMm (> majorRadiusMm); I = majorRadiusMm - clearanceRadiusMm (< 0)
+  // so driveLine + I - K === majorRadiusMm - totalDepthMm === minorRadiusMm!
+  const peakOffset = (meta.majorRadiusMm - meta.clearanceRadiusMm) / unitScale;
   return [
-    `G76 P${fmt(pitch, decimals)} Z${fmt(zEnd, decimals)} I${fmt(peakOffset, decimals)} J${fmt(firstUnit, decimals)} R2.0 K${fmt(depthUnit, decimals)} H${String(Math.max(1, springCount))}`,
+    `G76 P${fmt(pitch, decimals)} Z${fmt(zEnd, decimals)} I${fmt(peakOffset, decimals)} J${fmt(firstUnit, decimals)} R2.0 K${fmt(depthUnit, decimals)} H${String(meta.springPassCount)}`,
   ];
 }
 
@@ -261,6 +258,7 @@ export function postProcessTurningProgram(
     }
 
     const useCannedG76 = options.emitCannedThreadCycle === true && op.kind === 'turn-od-thread';
+    let g76ApproachEmitted = false;
     let g76Emitted = false;
     let activeToolWritten = false;
 
@@ -303,7 +301,12 @@ export function postProcessTurningProgram(
         else if (m.coolant === 'mist') pushCode('M07');
         else pushCode('M08');
       } else if (m.kind === 'rapid') {
-        if (useCannedG76 && g76Emitted) continue;
+        if (useCannedG76) {
+          // Emit ONLY the initial safe-clearance drive-line rapid (>= majorRadius) before G76;
+          // skip per-pass infeed/retract rapids so tool NEVER rapids inside part OD before G76!
+          if (g76ApproachEmitted) continue;
+          g76ApproachEmitted = true;
+        }
         const parts = ['G00'];
         if (m.rMm !== undefined) parts.push(`X${fmt((m.rMm * coordScale) / unitScale, decimals)}`);
         if (m.zMm !== undefined) parts.push(`Z${fmt(m.zMm / unitScale, decimals)}`);
@@ -326,7 +329,7 @@ export function postProcessTurningProgram(
       } else if (m.kind === 'thread-pass') {
         if (useCannedG76) {
           if (!g76Emitted) {
-            for (const line of emitCannedG76(options.dialect, op.moves, unitScale, coordScale, decimals)) {
+            for (const line of emitCannedG76(options.dialect, op, units, unitScale, coordScale, decimals)) {
               pushCode(line);
             }
             g76Emitted = true;

@@ -38,7 +38,7 @@ export interface TurningBackPlotOptions {
   readonly expectedCoordinateMode?: TurningCoordinateMode | undefined;
   readonly expectedUnits?: 'mm' | 'in' | undefined;
   readonly maxAllowedRpm?: number | undefined;
-  readonly partingBladeDatumEdge?: 'right' | 'left' | undefined;
+  readonly partingBladeDatumEdge?: 'left' | 'right' | undefined;
 }
 
 /** 6 mandatory lathe safety interlocks (`EQ-CAM-009`, `H14-T4A`). */
@@ -83,6 +83,9 @@ interface ParsedMotion {
   readonly iMm?: number | undefined;
   readonly kMm?: number | undefined;
   readonly pitchMm?: number | undefined;
+  readonly g76DepthMm?: number | undefined;
+  readonly g76FirstCutMm?: number | undefined;
+  readonly g76SpringPasses?: number | undefined;
 }
 
 /** Strip `(...)` and `;...` comments and return uppercase G-code line tokens. */
@@ -319,6 +322,7 @@ export function verifyTurningBackPlot(
   let maxArcRadiusErrorMm = 0;
   let arcCount = 0;
   let threadBlockCount = 0;
+  let pendingFanucSpringPasses: number | undefined;
 
   const parsedMotions: ParsedMotion[] = [];
 
@@ -406,25 +410,60 @@ export function verifyTurningBackPlot(
     const unitScale = parsedUnits === 'in' ? MM_PER_IN : 1;
     const coordScale = parsedMode === 'diameter' ? 2 : 1;
 
-    // Handle canned G76 threading blocks
+    // Handle canned G76 threading blocks (full root, depth, first-cut, spring-pass & clearance verification across ALL 3 dialects!)
     if (hasG(76)) {
       if (activeSpindleMode !== 'G97') {
         hasFixedRpmDuringThreading = false;
         failures.push(`Line ${String(li + 1)}: G76 threading block executed without G97 fixed RPM (mode=${String(activeSpindleMode)})`);
       }
-      // Two-line Fanuc G76 first line has P/Q/R without X/Z
+      // Two-line Fanuc G76 first line has P<ss><cc><aa> Q<min> R<fin> without X/Z
       if (!values.has('X') && !values.has('Z')) {
+        const pFirst = values.get('P');
+        if (pFirst !== undefined) {
+          pendingFanucSpringPasses = Math.floor(pFirst / 10_000);
+        }
         continue;
       }
       threadBlockCount += 1;
       const endZ = values.has('Z') ? values.get('Z')! * unitScale : curZ;
-      const endR = values.has('X')
-        ? (values.get('X')! * unitScale) / coordScale
-        : values.has('I')
-          ? curR + values.get('I')! * unitScale
-          : curR;
-      const pitchWord = options.dialect === 'linuxcnc-lathe' ? values.get('P') : values.get('F');
-      const pitchMm = pitchWord !== undefined ? pitchWord * unitScale : undefined;
+      let endR = curR;
+      let g76DepthMm: number | undefined;
+      let g76FirstCutMm: number | undefined;
+      let g76SpringPasses: number | undefined;
+      let pitchMm: number | undefined;
+
+      if (options.dialect === 'linuxcnc-lathe') {
+        const iVal = values.get('I');
+        const kVal = values.get('K');
+        const jVal = values.get('J');
+        const pVal = values.get('P');
+        const hVal = values.get('H');
+        const iMmG76 = iVal !== undefined ? iVal * unitScale : 0;
+        const kMmG76 = kVal !== undefined ? kVal * unitScale : 0;
+        // True LinuxCNC G76 root radius from drive line curR: driveLine + I (peak offset < 0) - K (full depth > 0)
+        endR = curR + iMmG76 - kMmG76;
+        g76DepthMm = kVal !== undefined ? kMmG76 : undefined;
+        g76FirstCutMm = jVal !== undefined ? jVal * unitScale : undefined;
+        g76SpringPasses = hVal !== undefined ? Math.round(hVal) : undefined;
+        pitchMm = pVal !== undefined ? pVal * unitScale : undefined;
+      } else if (options.dialect === 'fanuc-lathe') {
+        endR = values.has('X') ? (values.get('X')! * unitScale) / coordScale : curR;
+        const incToMm = parsedUnits === 'in' ? MM_PER_IN / 10_000 : 1 / 1000;
+        const pDepth = values.get('P');
+        const qFirst = values.get('Q');
+        g76DepthMm = pDepth !== undefined ? pDepth * incToMm : undefined;
+        g76FirstCutMm = qFirst !== undefined ? qFirst * incToMm : undefined;
+        g76SpringPasses = pendingFanucSpringPasses;
+        pendingFanucSpringPasses = undefined;
+        pitchMm = values.has('F') ? values.get('F')! * unitScale : undefined;
+      } else {
+        // haas-lathe single-line G76 X<minor> Z<end> K<depth> D<firstCut> A60 F<pitch>
+        endR = values.has('X') ? (values.get('X')! * unitScale) / coordScale : curR;
+        g76DepthMm = values.has('K') ? values.get('K')! * unitScale : undefined;
+        g76FirstCutMm = values.has('D') ? values.get('D')! * unitScale : undefined;
+        pitchMm = values.has('F') ? values.get('F')! * unitScale : undefined;
+      }
+
       if (endZ < minObservedZMm) minObservedZMm = endZ;
       parsedMotions.push({
         lineNumber: li + 1,
@@ -434,6 +473,9 @@ export function verifyTurningBackPlot(
         endRMm: endR,
         endZMm: endZ,
         pitchMm,
+        g76DepthMm,
+        g76FirstCutMm,
+        g76SpringPasses,
       });
       curR = endR;
       curZ = endZ;
@@ -521,12 +563,15 @@ export function verifyTurningBackPlot(
   let expZ = 0;
 
   for (const op of program.operations) {
+    let emittedG76Approach = false;
     let emittedG76ForOp = false;
     for (const m of op.moves) {
       if (m.kind === 'rapid' || m.kind === 'linear' || m.kind === 'arc-cw' || m.kind === 'arc-ccw' || m.kind === 'thread-pass') {
         if (usesCannedG76 && op.kind === 'turn-od-thread') {
-          if (m.kind === 'rapid' && emittedG76ForOp) continue;
-          if (m.kind === 'thread-pass') {
+          if (m.kind === 'rapid') {
+            if (emittedG76Approach) continue;
+            emittedG76Approach = true;
+          } else if (m.kind === 'thread-pass') {
             if (!emittedG76ForOp) {
               const allThread = op.moves.filter((x) => x.kind === 'thread-pass');
               const finalPass = allThread[allThread.length - 1]!;
@@ -562,10 +607,8 @@ export function verifyTurningBackPlot(
     const em = expectedMoves[i]!;
     const tgtR = em.move.rMm ?? em.startRMm;
     const tgtZ = em.move.zMm ?? em.startZMm;
-    const tipErr =
-      pm.motion === 'G76' && options.dialect === 'linuxcnc-lathe'
-        ? Math.abs(pm.endZMm - tgtZ)
-        : Math.hypot(pm.endRMm - tgtR, pm.endZMm - tgtZ);
+    // Uniform tip error check across ALL dialects (zero LinuxCNC G76 bypass!)
+    const tipErr = Math.hypot(pm.endRMm - tgtR, pm.endZMm - tgtZ);
     if (tipErr > maxTipErrorMm) maxTipErrorMm = tipErr;
 
     // Verify arc direction & midpoint parity (catches inverted I/K sign even on 180°/90° arcs!)
@@ -600,7 +643,7 @@ export function verifyTurningBackPlot(
       }
     }
 
-    // Verify threading pitch & root depth
+    // Verify threading pitch, root depth, pre-G76 drive-line clearance & G76 P/Q/K/J/D/H parity
     if (em.move.kind === 'thread-pass') {
       if (em.move.pitchMm !== undefined && pm.pitchMm !== undefined) {
         const pErr = Math.abs(pm.pitchMm - em.move.pitchMm);
@@ -609,9 +652,32 @@ export function verifyTurningBackPlot(
         threadPitchErrorMm = Math.max(threadPitchErrorMm, 1.0);
         failures.push(`Line ${String(pm.lineNumber)}: Missing synchronized thread pitch word`);
       }
-      if (pm.motion !== 'G76' || options.dialect !== 'linuxcnc-lathe') {
-        const rootErr = Math.abs(pm.endRMm - tgtR);
-        if (rootErr > threadRootErrorMm) threadRootErrorMm = rootErr;
+      const rootErr = Math.abs(pm.endRMm - tgtR);
+      if (rootErr > threadRootErrorMm) threadRootErrorMm = rootErr;
+
+      if (pm.motion === 'G76' && em.op.threadCycleMeta !== undefined) {
+        const meta = em.op.threadCycleMeta;
+        if (pm.startRMm < meta.majorRadiusMm - 1e-6) {
+          failures.push(
+            `Line ${String(pm.lineNumber)}: Pre-G76 drive-line radius ${pm.startRMm.toFixed(4)} mm intrudes inside thread majorRadiusMm ${meta.majorRadiusMm.toFixed(4)} mm`,
+          );
+        }
+        const depthTol = options.dialect === 'fanuc-lathe' && parsedUnits === 'in' ? 2e-3 : Math.max(tolMm, 6e-4);
+        if (pm.g76DepthMm === undefined || Math.abs(pm.g76DepthMm - meta.totalDepthMm) > depthTol) {
+          failures.push(
+            `Line ${String(pm.lineNumber)}: G76 thread depth ${String(pm.g76DepthMm)} mm deviates from expected ${meta.totalDepthMm.toFixed(4)} mm`,
+          );
+        }
+        if (pm.g76FirstCutMm === undefined || Math.abs(pm.g76FirstCutMm - meta.firstCutDepthMm) > depthTol) {
+          failures.push(
+            `Line ${String(pm.lineNumber)}: G76 first-cut depth ${String(pm.g76FirstCutMm)} mm deviates from expected ${meta.firstCutDepthMm.toFixed(4)} mm`,
+          );
+        }
+        if (pm.g76SpringPasses !== undefined && pm.g76SpringPasses !== meta.springPassCount) {
+          failures.push(
+            `Line ${String(pm.lineNumber)}: G76 spring pass count ${String(pm.g76SpringPasses)} !== expected ${String(meta.springPassCount)}`,
+          );
+        }
       }
     }
   }
@@ -661,7 +727,7 @@ export function verifyTurningBackPlot(
   const partingOp = program.operations.find((op) => op.kind === 'turn-parting');
   if (partingOp !== undefined) {
     const bladeW = partingOp.tool.bladeWidthMm ?? 0;
-    const datumEdge = options.partingBladeDatumEdge ?? 'right';
+    const datumEdge = options.partingBladeDatumEdge ?? 'left';
     const expectedPartLen = program.profile.zFrontMm - program.profile.zBackMm;
     // Find deepest radial parting G01 move in parsedMotions belonging to the parting op
     let partingZ: number | null = null;
@@ -677,7 +743,7 @@ export function verifyTurningBackPlot(
       partingLengthErrorMm = expectedPartLen;
       failures.push('Parting operation present in program but no parting plunge found in G-code');
     } else {
-      const partBackProduced = datumEdge === 'left' ? partingZ : partingZ + bladeW;
+      const partBackProduced = datumEdge === 'right' ? partingZ : partingZ + bladeW;
       const actualPartLen = program.profile.zFrontMm - partBackProduced;
       partingLengthErrorMm = Math.abs(actualPartLen - expectedPartLen);
       if (partingLengthErrorMm > tolMm + 1e-6) {

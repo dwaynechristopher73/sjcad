@@ -146,10 +146,11 @@ export interface TurningPartingSpec {
   readonly chamferMm?: number | undefined;
   /**
    * Parting blade Z touch-off datum edge:
-   * - `'right'` (default): front/part-side edge is zeroed -> tool cuts at `zPartBackMm - bladeWidthMm` so finished part length equals `|zFrontMm - zPartBackMm|`.
-   * - `'left'`: chuck-side edge is zeroed -> tool cuts at `zPartBackMm`.
+   * - `'left'` (default, consistent with `turn-od-groove`): chuck-side (`-Z`) edge is zeroed at `Z = 0` ->
+   *   tool cuts at `zPartBackMm - bladeWidthMm` so the part-side (`+Z`) edge separates the finished part at exact `zPartBackMm`.
+   * - `'right'`: part-side (`+Z`) edge is zeroed at `Z = 0` -> tool cuts unshifted at `zPartBackMm`.
    */
-  readonly bladeDatumEdge?: 'right' | 'left' | undefined;
+  readonly bladeDatumEdge?: 'left' | 'right' | undefined;
 }
 
 /** Canonical turning IR move kind. */
@@ -198,6 +199,19 @@ export interface TurningMove {
   readonly text?: string | undefined;
 }
 
+/** Exact canned threading cycle metadata attached to `turn-od-thread` operations for `G76` posting & back-plot. */
+export interface TurningThreadCycleMeta {
+  readonly majorRadiusMm: number;
+  readonly minorRadiusMm: number;
+  readonly totalDepthMm: number;
+  readonly firstCutDepthMm: number;
+  readonly springPassCount: number;
+  readonly pitchMm: number;
+  readonly zStartMm: number;
+  readonly zEndMm: number;
+  readonly clearanceRadiusMm: number;
+}
+
 /** Result of generating one turning operation. */
 export interface TurningOperationResult {
   readonly operationId: string;
@@ -207,6 +221,7 @@ export interface TurningOperationResult {
   readonly moves: readonly TurningMove[];
   readonly estimatedTimeSec: number;
   readonly swissZoneIndex?: number | undefined;
+  readonly threadCycleMeta?: TurningThreadCycleMeta | undefined;
   readonly diagnostics: readonly string[];
 }
 

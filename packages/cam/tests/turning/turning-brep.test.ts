@@ -124,7 +124,7 @@ describe('H-07 2-Axis Turning & Swiss-Type Lathe CAM OCCT B-Rep Metrology (P-13 
           threadDepthMm: 0.135,
         },
       ],
-      parting: { zPartBackMm: -12.0, outerRadiusMm: 1.2, bladeDatumEdge: 'right' },
+      parting: { zPartBackMm: -12.0, outerRadiusMm: 1.2, bladeDatumEdge: 'left' },
     });
 
     expect(prog.swissZoneCount).toBeGreaterThanOrEqual(2);
@@ -207,7 +207,7 @@ describe('H-07 2-Axis Turning & Swiss-Type Lathe CAM OCCT B-Rep Metrology (P-13 
       includeIdBore: true,
       grooves: [{ zFrontMm: -25, zBackMm: -28, bottomRadiusMm: 13.0, topRadiusMm: 15.0 }],
       threads: [{ designation: 'M16x2.0', majorDiameterMm: 16.0, pitchMm: 2.0, zStartMm: -2.0, zEndMm: -15.0 }],
-      parting: { zPartBackMm: -50.0, outerRadiusMm: 20.0, innerRadiusMm: 6.0, bladeDatumEdge: 'right' },
+      parting: { zPartBackMm: -50.0, outerRadiusMm: 20.0, innerRadiusMm: 6.0, bladeDatumEdge: 'left' },
     });
 
     let worstTipErrMm = 0;
