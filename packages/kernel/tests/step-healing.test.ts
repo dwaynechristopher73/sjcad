@@ -516,4 +516,123 @@ describe('Wave 12 Track C — X-05 staged healImportedShape(), tessellateRelativ
     expect(kernel.getActiveShapeCount()).toBe(0);
     expect(kernel.getWasmShapeCount()).toBe(0);
   });
+
+  it('Wave 18 Track B — Stage 5b leaf-preserving per-solid & per-shell healing preserves solidCount, loose shells, RangeError (0, 1e-3] lock, and P-13 = 0', () => {
+    // Build a mixed compound containing:
+    //  - 2 valid solid boxes (12 faces)
+    //  - 1 valid loose open planar shell (1 face, via sewShapes solidify: false)
+    //  - 1 invalid solid (extruded bowtie) OR invalid loose shell
+    const boxA = kernel.createBox({ width: 10, depth: 10, height: 10 });
+    const boxB = kernel.createBox({ width: 10, depth: 10, height: 10, origin: [25, 0, 0] });
+    const openFace = kernel.createPlanarFaceFromProfile(
+      { origin: [50, 0, 0], xAxis: [1, 0, 0], yAxis: [0, 1, 0], normal: [0, 0, 1] },
+      {
+        id: 'w18_open_sq',
+        outerLoop: {
+          id: 'w18_open_sq_loop',
+          segments: [
+            { kind: 'line', sourceEntityId: 'os0', start: [0, 0], end: [10, 0] },
+            { kind: 'line', sourceEntityId: 'os1', start: [10, 0], end: [10, 10] },
+            { kind: 'line', sourceEntityId: 'os2', start: [10, 10], end: [0, 10] },
+            { kind: 'line', sourceEntityId: 'os3', start: [0, 10], end: [0, 0] },
+          ],
+          signedArea: 100,
+          boundingBox2D: { min: [0, 0], max: [10, 10] },
+        },
+        holeLoops: [],
+        area: 100,
+        depth: 0,
+      },
+      1e-4,
+    );
+    const openFace2 = kernel.createPlanarFaceFromProfile(
+      { origin: [60, 0, 0], xAxis: [0, 1, 0], yAxis: [0, 0, 1], normal: [1, 0, 0] },
+      {
+        id: 'w18_open_sq2',
+        outerLoop: {
+          id: 'w18_open_sq2_loop',
+          segments: [
+            { kind: 'line', sourceEntityId: 'os2_0', start: [0, 0], end: [10, 0] },
+            { kind: 'line', sourceEntityId: 'os2_1', start: [10, 0], end: [10, 10] },
+            { kind: 'line', sourceEntityId: 'os2_2', start: [10, 10], end: [0, 10] },
+            { kind: 'line', sourceEntityId: 'os2_3', start: [0, 10], end: [0, 0] },
+          ],
+          signedArea: 100,
+          boundingBox2D: { min: [0, 0], max: [10, 10] },
+        },
+        holeLoops: [],
+        area: 100,
+        depth: 0,
+      },
+      1e-4,
+    );
+    const looseShell = kernel.sewShapes([openFace, openFace2], { toleranceMm: 1e-4, solidify: false });
+    kernel.releaseShape(openFace);
+    kernel.releaseShape(openFace2);
+
+    const badFace = kernel.createPlanarFaceFromProfile(
+      { origin: [0, 25, 0], xAxis: [1, 0, 0], yAxis: [0, 1, 0], normal: [0, 0, 1] },
+      {
+        id: 'w18_bad_bt',
+        outerLoop: {
+          id: 'w18_bad_bt_loop',
+          segments: [
+            { kind: 'line', sourceEntityId: 'w0', start: [0, 0], end: [10, 10] },
+            { kind: 'line', sourceEntityId: 'w1', start: [10, 10], end: [10, 0] },
+            { kind: 'line', sourceEntityId: 'w2', start: [10, 0], end: [0, 10] },
+            { kind: 'line', sourceEntityId: 'w3', start: [0, 10], end: [0, 0] },
+          ],
+          signedArea: 1,
+          boundingBox2D: { min: [0, 0], max: [10, 10] },
+        },
+        holeLoops: [],
+        area: 1,
+        depth: 0,
+      },
+      1e-4,
+    );
+    const badSolid = kernel.extrudeShape(badFace, [0, 0, 10]);
+    kernel.releaseShape(badFace);
+
+    const mixedShellSolidCompound = kernel.makeCompound([boxA, boxB, looseShell, badSolid]);
+    kernel.releaseShape(boxA);
+    kernel.releaseShape(boxB);
+    kernel.releaseShape(looseShell);
+    kernel.releaseShape(badSolid);
+
+    let healedId: ShapeId | null = null;
+    try {
+      const origSolids = kernel.getSubShapeCount(mixedShellSolidCompound, 'solid');
+      const origShells = kernel.getSubShapeCount(mixedShellSolidCompound, 'shell');
+      const origFaces = kernel.getSubShapeCount(mixedShellSolidCompound, 'face');
+      expect(origSolids).toBeGreaterThanOrEqual(3);
+      expect(origShells).toBeGreaterThanOrEqual(4);
+      expect(origFaces).toBeGreaterThanOrEqual(14);
+      expect(kernel.isValidShape(mixedShellSolidCompound)).toBe(false);
+
+      // Strict (0, 1e-3] RangeError negative controls on mixed solid+shell compound
+      expect(() => kernel.healImportedShape(mixedShellSolidCompound, { toleranceMm: 1.0001e-3 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(mixedShellSolidCompound, { toleranceMm: 0 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(mixedShellSolidCompound, { toleranceMm: -1e-5 })).toThrow(RangeError);
+      expect(() => kernel.healImportedShape(mixedShellSolidCompound, { toleranceMm: Number.NaN })).toThrow(RangeError);
+
+      // Stage 5b healing strictly preserves all solids & loose shells and leaks 0 handles
+      const res = kernel.healImportedShape(mixedShellSolidCompound, {
+        toleranceMm: 1e-3,
+        maxFacesForDeepHeal: 2000,
+      });
+      if (res.shapeId !== mixedShellSolidCompound) {
+        healedId = res.shapeId;
+      }
+      expect(res.healed).toBe(true);
+      expect(kernel.getSubShapeCount(res.shapeId, 'solid')).toBeGreaterThanOrEqual(origSolids);
+      expect(kernel.getSubShapeCount(res.shapeId, 'shell')).toBeGreaterThanOrEqual(origShells);
+      expect(kernel.getSubShapeCount(res.shapeId, 'face')).toBeGreaterThanOrEqual(origFaces);
+    } finally {
+      if (healedId !== null) kernel.releaseShape(healedId);
+      kernel.releaseShape(mixedShellSolidCompound);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+  });
 });
