@@ -624,7 +624,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'kernel-solver-sparse',
         'kernel-constraints',
         'kernel-profile-extract',
-        'kernel-topo-naming',
+        'kernel-topo-naming-a',
+        'kernel-topo-naming-b',
         'kernel-sketch3d-datum',
         'kernel-document-a',
         'kernel-document-b',
@@ -662,6 +663,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'interchange-2d-hpgl-kerf',
         'interchange-2d-cam-tiled',
         'interchange-2d-drawing-pdf',
+        'interchange-2d-drawing-layout',
         'interchange-3d',
         'interchange-verify-laser',
         'interchange-verify-machines',
@@ -704,7 +706,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'cam-milling-25d-d',
         'cam-verify',
       ];
-      expect(expectedShards).toHaveLength(85);
+      expect(expectedShards).toHaveLength(87);
       for (const shard of expectedShards) {
         expect(mutationYml).toContain(`shard: ${shard}`);
       }
@@ -712,14 +714,14 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         (acc, pkg) => acc + pkg.shards.length,
         0,
       );
-      expect(totalConfiguredShards).toBe(85);
+      expect(totalConfiguredShards).toBe(87);
       expect(mutationYml).toContain('summarize:');
       expect(mutationYml).toContain('scripts/run-mutation-summary.mjs');
 
       // Programmatic partition check: every package's mutation.yml shard union === stryker.config.json::mutate
       // (0 missing, 0 duplicate full-files, and exact contiguous blank-line [1..L1],[L1+1..L2],..,[Lk+1..999999] partitions for split files)
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(85);
+      expect(parsedShards).toHaveLength(87);
       expect(parsedShards.map((s) => s.shard)).toEqual(expectedShards);
       const summaryShards = runMutationMod.MUTATION_PACKAGES.flatMap((p) => p.shards);
       expect(summaryShards).toEqual(expectedShards);
@@ -875,7 +877,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         totalMutatedFiles += expectedPkgFiles.size;
       }
       expect(totalMutatedFiles).toBe(100);
-      expect(splitFileCount).toBe(15);
+      expect(splitFileCount).toBe(16);
 
       const ciYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
       expect(ciYml).not.toContain('stryker');
@@ -1317,13 +1319,13 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     it('enforces two-layer completeness guard (Layer A exact canonical shards + duplicate rejection; Layer B exact stryker.config.json::mutate files) with zero false positives on single-shard dispatch and desktop runs', () => {
       const mutationYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'mutation.yml'), 'utf8');
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(85);
+      expect(parsedShards).toHaveLength(87);
 
       /**
-       * Build a complete synthetic 85-shard report map covering all 100 configured stryker.config.json
+       * Build a complete synthetic 87-shard report map covering all 100 configured stryker.config.json
        * files with non-overlapping line-numbered mutants so Layer A and Layer B both pass when intact.
        */
-      function buildComplete85ShardInputs(): { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] {
+      function buildComplete87ShardInputs(): { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] {
         const inputs: { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] = [];
         let uniqueLine = 10;
         for (const shard of parsedShards) {
@@ -1379,10 +1381,10 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         }
       }
 
-      const fullInputs = buildComplete85ShardInputs();
-      expect(fullInputs).toHaveLength(85);
+      const fullInputs = buildComplete87ShardInputs();
+      expect(fullInputs).toHaveLength(87);
 
-      // Baseline positive control: complete 85/85 shards + 100/100 files passes unit & CLI with --require-all-packages --require-all-shards
+      // Baseline positive control: complete 87/87 shards + 100/100 files passes unit & CLI with --require-all-packages --require-all-shards
       const completeUnit = runMutationMod.summarizeMutationReports(fullInputs, {
         commit: 'abc1234',
         commitFullSha: 'a'.repeat(40),
