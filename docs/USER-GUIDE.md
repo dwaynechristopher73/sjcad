@@ -1,4 +1,4 @@
-# SJ Cad User Guide (`v1.6.0`)
+# SJ Cad User Guide (`v1.7.0`)
 
 Welcome to **SJ Cad**, a local-first parametric 3D CAD/CAM workbench designed for daily shop use across **Leathercraft**, **Industrial Machinery**, and **Mechanical Horology**. Everything runs directly in your browser with zero cloud account required.
 
@@ -42,12 +42,12 @@ SJ Cad organizes modeling and manufacturing tools across **9 top-level ribbon ta
 4. **`ASSEMBLY`** — Multi-body instance tree, Bill of Materials (BOM), **Non-Destructive Parametric Exploded Views (`G-11` #2)** (Auto-Explode, `auto`/`axial-z`/`radial` strategies, `0–100%` factor scrubbing, trace lines, bounded Undo/Redo, and guaranteed zero canonical STEP/BOM/CoM leakage), parallel-axis mass/CoM/inertia rollup, and XCAF STEP AP242 assembly export/import.
 5. **`MACHINERY`** — 19 3D `SE(3)` mates & joints, exact B-Rep interference/clash detection, parametric sheet-metal bends & flat patterns (with empirical K-factor override), exact orthographic HLR 2D projections (`D-01`), and **Dimensioned 2D Technical Drawings (`D-02` / `G-08`)** with ISO/ANSI sheets, planar Section A-A, magnified Detail B (1:1 true-world dimensions), ISO 286 tolerances, title blocks, `A-07` Active Assembly BOM tables, and deterministic 1:1 **PDF 1.4 / SVG / DXF** export.
 6. **`HOROLOGY`** — Watch gear & pinion generators (involute and NIHS-20-02 epicycloidal), jewel bearing press-fit seats, ISO 286 limits/fits, tolerance stack-up (`WC`/`RSS`/`Cp`/`Cpk`), gear-train kinematics, and turning/Swiss-type handoff packages.
-7. **`CAM`** — Multi-axis toolpath generation (2.5D, 3-axis parallel/adaptive/rest/pencil, `3+2` indexed, 5-axis swarf & surfacing), volumetric Tri-Dexel stock & collision simulation, and 8-dialect CNC post-processing.
+7. **`CAM`** — Multi-axis milling toolpath generation (2.5D, 3-axis parallel/adaptive/rest/pencil, `3+2` indexed, 5-axis swarf & surfacing), **2-Axis Turning & Swiss-Type Guide-Bushing Lathe CAM (`H-07` / `G-09`)** (OD/ID `G71`/`G70`, groove/part `G75`, constant-chip-area `G76`/`G32` threading, `X=2R` diameter mode, `G50`/`G96`/`G97`, Haas NGC / Fanuc 0i-TF / LinuxCNC PathPilot 15L posts + independent FK back-plot `6/6` safety), volumetric Tri-Dexel stock & collision simulation, and 8-dialect milling CNC post-processing.
 8. **`INSPECT`** — User Parameters & Equations (`fx`), **Offline Virtual Machine Verifier (`Verify Machine`, `OR-15`)**, **Shop Calibration Profile** (Tests 1–6 + material compensation overrides), Surface QA (zebra stripes, curvature map, curvature comb, draft angle, deviation), and live Volume / Bounding Box / Mesh / Feature readouts.
 9. **`EXPORT`** — ISO-10303-21 STEP (`AP203`/`AP214`/`AP242`) export, Tier-1 2D/3D Production Interchange (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheets, Bridgeport DRO) with **Bidirectional Material Compensation (`OR-16`)** & Double-Compensation Guard, and Shop Output Folder selection.
 
 ### Toggleable Universal Hover-Help (`OR-14`)
-- Hover over any button, tab, input, or control across all 9 ribbon tabs and workbench drawers to see a crisp dark technical tooltip card explaining its purpose, units, and shop caveats (`648` entries precached offline in `/knowledge/hover-help-v1.json`).
+- Hover over any button, tab, input, or control across all 9 ribbon tabs and workbench drawers to see a crisp dark technical tooltip card explaining its purpose, units, and shop caveats (`678` entries precached offline in `/knowledge/hover-help-v1.json`).
 - Toggle Hover-Help **`ON` / `OFF`** anytime via the top-right **`?`** button, **`F1`**, or **`Shift+?`** (when not typing in a text field); press **`Escape`** to dismiss the active card immediately.
 
 ### Offline Virtual Machine Verifier (`OR-15`) & Bidirectional Material Compensation (`OR-16`)
@@ -107,7 +107,7 @@ Canonical geometry is always computed in right-handed Z-up **IEEE-754 double-pre
    - *Standards Notice:* Built-in epicycloidal parameters use open public approximations (`reference-default`) until you load a licensed normative table (`NIHSG-20-30` / `AFNOR NF S80-525`) at runtime in your local calibration settings.
 2. **VDA 4955 Sub-Threshold Warnings (`H-06`):** Exports automatically inspect geometry and warn whenever features fall below `0.020 mm` (critical for watch tooth tips and micro-fillets sent to external CAD/CAM systems).
 3. **Jewels, Fits & Tolerance Stacks (`HOROLOGY`):** Size jewel press-fit pockets (`0.010 mm` default interference), look up normative **ISO 286** hole/shaft limits (`H7`, `g6`, `f7`, `p6`, `1–500 mm`), and evaluate worst-case, RSS, `Cp`, and `Cpk` stack-ups.
-4. **Gear-Train Kinematics & Turning Handoff (`H-07`):** Sweep multi-stage gear trains and cam followers to verify exact ratios and zero overlap. Because native lathe/Swiss-type turning CAM is a declared gap (`H-07`), export arbors, pinions, and screws using the **Turning Handoff Bundle** (exact STEP AP242 + JSON/Markdown setup sheet with datums and ISO 286 tolerances).
+4. **Gear-Train Kinematics, 2-Axis Turning / Swiss Lathe CAM (`H-07`) & Setup Sheets:** Sweep multi-stage gear trains and cam followers to verify exact ratios and zero overlap. For arbors, pinions, and watch screws, open **`CAM -> Toolpaths -> 2-Axis Turning & Swiss-Type Lathe (H-07)`** to generate OD/ID rough/finish (`G71`/`G70`), grooving/parting (`G75`), single-point threading (`G76`/`G32`), and Swiss guide-bushing Z-zone programs (`<= 3D` overhang), post Haas NGC / Fanuc 0i-TF / LinuxCNC PathPilot 15L G-code with verified `6/6` back-plot safety (observing the amber `reference-default` dry-run notice until a physical lathe is configured), or export the **Turning Handoff Bundle** (exact STEP AP242 + JSON/Markdown setup sheet with datums and ISO 286 tolerances).
 
 ### D. Multi-Axis CAM & Mandatory Machine Safety
 1. **Active Document Geometry vs Demo Fallback (`CAM`):**
