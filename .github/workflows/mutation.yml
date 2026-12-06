@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (87-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (89-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 87 parallel shards)'
+        description: 'Optional single shard to run (empty = all 89 parallel shards)'
         required: false
         default: ''
         type: string
@@ -273,21 +273,31 @@ jobs:
             workspace: '@sjcad/interchange'
             multi_shard: true
             mutate: 'src/3d/cax-if-postprocessor.ts,src/3d/mesh-watertight.ts,src/3d/setup-sheet.ts,src/3d/shrink-presets.ts,src/3d/stl-exporter.ts,src/3d/threemf-exporter.ts,src/3d/zip-writer.ts'
-          - shard: interchange-verify-laser
+          - shard: interchange-verify-laser-svg
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
-            mutate: 'src/verify/laser-2d-verifier.ts'
+            mutate: 'src/verify/laser-2d-verifier.ts:1-@parseDxfCutGeometry'
+          - shard: interchange-verify-laser-dxf
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/verify/laser-2d-verifier.ts:@parseDxfCutGeometry-999999'
           - shard: interchange-verify-machines
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
             mutate: 'src/verify/die-plotter-dro-dst-verifier.ts,src/verify/virtual-machine-catalog.ts'
-          - shard: interchange-verify-3d-comp
+          - shard: interchange-verify-3d-mesh
             pkg: interchange
             workspace: '@sjcad/interchange'
             multi_shard: true
-            mutate: 'src/verify/mesh-3dp-verifier.ts,src/verify/certificate.ts,src/verify/coupon-generator.ts,src/3d/material-compensation.ts'
+            mutate: 'src/verify/mesh-3dp-verifier.ts,src/verify/certificate.ts'
+          - shard: interchange-verify-coupon-comp
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/verify/coupon-generator.ts,src/3d/material-compensation.ts'
           - shard: leather-patterns-stitch
             pkg: leather
             workspace: '@sjcad/leather'
@@ -581,7 +591,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 85 Shards & Enforce Package Thresholds
+    name: Merge 89 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest
