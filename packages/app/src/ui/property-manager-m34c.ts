@@ -13,6 +13,9 @@ import type {
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createBadge,
+  createFieldGroup,
+  createHintText,
   createPmCheckboxRow,
   createPmGroup as makeGroup,
   createPmInputRow,
@@ -463,6 +466,42 @@ export class M34cPropertyManagerController {
     };
   }
 
+  #renderFaceChips(
+    container: HTMLDivElement,
+    kind: 'draft' | 'directEdit',
+    faces: readonly { readonly faceIndex: number }[],
+    emptyText: string,
+    chipPrefix: 'pm-draft-face-' | 'pm-direct-edit-face-',
+  ): void {
+    container.replaceChildren();
+    if (faces.length === 0) {
+      container.append(createHintText(emptyText, 'pm-topo-empty'));
+      return;
+    }
+    for (const face of faces) {
+      const idxStr = String(face.faceIndex);
+      const removeBtn = createActionButton(
+        '×',
+        `pm-face-chip-remove-${idxStr}`,
+        () => {
+          const cur = this.#host.getDraft();
+          if (cur?.kind !== kind) return;
+          this.#host.emitDraft({ ...cur, faces: cur.faces.filter((f) => f.faceIndex !== face.faceIndex) });
+        },
+        'pm-topo-remove',
+        `Remove face #${idxStr}`,
+      );
+      container.append(
+        createFieldGroup(
+          'pm-topo-chip',
+          `${chipPrefix}${idxStr}`,
+          createBadge(`Face #${idxStr}`, 'pm-topo-chip-label'),
+          removeBtn,
+        ),
+      );
+    }
+  }
+
   #syncDraft(draft: DraftFeatureDraft): void {
     const c = this.#draftControls;
     if (c === null) return;
@@ -471,42 +510,13 @@ export class M34cPropertyManagerController {
     c.pullSelect.value = draft.pullPreset;
     c.customPullDiv.hidden = draft.pullPreset !== 'custom';
     c.neutralZRow.row.hidden = draft.neutralPlaneChoice !== 'explicit';
-
-    c.faceListEl.replaceChildren();
-    if (draft.faces.length === 0) {
-      c.faceListEl.append(
-        createEl('div', {
-          className: 'pm-topo-empty',
-          text: 'Click side faces of the target solid in the 3D viewport to select.',
-        }),
-      );
-    } else {
-      for (const face of draft.faces) {
-        const removeBtn = createEl('button', {
-          className: 'pm-topo-remove',
-          text: '×',
-          title: `Remove face #${String(face.faceIndex)}`,
-          testId: `pm-face-chip-remove-${String(face.faceIndex)}`,
-          attrs: { type: 'button' },
-        });
-        removeBtn.addEventListener('click', () => {
-          const cur = this.#host.getDraft();
-          if (cur?.kind !== 'draft') return;
-          this.#host.emitDraft({
-            ...cur,
-            faces: cur.faces.filter((f) => f.faceIndex !== face.faceIndex),
-          });
-        });
-        c.faceListEl.append(
-          createEl(
-            'div',
-            { className: 'pm-topo-chip', testId: `pm-draft-face-${String(face.faceIndex)}` },
-            createEl('span', { className: 'pm-topo-chip-label', text: `Face #${String(face.faceIndex)}` }),
-            removeBtn,
-          ),
-        );
-      }
-    }
+    this.#renderFaceChips(
+      c.faceListEl,
+      'draft',
+      draft.faces,
+      'Click side faces of the target solid in the 3D viewport to select.',
+      'pm-draft-face-',
+    );
   }
 
   // =========================================================================
@@ -920,40 +930,12 @@ export class M34cPropertyManagerController {
       c.angleRow.input.value = draft.angleDeg;
     }
 
-    c.faceListEl.replaceChildren();
-    if (draft.faces.length === 0) {
-      c.faceListEl.append(
-        createEl('div', {
-          className: 'pm-topo-empty',
-          text: 'Click one or more faces of the target solid in the 3D viewport to select.',
-        }),
-      );
-    } else {
-      for (const face of draft.faces) {
-        const removeBtn = createEl('button', {
-          className: 'pm-topo-remove',
-          text: '×',
-          title: `Remove face #${String(face.faceIndex)}`,
-          testId: `pm-face-chip-remove-${String(face.faceIndex)}`,
-          attrs: { type: 'button' },
-        });
-        removeBtn.addEventListener('click', () => {
-          const cur = this.#host.getDraft();
-          if (cur?.kind !== 'directEdit') return;
-          this.#host.emitDraft({
-            ...cur,
-            faces: cur.faces.filter((f) => f.faceIndex !== face.faceIndex),
-          });
-        });
-        c.faceListEl.append(
-          createEl(
-            'div',
-            { className: 'pm-topo-chip', testId: `pm-direct-edit-face-${String(face.faceIndex)}` },
-            createEl('span', { className: 'pm-topo-chip-label', text: `Face #${String(face.faceIndex)}` }),
-            removeBtn,
-          ),
-        );
-      }
-    }
+    this.#renderFaceChips(
+      c.faceListEl,
+      'directEdit',
+      draft.faces,
+      'Click one or more faces of the target solid in the 3D viewport to select.',
+      'pm-direct-edit-face-',
+    );
   }
 }

@@ -2863,6 +2863,31 @@ const assemblyPanel = new AssemblyWorkbenchPanel({
   onExplodeRedo: () => applyAssemblyExplode(redoExplodeSnapshot(assemblyState.explode)),
 });
 
+const validateHlrOrDrawing = (params: {
+  readonly views: Parameters<typeof validateHlrViewSelection>[0];
+  readonly drawingSheet?: Parameters<typeof validateTechnicalDrawingDraft>[0] | undefined;
+}): string | null => {
+  const valid = validateHlrViewSelection(params.views);
+  if (!valid.ok) return valid.error;
+  if (params.drawingSheet?.enabled) {
+    const dsValid = validateTechnicalDrawingDraft(params.drawingSheet);
+    if (!dsValid.ok) return dsValid.error;
+  }
+  return null;
+};
+
+const runValidatedTask = (
+  setErr: (error: string) => void,
+  check: { readonly ok: true } | { readonly ok: false; readonly error: string },
+  run: () => void,
+): void => {
+  if (!check.ok) {
+    setErr(check.error);
+    return;
+  }
+  run();
+};
+
 const machineryPanel = new MachineryPanel({
   onClose: () => {
     if (machineryState.sheetMetalPreview !== null) {
@@ -2948,35 +2973,18 @@ const machineryPanel = new MachineryPanel({
       },
     ),
   onGenerateHlr: (params) => {
-    const valid = validateHlrViewSelection(params.views);
-    if (!valid.ok) {
-      setMachineryState((prev) => ({ ...prev, error: valid.error }));
+    const err = validateHlrOrDrawing(params);
+    if (err !== null) {
+      setMachineryState((prev) => ({ ...prev, error: err }));
       return;
     }
-    if (params.drawingSheet?.enabled) {
-      const dsValid = validateTechnicalDrawingDraft(params.drawingSheet);
-      if (!dsValid.ok) {
-        setMachineryState((prev) => ({ ...prev, error: dsValid.error }));
-        return;
-      }
-    }
-    runMachineryTask(
-      () => workerClient.generateHlrPreview(params),
-      (result) => ({ hlrPreview: result }),
-    );
+    runMachineryTask(() => workerClient.generateHlrPreview(params), (result) => ({ hlrPreview: result }));
   },
   onExportHlrOrPackage: (format, params) => {
-    const valid = validateHlrViewSelection(params.views);
-    if (!valid.ok) {
-      setMachineryState((prev) => ({ ...prev, error: valid.error }));
+    const err = validateHlrOrDrawing(params);
+    if (err !== null) {
+      setMachineryState((prev) => ({ ...prev, error: err }));
       return;
-    }
-    if (params.drawingSheet?.enabled) {
-      const dsValid = validateTechnicalDrawingDraft(params.drawingSheet);
-      if (!dsValid.ok) {
-        setMachineryState((prev) => ({ ...prev, error: dsValid.error }));
-        return;
-      }
     }
     runMachineryTask(
       () => workerClient.exportHlrOrSetupPackage(format, params),
@@ -2991,26 +2999,25 @@ const machineryPanel = new MachineryPanel({
 const horologyPanel = new HorologyPanel({
   onClose: () => closeHorologyPanel(),
   onSelectTab: (tab) => setHorologyState((prev) => ({ ...prev, activeTab: tab, error: null })),
-  onBuildPart: (params) => {
-    const valid = validateHorologyPartInput(params);
-    if (!valid.ok) {
-      setHorologyState((prev) => ({ ...prev, error: valid.error }));
-      return;
-    }
-    runHorologyTask(
-      () => workerClient.buildHorologyPart(params),
-      (result) => {
-        viewport?.setAssemblyScene(
-          result.prototypes !== undefined && result.prototypes.length > 0
-            ? result.prototypes
-            : makeSinglePartScene(result.partId, result, result.colorHex),
-          true,
-        );
-        return { partPreview: result, hg2Pair: null, hg2MeshResult: null };
-      },
-      { lastStepExport: null },
-    );
-  },
+  onBuildPart: (params) =>
+    runValidatedTask(
+      (error) => setHorologyState((prev) => ({ ...prev, error })),
+      validateHorologyPartInput(params),
+      () =>
+        runHorologyTask(
+          () => workerClient.buildHorologyPart(params),
+          (result) => {
+            viewport?.setAssemblyScene(
+              result.prototypes !== undefined && result.prototypes.length > 0
+                ? result.prototypes
+                : makeSinglePartScene(result.partId, result, result.colorHex),
+              true,
+            );
+            return { partPreview: result, hg2Pair: null, hg2MeshResult: null };
+          },
+          { lastStepExport: null },
+        ),
+    ),
   onClearPreview: () =>
     runHorologyTask(
       () => workerClient.clearHorologyPreview(),
@@ -3028,17 +3035,12 @@ const horologyPanel = new HorologyPanel({
         return { lastStepExport: res };
       },
     ),
-  onEvaluateFits: (params) => {
-    const valid = validateHorologyFitsInput(params);
-    if (!valid.ok) {
-      setHorologyState((prev) => ({ ...prev, error: valid.error }));
-      return;
-    }
-    runHorologyTask(
-      () => workerClient.evaluateHorologyFits(params),
-      (res) => ({ fitsResult: res }),
-    );
-  },
+  onEvaluateFits: (params) =>
+    runValidatedTask(
+      (error) => setHorologyState((prev) => ({ ...prev, error })),
+      validateHorologyFitsInput(params),
+      () => runHorologyTask(() => workerClient.evaluateHorologyFits(params), (res) => ({ fitsResult: res })),
+    ),
   onBuildHg2Pair: () =>
     runHorologyTask(
       () => workerClient.buildHg2Pair({ moduleMm: 0.05, wheelTeeth: 60, pinionTeeth: 10, toothMode: 'epicycloid' }),
@@ -3048,11 +3050,7 @@ const horologyPanel = new HorologyPanel({
       },
       { hg2MeshResult: null, lastHg2Handoff: null },
     ),
-  onRunHg2MeshCycle: () =>
-    runHorologyTask(
-      () => workerClient.runHg2MeshCycle(12),
-      (res) => ({ hg2MeshResult: res }),
-    ),
+  onRunHg2MeshCycle: () => runHorologyTask(() => workerClient.runHg2MeshCycle(12), (res) => ({ hg2MeshResult: res })),
   onExportHg2Handoff: () =>
     runHorologyTask(
       () => workerClient.exportHg2Handoff('AP242'),
@@ -3066,46 +3064,40 @@ const horologyPanel = new HorologyPanel({
 const camPanel = new CamPanel({
   onClose: () => closeCamPanel(),
   onSelectTab: (tab) => setCamState((prev) => ({ ...prev, activeTab: tab, error: null })),
-  onGenerateToolpath: (params) => {
-    const valid = validateCamGenerateInput(params);
-    if (!valid.ok) {
-      setCamState((prev) => ({ ...prev, error: valid.error }));
-      return;
-    }
-    runCamTask(
-      () => workerClient.generateCamToolpath(params),
-      (res) => {
-        viewport?.setCamStockPreview(null);
-        viewport?.setCamToolpathOverlay(res.overlay, true);
-        return { toolpath: res };
-      },
-      { sim: null, post: null },
-    );
-  },
-  onRunSimulation: (params) => {
-    const valid = validateCamSimInput(params);
-    if (!valid.ok) {
-      setCamState((prev) => ({ ...prev, error: valid.error }));
-      return;
-    }
-    runCamTask(
-      () => workerClient.runCamSimulation(params),
-      (res) => {
-        viewport?.setCamCollisionPoints(res.collisionPoints.length >= 3 ? res.collisionPoints : null);
-        viewport?.setCamStockPreview(params.includeStockPreview ? res.stockPreview : null);
-        return { sim: res, showStockPreview: params.includeStockPreview };
-      },
-    );
-  },
+  onGenerateToolpath: (params) =>
+    runValidatedTask(
+      (error) => setCamState((prev) => ({ ...prev, error })),
+      validateCamGenerateInput(params),
+      () =>
+        runCamTask(
+          () => workerClient.generateCamToolpath(params),
+          (res) => {
+            viewport?.setCamStockPreview(null);
+            viewport?.setCamToolpathOverlay(res.overlay, true);
+            return { toolpath: res };
+          },
+          { sim: null, post: null },
+        ),
+    ),
+  onRunSimulation: (params) =>
+    runValidatedTask(
+      (error) => setCamState((prev) => ({ ...prev, error })),
+      validateCamSimInput(params),
+      () =>
+        runCamTask(
+          () => workerClient.runCamSimulation(params),
+          (res) => {
+            viewport?.setCamCollisionPoints(res.collisionPoints.length >= 3 ? res.collisionPoints : null);
+            viewport?.setCamStockPreview(params.includeStockPreview ? res.stockPreview : null);
+            return { sim: res, showStockPreview: params.includeStockPreview };
+          },
+        ),
+    ),
   onToggleStockPreviewVisible: (visible) => {
     viewport?.setCamStockPreview(visible ? (camState.sim?.stockPreview ?? null) : null);
     setCamState((prev) => ({ ...prev, showStockPreview: visible }));
   },
-  onPostProcess: (params) =>
-    runCamTask(
-      () => workerClient.postProcessCamProgram(params),
-      (res) => ({ post: res }),
-    ),
+  onPostProcess: (params) => runCamTask(() => workerClient.postProcessCamProgram(params), (res) => ({ post: res })),
   onDownloadPost: () => {
     const p = camState.post;
     if (p !== null) exportArtifact(p.filename, p.code, 'text/plain;charset=utf-8');
@@ -3120,61 +3112,33 @@ const camPanel = new CamPanel({
     ),
 });
 
+const applyCalibrationResult = (
+  promise: Promise<{ readonly ok: true; readonly profile: CalibrationPanelState['profile'] } | { readonly ok: false; readonly errors: readonly string[] }>,
+  statusMessage: string,
+): void => {
+  void promise.then((res) =>
+    setCalibrationState((prev) =>
+      res.ok ? { ...prev, profile: res.profile, error: null, statusMessage } : { ...prev, error: res.errors.join(' ') },
+    ),
+  );
+};
+
 const calibrationPanel = new CalibrationPanel({
   onClose: () => setCalibrationState((prev) => ({ ...prev, open: false })),
-  onSaveProfile: (profile) => {
-    void calibrationStore.save(profile).then((res) => {
-      if (!res.ok) {
-        setCalibrationState((prev) => ({ ...prev, error: res.errors.join(' ') }));
-        return;
-      }
-      setCalibrationState((prev) => ({
-        ...prev,
-        profile: res.profile,
-        error: null,
-        statusMessage: 'Saved shop calibration profile locally.',
-      }));
-    });
-  },
+  onSaveProfile: (profile) => applyCalibrationResult(calibrationStore.save(profile), 'Saved shop calibration profile locally.'),
   onExportProfile: (profile) => {
     try {
-      const json = calibrationStore.exportJson(profile);
-      exportArtifact(SHOP_CALIBRATION_EXPORT_FILENAME, json, 'application/json;charset=utf-8');
-      setCalibrationState((prev) => ({
-        ...prev,
-        error: null,
-        statusMessage: `Exported ${SHOP_CALIBRATION_EXPORT_FILENAME}.`,
-      }));
+      exportArtifact(SHOP_CALIBRATION_EXPORT_FILENAME, calibrationStore.exportJson(profile), 'application/json;charset=utf-8');
+      setCalibrationState((prev) => ({ ...prev, error: null, statusMessage: `Exported ${SHOP_CALIBRATION_EXPORT_FILENAME}.` }));
     } catch (error: unknown) {
-      setCalibrationState((prev) => ({
-        ...prev,
-        error: error instanceof Error ? error.message : String(error),
-      }));
+      setCalibrationState((prev) => ({ ...prev, error: error instanceof Error ? error.message : String(error) }));
     }
   },
-  onImportProfileJson: (json) => {
-    void calibrationStore.importJson(json).then((res) => {
-      if (!res.ok) {
-        setCalibrationState((prev) => ({ ...prev, error: res.errors.join(' ') }));
-        return;
-      }
-      setCalibrationState((prev) => ({
-        ...prev,
-        profile: res.profile,
-        error: null,
-        statusMessage: 'Imported shop calibration profile.',
-      }));
-    });
-  },
+  onImportProfileJson: (json) => applyCalibrationResult(calibrationStore.importJson(json), 'Imported shop calibration profile.'),
   onResetProfile: () => {
-    void calibrationStore.reset().then((profile) => {
-      setCalibrationState((prev) => ({
-        ...prev,
-        profile,
-        error: null,
-        statusMessage: 'Reset shop calibration profile to reference defaults.',
-      }));
-    });
+    void calibrationStore.reset().then((profile) =>
+      setCalibrationState((prev) => ({ ...prev, profile, error: null, statusMessage: 'Reset shop calibration profile to reference defaults.' })),
+    );
   },
 });
 

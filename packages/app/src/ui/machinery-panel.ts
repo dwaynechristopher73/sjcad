@@ -20,16 +20,24 @@ import type { CalibrationSourceTag } from '../persistence/shop-calibration-store
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createBadge,
+  createCatalogSelectField,
+  createDataTable,
+  createDivRow,
   createDrawerHeader,
+  createFieldGroup,
+  createHintText,
+  createMachCheckLabel,
+  createMachFieldLabel,
   createNumberField,
   createPanelSection,
   createStatusBanner,
-  createTabStrip,
-  formatByteCount,
-  createCatalogSelectField,
+  createStatusLine,
   createStudioRow,
-  createMachFieldLabel,
-  createMachCheckLabel,
+  createTableRow,
+  createTabStrip,
+  createTextField,
+  formatByteCount,
 } from './panel-helpers.js';
 import type {
   AssemblyInterferencePayload,
@@ -401,6 +409,13 @@ export class MachineryPanel {
       input.addEventListener('change', sync);
     };
 
+    const mkCb = (cb: HTMLInputElement, checked = false): HTMLInputElement => {
+      cb.checked = checked;
+      return cb;
+    };
+    const makeViewCb = (v: 'front' | 'top' | 'right' | 'iso'): HTMLInputElement =>
+      mkCb(createEl('input', { testId: `mach-hlr-view-${v}`, attrs: { type: 'checkbox' } }), true);
+
     // ===== TAB 1: MATES & CLASH =====
     this.#asmPresetSelect = createCatalogSelectField<AssemblyPresetId>({
       testId: 'mach-asm-preset',
@@ -408,15 +423,10 @@ export class MachineryPanel {
       catalogKey: 'mach-asm-preset',
       defaultValue: 'gearbox-subassembly',
     });
-    this.#asmLoadBtn = createActionButton(
-      'Load Assembly',
-      'mach-asm-load-btn',
-      () => callbacks.onLoadAssembly(this.#asmPresetSelect.value as AssemblyPresetId),
-      'studio-btn studio-btn-accent',
-    );
+    this.#asmLoadBtn = createActionButton('Load Assembly', 'mach-asm-load-btn', () => callbacks.onLoadAssembly(this.#asmPresetSelect.value as AssemblyPresetId), 'studio-btn studio-btn-accent');
     this.#asmClearBtn = createActionButton('Clear', 'mach-asm-clear-btn', () => callbacks.onClearAssembly());
 
-    this.#mateListEl = createEl('div', { className: 'mach-list', testId: 'mach-mate-list' });
+    this.#mateListEl = createFieldGroup('mach-list', 'mach-mate-list');
     this.#quickMateKindSelect = createCatalogSelectField<QuickAddMateKind>({
       testId: 'mach-quick-mate-kind',
       ariaLabel: 'Quick-Add Mate Kind',
@@ -433,13 +443,7 @@ export class MachineryPanel {
     const syncQuickVal = (): void => {
       const raw = Number(this.#quickMateValueInput.value);
       const kind = this.#quickMateKindSelect.value as QuickAddMateKind;
-      if (!Number.isFinite(raw)) {
-        this.#quickMateVal = Number.NaN;
-      } else if (kind === 'distance' || kind === 'limits') {
-        this.#quickMateVal = toCanonicalMm(raw, this.#displayUnit);
-      } else {
-        this.#quickMateVal = raw;
-      }
+      this.#quickMateVal = !Number.isFinite(raw) ? Number.NaN : kind === 'distance' || kind === 'limits' ? toCanonicalMm(raw, this.#displayUnit) : raw;
     };
     this.#quickMateValueInput.addEventListener('input', syncQuickVal);
     this.#quickMateValueInput.addEventListener('change', syncQuickVal);
@@ -451,13 +455,9 @@ export class MachineryPanel {
       () => callbacks.onSolveMates(this.#localMates.length > 0 ? this.#localMates : undefined),
       'studio-btn studio-btn-accent studio-input-grow',
     );
-    this.#mateStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Load an assembly and click Solve Mates (SE3).',
-      testId: 'mach-mate-status',
-    });
+    this.#mateStatusEl = createStatusLine('mach-mate-status', 'Load an assembly and click Solve Mates (SE3).');
 
-    this.#clearanceLabelEl = createEl('span', { className: 'studio-hint-text', text: 'Clearance (mm)' });
+    this.#clearanceLabelEl = createBadge('Clearance (mm)', 'studio-hint-text');
     this.#clearanceInput = createNumberField({
       testId: 'mach-clearance-input',
       ariaLabel: 'Clearance Limit',
@@ -466,54 +466,32 @@ export class MachineryPanel {
       step: '0.5',
       className: 'studio-input mach-num-sm',
     });
-    bindLen(this.#clearanceInput, (mm) => {
-      this.#clearanceMm = mm;
-    });
-    this.#seedClashCheckbox = createEl('input', {
-      testId: 'mach-seed-clash-checkbox',
-      attrs: { type: 'checkbox' },
-    });
+    bindLen(this.#clearanceInput, (mm) => { this.#clearanceMm = mm; });
+    this.#seedClashCheckbox = mkCb(createEl('input', { testId: 'mach-seed-clash-checkbox', attrs: { type: 'checkbox' } }));
     this.#runInterferenceBtn = createActionButton(
       'Run Exact B-Rep Clash Check',
       'mach-run-interference-btn',
-      () =>
-        callbacks.onRunInterference({
-          clearanceLimitMm: this.#clearanceMm,
-          seedDemoClash: this.#seedClashCheckbox.checked,
-        }),
+      () => callbacks.onRunInterference({ clearanceLimitMm: this.#clearanceMm, seedDemoClash: this.#seedClashCheckbox.checked }),
       'studio-btn studio-btn-accent studio-input-grow',
     );
-    this.#interferenceStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'SAP broad-phase + lazy OCCT distance + exact Common overlap volume.',
-      testId: 'mach-interference-status',
-    });
-    this.#clashListEl = createEl('div', { className: 'mach-list', testId: 'mach-clash-list' });
+    this.#interferenceStatusEl = createStatusLine('mach-interference-status', 'SAP broad-phase + lazy OCCT distance + exact Common overlap volume.');
+    this.#clashListEl = createFieldGroup('mach-list', 'mach-clash-list');
 
-    this.#matesPane = createEl(
-      'div',
-      { className: 'mach-pane', testId: 'mach-mates-clash-pane' },
-      createPanelSection(
-        'ASSEMBLY SESSION',
-        createStudioRow( this.#asmPresetSelect, this.#asmLoadBtn, this.#asmClearBtn),
-      ),
+    this.#matesPane = createFieldGroup(
+      'mach-pane',
+      'mach-mates-clash-pane',
+      createPanelSection('ASSEMBLY SESSION', createStudioRow(this.#asmPresetSelect, this.#asmLoadBtn, this.#asmClearBtn)),
       createPanelSection(
         '3D MATES & SE(3) SOLVER',
         this.#mateListEl,
-        createStudioRow( this.#quickMateKindSelect, this.#quickMateValueInput, this.#addMateBtn),
-        createStudioRow( this.#solveMatesBtn),
+        createStudioRow(this.#quickMateKindSelect, this.#quickMateValueInput, this.#addMateBtn),
+        createStudioRow(this.#solveMatesBtn),
         this.#mateStatusEl,
       ),
       createPanelSection(
         'EXACT B-REP INTERFERENCE (A-05)',
-        createEl(
-          'div',
-          { className: 'studio-row' },
-          this.#clearanceLabelEl,
-          this.#clearanceInput,
-          createMachCheckLabel( this.#seedClashCheckbox, 'Seed Clash Demo'),
-        ),
-        createStudioRow( this.#runInterferenceBtn),
+        createStudioRow(this.#clearanceLabelEl, this.#clearanceInput, createMachCheckLabel(this.#seedClashCheckbox, 'Seed Clash Demo')),
+        createStudioRow(this.#runInterferenceBtn),
         this.#interferenceStatusEl,
         this.#clashListEl,
       ),
@@ -550,58 +528,23 @@ export class MachineryPanel {
       dataset: { calibrated: 'false' },
     });
 
-    this.#smThicknessInput = createNumberField({
-      testId: 'mach-sm-thickness',
-      ariaLabel: 'Thickness',
-      value: 2,
-      step: '0.5',
-      className: 'studio-input mach-num-sm',
-    });
-    this.#smRadiusInput = createNumberField({
-      testId: 'mach-sm-radius',
-      ariaLabel: 'Inside Bend Radius',
-      value: 2,
-      step: '0.5',
-      className: 'studio-input mach-num-sm',
-    });
-    this.#smAngleInput = createNumberField({
-      testId: 'mach-sm-angle',
-      ariaLabel: 'Bend Angle (deg)',
-      value: 90,
-      step: '5',
-      className: 'studio-input mach-num-sm',
-    });
-    this.#smFlangeLenInput = createNumberField({
-      testId: 'mach-sm-flange-len',
-      ariaLabel: 'Flange Length',
-      value: 45,
-      step: '5',
-      className: 'studio-input mach-num-sm',
-    });
+    const makeNumInput = (testId: string, ariaLabel: string, value: number, step: string) =>
+      createNumberField({ testId, ariaLabel, value, step, className: 'studio-input mach-num-sm' });
+    this.#smThicknessInput = makeNumInput('mach-sm-thickness', 'Thickness', 2, '0.5');
+    this.#smRadiusInput = makeNumInput('mach-sm-radius', 'Inside Bend Radius', 2, '0.5');
+    this.#smAngleInput = makeNumInput('mach-sm-angle', 'Bend Angle (deg)', 90, '5');
+    this.#smFlangeLenInput = makeNumInput('mach-sm-flange-len', 'Flange Length', 45, '5');
     this.#smKFactorInput = createEl('input', {
       className: 'studio-input mach-num-sm',
       testId: 'mach-sm-kfactor-override',
-      attrs: {
-        type: 'number',
-        step: '0.01',
-        min: '0.05',
-        max: '0.95',
-        placeholder: 'Auto (preset K)',
-        'aria-label': 'K-Factor Override (Test 5)',
-      },
+      attrs: { type: 'number', step: '0.01', min: '0.05', max: '0.95', placeholder: 'Auto (preset K)', 'aria-label': 'K-Factor Override (Test 5)' },
     });
     this.#smKFactorInput.addEventListener('input', () => this.#updateMaterialBadge());
     this.#smKFactorInput.addEventListener('change', () => this.#updateMaterialBadge());
 
-    bindLen(this.#smThicknessInput, (mm) => {
-      this.#smThicknessMm = mm;
-    });
-    bindLen(this.#smRadiusInput, (mm) => {
-      this.#smRadiusMm = mm;
-    });
-    bindLen(this.#smFlangeLenInput, (mm) => {
-      this.#smFlangeLenMm = mm;
-    });
+    bindLen(this.#smThicknessInput, (mm) => { this.#smThicknessMm = mm; });
+    bindLen(this.#smRadiusInput, (mm) => { this.#smRadiusMm = mm; });
+    bindLen(this.#smFlangeLenInput, (mm) => { this.#smFlangeLenMm = mm; });
 
     this.#smThicknessLbl = createMachFieldLabel('Thick (mm)', this.#smThicknessInput);
     this.#smRadiusLbl = createMachFieldLabel('Inside R', this.#smRadiusInput);
@@ -613,13 +556,7 @@ export class MachineryPanel {
       () => {
         const materialPresetId = this.#smMaterialSelect.value as SheetMetalMaterialPresetId;
         const rawKf = this.#smKFactorInput.value.trim();
-        let kFactorOverride: number | undefined;
-        if (rawKf.length > 0) {
-          kFactorOverride = Number(rawKf);
-        } else {
-          const cal = this.#getCalibratedProfileKFactor(materialPresetId);
-          if (cal !== null) kFactorOverride = cal;
-        }
+        const kFactorOverride = rawKf.length > 0 ? Number(rawKf) : (this.#getCalibratedProfileKFactor(materialPresetId) ?? undefined);
         callbacks.onBuildSheetMetal({
           preset: this.#smPresetSelect.value as SheetMetalPresetId,
           materialPresetId,
@@ -634,57 +571,26 @@ export class MachineryPanel {
     );
     this.#smClearBtn = createActionButton('Clear 3D', 'mach-sm-clear-btn', () => callbacks.onClearSheetMetal());
 
-    this.#smStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Configure sheet parameters and build 3D solid + 1:1 flat pattern.',
-      testId: 'mach-sm-status',
-    });
-    this.#smSvgEl = createEl('div', { className: 'mach-svg-preview', testId: 'mach-sm-svg-preview' });
-
+    this.#smStatusEl = createStatusLine('mach-sm-status', 'Configure sheet parameters and build 3D solid + 1:1 flat pattern.');
+    this.#smSvgEl = createFieldGroup('mach-svg-preview', 'mach-sm-svg-preview');
     this.#smBendBodyEl = createEl('tbody');
-    const bendTable = createEl(
-      'table',
-      { className: 'asm-bom-table', testId: 'mach-sm-bend-table' },
-      createEl('thead', {}, createEl('tr', {}, ...['Bend', 'Dir', 'Deg', 'BA', 'OSSB', 'BD'].map((t) => createEl('th', { text: t })))),
-      this.#smBendBodyEl,
-    );
-    this.#smDfmListEl = createEl('div', { className: 'mach-dfm-list', testId: 'mach-sm-dfm-list' });
+    const bendTable = createDataTable(['Bend', 'Dir', 'Deg', 'BA', 'OSSB', 'BD'], this.#smBendBodyEl, 'asm-bom-table', 'mach-sm-bend-table');
+    this.#smDfmListEl = createFieldGroup('mach-dfm-list', 'mach-sm-dfm-list');
 
-    this.#smExportSvgBtn = createActionButton(
-      'Export Flat SVG',
-      'mach-sm-export-svg-btn',
-      () => callbacks.onExportSheetMetalFlat('svg'),
-      'studio-btn studio-btn-accent studio-input-grow',
-    );
-    this.#smExportDxfBtn = createActionButton(
-      'Export Flat DXF',
-      'mach-sm-export-dxf-btn',
-      () => callbacks.onExportSheetMetalFlat('dxf'),
-      'studio-btn studio-input-grow',
-    );
-    this.#smExportStatusEl = createEl('div', { className: 'studio-hint-text', text: '', testId: 'mach-sm-export-status' });
+    this.#smExportSvgBtn = createActionButton('Export Flat SVG', 'mach-sm-export-svg-btn', () => callbacks.onExportSheetMetalFlat('svg'), 'studio-btn studio-btn-accent studio-input-grow');
+    this.#smExportDxfBtn = createActionButton('Export Flat DXF', 'mach-sm-export-dxf-btn', () => callbacks.onExportSheetMetalFlat('dxf'), 'studio-btn studio-input-grow');
+    this.#smExportStatusEl = createHintText('', 'studio-hint-text', 'mach-sm-export-status');
 
-    this.#sheetMetalPane = createEl(
-      'div',
-      { className: 'mach-pane', testId: 'mach-sheet-metal-pane' },
+    this.#sheetMetalPane = createFieldGroup(
+      'mach-pane',
+      'mach-sheet-metal-pane',
       createPanelSection(
         'SHEET METAL PRESET & ALLOY (U-07)',
-        createStudioRow( this.#smPresetSelect, this.#smMaterialSelect),
+        createStudioRow(this.#smPresetSelect, this.#smMaterialSelect),
         this.#smRefBadgeEl,
-        createEl(
-          'div',
-          { className: 'mach-param-grid' },
-          this.#smThicknessLbl,
-          this.#smRadiusLbl,
-          createMachFieldLabel('Angle (°)', this.#smAngleInput),
-          this.#smFlangeLenLbl,
-        ),
-        createEl(
-          'div',
-          { className: 'studio-row' },
-          createMachFieldLabel('K-Factor Override', this.#smKFactorInput),
-        ),
-        createStudioRow( this.#smBuildBtn, this.#smClearBtn),
+        createDivRow('mach-param-grid', this.#smThicknessLbl, this.#smRadiusLbl, createMachFieldLabel('Angle (°)', this.#smAngleInput), this.#smFlangeLenLbl),
+        createStudioRow(createMachFieldLabel('K-Factor Override', this.#smKFactorInput)),
+        createStudioRow(this.#smBuildBtn, this.#smClearBtn),
         this.#smStatusEl,
       ),
       createPanelSection(
@@ -692,260 +598,117 @@ export class MachineryPanel {
         this.#smSvgEl,
         bendTable,
         this.#smDfmListEl,
-        createStudioRow( this.#smExportSvgBtn, this.#smExportDxfBtn),
+        createStudioRow(this.#smExportSvgBtn, this.#smExportDxfBtn),
         this.#smExportStatusEl,
       ),
     );
     this.#sheetMetalPane.hidden = true;
 
     // ===== TAB 3: HLR 2D DRAWING =====
-    this.#hlrSourceSelect = createCatalogSelectField<HlrSourceKind>({
-      testId: 'mach-hlr-source',
-      ariaLabel: 'HLR Source Solid',
-      catalogKey: 'mach-hlr-source',
-      defaultValue: 'active-document',
-    });
-    this.#hlrConventionSelect = createCatalogSelectField<ProjectionAngleConvention>({
-      testId: 'mach-hlr-convention',
-      ariaLabel: 'Projection Angle Convention',
-      catalogKey: 'mach-hlr-convention',
-      defaultValue: 'third-angle',
-    });
+    this.#hlrSourceSelect = createCatalogSelectField<HlrSourceKind>({ testId: 'mach-hlr-source', ariaLabel: 'HLR Source Solid', catalogKey: 'mach-hlr-source', defaultValue: 'active-document' });
+    this.#hlrConventionSelect = createCatalogSelectField<ProjectionAngleConvention>({ testId: 'mach-hlr-convention', ariaLabel: 'Projection Angle Convention', catalogKey: 'mach-hlr-convention', defaultValue: 'third-angle' });
 
-    const makeViewCb = (v: 'front' | 'top' | 'right' | 'iso'): HTMLInputElement => {
-      const cb = createEl('input', { testId: `mach-hlr-view-${v}`, attrs: { type: 'checkbox' } });
-      cb.checked = true;
-      return cb;
-    };
     this.#hlrViewCheckboxes = {
       front: makeViewCb('front'),
       top: makeViewCb('top'),
       right: makeViewCb('right'),
       iso: makeViewCb('iso'),
     };
-    this.#hlrHiddenCheckbox = createEl('input', { testId: 'mach-hlr-hidden-checkbox', attrs: { type: 'checkbox' } });
-    this.#hlrHiddenCheckbox.checked = true;
+    this.#hlrHiddenCheckbox = mkCb(createEl('input', { testId: 'mach-hlr-hidden-checkbox', attrs: { type: 'checkbox' } }), true);
 
-    this.#hlrGenerateBtn = createActionButton(
-      'Generate Orthographic HLR',
-      'mach-hlr-generate-btn',
-      () => callbacks.onGenerateHlr(this.#collectHlrParams()),
-      'studio-btn studio-btn-accent studio-input-grow',
-    );
-    this.#hlrStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Select source and views to generate analytic 1:1 orthographic HLR.',
-      testId: 'mach-hlr-status',
-    });
-    this.#hlrSvgEl = createEl('div', { className: 'mach-svg-preview mach-hlr-preview', testId: 'mach-hlr-svg-preview' });
+    this.#hlrGenerateBtn = createActionButton('Generate Orthographic HLR', 'mach-hlr-generate-btn', () => callbacks.onGenerateHlr(this.#collectHlrParams()), 'studio-btn studio-btn-accent studio-input-grow');
+    this.#hlrStatusEl = createStatusLine('mach-hlr-status', 'Select source and views to generate analytic 1:1 orthographic HLR.');
+    this.#hlrSvgEl = createFieldGroup('mach-svg-preview mach-hlr-preview', 'mach-hlr-svg-preview');
 
-    this.#hlrExportDxfBtn = createActionButton(
-      'Export HLR DXF',
-      'mach-hlr-export-dxf-btn',
-      () => callbacks.onExportHlrOrPackage('hlr-dxf', this.#collectHlrParams()),
-      'studio-btn studio-input-grow',
-    );
-    this.#hlrExportSvgBtn = createActionButton(
-      'Export HLR SVG',
-      'mach-hlr-export-svg-btn',
-      () => callbacks.onExportHlrOrPackage('hlr-svg', this.#collectHlrParams()),
-      'studio-btn studio-input-grow',
-    );
-    this.#hlrExportPkgBtn = createActionButton(
-      'Export Bridgeport DRO Setup Package',
-      'mach-hlr-export-package-btn',
-      () => callbacks.onExportHlrOrPackage('machining-setup-package', this.#collectHlrParams()),
-      'studio-btn studio-btn-accent studio-input-grow',
-    );
-    this.#hlrExportStatusEl = createEl('div', { className: 'studio-hint-text', text: '', testId: 'mach-hlr-export-status' });
+    this.#hlrExportDxfBtn = createActionButton('Export HLR DXF', 'mach-hlr-export-dxf-btn', () => callbacks.onExportHlrOrPackage('hlr-dxf', this.#collectHlrParams()), 'studio-btn studio-input-grow');
+    this.#hlrExportSvgBtn = createActionButton('Export HLR SVG', 'mach-hlr-export-svg-btn', () => callbacks.onExportHlrOrPackage('hlr-svg', this.#collectHlrParams()), 'studio-btn studio-input-grow');
+    this.#hlrExportPkgBtn = createActionButton('Export Bridgeport DRO Setup Package', 'mach-hlr-export-package-btn', () => callbacks.onExportHlrOrPackage('machining-setup-package', this.#collectHlrParams()), 'studio-btn studio-btn-accent studio-input-grow');
+    this.#hlrExportStatusEl = createHintText('', 'studio-hint-text', 'mach-hlr-export-status');
 
     // D-02 Dimensioned Technical Drawing Sheet controls inside collapsed <details>
-    this.#d02FormatSelect = createCatalogSelectField<DrawingSheetFormatId>({
-      testId: 'mach-d02-format',
-      ariaLabel: 'Drawing Sheet Format',
-      catalogKey: 'mach-d02-format',
-      defaultValue: 'ISO-A3',
-    });
-    this.#d02ScaleSelect = createCatalogSelectField<string>({
-      testId: 'mach-d02-scale',
-      ariaLabel: 'Base Sheet Scale',
-      catalogKey: 'mach-d02-scale',
-      defaultValue: 'auto',
-    });
-    this.#d02AutoDimsCb = createEl('input', { testId: 'mach-d02-auto-dims', attrs: { type: 'checkbox' } });
-    this.#d02AutoDimsCb.checked = true;
-    this.#d02SectionCb = createEl('input', { testId: 'mach-d02-section-enabled', attrs: { type: 'checkbox' } });
-    this.#d02SectionAxisSelect = createCatalogSelectField<DrawingSectionAxis>({
-      testId: 'mach-d02-section-axis',
-      ariaLabel: 'Section A-A Axis',
-      catalogKey: 'mach-d02-section-axis',
-      defaultValue: 'Y',
-    });
-    this.#d02SectionOffsetInput = createNumberField({
-      testId: 'mach-d02-section-offset',
-      ariaLabel: 'Section A-A Offset',
-      value: 0,
-      step: '1',
-    });
-    this.#d02DetailCb = createEl('input', { testId: 'mach-d02-detail-enabled', attrs: { type: 'checkbox' } });
-    this.#d02DetailScaleSelect = createCatalogSelectField<string>({
-      testId: 'mach-d02-detail-scale',
-      ariaLabel: 'Detail Magnification (× base scale)',
-      catalogKey: 'mach-d02-detail-scale',
-      defaultValue: '2',
-    });
-    this.#d02DetailCxInput = createNumberField({
-      testId: 'mach-d02-detail-cx',
-      ariaLabel: 'Detail Center X',
-      value: 0,
-      step: '1',
-    });
-    this.#d02DetailCyInput = createNumberField({
-      testId: 'mach-d02-detail-cy',
-      ariaLabel: 'Detail Center Y',
-      value: 0,
-      step: '1',
-    });
-    this.#d02DetailRadiusInput = createNumberField({
-      testId: 'mach-d02-detail-radius',
-      ariaLabel: 'Detail Clip Radius',
-      value: 15,
-      min: '0.01',
-      step: '1',
-    });
-    bindLen(this.#d02SectionOffsetInput, (mm) => {
-      this.#d02SectionOffsetMm = mm;
-    });
-    bindLen(this.#d02DetailCxInput, (mm) => {
-      this.#d02DetailCxMm = mm;
-    });
-    bindLen(this.#d02DetailCyInput, (mm) => {
-      this.#d02DetailCyMm = mm;
-    });
-    bindLen(this.#d02DetailRadiusInput, (mm) => {
-      this.#d02DetailRadiusMm = mm;
-    });
+    this.#d02FormatSelect = createCatalogSelectField<DrawingSheetFormatId>({ testId: 'mach-d02-format', ariaLabel: 'Drawing Sheet Format', catalogKey: 'mach-d02-format', defaultValue: 'ISO-A3' });
+    this.#d02ScaleSelect = createCatalogSelectField<string>({ testId: 'mach-d02-scale', ariaLabel: 'Base Sheet Scale', catalogKey: 'mach-d02-scale', defaultValue: 'auto' });
+    this.#d02AutoDimsCb = mkCb(createEl('input', { testId: 'mach-d02-auto-dims', attrs: { type: 'checkbox' } }), true);
+    this.#d02SectionCb = mkCb(createEl('input', { testId: 'mach-d02-section-enabled', attrs: { type: 'checkbox' } }));
+    this.#d02SectionAxisSelect = createCatalogSelectField<DrawingSectionAxis>({ testId: 'mach-d02-section-axis', ariaLabel: 'Section A-A Axis', catalogKey: 'mach-d02-section-axis', defaultValue: 'Y' });
+    this.#d02SectionOffsetInput = createNumberField({ testId: 'mach-d02-section-offset', ariaLabel: 'Section A-A Offset', value: 0, step: '1' });
+    this.#d02DetailCb = mkCb(createEl('input', { testId: 'mach-d02-detail-enabled', attrs: { type: 'checkbox' } }));
+    this.#d02DetailScaleSelect = createCatalogSelectField<string>({ testId: 'mach-d02-detail-scale', ariaLabel: 'Detail Magnification (× base scale)', catalogKey: 'mach-d02-detail-scale', defaultValue: '2' });
+    this.#d02DetailCxInput = createNumberField({ testId: 'mach-d02-detail-cx', ariaLabel: 'Detail Center X', value: 0, step: '1' });
+    this.#d02DetailCyInput = createNumberField({ testId: 'mach-d02-detail-cy', ariaLabel: 'Detail Center Y', value: 0, step: '1' });
+    this.#d02DetailRadiusInput = createNumberField({ testId: 'mach-d02-detail-radius', ariaLabel: 'Detail Clip Radius', value: 15, min: '0.01', step: '1' });
+    bindLen(this.#d02SectionOffsetInput, (mm) => { this.#d02SectionOffsetMm = mm; });
+    bindLen(this.#d02DetailCxInput, (mm) => { this.#d02DetailCxMm = mm; });
+    bindLen(this.#d02DetailCyInput, (mm) => { this.#d02DetailCyMm = mm; });
+    bindLen(this.#d02DetailRadiusInput, (mm) => { this.#d02DetailRadiusMm = mm; });
     this.#d02SectionOffsetLbl = createMachFieldLabel('Offset (mm)', this.#d02SectionOffsetInput);
     this.#d02DetailCxLbl = createMachFieldLabel('Detail X (mm)', this.#d02DetailCxInput);
     this.#d02DetailCyLbl = createMachFieldLabel('Detail Y (mm)', this.#d02DetailCyInput);
     this.#d02DetailRadiusLbl = createMachFieldLabel('Detail R (mm)', this.#d02DetailRadiusInput);
 
-    this.#d02TitleInput = createEl('input', {
-      className: 'studio-input studio-input-grow',
-      testId: 'mach-d02-title',
-      attrs: { type: 'text', 'aria-label': 'Drawing Title', value: 'Machined Part', placeholder: 'Drawing Title' },
-    });
-    this.#d02PartNumInput = createEl('input', {
-      className: 'studio-input studio-input-grow',
-      testId: 'mach-d02-part-number',
-      attrs: { type: 'text', 'aria-label': 'Part Number', value: 'SJ-1001', placeholder: 'Part #' },
-    });
-    this.#d02RevisionInput = createEl('input', {
-      className: 'studio-input studio-input-grow',
-      testId: 'mach-d02-revision',
-      attrs: { type: 'text', 'aria-label': 'Revision', value: 'A', placeholder: 'Rev' },
-    });
-    this.#d02GenerateBtn = createActionButton(
-      'Generate Drawing Sheet (D-02)',
-      'mach-d02-generate-btn',
-      () => callbacks.onGenerateHlr(this.#collectHlrParams(true)),
-      'studio-btn studio-btn-accent studio-input-grow',
-    );
-    this.#d02ExportPdfBtn = createActionButton(
-      'Export Drawing PDF (1:1)',
-      'mach-d02-export-pdf-btn',
-      () => callbacks.onExportHlrOrPackage('drawing-pdf', this.#collectHlrParams(true)),
-      'studio-btn studio-btn-accent studio-input-grow',
-    );
-    this.#d02ExportSvgBtn = createActionButton(
-      'Export Drawing SVG',
-      'mach-d02-export-svg-btn',
-      () => callbacks.onExportHlrOrPackage('drawing-svg', this.#collectHlrParams(true)),
-      'studio-btn studio-input-grow',
-    );
-    this.#d02ExportDxfBtn = createActionButton(
-      'Export Drawing DXF',
-      'mach-d02-export-dxf-btn',
-      () => callbacks.onExportHlrOrPackage('drawing-dxf', this.#collectHlrParams(true)),
-      'studio-btn studio-input-grow',
-    );
+    const tinyNum = (testId: string, ariaLabel: string, value: string, placeholder: string) =>
+      createTextField({ testId, ariaLabel, value, placeholder });
+    this.#d02TitleInput = tinyNum('mach-d02-title', 'Drawing Title', 'Machined Part', 'Drawing Title');
+    this.#d02PartNumInput = tinyNum('mach-d02-part-number', 'Part Number', 'SJ-1001', 'Part #');
+    this.#d02RevisionInput = tinyNum('mach-d02-revision', 'Revision', 'A', 'Rev');
+    this.#d02GenerateBtn = createActionButton('Generate Drawing Sheet (D-02)', 'mach-d02-generate-btn', () => callbacks.onGenerateHlr(this.#collectHlrParams(true)), 'studio-btn studio-btn-accent studio-input-grow');
+    this.#d02ExportPdfBtn = createActionButton('Export Drawing PDF (1:1)', 'mach-d02-export-pdf-btn', () => callbacks.onExportHlrOrPackage('drawing-pdf', this.#collectHlrParams(true)), 'studio-btn studio-btn-accent studio-input-grow');
+    this.#d02ExportSvgBtn = createActionButton('Export Drawing SVG', 'mach-d02-export-svg-btn', () => callbacks.onExportHlrOrPackage('drawing-svg', this.#collectHlrParams(true)), 'studio-btn studio-input-grow');
+    this.#d02ExportDxfBtn = createActionButton('Export Drawing DXF', 'mach-d02-export-dxf-btn', () => callbacks.onExportHlrOrPackage('drawing-dxf', this.#collectHlrParams(true)), 'studio-btn studio-input-grow');
 
     const d02Details = createEl(
       'details',
       { className: 'mach-d02-details', testId: 'mach-d02-details' },
-      createEl('summary', {
-        className: 'mach-d02-summary',
-        text: 'Dimensioned Technical Drawing Sheet (D-02 — PDF / SVG / DXF)',
-        testId: 'mach-d02-summary',
-      }),
-      createEl(
-        'div',
-        { className: 'mach-d02-body' },
+      createEl('summary', { className: 'mach-d02-summary', text: 'Dimensioned Technical Drawing Sheet (D-02 — PDF / SVG / DXF)', testId: 'mach-d02-summary' }),
+      createDivRow(
+        'mach-d02-body',
         createStudioRow(this.#d02FormatSelect, this.#d02ScaleSelect),
-        createEl(
-          'div',
-          { className: 'mach-views-row' },
+        createDivRow(
+          'mach-views-row',
           createMachCheckLabel(this.#d02AutoDimsCb, 'Auto Dimensions'),
           createMachCheckLabel(this.#d02SectionCb, 'Section A-A'),
           createMachCheckLabel(this.#d02DetailCb, 'Detail B'),
         ),
-        createStudioRow(
-          createMachFieldLabel('Section Axis', this.#d02SectionAxisSelect),
-          this.#d02SectionOffsetLbl,
-        ),
-        createStudioRow(
-          createMachFieldLabel('Detail Magnification (× base scale)', this.#d02DetailScaleSelect),
-        ),
+        createStudioRow(createMachFieldLabel('Section Axis', this.#d02SectionAxisSelect), this.#d02SectionOffsetLbl),
+        createStudioRow(createMachFieldLabel('Detail Magnification (× base scale)', this.#d02DetailScaleSelect)),
         createStudioRow(this.#d02DetailCxLbl, this.#d02DetailCyLbl, this.#d02DetailRadiusLbl),
-        createStudioRow(
-          createMachFieldLabel('Title', this.#d02TitleInput),
-          createMachFieldLabel('Part #', this.#d02PartNumInput),
-          createMachFieldLabel('Rev', this.#d02RevisionInput),
-        ),
+        createStudioRow(createMachFieldLabel('Title', this.#d02TitleInput), createMachFieldLabel('Part #', this.#d02PartNumInput), createMachFieldLabel('Rev', this.#d02RevisionInput)),
         createStudioRow(this.#d02GenerateBtn),
         createStudioRow(this.#d02ExportPdfBtn),
         createStudioRow(this.#d02ExportSvgBtn, this.#d02ExportDxfBtn),
       ),
     );
 
-    this.#hlrPane = createEl(
-      'div',
-      { className: 'mach-pane', testId: 'mach-hlr-pane' },
+    this.#hlrPane = createFieldGroup(
+      'mach-pane',
+      'mach-hlr-pane',
       createPanelSection(
         'ANALYTIC ORTHOGRAPHIC HLR (D-01)',
-        createStudioRow( this.#hlrSourceSelect),
-        createStudioRow( this.#hlrConventionSelect),
-        createEl(
-          'div',
-          { className: 'mach-views-row' },
-          createMachCheckLabel( this.#hlrViewCheckboxes.front, 'Front'),
-          createMachCheckLabel( this.#hlrViewCheckboxes.top, 'Top'),
-          createMachCheckLabel( this.#hlrViewCheckboxes.right, 'Right'),
-          createMachCheckLabel( this.#hlrViewCheckboxes.iso, 'Iso'),
-          createMachCheckLabel( this.#hlrHiddenCheckbox, 'Hidden'),
+        createStudioRow(this.#hlrSourceSelect),
+        createStudioRow(this.#hlrConventionSelect),
+        createDivRow(
+          'mach-views-row',
+          createMachCheckLabel(this.#hlrViewCheckboxes.front, 'Front'),
+          createMachCheckLabel(this.#hlrViewCheckboxes.top, 'Top'),
+          createMachCheckLabel(this.#hlrViewCheckboxes.right, 'Right'),
+          createMachCheckLabel(this.#hlrViewCheckboxes.iso, 'Iso'),
+          createMachCheckLabel(this.#hlrHiddenCheckbox, 'Hidden'),
         ),
-        createStudioRow( this.#hlrGenerateBtn),
+        createStudioRow(this.#hlrGenerateBtn),
         this.#hlrStatusEl,
       ),
       createPanelSection(
         '1:1 MULTI-VIEW DRAWING & DRO PACKAGE',
         this.#hlrSvgEl,
-        createStudioRow( this.#hlrExportDxfBtn, this.#hlrExportSvgBtn),
-        createStudioRow( this.#hlrExportPkgBtn),
+        createStudioRow(this.#hlrExportDxfBtn, this.#hlrExportSvgBtn),
+        createStudioRow(this.#hlrExportPkgBtn),
         this.#hlrExportStatusEl,
       ),
       d02Details,
     );
     this.#hlrPane.hidden = true;
 
-    const body = createEl(
-      'div',
-      { className: 'studio-drawer-body' },
-      this.#errorEl,
-      this.#matesPane,
-      this.#sheetMetalPane,
-      this.#hlrPane,
-    );
+    const body = createDivRow('studio-drawer-body', this.#errorEl, this.#matesPane, this.#sheetMetalPane, this.#hlrPane);
 
     this.element = createEl(
       'section',
@@ -973,40 +736,32 @@ export class MachineryPanel {
     const s = unitSuffix(nextUnit);
     const isMm = nextUnit === 'mm';
     this.#clearanceLabelEl.textContent = `Clearance (${s})`;
-    this.#smThicknessLbl.firstChild!.textContent = `Thick (${s})`;
-    this.#smRadiusLbl.firstChild!.textContent = isMm ? 'Inside R' : `Inside R (${s})`;
-    this.#smFlangeLenLbl.firstChild!.textContent = isMm ? 'Flange L' : `Flange L (${s})`;
-    this.#d02SectionOffsetLbl.firstChild!.textContent = `Offset (${s})`;
-    this.#d02DetailCxLbl.firstChild!.textContent = `Detail X (${s})`;
-    this.#d02DetailCyLbl.firstChild!.textContent = `Detail Y (${s})`;
-    this.#d02DetailRadiusLbl.firstChild!.textContent = `Detail R (${s})`;
+    const lblPairs: readonly (readonly [HTMLLabelElement, string])[] = [
+      [this.#smThicknessLbl, `Thick (${s})`],
+      [this.#smRadiusLbl, isMm ? 'Inside R' : `Inside R (${s})`],
+      [this.#smFlangeLenLbl, isMm ? 'Flange L' : `Flange L (${s})`],
+      [this.#d02SectionOffsetLbl, `Offset (${s})`],
+      [this.#d02DetailCxLbl, `Detail X (${s})`],
+      [this.#d02DetailCyLbl, `Detail Y (${s})`],
+      [this.#d02DetailRadiusLbl, `Detail R (${s})`],
+    ];
+    for (const [lbl, txt] of lblPairs) lbl.firstChild!.textContent = txt;
 
-    this.#clearanceInput.step = isMm ? '0.5' : 'any';
-    this.#smThicknessInput.step = isMm ? '0.5' : 'any';
-    this.#smRadiusInput.step = isMm ? '0.5' : 'any';
-    this.#smFlangeLenInput.step = isMm ? '5' : 'any';
+    const numSpecs: readonly (readonly [HTMLInputElement, string, number])[] = [
+      [this.#clearanceInput, '0.5', this.#clearanceMm],
+      [this.#smThicknessInput, '0.5', this.#smThicknessMm],
+      [this.#smRadiusInput, '0.5', this.#smRadiusMm],
+      [this.#smFlangeLenInput, '5', this.#smFlangeLenMm],
+      [this.#d02SectionOffsetInput, '1', this.#d02SectionOffsetMm],
+      [this.#d02DetailCxInput, '1', this.#d02DetailCxMm],
+      [this.#d02DetailCyInput, '1', this.#d02DetailCyMm],
+      [this.#d02DetailRadiusInput, '1', this.#d02DetailRadiusMm],
+    ];
+    for (const [inp, mmStep, valMm] of numSpecs) {
+      inp.step = isMm ? mmStep : 'any';
+      if (Number.isFinite(valMm)) inp.value = fmtUnitVal(valMm, nextUnit);
+    }
     this.#quickMateValueInput.step = isMm ? '1' : 'any';
-    this.#d02SectionOffsetInput.step = isMm ? '1' : 'any';
-    this.#d02DetailCxInput.step = isMm ? '1' : 'any';
-    this.#d02DetailCyInput.step = isMm ? '1' : 'any';
-    this.#d02DetailRadiusInput.step = isMm ? '1' : 'any';
-
-    if (Number.isFinite(this.#clearanceMm)) this.#clearanceInput.value = fmtUnitVal(this.#clearanceMm, nextUnit);
-    if (Number.isFinite(this.#smThicknessMm)) this.#smThicknessInput.value = fmtUnitVal(this.#smThicknessMm, nextUnit);
-    if (Number.isFinite(this.#smRadiusMm)) this.#smRadiusInput.value = fmtUnitVal(this.#smRadiusMm, nextUnit);
-    if (Number.isFinite(this.#smFlangeLenMm)) this.#smFlangeLenInput.value = fmtUnitVal(this.#smFlangeLenMm, nextUnit);
-    if (Number.isFinite(this.#d02SectionOffsetMm)) {
-      this.#d02SectionOffsetInput.value = fmtUnitVal(this.#d02SectionOffsetMm, nextUnit);
-    }
-    if (Number.isFinite(this.#d02DetailCxMm)) {
-      this.#d02DetailCxInput.value = fmtUnitVal(this.#d02DetailCxMm, nextUnit);
-    }
-    if (Number.isFinite(this.#d02DetailCyMm)) {
-      this.#d02DetailCyInput.value = fmtUnitVal(this.#d02DetailCyMm, nextUnit);
-    }
-    if (Number.isFinite(this.#d02DetailRadiusMm)) {
-      this.#d02DetailRadiusInput.value = fmtUnitVal(this.#d02DetailRadiusMm, nextUnit);
-    }
     const kind = this.#quickMateKindSelect.value as QuickAddMateKind;
     if ((kind === 'distance' || kind === 'limits') && Number.isFinite(this.#quickMateVal)) {
       this.#quickMateValueInput.value = fmtUnitVal(this.#quickMateVal, nextUnit);
@@ -1284,35 +1039,28 @@ export class MachineryPanel {
 
       this.#smBendBodyEl.replaceChildren();
       for (const b of sm.bendTable) {
-        this.#smBendBodyEl.append(
-          createEl(
-            'tr',
-            { testId: `mach-sm-bend-${b.bendId}` },
-            createEl('td', { text: b.bendId }),
-            createEl('td', { text: b.direction.toUpperCase() }),
-            createEl('td', { text: `${b.angleDeg.toFixed(1)}°` }),
-            createEl('td', { text: b.bendAllowanceMm.toFixed(2) }),
-            createEl('td', { text: b.ossbMm.toFixed(2) }),
-            createEl('td', { text: b.bendDeductionMm.toFixed(2) }),
-          ),
+        const tr = createTableRow(
+          [
+            b.bendId,
+            b.direction.toUpperCase(),
+            `${b.angleDeg.toFixed(1)}°`,
+            b.bendAllowanceMm.toFixed(2),
+            b.ossbMm.toFixed(2),
+            b.bendDeductionMm.toFixed(2),
+          ],
+          `mach-sm-bend-${b.bendId}`,
         );
+        this.#smBendBodyEl.append(tr);
       }
 
       this.#smDfmListEl.replaceChildren();
       for (const w of sm.dfmWarnings) {
-        this.#smDfmListEl.append(
-          createEl('div', {
-            className: 'mach-dfm-item',
-            text: `[${w.code}] ${w.message}`,
-          }),
-        );
+        this.#smDfmListEl.append(createHintText(`[${w.code}] ${w.message}`, 'mach-dfm-item'));
       }
     } else {
-      delete this.#smStatusEl.dataset['state'];
-      delete this.#smStatusEl.dataset['bendCount'];
-      delete this.#smStatusEl.dataset['areaMm2'];
-      delete this.#smStatusEl.dataset['materialSource'];
-      delete this.#smStatusEl.dataset['kFactor'];
+      for (const k of ['state', 'bendCount', 'areaMm2', 'materialSource', 'kFactor']) {
+        delete this.#smStatusEl.dataset[k];
+      }
       this.#smStatusEl.textContent = 'Configure sheet parameters and build 3D solid + 1:1 flat pattern.';
       if (this.#lastSmSvgSig !== '') {
         this.#lastSmSvgSig = '';
@@ -1331,14 +1079,18 @@ export class MachineryPanel {
     }
 
     // Tab 3: HLR 2D Drawing
-    this.#hlrGenerateBtn.disabled = st.busy;
-    this.#hlrExportDxfBtn.disabled = st.busy;
-    this.#hlrExportSvgBtn.disabled = st.busy;
-    this.#hlrExportPkgBtn.disabled = st.busy;
-    this.#d02GenerateBtn.disabled = st.busy;
-    this.#d02ExportPdfBtn.disabled = st.busy;
-    this.#d02ExportSvgBtn.disabled = st.busy;
-    this.#d02ExportDxfBtn.disabled = st.busy;
+    for (const btn of [
+      this.#hlrGenerateBtn,
+      this.#hlrExportDxfBtn,
+      this.#hlrExportSvgBtn,
+      this.#hlrExportPkgBtn,
+      this.#d02GenerateBtn,
+      this.#d02ExportPdfBtn,
+      this.#d02ExportSvgBtn,
+      this.#d02ExportDxfBtn,
+    ]) {
+      btn.disabled = st.busy;
+    }
 
     const hlr = st.hlrPreview;
     if (hlr !== null) {
@@ -1352,12 +1104,10 @@ export class MachineryPanel {
         mountInlineSvg(this.#hlrSvgEl, hlr.svgPreview);
       }
     } else {
-      delete this.#hlrStatusEl.dataset['state'];
-      delete this.#hlrStatusEl.dataset['viewCount'];
-      delete this.#hlrStatusEl.dataset['visibleEdges'];
-      delete this.#hlrStatusEl.dataset['hiddenEdges'];
-      this.#hlrStatusEl.textContent =
-        'Select source and views to generate analytic 1:1 orthographic HLR.';
+      for (const k of ['state', 'viewCount', 'visibleEdges', 'hiddenEdges']) {
+        delete this.#hlrStatusEl.dataset[k];
+      }
+      this.#hlrStatusEl.textContent = 'Select source and views to generate analytic 1:1 orthographic HLR.';
       if (this.#lastHlrSvgSig !== '') {
         this.#lastHlrSvgSig = '';
         this.#hlrSvgEl.replaceChildren();

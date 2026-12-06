@@ -17,16 +17,21 @@ import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createBadge,
+  createCatalogSelectField,
+  createDivRow,
   createDrawerHeader,
+  createFieldGroup,
+  createHintText,
+  createMachCheckLabel,
+  createMachFieldLabel,
   createNumberField,
   createPanelSection,
   createStatusBanner,
+  createStatusLine,
+  createStudioRow,
   createTabStrip,
   formatByteCount,
-  createCatalogSelectField,
-  createStudioRow,
-  createMachFieldLabel,
-  createMachCheckLabel,
 } from './panel-helpers.js';
 import type {
   Hg2HandoffExportPayload,
@@ -309,55 +314,22 @@ export class HorologyPanel {
       catalogKey: 'horo-tooth-mode',
       defaultValue: 'epicycloid',
     });
-    this.#moduleInput = createNumberField({
-      testId: 'horo-module',
-      ariaLabel: 'Module',
-      value: 0.05,
-      step: '0.01',
-      className: 'studio-input mach-num-sm',
-    });
-    this.#teethInput = createNumberField({
-      testId: 'horo-teeth',
-      ariaLabel: 'Teeth Count',
-      value: 60,
-      step: '1',
-      className: 'studio-input mach-num-sm',
-    });
-    this.#matingTeethInput = createNumberField({
-      testId: 'horo-mating-teeth',
-      ariaLabel: 'Mating Teeth',
-      value: 10,
-      step: '1',
-      className: 'studio-input mach-num-sm',
-    });
-    this.#thicknessInput = createNumberField({
-      testId: 'horo-thickness',
-      ariaLabel: 'Thickness',
-      value: 0.22,
-      step: '0.05',
-      className: 'studio-input mach-num-sm',
-    });
-    bindLen(this.#moduleInput, (mm) => {
-      this.#moduleMm = mm;
-    });
-    bindLen(this.#thicknessInput, (mm) => {
-      this.#thicknessMm = mm;
-    });
+    const makeNumInput = (testId: string, ariaLabel: string, value: number, step: string) =>
+      createNumberField({ testId, ariaLabel, value, step, className: 'studio-input mach-num-sm' });
+    this.#moduleInput = makeNumInput('horo-module', 'Module', 0.05, '0.01');
+    this.#teethInput = makeNumInput('horo-teeth', 'Teeth Count', 60, '1');
+    this.#matingTeethInput = makeNumInput('horo-mating-teeth', 'Mating Teeth', 10, '1');
+    this.#thicknessInput = makeNumInput('horo-thickness', 'Thickness', 0.22, '0.05');
+    bindLen(this.#moduleInput, (mm) => { this.#moduleMm = mm; });
+    bindLen(this.#thicknessInput, (mm) => { this.#thicknessMm = mm; });
 
     this.#moduleLbl = createMachFieldLabel('Mod (mm)', this.#moduleInput);
     this.#thicknessLbl = createMachFieldLabel('Thick (mm)', this.#thicknessInput);
 
-    this.#spokesCheckbox = createEl('input', {
-      testId: 'horo-spokes-checkbox',
-      attrs: { type: 'checkbox' },
-    });
+    this.#spokesCheckbox = createEl('input', { testId: 'horo-spokes-checkbox', attrs: { type: 'checkbox' } });
     this.#spokesCheckbox.checked = true;
 
-    this.#classicalBadgeEl = createEl('div', {
-      className: 'studio-badge-warn',
-      text: CLASSICAL_REFERENCE_BADGE_TEXT,
-      testId: 'horo-classical-badge',
-    });
+    this.#classicalBadgeEl = createHintText(CLASSICAL_REFERENCE_BADGE_TEXT, 'studio-badge-warn', 'horo-classical-badge');
 
     this.#buildPartBtn = createActionButton(
       'Build Part',
@@ -375,148 +347,65 @@ export class HorologyPanel {
       'studio-btn studio-btn-accent studio-input-grow',
     );
     this.#clearPreviewBtn = createActionButton('Clear 3D', 'horo-clear-btn', () => callbacks.onClearPreview());
-    this.#exportStepBtn = createActionButton(
-      'Export AP242 STEP',
-      'horo-export-step-btn',
-      () => callbacks.onExportStep(),
-      'studio-btn studio-input-grow',
-    );
+    this.#exportStepBtn = createActionButton('Export AP242 STEP', 'horo-export-step-btn', () => callbacks.onExportStep(), 'studio-btn studio-input-grow');
 
-    this.#partStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Select a generator and click Build Part (horology profile 5e-4 mm).',
-      testId: 'horo-part-status',
-    });
-    this.#vdaReadoutEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'H-06 VDA 4955 (<0.020 mm): waiting for B-Rep build.',
-      testId: 'horo-vda-readout',
-    });
-    this.#stepExportStatusEl = createEl('div', { className: 'studio-hint-text', text: '', testId: 'horo-step-export-status' });
+    this.#partStatusEl = createStatusLine('horo-part-status', 'Select a generator and click Build Part (horology profile 5e-4 mm).');
+    this.#vdaReadoutEl = createStatusLine('horo-vda-readout', 'H-06 VDA 4955 (<0.020 mm): waiting for B-Rep build.');
+    this.#stepExportStatusEl = createHintText('', 'studio-hint-text', 'horo-step-export-status');
 
-    this.#gearsPane = createEl(
-      'div',
-      { className: 'mach-pane', testId: 'horo-gears-pane' },
+    this.#gearsPane = createFieldGroup(
+      'mach-pane',
+      'horo-gears-pane',
       createPanelSection(
         'HOROLOGY GEAR & BLANK GENERATOR',
-        createStudioRow( this.#partKindSelect, this.#toothModeSelect),
+        createStudioRow(this.#partKindSelect, this.#toothModeSelect),
         this.#classicalBadgeEl,
-        createEl(
-          'div',
-          { className: 'mach-param-grid' },
+        createDivRow(
+          'mach-param-grid',
           this.#moduleLbl,
           createMachFieldLabel('Teeth Z', this.#teethInput),
           createMachFieldLabel('Mate Z', this.#matingTeethInput),
           this.#thicknessLbl,
         ),
-        createEl(
-          'div',
-          { className: 'studio-row' },
-          createMachCheckLabel( this.#spokesCheckbox, '5 Crossing Spokes'),
-          this.#buildPartBtn,
-          this.#clearPreviewBtn,
-        ),
+        createStudioRow(createMachCheckLabel(this.#spokesCheckbox, '5 Crossing Spokes'), this.#buildPartBtn, this.#clearPreviewBtn),
         this.#partStatusEl,
       ),
       createPanelSection(
         'H-06 VDA 4955 & AP242 STEP EXPORT',
         this.#vdaReadoutEl,
-        createStudioRow( this.#exportStepBtn),
+        createStudioRow(this.#exportStepBtn),
         this.#stepExportStatusEl,
       ),
     );
 
     // ===== TAB 2: JEWELS & FITS =====
-    this.#jewelOdInput = createNumberField({
-      testId: 'horo-jewel-od',
-      ariaLabel: 'Jewel OD',
-      value: 1.2,
-      step: '0.05',
-      className: 'studio-input mach-num-sm',
-    });
-    this.#jewelBoreInput = createNumberField({
-      testId: 'horo-jewel-bore',
-      ariaLabel: 'Jewel Bore',
-      value: 0.16,
-      step: '0.01',
-      className: 'studio-input mach-num-sm',
-    });
-    this.#jewelPivotInput = createNumberField({
-      testId: 'horo-jewel-pivot',
-      ariaLabel: 'Pivot Diameter',
-      value: 0.15,
-      step: '0.01',
-      className: 'studio-input mach-num-sm',
-    });
-    this.#jewelInterfInput = createNumberField({
-      testId: 'horo-jewel-interference',
-      ariaLabel: 'Press-Fit Interference',
-      value: 0.01,
-      step: '0.002',
-      className: 'studio-input mach-num-sm',
-    });
-    this.#isoNominalInput = createNumberField({
-      testId: 'horo-iso-nominal',
-      ariaLabel: 'ISO 286 Nominal Diameter',
-      value: 8,
-      step: '1',
-      className: 'studio-input mach-num-sm',
-    });
-    bindLen(this.#jewelOdInput, (mm) => {
-      this.#jewelOdMm = mm;
-    });
-    bindLen(this.#jewelBoreInput, (mm) => {
-      this.#jewelBoreMm = mm;
-    });
-    bindLen(this.#jewelPivotInput, (mm) => {
-      this.#jewelPivotMm = mm;
-    });
-    bindLen(this.#jewelInterfInput, (mm) => {
-      this.#jewelInterfMm = mm;
-    });
-    bindLen(this.#isoNominalInput, (mm) => {
-      this.#isoNominalMm = mm;
-    });
+    this.#jewelOdInput = makeNumInput('horo-jewel-od', 'Jewel OD', 1.2, '0.05');
+    this.#jewelBoreInput = makeNumInput('horo-jewel-bore', 'Jewel Bore', 0.16, '0.01');
+    this.#jewelPivotInput = makeNumInput('horo-jewel-pivot', 'Pivot Diameter', 0.15, '0.01');
+    this.#jewelInterfInput = makeNumInput('horo-jewel-interference', 'Press-Fit Interference', 0.01, '0.002');
+    this.#isoNominalInput = makeNumInput('horo-iso-nominal', 'ISO 286 Nominal Diameter', 8, '1');
+    bindLen(this.#jewelOdInput, (mm) => { this.#jewelOdMm = mm; });
+    bindLen(this.#jewelBoreInput, (mm) => { this.#jewelBoreMm = mm; });
+    bindLen(this.#jewelPivotInput, (mm) => { this.#jewelPivotMm = mm; });
+    bindLen(this.#jewelInterfInput, (mm) => { this.#jewelInterfMm = mm; });
+    bindLen(this.#isoNominalInput, (mm) => { this.#isoNominalMm = mm; });
 
     this.#jewelOdLbl = createMachFieldLabel('Jewel OD', this.#jewelOdInput);
     this.#jewelBoreLbl = createMachFieldLabel('Bore (mm)', this.#jewelBoreInput);
     this.#jewelPivotLbl = createMachFieldLabel('Pivot (mm)', this.#jewelPivotInput);
     this.#jewelInterfLbl = createMachFieldLabel('Interf.', this.#jewelInterfInput);
-    this.#isoNominalLbl = createEl('span', { className: 'studio-hint-text', text: 'ISO Ø' });
+    this.#isoNominalLbl = createBadge('ISO Ø', 'studio-hint-text');
 
-    this.#isoFitSelect = createCatalogSelectField<string>({
-      testId: 'horo-iso-fit',
-      ariaLabel: 'ISO 286 Hole/Shaft Fit',
-      catalogKey: 'horo-iso-fit',
-      defaultValue: 'H7/g6',
-    });
+    this.#isoFitSelect = createCatalogSelectField<string>({ testId: 'horo-iso-fit', ariaLabel: 'ISO 286 Hole/Shaft Fit', catalogKey: 'horo-iso-fit', defaultValue: 'H7/g6' });
     // Catalog-backed options preserve ISO housing zones ('JS7'/'K7'/'M7') and micro-screw designations ('S0.8'/'M0.6')
-    this.#housingZoneSelect = createCatalogSelectField<BearingHousingHoleZone>({
-      testId: 'horo-bearing-zone',
-      ariaLabel: 'Bearing Housing Zone',
-      catalogKey: 'horo-bearing-zone',
-      defaultValue: 'JS7',
-    });
-    this.#screwSelect = createCatalogSelectField<MicroScrewDesignation>({
-      testId: 'horo-screw-designation',
-      ariaLabel: 'Micro-Screw Designation',
-      catalogKey: 'horo-screw-designation',
-      defaultValue: 'S0.8',
-    });
+    this.#housingZoneSelect = createCatalogSelectField<BearingHousingHoleZone>({ testId: 'horo-bearing-zone', ariaLabel: 'Bearing Housing Zone', catalogKey: 'horo-bearing-zone', defaultValue: 'JS7' });
+    this.#screwSelect = createCatalogSelectField<MicroScrewDesignation>({ testId: 'horo-screw-designation', ariaLabel: 'Micro-Screw Designation', catalogKey: 'horo-screw-designation', defaultValue: 'S0.8' });
     this.#screwSelect.value = 'S0.8';
 
-    this.#pinFaultCheckbox = createEl('input', {
-      testId: 'horo-pin-fault-checkbox',
-      attrs: { type: 'checkbox' },
-    });
+    this.#pinFaultCheckbox = createEl('input', { testId: 'horo-pin-fault-checkbox', attrs: { type: 'checkbox' } });
 
-    this.#evalFitsBtn = createActionButton(
-      'Evaluate Fits & Stack-Up',
-      'horo-eval-fits-btn',
-      () => callbacks.onEvaluateFits(this.#collectFitsParams()),
-      'studio-btn studio-btn-accent studio-input-grow',
-    );
-    this.#previewJewelBtn = createActionButton('3D Jewel', 'horo-preview-jewel-btn', () => {
+    this.#evalFitsBtn = createActionButton('Evaluate Fits & Stack-Up', 'horo-eval-fits-btn', () => callbacks.onEvaluateFits(this.#collectFitsParams()), 'studio-btn studio-btn-accent studio-input-grow');
+    this.#previewJewelBtn = createActionButton('3D Jewel', 'horo-preview-jewel-btn', () =>
       callbacks.onBuildPart({
         kind: 'friction-jewel',
         moduleMm: 0.05,
@@ -527,9 +416,9 @@ export class HorologyPanel {
         jewelHoleMm: this.#jewelBoreMm,
         jewelPivotMm: this.#jewelPivotMm,
         jewelThicknessMm: 0.3,
-      });
-    });
-    this.#previewScrewBtn = createActionButton('3D Screw', 'horo-preview-screw-btn', () => {
+      }),
+    );
+    this.#previewScrewBtn = createActionButton('3D Screw', 'horo-preview-screw-btn', () =>
       callbacks.onBuildPart({
         kind: 'micro-screw',
         moduleMm: 0.05,
@@ -538,47 +427,24 @@ export class HorologyPanel {
         thicknessMm: 1.8,
         screwDesignation: this.#screwSelect.value as MicroScrewDesignation,
         screwLengthMm: 1.8,
-      });
-    });
+      }),
+    );
 
-    this.#jewelFitStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Click Evaluate Fits & Stack-Up for press-fit, sideshake & endshake H-04.',
-      testId: 'horo-jewel-fit-status',
-    });
-    this.#isoStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'ISO 286 hole/shaft & bearing housing limits pending evaluation.',
-      testId: 'horo-iso-status',
-    });
-    this.#screwStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'S0.3–S2.0 / M0.6–M2.0 nominal envelope pending evaluation.',
-      testId: 'horo-screw-status',
-    });
-    this.#pinStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: '180° asymmetric bridge steady-pin validator pending evaluation.',
-      testId: 'horo-pin-status',
-    });
+    this.#jewelFitStatusEl = createStatusLine('horo-jewel-fit-status', 'Click Evaluate Fits & Stack-Up for press-fit, sideshake & endshake H-04.');
+    this.#isoStatusEl = createStatusLine('horo-iso-status', 'ISO 286 hole/shaft & bearing housing limits pending evaluation.');
+    this.#screwStatusEl = createStatusLine('horo-screw-status', 'S0.3–S2.0 / M0.6–M2.0 nominal envelope pending evaluation.');
+    this.#pinStatusEl = createStatusLine('horo-pin-status', '180° asymmetric bridge steady-pin validator pending evaluation.');
 
-    this.#jewelsPane = createEl(
-      'div',
-      { className: 'mach-pane', testId: 'horo-jewels-pane' },
+    this.#jewelsPane = createFieldGroup(
+      'mach-pane',
+      'horo-jewels-pane',
       createPanelSection(
         'FRICTION JEWELS, ISO 286 & MICRO-FASTENERS',
-        createEl('div', { className: 'studio-badge-warn', text: HOROLOGY_REFERENCE_DEFAULT_BADGE_TEXT, testId: 'horo-ref-default-badge' }),
-        createEl(
-          'div',
-          { className: 'mach-param-grid' },
-          this.#jewelOdLbl,
-          this.#jewelBoreLbl,
-          this.#jewelPivotLbl,
-          this.#jewelInterfLbl,
-        ),
-        createStudioRow( this.#isoNominalLbl, this.#isoNominalInput, this.#isoFitSelect, this.#housingZoneSelect),
-        createStudioRow( this.#screwSelect, createMachCheckLabel( this.#pinFaultCheckbox, 'Symmetric Pin Fault')),
-        createStudioRow( this.#evalFitsBtn, this.#previewJewelBtn, this.#previewScrewBtn),
+        createHintText(HOROLOGY_REFERENCE_DEFAULT_BADGE_TEXT, 'studio-badge-warn', 'horo-ref-default-badge'),
+        createDivRow('mach-param-grid', this.#jewelOdLbl, this.#jewelBoreLbl, this.#jewelPivotLbl, this.#jewelInterfLbl),
+        createStudioRow(this.#isoNominalLbl, this.#isoNominalInput, this.#isoFitSelect, this.#housingZoneSelect),
+        createStudioRow(this.#screwSelect, createMachCheckLabel(this.#pinFaultCheckbox, 'Symmetric Pin Fault')),
+        createStudioRow(this.#evalFitsBtn, this.#previewJewelBtn, this.#previewScrewBtn),
       ),
       createPanelSection(
         'H-04 / H-05 FIT & STEADY-PIN DIAGNOSTICS',
@@ -591,69 +457,34 @@ export class HorologyPanel {
     this.#jewelsPane.hidden = true;
 
     // ===== TAB 3: HG-2 PAIR & H-07 HANDOFF =====
-    this.#hg2BuildBtn = createActionButton(
-      'Build HG-2 Pair (60T × 10T, m = 0.05 mm)',
-      'horo-hg2-build-btn',
-      () => callbacks.onBuildHg2Pair(),
-      'studio-btn studio-btn-accent studio-input-grow',
-    );
+    this.#hg2BuildBtn = createActionButton('Build HG-2 Pair (60T × 10T, m = 0.05 mm)', 'horo-hg2-build-btn', () => callbacks.onBuildHg2Pair(), 'studio-btn studio-btn-accent studio-input-grow');
     this.#hg2ClearBtn = createActionButton('Clear', 'horo-hg2-clear-btn', () => callbacks.onClearPreview());
-    this.#hg2MeshBtn = createActionButton(
-      'Run 12-Step Mesh Check',
-      'horo-hg2-mesh-btn',
-      () => callbacks.onRunHg2MeshCycle(),
-      'studio-btn studio-input-grow',
-    );
-    this.#hg2ExportBtn = createActionButton(
-      'Export HG-2 AP242 + H-07 Handoff',
-      'horo-hg2-export-btn',
-      () => callbacks.onExportHg2Handoff(),
-      'studio-btn studio-btn-accent studio-input-grow',
-    );
+    this.#hg2MeshBtn = createActionButton('Run 12-Step Mesh Check', 'horo-hg2-mesh-btn', () => callbacks.onRunHg2MeshCycle(), 'studio-btn studio-input-grow');
+    this.#hg2ExportBtn = createActionButton('Export HG-2 AP242 + H-07 Handoff', 'horo-hg2-export-btn', () => callbacks.onExportHg2Handoff(), 'studio-btn studio-btn-accent studio-input-grow');
 
-    this.#hg2StatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'One-click m=0.05 mm spoked 60T wheel + 10T pinion + arbors + ruby jewels + plates.',
-      testId: 'horo-hg2-status',
-    });
-    this.#hg2VdaStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'H-06 VDA 4955 (<0.020 mm): build HG-2 pair to inspect.',
-      testId: 'horo-hg2-vda-status',
-    });
-    this.#hg2MeshStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: '12-step direct Common(fuzzy=0) mesh verification pending.',
-      testId: 'horo-hg2-mesh-status',
-    });
-    this.#hg2H07BadgeEl = createEl('div', {
-      className: 'horo-ok-badge',
-      text: 'H-07 DECLARED-GAP Turning Handoff · Ready',
-      testId: 'horo-hg2-h07-badge',
-    });
-    this.#hg2HandoffStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Exports AP242 XCAF STEP + H-07 turning setup sheet (0 G-code tokens).',
-      testId: 'horo-hg2-handoff-status',
-    });
+    this.#hg2StatusEl = createStatusLine('horo-hg2-status', 'One-click m=0.05 mm spoked 60T wheel + 10T pinion + arbors + ruby jewels + plates.');
+    this.#hg2VdaStatusEl = createStatusLine('horo-hg2-vda-status', 'H-06 VDA 4955 (<0.020 mm): build HG-2 pair to inspect.');
+    this.#hg2MeshStatusEl = createStatusLine('horo-hg2-mesh-status', '12-step direct Common(fuzzy=0) mesh verification pending.');
+    this.#hg2H07BadgeEl = createHintText('H-07 DECLARED-GAP Turning Handoff · Ready', 'horo-ok-badge', 'horo-hg2-h07-badge');
+    this.#hg2HandoffStatusEl = createStatusLine('horo-hg2-handoff-status', 'Exports AP242 XCAF STEP + H-07 turning setup sheet (0 G-code tokens).');
     this.#hg2SheetPreviewEl = createEl('pre', { className: 'horo-sheet-pre', text: '', testId: 'horo-hg2-sheet-preview' });
     this.#hg2SheetPreviewEl.hidden = true;
 
-    this.#hg2Pane = createEl(
-      'div',
-      { className: 'mach-pane', testId: 'horo-hg2-pane' },
+    this.#hg2Pane = createFieldGroup(
+      'mach-pane',
+      'horo-hg2-pane',
       createPanelSection(
         'HG-2 WATCH GEAR PAIR MICRO-ASSEMBLY',
-        createEl('div', { className: 'studio-badge-warn', text: CLASSICAL_REFERENCE_BADGE_TEXT, testId: 'horo-hg2-ref-badge' }),
-        createStudioRow( this.#hg2BuildBtn, this.#hg2ClearBtn),
+        createHintText(CLASSICAL_REFERENCE_BADGE_TEXT, 'studio-badge-warn', 'horo-hg2-ref-badge'),
+        createStudioRow(this.#hg2BuildBtn, this.#hg2ClearBtn),
         this.#hg2StatusEl,
         this.#hg2VdaStatusEl,
-        createStudioRow( this.#hg2MeshBtn),
+        createStudioRow(this.#hg2MeshBtn),
         this.#hg2MeshStatusEl,
       ),
       createPanelSection(
         'AP242 XCAF STEP & H-07 TURNING HANDOFF',
-        createStudioRow( this.#hg2ExportBtn),
+        createStudioRow(this.#hg2ExportBtn),
         this.#hg2H07BadgeEl,
         this.#hg2HandoffStatusEl,
         this.#hg2SheetPreviewEl,
@@ -661,14 +492,7 @@ export class HorologyPanel {
     );
     this.#hg2Pane.hidden = true;
 
-    const body = createEl(
-      'div',
-      { className: 'studio-drawer-body' },
-      this.#errorEl,
-      this.#gearsPane,
-      this.#jewelsPane,
-      this.#hg2Pane,
-    );
+    const body = createDivRow('studio-drawer-body', this.#errorEl, this.#gearsPane, this.#jewelsPane, this.#hg2Pane);
 
     this.element = createEl(
       'section',
@@ -689,30 +513,30 @@ export class HorologyPanel {
     this.#displayUnit = nextUnit;
     const s = unitSuffix(nextUnit);
     const isMm = nextUnit === 'mm';
-    this.#moduleLbl.firstChild!.textContent = `Mod (${s})`;
-    this.#thicknessLbl.firstChild!.textContent = `Thick (${s})`;
-    this.#jewelOdLbl.firstChild!.textContent = isMm ? 'Jewel OD' : `Jewel OD (${s})`;
-    this.#jewelBoreLbl.firstChild!.textContent = `Bore (${s})`;
-    this.#jewelPivotLbl.firstChild!.textContent = `Pivot (${s})`;
-    this.#jewelInterfLbl.firstChild!.textContent = isMm ? 'Interf.' : `Interf. (${s})`;
+    const lbls: readonly [HTMLLabelElement, string][] = [
+      [this.#moduleLbl, `Mod (${s})`],
+      [this.#thicknessLbl, `Thick (${s})`],
+      [this.#jewelOdLbl, isMm ? 'Jewel OD' : `Jewel OD (${s})`],
+      [this.#jewelBoreLbl, `Bore (${s})`],
+      [this.#jewelPivotLbl, `Pivot (${s})`],
+      [this.#jewelInterfLbl, isMm ? 'Interf.' : `Interf. (${s})`],
+    ];
+    for (const [el, txt] of lbls) el.firstChild!.textContent = txt;
     this.#isoNominalLbl.textContent = isMm ? 'ISO Ø' : `ISO Ø (${s})`;
 
-    const stepOrAny = (mmStep: string): string => (isMm ? mmStep : 'any');
-    this.#moduleInput.step = stepOrAny('0.01');
-    this.#thicknessInput.step = stepOrAny('0.05');
-    this.#jewelOdInput.step = stepOrAny('0.05');
-    this.#jewelBoreInput.step = stepOrAny('0.01');
-    this.#jewelPivotInput.step = stepOrAny('0.01');
-    this.#jewelInterfInput.step = stepOrAny('0.002');
-    this.#isoNominalInput.step = stepOrAny('1');
-
-    if (Number.isFinite(this.#moduleMm)) this.#moduleInput.value = fmtUnitVal(this.#moduleMm, nextUnit);
-    if (Number.isFinite(this.#thicknessMm)) this.#thicknessInput.value = fmtUnitVal(this.#thicknessMm, nextUnit);
-    if (Number.isFinite(this.#jewelOdMm)) this.#jewelOdInput.value = fmtUnitVal(this.#jewelOdMm, nextUnit);
-    if (Number.isFinite(this.#jewelBoreMm)) this.#jewelBoreInput.value = fmtUnitVal(this.#jewelBoreMm, nextUnit);
-    if (Number.isFinite(this.#jewelPivotMm)) this.#jewelPivotInput.value = fmtUnitVal(this.#jewelPivotMm, nextUnit);
-    if (Number.isFinite(this.#jewelInterfMm)) this.#jewelInterfInput.value = fmtUnitVal(this.#jewelInterfMm, nextUnit);
-    if (Number.isFinite(this.#isoNominalMm)) this.#isoNominalInput.value = fmtUnitVal(this.#isoNominalMm, nextUnit);
+    const flds: readonly [HTMLInputElement, string, number][] = [
+      [this.#moduleInput, '0.01', this.#moduleMm],
+      [this.#thicknessInput, '0.05', this.#thicknessMm],
+      [this.#jewelOdInput, '0.05', this.#jewelOdMm],
+      [this.#jewelBoreInput, '0.01', this.#jewelBoreMm],
+      [this.#jewelPivotInput, '0.01', this.#jewelPivotMm],
+      [this.#jewelInterfInput, '0.002', this.#jewelInterfMm],
+      [this.#isoNominalInput, '1', this.#isoNominalMm],
+    ];
+    for (const [inp, step, mm] of flds) {
+      inp.step = isMm ? step : 'any';
+      if (Number.isFinite(mm)) inp.value = fmtUnitVal(mm, nextUnit);
+    }
   }
 
   #collectFitsParams(): HorologyFitsRequestParams {

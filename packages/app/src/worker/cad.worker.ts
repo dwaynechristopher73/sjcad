@@ -517,6 +517,21 @@ export function withTempShapes<T>(
   }
 }
 
+/**
+ * Allocate a single temporary OCCT shape with guaranteed `releaseShape` cleanup in `finally` (`P-13 = 0`).
+ */
+export function withTempShape<T>(
+  k: BRepKernel,
+  shapeId: ShapeId,
+  fn: (id: ShapeId) => T,
+): T {
+  try {
+    return fn(shapeId);
+  } finally {
+    k.releaseShape(shapeId);
+  }
+}
+
 export interface ActiveSolidTarget {
   readonly kernel: BRepKernel;
   readonly shapeId: ShapeId;
@@ -553,19 +568,40 @@ export function withActiveDocumentSolidShape<T>(
   if (chosen === undefined) return null;
 
   const stepText = activeSession.exportStep({ featureId: chosen.id, schema: 'AP214' });
-  const tempShapeId = activeKernel.importStep(stepText);
-  try {
-    return fn({
+  return withTempShape(activeKernel, activeKernel.importStep(stepText), (tempShapeId) =>
+    fn({
       kernel: activeKernel,
       shapeId: tempShapeId,
       featureId: chosen.id,
       title: chosen.name,
       bbox: activeKernel.getBoundingBox(tempShapeId),
       evaluation,
-    });
-  } finally {
-    activeKernel.releaseShape(tempShapeId);
-  }
+    }),
+  );
+}
+
+function packMeshBuffers(mesh: TessellatedMesh): {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+  readonly vertexCount: number;
+  readonly triangleCount: number;
+} {
+  return {
+    positions: new Float32Array(mesh.positions),
+    normals: new Float32Array(mesh.normals),
+    indices: new Uint32Array(mesh.indices),
+    vertexCount: mesh.vertexCount,
+    triangleCount: mesh.triangleCount,
+  };
+}
+
+function extractTessellationTransferables(packed: {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+}): Transferable[] {
+  return [packed.positions.buffer, packed.normals.buffer, packed.indices.buffer];
 }
 
 function packTessellatedMeshPayload(mesh: TessellatedMesh): {
@@ -576,17 +612,17 @@ function packTessellatedMeshPayload(mesh: TessellatedMesh): {
   readonly triangleCount: number;
   readonly transferables: Transferable[];
 } {
-  const positions = new Float32Array(mesh.positions);
-  const normals = new Float32Array(mesh.normals);
-  const indices = new Uint32Array(mesh.indices);
-  return {
-    positions,
-    normals,
-    indices,
-    vertexCount: mesh.vertexCount,
-    triangleCount: mesh.triangleCount,
-    transferables: [positions.buffer, normals.buffer, indices.buffer],
-  };
+  const packed = packMeshBuffers(mesh);
+  return { ...packed, transferables: extractTessellationTransferables(packed) };
+}
+
+function mergeActiveMoldComp(
+  comp: MaterialCompensationConfig,
+  activeMoldComp: ActiveMoldCompensationMeta | undefined,
+): MaterialCompensationConfig {
+  return activeMoldComp !== undefined && comp.alreadyCompensatedInTree === undefined
+    ? { ...comp, alreadyCompensatedInTree: activeMoldComp }
+    : comp;
 }
 
 function validateFiniteSpec(
@@ -1739,14 +1775,7 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
     session !== null ? getActiveMoldCompForExport(session.evaluate()) : undefined;
   const compOpt =
     params.compensation !== undefined
-      ? {
-          compensation: {
-            ...params.compensation,
-            ...(activeMoldComp !== undefined && params.compensation.alreadyCompensatedInTree === undefined
-              ? { alreadyCompensatedInTree: activeMoldComp }
-              : {}),
-          },
-        }
+      ? { compensation: mergeActiveMoldComp(params.compensation, activeMoldComp) }
       : {};
 
   switch (params.format) {
@@ -3546,6 +3575,15 @@ function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPa
   });
 }
 
+function makeHlrTextArtifact(
+  filename: string,
+  mimeType: string,
+  payloadText: string,
+  summary: string,
+): HlrPackageExportPayload {
+  return { filename, mimeType, payloadText, bytes: payloadText.length, summary };
+}
+
 function handleExportHlrOrSetupPackage(
   format: HlrPackageExportFormat,
   params: HlrPreviewRequestParams,
@@ -3558,6 +3596,7 @@ function handleExportHlrOrSetupPackage(
     if (format === 'drawing-pdf' || format === 'drawing-svg' || format === 'drawing-dxf') {
       const art = buildTechnicalDrawingForTarget(k, shapeId, title, bbox, params, bomRows, materialName);
       const fmtSlug = art.sheet.format.toLowerCase();
+      const metaSummary = `${art.sheet.format}, ${art.scaleLabel}, ${String(art.viewCount)} views, ${String(art.dimensionCount)} dims`;
       if (format === 'drawing-pdf') {
         const bytes =
           art.pdfBytes.byteOffset === 0 && art.pdfBytes.byteLength === art.pdfBytes.buffer.byteLength
@@ -3569,25 +3608,12 @@ function handleExportHlrOrSetupPackage(
           payloadText: '',
           payloadBytes: bytes,
           bytes: bytes.byteLength,
-          summary: `1:1 PDF 1.4 (${art.sheet.format}, ${art.scaleLabel}, ${String(art.viewCount)} views, ${String(art.dimensionCount)} dims, ${String(art.bomRowCount)} BOM)`,
+          summary: `1:1 PDF 1.4 (${metaSummary}, ${String(art.bomRowCount)} BOM)`,
         };
       }
-      if (format === 'drawing-svg') {
-        return {
-          filename: `${slug}-drawing-${fmtSlug}.svg`,
-          mimeType: 'image/svg+xml;charset=utf-8',
-          payloadText: art.svg,
-          bytes: art.svg.length,
-          summary: `Drawing SVG (${art.sheet.format}, ${art.scaleLabel}, ${String(art.viewCount)} views, ${String(art.dimensionCount)} dims)`,
-        };
-      }
-      return {
-        filename: `${slug}-drawing-${fmtSlug}.dxf`,
-        mimeType: 'application/dxf;charset=utf-8',
-        payloadText: art.dxf,
-        bytes: art.dxf.length,
-        summary: `Drawing DXF AC1015 (${art.sheet.format}, ${art.scaleLabel}, ${String(art.viewCount)} views, ${String(art.dimensionCount)} dims)`,
-      };
+      return format === 'drawing-svg'
+        ? makeHlrTextArtifact(`${slug}-drawing-${fmtSlug}.svg`, 'image/svg+xml;charset=utf-8', art.svg, `Drawing SVG (${metaSummary})`)
+        : makeHlrTextArtifact(`${slug}-drawing-${fmtSlug}.dxf`, 'application/dxf;charset=utf-8', art.dxf, `Drawing DXF AC1015 (${metaSummary})`);
     }
     const hlr = generateMultiViewHlrDrawing(k, shapeId, {
       title,
@@ -3601,24 +3627,22 @@ function handleExportHlrOrSetupPackage(
 
     if (format === 'hlr-svg') {
       const svg = exportLightburnSvg(hlr.document, 8, 0.35);
-      return {
-        filename: `${slug}-hlr-${params.convention}.svg`,
-        mimeType: 'image/svg+xml;charset=utf-8',
-        payloadText: svg.content,
-        bytes: svg.content.length,
-        summary: `HLR SVG (${params.convention}, ${String(hlr.views.length)} views, ${String(svg.content.length)} B)`,
-      };
+      return makeHlrTextArtifact(
+        `${slug}-hlr-${params.convention}.svg`,
+        'image/svg+xml;charset=utf-8',
+        svg.content,
+        `HLR SVG (${params.convention}, ${String(hlr.views.length)} views, ${String(svg.content.length)} B)`,
+      );
     }
 
     if (format === 'hlr-dxf') {
       const dxf = exportAc1015Dxf(hlr.document);
-      return {
-        filename: `${slug}-hlr-${params.convention}.dxf`,
-        mimeType: 'application/dxf;charset=utf-8',
-        payloadText: dxf.content,
-        bytes: dxf.content.length,
-        summary: `HLR DXF AC1015 (${params.convention}, ${String(hlr.views.length)} views, ${String(dxf.content.length)} B)`,
-      };
+      return makeHlrTextArtifact(
+        `${slug}-hlr-${params.convention}.dxf`,
+        'application/dxf;charset=utf-8',
+        dxf.content,
+        `HLR DXF AC1015 (${params.convention}, ${String(hlr.views.length)} views, ${String(dxf.content.length)} B)`,
+      );
     }
 
     const stepAp242 = k.exportStep(shapeId, { schema: 'AP242' });
@@ -6911,12 +6935,7 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
     };
     if (r.compensation !== undefined) {
       await ensureMaterialCompensationHydrated();
-      const resolved = resolveMaterialCompensationConfig({
-        ...r.compensation,
-        ...(activeMoldComp !== undefined && r.compensation.alreadyCompensatedInTree === undefined
-          ? { alreadyCompensatedInTree: activeMoldComp }
-          : {}),
-      });
+      const resolved = resolveMaterialCompensationConfig(mergeActiveMoldComp(r.compensation, activeMoldComp));
       if (resolved.enabled && !isIdentityCompensationScale(resolved.scale)) {
         const k = requireKernel();
         const solid = findVisibleSolids(evaluation, r.featureId)[0];
