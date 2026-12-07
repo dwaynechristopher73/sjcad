@@ -35,6 +35,6 @@
   "thresholds": {
     "high": 80,
     "low": 60,
-    "break": 28
+    "break": 35
   }
 }
