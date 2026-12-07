@@ -3,7 +3,7 @@
 - **Date:** 2026-12-02
 - **Milestone / Phase:** Wave 14 (`v1.3.0`, `ADR 026`) — **Pre-Merge `E-01` CI Unblocker (`PR #132`) + Phase 14A Tracks A, B, C (`PR #129`, `PR #131`, `PR #130`) 100% COMPLETE & MERGED GREEN ON `main` (`0358eb1`)**
 - **Checkpoint Branch:** `chore/wave-14-14a-checkpoint` (docs-only Coordinator checkpoint off `0358eb1`, per 70% Zero-Compaction Context Ceiling rule before launching Phase 14B Track D)
-- **Workspace Isolation:** All work executed cleanly inside isolated `/tmp/sjcad-*` worktrees branched off `origin/main`; archival `/home/dac/projects/sjcad` checkout untouched.
+- **Workspace Isolation:** All work executed cleanly inside isolated `/tmp/sjcad-*` worktrees branched off `origin/main`; archival `$HOME/projects/sjcad` checkout untouched.
 
 ---
 

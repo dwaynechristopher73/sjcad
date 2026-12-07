@@ -54,7 +54,7 @@ Based on the architecture, `ADR 030` §1/§3, `R21` §5, `A14` §2.3/§3.2, and 
 
 ## Verification Protocol & Dual Build-Gate Sign-Off
 ```bash
-export PATH="/home/dac/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 npx vitest run packages/kernel/tests/bench-fusion-remediation.test.ts packages/kernel/tests/step-healing.test.ts packages/kernel/tests/infra-wasm-2-direct-edit.test.ts
 node packages/kernel/scripts/replay-corpora.mjs --corpus=nist-mbe-pmi
 node packages/kernel/scripts/replay-corpora.mjs --corpus=fusion360-gallery

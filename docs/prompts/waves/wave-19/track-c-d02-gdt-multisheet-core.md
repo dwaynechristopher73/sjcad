@@ -9,7 +9,7 @@ Read these files in order before editing code:
 - `docs/prompts/waves/wave-19/WAVE-19-MANIFEST.md` *(Phase 19A Disjoint File Ownership Matrix: `A ∩ B = A ∩ C = B ∩ C = ∅`)*
 
 ### File Ownership Boundaries & Workspace Isolation
-- **Critical Workspace Isolation:** NEVER read or modify `/home/dac/projects/sjcad`. Execute exclusively inside an isolated worktree `/tmp/sjcad-w19-track-c` branched off post-plan `origin/main`. Runs concurrently with Tracks A and B (`A ∩ B = A ∩ C = B ∩ C = ∅`, 100% independent CI).
+- **Critical Workspace Isolation:** NEVER read or modify `$HOME/projects/sjcad`. Execute exclusively inside an isolated worktree `/tmp/sjcad-w19-track-c` branched off post-plan `origin/main`. Runs concurrently with Tracks A and B (`A ∩ B = A ∩ C = B ∩ C = ∅`, 100% independent CI).
 - **Branch:** `feat/wave-19-track-c` (`workspace: "share"`).
 - **Context Budget:** Target `52–64%` context; hard stop & clean WIP handoff at **`70%`** (`docs/handoffs/sessions/<YYYY-MM-DD>-wave-19-track-c.md`) without compacting.
 - **Writable Allowlist (EXACT — only edit/create these paths):**
@@ -69,7 +69,7 @@ Based on the architecture, `ADR 031` §4.1, `R22` §3–§5, `A15` §3 (`H15-T4`
 
 ## Verification Protocol & Dual Build-Gate Sign-Off
 ```bash
-export PATH="/home/dac/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 npx vitest run packages/interchange/tests/2d/pdf-writer.test.ts packages/interchange/tests/2d/technical-drawing-gdt.test.ts packages/interchange/tests/2d/technical-drawing-multisheet.test.ts packages/interchange/tests/2d/technical-drawing-gdt-brep.test.ts
 npx vitest run packages/kernel/tests/boundaries.test.ts
 npm run verify

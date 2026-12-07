@@ -9,7 +9,7 @@ Read these files in order before editing code:
 - `docs/prompts/waves/wave-19/WAVE-19-MANIFEST.md` *(Phase 19A Disjoint File Ownership Matrix: `A ∩ B = A ∩ C = B ∩ C = ∅`)*
 
 ### File Ownership Boundaries & Workspace Isolation
-- **Critical Workspace Isolation:** NEVER read or modify `/home/dac/projects/sjcad`. Execute exclusively inside an isolated worktree `/tmp/sjcad-w19-track-a` branched off post-plan `origin/main` (dedicated Stage 0 is skipped per `ADR 031` §1). Runs concurrently with Tracks B and C (`A ∩ B = A ∩ C = B ∩ C = ∅`, 100% independent CI).
+- **Critical Workspace Isolation:** NEVER read or modify `$HOME/projects/sjcad`. Execute exclusively inside an isolated worktree `/tmp/sjcad-w19-track-a` branched off post-plan `origin/main` (dedicated Stage 0 is skipped per `ADR 031` §1). Runs concurrently with Tracks B and C (`A ∩ B = A ∩ C = B ∩ C = ∅`, 100% independent CI).
 - **Branch:** `feat/wave-19-track-a` (`workspace: "share"`).
 - **Context Budget:** Target `40–52%` context; hard stop & clean WIP handoff at **`70%`** (`docs/handoffs/sessions/<YYYY-MM-DD>-wave-19-track-a.md`) without compacting.
 - **Writable Allowlist (EXACT — only edit/create these paths):**
@@ -57,7 +57,7 @@ Based on the architecture, `ADR 031` §1–§2, `R22` §4.2, `A15` §1.4/§3, an
 
 ## Verification Protocol & Dual Build-Gate Sign-Off
 ```bash
-export PATH="/home/dac/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 npx vitest run packages/kernel/tests/w11-group-q-tools.test.ts
 npm run verify
 node scripts/check-bundle-size.mjs

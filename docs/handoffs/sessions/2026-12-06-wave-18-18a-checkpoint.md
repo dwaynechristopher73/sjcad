@@ -30,7 +30,7 @@
   - **App JS Total (`3` `.js` assets):** **`472,141 B`** (**`-16,792 B` net vs `v1.6.0` `488,933 B`** — **`27,859 B` reserve** vs immutable `500,000 B`, **`17,859 B` headroom** to Phase 18B `490,000 B` Target, **`22,859 B` headroom** to Phase 18B `495,000 B` Hard Cap!)
   - **Kernel WASM Total (`occt-wasm-D7w5e966.wasm`):** **`4,625,179 B`** (**`+0 B` WASM**)
   - **`packages/app/dist/sw.js`:** **`2,717 B`** (`+0 B`, `< 5,000 B`)
-- **Immutable Locks Preserved:** `NORTH-STAR.md`, `scripts/check-bundle-size.mjs`, `packages/app/handson/harness.ts`, `packages/app/pwa-sw-plugin.ts`, `packages/app/three-browser-vite-plugin.ts`, `wasm/**`, `OcctWasmBRepKernel::{booleanFuse,#runBooleanOp,makeFillet}`, and archival `/home/dac/projects/sjcad` all `100%` untouched.
+- **Immutable Locks Preserved:** `NORTH-STAR.md`, `scripts/check-bundle-size.mjs`, `packages/app/handson/harness.ts`, `packages/app/pwa-sw-plugin.ts`, `packages/app/three-browser-vite-plugin.ts`, `wasm/**`, `OcctWasmBRepKernel::{booleanFuse,#runBooleanOp,makeFillet}`, and archival `$HOME/projects/sjcad` all `100%` untouched.
 
 ---
 

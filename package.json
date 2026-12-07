@@ -26,6 +26,8 @@
     "manual:build": "node scripts/build-manual.mjs",
     "manual:audit": "npm run test --workspace=@sjcad/app -- tests/manual-science-audit.test.ts",
     "check:bundle": "node scripts/check-bundle-size.mjs",
+    "check:privacy": "node scripts/check-staged-privacy.mjs",
+    "hooks:install": "git config core.hooksPath .githooks",
     "dev": "npm run dev --workspace=@sjcad/app",
     "start": "node scripts/serve-dist.mjs",
     "bench": "node packages/kernel/scripts/run-benchmarks.mjs",

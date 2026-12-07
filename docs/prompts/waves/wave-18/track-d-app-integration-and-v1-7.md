@@ -93,7 +93,7 @@ Based on the architecture, `ADR 030` §1/§4.2, `R21`, `A14`, and Phase 18B allo
 
 ## Verification Protocol & Dual Build-Gate Sign-Off
 ```bash
-export PATH="/home/dac/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 time npm run lint
 npm run manual:audit
 npm run manual:build

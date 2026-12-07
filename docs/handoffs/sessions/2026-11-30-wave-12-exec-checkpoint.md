@@ -29,7 +29,7 @@
 3. **Stage 0 Non-Blocking Notes for Track D (`@jay` PR #111):**
    - `packages/app/knowledge-pack-vite-plugin.ts:131–156`: avoid nested `{ ... }` object literals inside `${...}` template interpolations in app/worker files (or harden `skipJsCommentOrTemplate` if needed when adding Track D's `W12-R5b` leaf list).
    - `packages/app/src/worker/cad.worker.ts:5331`: keep pre-`INIT` error messages as template literals rather than `copyTable` lookups.
-4. **Workspace Note:** `/home/dac/projects/sjcad` still sits on the archival side-track branch `feat/product-realism-belts-buckles-watches` (`43eafd7`); Madison Monitor (`ADR 023`) and `docs/knowledge/` are now canonically merged on `main` (`74028fe`). Continue running Phase 12B Track D and Stage Close in clean isolated worktrees off `main`.
+4. **Workspace Note:** `$HOME/projects/sjcad` still sits on the archival side-track branch `feat/product-realism-belts-buckles-watches` (`43eafd7`); Madison Monitor (`ADR 023`) and `docs/knowledge/` are now canonically merged on `main` (`74028fe`). Continue running Phase 12B Track D and Stage Close in clean isolated worktrees off `main`.
 
 ---
 

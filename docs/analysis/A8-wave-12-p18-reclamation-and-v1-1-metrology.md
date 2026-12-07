@@ -9,7 +9,7 @@
 - **Target Scope:** Wave 12 (`v1.1.0`) — Mandatory Stage 0 `P-18` Bundle Reclamation, Product Realism (`LG-1`/`MG-4`/`HG-1`/`HG-3`), Embedded Leathercraft Knowledge & Stitch/Lace Engine (`OR-17`), Multi-Machine Leather CAM & 3D Studio UI (Track C), and `F-02`/`X-05` External Corpus Remediation
 - **Target Audience:** John Adams (`@adams-planner` — Wave 12 ADR, `WAVE-12-MANIFEST.md` & Disjoint Track Briefs), Benjamin Franklin (`@franklin-researcher`), George Washington & Continental Army (`@washington` / `@continental-builder`), John Jay (`@jay-verifier`)
 - **Immutable Locks:** `docs/architecture/NORTH-STAR.md` remains **100% immutable**. `scripts/check-bundle-size.mjs` (`DEFAULT_JS_LIMIT_BYTES = 500_000`, `DEFAULT_WASM_LIMIT_BYTES = 5_000_000`, static Brotli `q=11`, summing ALL `*.js` files in `packages/app/dist/assets/`) and `packages/app/handson/harness.ts` (`PIXEL_THRESHOLD = 0.15`, `MAX_DIFF_PIXEL_RATIO = 0.005`) remain **100% immutable and unweakened**. Strictly **`3` `.js` assets** (`index`, `cad.worker`, `occt-wasm`), **`dist/sw.js < 5,000 B`**, and the **Single-Side Worker Guard** (`0` runtime imports of `@sjcad/{interchange,leather,horology,assembly,cam}` on the main UI thread) hold throughout Wave 12 and `v1.1.0`.
-- **Empirical Measurement Basis:** All `v1.0.0` bundle figures were cross-verified byte-for-byte against `scripts/check-bundle-size.mjs` on `/home/dac/projects/sjcad-wave11-close/packages/app/dist/assets` and calibrated to **`0` byte error** via system `libbrotlienc.so.1.1.0` (`quality=11, lgwin=22, mode=0`) + native `esbuild 0.25.12` (`--loader=ts --minify --target=esnext --legal-comments=none`) against `git show` snapshots of `main` (`670e598`), `43eafd7`, and `3386a30`. Unexecuted runtime items (e.g., Phase 12B Track C final compiled bytes, post-remediation `F-02`/`X-05` replay percentages, and optional `occt-wasm` `sjcad.2` WASM delta) are explicitly tagged `Unverified — needs spike` or `Projected`.
+- **Empirical Measurement Basis:** All `v1.0.0` bundle figures were cross-verified byte-for-byte against `scripts/check-bundle-size.mjs` on `$HOME/projects/sjcad-wave11-close/packages/app/dist/assets` and calibrated to **`0` byte error** via system `libbrotlienc.so.1.1.0` (`quality=11, lgwin=22, mode=0`) + native `esbuild 0.25.12` (`--loader=ts --minify --target=esnext --legal-comments=none`) against `git show` snapshots of `main` (`670e598`), `43eafd7`, and `3386a30`. Unexecuted runtime items (e.g., Phase 12B Track C final compiled bytes, post-remediation `F-02`/`X-05` replay percentages, and optional `occt-wasm` `sjcad.2` WASM delta) are explicitly tagged `Unverified — needs spike` or `Projected`.
 
 ---
 
@@ -21,7 +21,7 @@
 
 #### 1.1 Verified `v1.0.0` (`670e598`) `P-18` Baseline
 
-Direct execution of `node scripts/check-bundle-size.mjs` against `/home/dac/projects/sjcad-wave11-close/packages/app/dist/assets` (confirmed byte-identical via `libbrotlienc.so.1` `q=11`):
+Direct execution of `node scripts/check-bundle-size.mjs` against `$HOME/projects/sjcad-wave11-close/packages/app/dist/assets` (confirmed byte-identical via `libbrotlienc.so.1` `q=11`):
 
 | Artifact (`packages/app/dist/`) | Kind | Raw Size (`B`) | Brotli `q=11` (`B`) | Share / Cap | Reserve |
 | :--- | :---: | ---: | ---: | ---: | ---: |

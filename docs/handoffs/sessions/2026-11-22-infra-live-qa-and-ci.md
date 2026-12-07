@@ -38,8 +38,8 @@
   - `visited_origins`: `http://127.0.0.1:4173` (`blocked_origins: none`)
   - Flows exercised: initial `READY` (`Box 1`, `24000.00 mm³`, `12 tris / 24 verts`, `WebGL OK (0)`) -> opened `Cylinder` PropertyManager + translucent amber preview -> committed `Cylinder 1 (R10 × H30 mm)` (`Vol 33424.78 mm³`, `408 tris / 426 verts`, `2` features) -> `Undo` (`Box 1`, `24000.00 mm³`) -> `Redo` (`Cylinder 1`, `33424.78 mm³`).
   - Errors: `0` console errors, `0` page errors, `0` WebGL errors (`WebGL OK (0)`), `0` failed HTTP requests.
-  - Host-verified screenshot: `/home/dac/.gemini/antigravity/brain/51650ae4-05ac-4381-8400-9e809c9c681f/browser_evidence/613b842e-f9f7-428d-bea0-c54c254c7859/final_step_12.png`
-- **Layer 3 (GitHub Actions CI — PR Merge Gate Preflight):** `READY` (`command -v gh && gh auth status` with host/mise access resolved `/home/dac/.local/share/mise/installs/gh/latest/gh_2.105.0_linux_amd64/bin/gh`, logged in as `dwaynechristopher73` via keyring with scopes `gist, read:org, repo, workflow`). Note: inside the default sandbox (`BypassSandbox: false`), `~/.local/share/mise` is unmounted so `gh` and `npm` require unsandboxed host execution. Branch was intentionally not pushed per slice brief.
+  - Host-verified screenshot: `$HOME/.gemini/antigravity/brain/51650ae4-05ac-4381-8400-9e809c9c681f/browser_evidence/613b842e-f9f7-428d-bea0-c54c254c7859/final_step_12.png`
+- **Layer 3 (GitHub Actions CI — PR Merge Gate Preflight):** `READY` (`command -v gh && gh auth status` with host/mise access resolved `$HOME/.local/share/mise/installs/gh/latest/gh_2.105.0_linux_amd64/bin/gh`, logged in as `dwaynechristopher73` via keyring with scopes `gist, read:org, repo, workflow`). Note: inside the default sandbox (`BypassSandbox: false`), `~/.local/share/mise` is unmounted so `gh` and `npm` require unsandboxed host execution. Branch was intentionally not pushed per slice brief.
 
 ## 3. Architectural Notes, ADRs & Edge Cases Discovered
 - **ADRs Referenced:** `docs/decisions/009-live-browser-and-ci-verification.md` (and `002`, `004`).

@@ -17,3 +17,30 @@ packages/app/perf-dist/
 .DS_Store
 __pycache__/
 *.py[cod]
+
+# Secrets, environment files, and credentials (public-repo privacy guard)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.kdbx
+*credentials*.json
+*service-account*.json
+*.secret
+*.secret.*
+id_rsa*
+id_ed25519*
+
+# Local logs and machine/editor-specific files
+*.log
+logs/
+.vscode/
+.idea/
+Thumbs.db
+*.local
+*.swp
+*~

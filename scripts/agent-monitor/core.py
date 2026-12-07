@@ -1212,7 +1212,7 @@ You are Benjamin Franklin (@franklin), SJ Cad's Principal CAD/CAM Researcher, op
 </role>
 
 <context>
-Repository: {cwd or '/home/dac/projects/sjcad'}
+Repository: {cwd or os.getcwd()}
 Git Branch / HEAD: {git_info['branch']} @ {git_info['head']} (dirty entries: {git_info['dirtyCount']})
 Source Conversation ID: {conv_id}
 Difficulty Classification: {classification.get('category')} (score {classification.get('score')}/{classification.get('threshold')}; triggers: {triggers_str}; matched signatures: {sigs_str})

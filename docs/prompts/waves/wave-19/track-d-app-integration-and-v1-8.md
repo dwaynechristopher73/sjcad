@@ -9,7 +9,7 @@ Read these files in order before editing code:
 - `docs/prompts/waves/wave-19/WAVE-19-MANIFEST.md` *(Phase 19B exact allowlist & Stage Close handoff)*
 
 ### File Ownership Boundaries & Workspace Isolation
-- **Critical Workspace Isolation:** NEVER read or modify `/home/dac/projects/sjcad`. Execute exclusively inside an isolated worktree `/tmp/sjcad-w19-track-d` branched sequentially off post-19A `origin/main` (ONLY after ALL three Phase 19A Tracks `A`, `B`, and `C` are merged green onto `main`).
+- **Critical Workspace Isolation:** NEVER read or modify `$HOME/projects/sjcad`. Execute exclusively inside an isolated worktree `/tmp/sjcad-w19-track-d` branched sequentially off post-19A `origin/main` (ONLY after ALL three Phase 19A Tracks `A`, `B`, and `C` are merged green onto `main`).
 - **Branch:** `feat/wave-19-track-d` (`workspace: "share"`).
 - **Context Budget & Mandatory `19B-a` / `19B-b` 70% Hard Checkpoint Valve:** Target `55–65%` context; hard stop at **`70%`** with zero compaction. If context approaches `65%` after finishing Sub-Phase `19B-a` (barrel + `92 -> 93` StrykerJS + `OR-18` `62 -> 64` `"1.8.0"` + Worker/UI + `OR-14` `100%` + mandatory `W19-R4` [+ standby `W19-R1..R3` if `> 490,000 B`] + unit tests + `P-18 <= 490,000 B` Target / `<= 495,000 B` Hard Cap), commit cleanly on `feat/wave-19-track-d`, write `docs/handoffs/sessions/<YYYY-MM-DD>-wave-19-track-d-19ba.md`, and hand off Sub-Phase `19B-b` (Playwright E2E + Layer 2 Script `22` + `PROVED_FAIL` + atomic golden commit + final verify) cleanly to the next session.
 - **Writable Allowlist (EXACT — only edit/create these paths):**
@@ -88,7 +88,7 @@ Based on the architecture, `ADR 031` §1/§4.2, `R22`, `A15`, and Phase 19B allo
 
 ## Verification Protocol & Dual Build-Gate Sign-Off
 ```bash
-export PATH="/home/dac/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 time npm run lint
 npm run manual:audit
 npm run manual:build

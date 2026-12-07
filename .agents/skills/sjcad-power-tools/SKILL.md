@@ -11,21 +11,21 @@ Use this playbook to deploy Antigravity's 15 builtin skills cleanly inside SJ Ca
 
 | # | Skill | Builtin Path | SJ Cad Activation Trigger | Strict Guardrail |
 |---|---|---|---|---|
-| 1 | `native_swarm` (`swarm`) | `/home/dac/.gemini/antigravity/builtin/skills/native_swarm/SKILL.md` | Multi-track Wave Mode (`ADR 012`), parallel Founding Fathers roles | Only call `swarm` tool inside `/swarm` or active swarm |
-| 2 | `swarm_pane` | `/home/dac/.gemini/antigravity/builtin/skills/swarm_pane/SKILL.md` | Swarm UI `plan.json` Overview + Layer 2 Playwright Screenshot Timeline | Load **only** as coordinator of an active `/swarm` |
-| 3 | `swarm_monitor` | `/home/dac/.gemini/antigravity/builtin/skills/swarm_monitor/SKILL.md` | Dedicated `monitor` worker preventing deadlocks/silent quota stalls | Load **only** inside the `monitor` worker; post `[done]` at close |
-| 4 | `run-workflow` | `/home/dac/.gemini/antigravity/builtin/skills/run-workflow/SKILL.md` | Deterministic Python fan-out/pipelines (`parallel`, `pipeline`, `trajectory`) | Never use for a single subagent task; always enforce JSON `schema` |
-| 5 | `generative_ui` | `/home/dac/.gemini/antigravity/builtin/skills/generative_ui/SKILL.md` | Interactive Scorecard, `P-18` bundle, Hamilton metrology, Wave DAG visuals | `<= 450px` for inline `<agent-embed>`; no `100vh`/`h-screen` inline |
-| 6 | `mcp-app-development` | `/home/dac/.gemini/antigravity/builtin/skills/mcp-app-development/SKILL.md` | Building/packaging an SJ Cad side-pane/global MCP Workbench plugin | Single-file HTML (`ui://`, `text/html;profile=mcp-app`); eager persistence |
-| 7 | `ui-plugin-navigation` | `/home/dac/.gemini/antigravity/builtin/skills/ui-plugin-navigation/SKILL.md` | Surfacing `[Label](sidecar://<id>/<path>)` pills for running UI plugins | Only emit pills for enabled & running `AUX_PANE` sidecars |
-| 8 | `automation` | `/home/dac/.gemini/antigravity/builtin/skills/automation/SKILL.md` | User-requested recurring cron digests (CI, `INBOX.md`, `npm audit`) | Never auto-enable; always direct user to `sidecar://dashboard` |
-| 9 | `conversations` | `/home/dac/.gemini/antigravity/builtin/skills/conversations/SKILL.md` | Tagging/pinning/archiving Wave chats or spawning Mode B track chats | Never use instead of `invoke_subagent` inside an active turn |
-| 10 | `permissioned-github` | `/home/dac/.gemini/antigravity/builtin/skills/permissioned-github/SKILL.md` | Fallback when sandboxed `gh`/`git` commands require explicit grants | Always pass `-R dwaynechristopher73/sjcad`; never pipe `gh` in sandbox |
-| 11 | `plugin` | `/home/dac/.gemini/antigravity/builtin/skills/plugin/SKILL.md` | Plugin inventory (`GetAllPlugins \| jq`), Marketplace cards, local plugins | Never edit `config.json` manually; key links on install `dir` |
-| 12 | `agy-customizations` | `/home/dac/.gemini/antigravity/builtin/skills/agy-customizations/SKILL.md` | Authoring `.agents/{rules,skills,agents}`, `hooks.json`, `skills.json` | Keep `always_on` rules lean (`<= 24 KB`); put recipes in skills |
-| 13 | `antigravity_guide` | `/home/dac/.gemini/antigravity/builtin/skills/antigravity_guide/SKILL.md` | Looking up Antigravity CLI/IDE/App/SDK/Hooks/Sandbox docs (`.md` mirrors) | Fetch `.md` mirror URLs from sitemap for latest platform features |
-| 14 | `migrate-workflows` | `/home/dac/.gemini/antigravity/builtin/skills/migrate-workflows/SKILL.md` | Auditing/converting any legacy `.agents/workflows/*.md` to modern skills | Never overwrite existing `SKILL.md`; archive legacy as `.md.bak` |
-| 15 | `migrate-agent-settings` | `/home/dac/.gemini/antigravity/builtin/skills/migrate-agent-settings/SKILL.md` | Reversible import of Claude Code / Codex / Cursor / Gemini CLI configs | Never write before explicit user confirmation; never print secrets |
+| 1 | `native_swarm` (`swarm`) | `$HOME/.gemini/antigravity/builtin/skills/native_swarm/SKILL.md` | Multi-track Wave Mode (`ADR 012`), parallel Founding Fathers roles | Only call `swarm` tool inside `/swarm` or active swarm |
+| 2 | `swarm_pane` | `$HOME/.gemini/antigravity/builtin/skills/swarm_pane/SKILL.md` | Swarm UI `plan.json` Overview + Layer 2 Playwright Screenshot Timeline | Load **only** as coordinator of an active `/swarm` |
+| 3 | `swarm_monitor` | `$HOME/.gemini/antigravity/builtin/skills/swarm_monitor/SKILL.md` | Dedicated `monitor` worker preventing deadlocks/silent quota stalls | Load **only** inside the `monitor` worker; post `[done]` at close |
+| 4 | `run-workflow` | `$HOME/.gemini/antigravity/builtin/skills/run-workflow/SKILL.md` | Deterministic Python fan-out/pipelines (`parallel`, `pipeline`, `trajectory`) | Never use for a single subagent task; always enforce JSON `schema` |
+| 5 | `generative_ui` | `$HOME/.gemini/antigravity/builtin/skills/generative_ui/SKILL.md` | Interactive Scorecard, `P-18` bundle, Hamilton metrology, Wave DAG visuals | `<= 450px` for inline `<agent-embed>`; no `100vh`/`h-screen` inline |
+| 6 | `mcp-app-development` | `$HOME/.gemini/antigravity/builtin/skills/mcp-app-development/SKILL.md` | Building/packaging an SJ Cad side-pane/global MCP Workbench plugin | Single-file HTML (`ui://`, `text/html;profile=mcp-app`); eager persistence |
+| 7 | `ui-plugin-navigation` | `$HOME/.gemini/antigravity/builtin/skills/ui-plugin-navigation/SKILL.md` | Surfacing `[Label](sidecar://<id>/<path>)` pills for running UI plugins | Only emit pills for enabled & running `AUX_PANE` sidecars |
+| 8 | `automation` | `$HOME/.gemini/antigravity/builtin/skills/automation/SKILL.md` | User-requested recurring cron digests (CI, `INBOX.md`, `npm audit`) | Never auto-enable; always direct user to `sidecar://dashboard` |
+| 9 | `conversations` | `$HOME/.gemini/antigravity/builtin/skills/conversations/SKILL.md` | Tagging/pinning/archiving Wave chats or spawning Mode B track chats | Never use instead of `invoke_subagent` inside an active turn |
+| 10 | `permissioned-github` | `$HOME/.gemini/antigravity/builtin/skills/permissioned-github/SKILL.md` | Fallback when sandboxed `gh`/`git` commands require explicit grants | Always pass `-R dwaynechristopher73/sjcad`; never pipe `gh` in sandbox |
+| 11 | `plugin` | `$HOME/.gemini/antigravity/builtin/skills/plugin/SKILL.md` | Plugin inventory (`GetAllPlugins \| jq`), Marketplace cards, local plugins | Never edit `config.json` manually; key links on install `dir` |
+| 12 | `agy-customizations` | `$HOME/.gemini/antigravity/builtin/skills/agy-customizations/SKILL.md` | Authoring `.agents/{rules,skills,agents}`, `hooks.json`, `skills.json` | Keep `always_on` rules lean (`<= 24 KB`); put recipes in skills |
+| 13 | `antigravity_guide` | `$HOME/.gemini/antigravity/builtin/skills/antigravity_guide/SKILL.md` | Looking up Antigravity CLI/IDE/App/SDK/Hooks/Sandbox docs (`.md` mirrors) | Fetch `.md` mirror URLs from sitemap for latest platform features |
+| 14 | `migrate-workflows` | `$HOME/.gemini/antigravity/builtin/skills/migrate-workflows/SKILL.md` | Auditing/converting any legacy `.agents/workflows/*.md` to modern skills | Never overwrite existing `SKILL.md`; archive legacy as `.md.bak` |
+| 15 | `migrate-agent-settings` | `$HOME/.gemini/antigravity/builtin/skills/migrate-agent-settings/SKILL.md` | Reversible import of Claude Code / Codex / Cursor / Gemini CLI configs | Never write before explicit user confirmation; never print secrets |
 
 ---
 

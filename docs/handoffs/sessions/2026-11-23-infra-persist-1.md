@@ -41,7 +41,7 @@
   - Newly verified gates: `E-03` `0 count [PASS]`, `E-04` `100 pct [PASS]`, `E-05` `0 count [PASS]`, `P-13` `0 [PASS]`, `P-18` `4.981 MB [PASS]`.
   - Regression check (`desktop` vs baseline `c259653`): `PASS` (`10` timed metrics within `<= +25%`).
 - **Layer 2 (Live Visual Browser Playtest — Mandatory for `UI-touching`):** `PASS`
-  - Host-verified `BROWSER_HOST_FACTS`: `visited_origins: http://127.0.0.1:4173`, `blocked_origins: none`, screenshot `/home/dac/.gemini/antigravity/brain/527a2535-7e27-46a7-b26c-96b40d87768b/browser_evidence/e6c47473-bcc6-425e-96e6-a7883f6e142c/final_step_20.png`.
+  - Host-verified `BROWSER_HOST_FACTS`: `visited_origins: http://127.0.0.1:4173`, `blocked_origins: none`, screenshot `$HOME/.gemini/antigravity/brain/527a2535-7e27-46a7-b26c-96b40d87768b/browser_evidence/e6c47473-bcc6-425e-96e6-a7883f6e142c/final_step_20.png`.
   - Visually confirmed crisp header `New`/`Open`/`Save`/`Saved` alignment, `Cylinder 1` creation & autosave (`33424.78 mm³`), reload recovery (`Recovered`), FeatureManager suppress/unsuppress (`24000.00 mm³` <-> `33424.78 mm³`), yellow Timeline Rollback Bar + End-of-Part restore, `Save` (`Part1.sjcad.json`, `1251 B`) -> `New` -> `Open` round-trip, `WebGL OK (0)`, and `0` console/page errors. Preview daemon stopped cleanly.
 - **Independent Swarm `verifier` Audit:** `PASS` (re-ran `typecheck`, `test:unit`, `check:bundle`; verified `NORTH-STAR.md` byte-identical, `0` new npm deps, `0` browser/DOM/storage imports in `packages/kernel/src`, `0` skipped tests, `0` blockers).
 - **Layer 3 (GitHub Actions CI — PR Merge Gate):** `PASS` — PR #14 merged at `f0d7739`, Run [`45317702293`](https://github.com/dwaynechristopher73/sjcad/actions/runs/45317702293) (`5m27s`, `SUCCESS`).

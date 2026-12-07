@@ -4,7 +4,7 @@
 - **Session Role:** Wave 13 Execution Coordinator (Zero-Compaction Checkpoint after Stage 0 + Phase 13A)
 - **Base `main` Entering Session:** `1cf15e6` (`v1.1.0` `ce248c2` + PR #119 `docs/plan-wave-13`)
 - **Verified Post-13A Integrated `main`:** `03dba81` (PR #120 `385c71a` -> PR #122 `79bac3f` -> PR #121 `13acbe6` -> PR #123 `03dba81`; zero merge conflicts)
-- **Checkpoint Branch:** `chore/wave-13-checkpoint` (isolated worktree `/tmp/sjcad-w13-checkpoint`; `/home/dac/projects/sjcad` left 100% untouched on archival branch `feat/product-realism-belts-buckles-watches`)
+- **Checkpoint Branch:** `chore/wave-13-checkpoint` (isolated worktree `/tmp/sjcad-w13-checkpoint`; `$HOME/projects/sjcad` left 100% untouched on archival branch `feat/product-realism-belts-buckles-watches`)
 - **Next Queued Step (`docs/prompts/NEXT-CHAT.md`):** **Phase 13B Track D (`W13-APP-INTEGRATION`, `feat/wave-13-track-d`) -> Stage Close (`chore/wave-13-close` -> annotated tag `v1.2.0`)**
 
 ---
@@ -50,5 +50,5 @@ Executed directly on clean `/tmp/sjcad-w13-checkpoint` (`03dba81`):
 ---
 
 ## 4. Cleanup / Next-Session Notes
-- All Wave 13 Stage 0 & Phase 13A temporary worktrees under `/tmp/sjcad-w13-*` can be safely pruned (`git worktree remove --force /tmp/sjcad-w13-...`) once `chore/wave-13-checkpoint` merges; create `/tmp/sjcad-w13-track-d` cleanly off post-checkpoint `main` (`never` touching `/home/dac/projects/sjcad`).
+- All Wave 13 Stage 0 & Phase 13A temporary worktrees under `/tmp/sjcad-w13-*` can be safely pruned (`git worktree remove --force /tmp/sjcad-w13-...`) once `chore/wave-13-checkpoint` merges; create `/tmp/sjcad-w13-track-d` cleanly off post-checkpoint `main` (`never` touching `$HOME/projects/sjcad`).
 - Resume via `docs/prompts/NEXT-CHAT.md` at **Phase 13B Track D (`W13-APP-INTEGRATION`, built-in `13B-a`/`13B-b` 70% checkpoint valve)** -> **Stage Close (`chore/wave-13-close` -> tag `v1.2.0`)**.

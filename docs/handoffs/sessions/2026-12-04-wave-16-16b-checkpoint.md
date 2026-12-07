@@ -3,7 +3,7 @@
 - **Date:** 2026-12-04
 - **Role:** Wave 16 Execution Coordinator
 - **Base `main` Entering Checkpoint:** `f9989fb` (Merge PR #150 `feat/wave-16-track-c`)
-- **Worktree:** `/tmp/sjcad-w16-16b-checkpoint` (archival `/home/dac/projects/sjcad` untouched)
+- **Worktree:** `/tmp/sjcad-w16-16b-checkpoint` (archival `$HOME/projects/sjcad` untouched)
 
 ## 1. Completed & Merged Wave 16 PRs (`100%` Dual `@jay` + `@hamilton` Brief `H12` Certified & Layer 3 CI Green)
 
@@ -19,4 +19,4 @@
 - All implementation code, tests, manual equations, and visual goldens for Wave 16 (`v1.5.0`) are merged green on `main` (`f9989fb`).
 - `docs/prompts/INBOX.md` is empty.
 - `docs/prompts/NEXT-CHAT.md` now points cleanly to **Wave 16 Stage Close (`chore/wave-16-close` -> annotated tag `v1.5.0`)** per `WAVE-16-MANIFEST.md` §3.1 Merge 6 and Brief `H12` (`H12-T1`, `H12-T6`).
-- **Important Worktree Hydration Reminder for Stage Close:** Hydrate `/tmp/sjcad-w16-close/node_modules` via `npm ci` or from a `5.18.6-sjcad.2` worktree (e.g. `/tmp/sjcad-w16-stage0b/node_modules`) rather than `/home/dac/projects/sjcad/node_modules` (which still holds `5.18.6-sjcad.1`).
+- **Important Worktree Hydration Reminder for Stage Close:** Hydrate `/tmp/sjcad-w16-close/node_modules` via `npm ci` or from a `5.18.6-sjcad.2` worktree (e.g. `/tmp/sjcad-w16-stage0b/node_modules`) rather than `$HOME/projects/sjcad/node_modules` (which still holds `5.18.6-sjcad.1`).

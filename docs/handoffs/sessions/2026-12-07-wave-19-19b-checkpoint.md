@@ -1,7 +1,7 @@
 # SJ Cad Session Handoff Report — Wave 19 Phase 19A + 19B Checkpoint (`24a76b6`)
 
 - **Date:** 2026-12-07
-- **Role / Branch:** Wave 19 Field Coordinator / `chore/wave-19-19b-checkpoint` (isolated worktree `/tmp/sjcad-w19-19b-checkpoint` off post-19B `origin/main` `24a76b6`; `/home/dac/projects/sjcad` 100% untouched)
+- **Role / Branch:** Wave 19 Field Coordinator / `chore/wave-19-19b-checkpoint` (isolated worktree `/tmp/sjcad-w19-19b-checkpoint` off post-19B `origin/main` `24a76b6`; `$HOME/projects/sjcad` 100% untouched)
 - **Wave / Milestone:** Wave 19 (`v1.8.0`, `ADR 031`, `WAVE-19-MANIFEST.md`, Brief `H15`) — **100% of Implementation Merged (`Phase 19A` PRs `#170`, `#172`, `#171` + `Phase 19B` PR `#173`)**
 - **Context Budget:** Clean proactive checkpoint at `~55%` context (`NO` compaction) prior to long-running Stage Close (`chore/wave-19-close` -> tag `v1.8.0`).
 
@@ -31,4 +31,4 @@ Triggered immediately after merging PR `#173` (`24a76b6`) so Stage Close can ins
 ---
 
 ## 4. Exact Next Step
-Execute **Wave 19 Stage Close (`chore/wave-19-close` -> annotated tag `v1.8.0`)** per `docs/prompts/NEXT-CHAT.md` and `docs/prompts/waves/wave-19/WAVE-19-MANIFEST.md` §3.1 Merge 5 inside clean isolated worktree `/tmp/sjcad-w19-close` branched off `origin/main` (NEVER touching `/home/dac/projects/sjcad`).
+Execute **Wave 19 Stage Close (`chore/wave-19-close` -> annotated tag `v1.8.0`)** per `docs/prompts/NEXT-CHAT.md` and `docs/prompts/waves/wave-19/WAVE-19-MANIFEST.md` §3.1 Merge 5 inside clean isolated worktree `/tmp/sjcad-w19-close` branched off `origin/main` (NEVER touching `$HOME/projects/sjcad`).

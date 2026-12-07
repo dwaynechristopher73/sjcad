@@ -28,7 +28,7 @@
   - **App JS Total (`3` `.js` assets):** **`481,727 B`** (`+121 B` net across all 3 Phase 17A tracks vs `v1.5.0` `481,606 B` — **`18,273 B` reserve** vs immutable `500,000 B`, **`8,273 B` headroom** to Phase 17B Target `490,000 B`, **`13,273 B` headroom** to Phase 17B Hard Cap `495,000 B`)
   - **Kernel WASM Total (`occt-wasm-D7w5e966.wasm`):** **`4,625,179 B`** (**`+0 B` WASM**)
   - **`packages/app/dist/sw.js`:** **`2,717 B`** (`+0 B`, `< 5,000 B`)
-- **Immutable Locks Preserved:** `NORTH-STAR.md`, `scripts/check-bundle-size.mjs`, `packages/app/handson/harness.ts`, `packages/app/pwa-sw-plugin.ts`, `packages/app/three-browser-vite-plugin.ts`, `wasm/**`, and `/home/dac/projects/sjcad` archival working copy all `100%` untouched.
+- **Immutable Locks Preserved:** `NORTH-STAR.md`, `scripts/check-bundle-size.mjs`, `packages/app/handson/harness.ts`, `packages/app/pwa-sw-plugin.ts`, `packages/app/three-browser-vite-plugin.ts`, `wasm/**`, and `$HOME/projects/sjcad` archival working copy all `100%` untouched.
 
 ---
 

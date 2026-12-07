@@ -79,7 +79,7 @@ Based on the architecture, `ADR 030` §4.1, `R21` §3–§4/§8, `A14` §3.2 (`H
 
 ## Verification Protocol & Dual Build-Gate Sign-Off
 ```bash
-export PATH="/home/dac/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 npx vitest run packages/cam/tests/turning/turning-pure.test.ts packages/cam/tests/turning/turning-post-backplot.test.ts packages/cam/tests/turning/turning-brep.test.ts
 npx vitest run packages/kernel/tests/boundaries.test.ts
 npm run verify
