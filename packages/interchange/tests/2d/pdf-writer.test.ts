@@ -6,6 +6,7 @@ import {
   arcToCubicBeziers,
   mmToPdfPt,
   parsePdf14Metrics,
+  writeMultiPageVectorPdf14,
   writeVectorPdf14,
   type PdfStrokeStyle,
 } from '../../src/2d/pdf-writer.js';
@@ -79,7 +80,13 @@ describe('Zero-dep 1:1 true-scale PDF 1.4 vector engine (EQ-INT-011, K-08)', () 
       expect(metrics.mediaBoxPt[3]).toBeCloseTo(s.h * PDF_PT_PER_MM, 8);
       expect(metrics.creationDate).toBe('D:20260101000000Z');
       expect(metrics.modDate).toBe('D:20260101000000Z');
-      expect(metrics.producer).toBe('SJ Cad 1.6.0');
+      expect(metrics.producer).toBe('SJ Cad 1.8.0');
+      expect(metrics.pageCount).toBe(1);
+      expect(metrics.pageMediaBoxesMm).toHaveLength(1);
+      expect(Math.abs(metrics.pageMediaBoxesMm[0]!.widthMm - s.w)).toBeLessThanOrEqual(1e-9);
+      expect(Math.abs(metrics.pageMediaBoxesMm[0]!.heightMm - s.h)).toBeLessThanOrEqual(1e-9);
+      expect(raw).toContain('%SJCAD-1.8.0\n');
+      expect(raw).not.toContain('1.6.0');
       expect(metrics.trailerId).toMatch(/^[0-9A-F]{32}:[0-9A-F]{32}$/);
       const [idA, idB] = metrics.trailerId!.split(':');
       expect(idA).toBe(idB);
@@ -380,5 +387,109 @@ describe('Zero-dep 1:1 true-scale PDF 1.4 vector engine (EQ-INT-011, K-08)', () 
     const ntM = parsePdf14Metrics(new TextEncoder().encode(noTrailer));
     expect(ntM.xrefValid).toBe(false);
     expect(ntM.xrefErrors[0]).toContain('Missing startxref');
+  });
+
+  it('writes deterministic multi-page PDF 1.4 (2-page & 3-page mixed ISO/ANSI) with exact 6+2N xref, MediaBox <= 1e-9 mm & K-08 3x SHA-256 (EQ-INT-013)', () => {
+    const buildPack = (pages: readonly { readonly w: number; readonly h: number; readonly label: string }[]): Uint8Array =>
+      writeMultiPageVectorPdf14({
+        title: 'MultiSheet_Pack',
+        author: 'SJ Cad Metrology',
+        pages: pages.map((p) => ({
+          widthMm: p.w,
+          heightMm: p.h,
+          paths: [
+            {
+              curves: [{ kind: 'line', start: [10, 10], end: [p.w - 10, p.h - 10] }],
+              style: BLACK_STYLE,
+            },
+          ],
+          texts: [{ text: p.label, positionMm: [20, 20], fontSizeMm: 3.0, bold: true }],
+        })),
+      });
+
+    // 2-page mixed ISO-A3 + ISO-A4 pack
+    const twoPageSpecs = [
+      { w: 420, h: 297, label: 'SHEET 1 OF 2' },
+      { w: 297, h: 210, label: 'SHEET 2 OF 2' },
+    ] as const;
+    const p2a = buildPack(twoPageSpecs);
+    const p2b = buildPack(twoPageSpecs);
+    const p2c = buildPack(twoPageSpecs);
+    expect(sha256Hex(p2a)).toBe(sha256Hex(p2b));
+    expect(sha256Hex(p2b)).toBe(sha256Hex(p2c));
+
+    const m2 = parsePdf14Metrics(p2a);
+    expect(m2.isPdf14).toBe(true);
+    expect(m2.hasCrLf).toBe(false);
+    expect(m2.producer).toBe('SJ Cad 1.8.0');
+    expect(m2.pageCount).toBe(2);
+    expect(m2.pageMediaBoxesMm).toHaveLength(2);
+    expect(m2.xrefValid, m2.xrefErrors.join('; ')).toBe(true);
+    expect(m2.xrefEntryCount).toBe(6 + 2 * 2); // 10 entries (0 free + 9 objects)
+    expect(Math.abs(m2.pageMediaBoxesMm[0]!.widthMm - 420)).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(m2.pageMediaBoxesMm[0]!.heightMm - 297)).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(m2.pageMediaBoxesMm[1]!.widthMm - 297)).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(m2.pageMediaBoxesMm[1]!.heightMm - 210)).toBeLessThanOrEqual(1e-9);
+
+    const raw2 = decodeAscii(p2a);
+    expect(raw2).toContain('/Type /Pages /Kids [5 0 R 7 0 R] /Count 2');
+    expect(raw2).toContain('/Info 9 0 R');
+    expect(raw2).toContain('/Subject (SJ Cad 1:1 Multi-Sheet Technical Drawing)');
+    expect(raw2).not.toContain('1.6.0');
+
+    // 3-page mixed ISO-A4 + ANSI-A + ANSI-B pack
+    const threePageSpecs = [
+      { w: 297, h: 210, label: 'TILE 1/3' },
+      { w: 279.4, h: 215.9, label: 'TILE 2/3' },
+      { w: 431.8, h: 279.4, label: 'TILE 3/3' },
+    ] as const;
+    const p3 = buildPack(threePageSpecs);
+    const m3 = parsePdf14Metrics(p3);
+    expect(m3.pageCount).toBe(3);
+    expect(m3.xrefValid).toBe(true);
+    expect(m3.xrefEntryCount).toBe(6 + 2 * 3); // 12 entries
+    expect(m3.pageMediaBoxesMm).toHaveLength(3);
+    for (let i = 0; i < threePageSpecs.length; i += 1) {
+      expect(Math.abs(m3.pageMediaBoxesMm[i]!.widthMm - threePageSpecs[i]!.w)).toBeLessThanOrEqual(1e-9);
+      expect(Math.abs(m3.pageMediaBoxesMm[i]!.heightMm - threePageSpecs[i]!.h)).toBeLessThanOrEqual(1e-9);
+    }
+
+    // Input validation traps
+    expect(() => writeMultiPageVectorPdf14({ title: 'Empty', pages: [] })).toThrow(/at least one page/);
+    expect(() =>
+      writeMultiPageVectorPdf14({
+        title: 'BadTol',
+        curveToleranceMm: 0,
+        pages: [{ widthMm: 297, heightMm: 210, paths: [] }],
+      }),
+    ).toThrow(/curveToleranceMm/);
+    expect(() =>
+      writeMultiPageVectorPdf14({
+        title: 'BadPageW',
+        pages: [{ widthMm: -10, heightMm: 210, paths: [] }],
+      }),
+    ).toThrow(/widthMm/);
+
+    // H15-T4 Trap #1 Negative Controls:
+    // (a) MediaBox scale drift > 1e-4 mm (+0.5 pt = +0.176 mm) is caught loudly by parsePdf14Metrics
+    const driftedText = raw2.replace(
+      /\/MediaBox \[0 0 ([0-9.]+) ([0-9.]+)\]/,
+      (_m, wPt: string, hPt: string) => `/MediaBox [0 0 ${(Number(wPt) + 0.5).toFixed(10)} ${hPt}]`,
+    );
+    const driftedMetrics = parsePdf14Metrics(new TextEncoder().encode(driftedText));
+    expect(Math.abs(driftedMetrics.pageMediaBoxesMm[0]!.widthMm - 420)).toBeGreaterThan(1e-4);
+
+    // (b) Broken multi-page xref offset for page 2 object (7 0 obj) is caught loudly
+    const xrefIdx = raw2.indexOf('xref\n');
+    const brokenMultiXref =
+      raw2.slice(0, xrefIdx) +
+      raw2.slice(xrefIdx).replace(/(\d{10} 00000 n \n){7}/, (block) => {
+        const lines = block.trimEnd().split('\n');
+        lines[6] = '0000000010 00000 n ';
+        return `${lines.join('\n')}\n`;
+      });
+    const brokenMetrics = parsePdf14Metrics(new TextEncoder().encode(brokenMultiXref));
+    expect(brokenMetrics.xrefValid).toBe(false);
+    expect(brokenMetrics.xrefErrors.some((e) => e.includes('object 7'))).toBe(true);
   });
 });

@@ -14,7 +14,8 @@ export const PDF_PT_PER_MM = 72 / 25.4;
 const MAX_ARC_SUBSWEEP_RAD = Math.PI / 8;
 
 const FIXED_PDF_DATE = 'D:20260101000000Z';
-const FIXED_PDF_PRODUCER = 'SJ Cad 1.6.0';
+const FIXED_PDF_PRODUCER = 'SJ Cad 1.8.0';
+const FIXED_PDF_HEADER = '%PDF-1.4\n%SJCAD-1.8.0\n';
 
 export interface PdfCubicSegment {
   readonly p0: Vec2;
@@ -69,10 +70,29 @@ export interface VectorPdf14Input {
   readonly curveToleranceMm?: number | undefined;
 }
 
+export interface Pdf14PageSpec {
+  readonly widthMm: number;
+  readonly heightMm: number;
+  readonly paths: readonly PdfPathPrimitive[];
+  readonly fills?: readonly PdfPolygonFillPrimitive[] | undefined;
+  readonly texts?: readonly PdfTextPrimitive[] | undefined;
+  readonly curveToleranceMm?: number | undefined;
+}
+
+export interface MultiPageVectorPdf14Input {
+  readonly title: string;
+  readonly author?: string | undefined;
+  readonly subject?: string | undefined;
+  readonly pages: readonly Pdf14PageSpec[];
+  readonly curveToleranceMm?: number | undefined;
+}
+
 export interface Pdf14Metrics {
   readonly header: string;
   readonly isPdf14: boolean;
   readonly byteLength: number;
+  readonly pageCount: number;
+  readonly pageMediaBoxesMm: readonly { readonly widthMm: number; readonly heightMm: number }[];
   readonly mediaBoxPt: readonly [number, number, number, number];
   readonly widthMm: number;
   readonly heightMm: number;
@@ -270,31 +290,30 @@ function appendCurveCommands(
   }
 }
 
-/**
- * Serialize 1:1 true-scale vector CAD geometry, filled polygons, and Helvetica text
- * into a deterministic, LF-only, zero-dependency PDF 1.4 byte array (EQ-INT-011, K-08).
- */
-export function writeVectorPdf14(input: VectorPdf14Input): Uint8Array {
-  if (!Number.isFinite(input.widthMm) || input.widthMm <= 0) {
-    throw new RangeError(`PDF widthMm must be positive finite, received ${String(input.widthMm)}`);
+function buildPageContentStream(
+  page: Pdf14PageSpec,
+  defaultCurveTolMm: number,
+): { readonly mediaBoxStr: string; readonly streamBody: string } {
+  if (!Number.isFinite(page.widthMm) || page.widthMm <= 0) {
+    throw new RangeError(`PDF widthMm must be positive finite, received ${String(page.widthMm)}`);
   }
-  if (!Number.isFinite(input.heightMm) || input.heightMm <= 0) {
-    throw new RangeError(`PDF heightMm must be positive finite, received ${String(input.heightMm)}`);
+  if (!Number.isFinite(page.heightMm) || page.heightMm <= 0) {
+    throw new RangeError(`PDF heightMm must be positive finite, received ${String(page.heightMm)}`);
   }
-  const curveTolMm = input.curveToleranceMm ?? 1e-3;
+  const curveTolMm = page.curveToleranceMm ?? defaultCurveTolMm;
   if (!Number.isFinite(curveTolMm) || curveTolMm <= 0) {
     throw new RangeError(
       `PDF curveToleranceMm must be positive finite, received ${String(curveTolMm)}`,
     );
   }
 
-  const widthPt = mmToPdfPt(input.widthMm);
-  const heightPt = mmToPdfPt(input.heightMm);
+  const widthPt = mmToPdfPt(page.widthMm);
+  const heightPt = mmToPdfPt(page.heightMm);
   const mediaBoxStr = `[0 0 ${formatFixedNumber(widthPt, 10)} ${formatFixedNumber(heightPt, 10)}]`;
 
   const cmds: string[] = ['1 J', '1 j']; // round cap & round join
 
-  for (const path of input.paths) {
+  for (const path of page.paths) {
     if (path.curves.length === 0) continue;
     if (!Number.isFinite(path.style.widthMm) || path.style.widthMm <= 0) {
       throw new RangeError(
@@ -330,7 +349,7 @@ export function writeVectorPdf14(input: VectorPdf14Input): Uint8Array {
     cmds.push('Q');
   }
 
-  for (const fill of input.fills ?? []) {
+  for (const fill of page.fills ?? []) {
     if (fill.pointsMm.length < 3) continue;
     cmds.push('q');
     cmds.push(
@@ -344,7 +363,7 @@ export function writeVectorPdf14(input: VectorPdf14Input): Uint8Array {
     cmds.push('Q');
   }
 
-  for (const textItem of input.texts ?? []) {
+  for (const textItem of page.texts ?? []) {
     if (textItem.text.length === 0) continue;
     if (!Number.isFinite(textItem.fontSizeMm) || textItem.fontSizeMm <= 0) {
       throw new RangeError(
@@ -378,23 +397,17 @@ export function writeVectorPdf14(input: VectorPdf14Input): Uint8Array {
     cmds.push('ET');
   }
 
-  const streamBody = `${cmds.join('\n')}\n`;
-  const trailerHash = computeDeterministicHexId32(`${mediaBoxStr}|${input.title}|${streamBody}`);
+  return { mediaBoxStr, streamBody: `${cmds.join('\n')}\n` };
+}
 
-  const objects: readonly string[] = [
-    `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
-    `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
-    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox ${mediaBoxStr} /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n`,
-    `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n`,
-    `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n`,
-    `6 0 obj\n<< /Length ${String(streamBody.length)} >>\nstream\n${streamBody}endstream\nendobj\n`,
-    `7 0 obj\n<< /Title ${encodePdfWinAnsiString(input.title)} /Author ${encodePdfWinAnsiString(input.author ?? '')} /Subject ${encodePdfWinAnsiString(input.subject ?? 'SJ Cad 1:1 Technical Drawing')} /Creator ${encodePdfWinAnsiString(FIXED_PDF_PRODUCER)} /Producer ${encodePdfWinAnsiString(FIXED_PDF_PRODUCER)} /CreationDate (${FIXED_PDF_DATE}) /ModDate (${FIXED_PDF_DATE}) >>\nendobj\n`,
-  ];
-
-  const header = '%PDF-1.4\n%SJCAD-1.6.0\n';
-  const parts: string[] = [header];
+function assemblePdf14Bytes(
+  objects: readonly string[],
+  infoObjNum: number,
+  trailerHash: string,
+): Uint8Array {
+  const parts: string[] = [FIXED_PDF_HEADER];
   const offsets: number[] = [0];
-  let cursor = header.length;
+  let cursor = FIXED_PDF_HEADER.length;
 
   for (const obj of objects) {
     offsets.push(cursor);
@@ -413,7 +426,7 @@ export function writeVectorPdf14(input: VectorPdf14Input): Uint8Array {
   }
   const trailer = [
     'trailer',
-    `<< /Size ${String(objects.length + 1)} /Root 1 0 R /Info 7 0 R /ID [<${trailerHash}> <${trailerHash}>] >>`,
+    `<< /Size ${String(objects.length + 1)} /Root 1 0 R /Info ${String(infoObjNum)} 0 R /ID [<${trailerHash}> <${trailerHash}>] >>`,
     'startxref',
     String(xrefOffset),
     '%%EOF',
@@ -432,6 +445,87 @@ export function writeVectorPdf14(input: VectorPdf14Input): Uint8Array {
 }
 
 /**
+ * Serialize 1:1 true-scale vector CAD geometry, filled polygons, and Helvetica text
+ * into a deterministic, LF-only, zero-dependency PDF 1.4 byte array (EQ-INT-011, K-08).
+ */
+export function writeVectorPdf14(input: VectorPdf14Input): Uint8Array {
+  const { mediaBoxStr, streamBody } = buildPageContentStream(input, input.curveToleranceMm ?? 1e-3);
+  const trailerHash = computeDeterministicHexId32(`${mediaBoxStr}|${input.title}|${streamBody}`);
+
+  const objects: readonly string[] = [
+    `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
+    `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`,
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox ${mediaBoxStr} /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n`,
+    `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n`,
+    `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n`,
+    `6 0 obj\n<< /Length ${String(streamBody.length)} >>\nstream\n${streamBody}endstream\nendobj\n`,
+    `7 0 obj\n<< /Title ${encodePdfWinAnsiString(input.title)} /Author ${encodePdfWinAnsiString(input.author ?? '')} /Subject ${encodePdfWinAnsiString(input.subject ?? 'SJ Cad 1:1 Technical Drawing')} /Creator ${encodePdfWinAnsiString(FIXED_PDF_PRODUCER)} /Producer ${encodePdfWinAnsiString(FIXED_PDF_PRODUCER)} /CreationDate (${FIXED_PDF_DATE}) /ModDate (${FIXED_PDF_DATE}) >>\nendobj\n`,
+  ];
+
+  return assemblePdf14Bytes(objects, 7, trailerHash);
+}
+
+/**
+ * Serialize a multi-page (N >= 1) 1:1 true-scale vector CAD drawing pack into a deterministic,
+ * LF-only, zero-dependency PDF 1.4 byte array (EQ-INT-013, K-08).
+ *
+ * Deterministic 1-based object layout:
+ * - `1`: /Catalog
+ * - `2`: /Pages (`/Kids [5 0 R ... (3+2N) 0 R] /Count N`)
+ * - `3`: /Font /F1 (/Helvetica), `4`: /Font /F2 (/Helvetica-Bold)
+ * - Page p in 1..N: `3 + 2p` /Page, `4 + 2p` content stream
+ * - `5 + 2N`: /Info (`FIXED_PDF_DATE`, `'SJ Cad 1.8.0'`), `6 + 2N` total xref entries.
+ */
+export function writeMultiPageVectorPdf14(input: MultiPageVectorPdf14Input): Uint8Array {
+  if (input.pages.length === 0) {
+    throw new RangeError('Multi-page PDF requires at least one page.');
+  }
+  const defaultCurveTolMm = input.curveToleranceMm ?? 1e-3;
+  if (!Number.isFinite(defaultCurveTolMm) || defaultCurveTolMm <= 0) {
+    throw new RangeError(
+      `PDF curveToleranceMm must be positive finite, received ${String(defaultCurveTolMm)}`,
+    );
+  }
+
+  const builtPages = input.pages.map((page) => buildPageContentStream(page, defaultCurveTolMm));
+  const pageCount = builtPages.length;
+  const kidsRefs: string[] = [];
+  for (let p = 1; p <= pageCount; p += 1) {
+    kidsRefs.push(`${String(3 + 2 * p)} 0 R`);
+  }
+
+  const objects: string[] = [
+    `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`,
+    `2 0 obj\n<< /Type /Pages /Kids [${kidsRefs.join(' ')}] /Count ${String(pageCount)} >>\nendobj\n`,
+    `3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n`,
+    `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n`,
+  ];
+
+  const hashParts: string[] = [input.title];
+  for (let i = 0; i < pageCount; i += 1) {
+    const p = i + 1;
+    const pageObjNum = 3 + 2 * p;
+    const streamObjNum = 4 + 2 * p;
+    const { mediaBoxStr, streamBody } = builtPages[i]!;
+    objects.push(
+      `${String(pageObjNum)} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox ${mediaBoxStr} /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${String(streamObjNum)} 0 R >>\nendobj\n`,
+    );
+    objects.push(
+      `${String(streamObjNum)} 0 obj\n<< /Length ${String(streamBody.length)} >>\nstream\n${streamBody}endstream\nendobj\n`,
+    );
+    hashParts.push(mediaBoxStr, streamBody);
+  }
+
+  const infoObjNum = 5 + 2 * pageCount;
+  objects.push(
+    `${String(infoObjNum)} 0 obj\n<< /Title ${encodePdfWinAnsiString(input.title)} /Author ${encodePdfWinAnsiString(input.author ?? '')} /Subject ${encodePdfWinAnsiString(input.subject ?? 'SJ Cad 1:1 Multi-Sheet Technical Drawing')} /Creator ${encodePdfWinAnsiString(FIXED_PDF_PRODUCER)} /Producer ${encodePdfWinAnsiString(FIXED_PDF_PRODUCER)} /CreationDate (${FIXED_PDF_DATE}) /ModDate (${FIXED_PDF_DATE}) >>\nendobj\n`,
+  );
+
+  const trailerHash = computeDeterministicHexId32(hashParts.join('|'));
+  return assemblePdf14Bytes(objects, infoObjNum, trailerHash);
+}
+
+/**
  * Independent read-back parser verifying PDF 1.4 header, exact /MediaBox mm dimensions,
  * byte-accurate xref table offsets, vector path coordinate bounds in mm, and K-08 determinism (EQ-INT-011).
  */
@@ -446,20 +540,34 @@ export function parsePdf14Metrics(pdfBytes: Uint8Array): Pdf14Metrics {
   const isPdf14 = header === '%PDF-1.4';
   const hasCrLf = text.includes('\r');
 
-  const mediaBoxMatch =
-    /\/MediaBox\s*\[\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s*\]/.exec(
-      text,
-    );
-  if (mediaBoxMatch === null) {
+  const mediaBoxRegex =
+    /\/MediaBox\s*\[\s*([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s+([-+0-9.eE]+)\s*\]/g;
+  const pageMediaBoxesMm: { readonly widthMm: number; readonly heightMm: number }[] = [];
+  let firstMediaBoxPt: readonly [number, number, number, number] | null = null;
+  for (const match of text.matchAll(mediaBoxRegex)) {
+    const mb0 = Number(match[1]);
+    const mb1 = Number(match[2]);
+    const mb2 = Number(match[3]);
+    const mb3 = Number(match[4]);
+    if (firstMediaBoxPt === null) {
+      firstMediaBoxPt = [mb0, mb1, mb2, mb3];
+    }
+    pageMediaBoxesMm.push({
+      widthMm: (mb2 - mb0) / PDF_PT_PER_MM,
+      heightMm: (mb3 - mb1) / PDF_PT_PER_MM,
+    });
+  }
+  if (firstMediaBoxPt === null) {
     throw new RangeError('PDF is missing a valid /MediaBox array.');
   }
-  const mb0 = Number(mediaBoxMatch[1]);
-  const mb1 = Number(mediaBoxMatch[2]);
-  const mb2 = Number(mediaBoxMatch[3]);
-  const mb3 = Number(mediaBoxMatch[4]);
-  const mediaBoxPt: readonly [number, number, number, number] = [mb0, mb1, mb2, mb3];
-  const widthMm = (mb2 - mb0) / PDF_PT_PER_MM;
-  const heightMm = (mb3 - mb1) / PDF_PT_PER_MM;
+  const mediaBoxPt = firstMediaBoxPt;
+  const widthMm = pageMediaBoxesMm[0]!.widthMm;
+  const heightMm = pageMediaBoxesMm[0]!.heightMm;
+  const pagesCountMatch = /\/Type\s*\/Pages\b[\s\S]*?\/Count\s+(\d+)/.exec(text);
+  const pageCount =
+    pagesCountMatch !== null
+      ? Number.parseInt(pagesCountMatch[1]!, 10)
+      : pageMediaBoxesMm.length;
 
   const xrefErrors: string[] = [];
   const startxrefMatch = /startxref\n(\d+)\n%%EOF/.exec(text);
@@ -585,6 +693,8 @@ export function parsePdf14Metrics(pdfBytes: Uint8Array): Pdf14Metrics {
     header,
     isPdf14,
     byteLength: pdfBytes.length,
+    pageCount,
+    pageMediaBoxesMm,
     mediaBoxPt,
     widthMm,
     heightMm,
