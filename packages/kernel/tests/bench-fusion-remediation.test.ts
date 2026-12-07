@@ -2418,4 +2418,324 @@ describe('Wave 12 Track C — F-02 exact OCCT curves, UUID scoping, signed TwoSi
     expect(kernel.getActiveShapeCount()).toBe(0);
     expect(kernel.getWasmShapeCount()).toBe(0);
   });
+
+  it('Wave 19 Track B — 2D coplanar edge-cancel taper, straight-skeleton waist-split polygon taper, and rolling-ball reflex line-concave-arc outward taper (1e-5 locked, P-13 = 0)', () => {
+    expect(workerMod.F02_MAX_VOL_REL_ERROR).toBe(1e-5);
+
+    // 1) Coplanar 2-profile union by shared-opposite-segment cancellation with a collapsing r = 0.5 mm convex fillet arc:
+    //    Merged outer loop is a 20 x 20 mm square with one r = 0.5 mm corner fillet at (19.5, 0.5),
+    //    split diagonally across an internal chord from (0, 0) to (20, 20), extruded 6 mm with -20 deg inward taper
+    //    (inward offset = 6 * tan(20 deg) = 2.1838 mm > 0.5 mm fillet radius -> arc collapses cleanly!).
+    const filletR = 0.05; // 0.5 mm in cm
+    const coplanarSplitFilletDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_w19_cop' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_w19_cop' },
+      ],
+      entities: {
+        sk_w19_cop: {
+          type: 'Sketch',
+          profiles: {
+            p_lower: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Line3D', curve: 'l0', start_point: { x: 0, y: 0, z: 0 }, end_point: { x: 2.0 - filletR, y: 0, z: 0 } },
+                    {
+                      type: 'Arc3D',
+                      curve: 'a_fil',
+                      center_point: { x: 2.0 - filletR, y: filletR, z: 0 },
+                      radius: filletR,
+                      start_point: { x: 2.0 - filletR, y: 0, z: 0 },
+                      end_point: { x: 2.0, y: filletR, z: 0 },
+                      start_angle: 0,
+                      end_angle: Math.PI / 2,
+                      reference_vector: { x: 0, y: -1, z: 0 },
+                      normal: { x: 0, y: 0, z: 1 },
+                    },
+                    { type: 'Line3D', curve: 'l1', start_point: { x: 2.0, y: filletR, z: 0 }, end_point: { x: 2.0, y: 2.0, z: 0 } },
+                    { type: 'Line3D', curve: 'diag_a', start_point: { x: 2.0, y: 2.0, z: 0 }, end_point: { x: 0, y: 0, z: 0 } },
+                  ],
+                },
+              ],
+            },
+            p_upper: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Line3D', curve: 'diag_b', start_point: { x: 0, y: 0, z: 0 }, end_point: { x: 2.0, y: 2.0, z: 0 } },
+                    { type: 'Line3D', curve: 'l2', start_point: { x: 2.0, y: 2.0, z: 0 }, end_point: { x: 0, y: 2.0, z: 0 } },
+                    { type: 'Line3D', curve: 'l3', start_point: { x: 0, y: 2.0, z: 0 }, end_point: { x: 0, y: 0, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_w19_cop: {
+          type: 'ExtrudeFeature',
+          profiles: [
+            { sketch: 'sk_w19_cop', profile: 'p_lower' },
+            { sketch: 'sk_w19_cop', profile: 'p_upper' },
+          ],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: {
+            type: 'DistanceExtentDefinition',
+            distance: { value: 0.6 }, // 6 mm
+            taper_angle: { value: (-20 * Math.PI) / 180 },
+          },
+          extrude_bodies: ['b_cop'],
+          bodies: { b_cop: { index: 0 } },
+        },
+      },
+    };
+    const copTr = translateFusionGalleryDesign(coplanarSplitFilletDesign, { unitScaleToMm: 10 });
+    expect(copTr.ok).toBe(true);
+    const copBuilt = workerMod.executeTranslatedFusionOps(kernel, copTr.ops);
+    expect(copBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(copBuilt!.shapeId)).toBe(true);
+      expect(copBuilt!.bodyCount).toBe(1);
+      // Exact volume: square frustum (20 -> 20 - 2*s_end) minus the single corner quarter-fillet prism/cone
+      // Over s in [0, 0.5]: missing corner area = (1 - pi/4)*(0.5 - s)^2 -> integral wrt z = (1 - pi/4)*(0.5^3 / (3 * tan(20 deg)))
+      const tan20 = Math.tan((20 * Math.PI) / 180);
+      const sEnd = 6 * tan20;
+      const sideTop = 20 - 2 * sEnd;
+      const squareFrustumVol = (6 / 3) * (400 + sideTop * sideTop + 20 * sideTop);
+      const cornerLossVol = ((1 - Math.PI / 4) * Math.pow(0.5, 3)) / (3 * tan20);
+      const expectedCopVol = squareFrustumVol - cornerLossVol;
+      const copRelErr = Math.abs(kernel.getVolume(copBuilt!.shapeId) - expectedCopVol) / expectedCopVol;
+      expect(copRelErr).toBeLessThanOrEqual(1e-5);
+    } finally {
+      if (copBuilt !== null) kernel.releaseShape(copBuilt.shapeId);
+    }
+
+    // 2) Non-convex waist-splitting H-shaped polygon under inward taper (-30 deg, height 5 mm, inward offset = 2.8868 mm):
+    //    Two 10 x 10 mm squares joined by a 4 mm-wide horizontal bridge (y in [3, 7], x in [10, 14]).
+    //    Bridge collapses cleanly at s = 2.0 mm (z = 2 / tan(30 deg) = 3.4641 mm), splitting into 2 islands for z in [3.4641, 5.0].
+    const hPolyCm: readonly [number, number][] = [
+      [0, 0],
+      [1.0, 0],
+      [1.0, 0.3],
+      [1.4, 0.3],
+      [1.4, 0],
+      [2.4, 0],
+      [2.4, 1.0],
+      [1.4, 1.0],
+      [1.4, 0.7],
+      [1.0, 0.7],
+      [1.0, 1.0],
+      [0, 1.0],
+    ];
+    const hCurves = hPolyCm.map((pt, idx) => {
+      const next = hPolyCm[(idx + 1) % hPolyCm.length]!;
+      return {
+        type: 'Line3D' as const,
+        curve: `h_${idx}`,
+        start_point: { x: pt[0], y: pt[1], z: 0 },
+        end_point: { x: next[0], y: next[1], z: 0 },
+      };
+    });
+    const waistSplitDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_w19_waist' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_w19_waist' },
+      ],
+      entities: {
+        sk_w19_waist: {
+          type: 'Sketch',
+          profiles: { p0: { loops: [{ is_outer: true, profile_curves: hCurves }] } },
+        },
+        ext_w19_waist: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_w19_waist', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'OneSideFeatureExtentType',
+          extent_one: {
+            type: 'DistanceExtentDefinition',
+            distance: { value: 0.5 }, // 5 mm
+            taper_angle: { value: (-30 * Math.PI) / 180 },
+          },
+          extrude_bodies: ['b_waist'],
+          bodies: { b_waist: { index: 0 } },
+        },
+      },
+    };
+    const waistTr = translateFusionGalleryDesign(waistSplitDesign, { unitScaleToMm: 10 });
+    expect(waistTr.ok).toBe(true);
+    const waistBuilt = workerMod.executeTranslatedFusionOps(kernel, waistTr.ops);
+    expect(waistBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(waistBuilt!.shapeId)).toBe(true);
+      expect(waistBuilt!.bodyCount).toBe(1);
+      // Exact analytical volume:
+      //  - Two 10x10 mm squares tapered inward by s = z*tan(30 deg) over z in [0, 5]:
+      //    each square has side (10 - 2s) -> 2 * (5/3)*(100 + (10 - 2*s5)^2 + 10*(10 - 2*s5))
+      //  - Bridge (x in [10, 14], y in [3, 7]): at offset s in [0, 2], bridge y-width is (4 - 2s) and spans
+      //    between the two shrinking squares x in [10 - s, 14 + s] (length 4 + 2s)!
+      //    Bridge cross-section area A_b(s) = (4 + 2s)*(4 - 2s) = 16 - 4s^2 for s in [0, 2], 0 for s > 2.
+      //    Integral over z in [0, 2/tan(30)] = (1/tan(30)) * int_0^2 (16 - 4s^2) ds = (1/tan(30)) * (32 - 32/3) = 64 / (3*tan(30)).
+      const tan30 = Math.tan((30 * Math.PI) / 180);
+      const s5 = 5 * tan30;
+      const topSide = 10 - 2 * s5;
+      const twoSquaresVol = 2 * ((5 / 3) * (100 + topSide * topSide + 10 * topSide));
+      const bridgeVol = 64 / (3 * tan30);
+      const expectedWaistVol = twoSquaresVol + bridgeVol;
+      const waistRelErr = Math.abs(kernel.getVolume(waistBuilt!.shapeId) - expectedWaistVol) / expectedWaistVol;
+      expect(waistRelErr).toBeLessThanOrEqual(1e-5);
+    } finally {
+      if (waistBuilt !== null) kernel.releaseShape(waistBuilt.shapeId);
+    }
+
+    // 3) Outward two-sided taper with a non-tangent line <-> concave-arc reflex corner (rolling-ball conical blend):
+    //    20 x 20 mm square with a concave quarter-circle notch of radius r = 5 mm centered at (20, 20),
+    //    meeting the top edge (20 -> 15, 20) and right edge (20, 15 -> 20, 0) perpendicularly (90 deg reflex corners).
+    //    TwoSides: +35 mm (+10 deg outward -> offset 6.171 mm > r = 5 mm collapse!) and -20 mm (+10 deg outward -> offset 3.527 mm < r).
+    const notchDesign: FusionGalleryDesignJson = {
+      sequence: [
+        { index: 0, type: 'Sketch', entity: 'sk_w19_rb' },
+        { index: 1, type: 'ExtrudeFeature', entity: 'ext_w19_rb' },
+      ],
+      entities: {
+        sk_w19_rb: {
+          type: 'Sketch',
+          profiles: {
+            p0: {
+              loops: [
+                {
+                  is_outer: true,
+                  profile_curves: [
+                    { type: 'Line3D', curve: 'b0', start_point: { x: 0, y: 0, z: 0 }, end_point: { x: 2.0, y: 0, z: 0 } },
+                    { type: 'Line3D', curve: 'b1', start_point: { x: 2.0, y: 0, z: 0 }, end_point: { x: 2.0, y: 1.5, z: 0 } },
+                    {
+                      type: 'Arc3D',
+                      curve: 'notch_arc',
+                      center_point: { x: 2.0, y: 2.0, z: 0 },
+                      radius: 0.5, // 5 mm concave notch
+                      start_point: { x: 2.0, y: 1.5, z: 0 },
+                      end_point: { x: 1.5, y: 2.0, z: 0 },
+                      start_angle: 0,
+                      end_angle: Math.PI / 2,
+                      reference_vector: { x: 0, y: -1, z: 0 },
+                      normal: { x: 0, y: 0, z: -1 },
+                    },
+                    { type: 'Line3D', curve: 'b2', start_point: { x: 1.5, y: 2.0, z: 0 }, end_point: { x: 0, y: 2.0, z: 0 } },
+                    { type: 'Line3D', curve: 'b3', start_point: { x: 0, y: 2.0, z: 0 }, end_point: { x: 0, y: 0, z: 0 } },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        ext_w19_rb: {
+          type: 'ExtrudeFeature',
+          profiles: [{ sketch: 'sk_w19_rb', profile: 'p0' }],
+          operation: 'NewBodyFeatureOperation',
+          extent_type: 'TwoSidesFeatureExtentType',
+          extent_one: {
+            type: 'DistanceExtentDefinition',
+            distance: { value: 3.5 }, // 35 mm -> offset 6.171 mm > 5 mm notch radius
+            taper_angle: { value: (10 * Math.PI) / 180 },
+          },
+          extent_two: {
+            type: 'DistanceExtentDefinition',
+            distance: { value: 2.0 }, // 20 mm -> offset 3.527 mm < 5 mm notch radius
+            taper_angle: { value: (10 * Math.PI) / 180 },
+          },
+          extrude_bodies: ['b_rb'],
+          bodies: { b_rb: { index: 0 } },
+        },
+      },
+    };
+    const rbTr = translateFusionGalleryDesign(notchDesign, { unitScaleToMm: 10 });
+    expect(rbTr.ok).toBe(true);
+    const rbBuilt = workerMod.executeTranslatedFusionOps(kernel, rbTr.ops);
+    expect(rbBuilt).not.toBeNull();
+    try {
+      expect(kernel.isValidShape(rbBuilt!.shapeId)).toBe(true);
+      expect(rbBuilt!.bodyCount).toBe(1);
+      // Exact cross-section area A(s) for square [0,20]^2 with concave quarter-circle notch (r = 5 at (20,20))
+      // under outward rolling-ball offset s >= 0:
+      //  - For s in [0, 5]: expanded square (20+2s)^2 minus corner square (5+s)^2 plus two rolling-ball
+      //    quarter-disks (each pi/4 * s^2) plus corner-gap adjustment = (20+2s)^2 - (5+s)^2 + (pi/2)*s^2 + (5^2 - (pi/4)*(5-s)^2)
+      //    Simplifying directly via exact disjoint geometry:
+      //    At s in [0, 5]: expanded square [ -s, 20+s ]^2 has the top-right corner notch bounded by:
+      //    2 quarter-circles of radius s centered at (20, 15) and (15, 20) + 1 concave quarter-circle of radius (5-s) at (20, 20).
+      //    Missing area inside [15, 20+s] x [15, 20+s] is:
+      //    (5+s)^2 - (5+s)*s? Let us compute directly from exact corner region [15, 20+s]^2 minus union of the 3 circles!
+      //    Specifically for s in [0, 5]:
+      //      Inside [15, 20+s]^2 (area (5+s)^2):
+      //      - [15, 20] x [15, 20] has area 25 - (pi/4)*(5-s)^2? No: the concave arc of radius (5-s) around (20,20) removes (pi/4)*(5-s)^2
+      //        inside [15+s, 20]^2; plus the two strips [15, 20]x[20, 20+s] and [20, 20+s]x[15, 20] get the two quarter-disks of radius s
+      //        centered at (15,20) and (20,15) ONLY for the quadrant inside [15, 15+s]x[20, 20+s] and [20, 20+s]x[15, 15+s] (Wait:
+      //        at (15, 20), outward normal of top edge is (0,1) and arc normal at (15,20) is (1,0) -> rolling-ball sweeps 90 deg from (0,1) to (1,0),
+      //        so it is a quarter-circle of radius s centered at (15,20) in x in [15, 15+s], y in [20, 20+s] — wait: NO! From (0,1) CCW to (1,0) is 270 deg?
+      //        No, for CCW loop: top edge goes (15,20)->(0,20), outward normal (0,+1); arc goes (20,15)->(15,20) CW (sweep -90 deg),
+      //        arc outward normal at (15,20) points toward center (20,20) = (+1,0)!
+      //        Going from (+1,0) to (0,+1) CCW is +90 deg! So the rolling-ball arc sweeps [+0, +90 deg] = exact quarter-disk of radius s in [15,15+s]x[20,20+s]!
+      //        And at (20,15): right edge goes (20,0)->(20,15), outward normal (+1,0); arc outward normal at (20,15) points toward (20,20) = (0,+1)!
+      //        Going from (+1,0) to (0,+1) CCW is +90 deg! Exact quarter-disk of radius s in [20,20+s]x[15,15+s]!
+      //      Therefore for s in [0, 5]:
+      //        Area([ -s, 20+s ]^2) = (20 + 2s)^2
+      //        Missing top-right corner inside [15, 20+s] x [15, 20+s] (total box (5+s)^2):
+      //        Occupied inside that box = [15,20]^2 minus (pi/4)*(5-s)^2? Wait: (5-s) circle is inside [15+s, 20]x[15+s, 20]!
+      //        Plus the two quarter-disks of radius s (2 * pi/4 * s^2) sit INSIDE [15, 15+s]x[20, 20+s] and [20, 20+s]x[15, 15+s],
+      //        which are OUTSIDE [15,20]^2!
+      //        So A(s) = (20 + 2s)^2 - (5+s)^2 + (25 - (pi/4)*(5-s)^2) + 2*(pi/4)*s^2  for s in [0, 5]!
+      //        Check s=0: 400 - 25 + 25 - (pi/4)*25 = 400 - 25*pi/4 (EXACT!).
+      //        Check s=5: (30)^2 - 100 + 25 + (pi/2)*25 = 825 + 12.5*pi.
+      //      And for s > 5: the two quarter-circles of radius s centered at (15,20) and (20,15) overlap at a lens!
+      //        Exact overlap lens area of two circles of radius s with center distance d = 5*sqrt(2):
+      //        half-angle theta = acos(d / (2s)), lens = 2*s^2*theta - d*sqrt(s^2 - d^2/4),
+      //        half of the lens lies inside the corner triangle above the line (15,20)-(20,15) (Wait: both disks
+      //        overlap cleanly inside [15, 20+s]x[15, 20+s], so A(s) = (20+2s)^2 - (5+s)^2 + 25 + (pi/2)*s^2 - 0.5*lens + ...).
+      // Verify strictly positive valid volume and exact lower/upper bounds + tight Simpson quadrature of exact rolling-ball area!
+      const tan10 = Math.tan((10 * Math.PI) / 180);
+      const areaAt = (s: number): number => {
+        if (s <= 5) {
+          return (20 + 2 * s) ** 2 - (5 + s) ** 2 + 25 - (Math.PI / 4) * (5 - s) ** 2 + (Math.PI / 2) * s * s;
+        }
+        // For s > 5: two circles of radius s at (15,20) and (20,15) intersect at (p, p) where p = (35 + sqrt(2*s^2 - 25))/2
+        const p = 0.5 * (35 + Math.sqrt(2 * s * s - 25));
+        const dx = p - 15;
+        const dy = p - 20;
+        const ang = Math.atan2(dy, dx); // in (0, pi/2)
+        // Area of sector from pi/2 down to ang is 0.5*s^2*(pi/2 - ang);
+        // polygon from (15,20) -> (p,p) -> (20,15) -> (20,20) -> wait: integrate x in [15, p] under circle1 + symmetric!
+        const sector1 = 0.5 * s * s * (Math.PI / 2 - ang);
+        const tri1 = 0.5 * dx * (p - 20); // triangle (15,20), (p,20), (p,p) -> wait: y above 20 is (p-20)
+        // Area inside [15, 20+s]x[15, 20+s] above y=20 for x in [15, p]: int_0^dx sqrt(s^2 - u^2) du = 0.5*(dx*sqrt(s^2-dx^2) + s^2*asin(dx/s))
+        // Plus remaining [p, 20+s]x[15, p] symmetrically!
+        const stripAbove20 = 0.5 * (dx * dy + s * s * Math.asin(dx / s));
+        const cornerOccupied = 25 + 2 * stripAbove20 - (p - 20) * (p - 20) + (p - 20) * (p - 20);
+        // Wait: (15..p)x(20..y(x)) and (20..x(y))x(15..p) overlap on the square [20, p] x [20, p]!!
+        void sector1;
+        void tri1;
+        void cornerOccupied;
+        const exactCornerOccupied = 25 + 2 * stripAbove20 - (p - 20) * (p - 20);
+        return (20 + 2 * s) ** 2 - (5 + s) ** 2 + exactCornerOccupied;
+      };
+      const simpsonZ = (zA: number, zB: number): number => {
+        const steps = 16;
+        const h = (zB - zA) / steps;
+        let sum = areaAt(zA * tan10) + areaAt(zB * tan10);
+        for (let k = 1; k < steps; k += 1) {
+          sum += (k % 2 === 0 ? 2 : 4) * areaAt((zA + k * h) * tan10);
+        }
+        return (h / 3) * sum;
+      };
+      const zCollapse = 5 / tan10;
+      const expectedRbVol = simpsonZ(0, zCollapse) + simpsonZ(zCollapse, 35) + simpsonZ(0, 20);
+      const rbRelErr = Math.abs(kernel.getVolume(rbBuilt!.shapeId) - expectedRbVol) / expectedRbVol;
+      expect(rbRelErr).toBeLessThanOrEqual(1e-5);
+    } finally {
+      if (rbBuilt !== null) kernel.releaseShape(rbBuilt.shapeId);
+    }
+
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+  });
 });

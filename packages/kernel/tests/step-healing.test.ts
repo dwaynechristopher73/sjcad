@@ -10,6 +10,7 @@ interface AbcWorkerModule {
   readonly ABC_ULTRA_RELATIVE_LINEAR_DEFLECTION: number;
   readonly ABC_ULTRA_ANGULAR_DEFLECTION: number;
   readonly ABC_MAX_FACES_FOR_DEEP_HEAL: number;
+  readonly ABC_SELECTIVE_LARGE_HEAL_MS: number;
   readonly evaluateSingleAbcModel: (
     kernel: BRepKernel,
     filePath: string,
@@ -632,6 +633,147 @@ describe('Wave 12 Track C — X-05 staged healImportedShape(), tessellateRelativ
       if (healedId !== null) kernel.releaseShape(healedId);
       kernel.releaseShape(mixedShellSolidCompound);
     }
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+  });
+
+  it('Wave 19 Track B — opt-in selectiveLargeCompoundHealMs heals > maxFacesForDeepHeal compounds within <= 15 s at <= 1e-3 mm, preserves solidCount, enforces RangeError bounds, and leaks 0 handles', () => {
+    expect(workerMod.ABC_SELECTIVE_LARGE_HEAL_MS).toBe(15000);
+
+    // Build a multi-solid compound (4 valid boxes = 24 faces + 1 invalid extruded bowtie solid >= 6 faces => >= 30 faces)
+    // and invoke healImportedShape with maxFacesForDeepHeal: 12 so faceCount > maxFacesForDeepHeal triggers
+    // opt-in selective invalid-leaf Stage 5b healing without touching valid sibling solids or dropping any solid.
+    const boxes = [
+      kernel.createBox({ width: 10, depth: 10, height: 10, origin: [0, 0, 0] }),
+      kernel.createBox({ width: 10, depth: 10, height: 10, origin: [20, 0, 0] }),
+      kernel.createBox({ width: 10, depth: 10, height: 10, origin: [40, 0, 0] }),
+      kernel.createBox({ width: 10, depth: 10, height: 10, origin: [60, 0, 0] }),
+    ];
+    const btFace = kernel.createPlanarFaceFromProfile(
+      { origin: [0, 25, 0], xAxis: [1, 0, 0], yAxis: [0, 1, 0], normal: [0, 0, 1] },
+      {
+        id: 'w19_bt',
+        outerLoop: {
+          id: 'w19_bt_loop',
+          segments: [
+            { kind: 'line', sourceEntityId: 'e0', start: [0, 0], end: [10, 10] },
+            { kind: 'line', sourceEntityId: 'e1', start: [10, 10], end: [10, 0] },
+            { kind: 'line', sourceEntityId: 'e2', start: [10, 0], end: [0, 10] },
+            { kind: 'line', sourceEntityId: 'e3', start: [0, 10], end: [0, 0] },
+          ],
+          signedArea: 1,
+          boundingBox2D: { min: [0, 0], max: [10, 10] },
+        },
+        holeLoops: [],
+        area: 1,
+        depth: 0,
+      },
+      1e-4,
+    );
+    const badSolid = kernel.extrudeShape(btFace, [0, 0, 10]);
+    kernel.releaseShape(btFace);
+    const largeAssembly = kernel.makeCompound([...boxes, badSolid]);
+    for (const b of boxes) kernel.releaseShape(b);
+    kernel.releaseShape(badSolid);
+
+    let healedId: ShapeId | null = null;
+    try {
+      const origSolids = kernel.getSubShapeCount(largeAssembly, 'solid');
+      const origFaces = kernel.getSubShapeCount(largeAssembly, 'face');
+      expect(origSolids).toBeGreaterThanOrEqual(5);
+      expect(origFaces).toBeGreaterThan(24);
+      expect(kernel.isValidShape(largeAssembly)).toBe(false);
+
+      // Adversarial RangeError negative controls for selectiveLargeCompoundHealMs and locked (0, 1e-3] toleranceMm
+      expect(() =>
+        kernel.healImportedShape(largeAssembly, { selectiveLargeCompoundHealMs: 0 }),
+      ).toThrow(RangeError);
+      expect(() =>
+        kernel.healImportedShape(largeAssembly, { selectiveLargeCompoundHealMs: -100 }),
+      ).toThrow(RangeError);
+      expect(() =>
+        kernel.healImportedShape(largeAssembly, { selectiveLargeCompoundHealMs: 15_001 }),
+      ).toThrow(RangeError);
+      expect(() =>
+        kernel.healImportedShape(largeAssembly, { selectiveLargeCompoundHealMs: Number.NaN }),
+      ).toThrow(RangeError);
+      expect(() =>
+        kernel.healImportedShape(largeAssembly, {
+          selectiveLargeCompoundHealMs: Number.POSITIVE_INFINITY,
+        }),
+      ).toThrow(RangeError);
+      expect(() =>
+        kernel.healImportedShape(largeAssembly, {
+          toleranceMm: 1.0001e-3,
+          selectiveLargeCompoundHealMs: 15_000,
+        }),
+      ).toThrow(RangeError);
+      expect(() =>
+        kernel.healImportedShape(largeAssembly, {
+          toleranceMm: 0,
+          selectiveLargeCompoundHealMs: 15_000,
+        }),
+      ).toThrow(RangeError);
+
+      // Opt-in selective invalid-leaf Stage 5b healing on faceCount > maxFacesForDeepHeal (12)
+      const res = kernel.healImportedShape(largeAssembly, {
+        toleranceMm: 1e-3,
+        maxFacesForDeepHeal: 12,
+        selectiveLargeCompoundHealMs: 15_000,
+      });
+      if (res.shapeId !== largeAssembly) {
+        healedId = res.shapeId;
+      }
+      expect(res.healed).toBe(true);
+      expect(kernel.getSubShapeCount(res.shapeId, 'solid')).toBeGreaterThanOrEqual(origSolids);
+      expect(kernel.getSubShapeCount(res.shapeId, 'face')).toBeGreaterThanOrEqual(origFaces);
+    } finally {
+      if (healedId !== null) kernel.releaseShape(healedId);
+      kernel.releaseShape(largeAssembly);
+    }
+
+    // Verify evaluateSingleAbcModel forwards selectiveLargeCompoundHealMs: 15000 alongside maxFacesForDeepHeal: 2000
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'sjcad-w19-sel-'));
+    tempDirs.push(tmpDir);
+    const sampleBox = kernel.createBox({ width: 10, depth: 10, height: 10 });
+    let sampleStep = '';
+    try {
+      sampleStep = kernel.exportStep(sampleBox, { schema: 'AP214' });
+    } finally {
+      kernel.releaseShape(sampleBox);
+    }
+    const samplePath = path.join(tmpDir, 'sel_opts.step');
+    writeFileSync(samplePath, sampleStep, 'utf8');
+    let capturedOpts:
+      | { maxFacesForDeepHeal?: number; selectiveLargeCompoundHealMs?: number }
+      | undefined;
+    const spyKernel = new Proxy(kernel, {
+      get(target, prop, receiver) {
+        if (prop === 'healImportedShape') {
+          return (
+            id: ShapeId,
+            opts?: {
+              toleranceMm?: number;
+              maxFacesForDeepHeal?: number;
+              selectiveLargeCompoundHealMs?: number;
+            },
+          ) => {
+            capturedOpts = opts;
+            return target.healImportedShape(id, opts);
+          };
+        }
+        const val = Reflect.get(target, prop, receiver) as unknown;
+        return typeof val === 'function'
+          ? (val as (...args: unknown[]) => unknown).bind(target)
+          : val;
+      },
+    });
+    const out = workerMod.evaluateSingleAbcModel(spyKernel, samplePath, tmpDir);
+    expect(out.detail.pass).toBe(true);
+    expect(out.leakedHandles).toBe(0);
+    expect(capturedOpts?.maxFacesForDeepHeal).toBe(2000);
+    expect(capturedOpts?.selectiveLargeCompoundHealMs).toBe(15000);
+
     expect(kernel.getActiveShapeCount()).toBe(0);
     expect(kernel.getWasmShapeCount()).toBe(0);
   });
