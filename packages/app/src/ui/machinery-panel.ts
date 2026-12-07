@@ -726,7 +726,7 @@ export class MachineryPanel {
     });
     this.#d02GdtGenerateBtn = createActionButton('Generate Multi-Sheet Pack', 'mach-d02-gdt-generate-btn', () => callbacks.onGenerateHlr(this.#collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
     this.#d02GdtExportPdfBtn = createActionButton('Export Multi-Sheet PDF (1:1)', 'mach-d02-gdt-export-pdf-btn', () => callbacks.onExportHlrOrPackage('drawing-pdf', this.#collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
-    this.#d02GdtStatusEl = createBadge('studio-hint-text', 'Ready (D-02 Ph. 2)', 'mach-d02-gdt-status');
+    this.#d02GdtStatusEl = createBadge('Ready (D-02 Ph. 2)', 'studio-hint-text', 'mach-d02-gdt-status');
 
     const d02GdtDetails = createEl(
       'details',

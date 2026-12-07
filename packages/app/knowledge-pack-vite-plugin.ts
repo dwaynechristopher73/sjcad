@@ -1301,7 +1301,7 @@ interface ChunkCollectedItem {
   readonly value: string;
   readonly objValue?: unknown;
   readonly objKey?: string | undefined;
-  readonly kind: 'expr' | 'quasi' | 'obj' | 'obj-flat' | 'arr-flat' | 'obj-deep' | 'obj-spread' | 'tmpl' | 'obj-keys';
+  readonly kind: 'expr' | 'quasi' | 'obj' | 'obj-flat' | 'arr-flat' | 'obj-deep' | 'obj-spread' | 'tmpl' | 'obj-keys' | 'obj-keys-spread';
   readonly spans?: readonly (readonly [number, number])[] | undefined;
 }
 
@@ -1767,7 +1767,7 @@ function scanChunkCopyItems(
       // mutation-safe shallow/deep clone wrappers (`{...$[k]}`, `[...$[k]]`, or `_c($[k])`).
       if (role !== 'occt' && (ts.isObjectLiteralExpression(n) || ts.isArrayLiteralExpression(n))) {
         const len = n.getEnd() - n.getStart(sf);
-        if (len >= (role === 'main' ? 10 : 14)) {
+        if (len >= 10) {
           const ev = evalPureJsonAst(n, sjTNames, sjSNames, copyTable, shortCopyTable);
           if (ev.ok) {
             const isFlatObj =
@@ -1797,12 +1797,12 @@ function scanChunkCopyItems(
           }
         }
       }
-      // Externalize long property-key tuples on mixed object literals (`W18-R4`: `_o(_[slot], v0, v1, ...)`),
+      // Externalize long property-key tuples on mixed object literals (`W18-R4`/`W19-R4`: `_o(_[slot], v0, v1, ...)`),
       // preserving exact left-to-right value evaluation order and exact `Object.keys()` insertion order.
       if (
         role !== 'occt' &&
         ts.isObjectLiteralExpression(n) &&
-        n.properties.length >= 3 &&
+        n.properties.length >= 2 &&
         !isInAssignmentTarget(n)
       ) {
         const keys: string[] = [];
@@ -1839,7 +1839,6 @@ function scanChunkCopyItems(
             }
             seen.add(k);
             keys.push(k);
-            keyChars += k.length + 1;
             valNodes.push(p.name);
             valSpans.push([p.name.getStart(sf), p.name.getEnd()] as const);
           } else {
@@ -1847,7 +1846,7 @@ function scanChunkCopyItems(
             break;
           }
         }
-        if (ok && keyChars >= 20) {
+        if (ok && keyChars >= 10) {
           pushItem(nextBlock, {
             start: n.getStart(sf),
             end: n.getEnd(),
@@ -1858,6 +1857,69 @@ function scanChunkCopyItems(
             spans: valSpans,
           });
           for (const vn of valNodes) walk(vn, nextBlock, nextSafe);
+          return;
+        }
+        // Contiguous non-spread property runs inside objects with spreads (`{ ...base, ..._o(_[slot], v0, v1) }`)
+        const props = n.properties;
+        const covered: boolean[] = new Array<boolean>(props.length).fill(false);
+        const childWalkNodes: ts.Node[] = [];
+        let spreadExtracted = false;
+        let i = 0;
+        while (i < props.length) {
+          let j = i;
+          const runKeys: string[] = [];
+          const runValNodes: ts.Node[] = [];
+          const runValSpans: (readonly [number, number])[] = [];
+          const runSeen = new Set<string>();
+          let runKeyChars = 0;
+          while (j < props.length) {
+            const p = props[j]!;
+            if (
+              ts.isPropertyAssignment(p) &&
+              (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) || ts.isNumericLiteral(p.name)) &&
+              !(ts.isBinaryExpression(p.initializer) && p.initializer.operatorToken.kind === ts.SyntaxKind.CommaToken)
+            ) {
+              const k = p.name.text;
+              if (k === '__proto__' || runSeen.has(k)) break;
+              runSeen.add(k);
+              runKeys.push(k);
+              runKeyChars += k.length + 1;
+              runValNodes.push(p.initializer);
+              runValSpans.push([p.initializer.getStart(sf), p.initializer.getEnd()] as const);
+              j++;
+            } else if (ts.isShorthandPropertyAssignment(p) && p.objectAssignmentInitializer === undefined) {
+              const k = p.name.text;
+              if (k === '__proto__' || runSeen.has(k)) break;
+              runSeen.add(k);
+              runKeys.push(k);
+              runValNodes.push(p.name);
+              runValSpans.push([p.name.getStart(sf), p.name.getEnd()] as const);
+              j++;
+            } else {
+              break;
+            }
+          }
+          if (j - i >= 2 && !(i === 0 && j === props.length) && runKeyChars >= 14) {
+            pushItem(nextBlock, {
+              start: props[i]!.getStart(sf),
+              end: props[j - 1]!.getEnd(),
+              value: '',
+              objValue: runKeys,
+              objKey: JSON.stringify(runKeys),
+              kind: 'obj-keys-spread',
+              spans: runValSpans,
+            });
+            for (let k = i; k < j; k++) covered[k] = true;
+            for (const vn of runValNodes) childWalkNodes.push(vn);
+            spreadExtracted = true;
+          }
+          i = j > i ? j : i + 1;
+        }
+        if (spreadExtracted) {
+          for (const vn of childWalkNodes) walk(vn, nextBlock, nextSafe);
+          for (let k = 0; k < props.length; k++) {
+            if (!covered[k]) walk(props[k]!, nextBlock, nextSafe);
+          }
           return;
         }
       }
@@ -2537,6 +2599,7 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
           ['Number', 'parseInt', ['_PI', '$PI']],
           ['Array', 'isArray', ['_Y', '$Y', '$1']],
           ['Array', 'from', ['_B0', '$k', '$m']],
+          ['Symbol', 'for', ['_SF', '$SF']],
         ]
       : [
           ['Number', 'isFinite', ['_F', '$F', '_1']],
@@ -2545,6 +2608,16 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
           ['Math', 'min', ['_N', '$N', '_5']],
           ['Math', 'hypot', ['_H', '$H', '_6']],
           ['Math', 'PI', ['_P', '$P', '_0']],
+          ['Math', 'round', ['_M', '$M', '$g']],
+          ['Math', 'floor', ['_U', '$U', '$e']],
+          ['Math', 'cos', ['_C', '$C', '_9']],
+          ['Math', 'sin', ['_S', '$S', '_8']],
+          ['Math', 'atan2', ['_T', '$T', '$h']],
+          ['Array', 'isArray', ['_Y', '$Y', '$1']],
+          ['Object', 'assign', ['_W', '$W', '$d']],
+          ['Object', 'keys', ['_K0', '$K', '$b']],
+          ['Object', 'entries', ['_G', '$G', '$c']],
+          ['Symbol', 'for', ['_SF', '$SF']],
         ];
   const globalAliases: readonly (readonly [string, readonly string[]])[] =
     role === 'worker'
@@ -2855,11 +2928,17 @@ export function optimizeChunkWithCopyBlocks(
   };
 
   const emitItemEdits = (it: ChunkCollectedItem, ref: string): void => {
-    if ((it.kind === 'tmpl' || it.kind === 'obj-keys') && it.spans !== undefined && it.spans.length > 0) {
+    if (
+      (it.kind === 'tmpl' || it.kind === 'obj-keys' || it.kind === 'obj-keys-spread') &&
+      it.spans !== undefined &&
+      it.spans.length > 0
+    ) {
       const fnSym = it.kind === 'tmpl' ? ((usedFmt = true), fmtSym) : ((usedObj = true), objSym);
-      const prev = it.start > 0 ? code[it.start - 1]! : '';
-      const lead = /[A-Za-z0-9_$]/.test(prev) ? ' ' : '';
-      edits.push({ start: it.start, end: it.spans[0]![0], rep: `${lead}${fnSym}(${ref},` });
+      const prefix =
+        it.kind === 'obj-keys-spread'
+          ? `...${fnSym}(${ref},`
+          : `${/[A-Za-z0-9_$]/.test(it.start > 0 ? code[it.start - 1]! : '') ? ' ' : ''}${fnSym}(${ref},`;
+      edits.push({ start: it.start, end: it.spans[0]![0], rep: prefix });
       for (let j = 1; j < it.spans.length; j++) {
         edits.push({ start: it.spans[j - 1]![1], end: it.spans[j]![0], rep: ',' });
       }

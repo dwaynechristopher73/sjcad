@@ -548,6 +548,34 @@ export function withTempShape<T>(
   }
 }
 
+function releaseShapesBestEffort(k: BRepKernel, ids: Iterable<ShapeId>, skip?: ShapeId | null): void {
+  for (const id of ids) {
+    if (id !== skip) {
+      try {
+        k.releaseShape(id);
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+  }
+}
+
+function toExactUint8Array(src: Uint8Array): Uint8Array {
+  return src.byteOffset === 0 && src.byteLength === src.buffer.byteLength ? src : src.slice();
+}
+
+function emptyMeshBuffers(): {
+  readonly positions: Float32Array;
+  readonly normals: Float32Array;
+  readonly indices: Uint32Array;
+} {
+  return {
+    positions: new Float32Array(0),
+    normals: new Float32Array(0),
+    indices: new Uint32Array(0),
+  };
+}
+
 export interface ActiveSolidTarget {
   readonly kernel: BRepKernel;
   readonly shapeId: ShapeId;
@@ -2054,11 +2082,7 @@ function buildPresetNurbsSurfaceShape(
       nurbsSpec: net.nurbs,
     };
   } finally {
-    for (const id of temps) {
-      if (id !== resultId) {
-        k.releaseShape(id);
-      }
-    }
+    releaseShapesBestEffort(k, temps, resultId);
   }
 }
 
@@ -2658,9 +2682,7 @@ function handleLoadAssemblyPreset(
     };
     return buildAssemblySceneResponse(activeAssembly);
   } catch (error) {
-    for (const shapeId of prototypeShapes.values()) {
-      k.releaseShape(shapeId);
-    }
+    releaseShapesBestEffort(k, prototypeShapes.values());
     throw error;
   }
 }
@@ -3350,28 +3372,18 @@ function withHlrTargetShape<T>(
       quantity: r.quantity,
       massGrams: r.totalMassGrams,
     }));
-    const ownedIds: ShapeId[] = [];
-    try {
+    return withTempShapes(k, (track) => {
       const locatedIds: ShapeId[] = [];
       for (const leaf of visibleLeaves) {
         const protoId = asm.prototypeShapes.get(leaf.partDefinitionId);
         if (protoId !== undefined) {
-          const locId = k.locateShape(protoId, leaf.worldMatrix3x4);
-          ownedIds.push(locId);
-          locatedIds.push(locId);
+          locatedIds.push(track(k.locateShape(protoId, leaf.worldMatrix3x4)));
         }
       }
       if (locatedIds.length === 0) {
         throw new Error('Active assembly has no visible solid parts to project.');
       }
-      const compoundId =
-        locatedIds.length === 1
-          ? locatedIds[0]!
-          : (() => {
-              const cid = k.makeCompound(locatedIds);
-              ownedIds.push(cid);
-              return cid;
-            })();
+      const compoundId = locatedIds.length === 1 ? locatedIds[0]! : track(k.makeCompound(locatedIds));
       return fn({
         kernel: k,
         shapeId: compoundId,
@@ -3381,11 +3393,7 @@ function withHlrTargetShape<T>(
         bomRows,
         materialName: 'Multi-Material Assembly',
       });
-    } finally {
-      for (const id of ownedIds) {
-        k.releaseShape(id);
-      }
-    }
+    });
   }
   if (source === 'active-sheet-metal') {
     if (activeSheetMetal === null) {
@@ -3652,6 +3660,42 @@ function buildMultiSheetDrawingForTarget(
   });
 }
 
+function buildDrawingHlrPreview(
+  title: string,
+  params: HlrPreviewRequestParams,
+  svgPreview: string,
+  sheet: TechnicalDrawingArtifact['sheet'],
+  art: TechnicalDrawingArtifact,
+  extraMeta?: Partial<NonNullable<HlrPreviewPayload['drawingMeta']>>,
+): HlrPreviewPayload {
+  return {
+    title,
+    source: params.source,
+    convention: params.convention,
+    includeHiddenLines: params.includeHiddenLines,
+    svgPreview,
+    views: params.views.map((view) => ({
+      view,
+      visibleEdgeCount: art.dimensionCount,
+      hiddenEdgeCount: art.sectionHatchLineCount,
+      deduplicatedHiddenCount: 0,
+    })),
+    bounds2D: { widthMm: sheet.widthMm, heightMm: sheet.heightMm },
+    totalVisibleEdges: art.dimensionCount,
+    totalHiddenEdges: art.sectionHatchLineCount,
+    drawingMeta: {
+      sheetFormat: sheet.format,
+      scaleLabel: art.scaleLabel,
+      displayUnit: art.displayUnit,
+      viewCount: art.viewCount,
+      dimensionCount: art.dimensionCount,
+      sectionHatchLineCount: art.sectionHatchLineCount,
+      bomRowCount: art.bomRowCount,
+      ...extraMeta,
+    },
+  };
+}
+
 function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPayload {
   if (params.views.length === 0) {
     throw new RangeError('Select at least one orthographic or isometric view before generating HLR.');
@@ -3660,72 +3704,18 @@ function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPa
     if (params.drawingSheet?.enabled === true) {
       if (isPhase2DrawingRequested(params)) {
         const pack = buildMultiSheetDrawingForTarget(k, shapeId, title, bbox, params, droHoles, bomRows, materialName);
-        const art = pack.primary;
         const idx = Math.max(0, Math.min(pack.sheets.length - 1, Math.trunc(params.drawingSheet.previewSheetIndex ?? 0)));
         const activeSheet = pack.sheets[idx]!;
-        return {
-          title,
-          source: params.source,
-          convention: params.convention,
-          includeHiddenLines: params.includeHiddenLines,
-          svgPreview: activeSheet.svg,
-          views: params.views.map((view) => ({
-            view,
-            visibleEdgeCount: art.dimensionCount,
-            hiddenEdgeCount: art.sectionHatchLineCount,
-            deduplicatedHiddenCount: 0,
-          })),
-          bounds2D: {
-            widthMm: activeSheet.sheet.widthMm,
-            heightMm: activeSheet.sheet.heightMm,
-          },
-          totalVisibleEdges: art.dimensionCount,
-          totalHiddenEdges: art.sectionHatchLineCount,
-          drawingMeta: {
-            sheetFormat: activeSheet.sheet.format,
-            scaleLabel: art.scaleLabel,
-            displayUnit: art.displayUnit,
-            viewCount: art.viewCount,
-            dimensionCount: art.dimensionCount,
-            sectionHatchLineCount: art.sectionHatchLineCount,
-            bomRowCount: art.bomRowCount,
-            sheetCount: pack.sheetCount,
-            previewSheetIndex: idx,
-            gdtFrameCount: pack.gdtFrameCount,
-            datumFeatureCount: pack.datumFeatureCount,
-            droHoleCount: pack.droHoleCount,
-          },
-        };
+        return buildDrawingHlrPreview(title, params, activeSheet.svg, activeSheet.sheet, pack.primary, {
+          sheetCount: pack.sheetCount,
+          previewSheetIndex: idx,
+          gdtFrameCount: pack.gdtFrameCount,
+          datumFeatureCount: pack.datumFeatureCount,
+          droHoleCount: pack.droHoleCount,
+        });
       }
       const art = buildTechnicalDrawingForTarget(k, shapeId, title, bbox, params, bomRows, materialName);
-      return {
-        title,
-        source: params.source,
-        convention: params.convention,
-        includeHiddenLines: params.includeHiddenLines,
-        svgPreview: art.svg,
-        views: params.views.map((view) => ({
-          view,
-          visibleEdgeCount: art.dimensionCount,
-          hiddenEdgeCount: art.sectionHatchLineCount,
-          deduplicatedHiddenCount: 0,
-        })),
-        bounds2D: {
-          widthMm: art.sheet.widthMm,
-          heightMm: art.sheet.heightMm,
-        },
-        totalVisibleEdges: art.dimensionCount,
-        totalHiddenEdges: art.sectionHatchLineCount,
-        drawingMeta: {
-          sheetFormat: art.sheet.format,
-          scaleLabel: art.scaleLabel,
-          displayUnit: art.displayUnit,
-          viewCount: art.viewCount,
-          dimensionCount: art.dimensionCount,
-          sectionHatchLineCount: art.sectionHatchLineCount,
-          bomRowCount: art.bomRowCount,
-        },
-      };
+      return buildDrawingHlrPreview(title, params, art.svg, art.sheet, art);
     }
     const hlr = generateMultiViewHlrDrawing(k, shapeId, {
       title,
@@ -3786,52 +3776,61 @@ function handleExportHlrOrSetupPackage(
   return withHlrTargetShape(params.source, ({ kernel: k, shapeId, title, bbox, droHoles, bomRows, materialName }) => {
     const slug = slugifyName(title, 'part', true);
     if (format === 'drawing-pdf' || format === 'drawing-svg' || format === 'drawing-dxf') {
-      if (isPhase2DrawingRequested(params)) {
-        const pack = buildMultiSheetDrawingForTarget(k, shapeId, title, bbox, params, droHoles, bomRows, materialName);
-        const art = pack.primary;
-        const fmtSlug = art.sheet.format.toLowerCase();
-        const idx = Math.max(0, Math.min(pack.sheets.length - 1, Math.trunc(params.drawingSheet?.previewSheetIndex ?? 0)));
-        const activeSheet = pack.sheets[idx]!;
-        const metaSummary = `${art.sheet.format}, ${String(pack.sheetCount)} sheets, ${String(pack.gdtFrameCount)} GD&T, ${String(pack.droHoleCount)} DRO`;
+      const makeDrawingPayload = (
+        fmtSlug: string,
+        suffix: string,
+        pdfSrc: Uint8Array,
+        svgText: string,
+        dxfText: string,
+        pdfLabel: string,
+        vecPrefix: string,
+        metaSummary: string,
+        bomRowCount: number,
+      ): HlrPackageExportPayload => {
         if (format === 'drawing-pdf') {
-          const rawBytes = pack.multiPagePdfBytes;
-          const bytes =
-            rawBytes.byteOffset === 0 && rawBytes.byteLength === rawBytes.buffer.byteLength
-              ? rawBytes
-              : rawBytes.slice();
+          const bytes = toExactUint8Array(pdfSrc);
           return {
-            filename: `${slug}-drawing-${fmtSlug}-${String(pack.sheetCount)}sh.pdf`,
+            filename: `${slug}-drawing-${fmtSlug}${suffix}.pdf`,
             mimeType: 'application/pdf',
             payloadText: '',
             payloadBytes: bytes,
             bytes: bytes.byteLength,
-            summary: `1:1 Multi-Sheet PDF 1.4 (${metaSummary}, ${String(art.bomRowCount)} BOM)`,
+            summary: `${pdfLabel} (${metaSummary}, ${String(bomRowCount)} BOM)`,
           };
         }
         return format === 'drawing-svg'
-          ? makeHlrTextArtifact(`${slug}-drawing-${fmtSlug}-s${String(idx + 1)}.svg`, 'image/svg+xml;charset=utf-8', activeSheet.svg, `Drawing Sheet ${String(idx + 1)} SVG (${metaSummary})`)
-          : makeHlrTextArtifact(`${slug}-drawing-${fmtSlug}-s${String(idx + 1)}.dxf`, 'application/dxf;charset=utf-8', activeSheet.dxf, `Drawing Sheet ${String(idx + 1)} DXF AC1015 (${metaSummary})`);
+          ? makeHlrTextArtifact(`${slug}-drawing-${fmtSlug}${suffix}.svg`, 'image/svg+xml;charset=utf-8', svgText, `${vecPrefix} SVG (${metaSummary})`)
+          : makeHlrTextArtifact(`${slug}-drawing-${fmtSlug}${suffix}.dxf`, 'application/dxf;charset=utf-8', dxfText, `${vecPrefix} DXF AC1015 (${metaSummary})`);
+      };
+      if (isPhase2DrawingRequested(params)) {
+        const pack = buildMultiSheetDrawingForTarget(k, shapeId, title, bbox, params, droHoles, bomRows, materialName);
+        const art = pack.primary;
+        const idx = Math.max(0, Math.min(pack.sheets.length - 1, Math.trunc(params.drawingSheet?.previewSheetIndex ?? 0)));
+        const activeSheet = pack.sheets[idx]!;
+        return makeDrawingPayload(
+          art.sheet.format.toLowerCase(),
+          format === 'drawing-pdf' ? `-${String(pack.sheetCount)}sh` : `-s${String(idx + 1)}`,
+          pack.multiPagePdfBytes,
+          activeSheet.svg,
+          activeSheet.dxf,
+          '1:1 Multi-Sheet PDF 1.4',
+          `Drawing Sheet ${String(idx + 1)}`,
+          `${art.sheet.format}, ${String(pack.sheetCount)} sheets, ${String(pack.gdtFrameCount)} GD&T, ${String(pack.droHoleCount)} DRO`,
+          art.bomRowCount,
+        );
       }
       const art = buildTechnicalDrawingForTarget(k, shapeId, title, bbox, params, bomRows, materialName);
-      const fmtSlug = art.sheet.format.toLowerCase();
-      const metaSummary = `${art.sheet.format}, ${art.scaleLabel}, ${String(art.viewCount)} views, ${String(art.dimensionCount)} dims`;
-      if (format === 'drawing-pdf') {
-        const bytes =
-          art.pdfBytes.byteOffset === 0 && art.pdfBytes.byteLength === art.pdfBytes.buffer.byteLength
-            ? art.pdfBytes
-            : art.pdfBytes.slice();
-        return {
-          filename: `${slug}-drawing-${fmtSlug}.pdf`,
-          mimeType: 'application/pdf',
-          payloadText: '',
-          payloadBytes: bytes,
-          bytes: bytes.byteLength,
-          summary: `1:1 PDF 1.4 (${metaSummary}, ${String(art.bomRowCount)} BOM)`,
-        };
-      }
-      return format === 'drawing-svg'
-        ? makeHlrTextArtifact(`${slug}-drawing-${fmtSlug}.svg`, 'image/svg+xml;charset=utf-8', art.svg, `Drawing SVG (${metaSummary})`)
-        : makeHlrTextArtifact(`${slug}-drawing-${fmtSlug}.dxf`, 'application/dxf;charset=utf-8', art.dxf, `Drawing DXF AC1015 (${metaSummary})`);
+      return makeDrawingPayload(
+        art.sheet.format.toLowerCase(),
+        '',
+        art.pdfBytes,
+        art.svg,
+        art.dxf,
+        '1:1 PDF 1.4',
+        'Drawing',
+        `${art.sheet.format}, ${art.scaleLabel}, ${String(art.viewCount)} views, ${String(art.dimensionCount)} dims`,
+        art.bomRowCount,
+      );
     }
     const hlr = generateMultiViewHlrDrawing(k, shapeId, {
       title,
@@ -4248,9 +4247,7 @@ function handleBuildHorologyPart(
           title,
           kind: params.kind,
           colorHex: '#c4ccd4',
-          positions: new Float32Array(0),
-          normals: new Float32Array(0),
-          indices: new Uint32Array(0),
+          ...emptyMeshBuffers(),
           vertexCount: totalVert,
           triangleCount: totalTri,
           boundingBox: combinedBbox ?? { min: [-20, -25, -2], max: [20, 25, 9] },
@@ -4953,15 +4950,7 @@ function handleBuildHg2Pair(
       transferables,
     };
   } finally {
-    if (!committed) {
-      for (const id of created) {
-        try {
-          k.releaseShape(id);
-        } catch {
-          // Best-effort rollback on error
-        }
-      }
-    }
+    if (!committed) releaseShapesBestEffort(k, created);
   }
 }
 

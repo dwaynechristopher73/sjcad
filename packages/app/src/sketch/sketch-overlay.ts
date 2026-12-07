@@ -726,32 +726,25 @@ export class SketchOverlayLayer {
       const startV = Math.floor(minV / minorStepMm) * minorStepMm;
       const endV = Math.ceil(maxV / minorStepMm) * minorStepMm;
 
+      const drawGridLine = (a: { x: number; y: number }, b: { x: number; y: number }, coord: number): void => {
+        const line = this.#getOrCreateGridLine(lineIdx++);
+        const isMajor = Math.abs(Math.round(coord / majorStepMm) * majorStepMm - coord) < minorStepMm * 1e-3;
+        line.setAttribute('class', isMajor ? 'sketch-grid-major' : 'sketch-grid-minor');
+        setSvgLine(line, a.x.toFixed(1), a.y.toFixed(1), b.x.toFixed(1), b.y.toFixed(1));
+      };
+
       for (let u = startU; u <= endU + minorStepMm * 0.25 && lineIdx < maxLines; u += minorStepMm) {
         if (Math.abs(u) < minorStepMm * 1e-3) continue;
         const a = this.#viewport.projectSketchToScreen(u, minV);
         const b = this.#viewport.projectSketchToScreen(u, maxV);
-        if (a === null || b === null) continue;
-        const line = this.#getOrCreateGridLine(lineIdx++);
-        const isMajor = Math.abs(Math.round(u / majorStepMm) * majorStepMm - u) < minorStepMm * 1e-3;
-        line.setAttribute('class', isMajor ? 'sketch-grid-major' : 'sketch-grid-minor');
-        line.setAttribute('x1', a.x.toFixed(1));
-        line.setAttribute('y1', a.y.toFixed(1));
-        line.setAttribute('x2', b.x.toFixed(1));
-        line.setAttribute('y2', b.y.toFixed(1));
+        if (a !== null && b !== null) drawGridLine(a, b, u);
       }
 
       for (let v = startV; v <= endV + minorStepMm * 0.25 && lineIdx < maxLines; v += minorStepMm) {
         if (Math.abs(v) < minorStepMm * 1e-3) continue;
         const a = this.#viewport.projectSketchToScreen(minU, v);
         const b = this.#viewport.projectSketchToScreen(maxU, v);
-        if (a === null || b === null) continue;
-        const line = this.#getOrCreateGridLine(lineIdx++);
-        const isMajor = Math.abs(Math.round(v / majorStepMm) * majorStepMm - v) < minorStepMm * 1e-3;
-        line.setAttribute('class', isMajor ? 'sketch-grid-major' : 'sketch-grid-minor');
-        line.setAttribute('x1', a.x.toFixed(1));
-        line.setAttribute('y1', a.y.toFixed(1));
-        line.setAttribute('x2', b.x.toFixed(1));
-        line.setAttribute('y2', b.y.toFixed(1));
+        if (a !== null && b !== null) drawGridLine(a, b, v);
       }
     }
 
@@ -767,18 +760,9 @@ export class SketchOverlayLayer {
     const yNeg = this.#viewport.projectSketchToScreen(0, Number.isFinite(minV) ? minV : -100);
 
     if (o !== null && xPos !== null && xNeg !== null && yPos !== null && yNeg !== null) {
-      this.#originAxisX.setAttribute('x1', xNeg.x.toFixed(1));
-      this.#originAxisX.setAttribute('y1', xNeg.y.toFixed(1));
-      this.#originAxisX.setAttribute('x2', xPos.x.toFixed(1));
-      this.#originAxisX.setAttribute('y2', xPos.y.toFixed(1));
-
-      this.#originAxisY.setAttribute('x1', yNeg.x.toFixed(1));
-      this.#originAxisY.setAttribute('y1', yNeg.y.toFixed(1));
-      this.#originAxisY.setAttribute('x2', yPos.x.toFixed(1));
-      this.#originAxisY.setAttribute('y2', yPos.y.toFixed(1));
-
-      this.#originDot.setAttribute('cx', o.x.toFixed(1));
-      this.#originDot.setAttribute('cy', o.y.toFixed(1));
+      setSvgLine(this.#originAxisX, xNeg.x.toFixed(1), xNeg.y.toFixed(1), xPos.x.toFixed(1), xPos.y.toFixed(1));
+      setSvgLine(this.#originAxisY, yNeg.x.toFixed(1), yNeg.y.toFixed(1), yPos.x.toFixed(1), yPos.y.toFixed(1));
+      setSvgAttrs(this.#originDot, { cx: o.x.toFixed(1), cy: o.y.toFixed(1) });
     }
   }
 
@@ -1046,13 +1030,8 @@ export class SketchOverlayLayer {
 
         const cx = p.x.toFixed(2);
         const cy = p.y.toFixed(2);
-        node.hit.setAttribute('cx', cx);
-        node.hit.setAttribute('cy', cy);
-        node.halo.setAttribute('cx', cx);
-        node.halo.setAttribute('cy', cy);
+        for (const el of [node.hit, node.halo, node.dot]) setSvgAttrs(el, { cx, cy });
         node.halo.style.display = selected ? '' : 'none';
-        node.dot.setAttribute('cx', cx);
-        node.dot.setAttribute('cy', cy);
         node.dot.setAttribute('fill', selected ? '#facc15' : strokeColor);
         continue;
       }
@@ -1107,9 +1086,7 @@ export class SketchOverlayLayer {
         const cy = c.y.toFixed(2);
         const r = Math.max(entity.radius / Math.max(mmPerPx, 1e-9), 0.5).toFixed(2);
         for (const circleEl of [node.halo, node.stroke, node.hit]) {
-          circleEl.setAttribute('cx', cx);
-          circleEl.setAttribute('cy', cy);
-          circleEl.setAttribute('r', r);
+          setSvgAttrs(circleEl, { cx, cy, r });
         }
       } else if (entity.kind === 'arc' && node.kind === 'arc') {
         const cPt = pointsById.get(entity.centerPointId);
@@ -1159,11 +1136,7 @@ export class SketchOverlayLayer {
         const screenAngleDeg = (Math.atan2(majorEnd.y - c.y, majorEnd.x - c.x) * 180) / Math.PI;
         const transform = `rotate(${screenAngleDeg.toFixed(2)} ${cx} ${cy})`;
         for (const ellEl of [node.halo, node.stroke, node.hit]) {
-          ellEl.setAttribute('cx', cx);
-          ellEl.setAttribute('cy', cy);
-          ellEl.setAttribute('rx', rx);
-          ellEl.setAttribute('ry', ry);
-          ellEl.setAttribute('transform', transform);
+          setSvgAttrs(ellEl, { cx, cy, rx, ry, transform });
         }
       } else if (entity.kind === 'spline' && node.kind === 'spline') {
         const ptIds = getSplinePointIds(entity);

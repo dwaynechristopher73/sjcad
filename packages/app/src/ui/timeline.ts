@@ -1,5 +1,6 @@
 import type { FeatureId } from '@sjcad/kernel';
 import { createEl, createIcon, resolveFeatureIcon } from './dom.js';
+import { createBadge, createDivRow } from './panel-helpers.js';
 import type { WorkbenchState } from './state.js';
 
 export interface TimelineCallbacks {
@@ -23,28 +24,16 @@ export class ParametricTimelineBar {
   constructor(callbacks: TimelineCallbacks) {
     this.#callbacks = callbacks;
 
-    this.#countEl = createEl('span', {
-      className: 'timeline-count',
-      text: '0 features',
-      testId: 'timeline-count',
-    });
+    this.#countEl = createBadge('0 features', 'timeline-count', 'timeline-count');
 
-    const leftMeta = createEl(
-      'div',
-      { className: 'timeline-meta' },
-      createEl('span', { className: 'timeline-label', text: 'TIMELINE' }),
-      this.#countEl,
-    );
+    const leftMeta = createDivRow('timeline-meta', createBadge('TIMELINE', 'timeline-label'), this.#countEl);
 
     this.#trackEl = createEl('div', {
       className: 'timeline-track',
       attrs: { role: 'list', 'aria-label': 'Parametric feature history' },
     });
 
-    this.#historyHintEl = createEl('span', {
-      className: 'timeline-history-hint',
-      text: 'History synced',
-    });
+    this.#historyHintEl = createBadge('History synced', 'timeline-history-hint');
 
     this.element = createEl(
       'footer',
