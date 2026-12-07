@@ -1,6 +1,8 @@
 # Public Repository Security & CI Compute Hygiene Rule
 
-`dwaynechristopher73/sjcad` is a **public GitHub repository** (source-available / All Rights Reserved unless the owner explicitly adds an open-source `LICENSE`). Every autonomous session (`@adams`, `@franklin`, `@hamilton`, `@washington`, `@continental-builder`, `@jay`, `@madison`) MUST uphold both public-repo security invariants and CI compute hygiene invariants.
+> **Never-Commit Rule:** Never commit secrets, API keys, tokens, passwords, `.env`/credential files, personal addresses, phone numbers, personal emails, home-network IP addresses (`10.x`, `192.168.x`, `172.16–31.x`), local machine paths (`/home/<user>`, `/Users/<user>`), SSH/firewall/backup details, private shop/supplier/customer/pricing documents (those belong in the private `dwaynechristopher73/sjcad-private` repository with zero GitHub Actions workflows), or unlicensed third-party code, paid fonts, vendor PDFs, or screenshots into this public repository.
+
+`dwaynechristopher73/sjcad` is a **public GitHub repository** (personal project / All Rights Reserved unless the owner explicitly adds an open-source `LICENSE`). Every autonomous session (`@adams`, `@franklin`, `@hamilton`, `@washington`, `@continental-builder`, `@jay`, `@madison`) MUST uphold both public-repo security invariants and CI compute hygiene invariants.
 
 ## 1. Public-Repository Security & Privacy Invariants
 1. **Zero Secrets or Credentials Ever Committed:** Never commit API keys, GitHub tokens, `.env` files, private keys, OAuth credentials, or local machine auth state anywhere in the repo, docs, test fixtures, or session handoffs.

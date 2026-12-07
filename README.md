@@ -108,7 +108,7 @@ npm run test:handson
 
 ## License
 
-**No public open-source license has been declared for SJ Cad yet — all rights are reserved to the repository owner until an SPDX license is selected.**
+**This is a personal project — all rights are reserved by the author unless a license is explicitly chosen.**
 
 Third-party runtime dependencies retain their respective upstream licenses:
 - **`occt-wasm` / Open CASCADE Technology (OCCT):** `LGPL-2.1-only` with the Open CASCADE Exception
