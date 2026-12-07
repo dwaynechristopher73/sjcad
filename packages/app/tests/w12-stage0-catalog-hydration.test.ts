@@ -28,6 +28,9 @@ import { DXF_LAYER_SPECS } from '../../interchange/src/2d/dxf-exporter.js';
 import { DEFAULT_HPGL_TOOL_SLOTS } from '../../interchange/src/2d/hpgl-exporter.js';
 import { DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS } from '../../cam/src/kinematics/multiaxis-kinematics.js';
 import { DEFAULT_WCS_G54 } from '../../cam/src/ir/cam-ir.js';
+import { TURNING_TOOL_PRESETS } from '../../cam/src/turning/turning-schema.js';
+import { TURNING_DIALECT_DESCRIPTORS } from '../../cam/src/turning/turning-post.js';
+import { GDT_CHARACTERISTIC_IDS } from '../../interchange/src/2d/technical-drawing-gdt.js';
 import {
   DRAWING_SHEET_PORTRAIT_MM,
   ISO_5455_SCALES,
@@ -713,6 +716,9 @@ function run(x) {
         sketchDofStrokeColors: loadCanonicalConstFromTs('/packages/app/src/sketch/sketch-overlay.ts', 'DOF_STROKE_COLOR'),
         sketchConstraintStateColors: loadCanonicalConstFromTs('/packages/app/src/sketch/sketch-overlay.ts', 'CONSTRAINT_STATE_COLOR'),
         viewportSketchFrustums: loadCanonicalConstFromTs('/packages/app/src/viewport/viewport.ts', 'SKETCH_FRUSTUM_BY_PROFILE'),
+        turningToolPresets: TURNING_TOOL_PRESETS,
+        turningDialectDescriptors: TURNING_DIALECT_DESCRIPTORS,
+        gdtCharacteristicIds: GDT_CHARACTERISTIC_IDS,
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -761,6 +767,10 @@ function run(x) {
       'ribbon-export-schema',
       'ribbon-export-scope',
       'pmc-opts-sketch3d-kind',
+      'mach-d02-gdt-char',
+      'mach-d02-gdt-modifier',
+      'mach-d02-sheet-mode',
+      'mach-d02-preview-sheet',
     ]) {
       expect(pack.uiSelectOptions[key]?.length, `Missing uiSelectOptions.${key}`).toBeGreaterThan(0);
     }

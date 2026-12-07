@@ -1039,6 +1039,25 @@ export const W15_STATIC_TABLE_SPECS: readonly StaticTableExternalizationSpec[] =
     varName: 'SKETCH_FRUSTUM_BY_PROFILE',
     kind: 'object',
   },
+  // W19-R4 Wave 18 turning & Wave 19 GD&T static tables
+  {
+    suffix: '/packages/cam/src/turning/turning-schema.ts',
+    sectionKey: 'turningToolPresets',
+    varName: 'TURNING_TOOL_PRESETS',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/cam/src/turning/turning-post.ts',
+    sectionKey: 'turningDialectDescriptors',
+    varName: 'TURNING_DIALECT_DESCRIPTORS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/2d/technical-drawing-gdt.ts',
+    sectionKey: 'gdtCharacteristicIds',
+    varName: 'GDT_CHARACTERISTIC_IDS',
+    kind: 'array',
+  },
 ];
 
 function findConstStatementEnd(code: string, eqPos: number): number {

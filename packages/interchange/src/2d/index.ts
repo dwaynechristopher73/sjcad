@@ -185,3 +185,6 @@ export * from './technical-drawing-schema.js';
 export * from './technical-drawing-layout.js';
 export * from './pdf-writer.js';
 export * from './technical-drawing-brep.js';
+export * from './technical-drawing-gdt.js';
+export * from './technical-drawing-multisheet.js';
+export * from './technical-drawing-gdt-brep.js';

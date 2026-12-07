@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.7.0",
+  "platformVersion": "1.8.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -1929,6 +1929,72 @@
       "calibrationTests": [
         "Test 6"
       ]
+    },
+    {
+      "id": "EQ-INT-012",
+      "title": "ISO 1101 / ASME Y14.5 GD&T Virtual Condition, MMC/LMC Bonus Tolerance & Bridgeport Series I DRO Datum Hole-Table Transform (D-02 Ph. 2)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "normative",
+      "formula": "Hole: D_MMC=D_min, VC_MMC=D_MMC-t, VC_LMC=D_LMC+t; Shaft: D_MMC=D_max, VC_MMC=D_MMC+t, VC_LMC=D_LMC-t; t_eff=t+|D_act-D_MMC| (MMC); DRO: (X_i,Y_i)=(x_i-x_0,y_i-y_0), X_in=X_mm/25.4",
+      "units": "mm, in, um",
+      "toleranceOrBound": "Virtual condition & bonus tolerance exact <= 1e-12 mm; datum letters /^[A-HJ-NPR-Z]$/ (forbids I/O/Q & duplicates); flatness forbids datums/MMC; runout forbids MMC/LMC; Bridgeport 762x305x406 mm travel & 0 G/M CNC tokens; strict construction-layer isolation off CUT/VISIBLE",
+      "sourceFiles": [
+        "packages/interchange/src/2d/technical-drawing-gdt.ts",
+        "packages/interchange/src/2d/technical-drawing-gdt-brep.ts"
+      ],
+      "exportedSymbols": [
+        "GDT_CHARACTERISTIC_IDS",
+        "GDT_VALID_DATUM_LETTER_RE",
+        "validateGdtDatumLetter",
+        "validateGdtFeatureControlFrame",
+        "computeGdtVirtualCondition",
+        "computeGdtBonusToleranceMm",
+        "buildGdtSheetOverlay",
+        "renderBridgeportDroHoleTable",
+        "generateMultiSheetTechnicalDrawing"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/2d/technical-drawing-gdt.test.ts",
+        "packages/interchange/tests/2d/technical-drawing-gdt-brep.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "D-02",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-INT-013",
+      "title": "Multi-Sheet Vector PDF 1.4 Page-Tree Indexing, Xref Invariant & 1:1 Tiled Registration Crosshairs (D-02 Ph. 2 / K-08)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "normative",
+      "formula": "objPage(p)=3+2p, objStream(p)=4+2p (p=1..N); objInfo=5+2N; xrefCount=6+2N; /MediaBox=[0 0 W_p*72/25.4 H_p*72/25.4]; Nx=ceil((W_part-o)/(W_print-o)), Ny=ceil((H_part-o)/(H_print-o)); crosshair=5.0 mm",
+      "units": "mm, pt",
+      "toleranceOrBound": "/Count N exact; per-page /MediaBox <= 1e-9 mm (<= 1e-4 mm physical gate); 6+2N xref entries 0 errors; producer 'SJ Cad 1.8.0'; LF-only zero timestamps; K-08 3x SHA-256 byte-identical",
+      "sourceFiles": [
+        "packages/interchange/src/2d/pdf-writer.ts",
+        "packages/interchange/src/2d/technical-drawing-multisheet.ts"
+      ],
+      "exportedSymbols": [
+        "writeMultiPageVectorPdf14",
+        "parsePdf14Metrics",
+        "TILE_REGISTRATION_CROSSHAIR_SIZE_MM",
+        "computeTileGridLayout",
+        "composeMultiSheetTechnicalDrawing"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/2d/pdf-writer.test.ts",
+        "packages/interchange/tests/2d/technical-drawing-multisheet.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "D-02",
+        "K-08"
+      ],
+      "calibrationTests": []
     }
   ]
 }

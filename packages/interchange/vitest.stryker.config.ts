@@ -21,6 +21,8 @@ export default defineConfig({
       'tests/2d/pdf-writer.test.ts',
       'tests/2d/polygon-kernel-spike.test.ts',
       'tests/2d/svg-exporter.test.ts',
+      'tests/2d/technical-drawing-gdt.test.ts',
+      'tests/2d/technical-drawing-multisheet.test.ts',
       'tests/2d/technical-drawing-pure.test.ts',
       'tests/3d/cax-if-postprocessor.test.ts',
       'tests/3d/setup-sheet.test.ts',
