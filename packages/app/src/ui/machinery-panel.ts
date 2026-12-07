@@ -13,6 +13,9 @@ import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/
 import type {
   DrawingDisplayUnit,
   DrawingSheetFormatId,
+  GdtCharacteristicId,
+  GdtMaterialModifier,
+  MultiSheetDrawingMode,
   ProjectionAngleConvention,
   StandardViewName,
 } from '@sjcad/interchange';
@@ -114,6 +117,11 @@ function unitSuffix(u: DisplayUnit): string {
 
 function fmtUnitVal(mm: number, u: DisplayUnit): string {
   const dec = u === 'in' ? 4 : u === 'um' ? 1 : 4;
+  return String(Number(fromCanonicalMm(mm, u).toFixed(dec)));
+}
+
+function fmtGdtTolVal(mm: number, u: DisplayUnit): string {
+  const dec = u === 'in' ? 6 : u === 'um' ? 2 : 4;
   return String(Number(fromCanonicalMm(mm, u).toFixed(dec)));
 }
 
@@ -246,6 +254,13 @@ export function validateTechnicalDrawingDraft(
   if (draft.title.trim().length === 0 || draft.partNumber.trim().length === 0) {
     return { ok: false, error: 'Title block Title and Part # must be non-empty.' };
   }
+  if (
+    draft.gdtEnabled === true &&
+    draft.gdtToleranceMm !== undefined &&
+    (!Number.isFinite(draft.gdtToleranceMm) || draft.gdtToleranceMm <= 0)
+  ) {
+    return { ok: false, error: 'GD&T tolerance must be a positive finite length.' };
+  }
   return { ok: true };
 }
 
@@ -253,6 +268,9 @@ export function validateTechnicalDrawingDraft(
 export function formatHlrSummary(res: HlrPreviewPayload): string {
   if (res.drawingMeta !== undefined) {
     const m = res.drawingMeta;
+    if (m.sheetCount !== undefined && m.sheetCount > 0) {
+      return `${m.sheetFormat} (${m.scaleLabel}, ${m.displayUnit}) · Sheet ${String((m.previewSheetIndex ?? 0) + 1)}/${String(m.sheetCount)} · ${String(m.gdtFrameCount ?? 0)} GD&T · ${String(m.droHoleCount ?? 0)} DRO · ${String(m.bomRowCount)} BOM`;
+    }
     return `${m.sheetFormat} (${m.scaleLabel}, ${m.displayUnit}) · ${String(m.viewCount)} views · ${String(m.dimensionCount)} dims · ${String(m.sectionHatchLineCount)} hatch · ${String(m.bomRowCount)} BOM`;
   }
   const perView = res.views
@@ -356,6 +374,18 @@ export class MachineryPanel {
   readonly #d02ExportPdfBtn: HTMLButtonElement;
   readonly #d02ExportSvgBtn: HTMLButtonElement;
   readonly #d02ExportDxfBtn: HTMLButtonElement;
+  // Tab 3 D-02 Phase 2 GD&T / Multi-Sheet PDF / DRO Hole Table controls (collapsed sibling <details>)
+  readonly #d02GdtEnabledCb: HTMLInputElement;
+  readonly #d02DroTableEnabledCb: HTMLInputElement;
+  readonly #d02GdtCharSelect: HTMLSelectElement;
+  readonly #d02GdtModifierSelect: HTMLSelectElement;
+  readonly #d02GdtTolLbl: HTMLLabelElement;
+  readonly #d02GdtTolInput: HTMLInputElement;
+  readonly #d02SheetModeSelect: HTMLSelectElement;
+  readonly #d02PreviewSheetSelect: HTMLSelectElement;
+  readonly #d02GdtGenerateBtn: HTMLButtonElement;
+  readonly #d02GdtExportPdfBtn: HTMLButtonElement;
+  readonly #d02GdtStatusEl: HTMLSpanElement;
 
   #displayUnit: DisplayUnit = 'mm';
   #clearanceMm = 0;
@@ -367,6 +397,8 @@ export class MachineryPanel {
   #d02DetailCxMm = 0;
   #d02DetailCyMm = 0;
   #d02DetailRadiusMm = 15;
+  #d02GdtTolMm = 0.025;
+  #lastMultiSheetCount = 0;
   #calibratedAlloyKFactors:
     | Readonly<Record<string, { readonly kFactor: number; readonly sourceTag: CalibrationSourceTag }>>
     | undefined;
@@ -679,6 +711,49 @@ export class MachineryPanel {
       ),
     );
 
+    // D-02 Phase 2 GD&T / Multi-Sheet PDF / DRO Hole Table controls inside collapsed sibling <details>
+    this.#d02GdtEnabledCb = mkCb(createEl('input', { testId: 'mach-d02-gdt-enabled', attrs: { type: 'checkbox' } }));
+    this.#d02DroTableEnabledCb = mkCb(createEl('input', { testId: 'mach-d02-dro-table-enabled', attrs: { type: 'checkbox' } }));
+    this.#d02GdtCharSelect = createCatalogSelectField<GdtCharacteristicId>({ testId: 'mach-d02-gdt-char', ariaLabel: 'GD&T Geometric Characteristic', catalogKey: 'mach-d02-gdt-char', defaultValue: 'position' });
+    this.#d02GdtModifierSelect = createCatalogSelectField<GdtMaterialModifier>({ testId: 'mach-d02-gdt-modifier', ariaLabel: 'GD&T Material Condition Modifier', catalogKey: 'mach-d02-gdt-modifier', defaultValue: 'MMC' });
+    this.#d02GdtTolInput = createNumberField({ testId: 'mach-d02-gdt-tol', ariaLabel: 'GD&T Tolerance', value: 0.025, min: '0.0001', step: '0.005' });
+    bindLen(this.#d02GdtTolInput, (mm) => { this.#d02GdtTolMm = mm; });
+    this.#d02GdtTolLbl = createMachFieldLabel('Tol (mm)', this.#d02GdtTolInput);
+    this.#d02SheetModeSelect = createCatalogSelectField<MultiSheetDrawingMode>({ testId: 'mach-d02-sheet-mode', ariaLabel: 'Multi-Sheet Layout Mode', catalogKey: 'mach-d02-sheet-mode', defaultValue: 'multi-sheet' });
+    this.#d02PreviewSheetSelect = createCatalogSelectField<string>({ testId: 'mach-d02-preview-sheet', ariaLabel: 'Preview Sheet Selector', catalogKey: 'mach-d02-preview-sheet', defaultValue: '0' });
+    this.#d02PreviewSheetSelect.addEventListener('change', () => {
+      if (this.#lastMultiSheetCount > 0) callbacks.onGenerateHlr(this.#collectHlrParams(true, true));
+    });
+    this.#d02GdtGenerateBtn = createActionButton('Generate Multi-Sheet Pack', 'mach-d02-gdt-generate-btn', () => callbacks.onGenerateHlr(this.#collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
+    this.#d02GdtExportPdfBtn = createActionButton('Export Multi-Sheet PDF (1:1)', 'mach-d02-gdt-export-pdf-btn', () => callbacks.onExportHlrOrPackage('drawing-pdf', this.#collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
+    this.#d02GdtStatusEl = createBadge('Ready (D-02 Ph. 2)', 'studio-hint-text', 'mach-d02-gdt-status');
+
+    const d02GdtDetails = createEl(
+      'details',
+      { className: 'mach-d02-details', testId: 'mach-d02-gdt-details' },
+      createEl('summary', { className: 'mach-d02-summary', text: 'GD&T Feature Control Frames, Multi-Sheet PDF & DRO Hole Table (D-02 Ph. 2)', testId: 'mach-d02-gdt-summary' }),
+      createDivRow(
+        'mach-d02-body',
+        createStudioRow(
+          createMachCheckLabel(this.#d02GdtEnabledCb, 'GD&T FCF + Datums [A][B][C]'),
+          createMachCheckLabel(this.#d02DroTableEnabledCb, 'DRO Hole Table'),
+        ),
+        createStudioRow(
+          createMachFieldLabel('GD&T Characteristic', this.#d02GdtCharSelect),
+          createMachFieldLabel('Modifier', this.#d02GdtModifierSelect),
+        ),
+        createStudioRow(
+          this.#d02GdtTolLbl,
+          createMachFieldLabel('Sheet Mode', this.#d02SheetModeSelect),
+        ),
+        createStudioRow(
+          createMachFieldLabel('Preview Sheet', this.#d02PreviewSheetSelect),
+          this.#d02GdtGenerateBtn,
+        ),
+        createStudioRow(this.#d02GdtExportPdfBtn, this.#d02GdtStatusEl),
+      ),
+    );
+
     this.#hlrPane = createFieldGroup(
       'mach-pane',
       'mach-hlr-pane',
@@ -705,6 +780,7 @@ export class MachineryPanel {
         this.#hlrExportStatusEl,
       ),
       d02Details,
+      d02GdtDetails,
     );
     this.#hlrPane.hidden = true;
 
@@ -744,6 +820,7 @@ export class MachineryPanel {
       [this.#d02DetailCxLbl, `Detail X (${s})`],
       [this.#d02DetailCyLbl, `Detail Y (${s})`],
       [this.#d02DetailRadiusLbl, `Detail R (${s})`],
+      [this.#d02GdtTolLbl, `Tol (${s})`],
     ];
     for (const [lbl, txt] of lblPairs) lbl.firstChild!.textContent = txt;
 
@@ -761,6 +838,10 @@ export class MachineryPanel {
       inp.step = isMm ? mmStep : 'any';
       if (Number.isFinite(valMm)) inp.value = fmtUnitVal(valMm, nextUnit);
     }
+    this.#d02GdtTolInput.step = isMm ? '0.005' : 'any';
+    if (Number.isFinite(this.#d02GdtTolMm)) {
+      this.#d02GdtTolInput.value = fmtGdtTolVal(this.#d02GdtTolMm, nextUnit);
+    }
     this.#quickMateValueInput.step = isMm ? '1' : 'any';
     const kind = this.#quickMateKindSelect.value as QuickAddMateKind;
     if ((kind === 'distance' || kind === 'limits') && Number.isFinite(this.#quickMateVal)) {
@@ -768,7 +849,7 @@ export class MachineryPanel {
     }
   }
 
-  #collectHlrParams(includeDrawingSheet = false): HlrPreviewRequestParams {
+  #collectHlrParams(includeDrawingSheet = false, includePhase2 = false): HlrPreviewRequestParams {
     const views: StandardViewName[] = [];
     for (const v of ['front', 'top', 'right', 'iso'] as const) {
       if (this.#hlrViewCheckboxes[v].checked) {
@@ -803,6 +884,18 @@ export class MachineryPanel {
               title: this.#d02TitleInput.value.trim() || 'Machined Part',
               partNumber: this.#d02PartNumInput.value.trim() || 'SJ-1001',
               revision: this.#d02RevisionInput.value.trim() || 'A',
+              ...(includePhase2
+                ? {
+                    gdtEnabled: this.#d02GdtEnabledCb.checked,
+                    gdtCharacteristic: this.#d02GdtCharSelect.value as GdtCharacteristicId,
+                    gdtToleranceMm: this.#d02GdtTolMm,
+                    gdtModifier: this.#d02GdtModifierSelect.value as GdtMaterialModifier,
+                    gdtIncludeDatums: this.#d02GdtEnabledCb.checked,
+                    droHoleTableEnabled: this.#d02DroTableEnabledCb.checked,
+                    multiSheetMode: this.#d02SheetModeSelect.value as MultiSheetDrawingMode,
+                    previewSheetIndex: Number(this.#d02PreviewSheetSelect.value) || 0,
+                  }
+                : {}),
             },
           }
         : {}),
@@ -1088,6 +1181,8 @@ export class MachineryPanel {
       this.#d02ExportPdfBtn,
       this.#d02ExportSvgBtn,
       this.#d02ExportDxfBtn,
+      this.#d02GdtGenerateBtn,
+      this.#d02GdtExportPdfBtn,
     ]) {
       btn.disabled = st.busy;
     }
@@ -1103,6 +1198,25 @@ export class MachineryPanel {
         this.#lastHlrSvgSig = hlr.svgPreview;
         mountInlineSvg(this.#hlrSvgEl, hlr.svgPreview);
       }
+      const dm = hlr.drawingMeta;
+      if (dm?.sheetCount !== undefined && dm.sheetCount > 0) {
+        this.#lastMultiSheetCount = dm.sheetCount;
+        const pIdx = dm.previewSheetIndex ?? 0;
+        while (this.#d02PreviewSheetSelect.options.length < dm.sheetCount) {
+          const n = this.#d02PreviewSheetSelect.options.length;
+          const opt = document.createElement('option');
+          opt.value = String(n);
+          opt.textContent = `Sheet ${String(n + 1)}`;
+          this.#d02PreviewSheetSelect.append(opt);
+        }
+        this.#d02PreviewSheetSelect.value = String(pIdx);
+        this.#d02GdtStatusEl.dataset['sheetCount'] = String(dm.sheetCount);
+        this.#d02GdtStatusEl.dataset['previewSheet'] = String(pIdx + 1);
+        this.#d02GdtStatusEl.dataset['gdtFrames'] = String(dm.gdtFrameCount ?? 0);
+        this.#d02GdtStatusEl.dataset['datumCount'] = String(dm.datumFeatureCount ?? 0);
+        this.#d02GdtStatusEl.dataset['droHoles'] = String(dm.droHoleCount ?? 0);
+        this.#d02GdtStatusEl.textContent = `Sheet ${String(pIdx + 1)}/${String(dm.sheetCount)} · ${String(dm.gdtFrameCount ?? 0)} GD&T · ${String(dm.datumFeatureCount ?? 0)} Datums · ${String(dm.droHoleCount ?? 0)} DRO`;
+      }
     } else {
       for (const k of ['state', 'viewCount', 'visibleEdges', 'hiddenEdges']) {
         delete this.#hlrStatusEl.dataset[k];
@@ -1112,6 +1226,11 @@ export class MachineryPanel {
         this.#lastHlrSvgSig = '';
         this.#hlrSvgEl.replaceChildren();
       }
+      this.#lastMultiSheetCount = 0;
+      for (const k of ['sheetCount', 'previewSheet', 'gdtFrames', 'datumCount', 'droHoles']) {
+        delete this.#d02GdtStatusEl.dataset[k];
+      }
+      this.#d02GdtStatusEl.textContent = 'Ready (D-02 Ph. 2)';
     }
 
     if (st.lastHlrExport !== null) {

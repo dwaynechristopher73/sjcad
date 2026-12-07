@@ -77,12 +77,15 @@ import type {
   DrawingSheetOrientation,
   DxfAuditReport,
   DxfVersion,
+  GdtCharacteristicId,
+  GdtMaterialModifier,
   KerfPreset,
   LaserPalettePreset,
   MaterialCompensationCalibrationOverride,
   MaterialCompensationConfig,
   MaterialCompensationEvaluation,
   MaterialCompensationPresetV1,
+  MultiSheetDrawingMode,
   OfflineAccuracyReportV1,
   OfflineArtifactFormat,
   OfflineVerificationCertificateV1,
@@ -686,6 +689,14 @@ export interface TechnicalDrawingRequestParams {
   readonly partNumber: string;
   readonly revision: string;
   readonly material?: string | undefined;
+  readonly gdtEnabled?: boolean | undefined;
+  readonly gdtCharacteristic?: GdtCharacteristicId | undefined;
+  readonly gdtToleranceMm?: number | undefined;
+  readonly gdtModifier?: GdtMaterialModifier | undefined;
+  readonly gdtIncludeDatums?: boolean | undefined;
+  readonly droHoleTableEnabled?: boolean | undefined;
+  readonly multiSheetMode?: MultiSheetDrawingMode | undefined;
+  readonly previewSheetIndex?: number | undefined;
 }
 
 export interface HlrPreviewRequestParams {
@@ -711,6 +722,11 @@ export interface TechnicalDrawingMetaPayload {
   readonly dimensionCount: number;
   readonly sectionHatchLineCount: number;
   readonly bomRowCount: number;
+  readonly sheetCount?: number | undefined;
+  readonly previewSheetIndex?: number | undefined;
+  readonly gdtFrameCount?: number | undefined;
+  readonly datumFeatureCount?: number | undefined;
+  readonly droHoleCount?: number | undefined;
 }
 
 export interface HlrPreviewPayload {

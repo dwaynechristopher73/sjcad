@@ -10,12 +10,18 @@ import type { FeatureId } from '@sjcad/kernel';
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createBadge,
   createCatalogSelectField,
+  createDivRow,
   createDrawerHeader,
+  createFieldGroup,
+  createHintText,
   createLabeledRow,
   createNumberField,
   createPanelSection,
   createStatusBanner,
+  createStatusLine,
+  createStudioRow,
 } from './panel-helpers.js';
 import type { WorkbenchState } from './state.js';
 import type {
@@ -111,11 +117,7 @@ export class SurfaceAnalysisPanel {
       this.#sourceSelect.value = preset;
       callbacks.onPreviewNurbs(preset);
     });
-    this.#nurbsStatusEl = createEl('div', {
-      className: 'studio-hint-text',
-      text: 'Inspect active solid or preview an exact NURBS patch.',
-      testId: 'sa-nurbs-status',
-    });
+    this.#nurbsStatusEl = createHintText('Inspect active solid or preview an exact NURBS patch.', 'studio-hint-text', 'sa-nurbs-status');
 
     // Section 2: 5 U-02 Analysis Modes
     const makeModeBtn = (mode: SurfaceAnalysisMode, label: string): HTMLButtonElement =>
@@ -185,10 +187,7 @@ export class SurfaceAnalysisPanel {
     });
     this.#draftOptsRow = createLabeledRow('Min Draft°', this.#draftMinDegInput, this.#draftPullSelect);
 
-    this.#deviationHintEl = createEl('div', {
-      className: 'studio-hint-text',
-      text: 'Measures signed/unsigned deviation against offset reference surface (min/max/RMS mm).',
-    });
+    this.#deviationHintEl = createHintText('Measures signed/unsigned deviation against offset reference surface (min/max/RMS mm).', 'studio-hint-text');
 
     this.#runBtn = createActionButton(
       'Run Surface Analysis',
@@ -198,16 +197,8 @@ export class SurfaceAnalysisPanel {
     );
     this.#clearBtn = createActionButton('Clear', 'sa-clear-btn', () => callbacks.onClearAnalysis());
 
-    this.#summaryReadout = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Select a mode and click Run Surface Analysis.',
-      testId: 'sa-summary-readout',
-    });
-    this.#undercutBadge = createEl('span', {
-      className: 'studio-badge',
-      text: 'Idle',
-      testId: 'sa-undercut-badge',
-    });
+    this.#summaryReadout = createStatusLine('sa-summary-readout', 'Select a mode and click Run Surface Analysis.');
+    this.#undercutBadge = createBadge('Idle', 'studio-badge', 'sa-undercut-badge');
 
     // Section 3: M5.1 Instanced Assembly Viewport Preview
     this.#instancedToggleBtn = createActionButton(
@@ -216,51 +207,25 @@ export class SurfaceAnalysisPanel {
       () => callbacks.onToggleInstancedPreview(!this.#instancedActive),
       'studio-btn studio-btn-accent studio-input-grow',
     );
-    this.#instancedStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Renders 500 SE(3) instances across OCCT-tessellated prototypes via THREE.InstancedMesh.',
-      testId: 'sa-instanced-status',
-    });
+    this.#instancedStatusEl = createStatusLine('sa-instanced-status', 'Renders 500 SE(3) instances across OCCT-tessellated prototypes via THREE.InstancedMesh.');
 
-    const body = createEl(
-      'div',
-      { className: 'studio-drawer-body' },
+    const body = createDivRow(
+      'studio-drawer-body',
       this.#errorEl,
-      createPanelSection(
-        'TARGET & NURBS SURFACE PRESETS',
-        createEl('div', { className: 'studio-row' }, this.#sourceSelect, this.#previewNurbsBtn),
-        this.#nurbsStatusEl,
-      ),
+      createPanelSection('TARGET & NURBS SURFACE PRESETS', createStudioRow(this.#sourceSelect, this.#previewNurbsBtn), this.#nurbsStatusEl),
       createPanelSection(
         '5 U-02 SURFACE ANALYSIS TOOLS',
-        createEl(
-          'div',
-          { className: 'sa-mode-grid' },
-          this.#modeButtons.zebra,
-          this.#modeButtons.curvature,
-          this.#modeButtons.comb,
-          this.#modeButtons.draft,
-          this.#modeButtons.deviation,
-        ),
+        createDivRow('sa-mode-grid', this.#modeButtons.zebra, this.#modeButtons.curvature, this.#modeButtons.comb, this.#modeButtons.draft, this.#modeButtons.deviation),
         this.#zebraOptsRow,
         this.#curvatureOptsRow,
         this.#combOptsRow,
         this.#draftOptsRow,
         this.#deviationHintEl,
-        createEl('div', { className: 'studio-row' }, this.#runBtn, this.#clearBtn),
-        createEl(
-          'div',
-          { className: 'studio-metric-row', testId: 'sa-metrics' },
-          createEl('span', { className: 'studio-metric-k', text: 'Status:' }),
-          this.#undercutBadge,
-        ),
+        createStudioRow(this.#runBtn, this.#clearBtn),
+        createFieldGroup('studio-metric-row', 'sa-metrics', createBadge('Status:', 'studio-metric-k'), this.#undercutBadge),
         this.#summaryReadout,
       ),
-      createPanelSection(
-        'THREE.INSTANCEDMESH VIEWPORT (A-03 / P-10)',
-        createEl('div', { className: 'studio-row' }, this.#instancedToggleBtn),
-        this.#instancedStatusEl,
-      ),
+      createPanelSection('THREE.INSTANCEDMESH VIEWPORT (A-03 / P-10)', createStudioRow(this.#instancedToggleBtn), this.#instancedStatusEl),
     );
 
     this.element = createEl(

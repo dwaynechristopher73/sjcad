@@ -25,9 +25,14 @@ import {
   createActionButton,
   createButtonRow,
   createCatalogSelectField,
+  createDivRow,
   createDrawerHeader,
+  createFieldGroup,
+  createHintText,
   createPanelSection,
   createStatusBanner,
+  createStatusLine,
+  createStudioRow,
   populateSelectOptions,
 } from './panel-helpers.js';
 
@@ -128,55 +133,27 @@ export class OfflineVerifierPanel {
         ),
       'studio-btn studio-btn-primary',
     );
-    this.#provenanceEl = createEl('div', {
-      className: 'studio-badge-warn',
-      text: 'Calibration: virtual-reference-default',
-      testId: 'vm-provenance-badge',
-    });
-    this.#airCutEl = createEl('div', {
-      className: 'studio-badge-warn',
-      testId: 'vm-aircut-banner',
-    });
+    this.#provenanceEl = createHintText('Calibration: virtual-reference-default', 'studio-badge-warn', 'vm-provenance-badge');
+    this.#airCutEl = createFieldGroup('studio-badge-warn', 'vm-aircut-banner');
     this.#airCutEl.hidden = true;
-    this.#verdictEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Select a virtual machine and click Run Offline Verification.',
-      testId: 'vm-verdict-badge',
-    });
-    this.#maxErrEl = createEl('div', {
-      className: 'studio-hint-text',
-      text: 'Max Dim Error: —',
-      testId: 'vm-max-error',
-    });
-    this.#dimListEl = createEl('div', { className: 'vm-list', testId: 'vm-dim-list' });
-    this.#checkListEl = createEl('div', { className: 'vm-list', testId: 'vm-check-list' });
+    this.#verdictEl = createStatusLine('vm-verdict-badge', 'Select a virtual machine and click Run Offline Verification.');
+    this.#maxErrEl = createHintText('Max Dim Error: —', 'studio-hint-text', 'vm-max-error');
+    this.#dimListEl = createFieldGroup('vm-list', 'vm-dim-list');
+    this.#checkListEl = createFieldGroup('vm-list', 'vm-check-list');
 
-    this.#jsonBtn = createActionButton('Cert JSON', 'vm-export-json-btn', () =>
-      this.#callbacks.onDownloadCertificate('json'),
-    );
-    this.#mdBtn = createActionButton('Cert MD', 'vm-export-md-btn', () =>
-      this.#callbacks.onDownloadCertificate('md'),
-    );
-    this.#htmlBtn = createActionButton('Cert HTML', 'vm-export-html-btn', () =>
-      this.#callbacks.onDownloadCertificate('html'),
-    );
-    this.#overlayBtn = createActionButton('1:1 Overlay SVG', 'vm-export-overlay-btn', () =>
-      this.#callbacks.onDownloadOverlaySvg(),
-    );
-    this.#couponStatusEl = createEl('div', {
-      className: 'studio-hint-text',
-      text: 'Download physical Measurement Kit coupons to calibrate real shop hardware.',
-      testId: 'vm-coupon-status',
-    });
+    this.#jsonBtn = createActionButton('Cert JSON', 'vm-export-json-btn', () => this.#callbacks.onDownloadCertificate('json'));
+    this.#mdBtn = createActionButton('Cert MD', 'vm-export-md-btn', () => this.#callbacks.onDownloadCertificate('md'));
+    this.#htmlBtn = createActionButton('Cert HTML', 'vm-export-html-btn', () => this.#callbacks.onDownloadCertificate('html'));
+    this.#overlayBtn = createActionButton('1:1 Overlay SVG', 'vm-export-overlay-btn', () => this.#callbacks.onDownloadOverlaySvg());
+    this.#couponStatusEl = createHintText('Download physical Measurement Kit coupons to calibrate real shop hardware.', 'studio-hint-text', 'vm-coupon-status');
 
-    const body = createEl(
-      'div',
-      { className: 'studio-body' },
+    const body = createDivRow(
+      'studio-body',
       this.#errorEl,
       createPanelSection(
         'VIRTUAL MACHINE & ARTIFACT',
-        createEl('div', { className: 'studio-row' }, this.#presetSel),
-        createEl('div', { className: 'studio-row' }, this.#formatSel),
+        createStudioRow(this.#presetSel),
+        createStudioRow(this.#formatSel),
         createButtonRow('studio-row', this.#runBtn),
         this.#provenanceEl,
         this.#airCutEl,
@@ -194,21 +171,13 @@ export class OfflineVerifierPanel {
         '1-CLICK CALIBRATION COUPONS',
         createButtonRow(
           'studio-row',
-          createActionButton('Laser Test 1', 'vm-coupon-laser-btn', () =>
-            this.#callbacks.onGenerateCoupon('laser-kerf-test-1'),
-          ),
-          createActionButton('Mold Bar Test 2', 'vm-coupon-mold-btn', () =>
-            this.#callbacks.onGenerateCoupon('mold-cast-bar-test-2'),
-          ),
+          createActionButton('Laser Test 1', 'vm-coupon-laser-btn', () => this.#callbacks.onGenerateCoupon('laser-kerf-test-1')),
+          createActionButton('Mold Bar Test 2', 'vm-coupon-mold-btn', () => this.#callbacks.onGenerateCoupon('mold-cast-bar-test-2')),
         ),
         createButtonRow(
           'studio-row',
-          createActionButton('3DP XYZ Cube', 'vm-coupon-cube-btn', () =>
-            this.#callbacks.onGenerateCoupon('printer-xyz-cube-3dp'),
-          ),
-          createActionButton('CNC Test 6', 'vm-coupon-cnc-btn', () =>
-            this.#callbacks.onGenerateCoupon('cnc-pocket-boss-test-6'),
-          ),
+          createActionButton('3DP XYZ Cube', 'vm-coupon-cube-btn', () => this.#callbacks.onGenerateCoupon('printer-xyz-cube-3dp')),
+          createActionButton('CNC Test 6', 'vm-coupon-cnc-btn', () => this.#callbacks.onGenerateCoupon('cnc-pocket-boss-test-6')),
         ),
         this.#couponStatusEl,
       ),

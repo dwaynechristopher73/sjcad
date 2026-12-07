@@ -90,16 +90,21 @@ import {
   LEATHER_CAM_LAYER_MAP,
   MAX_VERIFY_TRIANGLES,
   PDF_PT_PER_MM,
+  TILE_REGISTRATION_CROSSHAIR_SIZE_MM,
   arcToCubicBeziers,
   buildBridgeportDroTable,
   buildOfflineVerificationCertificate,
   buildPrintableReferenceOverlaySvg,
   clipCurvesToDetailCircle,
+  composeMultiSheetTechnicalDrawing,
   composeTechnicalDrawingSheet,
   computeCompoundCompensationChain,
   computeDragKnifeArcCompensation,
+  computeGdtBonusToleranceMm,
+  computeGdtVirtualCondition,
   computeKerfFromCoupon,
   computeReciprocalScaleAxis,
+  computeTileGridLayout,
   evaluateLeatherCamSafety,
   evaluateMaterialCompensation,
   exportClickerDie,
@@ -118,14 +123,17 @@ import {
   packDimensionLanes,
   parsePdf14Metrics,
   parseTajimaDst,
+  renderBridgeportDroHoleTable,
   resolveAutoDrawingScale,
   resolveMaterialCompensationConfig,
   sha256Hex,
   tonnageFactorTonsPerInchToLbfPerMm,
+  validateGdtFeatureControlFrame,
   verifyClickerDieArtifact,
   verifyLaser2DArtifact,
   verifyMesh3dpArtifact,
   verifyTajimaDstArtifact,
+  writeMultiPageVectorPdf14,
   writeVectorPdf14,
   type Export2DDocument,
 } from '@sjcad/interchange';
@@ -245,10 +253,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.7.0');
+    expect(registry.platformVersion).toBe('1.8.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(62);
+    expect(registry.formulas.length).toBe(64);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -1807,5 +1815,177 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
       expect(bp.safety.hasZeroChuckJawCollisions).toBe(true);
       expect(bp.safety.hasCleanProgramEndAndRetract).toBe(true);
     }
+  });
+
+  it('EQ-INT-012..013: verifies ISO 1101 GD&T virtual condition/bonus <= 1e-12 mm, Bridgeport DRO zero-G-code, and Multi-Sheet PDF 1.4 K-08 determinism (D-02 Ph. 2)', () => {
+    // EQ-INT-012: Internal H7 hole Ø10.000 +0.015/+0.000 with Position Ø0.050 (M) | A | B | C
+    const holeFrame = {
+      id: 'fcf-hole-1',
+      viewId: 'top',
+      characteristic: 'position' as const,
+      toleranceMm: 0.05,
+      diameterZone: true,
+      modifier: 'MMC' as const,
+      datums: [{ label: 'A' }, { label: 'B' }, { label: 'C' }],
+      anchorModelMm: [20, 20] as [number, number],
+      featureOfSize: {
+        kind: 'internal-hole' as const,
+        nominalMm: 10.0,
+        upperDevMm: 0.015,
+        lowerDevMm: 0.0,
+        actualMm: 10.01,
+      },
+    };
+    expect(() => validateGdtFeatureControlFrame(holeFrame, new Set(['A', 'B', 'C']))).not.toThrow();
+    const vcHole = computeGdtVirtualCondition(holeFrame);
+    expect(Math.abs(vcHole.mmcSizeMm - 10.0)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(vcHole.lmcSizeMm - 10.015)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(vcHole.virtualConditionMm - 9.95)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(vcHole.maxBonusToleranceMm - 0.015)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(vcHole.effectiveToleranceAtActualMm! - 0.06)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(computeGdtBonusToleranceMm(holeFrame) - 0.01)).toBeLessThanOrEqual(1e-12);
+
+    // EQ-INT-012: External g6 shaft Ø10.000 -0.005/-0.014 with Position Ø0.050 (M)
+    const vcShaft = computeGdtVirtualCondition({
+      ...holeFrame,
+      id: 'fcf-shaft-1',
+      featureOfSize: {
+        kind: 'external-shaft',
+        nominalMm: 10.0,
+        upperDevMm: -0.005,
+        lowerDevMm: -0.014,
+        actualMm: 9.99,
+      },
+    });
+    expect(Math.abs(vcShaft.mmcSizeMm - 9.995)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(vcShaft.virtualConditionMm - 10.045)).toBeLessThanOrEqual(1e-12);
+
+    // Negative control: flatness forbids datums & runout forbids MMC
+    expect(() =>
+      validateGdtFeatureControlFrame({
+        id: 'bad-flat',
+        viewId: 'front',
+        characteristic: 'flatness',
+        toleranceMm: 0.01,
+        datums: [{ label: 'A' }],
+        anchorModelMm: [0, 0],
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      validateGdtFeatureControlFrame({
+        id: 'bad-runout',
+        viewId: 'front',
+        characteristic: 'circular-runout',
+        toleranceMm: 0.01,
+        modifier: 'MMC',
+        datums: [{ label: 'A' }],
+        anchorModelMm: [0, 0],
+      }),
+    ).toThrow(RangeError);
+
+    // Bridgeport Series I DRO exact 25.4 conversion & zero forbidden CNC tokens
+    const droSection = buildBridgeportDroTable(
+      [
+        {
+          holeId: 'H1',
+          worldPositionMm: [35.4, 25.4],
+          diameterMm: 6.0,
+          depthMm: 12.0,
+          through: true,
+          callout: 'Drill Ø6.000 mm THRU',
+        },
+      ],
+      [10.0, 0.0, 0.0],
+    );
+    const droRendered = renderBridgeportDroHoleTable(
+      {
+        enabled: true,
+        datumLabel: 'DATUM A/B ZERO',
+        datumOriginMm: droSection.datumOriginMm,
+        machineClass: droSection.machineClass,
+        displayUnit: 'mm',
+        holes: droSection.holes,
+        boltCircles: droSection.boltCircles,
+      },
+      [12, 260],
+      200,
+      'machining',
+    );
+    expect(droRendered.forbiddenCncTokens).toEqual([]);
+    expect(findForbiddenCncCodeTokens(droRendered.tableText)).toEqual([]);
+    expect(Math.abs(droSection.holes[0]!.xIn - 1.0)).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(droSection.holes[0]!.yIn - 1.0)).toBeLessThanOrEqual(1e-9);
+
+    // EQ-INT-013: Multi-sheet PDF 1.4 /Count N, 6+2N xref, /MediaBox <= 1e-9 mm, 'SJ Cad 1.8.0', K-08 3x SHA-256
+    const tileLayout = computeTileGridLayout(500, 320, 277, 172, 10);
+    expect(TILE_REGISTRATION_CROSSHAIR_SIZE_MM).toBe(5.0);
+    expect(tileLayout.nx).toBe(Math.ceil((500 - 10) / (277 - 10)));
+    expect(tileLayout.ny).toBe(Math.ceil((320 - 10) / (172 - 10)));
+
+    const pdfSpec = {
+      title: 'Audit Multi-Sheet',
+      pages: [
+        { widthMm: 420, heightMm: 297, paths: [], fills: [], texts: [{ text: 'SHEET 1', positionMm: [20, 20] as [number, number], fontSizeMm: 3.5 }] },
+        { widthMm: 297, heightMm: 210, paths: [], fills: [], texts: [{ text: 'SHEET 2', positionMm: [20, 20] as [number, number], fontSizeMm: 3.5 }] },
+      ],
+    };
+    const m1 = writeMultiPageVectorPdf14(pdfSpec);
+    const m2 = writeMultiPageVectorPdf14(pdfSpec);
+    const m3 = writeMultiPageVectorPdf14(pdfSpec);
+    expect(sha256Hex(Buffer.from(m1).toString('latin1'))).toBe(sha256Hex(Buffer.from(m2).toString('latin1')));
+    expect(sha256Hex(Buffer.from(m2).toString('latin1'))).toBe(sha256Hex(Buffer.from(m3).toString('latin1')));
+    const metrics = parsePdf14Metrics(m1);
+    expect(metrics.header).toBe('%PDF-1.4');
+    expect(metrics.producer).toBe('SJ Cad 1.8.0');
+    expect(metrics.pageCount).toBe(2);
+    expect(metrics.xrefValid).toBe(true);
+    expect(metrics.xrefEntryCount).toBe(6 + 2 * 2);
+    expect(metrics.pageMediaBoxesMm).toHaveLength(2);
+    expect(Math.abs(metrics.pageMediaBoxesMm[0]!.widthMm - 420)).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(metrics.pageMediaBoxesMm[1]!.widthMm - 297)).toBeLessThanOrEqual(1e-9);
+
+    // End-to-end composeMultiSheetTechnicalDrawing produces 2 sheets with 0 CNC tokens
+    const primary = composeTechnicalDrawingSheet({
+      options: {
+        precisionProfile: 'machining',
+        sheetFormat: 'ISO-A3',
+        titleBlock: { title: 'Audit Pack', partNumber: 'AUD-19', revision: 'A', material: '6061-T6' },
+      },
+      views: [
+        {
+          id: 'front',
+          label: 'FRONT',
+          kind: 'orthographic',
+          rawBoundsModelMm: { min: [0, 0], max: [60, 40] },
+          visibleCurves: [{ kind: 'line', start: [0, 0], end: [60, 0] }],
+          smoothCurves: [],
+          hiddenCurves: [],
+        },
+      ],
+      dimensions: [],
+    });
+    const pack = composeMultiSheetTechnicalDrawing(
+      primary,
+      {
+        precisionProfile: 'machining',
+        sheetFormat: 'ISO-A3',
+        sheetMode: 'multi-sheet',
+        titleBlock: { title: 'Audit Pack', partNumber: 'AUD-19', revision: 'A', material: '6061-T6' },
+        datums: [{ id: 'dA', label: 'A', viewId: 'front', anchorModelMm: [30, 0], stemDirection: [0, -1] }],
+        featureControlFrames: [{ id: 'f1', viewId: 'front', characteristic: 'flatness', toleranceMm: 0.01, anchorModelMm: [50, 0] }],
+        droHoleTable: {
+          enabled: true,
+          datumLabel: 'DATUM A/B ZERO',
+          datumOriginMm: droSection.datumOriginMm,
+          machineClass: droSection.machineClass,
+          displayUnit: 'mm',
+          holes: droSection.holes,
+        },
+      },
+      { front: { originSheetMm: [60, 120], viewScale: 1 } },
+    );
+    expect(pack.sheetCount).toBe(2);
+    expect(pack.forbiddenCncTokenCount).toBe(0);
+    expect(parsePdf14Metrics(pack.multiPagePdfBytes).pageCount).toBe(2);
   });
 });

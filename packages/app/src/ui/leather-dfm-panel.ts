@@ -13,13 +13,18 @@ import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createBadge,
   createCatalogSelectField,
+  createDivRow,
   createDrawerHeader,
+  createFieldGroup,
+  createHintText,
   createLabeledCheckbox,
   createLabeledRow,
   createNumberField,
   createPanelSection,
   createStatusBanner,
+  createStatusLine,
   createStudioRow,
 } from './panel-helpers.js';
 import type {
@@ -169,11 +174,7 @@ export class LeatherDfmPanel {
       () => callbacks.onClose(),
     );
     this.#errorEl = createStatusBanner('leather-dfm-error');
-    this.#knowledgeStatusEl = createEl('div', {
-      className: 'studio-hint-text',
-      text: 'Knowledge pack: pending lazy load',
-      testId: 'leather-knowledge-status',
-    });
+    this.#knowledgeStatusEl = createHintText('Knowledge pack: pending lazy load', 'studio-hint-text', 'leather-knowledge-status');
 
     this.#faceSelect = sel('leather-dfm-face', 'Face', 'wickett-and-craig-veg-tan-bridle');
     this.#faceThickInput = tinyNum('leather-dfm-face-mm', 'Face mm', d.faceThicknessMm, '0.1', '0.4', '8');
@@ -189,7 +190,7 @@ export class LeatherDfmPanel {
     this.#coreHoleClearInput = tinyNum('leather-dfm-core-hole-mm', 'ST-04 mm', d.coreHoleClearanceMm, '0.1', '0', '15');
 
     this.#datumSelect = sel<BeltMeasurementDatum>('leather-dfm-datum', 'Datum', 'D1_buckle_fold_to_center');
-    this.#datumUnitTag = createEl('span', { className: 'studio-inline-label', text: 'mm', testId: 'leather-dfm-unit' });
+    this.#datumUnitTag = createBadge('mm', 'studio-inline-label', 'leather-dfm-unit');
     this.#datumValInput = createNumberField({
       testId: 'leather-dfm-datum-val',
       ariaLabel: 'Belt size',
@@ -208,11 +209,7 @@ export class LeatherDfmPanel {
     };
     this.#datumValInput.addEventListener('input', syncBeltInput);
     this.#datumValInput.addEventListener('change', syncBeltInput);
-    this.#datumReadoutEl = createEl('div', {
-      className: 'studio-hint-text',
-      text: 'Evaluate stack to compute D1–D4 datums.',
-      testId: 'leather-dfm-datum-readout',
-    });
+    this.#datumReadoutEl = createHintText('Evaluate stack to compute D1–D4 datums.', 'studio-hint-text', 'leather-dfm-datum-readout');
 
     this.#threadSelect = sel('leather-dfm-thread', 'Thread', 'ae-poly-138');
     this.#pitchInput = tinyNum('leather-dfm-pitch', 'Pitch mm', d.stitchPitchMm, '0.05', '2', '10');
@@ -239,25 +236,11 @@ export class LeatherDfmPanel {
     );
 
     this.#l04BannerEl = createStatusBanner('leather-dfm-l04-banner');
-    this.#advisoryEl = createEl('div', {
-      className: 'studio-hint-text',
-      testId: 'leather-dfm-advisory',
-    });
+    this.#advisoryEl = createFieldGroup('studio-hint-text', 'leather-dfm-advisory');
     this.#advisoryEl.hidden = true;
-    this.#summaryEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Configure Face / Core / Liner stack and click Evaluate Stack & DFM.',
-      testId: 'leather-dfm-summary',
-    });
-    this.#issuesListEl = createEl('div', {
-      className: 'leather-dfm-issues',
-      testId: 'leather-dfm-issues',
-    });
-    this.#bomEl = createEl('div', {
-      className: 'studio-status-line',
-      text: 'Cobra Class 4 setup & BOM will appear after evaluation.',
-      testId: 'leather-dfm-bom',
-    });
+    this.#summaryEl = createStatusLine('leather-dfm-summary', 'Configure Face / Core / Liner stack and click Evaluate Stack & DFM.');
+    this.#issuesListEl = createFieldGroup('leather-dfm-issues', 'leather-dfm-issues');
+    this.#bomEl = createStatusLine('leather-dfm-bom', 'Cobra Class 4 setup & BOM will appear after evaluation.');
 
     const triggerCam = (format: LeatherCamExportFormatKind): void => {
       const p = this.collectParams();
@@ -275,15 +258,10 @@ export class LeatherDfmPanel {
     this.#exportSvgBtn = createActionButton('LightBurn SVG', 'leather-cam-export-svg-btn', () => triggerCam('svg'), 'studio-btn');
     this.#exportClickerBtn = createActionButton('Clicker DXF', 'leather-cam-export-clicker-btn', () => triggerCam('clicker-die'), 'studio-btn');
     this.#exportDstBtn = createActionButton('Tajima .DST', 'leather-cam-export-dst-btn', () => triggerCam('dst'), 'studio-btn');
-    this.#exportStatusEl = createEl('div', {
-      className: 'studio-status-line',
-      text: '1:1 CAM export ready.',
-      testId: 'leather-cam-export-status',
-    });
+    this.#exportStatusEl = createStatusLine('leather-cam-export-status', '1:1 CAM export ready.');
 
-    const body = createEl(
-      'div',
-      { className: 'studio-pane' },
+    const body = createDivRow(
+      'studio-pane',
       this.#errorEl,
       this.#knowledgeStatusEl,
       createPanelSection(
@@ -292,7 +270,7 @@ export class LeatherDfmPanel {
         createLabeledRow('Core', this.#coreSelect, this.#coreThickInput),
         createLabeledRow('Liner', this.#linerSelect, this.#linerThickInput),
         createLabeledRow('Process', this.#cutProcessSelect),
-        createLabeledRow('L01 mm', this.#coreEdgeClearInput, createEl('span', { className: 'studio-inline-label', text: 'ST-04 mm' }), this.#coreHoleClearInput),
+        createLabeledRow('L01 mm', this.#coreEdgeClearInput, createBadge('ST-04 mm', 'studio-inline-label'), this.#coreHoleClearInput),
       ),
       createPanelSection(
         'BELT SIZING DATUM (D1–D4)',

@@ -1045,6 +1045,11 @@
       "category": "Machinery & Sheet Metal",
       "summary": "Set the relative magnification factor multiplied onto the base sheet scale for Detail B."
     },
+    "mach-d02-dro-table-enabled": {
+      "title": "Bridgeport DRO Hole Coordinate Table",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Include an on-sheet Bridgeport Series I manual knee-mill DRO hole coordinate table with bolt-circle PCD summaries and zero CNC G/M-code tokens."
+    },
     "mach-d02-export-dxf-btn": {
       "title": "Export Dimensioned Drawing DXF",
       "category": "Export & Shop Output",
@@ -1065,6 +1070,36 @@
       "category": "Machinery & Sheet Metal",
       "summary": "Select standard ISO A4, ISO A3, ANSI A, or ANSI B sheet dimensions in true canonical millimeters."
     },
+    "mach-d02-gdt-char": {
+      "title": "GD&T Geometric Characteristic",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select the ISO 1101 / ASME Y14.5 geometric characteristic symbol (Position, Flatness, Perpendicularity, Parallelism, Concentricity, or Runout) for the feature control frame."
+    },
+    "mach-d02-gdt-enabled": {
+      "title": "GD&T Feature Control Frames & Datums",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Enable ISO 1101 / ASME Y14.5 geometric tolerance feature control frames and filled equilateral Datum Feature Triangles [A][B][C] on non-cut construction layers."
+    },
+    "mach-d02-gdt-export-pdf-btn": {
+      "title": "Export Multi-Sheet Drawing PDF (1:1)",
+      "category": "Export & Shop Output",
+      "summary": "Download a deterministic 1:1 true-scale multi-sheet PDF 1.4 pack with GD&T frames, Datum triangles, Bridgeport DRO hole coordinate table, and BOM."
+    },
+    "mach-d02-gdt-generate-btn": {
+      "title": "Generate Multi-Sheet GD&T Pack",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Generate the multi-sheet technical drawing pack off-thread with GD&T feature control frames, Datum triangles, and Bridgeport DRO hole coordinate tables."
+    },
+    "mach-d02-gdt-modifier": {
+      "title": "GD&T Material Condition Modifier",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose the material condition modifier (RFS, MMC, or LMC) governing virtual condition and bonus tolerance on features of size."
+    },
+    "mach-d02-gdt-tol": {
+      "title": "GD&T Geometric Tolerance Zone",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the geometric tolerance zone width or diameter in the active display unit (stored canonically in millimeters with exact unit conversion)."
+    },
     "mach-d02-generate-btn": {
       "title": "Generate Dimensioned Drawing Sheet",
       "category": "Machinery & Sheet Metal",
@@ -1074,6 +1109,11 @@
       "title": "Title Block Part Number",
       "category": "Machinery & Sheet Metal",
       "summary": "Enter the part or assembly number printed in the drawing title block and BOM header."
+    },
+    "mach-d02-preview-sheet": {
+      "title": "Multi-Sheet Preview Selector",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Switch the live drawing preview between Sheet 1 (views, dimensions, GD&T, and Datums) and Sheet 2+ (Bridgeport DRO hole table, BOM, or 1:1 tiles)."
     },
     "mach-d02-revision": {
       "title": "Title Block Revision",
@@ -1099,6 +1139,11 @@
       "title": "Section A-A Plane Offset",
       "category": "Machinery & Sheet Metal",
       "summary": "Shift the Section A-A cutting plane relative to the solid center in the active display unit."
+    },
+    "mach-d02-sheet-mode": {
+      "title": "Multi-Sheet Layout Mode",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select Auto Multi-Sheet, Single Sheet, 2-Sheet (Views + DRO/BOM), or 1:1 Tiled Pattern Pack with 5.0 mm registration crosshairs."
     },
     "mach-d02-title": {
       "title": "Title Block Drawing Title",

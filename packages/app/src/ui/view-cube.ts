@@ -1,5 +1,6 @@
 import type { CameraPose, CameraPreset } from '../viewport/camera-views.js';
 import { createEl } from './dom.js';
+import { createActionButton, createBadge, createDivRow } from './panel-helpers.js';
 
 export interface ViewCubeCallbacks {
   readonly onSelectPreset: (preset: CameraPreset) => void;
@@ -36,7 +37,7 @@ export class ViewCubeGizmo {
   readonly #quickButtons = new Map<CameraPreset, HTMLButtonElement>();
 
   constructor(callbacks: ViewCubeCallbacks) {
-    this.#cubeEl = createEl('div', { className: 'viewcube-cube' });
+    this.#cubeEl = createDivRow('viewcube-cube');
 
     for (const face of CUBE_FACES) {
       const btn = createEl('button', {
@@ -49,14 +50,14 @@ export class ViewCubeGizmo {
       this.#cubeEl.append(btn);
     }
 
-    const stage = createEl('div', { className: 'viewcube-stage' }, this.#cubeEl);
+    const stage = createDivRow('viewcube-stage', this.#cubeEl);
 
     const axisLegend = createEl(
       'div',
       { className: 'viewcube-axes', attrs: { 'aria-label': 'Coordinate axes' } },
-      createEl('span', { className: 'axis-tag axis-x', text: 'X' }),
-      createEl('span', { className: 'axis-tag axis-y', text: 'Y' }),
-      createEl('span', { className: 'axis-tag axis-z', text: 'Z' }),
+      createBadge('X', 'axis-tag axis-x'),
+      createBadge('Y', 'axis-tag axis-y'),
+      createBadge('Z', 'axis-tag axis-z'),
     );
 
     this.#orientationEl = createEl('div', {
@@ -66,15 +67,9 @@ export class ViewCubeGizmo {
       dataset: { preset: 'iso', azimuth: '45', elevation: '31' },
     });
 
-    const quickRow = createEl('div', { className: 'viewcube-quick-row' });
+    const quickRow = createDivRow('viewcube-quick-row');
     for (const view of QUICK_VIEWS) {
-      const btn = createEl('button', {
-        className: 'viewcube-quick-btn',
-        text: view.label,
-        testId: view.testId,
-        attrs: { type: 'button' },
-      });
-      btn.addEventListener('click', () => callbacks.onSelectPreset(view.preset));
+      const btn = createActionButton(view.label, view.testId, () => callbacks.onSelectPreset(view.preset), 'viewcube-quick-btn');
       this.#quickButtons.set(view.preset, btn);
       quickRow.append(btn);
     }

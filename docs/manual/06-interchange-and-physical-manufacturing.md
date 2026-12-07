@@ -159,4 +159,33 @@ Every physical part starts with a file crossing from SJ Cad to a laser cutter, c
 - **Exact Cubic Bézier Circular Arc Conversion (`arcToCubicBeziers`):** Circular arcs of radius $R$ and sweep $\Delta\theta$ subdivide into sub-arcs of sweep $|\delta| \le 30^\circ$ ($\pi/6\text{ rad}$) with tangent-matching cubic handle length:
   $$k(\delta) = \frac{4}{3}\tan\!\left(\frac{\delta}{4}\right), \qquad \frac{\Delta R_{\max}}{R} \approx \frac{4}{27}\sin^6\!\left(\frac{\delta}{4}\right) \le 3.5 \times 10^{-7}$$
   giving $\le 0.035\text{ }\mu\text{m}$ radial deviation on a $100\text{ mm}$ circle.
-- **Zero-Dependency `K-08` Byte Determinism (`writeVectorPdf14` & `parsePdf14Metrics`):** Emits standard Type1 `/Helvetica` & `/Helvetica-Bold` (`0` npm dependencies, `+0 B` WASM), strictly LF-only (`\n`), fixed deterministic `/CreationDate (D:20260101000000Z)` / `/Producer (SJ Cad 1.6.0)` / trailer `/ID` (zero `Date.now()`), `normalizeZero` (`0` `-0.0000`), and exact 10-digit byte-counted `xref` offsets verified by independent read-back parser `parsePdf14Metrics`.
+- **Zero-Dependency `K-08` Byte Determinism (`writeVectorPdf14` & `parsePdf14Metrics`):** Emits standard Type1 `/Helvetica` & `/Helvetica-Bold` (`0` npm dependencies, `+0 B` WASM), strictly LF-only (`\n`), fixed deterministic `/CreationDate (D:20260101000000Z)` / `/Producer (SJ Cad 1.8.0)` / trailer `/ID` (zero `Date.now()`), `normalizeZero` (`0` `-0.0000`), and exact 10-digit byte-counted `xref` offsets verified by independent read-back parser `parsePdf14Metrics`.
+
+---
+
+## 11. ISO 1101 / ASME Y14.5 GD&T Feature Control Frames & Bridgeport DRO Hole Tables (`EQ-INT-012`, `D-02` Ph. 2)
+
+- **Provenance:** `normative` (ISO 1101 / ASME Y14.5-2018, `ADR 031` §4, `OR-04`, `D-02`)
+- **Source:** `packages/interchange/src/2d/{technical-drawing-gdt,technical-drawing-gdt-brep}.ts` (`GDT_CHARACTERISTIC_IDS`, `GDT_VALID_DATUM_LETTER_RE`, `validateGdtDatumLetter`, `validateGdtFeatureControlFrame`, `computeGdtVirtualCondition`, `computeGdtBonusToleranceMm`, `buildGdtSheetOverlay`, `renderBridgeportDroHoleTable`, `generateMultiSheetTechnicalDrawing`)
+- **Normative GD&T Grammar Enforcement (`validateGdtDatumLetter`, `validateGdtFeatureControlFrame`):**
+  - Supports all 7 Wave 19 geometric characteristics (`flatness`, `perpendicularity`, `parallelism`, `concentricity`, `position`, `circular-runout`, `total-runout`) and material modifiers (`RFS`, `MMC`, `LMC`).
+  - Datum letters strictly match `/^[A-HJ-NPR-Z]$/` (rejecting forbidden ISO 1101 / ASME Y14.5 letters `I`, `O`, `Q` and duplicate references, max 3 datums `[A][B][C]`). `flatness` strictly forbids datum references, `diameterZone`, and `MMC`/`LMC`; orientation/location/runout require `>= 1` defined datum; runout strictly forbids `MMC`/`LMC`; `toleranceMm` must be finite and `> 0`.
+- **Closed-Form Virtual Condition & Bonus Tolerance (`computeGdtVirtualCondition`, `computeGdtBonusToleranceMm`):**
+  - For an internal feature of size (hole) with limits $[D_{\min}, D_{\max}] = [D_{\text{nom}} + \delta_{\text{lo}},\, D_{\text{nom}} + \delta_{\text{hi}}]$:
+    $$D_{\text{MMC}} = D_{\min}, \qquad D_{\text{LMC}} = D_{\max}, \qquad VC_{\text{MMC}} = D_{\text{MMC}} - t_{\text{stated}}, \qquad VC_{\text{LMC}} = D_{\text{LMC}} + t_{\text{stated}}$$
+  - For an external feature of size (shaft/pin):
+    $$D_{\text{MMC}} = D_{\max}, \qquad D_{\text{LMC}} = D_{\min}, \qquad VC_{\text{MMC}} = D_{\text{MMC}} + t_{\text{stated}}, \qquad VC_{\text{LMC}} = D_{\text{LMC}} - t_{\text{stated}}$$
+  - Effective tolerance at measured actual mating envelope $D_{\text{actual}} \in [D_{\min}, D_{\max}]$:
+    $$t_{\text{eff}} = \begin{cases} t_{\text{stated}} + |D_{\text{actual}} - D_{\text{MMC}}| & \text{if modifier} = \text{MMC} \\ t_{\text{stated}} + |D_{\text{actual}} - D_{\text{LMC}}| & \text{if modifier} = \text{LMC} \\ t_{\text{stated}} & \text{if modifier} = \text{RFS} \end{cases}$$
+- **Pure-Vector Symbols & Bridgeport Series I DRO Hole Coordinate Table (`renderBridgeportDroHoleTable`, `generateMultiSheetTechnicalDrawing`):** Every geometric characteristic icon, `Ø`/`Ⓜ`/`Ⓛ` modifier, and filled equilateral Datum Feature Triangle (`base = 3.2 mm`, `height = 3.2 * sqrt(3) / 2`) emits as exact vector `Curve2D` geometry for 3-OS `E-02` parity. On-sheet Bridgeport Series I DRO hole tables apply exact datum subtraction $(X_i, Y_i) = (x_{\text{world},i} - x_0,\; y_{\text{world},i} - y_0)$ and exact `25.4` inch conversion (`X_in = X_mm / 25.4`), check `762 × 305 × 406 mm` travel bounds, emit strictly `0` CNC G/M-code tokens, and isolate all GD&T/centermark/table geometry onto non-cut `construction` layers (`GDT`, `CENTERMARK`, `HOLE_TABLE`) off `CUT`/`VISIBLE`.
+
+---
+
+## 12. Multi-Sheet Vector PDF 1.4 Page-Tree & 1:1 Tiled Registration (`EQ-INT-013`, `D-02` Ph. 2 / `K-08`)
+
+- **Provenance:** `normative` (ISO 32000-1, `ADR 031` §4, `D-02`, `K-08`)
+- **Source:** `packages/interchange/src/2d/{pdf-writer,technical-drawing-multisheet}.ts` (`writeMultiPageVectorPdf14`, `parsePdf14Metrics`, `TILE_REGISTRATION_CROSSHAIR_SIZE_MM`, `computeTileGridLayout`, `composeMultiSheetTechnicalDrawing`)
+- **Deterministic Multi-Page PDF 1.4 Object Indexing (`writeMultiPageVectorPdf14`):** For $N \ge 1$ sheets, assigns deterministic 1-based object IDs: `1` (`/Catalog`), `2` (`/Pages /Kids [5 0 R ... (3+2N) 0 R] /Count N`), `3` (`/Font /F1` Helvetica), `4` (`/Font /F2` Helvetica-Bold), per-page Page object `objPage(p) = 3 + 2p` with exact `/MediaBox [0 0 W_p*72/25.4 H_p*72/25.4]` and Content Stream `objStream(p) = 4 + 2p`, and Info object `objInfo = 5 + 2N` (`FIXED_PDF_PRODUCER = 'SJ Cad 1.8.0'`, LF-only, deterministic `/ID`). Total `xref` entries equal `6 + 2N` with `0` byte-offset errors verified by `parsePdf14Metrics` (`pageCount === N`, `pageMediaBoxesMm` exact `<= 1e-9 mm`, `K-08` `3×` SHA-256 identical).
+- **1:1 Multi-Sheet Tiled Pattern Registration (`computeTileGridLayout`, `'tiled-1to1'`):** For leather patterns or long parts exceeding printable extents $(W_{\text{print}}, H_{\text{print}})$ with overlap $o$ (default `10.0 mm`), tile counts satisfy:
+  $$N_x = \left\lceil \frac{W_{\text{part}} - o}{W_{\text{print}} - o} \right\rceil, \qquad N_y = \left\lceil \frac{H_{\text{part}} - o}{H_{\text{print}} - o} \right\rceil$$
+  emitting exact `5.0 mm` (`TILE_REGISTRATION_CROSSHAIR_SIZE_MM`) registration crosshairs at shared tile corners and a Sheet Index Grid on every sheet.
