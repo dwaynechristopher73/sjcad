@@ -4,7 +4,7 @@ import {
   type DroGroupingMode,
   type DroHoleInput,
 } from '../3d/setup-sheet.js';
-import { discretizeCurve, formatFixedNumber } from './export-2d-ir.js';
+import { computeCurvesBounds, formatFixedNumber, type Curve2D } from './export-2d-ir.js';
 import { getStandardViewBasis, type StandardViewName } from './hlr-projection.js';
 import { generateTechnicalDrawing } from './technical-drawing-brep.js';
 import type {
@@ -96,37 +96,32 @@ function reconstructPlacedViewTransforms(
   const visLayer = primary.document2D.layers.find((l) => l.name === 'VISIBLE');
   if (visLayer === undefined) return {};
 
-  const sheetMinByView = new Map<string, [number, number]>();
+  const curvesByView = new Map<string, Curve2D[]>();
   for (const c of visLayer.contours) {
     const viewId = typeof c.metadata?.['view'] === 'string' ? c.metadata['view'] : undefined;
     if (viewId === undefined) continue;
-    let cur = sheetMinByView.get(viewId);
-    for (const cv of c.curves) {
-      for (const p of discretizeCurve(cv, 0.25)) {
-        if (cur === undefined) {
-          cur = [p[0], p[1]];
-          sheetMinByView.set(viewId, cur);
-        } else {
-          if (p[0] < cur[0]) cur[0] = p[0];
-          if (p[1] < cur[1]) cur[1] = p[1];
-        }
-      }
+    let list = curvesByView.get(viewId);
+    if (list === undefined) {
+      list = [];
+      curvesByView.set(viewId, list);
     }
+    list.push(...c.curves);
   }
 
   const stdViews = new Set<StandardViewName>(['front', 'back', 'top', 'bottom', 'left', 'right', 'iso']);
   const out: Record<string, PlacedViewTransform> = {};
-  for (const [viewId, sheetMin] of sheetMinByView) {
-    if (stdViews.has(viewId as StandardViewName)) {
-      const rawMin = projectBoxMin2D(bboxMin, bboxMax, viewId as StandardViewName);
-      out[viewId] = {
-        originSheetMm: [
-          sheetMin[0] - rawMin[0] * primary.resolvedScale,
-          sheetMin[1] - rawMin[1] * primary.resolvedScale,
-        ],
-        viewScale: primary.resolvedScale,
-      };
-    }
+  for (const [viewId, curves] of curvesByView) {
+    if (!stdViews.has(viewId as StandardViewName)) continue;
+    const bounds = computeCurvesBounds(curves, 1e-4);
+    if (bounds === null) continue;
+    const rawMin = projectBoxMin2D(bboxMin, bboxMax, viewId as StandardViewName);
+    out[viewId] = {
+      originSheetMm: [
+        bounds.min[0] - rawMin[0] * primary.resolvedScale,
+        bounds.min[1] - rawMin[1] * primary.resolvedScale,
+      ],
+      viewScale: primary.resolvedScale,
+    };
   }
   return out;
 }

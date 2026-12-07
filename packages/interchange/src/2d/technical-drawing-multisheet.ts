@@ -1,7 +1,7 @@
 import type { Vec2 } from '@sjcad/kernel';
 import { exportToDxf } from './dxf-exporter.js';
 import {
-  discretizeCurve,
+  computeCurvesBounds,
   formatFixedNumber,
   getCurveApproxToleranceMm,
   type Contour2D,
@@ -169,28 +169,23 @@ function inferViewTransformsFromPrimary(
 ): Readonly<Record<string, PlacedViewTransform>> {
   const visLayer = primary.document2D.layers.find((l) => l.name === 'VISIBLE');
   if (visLayer === undefined) return {};
-  const minsByView = new Map<string, [number, number]>();
+  const curvesByView = new Map<string, Curve2D[]>();
   for (const c of visLayer.contours) {
     const viewId = typeof c.metadata?.['view'] === 'string' ? c.metadata['view'] : undefined;
     if (viewId === undefined) continue;
-    let cur = minsByView.get(viewId);
-    for (const cv of c.curves) {
-      const pts = discretizeCurve(cv, 0.25);
-      for (const p of pts) {
-        if (cur === undefined) {
-          cur = [p[0], p[1]];
-          minsByView.set(viewId, cur);
-        } else {
-          if (p[0] < cur[0]) cur[0] = p[0];
-          if (p[1] < cur[1]) cur[1] = p[1];
-        }
-      }
+    let list = curvesByView.get(viewId);
+    if (list === undefined) {
+      list = [];
+      curvesByView.set(viewId, list);
     }
+    list.push(...c.curves);
   }
   const out: Record<string, PlacedViewTransform> = {};
-  for (const [viewId, minPt] of minsByView) {
+  for (const [viewId, curves] of curvesByView) {
+    const bounds = computeCurvesBounds(curves, 1e-4);
+    if (bounds === null) continue;
     out[viewId] = {
-      originSheetMm: [minPt[0], minPt[1]],
+      originSheetMm: [bounds.min[0], bounds.min[1]],
       viewScale: primary.resolvedScale,
     };
   }
@@ -652,18 +647,16 @@ function transformCurve2D(curve: Curve2D, scale: number, shift: Vec2): Curve2D {
 }
 
 function curveBounds(curve: Curve2D): { minX: number; minY: number; maxX: number; maxY: number } {
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  const pts = discretizeCurve(curve, 0.5);
-  for (const p of pts) {
-    if (p[0] < minX) minX = p[0];
-    if (p[1] < minY) minY = p[1];
-    if (p[0] > maxX) maxX = p[0];
-    if (p[1] > maxY) maxY = p[1];
+  const b = computeCurvesBounds([curve], 1e-4);
+  if (b === null) {
+    return {
+      minX: Number.POSITIVE_INFINITY,
+      minY: Number.POSITIVE_INFINITY,
+      maxX: Number.NEGATIVE_INFINITY,
+      maxY: Number.NEGATIVE_INFINITY,
+    };
   }
-  return { minX, minY, maxX, maxY };
+  return { minX: b.min[0], minY: b.min[1], maxX: b.max[0], maxY: b.max[1] };
 }
 
 function emitRegistrationCrosshair(

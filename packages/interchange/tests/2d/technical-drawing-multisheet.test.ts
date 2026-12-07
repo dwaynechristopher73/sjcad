@@ -694,4 +694,102 @@ describe('Pure-TS Multi-Sheet Technical Drawing Composer & Tiled 1:1 Pack (EQ-IN
     expect(() => computeTileGridLayout(100, 100, 200, 150, 150)).toThrow(/strictly less/);
     expect(() => computeTileGridLayout(100, 100, 150, 200, 150)).toThrow(/strictly less/);
   });
+
+  it('uses analytic circle bounds (<= 1e-9 mm, zero polygonization drift) for circular view transforms and tiled-1to1 circular patterns', () => {
+    // Circular Ø40 mm horology dial [0..40] x [0..40] centered at (20, 20) with Ø4.0 mm center bore
+    const discView: DrawingViewInput = {
+      id: 'top',
+      label: 'TOP',
+      kind: 'orthographic',
+      rawBoundsModelMm: { min: [0, 0], max: [40, 40] },
+      visibleCurves: [
+        { kind: 'circle', center: [20, 20], radius: 20 },
+        { kind: 'circle', center: [20, 20], radius: 2 },
+      ],
+    };
+    const discOpts: MultiSheetTechnicalDrawingOptions = {
+      precisionProfile: 'horology',
+      displayUnit: 'mm',
+      sheetFormat: 'ISO-A4',
+      orientation: 'landscape',
+      scale: 'auto',
+      titleBlock: { title: 'Circular Dial', partNumber: 'HG-DIAL-40', revision: 'A', material: 'Brass' },
+      datums: [{ id: 'dA', label: 'A', viewId: 'top', anchorModelMm: [20, 0], stemDirection: [0, -1] }],
+      featureControlFrames: [
+        {
+          id: 'fcf-dial-conc',
+          viewId: 'top',
+          characteristic: 'concentricity',
+          toleranceMm: 0.002,
+          diameterZone: true,
+          datums: [{ label: 'A' }],
+          anchorModelMm: [20, 20],
+        },
+      ],
+      droHoleTable: {
+        enabled: true,
+        datumLabel: 'DATUM A ZERO',
+        datumOriginMm: [0, 0, 0],
+        machineClass: 'Bridgeport Series I',
+        displayUnit: 'mm',
+        holes: buildBridgeportDroTable(
+          [{ holeId: 'H1', worldPositionMm: [20, 20], diameterMm: 4.0, depthMm: 2.0, through: true, callout: 'Ream Ø4.0000 mm THRU' }],
+          [0, 0, 0],
+        ).holes,
+        tagViewId: 'top',
+      },
+    };
+    const discPrimary = composeTechnicalDrawingSheet({ options: discOpts, views: [discView], dimensions: [] });
+    // Omit explicit viewTransforms so inferViewTransformsFromPrimary runs on pure circular VISIBLE curves!
+    const discPack = composeMultiSheetTechnicalDrawing(discPrimary, discOpts);
+    const s1 = discPack.sheets[0]!;
+    const visBore = s1.document2D.layers
+      .find((l) => l.name === 'VISIBLE')!
+      .contours.flatMap((c) => c.curves)
+      .find(
+        (cv): cv is Extract<Curve2D, { readonly kind: 'circle' }> =>
+          cv.kind === 'circle' && Math.abs(cv.radius - 2 * discPrimary.resolvedScale) < 1e-6,
+      )!;
+    expect(visBore).toBeDefined();
+    const cmArm = s1.document2D.layers
+      .find((l) => l.name === CENTERMARK_LAYER_NAME)!
+      .contours.find((c) => c.id.startsWith('hole-cm-H1:'))!.curves[0]!;
+    expect(cmArm.kind).toBe('line');
+    if (cmArm.kind === 'line') {
+      const cmCenter = [0.5 * (cmArm.start[0] + cmArm.end[0]), 0.5 * (cmArm.start[1] + cmArm.end[1])] as const;
+      expect(dist2D(cmCenter, visBore.center)).toBeLessThanOrEqual(1e-9);
+    }
+    const ldr = s1.document2D.layers
+      .find((l) => l.name === GDT_LAYER_NAME)!
+      .contours.find((c) => c.id.startsWith('fcf-ldr-fcf-dial-conc:'))!.curves[0]!;
+    expect(ldr.kind).toBe('line');
+    if (ldr.kind === 'line') {
+      expect(dist2D(ldr.start, visBore.center)).toBeLessThanOrEqual(1e-9);
+    }
+
+    // Tiled-1to1 circular Ø320 mm disc uses exact analytic circle bounds (min=[0,0], max=[320,320] -> 2x2 tiles!)
+    const bigDiscView: DrawingViewInput = {
+      id: 'top',
+      label: 'TOP',
+      kind: 'orthographic',
+      rawBoundsModelMm: { min: [0, 0], max: [320, 320] },
+      visibleCurves: [{ kind: 'circle', center: [160, 160], radius: 160 }],
+    };
+    const bigDiscPrimary = composeTechnicalDrawingSheet({ options: discOpts, views: [bigDiscView], dimensions: [] });
+    const bigDiscPack = composeMultiSheetTechnicalDrawing(bigDiscPrimary, {
+      ...discOpts,
+      sheetMode: 'tiled-1to1',
+      tileOverlapMm: 10,
+    });
+    expect(bigDiscPack.sheetCount).toBe(4); // 320x320 on 277x172 printable -> 2x2
+    // On Tile R1C1, circle min=(0,0) shifts to exact (margin=10, margin+footer=28) -> center=(170, 188) <= 1e-9 mm!
+    const tile0Circle = bigDiscPack.sheets[0]!.document2D.layers
+      .find((l) => l.name === 'VISIBLE')!
+      .contours[0]!.curves[0]!;
+    expect(tile0Circle.kind).toBe('circle');
+    if (tile0Circle.kind === 'circle') {
+      expect(dist2D(tile0Circle.center, [170, 188])).toBeLessThanOrEqual(1e-9);
+      expect(Math.abs(tile0Circle.radius - 160)).toBeLessThanOrEqual(1e-9);
+    }
+  });
 });

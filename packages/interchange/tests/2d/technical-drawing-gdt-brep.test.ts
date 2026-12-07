@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createOcctWasmKernel, type BRepKernel, type ShapeId } from '@sjcad/kernel';
 import { auditDxf } from '../../src/2d/dxf-exporter.js';
+import { dist2D } from '../../src/2d/export-2d-ir.js';
 import { parsePdf14Metrics } from '../../src/2d/pdf-writer.js';
 import {
   CENTERMARK_LAYER_NAME,
@@ -144,6 +145,37 @@ describe('D-02 Phase 2 B-Rep Multi-Sheet GD&T & Bridgeport DRO Integration (MG-3
       }
       expect(r1.sheets[1]!.document2D.layers.filter((l) => l.operation === 'cut')).toEqual([]);
 
+      // Verify exact MG-3 4 hole centermarks & PCD=40.000 mm ring <= 1e-5 mm vs true projected VISIBLE circles!
+      const s1 = r1.sheets[0]!;
+      const topVisCircles = s1.document2D.layers
+        .find((l) => l.name === 'VISIBLE')!
+        .contours.filter((c) => c.metadata?.['view'] === 'top')
+        .flatMap((c) => c.curves)
+        .filter((cv): cv is Extract<typeof cv, { readonly kind: 'circle' }> => cv.kind === 'circle');
+      expect(topVisCircles).toHaveLength(4);
+      const cmContours = s1.document2D.layers.find((l) => l.name === CENTERMARK_LAYER_NAME)!.contours;
+      for (const hid of ['H1', 'H2', 'H3', 'H4']) {
+        const arms = cmContours.filter((c) => c.id.startsWith(`hole-cm-${hid}:`));
+        expect(arms).toHaveLength(2);
+        const hArm = arms[0]!.curves[0]!;
+        expect(hArm.kind).toBe('line');
+        if (hArm.kind === 'line') {
+          const cmCenter = [0.5 * (hArm.start[0] + hArm.end[0]), 0.5 * (hArm.start[1] + hArm.end[1])] as const;
+          const minErrMm = Math.min(...topVisCircles.map((vc) => dist2D(cmCenter, vc.center)));
+          expect(minErrMm).toBeLessThanOrEqual(1e-5);
+        }
+      }
+      const avgVisCenter = [
+        topVisCircles.reduce((s, vc) => s + vc.center[0], 0) / 4,
+        topVisCircles.reduce((s, vc) => s + vc.center[1], 0) / 4,
+      ] as const;
+      const pcdRing = cmContours.find((c) => c.id.startsWith('pcd-ring-'))!.curves[0]!;
+      expect(pcdRing.kind).toBe('circle');
+      if (pcdRing.kind === 'circle') {
+        expect(dist2D(pcdRing.center, avgVisCenter)).toBeLessThanOrEqual(1e-5);
+        expect(Math.abs(pcdRing.radius - 20 * r1.primary.resolvedScale)).toBeLessThanOrEqual(1e-5);
+      }
+
       // Verify AC1015 DXF on both sheets
       for (const s of r1.sheets) {
         const audit = auditDxf(s.dxf);
@@ -205,6 +237,36 @@ describe('D-02 Phase 2 B-Rep Multi-Sheet GD&T & Bridgeport DRO Integration (MG-3
       expect(pack.sheets[0]!.svg).toContain('0.0020');
       expect(pack.sheets[1]!.svg).toContain('1.2000');
       expect(pack.sheets[1]!.svg).toContain('Ream Ø1.2000 mm THRU');
+
+      // H15-T4 Traps #2 & #4 regression guard: analytic circular view bounds guarantee <= 1e-4 mm (<= 1e-6 mm)
+      // concentricity between projected VISIBLE Ø1.200 mm jewel bore, hole-cm-H1 centermark & fcf-ldr-hg2-conc tip!
+      const hg2Sheet1 = pack.sheets[0]!;
+      const hg2TopCircles = hg2Sheet1.document2D.layers
+        .find((l) => l.name === 'VISIBLE')!
+        .contours.filter((c) => c.metadata?.['view'] === 'top')
+        .flatMap((c) => c.curves)
+        .filter((cv): cv is Extract<typeof cv, { readonly kind: 'circle' }> => cv.kind === 'circle');
+      const jewelVisCircle = hg2TopCircles.find(
+        (vc) => Math.abs(vc.radius - 0.6 * pack.primary.resolvedScale) < 1e-3,
+      )!;
+      expect(jewelVisCircle).toBeDefined();
+      const hg2CmArms = hg2Sheet1.document2D.layers
+        .find((l) => l.name === CENTERMARK_LAYER_NAME)!
+        .contours.filter((c) => c.id.startsWith('hole-cm-H1:'));
+      expect(hg2CmArms).toHaveLength(2);
+      const hg2CmH = hg2CmArms[0]!.curves[0]!;
+      expect(hg2CmH.kind).toBe('line');
+      if (hg2CmH.kind === 'line') {
+        const cmCenter = [0.5 * (hg2CmH.start[0] + hg2CmH.end[0]), 0.5 * (hg2CmH.start[1] + hg2CmH.end[1])] as const;
+        expect(dist2D(cmCenter, jewelVisCircle.center)).toBeLessThanOrEqual(1e-4);
+      }
+      const hg2Ldr = hg2Sheet1.document2D.layers
+        .find((l) => l.name === GDT_LAYER_NAME)!
+        .contours.find((c) => c.id.startsWith('fcf-ldr-hg2-conc:'))!.curves[0]!;
+      expect(hg2Ldr.kind).toBe('line');
+      if (hg2Ldr.kind === 'line') {
+        expect(dist2D(hg2Ldr.start, jewelVisCircle.center)).toBeLessThanOrEqual(1e-4);
+      }
 
       const pdfMetrics = parsePdf14Metrics(pack.multiPagePdfBytes);
       expect(pdfMetrics.pageCount).toBe(2);
