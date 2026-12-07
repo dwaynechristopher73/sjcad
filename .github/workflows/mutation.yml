@@ -3,9 +3,6 @@ name: SJ Cad StrykerJS Mutation Testing (93-Shard Phase 1 + 2A)
 on:
   schedule:
     - cron: '0 6 * * 0'
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       shard:
@@ -19,9 +16,12 @@ on:
         default: ''
         type: string
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.shard || 'all' }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   mutation:
@@ -607,13 +607,13 @@ jobs:
         with:
           name: mutation-report-${{ matrix.shard }}
           path: packages/${{ matrix.pkg }}/reports/mutation/mutation.json
-          retention-days: 14
+          retention-days: 3
           if-no-files-found: warn
 
   summarize:
     name: Merge 93 Shards & Enforce Package Thresholds
     needs: mutation
-    if: always()
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -655,5 +655,5 @@ jobs:
           path: |
             mutation-artifacts/mutation-summary.json
             mutation-artifacts/mutation-summary.md
-          retention-days: 14
+          retention-days: 7
           if-no-files-found: warn

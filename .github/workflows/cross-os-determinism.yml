@@ -2,20 +2,17 @@ name: SJ Cad Cross-OS Determinism (E-02)
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '0 5 * * 0'
   push:
-    branches: [main, master]
-    paths:
-      - 'packages/kernel/src/**'
-      - 'packages/interchange/src/**'
-      - 'packages/app/src/**'
-      - 'packages/app/perf/emit-e02-determinism.ts'
-      - 'package-lock.json'
-      - '.github/workflows/cross-os-determinism.yml'
     tags:
       - 'v*'
   pull_request:
     types: [labeled, synchronize, reopened]
     branches: [main, master]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -84,7 +81,7 @@ jobs:
         with:
           name: e02-${{ matrix.platform }}
           path: e02-artifact/e02-determinism-${{ matrix.platform }}.json
-          retention-days: 30
+          retention-days: 7
 
   verify-3os-parity:
     name: Verify 3-OS Byte Parity (E-02)
@@ -131,4 +128,4 @@ jobs:
         with:
           name: e02-summary-${{ steps.verify.outputs.short_sha }}
           path: e02-summary/e02-summary-${{ steps.verify.outputs.short_sha }}.json
-          retention-days: 30
+          retention-days: 14
