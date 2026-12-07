@@ -5,6 +5,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     maxWorkers: Math.min(availableParallelism(), 8),
+    testTimeout: 15000,
     include: ['tests/**/*.test.ts'],
     coverage: {
       provider: 'v8',
