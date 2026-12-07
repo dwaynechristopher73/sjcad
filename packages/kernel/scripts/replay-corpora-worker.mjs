@@ -64,6 +64,7 @@ export const ABC_ULTRA_RELATIVE_LINEAR_DEFLECTION = 0.01;
 export const ABC_ANGULAR_DEFLECTION = 0.5;
 export const ABC_ULTRA_ANGULAR_DEFLECTION = 0.8;
 export const ABC_MAX_FACES_FOR_DEEP_HEAL = 2000;
+export const ABC_SELECTIVE_LARGE_HEAL_MS = 15000;
 
 const BOOLEAN_FUZZY_TOL_MM = 1e-3;
 const PROFILE_WIRE_TOL_MM = 1e-4;
@@ -389,6 +390,11 @@ function intersectOffsetCircles(arcA, arcB, s, origCorner) {
   const my = arcA.center[1] + (a * dy) / dist;
   const p1 = [mx + (h * -dy) / dist, my + (h * dx) / dist];
   const p2 = [mx - (h * -dy) / dist, my - (h * dx) / dist];
+  if (s > 0 && arcA.sweepAngle > 0 && arcB.sweepAngle > 0 && h > 1e-7) {
+    // For CCW convex-to-convex outward offset, the outer boundary intersection lies to the right of (centerA -> centerB)
+    const c1 = (p1[0] - arcA.center[0]) * dy - (p1[1] - arcA.center[1]) * dx;
+    return c1 >= 0 ? p1 : p2;
+  }
   const d1 = Math.hypot(p1[0] - origCorner[0], p1[1] - origCorner[1]);
   const d2 = Math.hypot(p2[0] - origCorner[0], p2[1] - origCorner[1]);
   return d1 <= d2 ? p1 : p2;
@@ -803,6 +809,648 @@ function extrudeTaperedByOffsetSlices(kernel, baseFrame, region, signedDistMm, t
   }
 }
 
+function cleanSimplePolygonPts(rawPts) {
+  let pts = [];
+  for (const p of rawPts) {
+    if (
+      pts.length === 0 ||
+      Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) > 1e-6
+    ) {
+      pts.push(p);
+    }
+  }
+  while (
+    pts.length > 2 &&
+    Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) <= 1e-6
+  ) {
+    pts.pop();
+  }
+  let changed = true;
+  while (changed && pts.length >= 3) {
+    changed = false;
+    const next = [];
+    for (let i = 0; i < pts.length; i += 1) {
+      const prev = pts[(i - 1 + pts.length) % pts.length];
+      const curr = pts[i];
+      const nxt = pts[(i + 1) % pts.length];
+      const d1x = curr[0] - prev[0];
+      const d1y = curr[1] - prev[1];
+      const d2x = nxt[0] - curr[0];
+      const d2y = nxt[1] - curr[1];
+      const l1 = Math.hypot(d1x, d1y);
+      const l2 = Math.hypot(d2x, d2y);
+      if (l1 <= 1e-6 || l2 <= 1e-6) {
+        changed = true;
+        continue;
+      }
+      const cross = (d1x * d2y - d1y * d2x) / (l1 * l2);
+      const dot = (d1x * d2x + d1y * d2y) / (l1 * l2);
+      if (Math.abs(cross) < 1e-5 && (dot > 0.999 || dot < -0.999)) {
+        changed = true;
+        continue;
+      }
+      next.push(curr);
+    }
+    pts = next;
+  }
+  if (pts.length < 3) return null;
+  let area2 = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    area2 += a[0] * b[1] - b[0] * a[1];
+  }
+  return area2 > 1e-5 ? pts : null;
+}
+
+function computePolygonMiterVelocities(pts) {
+  const n = pts.length;
+  const edges = [];
+  for (let i = 0; i < n; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy);
+    edges.push({ a, b, tx: dx / len, ty: dy / len, inx: -dy / len, iny: dx / len, len });
+  }
+  const vels = [];
+  const isReflex = [];
+  for (let i = 0; i < n; i += 1) {
+    const ePrev = edges[(i - 1 + n) % n];
+    const eCurr = edges[i];
+    const cross = ePrev.tx * eCurr.ty - ePrev.ty * eCurr.tx;
+    isReflex.push(cross < -1e-6);
+    const det = ePrev.inx * eCurr.iny - ePrev.iny * eCurr.inx;
+    if (Math.abs(det) <= 1e-9) {
+      vels.push([eCurr.inx, eCurr.iny]);
+    } else {
+      vels.push([(eCurr.iny - ePrev.iny) / det, (ePrev.inx - eCurr.inx) / det]);
+    }
+  }
+  return { edges, vels, isReflex };
+}
+
+function findNextPolygonSkeletonEvent(pts, remOff) {
+  const n = pts.length;
+  const { edges, vels, isReflex } = computePolygonMiterVelocities(pts);
+  let bestS = remOff;
+  let eventType = 'finish';
+  let splitInfo = null;
+
+  for (let i = 0; i < n; i += 1) {
+    const e = edges[i];
+    const v0 = vels[i];
+    const v1 = vels[(i + 1) % n];
+    const rate = (v1[0] - v0[0]) * e.tx + (v1[1] - v0[1]) * e.ty;
+    if (rate < -1e-9) {
+      const sHit = -e.len / rate;
+      if (sHit > 1e-7 && sHit < bestS - 1e-7) {
+        bestS = sHit;
+        eventType = 'edge';
+        splitInfo = null;
+      }
+    }
+  }
+
+  for (let k = 0; k < n; k += 1) {
+    if (!isReflex[k]) continue;
+    const vk = pts[k];
+    const uk = vels[k];
+    for (let j = 0; j < n; j += 1) {
+      if (j === k || j === (k - 1 + n) % n || (j + 1) % n === k) continue;
+      const e = edges[j];
+      const c0 = e.inx * e.a[0] + e.iny * e.a[1];
+      const d0 = e.inx * vk[0] + e.iny * vk[1] - c0;
+      if (d0 <= 1e-7) continue;
+      const denom = 1 - (e.inx * uk[0] + e.iny * uk[1]);
+      if (denom <= 1e-9) continue;
+      const sHit = d0 / denom;
+      if (sHit <= 1e-7 || sHit >= bestS - 1e-7) continue;
+      const hit = [vk[0] + sHit * uk[0], vk[1] + sHit * uk[1]];
+      const aj = [pts[j][0] + sHit * vels[j][0], pts[j][1] + sHit * vels[j][1]];
+      const bj = [
+        pts[(j + 1) % n][0] + sHit * vels[(j + 1) % n][0],
+        pts[(j + 1) % n][1] + sHit * vels[(j + 1) % n][1],
+      ];
+      const segLen = (bj[0] - aj[0]) * e.tx + (bj[1] - aj[1]) * e.ty;
+      const proj = (hit[0] - aj[0]) * e.tx + (hit[1] - aj[1]) * e.ty;
+      if (segLen > 1e-6 && proj >= -1e-4 && proj <= segLen + 1e-4) {
+        bestS = sHit;
+        eventType = 'split';
+        splitInfo = { k, j };
+      }
+    }
+  }
+  return { bestS, eventType, splitInfo, vels };
+}
+
+function extrudeTaperedPolygonStraightSkeleton(kernel, baseFrame, region, signedDistMm, taperRad) {
+  if (
+    baseFrame === null ||
+    baseFrame === undefined ||
+    region === null ||
+    region === undefined ||
+    region.holeLoops.length > 0 ||
+    !(taperRad < -1e-9)
+  ) {
+    return null;
+  }
+  const initSegs = region.outerLoop.segments;
+  if (initSegs.length < 3 || !initSegs.every((s) => s.kind === 'line')) {
+    return null;
+  }
+  const initPts = cleanSimplePolygonPts(initSegs.map((s) => s.start));
+  if (initPts === null) return null;
+
+  const tanAbs = Math.tan(Math.abs(taperRad));
+  if (!Number.isFinite(tanAbs) || tanAbs <= 1e-9) return null;
+  const distSign = Math.sign(signedDistMm);
+  const totalOff = Math.abs(signedDistMm) * tanAbs;
+  const queue = [{ pts: initPts, z: 0, remOff: totalOff }];
+  const slices = [];
+
+  try {
+    for (let iter = 0; iter < 64 && queue.length > 0; iter += 1) {
+      const { pts, z, remOff } = queue.shift();
+      if (remOff <= 1e-6) continue;
+      const { bestS, eventType, splitInfo, vels } = findNextPolygonSkeletonEvent(pts, remOff);
+      if (!(bestS > 1e-7)) continue;
+
+      const dz = bestS / tanAbs;
+      const effS = eventType === 'finish' ? bestS : bestS * (1 - 1e-6);
+      const effDzSigned = distSign * (effS / tanAbs);
+      const sliceFrame = makeShiftedFrame(baseFrame, z);
+      const sliceRegion = buildPolygonProfileRegion(pts);
+
+      let sliceFace = null;
+      let sliceSolid = null;
+      try {
+        sliceFace = kernel.createPlanarFaceFromProfile(sliceFrame, sliceRegion, PROFILE_WIRE_TOL_MM);
+        const vec = [
+          sliceFrame.normal[0] * effDzSigned,
+          sliceFrame.normal[1] * effDzSigned,
+          sliceFrame.normal[2] * effDzSigned,
+        ];
+        sliceSolid = kernel.draftPrismShape(sliceFace, vec, -taperRad);
+        if (!kernel.isValidShape(sliceSolid) || kernel.getVolume(sliceSolid) <= 1e-9) {
+          return null;
+        }
+        slices.push(sliceSolid);
+        sliceSolid = null;
+      } catch {
+        return null;
+      } finally {
+        if (sliceSolid !== null) kernel.releaseShape(sliceSolid);
+        if (sliceFace !== null) kernel.releaseShape(sliceFace);
+      }
+
+      if (eventType === 'finish') continue;
+      const shifted = pts.map((p, idx) => [p[0] + bestS * vels[idx][0], p[1] + bestS * vels[idx][1]]);
+      const nextZ = z + distSign * dz;
+      const nextRem = remOff - bestS;
+      if (eventType === 'split' && splitInfo !== null) {
+        const { k, j } = splitInfo;
+        const m = shifted.length;
+        const hitPt = shifted[k];
+        const loopA = [];
+        for (let idx = k; ; idx = (idx + 1) % m) {
+          loopA.push(shifted[idx]);
+          if (idx === j) break;
+        }
+        const loopB = [hitPt];
+        for (let idx = (j + 1) % m; idx !== k; idx = (idx + 1) % m) {
+          loopB.push(shifted[idx]);
+        }
+        const cA = cleanSimplePolygonPts(loopA);
+        const cB = cleanSimplePolygonPts(loopB);
+        if (cA !== null) queue.push({ pts: cA, z: nextZ, remOff: nextRem });
+        if (cB !== null) queue.push({ pts: cB, z: nextZ, remOff: nextRem });
+      } else {
+        const cNext = cleanSimplePolygonPts(shifted);
+        if (cNext !== null) queue.push({ pts: cNext, z: nextZ, remOff: nextRem });
+      }
+    }
+
+    if (slices.length === 0) return null;
+    if (slices.length === 1) {
+      const out = slices[0];
+      slices.length = 0;
+      return out;
+    }
+    const fused = robustBooleanFuse(kernel, slices);
+    if (kernel.isValidShape(fused) && kernel.getVolume(fused) > 1e-9) {
+      return fused;
+    }
+    kernel.releaseShape(fused);
+    return null;
+  } finally {
+    for (const s of slices) {
+      kernel.releaseShape(s);
+    }
+  }
+}
+
+function segmentOutwardUnitNormal(seg, atStart) {
+  if (seg.kind === 'line') {
+    const d = lineDirAndOutwardNormal(seg);
+    return d !== null ? [d.nx, d.ny] : null;
+  }
+  if (seg.kind === 'arc') {
+    const pt = atStart ? seg.start : seg.end;
+    const rx = (pt[0] - seg.center[0]) / seg.radius;
+    const ry = (pt[1] - seg.center[1]) / seg.radius;
+    return seg.sweepAngle > 0 ? [rx, ry] : [-rx, -ry];
+  }
+  return null;
+}
+
+function hasReflexLineConcaveArcCorner(region, taperRad) {
+  if (
+    region === null ||
+    region === undefined ||
+    region.holeLoops.length > 0 ||
+    !(taperRad > 1e-9)
+  ) {
+    return false;
+  }
+  const segs = region.outerLoop.segments;
+  if (segs.length < 2 || !segs.every((s) => s.kind === 'line' || s.kind === 'arc')) {
+    return false;
+  }
+  const n = segs.length;
+  for (let i = 0; i < n; i += 1) {
+    const prev = segs[(i - 1 + n) % n];
+    const curr = segs[i];
+    const isLineConcaveArc =
+      (prev.kind === 'line' && curr.kind === 'arc' && curr.sweepAngle < 0) ||
+      (prev.kind === 'arc' && prev.sweepAngle < 0 && curr.kind === 'line');
+    if (!isLineConcaveArc) continue;
+    const n1 = segmentOutwardUnitNormal(prev, false);
+    const n2 = segmentOutwardUnitNormal(curr, true);
+    if (n1 === null || n2 === null) continue;
+    const cross = n1[0] * n2[1] - n1[1] * n2[0];
+    if (cross > 1e-4) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extrudeTaperedRollingBallOutward(kernel, baseFrame, region, signedDistMm, taperRad) {
+  if (!hasReflexLineConcaveArcCorner(region, taperRad) || baseFrame === null || baseFrame === undefined) {
+    return null;
+  }
+  const initSegs = region.outerLoop.segments;
+  const tanAlpha = Math.tan(taperRad);
+  if (!Number.isFinite(tanAlpha) || tanAlpha <= 1e-9) return null;
+  const absDist = Math.abs(signedDistMm);
+  const distSign = Math.sign(signedDistMm);
+  const totalOff = absDist * tanAlpha;
+  if (!(totalOff > 1e-4)) return null;
+
+  // Insert zero-initial-radius rolling-ball convex arcs at each non-tangent line <-> concave-arc corner
+  const aug = [];
+  const n = initSegs.length;
+  for (let i = 0; i < n; i += 1) {
+    const prev = initSegs[(i - 1 + n) % n];
+    const curr = initSegs[i];
+    const isLineConcaveArc =
+      (prev.kind === 'line' && curr.kind === 'arc' && curr.sweepAngle < 0) ||
+      (prev.kind === 'arc' && prev.sweepAngle < 0 && curr.kind === 'line');
+    if (isLineConcaveArc) {
+      const n1 = segmentOutwardUnitNormal(prev, false);
+      const n2 = segmentOutwardUnitNormal(curr, true);
+      if (n1 !== null && n2 !== null && n1[0] * n2[1] - n1[1] * n2[0] > 1e-4) {
+        const sa = Math.atan2(n1[1], n1[0]);
+        let ea = Math.atan2(n2[1], n2[0]);
+        while (ea <= sa) ea += 2 * Math.PI;
+        aug.push({
+          kind: 'arc',
+          sourceEntityId: `rb_corner_${i}`,
+          center: curr.start,
+          radius: 0,
+          start: curr.start,
+          mid: curr.start,
+          end: curr.start,
+          startAngle: sa,
+          sweepAngle: ea - sa,
+        });
+      }
+    }
+    aug.push(curr);
+  }
+
+  // Collect ascending concave-arc collapse offsets strictly inside (s0, totalOff)
+  const s0 = 1e-5;
+  const z0 = s0 / tanAlpha;
+  const events = [];
+  for (const seg of initSegs) {
+    if (seg.kind === 'arc' && seg.sweepAngle < 0 && seg.radius > s0 * 2 && seg.radius < totalOff - 1e-5) {
+      events.push(seg.radius);
+    }
+  }
+  events.sort((a, b) => a - b);
+
+  const pieces = [];
+  try {
+    // Micro-cap [0, distSign * z0] using original profile so twoSides/symmetric join cleanly on z=0
+    const baseFace = kernel.createPlanarFaceFromProfile(baseFrame, region, PROFILE_WIRE_TOL_MM);
+    try {
+      const capSolid = kernel.extrudeShape(baseFace, [
+        baseFrame.normal[0] * (distSign * z0),
+        baseFrame.normal[1] * (distSign * z0),
+        baseFrame.normal[2] * (distSign * z0),
+      ]);
+      pieces.push(capSolid);
+    } finally {
+      kernel.releaseShape(baseFace);
+    }
+
+    const bounds = [s0, ...events, totalOff];
+    let prevZ = distSign * z0;
+    for (let bi = 0; bi < bounds.length - 1; bi += 1) {
+      const sA = bounds[bi];
+      const sB = bounds[bi + 1];
+      if (sB - sA <= 1e-6) continue;
+      const isCollapseEnd = bi + 1 < bounds.length - 1;
+      const sAUse = sA;
+      const sBUse = isCollapseEnd ? sB * (1 - 1e-5) : sB;
+      const zA = prevZ;
+      const zB = distSign * (sBUse / tanAlpha);
+      prevZ = zB;
+
+      const probeA = buildOffsetRegionFromSegments(aug, sAUse, 1e-6);
+      const probeB = buildOffsetRegionFromSegments(aug, sBUse, 1e-6);
+      if (
+        probeA === null ||
+        probeA.inverted ||
+        probeA.region === undefined ||
+        probeB === null ||
+        probeB.inverted ||
+        probeB.region === undefined
+      ) {
+        return null;
+      }
+
+      let fA = null;
+      let fB = null;
+      let loftSolid = null;
+      try {
+        fA = kernel.createPlanarFaceFromProfile(makeShiftedFrame(baseFrame, zA), probeA.region, PROFILE_WIRE_TOL_MM);
+        if (!isCollapseEnd && !hasArcCollapseBeforeOffset(probeA.region, sBUse - sAUse)) {
+          const dzSlice = zB - zA;
+          try {
+            loftSolid = kernel.draftPrismShape(
+              fA,
+              [
+                baseFrame.normal[0] * dzSlice,
+                baseFrame.normal[1] * dzSlice,
+                baseFrame.normal[2] * dzSlice,
+              ],
+              -taperRad,
+            );
+          } catch {
+            loftSolid = null;
+          }
+          if (loftSolid !== null && (!kernel.isValidShape(loftSolid) || kernel.getVolume(loftSolid) <= 1e-9)) {
+            kernel.releaseShape(loftSolid);
+            loftSolid = null;
+          }
+        }
+        if (loftSolid === null) {
+          fB = kernel.createPlanarFaceFromProfile(makeShiftedFrame(baseFrame, zB), probeB.region, PROFILE_WIRE_TOL_MM);
+          loftSolid = kernel.loftWiresShape([fA, fB], { isSolid: true, ruled: true });
+        }
+        if (!kernel.isValidShape(loftSolid) || kernel.getVolume(loftSolid) <= 1e-9) {
+          return null;
+        }
+        pieces.push(loftSolid);
+        loftSolid = null;
+      } catch {
+        return null;
+      } finally {
+        if (loftSolid !== null) kernel.releaseShape(loftSolid);
+        if (fB !== null) kernel.releaseShape(fB);
+        if (fA !== null) kernel.releaseShape(fA);
+      }
+    }
+
+    if (pieces.length === 0) return null;
+    if (pieces.length === 1) {
+      const out = pieces[0];
+      pieces.length = 0;
+      return out;
+    }
+    const fused = robustBooleanFuse(kernel, pieces);
+    if (kernel.isValidShape(fused) && kernel.getVolume(fused) > 1e-9) {
+      return fused;
+    }
+    kernel.releaseShape(fused);
+    return null;
+  } finally {
+    for (const p of pieces) {
+      kernel.releaseShape(p);
+    }
+  }
+}
+
+function framesNearlyIdentical(frameA, frameB) {
+  const dotN =
+    frameA.normal[0] * frameB.normal[0] +
+    frameA.normal[1] * frameB.normal[1] +
+    frameA.normal[2] * frameB.normal[2];
+  const dotX =
+    frameA.xAxis[0] * frameB.xAxis[0] +
+    frameA.xAxis[1] * frameB.xAxis[1] +
+    frameA.xAxis[2] * frameB.xAxis[2];
+  const dotY =
+    frameA.yAxis[0] * frameB.yAxis[0] +
+    frameA.yAxis[1] * frameB.yAxis[1] +
+    frameA.yAxis[2] * frameB.yAxis[2];
+  if (dotN < 1 - 1e-6 || dotX < 1 - 1e-6 || dotY < 1 - 1e-6) {
+    return false;
+  }
+  return (
+    Math.hypot(
+      frameA.origin[0] - frameB.origin[0],
+      frameA.origin[1] - frameB.origin[1],
+      frameA.origin[2] - frameB.origin[2],
+    ) <= 1e-4
+  );
+}
+
+/**
+ * General 2D topological union of adjacent coplanar single-loop profiles sharing opposite-oriented
+ * boundary segments (lines or arcs), preserving the exact merged 2D `region` for analytical taper slicing.
+ */
+function mergeCoplanarRegionsByEdgeCancel(frames, regions) {
+  if (regions.length < 2) return null;
+  const f0 = frames[0];
+  for (let i = 1; i < frames.length; i += 1) {
+    if (!framesNearlyIdentical(f0, frames[i])) return null;
+  }
+  if (regions.some((r) => r === null || r === undefined || r.holeLoops.length > 0)) {
+    return null;
+  }
+  const ptEq = (a, b, tol = 1e-3) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= tol;
+  const isOppositeSeg = (a, b) => {
+    if (a.kind !== b.kind) return false;
+    if (a.kind === 'line') {
+      return ptEq(a.start, b.end) && ptEq(a.end, b.start);
+    }
+    if (a.kind === 'arc') {
+      return (
+        ptEq(a.start, b.end) &&
+        ptEq(a.end, b.start) &&
+        ptEq(a.center, b.center) &&
+        Math.abs(a.radius - b.radius) <= 1e-3 &&
+        Math.abs(a.sweepAngle + b.sweepAngle) <= 1e-3
+      );
+    }
+    return false;
+  };
+
+  const allSegs = [];
+  for (const r of regions) {
+    for (const s of r.outerLoop.segments) {
+      if (s.kind !== 'line' && s.kind !== 'arc') return null;
+      allSegs.push(s);
+    }
+  }
+  const cancelled = new Array(allSegs.length).fill(false);
+  let cancelCount = 0;
+  for (let i = 0; i < allSegs.length; i += 1) {
+    if (cancelled[i]) continue;
+    for (let j = i + 1; j < allSegs.length; j += 1) {
+      if (cancelled[j]) continue;
+      if (isOppositeSeg(allSegs[i], allSegs[j])) {
+        cancelled[i] = true;
+        cancelled[j] = true;
+        cancelCount += 1;
+        break;
+      }
+    }
+  }
+  if (cancelCount === 0) return null;
+
+  const rem = allSegs.filter((_, idx) => !cancelled[idx]);
+  if (rem.length === 0) return null;
+
+  const used = new Array(rem.length).fill(false);
+  const chain = [rem[0]];
+  used[0] = true;
+  while (chain.length < rem.length) {
+    const lastEnd = chain[chain.length - 1].end;
+    let bestIdx = -1;
+    let bestDist = 1e-2;
+    for (let i = 0; i < rem.length; i += 1) {
+      if (used[i]) continue;
+      const d = Math.hypot(rem[i].start[0] - lastEnd[0], rem[i].start[1] - lastEnd[1]);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx === -1) return null;
+    used[bestIdx] = true;
+    chain.push(rem[bestIdx]);
+  }
+  if (!ptEq(chain[chain.length - 1].end, chain[0].start, 1e-2)) return null;
+
+  const tryMergeAdj = (a, b) => {
+    if (a.kind === 'line' && b.kind === 'line') {
+      const d1x = a.end[0] - a.start[0];
+      const d1y = a.end[1] - a.start[1];
+      const d2x = b.end[0] - b.start[0];
+      const d2y = b.end[1] - b.start[1];
+      const l1 = Math.hypot(d1x, d1y);
+      const l2 = Math.hypot(d2x, d2y);
+      if (
+        l1 > 1e-9 &&
+        l2 > 1e-9 &&
+        Math.abs(d1x * d2y - d1y * d2x) / (l1 * l2) < 1e-5 &&
+        (d1x * d2x + d1y * d2y) / (l1 * l2) > 0.999
+      ) {
+        return { ...a, end: b.end };
+      }
+    } else if (
+      a.kind === 'arc' &&
+      b.kind === 'arc' &&
+      ptEq(a.center, b.center) &&
+      Math.abs(a.radius - b.radius) <= 1e-3 &&
+      Math.sign(a.sweepAngle) === Math.sign(b.sweepAngle)
+    ) {
+      const totalSweep = a.sweepAngle + b.sweepAngle;
+      if (Math.abs(totalSweep) >= 2 * Math.PI - 1e-4) {
+        return {
+          kind: 'circle',
+          sourceEntityId: a.sourceEntityId,
+          center: a.center,
+          radius: a.radius,
+          ccw: totalSweep > 0,
+        };
+      }
+      const midAng = a.startAngle + 0.5 * totalSweep;
+      return {
+        ...a,
+        end: b.end,
+        sweepAngle: totalSweep,
+        mid: [a.center[0] + a.radius * Math.cos(midAng), a.center[1] + a.radius * Math.sin(midAng)],
+      };
+    }
+    return null;
+  };
+
+  const merged = [];
+  for (const seg of chain) {
+    if (merged.length > 0) {
+      const combined = tryMergeAdj(merged[merged.length - 1], seg);
+      if (combined !== null) {
+        merged[merged.length - 1] = combined;
+        continue;
+      }
+    }
+    merged.push(seg);
+  }
+  if (merged.length >= 2) {
+    const wrap = tryMergeAdj(merged[merged.length - 1], merged[0]);
+    if (wrap !== null) {
+      if (wrap.kind === 'circle') {
+        merged.splice(0, merged.length, wrap);
+      } else {
+        merged[0] = wrap;
+        merged.pop();
+      }
+    }
+  }
+  if (merged.length === 0) return null;
+
+  const sumArea = regions.reduce((acc, r) => acc + r.area, 0);
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const r of regions) {
+    minX = Math.min(minX, r.outerLoop.boundingBox2D.min[0]);
+    minY = Math.min(minY, r.outerLoop.boundingBox2D.min[1]);
+    maxX = Math.max(maxX, r.outerLoop.boundingBox2D.max[0]);
+    maxY = Math.max(maxY, r.outerLoop.boundingBox2D.max[1]);
+  }
+  return {
+    id: 'merged_coplanar_profile',
+    outerLoop: {
+      id: 'merged_coplanar_outer',
+      segments: merged,
+      signedArea: sumArea,
+      boundingBox2D: { min: [minX, minY], max: [maxX, maxY] },
+    },
+    holeLoops: [],
+    area: sumArea,
+    depth: 0,
+  };
+}
+
 function extrudeFaceWithOptionalTaper(
   kernel,
   faceId,
@@ -823,6 +1471,14 @@ function extrudeFaceWithOptionalTaper(
   ];
   if (Number.isFinite(taperRad) && Math.abs(taperRad) > 1e-9) {
     const targetOffset = Math.abs(effectiveDistMm) * Math.tan(taperRad);
+    // Outward taper with a non-tangent line <-> concave-arc reflex corner requires an analytical
+    // rolling-ball conical blend at the corner before OCCT draftPrism can pinch the concave arc.
+    if (frame !== null && hasReflexLineConcaveArcCorner(region, taperRad)) {
+      const rbSolid = extrudeTaperedRollingBallOutward(kernel, frame, region, effectiveDistMm, taperRad);
+      if (rbSolid !== null) {
+        return rbSolid;
+      }
+    }
     // When an arc collapses before full height (e.g. concave fillet on outward taper or convex fillet
     // on inward taper), OCCT BRepOffsetAPI_DraftAngle can silently produce inverted/zero-area faces:
     // slice cleanly at analytical collapse events first.
@@ -851,6 +1507,16 @@ function extrudeFaceWithOptionalTaper(
       const fallback = extrudeTaperedByOffsetSlices(kernel, frame, region, effectiveDistMm, taperRad);
       if (fallback !== null) {
         return fallback;
+      }
+      const skeletonFallback = extrudeTaperedPolygonStraightSkeleton(
+        kernel,
+        frame,
+        region,
+        effectiveDistMm,
+        taperRad,
+      );
+      if (skeletonFallback !== null) {
+        return skeletonFallback;
       }
     }
     if (draftError !== null) {
@@ -1539,10 +2205,16 @@ export function executeTranslatedFusionOps(kernel, ops) {
                   kernel.isValidShape(fusedFaceId)
                 ) {
                   mergedFacesToRelease.push(fusedFaceId);
+                  const mergedRegion = opHasTaper
+                    ? mergeCoplanarRegionsByEdgeCancel(
+                        groupIdx.map((idx) => builtFaces[idx].frame),
+                        groupIdx.map((idx) => builtFaces[idx].region),
+                      )
+                    : null;
                   extrudeItems.push({
                     faceId: fusedFaceId,
                     frame: builtFaces[groupIdx[0]].frame,
-                    region: null,
+                    region: mergedRegion,
                   });
                   anyGroupMerged = true;
                 } else {
@@ -2087,6 +2759,7 @@ export function evaluateSingleAbcModel(kernel, filePath, corpusDir) {
       if (typeof kernel.healImportedShape === 'function') {
         const healRes = kernel.healImportedShape(shapeId, {
           maxFacesForDeepHeal: ABC_MAX_FACES_FOR_DEEP_HEAL,
+          selectiveLargeCompoundHealMs: ABC_SELECTIVE_LARGE_HEAL_MS,
         });
         if (healRes.shapeId !== shapeId) {
           kernel.releaseShape(shapeId);

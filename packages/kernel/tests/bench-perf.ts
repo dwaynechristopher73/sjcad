@@ -278,8 +278,8 @@ function measureDragSolve(
  * Targets (ADR 011): <= 4 ms at 150; <= 16 ms at 400.
  */
 function benchmarkS05DragSolve(): MetricResult {
-  const res150 = measureDragSolve(150, 1, 5, 'machining');
-  const res400 = measureDragSolve(400, 1, 5, 'machining');
+  const res150 = measureDragSolve(150, 5, 21, 'machining');
+  const res400 = measureDragSolve(400, 5, 21, 'machining');
 
   const value = res400.p95;
   const pass = res150.p95 <= 4 && res400.p95 <= 16;
@@ -299,8 +299,8 @@ function benchmarkS05DragSolve(): MetricResult {
  * Targets (ADR 020): p95 <= 50 ms at 1,000 coupled vars, residual <= 1e-6 mm, 0 branch flips.
  */
 export function benchmarkS06LargeSketch(): MetricResult {
-  const machining = measureDragSolve(1000, 1, 5, 'machining');
-  const horology = measureDragSolve(1000, 1, 5, 'horology');
+  const machining = measureDragSolve(1000, 5, 21, 'machining');
+  const horology = measureDragSolve(1000, 5, 21, 'horology');
 
   const value = Math.max(machining.p95, horology.p95);
   const worstResidual = Math.max(machining.maxResidual, horology.maxResidual);

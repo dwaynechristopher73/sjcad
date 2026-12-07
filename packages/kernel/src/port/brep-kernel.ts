@@ -117,6 +117,11 @@ export interface HealImportedShapeOptions {
   readonly toleranceMm?: number | undefined;
   /** Maximum face count eligible for deep multi-pass healing (Stages 2–4); larger shapes run Stage 1 `fixShape` only (defaults to `2000`). */
   readonly maxFacesForDeepHeal?: number | undefined;
+  /**
+   * Optional wall-clock budget in ms (strictly in `(0, 15000]`) enabling bounded selective invalid-leaf
+   * Stage 5b healing on compounds exceeding `maxFacesForDeepHeal` at locked `<= 1e-3 mm` tolerance.
+   */
+  readonly selectiveLargeCompoundHealMs?: number | undefined;
 }
 
 /** Result of opt-in B-Rep shape healing (`healImportedShape`). */
