@@ -53,7 +53,7 @@ Based on the architecture, `ADR 030` §1, `A14` §1/§3.2, and exact allowlist a
 
 ## Verification Protocol & Dual Build-Gate Sign-Off
 ```bash
-export PATH="/home/dac/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 npm run verify
 npm run test:coverage
 node scripts/check-bundle-size.mjs

@@ -66,7 +66,7 @@ Based on the architecture, `ADR 030` §2, `R21` §6.1, `A14` §2.1/§3.2, and di
 
 ## Verification Protocol & Dual Build-Gate Sign-Off
 ```bash
-export PATH="/home/dac/.local/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 npx vitest run packages/kernel/tests/w11-group-q-tools.test.ts
 npm run verify
 node scripts/check-bundle-size.mjs

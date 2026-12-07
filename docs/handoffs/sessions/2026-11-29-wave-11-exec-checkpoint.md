@@ -4,7 +4,7 @@
 - **Session Type:** Primary Coordinator (Staged Mode A Mega-Swarm, ADR `021` Wave 11 Execution)
 - **Base `main` at Start:** `dba0e34` (Merge PR #100 `docs/plan-wave-11`)
 - **Merged `main` at Checkpoint:** `73a5438a7ecced5c3d6b37e47d867df657c0f4db` (`73a5438`)
-- **Workspace Isolation:** Executed 100% in isolated `workspace: "share"` / checkpoint Git worktrees off `origin/main` — `/home/dac/projects/sjcad` (active side-track `feat/product-realism-belts-buckles-watches`) remained completely untouched.
+- **Workspace Isolation:** Executed 100% in isolated `workspace: "share"` / checkpoint Git worktrees off `origin/main` — `$HOME/projects/sjcad` (active side-track `feat/product-realism-belts-buckles-watches`) remained completely untouched.
 - **Reason for Clean Checkpoint:** All 4 Wave 11 implementation & GA packaging PRs (`#103`, `#102`, `#101`, `#104`) are merged green on `main` (`73a5438`). Stopping cleanly below the `70%` context ceiling so **Stage Close (`chore/wave-11-close`)** — harvesting live `E-02` (`46240728505`), triaging & finishing `Q-01` StrykerJS (`46240761491`), running desktop out-of-git corpora (`X-03`/`X-05`/`F-02`) + Layer 2 (`Q-05`), generating the `106/112` Scorecard, securing final Dual `@jay` + `@hamilton` Brief `H7` sign-off, and tagging `v1.0.0` — executes in a fresh `0%`-context session.
 
 ---
@@ -39,6 +39,6 @@
 ## 3. Desktop Host Notes & Locked Owner Decisions for Stage Close
 
 - **Owner License Posture (Locked `2026-11-29`):** Keep the current private / all-rights-reserved notice (`no LICENSE file yet`) for `v1.0.0` until the owner explicitly selects an OSS or commercial license post-`v1.0.0`.
-- **Disk & Archive Extractors:** `/home/dac/projects/sjcad` has `814 GB` free disk (`>= 15 GB` preflight easily satisfied) and `/usr/bin/unzip` installed. **`7z` / `7za` / `bsdtar` is NOT yet installed** on the desktop host — install `p7zip-full` or `libarchive-tools` (`bsdtar`) (or ask the owner if `sudo apt` is needed) before running `fetch-corpora.mjs --corpus=abc-step-1000`.
+- **Disk & Archive Extractors:** `$HOME/projects/sjcad` has `814 GB` free disk (`>= 15 GB` preflight easily satisfied) and `/usr/bin/unzip` installed. **`7z` / `7za` / `bsdtar` is NOT yet installed** on the desktop host — install `p7zip-full` or `libarchive-tools` (`bsdtar`) (or ask the owner if `sudo apt` is needed) before running `fetch-corpora.mjs --corpus=abc-step-1000`.
 - **Desktop Display (`Q-05` Layer 2):** Run `npm run test:handson` outside the sandbox (`BypassSandbox: true`) against the host desktop display (`DISPLAY` / Wayland) so Playwright headed Chromium executes all `14/14` scripts (`64/64 PASS`) and emits `latest-results.json` + `latest-prove-failure.json`.
-- **Workspace Isolation Note:** Check whether side-track `feat/product-realism-belts-buckles-watches` is still checked out in `/home/dac/projects/sjcad` before touching the primary checkout; if still active, continue executing `chore/wave-11-close` inside a clean isolated worktree (sharing gitignored `/home/dac/projects/sjcad/.corpus-cache` via `--cache-dir=/home/dac/projects/sjcad/.corpus-cache`).
+- **Workspace Isolation Note:** Check whether side-track `feat/product-realism-belts-buckles-watches` is still checked out in `$HOME/projects/sjcad` before touching the primary checkout; if still active, continue executing `chore/wave-11-close` inside a clean isolated worktree (sharing gitignored `$HOME/projects/sjcad/.corpus-cache` via `--cache-dir=$HOME/projects/sjcad/.corpus-cache`).

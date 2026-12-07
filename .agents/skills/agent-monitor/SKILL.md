@@ -26,7 +26,7 @@ python3 scripts/agent-monitor/monitor_cli.py init-contract \
 ## 3. Check Live Subagent Health & Incident Log
 ```bash
 python3 scripts/agent-monitor/monitor_cli.py status \
-  --brain-dir "/home/dac/.gemini/antigravity/brain"
+  --brain-dir "$HOME/.gemini/antigravity/brain"
 ```
 - Exit `0`: `HEALTHY`
 - Exit `2`: `ALERT` (active loop, error burst, hung worker, or crashed subagent)
@@ -35,7 +35,7 @@ python3 scripts/agent-monitor/monitor_cli.py status \
 ```bash
 python3 scripts/agent-monitor/monitor_cli.py audit \
   --transcript "<appDataDir>/brain/<conversation-id>/.system_generated/logs/transcript.jsonl" \
-  --cwd "/home/dac/projects/sjcad" \
+  --cwd "$HOME/projects/sjcad" \
   --contract "<artifactDirectoryPath>/agent-monitor/task-contract.json" \
   --auto-escalate
 ```
@@ -48,7 +48,7 @@ The runtime hooks automatically write a Claude-calibrated semantic XML research 
 ```bash
 python3 scripts/agent-monitor/monitor_cli.py escalate-franklin \
   --transcript "<appDataDir>/brain/<conversation-id>/.system_generated/logs/transcript.jsonl" \
-  --cwd "/home/dac/projects/sjcad" \
+  --cwd "$HOME/projects/sjcad" \
   --reason "Persistent OCCT / solver / build failure"
 ```
 Hand the generated prompt to **`@franklin` on a frontier Claude model** (e.g., Claude Opus 5.5 on the Swarm board via `swarm action: "add", name: "franklin-researcher", model: "<top-claude-opus>"` or copy-paste directly into Claude Chat/Code/Cowork).

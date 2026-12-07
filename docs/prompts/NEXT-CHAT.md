@@ -13,7 +13,7 @@
   - **Pre-Dispatched Live CI Runs on `24a76b6` (Inspect & Ingest First!):**
     - **Live 2-vCPU `93`-Shard `Q-01` (`mutation.yml`):** Run **[`47872655051`](https://github.com/dwaynechristopher73/sjcad/actions/runs/47872655051)** (`ref: main @ 24a76b6`)
     - **Live 3-OS `E-02` (`cross-os-determinism.yml`):** Run **[`47872662679`](https://github.com/dwaynechristopher73/sjcad/actions/runs/47872662679)** (`ref: main @ 24a76b6`)
-- **CRITICAL WORKSPACE ISOLATION RULE:** `/home/dac/projects/sjcad` still holds archival branch `feat/product-realism-belts-buckles-watches`. **NEVER read or modify `/home/dac/projects/sjcad`.** Execute Stage Close inside a clean isolated worktree `/tmp/sjcad-w19-close` (`chore/wave-19-close`) branched off `origin/main` (with pre-linked `node_modules` and `.corpus-cache -> /home/dac/projects/sjcad/.corpus-cache`).
+- **CRITICAL WORKSPACE ISOLATION RULE:** `$HOME/projects/sjcad` still holds archival branch `feat/product-realism-belts-buckles-watches`. **NEVER read or modify `$HOME/projects/sjcad`.** Execute Stage Close inside a clean isolated worktree `/tmp/sjcad-w19-close` (`chore/wave-19-close`) branched off `origin/main` (with pre-linked `node_modules` and `.corpus-cache -> $HOME/projects/sjcad/.corpus-cache`).
 
 ## Mission & Stage Close Runbook (`WAVE-19-MANIFEST.md` §3.1 Merge 5, `ADR 031`, Brief `H15`)
 
