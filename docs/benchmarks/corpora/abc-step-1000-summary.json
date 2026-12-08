@@ -5,20 +5,20 @@
   "pinnedRef": "abc-dataset-v00-step-chunk0000-first1000",
   "manifestChecksumsPinned": true,
   "licenseAccepted": true,
-  "commit": "88bd256",
-  "generatedAtIso": "2026-12-07T22:02:28.628Z",
+  "commit": "e1d72ca",
+  "generatedAtIso": "2026-12-08T14:59:52.558Z",
   "hostClass": "desktop",
   "totalModels": 1000,
-  "passedModels": 981,
+  "passedModels": 982,
   "crashes": 4,
   "leakedHandles": 0,
   "result": {
     "id": "X-05",
-    "value": 98.1,
+    "value": 98.2,
     "pass": false,
     "unit": "pct",
     "testCount": 1000,
-    "passedTestCount": 981,
-    "notes": "981/1000 ABC STEP models valid & tessellated (98.1%; healed=11; relativeTess=276); 4 crashes; peakRSS=1.2GB; 0 leaked handles"
+    "passedTestCount": 982,
+    "notes": "982/1000 ABC STEP models valid & tessellated (98.2%; healed=11; relativeTess=277); 4 crashes; peakRSS=1.174GB; 0 leaked handles"
   }
 }
