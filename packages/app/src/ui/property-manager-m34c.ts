@@ -10,10 +10,10 @@ import type {
   DocumentEvaluation,
   FeatureId,
 } from '@sjcad/kernel';
-import { createEl } from './dom.js';
 import {
   createActionButton,
   createBadge,
+  createDivRow,
   createFieldGroup,
   createHintText,
   createPmCheckboxRow,
@@ -68,6 +68,14 @@ function populateSelect(
   value: string,
 ): void {
   populateSelectOptions(select, options, value, true);
+}
+
+function buildVec3Row(
+  mk: (axis: string, index: number, testId: string) => InputRow,
+  axes: readonly [string, string, string],
+  testIds: readonly [string, string, string],
+): readonly [InputRow, InputRow, InputRow] {
+  return [mk(axes[0], 0, testIds[0]), mk(axes[1], 1, testIds[1]), mk(axes[2], 2, testIds[2])];
 }
 
 export class M34cPropertyManagerController {
@@ -224,10 +232,26 @@ export class M34cPropertyManagerController {
     const res = createPmSelectRow(label, testId, (v) =>
       this.#patch(kind, { [key]: v } as Partial<Extract<M34cDraft, { readonly kind: K }>>),
     );
-    if (options !== undefined && initialValue !== undefined) {
-      populateSelect(res.select, options, initialValue);
+    const resolvedOpts = options ?? (initialValue !== undefined ? getUiSelectOptions(testId) : undefined);
+    if (resolvedOpts !== undefined && initialValue !== undefined) {
+      populateSelect(res.select, resolvedOpts, initialValue);
     }
     return res;
+  }
+
+  #vec3Builder<K extends M34cDraft['kind']>(
+    kind: K,
+    draft: Extract<M34cDraft, { readonly kind: K }>,
+    keys: readonly [
+      keyof Extract<M34cDraft, { readonly kind: K }>,
+      keyof Extract<M34cDraft, { readonly kind: K }>,
+      keyof Extract<M34cDraft, { readonly kind: K }>,
+    ],
+    labelPrefix: string,
+    unitLabel?: string,
+  ): (axis: string, index: number, testId: string) => InputRow {
+    return (axis, index, testId) =>
+      this.#fieldInput(kind, keys[index]!, `${labelPrefix} ${axis}`, String(draft[keys[index]!]), testId, unitLabel);
   }
 
   #fieldCheck<K extends M34cDraft['kind']>(
@@ -326,18 +350,18 @@ export class M34cPropertyManagerController {
     const u = displayUnitLabel(this.#host.getDisplayUnit());
     const nameRow = this.#fieldInput('hole', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
     const targetRow = this.#fieldSelect('hole', 'targetFeatureId', 'Target Body', 'pm-hole-target');
-    const holeKindRow = this.#fieldSelect('hole', 'holeKind', 'Hole Type', 'pm-hole-kind', getUiSelectOptions('pm-hole-kind'), draft.holeKind);
+    const holeKindRow = this.#fieldSelect('hole', 'holeKind', 'Hole Type', 'pm-hole-kind', undefined, draft.holeKind);
     const diameterRow = this.#fieldInput('hole', 'diameter', 'Bore Ø', draft.diameter, 'pm-hole-diameter', u);
     const depthRow = this.#fieldInput('hole', 'depth', 'Depth', draft.depth, 'pm-hole-depth', u);
     const throughRow = this.#fieldCheck('hole', 'through', 'Through All', draft.through, 'pm-hole-through');
 
     const cboreDiaRow = this.#fieldInput('hole', 'cboreDiameter', 'CBore Ø', draft.cboreDiameter, 'pm-hole-cbore-dia', u);
     const cboreDepthRow = this.#fieldInput('hole', 'cboreDepth', 'CBore Depth', draft.cboreDepth, 'pm-hole-cbore-depth', u);
-    const cboreGroup = createEl('div', { className: 'pm-subgroup' }, cboreDiaRow.row, cboreDepthRow.row);
+    const cboreGroup = createDivRow('pm-subgroup', cboreDiaRow.row, cboreDepthRow.row);
 
     const csinkDiaRow = this.#fieldInput('hole', 'csinkDiameter', 'CSink Ø', draft.csinkDiameter, 'pm-hole-csink-dia', u);
     const csinkAngleRow = this.#fieldInput('hole', 'csinkAngleDeg', 'CSink Angle', draft.csinkAngleDeg, 'pm-hole-csink-angle', '°');
-    const csinkGroup = createEl('div', { className: 'pm-subgroup' }, csinkDiaRow.row, csinkAngleRow.row);
+    const csinkGroup = createDivRow('pm-subgroup', csinkDiaRow.row, csinkAngleRow.row);
 
     const threadEnabledRow = this.#fieldCheck('hole', 'threadEnabled', 'ISO Metric Thread (M3–M12)', draft.threadEnabled, 'pm-hole-thread-enabled');
     const threadDesignationRow = this.#fieldSelect(
@@ -348,20 +372,16 @@ export class M34cPropertyManagerController {
       UI_ISO_METRIC_THREAD_PRESETS.map((p) => ({ value: p.designation, label: p.label })),
       draft.threadDesignation,
     );
-    const threadModeRow = this.#fieldSelect('hole', 'threadMode', 'Thread Mode', 'pm-hole-thread-mode', getUiSelectOptions('pm-hole-thread-mode'), draft.threadMode);
-    const threadOptionsDiv = createEl('div', { className: 'pm-subgroup' }, threadDesignationRow.row, threadModeRow.row);
+    const threadModeRow = this.#fieldSelect('hole', 'threadMode', 'Thread Mode', 'pm-hole-thread-mode', undefined, draft.threadMode);
+    const threadOptionsDiv = createDivRow('pm-subgroup', threadDesignationRow.row, threadModeRow.row);
 
-    const oxRow = this.#fieldInput('hole', 'originX', 'Entry X', draft.originX, 'pm-hole-origin-x', u);
-    const oyRow = this.#fieldInput('hole', 'originY', 'Entry Y', draft.originY, 'pm-hole-origin-y', u);
-    const ozRow = this.#fieldInput('hole', 'originZ', 'Entry Z', draft.originZ, 'pm-hole-origin-z', u);
+    const [oxRow, oyRow, ozRow] = buildVec3Row(this.#vec3Builder('hole', draft, ['originX', 'originY', 'originZ'], 'Entry', u), ['X', 'Y', 'Z'], ['pm-hole-origin-x', 'pm-hole-origin-y', 'pm-hole-origin-z']);
 
-    const axisPresetRow = this.#fieldSelect('hole', 'axisPreset', 'Drill Axis', 'pm-hole-axis-preset', getUiSelectOptions('pm-hole-axis-preset'), draft.axisPreset);
-    const axRow = this.#fieldInput('hole', 'axisX', 'Axis X', draft.axisX, 'pm-hole-axis-x');
-    const ayRow = this.#fieldInput('hole', 'axisY', 'Axis Y', draft.axisY, 'pm-hole-axis-y');
-    const azRow = this.#fieldInput('hole', 'axisZ', 'Axis Z', draft.axisZ, 'pm-hole-axis-z');
-    const customAxisDiv = createEl('div', { className: 'pm-subgroup' }, axRow.row, ayRow.row, azRow.row);
+    const axisPresetRow = this.#fieldSelect('hole', 'axisPreset', 'Drill Axis', 'pm-hole-axis-preset', undefined, draft.axisPreset);
+    const [axRow, ayRow, azRow] = buildVec3Row(this.#vec3Builder('hole', draft, ['axisX', 'axisY', 'axisZ'], 'Axis'), ['X', 'Y', 'Z'], ['pm-hole-axis-x', 'pm-hole-axis-y', 'pm-hole-axis-z']);
+    const customAxisDiv = createDivRow('pm-subgroup', axRow.row, ayRow.row, azRow.row);
 
-    const droReadoutEl = createEl('div', { className: 'pm-dro-readout', testId: 'pm-hole-dro-readout' });
+    const droReadoutEl = createFieldGroup('pm-dro-readout', 'pm-hole-dro-readout');
 
     this.#host.container.append(
       makeGroup('HOLE FEATURE', nameRow.row, targetRow.row),
@@ -411,9 +431,9 @@ export class M34cPropertyManagerController {
 
     const dro = formatHoleDroPreview(draft, this.#host.getDisplayUnit());
     c.droReadoutEl.replaceChildren(
-      createEl('div', { className: 'pm-dro-line', text: `POS: ${dro.positionText}` }),
-      createEl('div', { className: 'pm-dro-line', text: `DEPTH: ${dro.depthText}` }),
-      createEl('div', { className: 'pm-dro-callout', text: dro.callout }),
+      createHintText(`POS: ${dro.positionText}`, 'pm-dro-line'),
+      createHintText(`DEPTH: ${dro.depthText}`, 'pm-dro-line'),
+      createHintText(dro.callout, 'pm-dro-callout'),
     );
   }
 
@@ -426,12 +446,12 @@ export class M34cPropertyManagerController {
     const targetRow = createPmSelectRow('Target Body', 'pm-draft-target', (v) =>
       this.#patch('draft', { targetFeatureId: v, faces: [] }),
     );
-    const faceListEl = createEl('div', { className: 'pm-topo-list', testId: 'pm-draft-face-list' });
+    const faceListEl = createFieldGroup('pm-topo-list', 'pm-draft-face-list');
     const angleRow = this.#fieldInput('draft', 'angleDeg', 'Draft Angle', draft.angleDeg, 'pm-draft-angle', '°');
 
-    const presetBar = createEl(
-      'div',
-      { className: 'pm-preset-row', testId: 'pm-draft-presets' },
+    const presetBar = createFieldGroup(
+      'pm-preset-row',
+      'pm-draft-presets',
       ...UI_CASTING_DRAFT_PRESETS.map((preset) =>
         createActionButton(preset.label, `pm-draft-preset-${preset.id}`, () => {
           angleRow.input.value = String(preset.angleDeg);
@@ -440,11 +460,9 @@ export class M34cPropertyManagerController {
       ),
     );
 
-    const pullRow = this.#fieldSelect('draft', 'pullPreset', 'Pull Dir', 'pm-draft-pull', getUiSelectOptions('pm-draft-pull'), draft.pullPreset);
-    const pxRow = this.#fieldInput('draft', 'pullX', 'Pull X', draft.pullX, 'pm-draft-pull-x');
-    const pyRow = this.#fieldInput('draft', 'pullY', 'Pull Y', draft.pullY, 'pm-draft-pull-y');
-    const pzRow = this.#fieldInput('draft', 'pullZ', 'Pull Z', draft.pullZ, 'pm-draft-pull-z');
-    const customPullDiv = createEl('div', { className: 'pm-subgroup' }, pxRow.row, pyRow.row, pzRow.row);
+    const pullRow = this.#fieldSelect('draft', 'pullPreset', 'Pull Dir', 'pm-draft-pull', undefined, draft.pullPreset);
+    const [pxRow, pyRow, pzRow] = buildVec3Row(this.#vec3Builder('draft', draft, ['pullX', 'pullY', 'pullZ'], 'Pull'), ['X', 'Y', 'Z'], ['pm-draft-pull-x', 'pm-draft-pull-y', 'pm-draft-pull-z']);
+    const customPullDiv = createDivRow('pm-subgroup', pxRow.row, pyRow.row, pzRow.row);
 
     const neutralRow = this.#fieldSelect('draft', 'neutralPlaneChoice', 'Neutral Plane', 'pm-draft-neutral-plane');
     const neutralZRow = this.#fieldInput('draft', 'neutralOriginZ', 'Neutral Z', draft.neutralOriginZ, 'pm-draft-neutral-z', u);
@@ -529,8 +547,8 @@ export class M34cPropertyManagerController {
     const sketchRow = this.#fieldSelect('rib', 'sketchFeatureId', 'Sketch Profile', 'pm-rib-sketch');
     const thicknessRow = this.#fieldInput('rib', 'thickness', 'Thickness', draft.thickness, 'pm-rib-thickness', u);
     const depthRow = this.#fieldInput('rib', 'depth', 'Depth (opt)', draft.depth, 'pm-rib-depth', u);
-    const sideRow = this.#fieldSelect('rib', 'sideMode', 'Thickness Side', 'pm-rib-side', getUiSelectOptions('pm-rib-side'), draft.sideMode);
-    const dirRow = this.#fieldSelect('rib', 'directionMode', 'Direction', 'pm-rib-direction', getUiSelectOptions('pm-rib-direction'), draft.directionMode);
+    const sideRow = this.#fieldSelect('rib', 'sideMode', 'Thickness Side', 'pm-rib-side', undefined, draft.sideMode);
+    const dirRow = this.#fieldSelect('rib', 'directionMode', 'Direction', 'pm-rib-direction', undefined, draft.directionMode);
     const flipRow = this.#fieldCheck('rib', 'flipDirection', 'Flip Direction', draft.flipDirection, 'pm-rib-flip');
 
     this.#host.container.append(
@@ -572,15 +590,11 @@ export class M34cPropertyManagerController {
     const nameRow = this.#fieldInput('splitBody', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
     const targetRow = this.#fieldSelect('splitBody', 'targetFeatureId', 'Target Body', 'pm-split-target');
     const planeRow = this.#fieldSelect('splitBody', 'planeChoice', 'Split Plane', 'pm-split-plane');
-    const oxRow = this.#fieldInput('splitBody', 'explicitOriginX', 'Origin X', draft.explicitOriginX, 'pm-split-ox', u);
-    const oyRow = this.#fieldInput('splitBody', 'explicitOriginY', 'Origin Y', draft.explicitOriginY, 'pm-split-oy', u);
-    const ozRow = this.#fieldInput('splitBody', 'explicitOriginZ', 'Origin Z', draft.explicitOriginZ, 'pm-split-oz', u);
-    const nxRow = this.#fieldInput('splitBody', 'explicitNormalX', 'Normal X', draft.explicitNormalX, 'pm-split-nx');
-    const nyRow = this.#fieldInput('splitBody', 'explicitNormalY', 'Normal Y', draft.explicitNormalY, 'pm-split-ny');
-    const nzRow = this.#fieldInput('splitBody', 'explicitNormalZ', 'Normal Z', draft.explicitNormalZ, 'pm-split-nz');
-    const explicitDiv = createEl('div', { className: 'pm-subgroup' }, oxRow.row, oyRow.row, ozRow.row, nxRow.row, nyRow.row, nzRow.row);
+    const [oxRow, oyRow, ozRow] = buildVec3Row(this.#vec3Builder('splitBody', draft, ['explicitOriginX', 'explicitOriginY', 'explicitOriginZ'], 'Origin', u), ['X', 'Y', 'Z'], ['pm-split-ox', 'pm-split-oy', 'pm-split-oz']);
+    const [nxRow, nyRow, nzRow] = buildVec3Row(this.#vec3Builder('splitBody', draft, ['explicitNormalX', 'explicitNormalY', 'explicitNormalZ'], 'Normal'), ['X', 'Y', 'Z'], ['pm-split-nx', 'pm-split-ny', 'pm-split-nz']);
+    const explicitDiv = createDivRow('pm-subgroup', oxRow.row, oyRow.row, ozRow.row, nxRow.row, nyRow.row, nzRow.row);
 
-    const keepRow = this.#fieldSelect('splitBody', 'keepSides', 'Keep Sides', 'pm-split-keep', getUiSelectOptions('pm-split-keep'), draft.keepSides);
+    const keepRow = this.#fieldSelect('splitBody', 'keepSides', 'Keep Sides', 'pm-split-keep', undefined, draft.keepSides);
 
     this.#host.container.append(
       makeGroup('SPLIT BODY', nameRow.row, targetRow.row),
@@ -611,14 +625,14 @@ export class M34cPropertyManagerController {
     const nameRow = this.#fieldInput('scaleBody', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
     const targetRow = this.#fieldSelect('scaleBody', 'targetFeatureId', 'Target Body', 'pm-scale-target');
     const factorRow = this.#fieldInput('scaleBody', 'factor', 'Scale Factor', draft.factor, 'pm-scale-factor', '×');
-    const shrinkHintEl = createEl('div', {
-      className: 'pm-subhint',
-      text: 'Nominal 1:1 scale. Alloy buttons apply uncalibrated reference defaults.',
-      testId: 'pm-scale-preset-note',
-    });
-    const shrinkPresetBar = createEl(
-      'div',
-      { className: 'pm-preset-row', testId: 'pm-scale-presets' },
+    const shrinkHintEl = createHintText(
+      'Nominal 1:1 scale. Alloy buttons apply uncalibrated reference defaults.',
+      'pm-subhint',
+      'pm-scale-preset-note',
+    );
+    const shrinkPresetBar = createFieldGroup(
+      'pm-preset-row',
+      'pm-scale-presets',
       ...UI_SCALE_QUICK_PRESETS.map((preset) =>
         createActionButton(preset.shortLabel, `pm-scale-preset-${preset.id}`, () => {
           factorRow.input.value = String(preset.scaleFactor);
@@ -630,11 +644,9 @@ export class M34cPropertyManagerController {
         }, 'pm-preset-btn'),
       ),
     );
-    const anchorRow = this.#fieldSelect('scaleBody', 'anchorMode', 'Scale Center', 'pm-scale-anchor', getUiSelectOptions('pm-scale-anchor'), draft.anchorMode);
-    const axRow = this.#fieldInput('scaleBody', 'anchorX', 'Anchor X', draft.anchorX, 'pm-scale-ax', u);
-    const ayRow = this.#fieldInput('scaleBody', 'anchorY', 'Anchor Y', draft.anchorY, 'pm-scale-ay', u);
-    const azRow = this.#fieldInput('scaleBody', 'anchorZ', 'Anchor Z', draft.anchorZ, 'pm-scale-az', u);
-    const customAnchorDiv = createEl('div', { className: 'pm-subgroup' }, axRow.row, ayRow.row, azRow.row);
+    const anchorRow = this.#fieldSelect('scaleBody', 'anchorMode', 'Scale Center', 'pm-scale-anchor', undefined, draft.anchorMode);
+    const [axRow, ayRow, azRow] = buildVec3Row(this.#vec3Builder('scaleBody', draft, ['anchorX', 'anchorY', 'anchorZ'], 'Anchor', u), ['X', 'Y', 'Z'], ['pm-scale-ax', 'pm-scale-ay', 'pm-scale-az']);
+    const customAnchorDiv = createDivRow('pm-subgroup', axRow.row, ayRow.row, azRow.row);
 
     this.#host.container.append(
       makeGroup('SCALE BODY', nameRow.row, targetRow.row),
@@ -662,12 +674,8 @@ export class M34cPropertyManagerController {
     const u = displayUnitLabel(this.#host.getDisplayUnit());
     const nameRow = this.#fieldInput('moveCopyBody', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
     const targetRow = this.#fieldSelect('moveCopyBody', 'targetFeatureId', 'Target Body', 'pm-movecopy-target');
-    const dxRow = this.#fieldInput('moveCopyBody', 'dx', 'Delta X', draft.dx, 'pm-movecopy-dx', u);
-    const dyRow = this.#fieldInput('moveCopyBody', 'dy', 'Delta Y', draft.dy, 'pm-movecopy-dy', u);
-    const dzRow = this.#fieldInput('moveCopyBody', 'dz', 'Delta Z', draft.dz, 'pm-movecopy-dz', u);
-    const rxRow = this.#fieldInput('moveCopyBody', 'rxDeg', 'Rot X', draft.rxDeg, 'pm-movecopy-rx', '°');
-    const ryRow = this.#fieldInput('moveCopyBody', 'ryDeg', 'Rot Y', draft.ryDeg, 'pm-movecopy-ry', '°');
-    const rzRow = this.#fieldInput('moveCopyBody', 'rzDeg', 'Rot Z', draft.rzDeg, 'pm-movecopy-rz', '°');
+    const [dxRow, dyRow, dzRow] = buildVec3Row(this.#vec3Builder('moveCopyBody', draft, ['dx', 'dy', 'dz'], 'Delta', u), ['X', 'Y', 'Z'], ['pm-movecopy-dx', 'pm-movecopy-dy', 'pm-movecopy-dz']);
+    const [rxRow, ryRow, rzRow] = buildVec3Row(this.#vec3Builder('moveCopyBody', draft, ['rxDeg', 'ryDeg', 'rzDeg'], 'Rot', '°'), ['X', 'Y', 'Z'], ['pm-movecopy-rx', 'pm-movecopy-ry', 'pm-movecopy-rz']);
     const copyRow = this.#fieldCheck('moveCopyBody', 'copy', 'Create Copy (keep original)', draft.copy, 'pm-movecopy-copy');
 
     this.#host.container.append(
@@ -709,37 +717,14 @@ export class M34cPropertyManagerController {
       UI_MOLD_COMP_QUICK_PRESETS.map((p) => ({ value: p.id, label: p.label })),
       draft.materialId,
     );
-    const roleRow = this.#fieldSelect(
-      'mold_compensation',
-      'role',
-      'Role',
-      'pm-mold-role',
-      getUiSelectOptions('pm-mold-role'),
-      draft.role,
-    );
-    const scaleModeRow = this.#fieldSelect(
-      'mold_compensation',
-      'scaleMode',
-      'Scale Mode',
-      'pm-mold-scale-mode',
-      getUiSelectOptions('pm-mold-scale-mode'),
-      draft.scaleMode,
-    );
-    const sxRow = this.#fieldInput('mold_compensation', 'scaleX', 'Scale X', draft.scaleX, 'pm-mold-sx', '×');
-    const syRow = this.#fieldInput('mold_compensation', 'scaleY', 'Scale Y', draft.scaleY, 'pm-mold-sy', '×');
-    const szRow = this.#fieldInput('mold_compensation', 'scaleZ', 'Scale Z', draft.scaleZ, 'pm-mold-sz', '×');
-    const customScaleDiv = createEl('div', { className: 'pm-subgroup' }, sxRow.row, syRow.row, szRow.row);
-    const anchorRow = this.#fieldSelect(
-      'mold_compensation',
-      'anchor',
-      'Anchor',
-      'pm-mold-anchor',
-      getUiSelectOptions('pm-mold-anchor'),
-      draft.anchor,
-    );
+    const roleRow = this.#fieldSelect('mold_compensation', 'role', 'Role', 'pm-mold-role', undefined, draft.role);
+    const scaleModeRow = this.#fieldSelect('mold_compensation', 'scaleMode', 'Scale Mode', 'pm-mold-scale-mode', undefined, draft.scaleMode);
+    const [sxRow, syRow, szRow] = buildVec3Row(this.#vec3Builder('mold_compensation', draft, ['scaleX', 'scaleY', 'scaleZ'], 'Scale', '×'), ['X', 'Y', 'Z'], ['pm-mold-sx', 'pm-mold-sy', 'pm-mold-sz']);
+    const customScaleDiv = createDivRow('pm-subgroup', sxRow.row, syRow.row, szRow.row);
+    const anchorRow = this.#fieldSelect('mold_compensation', 'anchor', 'Anchor', 'pm-mold-anchor', undefined, draft.anchor);
     const enabledRow = this.#fieldCheck('mold_compensation', 'enabled', 'Enable Compensation', draft.enabled, 'pm-mold-enabled');
     const keepNomRow = this.#fieldCheck('mold_compensation', 'keepNominalBody', 'Keep Nominal 1:1 Body', draft.keepNominalBody, 'pm-mold-keep-nominal');
-    const previewEl = createEl('div', { className: 'pm-dro-readout', testId: 'pm-mold-preview' });
+    const previewEl = createFieldGroup('pm-dro-readout', 'pm-mold-preview');
 
     this.#host.container.append(
       makeGroup('MOLD COMPENSATION (OR-16)', nameRow.row, targetRow.row, enabledRow.row, keepNomRow.row),
@@ -817,43 +802,22 @@ export class M34cPropertyManagerController {
     const targetRow = createPmSelectRow('Target Body', 'pm-direct-edit-target', (v) => {
       this.#patch('directEdit', { targetFeatureId: v, faces: [] });
     });
-    const opRow = this.#fieldSelect(
-      'directEdit',
-      'operation',
-      'Operation',
-      'pm-direct-edit-op',
-      getUiSelectOptions('pm-direct-edit-op'),
-      draft.operation,
-    );
-    const faceListEl = createEl('div', { className: 'pm-topo-list', testId: 'pm-direct-edit-faces' });
+    const opRow = this.#fieldSelect('directEdit', 'operation', 'Operation', 'pm-direct-edit-op', undefined, draft.operation);
+    const faceListEl = createFieldGroup('pm-topo-list', 'pm-direct-edit-faces');
 
     const distanceRow = this.#fieldInput('directEdit', 'distance', 'Offset Distance', draft.distance, 'pm-direct-edit-distance', u);
-    const offsetDiv = createEl('div', { className: 'pm-subgroup' }, distanceRow.row);
+    const offsetDiv = createDivRow('pm-subgroup', distanceRow.row);
 
-    const dxRow = this.#fieldInput('directEdit', 'dx', 'Delta X', draft.dx, 'pm-direct-edit-dx', u);
-    const dyRow = this.#fieldInput('directEdit', 'dy', 'Delta Y', draft.dy, 'pm-direct-edit-dy', u);
-    const dzRow = this.#fieldInput('directEdit', 'dz', 'Delta Z', draft.dz, 'pm-direct-edit-dz', u);
-    const translateDiv = createEl('div', { className: 'pm-subgroup' }, dxRow.row, dyRow.row, dzRow.row);
+    const [dxRow, dyRow, dzRow] = buildVec3Row(this.#vec3Builder('directEdit', draft, ['dx', 'dy', 'dz'], 'Delta', u), ['X', 'Y', 'Z'], ['pm-direct-edit-dx', 'pm-direct-edit-dy', 'pm-direct-edit-dz']);
+    const translateDiv = createDivRow('pm-subgroup', dxRow.row, dyRow.row, dzRow.row);
 
-    const joinRow = this.#fieldSelect(
-      'directEdit',
-      'joinType',
-      'Corner Join',
-      'pm-direct-edit-join',
-      getUiSelectOptions('pm-direct-edit-join'),
-      draft.joinType,
-    );
+    const joinRow = this.#fieldSelect('directEdit', 'joinType', 'Corner Join', 'pm-direct-edit-join', undefined, draft.joinType);
 
-    const originXRow = this.#fieldInput('directEdit', 'axisOriginX', 'Pivot X', draft.axisOriginX, 'pm-direct-edit-origin-x', u);
-    const originYRow = this.#fieldInput('directEdit', 'axisOriginY', 'Pivot Y', draft.axisOriginY, 'pm-direct-edit-origin-y', u);
-    const originZRow = this.#fieldInput('directEdit', 'axisOriginZ', 'Pivot Z', draft.axisOriginZ, 'pm-direct-edit-origin-z', u);
-    const axisXRow = this.#fieldInput('directEdit', 'axisDirX', 'Axis X', draft.axisDirX, 'pm-direct-edit-axis-x');
-    const axisYRow = this.#fieldInput('directEdit', 'axisDirY', 'Axis Y', draft.axisDirY, 'pm-direct-edit-axis-y');
-    const axisZRow = this.#fieldInput('directEdit', 'axisDirZ', 'Axis Z', draft.axisDirZ, 'pm-direct-edit-axis-z');
+    const [originXRow, originYRow, originZRow] = buildVec3Row(this.#vec3Builder('directEdit', draft, ['axisOriginX', 'axisOriginY', 'axisOriginZ'], 'Pivot', u), ['X', 'Y', 'Z'], ['pm-direct-edit-origin-x', 'pm-direct-edit-origin-y', 'pm-direct-edit-origin-z']);
+    const [axisXRow, axisYRow, axisZRow] = buildVec3Row(this.#vec3Builder('directEdit', draft, ['axisDirX', 'axisDirY', 'axisDirZ'], 'Axis'), ['X', 'Y', 'Z'], ['pm-direct-edit-axis-x', 'pm-direct-edit-axis-y', 'pm-direct-edit-axis-z']);
     const angleRow = this.#fieldInput('directEdit', 'angleDeg', 'Angle', draft.angleDeg, 'pm-direct-edit-angle', '°');
-    const rotateDiv = createEl(
-      'div',
-      { className: 'pm-subgroup' },
+    const rotateDiv = createDivRow(
+      'pm-subgroup',
       originXRow.row,
       originYRow.row,
       originZRow.row,
@@ -863,11 +827,11 @@ export class M34cPropertyManagerController {
       angleRow.row,
     );
 
-    const deleteHintEl = createEl('div', {
-      className: 'pm-subhint',
-      text: 'Removes bounded fillets, chamfers, holes, pockets, or bosses and heals adjacent faces.',
-      testId: 'pm-direct-edit-delete-hint',
-    });
+    const deleteHintEl = createHintText(
+      'Removes bounded fillets, chamfers, holes, pockets, or bosses and heals adjacent faces.',
+      'pm-subhint',
+      'pm-direct-edit-delete-hint',
+    );
 
     this.#host.container.append(
       makeGroup('DIRECT FACE EDIT', nameRow.row, targetRow.row, opRow.row),

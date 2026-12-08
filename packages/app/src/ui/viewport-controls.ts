@@ -1,5 +1,6 @@
 import type { DisplayMode } from '../viewport/viewport.js';
-import { createEl, createIcon } from './dom.js';
+import { createEl, createIcon, type IconName } from './dom.js';
+import { createBadge, createDivRow, createFieldGroup } from './panel-helpers.js';
 import { formatVolume, type WorkbenchState } from './state.js';
 
 export interface ViewportControlsCallbacks {
@@ -17,46 +18,52 @@ export class ViewportControlsBar {
   readonly #webglEl: HTMLSpanElement;
 
   constructor(callbacks: ViewportControlsCallbacks) {
-    this.#fitAllBtn = createEl(
-      'button',
-      {
-        className: 'vp-btn',
-        title: 'Fit all visible bodies to view',
-        testId: 'viewport-fit-all-btn',
-        attrs: { type: 'button' },
-      },
-      createIcon('fit', 14),
-      createEl('span', { text: 'Fit All' }),
-    );
-    this.#fitAllBtn.addEventListener('click', () => callbacks.onFitAll());
+    const mkB = (
+      className: string,
+      title: string,
+      testId: string,
+      icon: IconName,
+      label: string,
+      onClick: () => void,
+      active?: string,
+    ): HTMLButtonElement => {
+      const btn = createEl(
+        'button',
+        {
+          className,
+          title,
+          testId,
+          attrs: { type: 'button' },
+          ...(active !== undefined ? { dataset: { active } } : {}),
+        },
+        createIcon(icon, 14),
+        createEl('span', { text: label }),
+      );
+      btn.addEventListener('click', onClick);
+      return btn;
+    };
 
-    this.#shadedBtn = createEl(
-      'button',
-      {
-        className: 'vp-btn vp-seg-btn active',
-        title: 'Shaded with Edges',
-        testId: 'viewport-mode-shaded-btn',
-        attrs: { type: 'button' },
-        dataset: { active: 'true' },
-      },
-      createIcon('shaded', 14),
-      createEl('span', { text: 'Shaded + Edges' }),
+    this.#fitAllBtn = mkB('vp-btn', 'Fit all visible bodies to view', 'viewport-fit-all-btn', 'fit', 'Fit All', () =>
+      callbacks.onFitAll(),
     );
-    this.#shadedBtn.addEventListener('click', () => callbacks.onSetDisplayMode('shaded-edges'));
-
-    this.#wireframeBtn = createEl(
-      'button',
-      {
-        className: 'vp-btn vp-seg-btn',
-        title: 'Wireframe display',
-        testId: 'viewport-mode-wireframe-btn',
-        attrs: { type: 'button' },
-        dataset: { active: 'false' },
-      },
-      createIcon('wireframe', 14),
-      createEl('span', { text: 'Wireframe' }),
+    this.#shadedBtn = mkB(
+      'vp-btn vp-seg-btn active',
+      'Shaded with Edges',
+      'viewport-mode-shaded-btn',
+      'shaded',
+      'Shaded + Edges',
+      () => callbacks.onSetDisplayMode('shaded-edges'),
+      'true',
     );
-    this.#wireframeBtn.addEventListener('click', () => callbacks.onSetDisplayMode('wireframe'));
+    this.#wireframeBtn = mkB(
+      'vp-btn vp-seg-btn',
+      'Wireframe display',
+      'viewport-mode-wireframe-btn',
+      'wireframe',
+      'Wireframe',
+      () => callbacks.onSetDisplayMode('wireframe'),
+      'false',
+    );
 
     const modeSegment = createEl(
       'div',
@@ -65,52 +72,21 @@ export class ViewportControlsBar {
       this.#wireframeBtn,
     );
 
-    this.#volumeEl = createEl('span', {
-      className: 'vp-stat-value',
-      text: '—',
-      testId: 'viewport-volume-readout',
-    });
-    this.#meshEl = createEl('span', {
-      className: 'vp-stat-value',
-      text: '—',
-      testId: 'viewport-mesh-readout',
-    });
-    this.#webglEl = createEl('span', {
-      className: 'vp-stat-value',
-      text: 'initializing',
-      testId: 'webgl-status',
-    });
+    this.#volumeEl = createBadge('—', 'vp-stat-value', 'viewport-volume-readout');
+    this.#meshEl = createBadge('—', 'vp-stat-value', 'viewport-mesh-readout');
+    this.#webglEl = createBadge('initializing', 'vp-stat-value', 'webgl-status');
 
-    const stats = createEl(
-      'div',
-      { className: 'vp-stats' },
-      createEl(
-        'span',
-        { className: 'vp-stat' },
-        createEl('span', { className: 'vp-stat-label', text: 'Vol' }),
-        this.#volumeEl,
-      ),
-      createEl(
-        'span',
-        { className: 'vp-stat' },
-        createEl('span', { className: 'vp-stat-label', text: 'Mesh' }),
-        this.#meshEl,
-      ),
-      createEl(
-        'span',
-        { className: 'vp-stat' },
-        createEl('span', { className: 'vp-stat-label', text: 'WebGL' }),
-        this.#webglEl,
-      ),
+    const mkStat = (label: string, valEl: HTMLSpanElement): HTMLSpanElement =>
+      createEl('span', { className: 'vp-stat' }, createBadge(label, 'vp-stat-label'), valEl);
+
+    const stats = createDivRow(
+      'vp-stats',
+      mkStat('Vol', this.#volumeEl),
+      mkStat('Mesh', this.#meshEl),
+      mkStat('WebGL', this.#webglEl),
     );
 
-    this.element = createEl(
-      'div',
-      { className: 'viewport-controls', testId: 'viewport-controls' },
-      this.#fitAllBtn,
-      modeSegment,
-      stats,
-    );
+    this.element = createFieldGroup('viewport-controls', 'viewport-controls', this.#fitAllBtn, modeSegment, stats);
   }
 
   render(state: WorkbenchState): void {

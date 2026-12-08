@@ -241,7 +241,6 @@ export class AssemblyWorkbenchPanel {
     this.#presetSelect = createCatalogSelectField<AssemblyPresetId>({
       testId: 'asm-preset-select',
       ariaLabel: 'Assembly Preset',
-      catalogKey: 'asm-preset-select',
       defaultValue: 'voron-3level-mini',
     });
     this.#loadBtn = createActionButton(
@@ -279,7 +278,6 @@ export class AssemblyWorkbenchPanel {
     this.#explodeStrategySelect = createCatalogSelectField<AssemblyExplodeStrategy>({
       testId: 'asm-explode-strategy',
       ariaLabel: 'Explode Strategy',
-      catalogKey: 'asm-explode-strategy',
       defaultValue: 'auto',
       onChange: (strategy) => emitExplode({ strategy }),
     });
@@ -418,35 +416,46 @@ export class AssemblyWorkbenchPanel {
         this.#callbacks.onSelectInstance(isSelected ? null : node.pathKey);
       });
 
-      const visBtn = createEl('button', {
-        className: `asm-mini-btn${node.visible ? ' active' : ''}`,
-        text: node.visible ? '👁' : '◌',
-        title: node.visible ? 'Hide instance' : 'Show instance',
-        testId: `asm-vis-${node.pathKey}`,
-        attrs: { type: 'button', 'aria-pressed': String(node.visible) },
-      });
-      visBtn.disabled = busy;
-      visBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.#callbacks.onUpdateInstance(node.parentAssemblyId, node.instanceId, {
-          visible: !node.visible,
+      const mkB = (
+        className: string,
+        text: string,
+        testId: string,
+        title: string,
+        pressed: boolean,
+        patch: { readonly visible?: boolean; readonly suppressed?: boolean },
+      ): HTMLButtonElement => {
+        const btn = createEl('button', {
+          className,
+          text,
+          title,
+          testId,
+          attrs: { type: 'button', 'aria-pressed': String(pressed) },
         });
-      });
+        btn.disabled = busy;
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.#callbacks.onUpdateInstance(node.parentAssemblyId, node.instanceId, patch);
+        });
+        return btn;
+      };
 
-      const supBtn = createEl('button', {
-        className: `asm-mini-btn${node.suppressed ? ' warn' : ''}`,
-        text: node.suppressed ? '⊘' : '✓',
-        title: node.suppressed ? 'Unsuppress instance' : 'Suppress instance',
-        testId: `asm-sup-${node.pathKey}`,
-        attrs: { type: 'button', 'aria-pressed': String(node.suppressed) },
-      });
-      supBtn.disabled = busy;
-      supBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.#callbacks.onUpdateInstance(node.parentAssemblyId, node.instanceId, {
-          suppressed: !node.suppressed,
-        });
-      });
+      const visBtn = mkB(
+        `asm-mini-btn${node.visible ? ' active' : ''}`,
+        node.visible ? '👁' : '◌',
+        `asm-vis-${node.pathKey}`,
+        node.visible ? 'Hide instance' : 'Show instance',
+        node.visible,
+        { visible: !node.visible },
+      );
+
+      const supBtn = mkB(
+        `asm-mini-btn${node.suppressed ? ' warn' : ''}`,
+        node.suppressed ? '⊘' : '✓',
+        `asm-sup-${node.pathKey}`,
+        node.suppressed ? 'Unsuppress instance' : 'Suppress instance',
+        node.suppressed,
+        { suppressed: !node.suppressed },
+      );
 
       row.append(labelBtn, visBtn, supBtn);
       this.#treeEl.append(row);
@@ -464,12 +473,7 @@ export class AssemblyWorkbenchPanel {
     if (st === null) return;
     this.#treeEl.replaceChildren();
     if (st.scene === null || st.scene.tree.length === 0) {
-      this.#treeEl.append(
-        createEl('div', {
-          className: 'studio-hint-text',
-          text: 'No active assembly loaded. Click Load above.',
-        }),
-      );
+      this.#treeEl.append(createHintText('No active assembly loaded. Click Load above.', 'studio-hint-text'));
       return;
     }
     this.#renderTreeNodes(st.scene.tree, 0, st.selectedPathKey, st.busy);

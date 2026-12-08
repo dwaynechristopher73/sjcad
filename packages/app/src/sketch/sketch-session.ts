@@ -1362,19 +1362,42 @@ export class SketchSessionController {
     this.#requestSolve(true);
   }
 
+  #collectSelectedByKind() {
+    const selected = this.#entities.filter((e) => this.#selectedEntityIds.has(e.id));
+    return {
+      selected,
+      points: selected.filter((e): e is SketchPointEntity => e.kind === 'point'),
+      lines: selected.filter((e): e is SketchLineEntity => e.kind === 'line'),
+      circlesOrArcs: selected.filter(
+        (e): e is SketchCircleEntity | SketchArcEntity => e.kind === 'circle' || e.kind === 'arc',
+      ),
+      ellipses: selected.filter((e): e is SketchEllipseEntity => e.kind === 'ellipse'),
+      splines: selected.filter((e): e is SketchSplineEntity => e.kind === 'spline'),
+      arcs: selected.filter((e): e is SketchArcEntity => e.kind === 'arc'),
+    };
+  }
+
+  #runExtendedOp(
+    fn: (sketch: ExtendedSketchData) => {
+      readonly sketch: ExtendedSketchData;
+      readonly warnings: readonly string[];
+    },
+  ): boolean {
+    try {
+      const res = fn(this.#currentExtendedSketch());
+      this.#commitModifiedSketch(res.sketch, res.warnings);
+      return true;
+    } catch (error: unknown) {
+      this.#handleOperationError(error);
+      return false;
+    }
+  }
+
   canApplyConstraint(kind: GeometricConstraintKind): boolean {
     if (!this.#active) {
       return false;
     }
-    const selected = this.#entities.filter((e) => this.#selectedEntityIds.has(e.id));
-    const points = selected.filter((e): e is SketchPointEntity => e.kind === 'point');
-    const lines = selected.filter((e): e is SketchLineEntity => e.kind === 'line');
-    const circlesOrArcs = selected.filter(
-      (e): e is SketchCircleEntity | SketchArcEntity => e.kind === 'circle' || e.kind === 'arc',
-    );
-    const ellipses = selected.filter((e): e is SketchEllipseEntity => e.kind === 'ellipse');
-    const splines = selected.filter((e): e is SketchSplineEntity => e.kind === 'spline');
-    const arcs = selected.filter((e): e is SketchArcEntity => e.kind === 'arc');
+    const { selected, points, lines, circlesOrArcs, ellipses, splines, arcs } = this.#collectSelectedByKind();
 
     switch (kind) {
       case 'fix':
@@ -1421,15 +1444,7 @@ export class SketchSessionController {
       }
       return false;
     }
-    const selected = this.#entities.filter((e) => this.#selectedEntityIds.has(e.id));
-    const points = selected.filter((e): e is SketchPointEntity => e.kind === 'point');
-    const lines = selected.filter((e): e is SketchLineEntity => e.kind === 'line');
-    const circlesOrArcs = selected.filter(
-      (e): e is SketchCircleEntity | SketchArcEntity => e.kind === 'circle' || e.kind === 'arc',
-    );
-    const ellipses = selected.filter((e): e is SketchEllipseEntity => e.kind === 'ellipse');
-    const splines = selected.filter((e): e is SketchSplineEntity => e.kind === 'spline');
-    const arcs = selected.filter((e): e is SketchArcEntity => e.kind === 'arc');
+    const { points, lines, circlesOrArcs, ellipses, splines, arcs } = this.#collectSelectedByKind();
 
     this.#pushUndo();
     this.#statusMessage = null;
@@ -1713,39 +1728,36 @@ export class SketchSessionController {
     return false;
   }
 
-  applyOffset(distanceMm: number): boolean {
-    if (!this.#active) {
-      return false;
-    }
-    const entityIds = this.#entities
+  #warnStatus(text: string): false {
+    this.#statusMessage = { kind: 'warning', text };
+    this.#emit();
+    return false;
+  }
+
+  #selectedNonPointIds(): SketchEntityId[] {
+    return this.#entities
       .filter((e) => this.#selectedEntityIds.has(e.id) && e.kind !== 'point')
       .map((e) => e.id);
+  }
+
+  applyOffset(distanceMm: number): boolean {
+    if (!this.#active) return false;
+    const entityIds = this.#selectedNonPointIds();
     if (entityIds.length === 0) {
-      this.#statusMessage = {
-        kind: 'warning',
-        text: 'Select one or more lines, arcs, or circles before applying Offset.',
-      };
-      this.#emit();
-      return false;
+      return this.#warnStatus('Select one or more lines, arcs, or circles before applying Offset.');
     }
-    try {
-      const res = offsetSketchEntities(this.#currentExtendedSketch(), {
+    return this.#runExtendedOp((sk) =>
+      offsetSketchEntities(sk, {
         entityIds,
         distance: distanceMm,
         construction: this.#constructionMode,
         idPrefix: `offset-${String(this.#nextEntitySeq++)}`,
-      });
-      this.#commitModifiedSketch(res.sketch, res.warnings);
-      return true;
-    } catch (error: unknown) {
-      return this.#handleOperationError(error);
-    }
+      }),
+    );
   }
 
   applyMirror(explicitMirrorLineId?: SketchEntityId): boolean {
-    if (!this.#active) {
-      return false;
-    }
+    if (!this.#active) return false;
     const orderedIds = Array.from(this.#selectedEntityIds);
     const entityById = new Map(this.#entities.map((e) => [e.id, e] as const));
     let mirrorLineId: SketchEntityId | undefined = explicitMirrorLineId;
@@ -1763,36 +1775,23 @@ export class SketchSessionController {
     }
 
     if (mirrorLineId === undefined) {
-      this.#statusMessage = {
-        kind: 'warning',
-        text: 'Select entities to mirror plus a mirror line (construction line or last selected line).',
-      };
-      this.#emit();
-      return false;
+      return this.#warnStatus('Select entities to mirror plus a mirror line (construction line or last selected line).');
     }
 
     const entityIds = orderedIds.filter((id) => id !== mirrorLineId);
     if (entityIds.length === 0) {
-      this.#statusMessage = {
-        kind: 'warning',
-        text: 'Select at least one entity to mirror in addition to the mirror line.',
-      };
-      this.#emit();
-      return false;
+      return this.#warnStatus('Select at least one entity to mirror in addition to the mirror line.');
     }
 
-    try {
-      const res = mirrorSketchEntities(this.#currentExtendedSketch(), {
+    const resolvedMirrorId = mirrorLineId;
+    return this.#runExtendedOp((sk) =>
+      mirrorSketchEntities(sk, {
         entityIds,
-        mirrorLineId,
+        mirrorLineId: resolvedMirrorId,
         constrainSymmetric: true,
         idPrefix: `mirror-${String(this.#nextEntitySeq++)}`,
-      });
-      this.#commitModifiedSketch(res.sketch, res.warnings);
-      return true;
-    } catch (error: unknown) {
-      return this.#handleOperationError(error);
-    }
+      }),
+    );
   }
 
   applyLinearPattern(params: {
@@ -1803,22 +1802,13 @@ export class SketchSessionController {
     readonly spacing2Mm?: number | undefined;
     readonly direction2?: Vec2 | undefined;
   }): boolean {
-    if (!this.#active) {
-      return false;
-    }
-    const entityIds = this.#entities
-      .filter((e) => this.#selectedEntityIds.has(e.id) && e.kind !== 'point')
-      .map((e) => e.id);
+    if (!this.#active) return false;
+    const entityIds = this.#selectedNonPointIds();
     if (entityIds.length === 0) {
-      this.#statusMessage = {
-        kind: 'warning',
-        text: 'Select one or more sketch entities before applying Linear Pattern.',
-      };
-      this.#emit();
-      return false;
+      return this.#warnStatus('Select one or more sketch entities before applying Linear Pattern.');
     }
-    try {
-      const res = linearPatternSketchEntities(this.#currentExtendedSketch(), {
+    return this.#runExtendedOp((sk) =>
+      linearPatternSketchEntities(sk, {
         entityIds,
         direction: params.direction ?? [1, 0],
         spacing: params.spacingMm,
@@ -1827,12 +1817,8 @@ export class SketchSessionController {
         ...(params.spacing2Mm !== undefined ? { spacing2: params.spacing2Mm } : {}),
         ...(params.direction2 !== undefined ? { direction2: params.direction2 } : {}),
         idPrefix: `lpat-${String(this.#nextEntitySeq++)}`,
-      });
-      this.#commitModifiedSketch(res.sketch, res.warnings);
-      return true;
-    } catch (error: unknown) {
-      return this.#handleOperationError(error);
-    }
+      }),
+    );
   }
 
   applyCircularPattern(params: {
@@ -1840,22 +1826,13 @@ export class SketchSessionController {
     readonly center: Vec2;
     readonly totalAngleRad?: number | undefined;
   }): boolean {
-    if (!this.#active) {
-      return false;
-    }
-    const entityIds = this.#entities
-      .filter((e) => this.#selectedEntityIds.has(e.id) && e.kind !== 'point')
-      .map((e) => e.id);
+    if (!this.#active) return false;
+    const entityIds = this.#selectedNonPointIds();
     if (entityIds.length === 0) {
-      this.#statusMessage = {
-        kind: 'warning',
-        text: 'Select one or more sketch entities before applying Circular Pattern.',
-      };
-      this.#emit();
-      return false;
+      return this.#warnStatus('Select one or more sketch entities before applying Circular Pattern.');
     }
-    try {
-      const res = circularPatternSketchEntities(this.#currentExtendedSketch(), {
+    return this.#runExtendedOp((sk) =>
+      circularPatternSketchEntities(sk, {
         entityIds,
         center: params.center,
         count: params.count,
@@ -1863,18 +1840,12 @@ export class SketchSessionController {
           ? { spacing: { kind: 'totalSpan', totalAngleRad: params.totalAngleRad } }
           : { spacing: { kind: 'equalFullCircle' } }),
         idPrefix: `cpat-${String(this.#nextEntitySeq++)}`,
-      });
-      this.#commitModifiedSketch(res.sketch, res.warnings);
-      return true;
-    } catch (error: unknown) {
-      return this.#handleOperationError(error);
-    }
+      }),
+    );
   }
 
   applyFilletSelected(radiusMm?: number): boolean {
-    if (!this.#active) {
-      return false;
-    }
+    if (!this.#active) return false;
     const radius = radiusMm ?? this.#filletRadiusMm;
     if (Number.isFinite(radius) && radius > 0) {
       this.#filletRadiusMm = radius;
@@ -1883,26 +1854,17 @@ export class SketchSessionController {
       (e): e is SketchLineEntity => this.#selectedEntityIds.has(e.id) && e.kind === 'line',
     );
     if (selectedLines.length !== 2) {
-      this.#statusMessage = {
-        kind: 'warning',
-        text: 'Select 2 lines sharing a corner (or use the Fillet tool and click two lines).',
-      };
-      this.#emit();
-      return false;
+      return this.#warnStatus('Select 2 lines sharing a corner (or use the Fillet tool and click two lines).');
     }
-    try {
-      const res = filletSketchCorner(this.#currentExtendedSketch(), {
+    return this.#runExtendedOp((sk) =>
+      filletSketchCorner(sk, {
         lineAId: selectedLines[0]!.id,
         lineBId: selectedLines[1]!.id,
         radius,
         constrain: true,
         idPrefix: `fillet-${String(this.#nextEntitySeq++)}`,
-      });
-      this.#commitModifiedSketch(res.sketch, res.warnings);
-      return true;
-    } catch (error: unknown) {
-      return this.#handleOperationError(error);
-    }
+      }),
+    );
   }
 
   projectEdges(
@@ -2366,19 +2328,16 @@ export class SketchSessionController {
         const perp = Math.abs(-dx * Math.sin(rotationRad) + dy * Math.cos(rotationRad));
         const minorRadius = Math.max(perp, Math.hypot(dx, dy) * 0.25, 0.5);
         this.#stroke = { kind: 'idle' };
-        try {
-          const res = addEllipseToSketch(this.#currentExtendedSketch(), {
+        this.#runExtendedOp((sk) =>
+          addEllipseToSketch(sk, {
             center,
             majorRadius,
             minorRadius,
             rotationRad,
             construction: this.#constructionMode,
             idPrefix: `ellipse-${String(this.#nextEntitySeq++)}`,
-          });
-          this.#commitModifiedSketch(res.sketch, res.warnings);
-        } catch (error: unknown) {
-          this.#handleOperationError(error);
-        }
+          }),
+        );
         break;
       }
 
@@ -2415,18 +2374,15 @@ export class SketchSessionController {
             : 2;
         const width = Math.max(2 * perp, 2 * Math.hypot(snap.x - endCenter[0], snap.y - endCenter[1]) * 0.2, 1);
         this.#stroke = { kind: 'idle' };
-        try {
-          const res = addStraightSlotToSketch(this.#currentExtendedSketch(), {
+        this.#runExtendedOp((sk) =>
+          addStraightSlotToSketch(sk, {
             startCenter,
             endCenter,
             width,
             construction: this.#constructionMode,
             idPrefix: `slot-${String(this.#nextEntitySeq++)}`,
-          });
-          this.#commitModifiedSketch(res.sketch, res.warnings);
-        } catch (error: unknown) {
-          this.#handleOperationError(error);
-        }
+          }),
+        );
         break;
       }
 
@@ -2463,8 +2419,8 @@ export class SketchSessionController {
         }
         const width = Math.min(this.#arcSlotWidthMm, Math.max(radius * 0.8, 0.5));
         this.#stroke = { kind: 'idle' };
-        try {
-          const res = addArcSlotToSketch(this.#currentExtendedSketch(), {
+        this.#runExtendedOp((sk) =>
+          addArcSlotToSketch(sk, {
             arcCenter: center,
             centerlineRadius: radius,
             startAngleRad,
@@ -2472,11 +2428,8 @@ export class SketchSessionController {
             width,
             construction: this.#constructionMode,
             idPrefix: `arcslot-${String(this.#nextEntitySeq++)}`,
-          });
-          this.#commitModifiedSketch(res.sketch, res.warnings);
-        } catch (error: unknown) {
-          this.#handleOperationError(error);
-        }
+          }),
+        );
         break;
       }
 
@@ -2495,8 +2448,8 @@ export class SketchSessionController {
         }
         const center = this.#stroke.center;
         this.#stroke = { kind: 'idle' };
-        try {
-          const res = addRegularPolygonToSketch(this.#currentExtendedSketch(), {
+        this.#runExtendedOp((sk) =>
+          addRegularPolygonToSketch(sk, {
             center,
             sides: this.#polygonSides,
             radius,
@@ -2504,11 +2457,8 @@ export class SketchSessionController {
             rotationRad: Math.atan2(dy, dx),
             construction: this.#constructionMode,
             idPrefix: `poly-${String(this.#nextEntitySeq++)}`,
-          });
-          this.#commitModifiedSketch(res.sketch, res.warnings);
-        } catch (error: unknown) {
-          this.#handleOperationError(error);
-        }
+          }),
+        );
         break;
       }
 
@@ -2552,16 +2502,13 @@ export class SketchSessionController {
         if (hit.entityId === null) {
           return;
         }
-        try {
-          const res = trimSketchEntity(this.#currentExtendedSketch(), {
-            entityId: hit.entityId,
+        this.#runExtendedOp((sk) =>
+          trimSketchEntity(sk, {
+            entityId: hit.entityId!,
             pickPoint: [rawU, rawV],
             idPrefix: `trim-${String(this.#nextEntitySeq++)}`,
-          });
-          this.#commitModifiedSketch(res.sketch, res.warnings);
-        } catch (error: unknown) {
-          this.#handleOperationError(error);
-        }
+          }),
+        );
         break;
       }
 
@@ -2586,16 +2533,13 @@ export class SketchSessionController {
               ? 'start'
               : 'end'
             : 'end';
-        try {
-          const res = extendSketchEntity(this.#currentExtendedSketch(), {
-            entityId: hit.entityId,
+        this.#runExtendedOp((sk) =>
+          extendSketchEntity(sk, {
+            entityId: hit.entityId!,
             end,
             idPrefix: `extend-${String(this.#nextEntitySeq++)}`,
-          });
-          this.#commitModifiedSketch(res.sketch, res.warnings);
-        } catch (error: unknown) {
-          this.#handleOperationError(error);
-        }
+          }),
+        );
         break;
       }
 
@@ -2628,18 +2572,15 @@ export class SketchSessionController {
           this.#emit();
           return;
         }
-        try {
-          const res = filletSketchCorner(this.#currentExtendedSketch(), {
+        this.#runExtendedOp((sk) =>
+          filletSketchCorner(sk, {
             lineAId,
             lineBId: clicked.id,
             radius: this.#filletRadiusMm,
             constrain: true,
             idPrefix: `fillet-${String(this.#nextEntitySeq++)}`,
-          });
-          this.#commitModifiedSketch(res.sketch, res.warnings);
-        } catch (error: unknown) {
-          this.#handleOperationError(error);
-        }
+          }),
+        );
         break;
       }
     }

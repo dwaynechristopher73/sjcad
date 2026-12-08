@@ -1843,11 +1843,13 @@ export class SketchOverlayLayer {
             const ry = Math.max(rb.minorRadius / Math.max(mmPerPx, 1e-9), 0.5).toFixed(2);
             const deg = (Math.atan2(majorEnd.y - c.y, majorEnd.x - c.x) * 180) / Math.PI;
             this.#rubberEllipse.style.display = '';
-            this.#rubberEllipse.setAttribute('cx', cx);
-            this.#rubberEllipse.setAttribute('cy', cy);
-            this.#rubberEllipse.setAttribute('rx', rx);
-            this.#rubberEllipse.setAttribute('ry', ry);
-            this.#rubberEllipse.setAttribute('transform', `rotate(${deg.toFixed(2)} ${cx} ${cy})`);
+            setSvgAttrs(this.#rubberEllipse, {
+              cx,
+              cy,
+              rx,
+              ry,
+              transform: `rotate(${deg.toFixed(2)} ${cx} ${cy})`,
+            });
           }
           break;
         }
@@ -1919,10 +1921,7 @@ export class SketchOverlayLayer {
       const b = this.#viewport.projectSketchToScreen(snapshot.snap.x, snapshot.snap.y);
       if (a !== null && b !== null) {
         this.#guideAlignLine.style.display = '';
-        this.#guideAlignLine.setAttribute('x1', a.x.toFixed(2));
-        this.#guideAlignLine.setAttribute('y1', a.y.toFixed(2));
-        this.#guideAlignLine.setAttribute('x2', b.x.toFixed(2));
-        this.#guideAlignLine.setAttribute('y2', b.y.toFixed(2));
+        setSvgLine(this.#guideAlignLine, a.x.toFixed(2), a.y.toFixed(2), b.x.toFixed(2), b.y.toFixed(2));
       }
     }
 

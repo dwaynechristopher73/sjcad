@@ -1058,6 +1058,13 @@ export const W15_STATIC_TABLE_SPECS: readonly StaticTableExternalizationSpec[] =
     varName: 'GDT_CHARACTERISTIC_IDS',
     kind: 'array',
   },
+  // W20-R4 Wave 20 Stage 0A remaining turning static table (42 -> 43)
+  {
+    suffix: '/packages/cam/src/turning/turning-schema.ts',
+    sectionKey: 'turningMachinePresets',
+    varName: 'TURNING_MACHINE_PRESETS',
+    kind: 'object',
+  },
 ];
 
 function findConstStatementEnd(code: string, eqPos: number): number {
@@ -1184,6 +1191,7 @@ export interface ChunkCopyBlocksData {
   readonly b: readonly (readonly number[])[];
   readonly k: readonly number[];
   readonly o?: readonly unknown[] | undefined;
+  readonly p?: readonly number[] | undefined;
 }
 
 export type ChunkCopyRole = 'worker' | 'main' | 'occt';
@@ -1260,6 +1268,21 @@ function isAstFunctionLike(n: ts.Node): n is ts.FunctionLikeDeclaration {
   );
 }
 
+const EAGER_CALLBACK_METHODS = new Set([
+  'from',
+  'map',
+  'forEach',
+  'filter',
+  'reduce',
+  'reduceRight',
+  'flatMap',
+  'some',
+  'every',
+  'find',
+  'findIndex',
+  'sort',
+]);
+
 function isAstIife(n: ts.Node): boolean {
   if (!ts.isFunctionExpression(n) && !ts.isArrowFunction(n)) return false;
   let cur: ts.Node = n;
@@ -1267,6 +1290,22 @@ function isAstIife(n: ts.Node): boolean {
     cur = cur.parent;
   }
   return cur.parent !== undefined && ts.isCallExpression(cur.parent) && cur.parent.expression === cur;
+}
+
+function isAstEagerTopLevelCallback(n: ts.Node): boolean {
+  if (!ts.isFunctionExpression(n) && !ts.isArrowFunction(n)) return false;
+  let cur: ts.Node = n;
+  while (cur.parent !== undefined && ts.isParenthesizedExpression(cur.parent)) {
+    cur = cur.parent;
+  }
+  const p = cur.parent;
+  return (
+    p !== undefined &&
+    ts.isCallExpression(p) &&
+    p.expression !== cur &&
+    ts.isPropertyAccessExpression(p.expression) &&
+    EAGER_CALLBACK_METHODS.has(p.expression.name.text)
+  );
 }
 
 function hasBootstrapMarker(fn: ts.FunctionLikeDeclaration, code: string, sf: ts.SourceFile): boolean {
@@ -1304,6 +1343,25 @@ interface ChunkCollectedItem {
   readonly kind: 'expr' | 'quasi' | 'obj' | 'obj-flat' | 'arr-flat' | 'obj-deep' | 'obj-spread' | 'tmpl' | 'obj-keys' | 'obj-keys-spread';
   readonly spans?: readonly (readonly [number, number])[] | undefined;
 }
+
+interface ChunkPropAccessItem {
+  readonly start: number;
+  readonly end: number;
+  readonly name: string;
+  readonly optional: boolean;
+}
+
+const PROP_ACCESS_SKIP_ROOTS = new Set([
+  'Math',
+  'Number',
+  'Object',
+  'Array',
+  'JSON',
+  'Symbol',
+  'globalThis',
+]);
+
+const PROP_ACCESS_MIN_LEN = 8;
 
 function isInAssignmentTarget(node: ts.Node): boolean {
   let cur: ts.Node = node;
@@ -1572,6 +1630,7 @@ function scanChunkCopyItems(
   readonly sf: ts.SourceFile;
   readonly fnGroups: ReadonlyMap<ts.Block, readonly ChunkCollectedItem[]>;
   readonly orphans: readonly ChunkCollectedItem[];
+  readonly propAccesses: readonly ChunkPropAccessItem[];
 } {
   const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const preHydrationNames = collectPreHydrationNames(sf, role);
@@ -1613,6 +1672,7 @@ function scanChunkCopyItems(
 
   const fnGroups = new Map<ts.Block, ChunkCollectedItem[]>();
   const orphans: ChunkCollectedItem[] = [];
+  const propAccesses: ChunkPropAccessItem[] = [];
 
   const pushItem = (block: ts.Block | null, item: ChunkCollectedItem): void => {
     if (block !== null) {
@@ -1648,7 +1708,7 @@ function scanChunkCopyItems(
     let nextBlock = outerBlock;
     let nextSafe = inSafeFn;
     if (isAstFunctionLike(n)) {
-      if (isAstIife(n)) {
+      if (isAstIife(n) || (!inSafeFn && isAstEagerTopLevelCallback(n))) {
         return;
       }
       if (hasBootstrapMarker(n, code, sf)) {
@@ -1672,6 +1732,24 @@ function scanChunkCopyItems(
       return;
     }
     if (nextSafe) {
+      if (
+        role !== 'occt' &&
+        ts.isPropertyAccessExpression(n) &&
+        ts.isIdentifier(n.name) &&
+        n.name.text.length >= PROP_ACCESS_MIN_LEN &&
+        !n.name.text.startsWith('__sj') &&
+        !CHUNK_COPY_SKIP.has(n.name.text) &&
+        n.expression.kind !== ts.SyntaxKind.SuperKeyword &&
+        !ts.isNumericLiteral(n.expression) &&
+        !(ts.isIdentifier(n.expression) && PROP_ACCESS_SKIP_ROOTS.has(n.expression.text))
+      ) {
+        propAccesses.push({
+          start: n.expression.getEnd(),
+          end: n.name.getEnd(),
+          name: n.name.text,
+          optional: n.questionDotToken !== undefined,
+        });
+      }
       // Externalize pure-JSON read-only options objects & contiguous pure argument runs
       // (`createEl(..._[k], child)`, `el.setAttribute(..._[k])`, `new CustomError(..._[k])`).
       if (role !== 'occt' && (ts.isCallExpression(n) || ts.isNewExpression(n))) {
@@ -2199,7 +2277,7 @@ function scanChunkCopyItems(
     }
     walk(st, null, passedMainHydrationBarrier);
   }
-  return { sf, fnGroups, orphans };
+  return { sf, fnGroups, orphans, propAccesses };
 }
 
 function getBlockInsertOffset(blk: ts.Block, sf: ts.SourceFile): number {
@@ -2403,19 +2481,10 @@ export function collectChunkCopyBlocks(
   const shortSet = new Set(shortCopyTable);
   const tinySet = new Set(tinyCopyTable);
 
-  const { sf, fnGroups, orphans } = scanChunkCopyItems(fileName, code, role, copyTable, shortCopyTable);
+  const { sf, fnGroups, orphans, propAccesses } = scanChunkCopyItems(fileName, code, role, copyTable, shortCopyTable);
   const objs: unknown[] = [];
   const objKeyToNegId = new Map<string, number>();
-  const ensureItem = (it: ChunkCollectedItem): void => {
-    if (it.objKey !== undefined) {
-      if (!objKeyToNegId.has(it.objKey)) {
-        const negId = -(objs.length + 1);
-        objKeyToNegId.set(it.objKey, negId);
-        objs.push(it.objValue);
-      }
-      return;
-    }
-    const s = it.value;
+  const ensureString = (s: string): void => {
     if (s.length >= 12) {
       if (!copySet.has(s)) {
         copySet.add(s);
@@ -2433,10 +2502,22 @@ export function collectChunkCopyBlocks(
       }
     }
   };
+  const ensureItem = (it: ChunkCollectedItem): void => {
+    if (it.objKey !== undefined) {
+      if (!objKeyToNegId.has(it.objKey)) {
+        const negId = -(objs.length + 1);
+        objKeyToNegId.set(it.objKey, negId);
+        objs.push(it.objValue);
+      }
+      return;
+    }
+    ensureString(it.value);
+  };
   for (const items of fnGroups.values()) {
     for (const it of items) ensureItem(it);
   }
   for (const it of orphans) ensureItem(it);
+  for (const pa of propAccesses) ensureString(pa.name);
 
   const allMap = new Map<string, number>();
   let nextId = 0;
@@ -2484,8 +2565,18 @@ export function collectChunkCopyBlocks(
     if (id !== undefined) singleFreq.set(id, (singleFreq.get(id) ?? 0) + 1);
   }
   const singles = [...singleFreq.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
-  const data: ChunkCopyBlocksData =
-    objs.length > 0 ? { b: blocks, k: singles, o: objs } : { b: blocks, k: singles };
+  const propFreq = new Map<number, number>();
+  for (const pa of propAccesses) {
+    const id = allMap.get(pa.name);
+    if (id !== undefined) propFreq.set(id, (propFreq.get(id) ?? 0) + 1);
+  }
+  const props = [...propFreq.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id);
+  const data: ChunkCopyBlocksData = {
+    b: blocks,
+    k: singles,
+    ...(objs.length > 0 ? { o: objs } : {}),
+    ...(props.length > 0 ? { p: props } : {}),
+  };
   return { copyTable, shortCopyTable, tinyCopyTable, data };
 }
 
@@ -2575,6 +2666,9 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
           ['Number', 'isSafeInteger', ['_I3', '$I3']],
           ['Number', 'POSITIVE_INFINITY', ['_I0', '$I0']],
           ['Number', 'NEGATIVE_INFINITY', ['_I1', '$I1']],
+          ['Number', 'MAX_SAFE_INTEGER', ['_MS', '$MS']],
+          ['Number', 'MIN_SAFE_INTEGER', ['_MN', '$MN']],
+          ['Number', 'MAX_VALUE', ['_MV', '$MV']],
           ['Object', 'freeze', ['_O', '$O', '_2']],
           ['Object', 'keys', ['_K0', '$K', '$b']],
           ['Object', 'entries', ['_G', '$G', '$c']],
@@ -2587,6 +2681,8 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
           ['Math', 'sqrt', ['_Q', '$Q', '_7']],
           ['Math', 'sin', ['_S', '$S', '_8']],
           ['Math', 'cos', ['_C', '$C', '_9']],
+          ['Math', 'tan', ['_TN', '$TN']],
+          ['Math', 'asin', ['_AS', '$AS']],
           ['Math', 'PI', ['_P', '$P', '_0']],
           ['Math', 'floor', ['_U', '$U', '$e']],
           ['Math', 'ceil', ['_V', '$V', '$f']],
@@ -2603,32 +2699,41 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
         ]
       : [
           ['Number', 'isFinite', ['_F', '$F', '_1']],
+          ['Number', 'isNaN', ['_Z', '$Z', '$a']],
+          ['Number', 'isInteger', ['_I2', '$I2']],
+          ['Number', 'POSITIVE_INFINITY', ['_I0', '$I0']],
+          ['Number', 'NEGATIVE_INFINITY', ['_I1', '$I1']],
           ['Math', 'abs', ['_A', '$A', '_3']],
           ['Math', 'max', ['_X', '$X', '_4']],
           ['Math', 'min', ['_N', '$N', '_5']],
           ['Math', 'hypot', ['_H', '$H', '_6']],
+          ['Math', 'sqrt', ['_Q', '$Q', '_7']],
           ['Math', 'PI', ['_P', '$P', '_0']],
           ['Math', 'round', ['_M', '$M', '$g']],
           ['Math', 'floor', ['_U', '$U', '$e']],
+          ['Math', 'ceil', ['_V', '$V', '$f']],
           ['Math', 'cos', ['_C', '$C', '_9']],
           ['Math', 'sin', ['_S', '$S', '_8']],
           ['Math', 'atan2', ['_T', '$T', '$h']],
+          ['Math', 'acos', ['_AC', '$AC']],
           ['Array', 'isArray', ['_Y', '$Y', '$1']],
+          ['Array', 'from', ['_B0', '$k', '$m']],
           ['Object', 'assign', ['_W', '$W', '$d']],
           ['Object', 'keys', ['_K0', '$K', '$b']],
           ['Object', 'entries', ['_G', '$G', '$c']],
+          ['Object', 'values', ['_V0', '$V0']],
+          ['Object', 'freeze', ['_O', '$O', '_2']],
+          ['Object', 'is', ['_OI', '$OI']],
+          ['JSON', 'stringify', ['_JS', '$JS']],
           ['Symbol', 'for', ['_SF', '$SF']],
         ];
-  const globalAliases: readonly (readonly [string, readonly string[]])[] =
-    role === 'worker'
-      ? [
-          ['Float64Array', ['_D', '$D', '$2']],
-          ['Float32Array', ['_L', '$L', '$3']],
-          ['Int32Array', ['_I', '$I', '$4']],
-          ['Uint32Array', ['$u', '$7']],
-          ['Uint8Array', ['$v', '$8']],
-        ]
-      : [];
+  const globalAliases: readonly (readonly [string, readonly string[]])[] = [
+    ['Float64Array', ['_D', '$D', '$2']],
+    ['Float32Array', ['_L', '$L', '$3']],
+    ['Int32Array', ['_I', '$I', '$4']],
+    ['Uint32Array', ['$u', '$7']],
+    ['Uint8Array', ['$v', '$8']],
+  ];
 
   const memberMap = new Map<string, string>();
   const declMap = new Map<string, string>();
@@ -2802,7 +2907,7 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
 
   const edits: { start: number; end: number; rep: string }[] = [];
   const decls: string[] = [];
-  const minThreshold = role === 'worker' ? 18 : 35;
+  const minThreshold = 10;
 
   for (const [key, list] of hits.entries()) {
     const threshold = key.startsWith('THROW_') ? 8 : key === 'VOID_0' ? 50 : minThreshold;
@@ -2873,8 +2978,13 @@ export function optimizeChunkWithCopyBlocks(
   for (let i = 0; i < committed.k.length; i++) {
     singleIdToIdx.set(committed.k[i]!, i);
   }
+  const propIdToIdx = new Map<number, number>();
+  const committedProps = committed.p ?? [];
+  for (let i = 0; i < committedProps.length; i++) {
+    propIdToIdx.set(committedProps[i]!, i);
+  }
 
-  const { sf, fnGroups, orphans } = scanChunkCopyItems(
+  const { sf, fnGroups, orphans, propAccesses } = scanChunkCopyItems(
     fileName,
     code,
     role,
@@ -2902,6 +3012,7 @@ export function optimizeChunkWithCopyBlocks(
   };
   const bSym = pickShortSym(['_B', '$B'], '__sjB_c');
   const kSym = pickShortSym(['_K', '$K'], '__sjK_c');
+  const pSym = pickShortSym(['_P', '$P'], '__sjP_c');
   const cloneSym = pickShortSym(['_c', '$c', '_k', '$k'], '__sjC');
   const fmtSym = pickShortSym(['_f', '$f', '_t', '$t'], '__sjF');
   const objSym = pickShortSym(['_o', '$o', '_m', '$m'], '__sjO');
@@ -2909,6 +3020,7 @@ export function optimizeChunkWithCopyBlocks(
   const edits: { start: number; end: number; rep: string }[] = [];
   let usedB = false;
   let usedK = false;
+  let usedP = false;
   let usedClone = false;
   let usedFmt = false;
   let usedObj = false;
@@ -3025,9 +3137,18 @@ export function optimizeChunkWithCopyBlocks(
     for (const it of items) emitSingle(it);
   }
   for (const it of orphans) emitSingle(it);
+  for (const pa of propAccesses) {
+    const id = allMap.get(pa.name);
+    if (id === undefined) continue;
+    const pIdx = propIdToIdx.get(id);
+    if (pIdx === undefined) continue;
+    usedP = true;
+    const rep = pa.optional ? `?.[${pSym}[${String(pIdx)}]]` : `[${pSym}[${String(pIdx)}]]`;
+    edits.push({ start: pa.start, end: pa.end, rep });
+  }
 
   let next = code;
-  if (edits.length > 0 && (usedB || usedK)) {
+  if (edits.length > 0 && (usedB || usedK || usedP)) {
     edits.sort((a, b) => a.start - b.start || a.end - b.end);
     const parts: string[] = [];
     let cur = 0;
@@ -3039,8 +3160,8 @@ export function optimizeChunkWithCopyBlocks(
     parts.push(code.slice(cur));
     const hasObjs = committedObjs.length > 0;
     const decode = hasObjs ? 'i=>i<0?o[-i-1]:a[i]' : 'i=>a[i]';
-    const unpackBody = `const a=globalThis.__sjA${hasObjs ? ',o=d.o' : ''};${usedB ? `${bSym}=d.b.map(r=>r.map(${decode}));` : ''}${usedK ? `${kSym}=d.k.map(${decode});` : ''}`;
-    const declVars = [usedB ? bSym : '', usedK ? kSym : ''].filter(Boolean).join(',');
+    const unpackBody = `const a=globalThis.__sjA${hasObjs ? ',o=d.o' : ''};${usedB ? `${bSym}=d.b.map(r=>r.map(${decode}));` : ''}${usedK ? `${kSym}=d.k.map(${decode});` : ''}${usedP ? `${pSym}=d.p.map(i=>a[i]);` : ''}`;
+    const declVars = [usedB ? bSym : '', usedK ? kSym : '', usedP ? pSym : ''].filter(Boolean).join(',');
     const cloneDecl = usedClone
       ? `const ${cloneSym}=v=>Array.isArray(v)?v.map(${cloneSym}):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,${cloneSym}(x)])):v;`
       : '';

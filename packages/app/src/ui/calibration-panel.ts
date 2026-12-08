@@ -12,12 +12,16 @@ import {
   createActionButton,
   createButtonRow,
   createCatalogSelectField,
+  createDivRow,
   createDrawerHeader,
   createLabeledCheckbox,
+  createMachFieldLabel,
   createNumberField,
   createPanelSection,
   createSelectField,
   createStatusBanner,
+  createStatusLine,
+  createStudioRow,
 } from './panel-helpers.js';
 import { UI_MOLD_COMP_QUICK_PRESETS } from './m34c-drafts.js';
 import {
@@ -119,7 +123,7 @@ export class CalibrationPanel {
     this.#callbacks = callbacks;
 
     this.#errorEl = createStatusBanner('cal-error');
-    this.#statusEl = createEl('div', { className: 'studio-status-line', text: 'Configure shop measurements from MEASUREMENT-KIT Tests 1–6.', testId: 'cal-status' });
+    this.#statusEl = createStatusLine('cal-status', 'Configure shop measurements from MEASUREMENT-KIT Tests 1–6.');
 
     const mkBadge = (testId: string): HTMLDivElement =>
       createEl('div', { className: 'studio-badge-warn', testId, dataset: { sourceTag: 'reference-default' } });
@@ -133,26 +137,49 @@ export class CalibrationPanel {
       horology: mkBadge('cal-badge-horology'),
     };
 
+    const makeNumInput = (
+      testId: string,
+      ariaLabel: string,
+      value: number,
+      step = 'any',
+      min?: string,
+      max?: string,
+    ): HTMLInputElement =>
+      createNumberField({ testId, ariaLabel, value, step, min, max, className: 'studio-input mach-num-sm' });
+    const tinyNum = (
+      testId: string,
+      ariaLabel: string,
+      value: number,
+      lblText: string,
+      onMm: (mm: number) => void,
+    ) => {
+      const input = makeNumInput(testId, ariaLabel, value);
+      input.addEventListener('input', () => {
+        const n = Number(input.value);
+        onMm(Number.isFinite(n) ? toCanonicalMm(n, this.#displayUnit) : Number.NaN);
+      });
+      return { input, label: createMachFieldLabel(lblText, input) };
+    };
+
     // Test 1 — Laser
-    this.#laserKerfIn = createNumberField({ testId: 'cal-laser-kerf', ariaLabel: 'Laser Kerf', value: 0.14, step: 'any', className: 'studio-input mach-num-sm' });
-    this.#laserKerfIn.addEventListener('input', () => {
-      const n = Number(this.#laserKerfIn.value);
-      this.#laserKerfMm = Number.isFinite(n) ? toCanonicalMm(n, this.#displayUnit) : Number.NaN;
+    const laserField = tinyNum('cal-laser-kerf', 'Laser Kerf', 0.14, 'Kerf (mm)', (mm) => {
+      this.#laserKerfMm = mm;
     });
-    this.#laserKerfLbl = createEl('label', { className: 'mach-field-lbl', text: 'Kerf (mm)' }, this.#laserKerfIn);
+    this.#laserKerfIn = laserField.input;
+    this.#laserKerfLbl = laserField.label;
     const laserCal = createLabeledCheckbox('Measured (Test 1)', 'cal-laser-calibrated', false, undefined, 'mach-check-label');
     this.#laserCalChk = laserCal.checkbox;
 
     // Test 2 — Casting
     this.#castAlloySel = createCatalogSelectField({ testId: 'cal-casting-alloy', ariaLabel: 'Casting Alloy', catalogKey: 'cal-casting-alloy', defaultValue: 'C83600' });
-    this.#castScaleIn = createNumberField({ testId: 'cal-casting-stotal', ariaLabel: 'Casting Scale Factor', value: 1.0156, step: '0.0005', className: 'studio-input mach-num-sm' });
+    this.#castScaleIn = makeNumInput('cal-casting-stotal', 'Casting Scale Factor', 1.0156, '0.0005');
     const castCal = createLabeledCheckbox('Measured (Test 2)', 'cal-casting-calibrated', false, undefined, 'mach-check-label');
     this.#castCalChk = castCal.checkbox;
 
     // Tests 3 & 4 — Leather
-    this.#leatherAlongIn = createNumberField({ testId: 'cal-leather-along', ariaLabel: 'Along Stretch %', value: 2.0, step: '0.5', className: 'studio-input mach-num-sm' });
-    this.#leatherAcrossIn = createNumberField({ testId: 'cal-leather-across', ariaLabel: 'Across Stretch %', value: 4.5, step: '0.5', className: 'studio-input mach-num-sm' });
-    this.#leatherWetIn = createNumberField({ testId: 'cal-leather-wetmold', ariaLabel: 'Wet-Mold Limit %', value: 18.0, step: '1', className: 'studio-input mach-num-sm' });
+    this.#leatherAlongIn = makeNumInput('cal-leather-along', 'Along Stretch %', 2.0, '0.5');
+    this.#leatherAcrossIn = makeNumInput('cal-leather-across', 'Across Stretch %', 4.5, '0.5');
+    this.#leatherWetIn = makeNumInput('cal-leather-wetmold', 'Wet-Mold Limit %', 18.0, '1');
     const leatherCal = createLabeledCheckbox('Measured (Tests 3–4)', 'cal-leather-calibrated', false, undefined, 'mach-check-label');
     this.#leatherCalChk = leatherCal.checkbox;
 
@@ -164,7 +191,7 @@ export class CalibrationPanel {
       defaultValue: 'mild_steel_crs',
       onChange: (alloy) => this.#syncSheetMetalAlloy(alloy),
     });
-    this.#smKFactorIn = createNumberField({ testId: 'cal-sm-kfactor', ariaLabel: 'Empirical K-Factor', value: 0.4, step: '0.01', min: '0.05', max: '0.95', className: 'studio-input mach-num-sm' });
+    this.#smKFactorIn = makeNumInput('cal-sm-kfactor', 'Empirical K-Factor', 0.4, '0.01', '0.05', '0.95');
     const smCal = createLabeledCheckbox('Measured (Test 5)', 'cal-sm-calibrated', false, undefined, 'mach-check-label');
     this.#smCalChk = smCal.checkbox;
 
@@ -172,22 +199,20 @@ export class CalibrationPanel {
     this.#cncDialectSel = createCatalogSelectField<CalibrationCncDialect>({ testId: 'cal-cnc-dialect', ariaLabel: 'Preferred CNC Dialect', catalogKey: 'cal-cnc-dialect', defaultValue: 'haas-ngc' });
     const airCut = createLabeledCheckbox('Stage B Air-Cut PASS', 'cal-cnc-aircut', false, undefined, 'mach-check-label');
     this.#cncAirCutChk = airCut.checkbox;
-    this.#cncErrIn = createNumberField({ testId: 'cal-cnc-coupon-err', ariaLabel: 'Stage C Max Coupon Error', value: 0.025, step: 'any', className: 'studio-input mach-num-sm' });
-    this.#cncErrIn.addEventListener('input', () => {
-      const n = Number(this.#cncErrIn.value);
-      this.#cncErrMm = Number.isFinite(n) ? toCanonicalMm(n, this.#displayUnit) : Number.NaN;
+    const cncErrField = tinyNum('cal-cnc-coupon-err', 'Stage C Max Coupon Error', 0.025, 'Max Err (mm)', (mm) => {
+      this.#cncErrMm = mm;
     });
-    this.#cncErrLbl = createEl('label', { className: 'mach-field-lbl', text: 'Max Err (mm)' }, this.#cncErrIn);
+    this.#cncErrIn = cncErrField.input;
+    this.#cncErrLbl = cncErrField.label;
     const cncCal = createLabeledCheckbox('Owner-Calibrated (Test 6)', 'cal-cnc-calibrated', false, undefined, 'mach-check-label');
     this.#cncCalChk = cncCal.checkbox;
 
     // Horology
-    this.#horoInterfIn = createNumberField({ testId: 'cal-horo-interference', ariaLabel: 'Jewel Press-Fit Interference', value: 0.01, step: 'any', className: 'studio-input mach-num-sm' });
-    this.#horoInterfIn.addEventListener('input', () => {
-      const n = Number(this.#horoInterfIn.value);
-      this.#horoInterfMm = Number.isFinite(n) ? toCanonicalMm(n, this.#displayUnit) : Number.NaN;
+    const horoField = tinyNum('cal-horo-interference', 'Jewel Press-Fit Interference', 0.01, 'Jewel Press (mm)', (mm) => {
+      this.#horoInterfMm = mm;
     });
-    this.#horoInterfLbl = createEl('label', { className: 'mach-field-lbl', text: 'Jewel Press (mm)' }, this.#horoInterfIn);
+    this.#horoInterfIn = horoField.input;
+    this.#horoInterfLbl = horoField.label;
     const horoVer = createLabeledCheckbox('Normatively Verified', 'cal-horo-verified', false, undefined, 'mach-check-label');
     this.#horoVerifiedChk = horoVer.checkbox;
 
@@ -200,22 +225,8 @@ export class CalibrationPanel {
         label: p.label,
       })),
     });
-    this.#matScaleIn = createNumberField({
-      testId: 'cal-mat-scale',
-      ariaLabel: 'Material Compensation Scale Factor',
-      value: 1.0156,
-      step: '0.0005',
-      min: '0.5',
-      max: '2.0',
-      className: 'studio-input mach-num-sm',
-    });
-    const matCal = createLabeledCheckbox(
-      'Owner-Calibrated (OR-16)',
-      'cal-mat-calibrated',
-      false,
-      undefined,
-      'mach-check-label',
-    );
+    this.#matScaleIn = makeNumInput('cal-mat-scale', 'Material Compensation Scale Factor', 1.0156, '0.0005', '0.5', '2.0');
+    const matCal = createLabeledCheckbox('Owner-Calibrated (OR-16)', 'cal-mat-calibrated', false, undefined, 'mach-check-label');
     this.#matCalChk = matCal.checkbox;
     this.#matIdSel.addEventListener('change', () => {
       const ov = this.#profile?.materials?.compensationOverrides[this.#matIdSel.value];
@@ -240,62 +251,32 @@ export class CalibrationPanel {
       });
     });
 
-    const saveBtn = createActionButton('Save Profile', 'cal-save-btn', () => this.#handleSave(), 'studio-btn studio-btn-accent studio-input-grow');
-    const exportBtn = createActionButton('Export JSON', 'cal-export-btn', () => this.#handleExport(), 'studio-btn');
+    const saveBtn = createActionButton('Save Profile', 'cal-save-btn', () => this.#handleValidated((p) => this.#callbacks.onSaveProfile(p), true), 'studio-btn studio-btn-accent studio-input-grow');
+    const exportBtn = createActionButton('Export JSON', 'cal-export-btn', () => this.#handleValidated((p) => this.#callbacks.onExportProfile(p), false), 'studio-btn');
     const importBtn = createActionButton('Import JSON', 'cal-import-btn', () => this.#importInput.click(), 'studio-btn');
     const resetBtn = createActionButton('Reset Defaults', 'cal-reset-btn', () => callbacks.onResetProfile(), 'studio-btn');
 
-    const body = createEl(
-      'div',
-      { className: 'studio-drawer-body' },
+    const body = createDivRow(
+      'studio-drawer-body',
       this.#errorEl,
       this.#statusEl,
-      createPanelSection(
-        'TEST 1 — LASER KERF',
-        this.#badges.laser,
-        createEl('div', { className: 'studio-row' }, this.#laserKerfLbl, laserCal.row),
-      ),
-      createPanelSection(
-        'TEST 2 — CASTING SCALE FACTOR',
-        this.#badges.casting,
-        createEl('div', { className: 'studio-row' }, this.#castAlloySel, this.#castScaleIn),
-        castCal.row,
-      ),
+      createPanelSection('TEST 1 — LASER KERF', this.#badges.laser, createStudioRow(this.#laserKerfLbl, laserCal.row)),
+      createPanelSection('TEST 2 — CASTING SCALE FACTOR', this.#badges.casting, createStudioRow(this.#castAlloySel, this.#castScaleIn), castCal.row),
       createPanelSection(
         'TESTS 3 & 4 — LEATHER STRETCH & WET-MOLD',
         this.#badges.leather,
-        createEl(
-          'div',
-          { className: 'mach-param-grid' },
-          createEl('label', { className: 'mach-field-lbl', text: 'Along 0° %' }, this.#leatherAlongIn),
-          createEl('label', { className: 'mach-field-lbl', text: 'Across 90° %' }, this.#leatherAcrossIn),
-          createEl('label', { className: 'mach-field-lbl', text: 'Wet Limit %' }, this.#leatherWetIn),
+        createDivRow(
+          'mach-param-grid',
+          createMachFieldLabel('Along 0° %', this.#leatherAlongIn),
+          createMachFieldLabel('Across 90° %', this.#leatherAcrossIn),
+          createMachFieldLabel('Wet Limit %', this.#leatherWetIn),
         ),
         leatherCal.row,
       ),
-      createPanelSection(
-        'TEST 5 — SHEET-METAL K-FACTOR',
-        this.#badges.sheetMetal,
-        createEl('div', { className: 'studio-row' }, this.#smAlloySel, this.#smKFactorIn),
-        smCal.row,
-      ),
-      createPanelSection(
-        'TEST 6 — CNC COMMISSIONING (OR-08)',
-        this.#badges.cnc,
-        createEl('div', { className: 'studio-row' }, this.#cncDialectSel),
-        createEl('div', { className: 'studio-row' }, airCut.row, this.#cncErrLbl),
-        cncCal.row,
-      ),
-      createPanelSection(
-        'HOROLOGY STANDARDS PROVENANCE',
-        this.#badges.horology,
-        createEl('div', { className: 'studio-row' }, this.#horoInterfLbl, horoVer.row),
-      ),
-      createPanelSection(
-        'MATERIAL COMPENSATION OVERRIDE (OR-16)',
-        createEl('div', { className: 'studio-row' }, this.#matIdSel, this.#matScaleIn),
-        matCal.row,
-      ),
+      createPanelSection('TEST 5 — SHEET-METAL K-FACTOR', this.#badges.sheetMetal, createStudioRow(this.#smAlloySel, this.#smKFactorIn), smCal.row),
+      createPanelSection('TEST 6 — CNC COMMISSIONING (OR-08)', this.#badges.cnc, createStudioRow(this.#cncDialectSel), createStudioRow(airCut.row, this.#cncErrLbl), cncCal.row),
+      createPanelSection('HOROLOGY STANDARDS PROVENANCE', this.#badges.horology, createStudioRow(this.#horoInterfLbl, horoVer.row)),
+      createPanelSection('MATERIAL COMPENSATION OVERRIDE (OR-16)', createStudioRow(this.#matIdSel, this.#matScaleIn), matCal.row),
       createButtonRow('studio-row', saveBtn, exportBtn),
       createButtonRow('studio-row', importBtn, resetBtn, this.#importInput),
     );
@@ -336,11 +317,8 @@ export class CalibrationPanel {
     const nowIso = new Date().toISOString();
     const smAlloy = this.#smAlloySel.value;
     const castAlloy = this.#castAlloySel.value;
-    const laserTag: CalibrationSourceTag = this.#laserCalChk.checked ? 'owner-calibrated' : 'reference-default';
-    const castTag: CalibrationSourceTag = this.#castCalChk.checked ? 'owner-calibrated' : 'reference-default';
-    const leatherTag: CalibrationSourceTag = this.#leatherCalChk.checked ? 'owner-calibrated' : 'reference-default';
-    const smTag: CalibrationSourceTag = this.#smCalChk.checked ? 'owner-calibrated' : 'reference-default';
-    const cncTag: CalibrationSourceTag = this.#cncCalChk.checked ? 'owner-calibrated' : 'reference-default';
+    const srcTag = (chk: HTMLInputElement): CalibrationSourceTag =>
+      chk.checked ? 'owner-calibrated' : 'reference-default';
     const prevKerf = base?.laser?.kerfEntries[0];
 
     return {
@@ -357,7 +335,7 @@ export class CalibrationPanel {
             materialLabel: prevKerf?.materialLabel ?? 'Primary Shop Material',
             thicknessMm: prevKerf?.thicknessMm ?? 2.0,
             kerfMm: this.#laserKerfMm,
-            sourceTag: laserTag,
+            sourceTag: srcTag(this.#laserCalChk),
           },
           ...(base?.laser?.kerfEntries.slice(1) ?? []),
         ],
@@ -367,7 +345,7 @@ export class CalibrationPanel {
         xyPixelUm: base?.casting?.xyPixelUm ?? 22,
         alloyScaleFactors: {
           ...(base?.casting?.alloyScaleFactors ?? {}),
-          [castAlloy]: { sTotal: Number(this.#castScaleIn.value), sourceTag: castTag },
+          [castAlloy]: { sTotal: Number(this.#castScaleIn.value), sourceTag: srcTag(this.#castCalChk) },
         },
       },
       leather: {
@@ -377,7 +355,7 @@ export class CalibrationPanel {
             stretchAlongPct: Number(this.#leatherAlongIn.value),
             stretchAcrossPct: Number(this.#leatherAcrossIn.value),
             wetMoldSafeLimitPct: Number(this.#leatherWetIn.value),
-            sourceTag: leatherTag,
+            sourceTag: srcTag(this.#leatherCalChk),
           },
         },
       },
@@ -385,7 +363,7 @@ export class CalibrationPanel {
         ...(base?.sheetMetal?.pressBrakeLabel !== undefined ? { pressBrakeLabel: base.sheetMetal.pressBrakeLabel } : {}),
         alloyKFactors: {
           ...(base?.sheetMetal?.alloyKFactors ?? {}),
-          [smAlloy]: { kFactor: Number(this.#smKFactorIn.value), sourceTag: smTag },
+          [smAlloy]: { kFactor: Number(this.#smKFactorIn.value), sourceTag: srcTag(this.#smCalChk) },
         },
       },
       cnc: {
@@ -393,7 +371,7 @@ export class CalibrationPanel {
         preferredDialect: this.#cncDialectSel.value as CalibrationCncDialect,
         airCutVerified: this.#cncAirCutChk.checked,
         couponMaxErrorMm: this.#cncErrMm,
-        sourceTag: cncTag,
+        sourceTag: srcTag(this.#cncCalChk),
       },
       horology: {
         gearStandardId: base?.horology?.gearStandardId ?? 'NIHS-20-02',
@@ -408,7 +386,7 @@ export class CalibrationPanel {
             const entry: MaterialCompensationCalibrationEntry = {
               scale: s,
               behavior: s > 1.0005 ? 'shrinkage' : s < 0.9995 ? 'expansion' : 'stable',
-              sourceTag: this.#matCalChk.checked ? 'owner-calibrated' : 'reference-default',
+              sourceTag: srcTag(this.#matCalChk),
             };
             return entry;
           })(),
@@ -417,28 +395,18 @@ export class CalibrationPanel {
     };
   }
 
-  #handleSave(): void {
-    const candidate = this.#collectProfile();
-    const checked = validateShopCalibrationProfile(candidate);
+  #handleValidated(action: (profile: ShopCalibrationProfileV1) => void, clearOnSuccess: boolean): void {
+    const checked = validateShopCalibrationProfile(this.#collectProfile());
     if (!checked.ok) {
       this.#errorEl.hidden = false;
       this.#errorEl.textContent = checked.errors.join(' ');
       return;
     }
-    this.#errorEl.hidden = true;
-    this.#errorEl.textContent = '';
-    this.#callbacks.onSaveProfile(checked.profile);
-  }
-
-  #handleExport(): void {
-    const candidate = this.#collectProfile();
-    const checked = validateShopCalibrationProfile(candidate);
-    if (!checked.ok) {
-      this.#errorEl.hidden = false;
-      this.#errorEl.textContent = checked.errors.join(' ');
-      return;
+    if (clearOnSuccess) {
+      this.#errorEl.hidden = true;
+      this.#errorEl.textContent = '';
     }
-    this.#callbacks.onExportProfile(checked.profile);
+    action(checked.profile);
   }
 
   render(state: CalibrationPanelState, displayUnit?: DisplayUnit): void {

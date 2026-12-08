@@ -403,17 +403,12 @@ let activeHorologyPreview: ActiveHorologyPreview | null = null;
 function disposeActiveHorologyPreview(): void {
   if (activeHorologyPreview === null) return;
   if (kernel !== null) {
-    const ids =
+    releaseShapesBestEffort(
+      kernel,
       activeHorologyPreview.kind === 'single'
         ? [activeHorologyPreview.shapeId]
-        : activeHorologyPreview.shapeIds;
-    for (const shapeId of ids) {
-      try {
-        kernel.releaseShape(shapeId);
-      } catch {
-        // Shape already released during kernel teardown
-      }
-    }
+        : activeHorologyPreview.shapeIds,
+    );
   }
   activeHorologyPreview = null;
 }
@@ -440,27 +435,13 @@ let activeSheetMetal: ActiveSheetMetalSession | null = null;
 
 function disposeActiveSheetMetal(): void {
   if (activeSheetMetal === null) return;
-  if (kernel !== null) {
-    try {
-      kernel.releaseShape(activeSheetMetal.shapeId);
-    } catch {
-      // Shape already released during kernel teardown
-    }
-  }
+  if (kernel !== null) releaseShapesBestEffort(kernel, [activeSheetMetal.shapeId]);
   activeSheetMetal = null;
 }
 
 function disposeActiveAssembly(): void {
   if (activeAssembly === null) return;
-  if (kernel !== null) {
-    for (const shapeId of activeAssembly.prototypeShapes.values()) {
-      try {
-        kernel.releaseShape(shapeId);
-      } catch {
-        // Shape already released during kernel teardown
-      }
-    }
-  }
+  if (kernel !== null) releaseShapesBestEffort(kernel, activeAssembly.prototypeShapes.values());
   activeAssembly.prototypeShapes.clear();
   activeAssembly.prototypeMeshes.clear();
   activeAssembly = null;
@@ -646,6 +627,35 @@ function extractTessellationTransferables(packed: {
   readonly indices: Uint32Array;
 }): Transferable[] {
   return [packed.positions.buffer, packed.normals.buffer, packed.indices.buffer];
+}
+
+function extractOverlayTransferables(overlay: {
+  readonly rapidSegments: Float32Array;
+  readonly cutSegments: Float32Array;
+  readonly axisTickSegments: Float32Array;
+}): Transferable[] {
+  return [overlay.rapidSegments.buffer, overlay.cutSegments.buffer, overlay.axisTickSegments.buffer];
+}
+
+function getSessionActiveMoldComp(): ActiveMoldCompensationMeta | undefined {
+  return session !== null ? getActiveMoldCompForExport(session.evaluate()) : undefined;
+}
+
+function resolveResinExportMesh(
+  activeSession: DocumentSession,
+  featureId: FeatureId,
+  fallback: TessellatedMesh,
+  resinPreset: { readonly chordToleranceMm: number } | undefined,
+): TessellatedMesh {
+  if (resinPreset === undefined) return fallback;
+  try {
+    return activeSession.tessellateFeatureWithFaces(featureId, {
+      linearDeflection: resinPreset.chordToleranceMm,
+      angularDeflection: 0.15,
+    });
+  } catch {
+    return fallback;
+  }
 }
 
 function packTessellatedMeshPayload(mesh: TessellatedMesh): {
@@ -1815,12 +1825,30 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
     return kerfWidthMm > 0 ? { kerf: { kerfWidthMm, joinMode: 'round' as const } } : {};
   };
 
-  const activeMoldComp =
-    session !== null ? getActiveMoldCompForExport(session.evaluate()) : undefined;
+  const activeMoldComp = getSessionActiveMoldComp();
   const compOpt =
     params.compensation !== undefined
       ? { compensation: mergeActiveMoldComp(params.compensation, activeMoldComp) }
       : {};
+  const mk2d = (
+    format: Tier1Export2DResultPayload['format'],
+    filename: string,
+    mimeType: string,
+    payloadText: string,
+    contourCount: number,
+    diags: readonly { readonly code: string; readonly message: string }[],
+    extra?: Partial<Tier1Export2DResultPayload>,
+  ): Tier1Export2DResultPayload => ({
+    format,
+    filename,
+    mimeType,
+    payloadText,
+    bytes: payloadText.length,
+    sourceLabel: label,
+    contourCount,
+    warnings: formatDiags(diags),
+    ...extra,
+  });
 
   switch (params.format) {
     case 'svg': {
@@ -1829,32 +1857,15 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
         ...resolveKerfOpt(),
         ...compOpt,
       });
-      return {
-        format: 'svg',
-        filename: `${baseName}.svg`,
-        mimeType: svgRes.mimeType,
-        payloadText: svgRes.content,
-        bytes: svgRes.content.length,
-        sourceLabel: label,
-        contourCount: svgRes.stats.contourCount,
-        warnings: formatDiags(svgRes.diagnostics),
-      };
+      return mk2d('svg', `${baseName}.svg`, svgRes.mimeType, svgRes.content, svgRes.stats.contourCount, svgRes.diagnostics);
     }
 
     case 'dxf': {
       const version = params.dxfVersion ?? 'AC1015';
       const dxfRes = exportToDxf(doc, { version, ...resolveKerfOpt(), ...compOpt });
-      return {
-        format: 'dxf',
-        filename: `${baseName}-${version.toLowerCase()}.dxf`,
-        mimeType: dxfRes.mimeType,
-        payloadText: dxfRes.content,
-        bytes: dxfRes.content.length,
-        sourceLabel: label,
-        contourCount: dxfRes.stats.contourCount,
+      return mk2d('dxf', `${baseName}-${version.toLowerCase()}.dxf`, dxfRes.mimeType, dxfRes.content, dxfRes.stats.contourCount, dxfRes.diagnostics, {
         dxfAudit: auditDxf(dxfRes.content),
-        warnings: formatDiags(dxfRes.diagnostics),
-      };
+      });
     }
 
     case 'clicker-die': {
@@ -1865,18 +1876,15 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
           ? { tonnageFactorTonsPerInch: params.tonnageFactorTonsPerInch }
           : {}),
       });
-      const dxfPayload = dieRes.dxf?.content ?? '';
-      return {
-        format: 'clicker-die',
-        filename: `${baseName}-clicker-die.dxf`,
-        mimeType: 'application/dxf',
-        payloadText: dxfPayload,
-        bytes: dxfPayload.length,
-        sourceLabel: label,
-        contourCount: dieRes.report.closedContourCount,
-        clickerDieReport: dieRes.report,
-        warnings: formatDiags(dieRes.diagnostics),
-      };
+      return mk2d(
+        'clicker-die',
+        `${baseName}-clicker-die.dxf`,
+        'application/dxf',
+        dieRes.dxf?.content ?? '',
+        dieRes.report.closedContourCount,
+        dieRes.diagnostics,
+        { clickerDieReport: dieRes.report },
+      );
     }
 
     case 'tiled-belt': {
@@ -1893,22 +1901,23 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
         (acc, t) => acc + t.registrationPointsGlobalMm.length,
         0,
       );
-      return {
-        format: 'tiled-belt',
-        filename: `belt-tiled-${String(tiledBelt.tiled.tiles.length)}tiles-tile1.svg`,
-        mimeType: 'image/svg+xml',
-        payloadText: svgFirst.content,
-        bytes: svgFirst.content.length,
-        sourceLabel: `Tiled Belt (${cachedLastBeltSpec.sizeSystem} ${String(cachedLastBeltSpec.sizeValue)}, ${String(cachedLastBeltSpec.widthMm)} mm)`,
-        contourCount: svgFirst.stats.contourCount,
-        tiledSummary: {
-          tileCount: tiledBelt.tiled.tiles.length,
-          bedWidthMm: DEFAULT_LASER_BED_MM.widthMm,
-          bedHeightMm: DEFAULT_LASER_BED_MM.heightMm,
-          registrationMarkCount: regMarks,
+      return mk2d(
+        'tiled-belt',
+        `belt-tiled-${String(tiledBelt.tiled.tiles.length)}tiles-tile1.svg`,
+        'image/svg+xml',
+        svgFirst.content,
+        svgFirst.stats.contourCount,
+        tiledBelt.tiled.diagnostics,
+        {
+          sourceLabel: `Tiled Belt (${cachedLastBeltSpec.sizeSystem} ${String(cachedLastBeltSpec.sizeValue)}, ${String(cachedLastBeltSpec.widthMm)} mm)`,
+          tiledSummary: {
+            tileCount: tiledBelt.tiled.tiles.length,
+            bedWidthMm: DEFAULT_LASER_BED_MM.widthMm,
+            bedHeightMm: DEFAULT_LASER_BED_MM.heightMm,
+            registrationMarkCount: regMarks,
+          },
         },
-        warnings: formatDiags(tiledBelt.tiled.diagnostics),
-      };
+      );
     }
 
     case 'hpgl': {
@@ -1926,23 +1935,23 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
         ...(knifeCompensation !== undefined ? { knifeCompensation } : {}),
       });
       const parsed = parseHpgl(hpglRes.content, { unitsPerMm: 40 });
-      return {
-        format: 'hpgl',
-        filename: `${baseName}-${knifeMode}.plt`,
-        mimeType: hpglRes.mimeType,
-        payloadText: hpglRes.content,
-        bytes: hpglRes.content.length,
-        sourceLabel: label,
-        contourCount: hpglRes.stats.contourCount,
-        hpglSummary: {
-          unitsPerMm: 40,
-          penCount: parsed.penNumbersUsed.length,
-          strokeCount: parsed.strokes.length,
-          backPlotErrors: parsed.errors.length,
-          warningCodes: Array.from(new Set(hpglRes.diagnostics.map((d) => d.code))),
+      return mk2d(
+        'hpgl',
+        `${baseName}-${knifeMode}.plt`,
+        hpglRes.mimeType,
+        hpglRes.content,
+        hpglRes.stats.contourCount,
+        hpglRes.diagnostics,
+        {
+          hpglSummary: {
+            unitsPerMm: 40,
+            penCount: parsed.penNumbersUsed.length,
+            strokeCount: parsed.strokes.length,
+            backPlotErrors: parsed.errors.length,
+            warningCodes: Array.from(new Set(hpglRes.diagnostics.map((d) => d.code))),
+          },
         },
-        warnings: formatDiags(hpglRes.diagnostics),
-      };
+      );
     }
   }
 }
@@ -3263,7 +3272,7 @@ function handleBuildSheetMetalPreview(
       transferables: packed.transferables,
     };
   } catch (error) {
-    k.releaseShape(built.bentSolidId);
+    releaseShapesBestEffort(k, [built.bentSolidId]);
     throw error;
   }
 }
@@ -3866,8 +3875,7 @@ function handleExportHlrOrSetupPackage(
     const hlrSvg = exportLightburnSvg(hlr.document, 8, 0.35);
     const hlrDxf = exportAc1015Dxf(hlr.document);
 
-    const activeMoldComp =
-      session !== null ? getActiveMoldCompForExport(session.evaluate()) : undefined;
+    const activeMoldComp = getSessionActiveMoldComp();
     const hlrMatComp: ResolvedMaterialCompensation | null =
       activeMoldComp !== undefined
         ? resolveMaterialCompensationConfig({
@@ -3998,17 +4006,8 @@ function handleExportTier13D(
       ? RESIN_PRINTER_CHORD_PRESETS[params.resinChordPresetId]
       : undefined;
 
-  const resolveExportMesh = (featureId: FeatureId, fallback: TessellatedMesh): TessellatedMesh => {
-    if (resinPreset === undefined) return fallback;
-    try {
-      return activeSession.tessellateFeatureWithFaces(featureId, {
-        linearDeflection: resinPreset.chordToleranceMm,
-        angularDeflection: 0.15,
-      });
-    } catch {
-      return fallback;
-    }
-  };
+  const resolveExportMesh = (featureId: FeatureId, fallback: TessellatedMesh): TessellatedMesh =>
+    resolveResinExportMesh(activeSession, featureId, fallback, resinPreset);
 
   const compOrShrinkOpt =
     compConfig !== undefined
@@ -4531,7 +4530,7 @@ function handleBuildHorologyPart(
       transferables: packed.transferables,
     };
   } finally {
-    if (shapeId !== null) k.releaseShape(shapeId);
+    if (shapeId !== null) releaseShapesBestEffort(k, [shapeId]);
   }
 }
 
@@ -4732,9 +4731,7 @@ function handleBuildHg2Pair(
   const pinionTeeth = params?.pinionTeeth ?? 10;
   const toothMode: WatchToothProfileMode = params?.toothMode ?? 'epicycloid';
 
-  if (!Number.isFinite(moduleMm) || moduleMm < 0.05 || moduleMm > 2.0) {
-    throw new RangeError('HG-2 module must be within [0.05, 2.0] mm.');
-  }
+  validateFiniteSpec(moduleMm, 'HG-2 module must be within [0.05, 2.0] mm.', 0.05, 2.0);
   if (!Number.isInteger(wheelTeeth) || wheelTeeth < 24 || !Number.isInteger(pinionTeeth) || pinionTeeth < 6) {
     throw new RangeError('HG-2 requires integer wheelTeeth >= 24 and pinionTeeth >= 6.');
   }
@@ -5620,7 +5617,7 @@ export function generateCamToolpathForContext(
       geometrySourceLabel,
       effectiveStepoverMm,
     },
-    transferables: [overlay.rapidSegments.buffer, overlay.cutSegments.buffer, overlay.axisTickSegments.buffer],
+    transferables: extractOverlayTransferables(overlay),
   };
 }
 
@@ -5921,11 +5918,7 @@ function handleGenerateTurningToolpath(
         chuckClearanceZMm: t.chuckClearanceZMm,
       },
     },
-    transferables: [
-      built.overlay.rapidSegments.buffer,
-      built.overlay.cutSegments.buffer,
-      built.overlay.axisTickSegments.buffer,
-    ],
+    transferables: extractOverlayTransferables(built.overlay),
   };
 }
 
@@ -6033,10 +6026,10 @@ function handleRunCamSimulation(
     }
   }
   const collisionPoints = new Float32Array(collPts);
-  const transferables: Transferable[] = [collisionPoints.buffer];
-  if (stockPreview !== null) {
-    transferables.push(stockPreview.positions.buffer, stockPreview.normals.buffer, stockPreview.indices.buffer);
-  }
+  const transferables: Transferable[] = [
+    collisionPoints.buffer,
+    ...(stockPreview !== null ? extractTessellationTransferables(stockPreview) : []),
+  ];
   return {
     payload: {
       engine: params.engine,
@@ -6605,9 +6598,7 @@ function buildDarbouxPreviewBuffers(
     );
   }
 
-  let lacePositions = new Float32Array(0);
-  let laceNormals = new Float32Array(0);
-  let laceIndices = new Uint32Array(0);
+  let { positions: lacePositions, normals: laceNormals, indices: laceIndices } = emptyMeshBuffers();
   let laceColorHex = '#b45309';
   let laceIsMetallic = false;
 
@@ -7267,13 +7258,7 @@ function handleVerifyMachineArtifact(
     const resolvedComp = compCfg !== undefined ? resolveMaterialCompensationConfig(compCfg) : null;
     let artifactBytes: Uint8Array | string = params.artifactBytes ?? params.artifactText ?? '';
     if (params.artifactBytes === undefined && params.artifactText === undefined) {
-      const targetMesh =
-        resinPreset !== undefined
-          ? activeSession.tessellateFeatureWithFaces(primarySolid.id, {
-              linearDeflection: resinPreset.chordToleranceMm,
-              angularDeflection: 0.15,
-            })
-          : primarySolid.mesh;
+      const targetMesh = resolveResinExportMesh(activeSession, primarySolid.id, primarySolid.mesh, resinPreset);
       const compOpt = compCfg !== undefined ? { compensation: compCfg } : {};
       artifactBytes =
         fmt === '3mf'
@@ -7643,7 +7628,7 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
   EXPORT_SHEET_METAL_FLAT: transferOp('SHEET_METAL_FLAT_EXPORTED', (r) => handleExportSheetMetalFlat(r.format, r.includeBendTangents, r.includeBendCallouts)),
   GENERATE_HLR_PREVIEW: transferOp('HLR_PREVIEW_GENERATED', (r) => handleGenerateHlrPreview(r.params)),
   EXPORT_HLR_OR_SETUP_PACKAGE: async (r) => {
-    if (session !== null && getActiveMoldCompForExport(session.evaluate()) !== undefined) {
+    if (getSessionActiveMoldComp() !== undefined) {
       await ensureMaterialCompensationHydrated();
     }
     const res = handleExportHlrOrSetupPackage(r.format, r.params);

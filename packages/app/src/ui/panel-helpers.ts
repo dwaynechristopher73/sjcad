@@ -118,13 +118,14 @@ export function getUiSelectOptions<T extends string = string>(key: string): read
 export function createCatalogSelectField<T extends string>(options: {
   readonly testId: string;
   readonly ariaLabel: string;
-  readonly catalogKey: string;
+  readonly catalogKey?: string | undefined;
   readonly defaultValue?: T | undefined;
   readonly className?: string | undefined;
   readonly title?: string | undefined;
   readonly onChange?: ((value: T) => void) | undefined;
 }): HTMLSelectElement {
-  const existing = uiSelectCatalog[options.catalogKey];
+  const key = options.catalogKey ?? options.testId;
+  const existing = uiSelectCatalog[key];
   const select = createSelectField<T>({
     testId: options.testId,
     ariaLabel: options.ariaLabel,
@@ -135,7 +136,7 @@ export function createCatalogSelectField<T extends string>(options: {
     title: options.title,
     onChange: options.onChange,
   });
-  uiSelectBindings.push({ select, key: options.catalogKey, fallback: options.defaultValue });
+  uiSelectBindings.push({ select, key, fallback: options.defaultValue });
   return select;
 }
 
