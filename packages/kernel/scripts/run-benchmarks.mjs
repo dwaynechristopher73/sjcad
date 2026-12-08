@@ -138,6 +138,7 @@ const HIGHLIGHTED_SUMMARY_METRICS = new Set([
   'H-06',
   'H-07',
   'X-03',
+  'X-04',
   'X-05',
   'X-13',
   'A-01',

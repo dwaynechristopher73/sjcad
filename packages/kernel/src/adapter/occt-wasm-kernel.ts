@@ -106,10 +106,13 @@ import {
   type Vec3,
   type WireframeSampleOptions,
   type XcafColor3,
+  type XcafDatumReferenceSpec,
   type XcafDatumSpec,
   type XcafExportNode,
   type XcafGeomToleranceKind,
+  type XcafGeomToleranceModifier,
   type XcafGeomToleranceSpec,
+  type XcafImportedDatum,
   type XcafImportedGeomTolerance,
   type XcafImportedNode,
   type XcafImportResult,
@@ -181,6 +184,24 @@ const XCAF_GEOM_TOL_KIND_TO_CODE: Readonly<Record<XcafGeomToleranceKind, number>
   Object.fromEntries(
     XCAF_GEOM_TOL_CODE_TO_KIND.slice(1).map((k, idx) => [k, idx + 1]),
   ) as Record<XcafGeomToleranceKind, number>;
+
+const XCAF_MODIFIER_TO_CODE: Readonly<Record<XcafGeomToleranceModifier, number>> = {
+  RFS: 0,
+  MMC: 1,
+  LMC: 2,
+};
+
+const XCAF_CODE_TO_MODIFIER: readonly XcafGeomToleranceModifier[] = ['RFS', 'MMC', 'LMC'];
+
+function parseXcafModifier(raw: string | undefined): XcafGeomToleranceModifier {
+  return raw === 'MMC' || raw === 'LMC' ? raw : 'RFS';
+}
+
+function assertValidXcafModifier(label: string, mod: XcafGeomToleranceModifier): void {
+  if (mod !== 'RFS' && mod !== 'MMC' && mod !== 'LMC') {
+    throw new RangeError(`${label} must be 'RFS', 'MMC', or 'LMC', received "${String(mod)}"`);
+  }
+}
 
 function toOcctVec3(v: Vec3): OcctVec3 {
   return { x: v[0], y: v[1], z: v[2] };
@@ -6355,10 +6376,37 @@ class OcctWasmBRepKernel implements BRepKernel {
               `XCAF geomTolerance kind "${String(tol.kind)}" on node "${node.name}" is unsupported`,
             );
           }
-          if (!Number.isFinite(tol.valueMm) || tol.valueMm < 0) {
+          if (!Number.isFinite(tol.valueMm) || tol.valueMm <= 0) {
             throw new RangeError(
-              `XCAF geomTolerance valueMm must be non-negative finite, received ${String(tol.valueMm)}`,
+              `XCAF geomTolerance valueMm must be positive finite, received ${String(tol.valueMm)}`,
             );
+          }
+          if (tol.modifier !== undefined) {
+            assertValidXcafModifier(`XCAF geomTolerance modifier on node "${node.name}"`, tol.modifier);
+          }
+          if (tol.datumRefs !== undefined) {
+            for (const ref of tol.datumRefs) {
+              if (typeof ref.name !== 'string' || ref.name.trim().length === 0) {
+                throw new RangeError(
+                  `XCAF geomTolerance datumRef on node "${node.name}" requires a non-empty name`,
+                );
+              }
+              if (ref.modifier !== undefined) {
+                assertValidXcafModifier(
+                  `XCAF geomTolerance datumRef "${ref.name}" modifier on node "${node.name}"`,
+                  ref.modifier,
+                );
+              }
+            }
+          }
+          if (tol.datumNames !== undefined) {
+            for (const dName of tol.datumNames) {
+              if (typeof dName !== 'string' || dName.trim().length === 0) {
+                throw new RangeError(
+                  `XCAF geomTolerance datumName on node "${node.name}" must be non-empty`,
+                );
+              }
+            }
           }
           if (
             tol.faceIndex !== undefined &&
@@ -6444,21 +6492,30 @@ class OcctWasmBRepKernel implements BRepKernel {
     for (const tol of tolerances) {
       const targetLabel =
         tol.faceIndex !== undefined ? getOrCreateFaceLabel(tol.faceIndex) : partLabel;
+      const effectiveRefs: readonly XcafDatumReferenceSpec[] =
+        tol.datumRefs !== undefined
+          ? tol.datumRefs
+          : (tol.datumNames ?? []).map((name) => ({ name, modifier: 'RFS' as const }));
       const datumTags: OcctLabelTag[] = [];
-      for (const dName of tol.datumNames ?? []) {
-        const datumTag = datumByName.get(dName.trim());
+      const datumModifiers: number[] = [];
+      for (const ref of effectiveRefs) {
+        const datumTag = datumByName.get(ref.name.trim());
         if (datumTag === undefined) {
           throw new RangeError(
-            `XCAF geomTolerance on "${node.name}" references unknown datum "${dName}"`,
+            `XCAF geomTolerance on "${node.name}" references unknown datum "${ref.name}"`,
           );
         }
         datumTags.push(datumTag);
+        datumModifiers.push(XCAF_MODIFIER_TO_CODE[ref.modifier ?? 'RFS']);
       }
-      xcafDoc.addGeomTolerance(
+      xcafDoc.addGeomToleranceEx(
         targetLabel,
         XCAF_GEOM_TOL_KIND_TO_CODE[tol.kind],
         tol.valueMm,
+        tol.diameterZone === true ? 1 : 0,
+        XCAF_MODIFIER_TO_CODE[tol.modifier ?? 'RFS'],
         datumTags,
+        datumModifiers,
         tol.name ?? '',
       );
     }
@@ -6673,17 +6730,32 @@ class OcctWasmBRepKernel implements BRepKernel {
       for (const rootTag of rootTags) {
         roots.push(this.#readXcafNode(xcafDoc, rootTag, allocatedShapeIds));
       }
+      const datums: XcafImportedDatum[] = xcafDoc.getDatums().map((d) => ({
+        name: d.name,
+        description: d.description,
+        identification: d.identification,
+      }));
       const geomTolerances: XcafImportedGeomTolerance[] = xcafDoc
-        .getGeomTolerances()
-        .map((item) => ({
-          kind: XCAF_GEOM_TOL_CODE_TO_KIND[item.tolType] ?? 'none',
-          valueMm: item.value,
-          name: item.name,
-          datumNames: item.datumNames,
-        }));
+        .getGeomTolerancesEx()
+        .map((item) => {
+          const datumRefs: XcafDatumReferenceSpec[] = item.datumNames.map((dName, idx) => ({
+            name: dName,
+            modifier: parseXcafModifier(item.datumModifiers[idx]),
+          }));
+          return {
+            kind: XCAF_GEOM_TOL_CODE_TO_KIND[item.tolType] ?? 'none',
+            valueMm: item.value,
+            name: item.name,
+            diameterZone: item.typeOfValue === 1 || item.typeOfValue === 2,
+            modifier: XCAF_CODE_TO_MODIFIER[item.matReqModif] ?? 'RFS',
+            datumNames: item.datumNames,
+            datumRefs,
+          };
+        });
       return {
         roots,
         shapeIds: allocatedShapeIds,
+        datums,
         geomTolerances,
       };
     } catch (error) {
