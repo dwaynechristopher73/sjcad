@@ -28,7 +28,7 @@ import { DXF_LAYER_SPECS } from '../../interchange/src/2d/dxf-exporter.js';
 import { DEFAULT_HPGL_TOOL_SLOTS } from '../../interchange/src/2d/hpgl-exporter.js';
 import { DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS } from '../../cam/src/kinematics/multiaxis-kinematics.js';
 import { DEFAULT_WCS_G54 } from '../../cam/src/ir/cam-ir.js';
-import { TURNING_TOOL_PRESETS } from '../../cam/src/turning/turning-schema.js';
+import { TURNING_MACHINE_PRESETS, TURNING_TOOL_PRESETS } from '../../cam/src/turning/turning-schema.js';
 import { TURNING_DIALECT_DESCRIPTORS } from '../../cam/src/turning/turning-post.js';
 import { GDT_CHARACTERISTIC_IDS } from '../../interchange/src/2d/technical-drawing-gdt.js';
 import {
@@ -719,6 +719,7 @@ function run(x) {
         turningToolPresets: TURNING_TOOL_PRESETS,
         turningDialectDescriptors: TURNING_DIALECT_DESCRIPTORS,
         gdtCharacteristicIds: GDT_CHARACTERISTIC_IDS,
+        turningMachinePresets: TURNING_MACHINE_PRESETS,
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -812,6 +813,10 @@ function run(x) {
         for (const idx of row) checkIdx(idx);
       }
       for (const idx of blockPack!.k) checkIdx(idx);
+      for (const idx of blockPack!.p ?? []) {
+        expect(idx, `${label} prop index must be non-negative`).toBeGreaterThanOrEqual(0);
+        expect(idx, `${label} prop index out of bounds`).toBeLessThan(totalStringCount);
+      }
     }
 
     // 5. Negative-control trap: assert any missing key or divergent entry fails loudly
@@ -967,6 +972,96 @@ function run(x) {
     expect(rawPack['allLeatherDfmRules']).toEqual(ALL_LEATHER_DFM_RULES);
     expect(rawPack['defaultLeatherDfmParams']).toEqual(DEFAULT_LEATHER_DFM_PARAMS);
     expect(rawPack['uiRibbonTabIds']).toEqual(RIBBON_TABS);
+    expect(rawPack['turningMachinePresets']).toEqual(TURNING_MACHINE_PRESETS);
+  });
+
+  it('W20-R4 property-access externalization (_P[i]) preserves reads, writes, method this-binding, optional chains, chains, destructuring, new, and exclusions', () => {
+    const src = [
+      'const EAGER_HEX = Array.from({ length: 4 }, (_, i) => i.toString(16).padStart(2, "0"));',
+      'class BaseBox {',
+      '  #secretField = 7;',
+      '  constructor(v) { this.precisionProfile = v; }',
+      '  computeOffset(delta) { return this.#secretField + delta; }',
+      '}',
+      'class SubBox extends BaseBox {',
+      '  readAll(target, maybeObj, delta) {',
+      '    const direct = target.precisionProfile;',
+      '    const chained = target.nestedDescriptor.targetFeatureId;',
+      '    const methodVal = target.formatNominalValue(delta);',
+      '    const optProp = maybeObj?.precisionProfile ?? "none";',
+      '    const optMethod = maybeObj?.formatNominalValue(delta) ?? -1;',
+      '    target.mutableCounter += 3;',
+      '    let destr = "";',
+      '    ({ sourceLabel: target.assignedTarget } = { sourceLabel: "copied" });',
+      '    destr = target.assignedTarget;',
+      '    delete target.ephemeralField;',
+      '    const made = new target.ItemBuilder(delta);',
+      '    const superVal = super.computeOffset(delta);',
+      '    const stdVal = Number.isFinite(delta) ? Math.hypot(3, 4) : 0;',
+      '    return { direct, chained, methodVal, optProp, optMethod, counter: target.mutableCounter, destr, hasEph: "ephemeralField" in target, made: made.value, superVal, stdVal };',
+      '  }',
+      '}',
+      'function run(maybeObj, delta) {',
+      '  const target = {',
+      '    precisionProfile: "horology",',
+      '    nestedDescriptor: { targetFeatureId: "feat-1" },',
+      '    scaleFactor: 10,',
+      '    formatNominalValue(d) { return this.scaleFactor * d; },',
+      '    mutableCounter: 5,',
+      '    assignedTarget: "",',
+      '    ephemeralField: 99,',
+      '    ItemBuilder: class { constructor(v) { this.value = v + 1; } },',
+      '  };',
+      '  return new SubBox("horology").readAll(target, maybeObj, delta);',
+      '}',
+    ].join('\n');
+
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'cad.worker-w20r4.js', code: src, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    expect((res.byRole.worker?.p?.length ?? 0)).toBeGreaterThan(5);
+    const opt = optimizeChunkWithCopyBlocks('cad.worker-w20r4.js', src, 'worker', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksWorker: res.byRole.worker,
+    });
+    expect(opt).toContain('_P[');
+    expect(opt).toContain('?.[_P[');
+    expect(opt).toContain('this.#secretField');
+    expect(opt).toContain('super.computeOffset');
+    expect(opt).toContain('i.toString(16).padStart(2, "0")');
+
+    const symKey = Symbol.for('sjcad.knowledge.hydrators');
+    const prevA = (globalThis as Record<string, unknown>)['__sjA'];
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+    try {
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...res.copyTable,
+        ...res.shortCopyTable,
+        ...res.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runRef = new Function(`${src}\nreturn run;`)() as (m: unknown, d: number) => Record<string, unknown>;
+      const runOpt = new Function(`${opt}\nreturn run;`)() as (m: unknown, d: number) => Record<string, unknown>;
+      const reg = (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!;
+      reg['chunkCopyBlocksWorker']!(res.byRole.worker);
+
+      const maybeWithThis = {
+        precisionProfile: 'machining',
+        bias: 2,
+        formatNominalValue(d: number) {
+          return d + this.bias;
+        },
+      };
+      for (const maybe of [null, maybeWithThis]) {
+        expect(runOpt(maybe, 4)).toEqual(runRef(maybe, 4));
+      }
+    } finally {
+      (globalThis as Record<string, unknown>)['__sjA'] = prevA;
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
   });
 
   it('W18-R4 obj-keys and straight-line sequential _[p++] preserve exact Object.keys order, destructuring, branches, loops, and optional chains', () => {

@@ -280,6 +280,10 @@ export class CamPanel {
     const mkF = (t: string, el: HTMLElement): HTMLLabelElement => createLabeledField(t, el);
     const mkB = (cls: string, text: string, testId: string, fn: () => void): HTMLButtonElement =>
       createActionButton(text, testId, fn, cls);
+    const sel = <T extends string = string>(testId: string, ariaLabel: string, defaultValue: T) =>
+      createCatalogSelectField<T>({ testId, ariaLabel, defaultValue });
+    const makeNumInput = (testId: string, ariaLabel: string, value: number, step: string, min: string, max: string) =>
+      createNumberField({ testId, ariaLabel, value, step, min, max });
 
     this.#errorEl = createStatusBanner('cam-error');
     this.#tabStrip = createTabStrip<CamTab>(
@@ -292,13 +296,13 @@ export class CamPanel {
       'CAM Tabs',
     );
 
-    this.#toolSel = createCatalogSelectField({ testId: 'cam-tool-select', ariaLabel: 'Tool', catalogKey: 'cam-tool-select', defaultValue: 'endmill-flat-6mm' });
-    this.#matSel = createCatalogSelectField<CamMaterialPresetId>({ testId: 'cam-material-select', ariaLabel: 'Material', catalogKey: 'cam-material-select', defaultValue: 'al-6061-t6' });
-    this.#stratSel = createCatalogSelectField<CamUiStrategyId>({ testId: 'cam-strategy-select', ariaLabel: 'Strategy', catalogKey: 'cam-strategy-select', defaultValue: '2d-contour' });
-    this.#wcsSel = createCatalogSelectField<CamWcsOffset>({ testId: 'cam-wcs-select', ariaLabel: 'WCS', catalogKey: 'cam-wcs-select', defaultValue: 'G54' });
-    this.#sdIn = createNumberField({ testId: 'cam-stepdown', ariaLabel: 'Stepdown', value: 2.5, step: '0.5', min: '0.1', max: '50' });
-    this.#soIn = createNumberField({ testId: 'cam-stepover', ariaLabel: 'Stepover', value: 2.0, step: '0.25', min: '0.05', max: '50' });
-    this.#engIn = createNumberField({ testId: 'cam-engagement', ariaLabel: 'Engagement', value: 45, step: '1', min: '5', max: '175' });
+    this.#toolSel = sel('cam-tool-select', 'Tool', 'endmill-flat-6mm');
+    this.#matSel = sel<CamMaterialPresetId>('cam-material-select', 'Material', 'al-6061-t6');
+    this.#stratSel = sel<CamUiStrategyId>('cam-strategy-select', 'Strategy', '2d-contour');
+    this.#wcsSel = sel<CamWcsOffset>('cam-wcs-select', 'WCS', 'G54');
+    this.#sdIn = makeNumInput('cam-stepdown', 'Stepdown', 2.5, '0.5', '0.1', '50');
+    this.#soIn = makeNumInput('cam-stepover', 'Stepover', 2.0, '0.25', '0.05', '50');
+    this.#engIn = makeNumInput('cam-engagement', 'Engagement', 45, '1', '5', '175');
 
     const bindLen = (input: HTMLInputElement, setMm: (mm: number) => void): void => {
       const update = (): void => {
@@ -336,15 +340,15 @@ export class CamPanel {
     this.#warningsEl = createFieldGroup('mach-dfm-item', 'cam-warnings');
     this.#warningsEl.hidden = true;
 
-    this.#turnOpSel = createCatalogSelectField<CamTurningOpPresetId>({ testId: 'cam-turning-op-select', ariaLabel: 'Turning Operation', catalogKey: 'cam-turning-op-select', defaultValue: 'turn-swiss-complete' });
-    this.#turnStyleSel = createCatalogSelectField<TurningMachineStyle>({ testId: 'cam-turning-machine-style', ariaLabel: 'Lathe Machine Style', catalogKey: 'cam-turning-machine-style', defaultValue: 'conventional-chuck' });
-    this.#turnDiaSel = createCatalogSelectField<TurningDialectId>({ testId: 'cam-turning-dialect-select', ariaLabel: 'Lathe Dialect', catalogKey: 'cam-turning-dialect-select', defaultValue: 'haas-lathe' });
-    this.#turnOdIn = createNumberField({ testId: 'cam-turning-stock-od', ariaLabel: 'Stock OD', value: 12, step: '0.5', min: '0.5', max: '500' });
-    this.#turnChuckIn = createNumberField({ testId: 'cam-turning-chuck-z', ariaLabel: 'Chuck Clearance Z', value: -48, step: '1', min: '-500', max: '-2' });
-    this.#turnPitchIn = createNumberField({ testId: 'cam-turning-thread-pitch', ariaLabel: 'Thread Pitch', value: 1.0, step: '0.05', min: '0.1', max: '10' });
-    this.#turnBladeIn = createNumberField({ testId: 'cam-turning-blade-width', ariaLabel: 'Groove / Parting Blade Width', value: 2.0, step: '0.1', min: '0.1', max: '20' });
-    this.#turnCssIn = createNumberField({ testId: 'cam-turning-css', ariaLabel: 'CSS m/min', value: 150, step: '5', min: '1', max: '1000' });
-    this.#turnRpmIn = createNumberField({ testId: 'cam-turning-max-rpm', ariaLabel: 'Max RPM G50', value: 6000, step: '100', min: '100', max: '30000' });
+    this.#turnOpSel = sel<CamTurningOpPresetId>('cam-turning-op-select', 'Turning Operation', 'turn-swiss-complete');
+    this.#turnStyleSel = sel<TurningMachineStyle>('cam-turning-machine-style', 'Lathe Machine Style', 'conventional-chuck');
+    this.#turnDiaSel = sel<TurningDialectId>('cam-turning-dialect-select', 'Lathe Dialect', 'haas-lathe');
+    this.#turnOdIn = makeNumInput('cam-turning-stock-od', 'Stock OD', 12, '0.5', '0.5', '500');
+    this.#turnChuckIn = makeNumInput('cam-turning-chuck-z', 'Chuck Clearance Z', -48, '1', '-500', '-2');
+    this.#turnPitchIn = makeNumInput('cam-turning-thread-pitch', 'Thread Pitch', 1.0, '0.05', '0.1', '10');
+    this.#turnBladeIn = makeNumInput('cam-turning-blade-width', 'Groove / Parting Blade Width', 2.0, '0.1', '0.1', '20');
+    this.#turnCssIn = makeNumInput('cam-turning-css', 'CSS m/min', 150, '5', '1', '1000');
+    this.#turnRpmIn = makeNumInput('cam-turning-max-rpm', 'Max RPM G50', 6000, '100', '100', '30000');
     bindLen(this.#turnOdIn, (mm) => { this.#turnStockOdMm = mm; });
     bindLen(this.#turnChuckIn, (mm) => { this.#turnChuckZMm = mm; });
     bindLen(this.#turnPitchIn, (mm) => { this.#turnThreadPitchMm = mm; });
@@ -425,8 +429,8 @@ export class CamPanel {
       turningDetails,
     );
 
-    this.#engSel = createCatalogSelectField<CamSimEngineId>({ testId: 'cam-sim-engine-select', ariaLabel: 'Sim Engine', catalogKey: 'cam-sim-engine-select', defaultValue: 'zmap' });
-    this.#pitchIn = createNumberField({ testId: 'cam-sim-pitch', ariaLabel: 'Pitch', value: 0.5, step: '0.1', min: '0.01', max: '10' });
+    this.#engSel = sel<CamSimEngineId>('cam-sim-engine-select', 'Sim Engine', 'zmap');
+    this.#pitchIn = makeNumInput('cam-sim-pitch', 'Pitch', 0.5, '0.1', '0.01', '10');
     bindLen(this.#pitchIn, (mm) => { this.#pitchMm = mm; });
     this.#pitchLbl = mkF('Pitch (mm)', this.#pitchIn);
     this.#fixChk = createEl('input', { testId: 'cam-sim-fixture-checkbox', attrs: { type: 'checkbox' } });
@@ -455,8 +459,8 @@ export class CamPanel {
       this.#simStat,
     );
 
-    this.#diaSel = createCatalogSelectField<PostDialectId>({ testId: 'cam-dialect-select', ariaLabel: 'Dialect', catalogKey: 'cam-dialect-select', defaultValue: 'haas-ngc' });
-    this.#unitSel = createCatalogSelectField<'mm' | 'in'>({ testId: 'cam-units-select', ariaLabel: 'Units', catalogKey: 'cam-units-select', defaultValue: 'mm' });
+    this.#diaSel = sel<PostDialectId>('cam-dialect-select', 'Dialect', 'haas-ngc');
+    this.#unitSel = sel<'mm' | 'in'>('cam-units-select', 'Units', 'mm');
     this.#postBtn = mkB('studio-primary-btn', 'Post-Process & Back-Plot', 'cam-post-btn', () =>
       cb.onPostProcess({ dialect: this.#diaSel.value as PostDialectId, outputUnits: this.#unitSel.value as 'mm' | 'in', programNumber: 1001 }),
     );

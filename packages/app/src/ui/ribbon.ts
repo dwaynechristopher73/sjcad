@@ -7,7 +7,11 @@ import type {
 import type { GeometricConstraintKind, SketchToolId } from '../sketch/sketch-session.js';
 import { createEl, createIcon, type IconName } from './dom.js';
 import {
+  createActionButton,
+  createBadge,
   createCatalogSelectField,
+  createDivRow,
+  createFieldGroup,
   createLabeledField,
   createMetricBox,
   getUiSelectOptions,
@@ -253,23 +257,41 @@ export class RibbonBar {
     this.element = createEl('header', { className: 'workbench-header' });
 
     // 1. Quick-Access Title Bar
-    this.#docTitleEl = createEl('span', { className: 'doc-title', text: 'Part1' });
-    const brandGroup = createEl(
-      'div',
-      { className: 'header-brand' },
+    this.#docTitleEl = createBadge('Part1', 'doc-title');
+    const brandGroup = createDivRow(
+      'header-brand',
       createIcon('part', 18),
-      createEl('span', { className: 'brand-name', text: 'SJ Cad' }),
-      createEl('span', { className: 'brand-divider', text: '/' }),
+      createBadge('SJ Cad', 'brand-name'),
+      createBadge('/', 'brand-divider'),
       this.#docTitleEl,
     );
 
-    const fileNewBtn = createEl(
-      'button',
-      { className: 'quick-file-btn', title: 'New document', testId: 'file-new-btn', attrs: { type: 'button' } },
-      createIcon('file-new', 13),
-      createEl('span', { text: 'New' }),
-    );
-    fileNewBtn.addEventListener('click', () => callbacks.onNewDocument());
+    const mkB = (
+      className: string,
+      title: string,
+      testId: string,
+      icon: IconName,
+      iconSize: number,
+      onClick: () => void,
+      label?: string,
+      ariaLabel?: string,
+    ): HTMLButtonElement => {
+      const btn = createEl(
+        'button',
+        {
+          className,
+          title,
+          testId,
+          attrs: ariaLabel !== undefined ? { type: 'button', 'aria-label': ariaLabel } : { type: 'button' },
+        },
+        createIcon(icon, iconSize),
+        ...(label !== undefined ? [createEl('span', { text: label })] : []),
+      );
+      btn.addEventListener('click', onClick);
+      return btn;
+    };
+
+    const fileNewBtn = mkB('quick-file-btn', 'New document', 'file-new-btn', 'file-new', 13, () => callbacks.onNewDocument(), 'New');
 
     this.#fileOpenInput = createEl('input', {
       className: 'visually-hidden-file-input',
@@ -282,37 +304,20 @@ export class RibbonBar {
       if (file !== undefined) callbacks.onOpenDocumentFile(file);
     });
 
-    const fileOpenBtn = createEl(
-      'button',
-      { className: 'quick-file-btn', title: 'Open .sjcad.json document', testId: 'file-open-btn', attrs: { type: 'button' } },
-      createIcon('file-open', 13),
-      createEl('span', { text: 'Open' }),
-    );
-    fileOpenBtn.addEventListener('click', () => {
+    const fileOpenBtn = mkB('quick-file-btn', 'Open .sjcad.json document', 'file-open-btn', 'file-open', 13, () => {
       if (callbacks.onOpenDocumentRequest?.() !== true) this.#fileOpenInput.click();
-    });
+    }, 'Open');
 
-    const fileSaveBtn = createEl(
-      'button',
-      { className: 'quick-file-btn', title: 'Save .sjcad.json document (Ctrl+S)', testId: 'file-save-btn', attrs: { type: 'button' } },
-      createIcon('file-save', 13),
-      createEl('span', { text: 'Save' }),
-    );
-    fileSaveBtn.addEventListener('click', () => callbacks.onSaveDocument());
+    const fileSaveBtn = mkB('quick-file-btn', 'Save .sjcad.json document (Ctrl+S)', 'file-save-btn', 'file-save', 13, () => callbacks.onSaveDocument(), 'Save');
     this.#fileBtns = [fileNewBtn, fileOpenBtn, fileSaveBtn];
 
-    this.#autosaveStatusEl = createEl('span', {
-      className: 'autosave-status-pill',
-      text: 'Ready',
-      testId: 'autosave-status',
-      dataset: { autosaveState: 'idle' },
-    });
+    this.#autosaveStatusEl = createBadge('Ready', 'autosave-status-pill', 'autosave-status');
+    this.#autosaveStatusEl.dataset['autosaveState'] = 'idle';
 
-    const headerLeft = createEl(
-      'div',
-      { className: 'header-left-group' },
+    const headerLeft = createDivRow(
+      'header-left-group',
       brandGroup,
-      createEl('div', { className: 'header-file-actions' }, fileNewBtn, fileOpenBtn, this.#fileOpenInput, fileSaveBtn, this.#autosaveStatusEl),
+      createDivRow('header-file-actions', fileNewBtn, fileOpenBtn, this.#fileOpenInput, fileSaveBtn, this.#autosaveStatusEl),
     );
 
     this.#precisionSelect = createCatalogSelectField<PrecisionProfileId>({
@@ -335,60 +340,33 @@ export class RibbonBar {
       onChange: (v) => callbacks.onChangeDisplayUnit(v),
     });
 
-    this.#quickUndoBtn = createEl(
-      'button',
-      { className: 'icon-btn', title: 'Undo (Ctrl+Z)', testId: 'quick-undo-btn', attrs: { type: 'button', 'aria-label': 'Undo' } },
-      createIcon('undo', 15),
-    );
-    this.#quickUndoBtn.addEventListener('click', () => callbacks.onUndo());
-
-    this.#quickRedoBtn = createEl(
-      'button',
-      { className: 'icon-btn', title: 'Redo (Ctrl+Y)', testId: 'quick-redo-btn', attrs: { type: 'button', 'aria-label': 'Redo' } },
-      createIcon('redo', 15),
-    );
-    this.#quickRedoBtn.addEventListener('click', () => callbacks.onRedo());
-
-    this.#quickExportBtn = createEl(
-      'button',
-      { className: 'quick-export-btn', title: 'Export ISO-10303-21 STEP', testId: 'quick-export-step-btn', attrs: { type: 'button' } },
-      createIcon('export', 14),
-      createEl('span', { text: 'Export STEP' }),
-    );
-    this.#quickExportBtn.addEventListener('click', () => callbacks.onQuickExportStep());
+    this.#quickUndoBtn = mkB('icon-btn', 'Undo (Ctrl+Z)', 'quick-undo-btn', 'undo', 15, () => callbacks.onUndo(), undefined, 'Undo');
+    this.#quickRedoBtn = mkB('icon-btn', 'Redo (Ctrl+Y)', 'quick-redo-btn', 'redo', 15, () => callbacks.onRedo(), undefined, 'Redo');
+    this.#quickExportBtn = mkB('quick-export-btn', 'Export ISO-10303-21 STEP', 'quick-export-step-btn', 'export', 14, () => callbacks.onQuickExportStep(), 'Export STEP');
 
     const initialHoverHelp = callbacks.isHoverHelpEnabled?.() ?? true;
-    this.#hoverHelpToggleBtn = createEl('button', {
-      className: 'icon-btn hover-help-toggle-btn',
-      text: '?',
-      testId: 'hover-help-toggle-btn',
-      dataset: { active: String(initialHoverHelp) },
-      attrs: { type: 'button', 'aria-pressed': String(initialHoverHelp), 'aria-label': 'Toggle Hover-Help (F1)' },
-    });
-    this.#hoverHelpToggleBtn.addEventListener('click', () => callbacks.onToggleHoverHelp?.());
+    this.#hoverHelpToggleBtn = createActionButton('?', 'hover-help-toggle-btn', () => callbacks.onToggleHoverHelp?.(), 'icon-btn hover-help-toggle-btn');
+    this.#hoverHelpToggleBtn.dataset['active'] = String(initialHoverHelp);
+    this.#hoverHelpToggleBtn.setAttribute('aria-pressed', String(initialHoverHelp));
+    this.#hoverHelpToggleBtn.setAttribute('aria-label', 'Toggle Hover-Help (F1)');
 
-    this.#statusBadgeEl = createEl('span', {
-      className: 'status-badge',
-      text: 'loading',
-      testId: 'status-badge',
-      dataset: { status: 'loading' },
-    });
+    this.#statusBadgeEl = createBadge('loading', 'status-badge', 'status-badge');
+    this.#statusBadgeEl.dataset['status'] = 'loading';
 
-    const quickTools = createEl(
-      'div',
-      { className: 'header-quick-tools' },
+    const quickTools = createDivRow(
+      'header-quick-tools',
       createLabeledField('Profile', this.#precisionSelect, 'header-select-field', 'header-select-label'),
       createLabeledField('Units', this.#displayUnitSelect, 'header-select-field', 'header-select-label'),
-      createEl('span', { className: 'toolbar-sep' }),
+      createBadge('', 'toolbar-sep'),
       this.#quickUndoBtn,
       this.#quickRedoBtn,
-      createEl('span', { className: 'toolbar-sep' }),
+      createBadge('', 'toolbar-sep'),
       this.#quickExportBtn,
       this.#hoverHelpToggleBtn,
       this.#statusBadgeEl,
     );
 
-    const topBar = createEl('div', { className: 'header-top-bar' }, headerLeft, quickTools);
+    const topBar = createDivRow('header-top-bar', headerLeft, quickTools);
 
     // 2. First-Class 9-Tab Workbench Strip
     const tabButtons = {} as Record<RibbonTab, HTMLButtonElement>;
@@ -498,20 +476,17 @@ export class RibbonBar {
     const makeGroup = (
       title: string,
       groupActions: readonly (Node | string | null | undefined)[],
-      opts?: { readonly className?: string; readonly testId?: string },
+      opts?: { readonly className?: string; readonly testId?: string; readonly bodyClass?: string },
     ): HTMLDivElement =>
-      createEl(
-        'div',
-        {
-          className: opts?.className !== undefined ? `ribbon-group ${opts.className}` : 'ribbon-group',
-          ...(opts?.testId !== undefined ? { testId: opts.testId } : {}),
-        },
-        createEl('div', { className: 'ribbon-group-actions' }, ...groupActions),
-        createEl('div', { className: 'ribbon-group-title', text: title }),
+      createFieldGroup(
+        opts?.className !== undefined ? `ribbon-group ${opts.className}` : 'ribbon-group',
+        opts?.testId,
+        createDivRow(opts?.bodyClass ?? 'ribbon-group-actions', ...groupActions),
+        createDivRow('ribbon-group-title', title),
       );
 
     const makePanel = (testId: string, ...children: Node[]): HTMLDivElement =>
-      createEl('div', { className: 'ribbon-panel', testId }, ...children);
+      createFieldGroup('ribbon-panel', testId, ...children);
 
     const solidPanel = makePanel(
       'ribbon-panel-solid',
@@ -551,47 +526,46 @@ export class RibbonBar {
     ]);
 
     const constraintButtonsMap = {} as Record<CoreConstraintKind, HTMLButtonElement>;
-    const constraintGrid = createEl('div', { className: 'sketch-constraint-grid' });
+    const constraintGrid = createDivRow('sketch-constraint-grid');
     for (const def of getConstraintButtonDefs()) {
-      const btn = createEl('button', {
-        className: 'sketch-constraint-btn',
-        text: def.glyph,
-        title: def.title,
-        testId: `sketch-constraint-${def.kind}`,
-        attrs: { type: 'button', 'aria-label': def.title },
-      });
-      btn.addEventListener('click', () => callbacks.onApplySketchConstraint(def.kind));
+      const btn = createActionButton(
+        def.glyph,
+        `sketch-constraint-${def.kind}`,
+        () => callbacks.onApplySketchConstraint(def.kind),
+        'sketch-constraint-btn',
+        def.title,
+      );
+      btn.setAttribute('aria-label', def.title);
       constraintButtonsMap[def.kind] = btn;
       constraintGrid.append(btn);
     }
     this.#sketchConstraintButtons = constraintButtonsMap;
 
-    const sketchConstraintGroup = createEl(
-      'div',
-      { className: 'ribbon-group ribbon-group-no-border' },
+    const sketchConstraintGroup = createDivRow(
+      'ribbon-group ribbon-group-no-border',
       constraintGrid,
-      createEl('div', { className: 'ribbon-group-title', text: 'CONSTRAINTS' }),
+      createDivRow('ribbon-group-title', 'CONSTRAINTS'),
     );
 
-    this.#sketchAdvancedBtn = createEl('button', {
-      className: 'sketch-advanced-trigger-btn',
-      text: 'More ▾',
-      title: 'Advanced Sketch Tools (Ellipse, Slots, Polygon, Project, Text, Modify, Symmetric/Collinear)',
-      testId: 'sketch-advanced-tools-btn',
-      attrs: { type: 'button', 'aria-expanded': 'false' },
-    });
-    this.#sketchAdvancedBtn.addEventListener('click', () => callbacks.onToggleSketchAdvancedPopover());
+    this.#sketchAdvancedBtn = createActionButton(
+      'More ▾',
+      'sketch-advanced-tools-btn',
+      () => callbacks.onToggleSketchAdvancedPopover(),
+      'sketch-advanced-trigger-btn',
+      'Advanced Sketch Tools (Ellipse, Slots, Polygon, Project, Text, Modify, Symmetric/Collinear)',
+    );
+    this.#sketchAdvancedBtn.setAttribute('aria-expanded', 'false');
 
-    const sketchAdvancedWrap = createEl('div', { className: 'sketch-advanced-trigger-wrap' }, this.#sketchAdvancedBtn);
+    const sketchAdvancedWrap = createDivRow('sketch-advanced-trigger-wrap', this.#sketchAdvancedBtn);
 
-    this.#sketchG2Btn = createEl('button', {
-      className: 'sketch-constraint-btn sketch-g2-btn',
-      text: 'G2',
-      title: 'G2 Curvature Continuity (select spline + spline/arc/line)',
-      testId: 'sketch-constraint-g2',
-      attrs: { type: 'button', 'aria-label': 'G2 Curvature Continuity' },
-    });
-    this.#sketchG2Btn.addEventListener('click', () => callbacks.onApplySketchConstraint('g2'));
+    this.#sketchG2Btn = createActionButton(
+      'G2',
+      'sketch-constraint-g2',
+      () => callbacks.onApplySketchConstraint('g2'),
+      'sketch-constraint-btn sketch-g2-btn',
+      'G2 Curvature Continuity (select spline + spline/arc/line)',
+    );
+    this.#sketchG2Btn.setAttribute('aria-label', 'G2 Curvature Continuity');
 
     const sketchSplineGroup = makeGroup(
       'SPLINE & G2',
@@ -606,9 +580,9 @@ export class RibbonBar {
       { testId: 'ribbon-group-sketch-3d' },
     );
 
-    const sketchPanel = createEl(
-      'div',
-      { className: 'ribbon-panel ribbon-panel-sketch-hidden-scroll', testId: 'ribbon-panel-sketch' },
+    const sketchPanel = createFieldGroup(
+      'ribbon-panel ribbon-panel-sketch-hidden-scroll',
+      'ribbon-panel-sketch',
       sketchSessionGroup,
       sketchDrawGroup,
       sketchConstraintGroup,
@@ -650,12 +624,7 @@ export class RibbonBar {
     const inspectPanel = makePanel(
       'ribbon-panel-inspect',
       makeGroup('PARAMETERS & CALIBRATION', bs('studioParams', 'surfaceAnalysis', 'calibration', 'verifyMachine'), { testId: 'ribbon-group-inspect-tools' }),
-      createEl(
-        'div',
-        { className: 'ribbon-group ribbon-group-wide' },
-        createEl('div', { className: 'inspect-strip' }, totalVol.box, selectedVol.box, bboxMetric.box, meshMetric.box, featMetric.box),
-        createEl('div', { className: 'ribbon-group-title', text: 'MASS & B-REP PROPERTIES' }),
-      ),
+      makeGroup('MASS & B-REP PROPERTIES', [totalVol.box, selectedVol.box, bboxMetric.box, meshMetric.box, featMetric.box], { className: 'ribbon-group-wide', bodyClass: 'inspect-strip' }),
     );
 
     // 6. EXPORT Ribbon Panel
@@ -679,26 +648,19 @@ export class RibbonBar {
 
     this.#exportStepBtn = b('exportStep');
 
-    this.#stepStatusEl = createEl('span', {
-      className: 'step-status-pill',
-      text: 'Ready to export ISO-10303-21 STEP',
-      testId: 'step-status',
-    });
+    this.#stepStatusEl = createBadge('Ready to export ISO-10303-21 STEP', 'step-status-pill', 'step-status');
 
     const exportPanel = makePanel(
       'ribbon-panel-export',
-      createEl(
-        'div',
-        { className: 'ribbon-group' },
-        createEl(
-          'div',
-          { className: 'export-controls-row' },
+      makeGroup(
+        'EXACT B-REP INTERCHANGE (ISO-10303-21)',
+        [
           createLabeledField('Schema', this.#exportSchemaSelect, 'inline-field', 'inline-field-label'),
           createLabeledField('Scope', this.#exportScopeSelect, 'inline-field', 'inline-field-label'),
           this.#exportStepBtn,
           this.#stepStatusEl,
-        ),
-        createEl('div', { className: 'ribbon-group-title', text: 'EXACT B-REP INTERCHANGE (ISO-10303-21)' }),
+        ],
+        { bodyClass: 'export-controls-row' },
       ),
       makeGroup('PRODUCTION 2D / 3D INTERCHANGE', [b('studioExport2d'), this.#fileShopFolderBtn], { testId: 'ribbon-group-export-production' }),
     );
@@ -715,11 +677,7 @@ export class RibbonBar {
       export: exportPanel,
     };
 
-    const ribbonDeck = createEl(
-      'div',
-      { className: 'ribbon-deck' },
-      ...RIBBON_TABS.map((tab) => this.#panels[tab]),
-    );
+    const ribbonDeck = createDivRow('ribbon-deck', ...RIBBON_TABS.map((tab) => this.#panels[tab]));
 
     this.element.append(topBar, tabBar, ribbonDeck);
   }

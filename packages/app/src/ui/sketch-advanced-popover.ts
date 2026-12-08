@@ -10,9 +10,11 @@ import type {
 import { createEl } from './dom.js';
 import {
   createActionButton,
+  createBadge,
   createCatalogSelectField,
+  createDivRow,
+  createFieldGroup,
   createNumberField,
-  createSelectField,
   populateSelectOptions,
 } from './panel-helpers.js';
 import type { WorkbenchState } from './state.js';
@@ -104,10 +106,9 @@ export class SketchAdvancedPopover {
     );
     closeBtn.setAttribute('aria-label', 'Close Advanced Sketch Tools');
 
-    const header = createEl(
-      'div',
-      { className: 'sketch-adv-header' },
-      createEl('span', { className: 'sketch-adv-title', text: 'ADVANCED SKETCH TOOLS' }),
+    const header = createDivRow(
+      'sketch-adv-header',
+      createBadge('ADVANCED SKETCH TOOLS', 'sketch-adv-title'),
       closeBtn,
     );
 
@@ -136,29 +137,18 @@ export class SketchAdvancedPopover {
 
     const makeNumInput = (
       testId: string,
-      value: string,
+      value: number,
       ariaLabel: string,
       step = 'any',
     ): HTMLInputElement =>
-      createNumberField({
-        testId,
-        ariaLabel,
-        value: Number(value),
-        step,
-        className: 'sketch-adv-input',
-      });
-    const lbl = (text: string) => createEl('span', { className: 'sketch-adv-param-label', text });
+      createNumberField({ testId, ariaLabel, value, step, className: 'sketch-adv-input' });
+    const lbl = (text: string) => createBadge(text, 'sketch-adv-param-label');
     const paramRow = (...children: readonly (Node | string | null | undefined)[]) =>
-      createEl('div', { className: 'sketch-adv-param-row' }, ...children);
+      createDivRow('sketch-adv-param-row', ...children);
     const btnRow = (...children: readonly (Node | string | null | undefined)[]) =>
-      createEl('div', { className: 'sketch-adv-btn-row' }, ...children);
+      createDivRow('sketch-adv-btn-row', ...children);
     const section = (title: string, ...children: readonly (Node | string | null | undefined)[]) =>
-      createEl(
-        'div',
-        { className: 'sketch-adv-section' },
-        createEl('div', { className: 'sketch-adv-section-label', text: title }),
-        ...children,
-      );
+      createDivRow('sketch-adv-section', createDivRow('sketch-adv-section-label', title), ...children);
 
     // Section 1: CREATE+
     const ellipseBtn = makeToolBtn(
@@ -182,7 +172,7 @@ export class SketchAdvancedPopover {
       '2-click Regular Polygon: center -> radius',
     );
 
-    this.#polygonSidesInput = makeNumInput('sketch-polygon-sides', '6', 'Polygon sides', '1');
+    this.#polygonSidesInput = makeNumInput('sketch-polygon-sides', 6, 'Polygon sides', '1');
     this.#polygonSidesInput.min = '3';
     this.#polygonSidesInput.max = '64';
 
@@ -213,7 +203,7 @@ export class SketchAdvancedPopover {
     const extendBtn = makeToolBtn('extend', 'Extend', 'Click line/arc near endpoint to extend to nearest boundary');
     const filletToolBtn = makeToolBtn('fillet', 'Fillet Tool', 'Click 2 lines sharing a corner to fillet');
 
-    this.#filletRadiusInput = makeNumInput('sketch-fillet-radius', '3', 'Fillet radius mm');
+    this.#filletRadiusInput = makeNumInput('sketch-fillet-radius', 3, 'Fillet radius mm');
     this.#filletRadiusInput.addEventListener('change', () => {
       callbacks.onChangeFilletRadius(Number(this.#filletRadiusInput.value));
     });
@@ -224,7 +214,7 @@ export class SketchAdvancedPopover {
       () => callbacks.onApplyFillet(Number(this.#filletRadiusInput.value)),
     );
 
-    this.#offsetDistanceInput = makeNumInput('sketch-offset-distance', '3', 'Offset distance mm');
+    this.#offsetDistanceInput = makeNumInput('sketch-offset-distance', 3, 'Offset distance mm');
     this.#offsetApplyBtn = makeActionBtn(
       'Offset',
       'sketch-offset-apply-btn',
@@ -239,10 +229,10 @@ export class SketchAdvancedPopover {
       () => callbacks.onApplyMirror(),
     );
 
-    this.#linCountInput = makeNumInput('sketch-linear-pattern-count', '3', 'Linear pattern count', '1');
-    this.#linSpacingInput = makeNumInput('sketch-linear-pattern-spacing', '15', 'Linear pattern spacing mm');
-    this.#linDxInput = makeNumInput('sketch-linear-pattern-dx', '1', 'Linear pattern direction X');
-    this.#linDyInput = makeNumInput('sketch-linear-pattern-dy', '0', 'Linear pattern direction Y');
+    this.#linCountInput = makeNumInput('sketch-linear-pattern-count', 3, 'Linear pattern count', '1');
+    this.#linSpacingInput = makeNumInput('sketch-linear-pattern-spacing', 15, 'Linear pattern spacing mm');
+    this.#linDxInput = makeNumInput('sketch-linear-pattern-dx', 1, 'Linear pattern direction X');
+    this.#linDyInput = makeNumInput('sketch-linear-pattern-dy', 0, 'Linear pattern direction Y');
     this.#linApplyBtn = makeActionBtn(
       'Lin. Pattern',
       'sketch-linear-pattern-apply-btn',
@@ -256,9 +246,9 @@ export class SketchAdvancedPopover {
         }),
     );
 
-    this.#circCountInput = makeNumInput('sketch-circular-pattern-count', '4', 'Circular pattern count', '1');
-    this.#circCxInput = makeNumInput('sketch-circular-pattern-cx', '0', 'Circular pattern center X');
-    this.#circCyInput = makeNumInput('sketch-circular-pattern-cy', '0', 'Circular pattern center Y');
+    this.#circCountInput = makeNumInput('sketch-circular-pattern-count', 4, 'Circular pattern count', '1');
+    this.#circCxInput = makeNumInput('sketch-circular-pattern-cx', 0, 'Circular pattern center X');
+    this.#circCyInput = makeNumInput('sketch-circular-pattern-cy', 0, 'Circular pattern center Y');
     this.#circApplyBtn = makeActionBtn(
       'Circ. Pattern',
       'sketch-circular-pattern-apply-btn',
@@ -280,11 +270,10 @@ export class SketchAdvancedPopover {
     );
 
     // Section 3: PROJECT 3D & VECTOR TEXT
-    this.#projectSourceSelect = createSelectField({
-      testId: 'sketch-project-source',
-      ariaLabel: 'Source solid for 3D edge projection',
+    this.#projectSourceSelect = createEl('select', {
       className: 'sketch-adv-select',
-      items: [],
+      testId: 'sketch-project-source',
+      attrs: { 'aria-label': 'Source solid for 3D edge projection' },
     });
     this.#projectApplyBtn = makeActionBtn(
       'Project 3D',
@@ -306,9 +295,9 @@ export class SketchAdvancedPopover {
         'aria-label': 'Sketch text content',
       },
     });
-    this.#textHeightInput = makeNumInput('sketch-text-height', '10', 'Text height mm');
-    this.#textOriginXInput = makeNumInput('sketch-text-origin-x', '0', 'Text origin X mm');
-    this.#textOriginYInput = makeNumInput('sketch-text-origin-y', '0', 'Text origin Y mm');
+    this.#textHeightInput = makeNumInput('sketch-text-height', 10, 'Text height mm');
+    this.#textOriginXInput = makeNumInput('sketch-text-origin-x', 0, 'Text origin X mm');
+    this.#textOriginYInput = makeNumInput('sketch-text-origin-y', 0, 'Text origin Y mm');
     this.#textModeSelect = createCatalogSelectField({
       testId: 'sketch-text-mode',
       ariaLabel: 'Sketch text mode',
@@ -355,12 +344,9 @@ export class SketchAdvancedPopover {
 
     const constraintsSection = section('CONSTRAINTS+', btnRow(this.#symmetricBtn, this.#collinearBtn));
 
-    this.element = createEl(
-      'div',
-      {
-        className: 'sketch-advanced-popover',
-        testId: 'sketch-advanced-popover',
-      },
+    this.element = createFieldGroup(
+      'sketch-advanced-popover',
+      'sketch-advanced-popover',
       header,
       createSection,
       modifySection,
@@ -400,12 +386,16 @@ export class SketchAdvancedPopover {
       }
     }
 
-    this.#filletApplyBtn.disabled = !editing;
-    this.#offsetApplyBtn.disabled = !editing;
-    this.#mirrorApplyBtn.disabled = !editing;
-    this.#linApplyBtn.disabled = !editing;
-    this.#circApplyBtn.disabled = !editing;
-    this.#textApplyBtn.disabled = !editing;
+    for (const btn of [
+      this.#filletApplyBtn,
+      this.#offsetApplyBtn,
+      this.#mirrorApplyBtn,
+      this.#linApplyBtn,
+      this.#circApplyBtn,
+      this.#textApplyBtn,
+    ]) {
+      btn.disabled = !editing;
+    }
     this.#symmetricBtn.disabled = !editing || !this.#callbacks.canApplyConstraint('symmetric');
     this.#collinearBtn.disabled = !editing || !this.#callbacks.canApplyConstraint('collinear');
 
