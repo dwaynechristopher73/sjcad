@@ -201,8 +201,12 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
         if ((await turnDetails.getAttribute('open')) === null) {
           await page.getByTestId('cam-turning-summary').click();
         }
+        await page.getByTestId('cam-turning-op-select').selectOption('millturn-c-polar-hex');
+        await check(`panel:${ctab}`);
+        await page.getByTestId('cam-turning-op-select').selectOption('turn-swiss-complete');
+      } else {
+        await check(`panel:${ctab}`);
       }
-      await check(`panel:${ctab}`);
     }
     await page.getByTestId('cam-close-btn').click();
 

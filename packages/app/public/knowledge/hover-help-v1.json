@@ -260,6 +260,48 @@
       "category": "CAM & Toolpaths",
       "summary": "Select aluminum, brass, steel, or polymer to compute chip load, RPM, and feedrate defaults."
     },
+    "cam-millturn-count": {
+      "category": "CAM & Toolpaths",
+      "title": "Mill-Turn Sides or Hole Count",
+      "summary": "Sets polygon flat sides (2, 4, 6, or 8) for C-polar flats or hole count for axial/radial live drilling.",
+      "tip": "Use 6 for hex fittings, 4 for watch winding-stem squares, or 2 for parallel wrench flats."
+    },
+    "cam-millturn-cut-depth": {
+      "category": "CAM & Toolpaths",
+      "title": "Mill-Turn Cut Depth or Z-Length",
+      "summary": "Sets axial cut depth, radial cross-drill depth from OD, or Y-axis slot length in the active display unit.",
+      "tip": "Automatically converts between mm, um, and in with zero canonical rounding drift."
+    },
+    "cam-millturn-feature-size": {
+      "category": "CAM & Toolpaths",
+      "title": "Across-Flats, BCD, or Slot Width",
+      "summary": "Sets target polygon across-flats dimension, axial bolt-circle diameter, or Y-axis slot width.",
+      "tip": "Stored canonically in mm and checked against stock OD and machine Y-axis travel limits."
+    },
+    "cam-millturn-live-rpm": {
+      "category": "CAM & Toolpaths",
+      "title": "Live-Tooling Spindle Speed (RPM)",
+      "summary": "Sets driven live-tool spindle RPM while the main lathe spindle is stopped and C-axis indexed.",
+      "tip": "Validated against both live-tool and machine preset RPM envelopes before posting."
+    },
+    "cam-millturn-machine-select": {
+      "category": "CAM & Toolpaths",
+      "title": "Mill-Turn Machine Preset",
+      "summary": "Selects reference Haas ST-10Y, Fanuc 0i-TF Swiss Sub-Spindle, or LinuxCNC C/Y machine kinematics.",
+      "tip": "All shipped mill-turn presets are tagged reference-default; dry-run verify C-brake, Y limits, and sync."
+    },
+    "cam-millturn-subspindle-cb": {
+      "category": "CAM & Toolpaths",
+      "title": "Sync Sub-Spindle Transfer",
+      "summary": "Appends synchronized sub-spindle pick-off, parting cutoff, and G55 back-working after front live operations.",
+      "tip": "Emits G199/G198 (Haas), M213/M214 (Fanuc), or synchronized digital I/O (LinuxCNC) with collet clearance checks."
+    },
+    "cam-millturn-tool-dia": {
+      "category": "CAM & Toolpaths",
+      "title": "Live Tool Diameter",
+      "summary": "Sets driven axial/radial endmill or live drill diameter in the active display unit.",
+      "tip": "Drives polar tool-radius offset (AF/2 + D/2), peck-depth bounds, and Y-axis slot pass spacing."
+    },
     "cam-post-btn": {
       "title": "Post-Process & Back-Plot",
       "category": "CAM & Toolpaths",

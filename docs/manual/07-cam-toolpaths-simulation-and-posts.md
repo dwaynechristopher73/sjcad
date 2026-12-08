@@ -149,3 +149,44 @@ This chapter documents the complete machining science in `@sjcad/cam`: feeds and
   6. **`hasCleanProgramEndAndRetract`** (safe machine-home retract + `M05` + `M30`/`M02`),
   plus tip error `<= 1e-4 mm` (horology) / `<= 1e-3 mm` (machining), `0` radial stock gouges, exact `G76` pitch/root depth, and parting `bladeWidthMm` length preservation.
 - **Lathe Shop Commissioning Notice (`OR-08`):** No physical lathe is currently calibrated in `OWNER-INPUTS.md`. All lathe programs emit `reference-default` warnings and require dry-run Graphics + Single-Block air-cut chuck-clearance verification before cutting bar stock.
+
+---
+
+## 10. Live-Tooling C/Y-Axis Mill-Turn & Swiss Sub-Spindle Kinematics (`EQ-CAM-010`, `H-07` Ph. 2)
+
+- **Provenance:** `exact-analytical` (`ADR 033` §3, `H-07` Phase 2 `<= 1e-4 mm` horology / `<= 1e-3 mm` machining, `<= 1e-3 deg` C-axis; all `MILLTURN_MACHINE_PRESETS` and `LIVE_TOOL_PRESETS` carry honest `sourceTag: 'reference-default'` per `OR-08`)
+- **Source:** `packages/cam/src/turning/{millturn-schema,millturn-cy}.ts` (`MILLTURN_MACHINE_PRESETS`, `LIVE_TOOL_PRESETS`, `computePolarInterpolationPoint`, `computePolarMinSafeRadiusMm`, `computePolygonAcrossFlatsVertices`, `computeSwissSubSpindleTransferKinematics`, `generateCPolarPolygonOp`, `generateAxialBoltCircleOp`, `generateRadialCrossDrillOp`, `generateYAxisSlotOp`, `generateSwissSubSpindleTransferOp`, `generateMillTurnProgram`)
+- **C-Axis Polar Coordinate Interpolation (`G112` / `G12.1`) & Continuous Unwinding:**
+  - For a regular $N$-sided polygon ($N \in \{2, 4, 6, 8\}$) of target across-flats $AF \in (0, D_{\text{stock}})$ cut with an axial live endmill of radius $R_t = D_t / 2$:
+    $$a_{\text{off}} = \frac{AF}{2} + R_t, \qquad R_v = \frac{a_{\text{off}}}{\cos(\pi / N)} \quad (N \ge 4)$$
+    For $N = 2$ (parallel wrench flats), flats run along $y = \pm a_{\text{off}}$ clipped to stock chord $x = \pm\sqrt{(R_{\text{stock}} + R_t + 1.0)^2 - a_{\text{off}}^2}$.
+  - Any Cartesian tool-center point $\mathbf{p}(s) = (X_c(s), Y_c(s))$ maps to cylindrical coordinates with continuous angular unwinding eliminating $\pm 180^\circ$ jumps:
+    $$R_{\text{phys}}(s) = \sqrt{X_c(s)^2 + Y_c(s)^2}, \qquad X_{\text{dia}}(s) = 2\,R_{\text{phys}}(s), \qquad C_j = C_{j-1} + \operatorname{wrap}_{(-\pi,\pi]}\!\left(\operatorname{atan2}(Y_{c,j}, X_{c,j}) - \operatorname{atan2}(Y_{c,j-1}, X_{c,j-1})\right)$$
+  - **Pole-Speed & Chord Guards:** Minimum safe pole radius $R_{\min} = \max(0.05\text{ mm},\; F_{\text{mm/min}} / \omega_{C,\max,\text{rad/min}})$ prevents rotary-axis velocity saturation near $R = 0$; interpolated `X-C` segments subdivide to $\delta_{\text{chord}} = R_{\text{phys}}(1 - \cos(\Delta C / 2)) \le \varepsilon_{\text{profile}}$ (`1e-4 mm` horology, `1e-3 mm` machining), holding analytical across-flats error `<= 1e-12 mm`.
+- **Live-Tool Indexing & Y-Axis Travel Envelope (`G17`/`G19`):**
+  - Axial bolt-circle (`generateAxialBoltCircleOp`) and radial cross-drilling (`generateRadialCrossDrillOp`) enforce main spindle stop (`M05`) -> C-axis mode -> index -> C-brake clamp -> feed-per-minute (`G98`/`G94`) peck drilling ($Q_{\text{peck}} \le 2.5\,D_t$) -> unclamp.
+  - Y-axis off-center slots (`generateYAxisSlotOp`) strictly enforce `machine.hasYAxis === true` and $|Y_c| + W_{\text{slot}}/2 \le Y_{\text{half,max}}$, throwing `CamValidationError('KINEMATICS_LIMIT_EXCEEDED')` on any travel breach (zero silent clamping).
+- **Swiss Sub-Spindle Synchronized Transfer (`G199` / `M213`, `G55` Back-Working):**
+  $$Z_{\text{partCut}} = \begin{cases} z_{\text{back}} - w_{\text{blade}} & (\text{left datum}) \\ z_{\text{back}} & (\text{right datum}) \end{cases}, \qquad Z_{\text{grip}} = z_{\text{front}} - L_{\text{grip}}, \qquad Z_{\text{grip}} - Z_{\text{partCut}} \ge c_{\text{safe}}, \qquad Z_{\text{sub}} = L_{\text{part}} - Z_{\text{main}}$$
+  Enforces $Z_{\text{partCut}} \ge Z_{\text{chuckClearance}}$, $N_{\text{sync}} \le \min(N_{\max,\text{main}}, N_{\max,\text{sub}})$, synchronized pick-off + parting while both collets grip, safe retract to `Z2_home`, and `G55` local back-face WCS flip (`back-chamfer`, `back-center-drill`, `back-screw-slot`).
+
+---
+
+## 11. 3-Dialect Mill-Turn Post-Processor & Independent 4-Axis+Sub FK Back-Plot (`EQ-CAM-011`, `H-07` Ph. 2 / `K-08`)
+
+- **Provenance:** `normative` (`ADR 033` §3 & Reconciliation #5, Brief `H17-T3` Option B, `H-07`, `C-07`, `K-08`, `OR-08`)
+- **Source:** `packages/cam/src/turning/{millturn-post,millturn-backplot}.ts` (`MILLTURN_DIALECT_ORDER`, `MILLTURN_DIALECT_DESCRIPTORS`, `postProcessMillTurnProgram`, `verifyMillTurnBackPlot`)
+- **Three Deterministic `K-08` Mill-Turn Dialects (`sourceTag: 'reference-default'`, LF-only zero timestamps):**
+  1. **`haas-lathe` (`.nc`):** `M154`/`M155` C-axis, `M14`/`M15` C-brake, `M133`/`M134`/`M135` live spindle, `G112`/`G113` polar (`X = 2*X_c`, `C = Y_c`), `G98` (`mm/min`), `G199`/`G198` spindle sync, `G55` sub WCS.
+  2. **`fanuc-lathe` (`.nc`):** `M28`/`M29` C-axis, `M68`/`M69` C-brake, `M13`/`M14`/`M15` live spindle, `G12.1`/`G13.1` polar (`X = 2*X_c`, `C = Y_c`), `G98` (`mm/min`), `M213`/`M214` spindle sync, `G55` sub WCS.
+  3. **`linuxcnc-lathe` (`.ngc`):** Explicit `G7`/`G8`, `G94` (`mm/min`) / `G95` (`mm/rev`), interpolated `X-C` moves (`X_dia = 2*R`, `C = deg`), `M3 $1`/`M5 $1` live spindle, `M19 R0` orient, `M64`/`M65` brake/sync/collet I/O, `G55` sub WCS.
+- **Independent 4-Axis+Sub FK Back-Plot & 8/8 Mill-Turn Safety Interlocks (`verifyMillTurnBackPlot`):** Zero imports from `millturn-post.ts` or `millturn-cy.ts`. Independently parses `X/Y/Z/C/B` and controller M/G codes, reconstructing workpiece-frame FK trajectories (`maxTipErrorMm <= 1e-4 mm` horology / `<= 1e-3 mm` machining, `maxCAxisErrorDeg <= 1e-3 deg`, `maxAcrossFlatsErrorMm <= 1e-4 / 1e-3 mm`, `gougeCount === 0`) and verifying all **`8 / 8` safety interlocks**:
+  1. **`hasSafeMillTurnStartup`** (`G18`, `G40`, `G21`/`G20` unit match, explicit `G7`/`G8` on LinuxCNC),
+  2. **`hasMainSpindleStoppedBeforeLiveEngage`** (`M05` main stop before C-axis/live-tool engage),
+  3. **`hasFeedPerMinuteForLiveTooling`** (`G98`/`G94` active on every live-tool cutting move),
+  4. **`hasBalancedPolarModeCancel`** (every `G112`/`G12.1` cancelled by `G113`/`G13.1` before tool change/rapid),
+  5. **`hasCAxisClampDuringDrillingAndYSlot`** (C-brake clamped during axial/radial drilling & Y-axis slots),
+  6. **`hasYAxisWithinMachineEnvelope`** (`|Y| <= yTravelHalfMm + 1e-6` on every move),
+  7. **`hasSynchronizedSubSpindleTransfer`** (`G199`/`M213` sync active & collet engaged before parting cutoff),
+  8. **`hasZeroCollisionsAndCleanEnd`** (`Z >= chuckClearanceZMm`, live spindle stopped, safe home retract + `M30`/`M02`).
+- **Mill-Turn Shop Commissioning Notice (`OR-08`):** All 3 mill-turn machine presets and live-tool presets remain `sourceTag: 'reference-default'` until owner hardware calibration; dry-run Graphics + Single-Block C-brake, Y-travel, and sub-spindle sync verification is mandatory before cutting stock.

@@ -16,6 +16,8 @@ export default defineConfig({
       'tests/smoke.test.ts',
       'tests/turning/turning-pure.test.ts',
       'tests/turning/turning-post-backplot.test.ts',
+      'tests/turning/millturn-cy.test.ts',
+      'tests/turning/millturn-post-backplot.test.ts',
       'tests/verify/cnc-offline-verifier.test.ts',
     ],
   },

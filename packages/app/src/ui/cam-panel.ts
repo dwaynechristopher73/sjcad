@@ -7,6 +7,8 @@
 import type {
   CamMaterialPresetId,
   CamWcsOffset,
+  MillTurnBackPlotReport,
+  MillTurnMachinePresetId,
   PostDialectId,
   TurningBackPlotReport,
   TurningDialectId,
@@ -160,11 +162,64 @@ export function formatTurningBackPlotSummary(bp: TurningBackPlotReport): string 
   return `${bp.passed ? 'H-07 BACK-PLOT PASS' : 'H-07 BACK-PLOT FAIL'} · ${bp.dialect} · tipErr ${bp.maxTipErrorMm.toExponential(2)} mm · gouges ${String(bp.gougeCount)} · safety ${String(safeCnt)}/6`;
 }
 
+export function validateCamMillTurnInput(
+  t: CamTurningGenerateParams,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  const base = validateCamTurningInput(t);
+  if (!base.ok) return base;
+  const mt = t.millTurn;
+  if (mt === undefined) {
+    return { ok: false, error: 'Mill-turn parameters are required for live-tooling operations.' };
+  }
+  if (!Number.isFinite(mt.featureSizeMm) || mt.featureSizeMm <= 0 || mt.featureSizeMm > 500) {
+    return { ok: false, error: 'Feature size (Flats / BCD / Slot W) must be in (0, 500] mm.' };
+  }
+  if (!Number.isFinite(mt.liveToolDiameterMm) || mt.liveToolDiameterMm <= 0 || mt.liveToolDiameterMm > 100) {
+    return { ok: false, error: 'Live tool diameter must be in (0, 100] mm.' };
+  }
+  if (!Number.isFinite(mt.cutDepthMm) || mt.cutDepthMm <= 0 || mt.cutDepthMm > 500) {
+    return { ok: false, error: 'Cut depth / Z-length must be in (0, 500] mm.' };
+  }
+  if (!Number.isInteger(mt.featureCount) || mt.featureCount < 1 || mt.featureCount > 64) {
+    return { ok: false, error: 'Sides / Holes count must be an integer in [1, 64].' };
+  }
+  if (
+    (t.operation === 'millturn-c-polar-hex' || t.operation === 'millturn-swiss-subspindle-complete') &&
+    mt.featureCount !== 2 &&
+    mt.featureCount !== 4 &&
+    mt.featureCount !== 6 &&
+    mt.featureCount !== 8
+  ) {
+    return { ok: false, error: 'Polar polygon sides must be 2, 4, 6, or 8.' };
+  }
+  if (!Number.isFinite(mt.liveRpm) || mt.liveRpm < 100 || mt.liveRpm > 30000) {
+    return { ok: false, error: 'Live tool RPM must be in [100, 30000].' };
+  }
+  return { ok: true };
+}
+
+export function formatMillTurnBackPlotSummary(bp: MillTurnBackPlotReport): string {
+  const s = bp.safety;
+  const safeCnt = [
+    s.hasSafeMillTurnStartup,
+    s.hasMainSpindleStoppedBeforeLiveEngage,
+    s.hasFeedPerMinuteForLiveTooling,
+    s.hasBalancedPolarModeCancel,
+    s.hasCAxisClampDuringDrillingAndYSlot,
+    s.hasYAxisWithinMachineEnvelope,
+    s.hasSynchronizedSubSpindleTransfer,
+    s.hasZeroCollisionsAndCleanEnd,
+  ].filter(Boolean).length;
+  return `${bp.passed ? 'H-07 MILL-TURN PASS' : 'H-07 MILL-TURN FAIL'} · safety ${String(safeCnt)}/8 · gouges ${String(bp.gougeCount)} · ${bp.dialect} · tipErr ${bp.maxTipErrorMm.toExponential(2)} mm`;
+}
+
 export function validateCamGenerateInput(
   p: CamGenerateRequestParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
   if (p.turning?.enabled === true) {
-    return validateCamTurningInput(p.turning);
+    return p.turning.operation.startsWith('millturn-')
+      ? validateCamMillTurnInput(p.turning)
+      : validateCamTurningInput(p.turning);
   }
   if (!Number.isFinite(p.stepdownMm) || p.stepdownMm <= 0 || p.stepdownMm > 50) {
     return { ok: false, error: 'Stepdown must be in (0, 50] mm.' };
@@ -246,6 +301,17 @@ export class CamPanel {
   readonly #turnChuckLbl: HTMLLabelElement;
   readonly #turnPitchLbl: HTMLLabelElement;
   readonly #turnBladeLbl: HTMLLabelElement;
+  readonly #mtControlsEl: HTMLDivElement;
+  readonly #mtMachineSel: HTMLSelectElement;
+  readonly #mtFeatSizeIn: HTMLInputElement;
+  readonly #mtToolDiaIn: HTMLInputElement;
+  readonly #mtCutDepthIn: HTMLInputElement;
+  readonly #mtCountIn: HTMLInputElement;
+  readonly #mtRpmIn: HTMLInputElement;
+  readonly #mtSubCb: HTMLInputElement;
+  readonly #mtFeatSizeLbl: HTMLLabelElement;
+  readonly #mtToolDiaLbl: HTMLLabelElement;
+  readonly #mtCutDepthLbl: HTMLLabelElement;
   readonly #turnGenBtn: HTMLButtonElement;
   readonly #turnPostBtn: HTMLButtonElement;
   readonly #turnDlBtn: HTMLButtonElement;
@@ -275,6 +341,9 @@ export class CamPanel {
   #turnChuckZMm = -48.0;
   #turnThreadPitchMm = 1.0;
   #turnBladeWidthMm = 2.0;
+  #mtFeatSizeMm = 8.0;
+  #mtToolDiaMm = 2.0;
+  #mtCutDepthMm = 5.0;
 
   constructor(cb: CamPanelCallbacks) {
     const mkF = (t: string, el: HTMLElement): HTMLLabelElement => createLabeledField(t, el);
@@ -358,8 +427,46 @@ export class CamPanel {
     this.#turnPitchLbl = mkF('Thread Pitch (mm)', this.#turnPitchIn);
     this.#turnBladeLbl = mkF('Blade Width (mm)', this.#turnBladeIn);
 
+    this.#mtMachineSel = sel<MillTurnMachinePresetId>('cam-millturn-machine-select', 'Mill-Turn Machine Preset', 'haas-st10y-millturn');
+    this.#mtFeatSizeIn = makeNumInput('cam-millturn-feature-size', 'Flats / BCD / Slot W', 8.0, '0.5', '0.1', '500');
+    this.#mtToolDiaIn = makeNumInput('cam-millturn-tool-dia', 'Live Tool Diameter', 2.0, '0.25', '0.1', '100');
+    this.#mtCutDepthIn = makeNumInput('cam-millturn-cut-depth', 'Cut Depth / Z-Len', 5.0, '0.5', '0.1', '500');
+    this.#mtCountIn = makeNumInput('cam-millturn-count', 'Sides / Holes (N)', 6, '1', '1', '64');
+    this.#mtRpmIn = makeNumInput('cam-millturn-live-rpm', 'Live Tool RPM', 3000, '100', '100', '30000');
+    this.#mtSubCb = createEl('input', { testId: 'cam-millturn-subspindle-cb', attrs: { type: 'checkbox' } });
+    bindLen(this.#mtFeatSizeIn, (mm) => { this.#mtFeatSizeMm = mm; });
+    bindLen(this.#mtToolDiaIn, (mm) => { this.#mtToolDiaMm = mm; });
+    bindLen(this.#mtCutDepthIn, (mm) => { this.#mtCutDepthMm = mm; });
+    this.#mtFeatSizeLbl = mkF('Flats / BCD / Slot W (mm)', this.#mtFeatSizeIn);
+    this.#mtToolDiaLbl = mkF('Live Tool Ø (mm)', this.#mtToolDiaIn);
+    this.#mtCutDepthLbl = mkF('Cut Depth / Z-Len (mm)', this.#mtCutDepthIn);
+    this.#mtControlsEl = createFieldGroup(
+      'mach-d02-body',
+      'cam-millturn-controls',
+      mkF('Mill-Turn Machine (OR-08)', this.#mtMachineSel),
+      createDivRow('studio-row', this.#mtFeatSizeLbl, this.#mtToolDiaLbl),
+      createDivRow('studio-row', this.#mtCutDepthLbl, mkF('Sides / Holes (N)', this.#mtCountIn)),
+      mkF('Live Tool RPM', this.#mtRpmIn),
+      createEl('label', { className: 'studio-checkbox-label' }, this.#mtSubCb, createBadge('Sync Sub-Spindle Transfer (G199/M213)', '')),
+    );
+    this.#mtControlsEl.hidden = true;
+    this.#mtControlsEl.style.display = 'none';
+    const syncMillTurnControls = (): void => {
+      const op = this.#turnOpSel.value as CamTurningOpPresetId;
+      const isMt = op.startsWith('millturn-');
+      this.#mtControlsEl.hidden = !isMt;
+      this.#mtControlsEl.style.display = isMt ? '' : 'none';
+      if (op === 'millturn-swiss-subspindle-complete') this.#mtSubCb.checked = true;
+    };
+    this.#turnOpSel.addEventListener('change', syncMillTurnControls);
+    this.#mtMachineSel.addEventListener('change', () => {
+      const m = this.#mtMachineSel.value as MillTurnMachinePresetId;
+      this.#turnDiaSel.value = m === 'fanuc-0itf-swiss-sub' ? 'fanuc-lathe' : m === 'linuxcnc-cy-millturn' ? 'linuxcnc-lathe' : 'haas-lathe';
+    });
+
     this.#turnGenBtn = mkB('studio-primary-btn', 'Generate Turning Program (H-07)', 'cam-turning-generate-btn', () => {
       const op = this.#turnOpSel.value as CamTurningOpPresetId;
+      const isMt = op.startsWith('millturn-');
       cb.onGenerateToolpath({
         toolId: this.#toolSel.value,
         materialId: this.#matSel.value as CamMaterialPresetId,
@@ -378,6 +485,19 @@ export class CamPanel {
           grooveBladeWidthMm: this.#turnBladeWidthMm,
           cssMPerMin: Number(this.#turnCssIn.value),
           maxRpmG50: Number(this.#turnRpmIn.value),
+          ...(isMt
+            ? {
+                millTurn: {
+                  machinePresetId: this.#mtMachineSel.value as MillTurnMachinePresetId,
+                  featureSizeMm: this.#mtFeatSizeMm,
+                  liveToolDiameterMm: this.#mtToolDiaMm,
+                  cutDepthMm: this.#mtCutDepthMm,
+                  featureCount: Number(this.#mtCountIn.value),
+                  liveRpm: Number(this.#mtRpmIn.value),
+                  includeSubSpindleTransfer: this.#mtSubCb.checked || op === 'millturn-swiss-subspindle-complete',
+                },
+              }
+            : {}),
         },
       });
     });
@@ -402,6 +522,7 @@ export class CamPanel {
         'mach-d02-body',
         createHintText(CAM_TURNING_REF_BADGE_TEXT, 'mach-dfm-item', 'cam-turning-reference-badge'),
         createDivRow('studio-row', mkF('Operation', this.#turnOpSel), mkF('Machine Style', this.#turnStyleSel)),
+        this.#mtControlsEl,
         mkF('Lathe Dialect', this.#turnDiaSel),
         createDivRow('studio-row', this.#turnOdLbl, this.#turnChuckLbl),
         createDivRow('studio-row', this.#turnPitchLbl, this.#turnBladeLbl),
@@ -505,6 +626,9 @@ export class CamPanel {
     this.#turnChuckLbl.firstElementChild!.textContent = `Chuck Z (${s})`;
     this.#turnPitchLbl.firstElementChild!.textContent = `Thread Pitch (${s})`;
     this.#turnBladeLbl.firstElementChild!.textContent = `Blade Width (${s})`;
+    this.#mtFeatSizeLbl.firstElementChild!.textContent = `Flats / BCD / Slot W (${s})`;
+    this.#mtToolDiaLbl.firstElementChild!.textContent = `Live Tool Ø (${s})`;
+    this.#mtCutDepthLbl.firstElementChild!.textContent = `Cut Depth / Z-Len (${s})`;
     const isMm = nextUnit === 'mm';
     for (const [inp, step, mm] of [
       [this.#sdIn, '0.5', this.#stepdownMm],
@@ -514,6 +638,9 @@ export class CamPanel {
       [this.#turnChuckIn, '1', this.#turnChuckZMm],
       [this.#turnPitchIn, '0.05', this.#turnThreadPitchMm],
       [this.#turnBladeIn, '0.1', this.#turnBladeWidthMm],
+      [this.#mtFeatSizeIn, '0.5', this.#mtFeatSizeMm],
+      [this.#mtToolDiaIn, '0.25', this.#mtToolDiaMm],
+      [this.#mtCutDepthIn, '0.5', this.#mtCutDepthMm],
     ] as const) {
       inp.step = isMm ? step : 'any';
       inp.removeAttribute('min');
@@ -541,7 +668,7 @@ export class CamPanel {
 
     const hasTp = state.toolpath !== null;
     const hasTurn = state.toolpath?.turningMeta !== undefined;
-    const hasTurnPost = state.post?.turningBackPlot !== undefined;
+    const hasTurnPost = state.post?.turningBackPlot !== undefined || state.post?.millTurnBackPlot !== undefined;
     this.#genBtn.disabled = state.busy;
     this.#clrBtn.disabled = state.busy || (!hasTp && state.sim === null);
     this.#simBtn.disabled = state.busy || !hasTp || hasTurn;
@@ -606,7 +733,23 @@ export class CamPanel {
       this.#simStat.textContent = hasTp ? 'Ready to simulate.' : 'Generate a toolpath first.';
     }
 
-    if (state.post?.turningBackPlot !== undefined) {
+    if (state.post?.millTurnBackPlot !== undefined) {
+      const p = state.post;
+      const bp = p.millTurnBackPlot!;
+      Object.assign(this.#turnStatEl.dataset, {
+        state: bp.passed ? 'valid' : 'invalid',
+        dialect: bp.dialect,
+        passed: String(bp.passed),
+        gouges: String(bp.gougeCount),
+        millTurn: 'true',
+      });
+      this.#turnStatEl.textContent = `${formatMillTurnBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`;
+      const lines = p.code.split('\n');
+      this.#turnPreEl.hidden = false;
+      this.#turnPreEl.textContent =
+        lines.length > 36 ? `${lines.slice(0, 36).join('\n')}\n... (${String(lines.length - 36)} more lines)` : p.code;
+      this.#turnDlBtn.textContent = `Download ${p.fileExtension}`;
+    } else if (state.post?.turningBackPlot !== undefined) {
       const p = state.post;
       const bp = p.turningBackPlot!;
       Object.assign(this.#turnStatEl.dataset, {
@@ -615,6 +758,7 @@ export class CamPanel {
         passed: String(bp.passed),
         gouges: String(bp.gougeCount),
       });
+      delete this.#turnStatEl.dataset['millTurn'];
       this.#turnStatEl.textContent = `${formatTurningBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`;
       const lines = p.code.split('\n');
       this.#turnPreEl.hidden = false;
@@ -629,12 +773,19 @@ export class CamPanel {
         zones: String(tm.swissZoneCount),
         ops: String(tm.operationCount),
       });
-      this.#turnStatEl.textContent = `H-07 ready · ${tm.machineStyle} · ${String(tm.operationCount)} ops · ${String(tm.swissZoneCount)} Swiss zone(s) · ${String(state.toolpath.moveCount)} moves`;
+      if (tm.millTurnMode === true) {
+        this.#turnStatEl.dataset['millTurn'] = 'true';
+        this.#turnStatEl.textContent = `H-07 Mill-Turn ready · ${String(tm.liveOpCount ?? tm.operationCount)} live op(s) · C-indexes ${String(tm.cAxisIndexCount ?? 0)}${tm.hasSubSpindleTransfer ? ' · Sub-Spindle G55' : ''} · ${String(state.toolpath.moveCount)} moves`;
+      } else {
+        delete this.#turnStatEl.dataset['millTurn'];
+        this.#turnStatEl.textContent = `H-07 ready · ${tm.machineStyle} · ${String(tm.operationCount)} ops · ${String(tm.swissZoneCount)} Swiss zone(s) · ${String(state.toolpath.moveCount)} moves`;
+      }
       this.#turnPreEl.hidden = true;
       this.#turnPreEl.textContent = '';
       this.#turnDlBtn.textContent = 'Download Turning NC';
     } else {
       this.#turnStatEl.dataset['state'] = 'idle';
+      delete this.#turnStatEl.dataset['millTurn'];
       this.#turnStatEl.textContent = 'Expand and click Generate Turning Program (H-07).';
       this.#turnPreEl.hidden = true;
       this.#turnPreEl.textContent = '';
