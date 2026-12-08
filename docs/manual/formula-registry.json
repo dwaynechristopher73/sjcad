@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.8.0",
+  "platformVersion": "1.9.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -1992,6 +1992,44 @@
       ],
       "benchmarkIds": [
         "D-02",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-INT-014",
+      "title": "ISO 10303-242 Semantic PMI Encoding, Datum Precedence & CAx-IF GVP Coexistence (X-04 / X-02 / K-08)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "normative",
+      "formula": "|t_imported - t_expected| <= 1e-6 mm (internal <= 1e-9 mm down to 0.1 um horology); 7-characteristic bijection GDT_TO_XCAF_TOLERANCE_KIND <-> XCAF_TO_GDT_CHARACTERISTIC; per-FCF datum precedence [A][B][C] isolated from [B][A]; CAx-IF GVP v4.6 appended at maxEntityId+1 with volRel,areaRel <= 1e-6 & centroidErr <= 1e-6 mm",
+      "units": "mm",
+      "toleranceOrBound": "X-04 <= 1e-6 mm (<= 1e-9 mm internal round-trip); X-02 CAx-IF GVP <= 1e-6 rel / <= 1e-6 mm; K-08 3x SHA-256 byte-identical; P-13 = 0 WASM leaks",
+      "sourceFiles": [
+        "packages/interchange/src/3d/step-ap242-pmi.ts",
+        "packages/interchange/src/3d/step-ap242-pmi-brep.ts"
+      ],
+      "exportedSymbols": [
+        "STEP_AP242_DEFAULT_PMI_TOL_ERROR_MM",
+        "GDT_TO_XCAF_TOLERANCE_KIND",
+        "XCAF_TO_GDT_CHARACTERISTIC",
+        "STEP_AP242_TOLERANCE_ENTITY_KEYWORDS",
+        "convertDrawingGdtToStepPmi",
+        "normalizeStepAp242PmiPayload",
+        "auditStepAp242SemanticPmiText",
+        "compareStepAp242PmiRoundTrip",
+        "proposeDefaultStepAp242Pmi",
+        "exportStepAp242WithSemanticPmi",
+        "verifyStepAp242SemanticPmiRoundTrip"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/3d/step-ap242-pmi.test.ts",
+        "packages/interchange/tests/3d/step-ap242-pmi-brep.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-04",
+        "X-02",
         "K-08"
       ],
       "calibrationTests": []

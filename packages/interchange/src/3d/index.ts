@@ -147,3 +147,29 @@ export {
   type MaterialFamilyId,
   type ResolvedMaterialCompensation,
 } from './material-compensation.js';
+
+export {
+  auditStepAp242SemanticPmiText,
+  compareStepAp242PmiRoundTrip,
+  convertDrawingGdtToStepPmi,
+  GDT_TO_XCAF_TOLERANCE_KIND,
+  normalizeStepAp242PmiPayload,
+  STEP_AP242_DEFAULT_PMI_TOL_ERROR_MM,
+  STEP_AP242_TOLERANCE_ENTITY_KEYWORDS,
+  XCAF_TO_GDT_CHARACTERISTIC,
+  type NormalizedXcafPmiBundle,
+  type StepAp242PmiPayload,
+  type StepAp242PmiRoundTripDiff,
+  type StepAp242PmiSyntaxAudit,
+  type StepPmiDatumSpec,
+  type StepPmiFrameSpec,
+} from './step-ap242-pmi.js';
+
+export {
+  exportStepAp242WithSemanticPmi,
+  proposeDefaultStepAp242Pmi,
+  verifyStepAp242SemanticPmiRoundTrip,
+  type StepAp242PmiExportOptions,
+  type StepAp242PmiExportResult,
+  type StepAp242PmiRoundTripReport,
+} from './step-ap242-pmi-brep.js';

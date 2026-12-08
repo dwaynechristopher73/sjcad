@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (94-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (95-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 94 parallel shards)'
+        description: 'Optional single shard to run (empty = all 95 parallel shards)'
         required: false
         default: ''
         type: string
@@ -283,6 +283,11 @@ jobs:
             workspace: '@sjcad/interchange'
             multi_shard: true
             mutate: 'src/3d/cax-if-postprocessor.ts,src/3d/mesh-watertight.ts,src/3d/setup-sheet.ts,src/3d/shrink-presets.ts,src/3d/stl-exporter.ts,src/3d/threemf-exporter.ts,src/3d/zip-writer.ts'
+          - shard: interchange-3d-step-pmi
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/3d/step-ap242-pmi.ts'
           - shard: interchange-verify-laser-svg
             pkg: interchange
             workspace: '@sjcad/interchange'
@@ -616,7 +621,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 94 Shards & Enforce Package Thresholds
+    name: Merge 95 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

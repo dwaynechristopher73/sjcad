@@ -39,6 +39,7 @@
     "src/3d/mesh-watertight.ts",
     "src/3d/setup-sheet.ts",
     "src/3d/shrink-presets.ts",
+    "src/3d/step-ap242-pmi.ts",
     "src/3d/stl-exporter.ts",
     "src/3d/threemf-exporter.ts",
     "src/3d/zip-writer.ts",

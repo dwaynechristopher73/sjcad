@@ -147,6 +147,7 @@ import {
   exportClickerDie,
   exportConfigurationsBatch,
   exportLeatherCamDocument,
+  exportStepAp242WithSemanticPmi,
   exportStl,
   exportTajimaDst,
   exportThreeMf,
@@ -158,10 +159,12 @@ import {
   generateMultiSheetTechnicalDrawing,
   generateMultiViewHlrDrawing,
   generateTechnicalDrawing,
+  proposeDefaultStepAp242Pmi,
   type DrawingDroHoleTableSpec,
   type GdtDatumFeatureSpec,
   type GdtFeatureControlFrameSpec,
   type MultiSheetTechnicalDrawingArtifact,
+  type StepPmiFrameSpec,
   type TechnicalDrawingOptions,
   hydrateMaterialCompensationCatalog,
   hydrateVirtualMachineCatalog,
@@ -3784,6 +3787,70 @@ function handleExportHlrOrSetupPackage(
   }
   return withHlrTargetShape(params.source, ({ kernel: k, shapeId, title, bbox, droHoles, bomRows, materialName }) => {
     const slug = slugifyName(title, 'part', true);
+    if (format === 'step-ap242-pmi') {
+      const ds = params.drawingSheet;
+      const profile =
+        params.source === 'active-document' && session !== null
+          ? session.evaluate().state.precisionProfile
+          : 'machining';
+      const partLabel = [ds?.partNumber?.trim(), ds?.title?.trim() || title].filter(Boolean).join(' - ');
+      const basePmi = proposeDefaultStepAp242Pmi(k, shapeId, partLabel, profile);
+      const ch = ds?.gdtCharacteristic ?? 'position';
+      const tol =
+        ds?.gdtToleranceMm !== undefined && Number.isFinite(ds.gdtToleranceMm) && ds.gdtToleranceMm > 0
+          ? ds.gdtToleranceMm
+          : 0.025;
+      const isFlat = ch === 'flatness';
+      const isRunout = ch === 'circular-runout' || ch === 'total-runout';
+      const isConcentric = ch === 'concentricity';
+      const effMod = isFlat || isRunout || isConcentric ? 'RFS' : (ds?.gdtModifier ?? 'MMC');
+      const datums =
+        basePmi.datums.length > 0
+          ? basePmi.datums
+          : [{ label: 'A', description: 'Primary part datum', identification: 'A' }];
+      const primaryRefFace = basePmi.frames.find((f) => f.id === 'FCF_POS_BORE' || f.id === 'FCF_PAR_TOP')?.faceIndex;
+      const primaryFrame: StepPmiFrameSpec = {
+        id: 'FCF_UI_PRIMARY',
+        characteristic: ch,
+        toleranceMm: tol,
+        diameterZone: ch === 'position' || isConcentric,
+        modifier: effMod,
+        ...(isFlat
+          ? {}
+          : {
+              datums:
+                ch === 'position'
+                  ? datums.map((d) => ({ label: d.label, modifier: 'RFS' as const }))
+                  : [{ label: datums[0]!.label, modifier: 'RFS' as const }],
+            }),
+        ...(primaryRefFace !== undefined ? { faceIndex: primaryRefFace } : {}),
+      };
+      const flatBase = basePmi.frames.find((f) => f.id === 'FCF_FLAT_A');
+      const datumQualFrames =
+        isFlat || ch === 'position'
+          ? []
+          : basePmi.frames.filter((f) => f.id === 'FCF_PERP_B' || f.id === 'FCF_PERP_C');
+      const frames: StepPmiFrameSpec[] = isFlat
+        ? [primaryFrame]
+        : [...(flatBase !== undefined ? [flatBase] : []), ...datumQualFrames, primaryFrame];
+      const res = exportStepAp242WithSemanticPmi(k, shapeId, {
+        partName: partLabel,
+        precisionProfile: profile,
+        pmi: { partName: partLabel, precisionProfile: profile, datums, frames },
+        includeCaxIf: true,
+      });
+      if (!res.syntaxAudit.valid || !res.pmiAudit.valid) {
+        throw new Error(
+          `STEP AP242 + PMI export verification failed: ${[...res.syntaxAudit.errors, ...res.pmiAudit.errors].join('; ')}`,
+        );
+      }
+      return makeHlrTextArtifact(
+        `${slug}-ap242-pmi.step`,
+        'application/step;charset=utf-8',
+        res.stepText,
+        `STEP AP242 + PMI (${String(res.payload.datums.length)} datums, ${String(res.payload.frames.length)} FCFs, CAx-IF GVP v4.6, ${String(res.stepText.length)} B)`,
+      );
+    }
     if (format === 'drawing-pdf' || format === 'drawing-svg' || format === 'drawing-dxf') {
       const makeDrawingPayload = (
         fmtSlug: string,

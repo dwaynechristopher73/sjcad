@@ -163,11 +163,12 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
           await page.getByTestId('mach-d02-summary').click();
         }
         await check(`panel:${mtab}`);
-        await page.getByTestId('mach-d02-summary').click();
         const gdtDetails = page.getByTestId('mach-d02-gdt-details');
         if ((await gdtDetails.getAttribute('open')) === null) {
           await page.getByTestId('mach-d02-gdt-summary').click();
         }
+        await expect(d02Details).toHaveAttribute('open', '');
+        await expect(gdtDetails).toHaveAttribute('open', '');
         await check(`panel:${mtab}:gdt`);
         continue;
       }

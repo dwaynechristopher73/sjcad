@@ -385,6 +385,7 @@ export class MachineryPanel {
   readonly #d02PreviewSheetSelect: HTMLSelectElement;
   readonly #d02GdtGenerateBtn: HTMLButtonElement;
   readonly #d02GdtExportPdfBtn: HTMLButtonElement;
+  readonly #d02ExportStepPmiBtn: HTMLButtonElement;
   readonly #d02GdtStatusEl: HTMLSpanElement;
 
   #displayUnit: DisplayUnit = 'mm';
@@ -674,6 +675,7 @@ export class MachineryPanel {
     this.#d02ExportPdfBtn = createActionButton('Export Drawing PDF (1:1)', 'mach-d02-export-pdf-btn', () => callbacks.onExportHlrOrPackage('drawing-pdf', this.#collectHlrParams(true)), 'studio-btn studio-btn-accent studio-input-grow');
     this.#d02ExportSvgBtn = createActionButton('Export Drawing SVG', 'mach-d02-export-svg-btn', () => callbacks.onExportHlrOrPackage('drawing-svg', this.#collectHlrParams(true)), 'studio-btn studio-input-grow');
     this.#d02ExportDxfBtn = createActionButton('Export Drawing DXF', 'mach-d02-export-dxf-btn', () => callbacks.onExportHlrOrPackage('drawing-dxf', this.#collectHlrParams(true)), 'studio-btn studio-input-grow');
+    this.#d02ExportStepPmiBtn = createActionButton('Export STEP AP242 + PMI (X-04)', 'mach-d02-export-step-pmi-btn', () => callbacks.onExportHlrOrPackage('step-ap242-pmi', this.#collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
 
     const d02Details = createEl(
       'details',
@@ -695,6 +697,7 @@ export class MachineryPanel {
         createStudioRow(this.#d02GenerateBtn),
         createStudioRow(this.#d02ExportPdfBtn),
         createStudioRow(this.#d02ExportSvgBtn, this.#d02ExportDxfBtn),
+        createStudioRow(this.#d02ExportStepPmiBtn),
       ),
     );
 
@@ -1159,6 +1162,7 @@ export class MachineryPanel {
       this.#d02ExportDxfBtn,
       this.#d02GdtGenerateBtn,
       this.#d02GdtExportPdfBtn,
+      this.#d02ExportStepPmiBtn,
     ]) {
       btn.disabled = st.busy;
     }
