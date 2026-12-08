@@ -22,12 +22,14 @@ const UNUSED_SVG_STUB =
  * never runs through Vite).
  *
  * INVARIANT: NEVER add any method called by `packages/kernel/src/adapter/occt-wasm-kernel.ts` or
- * Wave 6 Seam Prep / Wave 15 G-11 #3 / Wave 16 INFRA-WASM-2 (`makeWire`, `healWire`, `makeFace`,
- * `addHolesInFace`, `interpolatePoints`, `makeArcEdge`, `makeLineEdge`, `makeCircleEdge`,
- * `wireframe`, `loft`, `sweepFull`, `distanceBetween`, `projectEdges`, `located`, `xcaf*`,
- * `checkpoint`, `releaseSince`, `copy`, `offsetFacesWithHistory`, `defeatureWithHistory`,
- * `moveFacesWithHistory`, `gtransformWithHistory`, etc.). Keep history-less `'generalTransform'`
- * and `'defeature'` pruned below — SJ Cad uses their `*WithHistory` counterparts exclusively.
+ * Wave 6 Seam Prep / Wave 15 G-11 #3 / Wave 16 INFRA-WASM-2 / Wave 20 INFRA-WASM-3 (`makeWire`,
+ * `healWire`, `makeFace`, `addHolesInFace`, `interpolatePoints`, `makeArcEdge`, `makeLineEdge`,
+ * `makeCircleEdge`, `wireframe`, `loft`, `sweepFull`, `distanceBetween`, `projectEdges`, `located`,
+ * `xcaf*` incl. `xcafAddGeomToleranceEx`, `xcafGetGeomTolerancesEx`, `xcafGetDatums`, `checkpoint`,
+ * `releaseSince`, `copy`, `offsetFacesWithHistory`, `defeatureWithHistory`, `moveFacesWithHistory`,
+ * `gtransformWithHistory`, `getBoundingBox` / `BRepBndLib::AddOptimal`, etc.). Keep history-less
+ * `'generalTransform'` and `'defeature'` pruned below — SJ Cad uses their `*WithHistory`
+ * counterparts exclusively, and keep `0` `xcaf*` methods in `UNUSED_OCCT_KERNEL_METHODS`.
  */
 const UNUSED_OCCT_KERNEL_METHODS = [
   'makeBoxFromCorners',

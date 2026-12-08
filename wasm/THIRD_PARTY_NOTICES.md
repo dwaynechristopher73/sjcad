@@ -1,6 +1,6 @@
 # Third-Party Notices — SJ Cad Custom `occt-wasm` Distribution
 
-SJ Cad distributes a reproducible, patched build of `occt-wasm` (`5.18.6-sjcad.2`) compiled from upstream open-source projects using the patchset under `wasm/patches/`.
+SJ Cad distributes a reproducible, patched build of `occt-wasm` (`5.18.6-sjcad.3`) compiled from upstream open-source projects using the patchset under `wasm/patches/`.
 
 ## 1. Open CASCADE Technology (OCCT) `V8.0.2` (patched)
 - **Upstream Repository:** `https://github.com/andymai/OCCT` (fork of `Open-Cascade-SAS/OCCT` `V8.0.2`, pinned commit `a9620f61e167ebaef90a15d61d25ebe00a6a8720`)
@@ -11,6 +11,7 @@ SJ Cad distributes a reproducible, patched build of `occt-wasm` (`5.18.6-sjcad.2
   - `003-osd-parallel-bounded-emscripten.patch`: Bounds `OSD_Parallel::NbLogicalProcessors()` on `__EMSCRIPTEN__` to at most `7` logical workers (`6` pthread workers + `1` calling thread) matching the pre-allocated Emscripten pthread pool.
   - `004-bopalgo-pavefiller-indexing-and-parallel.patch`: Indexes `InterfEF` by opposite face in `BOPAlgo_PaveFiller::PerformFF`, parallelizes `PrepareLines3D`/`ApplyTrsf`, adds per-face BVH + `SubShapesOnIn`/full-shape caching in `BOPAlgo_PaveFiller::MakeBlocks`, and reuses `NCollection_IncAllocator` maps in `PostTreatFF` (preserving exact OCCT `BOPAlgo_GlueOff` semantics).
   - `005-bopalgo-shellsplitter-and-buildersolid.patch`: Adds orientation-aware face-edge lookup caching in `BOPAlgo_ShellSplitter` (`fastGetEdgeOff` / `RefineShell`), parallelizes read-only `IsHole` shell classification in `BOPAlgo_BuilderSolid::PerformAreas`, and fast-exits `BOPAlgo_Builder::FillInternalShapes` when no internal shapes exist.
+  - `006-trimmed-surface-uv-clamp.patch`: Adds a strictly bounded finite non-periodic UV boundary clamp (`overshoot <= max(1e-2, 1e-2 * span)`, non-degenerate clamped span `> Precision::PConfusion()`) in `Geom_RectangularTrimmedSurface::SetTrim` while continuing to throw `Standard_ConstructionError` on NaN/Inf, inverted, disjoint, or grossly invalid trims.
 - **LGPL-2.1 Compliance & Relinking:** Full build instructions, pinned upstream commits, and patches to reproduce or relink the OCCT static libraries are provided in `wasm/upstream.json`, `wasm/patches/`, `wasm/scripts/build-local.sh`, and `.github/workflows/build-occt-wasm.yml`.
 
 ## 2. `occt-wasm` (`v5.18.6`)
@@ -21,6 +22,7 @@ SJ Cad distributes a reproducible, patched build of `occt-wasm` (`5.18.6-sjcad.2
   - Fixes `#curvatureDataFromEmbind` unpacking order (`mean`, `gaussian`, `max`, `min`).
   - Adds `xcafAddComponentMatrix`, `xcafAddComponentRef`, `xcafAddDatum`, `xcafAddGeomTolerance`, `xcafGetGeomTolerances`, and `shutdownThreadPool` with clean pthread pool teardown in `Symbol.dispose`.
   - Adds `offsetFacesWithHistory`, `defeatureWithHistory` (with explicit non-deletion guard), `moveFacesWithHistory` (planar normal-projected translate / rigid cluster relocate & right-hand-rule pivot rotate), `gtransformWithHistory`, and a `1e12 mm` bounding-box guard in `tessellate`/`tessellateRelative` (`buildMeshData`) linked strictly against existing OCCT toolkits (`0` new toolkits; `libTKFeat.a` remains excluded).
+  - Adds full ISO 10303-242 semantic PMI Ex bindings (`XCAFDatumInfo`, `XCAFGeomToleranceExInfo`, `xcafAddGeomToleranceEx`, `xcafGetGeomTolerancesEx`, `xcafGetDatums`, explicit `writer.SetDimTolMode(true)`, and per-FCF datum-usage isolation fixing shared-datum precedence/modifier overwrites) plus `BRepBndLib::AddOptimal` tight bounding-box fallback in `buildMeshData` and `getBoundingBoxLoose` (preserving the `1e12 mm` guard and `0` new OCCT static toolkits).
   - Adds conservative O(E+V) pre-check in `unifyCopy` (avoiding redundant `SharedCopy`/`ShapeUpgrade_UnifySameDomain` when no adjacent coplanar/non-planar faces or collinear/non-linear 2-valent edges exist) and a `mallinfo` stub for Emscripten `-sMALLOC=mimalloc`.
 
 ## 3. Emscripten SDK (`5.0.3`) & Binaryen (`wasm-opt`)
