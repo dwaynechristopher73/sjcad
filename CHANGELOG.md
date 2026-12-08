@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [1.9.0] - 2026-12-08
+
+### Added
+- **Flagship `X-04` STEP AP242 Semantic PMI Promotion (`ADR 032`, `PR #182` `2fb0743` & `PR #183` `cc982c8` — Final Software-Solvable `DECLARED-GAP` Closed!, `82/25/5 -> 83/25/4`, `109 / 112` Scorecard):**
+  - Built 100% headless ISO 10303-242 semantic PMI encoding, B-Rep attachment, round-trip verification & audit across `@sjcad/kernel` (additive XCAF PMI Ex port/adapter with `0` new top-level `BRepKernel` methods and `0` `BOPAlgo` edits) and `@sjcad/interchange` (`packages/interchange/src/3d/{step-ap242-pmi,step-ap242-pmi-brep}.ts`, `99.27%` V8 lines / `75.32%` Stryker, `0` `RuntimeError`s): serializes Wave 19's canonical `GdtFeatureControlFrameSpec` / `GdtDatumFeatureSpec` IR across all 7 ISO 1101 / ASME Y14.5 characteristics + `Ø` diameter zone + `RFS`/`MMC`/`LMC` + `[A][B][C]` + shared-datum `[A][B]`/`[B][A]` precedence order down to **`0.1 µm` (`0.0001 mm`) horology precision (`<= 1e-9 mm` round-trip error)**, coexisting cleanly with `X-02` CAx-IF GVP v4.6 (`<= 1e-6` rel, `0` duplicate `#entity` IDs), `A-07` assembly placement (`<= 1e-6 mm`), `K-08` `3×` SHA-256 byte determinism, `X-09` idempotence, and `P-13 = 0`.
+  - Integrated `'step-ap242-pmi'` on `HlrPackageExportFormat` over **`52 -> 52` unchanged Worker RPCs** (`0.000 µm` canonical-`mm` unit parity, `OR-14` `100%` static + live-DOM across `688` `hover-help-v1.json` entries, `w20-step-ap242-pmi.spec.ts` `50/50` E2E incl. live browser-downloaded `.step` AP242 PMI + `CAx-IF GVP v4.6` + `K-08` + `E-01` offline `COOP`/`COEP`, and Layer 2 Script `23` `103/103 PASS` across `01`–`23` with `4/4 PROVED_FAIL`, `0` hooks, and `21/21` non-`20` historical golden dirs untouched).
+- **Mandatory Stage 0A `P-18` Reclamation (`PR #178` `ae85904`) & Stage 0B Bundled `INFRA-WASM-3` (`occt-wasm@5.18.6-sjcad.3`, `PR #179` `22b3902`):**
+  - Reclaimed **`-13,075 B`** Br11 upfront (`488,133 -> 475,058 B`, lossless `_P[i]` packing + two-pass `collectUnifiedChunkCopyBlocks` + `TURNING_MACHINE_PRESETS` `42 -> 43`), finishing integrated **`v1.9.0`** at **`P-18 = 479,128 B`** (**`-9,005 B` net smaller than `v1.8.0`**, beats **`488,000 B` Stretch by `8,872 B`**, **`20,872 B` reserve** below immutable `500,000 B` across strictly `3` `.js` assets, `dist/sw.js = 2,717 B < 5,000 B`).
+  - Published immutable [`occt-wasm@5.18.6-sjcad.3`](https://github.com/dwaynechristopher73/sjcad-occt-wasm/releases/tag/occt-wasm-5.18.6-sjcad.3) (**`4,633,543 B`** WASM — `166,457 B` below `4.800 MB` watch, `0` new OCCT toolkits, `libTKFeat.a` excluded, `0` `BOPAlgo` edits, `0 B` binaries in `sjcad`'s `.git`): adds `XCAFDoc_DimTolTool` Ex PMI bindings, `BRepBndLib::AddOptimal` fallback preserving the `1e12 mm` `00000754` guard, and `006-trimmed-surface-uv-clamp.patch` unlocking `X-05` `00000533` (`982/1,000 = 98.20%`, `0` WASM crashes, `0` leaks), while improving desktop **`P-07 = 452.251 ms`** (`-6.165 ms` faster than `v1.8.0`, `22.75 ms` below `475.0 ms` watch).
+- **`Q-01` Fleet Margin (`93 -> 94 -> 95` Shards, `107` Pure Modules) & `@sjcad/interchange 46% -> 48%` Ratchet (`PR #181` `193f905` & `PR #183` `cc982c8`):**
+  - Split `interchange-2d-drawing-gdt` (`46.82 min` in `v1.8.0`) at natural file boundaries into `interchange-2d-drawing-gdt` (**`18.05 min`**) & `interchange-2d-drawing-multisheet` (**`12.30 min`**), added `interchange-3d-step-pmi` (**`8.83 min`**), and ratcheted `@sjcad/interchange` `46% -> 48%` (`60/48/40/33/61/35`).
+  - Completed **live 2-vCPU CI run `48082189319` (`2c432b6`) `95 / 95` shards + `Merge 95 Shards & Enforce Package Thresholds` `100%` PASS on attempt 1** (`95/95 <= 27.52 min` — **`10.48 min` below `38.0 min` target & `12.48 min` below `40.0 min` hard cap!**, `0` timeouts, `0` desktop fallbacks, `0` `RuntimeError`s, `88,531` mutants, `@sjcad/interchange 50.98%` [`+0.89 pp`], combined **`48.93%`** [`+0.23 pp`], all `6/6` floors `60/48/40/33/61/35` PASS).
+- **`INBOX.md` `D-02` Phase 1+2 Simultaneous Accordion UX Fix (`PR #183` `cc982c8`):**
+  - Removed `packages/app/src/styles.css:3556-3558` so machinists can keep Sheet Format/Title Block (`mach-d02-details`) and GD&T/Bridgeport DRO (`mach-d02-gdt-details`) open and editable simultaneously, verified with scoped atomic `20-03.png` refresh (`0 px` drift outside `.mach-panel`).
+- **Platform & Science Manual (`OR-18`) Synchronized to `1.9.0` (`PR #183` `cc982c8`):**
+  - Added `EQ-INT-014` (`64 -> 65` `EQ-*` executable equations), updated `platformVersion` to `"1.9.0"`, verified **`19 / 19`** `manual:audit`, and generated **`369,363 B`** zero-CDN offline `dist/manual.html`.
+
+### Verified (`v1.9.0` Release Gate — `2c432b6` / `e1d72ca`)
+- `1,177 / 1,177` Vitest (`199` files), `50 / 50` Playwright E2E, `19 / 19` `manual:audit`, `Q-04 = 10.73–10.78 s < 11.8 s` (`546` files / `6` groups, `0` warnings), `Q-02 = 90.26%` headless / `94.90%` Tier-A, `103 / 103` Layer 2 (`01`–`23`, Script `23` `4/4 PROVED_FAIL`, `maxDiff = 0.1347% <= 0.50%`, `0` hooks), live 3-OS `E-02` (`48082197669` @ `2c432b6`, `3/3` OSes byte-identical + `matchesNodeKernel: true` on `5.18.6-sjcad.3`), fresh desktop cached corpora (`X-03 = 5/5`, `F-02 = 1,692/1,725 = 98.09%`, `X-05 = 982/1,000 = 98.20%`, `0` leaks), **`109 / 112` Scorecard (`81/83` Parity incl. `X-04 PASS`, `25/25` Lead `100%`, `4` permanent non-software `DECLARED-GAP`s)**, **`25 / 25` desktop regression PASS vs `v1.8.0` (`88bd256`)**, and mandatory Dual `@jay` + `@hamilton` Brief `H16` `CERTIFIED PASS`.
+
+---
+
 ## [1.8.0] - 2026-12-07
 
 ### Added
