@@ -1,0 +1,239 @@
+diff --git i/ts/package.json w/ts/package.json
+index b93b0c9..5f2ea06 100644
+--- i/ts/package.json
++++ w/ts/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "occt-wasm",
+-  "version": "5.18.6-sjcad.2",
++  "version": "5.18.6-sjcad.3",
+   "description": "OpenCascade (OCCT) compiled to WebAssembly with a clean TypeScript API",
+   "type": "module",
+   "sideEffects": false,
+diff --git i/ts/src/index.ts w/ts/src/index.ts
+index 4b960ee..8d77c38 100644
+--- i/ts/src/index.ts
++++ w/ts/src/index.ts
+@@ -36,9 +36,11 @@ export {
+     type CurvatureData,
+     type EdgeData,
+     type EvolutionData,
++    type DatumInfo,
+     type FillSurfaceBoundary,
+     type FillSurfaceOptions,
+     type FilletRadius,
++    type GeomToleranceExInfo,
+     type GeomToleranceInfo,
+     type GLTFExportOptions,
+     type InitOptions,
+diff --git i/ts/src/raw-types.ts w/ts/src/raw-types.ts
+index 6a1afa0..5595137 100644
+--- i/ts/src/raw-types.ts
++++ w/ts/src/raw-types.ts
+@@ -522,11 +522,22 @@ export interface OcctRawKernel {
+     xcafAddComponentRef(docId: number, parentTag: number, prototypeTag: number, matrix12: readonly number[]): number;
+     xcafAddDatum(docId: number, shapeTag: number, name: string, description: string, identification: string): number;
+     xcafAddGeomTolerance(docId: number, shapeTag: number, tolType: number, value: number, datumTags: readonly number[], name: string): number;
++    xcafAddGeomToleranceEx(docId: number, shapeTag: number, tolType: number, value: number, typeOfValue: number, matReqModif: number, datumTags: readonly number[], datumModifiers: readonly number[], name: string): number;
+     xcafGetGeomTolerances(docId: number): {
+         size(): number;
+         get(i: number): { labelId: number; tolType: number; value: number; name: string; datumNames: string };
+         delete(): void;
+     };
++    xcafGetGeomTolerancesEx(docId: number): {
++        size(): number;
++        get(i: number): { labelId: number; tolType: number; value: number; typeOfValue: number; matReqModif: number; name: string; datumNames: string; datumModifiers: string };
++        delete(): void;
++    };
++    xcafGetDatums(docId: number): {
++        size(): number;
++        get(i: number): { labelId: number; name: string; description: string; identification: string };
++        delete(): void;
++    };
+     xcafSetColor(docId: number, tag: number, r: number, g: number, b: number): void;
+     xcafSetName(docId: number, tag: number, name: string): void;
+     xcafGetLabelInfo(docId: number, tag: number): { labelId: number; name: string; hasColor: boolean; r: number; g: number; b: number; isAssembly: boolean; isComponent: boolean; shapeId: number };
+diff --git i/ts/src/types.ts w/ts/src/types.ts
+index 5464331..e9c3fc4 100644
+--- i/ts/src/types.ts
++++ w/ts/src/types.ts
+@@ -281,6 +281,38 @@ export interface GeomToleranceInfo {
+     datumNames: string[];
+ }
+ 
++/** Semantic datum definition read from XCAFDoc_DimTolTool (X-04). */
++export interface DatumInfo {
++    /** Numeric label ID within the document. */
++    labelId: number;
++    /** Datum identifier letter/name (e.g. "A", "B", "C"). */
++    name: string;
++    /** Optional human description. */
++    description: string;
++    /** STEP datum identification string. */
++    identification: string;
++}
++
++/** Extended semantic geometric tolerance entry read from XCAFDoc_DimTolTool (X-04). */
++export interface GeomToleranceExInfo {
++    /** Numeric label ID within the document. */
++    labelId: number;
++    /** OCCT XCAFDimTolObjects_GeomToleranceType enum value (1..15). */
++    tolType: number;
++    /** Tolerance zone value in millimeters. */
++    value: number;
++    /** Tolerance value zone type: 0=None, 1=Diameter (Ø), 2=SphericalDiameter. */
++    typeOfValue: number;
++    /** Tolerance material condition modifier: 0=None (RFS), 1=M (MMC), 2=L (LMC). */
++    matReqModif: number;
++    /** Semantic name (empty string if unset). */
++    name: string;
++    /** Referenced datum identifiers in frame precedence order. */
++    datumNames: string[];
++    /** Per-datum material condition modifiers ("RFS" | "MMC" | "LMC") matching datumNames order. */
++    datumModifiers: string[];
++}
++
+ /** Options for glTF export via XCAF. */
+ export interface GLTFExportOptions {
+     /** Maximum chord deviation for mesh generation. */
+diff --git i/ts/src/xcaf-document.ts w/ts/src/xcaf-document.ts
+index 7818fe3..489144f 100644
+--- i/ts/src/xcaf-document.ts
++++ w/ts/src/xcaf-document.ts
+@@ -24,6 +24,8 @@ import type {
+     LabelOptions,
+     AddShapeOptions,
+     AddChildOptions,
++    DatumInfo,
++    GeomToleranceExInfo,
+     GeomToleranceInfo,
+     StepExportOptions,
+ } from "./types.js";
+@@ -73,11 +75,41 @@ export interface RawXCAFKernel {
+         datumTags: readonly number[],
+         name: string,
+     ): number;
++    xcafAddGeomToleranceEx(
++        docId: number,
++        shapeTag: number,
++        tolType: number,
++        value: number,
++        typeOfValue: number,
++        matReqModif: number,
++        datumTags: readonly number[],
++        datumModifiers: readonly number[],
++        name: string,
++    ): number;
+     xcafGetGeomTolerances(docId: number): {
+         size(): number;
+         get(i: number): { labelId: number; tolType: number; value: number; name: string; datumNames: string };
+         delete(): void;
+     };
++    xcafGetGeomTolerancesEx(docId: number): {
++        size(): number;
++        get(i: number): {
++            labelId: number;
++            tolType: number;
++            value: number;
++            typeOfValue: number;
++            matReqModif: number;
++            name: string;
++            datumNames: string;
++            datumModifiers: string;
++        };
++        delete(): void;
++    };
++    xcafGetDatums(docId: number): {
++        size(): number;
++        get(i: number): { labelId: number; name: string; description: string; identification: string };
++        delete(): void;
++    };
+     xcafSetColor(docId: number, tag: number, r: number, g: number, b: number): void;
+     xcafSetName(docId: number, tag: number, name: string): void;
+     xcafGetLabelInfo(
+@@ -294,6 +326,85 @@ export class XCAFDocument {
+         }
+     }
+ 
++    /** Attach an extended semantic geometric tolerance with zone type, material modifier, and per-datum modifiers (X-04). */
++    addGeomToleranceEx(
++        shapeLabel: LabelTag,
++        tolType: number,
++        value: number,
++        typeOfValue = 0,
++        matReqModif = 0,
++        datumLabels: readonly LabelTag[] = [],
++        datumModifiers: readonly number[] = [],
++        name = "",
++    ): LabelTag {
++        this.#ensureOpen();
++        const t = wrap("xcafAddGeomToleranceEx", () =>
++            this.#raw.xcafAddGeomToleranceEx(
++                this.#docId,
++                shapeLabel,
++                tolType,
++                value,
++                typeOfValue,
++                matReqModif,
++                [...datumLabels],
++                [...datumModifiers],
++                name,
++            ),
++        );
++        return tag(t);
++    }
++
++    /** Read all extended semantic geometric tolerances stored in this XCAF document (X-04). */
++    getGeomTolerancesEx(): GeomToleranceExInfo[] {
++        this.#ensureOpen();
++        const vec = wrap("xcafGetGeomTolerancesEx", () =>
++            this.#raw.xcafGetGeomTolerancesEx(this.#docId),
++        );
++        try {
++            const result: GeomToleranceExInfo[] = [];
++            for (let i = 0; i < vec.size(); i++) {
++                const item = vec.get(i);
++                const datumNames = item.datumNames.length > 0 ? item.datumNames.split(",") : [];
++                const datumModifiers =
++                    item.datumModifiers.length > 0 ? item.datumModifiers.split(",") : [];
++                result.push({
++                    labelId: item.labelId,
++                    tolType: item.tolType,
++                    value: item.value,
++                    typeOfValue: item.typeOfValue,
++                    matReqModif: item.matReqModif,
++                    name: item.name,
++                    datumNames,
++                    datumModifiers,
++                });
++            }
++            return result;
++        } finally {
++            vec.delete();
++        }
++    }
++
++    /** Read all deduplicated semantic datum definitions stored in this XCAF document (X-04). */
++    getDatums(): DatumInfo[] {
++        this.#ensureOpen();
++        const vec = wrap("xcafGetDatums", () => this.#raw.xcafGetDatums(this.#docId));
++        try {
++            const result: DatumInfo[] = [];
++            for (let i = 0; i < vec.size(); i++) {
++                const item = vec.get(i);
++                result.push({
++                    labelId: item.labelId,
++                    name: item.name,
++                    description: item.description,
++                    identification: item.identification,
++                });
++            }
++            return result;
++        } finally {
++            vec.delete();
++        }
++    }
++
+     /** Set color on an existing label. */
+     setColor(label: LabelTag, color: Color3): void {
+         this.#ensureOpen();

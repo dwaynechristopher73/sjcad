@@ -1,0 +1,112 @@
+diff --git i/src/ModelingData/TKG3d/Geom/Geom_RectangularTrimmedSurface.cxx w/src/ModelingData/TKG3d/Geom/Geom_RectangularTrimmedSurface.cxx
+index 38b876b4..9abb2d1b 100644
+--- i/src/ModelingData/TKG3d/Geom/Geom_RectangularTrimmedSurface.cxx
++++ w/src/ModelingData/TKG3d/Geom/Geom_RectangularTrimmedSurface.cxx
+@@ -17,6 +17,8 @@
+ // *******************************************************************
+ // *******************************************************************
+ 
++#include <algorithm>
++#include <cmath>
+ #include <ElCLib.hxx>
+ #include <Geom_BezierSurface.hxx>
+ #include <Geom_Curve.hxx>
+@@ -45,6 +47,48 @@ typedef gp_Pnt                         Pnt;
+ typedef gp_Trsf                        Trsf;
+ typedef gp_Vec                         Vec;
+ 
++namespace
++{
++// Bounded finite non-periodic UV boundary clamp for slightly out-of-range trims (INFRA-WASM-3).
++// Strictly requires finite inputs, non-inverted interval (theRaw1 < theRaw2), finite basis domain,
++// overshoot <= max(1e-2, 1e-2 * span), and clamped span > Precision::PConfusion().
++// Continues rejecting NaN/Inf, inverted, disjoint, or grossly invalid trims.
++bool tryClampBoundedTrim(const double theRaw1,
++                         const double theRaw2,
++                         const double theDeb,
++                         const double theFin,
++                         double&      theTrim1,
++                         double&      theTrim2)
++{
++  if (!std::isfinite(theRaw1) || !std::isfinite(theRaw2) || !(theRaw1 < theRaw2))
++  {
++    return false;
++  }
++  if (!std::isfinite(theDeb) || !std::isfinite(theFin) || Precision::IsInfinite(theDeb)
++      || Precision::IsInfinite(theFin) || !(theFin > theDeb))
++  {
++    return false;
++  }
++  const double aSpan         = theFin - theDeb;
++  const double aMaxOvershoot = std::max(1.0e-2, 1.0e-2 * aSpan);
++  const double aLowOver      = theDeb - theTrim1;
++  const double aHighOver     = theTrim2 - theFin;
++  if (aLowOver > aMaxOvershoot || aHighOver > aMaxOvershoot)
++  {
++    return false;
++  }
++  const double aClamped1 = std::max(theTrim1, theDeb);
++  const double aClamped2 = std::min(theTrim2, theFin);
++  if (aClamped2 - aClamped1 <= Precision::PConfusion())
++  {
++    return false;
++  }
++  theTrim1 = aClamped1;
++  theTrim2 = aClamped2;
++  return true;
++}
++} // namespace
++
+ //=================================================================================================
+ 
+ occ::handle<Geom_Geometry> Geom_RectangularTrimmedSurface::Copy() const
+@@ -238,6 +282,10 @@ void Geom_RectangularTrimmedSurface::SetTrim(const double U1,
+   }
+   else
+   {
++    if (!std::isfinite(U1) || !std::isfinite(U2))
++    {
++      throw Standard_ConstructionError("Geom_RectangularTrimmedSurface::U parameters out of range");
++    }
+     if (U1 == U2)
+     {
+       throw Standard_ConstructionError("Geom_RectangularTrimmedSurface::U1==U2");
+@@ -274,8 +322,11 @@ void Geom_RectangularTrimmedSurface::SetTrim(const double U1,
+ 
+       if ((Udeb - utrim1 > Precision::PConfusion()) || (utrim2 - Ufin > Precision::PConfusion()))
+       {
+-        throw Standard_ConstructionError(
+-          "Geom_RectangularTrimmedSurface::U parameters out of range");
++        if (!tryClampBoundedTrim(U1, U2, Udeb, Ufin, utrim1, utrim2))
++        {
++          throw Standard_ConstructionError(
++            "Geom_RectangularTrimmedSurface::U parameters out of range");
++        }
+       }
+     }
+   }
+@@ -289,6 +340,10 @@ void Geom_RectangularTrimmedSurface::SetTrim(const double U1,
+   }
+   else
+   {
++    if (!std::isfinite(V1) || !std::isfinite(V2))
++    {
++      throw Standard_ConstructionError("Geom_RectangularTrimmedSurface::V parameters out of range");
++    }
+     if (V1 == V2)
+     {
+       throw Standard_ConstructionError("Geom_RectangularTrimmedSurface::V1==V2");
+@@ -325,8 +380,11 @@ void Geom_RectangularTrimmedSurface::SetTrim(const double U1,
+ 
+       if ((Vdeb - vtrim1 > Precision::PConfusion()) || (vtrim2 - Vfin > Precision::PConfusion()))
+       {
+-        throw Standard_ConstructionError(
+-          "Geom_RectangularTrimmedSurface::V parameters out of range");
++        if (!tryClampBoundedTrim(V1, V2, Vdeb, Vfin, vtrim1, vtrim2))
++        {
++          throw Standard_ConstructionError(
++            "Geom_RectangularTrimmedSurface::V parameters out of range");
++        }
+       }
+     }
+   }

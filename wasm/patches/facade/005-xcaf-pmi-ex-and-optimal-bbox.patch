@@ -1,0 +1,638 @@
+diff --git i/facade/generated/bindings.cpp w/facade/generated/bindings.cpp
+index c253284..c733ac5 100644
+--- i/facade/generated/bindings.cpp
++++ w/facade/generated/bindings.cpp
+@@ -145,6 +145,26 @@ EMSCRIPTEN_BINDINGS(occt_wasm) {
+         .field("datumNames", &XCAFGeomToleranceInfo::datumNames);
+     register_vector<XCAFGeomToleranceInfo>("VectorXCAFGeomToleranceInfo");
+ 
++    // XCAFDatumInfo
++    value_object<XCAFDatumInfo>("XCAFDatumInfo")
++        .field("labelId", &XCAFDatumInfo::labelId)
++        .field("name", &XCAFDatumInfo::name)
++        .field("description", &XCAFDatumInfo::description)
++        .field("identification", &XCAFDatumInfo::identification);
++    register_vector<XCAFDatumInfo>("VectorXCAFDatumInfo");
++
++    // XCAFGeomToleranceExInfo
++    value_object<XCAFGeomToleranceExInfo>("XCAFGeomToleranceExInfo")
++        .field("labelId", &XCAFGeomToleranceExInfo::labelId)
++        .field("tolType", &XCAFGeomToleranceExInfo::tolType)
++        .field("value", &XCAFGeomToleranceExInfo::value)
++        .field("typeOfValue", &XCAFGeomToleranceExInfo::typeOfValue)
++        .field("matReqModif", &XCAFGeomToleranceExInfo::matReqModif)
++        .field("name", &XCAFGeomToleranceExInfo::name)
++        .field("datumNames", &XCAFGeomToleranceExInfo::datumNames)
++        .field("datumModifiers", &XCAFGeomToleranceExInfo::datumModifiers);
++    register_vector<XCAFGeomToleranceExInfo>("VectorXCAFGeomToleranceExInfo");
++
+     // XCAFLabelInfo
+     value_object<XCAFLabelInfo>("XCAFLabelInfo")
+         .field("labelId", &XCAFLabelInfo::labelId)
+@@ -436,7 +456,12 @@ EMSCRIPTEN_BINDINGS(occt_wasm) {
+         .function("xcafAddGeomTolerance", +[](OcctKernel& kernel, uint32_t docId, int shapeLabelId, int tolType, double value, val datumLabelIds, const std::string& name) {
+             return kernel.xcafAddGeomTolerance(docId, shapeLabelId, tolType, value, vecFromJSArray<int>(datumLabelIds), name);
+         })
++        .function("xcafAddGeomToleranceEx", +[](OcctKernel& kernel, uint32_t docId, int shapeLabelId, int tolType, double value, int typeOfValue, int matReqModif, val datumLabelIds, val datumModifiers, const std::string& name) {
++            return kernel.xcafAddGeomToleranceEx(docId, shapeLabelId, tolType, value, typeOfValue, matReqModif, vecFromJSArray<int>(datumLabelIds), vecFromJSArray<int>(datumModifiers), name);
++        })
+         .function("xcafGetGeomTolerances", &OcctKernel::xcafGetGeomTolerances)
++        .function("xcafGetGeomTolerancesEx", &OcctKernel::xcafGetGeomTolerancesEx)
++        .function("xcafGetDatums", &OcctKernel::xcafGetDatums)
+         .function("xcafSetColor", &OcctKernel::xcafSetColor)
+         .function("xcafSetName", &OcctKernel::xcafSetName)
+         .function("xcafGetLabelInfo", &OcctKernel::xcafGetLabelInfo)
+diff --git i/facade/generated/kernel.cpp w/facade/generated/kernel.cpp
+index 1173a39..f4347a7 100644
+--- i/facade/generated/kernel.cpp
++++ w/facade/generated/kernel.cpp
+@@ -155,8 +155,12 @@
+ #include <TopoDS_Shape.hxx>
+ #include <TopoDS_Wire.hxx>
+ #include <XCAFDimTolObjects_DatumObject.hxx>
++#include <XCAFDimTolObjects_DatumSingleModif.hxx>
++#include <XCAFDimTolObjects_GeomToleranceMatReqModif.hxx>
++#include <XCAFDimTolObjects_GeomToleranceModif.hxx>
+ #include <XCAFDimTolObjects_GeomToleranceObject.hxx>
+ #include <XCAFDimTolObjects_GeomToleranceType.hxx>
++#include <XCAFDimTolObjects_GeomToleranceTypeValue.hxx>
+ #include <XCAFDoc_ColorTool.hxx>
+ #include <XCAFDoc_ColorType.hxx>
+ #include <XCAFDoc_Datum.hxx>
+@@ -165,6 +169,7 @@
+ #include <XCAFDoc_GeomTolerance.hxx>
+ #include <XCAFDoc_ShapeTool.hxx>
+ #include <algorithm>
++#include <climits>
+ #include <cmath>
+ #include <cstdlib>
+ #include <gp.hxx>
+@@ -3920,6 +3925,25 @@ BBoxData OcctKernel::getBoundingBoxLoose(uint32_t id, bool useTriangulation) {
+         if (box.IsVoid()) {
+             throw std::runtime_error("getBoundingBoxLoose: shape has no geometry");
+         }
++        bool needsOptimal = box.IsOpen();
++        if (!needsOptimal) {
++            double xmin = 0.0, ymin = 0.0, zmin = 0.0;
++            double xmax = 0.0, ymax = 0.0, zmax = 0.0;
++            box.Get(xmin, ymin, zmin, xmax, ymax, zmax);
++            const double diag = std::hypot(xmax - xmin, std::hypot(ymax - ymin, zmax - zmin));
++            if (!std::isfinite(xmin) || !std::isfinite(ymin) || !std::isfinite(zmin) ||
++                !std::isfinite(xmax) || !std::isfinite(ymax) || !std::isfinite(zmax) ||
++                !std::isfinite(diag) || diag > 1.0e12) {
++                needsOptimal = true;
++            }
++        }
++        if (needsOptimal) {
++            Bnd_Box optBox;
++            BRepBndLib::AddOptimal(shape, optBox, useTriangulation, false);
++            if (!optBox.IsVoid()) {
++                box = optBox;
++            }
++        }
+         BBoxData result{};
+         box.Get(result.xmin, result.ymin, result.zmin, result.xmax, result.ymax, result.zmax);
+         return result;
+@@ -7205,16 +7229,41 @@ int OcctKernel::xcafAddDatum(uint32_t docId, int shapeLabelId, const std::string
+ 
+ int OcctKernel::xcafAddGeomTolerance(uint32_t docId, int shapeLabelId, int tolType, double value,
+                                      std::vector<int> datumLabelIds, const std::string& name) {
++    return xcafAddGeomToleranceEx(docId, shapeLabelId, tolType, value, 0, 0,
++                                  std::move(datumLabelIds), {}, name);
++}
++
++int OcctKernel::xcafAddGeomToleranceEx(uint32_t docId, int shapeLabelId, int tolType, double value,
++                                       int typeOfValue, int matReqModif,
++                                       std::vector<int> datumLabelIds,
++                                       std::vector<int> datumModifiers,
++                                       const std::string& name) {
+     try {
+         auto it = xcafDocs_.find(docId);
+         if (it == xcafDocs_.end())
+-            throw std::runtime_error("xcafAddGeomTolerance: invalid document ID");
++            throw std::runtime_error("xcafAddGeomToleranceEx: invalid document ID");
+         if (tolType < static_cast<int>(XCAFDimTolObjects_GeomToleranceType_Angularity) ||
+             tolType > static_cast<int>(XCAFDimTolObjects_GeomToleranceType_TotalRunout)) {
+-            throw std::runtime_error("xcafAddGeomTolerance: tolType out of range (1..15)");
++            throw std::runtime_error("xcafAddGeomToleranceEx: tolType out of range (1..15)");
+         }
+         if (!std::isfinite(value) || value < 0.0) {
+-            throw std::runtime_error("xcafAddGeomTolerance: value must be non-negative finite");
++            throw std::runtime_error("xcafAddGeomToleranceEx: value must be non-negative finite");
++        }
++        if (typeOfValue < 0 || typeOfValue > 2) {
++            throw std::runtime_error("xcafAddGeomToleranceEx: typeOfValue out of range (0..2)");
++        }
++        if (matReqModif < 0 || matReqModif > 2) {
++            throw std::runtime_error("xcafAddGeomToleranceEx: matReqModif out of range (0..2)");
++        }
++        if (!datumModifiers.empty() && datumModifiers.size() != datumLabelIds.size()) {
++            throw std::runtime_error(
++                "xcafAddGeomToleranceEx: datumModifiers length must be 0 or match datumLabelIds");
++        }
++        for (int dm : datumModifiers) {
++            if (dm < 0 || dm > 2) {
++                throw std::runtime_error(
++                    "xcafAddGeomToleranceEx: datumModifier entry out of range (0..2)");
++            }
+         }
+ 
+         TDF_Label shapeLabel = lookupLabel(it->second.labelRegistry, shapeLabelId);
+@@ -7226,7 +7275,8 @@ int OcctKernel::xcafAddGeomTolerance(uint32_t docId, int shapeLabelId, int tolTy
+         for (int datumId : datumLabelIds) {
+             TDF_Label datumLabel = lookupLabel(it->second.labelRegistry, datumId);
+             if (!dimTolTool->IsDatum(datumLabel)) {
+-                throw std::runtime_error("xcafAddGeomTolerance: datumLabelId is not a datum label");
++                throw std::runtime_error(
++                    "xcafAddGeomToleranceEx: datumLabelId is not a datum label");
+             }
+             datumLabels.push_back(datumLabel);
+         }
+@@ -7237,6 +7287,20 @@ int OcctKernel::xcafAddGeomTolerance(uint32_t docId, int shapeLabelId, int tolTy
+             new XCAFDimTolObjects_GeomToleranceObject();
+         obj->SetType(static_cast<XCAFDimTolObjects_GeomToleranceType>(tolType));
+         obj->SetValue(value);
++        if (typeOfValue == 1) {
++            obj->SetTypeOfValue(XCAFDimTolObjects_GeomToleranceTypeValue_Diameter);
++        } else if (typeOfValue == 2) {
++            obj->SetTypeOfValue(XCAFDimTolObjects_GeomToleranceTypeValue_SphericalDiameter);
++        } else {
++            obj->SetTypeOfValue(XCAFDimTolObjects_GeomToleranceTypeValue_None);
++        }
++        if (matReqModif == 1) {
++            obj->SetMaterialRequirementModifier(XCAFDimTolObjects_GeomToleranceMatReqModif_M);
++        } else if (matReqModif == 2) {
++            obj->SetMaterialRequirementModifier(XCAFDimTolObjects_GeomToleranceMatReqModif_L);
++        } else {
++            obj->SetMaterialRequirementModifier(XCAFDimTolObjects_GeomToleranceMatReqModif_None);
++        }
+         if (!name.empty()) {
+             obj->SetSemanticName(new TCollection_HAsciiString(name.c_str()));
+         }
+@@ -7244,29 +7308,79 @@ int OcctKernel::xcafAddGeomTolerance(uint32_t docId, int shapeLabelId, int tolTy
+ 
+         dimTolTool->SetGeomTolerance(shapeLabel, tolLabel);
+         for (size_t dIdx = 0; dIdx < datumLabels.size(); ++dIdx) {
+-            const TDF_Label& datumLabel = datumLabels[dIdx];
+-            Handle(XCAFDoc_Datum) dAttr;
+-            if (datumLabel.FindAttribute(XCAFDoc_Datum::GetID(), dAttr) && !dAttr.IsNull()) {
+-                Handle(XCAFDimTolObjects_DatumObject) dObj = dAttr->GetObject();
+-                if (!dObj.IsNull() && (dObj->GetPosition() <= 0 || datumLabels.size() > 1)) {
+-                    dObj->SetPosition(static_cast<int>(dIdx + 1));
+-                    dAttr->SetObject(dObj);
++            const TDF_Label& baseDatumLabel = datumLabels[dIdx];
++            const int dMod = datumModifiers.empty() ? 0 : datumModifiers[dIdx];
++
++            std::string baseName;
++            std::string baseDesc;
++            std::string baseId;
++            Handle(XCAFDoc_Datum) baseAttr;
++            if (baseDatumLabel.FindAttribute(XCAFDoc_Datum::GetID(), baseAttr) &&
++                !baseAttr.IsNull()) {
++                Handle(XCAFDimTolObjects_DatumObject) bObj = baseAttr->GetObject();
++                if (!bObj.IsNull() && !bObj->GetName().IsNull() &&
++                    bObj->GetName()->Length() > 0) {
++                    baseName = bObj->GetName()->ToCString();
++                } else if (!baseAttr->GetName().IsNull() && baseAttr->GetName()->Length() > 0) {
++                    baseName = baseAttr->GetName()->ToCString();
++                }
++                if (!baseAttr->GetDescription().IsNull() &&
++                    baseAttr->GetDescription()->Length() > 0) {
++                    baseDesc = baseAttr->GetDescription()->ToCString();
++                } else if (!bObj.IsNull() && !bObj->GetSemanticName().IsNull() &&
++                           bObj->GetSemanticName()->Length() > 0) {
++                    baseDesc = bObj->GetSemanticName()->ToCString();
++                }
++                if (!baseAttr->GetIdentification().IsNull() &&
++                    baseAttr->GetIdentification()->Length() > 0) {
++                    baseId = baseAttr->GetIdentification()->ToCString();
++                } else {
++                    baseId = baseName;
+                 }
+             }
+-            dimTolTool->SetDatumToGeomTol(datumLabel, tolLabel);
++
++            NCollection_Sequence<TDF_Label> refShapes;
++            NCollection_Sequence<TDF_Label> secondShapes;
++            XCAFDoc_DimTolTool::GetRefShapeLabel(baseDatumLabel, refShapes, secondShapes);
++
++            // Create a dedicated per-FCF datum-usage label so shared datums never overwrite
++            // another FCF's precedence ([A][B] vs [B][A]) or per-datum MMC/LMC modifier.
++            // STEPCAFControl_Writer::writeDGTsAP242 deduplicates STEP DATUM entities by name
++            // while WriteDatumSystem reads per-reference Position & Modifiers from each usage label.
++            TDF_Label usageLabel = dimTolTool->AddDatum();
++            Handle(XCAFDoc_Datum) usageAttr = XCAFDoc_Datum::Set(usageLabel);
++            usageAttr->Set(new TCollection_HAsciiString(baseName.c_str()),
++                           new TCollection_HAsciiString(baseDesc.c_str()),
++                           new TCollection_HAsciiString(baseId.c_str()));
++            Handle(XCAFDimTolObjects_DatumObject) uObj = new XCAFDimTolObjects_DatumObject();
++            uObj->SetName(new TCollection_HAsciiString(baseName.c_str()));
++            uObj->SetPosition(static_cast<int>(dIdx + 1));
++            if (!baseDesc.empty()) {
++                uObj->SetSemanticName(new TCollection_HAsciiString(baseDesc.c_str()));
++            }
++            if (dMod == 1) {
++                uObj->AddModifier(XCAFDimTolObjects_DatumSingleModif_MaximumMaterialRequirement);
++            } else if (dMod == 2) {
++                uObj->AddModifier(XCAFDimTolObjects_DatumSingleModif_LeastMaterialRequirement);
++            }
++            usageAttr->SetObject(uObj);
++            if (!refShapes.IsEmpty()) {
++                dimTolTool->SetDatum(refShapes, usageLabel);
++            }
++            dimTolTool->SetDatumToGeomTol(usageLabel, tolLabel);
+         }
+ 
+         return registerLabel(it->second, tolLabel);
+     } catch (const Standard_Failure& e) {
+-        throw std::runtime_error(std::string("xcafAddGeomTolerance: ") + e.what());
++        throw std::runtime_error(std::string("xcafAddGeomToleranceEx: ") + e.what());
+     }
+ }
+ 
+-std::vector<XCAFGeomToleranceInfo> OcctKernel::xcafGetGeomTolerances(uint32_t docId) {
++std::vector<XCAFGeomToleranceExInfo> OcctKernel::xcafGetGeomTolerancesEx(uint32_t docId) {
+     try {
+         auto it = xcafDocs_.find(docId);
+         if (it == xcafDocs_.end())
+-            throw std::runtime_error("xcafGetGeomTolerances: invalid document ID");
++            throw std::runtime_error("xcafGetGeomTolerancesEx: invalid document ID");
+ 
+         Handle(XCAFDoc_DimTolTool) dimTolTool =
+             XCAFDoc_DocumentTool::DimTolTool(it->second.doc->Main());
+@@ -7274,13 +7388,14 @@ std::vector<XCAFGeomToleranceInfo> OcctKernel::xcafGetGeomTolerances(uint32_t do
+         NCollection_Sequence<TDF_Label> tolLabels;
+         dimTolTool->GetGeomToleranceLabels(tolLabels);
+ 
+-        std::vector<XCAFGeomToleranceInfo> result;
++        std::vector<XCAFGeomToleranceExInfo> result;
+         result.reserve(static_cast<size_t>(tolLabels.Length()));
+ 
+         for (int i = 1; i <= tolLabels.Length(); ++i) {
+             const TDF_Label& tolLabel = tolLabels.Value(i);
+             Handle(XCAFDoc_GeomTolerance) tolAttr;
+-            if (!tolLabel.FindAttribute(XCAFDoc_GeomTolerance::GetID(), tolAttr) || tolAttr.IsNull()) {
++            if (!tolLabel.FindAttribute(XCAFDoc_GeomTolerance::GetID(), tolAttr) ||
++                tolAttr.IsNull()) {
+                 continue;
+             }
+             Handle(XCAFDimTolObjects_GeomToleranceObject) obj = tolAttr->GetObject();
+@@ -7288,10 +7403,42 @@ std::vector<XCAFGeomToleranceInfo> OcctKernel::xcafGetGeomTolerances(uint32_t do
+                 continue;
+             }
+ 
+-            XCAFGeomToleranceInfo info;
++            XCAFGeomToleranceExInfo info;
+             info.labelId = registerLabel(it->second, tolLabel);
+             info.tolType = static_cast<int>(obj->GetType());
+             info.value = obj->GetValue();
++
++            const auto valType = obj->GetTypeOfValue();
++            if (valType == XCAFDimTolObjects_GeomToleranceTypeValue_Diameter) {
++                info.typeOfValue = 1;
++            } else if (valType == XCAFDimTolObjects_GeomToleranceTypeValue_SphericalDiameter) {
++                info.typeOfValue = 2;
++            } else {
++                info.typeOfValue = 0;
++            }
++
++            const auto matReq = obj->GetMaterialRequirementModifier();
++            if (matReq == XCAFDimTolObjects_GeomToleranceMatReqModif_M) {
++                info.matReqModif = 1;
++            } else if (matReq == XCAFDimTolObjects_GeomToleranceMatReqModif_L) {
++                info.matReqModif = 2;
++            } else {
++                info.matReqModif = 0;
++                const auto tolMods = obj->GetModifiers();
++                for (int m = 1; m <= tolMods.Length(); ++m) {
++                    if (tolMods.Value(m) ==
++                        XCAFDimTolObjects_GeomToleranceModif_Maximum_Material_Requirement) {
++                        info.matReqModif = 1;
++                        break;
++                    }
++                    if (tolMods.Value(m) ==
++                        XCAFDimTolObjects_GeomToleranceModif_Least_Material_Requirement) {
++                        info.matReqModif = 2;
++                        break;
++                    }
++                }
++            }
++
+             Handle(TCollection_HAsciiString) semName = obj->GetSemanticName();
+             if (!semName.IsNull()) {
+                 info.name = semName->ToCString();
+@@ -7302,7 +7449,16 @@ std::vector<XCAFGeomToleranceInfo> OcctKernel::xcafGetGeomTolerances(uint32_t do
+             if (datumLabels.IsEmpty()) {
+                 XCAFDoc_DimTolTool::GetDatumOfTolerLabels(tolLabel, datumLabels);
+             }
+-            std::string joinedDatums;
++
++            struct DatumRefItem {
++                int position;
++                int order;
++                std::string name;
++                std::string modifier;
++            };
++            std::vector<DatumRefItem> refs;
++            refs.reserve(static_cast<size_t>(datumLabels.Length()));
++
+             for (int d = 1; d <= datumLabels.Length(); ++d) {
+                 Handle(XCAFDoc_Datum) datumAttr;
+                 if (!datumLabels.Value(d).FindAttribute(XCAFDoc_Datum::GetID(), datumAttr) ||
+@@ -7310,26 +7466,169 @@ std::vector<XCAFGeomToleranceInfo> OcctKernel::xcafGetGeomTolerances(uint32_t do
+                     continue;
+                 }
+                 std::string dName;
++                int dPos = INT_MAX;
++                std::string dMod = "RFS";
+                 Handle(XCAFDimTolObjects_DatumObject) dObj = datumAttr->GetObject();
+-                if (!dObj.IsNull() && !dObj->GetName().IsNull()) {
+-                    dName = dObj->GetName()->ToCString();
+-                } else if (!datumAttr->GetName().IsNull()) {
++                if (!dObj.IsNull()) {
++                    if (!dObj->GetName().IsNull() && dObj->GetName()->Length() > 0) {
++                        dName = dObj->GetName()->ToCString();
++                    }
++                    if (dObj->GetPosition() > 0) {
++                        dPos = dObj->GetPosition();
++                    }
++                    const auto dMods = dObj->GetModifiers();
++                    for (int m = 1; m <= dMods.Length(); ++m) {
++                        if (dMods.Value(m) ==
++                            XCAFDimTolObjects_DatumSingleModif_MaximumMaterialRequirement) {
++                            dMod = "MMC";
++                            break;
++                        }
++                        if (dMods.Value(m) ==
++                            XCAFDimTolObjects_DatumSingleModif_LeastMaterialRequirement) {
++                            dMod = "LMC";
++                            break;
++                        }
++                    }
++                }
++                if (dName.empty() && !datumAttr->GetName().IsNull() &&
++                    datumAttr->GetName()->Length() > 0) {
+                     dName = datumAttr->GetName()->ToCString();
+-                } else if (!datumAttr->GetIdentification().IsNull()) {
++                }
++                if (dName.empty() && !datumAttr->GetIdentification().IsNull() &&
++                    datumAttr->GetIdentification()->Length() > 0) {
+                     dName = datumAttr->GetIdentification()->ToCString();
+                 }
+                 if (!dName.empty()) {
+-                    if (!joinedDatums.empty()) joinedDatums.push_back(',');
+-                    joinedDatums += dName;
++                    refs.push_back(DatumRefItem{dPos, d, std::move(dName), std::move(dMod)});
+                 }
+             }
+-            info.datumNames = joinedDatums;
++
++            std::sort(refs.begin(), refs.end(),
++                      [](const DatumRefItem& a, const DatumRefItem& b) {
++                          if (a.position != b.position) return a.position < b.position;
++                          return a.order < b.order;
++                      });
++
++            std::string joinedDatums;
++            std::string joinedMods;
++            for (const auto& r : refs) {
++                if (!joinedDatums.empty()) {
++                    joinedDatums.push_back(',');
++                    joinedMods.push_back(',');
++                }
++                joinedDatums += r.name;
++                joinedMods += r.modifier;
++            }
++            info.datumNames = std::move(joinedDatums);
++            info.datumModifiers = std::move(joinedMods);
+             result.push_back(std::move(info));
+         }
+ 
+         return result;
+     } catch (const Standard_Failure& e) {
+-        throw std::runtime_error(std::string("xcafGetGeomTolerances: ") + e.what());
++        throw std::runtime_error(std::string("xcafGetGeomTolerancesEx: ") + e.what());
++    }
++}
++
++std::vector<XCAFGeomToleranceInfo> OcctKernel::xcafGetGeomTolerances(uint32_t docId) {
++    auto exList = xcafGetGeomTolerancesEx(docId);
++    std::vector<XCAFGeomToleranceInfo> result;
++    result.reserve(exList.size());
++    for (auto& ex : exList) {
++        XCAFGeomToleranceInfo info;
++        info.labelId = ex.labelId;
++        info.tolType = ex.tolType;
++        info.value = ex.value;
++        info.name = std::move(ex.name);
++        info.datumNames = std::move(ex.datumNames);
++        result.push_back(std::move(info));
++    }
++    return result;
++}
++
++std::vector<XCAFDatumInfo> OcctKernel::xcafGetDatums(uint32_t docId) {
++    try {
++        auto it = xcafDocs_.find(docId);
++        if (it == xcafDocs_.end())
++            throw std::runtime_error("xcafGetDatums: invalid document ID");
++
++        Handle(XCAFDoc_DimTolTool) dimTolTool =
++            XCAFDoc_DocumentTool::DimTolTool(it->second.doc->Main());
++
++        NCollection_Sequence<TDF_Label> datumLabels;
++        dimTolTool->GetDatumLabels(datumLabels);
++
++        std::map<std::string, XCAFDatumInfo> byName;
++        for (int i = 1; i <= datumLabels.Length(); ++i) {
++            const TDF_Label& datumLabel = datumLabels.Value(i);
++            Handle(XCAFDoc_Datum) datumAttr;
++            if (!datumLabel.FindAttribute(XCAFDoc_Datum::GetID(), datumAttr) ||
++                datumAttr.IsNull()) {
++                continue;
++            }
++            Handle(XCAFDimTolObjects_DatumObject) dObj = datumAttr->GetObject();
++            std::string dName;
++            if (!dObj.IsNull() && !dObj->GetName().IsNull() && dObj->GetName()->Length() > 0) {
++                dName = dObj->GetName()->ToCString();
++            } else if (!datumAttr->GetName().IsNull() && datumAttr->GetName()->Length() > 0) {
++                dName = datumAttr->GetName()->ToCString();
++            } else if (!datumAttr->GetIdentification().IsNull() &&
++                       datumAttr->GetIdentification()->Length() > 0) {
++                dName = datumAttr->GetIdentification()->ToCString();
++            }
++            if (dName.empty()) {
++                continue;
++            }
++
++            std::string dDesc;
++            if (!datumAttr->GetDescription().IsNull() &&
++                datumAttr->GetDescription()->Length() > 0) {
++                dDesc = datumAttr->GetDescription()->ToCString();
++            } else if (!dObj.IsNull() && !dObj->GetSemanticName().IsNull() &&
++                       dObj->GetSemanticName()->Length() > 0) {
++                dDesc = dObj->GetSemanticName()->ToCString();
++            }
++
++            std::string dId;
++            if (!datumAttr->GetIdentification().IsNull() &&
++                datumAttr->GetIdentification()->Length() > 0) {
++                dId = datumAttr->GetIdentification()->ToCString();
++            } else {
++                dId = dName;
++            }
++
++            const int labelId = registerLabel(it->second, datumLabel);
++            auto existing = byName.find(dName);
++            if (existing == byName.end()) {
++                XCAFDatumInfo info;
++                info.labelId = labelId;
++                info.name = dName;
++                info.description = std::move(dDesc);
++                info.identification = std::move(dId);
++                byName.emplace(std::move(dName), std::move(info));
++            } else {
++                if (existing->second.description.empty() && !dDesc.empty()) {
++                    existing->second.description = std::move(dDesc);
++                }
++                if (existing->second.identification.empty() && !dId.empty()) {
++                    existing->second.identification = std::move(dId);
++                }
++            }
++        }
++
++        std::vector<XCAFDatumInfo> result;
++        result.reserve(byName.size());
++        for (auto& kv : byName) {
++            result.push_back(std::move(kv.second));
++        }
++        std::sort(result.begin(), result.end(),
++                  [](const XCAFDatumInfo& a, const XCAFDatumInfo& b) {
++                      if (a.name != b.name) return a.name < b.name;
++                      return a.labelId < b.labelId;
++                  });
++        return result;
++    } catch (const Standard_Failure& e) {
++        throw std::runtime_error(std::string("xcafGetDatums: ") + e.what());
+     }
+ }
+ 
+diff --git i/facade/include/occt_kernel.h w/facade/include/occt_kernel.h
+index 971aaea..0ba5561 100644
+--- i/facade/include/occt_kernel.h
++++ w/facade/include/occt_kernel.h
+@@ -330,6 +330,26 @@ struct XCAFGeomToleranceInfo {
+     std::string datumNames;
+ };
+ 
++/// XCAF semantic datum definition returned from X-04 DimTol queries.
++struct XCAFDatumInfo {
++    int labelId = 0;
++    std::string name;
++    std::string description;
++    std::string identification;
++};
++
++/// Extended XCAF geometric tolerance info returned from X-04 DimTol queries.
++struct XCAFGeomToleranceExInfo {
++    int labelId = 0;
++    int tolType = 0;
++    double value = 0.0;
++    int typeOfValue = 0;
++    int matReqModif = 0;
++    std::string name;
++    std::string datumNames;
++    std::string datumModifiers;
++};
++
+ /// Arena-based OCCT kernel — full brepjs KernelAdapter coverage.
+ class OcctKernel {
+   public:
+@@ -725,7 +745,12 @@ class OcctKernel {
+                      const std::string& description, const std::string& identification);
+     int xcafAddGeomTolerance(uint32_t docId, int shapeLabelId, int tolType, double value,
+                              std::vector<int> datumLabelIds, const std::string& name);
++    int xcafAddGeomToleranceEx(uint32_t docId, int shapeLabelId, int tolType, double value,
++                               int typeOfValue, int matReqModif, std::vector<int> datumLabelIds,
++                               std::vector<int> datumModifiers, const std::string& name);
+     std::vector<XCAFGeomToleranceInfo> xcafGetGeomTolerances(uint32_t docId);
++    std::vector<XCAFGeomToleranceExInfo> xcafGetGeomTolerancesEx(uint32_t docId);
++    std::vector<XCAFDatumInfo> xcafGetDatums(uint32_t docId);
+     void xcafSetColor(uint32_t docId, int labelId, double r, double g, double b);
+     void xcafSetName(uint32_t docId, int labelId, const std::string& name);
+     XCAFLabelInfo xcafGetLabelInfo(uint32_t docId, int labelId);
+diff --git i/facade/src/kernel.cpp w/facade/src/kernel.cpp
+index 8556949..0b8dfde 100644
+--- i/facade/src/kernel.cpp
++++ w/facade/src/kernel.cpp
+@@ -1456,6 +1456,7 @@ std::string writeStep(const Handle(TDocStd_Document) & doc, const StepWriteOptio
+     STEPCAFControl_Writer writer;
+     writer.SetColorMode(true);
+     writer.SetNameMode(true);
++    writer.SetDimTolMode(true);
+     writer.SetShapeProcessFlags(stepShapeProcessFlags());
+     if (!writer.Transfer(doc, stepParameters(options), STEPControl_AsIs)) {
+         throw std::runtime_error(std::string(op) + ": transfer failed");
+@@ -1603,30 +1604,44 @@ TopoDS_Shape OcctKernel::normalizeSolidOrientation(const TopoDS_Shape& shape) {
+     return shape;
+ }
+ 
++namespace {
++
++bool isBoxWithinSafeLimit(const Bnd_Box& box, double maxDiagMm) {
++    if (box.IsVoid()) {
++        return true;
++    }
++    if (box.IsOpen()) {
++        return false;
++    }
++    double xmin = 0.0, ymin = 0.0, zmin = 0.0;
++    double xmax = 0.0, ymax = 0.0, zmax = 0.0;
++    box.Get(xmin, ymin, zmin, xmax, ymax, zmax);
++    const double dx = xmax - xmin;
++    const double dy = ymax - ymin;
++    const double dz = zmax - zmin;
++    const double diag = std::hypot(dx, std::hypot(dy, dz));
++    return std::isfinite(xmin) && std::isfinite(ymin) && std::isfinite(zmin) &&
++           std::isfinite(xmax) && std::isfinite(ymax) && std::isfinite(zmax) &&
++           std::isfinite(diag) && diag <= maxDiagMm;
++}
++
++} // namespace
++
+ // Shared mesh builder for tessellate() and tessellateRelative(). `relative`
+ // selects per-edge size-relative deflection vs. absolute.
+ MeshData OcctKernel::buildMeshData(const TopoDS_Shape& shape, double linearDeflection,
+                                    double angularDeflection, bool relative) {
++    // Fast path O(N) on 99.9% of shapes; optimal fallback ONLY when fast Add is open or > 1e12 mm.
+     Bnd_Box bbox;
+     BRepBndLib::Add(shape, bbox);
+-    if (!bbox.IsVoid()) {
+-        if (bbox.IsOpen()) {
+-            throw std::runtime_error(
+-                "tessellate: shape bounding box exceeds 1e12 mm safe mesh limit");
+-        }
+-        double xmin = 0.0, ymin = 0.0, zmin = 0.0;
+-        double xmax = 0.0, ymax = 0.0, zmax = 0.0;
+-        bbox.Get(xmin, ymin, zmin, xmax, ymax, zmax);
+-        const double dx = xmax - xmin;
+-        const double dy = ymax - ymin;
+-        const double dz = zmax - zmin;
+-        const double diag = std::hypot(dx, std::hypot(dy, dz));
+-        if (!std::isfinite(xmin) || !std::isfinite(ymin) || !std::isfinite(zmin) ||
+-            !std::isfinite(xmax) || !std::isfinite(ymax) || !std::isfinite(zmax) ||
+-            !std::isfinite(diag) || diag > 1.0e12) {
+-            throw std::runtime_error(
+-                "tessellate: shape bounding box exceeds 1e12 mm safe mesh limit");
+-        }
++    if (!isBoxWithinSafeLimit(bbox, 1.0e12)) {
++        Bnd_Box optBox;
++        BRepBndLib::AddOptimal(shape, optBox, Standard_False, Standard_False);
++        bbox = optBox;
++    }
++    if (!isBoxWithinSafeLimit(bbox, 1.0e12)) {
++        throw std::runtime_error(
++            "tessellate: shape bounding box exceeds 1e12 mm safe mesh limit");
+     }
+ 
+     BRepMesh_IncrementalMesh mesher(shape, linearDeflection, relative, angularDeflection, false);
