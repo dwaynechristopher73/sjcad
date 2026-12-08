@@ -517,11 +517,11 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       const allSixDirs = ['kernel', 'interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
       const lockedFloors: Readonly<Record<(typeof allSixDirs)[number], number>> = {
         kernel: 60,
-        interchange: 48,
+        interchange: 49,
         leather: 40,
         horology: 33,
         assembly: 61,
-        cam: 35,
+        cam: 36,
       };
       for (const dir of allSixDirs) {
         const pkgDir = path.join(REPO_ROOT, 'packages', dir);
@@ -1383,7 +1383,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify upward ratchet boundaries: @sjcad/cam 34% (< 35%) and @sjcad/interchange 47% (< 48%, Wave 20 ADR 032) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 35% (< 36%) and @sjcad/interchange 48% (< 49%, Wave 21 ADR 033) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1392,8 +1392,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/turning/turning-2axis.ts': [
-              ...Array.from({ length: 34 }, () => 'Killed' as const),
-              ...Array.from({ length: 66 }, () => 'Survived' as const),
+              ...Array.from({ length: 35 }, () => 'Killed' as const),
+              ...Array.from({ length: 65 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1409,7 +1409,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowCamCli.status).toBe(1);
-      expect(lowCamCli.stderr).toContain('thresholds.break 35.00%');
+      expect(lowCamCli.stderr).toContain('thresholds.break 36.00%');
 
       const lowInterchangeDir = makeTempDir('sjcad-mut-low-interchange-');
       const lowInterchangeShardDir = path.join(lowInterchangeDir, 'mutation-report-interchange-2d-svg');
@@ -1419,8 +1419,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/2d/svg-exporter.ts': [
-              ...Array.from({ length: 47 }, () => 'Killed' as const),
-              ...Array.from({ length: 53 }, () => 'Survived' as const),
+              ...Array.from({ length: 48 }, () => 'Killed' as const),
+              ...Array.from({ length: 52 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1436,7 +1436,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowInterchangeCli.status).toBe(1);
-      expect(lowInterchangeCli.stderr).toContain('thresholds.break 48.00%');
+      expect(lowInterchangeCli.stderr).toContain('thresholds.break 49.00%');
     });
 
     it('enforces two-layer completeness guard (Layer A exact canonical shards + duplicate rejection; Layer B exact stryker.config.json::mutate files) with zero false positives on single-shard dispatch and desktop runs', () => {
