@@ -512,12 +512,12 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     });
   });
 
-  describe('Q-01: Phase 1 + 2A StrykerJS configs, 93-shard matrix, 6/6 timeout tuning & strict run-mutation-summary.mjs', () => {
-    it('configures all 6 packages with timeoutMS=5000, timeoutFactor=2, 6/6 vitest testTimeout >= 15000, vitest.stryker-pure.config.ts, 93-shard --concurrency 2 mutation.yml, and contiguous blank-line range partitions', () => {
+  describe('Q-01: Phase 1 + 2A StrykerJS configs, 94-shard matrix, 6/6 timeout tuning & strict run-mutation-summary.mjs', () => {
+    it('configures all 6 packages with timeoutMS=5000, timeoutFactor=2, 6/6 vitest testTimeout >= 15000, vitest.stryker-pure.config.ts, 94-shard --concurrency 2 mutation.yml, and contiguous blank-line range partitions', () => {
       const allSixDirs = ['kernel', 'interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
       const lockedFloors: Readonly<Record<(typeof allSixDirs)[number], number>> = {
         kernel: 60,
-        interchange: 46,
+        interchange: 48,
         leather: 40,
         horology: 33,
         assembly: 61,
@@ -665,6 +665,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'interchange-2d-drawing-pdf',
         'interchange-2d-drawing-layout',
         'interchange-2d-drawing-gdt',
+        'interchange-2d-drawing-multisheet',
         'interchange-3d',
         'interchange-verify-laser-svg',
         'interchange-verify-laser-dxf',
@@ -712,7 +713,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'cam-turning-core-b',
         'cam-turning-post-backplot',
       ];
-      expect(expectedShards).toHaveLength(93);
+      expect(expectedShards).toHaveLength(94);
       expect(mutationYml).toContain(`(${expectedShards.length}-Shard Phase 1 + 2A)`);
       expect(mutationYml).toContain(`all ${expectedShards.length} parallel shards`);
       expect(mutationYml).toContain(`Merge ${expectedShards.length} Shards & Enforce Package Thresholds`);
@@ -723,14 +724,14 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         (acc, pkg) => acc + pkg.shards.length,
         0,
       );
-      expect(totalConfiguredShards).toBe(93);
+      expect(totalConfiguredShards).toBe(94);
       expect(mutationYml).toContain('summarize:');
       expect(mutationYml).toContain('scripts/run-mutation-summary.mjs');
 
       // Programmatic partition check: every package's mutation.yml shard union === stryker.config.json::mutate
       // (0 missing, 0 duplicate full-files, and exact contiguous blank-line [1..L1],[L1+1..L2],..,[Lk+1..999999] partitions for split files)
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(93);
+      expect(parsedShards).toHaveLength(94);
       expect(parsedShards.map((s) => s.shard)).toEqual(expectedShards);
       const summaryShards = runMutationMod.MUTATION_PACKAGES.flatMap((p) => p.shards);
       expect(summaryShards).toEqual(expectedShards);
@@ -1381,7 +1382,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify Wave 19 upward ratchet boundaries: @sjcad/cam 34% (< 35%) and @sjcad/interchange 45% (< 46%) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 34% (< 35%) and @sjcad/interchange 47% (< 48%, Wave 20 ADR 032) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1417,8 +1418,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/2d/svg-exporter.ts': [
-              ...Array.from({ length: 45 }, () => 'Killed' as const),
-              ...Array.from({ length: 55 }, () => 'Survived' as const),
+              ...Array.from({ length: 47 }, () => 'Killed' as const),
+              ...Array.from({ length: 53 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1434,19 +1435,19 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowInterchangeCli.status).toBe(1);
-      expect(lowInterchangeCli.stderr).toContain('thresholds.break 46.00%');
+      expect(lowInterchangeCli.stderr).toContain('thresholds.break 48.00%');
     });
 
     it('enforces two-layer completeness guard (Layer A exact canonical shards + duplicate rejection; Layer B exact stryker.config.json::mutate files) with zero false positives on single-shard dispatch and desktop runs', () => {
       const mutationYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'mutation.yml'), 'utf8');
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(93);
+      expect(parsedShards).toHaveLength(94);
 
       /**
-       * Build a complete synthetic 93-shard report map covering all 106 configured stryker.config.json
+       * Build a complete synthetic 94-shard report map covering all 106 configured stryker.config.json
        * files with non-overlapping line-numbered mutants so Layer A and Layer B both pass when intact.
        */
-      function buildComplete93ShardInputs(): { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] {
+      function buildComplete94ShardInputs(): { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] {
         const inputs: { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] = [];
         let uniqueLine = 10;
         for (const shard of parsedShards) {
@@ -1502,10 +1503,10 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         }
       }
 
-      const fullInputs = buildComplete93ShardInputs();
-      expect(fullInputs).toHaveLength(93);
+      const fullInputs = buildComplete94ShardInputs();
+      expect(fullInputs).toHaveLength(94);
 
-      // Baseline positive control: complete 93/93 shards + 106/106 files passes unit & CLI with --require-all-packages --require-all-shards
+      // Baseline positive control: complete 94/94 shards + 106/106 files passes unit & CLI with --require-all-packages --require-all-shards
       const completeUnit = runMutationMod.summarizeMutationReports(fullInputs, {
         commit: 'abc1234',
         commitFullSha: 'a'.repeat(40),
@@ -1542,7 +1543,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(withoutTypeOnlyUnit.allThresholdsPassed).toBe(true);
       expect(withoutTypeOnlyUnit.failures).toEqual([]);
 
-      const completeDir = makeTempDir('sjcad-mut-complete-93-');
+      const completeDir = makeTempDir('sjcad-mut-complete-94-');
       writeShardDir(completeDir, fullInputs);
       const completeOut = path.join(completeDir, 'summary.json');
       const completeCli = spawnSync(
@@ -1625,6 +1626,50 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       );
       expect(missingHalfCli.status).toBe(1);
       expect(missingHalfCli.stderr).toContain('cam-milling-25d-b1');
+
+      // Negative control #2b (Wave 20 Track A): dropping the newly split `interchange-2d-drawing-multisheet` shard
+      // MUST fail both Layer A (missing required shard) and Layer B (missing `src/2d/technical-drawing-multisheet.ts`) with CLI exit 1.
+      const missingMultisheetInputs = fullInputs.filter((x) => x.shardId !== 'interchange-2d-drawing-multisheet');
+      const missingMultisheetUnit = runMutationMod.summarizeMutationReports(missingMultisheetInputs, {
+        commit: 'abc1234',
+        commitFullSha: 'a'.repeat(40),
+        hostClass: 'ci',
+        requireAllPackages: true,
+        requireAllShards: true,
+      });
+      expect(missingMultisheetUnit.allThresholdsPassed).toBe(false);
+      expect(missingMultisheetUnit.packages['@sjcad/interchange']?.passedThreshold).toBe(false);
+      expect(
+        missingMultisheetUnit.failures.some(
+          (f) =>
+            f.includes('@sjcad/interchange') &&
+            f.includes('missing 1 required shard(s): interchange-2d-drawing-multisheet'),
+        ),
+      ).toBe(true);
+      expect(
+        missingMultisheetUnit.failures.some(
+          (f) =>
+            f.includes('@sjcad/interchange') &&
+            f.includes('src/2d/technical-drawing-multisheet.ts'),
+        ),
+      ).toBe(true);
+
+      const missingMultisheetDir = makeTempDir('sjcad-mut-miss-multisheet-');
+      writeShardDir(missingMultisheetDir, missingMultisheetInputs);
+      const missingMultisheetCli = spawnSync(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, 'scripts', 'run-mutation-summary.mjs'),
+          `--in-dir=${missingMultisheetDir}`,
+          '--host-class=ci',
+          '--require-all-packages',
+          '--require-all-shards',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      );
+      expect(missingMultisheetCli.status).toBe(1);
+      expect(missingMultisheetCli.stderr).toContain('interchange-2d-drawing-multisheet');
+      expect(missingMultisheetCli.stderr).toContain('src/2d/technical-drawing-multisheet.ts');
 
       // Duplicate shard ID rejection (Layer A)
       const duplicateShardUnit = runMutationMod.summarizeMutationReports(
