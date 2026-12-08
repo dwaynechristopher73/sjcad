@@ -1060,6 +1060,11 @@
       "category": "Export & Shop Output",
       "summary": "Download a deterministic 1:1 true-scale PDF 1.4 blueprint (72/25.4 pt/mm) for shop printing or caliper verification."
     },
+    "mach-d02-export-step-pmi-btn": {
+      "title": "Export STEP AP242 + Semantic PMI",
+      "category": "Export & Shop Output",
+      "summary": "Download a deterministic ISO 10303-242 STEP B-Rep with embedded semantic GD&T tolerances, datums, material condition modifiers, and CAx-IF GVP v4.6 validation properties."
+    },
     "mach-d02-export-svg-btn": {
       "title": "Export Dimensioned Drawing SVG",
       "category": "Export & Shop Output",

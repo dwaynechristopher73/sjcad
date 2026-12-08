@@ -751,7 +751,8 @@ export type HlrPackageExportFormat =
   | 'machining-setup-package'
   | 'drawing-svg'
   | 'drawing-dxf'
-  | 'drawing-pdf';
+  | 'drawing-pdf'
+  | 'step-ap242-pmi';
 
 export interface HlrPackageExportPayload {
   readonly filename: string;

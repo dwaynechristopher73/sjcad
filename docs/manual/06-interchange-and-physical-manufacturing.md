@@ -189,3 +189,18 @@ Every physical part starts with a file crossing from SJ Cad to a laser cutter, c
 - **1:1 Multi-Sheet Tiled Pattern Registration (`computeTileGridLayout`, `'tiled-1to1'`):** For leather patterns or long parts exceeding printable extents $(W_{\text{print}}, H_{\text{print}})$ with overlap $o$ (default `10.0 mm`), tile counts satisfy:
   $$N_x = \left\lceil \frac{W_{\text{part}} - o}{W_{\text{print}} - o} \right\rceil, \qquad N_y = \left\lceil \frac{H_{\text{part}} - o}{H_{\text{print}} - o} \right\rceil$$
   emitting exact `5.0 mm` (`TILE_REGISTRATION_CROSSHAIR_SIZE_MM`) registration crosshairs at shared tile corners and a Sheet Index Grid on every sheet.
+
+---
+
+## 13. ISO 10303-242 Semantic PMI Encoding, Datum Precedence & CAx-IF GVP Coexistence (`EQ-INT-014`, `X-04` / `X-02` / `K-08`)
+
+- **Provenance:** `normative` (ISO 10303-242 / ISO 1101, `ADR 032` §2 & §4, `X-04` promoted `MUST-MATCH` `83/25/4` `109/112`, `X-02`, `K-08`)
+- **Source:** `packages/interchange/src/3d/{step-ap242-pmi,step-ap242-pmi-brep}.ts` (`STEP_AP242_DEFAULT_PMI_TOL_ERROR_MM`, `GDT_TO_XCAF_TOLERANCE_KIND`, `XCAF_TO_GDT_CHARACTERISTIC`, `STEP_AP242_TOLERANCE_ENTITY_KEYWORDS`, `convertDrawingGdtToStepPmi`, `normalizeStepAp242PmiPayload`, `auditStepAp242SemanticPmiText`, `compareStepAp242PmiRoundTrip`, `proposeDefaultStepAp242Pmi`, `exportStepAp242WithSemanticPmi`, `verifyStepAp242SemanticPmiRoundTrip`) and `occt-wasm@5.18.6-sjcad.3` (`XCAFDoc_DimTolTool` Ex bindings)
+- **Bidirectional ISO 1101 <-> ISO 10303-242 Mapping (`GDT_TO_XCAF_TOLERANCE_KIND`, `STEP_AP242_TOLERANCE_ENTITY_KEYWORDS`):**
+  - Maps all 7 Wave 19 `GdtCharacteristicId`s bijectively onto OCCT `XCAFDimTolObjects_GeomToleranceType` and ISO 10303-242 Part 21 entities (`FLATNESS_TOLERANCE`, `PERPENDICULARITY_TOLERANCE`, `PARALLELISM_TOLERANCE`, `CONCENTRICITY_TOLERANCE`, `POSITION_TOLERANCE`, `CIRCULAR_RUNOUT_TOLERANCE`, `TOTAL_RUNOUT_TOLERANCE`), reusing `validateGdtDatumLetter` & `validateGdtFeatureControlFrame` directly with zero grammar duplication.
+  - Preserves cylindrical `Ø` tolerance zones (`TOLERANCE_ZONE_FORM`), material condition modifiers (`RFS`, `MMC` -> `MAXIMUM_MATERIAL_REQUIREMENT`, `LMC` -> `LEAST_MATERIAL_REQUIREMENT`), and isolated per-FCF datum precedence (`[A][B][C]` vs `[B][A]`) + per-datum `MMC`/`LMC` modifiers without corrupting shared `XCAFDoc_Datum` labels.
+- **Sub-Micron IEEE-754 Round-Trip Bound & CAx-IF GVP v4.6 Coexistence (`compareStepAp242PmiRoundTrip`, `exportStepAp242WithSemanticPmi`):**
+  - Tolerance values write in canonical IEEE-754 millimeters (`SI_UNIT(.MILLI.,.METRE.)`), supporting horology tolerances down to `0.0001 mm` (`0.1 µm`), verified on `STEPCAFControl_Reader` readback:
+    $$|t_{\text{imported}} - t_{\text{expected}}| \le 10^{-6}\text{ mm} \quad (\text{internal round-trip } \le 10^{-9}\text{ mm})$$
+  - `normalizeStepAp242PmiPayload` sorts datums and frames deterministically so `K-08` `3×` repeated exports produce byte-identical SHA-256 digests (`0` wall-clock timestamps).
+  - `injectCaxIfValidationProperties` appends `X-02` CAx-IF GVP v4.6 entities monotonically starting at `maxEntityId + 1` with zero `#entity` ID collisions (`volRel <= 1e-6`, `areaRel <= 1e-6`, `centroidErr <= 1e-6 mm`), and `verifyStepAp242SemanticPmiRoundTrip` releases every imported OCCT handle inside `try/finally` (`P-13 = 0`).

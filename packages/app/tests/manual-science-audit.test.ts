@@ -86,16 +86,22 @@ import {
   DST_HEADER_BYTES,
   DST_MAX_STEP_UNITS,
   DST_UNITS_PER_MM,
+  GDT_TO_XCAF_TOLERANCE_KIND,
   ISO_5455_SCALES,
   LEATHER_CAM_LAYER_MAP,
   MAX_VERIFY_TRIANGLES,
   PDF_PT_PER_MM,
+  STEP_AP242_DEFAULT_PMI_TOL_ERROR_MM,
+  STEP_AP242_TOLERANCE_ENTITY_KEYWORDS,
   TILE_REGISTRATION_CROSSHAIR_SIZE_MM,
+  XCAF_TO_GDT_CHARACTERISTIC,
   arcToCubicBeziers,
+  auditStepAp242SemanticPmiText,
   buildBridgeportDroTable,
   buildOfflineVerificationCertificate,
   buildPrintableReferenceOverlaySvg,
   clipCurvesToDetailCircle,
+  compareStepAp242PmiRoundTrip,
   composeMultiSheetTechnicalDrawing,
   composeTechnicalDrawingSheet,
   computeCompoundCompensationChain,
@@ -105,10 +111,12 @@ import {
   computeKerfFromCoupon,
   computeReciprocalScaleAxis,
   computeTileGridLayout,
+  convertDrawingGdtToStepPmi,
   evaluateLeatherCamSafety,
   evaluateMaterialCompensation,
   exportClickerDie,
   exportLeatherCamDocument,
+  exportStepAp242WithSemanticPmi,
   exportStl,
   exportTajimaDst,
   exportToSvg,
@@ -120,6 +128,7 @@ import {
   listVirtualMachinePresets,
   mergeCalibrationIntoPreset,
   mmToPdfPt,
+  normalizeStepAp242PmiPayload,
   packDimensionLanes,
   parsePdf14Metrics,
   parseTajimaDst,
@@ -132,6 +141,7 @@ import {
   verifyClickerDieArtifact,
   verifyLaser2DArtifact,
   verifyMesh3dpArtifact,
+  verifyStepAp242SemanticPmiRoundTrip,
   verifyTajimaDstArtifact,
   writeMultiPageVectorPdf14,
   writeVectorPdf14,
@@ -253,10 +263,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.8.0');
+    expect(registry.platformVersion).toBe('1.9.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(64);
+    expect(registry.formulas.length).toBe(65);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -1987,5 +1997,88 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(pack.sheetCount).toBe(2);
     expect(pack.forbiddenCncTokenCount).toBe(0);
     expect(parsePdf14Metrics(pack.multiPagePdfBytes).pageCount).toBe(2);
+  });
+
+  it('EQ-INT-014: verifies live ISO 10303-242 STEP AP242 semantic PMI + X-02 CAx-IF GVP coexistence, K-08 3x parity & P-13 = 0', async () => {
+    expect(STEP_AP242_DEFAULT_PMI_TOL_ERROR_MM).toBe(1e-6);
+    expect(Object.keys(GDT_TO_XCAF_TOLERANCE_KIND)).toHaveLength(7);
+    expect(Object.keys(STEP_AP242_TOLERANCE_ENTITY_KEYWORDS)).toHaveLength(7);
+    for (const [gdtId, xcafKind] of Object.entries(GDT_TO_XCAF_TOLERANCE_KIND)) {
+      expect(XCAF_TO_GDT_CHARACTERISTIC[xcafKind]).toBe(gdtId);
+    }
+
+    const converted = convertDrawingGdtToStepPmi(
+      'AUDIT_PLATE',
+      'horology',
+      [
+        { id: 'dA', label: 'A', viewId: 'front', anchorModelMm: [0, 0], stemDirection: [0, -1] },
+        { id: 'dB', label: 'B', viewId: 'top', anchorModelMm: [0, 0], stemDirection: [0, -1] },
+      ],
+      [
+        { id: 'FCF_FLAT', viewId: 'front', characteristic: 'flatness', toleranceMm: 0.0001, anchorModelMm: [0, 0] },
+        {
+          id: 'FCF_POS',
+          viewId: 'top',
+          characteristic: 'position',
+          toleranceMm: 0.005,
+          diameterZone: true,
+          modifier: 'MMC',
+          datums: [{ label: 'A', modifier: 'RFS' }, { label: 'B', modifier: 'MMC' }],
+          anchorModelMm: [0, 0],
+        },
+      ],
+    );
+    const normalized = normalizeStepAp242PmiPayload(converted);
+    expect(normalized.datums.map((d) => d.name)).toEqual(['A', 'B']);
+    expect(normalized.geomTolerances).toHaveLength(2);
+
+    const kernel = await createOcctWasmKernel();
+    const plate = kernel.createBox({ width: 60, depth: 40, height: 10 });
+    try {
+      const exp1 = exportStepAp242WithSemanticPmi(kernel, plate, {
+        partName: 'AUDIT_PMI_PLATE',
+        precisionProfile: 'horology',
+        pmi: converted,
+        includeCaxIf: true,
+        verifyRoundTrip: true,
+      });
+      const exp2 = exportStepAp242WithSemanticPmi(kernel, plate, {
+        partName: 'AUDIT_PMI_PLATE',
+        precisionProfile: 'horology',
+        pmi: converted,
+        includeCaxIf: true,
+      });
+      const exp3 = exportStepAp242WithSemanticPmi(kernel, plate, {
+        partName: 'AUDIT_PMI_PLATE',
+        precisionProfile: 'horology',
+        pmi: converted,
+        includeCaxIf: true,
+      });
+      expect(exp1.syntaxAudit.valid).toBe(true);
+      expect(exp1.pmiAudit.valid).toBe(true);
+      expect(exp1.pmiAudit.hasCaxIfValidationProperties).toBe(true);
+      expect(exp1.pmiAudit.hasMmcModifierEntity).toBe(true);
+      expect(exp1.caxIfConsistency?.passed).toBe(true);
+      expect(exp1.roundTrip?.passed).toBe(true);
+      expect(exp1.roundTrip?.pmiDiff.maxToleranceValueErrorMm).toBeLessThanOrEqual(1e-6);
+
+      const directAudit = auditStepAp242SemanticPmiText(exp1.stepText, converted);
+      expect(directAudit.valid).toBe(true);
+      const rt = verifyStepAp242SemanticPmiRoundTrip(kernel, exp1.stepText, converted, {
+        expectedMetrics: exp1.metrics,
+      });
+      expect(rt.passed).toBe(true);
+      const directDiff = compareStepAp242PmiRoundTrip(converted, rt.importedDatums, rt.importedTolerances);
+      expect(directDiff.passed).toBe(true);
+      expect(directDiff.maxToleranceValueErrorMm).toBeLessThanOrEqual(1e-6);
+
+      // K-08 3x SHA-256 byte determinism
+      expect(sha256Hex(exp1.stepText)).toBe(sha256Hex(exp2.stepText));
+      expect(sha256Hex(exp2.stepText)).toBe(sha256Hex(exp3.stepText));
+    } finally {
+      kernel.releaseShape(plate);
+      expect(kernel.getActiveShapeCount()).toBe(0);
+      expect(kernel.getWasmShapeCount()).toBe(0);
+    }
   });
 });

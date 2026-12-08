@@ -3553,9 +3553,6 @@ summary.studio-section-title {
   padding: 6px 8px;
   background: rgba(15, 23, 42, 0.45);
 }
-.mach-d02-details[open] + .mach-d02-details:not([open]) {
-  display: none;
-}
 .mach-d02-summary {
   cursor: pointer;
   font-size: 11px;
