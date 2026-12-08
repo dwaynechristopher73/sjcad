@@ -271,6 +271,141 @@ describe('INFRA-WASM-1 custom occt-wasm (5.18.6-sjcad.1) patches & bindings', ()
           },
         ]),
       ).toThrow(RangeError);
+
+      expect(() =>
+        kernel.exportXcafStep([
+          {
+            shapeId: block,
+            name: 'ZeroTol',
+            geomTolerances: [{ kind: 'flatness', valueMm: 0 }],
+          },
+        ]),
+      ).toThrow(RangeError);
+
+      expect(() =>
+        kernel.exportXcafStep([
+          {
+            shapeId: block,
+            name: 'BadModifier',
+            datums: [{ name: 'A', faceIndex: 0 }],
+            geomTolerances: [
+              {
+                kind: 'position',
+                valueMm: 0.05,
+                modifier: 'INVALID' as unknown as 'MMC',
+                datumRefs: [{ name: 'A' }],
+              },
+            ],
+          },
+        ]),
+      ).toThrow(RangeError);
+
+      expect(() =>
+        kernel.exportXcafStep([
+          {
+            shapeId: block,
+            name: 'EmptyDatumRef',
+            datums: [{ name: 'A', faceIndex: 0 }],
+            geomTolerances: [
+              {
+                kind: 'position',
+                valueMm: 0.05,
+                datumRefs: [{ name: '   ' }],
+              },
+            ],
+          },
+        ]),
+      ).toThrow(RangeError);
+    } finally {
+      for (const id of importedIds) {
+        kernel.releaseShape(id);
+      }
+      kernel.releaseShape(block);
+    }
+    expect(kernel.getActiveShapeCount()).toBe(beforeCount);
+    expect(kernel.getWasmShapeCount()).toBe(beforeCount);
+  });
+
+  it('round-trips extended XCAF PMI (diameterZone, RFS/MMC/LMC, shared-datum [A][B] vs [B][A], datums) via BRepKernel with P-13 = 0', () => {
+    const beforeCount = kernel.getActiveShapeCount();
+    const block = kernel.createBox({ width: 50, depth: 30, height: 15 });
+    const importedIds: ShapeId[] = [];
+    try {
+      const step = kernel.exportXcafStep(
+        [
+          {
+            shapeId: block,
+            name: 'ExtendedPmiBlock',
+            datums: [
+              { name: 'A', description: 'Primary datum', identification: 'A', faceIndex: 0 },
+              { name: 'B', description: 'Secondary datum', identification: 'B', faceIndex: 1 },
+            ],
+            geomTolerances: [
+              {
+                kind: 'position',
+                valueMm: 0.05,
+                diameterZone: true,
+                modifier: 'MMC',
+                datumRefs: [
+                  { name: 'A', modifier: 'RFS' },
+                  { name: 'B', modifier: 'MMC' },
+                ],
+                faceIndex: 2,
+                name: 'Pos_AB',
+              },
+              {
+                kind: 'perpendicularity',
+                valueMm: 0.0001,
+                diameterZone: false,
+                modifier: 'LMC',
+                datumRefs: [
+                  { name: 'B', modifier: 'LMC' },
+                  { name: 'A', modifier: 'MMC' },
+                ],
+                faceIndex: 3,
+                name: 'Perp_BA',
+              },
+            ],
+          },
+        ],
+        { schema: 'AP242' },
+      );
+
+      expect(step).toContain('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING');
+      expect(step).toContain('POSITION_TOLERANCE');
+      expect(step).toContain('PERPENDICULARITY_TOLERANCE');
+      expect(step).toContain('.MAXIMUM_MATERIAL_REQUIREMENT.');
+      expect(step).toContain('.LEAST_MATERIAL_REQUIREMENT.');
+      expect(step).toContain("TOLERANCE_ZONE_FORM('cylindrical or circular')");
+
+      const imported = kernel.importXcafStep(step);
+      importedIds.push(...imported.shapeIds);
+
+      expect((imported.datums ?? []).map((d) => d.name)).toEqual(['A', 'B']);
+      const tols = imported.geomTolerances ?? [];
+      expect(tols).toHaveLength(2);
+
+      const pos = tols.find((t) => t.kind === 'position');
+      expect(pos).toBeDefined();
+      expect(Math.abs(pos!.valueMm - 0.05)).toBeLessThanOrEqual(1e-9);
+      expect(pos!.diameterZone).toBe(true);
+      expect(pos!.modifier).toBe('MMC');
+      expect(pos!.datumNames).toEqual(['A', 'B']);
+      expect(pos!.datumRefs).toEqual([
+        { name: 'A', modifier: 'RFS' },
+        { name: 'B', modifier: 'MMC' },
+      ]);
+
+      const perp = tols.find((t) => t.kind === 'perpendicularity');
+      expect(perp).toBeDefined();
+      expect(Math.abs(perp!.valueMm - 0.0001)).toBeLessThanOrEqual(1e-9);
+      expect(perp!.diameterZone).toBe(false);
+      expect(perp!.modifier).toBe('LMC');
+      expect(perp!.datumNames).toEqual(['B', 'A']);
+      expect(perp!.datumRefs).toEqual([
+        { name: 'B', modifier: 'LMC' },
+        { name: 'A', modifier: 'MMC' },
+      ]);
     } finally {
       for (const id of importedIds) {
         kernel.releaseShape(id);

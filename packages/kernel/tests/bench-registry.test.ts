@@ -34,13 +34,13 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011 / 
 
     const counts = getRegistryCounts();
     expect(counts.total).toBe(112);
-    expect(counts.mustMatch).toBe(82);
+    expect(counts.mustMatch).toBe(83);
     expect(counts.beat).toBe(25);
-    expect(counts.declaredGap).toBe(5);
+    expect(counts.declaredGap).toBe(4);
     expect(counts.byGate).toEqual({
-      verify: 76,
+      verify: 77,
       bench: 26,
-      report_only: 10,
+      report_only: 9,
     });
     expect(counts.byGroup).toEqual({
       K: 11,
@@ -61,11 +61,10 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011 / 
 
   it('requires a non-empty gapReason on every DECLARED_GAP and preserves [B]/[C] evidence tags', () => {
     const declaredGaps = METRIC_REGISTRY.filter((spec) => spec.tier === 'DECLARED_GAP');
-    expect(declaredGaps).toHaveLength(5);
+    expect(declaredGaps).toHaveLength(4);
     expect(declaredGaps.map((spec) => spec.id)).toEqual([
       'A-04',
       'A-09',
-      'X-04',
       'X-12',
       'C-11',
     ]);
@@ -100,6 +99,17 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011 / 
       milestone: 'Wave 18',
     });
     expect(getMetricSpec('H-07')?.gapReason).toBeUndefined();
+
+    expect(getMetricSpec('X-04')).toMatchObject({
+      tier: 'MUST_MATCH',
+      gate: 'verify',
+      hostClass: 'any',
+      unit: 'mm',
+      comparator: 'lte',
+      target: 1e-6,
+      milestone: 'Wave 20',
+    });
+    expect(getMetricSpec('X-04')?.gapReason).toBeUndefined();
 
     for (const gap of declaredGaps) {
       expect(typeof gap.gapReason).toBe('string');
@@ -234,18 +244,18 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011 / 
     expect(emptyReport.schemaVersion).toBe('1.0.0');
     expect(emptyReport.summary.parityPassed).toBe(0);
     expect(emptyReport.summary.parityFailed).toBe(0);
-    expect(emptyReport.summary.parityUnmeasured).toBe(82);
-    expect(emptyReport.summary.parityTotal).toBe(82);
+    expect(emptyReport.summary.parityUnmeasured).toBe(83);
+    expect(emptyReport.summary.parityTotal).toBe(83);
     expect(emptyReport.summary.leadPassed).toBe(0);
     expect(emptyReport.summary.leadFailed).toBe(0);
     expect(emptyReport.summary.leadUnmeasured).toBe(25);
     expect(emptyReport.summary.leadTotal).toBe(25);
-    expect(emptyReport.summary.declaredGaps).toHaveLength(5);
+    expect(emptyReport.summary.declaredGaps).toHaveLength(4);
     expect(emptyReport.summary.measuredCount).toBe(0);
     expect(emptyReport.summary.notYetMeasured).toHaveLength(112);
 
     const emptyMd = renderScorecardMarkdown(emptyReport, METRIC_REGISTRY);
-    expect(emptyMd).toContain('| **Parity Score (`MUST-MATCH`)** | **0** | 0 | 82 | **82** |');
+    expect(emptyMd).toContain('| **Parity Score (`MUST-MATCH`)** | **0** | 0 | 83 | **83** |');
     expect(emptyMd).toContain('| **Lead Score (`BEAT`)** | **0** | 0 | 25 | **25** |');
     expect(emptyMd).toContain('## Not Yet Measured (112)');
     expect(emptyMd).toContain('| `K-01` |');
@@ -267,7 +277,7 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011 / 
     expect(partialReport.results.map((r) => r.id)).toEqual(['K-01', 'K-02', 'K-08']);
     expect(partialReport.summary.parityPassed).toBe(1);
     expect(partialReport.summary.parityFailed).toBe(1);
-    expect(partialReport.summary.parityUnmeasured).toBe(80);
+    expect(partialReport.summary.parityUnmeasured).toBe(81);
     expect(partialReport.summary.leadPassed).toBe(1);
     expect(partialReport.summary.leadUnmeasured).toBe(24);
     expect(partialReport.summary.notYetMeasured).toHaveLength(109);
@@ -276,10 +286,10 @@ describe('Competitive benchmark metric registry & scorecard contract (ADR 011 / 
     expect(partialReport.summary.notYetMeasured).not.toContain('K-08');
 
     const partialMd = renderScorecardMarkdown(partialReport, METRIC_REGISTRY);
-    expect(partialMd).toContain('| **Parity Score (`MUST-MATCH`)** | **1** | 1 | 80 | **82** |');
+    expect(partialMd).toContain('| **Parity Score (`MUST-MATCH`)** | **1** | 1 | 81 | **83** |');
     expect(partialMd).toContain('| **Lead Score (`BEAT`)** | **1** | 0 | 24 | **25** |');
     expect(partialMd).toContain('## Measured Metrics (3)');
-    expect(partialMd).toContain('## Declared Gaps (5)');
+    expect(partialMd).toContain('## Declared Gaps (4)');
     expect(partialMd).toContain('## Not Yet Measured (109)');
     expect(partialMd).toContain('**PASS**');
     expect(partialMd).toContain('**FAIL**');

@@ -216,7 +216,16 @@ export type XcafGeomToleranceKind =
   | 'symmetry'
   | 'totalRunout';
 
-/** Semantic GD&T datum attachment on an XCAF part or face sub-shape (X-04 spike). */
+/** Material condition modifier for ISO 1101 / ISO 10303-242 semantic PMI (`X-04`). */
+export type XcafGeomToleranceModifier = 'RFS' | 'MMC' | 'LMC';
+
+/** Ordered datum reference entry inside a semantic geometric tolerance frame (`X-04`). */
+export interface XcafDatumReferenceSpec {
+  readonly name: string;
+  readonly modifier?: XcafGeomToleranceModifier | undefined;
+}
+
+/** Semantic GD&T datum attachment on an XCAF part or face sub-shape (`X-04`). */
 export interface XcafDatumSpec {
   readonly name: string;
   readonly description?: string | undefined;
@@ -224,21 +233,38 @@ export interface XcafDatumSpec {
   readonly faceIndex?: number | undefined;
 }
 
-/** Semantic geometric tolerance attachment on an XCAF part or face sub-shape (X-04 spike). */
+/** Semantic geometric tolerance attachment on an XCAF part or face sub-shape (`X-04`). */
 export interface XcafGeomToleranceSpec {
   readonly kind: XcafGeomToleranceKind;
   readonly valueMm: number;
   readonly name?: string | undefined;
+  /** True for cylindrical Ø tolerance zone (`XCAFDimTolObjects_GeomToleranceTypeValue_Diameter`). */
+  readonly diameterZone?: boolean | undefined;
+  /** Material condition modifier on the tolerance value (`RFS` | `MMC` | `LMC`). */
+  readonly modifier?: XcafGeomToleranceModifier | undefined;
+  /** Legacy shorthand datum names (defaults each datum ref to RFS when `datumRefs` is omitted). */
   readonly datumNames?: readonly string[] | undefined;
+  /** Ordered primary/secondary/tertiary datum references with optional per-datum MMC/LMC modifiers. */
+  readonly datumRefs?: readonly XcafDatumReferenceSpec[] | undefined;
   readonly faceIndex?: number | undefined;
 }
 
-/** Imported semantic geometric tolerance from XCAFDoc_DimTolTool (X-04 spike). */
+/** Imported standalone semantic datum definition from XCAFDoc_DimTolTool (`X-04`). */
+export interface XcafImportedDatum {
+  readonly name: string;
+  readonly description: string;
+  readonly identification: string;
+}
+
+/** Imported semantic geometric tolerance from XCAFDoc_DimTolTool (`X-04`). */
 export interface XcafImportedGeomTolerance {
   readonly kind: XcafGeomToleranceKind | 'none';
   readonly valueMm: number;
   readonly name: string;
+  readonly diameterZone?: boolean | undefined;
+  readonly modifier?: XcafGeomToleranceModifier | undefined;
   readonly datumNames: readonly string[];
+  readonly datumRefs?: readonly XcafDatumReferenceSpec[] | undefined;
 }
 
 /** Named body / assembly entry for XCAF STEP export. */
@@ -297,7 +323,9 @@ export interface XcafImportedNode {
 export interface XcafImportResult {
   readonly roots: readonly XcafImportedNode[];
   readonly shapeIds: readonly ShapeId[];
-  /** Imported semantic geometric tolerances read via XCAFDoc_DimTolTool (X-04 spike). */
+  /** Imported standalone semantic datum definitions read via XCAFDoc_DimTolTool (`X-04`). */
+  readonly datums?: readonly XcafImportedDatum[] | undefined;
+  /** Imported semantic geometric tolerances read via XCAFDoc_DimTolTool (`X-04`). */
   readonly geomTolerances?: readonly XcafImportedGeomTolerance[] | undefined;
 }
 

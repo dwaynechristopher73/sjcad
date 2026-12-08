@@ -60,8 +60,8 @@ export interface RegistryCounts {
 }
 
 /**
- * Canonical 112-metric competitive benchmark registry locked in ADR 011 §8, ADR 013 §9, ADR 020 §3, ADR 029 §4.2, and ADR 030 §4.2
- * (82 MUST_MATCH | 25 BEAT | 5 DECLARED_GAP; 76 verify | 26 bench | 10 report_only).
+ * Canonical 112-metric competitive benchmark registry locked in ADR 011 §8, ADR 013 §9, ADR 020 §3, ADR 029 §4.2, ADR 030 §4.2, and ADR 032 §4
+ * (83 MUST_MATCH | 25 BEAT | 4 DECLARED_GAP; 77 verify | 26 bench | 9 report_only).
  */
 export const METRIC_REGISTRY: readonly MetricSpec[] = [
   // ---------------------------------------------------------------------------
@@ -1009,19 +1009,18 @@ export const METRIC_REGISTRY: readonly MetricSpec[] = [
   {
     id: 'X-04',
     title: 'Semantic PMI / GD&T embedded in STEP AP242',
-    unit: 'count',
-    comparator: 'eq',
-    target: 0,
-    targetSummary: 'Companion setup sheet only (occt-wasm lacks XCAFDoc_DimTolTool)',
-    tier: 'DECLARED_GAP',
-    gate: 'report_only',
+    unit: 'mm',
+    comparator: 'lte',
+    target: 1e-6,
+    targetSummary:
+      'ISO 10303-242 XCAFDoc_DimTolTool round-trip <= 1e-6 mm across all 7 GD&T chars + Ø + MMC/LMC/RFS + [A][B][C] + CAx-IF GVP',
+    tier: 'MUST_MATCH',
+    gate: 'verify',
     hostClass: 'any',
     competitorBaseline:
       'Fusion PMI [A]; SolidWorks MBD semantic PMI [B] Unverified — needs spike',
     source: 'B',
-    milestone: 'M3.3',
-    gapReason:
-      'occt-wasm@5.18.1 does not bind XCAFDoc_DimTolTool; mitigated via companion setup-sheet.json/.md in M3.3.',
+    milestone: 'Wave 20',
   },
   {
     id: 'X-05',

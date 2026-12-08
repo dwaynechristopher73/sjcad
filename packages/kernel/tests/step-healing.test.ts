@@ -777,4 +777,124 @@ describe('Wave 12 Track C — X-05 staged healImportedShape(), tessellateRelativ
     expect(kernel.getActiveShapeCount()).toBe(0);
     expect(kernel.getWasmShapeCount()).toBe(0);
   });
+
+  it('Wave 20 Track B — BRepBndLib::AddOptimal fallback, immutable 1e12 mm guard & bounded UV trim clamp preserve ABC evaluation parity with P-13 = 0', () => {
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'sjcad-w20-guards-'));
+    tempDirs.push(tmpDir);
+
+    // 1. Finite toroidal solid exports, imports, computes tight bbox, and evaluates cleanly in ABC harness
+    const torusId = kernel.createTorus({ majorRadius: 30, minorRadius: 8 });
+    let torusStep = '';
+    try {
+      const bb = kernel.getBoundingBox(torusId);
+      expect(Math.abs(bb.max[0] - bb.min[0] - 76)).toBeLessThanOrEqual(1e-5);
+      expect(Math.abs(bb.max[2] - bb.min[2] - 16)).toBeLessThanOrEqual(1e-5);
+      torusStep = kernel.exportStep(torusId, { schema: 'AP214' });
+    } finally {
+      kernel.releaseShape(torusId);
+    }
+    const torusPath = path.join(tmpDir, 'torus_optimal_bbox.step');
+    writeFileSync(torusPath, torusStep, 'utf8');
+    const torusOut = workerMod.evaluateSingleAbcModel(kernel, torusPath, tmpDir);
+    expect(torusOut.detail.pass).toBe(true);
+    expect(torusOut.detail.valid).toBe(true);
+    expect(torusOut.detail.triangleCount).toBeGreaterThan(0);
+    expect(torusOut.leakedHandles).toBe(0);
+    expect(torusOut.crash).toBe(false);
+
+    // 2. 00000754-class extreme > 1e12 mm solid remains hard-refused without crash or handle leak
+    const hugeId = kernel.createBox({ width: 1e13, depth: 1e13, height: 1e13 });
+    try {
+      expect(() => kernel.tessellate(hugeId, { linearDeflection: 0.1 })).toThrow(
+        /exceeds 1e12 mm safe mesh limit/i,
+      );
+    } finally {
+      kernel.releaseShape(hugeId);
+    }
+
+    // 3. 00000533/00000997-class slight UV overshoot recovers cleanly while gross overshoot fails honestly
+    const buildTrimmedStep = (v1: number, v2: number): string =>
+      [
+        'ISO-10303-21;',
+        'HEADER;',
+        "FILE_DESCRIPTION(('SJ Cad UV guard regression'),'2;1');",
+        "FILE_NAME('uv_guard.step','1970-01-01T00:00:00',(''),(''),'','','');",
+        "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));",
+        'ENDSEC;',
+        'DATA;',
+        "#10 = APPLICATION_CONTEXT('automotive design');",
+        "#11 = APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,#10);",
+        "#12 = PRODUCT_CONTEXT('',#10,'mechanical');",
+        "#13 = PRODUCT('UvGuard','UvGuard','',(#12));",
+        "#14 = PRODUCT_DEFINITION_FORMATION('','',#13);",
+        "#15 = PRODUCT_DEFINITION_CONTEXT('part definition',#10,'design');",
+        "#16 = PRODUCT_DEFINITION('design','',#14,#15);",
+        "#17 = PRODUCT_DEFINITION_SHAPE('','',#16);",
+        '#20 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );',
+        '#21 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );',
+        '#22 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );',
+        "#23 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#20,'distance_accuracy_value','');",
+        "#24 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#23)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#20,#21,#22)) REPRESENTATION_CONTEXT('Context3D','3D Context') );",
+        "#30 = CARTESIAN_POINT('',(0.,0.,0.));",
+        "#31 = CARTESIAN_POINT('',(10.,0.,0.));",
+        "#32 = CARTESIAN_POINT('',(0.,10.,0.));",
+        "#33 = CARTESIAN_POINT('',(10.,10.,0.));",
+        "#34 = DIRECTION('',(0.,0.,1.));",
+        "#35 = DIRECTION('',(1.,0.,0.));",
+        "#36 = AXIS2_PLACEMENT_3D('',#30,#34,#35);",
+        "#40 = B_SPLINE_SURFACE_WITH_KNOTS('',1,1,((#30,#32),(#31,#33)),.UNSPECIFIED.,.F.,.F.,.F.,(2,2),(2,2),(0.,1.),(0.,1.),.UNSPECIFIED.);",
+        `#41 = RECTANGULAR_TRIMMED_SURFACE('',#40,0.,1.,${String(v1)},${String(v2)},.T.,.T.);`,
+        "#50 = VERTEX_POINT('',#30);",
+        "#51 = VERTEX_POINT('',#31);",
+        "#52 = VERTEX_POINT('',#33);",
+        "#53 = VERTEX_POINT('',#32);",
+        "#54 = VECTOR('',#35,1.);",
+        "#55 = DIRECTION('',(0.,1.,0.));",
+        "#56 = VECTOR('',#55,1.);",
+        "#57 = DIRECTION('',(-1.,0.,0.));",
+        "#58 = VECTOR('',#57,1.);",
+        "#59 = DIRECTION('',(0.,-1.,0.));",
+        "#60 = VECTOR('',#59,1.);",
+        "#61 = LINE('',#30,#54);",
+        "#62 = LINE('',#31,#56);",
+        "#63 = LINE('',#33,#58);",
+        "#64 = LINE('',#32,#60);",
+        "#65 = EDGE_CURVE('',#50,#51,#61,.T.);",
+        "#66 = EDGE_CURVE('',#51,#52,#62,.T.);",
+        "#67 = EDGE_CURVE('',#52,#53,#63,.T.);",
+        "#68 = EDGE_CURVE('',#53,#50,#64,.T.);",
+        "#69 = ORIENTED_EDGE('',*,*,#65,.T.);",
+        "#70 = ORIENTED_EDGE('',*,*,#66,.T.);",
+        "#71 = ORIENTED_EDGE('',*,*,#67,.T.);",
+        "#72 = ORIENTED_EDGE('',*,*,#68,.T.);",
+        "#73 = EDGE_LOOP('',(#69,#70,#71,#72));",
+        "#74 = FACE_OUTER_BOUND('',#73,.T.);",
+        "#75 = ADVANCED_FACE('',(#74),#41,.T.);",
+        "#76 = OPEN_SHELL('',(#75));",
+        "#77 = SHELL_BASED_SURFACE_MODEL('',(#76));",
+        "#78 = MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#36,#77),#24);",
+        '#79 = SHAPE_DEFINITION_REPRESENTATION(#17,#78);',
+        'ENDSEC;',
+        'END-ISO-10303-21;',
+      ].join('\n');
+
+    const slightPath = path.join(tmpDir, 'uv_slight_overshoot.step');
+    writeFileSync(slightPath, buildTrimmedStep(-0.004, 1.004), 'utf8');
+    const slightOut = workerMod.evaluateSingleAbcModel(kernel, slightPath, tmpDir);
+    expect(slightOut.detail.pass).toBe(true);
+    expect(slightOut.detail.valid).toBe(true);
+    expect(slightOut.detail.triangleCount).toBeGreaterThan(0);
+    expect(slightOut.leakedHandles).toBe(0);
+    expect(slightOut.crash).toBe(false);
+
+    const grossPath = path.join(tmpDir, 'uv_gross_overshoot.step');
+    writeFileSync(grossPath, buildTrimmedStep(-0.5, 1.5), 'utf8');
+    const grossOut = workerMod.evaluateSingleAbcModel(kernel, grossPath, tmpDir);
+    expect(grossOut.detail.pass).toBe(false);
+    expect(grossOut.leakedHandles).toBe(0);
+    expect(grossOut.crash).toBe(false);
+
+    expect(kernel.getActiveShapeCount()).toBe(0);
+    expect(kernel.getWasmShapeCount()).toBe(0);
+  });
 });
