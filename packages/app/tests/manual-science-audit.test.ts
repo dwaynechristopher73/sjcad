@@ -28,6 +28,9 @@ import {
   DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
   DEFAULT_CNC_ENVELOPE_MM,
   DEFAULT_WCS_G54,
+  LIVE_TOOL_PRESETS,
+  MILLTURN_DIALECT_ORDER,
+  MILLTURN_MACHINE_PRESETS,
   POST_DIALECT_ORDER,
   STARTER_SHOP_TOOL_LIBRARY,
   TURNING_DIALECT_ORDER,
@@ -36,21 +39,30 @@ import {
   computeConstantChipAreaThreadPasses,
   computeCssSpindleRpm,
   computeMaterialFeedsAndSpeeds,
+  computePolarInterpolationPoint,
+  computePolarMinSafeRadiusMm,
+  computePolygonAcrossFlatsVertices,
+  computeSwissSubSpindleTransferKinematics,
   computeSwissZones,
   computeTnrOffset,
   computeToolpathMetrics,
   createHybridSurfaceModelFromMesh,
   cutterTipOffsetZ,
+  findLiveToolPreset,
   findStarterShopTool,
   findTurningToolPreset,
   format4dp,
   generate3DScallopToolpath,
+  generateMillTurnProgram,
   generateTurningProgram,
+  generateYAxisSlotOp,
   postProcessCamProgram,
+  postProcessMillTurnProgram,
   postProcessTurningProgram,
   solveForwardKinematics,
   solveInverseKinematics,
   verifyCncOfflineArtifact,
+  verifyMillTurnBackPlot,
   verifyTurningBackPlot,
   type CamOperationResult,
   type CamSetupSpec,
@@ -263,10 +275,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.9.0');
+    expect(registry.platformVersion).toBe('1.10.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(65);
+    expect(registry.formulas.length).toBe(67);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -2080,5 +2092,167 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
       expect(kernel.getActiveShapeCount()).toBe(0);
       expect(kernel.getWasmShapeCount()).toBe(0);
     }
+  });
+
+  it('EQ-CAM-010..011: verifies live C/Y-axis mill-turn polar math, Y-envelope & sub-spindle rejections, 3-dialect K-08 determinism & 8/8 FK back-plot + tamper traps', () => {
+    expect(Object.keys(MILLTURN_MACHINE_PRESETS)).toHaveLength(3);
+    expect(LIVE_TOOL_PRESETS.length).toBeGreaterThanOrEqual(7);
+    for (const preset of Object.values(MILLTURN_MACHINE_PRESETS)) {
+      expect(preset.sourceTag).toBe('reference-default');
+    }
+
+    // EQ-CAM-010: polar inverse kinematics + continuous unwinding & pole-speed guard
+    const p1 = computePolarInterpolationPoint(10, 0);
+    expect(p1.rMm).toBeCloseTo(10, 12);
+    expect(p1.continuousCDeg).toBeCloseTo(0, 12);
+    const p2 = computePolarInterpolationPoint(-10, -1e-6, 179.9);
+    expect(p2.continuousCDeg).toBeGreaterThan(180);
+    expect(computePolarMinSafeRadiusMm(600, 18_000)).toBeCloseTo(600 / ((18_000 * Math.PI) / 180), 12);
+
+    // Analytic across-flats polygon math <= 1e-12 mm
+    const hexVerts = computePolygonAcrossFlatsVertices(6, 17.0, 3.0);
+    expect(hexVerts).toHaveLength(6);
+    const expectedApothem = 17.0 / 2 + 3.0;
+    for (let i = 0; i < 6; i += 1) {
+      const a = hexVerts[i]!;
+      const b = hexVerts[(i + 1) % 6]!;
+      const midX = (a[0] + b[0]) / 2;
+      const midY = (a[1] + b[1]) / 2;
+      expect(Math.abs(Math.hypot(midX, midY) - expectedApothem)).toBeLessThanOrEqual(1e-12);
+    }
+
+    const stock: TurningStockSpec = {
+      stockOdMm: 25,
+      stockLengthMm: 45,
+      frontFaceAllowanceMm: 0.5,
+      chuckClearanceZMm: -43,
+      machineStyle: 'swiss-guide-bushing',
+      guideBushingMaxStickoutRatio: 3.0,
+      materialId: 'al-6061-t6',
+      sourceTag: 'reference-default',
+    };
+    const axialEm = findLiveToolPreset('live-em-6mm-axial')!;
+    const radialEm = findLiveToolPreset('live-em-4mm-radial')!;
+    const chamferTool = findLiveToolPreset('live-chamfer-4mm-axial')!;
+
+    // Negative controls: Y-envelope exceeded & sub-spindle collet-blade collision
+    expect(() =>
+      generateYAxisSlotOp(
+        MILLTURN_MACHINE_PRESETS['haas-st10y-millturn'],
+        stock,
+        radialEm,
+        {
+          planeMode: 'radial-yz',
+          cAngleDeg: 0,
+          yCenterMm: 50.0,
+          slotWidthMm: 4.0,
+          zStartMm: -2,
+          zEndMm: -15,
+          floorRadiusOrZMm: 9.0,
+          stepdownMm: 2.0,
+          liveRpm: 3000,
+          feedMmPerMin: 240,
+        },
+        'machining',
+      ),
+    ).toThrow(/Y-axis|envelope|exceed/i);
+
+    expect(() =>
+      computeSwissSubSpindleTransferKinematics(
+        MILLTURN_MACHINE_PRESETS['fanuc-0itf-swiss-sub'],
+        stock,
+        {
+          partLengthMm: 40,
+          partingZBackMm: -40,
+          partingBladeWidthMm: 2.0,
+          bladeDatumEdge: 'left',
+          gripLengthMm: 42.0,
+          minTransferClearanceMm: 0.5,
+          syncRpm: 1500,
+          subWcsOffset: 'G55',
+          backWorkKind: 'back-chamfer',
+          backWorkDepthMm: 0.5,
+        },
+        'machining',
+      ),
+    ).toThrow(/clearance|collision|grip|overlap/i);
+
+    // EQ-CAM-011: 3-dialect K-08 3x SHA-256 determinism & independent 8/8 FK back-plot + tamper trap
+    const program = generateMillTurnProgram({
+      id: 'audit-millturn-21',
+      precisionProfile: 'machining',
+      machine: 'haas-st10y-millturn',
+      stock,
+      cPolarPolygons: [
+        {
+          tool: axialEm,
+          spec: {
+            sides: 6,
+            acrossFlatsMm: 17.0,
+            zStartMm: 0,
+            zEndMm: -8,
+            stepdownMm: 4,
+            liveRpm: 3000,
+            feedMmPerMin: 300,
+          },
+        },
+      ],
+      yAxisSlots: [
+        {
+          tool: radialEm,
+          spec: {
+            planeMode: 'radial-yz',
+            cAngleDeg: 0,
+            yCenterMm: 3.5,
+            slotWidthMm: 4.0,
+            zStartMm: -10,
+            zEndMm: -22,
+            floorRadiusOrZMm: 10.0,
+            stepdownMm: 2.5,
+            liveRpm: 3200,
+            feedMmPerMin: 260,
+          },
+        },
+      ],
+      subSpindleTransfer: {
+        tool: chamferTool,
+        spec: {
+          partLengthMm: 40,
+          partingZBackMm: -40,
+          partingBladeWidthMm: 2.0,
+          bladeDatumEdge: 'left',
+          gripLengthMm: 10.0,
+          minTransferClearanceMm: 0.5,
+          syncRpm: 1500,
+          subWcsOffset: 'G55',
+          backWorkKind: 'back-chamfer',
+          backWorkDepthMm: 0.5,
+        },
+      },
+    });
+
+    for (const dialect of MILLTURN_DIALECT_ORDER) {
+      const pA = postProcessMillTurnProgram(program, { dialect, units: 'mm' });
+      const pB = postProcessMillTurnProgram(program, { dialect, units: 'mm' });
+      const pC = postProcessMillTurnProgram(program, { dialect, units: 'mm' });
+      expect(pA.gcode).not.toContain('\r');
+      expect(sha256Hex(pA.gcode)).toBe(sha256Hex(pB.gcode));
+      expect(sha256Hex(pB.gcode)).toBe(sha256Hex(pC.gcode));
+
+      const bp = verifyMillTurnBackPlot(pA.gcode, program, { dialect, expectedUnits: 'mm' });
+      expect(bp.passed, `${dialect} back-plot failures: ${bp.failures.join('; ')}`).toBe(true);
+      expect(bp.gougeCount).toBe(0);
+      expect(bp.maxTipErrorMm).toBeLessThanOrEqual(1e-3);
+      expect(bp.maxCAxisErrorDeg).toBeLessThanOrEqual(1e-3);
+      expect(bp.maxAcrossFlatsErrorMm).toBeLessThanOrEqual(1e-3);
+      expect(Object.values(bp.safety).every(Boolean)).toBe(true);
+    }
+
+    // Adversarial tamper trap: strip G113 polar cancel on Haas -> must fail back-plot
+    const haasOut = postProcessMillTurnProgram(program, { dialect: 'haas-lathe', units: 'mm' });
+    const tampered = haasOut.gcode.replace(/\bG113\b/g, '(STRIPPED)');
+    const tamperedBp = verifyMillTurnBackPlot(tampered, program, { dialect: 'haas-lathe', expectedUnits: 'mm' });
+    expect(tamperedBp.passed).toBe(false);
+    expect(tamperedBp.safety.hasBalancedPolarModeCancel).toBe(false);
   });
 });

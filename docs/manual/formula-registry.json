@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.9.0",
+  "platformVersion": "1.10.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2033,6 +2033,78 @@
         "K-08"
       ],
       "calibrationTests": []
+    },
+    {
+      "id": "EQ-CAM-010",
+      "title": "Live-Tooling C/Y-Axis Mill-Turn Kinematics (G112/G12.1 Polar Interpolation, Continuous Unwinding, Pole-Speed Guard, Y-Envelope & Swiss Sub-Spindle Pick-Off Transfer, H-07 Ph. 2)",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "exact-analytical",
+      "formula": "R_phys = hypot(Xc, Yc); C = unwrap(atan2(Yc, Xc)); R_min = max(0.05, F / omega_Cmax); delta_chord = R*(1 - cos(dC/2)) <= eps; a_off = AF/2 + R_t; |Y_c| + W/2 <= Y_halfMax; Z_partCut = z_back - w_blade >= Z_chuck; Z_grip - Z_partCut >= c_safe; Z_sub = L_part - Z_main",
+      "units": "mm, deg, rad, rpm, mm/min",
+      "toleranceOrBound": "Analytic polar across-flats <= 1e-12 mm; chord error <= 1e-4 mm (horology) / <= 1e-3 mm (machining); strict KINEMATICS_LIMIT_EXCEEDED on Y-envelope / pole / sub-spindle collision; all machine & live-tool presets tagged reference-default (OR-08)",
+      "sourceFiles": [
+        "packages/cam/src/turning/millturn-schema.ts",
+        "packages/cam/src/turning/millturn-cy.ts"
+      ],
+      "exportedSymbols": [
+        "MILLTURN_MACHINE_PRESETS",
+        "LIVE_TOOL_PRESETS",
+        "computePolarInterpolationPoint",
+        "computePolarMinSafeRadiusMm",
+        "computePolygonAcrossFlatsVertices",
+        "computeSwissSubSpindleTransferKinematics",
+        "generateCPolarPolygonOp",
+        "generateAxialBoltCircleOp",
+        "generateRadialCrossDrillOp",
+        "generateYAxisSlotOp",
+        "generateSwissSubSpindleTransferOp",
+        "generateMillTurnProgram"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/turning/millturn-cy.test.ts",
+        "packages/cam/tests/turning/millturn-brep.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-07"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
+    },
+    {
+      "id": "EQ-CAM-011",
+      "title": "3-Dialect Mill-Turn & Sub-Spindle Post-Processor (G112/G12.1/G199/M213) and Independent 4-Axis+Sub FK Back-Plot with 8/8 Safety Interlocks (H-07 Ph. 2 / K-08)",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "normative",
+      "formula": "err_tip = max ||P_fk - P_ir||_2 <= 1e-4 mm (horology) / 1e-3 mm (machining); |C_fk - C_ir| <= 1e-3 deg; err_AF <= 1e-4 / 1e-3 mm; 8/8 interlocks (startup, M05-before-live, G98/G94 live feed, balanced G112/G113 or G12.1/G13.1, C-clamp, |Y|<=Y_max, G199/M213 sync transfer, 0 crashes + M30)",
+      "units": "mm, in, deg, rpm, mm/min",
+      "toleranceOrBound": "FK tip error <= 1e-4 mm (horology) / <= 1e-3 mm (machining), C-axis error <= 1e-3 deg, across-flats error <= 1e-4 / 1e-3 mm, 0 gouges, 8/8 safety interlocks + adversarial tamper traps, K-08 3x SHA-256 byte-identical",
+      "sourceFiles": [
+        "packages/cam/src/turning/millturn-post.ts",
+        "packages/cam/src/turning/millturn-backplot.ts"
+      ],
+      "exportedSymbols": [
+        "MILLTURN_DIALECT_ORDER",
+        "MILLTURN_DIALECT_DESCRIPTORS",
+        "postProcessMillTurnProgram",
+        "verifyMillTurnBackPlot"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/turning/millturn-post-backplot.test.ts",
+        "packages/cam/tests/turning/millturn-brep.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-07",
+        "C-07",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
     }
   ]
 }

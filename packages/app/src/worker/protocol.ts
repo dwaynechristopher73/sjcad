@@ -43,6 +43,8 @@ import type {
   CamMaterialPresetId,
   CamSourceTag,
   CamWcsOffset,
+  MillTurnBackPlotReport,
+  MillTurnMachinePresetId,
   PostDialectId,
   PostProcessOutput,
   TurningBackPlotReport,
@@ -1017,7 +1019,22 @@ export type CamTurningOpPresetId =
   | 'turn-od-finish'
   | 'turn-od-groove'
   | 'turn-od-thread'
-  | 'turn-parting';
+  | 'turn-parting'
+  | 'millturn-c-polar-hex'
+  | 'millturn-axial-bolt-circle'
+  | 'millturn-radial-cross-drill'
+  | 'millturn-y-axis-slot'
+  | 'millturn-swiss-subspindle-complete';
+
+export interface CamMillTurnGenerateParams {
+  readonly machinePresetId: MillTurnMachinePresetId;
+  readonly featureSizeMm: number;
+  readonly liveToolDiameterMm: number;
+  readonly cutDepthMm: number;
+  readonly featureCount: number;
+  readonly liveRpm: number;
+  readonly includeSubSpindleTransfer: boolean;
+}
 
 export type CamUiStrategyId =
   | '2d-contour'
@@ -1037,6 +1054,7 @@ export interface CamTurningGenerateParams {
   readonly grooveBladeWidthMm: number;
   readonly cssMPerMin: number;
   readonly maxRpmG50: number;
+  readonly millTurn?: CamMillTurnGenerateParams | undefined;
 }
 
 export type CamSimEngineId = 'zmap' | 'tridexel';
@@ -1080,6 +1098,10 @@ export interface CamTurningSummaryMeta {
   readonly operationCount: number;
   readonly stockOdMm: number;
   readonly chuckClearanceZMm: number;
+  readonly millTurnMode?: boolean | undefined;
+  readonly liveOpCount?: number | undefined;
+  readonly hasSubSpindleTransfer?: boolean | undefined;
+  readonly cAxisIndexCount?: number | undefined;
 }
 
 export interface CamGenerateResultPayload {
@@ -1154,6 +1176,7 @@ export interface CamPostResultPayload {
   readonly warnings: readonly string[];
   readonly backPlot: BackPlotVerificationReport;
   readonly turningBackPlot?: TurningBackPlotReport | undefined;
+  readonly millTurnBackPlot?: MillTurnBackPlotReport | undefined;
 }
 
 export interface ConfigurationCsvImportRequestParams {

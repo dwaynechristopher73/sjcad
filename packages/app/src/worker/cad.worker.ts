@@ -244,26 +244,34 @@ import {
   DEFAULT_MATERIAL_PRESETS,
   DEFAULT_WCS_G54,
   extractTurningProfileFromBRep,
+  findLiveToolPreset,
   findTurningToolPreset,
   generate2DAdaptiveToolpath,
   generate2DContourToolpath,
   generate3DParallelToolpath,
   generate5AxisSwarfToolpath,
+  generateMillTurnProgram,
   generateTiltedWorkplane3Plus2Operation,
   generateTurningProgram,
   HolderCollisionDetector,
+  MILLTURN_DIALECT_DESCRIPTORS,
+  MILLTURN_MACHINE_PRESETS,
   postProcessCamProgram,
+  postProcessMillTurnProgram,
   postProcessTurningProgram,
   STARTER_SHOP_TOOL_LIBRARY,
   TriDexelSimulator,
   TURNING_DIALECT_DESCRIPTORS,
   verifyCncOfflineArtifact,
+  verifyMillTurnBackPlot,
   verifyTurningBackPlot,
   type CamFixtureKeepOutBox,
   type CamOperationResult,
   type CamProgram,
   type CamSetupSpec,
   type CamToolDefinition,
+  type LiveToolSpec,
+  type MillTurnProgram,
   type PostDialectId,
   type TurningProfile2D,
   type TurningProgram,
@@ -5141,9 +5149,11 @@ interface ActiveCamSession {
 
 let activeCamSession: ActiveCamSession | null = null;
 let activeTurningProgram: TurningProgram | null = null;
+let activeMillTurnProgram: MillTurnProgram | null = null;
 const disposeActiveCam = (): void => {
   activeCamSession = null;
   activeTurningProgram = null;
+  activeMillTurnProgram = null;
 };
 
 function buildRoundedRectContour2D(x0: number, y0: number, x1: number, y1: number, r: number): Contour2D {
@@ -5989,17 +5999,403 @@ function handleGenerateTurningToolpath(
   };
 }
 
+function buildMillTurnOverlay(program: MillTurnProgram): {
+  readonly overlay: CamToolpathOverlayPayload;
+  readonly moveCount: number;
+  readonly linearMoveCount: number;
+  readonly totalCutLengthMm: number;
+  readonly rapidLengthMm: number;
+  readonly cAxisIndexCount: number;
+} {
+  const rapid: number[] = [];
+  const cut: number[] = [];
+  const quills: number[] = [];
+  let moveCount = 0;
+  let linearMoveCount = 0;
+  let totalCutLengthMm = 0;
+  let rapidLengthMm = 0;
+  let cAxisIndexCount = 0;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let minZ = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  let maxZ = Number.NEGATIVE_INFINITY;
+  const grow = (x: number, y: number, z: number): void => {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  };
+  const quillLen = Math.max(2.0, Math.min(8.0, program.stock.stockOdMm * 0.3));
+  let curR = program.stock.stockOdMm / 2 + 2;
+  let curY = 0;
+  let curZ = 2;
+  let curC = 0;
+  let curX = curR;
+  let curYw = 0;
+
+  for (const op of program.operations) {
+    cAxisIndexCount += op.cAxisIndexCount;
+    let inSubWcs = false;
+    let opCutCounter = 0;
+    for (const m of op.moves) {
+      if (m.kind === 'sub-wcs') {
+        inSubWcs = m.wcs !== 'G54';
+        continue;
+      }
+      if (m.kind !== 'rapid' && m.kind !== 'linear' && m.kind !== 'parting-cutoff' && m.kind !== 'sub-rapid' && m.kind !== 'sub-linear') {
+        continue;
+      }
+      if (m.kind === 'sub-rapid' || m.kind === 'sub-linear') {
+        if (m.subZMm === undefined) continue;
+        const nz = m.subZMm;
+        moveCount += 1;
+        grow(0, 0, nz);
+        if (m.kind === 'sub-rapid') {
+          rapid.push(0, 0, curZ, 0, 0, nz);
+          rapidLengthMm += Math.abs(nz - curZ);
+        } else {
+          cut.push(0, 0, curZ, 0, 0, nz);
+          linearMoveCount += 1;
+          totalCutLengthMm += Math.abs(nz - curZ);
+        }
+        curZ = nz;
+        continue;
+      }
+      const nr = m.rMm ?? curR;
+      const nyLocal = m.yMm ?? curY;
+      const nz = m.zMm ?? curZ;
+      const nc = m.cDeg ?? curC;
+      let nx: number;
+      let nyw: number;
+      if (m.polarXcMm !== undefined && m.polarYcMm !== undefined) {
+        nx = m.polarXcMm;
+        nyw = m.polarYcMm;
+      } else {
+        const cRad = (nc * Math.PI) / 180;
+        const cosC = Math.cos(cRad);
+        const sinC = Math.sin(cRad);
+        nx = nr * cosC - nyLocal * sinC;
+        nyw = nr * sinC + nyLocal * cosC;
+      }
+      const dist = Math.hypot(nx - curX, nyw - curYw, nz - curZ);
+      moveCount += 1;
+      grow(curX, curYw, curZ);
+      grow(nx, nyw, nz);
+      if (m.kind === 'rapid') {
+        rapid.push(curX, curYw, curZ, nx, nyw, nz);
+        rapidLengthMm += dist;
+      } else {
+        cut.push(curX, curYw, curZ, nx, nyw, nz);
+        linearMoveCount += 1;
+        totalCutLengthMm += dist;
+        if (quills.length < 720 && opCutCounter % 2 === 0) {
+          let qx = 0;
+          let qy = 0;
+          let qz = 0;
+          if (inSubWcs) {
+            qz = -quillLen;
+          } else if (op.tool.orientation === 'axial') {
+            qz = quillLen;
+          } else {
+            const cRad = (nc * Math.PI) / 180;
+            qx = Math.cos(cRad) * quillLen;
+            qy = Math.sin(cRad) * quillLen;
+          }
+          quills.push(nx, nyw, nz, nx + qx, nyw + qy, nz + qz);
+          grow(nx + qx, nyw + qy, nz + qz);
+        }
+        opCutCounter += 1;
+      }
+      curR = nr;
+      curY = nyLocal;
+      curZ = nz;
+      curC = nc;
+      curX = nx;
+      curYw = nyw;
+    }
+  }
+  if (!Number.isFinite(minX)) {
+    const r = program.stock.stockOdMm / 2;
+    minX = -r;
+    maxX = r;
+    minY = -r;
+    maxY = r;
+    minZ = program.stock.chuckClearanceZMm;
+    maxZ = 2;
+  }
+  return {
+    overlay: {
+      rapidSegments: new Float32Array(rapid),
+      cutSegments: new Float32Array(cut),
+      axisTickSegments: new Float32Array(quills),
+      boundingBox: { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] },
+    },
+    moveCount,
+    linearMoveCount,
+    totalCutLengthMm,
+    rapidLengthMm,
+    cAxisIndexCount,
+  };
+}
+
+function handleGenerateMillTurnToolpath(
+  params: CamGenerateRequestParams,
+  k: BRepKernel,
+  activeSession: DocumentSession | null,
+): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[]; readonly program: MillTurnProgram } {
+  const t = params.turning!;
+  const mt = t.millTurn ?? {
+    machinePresetId: 'haas-st10y-millturn' as const,
+    featureSizeMm: Math.min(8, t.stockOdMm * 0.68),
+    liveToolDiameterMm: Math.min(2, t.stockOdMm * 0.2),
+    cutDepthMm: 5,
+    featureCount: 6,
+    liveRpm: 3000,
+    includeSubSpindleTransfer: t.operation === 'millturn-swiss-subspindle-complete',
+  };
+  const machine = MILLTURN_MACHINE_PRESETS[mt.machinePresetId];
+  if (machine === undefined) {
+    throw new RangeError(`Unknown mill-turn machine preset: ${String(mt.machinePresetId)}`);
+  }
+  const docProfile = activeSession?.evaluate().state.precisionProfile;
+  const precisionProfile =
+    docProfile ?? (t.machineStyle === 'swiss-guide-bushing' && t.stockOdMm <= 6 ? 'horology' : 'machining');
+
+  let geometrySource: CamGeometrySource = 'demo-fallback';
+  let geometrySourceLabel = `Demo Proxy Geometry — ${machine.name} bar stock (Ø${t.stockOdMm.toFixed(2)} mm)`;
+  if (activeSession !== null) {
+    withActiveDocumentSolidShape(
+      (target) => {
+        try {
+          const prof = extractTurningProfileFromBRep(target.kernel, target.shapeId);
+          if (prof.maxOdMm <= t.stockOdMm + 1e-6) {
+            geometrySource = 'active-document';
+            geometrySourceLabel = `Active revolved solid: ${target.title} (Ø${prof.maxOdMm.toFixed(2)} × ${(prof.zFrontMm - prof.zBackMm).toFixed(2)} mm)`;
+          }
+        } catch {
+          // Non-axisymmetric solid falls back to proxy stock cleanly
+        }
+        return null;
+      },
+      { kernel: k, session: activeSession },
+    );
+  }
+
+  const maxPartLen = Math.max(12, Math.abs(t.chuckClearanceZMm) - t.grooveBladeWidthMm - 4);
+  const partLen = Math.max(12, Math.min(maxPartLen, Math.max(24, mt.cutDepthMm + 10)));
+  const stock: TurningStockSpec = {
+    stockOdMm: t.stockOdMm,
+    stockLengthMm: Math.max(Math.abs(t.chuckClearanceZMm) + 12, partLen + t.grooveBladeWidthMm + 15),
+    frontFaceAllowanceMm: t.stockOdMm <= 6 ? 0.2 : 0.5,
+    chuckClearanceZMm: t.chuckClearanceZMm,
+    machineStyle: t.machineStyle,
+    guideBushingMaxStickoutRatio: 3.0,
+    materialId: params.materialId,
+    sourceTag: 'reference-default',
+  };
+
+  const makeLiveTool = (baseId: string, diaMm: number): LiveToolSpec => {
+    const base = findLiveToolPreset(baseId)!;
+    return {
+      ...base,
+      diameterMm: diaMm,
+      minRpm: 100,
+      maxRpm: Math.max(base.maxRpm, machine.maxLiveToolRpm),
+      sourceTag: 'reference-default',
+    };
+  };
+  const axialEm = makeLiveTool('live-em-6mm-axial', mt.liveToolDiameterMm);
+  const radialEm = makeLiveTool('live-em-4mm-radial', mt.liveToolDiameterMm);
+  const axialDrill = makeLiveTool('live-drill-3mm-axial', mt.liveToolDiameterMm);
+  const radialDrill = makeLiveTool('live-drill-25mm-radial', mt.liveToolDiameterMm);
+  const subTool = findLiveToolPreset(precisionProfile === 'horology' ? 'live-saw-03mm-horology-radial' : 'live-chamfer-4mm-axial')!;
+
+  const op = t.operation;
+  const wantSub = mt.includeSubSpindleTransfer || op === 'millturn-swiss-subspindle-complete';
+  const clampedSides = ([2, 4, 6, 8] as const).includes(Math.round(mt.featureCount) as 2 | 4 | 6 | 8)
+    ? (Math.round(mt.featureCount) as 2 | 4 | 6 | 8)
+    : 6;
+  const holeCount = Math.max(1, Math.round(mt.featureCount));
+  const radialAngles = Array.from({ length: holeCount }, (_, i) => Number(((360 * i) / holeCount).toFixed(3)));
+  const yCenterMm = Number(Math.min(2.0, t.stockOdMm * 0.15, machine.yTravelHalfMm * 0.35).toFixed(4));
+  const gripLen = Math.min(Math.max(precisionProfile === 'horology' ? 1.5 : 3.0, partLen * 0.3), partLen - t.grooveBladeWidthMm - 1.5);
+
+  const program = generateMillTurnProgram({
+    id: `h07-${op}`,
+    precisionProfile,
+    wcsOffset: params.wcsOffset,
+    machine,
+    stock,
+    ...(op === 'millturn-c-polar-hex' || op === 'millturn-swiss-subspindle-complete'
+      ? {
+          cPolarPolygons: [
+            {
+              tool: axialEm,
+              spec: {
+                sides: clampedSides,
+                acrossFlatsMm: mt.featureSizeMm,
+                zStartMm: 0,
+                zEndMm: -mt.cutDepthMm,
+                stepdownMm: Math.min(mt.cutDepthMm, Math.max(0.5, mt.cutDepthMm / 2)),
+                liveRpm: mt.liveRpm,
+                feedMmPerMin: 280,
+              },
+            },
+          ],
+        }
+      : {}),
+    ...(op === 'millturn-axial-bolt-circle'
+      ? {
+          axialBoltCircles: [
+            {
+              tool: axialDrill,
+              spec: {
+                holeCount,
+                boltCircleDiameterMm: mt.featureSizeMm,
+                startAngleDeg: 0,
+                zStartMm: 0,
+                depthMm: mt.cutDepthMm,
+                peckDepthMm: Math.min(mt.cutDepthMm, mt.liveToolDiameterMm * 2.0),
+                retractClearanceMm: 2.0,
+                liveRpm: mt.liveRpm,
+                plungeFeedMmPerMin: 120,
+              },
+            },
+          ],
+        }
+      : {}),
+    ...(op === 'millturn-radial-cross-drill'
+      ? {
+          radialCrossDrills: [
+            {
+              tool: radialDrill,
+              spec: {
+                anglesDeg: radialAngles,
+                zCenterMm: -Math.max(4, Math.min(partLen * 0.4, 12)),
+                depthFromOdMm: mt.cutDepthMm,
+                peckDepthMm: Math.min(mt.cutDepthMm, mt.liveToolDiameterMm * 2.0),
+                retractClearanceMm: 2.0,
+                liveRpm: mt.liveRpm,
+                plungeFeedMmPerMin: 120,
+              },
+            },
+          ],
+        }
+      : {}),
+    ...(op === 'millturn-y-axis-slot' || (op === 'millturn-swiss-subspindle-complete' && machine.hasYAxis)
+      ? {
+          yAxisSlots: [
+            {
+              tool: radialEm,
+              spec: {
+                planeMode: 'radial-yz',
+                cAngleDeg: 0,
+                yCenterMm,
+                slotWidthMm:
+                  op === 'millturn-y-axis-slot'
+                    ? mt.featureSizeMm
+                    : Math.max(mt.liveToolDiameterMm, Math.min(mt.featureSizeMm, t.stockOdMm * 0.35)),
+                zStartMm: -2,
+                zEndMm: -2 - mt.cutDepthMm,
+                floorRadiusOrZMm: Math.max(0.5, t.stockOdMm / 2 - Math.min(2.0, t.stockOdMm * 0.15)),
+                stepdownMm: Math.max(0.5, mt.liveToolDiameterMm * 0.5),
+                liveRpm: mt.liveRpm,
+                feedMmPerMin: 240,
+              },
+            },
+          ],
+        }
+      : {}),
+    ...(wantSub
+      ? {
+          subSpindleTransfer: {
+            tool: subTool,
+            spec: {
+              partLengthMm: partLen,
+              partingZBackMm: -partLen,
+              partingBladeWidthMm: t.grooveBladeWidthMm,
+              bladeDatumEdge: 'left',
+              gripLengthMm: gripLen,
+              minTransferClearanceMm: 0.5,
+              syncRpm: Math.min(1500, machine.maxMainSpindleRpm, machine.maxSubSpindleRpm),
+              subWcsOffset: 'G55',
+              backWorkKind: precisionProfile === 'horology' ? 'back-screw-slot' : 'back-chamfer',
+              backWorkDepthMm: precisionProfile === 'horology' ? 0.4 : 0.6,
+            },
+          },
+        }
+      : {}),
+  });
+
+  const built = buildMillTurnOverlay(program);
+  const matPreset = DEFAULT_MATERIAL_PRESETS[params.materialId];
+  const primaryTool = program.operations[0]!.tool;
+  return {
+    program,
+    payload: {
+      programId: program.id,
+      strategy: op,
+      axisTier: '4-axis-indexed',
+      toolId: primaryTool.id,
+      toolName: primaryTool.name,
+      materialId: params.materialId,
+      materialName: matPreset.name,
+      wcsOffset: params.wcsOffset,
+      spindleRpm: Math.round(mt.liveRpm),
+      feedRateMmPerMin: 240,
+      moveCount: built.moveCount,
+      linearMoveCount: built.linearMoveCount,
+      analyticArcCount: 0,
+      totalCutLengthMm: built.totalCutLengthMm,
+      rapidLengthMm: built.rapidLengthMm,
+      estimatedTimeSec: program.totalEstimatedTimeSec,
+      maxEngagementAngleDeg: 0,
+      maxAxisStepDeg: 0,
+      sourceTag: 'reference-default',
+      warnings: program.warnings,
+      overlay: built.overlay,
+      geometrySource,
+      geometrySourceLabel,
+      turningMeta: {
+        machineStyle: t.machineStyle,
+        swissZoneCount: 1,
+        operationCount: program.operations.length,
+        stockOdMm: t.stockOdMm,
+        chuckClearanceZMm: t.chuckClearanceZMm,
+        millTurnMode: true,
+        liveOpCount: program.operations.length,
+        hasSubSpindleTransfer: program.hasSubSpindleTransfer,
+        cAxisIndexCount: built.cAxisIndexCount,
+      },
+    },
+    transferables: extractOverlayTransferables(built.overlay),
+  };
+}
+
 function handleGenerateCamToolpath(
   params: CamGenerateRequestParams,
 ): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[] } {
   if (params.turning?.enabled === true) {
+    if (params.turning.operation.startsWith('millturn-')) {
+      const res = handleGenerateMillTurnToolpath(params, requireKernel(), session);
+      activeCamSession = null;
+      activeTurningProgram = null;
+      activeMillTurnProgram = res.program;
+      return { payload: res.payload, transferables: res.transferables };
+    }
     const res = handleGenerateTurningToolpath(params, requireKernel(), session);
     activeCamSession = null;
+    activeMillTurnProgram = null;
     activeTurningProgram = res.program;
     return { payload: res.payload, transferables: res.transferables };
   }
   const res = generateCamToolpathForContext(params, { kernel: requireKernel(), session });
   activeTurningProgram = null;
+  activeMillTurnProgram = null;
   activeCamSession = res.sessionState;
   return { payload: res.payload, transferables: res.transferables };
 }
@@ -6118,8 +6514,56 @@ function handleRunCamSimulation(
 
 function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResultPayload {
   if (params.turningDialect !== undefined) {
-    if (activeTurningProgram === null) throw new Error('Generate an H-07 turning program first.');
     const units = params.outputUnits ?? 'mm';
+    if (activeMillTurnProgram !== null) {
+      const out = postProcessMillTurnProgram(activeMillTurnProgram, {
+        dialect: params.turningDialect,
+        units,
+        coordinateMode: 'diameter',
+        programNumber: params.programNumber ?? 1001,
+      });
+      const bp = verifyMillTurnBackPlot(out.gcode, activeMillTurnProgram, {
+        dialect: params.turningDialect,
+        expectedUnits: units,
+        expectedCoordinateMode: 'diameter',
+      });
+      const desc = MILLTURN_DIALECT_DESCRIPTORS[params.turningDialect];
+      return {
+        dialect: out.dialect,
+        displayName: desc.label,
+        fileExtension: out.fileExtension,
+        filename: `sjcad-${activeMillTurnProgram.id}-${out.dialect}${out.fileExtension}`,
+        code: out.gcode,
+        lineCount: out.lineCount,
+        bytes: out.byteLength,
+        sourceTag: out.sourceTag,
+        or08OwnerNote:
+          'OR-08 REFERENCE-DEFAULT MILL-TURN (TODO-OWNER): Verify C-brake, Y-travel limits & sub-spindle sync via dry-run before cutting.',
+        warnings: out.warnings,
+        backPlot: {
+          dialect: 'haas-ngc',
+          passed: bp.passed,
+          parsedMotionCount: bp.moveCount,
+          maxTipErrorMm: bp.maxTipErrorMm,
+          maxAxisErrorDeg: bp.maxCAxisErrorDeg,
+          maxArcRadiusErrorMm: bp.maxAcrossFlatsErrorMm,
+          safetyChecks: {
+            hasSafeStartupModalBlock: bp.safety.hasSafeMillTurnStartup,
+            hasExplicitUnitLock: bp.safety.hasFeedPerMinuteForLiveTooling,
+            hasSafeZFirstRetractBeforeToolChange: bp.safety.hasMainSpindleStoppedBeforeLiveEngage,
+            hasCleanProgramEnd: bp.safety.hasZeroCollisionsAndCleanEnd,
+            hasBalancedTcpcAndWorkplaneCancel: bp.safety.hasBalancedPolarModeCancel,
+            rotaryWithinLimits:
+              bp.safety.hasCAxisClampDuringDrillingAndYSlot &&
+              bp.safety.hasYAxisWithinMachineEnvelope &&
+              bp.safety.hasSynchronizedSubSpindleTransfer,
+          },
+          parseErrors: bp.failures,
+        },
+        millTurnBackPlot: bp,
+      };
+    }
+    if (activeTurningProgram === null) throw new Error('Generate an H-07 turning program first.');
     const out = postProcessTurningProgram(activeTurningProgram, {
       dialect: params.turningDialect,
       units,
