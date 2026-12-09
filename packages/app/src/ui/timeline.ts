@@ -62,9 +62,7 @@ export class ParametricTimelineBar {
     const rollbackFeatureId = evaluation.state.rollbackFeatureId;
 
     if (evaluation.features.length === 0) {
-      this.#trackEl.append(
-        createEl('span', { className: 'timeline-empty', text: 'Empty timeline' }),
-      );
+      this.#trackEl.append(createBadge('Empty timeline', 'timeline-empty'));
     } else {
       const buildRollbackBar = (): HTMLDivElement => {
         const bar = createEl('div', {
@@ -137,9 +135,9 @@ export class ParametricTimelineBar {
               rolledBack: String(feature.rolledBack),
             },
           },
-          createEl('span', { className: 'timeline-index', text: String(index + 1) }),
+          createBadge(String(index + 1), 'timeline-index'),
           createIcon(resolveFeatureIcon(feature.kind), 14),
-          createEl('span', { className: 'timeline-chip-name', text: feature.name }),
+          createBadge(feature.name, 'timeline-chip-name'),
         );
         if (!feature.visible) {
           chip.classList.add('timeline-chip-hidden');

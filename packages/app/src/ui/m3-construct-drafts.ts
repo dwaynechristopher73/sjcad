@@ -264,107 +264,65 @@ function isActive(feature: EvaluatedFeature): boolean {
   return !feature.suppressed && !feature.suppressedByDependency && !feature.rolledBack;
 }
 
-function isSolidKind(kind: EvaluatedFeature['kind']): boolean {
-  return kind !== 'sketch' && kind !== 'sketch3d' && kind !== 'datumPlane' && kind !== 'datumAxis';
-}
-
-function collectUpstreamSolids(
+function collectUpstream<T extends EvaluatedFeature>(
   evaluation: DocumentEvaluation | null,
-  beforeFeatureId: FeatureId | null = null,
-): readonly EvaluatedFeature[] {
-  if (evaluation === null) {
-    return [];
-  }
-  const result: EvaluatedFeature[] = [];
+  beforeFeatureId: FeatureId | null,
+  predicate: (f: EvaluatedFeature) => f is T,
+): readonly T[] {
+  if (evaluation === null) return [];
+  const result: T[] = [];
   for (const f of evaluation.features) {
-    if (beforeFeatureId !== null && f.id === beforeFeatureId) {
-      break;
-    }
-    if (isSolidKind(f.kind) && isActive(f)) {
-      result.push(f);
-    }
+    if (beforeFeatureId !== null && f.id === beforeFeatureId) break;
+    if (isActive(f) && predicate(f)) result.push(f);
   }
   return result;
 }
 
-function collectActiveSketches(
-  evaluation: DocumentEvaluation | null,
-  beforeFeatureId: FeatureId | null = null,
-): readonly EvaluatedSketchFeature[] {
-  if (evaluation === null) {
-    return [];
-  }
-  const result: EvaluatedSketchFeature[] = [];
-  for (const f of evaluation.features) {
-    if (beforeFeatureId !== null && f.id === beforeFeatureId) {
-      break;
-    }
-    if (f.kind === 'sketch' && isActive(f) && f.frame !== null && f.solveResult !== null) {
-      result.push(f);
-    }
-  }
-  return result;
-}
+const collectUpstreamSolids = (
+  ev: DocumentEvaluation | null,
+  beforeId: FeatureId | null = null,
+): readonly EvaluatedFeature[] =>
+  collectUpstream(
+    ev,
+    beforeId,
+    (f): f is EvaluatedFeature =>
+      f.kind !== 'sketch' && f.kind !== 'sketch3d' && f.kind !== 'datumPlane' && f.kind !== 'datumAxis',
+  );
+
+const collectActiveSketches = (
+  ev: DocumentEvaluation | null,
+  beforeId: FeatureId | null = null,
+): readonly EvaluatedSketchFeature[] =>
+  collectUpstream(
+    ev,
+    beforeId,
+    (f): f is EvaluatedSketchFeature => f.kind === 'sketch' && f.frame !== null && f.solveResult !== null,
+  );
 
 /** Lists active upstream DatumPlane features (excluding suppressed/dependency-suppressed/rolledBack). */
-export function listActiveDatumPlanes(
-  evaluation: DocumentEvaluation | null,
-  beforeFeatureId: FeatureId | null = null,
-): readonly EvaluatedDatumPlaneFeature[] {
-  if (evaluation === null) {
-    return [];
-  }
-  const result: EvaluatedDatumPlaneFeature[] = [];
-  for (const f of evaluation.features) {
-    if (beforeFeatureId !== null && f.id === beforeFeatureId) {
-      break;
-    }
-    if (f.kind === 'datumPlane' && isActive(f) && f.frame !== null) {
-      result.push(f);
-    }
-  }
-  return result;
-}
+export const listActiveDatumPlanes = (
+  ev: DocumentEvaluation | null,
+  beforeId: FeatureId | null = null,
+): readonly EvaluatedDatumPlaneFeature[] =>
+  collectUpstream(ev, beforeId, (f): f is EvaluatedDatumPlaneFeature => f.kind === 'datumPlane' && f.frame !== null);
 
 /** Lists active upstream DatumAxis features (excluding suppressed/dependency-suppressed/rolledBack). */
-export function listActiveDatumAxes(
-  evaluation: DocumentEvaluation | null,
-  beforeFeatureId: FeatureId | null = null,
-): readonly EvaluatedDatumAxisFeature[] {
-  if (evaluation === null) {
-    return [];
-  }
-  const result: EvaluatedDatumAxisFeature[] = [];
-  for (const f of evaluation.features) {
-    if (beforeFeatureId !== null && f.id === beforeFeatureId) {
-      break;
-    }
-    if (f.kind === 'datumAxis' && isActive(f) && f.axis !== null) {
-      result.push(f);
-    }
-  }
-  return result;
-}
+export const listActiveDatumAxes = (
+  ev: DocumentEvaluation | null,
+  beforeId: FeatureId | null = null,
+): readonly EvaluatedDatumAxisFeature[] =>
+  collectUpstream(ev, beforeId, (f): f is EvaluatedDatumAxisFeature => f.kind === 'datumAxis' && f.axis !== null);
 
 /** Lists active upstream 3D Sketch features (excluding suppressed/dependency-suppressed/rolledBack). */
-export function listActiveSketch3DFeatures(
-  evaluation: DocumentEvaluation | null,
-  beforeFeatureId: FeatureId | null = null,
-): readonly EvaluatedSketch3DFeature[] {
-  if (evaluation === null) {
-    return [];
-  }
-  const result: EvaluatedSketch3DFeature[] = [];
-  for (const f of evaluation.features) {
-    if (beforeFeatureId !== null && f.id === beforeFeatureId) {
-      break;
-    }
-    if (f.kind === 'sketch3d' && isActive(f) && f.wireframe !== null) {
-      result.push(f);
-    }
-  }
-  return result;
-}
+export const listActiveSketch3DFeatures = (
+  ev: DocumentEvaluation | null,
+  beforeId: FeatureId | null = null,
+): readonly EvaluatedSketch3DFeature[] =>
+  collectUpstream(
+    ev,
+    beforeId,
+    (f): f is EvaluatedSketch3DFeature => f.kind === 'sketch3d' && f.wireframe !== null,
+  );
 
 /** Builds select dropdown choices for any `PlaneRefChoice` slot (origin planes + active datum planes + planar face). */
 export function listPlaneRefChoices(
@@ -438,6 +396,12 @@ function parseDirectionVec3(
   return res.ok ? res.vec : res.error;
 }
 
+const AXIS_DIR_VECS: Readonly<Record<Exclude<AxisDirPreset, 'custom'>, Vec3>> = {
+  X: [1, 0, 0],
+  Y: [0, 1, 0],
+  Z: [0, 0, 1],
+};
+
 function dirPresetToVec3(
   label: string,
   preset: AxisDirPreset,
@@ -445,31 +409,22 @@ function dirPresetToVec3(
   yRaw: string,
   zRaw: string,
 ): Vec3 | string {
-  switch (preset) {
-    case 'X':
-      return [1, 0, 0];
-    case 'Y':
-      return [0, 1, 0];
-    case 'Z':
-      return [0, 0, 1];
-    case 'custom':
-      return parseDirectionVec3(label, xRaw, yRaw, zRaw);
-  }
+  return preset === 'custom' ? parseDirectionVec3(label, xRaw, yRaw, zRaw) : AXIS_DIR_VECS[preset];
 }
 
 function detectDirPreset(v: Vec3): AxisDirPreset {
   const len = Math.hypot(v[0], v[1], v[2]);
-  if (len <= 1e-12) {
-    return 'custom';
+  if (len <= 1e-12) return 'custom';
+  const [nx, ny, nz] = [v[0] / len, v[1] / len, v[2] / len];
+  for (const [k, [ax, ay, az]] of Object.entries(AXIS_DIR_VECS) as [Exclude<AxisDirPreset, 'custom'>, Vec3][]) {
+    if (Math.abs(nx - ax) < 1e-9 && Math.abs(ny - ay) < 1e-9 && Math.abs(nz - az) < 1e-9) return k;
   }
-  const nx = v[0] / len;
-  const ny = v[1] / len;
-  const nz = v[2] / len;
-  if (Math.abs(nx - 1) < 1e-9 && Math.abs(ny) < 1e-9 && Math.abs(nz) < 1e-9) return 'X';
-  if (Math.abs(nx) < 1e-9 && Math.abs(ny - 1) < 1e-9 && Math.abs(nz) < 1e-9) return 'Y';
-  if (Math.abs(nx) < 1e-9 && Math.abs(ny) < 1e-9 && Math.abs(nz - 1) < 1e-9) return 'Z';
   return 'custom';
 }
+
+const vec3Dist = (a: Vec3, b: Vec3): number => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+const vec3CrossLen = (u: Vec3, v: Vec3): number =>
+  Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
 
 function planeRefToChoice(ref: SketchPlaneRef): {
   readonly choice: PlaneRefChoice;
@@ -1247,11 +1202,7 @@ export function validateConstructDraft(
           if (lenU <= 1e-12 || lenV <= 1e-12) {
             return fail('Three-point datum plane requires three distinct points');
           }
-          const crossLen = Math.hypot(
-            u[1] * v[2] - u[2] * v[1],
-            u[2] * v[0] - u[0] * v[2],
-            u[0] * v[1] - u[1] * v[0],
-          );
+          const crossLen = vec3CrossLen(u, v);
           if (crossLen <= 1e-9 * lenU * lenV || crossLen <= 1e-12) {
             return fail('Three points must not be collinear');
           }
@@ -1296,7 +1247,7 @@ export function validateConstructDraft(
           if (typeof start === 'string') return fail(start);
           const end = parsePointMm('End', draft.endX, draft.endY, draft.endZ, displayUnit);
           if (typeof end === 'string') return fail(end);
-          if (Math.hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]) <= 1e-12) {
+          if (vec3Dist(start, end) <= 1e-12) {
             return fail('Start and end points must be distinct');
           }
           definition = { kind: 'twoPoints', start, end };
@@ -1618,18 +1569,12 @@ export function validateConstructDraft(
           pts.push(parsed);
         }
         for (let i = 0; i < pts.length - 1; i += 1) {
-          const a = pts[i]!;
-          const b = pts[i + 1]!;
-          if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) <= 1e-6) {
+          if (vec3Dist(pts[i]!, pts[i + 1]!) <= 1e-6) {
             return `Point ${String(i + 1)} and Point ${String(i + 2)} must be > 1e-6 mm apart`;
           }
         }
-        if (closed) {
-          const first = pts[0]!;
-          const last = pts[pts.length - 1]!;
-          if (Math.hypot(last[0] - first[0], last[1] - first[1], last[2] - first[2]) <= 1e-6) {
-            return 'Closing segment between last and first point must be > 1e-6 mm';
-          }
+        if (closed && vec3Dist(pts[0]!, pts[pts.length - 1]!) <= 1e-6) {
+          return 'Closing segment between last and first point must be > 1e-6 mm';
         }
         return pts;
       };
@@ -1646,12 +1591,15 @@ export function validateConstructDraft(
           const pts = parsePointsChain(3, false);
           if (typeof pts === 'string') return fail(pts);
           const [p1, p2, p3] = [pts[0]!, pts[1]!, pts[2]!];
-          if (Math.hypot(p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]) <= 1e-6) {
+          if (vec3Dist(p1, p3) <= 1e-6) {
             return fail('3D Arc start and end points must be > 1e-6 mm apart');
           }
-          const [ax, ay, az] = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-          const [bx, by, bz] = [p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]];
-          if (Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx) <= 1e-9) {
+          if (
+            vec3CrossLen(
+              [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]],
+              [p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]],
+            ) <= 1e-9
+          ) {
             return fail('3D Arc points are collinear — adjust the mid point off the line');
           }
           primary = { id, kind: 'arc3d', start: p1, mid: p2, end: p3, ...constructionFlag };

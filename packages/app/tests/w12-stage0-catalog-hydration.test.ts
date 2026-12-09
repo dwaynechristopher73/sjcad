@@ -29,8 +29,14 @@ import { DEFAULT_HPGL_TOOL_SLOTS } from '../../interchange/src/2d/hpgl-exporter.
 import { DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS } from '../../cam/src/kinematics/multiaxis-kinematics.js';
 import { DEFAULT_WCS_G54 } from '../../cam/src/ir/cam-ir.js';
 import { TURNING_MACHINE_PRESETS, TURNING_TOOL_PRESETS } from '../../cam/src/turning/turning-schema.js';
+import { LIVE_TOOL_PRESETS, MILLTURN_MACHINE_PRESETS } from '../../cam/src/turning/millturn-schema.js';
 import { TURNING_DIALECT_DESCRIPTORS } from '../../cam/src/turning/turning-post.js';
 import { GDT_CHARACTERISTIC_IDS } from '../../interchange/src/2d/technical-drawing-gdt.js';
+import {
+  GDT_TO_XCAF_TOLERANCE_KIND,
+  STEP_AP242_TOLERANCE_ENTITY_KEYWORDS,
+  XCAF_TO_GDT_CHARACTERISTIC,
+} from '../../interchange/src/3d/step-ap242-pmi.js';
 import {
   DRAWING_SHEET_PORTRAIT_MM,
   ISO_5455_SCALES,
@@ -720,6 +726,11 @@ function run(x) {
         turningDialectDescriptors: TURNING_DIALECT_DESCRIPTORS,
         gdtCharacteristicIds: GDT_CHARACTERISTIC_IDS,
         turningMachinePresets: TURNING_MACHINE_PRESETS,
+        millturnMachinePresets: MILLTURN_MACHINE_PRESETS,
+        liveToolPresets: LIVE_TOOL_PRESETS,
+        gdtToXcafToleranceKind: GDT_TO_XCAF_TOLERANCE_KIND,
+        xcafToGdtCharacteristic: XCAF_TO_GDT_CHARACTERISTIC,
+        stepAp242ToleranceEntityKeywords: STEP_AP242_TOLERANCE_ENTITY_KEYWORDS,
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -749,6 +760,12 @@ function run(x) {
           expect(quick).toHaveLength(UI_SCALE_QUICK_PRESETS.length);
           expect(quick.every((item) => item !== undefined)).toBe(true);
           expect(quick).toEqual(UI_SCALE_QUICK_PRESETS);
+        }
+        if (spec.sectionKey === 'stepAp242ToleranceEntityKeywords') {
+          const allKw = exportsObj['ALL_TOLERANCE_KEYWORDS'] as readonly unknown[];
+          expect(Array.isArray(allKw)).toBe(true);
+          expect(allKw).toHaveLength(7);
+          expect(allKw).toEqual(Object.values(STEP_AP242_TOLERANCE_ENTITY_KEYWORDS));
         }
       }
     } finally {
@@ -973,6 +990,16 @@ function run(x) {
     expect(rawPack['defaultLeatherDfmParams']).toEqual(DEFAULT_LEATHER_DFM_PARAMS);
     expect(rawPack['uiRibbonTabIds']).toEqual(RIBBON_TABS);
     expect(rawPack['turningMachinePresets']).toEqual(TURNING_MACHINE_PRESETS);
+    expect(rawPack['millturnMachinePresets']).toEqual(MILLTURN_MACHINE_PRESETS);
+    expect(rawPack['liveToolPresets']).toEqual(LIVE_TOOL_PRESETS);
+    expect(rawPack['gdtToXcafToleranceKind']).toEqual(GDT_TO_XCAF_TOLERANCE_KIND);
+    expect(rawPack['xcafToGdtCharacteristic']).toEqual(XCAF_TO_GDT_CHARACTERISTIC);
+    expect(rawPack['stepAp242ToleranceEntityKeywords']).toEqual(STEP_AP242_TOLERANCE_ENTITY_KEYWORDS);
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(46);
+    const pmiAbs = path.resolve(REPO_ROOT, 'packages/interchange/src/3d/step-ap242-pmi.ts');
+    const pmiTransformed = externalizeStaticTableForId(transpileTsToEsNext(readFileSync(pmiAbs, 'utf8')), pmiAbs);
+    expect(pmiTransformed).toContain('const ALL_TOLERANCE_KEYWORDS = [];');
+    expect(pmiTransformed).toContain('ALL_TOLERANCE_KEYWORDS.splice(0,ALL_TOLERANCE_KEYWORDS.length,...Object.values(STEP_AP242_TOLERANCE_ENTITY_KEYWORDS))');
   });
 
   it('W20-R4 property-access externalization (_P[i]) preserves reads, writes, method this-binding, optional chains, chains, destructuring, new, and exclusions', () => {
@@ -1020,7 +1047,8 @@ function run(x) {
       [{ fileName: 'cad.worker-w20r4.js', code: src, role: 'worker' }],
       { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
     );
-    expect((res.byRole.worker?.p?.length ?? 0)).toBeGreaterThan(5);
+    expect(res.byRole.worker?.p?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(res.byRole.worker?.b?.length ?? 0).toBeGreaterThanOrEqual(1);
     const opt = optimizeChunkWithCopyBlocks('cad.worker-w20r4.js', src, 'worker', {
       copyTable: res.copyTable,
       shortCopyTable: res.shortCopyTable,
@@ -1029,6 +1057,7 @@ function run(x) {
     });
     expect(opt).toContain('_P[');
     expect(opt).toContain('?.[_P[');
+    expect(opt).toContain('_B[');
     expect(opt).toContain('this.#secretField');
     expect(opt).toContain('super.computeOffset');
     expect(opt).toContain('i.toString(16).padStart(2, "0")');

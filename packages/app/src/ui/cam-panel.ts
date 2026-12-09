@@ -25,6 +25,7 @@ import {
   createDrawerHeader,
   createFieldGroup,
   createHintText,
+  createLabeledCheckbox,
   createLabeledField,
   createNumberField,
   createStatusBanner,
@@ -554,10 +555,10 @@ export class CamPanel {
     this.#pitchIn = makeNumInput('cam-sim-pitch', 'Pitch', 0.5, '0.1', '0.01', '10');
     bindLen(this.#pitchIn, (mm) => { this.#pitchMm = mm; });
     this.#pitchLbl = mkF('Pitch (mm)', this.#pitchIn);
-    this.#fixChk = createEl('input', { testId: 'cam-sim-fixture-checkbox', attrs: { type: 'checkbox' } });
-    this.#prevChk = createEl('input', { testId: 'cam-sim-preview-checkbox', attrs: { type: 'checkbox', checked: 'true' } });
-    this.#prevChk.checked = true;
-    this.#prevChk.addEventListener('change', () => cb.onToggleStockPreviewVisible(this.#prevChk.checked));
+    const fixBox = createLabeledCheckbox('Seed Fixture Clamp Keep-Out (C-08)', 'cam-sim-fixture-checkbox', false);
+    this.#fixChk = fixBox.checkbox;
+    const prevBox = createLabeledCheckbox('3D Stock Preview Mesh', 'cam-sim-preview-checkbox', true, (v) => cb.onToggleStockPreviewVisible(v));
+    this.#prevChk = prevBox.checkbox;
     this.#simBtn = mkB('studio-primary-btn', 'Run Stock & Collision Sim', 'cam-run-sim-btn', () =>
       cb.onRunSimulation({
         engine: this.#engSel.value as CamSimEngineId,
@@ -573,8 +574,8 @@ export class CamPanel {
       'studio-pane',
       'cam-sim-pane',
       createDivRow('studio-grid-2', mkF('Engine', this.#engSel), this.#pitchLbl),
-      createEl('label', { className: 'studio-checkbox-label' }, this.#fixChk, createBadge('Seed Fixture Clamp Keep-Out (C-08)', '')),
-      createEl('label', { className: 'studio-checkbox-label' }, this.#prevChk, createBadge('3D Stock Preview Mesh', '')),
+      fixBox.row,
+      prevBox.row,
       this.#simBtn,
       this.#ramEl,
       this.#simStat,

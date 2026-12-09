@@ -5286,12 +5286,7 @@ function buildCamToolpathOverlay(program: CamProgram): CamToolpathOverlayPayload
       }
     }
   }
-  return {
-    rapidSegments: new Float32Array(rapids),
-    cutSegments: new Float32Array(cuts),
-    axisTickSegments: new Float32Array(quills),
-    boundingBox: { min: bMin, max: bMax },
-  };
+  return packCamOverlay(rapids, cuts, quills, { min: bMin, max: bMax });
 }
 
 function resolveUiCamTool(id: string): CamToolDefinition {
@@ -5698,6 +5693,20 @@ export function generateCamToolpathForContext(
   };
 }
 
+function packCamOverlay(
+  rapid: readonly number[],
+  cut: readonly number[],
+  quills: readonly number[],
+  boundingBox: BoundingBox,
+): CamToolpathOverlayPayload {
+  return {
+    rapidSegments: new Float32Array(rapid),
+    cutSegments: new Float32Array(cut),
+    axisTickSegments: new Float32Array(quills),
+    boundingBox,
+  };
+}
+
 function buildReferenceTurningProfile(
   stockOdMm: number,
   chuckClearanceZMm: number,
@@ -5808,21 +5817,122 @@ function buildTurningOverlay(program: TurningProgram): {
     minZ = program.profile.zBackMm;
     maxZ = 0;
   }
-  const rapidSegments = new Float32Array(rapid);
-  const cutSegments = new Float32Array(cut);
-  const axisTickSegments = new Float32Array(0);
   return {
-    overlay: {
-      rapidSegments,
-      cutSegments,
-      axisTickSegments,
-      boundingBox: { min: [-maxX, -maxX, minZ], max: [maxX, maxX, maxZ] },
-    },
+    overlay: packCamOverlay(rapid, cut, [], { min: [-maxX, -maxX, minZ], max: [maxX, maxX, maxZ] }),
     moveCount,
     linearMoveCount,
     analyticArcCount,
     totalCutLengthMm,
     rapidLengthMm,
+  };
+}
+
+function resolveTurningContext(
+  params: CamGenerateRequestParams,
+  k: BRepKernel,
+  activeSession: DocumentSession | null,
+  fallbackLabel: string,
+  checkChuckZ: boolean,
+): {
+  readonly precisionProfile: 'horology' | 'machining' | 'leather';
+  readonly geometrySource: CamGeometrySource;
+  readonly geometrySourceLabel: string;
+  readonly extracted: TurningProfile2D | null;
+} {
+  const t = params.turning!;
+  const docProfile = activeSession?.evaluate().state.precisionProfile;
+  const precisionProfile =
+    docProfile ?? (t.machineStyle === 'swiss-guide-bushing' && t.stockOdMm <= 6 ? 'horology' : 'machining');
+  let geometrySource: CamGeometrySource = 'demo-fallback';
+  let geometrySourceLabel = fallbackLabel;
+  const extracted =
+    activeSession !== null
+      ? withActiveDocumentSolidShape(
+          (target) => {
+            try {
+              const prof = extractTurningProfileFromBRep(target.kernel, target.shapeId);
+              if (
+                prof.maxOdMm <= t.stockOdMm + 1e-6 &&
+                (!checkChuckZ || prof.zBackMm - t.grooveBladeWidthMm >= t.chuckClearanceZMm + 1e-4)
+              ) {
+                geometrySource = 'active-document';
+                geometrySourceLabel = `Active revolved solid: ${target.title} (Ø${prof.maxOdMm.toFixed(2)} × ${(prof.zFrontMm - prof.zBackMm).toFixed(2)} mm)`;
+                return prof;
+              }
+            } catch {
+              // Non-axisymmetric active solid falls back cleanly
+            }
+            return null;
+          },
+          { kernel: k, session: activeSession },
+        )
+      : null;
+  return { precisionProfile, geometrySource, geometrySourceLabel, extracted };
+}
+
+function buildTurningStockSpec(
+  params: CamGenerateRequestParams,
+  spanLenMm: number,
+): TurningStockSpec {
+  const t = params.turning!;
+  return {
+    stockOdMm: t.stockOdMm,
+    stockLengthMm: Math.max(Math.abs(t.chuckClearanceZMm) + 12, spanLenMm + t.grooveBladeWidthMm + 15),
+    frontFaceAllowanceMm: t.stockOdMm <= 6 ? 0.2 : 0.5,
+    chuckClearanceZMm: t.chuckClearanceZMm,
+    machineStyle: t.machineStyle,
+    guideBushingMaxStickoutRatio: 3.0,
+    materialId: params.materialId,
+    sourceTag: 'reference-default',
+  };
+}
+
+function buildTurningCommonPayload(
+  params: CamGenerateRequestParams,
+  opts: {
+    readonly programId: string;
+    readonly axisTier: CamGenerateResultPayload['axisTier'];
+    readonly tool: { readonly id: string; readonly name: string };
+    readonly spindleRpm: number;
+    readonly feedRateMmPerMin: number;
+    readonly moveCount: number;
+    readonly linearMoveCount: number;
+    readonly analyticArcCount: number;
+    readonly totalCutLengthMm: number;
+    readonly rapidLengthMm: number;
+    readonly estimatedTimeSec: number;
+    readonly warnings: readonly string[];
+    readonly overlay: CamToolpathOverlayPayload;
+    readonly geometrySource: CamGeometrySource;
+    readonly geometrySourceLabel: string;
+    readonly turningMeta: NonNullable<CamGenerateResultPayload['turningMeta']>;
+  },
+): CamGenerateResultPayload {
+  return {
+    programId: opts.programId,
+    strategy: params.turning!.operation,
+    axisTier: opts.axisTier,
+    toolId: opts.tool.id,
+    toolName: opts.tool.name,
+    materialId: params.materialId,
+    materialName: DEFAULT_MATERIAL_PRESETS[params.materialId].name,
+    wcsOffset: params.wcsOffset,
+    spindleRpm: opts.spindleRpm,
+    feedRateMmPerMin: opts.feedRateMmPerMin,
+    moveCount: opts.moveCount,
+    linearMoveCount: opts.linearMoveCount,
+    analyticArcCount: opts.analyticArcCount,
+    totalCutLengthMm: opts.totalCutLengthMm,
+    rapidLengthMm: opts.rapidLengthMm,
+    estimatedTimeSec: opts.estimatedTimeSec,
+    maxEngagementAngleDeg: 0,
+    maxAxisStepDeg: 0,
+    sourceTag: 'reference-default',
+    warnings: opts.warnings,
+    overlay: opts.overlay,
+    geometrySource: opts.geometrySource,
+    geometrySourceLabel: opts.geometrySourceLabel,
+    turningMeta: opts.turningMeta,
   };
 }
 
@@ -5848,45 +5958,16 @@ function handleGenerateTurningToolpath(
   ) {
     throw new RangeError('Turning parameters must be valid finite numbers (stockOd > 0, chuckClearanceZ < 0, pitch/blade/CSS > 0, maxRPM >= 100).');
   }
-  const docProfile = activeSession?.evaluate().state.precisionProfile;
-  const precisionProfile =
-    docProfile ?? (t.machineStyle === 'swiss-guide-bushing' && t.stockOdMm <= 6 ? 'horology' : 'machining');
-
-  let geometrySource: CamGeometrySource = 'demo-fallback';
-  let geometrySourceLabel = `Demo Proxy Geometry — stepped ${t.machineStyle === 'swiss-guide-bushing' ? 'Swiss arbor' : 'lathe shaft'} (create/select a revolved solid to turn your part)`;
-  const extracted =
-    activeSession !== null
-      ? withActiveDocumentSolidShape(
-          (target) => {
-            try {
-              const prof = extractTurningProfileFromBRep(target.kernel, target.shapeId);
-              if (prof.maxOdMm <= t.stockOdMm + 1e-6 && prof.zBackMm - t.grooveBladeWidthMm >= t.chuckClearanceZMm + 1e-4) {
-                geometrySource = 'active-document';
-                geometrySourceLabel = `Active revolved solid: ${target.title} (Ø${prof.maxOdMm.toFixed(2)} × ${(prof.zFrontMm - prof.zBackMm).toFixed(2)} mm)`;
-                return prof;
-              }
-            } catch {
-              // Non-axisymmetric active solid falls back cleanly to stepped reference profile
-            }
-            return null;
-          },
-          { kernel: k, session: activeSession },
-        )
-      : null;
-
+  const { precisionProfile, geometrySource, geometrySourceLabel, extracted } = resolveTurningContext(
+    params,
+    k,
+    activeSession,
+    `Demo Proxy Geometry — stepped ${t.machineStyle === 'swiss-guide-bushing' ? 'Swiss arbor' : 'lathe shaft'} (create/select a revolved solid to turn your part)`,
+    true,
+  );
   const profile =
     extracted ?? buildReferenceTurningProfile(t.stockOdMm, t.chuckClearanceZMm, t.grooveBladeWidthMm, t.machineStyle);
-  const stockLengthMm = Math.max(Math.abs(t.chuckClearanceZMm) + 12, profile.zFrontMm - profile.zBackMm + t.grooveBladeWidthMm + 15);
-  const stock: TurningStockSpec = {
-    stockOdMm: t.stockOdMm,
-    stockLengthMm,
-    frontFaceAllowanceMm: t.stockOdMm <= 6 ? 0.2 : 0.5,
-    chuckClearanceZMm: t.chuckClearanceZMm,
-    machineStyle: t.machineStyle,
-    guideBushingMaxStickoutRatio: 3.0,
-    materialId: params.materialId,
-    sourceTag: 'reference-default',
-  };
+  const stock = buildTurningStockSpec(params, profile.zFrontMm - profile.zBackMm);
 
   const isMicro = t.stockOdMm <= 6.0 || precisionProfile === 'horology';
   const odTool = findTurningToolPreset(isMicro ? 'turn-od-horology-r005' : 'turn-od-cnmg-r04')!;
@@ -5960,31 +6041,17 @@ function handleGenerateTurningToolpath(
   });
 
   const built = buildTurningOverlay(program);
-  const matPreset = DEFAULT_MATERIAL_PRESETS[params.materialId];
   return {
     program,
-    payload: {
+    payload: buildTurningCommonPayload(params, {
       programId: program.id,
-      strategy: op,
       axisTier: '2.5-axis',
-      toolId: odTool.id,
-      toolName: odTool.name,
-      materialId: params.materialId,
-      materialName: matPreset.name,
-      wcsOffset: params.wcsOffset,
+      tool: odTool,
       spindleRpm: Math.round(t.maxRpmG50),
       feedRateMmPerMin: Math.round(t.cssMPerMin),
-      moveCount: built.moveCount,
-      linearMoveCount: built.linearMoveCount,
-      analyticArcCount: built.analyticArcCount,
-      totalCutLengthMm: built.totalCutLengthMm,
-      rapidLengthMm: built.rapidLengthMm,
+      ...built,
       estimatedTimeSec: program.totalEstimatedTimeSec,
-      maxEngagementAngleDeg: 0,
-      maxAxisStepDeg: 0,
-      sourceTag: 'reference-default',
       warnings: program.warnings,
-      overlay: built.overlay,
       geometrySource,
       geometrySourceLabel,
       turningMeta: {
@@ -5994,7 +6061,7 @@ function handleGenerateTurningToolpath(
         stockOdMm: t.stockOdMm,
         chuckClearanceZMm: t.chuckClearanceZMm,
       },
-    },
+    }),
     transferables: extractOverlayTransferables(built.overlay),
   };
 }
@@ -6128,12 +6195,7 @@ function buildMillTurnOverlay(program: MillTurnProgram): {
     maxZ = 2;
   }
   return {
-    overlay: {
-      rapidSegments: new Float32Array(rapid),
-      cutSegments: new Float32Array(cut),
-      axisTickSegments: new Float32Array(quills),
-      boundingBox: { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] },
-    },
+    overlay: packCamOverlay(rapid, cut, quills, { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }),
     moveCount,
     linearMoveCount,
     totalCutLengthMm,
@@ -6161,42 +6223,16 @@ function handleGenerateMillTurnToolpath(
   if (machine === undefined) {
     throw new RangeError(`Unknown mill-turn machine preset: ${String(mt.machinePresetId)}`);
   }
-  const docProfile = activeSession?.evaluate().state.precisionProfile;
-  const precisionProfile =
-    docProfile ?? (t.machineStyle === 'swiss-guide-bushing' && t.stockOdMm <= 6 ? 'horology' : 'machining');
-
-  let geometrySource: CamGeometrySource = 'demo-fallback';
-  let geometrySourceLabel = `Demo Proxy Geometry — ${machine.name} bar stock (Ø${t.stockOdMm.toFixed(2)} mm)`;
-  if (activeSession !== null) {
-    withActiveDocumentSolidShape(
-      (target) => {
-        try {
-          const prof = extractTurningProfileFromBRep(target.kernel, target.shapeId);
-          if (prof.maxOdMm <= t.stockOdMm + 1e-6) {
-            geometrySource = 'active-document';
-            geometrySourceLabel = `Active revolved solid: ${target.title} (Ø${prof.maxOdMm.toFixed(2)} × ${(prof.zFrontMm - prof.zBackMm).toFixed(2)} mm)`;
-          }
-        } catch {
-          // Non-axisymmetric solid falls back to proxy stock cleanly
-        }
-        return null;
-      },
-      { kernel: k, session: activeSession },
-    );
-  }
-
+  const { precisionProfile, geometrySource, geometrySourceLabel } = resolveTurningContext(
+    params,
+    k,
+    activeSession,
+    `Demo Proxy Geometry — ${machine.name} bar stock (Ø${t.stockOdMm.toFixed(2)} mm)`,
+    false,
+  );
   const maxPartLen = Math.max(12, Math.abs(t.chuckClearanceZMm) - t.grooveBladeWidthMm - 4);
   const partLen = Math.max(12, Math.min(maxPartLen, Math.max(24, mt.cutDepthMm + 10)));
-  const stock: TurningStockSpec = {
-    stockOdMm: t.stockOdMm,
-    stockLengthMm: Math.max(Math.abs(t.chuckClearanceZMm) + 12, partLen + t.grooveBladeWidthMm + 15),
-    frontFaceAllowanceMm: t.stockOdMm <= 6 ? 0.2 : 0.5,
-    chuckClearanceZMm: t.chuckClearanceZMm,
-    machineStyle: t.machineStyle,
-    guideBushingMaxStickoutRatio: 3.0,
-    materialId: params.materialId,
-    sourceTag: 'reference-default',
-  };
+  const stock = buildTurningStockSpec(params, partLen);
 
   const makeLiveTool = (baseId: string, diaMm: number): LiveToolSpec => {
     const base = findLiveToolPreset(baseId)!;
@@ -6332,32 +6368,18 @@ function handleGenerateMillTurnToolpath(
   });
 
   const built = buildMillTurnOverlay(program);
-  const matPreset = DEFAULT_MATERIAL_PRESETS[params.materialId];
-  const primaryTool = program.operations[0]!.tool;
   return {
     program,
-    payload: {
+    payload: buildTurningCommonPayload(params, {
       programId: program.id,
-      strategy: op,
       axisTier: '4-axis-indexed',
-      toolId: primaryTool.id,
-      toolName: primaryTool.name,
-      materialId: params.materialId,
-      materialName: matPreset.name,
-      wcsOffset: params.wcsOffset,
+      tool: program.operations[0]!.tool,
       spindleRpm: Math.round(mt.liveRpm),
       feedRateMmPerMin: 240,
-      moveCount: built.moveCount,
-      linearMoveCount: built.linearMoveCount,
+      ...built,
       analyticArcCount: 0,
-      totalCutLengthMm: built.totalCutLengthMm,
-      rapidLengthMm: built.rapidLengthMm,
       estimatedTimeSec: program.totalEstimatedTimeSec,
-      maxEngagementAngleDeg: 0,
-      maxAxisStepDeg: 0,
-      sourceTag: 'reference-default',
       warnings: program.warnings,
-      overlay: built.overlay,
       geometrySource,
       geometrySourceLabel,
       turningMeta: {
@@ -6371,7 +6393,7 @@ function handleGenerateMillTurnToolpath(
         hasSubSpindleTransfer: program.hasSubSpindleTransfer,
         cAxisIndexCount: built.cAxisIndexCount,
       },
-    },
+    }),
     transferables: extractOverlayTransferables(built.overlay),
   };
 }

@@ -418,14 +418,10 @@ export function listSketchFeatures(
   evaluation: DocumentEvaluation | null,
   beforeFeatureId: FeatureId | null = null,
 ): readonly EvaluatedSketchFeature[] {
-  if (evaluation === null) {
-    return [];
-  }
+  if (evaluation === null) return [];
   const result: EvaluatedSketchFeature[] = [];
   for (const f of evaluation.features) {
-    if (beforeFeatureId !== null && f.id === beforeFeatureId) {
-      break;
-    }
+    if (beforeFeatureId !== null && f.id === beforeFeatureId) break;
     if (f.kind === 'sketch' && isFeatureActive(f) && f.frame !== null && f.solveResult !== null) {
       result.push(f);
     }
@@ -437,14 +433,10 @@ export function listUpstreamSolidFeatures(
   evaluation: DocumentEvaluation | null,
   beforeFeatureId: FeatureId | null = null,
 ): readonly EvaluatedFeature[] {
-  if (evaluation === null) {
-    return [];
-  }
+  if (evaluation === null) return [];
   const result: EvaluatedFeature[] = [];
   for (const f of evaluation.features) {
-    if (beforeFeatureId !== null && f.id === beforeFeatureId) {
-      break;
-    }
+    if (beforeFeatureId !== null && f.id === beforeFeatureId) break;
     if (
       f.kind !== 'sketch' &&
       f.kind !== 'sketch3d' &&
@@ -456,6 +448,18 @@ export function listUpstreamSolidFeatures(
     }
   }
   return result;
+}
+
+function pickDefaultSketch(
+  evaluation: DocumentEvaluation | null,
+  selectedFeatureId: FeatureId | null,
+): EvaluatedSketchFeature | undefined {
+  const sketches = listSketchFeatures(evaluation);
+  return (
+    sketches.find((s) => s.id === selectedFeatureId) ??
+    [...sketches].reverse().find((s) => s.profiles.length > 0) ??
+    sketches[sketches.length - 1]
+  );
 }
 
 export function listSketchAxisChoices(
@@ -628,41 +632,39 @@ export function validateDraft(
 
   const trimmedName = draft.name.trim();
   const optionalName = trimmedName.length > 0 ? { name: trimmedName } : {};
+  const fail = (error: string): DraftValidationResult => ({ ok: false, error });
+  const okRes = (
+    input: FeatureInput,
+    preview: PreviewPrimitive | null,
+  ): DraftValidationResult => ({ ok: true, input, patch: input as FeatureUpdatePatch, preview });
+  const resolveSketchDraft = (
+    d: ExtrudeDraft | RevolveDraft,
+    verb: string,
+  ) => {
+    const sketch = listSketchFeatures(evaluation, editingFeatureId).find((s) => s.id === d.sketchFeatureId);
+    if (sketch === undefined || sketch.frame === null) {
+      return 'Create or select an active sketch with a closed profile first';
+    }
+    if (sketch.profiles.length === 0) return `Sketch "${sketch.name}" has no closed profiles to ${verb}`;
+    const selectedProfiles =
+      d.profileIds.length > 0 ? sketch.profiles.filter((p) => d.profileIds.includes(p.id)) : sketch.profiles;
+    if (selectedProfiles.length === 0) return 'Select at least one closed profile';
+    const upstreamSolids = listUpstreamSolidFeatures(evaluation, editingFeatureId);
+    const validTargets = d.targetFeatureIds.filter((id) => upstreamSolids.some((s) => s.id === id));
+    const resolvedTargets =
+      validTargets.length > 0 ? validTargets : defaultTargetIdsForSketch(sketch, evaluation, editingFeatureId);
+    return { sketch, frame: sketch.frame, selectedProfiles, upstreamSolids, resolvedTargets };
+  };
 
   if (draft.kind === 'extrude') {
-    const sketches = listSketchFeatures(evaluation, editingFeatureId);
-    const sketch = sketches.find((s) => s.id === draft.sketchFeatureId);
-    if (sketch === undefined || sketch.frame === null) {
-      return { ok: false, error: 'Create or select an active sketch with a closed profile first' };
-    }
-    if (sketch.profiles.length === 0) {
-      return { ok: false, error: `Sketch "${sketch.name}" has no closed profiles to extrude` };
-    }
-    const selectedProfiles =
-      draft.profileIds.length > 0
-        ? sketch.profiles.filter((p) => draft.profileIds.includes(p.id))
-        : sketch.profiles;
-    if (selectedProfiles.length === 0) {
-      return { ok: false, error: 'Select at least one closed profile' };
-    }
-
-    const upstreamSolids = listUpstreamSolidFeatures(evaluation, editingFeatureId);
-    const validTargets = draft.targetFeatureIds.filter((id) =>
-      upstreamSolids.some((s) => s.id === id),
-    );
-    const resolvedTargets =
-      validTargets.length > 0
-        ? validTargets
-        : defaultTargetIdsForSketch(sketch, evaluation, editingFeatureId);
+    const resolved = resolveSketchDraft(draft, 'extrude');
+    if (typeof resolved === 'string') return fail(resolved);
+    const { sketch, frame, selectedProfiles, upstreamSolids, resolvedTargets } = resolved;
 
     const bbox = evaluation?.boundingBox;
     const diag =
       bbox !== null && bbox !== undefined
-        ? Math.hypot(
-            bbox.max[0] - bbox.min[0],
-            bbox.max[1] - bbox.min[1],
-            bbox.max[2] - bbox.min[2],
-          )
+        ? Math.hypot(bbox.max[0] - bbox.min[0], bbox.max[1] - bbox.min[1], bbox.max[2] - bbox.min[2])
         : 40;
 
     let extent: ExtrudeExtent;
@@ -676,9 +678,7 @@ export function validateDraft(
     } else if (draft.extentKind === 'upToNext') {
       const dir = draft.direction === 'reverse' ? 'reverse' : 'normal';
       const targetId = resolvedTargets[0];
-      if (targetId === undefined) {
-        return { ok: false, error: 'Up To Next requires an active target solid body' };
-      }
+      if (targetId === undefined) return fail('Up To Next requires an active target solid body');
       extent = { kind: 'upToNext', direction: dir, targetFeatureId: targetId };
       previewDistance = Math.max(diag * 0.5, 10);
       previewDirection = dir;
@@ -688,24 +688,17 @@ export function validateDraft(
           ? draft.extentFaceSourceFeatureId
           : resolvedTargets[0] ?? '';
       if (!upstreamSolids.some((s) => s.id === faceTargetId)) {
-        return { ok: false, error: 'Select a target solid body for face extent picking' };
+        return fail('Select a target solid body for face extent picking');
       }
       if (draft.extentFace === undefined || draft.extentFace === null) {
-        return { ok: false, error: 'Pick a target face in the 3D viewport' };
+        return fail('Pick a target face in the 3D viewport');
       }
       const dir = draft.direction === 'reverse' ? 'reverse' : 'normal';
       if (draft.extentKind === 'upToFace') {
-        extent = {
-          kind: 'upToFace',
-          targetFeatureId: faceTargetId,
-          face: draft.extentFace,
-          direction: dir,
-        };
+        extent = { kind: 'upToFace', targetFeatureId: faceTargetId, face: draft.extentFace, direction: dir };
       } else {
         const rawOff = parseFinite('Offset From Face', draft.offsetMm ?? '0');
-        if (typeof rawOff === 'string') {
-          return { ok: false, error: rawOff };
-        }
+        if (typeof rawOff === 'string') return fail(rawOff);
         extent = {
           kind: 'offsetFromFace',
           targetFeatureId: faceTargetId,
@@ -718,9 +711,7 @@ export function validateDraft(
       previewDirection = dir;
     } else {
       const rawDist = parsePositive('Depth', draft.distance);
-      if (typeof rawDist === 'string') {
-        return { ok: false, error: rawDist };
-      }
+      if (typeof rawDist === 'string') return fail(rawDist);
       const distanceMm = toCanonicalMm(rawDist, displayUnit);
       if (draft.extentKind === 'symmetric') {
         extent = { kind: 'symmetric', distance: distanceMm };
@@ -738,23 +729,15 @@ export function validateDraft(
     const rawTaper = (draft.taperAngleDeg ?? '').trim();
     if (rawTaper.length > 0) {
       const deg = Number(rawTaper);
-      if (!Number.isFinite(deg)) {
-        return { ok: false, error: 'Taper angle must be a valid finite number' };
-      }
-      if (Math.abs(deg) >= 85) {
-        return { ok: false, error: 'Taper angle must be strictly within (-85°, +85°)' };
-      }
-      if (Math.abs(deg) > 1e-9) {
-        taperAngleRad = (deg * Math.PI) / 180;
-      }
+      if (!Number.isFinite(deg)) return fail('Taper angle must be a valid finite number');
+      if (Math.abs(deg) >= 85) return fail('Taper angle must be strictly within (-85°, +85°)');
+      if (Math.abs(deg) > 1e-9) taperAngleRad = (deg * Math.PI) / 180;
     }
 
     let thinFeature: ExtrudeFeatureParams['thinFeature'];
     if (draft.thinEnabled === true) {
       const rawWall = parsePositive('Thin Wall Thickness', draft.thinWallThickness ?? '');
-      if (typeof rawWall === 'string') {
-        return { ok: false, error: rawWall };
-      }
+      if (typeof rawWall === 'string') return fail(rawWall);
       thinFeature = {
         wallThicknessMm: toCanonicalMm(rawWall, displayUnit),
         side: draft.thinSide ?? 'inward',
@@ -763,15 +746,9 @@ export function validateDraft(
     }
 
     const needsTargets =
-      draft.operation !== 'new' ||
-      draft.extentKind === 'through' ||
-      draft.extentKind === 'upToNext';
-
+      draft.operation !== 'new' || draft.extentKind === 'through' || draft.extentKind === 'upToNext';
     if (needsTargets && resolvedTargets.length === 0) {
-      return {
-        ok: false,
-        error: 'No target solid body available for boolean or through-all operation',
-      };
+      return fail('No target solid body available for boolean or through-all operation');
     }
 
     const params: ExtrudeFeatureParams = {
@@ -783,69 +760,35 @@ export function validateDraft(
       ...(taperAngleRad !== undefined ? { taperAngleRad } : {}),
       ...(thinFeature !== undefined ? { thinFeature } : {}),
     };
-
-    return {
-      ok: true,
-      input: { kind: 'extrude', ...optionalName, params },
-      patch: { kind: 'extrude', ...optionalName, params },
-      preview: {
+    return okRes(
+      { kind: 'extrude', ...optionalName, params },
+      {
         kind: 'extrude',
-        frame: sketch.frame,
+        frame,
         profiles: selectedProfiles,
         distance: previewDistance,
         direction: previewDirection,
         operation: draft.operation,
       },
-    };
+    );
   }
 
   if (draft.kind === 'revolve') {
-    const sketches = listSketchFeatures(evaluation, editingFeatureId);
-    const sketch = sketches.find((s) => s.id === draft.sketchFeatureId);
-    if (sketch === undefined || sketch.frame === null) {
-      return { ok: false, error: 'Create or select an active sketch with a closed profile first' };
-    }
-    if (sketch.profiles.length === 0) {
-      return { ok: false, error: `Sketch "${sketch.name}" has no closed profiles to revolve` };
-    }
-    const selectedProfiles =
-      draft.profileIds.length > 0
-        ? sketch.profiles.filter((p) => draft.profileIds.includes(p.id))
-        : sketch.profiles;
-    if (selectedProfiles.length === 0) {
-      return { ok: false, error: 'Select at least one closed profile' };
-    }
+    const resolved = resolveSketchDraft(draft, 'revolve');
+    if (typeof resolved === 'string') return fail(resolved);
+    const { sketch, frame, selectedProfiles, resolvedTargets } = resolved;
 
     const angleDeg = parsePositive('Angle', draft.angleDeg);
-    if (typeof angleDeg === 'string') {
-      return { ok: false, error: angleDeg };
-    }
-    if (angleDeg > 360) {
-      return { ok: false, error: 'Angle must be at most 360°' };
-    }
+    if (typeof angleDeg === 'string') return fail(angleDeg);
+    if (angleDeg > 360) return fail('Angle must be at most 360°');
     const angleRad = (angleDeg * Math.PI) / 180;
 
-    const axisInfo = resolveRevolveAxisInfo(
-      sketch,
-      draft.axisChoice,
-      evaluation,
-      editingFeatureId,
-    );
-    if (typeof axisInfo === 'string') {
-      return { ok: false, error: axisInfo };
-    }
+    const axisInfo = resolveRevolveAxisInfo(sketch, draft.axisChoice, evaluation, editingFeatureId);
+    if (typeof axisInfo === 'string') return fail(axisInfo);
 
     const needsTargets = draft.operation !== 'new';
-    const upstreamSolids = listUpstreamSolidFeatures(evaluation, editingFeatureId);
-    const validTargets = draft.targetFeatureIds.filter((id) =>
-      upstreamSolids.some((s) => s.id === id),
-    );
-    const resolvedTargets =
-      validTargets.length > 0
-        ? validTargets
-        : defaultTargetIdsForSketch(sketch, evaluation, editingFeatureId);
     if (needsTargets && resolvedTargets.length === 0) {
-      return { ok: false, error: 'No target solid body available for boolean revolve operation' };
+      return fail('No target solid body available for boolean revolve operation');
     }
 
     const params: RevolveFeatureParams = {
@@ -857,77 +800,55 @@ export function validateDraft(
       operation: draft.operation,
       ...(needsTargets ? { targetFeatureIds: resolvedTargets } : {}),
     };
-
-    return {
-      ok: true,
-      input: { kind: 'revolve', ...optionalName, params },
-      patch: { kind: 'revolve', ...optionalName, params },
-      preview:
-        axisInfo.origin2D !== null && axisInfo.dir2D !== null
-          ? {
-              kind: 'revolve',
-              frame: sketch.frame,
-              profiles: selectedProfiles,
-              axisOrigin2D: axisInfo.origin2D,
-              axisDir2D: axisInfo.dir2D,
-              angleRad,
-              direction: draft.direction,
-              operation: draft.operation,
-            }
-          : null,
-    };
+    return okRes(
+      { kind: 'revolve', ...optionalName, params },
+      axisInfo.origin2D !== null && axisInfo.dir2D !== null
+        ? {
+            kind: 'revolve',
+            frame,
+            profiles: selectedProfiles,
+            axisOrigin2D: axisInfo.origin2D,
+            axisDir2D: axisInfo.dir2D,
+            angleRad,
+            direction: draft.direction,
+            operation: draft.operation,
+          }
+        : null,
+    );
   }
 
   const ox = parseFinite('Origin X', draft.originX);
-  if (typeof ox === 'string') return { ok: false, error: ox };
+  if (typeof ox === 'string') return fail(ox);
   const oy = parseFinite('Origin Y', draft.originY);
-  if (typeof oy === 'string') return { ok: false, error: oy };
+  if (typeof oy === 'string') return fail(oy);
   const oz = parseFinite('Origin Z', draft.originZ);
-  if (typeof oz === 'string') return { ok: false, error: oz };
-
+  if (typeof oz === 'string') return fail(oz);
   const origin: Vec3 = [ox, oy, oz];
 
   switch (draft.kind) {
     case 'box': {
       const width = parsePositive('Width (X)', draft.width);
-      if (typeof width === 'string') return { ok: false, error: width };
+      if (typeof width === 'string') return fail(width);
       const depth = parsePositive('Depth (Y)', draft.depth);
-      if (typeof depth === 'string') return { ok: false, error: depth };
+      if (typeof depth === 'string') return fail(depth);
       const height = parsePositive('Height (Z)', draft.height);
-      if (typeof height === 'string') return { ok: false, error: height };
-
-      return {
-        ok: true,
-        input: { kind: 'box', ...optionalName, params: { width, depth, height, origin } },
-        patch: { kind: 'box', ...optionalName, params: { width, depth, height, origin } },
-        preview: { kind: 'box', width, depth, height, origin },
-      };
+      if (typeof height === 'string') return fail(height);
+      const params = { width, depth, height, origin };
+      return okRes({ kind: 'box', ...optionalName, params }, { kind: 'box', ...params });
     }
-
     case 'cylinder': {
       const radius = parsePositive('Radius', draft.radius);
-      if (typeof radius === 'string') return { ok: false, error: radius };
+      if (typeof radius === 'string') return fail(radius);
       const height = parsePositive('Height (Z)', draft.height);
-      if (typeof height === 'string') return { ok: false, error: height };
-
-      return {
-        ok: true,
-        input: { kind: 'cylinder', ...optionalName, params: { radius, height, origin } },
-        patch: { kind: 'cylinder', ...optionalName, params: { radius, height, origin } },
-        preview: { kind: 'cylinder', radius, height, origin },
-      };
+      if (typeof height === 'string') return fail(height);
+      const params = { radius, height, origin };
+      return okRes({ kind: 'cylinder', ...optionalName, params }, { kind: 'cylinder', ...params });
     }
-
     case 'sphere': {
       const radius = parsePositive('Radius', draft.radius);
-      if (typeof radius === 'string') return { ok: false, error: radius };
-
-      return {
-        ok: true,
-        input: { kind: 'sphere', ...optionalName, params: { radius, origin } },
-        patch: { kind: 'sphere', ...optionalName, params: { radius, origin } },
-        preview: { kind: 'sphere', radius, origin },
-      };
+      if (typeof radius === 'string') return fail(radius);
+      const params = { radius, origin };
+      return okRes({ kind: 'sphere', ...optionalName, params }, { kind: 'sphere', ...params });
     }
   }
 }
@@ -938,10 +859,7 @@ export function computeDefaultExtrudeDraft(
   displayUnit: DisplayUnit,
 ): ExtrudeDraft {
   const nextIndex = evaluation?.state.nextKindSequence.extrude ?? 1;
-  const sketches = listSketchFeatures(evaluation);
-  const selectedSketch = sketches.find((s) => s.id === selectedFeatureId);
-  const latestWithProfile = [...sketches].reverse().find((s) => s.profiles.length > 0);
-  const chosen = selectedSketch ?? latestWithProfile ?? sketches[sketches.length - 1];
+  const chosen = pickDefaultSketch(evaluation, selectedFeatureId);
   const targets = defaultTargetIdsForSketch(chosen, evaluation);
 
   return {
@@ -970,24 +888,18 @@ export function computeDefaultRevolveDraft(
   selectedFeatureId: FeatureId | null,
 ): RevolveDraft {
   const nextIndex = evaluation?.state.nextKindSequence.revolve ?? 1;
-  const sketches = listSketchFeatures(evaluation);
-  const selectedSketch = sketches.find((s) => s.id === selectedFeatureId);
-  const latestWithProfile = [...sketches].reverse().find((s) => s.profiles.length > 0);
-  const chosen = selectedSketch ?? latestWithProfile ?? sketches[sketches.length - 1];
+  const chosen = pickDefaultSketch(evaluation, selectedFeatureId);
   const choices = listSketchAxisChoices(chosen, evaluation);
-  const defaultAxis = choices[0]?.value ?? 'axis:sketch-y';
-  const targets = defaultTargetIdsForSketch(chosen, evaluation);
-
   return {
     kind: 'revolve',
     name: `Revolve ${String(nextIndex)}`,
     sketchFeatureId: chosen?.id ?? '',
     profileIds: [],
-    axisChoice: defaultAxis,
+    axisChoice: choices[0]?.value ?? 'axis:sketch-y',
     angleDeg: '360',
     direction: 'positive',
     operation: 'new',
-    targetFeatureIds: targets,
+    targetFeatureIds: defaultTargetIdsForSketch(chosen, evaluation),
   };
 }
 

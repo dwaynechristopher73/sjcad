@@ -1,15 +1,8 @@
 import type {
-  BooleanOperationKind,
-  CircularPatternSpacing,
   DisplayUnit,
   DocumentEvaluation,
   EvaluatedFeature,
   FeatureId,
-  PatternMode,
-  SweepGuideContactKind,
-  SweepModeKind,
-  SweepSpineRef,
-  SweepTransitionKind,
   TopoEdgeSelector,
   TopoFaceSelector,
 } from '@sjcad/kernel';
@@ -43,14 +36,11 @@ import {
   listPlaneRefChoices,
   listSketchFeatures,
   listUpstreamSolidFeatures,
-  type AxisDirPreset,
-  type CircularAxisChoice,
   type CircularPatternDraft,
   type ConstructDraft,
   type DatumAxisDraft,
   type DatumAxisDraftMode,
   type DatumPlaneDraft,
-  type DatumPlaneDraftMode,
   type FeatureDraft,
   type LinearPatternDraft,
   type LoftDraft,
@@ -59,7 +49,6 @@ import {
   type Sketch3DDraft,
   type Sketch3DEntityKind,
   type SweepDraft,
-  type SweepLawDraftKind,
 } from './state.js';
 
 export interface ConstructPmHost {
@@ -424,6 +413,39 @@ export class ConstructPropertyManagerController {
     return (axis, v) => this.#patch(kind, { [keys[axis]]: v } as never);
   }
 
+  #fieldSelect<K extends ConstructDraft['kind']>(
+    kind: K,
+    key: keyof Extract<ConstructDraft, { readonly kind: K }>,
+    label: string,
+    testId: string,
+    extra?: Partial<Extract<ConstructDraft, { readonly kind: K }>>,
+  ) {
+    return buildSelectRow(label, testId, (v) =>
+      this.#patch(kind, { [key]: v, ...(extra ?? {}) } as never),
+    );
+  }
+
+  #fieldInput<K extends ConstructDraft['kind']>(
+    kind: K,
+    key: keyof Extract<ConstructDraft, { readonly kind: K }>,
+    label: string,
+    value: string,
+    testId: string,
+    unit?: string,
+  ) {
+    return buildInputRow(label, value, testId, (v) => this.#patch(kind, { [key]: v } as never), unit);
+  }
+
+  #fieldCheck<K extends ConstructDraft['kind']>(
+    kind: K,
+    key: keyof Extract<ConstructDraft, { readonly kind: K }>,
+    label: string,
+    checked: boolean,
+    testId: string,
+  ) {
+    return buildCheckboxRow(label, checked, testId, (v) => this.#patch(kind, { [key]: v } as never));
+  }
+
   #sketchOpts(evalDoc: DocumentEvaluation | null, editingId: FeatureId | null): readonly SelectOption[] {
     const sketches = listSketchFeatures(evalDoc, editingId);
     return sketches.length > 0
@@ -503,16 +525,14 @@ export class ConstructPropertyManagerController {
   // ==================== 1. DATUM PLANE ====================
   #buildDatumPlane(draft: DatumPlaneDraft): void {
     const unit = displayUnitLabel(this.#host.getDisplayUnit());
-    const modeRow = buildSelectRow('Method', 'pm-datum-plane-mode', (val) =>
-      this.#patch('datumPlane', { mode: val as DatumPlaneDraftMode, pickingFaceSlot: 'none' }),
-    );
+    const modeRow = this.#fieldSelect('datumPlane', 'mode', 'Method', 'pm-datum-plane-mode', { pickingFaceSlot: 'none' });
     const baseCb = this.#slotCbs('datumPlane', 'base', 'basePlaneChoice', 'baseFaceSourceFeatureId', 'baseFace');
     const base = {
       row: buildSelectRow('Base Plane', 'pm-datum-plane-base', baseCb.onChoice),
       picker: buildPlanarFacePicker('pm-datum-plane-base', baseCb.onTarget, baseCb.onPick),
     };
-    const offsetRow = buildInputRow('Offset', draft.offset, 'pm-datum-plane-offset', (v) => this.#patch('datumPlane', { offset: v }), unit);
-    const flipRow = buildCheckboxRow('Flip normal direction', draft.flipNormal, 'pm-datum-plane-flip', (flipNormal) => this.#patch('datumPlane', { flipNormal }));
+    const offsetRow = this.#fieldInput('datumPlane', 'offset', 'Offset', draft.offset, 'pm-datum-plane-offset', unit);
+    const flipRow = this.#fieldCheck('datumPlane', 'flipNormal', 'Flip normal direction', draft.flipNormal, 'pm-datum-plane-flip');
     const offsetSection = createPmGroup('OFFSET FROM PLANE', base.row.row, base.picker.box, offsetRow.row, flipRow.row);
 
     const p1 = buildVec3Row('Point 1', [draft.p1x, draft.p1y, draft.p1z], ['pm-datum-plane-p1x', 'pm-datum-plane-p1y', 'pm-datum-plane-p1z'], this.#vec3Cb('datumPlane', ['p1x', 'p1y', 'p1z']), unit);
@@ -532,13 +552,9 @@ export class ConstructPropertyManagerController {
     };
     const midSection = createPmGroup('MID-PLANE REFERENCES', pA.row.row, pA.picker.box, pB.row.row, pB.picker.box);
 
-    const edgeTargetRow = buildSelectRow('Target Solid', 'pm-datum-plane-edge-target', (val) =>
-      this.#patch('datumPlane', { edgeSourceFeatureId: val, edge: null }),
-    );
+    const edgeTargetRow = this.#fieldSelect('datumPlane', 'edgeSourceFeatureId', 'Target Solid', 'pm-datum-plane-edge-target', { edge: null });
     const edgeList = createFieldGroup('pm-topo-list', 'pm-datum-plane-edge-list');
-    const edgeParamRow = buildInputRow('Param [0..1]', draft.normalizedParam, 'pm-datum-plane-edge-param', (v) =>
-      this.#patch('datumPlane', { normalizedParam: v }),
-    );
+    const edgeParamRow = this.#fieldInput('datumPlane', 'normalizedParam', 'Param [0..1]', draft.normalizedParam, 'pm-datum-plane-edge-param');
     const edgeSection = createPmGroup(
       'NORMAL TO EDGE',
       edgeTargetRow.row,
@@ -620,9 +636,7 @@ export class ConstructPropertyManagerController {
     const endVec = buildVec3Row('End Point', [draft.endX, draft.endY, draft.endZ], ['pm-datum-axis-end-x', 'pm-datum-axis-end-y', 'pm-datum-axis-end-z'], this.#vec3Cb('datumAxis', ['endX', 'endY', 'endZ']), unit);
     const twoPointsSection = createPmGroup('TWO POINTS', startVec.wrap, endVec.wrap);
 
-    const faceTargetRow = buildSelectRow('Target Solid', 'pm-datum-axis-face-target', (val) =>
-      this.#patch('datumAxis', { faceSourceFeatureId: val, face: null }),
-    );
+    const faceTargetRow = this.#fieldSelect('datumAxis', 'faceSourceFeatureId', 'Target Solid', 'pm-datum-axis-face-target', { face: null });
     const faceLabelEl = createFieldGroup('pm-ref-face-chip', 'pm-datum-axis-face-label');
     const cylinderSection = createPmGroup(
       'CYLINDER / CONE FACE AXIS',
@@ -690,11 +704,11 @@ export class ConstructPropertyManagerController {
 
   // ==================== 3. MIRROR ====================
   #buildMirror(draft: MirrorDraft): void {
-    const targetRow = buildSelectRow('Target Solid', 'pm-mirror-target', (targetFeatureId) => this.#patch('mirror', { targetFeatureId }));
-    const planeRow = buildSelectRow('Mirror Plane', 'pm-mirror-plane', (val) => this.#patch('mirror', { planeChoice: val as PlaneRefChoice }));
+    const targetRow = this.#fieldSelect('mirror', 'targetFeatureId', 'Target Solid', 'pm-mirror-target');
+    const planeRow = this.#fieldSelect('mirror', 'planeChoice', 'Mirror Plane', 'pm-mirror-plane');
     const planeFacePicker = buildPlanarFacePicker('pm-mirror-plane', (id) => this.#patch('mirror', { planeFaceSourceFeatureId: id, planeFace: null }), () => {});
-    const opRow = buildSelectRow('Operation', 'pm-mirror-operation', (val) => this.#patch('mirror', { operation: val as 'new' | 'join' }));
-    const keepRow = buildCheckboxRow('Keep original body', draft.keepOriginal, 'pm-mirror-keep-original', (keepOriginal) => this.#patch('mirror', { keepOriginal }));
+    const opRow = this.#fieldSelect('mirror', 'operation', 'Operation', 'pm-mirror-operation');
+    const keepRow = this.#fieldCheck('mirror', 'keepOriginal', 'Keep original body', draft.keepOriginal, 'pm-mirror-keep-original');
 
     this.#host.container.append(
       this.#makeNameGroup(draft.name, 'mirror'),
@@ -724,21 +738,21 @@ export class ConstructPropertyManagerController {
   // ==================== 4. LINEAR PATTERN ====================
   #buildLinearPattern(draft: LinearPatternDraft): void {
     const unit = displayUnitLabel(this.#host.getDisplayUnit());
-    const targetRow = buildSelectRow('Target Solid', 'pm-lpattern-target', (targetFeatureId) => this.#patch('linearPattern', { targetFeatureId }));
-    const dir1Row = buildSelectRow('Direction 1', 'pm-lpattern-dir1', (val) => this.#patch('linearPattern', { dir1Preset: val as AxisDirPreset }));
+    const targetRow = this.#fieldSelect('linearPattern', 'targetFeatureId', 'Target Solid', 'pm-lpattern-target');
+    const dir1Row = this.#fieldSelect('linearPattern', 'dir1Preset', 'Direction 1', 'pm-lpattern-dir1');
     const dir1Vec = buildVec3Row('Dir 1 Vector', [draft.dir1X, draft.dir1Y, draft.dir1Z], ['pm-lpattern-dir1-x', 'pm-lpattern-dir1-y', 'pm-lpattern-dir1-z'], this.#vec3Cb('linearPattern', ['dir1X', 'dir1Y', 'dir1Z']));
-    const spacing1Row = buildInputRow('Spacing 1', draft.spacing1, 'pm-lpattern-spacing1', (spacing1) => this.#patch('linearPattern', { spacing1 }), unit);
-    const count1Row = buildInputRow('Count 1', draft.count1, 'pm-lpattern-count1', (count1) => this.#patch('linearPattern', { count1 }));
+    const spacing1Row = this.#fieldInput('linearPattern', 'spacing1', 'Spacing 1', draft.spacing1, 'pm-lpattern-spacing1', unit);
+    const count1Row = this.#fieldInput('linearPattern', 'count1', 'Count 1', draft.count1, 'pm-lpattern-count1');
 
-    const enableDir2Row = buildCheckboxRow('Enable Direction 2 (2D Grid)', draft.enableDir2, 'pm-lpattern-enable-dir2', (enableDir2) => this.#patch('linearPattern', { enableDir2 }));
-    const dir2Row = buildSelectRow('Direction 2', 'pm-lpattern-dir2', (val) => this.#patch('linearPattern', { dir2Preset: val as AxisDirPreset }));
+    const enableDir2Row = this.#fieldCheck('linearPattern', 'enableDir2', 'Enable Direction 2 (2D Grid)', draft.enableDir2, 'pm-lpattern-enable-dir2');
+    const dir2Row = this.#fieldSelect('linearPattern', 'dir2Preset', 'Direction 2', 'pm-lpattern-dir2');
     const dir2Vec = buildVec3Row('Dir 2 Vector', [draft.dir2X, draft.dir2Y, draft.dir2Z], ['pm-lpattern-dir2-x', 'pm-lpattern-dir2-y', 'pm-lpattern-dir2-z'], this.#vec3Cb('linearPattern', ['dir2X', 'dir2Y', 'dir2Z']));
-    const spacing2Row = buildInputRow('Spacing 2', draft.spacing2, 'pm-lpattern-spacing2', (spacing2) => this.#patch('linearPattern', { spacing2 }), unit);
-    const count2Row = buildInputRow('Count 2', draft.count2, 'pm-lpattern-count2', (count2) => this.#patch('linearPattern', { count2 }));
+    const spacing2Row = this.#fieldInput('linearPattern', 'spacing2', 'Spacing 2', draft.spacing2, 'pm-lpattern-spacing2', unit);
+    const count2Row = this.#fieldInput('linearPattern', 'count2', 'Count 2', draft.count2, 'pm-lpattern-count2');
     const dir2Box = createDivRow('pm-subblock', dir2Row.row, dir2Vec.wrap, spacing2Row.row, count2Row.row);
 
-    const modeRow = buildSelectRow('Output Mode', 'pm-lpattern-mode', (val) => this.#patch('linearPattern', { mode: val as PatternMode }));
-    const includeSeedRow = buildCheckboxRow('Include seed body', draft.includeSeed, 'pm-lpattern-include-seed', (includeSeed) => this.#patch('linearPattern', { includeSeed }));
+    const modeRow = this.#fieldSelect('linearPattern', 'mode', 'Output Mode', 'pm-lpattern-mode');
+    const includeSeedRow = this.#fieldCheck('linearPattern', 'includeSeed', 'Include seed body', draft.includeSeed, 'pm-lpattern-include-seed');
 
     this.#host.container.append(
       this.#makeNameGroup(draft.name, 'linearPattern'),
@@ -792,17 +806,17 @@ export class ConstructPropertyManagerController {
   // ==================== 5. CIRCULAR PATTERN ====================
   #buildCircularPattern(draft: CircularPatternDraft): void {
     const unit = displayUnitLabel(this.#host.getDisplayUnit());
-    const targetRow = buildSelectRow('Target Solid', 'pm-cpattern-target', (targetFeatureId) => this.#patch('circularPattern', { targetFeatureId }));
-    const axisRow = buildSelectRow('Rotation Axis', 'pm-cpattern-axis', (val) => this.#patch('circularPattern', { axisChoice: val as CircularAxisChoice }));
+    const targetRow = this.#fieldSelect('circularPattern', 'targetFeatureId', 'Target Solid', 'pm-cpattern-target');
+    const axisRow = this.#fieldSelect('circularPattern', 'axisChoice', 'Rotation Axis', 'pm-cpattern-axis');
     const originVec = buildVec3Row('Axis Origin', [draft.originX, draft.originY, draft.originZ], ['pm-cpattern-origin-x', 'pm-cpattern-origin-y', 'pm-cpattern-origin-z'], this.#vec3Cb('circularPattern', ['originX', 'originY', 'originZ']), unit);
     const dirVec = buildVec3Row('Axis Dir', [draft.dirX, draft.dirY, draft.dirZ], ['pm-cpattern-dir-x', 'pm-cpattern-dir-y', 'pm-cpattern-dir-z'], this.#vec3Cb('circularPattern', ['dirX', 'dirY', 'dirZ']));
     const customAxisBox = createDivRow('pm-subblock', originVec.wrap, dirVec.wrap);
 
-    const countRow = buildInputRow('Count', draft.count, 'pm-cpattern-count', (count) => this.#patch('circularPattern', { count }));
-    const spacingRow = buildSelectRow('Spacing', 'pm-cpattern-spacing', (val) => this.#patch('circularPattern', { spacingKind: val as CircularPatternSpacing['kind'] }));
-    const angleRow = buildInputRow('Angle', draft.angleDeg, 'pm-cpattern-angle', (angleDeg) => this.#patch('circularPattern', { angleDeg }), 'deg');
-    const modeRow = buildSelectRow('Output Mode', 'pm-cpattern-mode', (val) => this.#patch('circularPattern', { mode: val as PatternMode }));
-    const includeSeedRow = buildCheckboxRow('Include seed body', draft.includeSeed, 'pm-cpattern-include-seed', (includeSeed) => this.#patch('circularPattern', { includeSeed }));
+    const countRow = this.#fieldInput('circularPattern', 'count', 'Count', draft.count, 'pm-cpattern-count');
+    const spacingRow = this.#fieldSelect('circularPattern', 'spacingKind', 'Spacing', 'pm-cpattern-spacing');
+    const angleRow = this.#fieldInput('circularPattern', 'angleDeg', 'Angle', draft.angleDeg, 'pm-cpattern-angle', 'deg');
+    const modeRow = this.#fieldSelect('circularPattern', 'mode', 'Output Mode', 'pm-cpattern-mode');
+    const includeSeedRow = this.#fieldCheck('circularPattern', 'includeSeed', 'Include seed body', draft.includeSeed, 'pm-cpattern-include-seed');
 
     this.#host.container.append(
       this.#makeNameGroup(draft.name, 'circularPattern'),
@@ -864,9 +878,9 @@ export class ConstructPropertyManagerController {
         }),
       'pm-add-btn',
     );
-    const ruledRow = buildCheckboxRow('Ruled surface (straight loft)', draft.ruled, 'pm-loft-ruled', (ruled) => this.#patch('loft', { ruled }));
-    const solidRow = buildCheckboxRow('Create solid body', draft.isSolid, 'pm-loft-solid', (isSolid) => this.#patch('loft', { isSolid }));
-    const opRow = buildSelectRow('Operation', 'pm-loft-operation', (val) => this.#patch('loft', { operation: val as BooleanOperationKind }));
+    const ruledRow = this.#fieldCheck('loft', 'ruled', 'Ruled surface (straight loft)', draft.ruled, 'pm-loft-ruled');
+    const solidRow = this.#fieldCheck('loft', 'isSolid', 'Create solid body', draft.isSolid, 'pm-loft-solid');
+    const opRow = this.#fieldSelect('loft', 'operation', 'Operation', 'pm-loft-operation');
     const targetRow = buildSelectRow('Target Body', 'pm-loft-target', (val) => this.#patch('loft', { targetFeatureIds: val.length > 0 ? [val] : [] }));
 
     this.#host.container.append(
@@ -971,28 +985,28 @@ export class ConstructPropertyManagerController {
 
   // ==================== 7. SWEEP ====================
   #buildSweep(draft: SweepDraft): void {
-    const profileSketchRow = buildSelectRow('Profile Sketch', 'pm-sweep-profile-sketch', (val) => this.#patch('sweep', { profileSketchFeatureId: val, profileId: '' }));
-    const profileIdRow = buildSelectRow('Profile', 'pm-sweep-profile-id', (profileId) => this.#patch('sweep', { profileId }));
-    const spineKindRow = buildSelectRow('Spine Type', 'pm-sweep-spine-kind', (val) => this.#patch('sweep', { spineKind: val as SweepSpineRef['kind'] }));
-    const spineSketchRow = buildSelectRow('Spine Sketch', 'pm-sweep-spine-sketch', (spineSketchFeatureId) => this.#patch('sweep', { spineSketchFeatureId }));
-    const spineSketch3DRow = buildSelectRow('3D Sketch Spine', 'pm-sweep-spine-sketch3d', (spineSketch3DFeatureId) => this.#patch('sweep', { spineSketch3DFeatureId }));
-    const spineTargetRow = buildSelectRow('Edge Body', 'pm-sweep-spine-target', (val) => this.#patch('sweep', { spineSourceFeatureId: val, spineEdges: [] }));
+    const profileSketchRow = this.#fieldSelect('sweep', 'profileSketchFeatureId', 'Profile Sketch', 'pm-sweep-profile-sketch', { profileId: '' });
+    const profileIdRow = this.#fieldSelect('sweep', 'profileId', 'Profile', 'pm-sweep-profile-id');
+    const spineKindRow = this.#fieldSelect('sweep', 'spineKind', 'Spine Type', 'pm-sweep-spine-kind');
+    const spineSketchRow = this.#fieldSelect('sweep', 'spineSketchFeatureId', 'Spine Sketch', 'pm-sweep-spine-sketch');
+    const spineSketch3DRow = this.#fieldSelect('sweep', 'spineSketch3DFeatureId', '3D Sketch Spine', 'pm-sweep-spine-sketch3d');
+    const spineTargetRow = this.#fieldSelect('sweep', 'spineSourceFeatureId', 'Edge Body', 'pm-sweep-spine-target', { spineEdges: [] });
     const spineEdgesList = createFieldGroup('pm-topo-list', 'pm-sweep-spine-edges');
     const spineEdgesBox = createDivRow('pm-subblock', spineTargetRow.row, createPmPickPill('edge', '3D Edge Pick (spine path)'), spineEdgesList);
 
-    const modeRow = buildSelectRow('Orientation', 'pm-sweep-mode', (val) => this.#patch('sweep', { mode: val as SweepModeKind }));
+    const modeRow = this.#fieldSelect('sweep', 'mode', 'Orientation', 'pm-sweep-mode');
     const upVec = buildVec3Row('Up Vector', [draft.upX, draft.upY, draft.upZ], ['pm-sweep-up-x', 'pm-sweep-up-y', 'pm-sweep-up-z'], this.#vec3Cb('sweep', ['upX', 'upY', 'upZ']));
-    const transitionRow = buildSelectRow('Transition', 'pm-sweep-transition', (val) => this.#patch('sweep', { transitionMode: val as SweepTransitionKind }));
-    const lawRow = buildSelectRow('Scale Law', 'pm-sweep-law', (val) => this.#patch('sweep', { lawKind: val as SweepLawDraftKind }));
-    const lawStartRow = buildInputRow('Start Scale', draft.lawStartFactor, 'pm-sweep-law-start', (lawStartFactor) => this.#patch('sweep', { lawStartFactor }));
-    const lawEndRow = buildInputRow('End Scale', draft.lawEndFactor, 'pm-sweep-law-end', (lawEndFactor) => this.#patch('sweep', { lawEndFactor }));
-    const opRow = buildSelectRow('Operation', 'pm-sweep-operation', (val) => this.#patch('sweep', { operation: val as BooleanOperationKind }));
+    const transitionRow = this.#fieldSelect('sweep', 'transitionMode', 'Transition', 'pm-sweep-transition');
+    const lawRow = this.#fieldSelect('sweep', 'lawKind', 'Scale Law', 'pm-sweep-law');
+    const lawStartRow = this.#fieldInput('sweep', 'lawStartFactor', 'Start Scale', draft.lawStartFactor, 'pm-sweep-law-start');
+    const lawEndRow = this.#fieldInput('sweep', 'lawEndFactor', 'End Scale', draft.lawEndFactor, 'pm-sweep-law-end');
+    const opRow = this.#fieldSelect('sweep', 'operation', 'Operation', 'pm-sweep-operation');
     const targetRow = buildSelectRow('Target Body', 'pm-sweep-target', (val) => this.#patch('sweep', { targetFeatureIds: val.length > 0 ? [val] : [] }));
 
-    const auxSpineRow = buildSelectRow('Aux Guide', 'pm-sweep-aux-sketch', (auxSpineSketchFeatureId) => this.#patch('sweep', { auxSpineSketchFeatureId }));
-    const guideContactRow = buildSelectRow('Guide Contact', 'pm-sweep-guide-contact', (val) => this.#patch('sweep', { guideContact: val as SweepGuideContactKind }));
-    const curvilinearRow = buildCheckboxRow('Curvilinear Equivalence', draft.curvilinearEquivalence === true, 'pm-sweep-curvilinear', (curvilinearEquivalence) => this.#patch('sweep', { curvilinearEquivalence }));
-    const twistRow = buildInputRow('Twist Angle', draft.twistAngleDeg ?? '0', 'pm-sweep-twist-deg', (twistAngleDeg) => this.#patch('sweep', { twistAngleDeg }), '°');
+    const auxSpineRow = this.#fieldSelect('sweep', 'auxSpineSketchFeatureId', 'Aux Guide', 'pm-sweep-aux-sketch');
+    const guideContactRow = this.#fieldSelect('sweep', 'guideContact', 'Guide Contact', 'pm-sweep-guide-contact');
+    const curvilinearRow = this.#fieldCheck('sweep', 'curvilinearEquivalence', 'Curvilinear Equivalence', draft.curvilinearEquivalence === true, 'pm-sweep-curvilinear');
+    const twistRow = this.#fieldInput('sweep', 'twistAngleDeg', 'Twist Angle', draft.twistAngleDeg ?? '0', 'pm-sweep-twist-deg', '°');
     const sweepAdvancedDetails = createDetailsSection(
       'Guide Curve & Twist',
       'pm-details',
@@ -1116,8 +1130,8 @@ export class ConstructPropertyManagerController {
         return { ...c, entityKind: nextKind, points: pts, pickingFace: nextKind === 'curveOnSurface3d' };
       }),
     );
-    const closedRow = buildCheckboxRow('Closed 3D Loop', draft.closed, 'pm-sketch3d-closed', (closed) => this.#patch('sketch3d', { closed }));
-    const constrRow = buildCheckboxRow('Construction Curve', draft.construction, 'pm-sketch3d-construction', (construction) => this.#patch('sketch3d', { construction }));
+    const closedRow = this.#fieldCheck('sketch3d', 'closed', 'Closed 3D Loop', draft.closed, 'pm-sketch3d-closed');
+    const constrRow = this.#fieldCheck('sketch3d', 'construction', 'Construction Curve', draft.construction, 'pm-sketch3d-construction');
 
     const pointsUnitEl = createBadge(unit, 'pm-vec3-unit');
     const pointsList = createDivRow('pm-sketch3d-points');
@@ -1141,10 +1155,10 @@ export class ConstructPropertyManagerController {
 
     const originVec = buildVec3Row('Origin', [draft.originX, draft.originY, draft.originZ], ['pm-sketch3d-helix-origin-x', 'pm-sketch3d-helix-origin-y', 'pm-sketch3d-helix-origin-z'], this.#vec3Cb('sketch3d', ['originX', 'originY', 'originZ']), unit);
     const axisVec = buildVec3Row('Axis Direction', [draft.axisX, draft.axisY, draft.axisZ], ['pm-sketch3d-helix-axis-x', 'pm-sketch3d-helix-axis-y', 'pm-sketch3d-helix-axis-z'], this.#vec3Cb('sketch3d', ['axisX', 'axisY', 'axisZ']));
-    const pitchRow = buildInputRow('Pitch', draft.pitch, 'pm-sketch3d-helix-pitch', (pitch) => this.#patch('sketch3d', { pitch }), unit);
-    const heightRow = buildInputRow('Height', draft.height, 'pm-sketch3d-helix-height', (height) => this.#patch('sketch3d', { height }), unit);
-    const radiusRow = buildInputRow('Radius', draft.radius, 'pm-sketch3d-helix-radius', (radius) => this.#patch('sketch3d', { radius }), unit);
-    const leftHandedRow = buildCheckboxRow('Left-Handed Helix', draft.leftHanded, 'pm-sketch3d-helix-lefthanded', (leftHanded) => this.#patch('sketch3d', { leftHanded }));
+    const pitchRow = this.#fieldInput('sketch3d', 'pitch', 'Pitch', draft.pitch, 'pm-sketch3d-helix-pitch', unit);
+    const heightRow = this.#fieldInput('sketch3d', 'height', 'Height', draft.height, 'pm-sketch3d-helix-height', unit);
+    const radiusRow = this.#fieldInput('sketch3d', 'radius', 'Radius', draft.radius, 'pm-sketch3d-helix-radius', unit);
+    const leftHandedRow = this.#fieldCheck('sketch3d', 'leftHanded', 'Left-Handed Helix', draft.leftHanded, 'pm-sketch3d-helix-lefthanded');
     const helixGroup = createPmGroup('HELIX PARAMETERS', originVec.wrap, axisVec.wrap, pitchRow.row, heightRow.row, radiusRow.row, leftHandedRow.row);
 
     const facePicker = buildPlanarFacePicker(
