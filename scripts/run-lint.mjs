@@ -9,8 +9,9 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Exact 6 disjoint workspace ESLint groups (ADR 028 §3.4 — splitting `kernel-and-scripts` into
- * `kernel-src-and-scripts` + `kernel-tests` while preserving all 12 `typeAwareBlock` configs
+ * Exact 7 disjoint workspace ESLint groups (ADR 028 §3.4 & ADR 034 Reconciliation #3 — splitting
+ * `kernel-and-scripts` into `kernel-src-and-scripts` + `kernel-tests` and `app-suites` into
+ * `app-unit-tests` + `app-e2e-handson-perf` while preserving all 12 `typeAwareBlock` configs
  * and `--max-warnings=0` enforcement across the entire repository).
  */
 export const LINT_GROUPS = Object.freeze([
@@ -52,9 +53,12 @@ export const LINT_GROUPS = Object.freeze([
     ]),
   }),
   Object.freeze({
-    id: 'app-suites',
+    id: 'app-unit-tests',
+    args: Object.freeze(['packages/app/tests', '--max-warnings=0']),
+  }),
+  Object.freeze({
+    id: 'app-e2e-handson-perf',
     args: Object.freeze([
-      'packages/app/tests',
       'packages/app/e2e',
       'packages/app/handson',
       'packages/app/perf',
@@ -112,7 +116,7 @@ function runGroup(group, eslintBin, extraArgs) {
 }
 
 /**
- * Run all 6 disjoint ESLint groups in parallel.
+ * Run all 7 disjoint ESLint groups in parallel.
  *
  * @param {readonly string[]} [extraArgs]
  */
