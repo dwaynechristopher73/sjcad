@@ -12,6 +12,7 @@ export default defineConfig({
     include: [
       'tests/involute-gear.test.ts',
       'tests/iso-286.test.ts',
+      'tests/pmi-tolerance-link.test.ts',
       'tests/tolerance-stack.test.ts',
       'tests/smoke.test.ts',
     ],

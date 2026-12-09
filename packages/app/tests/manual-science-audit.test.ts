@@ -79,12 +79,15 @@ import {
   analyzeInvoluteGearPair,
   analyzeSwissLeverEscapement,
   analyzeToleranceStack,
+  buildDefaultMbdStackBindingsFromScene,
   buildPerpetualCalendarCamProfile,
   computeFrictionJewelPressFit,
   computeInvoluteGearGeometry,
+  convertPmiFrameToH04Contributor,
   createHg3GoingTrainSpec,
   evaluateBearingHousingHoleLimits,
   evaluateIso286Fit,
+  evaluatePmiLinkedToleranceStack,
   getIso286DiameterStep,
   inverseInvolute,
   involute,
@@ -103,6 +106,7 @@ import {
   LEATHER_CAM_LAYER_MAP,
   MAX_VERIFY_TRIANGLES,
   PDF_PT_PER_MM,
+  PMI_3D_CHARACTERISTIC_GLYPHS,
   STEP_AP242_DEFAULT_PMI_TOL_ERROR_MM,
   STEP_AP242_TOLERANCE_ENTITY_KEYWORDS,
   TILE_REGISTRATION_CROSSHAIR_SIZE_MM,
@@ -111,12 +115,14 @@ import {
   auditStepAp242SemanticPmiText,
   buildBridgeportDroTable,
   buildOfflineVerificationCertificate,
+  buildPmi3DAnnotationSceneFromFaces,
   buildPrintableReferenceOverlaySvg,
   clipCurvesToDetailCircle,
   compareStepAp242PmiRoundTrip,
   composeMultiSheetTechnicalDrawing,
   composeTechnicalDrawingSheet,
   computeCompoundCompensationChain,
+  computeDeterministicLeaderLengthMm,
   computeDragKnifeArcCompensation,
   computeGdtBonusToleranceMm,
   computeGdtVirtualCondition,
@@ -132,7 +138,9 @@ import {
   exportStl,
   exportTajimaDst,
   exportToSvg,
+  extractPmi3DAnnotationsFromBRep,
   findForbiddenCncCodeTokens,
+  formatPmi3DCalloutText,
   generateCalibrationCoupon,
   generateSectionHatchLines,
   getVirtualMachinePreset,
@@ -141,9 +149,12 @@ import {
   mergeCalibrationIntoPreset,
   mmToPdfPt,
   normalizeStepAp242PmiPayload,
+  normalizeUnitVec3Strict,
   packDimensionLanes,
   parsePdf14Metrics,
   parseTajimaDst,
+  projectPmi3DCalloutToScreen,
+  projectPmi3DPointToScreen,
   renderBridgeportDroHoleTable,
   resolveAutoDrawingScale,
   resolveMaterialCompensationConfig,
@@ -152,12 +163,14 @@ import {
   validateGdtFeatureControlFrame,
   verifyClickerDieArtifact,
   verifyLaser2DArtifact,
+  verifyMbdSingleSourceParity,
   verifyMesh3dpArtifact,
   verifyStepAp242SemanticPmiRoundTrip,
   verifyTajimaDstArtifact,
   writeMultiPageVectorPdf14,
   writeVectorPdf14,
   type Export2DDocument,
+  type GdtFeatureControlFrameSpec,
 } from '@sjcad/interchange';
 import {
   ISO_METRIC_THREADS,
@@ -275,10 +288,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.10.0');
+    expect(registry.platformVersion).toBe('1.11.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(67);
+    expect(registry.formulas.length).toBe(69);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -2254,5 +2267,198 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     const tamperedBp = verifyMillTurnBackPlot(tampered, program, { dialect: 'haas-lathe', expectedUnits: 'mm' });
     expect(tamperedBp.passed).toBe(false);
     expect(tamperedBp.safety.hasBalancedPolarModeCancel).toBe(false);
+  });
+
+  it('EQ-INT-015 & EQ-HORO-009: verifies 3D PMI B-Rep face anchors, screen projection, factor-of-2 Ø & MMC/LMC bonus math, PASS->FAIL flip & <= 1e-9 mm single-source MBD parity', async () => {
+    expect(Object.keys(PMI_3D_CHARACTERISTIC_GLYPHS)).toHaveLength(7);
+
+    // EQ-INT-015: strict unit normal & clip-to-screen projection (<= 1e-12 px)
+    const unitN = normalizeUnitVec3Strict([3, 4, 0], 'auditNormal');
+    expect(Math.abs(Math.hypot(unitN[0], unitN[1], unitN[2]) - 1)).toBeLessThanOrEqual(1e-12);
+
+    const identVP = new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const ptProj = projectPmi3DPointToScreen([0.5, -0.25, 0], identVP, 1000, 800);
+    expect(ptProj.inFrustum).toBe(true);
+    expect(Math.abs(ptProj.xPx - 750)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(ptProj.yPx - 500)).toBeLessThanOrEqual(1e-12);
+
+    const calloutProj = projectPmi3DCalloutToScreen(
+      [0, 0, 0],
+      [0, 0, 0.5],
+      [0, 0, 1],
+      identVP,
+      [0, 0, 10],
+      1000,
+      800,
+    );
+    expect(calloutProj.visible).toBe(true);
+    expect(calloutProj.backFacing).toBe(false);
+    expect(Math.abs(calloutProj.anchorPx[0] - 500)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(calloutProj.anchorPx[1] - 400)).toBeLessThanOrEqual(1e-12);
+
+    // Live OCCT B-Rep fixture plate with bore -> face anchors, P-13 = 0, D-02 & X-04 parity <= 1e-9 mm
+    const kernel = await createOcctWasmKernel();
+    const plate = kernel.createBox({ width: 80, depth: 50, height: 12 });
+    const bore = kernel.createCylinder({ radius: 6, height: 20, origin: [40, 25, -4] });
+    const fixture = kernel.booleanCut(plate, [bore], 1e-3);
+    kernel.releaseShape(plate);
+    kernel.releaseShape(bore);
+    try {
+      const faces = kernel.getFaceDescriptors(fixture);
+      const bbox = kernel.getBoundingBox(fixture);
+      const leader0 = computeDeterministicLeaderLengthMm(bbox, 0);
+      expect(leader0).toBeGreaterThanOrEqual(0.4);
+      expect(leader0).toBeLessThanOrEqual(45.0);
+
+      const scene = extractPmi3DAnnotationsFromBRep(kernel, fixture, {
+        partName: 'AUDIT_MBD_PLATE',
+        precisionProfile: 'machining',
+      });
+      expect(scene.datums.length).toBeGreaterThanOrEqual(3);
+      expect(scene.callouts.length).toBeGreaterThanOrEqual(2);
+      for (const d of scene.datums) {
+        expect(Math.abs(Math.hypot(d.outwardNormal[0], d.outwardNormal[1], d.outwardNormal[2]) - 1)).toBeLessThanOrEqual(1e-9);
+      }
+      for (const c of scene.callouts) {
+        expect(Math.abs(Math.hypot(c.outwardNormal[0], c.outwardNormal[1], c.outwardNormal[2]) - 1)).toBeLessThanOrEqual(1e-9);
+        const formattedMm = formatPmi3DCalloutText(c, 'machining', 'mm');
+        expect(formattedMm).toContain(c.glyph);
+      }
+
+      // Deterministic face-based rebuild matches extractPmi3DAnnotationsFromBRep identically
+      const rebuilt = buildPmi3DAnnotationSceneFromFaces(scene.stepPmiPayload, faces, bbox);
+      expect(rebuilt).toEqual(scene);
+
+      // Single-source MBD parity across 3D PMI <-> D-02 2D GD&T <-> X-04 STEP AP242 PMI
+      const drawingFrames: GdtFeatureControlFrameSpec[] = scene.stepPmiPayload.frames.map((f) => ({
+        id: f.id,
+        viewId: 'front',
+        characteristic: f.characteristic,
+        toleranceMm: f.toleranceMm,
+        diameterZone: f.diameterZone,
+        modifier: f.modifier,
+        datums: f.datums,
+        anchorModelMm: [0, 0],
+      }));
+      const parity = verifyMbdSingleSourceParity(scene, drawingFrames, scene.stepPmiPayload, 1e-9);
+      expect(parity.passed).toBe(true);
+      expect(parity.maxToleranceDriftMm).toBeLessThanOrEqual(1e-9);
+
+      const stepExport = exportStepAp242WithSemanticPmi(kernel, fixture, {
+        partName: 'AUDIT_MBD_PLATE',
+        precisionProfile: 'machining',
+        pmi: scene.stepPmiPayload,
+        includeCaxIf: true,
+        verifyRoundTrip: true,
+      });
+      expect(stepExport.pmiAudit.valid).toBe(true);
+      expect(stepExport.roundTrip?.passed).toBe(true);
+      expect(stepExport.roundTrip?.pmiDiff.maxToleranceValueErrorMm).toBeLessThanOrEqual(1e-6);
+
+      // EQ-HORO-009: Factor-of-2 Ø radial ±t/2, exact MMC/LMC bonus & strict 0 bonus on RFS/flatness/runout
+      const definedDatums = new Set(['A', 'B', 'C']);
+      const fosHole = {
+        kind: 'internal-hole' as const,
+        nominalMm: 10.0,
+        upperDevMm: 0.02,
+        lowerDevMm: 0.0,
+        actualMm: 10.012,
+      };
+      const posMmc = convertPmiFrameToH04Contributor(
+        {
+          id: 'FCF_POS',
+          characteristic: 'position',
+          toleranceMm: 0.02,
+          diameterZone: true,
+          modifier: 'MMC',
+          datums: [{ label: 'A' }, { label: 'B' }, { label: 'C' }],
+        },
+        { frameId: 'FCF_POS', nominalMm: 25.0, sensitivitySign: 1, featureOfSize: fosHole, bonusMode: 'at-actual' },
+        definedDatums,
+      );
+      expect(Math.abs(posMmc.provenance.baseHalfBandMm - 0.01)).toBeLessThanOrEqual(1e-9);
+      expect(Math.abs(posMmc.provenance.bonusMm - 0.006)).toBeLessThanOrEqual(1e-9);
+      expect(Math.abs(posMmc.provenance.bilateralHalfBandMm - 0.016)).toBeLessThanOrEqual(1e-9);
+
+      const posLmc = convertPmiFrameToH04Contributor(
+        {
+          id: 'FCF_POS_LMC',
+          characteristic: 'position',
+          toleranceMm: 0.02,
+          diameterZone: true,
+          modifier: 'LMC',
+          datums: [{ label: 'A' }],
+        },
+        { frameId: 'FCF_POS_LMC', nominalMm: 0, sensitivitySign: 1, featureOfSize: fosHole, bonusMode: 'at-actual' },
+        definedDatums,
+      );
+      expect(Math.abs(posLmc.provenance.bonusMm - 0.004)).toBeLessThanOrEqual(1e-9);
+
+      const posRfs = convertPmiFrameToH04Contributor(
+        {
+          id: 'FCF_POS_RFS',
+          characteristic: 'position',
+          toleranceMm: 0.02,
+          diameterZone: true,
+          modifier: 'RFS',
+          datums: [{ label: 'A' }],
+        },
+        { frameId: 'FCF_POS_RFS', nominalMm: 0, sensitivitySign: 1, featureOfSize: fosHole, bonusMode: 'at-actual' },
+        definedDatums,
+      );
+      expect(posRfs.provenance.bonusMm).toBe(0);
+
+      const flatFrame = convertPmiFrameToH04Contributor(
+        { id: 'FCF_FLAT', characteristic: 'flatness', toleranceMm: 0.01, diameterZone: false, modifier: 'RFS' },
+        { frameId: 'FCF_FLAT', nominalMm: 0, sensitivitySign: 1 },
+        definedDatums,
+      );
+      expect(flatFrame.provenance.baseHalfBandMm).toBeCloseTo(0.005, 12);
+      expect(flatFrame.provenance.bonusMm).toBe(0);
+
+      const runoutFrame = convertPmiFrameToH04Contributor(
+        {
+          id: 'FCF_RUNOUT',
+          characteristic: 'circular-runout',
+          toleranceMm: 0.016,
+          diameterZone: false,
+          modifier: 'RFS',
+          datums: [{ label: 'A' }],
+        },
+        { frameId: 'FCF_RUNOUT', nominalMm: 0, sensitivitySign: 1 },
+        definedDatums,
+      );
+      expect(runoutFrame.provenance.baseHalfBandMm).toBeCloseTo(0.008, 12);
+      expect(runoutFrame.provenance.bonusMm).toBe(0);
+
+      // Live PASS -> FAIL capability flip when widening primary FCF tolerance
+      const tightInput = buildDefaultMbdStackBindingsFromScene(scene, {
+        gapAxis: 'Z',
+        lslMm: 11.9,
+        uslMm: 12.1,
+      });
+      const tightRes = evaluatePmiLinkedToleranceStack(tightInput);
+      expect(tightRes.passedSpec).toBe(true);
+      expect(tightRes.analysis.capability?.withinSpecWorstCase).toBe(true);
+
+      const widePayload = {
+        ...scene.stepPmiPayload,
+        frames: scene.stepPmiPayload.frames.map((f) => ({ ...f, toleranceMm: 0.5 })),
+      };
+      const wideScene = buildPmi3DAnnotationSceneFromFaces(widePayload, faces, bbox);
+      const wideRes = evaluatePmiLinkedToleranceStack(
+        buildDefaultMbdStackBindingsFromScene(wideScene, {
+          gapAxis: 'Z',
+          lslMm: 11.9,
+          uslMm: 12.1,
+        }),
+      );
+      expect(wideRes.passedSpec).toBe(false);
+      expect(wideRes.analysis.capability?.withinSpecWorstCase).toBe(false);
+    } finally {
+      kernel.releaseShape(fixture);
+      expect(kernel.getActiveShapeCount()).toBe(0);
+      expect(kernel.getWasmShapeCount()).toBe(0);
+    }
   });
 });

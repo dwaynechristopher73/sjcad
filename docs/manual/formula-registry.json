@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.10.0",
+  "platformVersion": "1.11.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2105,6 +2105,71 @@
       "calibrationTests": [
         "Test 6"
       ]
+    },
+    {
+      "id": "EQ-INT-015",
+      "title": "3D B-Rep PMI Face-Anchor Extraction, Clip-to-Screen Projection & Single-Source-of-Truth MBD Parity (X-04 / D-02 / K-08)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "interchange",
+      "provenance": "exact-analytical",
+      "formula": "n_hat = n_raw / ||n_raw||_2 (| ||n_hat|| - 1 | <= 1e-9); p_end = c_face + clamp(0.18*D_bbox, 0.4, 45)*(1+0.22*m)*n_hat; [cx,cy,cz,cw]^T = M_vp*[x,y,z,1]^T; x_px = 0.5*(cx/cw + 1)*W; y_px = 0.5*(1 - cy/cw)*H; max|t_3D - t_D02| <= 1e-9 mm; max|t_3D - t_AP242| <= 1e-9 mm",
+      "units": "mm, px",
+      "toleranceOrBound": "Face anchor <= 1e-6 mm; | ||n_hat|| - 1 | <= 1e-9; projection <= 1e-12 px; single-source MBD parity <= 1e-9 mm across 3D PMI <-> D-02 <-> X-04 STEP AP242 PMI; K-08 deterministic ordering; P-13 = 0 WASM leaks",
+      "sourceFiles": [
+        "packages/interchange/src/3d/pmi-3d-annotations.ts",
+        "packages/interchange/src/3d/pmi-3d-brep.ts"
+      ],
+      "exportedSymbols": [
+        "PMI_3D_CHARACTERISTIC_GLYPHS",
+        "normalizeUnitVec3Strict",
+        "computeDeterministicLeaderLengthMm",
+        "buildPmi3DAnnotationSceneFromFaces",
+        "projectPmi3DPointToScreen",
+        "projectPmi3DCalloutToScreen",
+        "formatPmi3DCalloutText",
+        "verifyMbdSingleSourceParity",
+        "extractPmi3DAnnotationsFromBRep"
+      ],
+      "verificationTests": [
+        "packages/interchange/tests/3d/pmi-3d-annotations.test.ts",
+        "packages/interchange/tests/3d/pmi-3d-brep.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "X-04",
+        "D-02",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-009",
+      "title": "3D PMI-to-H-04 Tolerance Stack-Up Link: Diametral Ø Factor-of-2 Radial ±t/2, Exact MMC/LMC Bonus & Closed-Form Cp/Cpk (H-04 / X-04)",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "normative",
+      "formula": "b_base = t / 2 (radial for Ø zone, bilateral for planar zone); b_bonus = |D_act - D_MMC|/2 (MMC) or |D_act - D_LMC|/2 (LMC), strictly 0 on RFS/flatness/runout/concentricity; b_total = b_base + b_bonus; T_WC = sum(|s_i*m_i|*b_total,i); sigma_G = sqrt(sum((s_i*m_i*sigma_i)^2)); Cp = (USL - LSL)/(6*sigma_G); Cpk = min((USL - mu_G)/(3*sigma_G), (mu_G - LSL)/(3*sigma_G))",
+      "units": "mm, dimensionless",
+      "toleranceOrBound": "H-04 analytical parity <= 1e-9 mm across horology (0.1 um), machining (1 um), and leather (0.05 mm); factor-of-2 radial half-band +/-t/2; strict 0 bonus on RFS/flatness/runout/concentricity; sum(variancePct) = 100",
+      "sourceFiles": [
+        "packages/horology/src/pmi-tolerance-link.ts",
+        "packages/horology/src/tolerance-stack.ts"
+      ],
+      "exportedSymbols": [
+        "convertPmiFrameToH04Contributor",
+        "evaluatePmiLinkedToleranceStack",
+        "buildDefaultMbdStackBindingsFromScene",
+        "analyzeToleranceStack"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/pmi-tolerance-link.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-04",
+        "X-04"
+      ],
+      "calibrationTests": []
     }
   ]
 }

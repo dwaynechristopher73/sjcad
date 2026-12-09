@@ -512,8 +512,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     });
   });
 
-  describe('Q-01: Phase 1 + 2A StrykerJS configs, 97-shard matrix, 6/6 timeout tuning & strict run-mutation-summary.mjs', () => {
-    it('configures all 6 packages with timeoutMS=5000, timeoutFactor=2, 6/6 vitest testTimeout >= 15000, vitest.stryker-pure.config.ts, 97-shard --concurrency 2 mutation.yml, and contiguous blank-line range partitions', () => {
+  describe('Q-01: Phase 1 + 2A StrykerJS configs, 99-shard matrix, 6/6 timeout tuning & strict run-mutation-summary.mjs', () => {
+    it('configures all 6 packages with timeoutMS=5000, timeoutFactor=2, 6/6 vitest testTimeout >= 15000, vitest.stryker-pure.config.ts, 99-shard --concurrency 2 mutation.yml, and contiguous blank-line range partitions', () => {
       const allSixDirs = ['kernel', 'interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
       const lockedFloors: Readonly<Record<(typeof allSixDirs)[number], number>> = {
         kernel: 60,
@@ -609,7 +609,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         };
         expect(pkgJson.scripts['test:mutation']).toBe('stryker run');
       }
-      expect(totalPureModules).toBe(94);
+      expect(totalPureModules).toBe(96);
 
       const mutationYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'mutation.yml'), 'utf8');
       expect(mutationYml).toContain('stryker.shard.tmp.json --concurrency 2');
@@ -668,6 +668,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'interchange-2d-drawing-multisheet',
         'interchange-3d',
         'interchange-3d-step-pmi',
+        'interchange-3d-pmi-annotations',
         'interchange-verify-laser-svg',
         'interchange-verify-laser-dxf',
         'interchange-verify-machines',
@@ -691,6 +692,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'leather-stitching-catalog',
         'leather-stitching-engines',
         'horology-pure',
+        'horology-pmi-link',
         'assembly-schema-se3',
         'assembly-mate-residuals',
         'assembly-mate-solver-a',
@@ -716,7 +718,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'cam-millturn-cy',
         'cam-millturn-post-backplot',
       ];
-      expect(expectedShards).toHaveLength(97);
+      expect(expectedShards).toHaveLength(99);
       expect(mutationYml).toContain(`(${expectedShards.length}-Shard Phase 1 + 2A)`);
       expect(mutationYml).toContain(`all ${expectedShards.length} parallel shards`);
       expect(mutationYml).toContain(`Merge ${expectedShards.length} Shards & Enforce Package Thresholds`);
@@ -727,14 +729,14 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         (acc, pkg) => acc + pkg.shards.length,
         0,
       );
-      expect(totalConfiguredShards).toBe(97);
+      expect(totalConfiguredShards).toBe(99);
       expect(mutationYml).toContain('summarize:');
       expect(mutationYml).toContain('scripts/run-mutation-summary.mjs');
 
       // Programmatic partition check: every package's mutation.yml shard union === stryker.config.json::mutate
       // (0 missing, 0 duplicate full-files, and exact contiguous blank-line [1..L1],[L1+1..L2],..,[Lk+1..999999] partitions for split files)
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(97);
+      expect(parsedShards).toHaveLength(99);
       expect(parsedShards.map((s) => s.shard)).toEqual(expectedShards);
       const summaryShards = runMutationMod.MUTATION_PACKAGES.flatMap((p) => p.shards);
       expect(summaryShards).toEqual(expectedShards);
@@ -755,8 +757,16 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(horologyShard).toEqual({
         shard: 'horology-pure',
         pkg: 'horology',
-        multiShard: false,
-        mutate: '',
+        multiShard: true,
+        mutate: 'src/involute-gear.ts,src/iso-286.ts,src/tolerance-stack.ts,src/gears/watch-gear-profiles.ts',
+        vitestConfig: '',
+      });
+      const horologyPmiLinkShard = parsedShards.find((s) => s.shard === 'horology-pmi-link');
+      expect(horologyPmiLinkShard).toEqual({
+        shard: 'horology-pmi-link',
+        pkg: 'horology',
+        multiShard: true,
+        mutate: 'src/pmi-tolerance-link.ts',
         vitestConfig: '',
       });
 
@@ -889,7 +899,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         expect(extra, `Extra shard files not in stryker.config.json in ${dir}`).toEqual([]);
         totalMutatedFiles += expectedPkgFiles.size;
       }
-      expect(totalMutatedFiles).toBe(111);
+      expect(totalMutatedFiles).toBe(113);
       expect(splitFileCount).toBe(18);
 
       const ciYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
@@ -1444,13 +1454,13 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     it('enforces two-layer completeness guard (Layer A exact canonical shards + duplicate rejection; Layer B exact stryker.config.json::mutate files) with zero false positives on single-shard dispatch and desktop runs', () => {
       const mutationYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'mutation.yml'), 'utf8');
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(97);
+      expect(parsedShards).toHaveLength(99);
 
       /**
-       * Build a complete synthetic 97-shard report map covering all 111 configured stryker.config.json
+       * Build a complete synthetic 99-shard report map covering all 113 configured stryker.config.json
        * files with non-overlapping line-numbered mutants so Layer A and Layer B both pass when intact.
        */
-      function buildComplete97ShardInputs(): { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] {
+      function buildComplete99ShardInputs(): { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] {
         const inputs: { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] = [];
         let uniqueLine = 10;
         for (const shard of parsedShards) {
@@ -1506,10 +1516,10 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         }
       }
 
-      const fullInputs = buildComplete97ShardInputs();
-      expect(fullInputs).toHaveLength(97);
+      const fullInputs = buildComplete99ShardInputs();
+      expect(fullInputs).toHaveLength(99);
 
-      // Baseline positive control: complete 97/97 shards + 111/111 files passes unit & CLI with --require-all-packages --require-all-shards
+      // Baseline positive control: complete 99/99 shards + 113/113 files passes unit & CLI with --require-all-packages --require-all-shards
       const completeUnit = runMutationMod.summarizeMutationReports(fullInputs, {
         commit: 'abc1234',
         commitFullSha: 'a'.repeat(40),
@@ -1701,7 +1711,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         mutate: string[];
       };
       const horologyExpectedFiles = runMutationMod.expandPackageMutateGlobs(horologyAbsDir, horologyCfg.mutate);
-      expect(horologyExpectedFiles).toHaveLength(4);
+      expect(horologyExpectedFiles).toHaveLength(5);
 
       const omittedFile = horologyExpectedFiles[0]!;
       const partialHorologyFiles: Record<string, string[]> = {};

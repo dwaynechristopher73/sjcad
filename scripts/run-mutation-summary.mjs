@@ -10,7 +10,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Canonical 6 mutation-tested headless packages and 97 CI shards (ADR 033 §2/§4 / H17-T4 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
+ * Canonical 6 mutation-tested headless packages and 99 CI shards (ADR 034 §2/§4 / H18-T4 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
  */
 export const MUTATION_PACKAGES = Object.freeze([
   Object.freeze({
@@ -77,6 +77,7 @@ export const MUTATION_PACKAGES = Object.freeze([
       'interchange-2d-drawing-multisheet',
       'interchange-3d',
       'interchange-3d-step-pmi',
+      'interchange-3d-pmi-annotations',
       'interchange-verify-laser-svg',
       'interchange-verify-laser-dxf',
       'interchange-verify-machines',
@@ -114,7 +115,7 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/horology',
     dir: 'packages/horology',
     phase: 'phase-2a',
-    shards: Object.freeze(['horology-pure']),
+    shards: Object.freeze(['horology-pure', 'horology-pmi-link']),
   }),
   Object.freeze({
     id: 'assembly',

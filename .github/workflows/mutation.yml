@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (97-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (99-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 97 parallel shards)'
+        description: 'Optional single shard to run (empty = all 99 parallel shards)'
         required: false
         default: ''
         type: string
@@ -288,6 +288,11 @@ jobs:
             workspace: '@sjcad/interchange'
             multi_shard: true
             mutate: 'src/3d/step-ap242-pmi.ts'
+          - shard: interchange-3d-pmi-annotations
+            pkg: interchange
+            workspace: '@sjcad/interchange'
+            multi_shard: true
+            mutate: 'src/3d/pmi-3d-annotations.ts'
           - shard: interchange-verify-laser-svg
             pkg: interchange
             workspace: '@sjcad/interchange'
@@ -401,8 +406,13 @@ jobs:
           - shard: horology-pure
             pkg: horology
             workspace: '@sjcad/horology'
-            multi_shard: false
-            mutate: ''
+            multi_shard: true
+            mutate: 'src/involute-gear.ts,src/iso-286.ts,src/tolerance-stack.ts,src/gears/watch-gear-profiles.ts'
+          - shard: horology-pmi-link
+            pkg: horology
+            workspace: '@sjcad/horology'
+            multi_shard: true
+            mutate: 'src/pmi-tolerance-link.ts'
           - shard: assembly-schema-se3
             pkg: assembly
             workspace: '@sjcad/assembly'
@@ -631,7 +641,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 97 Shards & Enforce Package Thresholds
+    name: Merge 99 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

@@ -87,3 +87,4 @@ export * from './kinematics/escapements.js';
 export * from './kinematics/perpetual-calendar.js';
 export * from './kinematics/hg3-movement.js';
 export * from './kinematics/external-movement-specimens.js';
+export * from './pmi-tolerance-link.js';

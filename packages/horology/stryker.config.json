@@ -18,7 +18,8 @@
     "src/involute-gear.ts",
     "src/iso-286.ts",
     "src/tolerance-stack.ts",
-    "src/gears/watch-gear-profiles.ts"
+    "src/gears/watch-gear-profiles.ts",
+    "src/pmi-tolerance-link.ts"
   ],
   "thresholds": {
     "high": 80,
