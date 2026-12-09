@@ -823,9 +823,7 @@ export class SketchOverlayLayer {
       activeIds.add(region.id);
       let path = this.#profilePool.get(region.id);
       if (path === undefined) {
-        path = createSvgEl('path');
-        path.setAttribute('class', 'sketch-profile-fill');
-        path.setAttribute('fill-rule', 'evenodd');
+        path = createSvgEl('path', 'sketch-profile-fill', { 'fill-rule': 'evenodd' });
         path.dataset['testid'] = `sketch-profile-${region.id}`;
         this.#profilePool.set(region.id, path);
         this.#profilesGroup.append(path);
@@ -1374,14 +1372,10 @@ export class SketchOverlayLayer {
     if (existing !== undefined) {
       return existing;
     }
-    const group = createSvgEl('g');
-    group.setAttribute('class', 'sketch-dim-leader-group');
-    const extA = createSvgEl('line');
-    extA.setAttribute('class', 'sketch-dim-ext-line');
-    const extB = createSvgEl('line');
-    extB.setAttribute('class', 'sketch-dim-ext-line');
-    const line = createSvgEl('line');
-    line.setAttribute('class', 'sketch-dim-leader-line');
+    const group = createSvgEl('g', 'sketch-dim-leader-group');
+    const extA = createSvgEl('line', 'sketch-dim-ext-line');
+    const extB = createSvgEl('line', 'sketch-dim-ext-line');
+    const line = createSvgEl('line', 'sketch-dim-leader-line');
     group.append(extA, extB, line);
     this.#dimensionsGroup.append(group);
     const node: PooledDimensionLeaderNode = { group, line, extA, extB };

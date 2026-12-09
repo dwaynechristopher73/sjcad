@@ -2588,6 +2588,11 @@ const validateHlrOrDrawing = (params: {
   return { ok: true };
 };
 
+const setErrOf =
+  <S extends { readonly error: string | null }>(setter: (fn: (prev: S) => S) => void) =>
+  (error: string): void =>
+    setter((prev) => ({ ...prev, error }));
+
 const runValidatedTask = (
   setErr: (error: string) => void,
   check: { readonly ok: true } | { readonly ok: false; readonly error: string },
@@ -2599,6 +2604,10 @@ const runValidatedTask = (
   }
   run();
 };
+
+const setMachineryErr = setErrOf(setMachineryState);
+const setHorologyErr = setErrOf(setHorologyState);
+const setCamErr = setErrOf(setCamState);
 
 const machineryPanel = new MachineryPanel({
   onClose: () => {
@@ -2686,13 +2695,13 @@ const machineryPanel = new MachineryPanel({
     ),
   onGenerateHlr: (params) =>
     runValidatedTask(
-      (error) => setMachineryState((prev) => ({ ...prev, error })),
+      setMachineryErr,
       validateHlrOrDrawing(params),
       () => runMachineryTask(() => workerClient.generateHlrPreview(params), (result) => ({ hlrPreview: result })),
     ),
   onExportHlrOrPackage: (format, params) =>
     runValidatedTask(
-      (error) => setMachineryState((prev) => ({ ...prev, error })),
+      setMachineryErr,
       validateHlrOrDrawing(params),
       () =>
         runMachineryTask(
@@ -2710,7 +2719,7 @@ const horologyPanel = new HorologyPanel({
   onSelectTab: (tab) => setHorologyState((prev) => ({ ...prev, activeTab: tab, error: null })),
   onBuildPart: (params) =>
     runValidatedTask(
-      (error) => setHorologyState((prev) => ({ ...prev, error })),
+      setHorologyErr,
       validateHorologyPartInput(params),
       () =>
         runHorologyTask(
@@ -2746,7 +2755,7 @@ const horologyPanel = new HorologyPanel({
     ),
   onEvaluateFits: (params) =>
     runValidatedTask(
-      (error) => setHorologyState((prev) => ({ ...prev, error })),
+      setHorologyErr,
       validateHorologyFitsInput(params),
       () => runHorologyTask(() => workerClient.evaluateHorologyFits(params), (res) => ({ fitsResult: res })),
     ),
@@ -2775,7 +2784,7 @@ const camPanel = new CamPanel({
   onSelectTab: (tab) => setCamState((prev) => ({ ...prev, activeTab: tab, error: null })),
   onGenerateToolpath: (params) =>
     runValidatedTask(
-      (error) => setCamState((prev) => ({ ...prev, error })),
+      setCamErr,
       validateCamGenerateInput(params),
       () =>
         runCamTask(
@@ -2790,7 +2799,7 @@ const camPanel = new CamPanel({
     ),
   onRunSimulation: (params) =>
     runValidatedTask(
-      (error) => setCamState((prev) => ({ ...prev, error })),
+      setCamErr,
       validateCamSimInput(params),
       () =>
         runCamTask(

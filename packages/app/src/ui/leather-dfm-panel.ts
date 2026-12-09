@@ -433,25 +433,19 @@ export class LeatherDfmPanel {
 
     this.#issuesListEl.replaceChildren();
     if (r.dfmIssues.length === 0) {
-      this.#issuesListEl.append(
-        createEl('div', { className: 'studio-hint-text', text: 'All 19 Leather & Stitch DFM rules PASS.' }),
-      );
+      this.#issuesListEl.append(createHintText('All 19 Leather & Stitch DFM rules PASS.', 'studio-hint-text'));
     } else {
       for (const iss of r.dfmIssues) {
         const label = getDfmRuleDisplayLabel(iss.ruleId, iss.label);
-        const card = createEl(
-          'div',
-          {
-            className: `leather-dfm-card leather-dfm-${iss.severity}`,
-            testId: `dfm-issue-${iss.ruleId}`,
-          },
-          createEl('div', { className: 'leather-dfm-card-head', text: `[${iss.ruleId}] ${label}` }),
-          createEl('div', { className: 'leather-dfm-card-msg', text: iss.message }),
-          iss.remedy.length > 0
-            ? createEl('div', { className: 'leather-dfm-card-remedy', text: `Fix: ${iss.remedy}` })
-            : null,
+        this.#issuesListEl.append(
+          createFieldGroup(
+            `leather-dfm-card leather-dfm-${iss.severity}`,
+            `dfm-issue-${iss.ruleId}`,
+            createHintText(`[${iss.ruleId}] ${label}`, 'leather-dfm-card-head'),
+            createHintText(iss.message, 'leather-dfm-card-msg'),
+            iss.remedy.length > 0 ? createHintText(`Fix: ${iss.remedy}`, 'leather-dfm-card-remedy') : null,
+          ),
         );
-        this.#issuesListEl.append(card);
       }
     }
 

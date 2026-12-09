@@ -1058,12 +1058,46 @@ export const W15_STATIC_TABLE_SPECS: readonly StaticTableExternalizationSpec[] =
     varName: 'GDT_CHARACTERISTIC_IDS',
     kind: 'array',
   },
-  // W20-R4 Wave 20 Stage 0A remaining turning static table (42 -> 43)
+  // W20-R4 Wave 20 Stage 0A remaining turning static table (40 -> 41)
   {
     suffix: '/packages/cam/src/turning/turning-schema.ts',
     sectionKey: 'turningMachinePresets',
     varName: 'TURNING_MACHINE_PRESETS',
     kind: 'object',
+  },
+  // W22-R3 Wave 22 Stage 0A Wave 20/21 mill-turn & AP242 PMI static tables (41 -> 46)
+  {
+    suffix: '/packages/cam/src/turning/millturn-schema.ts',
+    sectionKey: 'millturnMachinePresets',
+    varName: 'MILLTURN_MACHINE_PRESETS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/cam/src/turning/millturn-schema.ts',
+    sectionKey: 'liveToolPresets',
+    varName: 'LIVE_TOOL_PRESETS',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/interchange/src/3d/step-ap242-pmi.ts',
+    sectionKey: 'gdtToXcafToleranceKind',
+    varName: 'GDT_TO_XCAF_TOLERANCE_KIND',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/3d/step-ap242-pmi.ts',
+    sectionKey: 'xcafToGdtCharacteristic',
+    varName: 'XCAF_TO_GDT_CHARACTERISTIC',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/3d/step-ap242-pmi.ts',
+    sectionKey: 'stepAp242ToleranceEntityKeywords',
+    varName: 'STEP_AP242_TOLERANCE_ENTITY_KEYWORDS',
+    kind: 'object',
+    extraEmptyArrays: ['ALL_TOLERANCE_KEYWORDS'],
+    postHydrateCode:
+      'ALL_TOLERANCE_KEYWORDS.splice(0,ALL_TOLERANCE_KEYWORDS.length,...Object.values(STEP_AP242_TOLERANCE_ENTITY_KEYWORDS));',
   },
 ];
 
@@ -1340,7 +1374,7 @@ interface ChunkCollectedItem {
   readonly value: string;
   readonly objValue?: unknown;
   readonly objKey?: string | undefined;
-  readonly kind: 'expr' | 'quasi' | 'obj' | 'obj-flat' | 'arr-flat' | 'obj-deep' | 'obj-spread' | 'tmpl' | 'obj-keys' | 'obj-keys-spread';
+  readonly kind: 'expr' | 'quasi' | 'obj' | 'obj-flat' | 'arr-flat' | 'obj-deep' | 'obj-spread' | 'tmpl' | 'obj-keys' | 'obj-keys-spread' | 'prop';
   readonly spans?: readonly (readonly [number, number])[] | undefined;
 }
 
@@ -1361,7 +1395,7 @@ const PROP_ACCESS_SKIP_ROOTS = new Set([
   'globalThis',
 ]);
 
-const PROP_ACCESS_MIN_LEN = 8;
+const PROP_ACCESS_MIN_LEN = 6;
 
 function isInAssignmentTarget(node: ts.Node): boolean {
   let cur: ts.Node = node;
@@ -1743,12 +1777,47 @@ function scanChunkCopyItems(
         !ts.isNumericLiteral(n.expression) &&
         !(ts.isIdentifier(n.expression) && PROP_ACCESS_SKIP_ROOTS.has(n.expression.text))
       ) {
-        propAccesses.push({
-          start: n.expression.getEnd(),
-          end: n.name.getEnd(),
-          name: n.name.text,
-          optional: n.questionDotToken !== undefined,
-        });
+        if (nextBlock !== null && n.questionDotToken === undefined) {
+          pushItem(nextBlock, {
+            start: n.expression.getEnd(),
+            end: n.name.getEnd(),
+            value: n.name.text,
+            kind: 'prop',
+          });
+        } else {
+          propAccesses.push({
+            start: n.expression.getEnd(),
+            end: n.name.getEnd(),
+            name: n.name.text,
+            optional: n.questionDotToken !== undefined,
+          });
+        }
+      }
+      if (
+        role !== 'occt' &&
+        ts.isPropertyAssignment(n) &&
+        ts.isIdentifier(n.name) &&
+        n.name.text.length >= PROP_ACCESS_MIN_LEN &&
+        n.name.text !== '__proto__' &&
+        !n.name.text.startsWith('__sj') &&
+        !CHUNK_COPY_SKIP.has(n.name.text) &&
+        !isInAssignmentTarget(n)
+      ) {
+        if (nextBlock !== null) {
+          pushItem(nextBlock, {
+            start: n.name.getStart(sf),
+            end: n.name.getEnd(),
+            value: n.name.text,
+            kind: 'prop',
+          });
+        } else {
+          propAccesses.push({
+            start: n.name.getStart(sf),
+            end: n.name.getEnd(),
+            name: n.name.text,
+            optional: false,
+          });
+        }
       }
       // Externalize pure-JSON read-only options objects & contiguous pure argument runs
       // (`createEl(..._[k], child)`, `el.setAttribute(..._[k])`, `new CustomError(..._[k])`).
@@ -3031,6 +3100,7 @@ export function optimizeChunkWithCopyBlocks(
     kind: ChunkCollectedItem['kind'],
   ): string => {
     if (kind === 'quasi') return `\${${ref}}`;
+    if (kind === 'prop') return `[${ref}]`;
     if (kind === 'obj-flat') return `{...${ref}}`;
     if (kind === 'arr-flat') return `[...${ref}]`;
     if (kind === 'obj-spread') return `...${ref}`;
