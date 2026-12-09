@@ -35,6 +35,7 @@ import type {
 import type {
   BearingHousingHoleZone,
   MicroScrewDesignation,
+  PmiToleranceStackLinkResult,
   WatchToothProfileMode,
 } from '@sjcad/horology';
 import type {
@@ -78,6 +79,7 @@ import type {
   DrawingSheetFormatId,
   DrawingSheetOrientation,
   DxfAuditReport,
+  Pmi3DAnnotationScene,
   DxfVersion,
   GdtCharacteristicId,
   GdtMaterialModifier,
@@ -672,6 +674,15 @@ export type HlrSourceKind = 'active-document' | 'active-sheet-metal' | 'active-a
 
 export type DrawingSectionAxis = 'X' | 'Y' | 'Z';
 
+export interface Pmi3DStackLinkRequestParams {
+  readonly enabled: true;
+  readonly gapAxis: 'X' | 'Y' | 'Z';
+  readonly lslMm: number;
+  readonly uslMm: number;
+  readonly fosActualMm?: number | undefined;
+  readonly showDatums: boolean;
+}
+
 export interface TechnicalDrawingRequestParams {
   readonly enabled: boolean;
   readonly sheetFormat: DrawingSheetFormatId;
@@ -699,6 +710,7 @@ export interface TechnicalDrawingRequestParams {
   readonly droHoleTableEnabled?: boolean | undefined;
   readonly multiSheetMode?: MultiSheetDrawingMode | undefined;
   readonly previewSheetIndex?: number | undefined;
+  readonly pmi3d?: Pmi3DStackLinkRequestParams | undefined;
 }
 
 export interface HlrPreviewRequestParams {
@@ -745,6 +757,8 @@ export interface HlrPreviewPayload {
   readonly totalVisibleEdges: number;
   readonly totalHiddenEdges: number;
   readonly drawingMeta?: TechnicalDrawingMetaPayload | undefined;
+  readonly pmi3dScene?: Pmi3DAnnotationScene | undefined;
+  readonly pmiStackResult?: PmiToleranceStackLinkResult | undefined;
 }
 
 export type HlrPackageExportFormat =

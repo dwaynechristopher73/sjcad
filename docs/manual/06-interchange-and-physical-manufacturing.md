@@ -204,3 +204,20 @@ Every physical part starts with a file crossing from SJ Cad to a laser cutter, c
     $$|t_{\text{imported}} - t_{\text{expected}}| \le 10^{-6}\text{ mm} \quad (\text{internal round-trip } \le 10^{-9}\text{ mm})$$
   - `normalizeStepAp242PmiPayload` sorts datums and frames deterministically so `K-08` `3×` repeated exports produce byte-identical SHA-256 digests (`0` wall-clock timestamps).
   - `injectCaxIfValidationProperties` appends `X-02` CAx-IF GVP v4.6 entities monotonically starting at `maxEntityId + 1` with zero `#entity` ID collisions (`volRel <= 1e-6`, `areaRel <= 1e-6`, `centroidErr <= 1e-6 mm`), and `verifyStepAp242SemanticPmiRoundTrip` releases every imported OCCT handle inside `try/finally` (`P-13 = 0`).
+
+---
+
+## 14. Interactive 3D PMI Viewport Annotations, B-Rep Face Anchors & Single-Source MBD Parity (`EQ-INT-015`, Option C True MBD)
+
+- **Provenance:** `exact-analytical` (ISO 1101 / ASME Y14.5 / ISO 10303-242, `ADR 034` §3–§4, `X-04` / `D-02` / `K-08`)
+- **Source:** `packages/interchange/src/3d/{pmi-3d-annotations,pmi-3d-brep}.ts` (`PMI_3D_CHARACTERISTIC_GLYPHS`, `normalizeUnitVec3Strict`, `computeDeterministicLeaderLengthMm`, `buildPmi3DAnnotationSceneFromFaces`, `projectPmi3DPointToScreen`, `projectPmi3DCalloutToScreen`, `formatPmi3DCalloutText`, `verifyMbdSingleSourceParity`, `extractPmi3DAnnotationsFromBRep`)
+- **Deterministic OCCT B-Rep Face Anchors & Staggered Outward Leaders (`P-13 = 0`, `+0 B` WASM):**
+  - `extractPmi3DAnnotationsFromBRep` performs strictly read-only queries (`kernel.getFaceDescriptors(shapeId)`, `kernel.getBoundingBox(shapeId)`), creating zero temporary OCCT shapes (`P-13 = 0`). Each datum or FCF face index $i \in [0, F)$ resolves to its evaluated B-Rep face centroid $\mathbf{c}_i$ (`<= 1e-6 mm`) and strictly normalized outward unit normal $\hat{\mathbf{n}}_i$ (`| ||\hat{\mathbf{n}}_i||_2 - 1 | <= 10^{-9}`), with deterministic diagonal-scaled staggered leader termination:
+    $$L_{\text{leader},m} = \operatorname{clamp}(0.18\,D_{\text{bbox}},\,0.4,\,45.0)\cdot(1 + 0.22\,m), \qquad \mathbf{p}_{\text{end}} = \mathbf{c}_i + L_{\text{leader},m}\,\hat{\mathbf{n}}_i$$
+  - Datums sort strictly by `label` and callouts by `id` code-unit order for `K-08` reproducibility.
+- **Zero-Draw-Call Homogeneous Clip-to-Screen Projection & Backface Hint:**
+  - Given column-major view-projection matrix $\mathbf{M}_{\text{VP}} \in \mathbb{R}^{4\times 4}$ and ResizeObserver-cached viewport pixels $(W, H)$ (zero `getBoundingClientRect()` reflows inside orbit rAF, zero `CSS2DRenderer`, zero `CanvasTexture`, `0` extra WebGL draw calls):
+    $$\begin{bmatrix} c_x & c_y & c_z & c_w \end{bmatrix}^\top = \mathbf{M}_{\text{VP}} \begin{bmatrix} x & y & z & 1 \end{bmatrix}^\top, \qquad x_{\text{px}} = \frac{c_x/c_w + 1}{2}\,W, \qquad y_{\text{px}} = \frac{1 - c_y/c_w}{2}\,H$$
+    $$\text{visible} \iff c_w > 10^{-9} \land |c_z / c_w| \le 1, \qquad \text{backFacing} \iff \hat{\mathbf{n}}_i \cdot \frac{\mathbf{p}_{\text{cam}} - \mathbf{c}_i}{\|\mathbf{p}_{\text{cam}} - \mathbf{c}_i\|_2} < -0.15$$
+- **Single-Source-of-Truth MBD Parity (`verifyMbdSingleSourceParity`, `<= 1e-9 mm`):**
+  - One unified Worker builder drives `3D PMI Viewport <-> H-04 Stack-Up <-> D-02 2D Drawings <-> X-04 STEP AP242 PMI`, enforcing $\max_j |t_{j,\text{3D}} - t_{j,\text{D02}}| \le 10^{-9}\text{ mm}$ and $\max_j |t_{j,\text{3D}} - t_{j,\text{AP242}}| \le 10^{-9}\text{ mm}$, with exact `0.000 µm` `mm`/`µm`/`in` display parity via `formatPmi3DCalloutText`.

@@ -173,3 +173,25 @@ export {
   type StepAp242PmiExportResult,
   type StepAp242PmiRoundTripReport,
 } from './step-ap242-pmi-brep.js';
+
+export {
+  buildPmi3DAnnotationSceneFromFaces,
+  computeDeterministicLeaderLengthMm,
+  formatPmi3DCalloutText,
+  normalizeUnitVec3Strict,
+  PMI_3D_CHARACTERISTIC_GLYPHS,
+  projectPmi3DCalloutToScreen,
+  projectPmi3DPointToScreen,
+  verifyMbdSingleSourceParity,
+  type MbdSingleSourceParityReport,
+  type Pmi3DAnnotationScene,
+  type Pmi3DCalloutAnchor,
+  type Pmi3DDatumAnchor,
+  type Pmi3DPointScreenProjection,
+  type Pmi3DScreenProjection,
+} from './pmi-3d-annotations.js';
+
+export {
+  extractPmi3DAnnotationsFromBRep,
+  type ExtractPmi3DAnnotationsOptions,
+} from './pmi-3d-brep.js';

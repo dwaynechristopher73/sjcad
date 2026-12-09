@@ -144,6 +144,7 @@ describe('Wave 19 D-02 Phase 2 GD&T, Multi-Sheet PDF & Bridgeport DRO UI Contrac
       'auto',
       'single',
       'tiled-1to1',
+      'mbd-3d-pmi',
     ]);
     expect(pack.uiSelectOptions['mach-d02-preview-sheet']?.map((o) => o.value)).toEqual(['0', '1']);
 

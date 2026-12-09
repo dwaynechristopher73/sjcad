@@ -1553,6 +1553,137 @@ select:focus-visible {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
+/* ==================== 3D PMI VIEWPORT OVERLAY (0 WEBGL DRAW CALLS) ==================== */
+.pmi-3d-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+  user-select: none;
+}
+
+.pmi-3d-svg[hidden],
+.pmi-3d-layer[hidden] {
+  display: none;
+}
+
+.pmi-3d-leader {
+  stroke: #38bdf8;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.pmi-3d-leader-datum {
+  stroke: #fbbf24;
+}
+
+.pmi-3d-leader.backfacing {
+  opacity: 0.42;
+  stroke-dasharray: 4 3;
+}
+
+.pmi-3d-anchor {
+  fill: #38bdf8;
+  stroke: #0f141d;
+  stroke-width: 1;
+}
+
+.pmi-3d-anchor-datum {
+  fill: #fbbf24;
+}
+
+.pmi-3d-anchor.backfacing {
+  opacity: 0.45;
+}
+
+.pmi-3d-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 7;
+  overflow: hidden;
+}
+
+.pmi-3d-badge {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: auto;
+  appearance: none;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(56, 189, 248, 0.72);
+  background: rgba(15, 20, 29, 0.92);
+  color: #e2f1ff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  will-change: transform;
+}
+
+.pmi-3d-badge.selected {
+  border-color: #34d399;
+  background: rgba(6, 78, 59, 0.94);
+  color: #ecfdf5;
+}
+
+.pmi-3d-badge.backfacing {
+  opacity: 0.55;
+}
+
+.pmi-3d-datum-badge {
+  border-color: rgba(251, 191, 36, 0.85);
+  color: #fef3c7;
+  padding: 2px 6px;
+}
+
+.mach-pmi-3d-controls[hidden] {
+  display: none;
+}
+
+.mach-pmi-3d-controls {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.mach-pmi-3d-contributors {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.mach-pmi-3d-contrib-row {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+
+.mach-pmi-3d-contrib-row.selected {
+  border-color: #34d399;
+  background: rgba(6, 78, 59, 0.55);
+  color: #ecfdf5;
+}
+
+[data-testid='mach-pmi-3d-stack-status'][data-state='pass'] {
+  color: #34d399;
+}
+
+[data-testid='mach-pmi-3d-stack-status'][data-state='fail'] {
+  color: #f87171;
+}
+
 .sketch-dim-label:hover {
   border-color: #facc15;
   background: rgba(24, 32, 46, 0.96);

@@ -170,6 +170,11 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
         await expect(d02Details).toHaveAttribute('open', '');
         await expect(gdtDetails).toHaveAttribute('open', '');
         await check(`panel:${mtab}:gdt`);
+        await page.getByTestId('mach-d02-sheet-mode').selectOption('mbd-3d-pmi');
+        await expect(page.getByTestId('mach-pmi-3d-controls')).toBeVisible();
+        await check(`panel:${mtab}:mbd`);
+        await page.getByTestId('mach-d02-sheet-mode').selectOption('multi-sheet');
+        await expect(page.getByTestId('mach-pmi-3d-controls')).toBeHidden();
         continue;
       }
       await check(`panel:${mtab}`);

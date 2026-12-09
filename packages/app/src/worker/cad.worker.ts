@@ -154,6 +154,7 @@ import {
   exportToDxf,
   exportToHpgl,
   exportToSvg,
+  extractPmi3DAnnotationsFromBRep,
   findForbiddenCncCodeTokens,
   generateCalibrationCoupon,
   generateMultiSheetTechnicalDrawing,
@@ -163,7 +164,10 @@ import {
   type DrawingDroHoleTableSpec,
   type GdtDatumFeatureSpec,
   type GdtFeatureControlFrameSpec,
+  type GdtFeatureOfSizeSpec,
   type MultiSheetTechnicalDrawingArtifact,
+  type Pmi3DAnnotationScene,
+  type StepAp242PmiPayload,
   type StepPmiFrameSpec,
   type TechnicalDrawingOptions,
   hydrateMaterialCompensationCatalog,
@@ -210,6 +214,7 @@ import {
   analyze3DToleranceStack,
   analyzeVda4955SubThresholdFeatures,
   analyzeWatchGearPairDepthing,
+  buildDefaultMbdStackBindingsFromScene,
   buildFrictionJewelSolid,
   buildInvoluteGear3D,
   buildMainspringBarrel,
@@ -222,11 +227,13 @@ import {
   evaluateBearingHousingHoleLimits,
   evaluateIso286Fit,
   evaluateJewelBearingFit,
+  evaluatePmiLinkedToleranceStack,
   getMicroScrewEnvelope,
   toPlateScrewHoleSpec,
   validateSteadyPinPattern,
   verifyWatchGearPairMeshCycle,
   type JewelBearingSpec,
+  type PmiToleranceStackLinkResult,
   type SubThresholdExportWarningReport,
   type WatchGearPairDepthingAnalysis,
   type WatchToothProfileMode,
@@ -3466,8 +3473,73 @@ function isPhase2DrawingRequested(params: HlrPreviewRequestParams): boolean {
     (ds.gdtEnabled === true ||
       ds.droHoleTableEnabled === true ||
       ds.multiSheetMode !== undefined ||
-      ds.previewSheetIndex !== undefined)
+      ds.previewSheetIndex !== undefined ||
+      ds.pmi3d?.enabled === true)
   );
+}
+
+function buildUnifiedMbdPmiPayload(
+  k: BRepKernel,
+  shapeId: ShapeId,
+  partLabel: string,
+  profile: 'horology' | 'machining' | 'leather',
+  ds: HlrPreviewRequestParams['drawingSheet'],
+): {
+  readonly pmi: StepAp242PmiPayload;
+  readonly featureOfSizeByFrameId: Readonly<Record<string, GdtFeatureOfSizeSpec>>;
+} {
+  const basePmi = proposeDefaultStepAp242Pmi(k, shapeId, partLabel, profile);
+  const ch = ds?.gdtCharacteristic ?? 'position';
+  const tol =
+    ds?.gdtToleranceMm !== undefined && Number.isFinite(ds.gdtToleranceMm) && ds.gdtToleranceMm > 0
+      ? ds.gdtToleranceMm
+      : 0.025;
+  const isFlat = ch === 'flatness';
+  const isRunout = ch === 'circular-runout' || ch === 'total-runout';
+  const isConcentric = ch === 'concentricity';
+  const effMod = isFlat || isRunout || isConcentric ? 'RFS' : (ds?.gdtModifier ?? 'MMC');
+  const datums =
+    basePmi.datums.length > 0
+      ? basePmi.datums
+      : [{ label: 'A', description: 'Primary part datum', identification: 'A' }];
+  const primaryRefFace = basePmi.frames.find((f) => f.id === 'FCF_POS_BORE' || f.id === 'FCF_PAR_TOP')?.faceIndex;
+  const primaryFrame: StepPmiFrameSpec = {
+    id: 'FCF_UI_PRIMARY',
+    characteristic: ch,
+    toleranceMm: tol,
+    diameterZone: ch === 'position' || isConcentric,
+    modifier: effMod,
+    ...(isFlat
+      ? {}
+      : {
+          datums:
+            ch === 'position'
+              ? datums.map((d) => ({ label: d.label, modifier: 'RFS' as const }))
+              : [{ label: datums[0]!.label, modifier: 'RFS' as const }],
+        }),
+    ...(primaryRefFace !== undefined ? { faceIndex: primaryRefFace } : {}),
+  };
+  const flatBase = basePmi.frames.find((f) => f.id === 'FCF_FLAT_A');
+  const datumQualFrames =
+    isFlat || ch === 'position'
+      ? []
+      : basePmi.frames.filter((f) => f.id === 'FCF_PERP_B' || f.id === 'FCF_PERP_C');
+  const frames: StepPmiFrameSpec[] = isFlat
+    ? [primaryFrame]
+    : [...(flatBase !== undefined ? [flatBase] : []), ...datumQualFrames, primaryFrame];
+  const featureOfSizeByFrameId: Record<string, GdtFeatureOfSizeSpec> = {};
+  if (!isFlat && !isRunout && !isConcentric && effMod !== 'RFS') {
+    featureOfSizeByFrameId['FCF_UI_PRIMARY'] = {
+      kind: 'internal-hole',
+      nominalMm: 10.0,
+      upperDevMm: 0.02,
+      lowerDevMm: 0.0,
+    };
+  }
+  return {
+    pmi: { partName: partLabel, precisionProfile: profile, datums, frames },
+    featureOfSizeByFrameId,
+  };
 }
 
 function buildTechnicalDrawingOptionsForTarget(
@@ -3589,7 +3661,37 @@ function buildMultiSheetDrawingForTarget(
 
   let datums: readonly GdtDatumFeatureSpec[] | undefined;
   let featureControlFrames: readonly GdtFeatureControlFrameSpec[] | undefined;
-  if (ds?.gdtEnabled === true) {
+  if (ds?.pmi3d?.enabled === true) {
+    const profile = baseOpts.precisionProfile ?? 'machining';
+    const partLabel = [ds.partNumber?.trim(), ds.title?.trim() || title].filter(Boolean).join(' - ');
+    const unified = buildUnifiedMbdPmiPayload(k, shapeId, partLabel, profile, ds);
+    const datumList: GdtDatumFeatureSpec[] = unified.pmi.datums.map((d, idx) => ({
+      id: `ui-datum-${d.label}`,
+      label: d.label,
+      viewId: idx === 0 ? frontViewId : topViewId,
+      anchorModelMm:
+        idx === 0
+          ? ([midX, bbox.min[2]] as [number, number])
+          : idx === 1
+            ? ([midX, bbox.min[1]] as [number, number])
+            : ([bbox.min[0], midY] as [number, number]),
+      stemDirection: idx === 2 ? ([-1, 0] as [number, number]) : ([0, -1] as [number, number]),
+    }));
+    const fcfList: GdtFeatureControlFrameSpec[] = unified.pmi.frames.map((f, idx) => ({
+      id: f.id,
+      viewId: f.characteristic === 'position' && hasTop ? topViewId : frontViewId,
+      characteristic: f.characteristic,
+      toleranceMm: f.toleranceMm,
+      diameterZone: f.diameterZone,
+      modifier: f.modifier,
+      ...(f.datums !== undefined ? { datums: f.datums } : {}),
+      anchorModelMm:
+        f.characteristic === 'position' && hasTop ? [midX, midY] : [bbox.max[0], bbox.min[2]],
+      offsetSheetMm: idx === 0 ? [-8, -12] : [10, -12],
+    }));
+    datums = datumList;
+    featureControlFrames = fcfList;
+  } else if (ds?.gdtEnabled === true) {
     const ch = ds.gdtCharacteristic ?? 'position';
     const tol =
       ds.gdtToleranceMm !== undefined && Number.isFinite(ds.gdtToleranceMm) && ds.gdtToleranceMm > 0
@@ -3687,6 +3789,8 @@ function buildDrawingHlrPreview(
   sheet: TechnicalDrawingArtifact['sheet'],
   art: TechnicalDrawingArtifact,
   extraMeta?: Partial<NonNullable<HlrPreviewPayload['drawingMeta']>>,
+  pmi3dScene?: Pmi3DAnnotationScene,
+  pmiStackResult?: PmiToleranceStackLinkResult,
 ): HlrPreviewPayload {
   return {
     title,
@@ -3713,6 +3817,8 @@ function buildDrawingHlrPreview(
       bomRowCount: art.bomRowCount,
       ...extraMeta,
     },
+    ...(pmi3dScene !== undefined ? { pmi3dScene } : {}),
+    ...(pmiStackResult !== undefined ? { pmiStackResult } : {}),
   };
 }
 
@@ -3726,13 +3832,48 @@ function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPa
         const pack = buildMultiSheetDrawingForTarget(k, shapeId, title, bbox, params, droHoles, bomRows, materialName);
         const idx = Math.max(0, Math.min(pack.sheets.length - 1, Math.trunc(params.drawingSheet.previewSheetIndex ?? 0)));
         const activeSheet = pack.sheets[idx]!;
-        return buildDrawingHlrPreview(title, params, activeSheet.svg, activeSheet.sheet, pack.primary, {
-          sheetCount: pack.sheetCount,
-          previewSheetIndex: idx,
-          gdtFrameCount: pack.gdtFrameCount,
-          datumFeatureCount: pack.datumFeatureCount,
-          droHoleCount: pack.droHoleCount,
-        });
+        let pmi3dScene: Pmi3DAnnotationScene | undefined;
+        let pmiStackResult: PmiToleranceStackLinkResult | undefined;
+        const pmiReq = params.drawingSheet.pmi3d;
+        if (pmiReq?.enabled === true) {
+          const ds = params.drawingSheet;
+          const profile =
+            params.source === 'active-document' && session !== null
+              ? session.evaluate().state.precisionProfile
+              : 'machining';
+          const partLabel = [ds.partNumber?.trim(), ds.title?.trim() || title].filter(Boolean).join(' - ');
+          const unified = buildUnifiedMbdPmiPayload(k, shapeId, partLabel, profile, ds);
+          pmi3dScene = extractPmi3DAnnotationsFromBRep(k, shapeId, {
+            partName: partLabel,
+            precisionProfile: profile,
+            pmi: unified.pmi,
+            featureOfSizeByFrameId: unified.featureOfSizeByFrameId,
+          });
+          pmiStackResult = evaluatePmiLinkedToleranceStack(
+            buildDefaultMbdStackBindingsFromScene(pmi3dScene, {
+              gapAxis: pmiReq.gapAxis,
+              ...(pmiReq.fosActualMm !== undefined ? { fosActualMm: pmiReq.fosActualMm } : {}),
+              lslMm: pmiReq.lslMm,
+              uslMm: pmiReq.uslMm,
+            }),
+          );
+        }
+        return buildDrawingHlrPreview(
+          title,
+          params,
+          activeSheet.svg,
+          activeSheet.sheet,
+          pack.primary,
+          {
+            sheetCount: pack.sheetCount,
+            previewSheetIndex: idx,
+            gdtFrameCount: pack.gdtFrameCount,
+            datumFeatureCount: pack.datumFeatureCount,
+            droHoleCount: pack.droHoleCount,
+          },
+          pmi3dScene,
+          pmiStackResult,
+        );
       }
       const art = buildTechnicalDrawingForTarget(k, shapeId, title, bbox, params, bomRows, materialName);
       return buildDrawingHlrPreview(title, params, art.svg, art.sheet, art);
@@ -3802,49 +3943,11 @@ function handleExportHlrOrSetupPackage(
           ? session.evaluate().state.precisionProfile
           : 'machining';
       const partLabel = [ds?.partNumber?.trim(), ds?.title?.trim() || title].filter(Boolean).join(' - ');
-      const basePmi = proposeDefaultStepAp242Pmi(k, shapeId, partLabel, profile);
-      const ch = ds?.gdtCharacteristic ?? 'position';
-      const tol =
-        ds?.gdtToleranceMm !== undefined && Number.isFinite(ds.gdtToleranceMm) && ds.gdtToleranceMm > 0
-          ? ds.gdtToleranceMm
-          : 0.025;
-      const isFlat = ch === 'flatness';
-      const isRunout = ch === 'circular-runout' || ch === 'total-runout';
-      const isConcentric = ch === 'concentricity';
-      const effMod = isFlat || isRunout || isConcentric ? 'RFS' : (ds?.gdtModifier ?? 'MMC');
-      const datums =
-        basePmi.datums.length > 0
-          ? basePmi.datums
-          : [{ label: 'A', description: 'Primary part datum', identification: 'A' }];
-      const primaryRefFace = basePmi.frames.find((f) => f.id === 'FCF_POS_BORE' || f.id === 'FCF_PAR_TOP')?.faceIndex;
-      const primaryFrame: StepPmiFrameSpec = {
-        id: 'FCF_UI_PRIMARY',
-        characteristic: ch,
-        toleranceMm: tol,
-        diameterZone: ch === 'position' || isConcentric,
-        modifier: effMod,
-        ...(isFlat
-          ? {}
-          : {
-              datums:
-                ch === 'position'
-                  ? datums.map((d) => ({ label: d.label, modifier: 'RFS' as const }))
-                  : [{ label: datums[0]!.label, modifier: 'RFS' as const }],
-            }),
-        ...(primaryRefFace !== undefined ? { faceIndex: primaryRefFace } : {}),
-      };
-      const flatBase = basePmi.frames.find((f) => f.id === 'FCF_FLAT_A');
-      const datumQualFrames =
-        isFlat || ch === 'position'
-          ? []
-          : basePmi.frames.filter((f) => f.id === 'FCF_PERP_B' || f.id === 'FCF_PERP_C');
-      const frames: StepPmiFrameSpec[] = isFlat
-        ? [primaryFrame]
-        : [...(flatBase !== undefined ? [flatBase] : []), ...datumQualFrames, primaryFrame];
+      const unified = buildUnifiedMbdPmiPayload(k, shapeId, partLabel, profile, ds);
       const res = exportStepAp242WithSemanticPmi(k, shapeId, {
         partName: partLabel,
         precisionProfile: profile,
-        pmi: { partName: partLabel, precisionProfile: profile, datums, frames },
+        pmi: unified.pmi,
         includeCaxIf: true,
       });
       if (!res.syntaxAudit.valid || !res.pmiAudit.valid) {

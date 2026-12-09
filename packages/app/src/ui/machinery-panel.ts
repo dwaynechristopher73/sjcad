@@ -88,6 +88,8 @@ export interface MachineryPanelCallbacks {
     format: HlrPackageExportFormat,
     params: HlrPreviewRequestParams,
   ) => void;
+  readonly onClearPmi3D?: () => void;
+  readonly onTogglePmi3DDatums?: (show: boolean) => void;
 }
 
 export interface MachineryRuntimeState {
@@ -105,6 +107,7 @@ export interface MachineryRuntimeState {
   readonly lastSheetMetalExport: SheetMetalFlatExportPayload | null;
   readonly hlrPreview: HlrPreviewPayload | null;
   readonly lastHlrExport: HlrPackageExportPayload | null;
+  readonly selectedPmiCalloutId?: string | null | undefined;
   readonly displayUnit?: DisplayUnit | undefined;
   readonly calibratedAlloyKFactors?:
     | Readonly<Record<string, { readonly kFactor: number; readonly sourceTag: CalibrationSourceTag }>>
@@ -261,6 +264,15 @@ export function validateTechnicalDrawingDraft(
   ) {
     return { ok: false, error: 'GD&T tolerance must be a positive finite length.' };
   }
+  if (draft.pmi3d?.enabled === true) {
+    const p = draft.pmi3d;
+    if (!Number.isFinite(p.lslMm) || !Number.isFinite(p.uslMm) || p.lslMm >= p.uslMm) {
+      return { ok: false, error: '3D PMI stack-up LSL must be strictly less than USL.' };
+    }
+    if (p.fosActualMm !== undefined && (!Number.isFinite(p.fosActualMm) || p.fosActualMm <= 0)) {
+      return { ok: false, error: 'Actual feature size must be a positive finite length.' };
+    }
+  }
   return { ok: true };
 }
 
@@ -387,6 +399,20 @@ export class MachineryPanel {
   readonly #d02GdtExportPdfBtn: HTMLButtonElement;
   readonly #d02ExportStepPmiBtn: HTMLButtonElement;
   readonly #d02GdtStatusEl: HTMLSpanElement;
+  // Tab 3 Option C 3D PMI + H-04 Stack-Up contextual controls ([hidden] unless sheet mode === 'mbd-3d-pmi')
+  readonly #pmiControlsEl: HTMLDivElement;
+  readonly #pmiGapAxisSelect: HTMLSelectElement;
+  readonly #pmiLslLbl: HTMLLabelElement;
+  readonly #pmiLslInput: HTMLInputElement;
+  readonly #pmiUslLbl: HTMLLabelElement;
+  readonly #pmiUslInput: HTMLInputElement;
+  readonly #pmiFosActualLbl: HTMLLabelElement;
+  readonly #pmiFosActualInput: HTMLInputElement;
+  readonly #pmiShowDatumsCb: HTMLInputElement;
+  readonly #pmiShowBtn: HTMLButtonElement;
+  readonly #pmiClearBtn: HTMLButtonElement;
+  readonly #pmiStackStatusEl: HTMLDivElement;
+  readonly #pmiContributorsListEl: HTMLDivElement;
 
   #displayUnit: DisplayUnit = 'mm';
   #clearanceMm = 0;
@@ -399,7 +425,11 @@ export class MachineryPanel {
   #d02DetailCyMm = 0;
   #d02DetailRadiusMm = 15;
   #d02GdtTolMm = 0.025;
+  #pmiLslMm = 39.9;
+  #pmiUslMm = 40.1;
+  #pmiFosActualMm = 10.01;
   #lastMultiSheetCount = 0;
+  #lastPmiStackSig = '';
   #calibratedAlloyKFactors:
     | Readonly<Record<string, { readonly kFactor: number; readonly sourceTag: CalibrationSourceTag }>>
     | undefined;
@@ -709,13 +739,50 @@ export class MachineryPanel {
     this.#d02GdtTolInput = createNumberField({ testId: 'mach-d02-gdt-tol', ariaLabel: 'GD&T Tolerance', value: 0.025, min: '0.0001', step: '0.005' });
     bindLen(this.#d02GdtTolInput, (mm) => { this.#d02GdtTolMm = mm; });
     this.#d02GdtTolLbl = createMachFieldLabel('Tol (mm)', this.#d02GdtTolInput);
-    this.#d02SheetModeSelect = sel<MultiSheetDrawingMode>('mach-d02-sheet-mode', 'Multi-Sheet Layout Mode', 'multi-sheet');
+    this.#d02SheetModeSelect = sel<string>('mach-d02-sheet-mode', 'Multi-Sheet Layout Mode', 'multi-sheet', () => {
+      this.#pmiControlsEl.hidden = this.#d02SheetModeSelect.value !== 'mbd-3d-pmi';
+    });
     this.#d02PreviewSheetSelect = sel<string>('mach-d02-preview-sheet', 'Preview Sheet Selector', '0', () => {
       if (this.#lastMultiSheetCount > 0) callbacks.onGenerateHlr(this.#collectHlrParams(true, true));
     });
     this.#d02GdtGenerateBtn = createActionButton('Generate Multi-Sheet Pack', 'mach-d02-gdt-generate-btn', () => callbacks.onGenerateHlr(this.#collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
     this.#d02GdtExportPdfBtn = createActionButton('Export Multi-Sheet PDF (1:1)', 'mach-d02-gdt-export-pdf-btn', () => callbacks.onExportHlrOrPackage('drawing-pdf', this.#collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
     this.#d02GdtStatusEl = createBadge('Ready (D-02 Ph. 2)', 'studio-hint-text', 'mach-d02-gdt-status');
+
+    // Contextual Option C 3D PMI + H-04 Stack-Up controls (hidden unless sheet mode === 'mbd-3d-pmi')
+    this.#pmiGapAxisSelect = sel<string>('mach-pmi-3d-gap-axis', '3D PMI Stack-Up Loop Axis', 'Z');
+    this.#pmiLslInput = createNumberField({ testId: 'mach-pmi-3d-lsl', ariaLabel: 'Stack-Up Lower Spec Limit (LSL)', value: 39.9, step: '0.01' });
+    this.#pmiUslInput = createNumberField({ testId: 'mach-pmi-3d-usl', ariaLabel: 'Stack-Up Upper Spec Limit (USL)', value: 40.1, step: '0.01' });
+    this.#pmiFosActualInput = createNumberField({ testId: 'mach-pmi-3d-fos-actual', ariaLabel: 'Actual Feature Size for MMC/LMC Bonus', value: 10.01, min: '0.001', step: '0.002' });
+    bindLen(this.#pmiLslInput, (mm) => { this.#pmiLslMm = mm; });
+    bindLen(this.#pmiUslInput, (mm) => { this.#pmiUslMm = mm; });
+    bindLen(this.#pmiFosActualInput, (mm) => { this.#pmiFosActualMm = mm; });
+    this.#pmiLslLbl = createMachFieldLabel('LSL (mm)', this.#pmiLslInput);
+    this.#pmiUslLbl = createMachFieldLabel('USL (mm)', this.#pmiUslInput);
+    this.#pmiFosActualLbl = createMachFieldLabel('Actual Size (mm)', this.#pmiFosActualInput);
+    this.#pmiShowDatumsCb = createEl('input', { testId: 'mach-pmi-3d-show-datums-cb', attrs: { type: 'checkbox', checked: 'checked' } });
+    this.#pmiShowDatumsCb.addEventListener('change', () => {
+      callbacks.onTogglePmi3DDatums?.(this.#pmiShowDatumsCb.checked);
+    });
+    this.#pmiShowBtn = createActionButton('Show 3D PMI & Evaluate H-04', 'mach-pmi-3d-show-btn', () => callbacks.onGenerateHlr(this.#collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
+    this.#pmiClearBtn = createActionButton('Clear 3D PMI Overlay', 'mach-pmi-3d-clear-btn', () => callbacks.onClearPmi3D?.(), 'studio-btn studio-input-grow');
+    this.#pmiStackStatusEl = createStatusLine('mach-pmi-3d-stack-status', 'Click Show 3D PMI & Evaluate H-04 to anchor live 3D callouts & capability.');
+    this.#pmiContributorsListEl = createEl('div', { className: 'mach-pmi-3d-contributors', testId: 'mach-pmi-3d-contributors-list' });
+
+    this.#pmiControlsEl = createEl(
+      'div',
+      { className: 'mach-d02-body mach-pmi-3d-controls', testId: 'mach-pmi-3d-controls' },
+      createStudioRow(
+        createMachFieldLabel('Loop Axis', this.#pmiGapAxisSelect),
+        this.#pmiFosActualLbl,
+      ),
+      createStudioRow(this.#pmiLslLbl, this.#pmiUslLbl),
+      createStudioRow(createMachCheckLabel(this.#pmiShowDatumsCb, 'Show 3D [A][B][C] Datum Flags')),
+      createStudioRow(this.#pmiShowBtn, this.#pmiClearBtn),
+      this.#pmiStackStatusEl,
+      this.#pmiContributorsListEl,
+    );
+    this.#pmiControlsEl.hidden = true;
 
     const d02GdtDetails = createEl(
       'details',
@@ -735,6 +802,7 @@ export class MachineryPanel {
           this.#d02GdtTolLbl,
           createMachFieldLabel('Sheet Mode', this.#d02SheetModeSelect),
         ),
+        this.#pmiControlsEl,
         createStudioRow(
           createMachFieldLabel('Preview Sheet', this.#d02PreviewSheetSelect),
           this.#d02GdtGenerateBtn,
@@ -810,6 +878,9 @@ export class MachineryPanel {
       [this.#d02DetailCyLbl, `Detail Y (${s})`],
       [this.#d02DetailRadiusLbl, `Detail R (${s})`],
       [this.#d02GdtTolLbl, `Tol (${s})`],
+      [this.#pmiLslLbl, `LSL (${s})`],
+      [this.#pmiUslLbl, `USL (${s})`],
+      [this.#pmiFosActualLbl, `Actual Size (${s})`],
     ];
     for (const [lbl, txt] of lblPairs) lbl.firstChild!.textContent = txt;
 
@@ -827,9 +898,14 @@ export class MachineryPanel {
       inp.step = isMm ? mmStep : 'any';
       if (Number.isFinite(valMm)) inp.value = fmtUnitVal(valMm, nextUnit);
     }
-    this.#d02GdtTolInput.step = isMm ? '0.005' : 'any';
-    if (Number.isFinite(this.#d02GdtTolMm)) {
-      this.#d02GdtTolInput.value = fmtGdtTolVal(this.#d02GdtTolMm, nextUnit);
+    for (const [inp, mmStep, valMm] of [
+      [this.#d02GdtTolInput, '0.005', this.#d02GdtTolMm],
+      [this.#pmiLslInput, '0.01', this.#pmiLslMm],
+      [this.#pmiUslInput, '0.01', this.#pmiUslMm],
+      [this.#pmiFosActualInput, '0.002', this.#pmiFosActualMm],
+    ] as const) {
+      inp.step = isMm ? mmStep : 'any';
+      if (Number.isFinite(valMm)) inp.value = fmtGdtTolVal(valMm, nextUnit);
     }
     this.#quickMateValueInput.step = isMm ? '1' : 'any';
     const kind = this.#quickMateKindSelect.value as QuickAddMateKind;
@@ -874,16 +950,31 @@ export class MachineryPanel {
               partNumber: this.#d02PartNumInput.value.trim() || 'SJ-1001',
               revision: this.#d02RevisionInput.value.trim() || 'A',
               ...(includePhase2
-                ? {
-                    gdtEnabled: this.#d02GdtEnabledCb.checked,
-                    gdtCharacteristic: this.#d02GdtCharSelect.value as GdtCharacteristicId,
-                    gdtToleranceMm: this.#d02GdtTolMm,
-                    gdtModifier: this.#d02GdtModifierSelect.value as GdtMaterialModifier,
-                    gdtIncludeDatums: this.#d02GdtEnabledCb.checked,
-                    droHoleTableEnabled: this.#d02DroTableEnabledCb.checked,
-                    multiSheetMode: this.#d02SheetModeSelect.value as MultiSheetDrawingMode,
-                    previewSheetIndex: Number(this.#d02PreviewSheetSelect.value) || 0,
-                  }
+                ? (() => {
+                    const isMbd = this.#d02SheetModeSelect.value === 'mbd-3d-pmi';
+                    return {
+                      gdtEnabled: isMbd ? true : this.#d02GdtEnabledCb.checked,
+                      gdtCharacteristic: this.#d02GdtCharSelect.value as GdtCharacteristicId,
+                      gdtToleranceMm: this.#d02GdtTolMm,
+                      gdtModifier: this.#d02GdtModifierSelect.value as GdtMaterialModifier,
+                      gdtIncludeDatums: isMbd ? true : this.#d02GdtEnabledCb.checked,
+                      droHoleTableEnabled: this.#d02DroTableEnabledCb.checked,
+                      multiSheetMode: (isMbd ? 'multi-sheet' : this.#d02SheetModeSelect.value) as MultiSheetDrawingMode,
+                      previewSheetIndex: Number(this.#d02PreviewSheetSelect.value) || 0,
+                      ...(isMbd
+                        ? {
+                            pmi3d: {
+                              enabled: true as const,
+                              gapAxis: this.#pmiGapAxisSelect.value as 'X' | 'Y' | 'Z',
+                              lslMm: this.#pmiLslMm,
+                              uslMm: this.#pmiUslMm,
+                              fosActualMm: this.#pmiFosActualMm,
+                              showDatums: this.#pmiShowDatumsCb.checked,
+                            },
+                          }
+                        : {}),
+                    };
+                  })()
                 : {}),
             },
           }
@@ -1163,6 +1254,8 @@ export class MachineryPanel {
       this.#d02GdtGenerateBtn,
       this.#d02GdtExportPdfBtn,
       this.#d02ExportStepPmiBtn,
+      this.#pmiShowBtn,
+      this.#pmiClearBtn,
     ]) {
       btn.disabled = st.busy;
     }
@@ -1197,6 +1290,44 @@ export class MachineryPanel {
         this.#d02GdtStatusEl.dataset['droHoles'] = String(dm.droHoleCount ?? 0);
         this.#d02GdtStatusEl.textContent = `Sheet ${String(pIdx + 1)}/${String(dm.sheetCount)} · ${String(dm.gdtFrameCount ?? 0)} GD&T · ${String(dm.datumFeatureCount ?? 0)} Datums · ${String(dm.droHoleCount ?? 0)} DRO`;
       }
+      const pmiScene = hlr.pmi3dScene;
+      const pmiStack = hlr.pmiStackResult;
+      if (pmiScene !== undefined && pmiStack !== undefined) {
+        const cap = pmiStack.analysis.capability;
+        const wc = pmiStack.analysis.worstCase;
+        const rss = pmiStack.analysis.rss;
+        const stateStr = pmiStack.passedSpec ? 'pass' : 'fail';
+        const cpkStr = cap !== undefined ? cap.cpk.toFixed(2) : 'n/a';
+        const cpStr = cap !== undefined ? cap.cp.toFixed(2) : 'n/a';
+        this.#pmiStackStatusEl.dataset['state'] = stateStr;
+        this.#pmiStackStatusEl.dataset['cpk'] = cpkStr;
+        this.#pmiStackStatusEl.dataset['wcMinMm'] = wc.minMm.toFixed(4);
+        this.#pmiStackStatusEl.dataset['wcMaxMm'] = wc.maxMm.toFixed(4);
+        this.#pmiStackStatusEl.dataset['rssMinMm'] = rss.minMm.toFixed(4);
+        this.#pmiStackStatusEl.dataset['rssMaxMm'] = rss.maxMm.toFixed(4);
+        this.#pmiStackStatusEl.dataset['calloutCount'] = String(pmiScene.callouts.length);
+        this.#pmiStackStatusEl.dataset['datumCount'] = String(pmiScene.datums.length);
+        this.#pmiStackStatusEl.textContent = `H-04 ${stateStr.toUpperCase()} · Cp ${cpStr} · Cpk ${cpkStr} · WC [${wc.minMm.toFixed(4)}, ${wc.maxMm.toFixed(4)}] mm · RSS [${rss.minMm.toFixed(4)}, ${rss.maxMm.toFixed(4)}] mm · ${String(pmiScene.callouts.length)} FCF / ${String(pmiScene.datums.length)} Datums`;
+        const sig = `${pmiStack.partName}|${String(pmiStack.passedSpec)}|${wc.minMm.toFixed(6)}|${st.selectedPmiCalloutId ?? ''}|${pmiStack.provenance.map((p) => `${p.frameId}:${p.bilateralHalfBandMm.toFixed(6)}`).join(',')}`;
+        if (sig !== this.#lastPmiStackSig) {
+          this.#lastPmiStackSig = sig;
+          this.#pmiContributorsListEl.replaceChildren(
+            ...pmiStack.provenance.map((p) => {
+              const selected = st.selectedPmiCalloutId === p.frameId;
+              return createEl('div', {
+                className: `mach-pmi-3d-contrib-row${selected ? ' selected' : ''}`,
+                text: `${p.frameId} (${p.characteristic} ${p.modifier}): ±${p.bilateralHalfBandMm.toFixed(4)} mm (bonus ${p.bonusMm.toFixed(4)}) · s=${p.sensitivitySign > 0 ? '+1' : '-1'} · ${p.varianceContributionPct.toFixed(1)}%`,
+                attrs: {
+                  'data-pmi-contrib-id': p.frameId,
+                  'data-selected': selected ? 'true' : 'false',
+                },
+              });
+            }),
+          );
+        }
+      } else {
+        this.#clearPmiReadouts();
+      }
     } else {
       for (const k of ['state', 'viewCount', 'visibleEdges', 'hiddenEdges']) {
         delete this.#hlrStatusEl.dataset[k];
@@ -1211,6 +1342,7 @@ export class MachineryPanel {
         delete this.#d02GdtStatusEl.dataset[k];
       }
       this.#d02GdtStatusEl.textContent = 'Ready (D-02 Ph. 2)';
+      this.#clearPmiReadouts();
     }
 
     if (st.lastHlrExport !== null) {
@@ -1219,6 +1351,17 @@ export class MachineryPanel {
     } else {
       delete this.#hlrExportStatusEl.dataset['state'];
       this.#hlrExportStatusEl.textContent = '';
+    }
+  }
+
+  #clearPmiReadouts(): void {
+    for (const k of ['state', 'cpk', 'wcMinMm', 'wcMaxMm', 'rssMinMm', 'rssMaxMm', 'calloutCount', 'datumCount']) {
+      delete this.#pmiStackStatusEl.dataset[k];
+    }
+    this.#pmiStackStatusEl.textContent = 'Click Show 3D PMI & Evaluate H-04 to anchor live 3D callouts & capability.';
+    if (this.#lastPmiStackSig !== '') {
+      this.#lastPmiStackSig = '';
+      this.#pmiContributorsListEl.replaceChildren();
     }
   }
 }

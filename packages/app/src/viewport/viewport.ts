@@ -479,6 +479,10 @@ export class CadViewport {
   readonly #tmpVecC = new THREE.Vector3();
   readonly #tmpPlane = new THREE.Plane();
   readonly #tmpNdc = new THREE.Vector2();
+  readonly #tmpMat4 = new THREE.Matrix4();
+  #viewportWidthPx = 1;
+  #viewportHeightPx = 1;
+  #projectionChangeListener: (() => void) | null = null;
 
   #previewGroup: THREE.Group | null = null;
   #strainHeatmapGroup: THREE.Group | null = null;
@@ -755,6 +759,8 @@ export class CadViewport {
   #resize(): void {
     const width = Math.max(1, Math.floor(this.#canvas.clientWidth || window.innerWidth));
     const height = Math.max(1, Math.floor(this.#canvas.clientHeight || window.innerHeight));
+    this.#viewportWidthPx = width;
+    this.#viewportHeightPx = height;
     const aspect = width / height;
     this.#renderer.setSize(width, height, false);
 
@@ -766,12 +772,14 @@ export class CadViewport {
     this.#orthoCamera.top = this.#sketchBaseHalfH;
     this.#orthoCamera.bottom = -this.#sketchBaseHalfH;
     this.#orthoCamera.updateProjectionMatrix();
+    this.#projectionChangeListener?.();
   }
 
   #notifyCameraChange(): void {
     if (this.#cameraChangeListener !== null) {
       this.#cameraChangeListener(this.getCameraPose());
     }
+    this.#projectionChangeListener?.();
   }
 
   #notifySketchViewChange(): void {
@@ -1961,6 +1969,34 @@ export class CadViewport {
     this.#sketchViewChangeListener = listener;
   }
 
+  onProjectionChange(listener: (() => void) | null): void {
+    this.#projectionChangeListener = listener;
+  }
+
+  getProjectionState(outViewProj16: Float64Array): {
+    readonly cameraPosMm: Vec3;
+    readonly widthPx: number;
+    readonly heightPx: number;
+    readonly isSketchMode: boolean;
+  } {
+    this.#activeCamera.updateMatrixWorld();
+    this.#tmpMat4.multiplyMatrices(
+      this.#activeCamera.projectionMatrix,
+      this.#activeCamera.matrixWorldInverse,
+    );
+    const e = this.#tmpMat4.elements;
+    for (let i = 0; i < 16; i += 1) {
+      outViewProj16[i] = e[i]!;
+    }
+    const p = this.#activeCamera.position;
+    return {
+      cameraPosMm: [p.x, p.y, p.z],
+      widthPx: this.#viewportWidthPx,
+      heightPx: this.#viewportHeightPx,
+      isSketchMode: this.#sketchModeActive,
+    };
+  }
+
   setPlanePickMode(active: boolean, callbacks: PlanePickCallbacks | null = null): void {
     this.#planePickCallbacks = active ? callbacks : null;
     this.#lastHoverKey = '';
@@ -2931,6 +2967,7 @@ export class CadViewport {
 
   dispose(): void {
     this.#disposed = true;
+    this.#projectionChangeListener = null;
     this.#faultyEdgeRequestToken += 1;
     this.#cancelDampingTick();
     if (window.__sjcadProject3D === this.#project3DHelper) {

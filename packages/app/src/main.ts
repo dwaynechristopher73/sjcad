@@ -156,6 +156,7 @@ import {
   type WorkbenchState,
 } from './ui/state.js';
 import { ParametricTimelineBar } from './ui/timeline.js';
+import { Pmi3DOverlayLayer } from './ui/pmi-3d-overlay.js';
 import { ViewCubeGizmo } from './ui/view-cube.js';
 import { ViewportControlsBar } from './ui/viewport-controls.js';
 
@@ -315,6 +316,7 @@ const fileIo = createLocalFileIoController();
 const workerClient = new CadWorkerClient();
 let viewport: CadViewport | null = null;
 let sketchOverlay: SketchOverlayLayer | null = null;
+let pmi3dOverlay: Pmi3DOverlayLayer | null = null;
 let pendingLaunchFile: OpenedDocumentFile | null = null;
 
 let calibrationState: CalibrationPanelState = {
@@ -643,6 +645,7 @@ let machineryState: MachineryRuntimeState = {
   lastSheetMetalExport: null,
   hlrPreview: null,
   lastHlrExport: null,
+  selectedPmiCalloutId: null,
 };
 
 function setMachineryState(
@@ -1418,6 +1421,20 @@ function applyEvaluation(
   }
 
   sketchSession.setPrecisionAndUnit(evaluation.state.precisionProfile, state.displayUnit);
+  if (pmi3dOverlay?.isVisible()) {
+    pmi3dOverlay.clear();
+    if (machineryState.hlrPreview?.pmi3dScene !== undefined) {
+      machineryState = {
+        ...machineryState,
+        hlrPreview: {
+          ...machineryState.hlrPreview,
+          pmi3dScene: undefined,
+          pmiStackResult: undefined,
+        },
+        selectedPmiCalloutId: null,
+      };
+    }
+  }
 
   const leatherParam = evaluation.state.parameters?.find((p) => p.name === '_sj_leather_state');
   const nextLeatherJson = leatherParam?.comment ?? null;
@@ -2697,8 +2714,37 @@ const machineryPanel = new MachineryPanel({
     runValidatedTask(
       setMachineryErr,
       validateHlrOrDrawing(params),
-      () => runMachineryTask(() => workerClient.generateHlrPreview(params), (result) => ({ hlrPreview: result })),
+      () =>
+        runMachineryTask(
+          () => workerClient.generateHlrPreview(params),
+          (result) => {
+            if (result.pmi3dScene !== undefined) {
+              pmi3dOverlay?.setScene(result.pmi3dScene, {
+                displayUnit: state.displayUnit,
+                showDatums: params.drawingSheet?.pmi3d?.showDatums ?? true,
+                selectedCalloutId: null,
+              });
+            } else {
+              pmi3dOverlay?.clear();
+            }
+            return { hlrPreview: result, selectedPmiCalloutId: null };
+          },
+        ),
     ),
+  onClearPmi3D: () => {
+    pmi3dOverlay?.clear();
+    setMachineryState((prev) => ({
+      ...prev,
+      hlrPreview:
+        prev.hlrPreview !== null
+          ? { ...prev.hlrPreview, pmi3dScene: undefined, pmiStackResult: undefined }
+          : null,
+      selectedPmiCalloutId: null,
+    }));
+  },
+  onTogglePmi3DDatums: (show) => {
+    pmi3dOverlay?.setShowDatums(show);
+  },
   onExportHlrOrPackage: (format, params) =>
     runValidatedTask(
       setMachineryErr,
@@ -3098,6 +3144,12 @@ sketchOverlay = new SketchOverlayLayer(viewport, sketchSession);
 // Mount SVG & sibling dimension layer directly above canvas (below ViewCube and ViewportControls in DOM stacking)
 canvas.insertAdjacentElement('afterend', sketchOverlay.svgElement);
 sketchOverlay.svgElement.insertAdjacentElement('afterend', sketchOverlay.dimensionLayerElement);
+pmi3dOverlay = new Pmi3DOverlayLayer(viewport, {
+  onSelectCallout: (calloutId) =>
+    setMachineryState((prev) => ({ ...prev, selectedPmiCalloutId: calloutId })),
+});
+sketchOverlay.dimensionLayerElement.insertAdjacentElement('afterend', pmi3dOverlay.svgElement);
+pmi3dOverlay.svgElement.insertAdjacentElement('afterend', pmi3dOverlay.layerElement);
 viewportStage.append(
   sketchOverlay.dofBadgeElement,
   sketchOverlay.cursorReadoutElement,
@@ -3127,6 +3179,7 @@ attachLaunchQueueConsumer((opened) => handleOpenedDocumentFile(opened));
 
 viewport.onCameraChange((pose) => viewCube.updatePose(pose));
 viewport.onSketchViewChange(() => sketchOverlay?.refreshProjection());
+viewport.onProjectionChange(() => pmi3dOverlay?.refreshProjection());
 viewport.onFeatureSelect((featureId) => {
   if (featureId !== null) {
     selectFeature(featureId);
@@ -3149,6 +3202,7 @@ function renderAll(): void {
     },
     state.displayUnit,
   );
+  pmi3dOverlay?.setDisplayUnit(state.displayUnit);
   horologyPanel.render(horologyState, state.displayUnit);
   camPanel.render(camState, state.displayUnit);
   calibrationPanel.render(calibrationState, state.displayUnit);
@@ -3356,6 +3410,7 @@ async function bootstrap(): Promise<void> {
 window.addEventListener('beforeunload', () => {
   detachDropZone();
   hoverHelp?.dispose();
+  pmi3dOverlay?.dispose();
   sketchOverlay?.dispose();
   viewport?.dispose();
   void workerClient.dispose();

@@ -25,6 +25,7 @@ export default defineConfig({
       'tests/2d/technical-drawing-multisheet.test.ts',
       'tests/2d/technical-drawing-pure.test.ts',
       'tests/3d/cax-if-postprocessor.test.ts',
+      'tests/3d/pmi-3d-annotations.test.ts',
       'tests/3d/setup-sheet.test.ts',
       'tests/3d/step-ap242-pmi.test.ts',
       'tests/leather-cam-layers.test.ts',

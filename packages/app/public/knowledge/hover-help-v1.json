@@ -1252,6 +1252,41 @@
       "category": "Machinery & Sheet Metal",
       "summary": "Toggle inclusion of the Top orthographic projection aligned to the selected angle standard."
     },
+    "mach-pmi-3d-clear-btn": {
+      "title": "Clear 3D PMI Overlay",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Hide all 3D viewport PMI callout badges, datum flags, and live tolerance stack-up readouts without altering document geometry."
+    },
+    "mach-pmi-3d-fos-actual": {
+      "title": "Actual Feature Size (Bonus)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Measured actual mating size of the referenced feature of size used to compute exact radial MMC or LMC bonus tolerance in the linked stack-up."
+    },
+    "mach-pmi-3d-gap-axis": {
+      "title": "3D PMI Stack-Up Loop Axis",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select the canonical X, Y, or Z closing-gap axis along which 3D PMI tolerances project into Worst-Case, RSS, and Cp/Cpk capability analysis."
+    },
+    "mach-pmi-3d-lsl": {
+      "title": "Stack-Up Lower Spec Limit (LSL)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Lower engineering specification limit for the linked 3D PMI tolerance stack-up gap in the active display unit."
+    },
+    "mach-pmi-3d-show-btn": {
+      "title": "Show 3D PMI & Evaluate Stack-Up",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Anchor interactive 3D GD&T callouts and datum flags to evaluated B-Rep faces and run synchronized Worst-Case, RSS, and Cpk tolerance stack-up."
+    },
+    "mach-pmi-3d-show-datums-cb": {
+      "title": "Show 3D Datum Flags",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Toggle visibility of interactive 3D [A], [B], and [C] datum reference flags anchored to evaluated part faces."
+    },
+    "mach-pmi-3d-usl": {
+      "title": "Stack-Up Upper Spec Limit (USL)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Upper engineering specification limit for the linked 3D PMI tolerance stack-up gap in the active display unit."
+    },
     "mach-quick-mate-kind": {
       "title": "Quick Mate Type",
       "category": "Machinery & Sheet Metal",
@@ -3687,6 +3722,16 @@
       "title": "Remove 3D Point",
       "category": "Sketching",
       "summary": "Delete this 3D point row from the spatial curve point chain."
+    },
+    "pmi-3d-callout-": {
+      "title": "3D PMI Callout Badge",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Interactive 3D GD&T Feature Control Frame anchored to a B-Rep face. Click to highlight its linked tolerance stack-up contributor and variance share."
+    },
+    "pmi-3d-datum-": {
+      "title": "3D PMI Datum Flag",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Interactive 3D ISO 1101 datum target flag ([A], [B], or [C]) anchored directly to its evaluated B-Rep datum face."
     },
     "sketch-dim-label-": {
       "title": "Edit Sketch Dimension",
