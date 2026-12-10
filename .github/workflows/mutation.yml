@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (99-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (101-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 99 parallel shards)'
+        description: 'Optional single shard to run (empty = all 101 parallel shards)'
         required: false
         default: ''
         type: string
@@ -403,6 +403,16 @@ jobs:
             workspace: '@sjcad/leather'
             multi_shard: true
             mutate: 'src/stitching/generators.ts,src/stitching/stitch-lace-dfm.ts'
+          - shard: leather-specialty-patterns
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/patterns/specialty-construction.ts'
+          - shard: leather-specialty-cutlist
+            pkg: leather
+            workspace: '@sjcad/leather'
+            multi_shard: true
+            mutate: 'src/patterns/specialty-cutlist.ts'
           - shard: horology-pure
             pkg: horology
             workspace: '@sjcad/horology'
@@ -641,7 +651,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 99 Shards & Enforce Package Thresholds
+    name: Merge 101 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

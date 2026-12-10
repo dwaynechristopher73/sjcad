@@ -30,13 +30,16 @@ import { DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS } from '../../cam/src/kinematics/m
 import { DEFAULT_WCS_G54 } from '../../cam/src/ir/cam-ir.js';
 import { TURNING_MACHINE_PRESETS, TURNING_TOOL_PRESETS } from '../../cam/src/turning/turning-schema.js';
 import { LIVE_TOOL_PRESETS, MILLTURN_MACHINE_PRESETS } from '../../cam/src/turning/millturn-schema.js';
+import { MILLTURN_DIALECT_DESCRIPTORS } from '../../cam/src/turning/millturn-post.js';
 import { TURNING_DIALECT_DESCRIPTORS } from '../../cam/src/turning/turning-post.js';
 import { GDT_CHARACTERISTIC_IDS } from '../../interchange/src/2d/technical-drawing-gdt.js';
+import { PMI_3D_CHARACTERISTIC_GLYPHS } from '../../interchange/src/3d/pmi-3d-annotations.js';
 import {
   GDT_TO_XCAF_TOLERANCE_KIND,
   STEP_AP242_TOLERANCE_ENTITY_KEYWORDS,
   XCAF_TO_GDT_CHARACTERISTIC,
 } from '../../interchange/src/3d/step-ap242-pmi.js';
+import { DEFAULT_LEATHER_LAYER_MAPPING } from '../../leather/src/patterns/pattern-schema.js';
 import {
   DRAWING_SHEET_PORTRAIT_MM,
   ISO_5455_SCALES,
@@ -731,6 +734,10 @@ function run(x) {
         gdtToXcafToleranceKind: GDT_TO_XCAF_TOLERANCE_KIND,
         xcafToGdtCharacteristic: XCAF_TO_GDT_CHARACTERISTIC,
         stepAp242ToleranceEntityKeywords: STEP_AP242_TOLERANCE_ENTITY_KEYWORDS,
+        millturnDialectDescriptors: MILLTURN_DIALECT_DESCRIPTORS,
+        bpDialectCodes: loadCanonicalConstFromTs('/packages/cam/src/turning/millturn-backplot.ts', 'BP_DIALECT_CODES'),
+        pmi3dCharacteristicGlyphs: PMI_3D_CHARACTERISTIC_GLYPHS,
+        defaultLeatherLayerMapping: DEFAULT_LEATHER_LAYER_MAPPING,
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -995,7 +1002,10 @@ function run(x) {
     expect(rawPack['gdtToXcafToleranceKind']).toEqual(GDT_TO_XCAF_TOLERANCE_KIND);
     expect(rawPack['xcafToGdtCharacteristic']).toEqual(XCAF_TO_GDT_CHARACTERISTIC);
     expect(rawPack['stepAp242ToleranceEntityKeywords']).toEqual(STEP_AP242_TOLERANCE_ENTITY_KEYWORDS);
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(46);
+    expect(rawPack['millturnDialectDescriptors']).toEqual(MILLTURN_DIALECT_DESCRIPTORS);
+    expect(rawPack['pmi3dCharacteristicGlyphs']).toEqual(PMI_3D_CHARACTERISTIC_GLYPHS);
+    expect(rawPack['defaultLeatherLayerMapping']).toEqual(DEFAULT_LEATHER_LAYER_MAPPING);
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(50);
     const pmiAbs = path.resolve(REPO_ROOT, 'packages/interchange/src/3d/step-ap242-pmi.ts');
     const pmiTransformed = externalizeStaticTableForId(transpileTsToEsNext(readFileSync(pmiAbs, 'utf8')), pmiAbs);
     expect(pmiTransformed).toContain('const ALL_TOLERANCE_KEYWORDS = [];');

@@ -1099,6 +1099,31 @@ export const W15_STATIC_TABLE_SPECS: readonly StaticTableExternalizationSpec[] =
     postHydrateCode:
       'ALL_TOLERANCE_KEYWORDS.splice(0,ALL_TOLERANCE_KEYWORDS.length,...Object.values(STEP_AP242_TOLERANCE_ENTITY_KEYWORDS));',
   },
+  // W23-R3 Wave 23 automatic >490KB standby trim valve (4 verified zero-init-deref worker tables, 46 -> 50)
+  {
+    suffix: '/packages/cam/src/turning/millturn-post.ts',
+    sectionKey: 'millturnDialectDescriptors',
+    varName: 'MILLTURN_DIALECT_DESCRIPTORS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/cam/src/turning/millturn-backplot.ts',
+    sectionKey: 'bpDialectCodes',
+    varName: 'BP_DIALECT_CODES',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/3d/pmi-3d-annotations.ts',
+    sectionKey: 'pmi3dCharacteristicGlyphs',
+    varName: 'PMI_3D_CHARACTERISTIC_GLYPHS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/leather/src/patterns/pattern-schema.ts',
+    sectionKey: 'defaultLeatherLayerMapping',
+    varName: 'DEFAULT_LEATHER_LAYER_MAPPING',
+    kind: 'object',
+  },
 ];
 
 function findConstStatementEnd(code: string, eqPos: number): number {
@@ -1395,7 +1420,7 @@ const PROP_ACCESS_SKIP_ROOTS = new Set([
   'globalThis',
 ]);
 
-const PROP_ACCESS_MIN_LEN = 6;
+const PROP_ACCESS_MIN_LEN = 5;
 
 function isInAssignmentTarget(node: ts.Node): boolean {
   let cur: ts.Node = node;

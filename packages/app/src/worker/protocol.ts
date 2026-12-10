@@ -56,11 +56,14 @@ import type {
   BeltMeasurementDatum,
   BeltSizeSystem,
   BeltStylePreset,
+  BombeProfileKind,
   DevelopabilityClass,
   GrainLockMode,
   GussetConstructionKind,
   HideMaterialProfile,
   LeatherCutProcess,
+  SpecialtyCutListReport,
+  SpecialtyLeatherConstructionMode,
   SquishElasticityPreset,
   SquishElasticityWeights,
   UnrollAlgorithmUsed,
@@ -106,7 +109,12 @@ import type {
 } from '../viewport/surface-analysis-overlay.js';
 
 export type UnrollSurfacePreset = 'dome' | 'saddle' | 'cone-frustum' | 'ruled-loft';
-export type LeatherStudioTemplateKind = 'belt' | 'wallet' | 'watch-strap' | 'gusset';
+export type LeatherStudioTemplateKind =
+  | 'belt'
+  | 'wallet'
+  | 'watch-strap'
+  | 'gusset'
+  | 'specialty-multi-ply';
 export type Tier1Export2DFormat = 'svg' | 'dxf' | 'clicker-die' | 'tiled-belt' | 'hpgl';
 export type Tier1Export3DFormat = 'stl' | '3mf' | 'setup-sheet-md' | 'setup-sheet-json';
 export type NurbsPreviewPreset = 'ruled' | 'lofted' | 'network';
@@ -171,6 +179,37 @@ export interface UnrollSquishResultPayload {
   readonly durationMs: number;
 }
 
+export interface LeatherSpecialtyRequestParams {
+  readonly mode: SpecialtyLeatherConstructionMode;
+  readonly bombeProfile?: BombeProfileKind | undefined;
+  readonly primaryLengthMm: number;
+  readonly finishedWidthMm: number;
+  readonly primaryParamMm: number;
+  readonly stitchPitchMm: number;
+  readonly cutProcess?: LeatherCutProcess | undefined;
+  readonly tonnageFactorTonsPerInch?: number | null | undefined;
+}
+
+export interface LeatherSpecialtyCutListSummary {
+  readonly mode: SpecialtyLeatherConstructionMode;
+  readonly plyCount: number;
+  readonly maxWidthDeltaMm: number;
+  readonly maxLengthDeltaMm: number;
+  readonly allMatingSeamsMatched: boolean;
+  readonly totalAreaMm2: number;
+  readonly totalCuttingRuleMm: number;
+  readonly totalCuttingRuleIn: number;
+  readonly tonnageStatus: SpecialtyCutListReport['tonnageStatus'];
+  readonly requiredTonnageTons: number | null;
+  readonly recommendedPress: string;
+  readonly co2LaserBlocked: boolean;
+  readonly safeCuttingFallback: SpecialtyCutListReport['safeCuttingFallback'];
+  readonly blockingErrors: readonly string[];
+  readonly recommendedCobraNeedleNm: number;
+  readonly estimatedThreadLengthM: number;
+  readonly cutListMarkdown: string;
+}
+
 export interface LeatherPatternRequestParams {
   readonly kind: LeatherStudioTemplateKind;
   readonly hideId: string;
@@ -185,6 +224,7 @@ export interface LeatherPatternRequestParams {
   readonly watchStrapStyle?: WatchStrapStyleKind | undefined;
   readonly gussetKind?: GussetConstructionKind | undefined;
   readonly gussetDepthMm?: number | undefined;
+  readonly specialty?: LeatherSpecialtyRequestParams | undefined;
   readonly dfmEval?: LeatherDfmEvalRequestParams | undefined;
 }
 
@@ -207,6 +247,7 @@ export interface LeatherPatternResultPayload {
   readonly svgPreview: string;
   readonly preview3D?: readonly InstancedPreviewPrototypePayload[] | undefined;
   readonly dfmResult?: LeatherDfmEvalResultPayload | undefined;
+  readonly specialtyReport?: LeatherSpecialtyCutListSummary | undefined;
   readonly notes: readonly string[];
 }
 
