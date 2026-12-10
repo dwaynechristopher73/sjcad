@@ -3,7 +3,7 @@ import type {
   FeatureId,
   ParameterUnit,
 } from '@sjcad/kernel';
-import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
+import { fromCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import type {
   BeltSizeSystem,
   BeltStylePreset,
@@ -45,6 +45,7 @@ import type {
 import type { StrainHeatmapChannel } from '../viewport/strain-heatmap.js';
 import { createEl } from './dom.js';
 import {
+  bindDisplayLengthInput,
   createActionButton,
   createBadge,
   createButtonRow,
@@ -700,17 +701,14 @@ export class StudioDrawer {
     this.#unrollSurfaceSelect = createCatalogSelectField({ testId: 'unroll-surface-select', ariaLabel: '3D Surface Preset', defaultValue: 'dome' });
     this.#unrollPresetSelect = createCatalogSelectField({ testId: 'unroll-preset-select', ariaLabel: 'Squish Elasticity Preset', defaultValue: 'leather-vegtan' });
     this.#unrollHideSelect = sel('unroll-hide-select', 'Hide material profile for strain check');
-    this.#unrollStretchOverrideInput = createEl('input', {
+    this.#unrollStretchOverrideInput = createNumberField({
       className: 'studio-input studio-input-narrow',
       testId: 'unroll-stretch-override-input',
-      attrs: {
-        type: 'number',
-        step: '0.5',
-        min: '0',
-        max: '100',
-        placeholder: 'Auto (%)',
-        'aria-label': 'Optional measured stretch limit percent',
-      },
+      step: '0.5',
+      min: '0',
+      max: '100',
+      placeholder: 'Auto (%)',
+      ariaLabel: 'Optional measured stretch limit percent',
     });
     this.#unrollChannelSelect = createCatalogSelectField<StrainHeatmapChannel>({
       testId: 'unroll-channel-select',
@@ -847,15 +845,8 @@ export class StudioDrawer {
     );
     this.#specialtyControlsBox.hidden = true;
 
-    const bindSpecialtyLen = (input: HTMLInputElement, setMm: (mm: number) => void, isCount?: () => boolean): void => {
-      const update = (): void => {
-        const raw = Number(input.value);
-        if (!Number.isFinite(raw) || raw <= 0) return;
-        setMm(isCount?.() ? raw : toCanonicalMm(raw, this.#lastDisplayUnit));
-      };
-      input.addEventListener('input', update);
-      input.addEventListener('change', update);
-    };
+    const bindSpecialtyLen = (input: HTMLInputElement, setMm: (mm: number) => void, isRawCount?: () => boolean): void =>
+      bindDisplayLengthInput(input, () => this.#lastDisplayUnit, setMm, { positiveOnly: true, isRawCount });
     bindSpecialtyLen(this.#specialtyLengthInput, (v) => { this.#specialtyLengthMm = v; });
     bindSpecialtyLen(this.#specialtyWidthInput, (v) => { this.#specialtyWidthMm = v; });
     bindSpecialtyLen(
@@ -928,10 +919,9 @@ export class StudioDrawer {
     this.#nestingSheetWInput = makeNumInput('nesting-sheet-width', 'Hide sheet width mm', 560, '250', '2400');
     this.#nestingSheetHInput = makeNumInput('nesting-sheet-height', 'Hide sheet height mm', 360, '200', '1500');
     this.#nestingGrainLockSelect = createCatalogSelectField({ testId: 'nesting-grain-lock', ariaLabel: 'Grain lock mode', defaultValue: 'locked-0' });
-    this.#nestingIncludeScarsCheckbox = createEl('input', {
-      testId: 'nesting-include-scars',
-      attrs: { type: 'checkbox', checked: 'checked', 'aria-label': 'Include scar exclusion zones' },
-    });
+    const scarsBox = createLabeledCheckbox('Scars', 'nesting-include-scars', true, undefined, 'studio-check-label');
+    this.#nestingIncludeScarsCheckbox = scarsBox.checkbox;
+    this.#nestingIncludeScarsCheckbox.setAttribute('aria-label', 'Include scar exclusion zones');
     this.#nestingQtyInput = createNumberField({
       className: 'studio-input studio-input-tiny',
       testId: 'nesting-qty-input',
@@ -994,7 +984,7 @@ export class StudioDrawer {
       createPanelSection(
         'DETERMINISTIC HIDE NESTING (L-04, SCARS & GRAIN LOCK)',
         createLabeledRow('Hide mm', this.#nestingSheetWInput, inlineLbl('×'), this.#nestingSheetHInput, inlineLbl('Qty'), this.#nestingQtyInput),
-        createStudioRow(this.#nestingGrainLockSelect, createEl('label', { className: 'studio-check-label' }, this.#nestingIncludeScarsCheckbox, createEl('span', { text: 'Scars' }))),
+        createStudioRow(this.#nestingGrainLockSelect, scarsBox.row),
         createStudioRow(this.#nestingRunBtn),
         createFieldGroup(
           'studio-metric-grid',
@@ -1134,15 +1124,21 @@ export class StudioDrawer {
     const shrinkWarningBadge = createHintText(REFERENCE_DEFAULT_SHRINK_WARNING, 'studio-badge studio-badge-warn', 'tier1-shrink-warning');
     shrinkWarningBadge.hidden = true;
 
-    const shrinkLCadInput = createEl('input', {
+    const shrinkLCadInput = createNumberField({
       className: 'studio-input studio-input-narrow',
       testId: 'tier1-shrink-lcad',
-      attrs: { type: 'number', step: 'any', value: '50', placeholder: 'L_cad mm', 'aria-label': 'CAD test bar length mm' },
+      step: 'any',
+      value: 50,
+      placeholder: 'L_cad mm',
+      ariaLabel: 'CAD test bar length mm',
     });
-    const shrinkLMetalInput = createEl('input', {
+    const shrinkLMetalInput = createNumberField({
       className: 'studio-input studio-input-narrow',
       testId: 'tier1-shrink-lmetal',
-      attrs: { type: 'number', step: 'any', value: '49.23', placeholder: 'L_metal mm', 'aria-label': 'Cast metal bar length mm' },
+      step: 'any',
+      value: 49.23,
+      placeholder: 'L_metal mm',
+      ariaLabel: 'Cast metal bar length mm',
     });
     const shrinkCustomReadout = createBadge('S_total = 1.01564×', 'studio-hint-text', 'tier1-shrink-custom-readout');
     const shrinkCustomRow = createFieldGroup(
@@ -1260,15 +1256,19 @@ export class StudioDrawer {
       '40 plu/mm (1016 plu/in) HPGL/PLT with drag-knife / tangential kinematics.',
     );
 
-    this.#tier1BatchBedWInput = createEl('input', {
+    this.#tier1BatchBedWInput = createNumberField({
       className: 'studio-input studio-input-narrow',
       testId: 'tier1-batch-bed-w',
-      attrs: { type: 'number', placeholder: 'W (mm)', min: '1', 'aria-label': 'Optional press bed width mm' },
+      placeholder: 'W (mm)',
+      min: '1',
+      ariaLabel: 'Optional press bed width mm',
     });
-    this.#tier1BatchBedHInput = createEl('input', {
+    this.#tier1BatchBedHInput = createNumberField({
       className: 'studio-input studio-input-narrow',
       testId: 'tier1-batch-bed-h',
-      attrs: { type: 'number', placeholder: 'H (mm)', min: '1', 'aria-label': 'Optional press bed height mm' },
+      placeholder: 'H (mm)',
+      min: '1',
+      ariaLabel: 'Optional press bed height mm',
     });
     this.#tier1BatchTonnageInput = tinyNum('tier1-batch-tonnage-input', {
       value: '',

@@ -25,6 +25,7 @@ import { ISO_METRIC_THREADS } from '../../kernel/src/features/hole-thread-builde
 import { MACHINE_SPI_PRESETS } from '../../leather/src/stitch-line.js';
 import { SQUISH_ELASTICITY_PRESETS } from '../../leather/src/unroll/unroll-schema.js';
 import { DXF_LAYER_SPECS } from '../../interchange/src/2d/dxf-exporter.js';
+import { LAYER_CUT_PRIORITY } from '../../interchange/src/2d/export-2d-ir.js';
 import { DEFAULT_HPGL_TOOL_SLOTS } from '../../interchange/src/2d/hpgl-exporter.js';
 import { DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS } from '../../cam/src/kinematics/multiaxis-kinematics.js';
 import { DEFAULT_WCS_G54 } from '../../cam/src/ir/cam-ir.js';
@@ -738,6 +739,15 @@ function run(x) {
         bpDialectCodes: loadCanonicalConstFromTs('/packages/cam/src/turning/millturn-backplot.ts', 'BP_DIALECT_CODES'),
         pmi3dCharacteristicGlyphs: PMI_3D_CHARACTERISTIC_GLYPHS,
         defaultLeatherLayerMapping: DEFAULT_LEATHER_LAYER_MAPPING,
+        // W24-R3 Wave 24 Stage 0A verified zero-init-deref bundled tables (50 -> 58)
+        axisPresetVecs: loadCanonicalConstFromTs('/packages/app/src/ui/m34c-drafts.ts', 'AXIS_PRESET_VECS'),
+        specialtyDefaults: loadCanonicalConstFromTs('/packages/app/src/ui/studio-drawer.ts', 'SPECIALTY_DEFAULTS'),
+        emptyBrepEvolution: loadCanonicalConstFromTs('/packages/kernel/src/document/document-session.ts', 'EMPTY_BREP_EVOLUTION'),
+        autosaveLabels: loadCanonicalConstFromTs('/packages/app/src/ui/ribbon.ts', 'AUTOSAVE_LABELS'),
+        bpQuadrantShift: loadCanonicalConstFromTs('/packages/cam/src/turning/turning-backplot.ts', 'BP_QUADRANT_SHIFT'),
+        quadrantTipShift: loadCanonicalConstFromTs('/packages/cam/src/turning/turning-2axis.ts', 'QUADRANT_TIP_SHIFT'),
+        layerCutPriority: LAYER_CUT_PRIORITY,
+        categoryPrecedence: loadCanonicalConstFromTs('/packages/interchange/src/2d/hlr-projection.ts', 'CATEGORY_PRECEDENCE'),
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -1005,7 +1015,44 @@ function run(x) {
     expect(rawPack['millturnDialectDescriptors']).toEqual(MILLTURN_DIALECT_DESCRIPTORS);
     expect(rawPack['pmi3dCharacteristicGlyphs']).toEqual(PMI_3D_CHARACTERISTIC_GLYPHS);
     expect(rawPack['defaultLeatherLayerMapping']).toEqual(DEFAULT_LEATHER_LAYER_MAPPING);
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(50);
+    // W24-R3 Wave 24 Stage 0A 1:1 parity assertions (50 -> 58)
+    expect(rawPack['axisPresetVecs']).toEqual(
+      loadCanonicalConstFromTs('/packages/app/src/ui/m34c-drafts.ts', 'AXIS_PRESET_VECS'),
+    );
+    expect(rawPack['specialtyDefaults']).toEqual(
+      loadCanonicalConstFromTs('/packages/app/src/ui/studio-drawer.ts', 'SPECIALTY_DEFAULTS'),
+    );
+    expect(rawPack['emptyBrepEvolution']).toEqual(
+      loadCanonicalConstFromTs('/packages/kernel/src/document/document-session.ts', 'EMPTY_BREP_EVOLUTION'),
+    );
+    expect(rawPack['autosaveLabels']).toEqual(
+      loadCanonicalConstFromTs('/packages/app/src/ui/ribbon.ts', 'AUTOSAVE_LABELS'),
+    );
+    expect(rawPack['bpQuadrantShift']).toEqual(
+      loadCanonicalConstFromTs('/packages/cam/src/turning/turning-backplot.ts', 'BP_QUADRANT_SHIFT'),
+    );
+    expect(rawPack['quadrantTipShift']).toEqual(
+      loadCanonicalConstFromTs('/packages/cam/src/turning/turning-2axis.ts', 'QUADRANT_TIP_SHIFT'),
+    );
+    expect(rawPack['layerCutPriority']).toEqual(LAYER_CUT_PRIORITY);
+    expect(rawPack['categoryPrecedence']).toEqual(
+      loadCanonicalConstFromTs('/packages/interchange/src/2d/hlr-projection.ts', 'CATEGORY_PRECEDENCE'),
+    );
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(58);
+    const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
+    for (const banned of [
+      'DIALECT_DESCRIPTORS',
+      'ALL_ASSEMBLY_MATE_KINDS_V2',
+      'XCAF_GEOM_TOL_CODE_TO_KIND',
+      'REQUIRED_KIND_SEQUENCE_KEYS',
+      'OPTIONAL_KIND_SEQUENCE_KEYS',
+      'PRESET_DIRECTIONS',
+      'NIHS_20_02_CLASSICAL_REFERENCE',
+      'LACING_PATTERN_PHYSICS',
+      'PRECISION_PROFILES',
+    ]) {
+      expect(specVarNames.has(banned), `Banned table ${banned} must never enter W15_STATIC_TABLE_SPECS`).toBe(false);
+    }
     const pmiAbs = path.resolve(REPO_ROOT, 'packages/interchange/src/3d/step-ap242-pmi.ts');
     const pmiTransformed = externalizeStaticTableForId(transpileTsToEsNext(readFileSync(pmiAbs, 'utf8')), pmiAbs);
     expect(pmiTransformed).toContain('const ALL_TOLERANCE_KEYWORDS = [];');

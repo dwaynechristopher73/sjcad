@@ -226,6 +226,23 @@ async function ensureMainCatalogsHydrated(): Promise<void> {
 
 await ensureMainCatalogsHydrated();
 
+const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+const isDocIdle = (): boolean =>
+  state.appStatus === 'ready' && !state.busy && state.sketchMode !== 'editing';
+
+function setDocAlert(
+  code: string,
+  error: unknown,
+  extra?: Partial<WorkbenchState>,
+): void {
+  setState((prev) => ({
+    ...prev,
+    ...extra,
+    documentAlert: { code, message: errMsg(error) },
+  }));
+}
+
 const appRoot = document.getElementById('app');
 if (appRoot === null) {
   throw new Error('Missing #app root element');
@@ -1538,7 +1555,7 @@ async function runWorkerEvaluation(
     }
     applyEvaluation(evaluation, { persist: true });
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = errMsg(error);
     const topologyError = error instanceof CadWorkerError ? error.topologyError : undefined;
     const parameterError = error instanceof CadWorkerError ? error.parameterError : undefined;
     const timelineReorderError =
@@ -1689,9 +1706,7 @@ function sanitizeFilename(name: string): string {
 }
 
 function handleSaveDocument(): void {
-  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
-    return;
-  }
+  if (!isDocIdle()) return;
   const prevAutosaveState = state.autosaveState;
   setState((prev) => ({ ...prev, busy: true, autosaveState: 'saving' }));
   void workerClient
@@ -1700,35 +1715,17 @@ function handleSaveDocument(): void {
       const partName = state.evaluation?.state.name ?? 'Part1';
       const result = await fileIo.saveDocument(`${sanitizeFilename(partName)}.sjcad.json`, json);
       if (result.method === 'cancelled') {
-        setState((prev) => ({
-          ...prev,
-          busy: false,
-          autosaveState: prevAutosaveState,
-        }));
+        setState((prev) => ({ ...prev, busy: false, autosaveState: prevAutosaveState }));
         return;
       }
       void autosaveStore.saveSyncAndAsync(json);
-      setState((prev) => ({
-        ...prev,
-        busy: false,
-        autosaveState: 'saved',
-      }));
+      setState((prev) => ({ ...prev, busy: false, autosaveState: 'saved' }));
     })
-    .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      setState((prev) => ({
-        ...prev,
-        busy: false,
-        autosaveState: prevAutosaveState,
-        documentAlert: { code: 'SAVE_FAILED', message },
-      }));
-    });
+    .catch((error: unknown) => setDocAlert('SAVE_FAILED', error, { busy: false, autosaveState: prevAutosaveState }));
 }
 
 function handleNewDocument(): void {
-  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
-    return;
-  }
+  if (!isDocIdle()) return;
   fileIo.clearActiveFileHandle();
   if (state.sketchMode === 'picking-plane') {
     viewport?.setPlanePickMode(false, null);
@@ -1745,41 +1742,22 @@ function handleNewDocument(): void {
   void workerClient
     .init(INITIAL_FEATURES, 'Part1')
     .then((evaluation) => {
-      applyEvaluation(evaluation, {
-        persist: true,
-        autosaveState: 'saved',
-        clearAlert: true,
-      });
+      applyEvaluation(evaluation, { persist: true, autosaveState: 'saved', clearAlert: true });
       viewport?.fitAll();
     })
-    .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      setState((prev) => ({
-        ...prev,
-        busy: false,
-        autosaveState: 'error',
-        documentAlert: { code: 'NEW_DOCUMENT_FAILED', message },
-      }));
-    });
+    .catch((error: unknown) => setDocAlert('NEW_DOCUMENT_FAILED', error, { busy: false, autosaveState: 'error' }));
 }
 
 function loadDocumentFromText(
   jsonText: string,
   handle: FileSystemFileHandleLike | null,
 ): void {
-  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
-    return;
-  }
+  if (!isDocIdle()) return;
   if (state.sketchMode === 'picking-plane') {
     viewport?.setPlanePickMode(false, null);
   }
   const prevAutosaveState = state.autosaveState;
-  setState((prev) => ({
-    ...prev,
-    busy: true,
-    sketchMode: 'inactive',
-    autosaveState: 'saving',
-  }));
+  setState((prev) => ({ ...prev, busy: true, sketchMode: 'inactive', autosaveState: 'saving' }));
 
   void workerClient
     .loadDocument(jsonText)
@@ -1787,11 +1765,7 @@ function loadDocumentFromText(
       fileIo.setActiveFileHandle(handle);
       updatePreviewForDraft(null);
       state = { ...state, leftPanel: { kind: 'tree' }, documentAlert: null };
-      applyEvaluation(evaluation, {
-        persist: true,
-        autosaveState: 'saved',
-        clearAlert: true,
-      });
+      applyEvaluation(evaluation, { persist: true, autosaveState: 'saved', clearAlert: true });
       viewport?.fitAll();
     })
     .catch((error: unknown) => {
@@ -1799,13 +1773,7 @@ function loadDocumentFromText(
         error instanceof CadWorkerError && error.migrationError !== undefined
           ? error.migrationError.code
           : 'OPEN_FAILED';
-      const message = error instanceof Error ? error.message : String(error);
-      setState((prev) => ({
-        ...prev,
-        busy: false,
-        autosaveState: prevAutosaveState,
-        documentAlert: { code, message },
-      }));
+      setDocAlert(code, error, { busy: false, autosaveState: prevAutosaveState });
     });
 }
 
@@ -1818,49 +1786,27 @@ function handleOpenedDocumentFile(opened: OpenedDocumentFile): void {
 }
 
 function handleOpenDocumentFile(file: File): void {
-  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
-    return;
-  }
+  if (!isDocIdle()) return;
   void file
     .text()
     .then((jsonText) => loadDocumentFromText(jsonText, null))
-    .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      setState((prev) => ({
-        ...prev,
-        documentAlert: { code: 'OPEN_FAILED', message },
-      }));
-    });
+    .catch((error: unknown) => setDocAlert('OPEN_FAILED', error));
 }
 
 function handleOpenDocumentRequest(): boolean {
-  if (!fileIo.supportsFsaFilePickers) {
-    return false;
-  }
-  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
-    return true;
-  }
+  if (!fileIo.supportsFsaFilePickers) return false;
+  if (!isDocIdle()) return true;
   void fileIo
     .openDocument()
     .then((opened) => {
-      if (opened !== null) {
-        loadDocumentFromText(opened.text, opened.handle);
-      }
+      if (opened !== null) loadDocumentFromText(opened.text, opened.handle);
     })
-    .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      setState((prev) => ({
-        ...prev,
-        documentAlert: { code: 'OPEN_FAILED', message },
-      }));
-    });
+    .catch((error: unknown) => setDocAlert('OPEN_FAILED', error));
   return true;
 }
 
 function handleSelectShopOutputFolder(): void {
-  if (state.appStatus !== 'ready' || state.busy || state.sketchMode === 'editing') {
-    return;
-  }
+  if (!isDocIdle()) return;
   if (!fileIo.supportsFsaDirectoryPicker) {
     setState((prev) => ({
       ...prev,
@@ -1873,16 +1819,8 @@ function handleSelectShopOutputFolder(): void {
   }
   void fileIo
     .selectShopOutputFolder()
-    .then(() => {
-      renderAll();
-    })
-    .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      setState((prev) => ({
-        ...prev,
-        documentAlert: { code: 'SHOP_FOLDER_FAILED', message },
-      }));
-    });
+    .then(() => renderAll())
+    .catch((error: unknown) => setDocAlert('SHOP_FOLDER_FAILED', error));
 }
 
 function handleExportStep(switchToExportTab = false): void {
@@ -1930,12 +1868,11 @@ function handleExportStep(switchToExportTab = false): void {
       }));
     })
     .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
       setState((prev) => ({
         ...prev,
         stepStatus: {
           state: 'error',
-          message: `STEP error: ${message}`,
+          message: `STEP error: ${errMsg(error)}`,
           bytes: null,
         },
       }));
@@ -2122,8 +2059,6 @@ const ribbon = new RibbonBar({
   },
   isHoverHelpEnabled: () => hoverHelp?.isEnabled() ?? readInitialHoverHelpEnabled(),
 });
-
-const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 function runBuildLeatherPattern(params: LeatherPatternRequestParams, recordHistory: boolean): void {
   setStudioState((prev) => ({ ...prev, busy: true, leatherError: null }));
@@ -2324,11 +2259,10 @@ const studioDrawer = new StudioDrawer({
         setStudioState((prev) => ({ ...prev, busy: false }));
       })
       .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
         setStudioState((prev) => ({
           ...prev,
           busy: false,
-          paramsAlert: { code: 'INVALID_CONFIGURATION_CSV', message },
+          paramsAlert: { code: 'INVALID_CONFIGURATION_CSV', message: errMsg(error) },
         }));
       });
   },
@@ -2363,7 +2297,7 @@ const studioDrawer = new StudioDrawer({
         }));
       })
       .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error);
+        const message = errMsg(error);
         setStudioState((prev) => ({
           ...prev,
           busy: false,
@@ -2848,7 +2782,7 @@ const calibrationPanel = new CalibrationPanel({
       exportArtifact(SHOP_CALIBRATION_EXPORT_FILENAME, calibrationStore.exportJson(profile), 'application/json;charset=utf-8');
       setCalibrationState((prev) => ({ ...prev, error: null, statusMessage: `Exported ${SHOP_CALIBRATION_EXPORT_FILENAME}.` }));
     } catch (error: unknown) {
-      setCalibrationState((prev) => ({ ...prev, error: error instanceof Error ? error.message : String(error) }));
+      setCalibrationState((prev) => ({ ...prev, error: errMsg(error) }));
     }
   },
   onImportProfileJson: (json) => applyCalibrationResult(calibrationStore.importJson(json), 'Imported shop calibration profile.'),
@@ -3316,8 +3250,7 @@ async function bootstrap(): Promise<void> {
         return;
       } catch (recoveryError: unknown) {
         await autosaveStore.clear();
-        const detail =
-          recoveryError instanceof Error ? recoveryError.message : String(recoveryError);
+        const detail = errMsg(recoveryError);
         const [evaluation] = await Promise.all([
           workerClient.init(INITIAL_FEATURES, 'Part1'),
           catalogHydrationPromise,
