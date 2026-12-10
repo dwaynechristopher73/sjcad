@@ -2,6 +2,7 @@
 
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -9,10 +10,11 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Exact 7 disjoint workspace ESLint groups (ADR 028 §3.4 & ADR 034 Reconciliation #3 — splitting
- * `kernel-and-scripts` into `kernel-src-and-scripts` + `kernel-tests` and `app-suites` into
- * `app-unit-tests` + `app-e2e-handson-perf` while preserving all 12 `typeAwareBlock` configs
- * and `--max-warnings=0` enforcement across the entire repository).
+ * Exact 8 disjoint workspace ESLint groups (ADR 028 §3.4, ADR 034 Reconciliation #3 & ADR 035
+ * Reconciliation #3 — splitting `kernel-and-scripts` into `kernel-src-and-scripts` + `kernel-tests`,
+ * `app-suites` into `app-unit-tests` + `app-e2e-handson-perf`, and `domain-interchange-leather` into
+ * `domain-interchange` + `domain-leather` while preserving all 12 `typeAwareBlock` configs and
+ * `--max-warnings=0` enforcement across the entire repository).
  */
 export const LINT_GROUPS = Object.freeze([
   Object.freeze({
@@ -30,8 +32,12 @@ export const LINT_GROUPS = Object.freeze([
     args: Object.freeze(['packages/kernel/tests', '--max-warnings=0']),
   }),
   Object.freeze({
-    id: 'domain-interchange-leather',
-    args: Object.freeze(['packages/interchange', 'packages/leather', '--max-warnings=0']),
+    id: 'domain-interchange',
+    args: Object.freeze(['packages/interchange', '--max-warnings=0']),
+  }),
+  Object.freeze({
+    id: 'domain-leather',
+    args: Object.freeze(['packages/leather', '--max-warnings=0']),
   }),
   Object.freeze({
     id: 'domain-horology-asm-cam',
@@ -116,7 +122,7 @@ function runGroup(group, eslintBin, extraArgs) {
 }
 
 /**
- * Run all 7 disjoint ESLint groups in parallel.
+ * Run all 8 disjoint ESLint groups in parallel.
  *
  * @param {readonly string[]} [extraArgs]
  */
@@ -125,9 +131,16 @@ export async function runParallelLint(extraArgs = []) {
   if (!existsSync(eslintBin)) {
     throw new Error(`ESLint binary not found at ${eslintBin}. Run npm ci first.`);
   }
-  const results = await Promise.all(
-    LINT_GROUPS.map((group) => runGroup(group, eslintBin, extraArgs)),
-  );
+  const maxConcurrency = Math.min(LINT_GROUPS.length, Math.max(4, availableParallelism()));
+  const results = new Array(LINT_GROUPS.length);
+  let nextIdx = 0;
+  const worker = async () => {
+    while (nextIdx < LINT_GROUPS.length) {
+      const idx = nextIdx++;
+      results[idx] = await runGroup(LINT_GROUPS[idx], eslintBin, extraArgs);
+    }
+  };
+  await Promise.all(Array.from({ length: maxConcurrency }, () => worker()));
   let exitCode = 0;
   for (const res of results) {
     if (res.stdout.length > 0) {
