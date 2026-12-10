@@ -1012,6 +1012,36 @@
       "category": "Surfacing & Leather",
       "summary": "Select the hide tannage, thickness, and usable sheet dimensions for pattern nesting."
     },
+    "leather-specialty-bombe-profile": {
+      "title": "Bombe Crown Cross-Section Profile",
+      "category": "Surfacing & Leather",
+      "summary": "Choose trapezoidal, circular-dome, or parabolic-dome raised crown geometry for exact transverse drape expansion."
+    },
+    "leather-specialty-length": {
+      "title": "Specialty Primary Length",
+      "category": "Surfacing & Leather",
+      "summary": "Finished strap length or exterior bag/quilt width in the active display unit (mm, um, or in)."
+    },
+    "leather-specialty-mode": {
+      "title": "Specialty Multi-Ply Construction Mode",
+      "category": "Surfacing & Leather",
+      "summary": "Select raised bombe crown, curved-mandrel lamination, drop-in bag liner, quilted panel, or mystery braid."
+    },
+    "leather-specialty-param-a": {
+      "title": "Specialty Mode Parameter",
+      "category": "Surfacing & Leather",
+      "summary": "Sets crown height, inner mandrel radius, bag gusset depth, quilting foam thickness, or odd braid strand count."
+    },
+    "leather-specialty-pitch": {
+      "title": "Specialty Stitch / Quilting Pitch",
+      "category": "Surfacing & Leather",
+      "summary": "Target stitch hole spacing for matched perimeter seams and integer mating-seam hole parity."
+    },
+    "leather-specialty-width": {
+      "title": "Specialty Finished Width",
+      "category": "Surfacing & Leather",
+      "summary": "Finished strap width or exterior bag/quilt height in the active display unit (mm, um, or in)."
+    },
     "leather-strap-style": {
       "title": "Watch Strap Style",
       "category": "Surfacing & Leather",
@@ -1020,7 +1050,7 @@
     "leather-template-select": {
       "title": "Leather Product Template",
       "category": "Surfacing & Leather",
-      "summary": "Choose a parametric leathercraft generator: Belt, Bifold/Card Wallet, Watch Strap, or Bag Gusset."
+      "summary": "Choose a parametric leathercraft generator: Belt, Bifold/Card Wallet, Watch Strap, Bag Gusset, or Specialty Multi-Ply."
     },
     "leather-wallet-style": {
       "title": "Wallet Pattern Style",

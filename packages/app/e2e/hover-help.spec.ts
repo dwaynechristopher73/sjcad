@@ -126,6 +126,12 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
     await expect(page.getByTestId('studio-drawer')).toBeVisible();
     for (const stab of ['params', 'unroll', 'leather', 'export2d']) {
       await page.getByTestId(`studio-tab-${stab}`).click();
+      if (stab === 'leather') {
+        await page.getByTestId('leather-template-select').selectOption('specialty-multi-ply');
+        await expect(page.getByTestId('leather-specialty-controls')).toBeVisible();
+        await check('studio:leather:specialty');
+        await page.getByTestId('leather-template-select').selectOption('wallet');
+      }
       if (stab === 'export2d') {
         await page.getByTestId('tier1-m44-toggle-btn').click();
         await page.getByTestId('tier1-shop-toggle-btn').click();

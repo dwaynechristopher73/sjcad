@@ -2173,32 +2173,20 @@ const leatherDfmPanel = new LeatherDfmPanel({
   onEvaluate: (params) => {
     if (!leatherDfmState.busy) runEvaluateLeatherDfm(params, true);
   },
-  onExportCam: (params) => {
-    if (leatherDfmState.busy) return;
-    setLeatherDfmState((prev) => ({ ...prev, busy: true, error: null }));
-    void workerClient
-      .exportLeatherCam(params)
-      .then((result) => {
+  onExportCam: (params) =>
+    runPanelTask(
+      () => leatherDfmState,
+      setLeatherDfmState,
+      () => workerClient.exportLeatherCam(params),
+      (result) => {
         if (result.ok && result.byteLength > 0) {
-          const data =
-            result.payloadText !== null
-              ? result.payloadText
-              : result.payloadBytes !== null
-                ? new Uint8Array(result.payloadBytes)
-                : null;
+          const data = result.payloadText ?? (result.payloadBytes !== null ? new Uint8Array(result.payloadBytes) : null);
           if (data !== null) void fileIo.writeExportArtifact(result.filename, data, result.mimeType);
         }
-        setLeatherDfmState((prev) => ({ ...prev, busy: false, lastExport: result, error: null }));
-      })
-      .catch((error: unknown) => {
-        setLeatherDfmState((prev) => ({ ...prev, busy: false, error: errMsg(error) }));
-      });
-  },
+        return { lastExport: result };
+      },
+    ),
 });
-
-function toErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function runPanelTask<S extends { readonly busy: boolean }, T>(
   getState: () => S,
@@ -2212,7 +2200,7 @@ function runPanelTask<S extends { readonly busy: boolean }, T>(
   setStateFn((prev) => ({ ...prev, ...startPatch, busy: true, [errorKey]: null }));
   void work().then(
     (res) => setStateFn((prev) => ({ ...prev, busy: false, [errorKey]: null, ...onSuccess(res, prev) })),
-    (err: unknown) => setStateFn((prev) => ({ ...prev, busy: false, [errorKey]: toErrorMessage(err) })),
+    (err: unknown) => setStateFn((prev) => ({ ...prev, busy: false, [errorKey]: errMsg(err) })),
   );
 }
 
@@ -2386,18 +2374,7 @@ const studioDrawer = new StudioDrawer({
   },
   onRunUnrollSquish: (params) =>
     runStudioTask('unrollError', () => workerClient.runUnrollSquish(params), (result) => {
-      viewport?.setStrainHeatmap(
-        {
-          vertices3D: result.vertices3D,
-          triangles: result.triangles,
-          perTriangleArealStrain: result.perTriangleArealStrain,
-          perTriangleMaxStretch: result.perTriangleMaxStretch,
-          perTriangleMinStretch: result.perTriangleMinStretch,
-          squishBackCurve3D: result.squishBackCurve3D,
-        },
-        studioState.heatmapChannel,
-        true,
-      );
+      viewport?.setStrainHeatmap(result, studioState.heatmapChannel, true);
       return { unrollResult: result };
     }),
   onChangeHeatmapChannel: (channel: StrainHeatmapChannel) => {
@@ -2451,15 +2428,7 @@ const surfaceAnalysisPanel = new SurfaceAnalysisPanel({
     runSurfaceTask(
       () => workerClient.previewNurbsSurface(preset),
       (result) => {
-        viewport?.setNurbsPreviewSurface(
-          {
-            positions: result.positions,
-            normals: result.normals,
-            indices: result.indices,
-            boundingBox: result.boundingBox,
-          },
-          true,
-        );
+        viewport?.setNurbsPreviewSurface(result, true);
         return { nurbsPreview: result };
       },
       { activeSource: preset },
@@ -2468,23 +2437,7 @@ const surfaceAnalysisPanel = new SurfaceAnalysisPanel({
     runSurfaceTask(
       () => workerClient.runSurfaceAnalysis(params),
       (result) => {
-        viewport?.setSurfaceAnalysisOverlay(
-          {
-            mode: result.mode,
-            positions: result.positions,
-            normals: result.normals,
-            indices: result.indices,
-            colors: result.colors,
-            combQuillSegments: result.combQuillSegments,
-            combEnvelopePoints: result.combEnvelopePoints,
-            samplePoints: result.samplePoints,
-            samplePointColors: result.samplePointColors,
-            pullDirection: result.pullDirection,
-            undercutPoints: result.undercutPoints,
-            boundingBox: result.boundingBox,
-          },
-          true,
-        );
+        viewport?.setSurfaceAnalysisOverlay(result, true);
         return { analysisResult: result };
       },
       { activeMode: params.mode },

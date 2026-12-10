@@ -214,17 +214,34 @@ import {
   DEFAULT_US_BUCKLE_FOLD_MM,
   DEVELOPABLE_CURVATURE_THRESHOLD,
   LEATHER_OZ_TO_MM,
+  MM2_PER_SQ_FT,
   SQUISH_ELASTICITY_PRESETS,
+  buildBombeCrownPlyPatterns,
+  buildCurvedMandrelPlyPatterns,
+  buildDefaultSpecialtyStack,
+  buildDropInBagLinerPatterns,
+  buildMysteryBraidPatterns,
+  buildQuiltedPanelPatterns,
+  buildSpecialtyCutListReport,
+  buildSpecialtyLeatherConstruction,
+  classifyNonLaserableMaterial,
   computeBombeDrapeExpansion,
   computeContouredBeltArc,
   computeCurvedLaminationKinematics,
   computeDissimilarNeutralAxis,
+  computePatternCuttingRuleMm,
+  computePolygonPerimeterMm,
   computeSpiralLaceDiscRadius,
   computeStackThicknessBand,
   convertBeltDatum,
+  convertSpecialtyLengthFromMm,
+  convertSpecialtyLengthToMm,
   createConeFrustumInput,
+  evaluateMultiPlyClickerTonnage,
   generateTurksHeadGeometry,
   isMaterialLaserSafe,
+  isPlySafeForCo2Laser,
+  leatherPatternToExport2DDocument,
   mmToOz,
   ozToMm,
   pitchMmToSpi,
@@ -288,10 +305,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.11.0');
+    expect(registry.platformVersion).toBe('1.12.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(69);
+    expect(registry.formulas.length).toBe(71);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -2460,5 +2477,143 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
       expect(kernel.getActiveShapeCount()).toBe(0);
       expect(kernel.getWasmShapeCount()).toBe(0);
     }
+  });
+
+  it('EQ-LEATH-012 & EQ-LEATH-013: verifies Multi-Ply Specialty Leather Construction Studio, Trap L1-L4 safety interlocks, 20T/40T clicker tonnage & 1:1 SVG/DXF K-08 determinism', () => {
+    // 1. Bombe crown closed-form transverse expansion <= 1e-9 mm
+    const bombe = buildBombeCrownPlyPatterns({
+      mode: 'bombe-strap',
+      primaryLengthMm: 120,
+      finishedWidthMm: 20,
+      stitchPitchMm: 3.85,
+      bombe: { profile: 'trapezoidal', crownHeightMm: 2.0, coreWidthMm: 12, shoulderRunMm: 3.0, trimAllowancePerSideMm: 1.5 },
+    });
+    const expectedDeltaW = 2 * (Math.sqrt(4 + 9) - 3);
+    expect(bombe.patterns).toHaveLength(3);
+    expect(Math.abs((bombe.bombeProfile?.maxDeltaWidthMm ?? 0) - expectedDeltaW)).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(bombe.plyMetrics[0]!.rawWidthMm - (20 + expectedDeltaW + 3.0))).toBeLessThanOrEqual(1e-9);
+    expect(bombe.allMatingSeamsMatched).toBe(true);
+
+    // 2. Curved-mandrel differential L_face - L_liner === theta * T <= 1e-9 mm + buckle dry-hinge crease
+    const curved = buildCurvedMandrelPlyPatterns({
+      mode: 'curved-mandrel-strap',
+      primaryLengthMm: 115,
+      finishedWidthMm: 20,
+      stitchPitchMm: 3.85,
+      curvedMandrel: { innerMandrelRadiusMm: 30, bendAngleDeg: 180 },
+    });
+    const expectedDiff = Math.PI * curved.neutralAxis.totalThicknessMm;
+    expect(Math.abs(curved.plyMetrics[0]!.rawLengthMm - curved.plyMetrics[1]!.rawLengthMm - expectedDiff)).toBeLessThanOrEqual(1e-9);
+    expect(curved.allMatingSeamsMatched).toBe(true);
+
+    const sharpFold = buildCurvedMandrelPlyPatterns({
+      mode: 'curved-mandrel-strap',
+      primaryLengthMm: 115,
+      finishedWidthMm: 20,
+      curvedMandrel: { innerMandrelRadiusMm: 8, bendAngleDeg: 180 },
+    });
+    expect(sharpFold.curvedKinematics?.hasBuckleRisk).toBe(true);
+    expect((sharpFold.patterns[1]?.foldCreases?.length ?? 0)).toBeGreaterThanOrEqual(2);
+
+    // 3. Drop-in bag liner negative ease & N_A === N_B mating-seam parity + Trap L2 waterproof & Faraday interlocks
+    const dropIn = buildDropInBagLinerPatterns({
+      mode: 'drop-in-bag-liner',
+      primaryLengthMm: 240,
+      finishedWidthMm: 180,
+      stitchPitchMm: 3.85,
+      dropInLiner: { attachmentMode: 'floating-drop-in', gussetDepthMm: 80, widthEaseMm: 3.0, heightEaseMm: 4.0, topCollarBlendMm: 25 },
+      rfidShielding: { enabled: true, shieldMarginMm: 9.0, continuousAcrossSpine: true },
+      waterproofMembrane: { enabled: true, materialName: 'Gore-Tex ePTFE', seamTapeAllowanceMm: 20, stitchBelowWaterline: false },
+    });
+    expect(dropIn.allMatingSeamsMatched).toBe(true);
+    expect(dropIn.matingSeamParity?.panelAHoles.length).toBe(dropIn.matingSeamParity?.panelBHoles.length);
+    expect(dropIn.blockingIssues).toHaveLength(0);
+
+    // Trap L2 negative controls: Faraday gap < 8 mm & waterproof stitch below waterline
+    const badTrapL2 = buildSpecialtyLeatherConstruction({
+      mode: 'drop-in-bag-liner',
+      primaryLengthMm: 240,
+      finishedWidthMm: 180,
+      rfidShielding: { enabled: true, shieldMarginMm: 4.0, continuousAcrossSpine: false },
+      waterproofMembrane: { enabled: true, materialName: 'ePTFE', seamTapeAllowanceMm: 12, stitchBelowWaterline: true },
+    });
+    expect(badTrapL2.blockingIssues.some((i) => i.code === 'DFM-RFID-GAP')).toBe(true);
+    expect(badTrapL2.blockingIssues.some((i) => i.code === 'DFM-WATERPROOF-STITCH-LEAK')).toBe(true);
+
+    // 4. Quilted panel & Mystery Braid + Trap L3 Cobra > 22.2 mm + Trap L4 316L wire R_min < 3d
+    const quilt = buildQuiltedPanelPatterns({
+      mode: 'quilted-panel',
+      primaryLengthMm: 200,
+      finishedWidthMm: 150,
+      quilting: { cellWidthMm: 25, foamThicknessMm: 3.0, foamInsetMm: 4.0 },
+    });
+    expect(quilt.patterns).toHaveLength(3);
+    expect(quilt.plyMetrics[2]!.cutProcessSafeForCo2Laser).toBe(false); // Poron XRD foam banned from CO2 laser
+
+    const braid = buildMysteryBraidPatterns({
+      mode: 'mystery-braid-strap',
+      primaryLengthMm: 300,
+      finishedWidthMm: 30,
+      mysteryBraid: { strandCount: 3, solidEndMm: 30, temper: 'veg-tan', reliefHoleDiameterMm: 1.5 },
+    });
+    expect(Math.abs(braid.plyMetrics[0]!.rawLengthMm - 384)).toBeLessThanOrEqual(1e-9);
+
+    const heavyStack: LeatherLayerStackV2 = {
+      id: 'oversize-cobra',
+      name: 'Oversize Stack',
+      grainOrientation: '0/0',
+      attachmentMode: 'full-glue',
+      plies: [
+        { id: 'f1', label: 'FKM Liner', role: 'face', thicknessMm: 12, elasticModulusMpa: 40, isSplit: false, laserCutSafe: false },
+        { id: 'f2', label: 'PVC Core', role: 'core', thicknessMm: 11, elasticModulusMpa: 50, isSplit: false, laserCutSafe: false },
+      ],
+    };
+    const trapL3L4 = buildSpecialtyLeatherConstruction({
+      mode: 'bombe-strap',
+      primaryLengthMm: 120,
+      finishedWidthMm: 20,
+      stack: heavyStack,
+      metallicLace: { material: '316L-stainless-wire', wireDiameterMm: 1.0, minBendRadiusMm: 2.0 },
+    });
+    expect(trapL3L4.blockingIssues.some((i) => i.code === 'DFM-L11')).toBe(true);
+    expect(trapL3L4.blockingIssues.some((i) => i.code === 'DFM-WIRE-KINK')).toBe(true);
+    expect(classifyNonLaserableMaterial('FKM fluoroelastomer')).toBe('toxic-halogen-or-chrome');
+    expect(isPlySafeForCo2Laser(heavyStack.plies[0]!)).toBe(false);
+
+    // 5. EQ-LEATH-013: Trap L1 DFM-L04 CO2 laser hard-block, Zero-Fabrication 20T/40T tonnage, unit parity & K-08 3x SVG/DXF
+    const blockedCut = buildSpecialtyCutListReport(trapL3L4, { cutProcess: 'co2-laser' });
+    expect(blockedCut.co2LaserBlocked).toBe(true);
+    expect(blockedCut.safeCuttingFallback).toBe('wire-cut');
+    expect(blockedCut.tonnageStatus).toBe('unknown_factor');
+    expect(blockedCut.requiredTonnageTons).toBeNull();
+
+    const okCut1 = buildSpecialtyCutListReport(bombe, { cutProcess: 'clicker-die', tonnageFactorTonsPerInch: 0.45, displayUnit: 'mm' });
+    const okCut2 = buildSpecialtyCutListReport(bombe, { cutProcess: 'clicker-die', tonnageFactorTonsPerInch: 0.45, displayUnit: 'mm' });
+    const okCut3 = buildSpecialtyCutListReport(bombe, { cutProcess: 'clicker-die', tonnageFactorTonsPerInch: 0.45, displayUnit: 'mm' });
+    expect(okCut1.co2LaserBlocked).toBe(false);
+    expect(okCut1.tonnageStatus).toBe('fits-20t');
+    expect(Math.abs(okCut1.totalAreaSqFt - okCut1.totalAreaMm2 / MM2_PER_SQ_FT)).toBeLessThanOrEqual(1e-12);
+    expect(computePolygonPerimeterMm([[0, 0], [10, 0], [10, 5], [0, 5]])).toBeCloseTo(30, 12);
+    expect(computePatternCuttingRuleMm(bombe.patterns[2]!)).toBeCloseTo(2 * (120 + 20), 9);
+    expect(evaluateMultiPlyClickerTonnage(2540, 0.45).tonnageStatus).toBe('exceeds-40t');
+    expect(Math.abs(convertSpecialtyLengthToMm(convertSpecialtyLengthFromMm(123.456, 'in'), 'in') - 123.456)).toBeLessThanOrEqual(1e-12);
+    expect(sha256Hex(okCut1.cutListMarkdown)).toBe(sha256Hex(okCut2.cutListMarkdown));
+    expect(sha256Hex(okCut2.cutListMarkdown)).toBe(sha256Hex(okCut3.cutListMarkdown));
+    expect(buildDefaultSpecialtyStack('bombe-strap').plies).toHaveLength(3);
+
+    // 1:1 SVG & Zero-Kerf Clicker-Die DXF <= 1e-4 mm & K-08 3x deterministic
+    const doc = leatherPatternToExport2DDocument([bombe.patterns[2]!], {
+      name: 'Audit Bombe Liner',
+    });
+    const svg1 = exportToSvg(doc, { marginMm: 5, palette: 'lightburn-default' });
+    const svg2 = exportToSvg(doc, { marginMm: 5, palette: 'lightburn-default' });
+    expect(sha256Hex(svg1.content)).toBe(sha256Hex(svg2.content));
+    const die1 = exportClickerDie(doc, { dxfVersion: 'AC1015', tonnageFactorTonsPerInch: 0.45 });
+    const die2 = exportClickerDie(doc, { dxfVersion: 'AC1015', tonnageFactorTonsPerInch: 0.45 });
+    expect(die1.ok).toBe(true);
+    expect(die1.dxf).not.toBeNull();
+    expect(die1.report.kerfEnforcedMm).toBe(0);
+    expect(sha256Hex(die1.dxf!.content)).toBe(sha256Hex(die2.dxf!.content));
+    expect(Math.abs(die1.report.totalRuleLengthMm - 280)).toBeLessThanOrEqual(1e-4);
   });
 });

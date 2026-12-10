@@ -221,3 +221,20 @@ Every physical part starts with a file crossing from SJ Cad to a laser cutter, c
     $$\text{visible} \iff c_w > 10^{-9} \land |c_z / c_w| \le 1, \qquad \text{backFacing} \iff \hat{\mathbf{n}}_i \cdot \frac{\mathbf{p}_{\text{cam}} - \mathbf{c}_i}{\|\mathbf{p}_{\text{cam}} - \mathbf{c}_i\|_2} < -0.15$$
 - **Single-Source-of-Truth MBD Parity (`verifyMbdSingleSourceParity`, `<= 1e-9 mm`):**
   - One unified Worker builder drives `3D PMI Viewport <-> H-04 Stack-Up <-> D-02 2D Drawings <-> X-04 STEP AP242 PMI`, enforcing $\max_j |t_{j,\text{3D}} - t_{j,\text{D02}}| \le 10^{-9}\text{ mm}$ and $\max_j |t_{j,\text{3D}} - t_{j,\text{AP242}}| \le 10^{-9}\text{ mm}$, with exact `0.000 µm` `mm`/`µm`/`in` display parity via `formatPmi3DCalloutText`.
+
+---
+
+## 15. Multi-Ply Specialty Leather Cut-List, Clicker Tonnage & `DFM-L04` Interlock (`EQ-LEATH-013`, Option A)
+
+- **Provenance:** `normative` (`ADR 035` §3–§4, `OR-02`, `OR-11`, `K-08`, `X-06`, `X-07`)
+- **Source:** `packages/leather/src/patterns/specialty-cutlist.ts` (`MM2_PER_SQ_FT = 92903.04`, `convertSpecialtyLengthFromMm`, `convertSpecialtyLengthToMm`, `computePolygonPerimeterMm`, `computePatternCuttingRuleMm`, `evaluateMultiPlyClickerTonnage`, `buildSpecialtyCutListReport`)
+- **Net Cut Area & Linear Steel Cutting-Rule Summation (`OR-11`):**
+  For $M$ cut plies with outer CCW contour $C_j$, interior CW cut holes $\{H_{j,r}\}$, and hardware cut contours $\{K_{j,q}\}$:
+  $$A_j = \max\!\left(0,\;|A(C_j)| - \sum_r |A(H_{j,r})| - \sum_q |A(K_{j,q})|\right), \qquad A_{\text{ft}^2} = \frac{A_{\text{mm}^2}}{92{,}903.04}$$
+  $$L_{\text{rule,mm}} = \sum_{j=1}^{M}\!\left(P(C_j) + \sum_r P(H_{j,r}) + \sum_q P(K_{j,q})\right), \qquad L_{\text{rule,in}} = \frac{L_{\text{rule,mm}}}{25.4}$$
+- **Zero-Fabrication `20T` / `40T` Herman Schwabe Clicker Tonnage (`evaluateMultiPlyClickerTonnage`):**
+  When `tonnageFactorTonsPerInch` ($f_{\text{die}}$) is omitted or `null`, reports `tonnageStatus: 'unknown_factor'` and `requiredTonnageTons: null` (never fabricates a tonnage). When supplied ($f_{\text{die}} > 0$), computes $F_{\text{tons}} = f_{\text{die}} \cdot L_{\text{rule,in}}$ and classifies strictly into `'fits-20t'` ($\le 20.0\text{ T}$), `'fits-40t-only'` ($(20.0, 40.0]\text{ T}$), or `'exceeds-40t'` ($> 40.0\text{ T}$).
+- **`Trap L1` (`DFM-L04`) CO₂ Laser Toxic/Non-Laserable Hard-Block:**
+  Whenever `cutProcess === 'co2-laser'` and ANY ply is flagged `laserCutSafe === false` or matches FKM fluoroelastomer, PVC/vinyl/Kydex, ePTFE/Gore-Tex, chrome-tanned hide, Poron XRD urethane, Neoprene, G10/FR4, Dyneema UHMWPE, Kevlar/aramid, Cryptalloy/Shieldex metallic foil, or 316L stainless/cantle wire, sets `co2LaserBlocked = true`, emits a blocking `DFM-L04 / UNSAFE_LASER_MATERIAL` error, and prescribes an approved cutting fallback (`'wire-cut'`, `'knife-shear'`, or `'clicker-die-hardened'`).
+- **1:1 Conversion Fidelity & `K-08 3×` Determinism:**
+  All emitted `LeatherPattern2D[]` export via `leatherPatternToExport2DDocument` to `<= 1e-4 mm` true-scale LightBurn SVG and zero-kerf closed `R12/AC1015` clicker-die DXF (`$INSUNITS = 4`), paired with exact `25.4` `mm`/`in`/`µm` display parity (`0.000 µm` round-trip) and deterministic LF-only zero-timestamp Markdown cut-lists (`K-08` `3×` SHA-256 identical).

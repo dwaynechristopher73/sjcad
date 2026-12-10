@@ -707,28 +707,32 @@ export class MachineryPanel {
     this.#d02ExportDxfBtn = createActionButton('Export Drawing DXF', 'mach-d02-export-dxf-btn', () => callbacks.onExportHlrOrPackage('drawing-dxf', this.#collectHlrParams(true)), 'studio-btn studio-input-grow');
     this.#d02ExportStepPmiBtn = createActionButton('Export STEP AP242 + PMI (X-04)', 'mach-d02-export-step-pmi-btn', () => callbacks.onExportHlrOrPackage('step-ap242-pmi', this.#collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
 
-    const d02Details = createEl(
-      'details',
-      { className: 'mach-d02-details', testId: 'mach-d02-details' },
-      createEl('summary', { className: 'mach-d02-summary', text: 'Dimensioned Technical Drawing Sheet (D-02 — PDF / SVG / DXF)', testId: 'mach-d02-summary' }),
+    const mkD02Details = (detailsId: string, summaryId: string, summaryText: string, ...bodyChildren: readonly (Node | string | null | undefined)[]) =>
+      createEl(
+        'details',
+        { className: 'mach-d02-details', testId: detailsId },
+        createEl('summary', { className: 'mach-d02-summary', text: summaryText, testId: summaryId }),
+        createDivRow('mach-d02-body', ...bodyChildren),
+      );
+    const d02Details = mkD02Details(
+      'mach-d02-details',
+      'mach-d02-summary',
+      'Dimensioned Technical Drawing Sheet (D-02 — PDF / SVG / DXF)',
+      createStudioRow(this.#d02FormatSelect, this.#d02ScaleSelect),
       createDivRow(
-        'mach-d02-body',
-        createStudioRow(this.#d02FormatSelect, this.#d02ScaleSelect),
-        createDivRow(
-          'mach-views-row',
-          createMachCheckLabel(this.#d02AutoDimsCb, 'Auto Dimensions'),
-          createMachCheckLabel(this.#d02SectionCb, 'Section A-A'),
-          createMachCheckLabel(this.#d02DetailCb, 'Detail B'),
-        ),
-        createStudioRow(createMachFieldLabel('Section Axis', this.#d02SectionAxisSelect), this.#d02SectionOffsetLbl),
-        createStudioRow(createMachFieldLabel('Detail Magnification (× base scale)', this.#d02DetailScaleSelect)),
-        createStudioRow(this.#d02DetailCxLbl, this.#d02DetailCyLbl, this.#d02DetailRadiusLbl),
-        createStudioRow(createMachFieldLabel('Title', this.#d02TitleInput), createMachFieldLabel('Part #', this.#d02PartNumInput), createMachFieldLabel('Rev', this.#d02RevisionInput)),
-        createStudioRow(this.#d02GenerateBtn),
-        createStudioRow(this.#d02ExportPdfBtn),
-        createStudioRow(this.#d02ExportSvgBtn, this.#d02ExportDxfBtn),
-        createStudioRow(this.#d02ExportStepPmiBtn),
+        'mach-views-row',
+        createMachCheckLabel(this.#d02AutoDimsCb, 'Auto Dimensions'),
+        createMachCheckLabel(this.#d02SectionCb, 'Section A-A'),
+        createMachCheckLabel(this.#d02DetailCb, 'Detail B'),
       ),
+      createStudioRow(createMachFieldLabel('Section Axis', this.#d02SectionAxisSelect), this.#d02SectionOffsetLbl),
+      createStudioRow(createMachFieldLabel('Detail Magnification (× base scale)', this.#d02DetailScaleSelect)),
+      createStudioRow(this.#d02DetailCxLbl, this.#d02DetailCyLbl, this.#d02DetailRadiusLbl),
+      createStudioRow(createMachFieldLabel('Title', this.#d02TitleInput), createMachFieldLabel('Part #', this.#d02PartNumInput), createMachFieldLabel('Rev', this.#d02RevisionInput)),
+      createStudioRow(this.#d02GenerateBtn),
+      createStudioRow(this.#d02ExportPdfBtn),
+      createStudioRow(this.#d02ExportSvgBtn, this.#d02ExportDxfBtn),
+      createStudioRow(this.#d02ExportStepPmiBtn),
     );
 
     // D-02 Phase 2 GD&T / Multi-Sheet PDF / DRO Hole Table controls inside collapsed sibling <details>
@@ -784,31 +788,28 @@ export class MachineryPanel {
     );
     this.#pmiControlsEl.hidden = true;
 
-    const d02GdtDetails = createEl(
-      'details',
-      { className: 'mach-d02-details', testId: 'mach-d02-gdt-details' },
-      createEl('summary', { className: 'mach-d02-summary', text: 'GD&T Feature Control Frames, Multi-Sheet PDF & DRO Hole Table (D-02 Ph. 2)', testId: 'mach-d02-gdt-summary' }),
-      createDivRow(
-        'mach-d02-body',
-        createStudioRow(
-          createMachCheckLabel(this.#d02GdtEnabledCb, 'GD&T FCF + Datums [A][B][C]'),
-          createMachCheckLabel(this.#d02DroTableEnabledCb, 'DRO Hole Table'),
-        ),
-        createStudioRow(
-          createMachFieldLabel('GD&T Characteristic', this.#d02GdtCharSelect),
-          createMachFieldLabel('Modifier', this.#d02GdtModifierSelect),
-        ),
-        createStudioRow(
-          this.#d02GdtTolLbl,
-          createMachFieldLabel('Sheet Mode', this.#d02SheetModeSelect),
-        ),
-        this.#pmiControlsEl,
-        createStudioRow(
-          createMachFieldLabel('Preview Sheet', this.#d02PreviewSheetSelect),
-          this.#d02GdtGenerateBtn,
-        ),
-        createStudioRow(this.#d02GdtExportPdfBtn, this.#d02GdtStatusEl),
+    const d02GdtDetails = mkD02Details(
+      'mach-d02-gdt-details',
+      'mach-d02-gdt-summary',
+      'GD&T Feature Control Frames, Multi-Sheet PDF & DRO Hole Table (D-02 Ph. 2)',
+      createStudioRow(
+        createMachCheckLabel(this.#d02GdtEnabledCb, 'GD&T FCF + Datums [A][B][C]'),
+        createMachCheckLabel(this.#d02DroTableEnabledCb, 'DRO Hole Table'),
       ),
+      createStudioRow(
+        createMachFieldLabel('GD&T Characteristic', this.#d02GdtCharSelect),
+        createMachFieldLabel('Modifier', this.#d02GdtModifierSelect),
+      ),
+      createStudioRow(
+        this.#d02GdtTolLbl,
+        createMachFieldLabel('Sheet Mode', this.#d02SheetModeSelect),
+      ),
+      this.#pmiControlsEl,
+      createStudioRow(
+        createMachFieldLabel('Preview Sheet', this.#d02PreviewSheetSelect),
+        this.#d02GdtGenerateBtn,
+      ),
+      createStudioRow(this.#d02GdtExportPdfBtn, this.#d02GdtStatusEl),
     );
 
     this.#hlrPane = createFieldGroup(

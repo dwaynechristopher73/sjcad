@@ -82,6 +82,8 @@ import {
   buildBeltTiledExport,
   buildBuckledLoopBelt3D,
   buildGussetPattern,
+  buildSpecialtyCutListReport,
+  buildSpecialtyLeatherConstruction,
   buildWalletPatterns,
   buildWatchStrapPatterns,
   computeDissimilarNeutralAxis,
@@ -1474,6 +1476,7 @@ function handleBuildLeatherPattern(
   let title = '';
   let tiledInfo: LeatherPatternResultPayload['tiledInfo'] = null;
   let preview3D: InstancedPreviewPrototypePayload[] | undefined;
+  let specialtyReport: LeatherPatternResultPayload['specialtyReport'];
   const transferables: Transferable[] = [];
   const notes: string[] = [];
 
@@ -1587,6 +1590,61 @@ function handleBuildLeatherPattern(
       );
       break;
     }
+    case 'specialty-multi-ply': {
+      const sp = params.specialty;
+      const mode = sp?.mode ?? 'bombe-strap';
+      const defMap = {
+        'bombe-strap': [120, 20, 2],
+        'curved-mandrel-strap': [115, 20, 30],
+        'drop-in-bag-liner': [240, 180, 80],
+        'quilted-panel': [200, 150, 3],
+        'mystery-braid-strap': [300, 30, 3],
+      } as const;
+      const [dL, dW, dP] = defMap[mode];
+      const primaryParamMm = sp?.primaryParamMm ?? dP;
+      const built = buildSpecialtyLeatherConstruction({
+        mode,
+        primaryLengthMm: sp?.primaryLengthMm ?? dL,
+        finishedWidthMm: sp?.finishedWidthMm ?? dW,
+        stitchPitchMm: sp?.stitchPitchMm ?? 3.85,
+        ...(mode === 'bombe-strap'
+          ? { bombe: { profile: sp?.bombeProfile ?? 'trapezoidal', crownHeightMm: primaryParamMm } }
+          : mode === 'curved-mandrel-strap'
+            ? { curvedMandrel: { innerMandrelRadiusMm: primaryParamMm, bendAngleDeg: 180 } }
+            : mode === 'drop-in-bag-liner'
+              ? { dropInLiner: { attachmentMode: 'floating-drop-in', gussetDepthMm: primaryParamMm } }
+              : mode === 'quilted-panel'
+                ? { quilting: { cellWidthMm: 25, foamThicknessMm: primaryParamMm } }
+                : { mysteryBraid: { strandCount: (primaryParamMm >= 7 ? 7 : primaryParamMm >= 5 ? 5 : 3) as 3 | 5 | 7, temper: 'veg-tan' } }),
+      });
+      const cutRep = buildSpecialtyCutListReport(built, {
+        cutProcess: sp?.cutProcess ?? 'clicker-die',
+        ...(sp?.tonnageFactorTonsPerInch !== undefined ? { tonnageFactorTonsPerInch: sp.tonnageFactorTonsPerInch } : {}),
+      });
+      patterns = built.patterns;
+      title = built.title;
+      specialtyReport = {
+        mode: built.mode,
+        plyCount: built.patterns.length,
+        maxWidthDeltaMm: Math.max(0, ...built.plyMetrics.map((r) => Math.abs(r.widthDeltaMm))),
+        maxLengthDeltaMm: Math.max(0, ...built.plyMetrics.map((r) => Math.abs(r.lengthDeltaMm))),
+        allMatingSeamsMatched: built.allMatingSeamsMatched,
+        totalAreaMm2: cutRep.totalAreaMm2,
+        totalCuttingRuleMm: cutRep.totalCuttingRuleMm,
+        totalCuttingRuleIn: cutRep.totalCuttingRuleIn,
+        tonnageStatus: cutRep.tonnageStatus,
+        requiredTonnageTons: cutRep.requiredTonnageTons,
+        recommendedPress: cutRep.recommendedPress,
+        co2LaserBlocked: cutRep.co2LaserBlocked,
+        safeCuttingFallback: cutRep.safeCuttingFallback,
+        blockingErrors: cutRep.blockingErrors,
+        recommendedCobraNeedleNm: cutRep.recommendedCobraNeedleNm,
+        estimatedThreadLengthM: cutRep.estimatedThreadLengthMm / 1000,
+        cutListMarkdown: cutRep.cutListMarkdown,
+      };
+      notes.push(`${String(built.patterns.length)} plies · Rule ${cutRep.totalCuttingRuleMm.toFixed(1)} mm · Parity: ${built.allMatingSeamsMatched ? '1:1 MATCHED' : 'CHECK'} · Tonnage: ${cutRep.tonnageStatus}`);
+      break;
+    }
   }
 
   cachedStudioPatterns = patterns;
@@ -1623,6 +1681,7 @@ function handleBuildLeatherPattern(
       tiledInfo,
       svgPreview: svgExport.content,
       ...(preview3D !== undefined ? { preview3D } : {}),
+      ...(specialtyReport !== undefined ? { specialtyReport } : {}),
       notes,
     },
     transferables,

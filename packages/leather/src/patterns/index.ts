@@ -114,3 +114,5 @@ export {
 
 export * from './belt-sizing-engine.js';
 export * from './multi-layer-physics.js';
+export * from './specialty-construction.js';
+export * from './specialty-cutlist.js';

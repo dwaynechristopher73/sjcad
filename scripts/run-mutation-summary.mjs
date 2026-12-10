@@ -10,7 +10,7 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Canonical 6 mutation-tested headless packages and 99 CI shards (ADR 034 §2/§4 / H18-T4 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
+ * Canonical 6 mutation-tested headless packages and 101 CI shards (ADR 035 §2/§4 / H19-T4 — Phase 1 kernel + Phase 2A 5 pure-TS packages).
  */
 export const MUTATION_PACKAGES = Object.freeze([
   Object.freeze({
@@ -108,6 +108,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'leather-knowledge-core',
       'leather-stitching-catalog',
       'leather-stitching-engines',
+      'leather-specialty-patterns',
+      'leather-specialty-cutlist',
     ]),
   }),
   Object.freeze({

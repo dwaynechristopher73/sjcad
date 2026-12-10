@@ -31,6 +31,8 @@
     "src/patterns/pattern-schema.ts",
     "src/patterns/seam-allowance.ts",
     "src/patterns/skiving-and-hardware.ts",
+    "src/patterns/specialty-construction.ts",
+    "src/patterns/specialty-cutlist.ts",
     "src/patterns/wallet-template.ts",
     "src/patterns/watch-strap-template.ts",
     "src/stitching/catalog.ts",

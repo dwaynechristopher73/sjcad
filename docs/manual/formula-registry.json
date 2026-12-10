@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.11.0",
+  "platformVersion": "1.12.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2168,6 +2168,73 @@
       "benchmarkIds": [
         "H-04",
         "X-04"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-012",
+      "title": "Multi-Ply Specialty Leather Pattern Synthesis: Longitudinal Bombe Crown Expansion, Curved-Mandrel Ply Differential, Drop-In Bag Liner Negative Ease w/ Mating-Seam Parity, Pre/Post-Quilt Expansion & Mystery Braid Blank (L-01 / L-05 / K-08)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "W_face(x) = W_fin + DeltaW_bombe(x) + 2*a_trim; L_face = L_0 + theta*(1-k_eff)*T; L_liner = L_0 - theta*k_eff*T (L_face - L_liner = theta*T); W_liner = W_shell - (2*t_wall + E_w); N_A = N_B = max(1, round((L_A+L_B)/(2*p))) + 1; W_preQuilt = (1+k_quilt)*W_fin; L_braid = f_temper*L_fin; R_min >= 3*d (316L wire)",
+      "units": "mm, rad, deg",
+      "toleranceOrBound": "Closed-form bombe DeltaW and curved-mandrel L_face - L_liner = theta*T <= 1e-9 mm; N_A === N_B exact integer parity (L-01 <= 0.01 mm pitch); Faraday shadow >= 8.0 mm <= 1e-3 mm; waterproof 0 stitch penetrations below waterline + 18-22 mm seam tape; Cobra <= 22.2 mm worst-case stack; 316L wire R_min >= 3d; K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/leather/src/patterns/specialty-construction.ts",
+        "packages/leather/src/patterns/multi-layer-physics.ts"
+      ],
+      "exportedSymbols": [
+        "classifyNonLaserableMaterial",
+        "isPlySafeForCo2Laser",
+        "buildDefaultSpecialtyStack",
+        "buildBombeCrownPlyPatterns",
+        "buildCurvedMandrelPlyPatterns",
+        "buildDropInBagLinerPatterns",
+        "buildQuiltedPanelPatterns",
+        "buildMysteryBraidPatterns",
+        "buildSpecialtyLeatherConstruction"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/patterns/specialty-construction.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-01",
+        "L-05",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-013",
+      "title": "Multi-Ply Leather Cut-List Area, Cutting-Rule Clicker-Press Tonnage (20T/40T Herman Schwabe, Zero-Fabrication) & DFM-L04 CO2 Laser Interlock (K-08)",
+      "chapter": "docs/manual/06-interchange-and-physical-manufacturing.md",
+      "domain": "leather",
+      "provenance": "normative",
+      "formula": "A_ft2 = A_mm2 / 92903.04; L_rule_in = sum(P(outer) + sum(P(holes))) / 25.4; F_tons = f_die * L_rule_in (null/'unknown_factor' if f_die omitted); co2LaserBlocked <=> (cutProcess==='co2-laser') && exists(ply: laserCutSafe===false)",
+      "units": "mm, mm^2, ft^2, in, tons",
+      "toleranceOrBound": "Exact 25.4 mm/in & 92903.04 mm^2/ft^2; Zero-Fabrication unknown_factor when f_die omitted; 20T/40T Herman Schwabe press classification; hard DFM-L04 CO2 laser block on FKM/PVC/Kydex/ePTFE/chrome-tan/Poron/Dyneema/Kevlar/316L wire with safe fallback; 1:1 SVG/DXF <= 1e-4 mm; K-08 3x deterministic LF-only zero-timestamp Markdown",
+      "sourceFiles": [
+        "packages/leather/src/patterns/specialty-cutlist.ts"
+      ],
+      "exportedSymbols": [
+        "MM2_PER_SQ_FT",
+        "convertSpecialtyLengthFromMm",
+        "convertSpecialtyLengthToMm",
+        "computePolygonPerimeterMm",
+        "computePatternCuttingRuleMm",
+        "evaluateMultiPlyClickerTonnage",
+        "buildSpecialtyCutListReport"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/patterns/specialty-cutlist.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "K-08",
+        "X-06",
+        "X-07"
       ],
       "calibrationTests": []
     }

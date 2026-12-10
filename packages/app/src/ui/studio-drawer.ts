@@ -1,14 +1,16 @@
 import type {
-  DisplayUnit,
   DocumentConfigurationRow,
   FeatureId,
   ParameterUnit,
 } from '@sjcad/kernel';
+import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import type {
   BeltSizeSystem,
   BeltStylePreset,
+  BombeProfileKind,
   GrainLockMode,
   GussetConstructionKind,
+  SpecialtyLeatherConstructionMode,
   SquishElasticityPreset,
   WalletStyleKind,
   WatchStrapStyleKind,
@@ -106,6 +108,14 @@ export interface BatchExportDeliveryFileIo {
     mimeType: string,
   ): Promise<{ readonly method: string; readonly filename: string }>;
 }
+
+const SPECIALTY_DEFAULTS: Readonly<Record<SpecialtyLeatherConstructionMode, readonly [number, number, number, string]>> = {
+  'bombe-strap': [120, 20, 2, 'Crown'],
+  'curved-mandrel-strap': [115, 20, 30, 'Radius'],
+  'drop-in-bag-liner': [240, 180, 80, 'Gusset'],
+  'quilted-panel': [200, 150, 3, 'Foam'],
+  'mystery-braid-strap': [300, 30, 3, 'Strands'],
+};
 
 /** Parse semicolon/comma-separated `param=expr` configuration overrides (pure, Node-testable). */
 export function parseConfigurationOverridesInput(
@@ -327,6 +337,24 @@ export class StudioDrawer {
   readonly #gussetOptionsRow: HTMLDivElement;
   readonly #gussetKindSelect: HTMLSelectElement;
   readonly #gussetDepthInput: HTMLInputElement;
+  readonly #specialtyControlsBox: HTMLDivElement;
+  readonly #specialtyModeSelect: HTMLSelectElement;
+  readonly #specialtyBombeProfileRow: HTMLDivElement;
+  readonly #specialtyBombeProfileSelect: HTMLSelectElement;
+  readonly #specialtyLenLbl: HTMLSpanElement;
+  readonly #specialtyLengthInput: HTMLInputElement;
+  readonly #specialtyWidthLbl: HTMLSpanElement;
+  readonly #specialtyWidthInput: HTMLInputElement;
+  readonly #specialtyParamALbl: HTMLSpanElement;
+  readonly #specialtyParamAInput: HTMLInputElement;
+  readonly #specialtyPitchLbl: HTMLSpanElement;
+  readonly #specialtyPitchInput: HTMLInputElement;
+  readonly #specialtyMetricsEl: HTMLDivElement;
+  readonly #specialtyCutListPre: HTMLPreElement;
+  #specialtyLengthMm = 120;
+  #specialtyWidthMm = 20;
+  #specialtyParamAVal = 2;
+  #specialtyPitchMm = 3.85;
   readonly #leatherBuildBtn: HTMLButtonElement;
   readonly #leatherErrorEl: HTMLDivElement;
   readonly #leatherPatternSummary: HTMLDivElement;
@@ -779,6 +807,75 @@ export class StudioDrawer {
     this.#gussetDepthInput = makeNumInput('leather-gusset-depth', 'Gusset depth mm', 110, '25', '260');
     this.#gussetOptionsRow = createStudioRow(this.#gussetKindSelect, inlineLbl('Depth'), this.#gussetDepthInput);
 
+    this.#specialtyModeSelect = createCatalogSelectField({
+      testId: 'leather-specialty-mode',
+      ariaLabel: 'Specialty multi-ply construction mode',
+      defaultValue: 'bombe-strap',
+      className: 'studio-select studio-input-grow',
+    });
+    this.#specialtyBombeProfileSelect = createCatalogSelectField({
+      testId: 'leather-specialty-bombe-profile',
+      ariaLabel: 'Raised bombe crown profile',
+      defaultValue: 'trapezoidal',
+      className: 'studio-select studio-input-grow',
+    });
+    this.#specialtyBombeProfileRow = createLabeledRow('Profile', this.#specialtyBombeProfileSelect);
+    this.#specialtyLenLbl = inlineLbl('Len (mm)');
+    this.#specialtyWidthLbl = inlineLbl('W (mm)');
+    this.#specialtyParamALbl = inlineLbl('Crown (mm)');
+    this.#specialtyPitchLbl = inlineLbl('Pitch (mm)');
+    this.#specialtyLengthInput = makeNumInput('leather-specialty-length', 'Specialty primary length', 120, '0.001', undefined, 'any');
+    this.#specialtyWidthInput = makeNumInput('leather-specialty-width', 'Specialty finished width', 20, '0.001', undefined, 'any');
+    this.#specialtyParamAInput = makeNumInput('leather-specialty-param-a', 'Specialty mode parameter', 2, '0.001', undefined, 'any');
+    this.#specialtyPitchInput = makeNumInput('leather-specialty-pitch', 'Specialty stitch pitch', 3.85, '0.001', undefined, 'any');
+    this.#specialtyMetricsEl = createHintText('', 'studio-hint-text', 'leather-specialty-metrics');
+    this.#specialtyMetricsEl.hidden = true;
+    this.#specialtyCutListPre = createEl('pre', {
+      className: 'studio-specialty-cutlist',
+      testId: 'leather-specialty-cutlist-pre',
+    });
+    this.#specialtyCutListPre.hidden = true;
+    this.#specialtyControlsBox = createFieldGroup(
+      'studio-specialty-box',
+      'leather-specialty-controls',
+      createLabeledRow('Mode', this.#specialtyModeSelect),
+      this.#specialtyBombeProfileRow,
+      createStudioRow(this.#specialtyLenLbl, this.#specialtyLengthInput, this.#specialtyWidthLbl, this.#specialtyWidthInput),
+      createStudioRow(this.#specialtyParamALbl, this.#specialtyParamAInput, this.#specialtyPitchLbl, this.#specialtyPitchInput),
+      this.#specialtyMetricsEl,
+      this.#specialtyCutListPre,
+    );
+    this.#specialtyControlsBox.hidden = true;
+
+    const bindSpecialtyLen = (input: HTMLInputElement, setMm: (mm: number) => void, isCount?: () => boolean): void => {
+      const update = (): void => {
+        const raw = Number(input.value);
+        if (!Number.isFinite(raw) || raw <= 0) return;
+        setMm(isCount?.() ? raw : toCanonicalMm(raw, this.#lastDisplayUnit));
+      };
+      input.addEventListener('input', update);
+      input.addEventListener('change', update);
+    };
+    bindSpecialtyLen(this.#specialtyLengthInput, (v) => { this.#specialtyLengthMm = v; });
+    bindSpecialtyLen(this.#specialtyWidthInput, (v) => { this.#specialtyWidthMm = v; });
+    bindSpecialtyLen(
+      this.#specialtyParamAInput,
+      (v) => { this.#specialtyParamAVal = v; },
+      () => this.#specialtyModeSelect.value === 'mystery-braid-strap',
+    );
+    bindSpecialtyLen(this.#specialtyPitchInput, (v) => { this.#specialtyPitchMm = v; });
+
+    this.#specialtyModeSelect.addEventListener('change', () => {
+      const [lenMm, widthMm, paramA] =
+        SPECIALTY_DEFAULTS[this.#specialtyModeSelect.value as SpecialtyLeatherConstructionMode] ??
+        SPECIALTY_DEFAULTS['bombe-strap'];
+      this.#specialtyLengthMm = lenMm;
+      this.#specialtyWidthMm = widthMm;
+      this.#specialtyParamAVal = paramA;
+      this.#specialtyPitchMm = 3.85;
+      this.#syncSpecialtyInputsForUnit(this.#lastDisplayUnit);
+    });
+
     this.#leatherTemplateSelect.value = 'wallet';
     this.#syncTemplateVisibility('wallet');
     this.#leatherTemplateSelect.addEventListener('change', () =>
@@ -793,8 +890,9 @@ export class StudioDrawer {
           'heel-bar' | 'center-bar' | 'roller',
           string,
         ];
+        const kind = this.#leatherTemplateSelect.value as LeatherStudioTemplateKind;
         callbacks.onBuildLeatherPattern({
-          kind: this.#leatherTemplateSelect.value as LeatherStudioTemplateKind,
+          kind,
           hideId: this.#leatherHideSelect.value,
           beltSizeSystem: this.#beltSystemSelect.value as BeltSizeSystem,
           beltSizeValue: Number(this.#beltSizeInput.value) || 38,
@@ -807,6 +905,18 @@ export class StudioDrawer {
           watchStrapStyle: this.#strapStyleSelect.value as WatchStrapStyleKind,
           gussetKind: this.#gussetKindSelect.value as GussetConstructionKind,
           gussetDepthMm: Number(this.#gussetDepthInput.value) || 110,
+          ...(kind === 'specialty-multi-ply'
+            ? {
+                specialty: {
+                  mode: this.#specialtyModeSelect.value as SpecialtyLeatherConstructionMode,
+                  bombeProfile: this.#specialtyBombeProfileSelect.value as BombeProfileKind,
+                  primaryLengthMm: this.#specialtyLengthMm,
+                  finishedWidthMm: this.#specialtyWidthMm,
+                  primaryParamMm: this.#specialtyParamAVal,
+                  stitchPitchMm: this.#specialtyPitchMm,
+                },
+              }
+            : {}),
         });
       },
       'studio-btn studio-btn-accent',
@@ -876,6 +986,7 @@ export class StudioDrawer {
         this.#walletOptionsRow,
         this.#strapOptionsRow,
         this.#gussetOptionsRow,
+        this.#specialtyControlsBox,
         createLabeledRow('Hide', this.#leatherHideSelect),
         this.#leatherHideMeta,
         this.#leatherPatternSummary,
@@ -1626,6 +1737,25 @@ export class StudioDrawer {
           : '';
       this.#leatherPatternSummary.textContent = `${lp.title} · ${String(lp.patternCount)} parts · ${String(lp.stitchHoleCount)} stitch holes · ${lp.boundsWidthMm.toFixed(1)}×${lp.boundsHeightMm.toFixed(1)} mm${tiledSuffix}`;
     }
+    const sr = studio.leatherPattern?.specialtyReport;
+    if (sr !== undefined && this.#leatherTemplateSelect.value === 'specialty-multi-ply') {
+      this.#specialtyMetricsEl.hidden = false;
+      this.#specialtyMetricsEl.dataset['mode'] = sr.mode;
+      this.#specialtyMetricsEl.dataset['plyCount'] = String(sr.plyCount);
+      this.#specialtyMetricsEl.dataset['deltaWMm'] = sr.maxWidthDeltaMm.toFixed(3);
+      this.#specialtyMetricsEl.dataset['deltaLMm'] = sr.maxLengthDeltaMm.toFixed(3);
+      this.#specialtyMetricsEl.dataset['matingParity'] = String(sr.allMatingSeamsMatched);
+      this.#specialtyMetricsEl.dataset['totalRuleMm'] = sr.totalCuttingRuleMm.toFixed(2);
+      this.#specialtyMetricsEl.dataset['tonnageStatus'] = sr.tonnageStatus;
+      this.#specialtyMetricsEl.dataset['co2LaserBlocked'] = String(sr.co2LaserBlocked);
+      this.#specialtyMetricsEl.textContent =
+        `${String(sr.plyCount)} plies · ΔW ${sr.maxWidthDeltaMm.toFixed(2)} mm · ΔL ${sr.maxLengthDeltaMm.toFixed(2)} mm · Parity ${sr.allMatingSeamsMatched ? '1:1' : 'CHECK'} · Rule ${sr.totalCuttingRuleMm.toFixed(1)} mm (${sr.totalCuttingRuleIn.toFixed(2)} in) · Tonnage ${sr.tonnageStatus} · Cobra Nm ${String(sr.recommendedCobraNeedleNm)}`;
+      this.#specialtyCutListPre.hidden = sr.cutListMarkdown.length === 0;
+      this.#specialtyCutListPre.textContent = sr.cutListMarkdown;
+    } else {
+      this.#specialtyMetricsEl.hidden = true;
+      this.#specialtyCutListPre.hidden = true;
+    }
     if (studio.leatherNesting !== null) {
       const ln = studio.leatherNesting;
       this.#nestingUtilVal.textContent = `${ln.utilizationPct.toFixed(1)}% / ${ln.bboxUtilizationPct.toFixed(1)}%`;
@@ -1716,7 +1846,10 @@ export class StudioDrawer {
       if (e3.machineMode !== undefined) this.#tier13dStatus.dataset['machineMode'] = e3.machineMode;
       if (e3.droHoleCount !== undefined) this.#tier13dStatus.dataset['droHoleCount'] = String(e3.droHoleCount);
     }
-    this.#lastDisplayUnit = wb.displayUnit;
+    if (this.#lastDisplayUnit !== wb.displayUnit) {
+      this.#lastDisplayUnit = wb.displayUnit;
+      this.#syncSpecialtyInputsForUnit(wb.displayUnit);
+    }
     const activeMoldComp = wb.evaluation?.features.find(
       (f) =>
         f.mesh !== null &&
@@ -1763,12 +1896,40 @@ export class StudioDrawer {
     }
   }
 
+  #syncSpecialtyInputsForUnit(unit: DisplayUnit): void {
+    const uSuffix = unit === 'um' ? 'µm' : unit;
+    const dec = unit === 'in' ? 6 : unit === 'um' ? 1 : 3;
+    const fmt = (mm: number): string => String(Number(fromCanonicalMm(mm, unit).toFixed(dec)));
+    const mode = this.#specialtyModeSelect.value as SpecialtyLeatherConstructionMode;
+    const isBraid = mode === 'mystery-braid-strap';
+    const paramBase = (SPECIALTY_DEFAULTS[mode] ?? SPECIALTY_DEFAULTS['bombe-strap'])[3];
+    this.#specialtyBombeProfileRow.hidden = mode !== 'bombe-strap';
+    this.#specialtyLenLbl.textContent = `Len (${uSuffix})`;
+    this.#specialtyWidthLbl.textContent = `W (${uSuffix})`;
+    this.#specialtyPitchLbl.textContent = `Pitch (${uSuffix})`;
+    this.#specialtyParamALbl.textContent = isBraid ? paramBase : `${paramBase} (${uSuffix})`;
+    this.#specialtyLengthInput.value = fmt(this.#specialtyLengthMm);
+    this.#specialtyWidthInput.value = fmt(this.#specialtyWidthMm);
+    this.#specialtyParamAInput.value = isBraid
+      ? String(Math.round(this.#specialtyParamAVal))
+      : fmt(this.#specialtyParamAVal);
+    this.#specialtyPitchInput.value = fmt(this.#specialtyPitchMm);
+  }
+
   #syncTemplateVisibility(kind: LeatherStudioTemplateKind): void {
     this.#beltOptionsRow.hidden = kind !== 'belt';
     this.#beltFinishRow.hidden = kind !== 'belt';
     this.#walletOptionsRow.hidden = kind !== 'wallet';
     this.#strapOptionsRow.hidden = kind !== 'watch-strap';
     this.#gussetOptionsRow.hidden = kind !== 'gusset';
+    const isSpec = kind === 'specialty-multi-ply';
+    this.#specialtyControlsBox.hidden = !isSpec;
+    if (isSpec) {
+      this.#syncSpecialtyInputsForUnit(this.#lastDisplayUnit);
+    } else {
+      this.#specialtyMetricsEl.hidden = true;
+      this.#specialtyCutListPre.hidden = true;
+    }
   }
 
   syncBeltControls(params: LeatherPatternRequestParams): void {
