@@ -140,6 +140,9 @@ describe('specialty-cutlist (EQ-LEATH-013 — Cut-List, 20T/40T Tonnage, Trap L1
       { name: 'FKM fluoroelastomer', label: 'FKM Fluoroelastomer Backing', expectedFallback: 'clicker-die-hardened' },
       { name: 'PVC/Kydex', label: 'Kydex PVC Stiffener', expectedFallback: 'clicker-die-hardened' },
       { name: 'chrome-tan', label: 'Chrome-Tan Calf Liner', expectedFallback: 'clicker-die-hardened' },
+      { name: 'Poron/polyurethane/neoprene', label: 'Neoprene Polyurethane Core', expectedFallback: 'clicker-die-hardened' },
+      { name: 'G10/FR4 rigid core', label: 'G10 FR4 Rigid Core', expectedFallback: 'clicker-die-hardened' },
+      { name: 'Cryptalloy/Shieldex Faraday foil', label: 'Cryptalloy Faraday Foil', expectedFallback: 'clicker-die-hardened' },
       { name: 'Dyneema UHMWPE', label: 'Dyneema UHMWPE Anti-Cut Liner', expectedFallback: 'knife-shear' },
       { name: 'Kevlar aramid', label: 'Kevlar Aramid Backer', expectedFallback: 'knife-shear' },
       { name: '316L stainless wire', label: '316L Stainless Wire Trim', expectedFallback: 'wire-cut' },
@@ -192,6 +195,18 @@ describe('specialty-cutlist (EQ-LEATH-013 — Cut-List, 20T/40T Tonnage, Trap L1
     expect(wireLaser.co2LaserBlocked).toBe(true);
     expect(wireLaser.safeCuttingFallback).toBe('wire-cut');
     expect(wireLaser.co2LaserBlockedPlies).toContain('metallic-lace:316L-stainless-wire');
+
+    // Default quilted-panel (Poron XRD polyurethane foam core) MUST hard-block CO2 laser (Trap L1)
+    const defaultQuilt = buildSpecialtyLeatherConstruction({
+      mode: 'quilted-panel',
+      primaryLengthMm: 200,
+      finishedWidthMm: 150,
+    });
+    const quiltLaser = buildSpecialtyCutListReport(defaultQuilt, { cutProcess: 'co2-laser' });
+    expect(quiltLaser.co2LaserBlocked).toBe(true);
+    expect(quiltLaser.co2LaserBlockedPlies).toEqual(['specialty-quilted-panel-foam-core']);
+    expect(quiltLaser.safeCuttingFallback).toBe('clicker-die-hardened');
+    expect(quiltLaser.blockingErrors.some((e) => e.includes('DFM-L04'))).toBe(true);
 
     // Clean veg-tan stack under co2-laser -> CLEAR & complete Markdown sheet assertions
     const cleanBuilt = buildSpecialtyLeatherConstruction({
@@ -327,6 +342,23 @@ describe('specialty-cutlist (EQ-LEATH-013 — Cut-List, 20T/40T Tonnage, Trap L1
     expect(Math.abs(shieldDims.heightMm - 71.98)).toBeLessThanOrEqual(1e-4);
     const shieldDxf = exportToDxf(shieldDoc, { version: 'AC1015', outputUnits: 'mm' });
     expect(shieldDxf.content).toContain('$INSUNITS\n70\n4');
+
+    // Full 360-deg curved-mandrel jig emits closed annulus (0 duplicate SVG cut segments, ok clicker-die DXF)
+    const full360 = buildSpecialtyLeatherConstruction({
+      mode: 'curved-mandrel-strap',
+      primaryLengthMm: 220,
+      finishedWidthMm: 22,
+      curvedMandrel: { innerMandrelRadiusMm: 30, bendAngleDeg: 360 },
+    });
+    const jig360 = full360.patterns[2]!;
+    expect(jig360.cutHoles).toHaveLength(1);
+    const jigDoc = leatherPatternToExport2DDocument([jig360], { name: jig360.id });
+    const jigSvg = exportToSvg(jigDoc, { marginMm: 5 });
+    expect(countDuplicateSvgCutPathSegments(jigSvg.content)).toBe(0);
+    const jigDie = exportClickerDie(jigDoc, { dxfVersion: 'AC1015', tonnageFactorTonsPerInch: 0.45 });
+    expect(jigDie.ok).toBe(true);
+    expect(jigDie.report.openContourIds).toHaveLength(0);
+    expect(jigDie.report.closedContourCount).toBe(2);
   });
 
   it('proves 0.000 um mm/in/um parity, propagates construction blocking errors & K-08 3x SHA-256 determinism', () => {

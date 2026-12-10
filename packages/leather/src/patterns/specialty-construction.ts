@@ -24,7 +24,7 @@ export type SpecialtyLeatherConstructionMode =
   | 'bombe-strap' | 'curved-mandrel-strap' | 'drop-in-bag-liner' | 'quilted-panel' | 'mystery-braid-strap';
 export type SpecialtyPlyRole =
   | 'face' | 'core' | 'liner' | 'gusset' | 'pre-quilt-oversize' | 'post-quilt-trim' | 'braid-blank' | 'assembly-jig';
-export type NonLaserableMaterialClass = 'toxic-halogen-or-chrome' | 'melt-or-aramid-fiber' | 'metallic-wire-or-foil';
+export type NonLaserableMaterialClass = 'toxic-halogen-or-chrome' | 'melt-or-aramid-fiber' | 'metallic-foil' | 'metallic-wire';
 
 export interface SpecialtySafetyIssue {
   readonly code: string; readonly severity: 'error' | 'warning'; readonly message: string; readonly suggestedFix: string;
@@ -73,13 +73,15 @@ export interface SpecialtyLeatherConstructionResult {
   readonly allMatingSeamsMatched: boolean; readonly blockingIssues: readonly SpecialtySafetyIssue[]; readonly diagnostics: readonly string[];
 }
 
-const TOXIC_LASER_RE = /\b(fkm|fluoroelastomer|pvc|vinyl|kydex|eptfe|ptfe|gore[- ]?tex|chrome[- ]?tan)\b/i;
+const TOXIC_LASER_RE = /\b(fkm|fluoroelastomer|pvc|vinyl|kydex|eptfe|ptfe|gore[- ]?tex|chrome[- ]?tan|poron|polyurethane|neoprene|g10|fr4)\b/i;
 const FIBER_NON_LASER_RE = /\b(dyneema|uhmwpe|kevlar|aramid)\b/i;
-const METALLIC_NON_LASER_RE = /\b(316l|stainless|cantle[- ]?wire|wire|cryptalloy|shieldex|faraday)\b/i;
+const FOIL_NON_LASER_RE = /\b(cryptalloy|shieldex|faraday)\b/i;
+const WIRE_NON_LASER_RE = /\b(316l|stainless|cantle[- ]?wire|wire)\b/i;
 
 /** Classify toxic or non-laserable material tokens for `Trap L1` (`DFM-L04`). */
 export function classifyNonLaserableMaterial(text: string): NonLaserableMaterialClass | null {
-  if (METALLIC_NON_LASER_RE.test(text)) return 'metallic-wire-or-foil';
+  if (WIRE_NON_LASER_RE.test(text)) return 'metallic-wire';
+  if (FOIL_NON_LASER_RE.test(text)) return 'metallic-foil';
   if (FIBER_NON_LASER_RE.test(text)) return 'melt-or-aramid-fiber';
   if (TOXIC_LASER_RE.test(text)) return 'toxic-halogen-or-chrome';
   return null;
@@ -104,8 +106,9 @@ const assertNonNegative = (v: number, label: string): void => {
 };
 const rectCCW = (x0: number, y0: number, w: number, h: number): readonly Point2D[] => [[x0, y0], [x0 + w, y0], [x0 + w, y0 + h], [x0, y0 + h]];
 const findPly = (stack: LeatherLayerStackV2, role: LayerPlyV2['role']): LayerPlyV2 => stack.plies.find((p) => p.role === role) ?? stack.plies[0]!;
-const makePly = (id: string, label: string, role: LayerPlyV2['role'], thicknessMm: number, elasticModulusMpa: number, isHygroscopic?: boolean): LayerPlyV2 => ({
-  id, label, role, thicknessMm, elasticModulusMpa, isSplit: true, laserCutSafe: true, ...(isHygroscopic !== undefined ? { isHygroscopic } : {}),
+const makePly = (id: string, label: string, role: LayerPlyV2['role'], thicknessMm: number, elasticModulusMpa: number, isHygroscopic?: boolean, ext?: { readonly materialId?: string; readonly laserCutSafe?: boolean }): LayerPlyV2 => ({
+  id, label, role, thicknessMm, elasticModulusMpa, isSplit: true, laserCutSafe: ext?.laserCutSafe ?? true,
+  ...(isHygroscopic !== undefined ? { isHygroscopic } : {}), ...(ext?.materialId !== undefined ? { materialId: ext.materialId } : {}),
 });
 const makeMetric = (p: LeatherPattern2D, role: SpecialtyPlyRole, rawWidthMm: number, rawLengthMm: number, widthDeltaMm: number, lengthDeltaMm: number, stitchHoleCount: number, cutProcessSafeForCo2Laser: boolean): SpecialtyPlyCompensationMetric => ({
   plyId: p.id, role, label: p.name, rawWidthMm, rawLengthMm, widthDeltaMm, lengthDeltaMm, stitchHoleCount, cutProcessSafeForCo2Laser,
@@ -176,7 +179,7 @@ export function buildDefaultSpecialtyStack(mode: SpecialtyLeatherConstructionMod
     case 'bombe-strap': return mk('default-bombe-stack', 'W&C Veg-Tan + Salpa Bombe Core + Zermatt Calf', '0/0', 'full-glue', [makePly('bombe-face', 'W&C Veg-Tan Face', 'face', 1.4, 60, true), makePly('bombe-core', 'Skived Salpa Bombe Core', 'core', 2.0, 25), makePly('bombe-liner', 'Zermatt Calf Liner', 'liner', 1.0, 15, false)]);
     case 'curved-mandrel-strap': return mk('default-curved-stack', 'W&C Veg-Tan 2.4 mm + Zermatt Calf 1.2 mm', '0/0', 'curved-mandrel', [makePly('curved-face', 'W&C Veg-Tan Face', 'face', 2.4, 60, true), makePly('curved-liner', 'Zermatt Calf Liner', 'liner', 1.2, 15, false)]);
     case 'drop-in-bag-liner': return mk('default-dropin-stack', 'Bridle Shell 2.4 mm + Chevre Drop-In Liner 1.2 mm', '0/90', 'floating-drop-in', [makePly('bag-shell', 'Bridle Exterior Shell', 'face', 2.4, 60, true), makePly('bag-liner', 'Chevre Drop-In Liner', 'liner', 1.2, 18, false)]);
-    case 'quilted-panel': return mk('default-quilt-stack', 'Nappa Calf 1.2 mm + Poron Foam 3.0 mm + Backing 0.6 mm', '0/90', 'full-glue', [makePly('quilt-face', 'Nappa Calf Quilting Face', 'face', 1.2, 22, false), makePly('quilt-core', 'Poron XRD Cushion Core', 'core', 3.0, 2), makePly('quilt-liner', 'Cotton Twill Backing', 'liner', 0.6, 30)]);
+    case 'quilted-panel': return mk('default-quilt-stack', 'Nappa Calf 1.2 mm + Poron Foam 3.0 mm + Backing 0.6 mm', '0/90', 'full-glue', [makePly('quilt-face', 'Nappa Calf Quilting Face', 'face', 1.2, 22, false), makePly('quilt-core', 'Poron XRD Cushion Core', 'core', 3.0, 2, undefined, { materialId: 'poron-xrd-foam', laserCutSafe: false }), makePly('quilt-liner', 'Cotton Twill Backing', 'liner', 0.6, 30)]);
     case 'mystery-braid-strap': return mk('default-braid-stack', 'W&C Veg-Tan 3.2 mm Braid Strap', '0/0', 'full-glue', [makePly('braid-strap', 'W&C Veg-Tan Braid Strap', 'face', 3.2, 58, true)]);
   }
 }
@@ -396,15 +399,16 @@ export function buildCurvedMandrelPlyPatterns(spec: SpecialtyLeatherConstruction
 
   const jigOuterR = curvedKinematics.outerRadiusMm + 6.0;
   const arcSegs = Math.max(12, Math.round((bendAngleDeg / 180) * 24));
+  const isFullCircle = Math.abs(bendAngleDeg - 360) <= 1e-9;
   const jigPts: Point2D[] = [];
-  for (let i = 0; i <= arcSegs; i++) {
+  for (let i = 0; i <= (isFullCircle ? arcSegs - 1 : arcSegs); i++) {
     const a = (bendAngleRad * i) / arcSegs;
     jigPts.push([jigOuterR * Math.cos(a), jigOuterR * Math.sin(a)]);
   }
-  for (let i = arcSegs; i >= 0; i--) {
-    const a = (bendAngleRad * i) / arcSegs;
-    jigPts.push([innerR * Math.cos(a), innerR * Math.sin(a)]);
-  }
+  const jigHoles: readonly (readonly Point2D[])[] = isFullCircle ? [circleCW([0, 0], 2 * innerR, arcSegs)] : [];
+  if (!isFullCircle) for (let i = arcSegs; i >= 0; i--) { const a = (bendAngleRad * i) / arcSegs; jigPts.push([innerR * Math.cos(a), innerR * Math.sin(a)]); }
+  let jMinX = Infinity, jMaxX = -Infinity, jMinY = Infinity, jMaxY = -Infinity;
+  for (const [x, y] of jigPts) { if (x < jMinX) jMinX = x; if (x > jMaxX) jMaxX = x; if (y < jMinY) jMinY = y; if (y > jMaxY) jMaxY = y; }
 
   const patterns: LeatherPattern2D[] = [
     makePattern(`${baseId}-face`, `${facePly.label} (Curved Outer Face)`, facePly.thicknessMm, rectCCW(0, 0, faceLen, W), {
@@ -419,13 +423,14 @@ export function buildCurvedMandrelPlyPatterns(spec: SpecialtyLeatherConstruction
       metadata: { role: 'liner', laserCutSafe: isPlySafeForCo2Laser(linerPly), hasDryHingeCrease: curvedKinematics.hasBuckleRisk },
     }),
     makePattern(`${baseId}-mandrel-jig`, `Mandrel Assembly Jig (R=${innerR.toFixed(1)} mm)`, 6.0, jigPts, {
+      cutHoles: jigHoles,
       metadata: { role: 'assembly-jig', laserCutSafe: true, innerRadiusMm: innerR, neutralAxisRadiusMm: curvedKinematics.neutralAxisRadiusMm, outerRadiusMm: curvedKinematics.outerRadiusMm },
     }),
   ];
   const plyMetrics: SpecialtyPlyCompensationMetric[] = [
     makeMetric(patterns[0]!, 'face', W, faceLen, 0, curvedKinematics.faceLengthAdjustmentMm, parity.sharedHoleCount, isPlySafeForCo2Laser(facePly)),
     makeMetric(patterns[1]!, 'liner', W, linerLen, 0, curvedKinematics.linerLengthAdjustmentMm, parity.sharedHoleCount, isPlySafeForCo2Laser(linerPly)),
-    makeMetric(patterns[2]!, 'assembly-jig', jigOuterR, 2 * jigOuterR, 0, 0, 0, true),
+    makeMetric(patterns[2]!, 'assembly-jig', jMaxY - jMinY, jMaxX - jMinX, 0, 0, 0, true),
   ];
   const diags = curvedKinematics.hasBuckleRisk ? [`Buckle risk at R=${innerR.toFixed(1)} mm: emitted ${dryHingeW.toFixed(1)} mm dry-hinge glue-mask crease.`] : [];
   return finalizeResult(spec, 'curved-mandrel-strap', spec.name ?? `Curved-Mandrel Laminated Strap (R=${innerR.toFixed(1)} mm)`, baseId, stack, neutralAxis, patterns, plyMetrics, parity.panelAHoles.length === parity.panelBHoles.length, [], diags, { curvedKinematics, matingSeamParity: parity });
@@ -557,16 +562,10 @@ export function buildQuiltedPanelPatterns(spec: SpecialtyLeatherConstructionSpec
 /** Mode 5: Single-Piece Mystery Braid Blank Synthesizer (`EQ-LEATH-012`). */
 export function buildMysteryBraidPatterns(spec: SpecialtyLeatherConstructionSpec): SpecialtyLeatherConstructionResult {
   const { baseId, stack, neutralAxis } = validateBase(spec, 'mystery-braid-strap');
-  const L = spec.primaryLengthMm;
-  const W = spec.finishedWidthMm;
-  const strandCount = spec.mysteryBraid?.strandCount ?? 3;
-  const solidEndMm = spec.mysteryBraid?.solidEndMm ?? 30;
-  const temper = spec.mysteryBraid?.temper ?? 'veg-tan';
-  const reliefDia = spec.mysteryBraid?.reliefHoleDiameterMm ?? 1.5;
-
-  if (!Number.isInteger(strandCount) || strandCount < 3 || strandCount % 2 === 0) {
-    throw new LeatherPatternError('INVALID_TEMPLATE_PARAMS', `mysteryBraid.strandCount must be odd >= 3; got ${String(strandCount)}.`);
-  }
+  const L = spec.primaryLengthMm, W = spec.finishedWidthMm;
+  const strandCount = spec.mysteryBraid?.strandCount ?? 3, solidEndMm = spec.mysteryBraid?.solidEndMm ?? 30;
+  const temper = spec.mysteryBraid?.temper ?? 'veg-tan', reliefDia = spec.mysteryBraid?.reliefHoleDiameterMm ?? 1.5;
+  if (!Number.isInteger(strandCount) || strandCount < 3 || strandCount % 2 === 0) throw new LeatherPatternError('INVALID_TEMPLATE_PARAMS', `mysteryBraid.strandCount must be odd >= 3; got ${String(strandCount)}.`);
   assertPositive(solidEndMm, 'mysteryBraid.solidEndMm');
   assertPositive(reliefDia, 'mysteryBraid.reliefHoleDiameterMm');
   if (reliefDia >= W / strandCount) throw new LeatherPatternError('INVALID_TEMPLATE_PARAMS', 'reliefHoleDiameterMm must be < strand width.');

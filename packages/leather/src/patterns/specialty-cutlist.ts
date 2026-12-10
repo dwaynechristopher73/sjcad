@@ -176,8 +176,12 @@ export function evaluateMultiPlyClickerTonnage(
 function selectSafeFallback(
   classes: readonly NonLaserableMaterialClass[],
 ): 'clicker-die-hardened' | 'knife-shear' | 'wire-cut' {
-  if (classes.includes('metallic-wire-or-foil')) return 'wire-cut';
-  if (classes.includes('melt-or-aramid-fiber') && !classes.includes('toxic-halogen-or-chrome')) {
+  if (classes.includes('metallic-wire')) return 'wire-cut';
+  if (
+    classes.includes('melt-or-aramid-fiber') &&
+    !classes.includes('toxic-halogen-or-chrome') &&
+    !classes.includes('metallic-foil')
+  ) {
     return 'knife-shear';
   }
   return 'clicker-die-hardened';
@@ -253,7 +257,7 @@ export function buildSpecialtyCutListReport(
 
   if (result.metallicLace !== undefined) {
     nonLaserablePlies.push(`metallic-lace:${result.metallicLace.material}`);
-    nonLaserClasses.push('metallic-wire-or-foil');
+    nonLaserClasses.push('metallic-wire');
   }
 
   const totalAreaMm2 = singleAreaMm2 * batchQuantity;

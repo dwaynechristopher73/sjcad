@@ -87,10 +87,10 @@ describe('specialty-construction (EQ-LEATH-012 — 5-Mode Multi-Ply Synthesizer 
     expect(quilt.name).toBe('Nappa Calf 1.2 mm + Poron Foam 3.0 mm + Backing 0.6 mm');
     expect(quilt.grainOrientation).toBe('0/90');
     expect(quilt.attachmentMode).toBe('full-glue');
-    expect(quilt.plies.map((p) => [p.id, p.label, p.role, p.thicknessMm, p.elasticModulusMpa, p.isHygroscopic])).toEqual([
-      ['quilt-face', 'Nappa Calf Quilting Face', 'face', 1.2, 22, false],
-      ['quilt-core', 'Poron XRD Cushion Core', 'core', 3.0, 2, undefined],
-      ['quilt-liner', 'Cotton Twill Backing', 'liner', 0.6, 30, undefined],
+    expect(quilt.plies.map((p) => [p.id, p.label, p.role, p.thicknessMm, p.elasticModulusMpa, p.isHygroscopic, p.materialId, p.laserCutSafe])).toEqual([
+      ['quilt-face', 'Nappa Calf Quilting Face', 'face', 1.2, 22, false, undefined, true],
+      ['quilt-core', 'Poron XRD Cushion Core', 'core', 3.0, 2, undefined, 'poron-xrd-foam', false],
+      ['quilt-liner', 'Cotton Twill Backing', 'liner', 0.6, 30, undefined, undefined, true],
     ]);
 
     const braid = buildDefaultSpecialtyStack('mystery-braid-strap');
@@ -111,12 +111,16 @@ describe('specialty-construction (EQ-LEATH-012 — 5-Mode Multi-Ply Synthesizer 
     expect(classifyNonLaserableMaterial('Gore Tex')).toBe('toxic-halogen-or-chrome');
     expect(classifyNonLaserableMaterial('Chrome-Tan Calf')).toBe('toxic-halogen-or-chrome');
     expect(classifyNonLaserableMaterial('ChromeTan Calf')).toBe('toxic-halogen-or-chrome');
+    expect(classifyNonLaserableMaterial('Poron XRD Polyurethane Foam')).toBe('toxic-halogen-or-chrome');
+    expect(classifyNonLaserableMaterial('Neoprene Core')).toBe('toxic-halogen-or-chrome');
+    expect(classifyNonLaserableMaterial('G10 FR4 Rigid Stiffener')).toBe('toxic-halogen-or-chrome');
     expect(classifyNonLaserableMaterial('Dyneema UHMWPE Liner')).toBe('melt-or-aramid-fiber');
     expect(classifyNonLaserableMaterial('Kevlar Aramid Backer')).toBe('melt-or-aramid-fiber');
-    expect(classifyNonLaserableMaterial('316L Stainless Wire')).toBe('metallic-wire-or-foil');
-    expect(classifyNonLaserableMaterial('Cantle-Wire')).toBe('metallic-wire-or-foil');
-    expect(classifyNonLaserableMaterial('CantleWire')).toBe('metallic-wire-or-foil');
-    expect(classifyNonLaserableMaterial('Cryptalloy Faraday Foil')).toBe('metallic-wire-or-foil');
+    expect(classifyNonLaserableMaterial('316L Stainless Wire')).toBe('metallic-wire');
+    expect(classifyNonLaserableMaterial('Cantle-Wire')).toBe('metallic-wire');
+    expect(classifyNonLaserableMaterial('CantleWire')).toBe('metallic-wire');
+    expect(classifyNonLaserableMaterial('Cryptalloy Faraday Foil')).toBe('metallic-foil');
+    expect(classifyNonLaserableMaterial('Shieldex Conductive Textile')).toBe('metallic-foil');
     expect(classifyNonLaserableMaterial('W&C Veg-Tan Bridle')).toBeNull();
 
     expect(isPlySafeForCo2Laser({ id: 'p1', label: 'Veg-Tan', laserCutSafe: false })).toBe(false);
@@ -321,7 +325,7 @@ describe('specialty-construction (EQ-LEATH-012 — 5-Mode Multi-Ply Synthesizer 
     expect(sharpRes.patterns[1]!.metadata?.['hasDryHingeCrease']).toBe(true);
     expect(sharpRes.diagnostics).toEqual([`Buckle risk at R=8.0 mm: emitted ${dw.toFixed(1)} mm dry-hinge glue-mask crease.`]);
 
-    // Large gentle radius R = 500 mm + bendAngleDeg = 360 boundary passes
+    // Large gentle radius R = 500 mm + bendAngleDeg = 360 full closed annulus (0 dup cut segments, CW inner hole!)
     const gentleRes = buildCurvedMandrelPlyPatterns({
       mode: 'curved-mandrel-strap',
       primaryLengthMm: 130,
@@ -331,6 +335,24 @@ describe('specialty-construction (EQ-LEATH-012 — 5-Mode Multi-Ply Synthesizer 
     expect(gentleRes.curvedKinematics!.hasBuckleRisk).toBe(false);
     expect(gentleRes.patterns[1]!.foldCreases).toBeUndefined();
     expect(gentleRes.diagnostics).toEqual([]);
+    const fullJig = gentleRes.patterns[2]!;
+    expect(fullJig.cutHoles).toHaveLength(1);
+    expect(signedPolygonArea(fullJig.cutContour)).toBeGreaterThan(0);
+    expect(signedPolygonArea(fullJig.cutHoles[0]!)).toBeLessThan(0);
+    expect(countDuplicateCutSegments([fullJig.cutContour, ...fullJig.cutHoles])).toBe(0);
+    expect(gentleRes.plyMetrics[2]!.rawLengthMm).toBeCloseTo(2 * (503.6 + 6.0), 6);
+    expect(gentleRes.plyMetrics[2]!.rawWidthMm).toBeCloseTo(2 * (503.6 + 6.0), 6);
+
+    // 90-degree arc jig reports true X/Y span (single quadrant, not 2*jigOuterR)
+    const arc90 = buildCurvedMandrelPlyPatterns({
+      mode: 'curved-mandrel-strap',
+      primaryLengthMm: 130,
+      finishedWidthMm: 22,
+      curvedMandrel: { innerMandrelRadiusMm: 30, bendAngleDeg: 90 },
+    });
+    expect(arc90.patterns[2]!.cutHoles).toHaveLength(0);
+    expect(arc90.plyMetrics[2]!.rawLengthMm).toBeCloseTo(39.6, 6);
+    expect(arc90.plyMetrics[2]!.rawWidthMm).toBeCloseTo(39.6, 6);
   });
 
   it('Mode 3 (drop-in-bag-liner): proves negative ease, core thickness, linear collar blend, gusset shrinkage & exact N_A === N_B parity', () => {
@@ -450,7 +472,8 @@ describe('specialty-construction (EQ-LEATH-012 — 5-Mode Multi-Ply Synthesizer 
     expect(Math.abs(coreBounds.width - (200 - 2 * expectedCoreInset))).toBeLessThanOrEqual(1e-9);
     expect(Math.abs(coreBounds.height - (150 - 2 * expectedCoreInset))).toBeLessThanOrEqual(1e-9);
     expect(res.patterns[2]!.leatherThicknessMm).toBe(3.0);
-    expect(res.patterns[2]!.metadata).toEqual({ role: 'core', laserCutSafe: true, foamInsetFromStitchMm: 4.0 });
+    expect(res.patterns[2]!.metadata).toEqual({ role: 'core', laserCutSafe: false, foamInsetFromStitchMm: 4.0 });
+    expect(res.plyMetrics[2]!.cutProcessSafeForCo2Laser).toBe(false);
     expect(res.blockingIssues).toHaveLength(0);
 
     // Zero foam thickness falls back to core ply thickness & foamInsetMm < 4.0 emits warning + clamps
