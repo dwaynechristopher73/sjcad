@@ -334,13 +334,13 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         scripts: Record<string, string>;
       };
       expect(rootPkg.scripts['lint']).not.toContain('eslint.baseline.mjs');
-      expect(runLintMod.LINT_GROUPS).toHaveLength(7);
+      expect(runLintMod.LINT_GROUPS).toHaveLength(8);
       for (const group of runLintMod.LINT_GROUPS) {
         expect(group.args).toContain('--max-warnings=0');
       }
     });
 
-    it('proves the 7 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
+    it('proves the 8 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
       const eslintConfigMod = (await import(
         pathToFileURL(path.join(REPO_ROOT, 'eslint.config.mjs')).href
       )) as {
@@ -517,9 +517,9 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       const allSixDirs = ['kernel', 'interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
       const lockedFloors: Readonly<Record<(typeof allSixDirs)[number], number>> = {
         kernel: 60,
-        interchange: 49,
+        interchange: 50,
         leather: 40,
-        horology: 33,
+        horology: 41,
         assembly: 61,
         cam: 42,
       };
@@ -1395,7 +1395,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify upward ratchet boundaries: @sjcad/cam 41% (< 42%, Wave 22 ADR 034) and @sjcad/interchange 48% (< 49%, Wave 21 ADR 033) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 41% (< 42%, Wave 22 ADR 034), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), and @sjcad/horology 40% (< 41%, Wave 23 ADR 035) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1431,8 +1431,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/2d/svg-exporter.ts': [
-              ...Array.from({ length: 48 }, () => 'Killed' as const),
-              ...Array.from({ length: 52 }, () => 'Survived' as const),
+              ...Array.from({ length: 49 }, () => 'Killed' as const),
+              ...Array.from({ length: 51 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1448,7 +1448,34 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowInterchangeCli.status).toBe(1);
-      expect(lowInterchangeCli.stderr).toContain('thresholds.break 49.00%');
+      expect(lowInterchangeCli.stderr).toContain('thresholds.break 50.00%');
+
+      const lowHorologyDir = makeTempDir('sjcad-mut-low-horology-');
+      const lowHorologyShardDir = path.join(lowHorologyDir, 'mutation-report-horology-pure');
+      mkdirSync(lowHorologyShardDir, { recursive: true });
+      writeFileSync(
+        path.join(lowHorologyShardDir, 'mutation.json'),
+        JSON.stringify(
+          makeStrykerReport({
+            'src/involute-gear.ts': [
+              ...Array.from({ length: 40 }, () => 'Killed' as const),
+              ...Array.from({ length: 60 }, () => 'Survived' as const),
+            ],
+          }),
+        ),
+        'utf8',
+      );
+      const lowHorologyCli = spawnSync(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, 'scripts', 'run-mutation-summary.mjs'),
+          `--in-dir=${lowHorologyDir}`,
+          '--host-class=ci',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      );
+      expect(lowHorologyCli.status).toBe(1);
+      expect(lowHorologyCli.stderr).toContain('thresholds.break 41.00%');
     });
 
     it('enforces two-layer completeness guard (Layer A exact canonical shards + duplicate rejection; Layer B exact stryker.config.json::mutate files) with zero false positives on single-shard dispatch and desktop runs', () => {
