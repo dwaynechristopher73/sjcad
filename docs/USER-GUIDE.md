@@ -1,4 +1,4 @@
-# SJ Cad User Guide (`v1.11.0`)
+# SJ Cad User Guide (`v1.12.0`)
 
 Welcome to **SJ Cad**, a local-first parametric 3D CAD/CAM workbench designed for daily shop use across **Leathercraft**, **Industrial Machinery**, and **Mechanical Horology**. Everything runs directly in your browser with zero cloud account required.
 
@@ -38,7 +38,7 @@ SJ Cad organizes modeling and manufacturing tools across **9 top-level ribbon ta
 
 1. **`SOLID`** — Core parametric 3D modeling: sketch-driven Extrude/Revolve/Cut, primitives (Box, Cylinder, Sphere, Cone, Torus), Modify (Fillet, Chamfer, Shell, Boolean Union/Subtract/Intersect), Construct (Datum Planes & Axes), Linear/Circular Patterns & Mirror, Loft & Sweep with guide curves, Solid Tools (**Direct Edit `G-11` #4** — Offset Face, Move Face Translate/Rotate, Delete Face & Heal — plus isotropic & native anisotropic `gp_GTrsf` **Mold Comp `OR-16`**), and History Undo/Redo.
 2. **`SKETCH`** — 2D parametric sketcher with 21 geometric/dimensional constraints (including symmetric, collinear, and G2 spline continuity), drawing tools (Line, Rectangle, Circle, Arc, Ellipse, Slot, Polygon, Control/Fit Splines, Text), modify tools (Offset, Trim, Extend, Fillet, Mirror, Pattern, Project), live DOF/redundancy diagnostics, and **3D Sketch (`G-11` #3)** spatial curves (`line3d`, `polyline3d`, `arc3d`, `spline3d`, `helix3d`, `curveOnSurface3d`) feeding `Sweep` primary spines & auxiliary guide rails.
-3. **`LEATHER`** — Direct access to **Leather Studio** (belts, wallets, watch straps, gussets, stitch lines, seam allowances, hide nesting) and **Unroll / Squish** 3D-to-2D surface flattening.
+3. **`LEATHER`** — Direct access to **Leather Studio** (belts, wallets, watch straps, gussets, **Multi-Ply Specialty Construction Studio & 1:1 Cut-List CAM Engine** [`specialty-multi-ply`: raised *bombé* straps, curved-mandrel straps, drop-in waterproof/Faraday bag liners, quilted panels, Mystery Braid blanks], stitch lines, seam allowances, hide nesting) and **Unroll / Squish** 3D-to-2D surface flattening.
 4. **`ASSEMBLY`** — Multi-body instance tree, Bill of Materials (BOM), **Non-Destructive Parametric Exploded Views (`G-11` #2)** (Auto-Explode, `auto`/`axial-z`/`radial` strategies, `0–100%` factor scrubbing, trace lines, bounded Undo/Redo, and guaranteed zero canonical STEP/BOM/CoM leakage), parallel-axis mass/CoM/inertia rollup, and XCAF STEP AP242 assembly export/import.
 5. **`MACHINERY`** — 19 3D `SE(3)` mates & joints, exact B-Rep interference/clash detection, parametric sheet-metal bends & flat patterns (with empirical K-factor override), exact orthographic HLR 2D projections (`D-01`), **Dimensioned 2D Technical Drawings Phase 1 & 2 (`D-02` / `G-08`)** with simultaneously openable Sheet Format/Title Block and GD&T/DRO accordions, ISO/ANSI sheets, planar Section A-A, magnified Detail B (1:1 true-world dimensions), ISO 1101 / ASME Y14.5 GD&T FCFs & Datum Triangles `[A][B][C]`, bolt-circle centermarks, Bridgeport Series I DRO XY hole coordinate tables, ISO 286 tolerances, `A-07` Active Assembly BOM tables, deterministic multi-sheet 1:1 **PDF 1.4 (`'SJ Cad 1.8.0'`) / SVG / DXF**, **Interactive 3D PMI Viewport Annotations & Live `H-04` Tolerance Stack-Up Link (`mbd-3d-pmi` True Model-Based Definition)** with face-anchored viewport callouts, real-time orbit projection, click-to-highlight contributor variance, and `MMC`/`LMC` capability closure, and **Native ISO 10303-242 STEP AP242 Semantic PMI (`X-04`)** export.
 6. **`HOROLOGY`** — Watch gear & pinion generators (involute and NIHS-20-02 epicycloidal), jewel bearing press-fit seats, ISO 286 limits/fits, tolerance stack-up (`WC`/`RSS`/`Cp`/`Cpk`), gear-train kinematics, and turning/Swiss-type handoff packages.
@@ -47,7 +47,7 @@ SJ Cad organizes modeling and manufacturing tools across **9 top-level ribbon ta
 9. **`EXPORT`** — ISO-10303-21 STEP (`AP203`/`AP214`/`AP242`) export, Tier-1 2D/3D Production Interchange (SVG, DXF, Clicker-Die, HPGL, STL, 3MF, Setup Sheets, Bridgeport DRO) with **Bidirectional Material Compensation (`OR-16`)** & Double-Compensation Guard, and Shop Output Folder selection.
 
 ### Toggleable Universal Hover-Help (`OR-14`)
-- Hover over any button, tab, input, or control across all 9 ribbon tabs and workbench drawers to see a crisp dark technical tooltip card explaining its purpose, units, and shop caveats (`702` entries precached offline in `/knowledge/hover-help-v1.json`).
+- Hover over any button, tab, input, or control across all 9 ribbon tabs and workbench drawers to see a crisp dark technical tooltip card explaining its purpose, units, and shop caveats (`708` entries precached offline in `/knowledge/hover-help-v1.json`).
 - Toggle Hover-Help **`ON` / `OFF`** anytime via the top-right **`?`** button, **`F1`**, or **`Shift+?`** (when not typing in a text field); press **`Escape`** to dismiss the active card immediately.
 
 ### Offline Virtual Machine Verifier (`OR-15`) & Bidirectional Material Compensation (`OR-16`)
@@ -82,7 +82,7 @@ Canonical geometry is always computed in right-handed Z-up **IEEE-754 double-pre
 ## 4. Vertical Shop Workflows
 
 ### A. Leathercraft (Surfacing, Unrolling, Stitching & Cutting)
-1. **Parametric Goods & Stitch Lines (`LEATHER` -> Leather Studio):** Generate belts, bifolds/wallets, watch straps, and gussets with configurable pricking-iron pitch, hole geometry/slant, edge margins, corner redistribution, and seam allowances.
+1. **Parametric Goods, Specialty Multi-Ply Studio & Stitch Lines (`LEATHER` -> Leather Studio):** Generate belts, bifolds/wallets, watch straps, gussets, and **Multi-Ply Specialty Construction** assemblies (*bombé* crowns, curved-mandrel neutral-axis stacks & closed `360°` jigs, drop-in negative-ease waterproof/Faraday bag liners, quilted panels, and Mystery Braid blanks) with configurable pricking-iron pitch, exact `N_A === N_B` mating-seam parity, hole geometry/slant, edge margins, corner redistribution, seam allowances, and live 1:1 cut-list reports (`20T`/`40T` clicker tonnage, Cobra Class 4 BOM, `DFM-L04` laser safety fallback).
 2. **3D-to-2D Flattening (`LEATHER` -> Unroll / Squish):**
    - Use **`UnrollSrf`** for developable surfaces (cylinders, cones, ruled gussets) with exact area & per-edge length error reports.
    - Use **`Squish`** for double-curved molded leather (holsters, wet-formed cases) with anisotropic along-backbone (`0°`) vs across-backbone (`90°`) material bias presets and a red/amber strain heatmap calibrated against Test 4.
