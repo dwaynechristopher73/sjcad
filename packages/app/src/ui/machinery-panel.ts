@@ -22,6 +22,7 @@ import type {
 import type { CalibrationSourceTag } from '../persistence/shop-calibration-store.js';
 import { createEl } from './dom.js';
 import {
+  bindDisplayLengthInput,
   createActionButton,
   createBadge,
   createCatalogSelectField,
@@ -463,14 +464,8 @@ export class MachineryPanel {
       'Machinery Workbench Tabs',
     );
 
-    const bindLen = (input: HTMLInputElement, setMm: (mm: number) => void): void => {
-      const sync = (): void => {
-        const raw = Number(input.value);
-        setMm(input.value.trim().length > 0 && Number.isFinite(raw) ? toCanonicalMm(raw, this.#displayUnit) : Number.NaN);
-      };
-      input.addEventListener('input', sync);
-      input.addEventListener('change', sync);
-    };
+    const bindLen = (input: HTMLInputElement, setMm: (mm: number) => void): void =>
+      bindDisplayLengthInput(input, () => this.#displayUnit, setMm);
 
     const makeViewCb = (view: StandardViewName): HTMLInputElement => {
       const cb = createEl('input', { testId: `mach-hlr-view-${view}`, attrs: { type: 'checkbox' } });
@@ -582,10 +577,14 @@ export class MachineryPanel {
     this.#smRadiusInput = makeNumInput('mach-sm-radius', 'Inside Bend Radius', 2, '0.5');
     this.#smAngleInput = makeNumInput('mach-sm-angle', 'Bend Angle (deg)', 90, '5');
     this.#smFlangeLenInput = makeNumInput('mach-sm-flange-len', 'Flange Length', 45, '5');
-    this.#smKFactorInput = createEl('input', {
+    this.#smKFactorInput = createNumberField({
       className: 'studio-input mach-num-sm',
       testId: 'mach-sm-kfactor-override',
-      attrs: { type: 'number', step: '0.01', min: '0.05', max: '0.95', placeholder: 'Auto (preset K)', 'aria-label': 'K-Factor Override (Test 5)' },
+      step: '0.01',
+      min: '0.05',
+      max: '0.95',
+      placeholder: 'Auto (preset K)',
+      ariaLabel: 'K-Factor Override (Test 5)',
     });
     this.#smKFactorInput.addEventListener('input', () => this.#updateMaterialBadge());
     this.#smKFactorInput.addEventListener('change', () => this.#updateMaterialBadge());
@@ -771,7 +770,7 @@ export class MachineryPanel {
     this.#pmiShowBtn = createActionButton('Show 3D PMI & Evaluate H-04', 'mach-pmi-3d-show-btn', () => callbacks.onGenerateHlr(this.#collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
     this.#pmiClearBtn = createActionButton('Clear 3D PMI Overlay', 'mach-pmi-3d-clear-btn', () => callbacks.onClearPmi3D?.(), 'studio-btn studio-input-grow');
     this.#pmiStackStatusEl = createStatusLine('mach-pmi-3d-stack-status', 'Click Show 3D PMI & Evaluate H-04 to anchor live 3D callouts & capability.');
-    this.#pmiContributorsListEl = createEl('div', { className: 'mach-pmi-3d-contributors', testId: 'mach-pmi-3d-contributors-list' });
+    this.#pmiContributorsListEl = createFieldGroup('mach-pmi-3d-contributors', 'mach-pmi-3d-contributors-list');
 
     this.#pmiControlsEl = createEl(
       'div',

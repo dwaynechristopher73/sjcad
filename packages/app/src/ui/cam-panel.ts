@@ -14,11 +14,11 @@ import type {
   TurningDialectId,
   TurningMachineStyle,
 } from '@sjcad/cam';
-import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
+import { fromCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
+  bindDisplayLengthInput,
   createActionButton,
-  createBadge,
   createButtonRow,
   createCatalogSelectField,
   createDivRow,
@@ -374,14 +374,8 @@ export class CamPanel {
     this.#soIn = makeNumInput('cam-stepover', 'Stepover', 2.0, '0.25', '0.05', '50');
     this.#engIn = makeNumInput('cam-engagement', 'Engagement', 45, '1', '5', '175');
 
-    const bindLen = (input: HTMLInputElement, setMm: (mm: number) => void): void => {
-      const update = (): void => {
-        const raw = Number(input.value);
-        setMm(input.value.trim().length > 0 && Number.isFinite(raw) ? toCanonicalMm(raw, this.#displayUnit) : Number.NaN);
-      };
-      input.addEventListener('input', update);
-      input.addEventListener('change', update);
-    };
+    const bindLen = (input: HTMLInputElement, setMm: (mm: number) => void): void =>
+      bindDisplayLengthInput(input, () => this.#displayUnit, setMm);
     bindLen(this.#sdIn, (mm) => {
       this.#stepdownMm = mm;
     });
@@ -434,7 +428,8 @@ export class CamPanel {
     this.#mtCutDepthIn = makeNumInput('cam-millturn-cut-depth', 'Cut Depth / Z-Len', 5.0, '0.5', '0.1', '500');
     this.#mtCountIn = makeNumInput('cam-millturn-count', 'Sides / Holes (N)', 6, '1', '1', '64');
     this.#mtRpmIn = makeNumInput('cam-millturn-live-rpm', 'Live Tool RPM', 3000, '100', '100', '30000');
-    this.#mtSubCb = createEl('input', { testId: 'cam-millturn-subspindle-cb', attrs: { type: 'checkbox' } });
+    const mtSubBox = createLabeledCheckbox('Sync Sub-Spindle Transfer (G199/M213)', 'cam-millturn-subspindle-cb', false);
+    this.#mtSubCb = mtSubBox.checkbox;
     bindLen(this.#mtFeatSizeIn, (mm) => { this.#mtFeatSizeMm = mm; });
     bindLen(this.#mtToolDiaIn, (mm) => { this.#mtToolDiaMm = mm; });
     bindLen(this.#mtCutDepthIn, (mm) => { this.#mtCutDepthMm = mm; });
@@ -448,7 +443,7 @@ export class CamPanel {
       createDivRow('studio-row', this.#mtFeatSizeLbl, this.#mtToolDiaLbl),
       createDivRow('studio-row', this.#mtCutDepthLbl, mkF('Sides / Holes (N)', this.#mtCountIn)),
       mkF('Live Tool RPM', this.#mtRpmIn),
-      createEl('label', { className: 'studio-checkbox-label' }, this.#mtSubCb, createBadge('Sync Sub-Spindle Transfer (G199/M213)', '')),
+      mtSubBox.row,
     );
     this.#mtControlsEl.hidden = true;
     this.#mtControlsEl.style.display = 'none';

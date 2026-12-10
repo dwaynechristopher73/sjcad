@@ -4113,14 +4113,9 @@ function handleExportHlrOrSetupPackage(
     const hlrDxf = exportAc1015Dxf(hlr.document);
 
     const activeMoldComp = getSessionActiveMoldComp();
+    const hlrCompCfg = resolveCompConfigWithTree(undefined, undefined, activeMoldComp);
     const hlrMatComp: ResolvedMaterialCompensation | null =
-      activeMoldComp !== undefined
-        ? resolveMaterialCompensationConfig({
-            enabled: true,
-            materialId: activeMoldComp.materialId,
-            alreadyCompensatedInTree: activeMoldComp,
-          })
-        : null;
+      hlrCompCfg !== undefined ? resolveMaterialCompensationConfig(hlrCompCfg) : null;
     const sheet = buildStandardSetupSheet({
       documentTitle: title,
       partName: title,

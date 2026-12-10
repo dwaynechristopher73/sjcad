@@ -1124,6 +1124,55 @@ export const W15_STATIC_TABLE_SPECS: readonly StaticTableExternalizationSpec[] =
     varName: 'DEFAULT_LEATHER_LAYER_MAPPING',
     kind: 'object',
   },
+  // W24-R3 Wave 24 Stage 0A verified zero-init-deref bundled static tables (50 -> 58)
+  {
+    suffix: '/packages/app/src/ui/m34c-drafts.ts',
+    sectionKey: 'axisPresetVecs',
+    varName: 'AXIS_PRESET_VECS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/app/src/ui/studio-drawer.ts',
+    sectionKey: 'specialtyDefaults',
+    varName: 'SPECIALTY_DEFAULTS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/kernel/src/document/document-session.ts',
+    sectionKey: 'emptyBrepEvolution',
+    varName: 'EMPTY_BREP_EVOLUTION',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/app/src/ui/ribbon.ts',
+    sectionKey: 'autosaveLabels',
+    varName: 'AUTOSAVE_LABELS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/cam/src/turning/turning-backplot.ts',
+    sectionKey: 'bpQuadrantShift',
+    varName: 'BP_QUADRANT_SHIFT',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/cam/src/turning/turning-2axis.ts',
+    sectionKey: 'quadrantTipShift',
+    varName: 'QUADRANT_TIP_SHIFT',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/2d/export-2d-ir.ts',
+    sectionKey: 'layerCutPriority',
+    varName: 'LAYER_CUT_PRIORITY',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/interchange/src/2d/hlr-projection.ts',
+    sectionKey: 'categoryPrecedence',
+    varName: 'CATEGORY_PRECEDENCE',
+    kind: 'object',
+  },
 ];
 
 function findConstStatementEnd(code: string, eqPos: number): number {
@@ -1421,6 +1470,7 @@ const PROP_ACCESS_SKIP_ROOTS = new Set([
 ]);
 
 const PROP_ACCESS_MIN_LEN = 5;
+const PROP_ACCESS_SKIP_NAMES = new Set(['length']);
 
 function isInAssignmentTarget(node: ts.Node): boolean {
   let cur: ts.Node = node;
@@ -1496,8 +1546,11 @@ function isPurePrimitiveAst(
   return false;
 }
 
-function collectPreHydrationNames(sf: ts.SourceFile, role: ChunkCopyRole): Set<string> {
-  if (role === 'occt') return new Set();
+function collectPreHydrationNames(
+  sf: ts.SourceFile,
+  role: ChunkCopyRole,
+): { readonly names: Set<string>; readonly methods: Set<string> } {
+  if (role === 'occt') return { names: new Set(), methods: new Set() };
   const topDecls = new Map<string, ts.Node>();
   for (const st of sf.statements) {
     if (ts.isFunctionDeclaration(st) && st.name !== undefined) {
@@ -1514,11 +1567,34 @@ function collectPreHydrationNames(sf: ts.SourceFile, role: ChunkCopyRole): Set<s
   }
 
   const called = new Set<string>();
+  const calledMethods = new Set<string>();
+  const visitedClassMethods = new Set<string>();
   const queue: string[] = [];
   const enqueue = (name: string): void => {
     if (!called.has(name)) {
       called.add(name);
       queue.push(name);
+    }
+  };
+  const scanClassMethod = (cname: string, m: ts.MethodDeclaration): void => {
+    if (m.body === undefined || !ts.isIdentifier(m.name)) return;
+    const key = `${cname}.${m.name.text}`;
+    if (visitedClassMethods.has(key)) return;
+    visitedClassMethods.add(key);
+    ts.forEachChild(m.body, scanEagerCalls);
+  };
+  const enqueueMethod = (mname: string): void => {
+    if (calledMethods.has(mname)) return;
+    calledMethods.add(mname);
+    for (const cname of called) {
+      const decl = topDecls.get(cname);
+      if (decl !== undefined && ts.isClassDeclaration(decl)) {
+        for (const m of decl.members) {
+          if (ts.isMethodDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === mname) {
+            scanClassMethod(cname, m);
+          }
+        }
+      }
     }
   };
 
@@ -1529,13 +1605,13 @@ function collectPreHydrationNames(sf: ts.SourceFile, role: ChunkCopyRole): Set<s
     if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
       enqueue(node.expression.text);
     }
-    if (
-      role === 'main' &&
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      ts.isIdentifier(node.expression.expression)
-    ) {
-      enqueue(node.expression.expression.text);
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      if (role === 'main' && ts.isIdentifier(node.expression.expression)) {
+        enqueue(node.expression.expression.text);
+      }
+      if (ts.isIdentifier(node.expression.name)) {
+        enqueueMethod(node.expression.name.text);
+      }
     }
     ts.forEachChild(node, scanEagerCalls);
   };
@@ -1570,17 +1646,29 @@ function collectPreHydrationNames(sf: ts.SourceFile, role: ChunkCopyRole): Set<s
           ts.forEachChild(m.body, scanEagerCalls);
         } else if (ts.isPropertyDeclaration(m) && m.initializer !== undefined) {
           scanEagerCalls(m.initializer);
-        } else if (role === 'main' && ts.isMethodDeclaration(m) && m.body !== undefined) {
+        } else if (ts.isClassStaticBlockDeclaration(m)) {
           ts.forEachChild(m.body, scanEagerCalls);
+        } else if ((ts.isGetAccessorDeclaration(m) || ts.isSetAccessorDeclaration(m)) && m.body !== undefined) {
+          ts.forEachChild(m.body, scanEagerCalls);
+        } else if (
+          ts.isMethodDeclaration(m) &&
+          ts.isIdentifier(m.name) &&
+          calledMethods.has(m.name.text)
+        ) {
+          scanClassMethod(name, m);
         }
       }
     } else if (isAstFunctionLike(decl) && decl.body !== undefined) {
-      ts.forEachChild(decl.body, scanEagerCalls);
+      if (ts.isBlock(decl.body)) {
+        ts.forEachChild(decl.body, scanEagerCalls);
+      } else {
+        scanEagerCalls(decl.body);
+      }
     } else {
       scanEagerCalls(decl);
     }
   }
-  return called;
+  return { names: called, methods: calledMethods };
 }
 
 function evalPureJsonAst(
@@ -1692,7 +1780,7 @@ function scanChunkCopyItems(
   readonly propAccesses: readonly ChunkPropAccessItem[];
 } {
   const sf = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  const preHydrationNames = collectPreHydrationNames(sf, role);
+  const { names: preHydrationNames, methods: preHydrationMethods } = collectPreHydrationNames(sf, role);
   const sjTNames = new Set<string>();
   const sjSNames = new Set<string>();
   const safeObjFns = new Set<string>();
@@ -1749,6 +1837,16 @@ function scanChunkCopyItems(
   const walk = (n: ts.Node, outerBlock: ts.Block | null, inSafeFn: boolean): void => {
     // Skip any class/function invoked eagerly at module evaluation before hydration completes!
     if (ts.isClassDeclaration(n) && n.name !== undefined && preHydrationNames.has(n.name.text)) {
+      for (const member of n.members) {
+        if (
+          ts.isMethodDeclaration(member) &&
+          ts.isIdentifier(member.name) &&
+          !preHydrationMethods.has(member.name.text) &&
+          member.body !== undefined
+        ) {
+          walk(member, outerBlock, inSafeFn);
+        }
+      }
       return;
     }
     if (ts.isFunctionDeclaration(n) && n.name !== undefined && preHydrationNames.has(n.name.text)) {
@@ -1798,6 +1896,7 @@ function scanChunkCopyItems(
         n.name.text.length >= PROP_ACCESS_MIN_LEN &&
         !n.name.text.startsWith('__sj') &&
         !CHUNK_COPY_SKIP.has(n.name.text) &&
+        !PROP_ACCESS_SKIP_NAMES.has(n.name.text) &&
         n.expression.kind !== ts.SyntaxKind.SuperKeyword &&
         !ts.isNumericLiteral(n.expression) &&
         !(ts.isIdentifier(n.expression) && PROP_ACCESS_SKIP_ROOTS.has(n.expression.text))
@@ -1840,6 +1939,32 @@ function scanChunkCopyItems(
             start: n.name.getStart(sf),
             end: n.name.getEnd(),
             name: n.name.text,
+            optional: false,
+          });
+        }
+      }
+      if (
+        role !== 'occt' &&
+        ts.isBindingElement(n) &&
+        n.propertyName !== undefined &&
+        ts.isIdentifier(n.propertyName) &&
+        n.propertyName.text.length >= PROP_ACCESS_MIN_LEN &&
+        n.propertyName.text !== '__proto__' &&
+        !n.propertyName.text.startsWith('__sj') &&
+        !CHUNK_COPY_SKIP.has(n.propertyName.text)
+      ) {
+        if (nextBlock !== null) {
+          pushItem(nextBlock, {
+            start: n.propertyName.getStart(sf),
+            end: n.propertyName.getEnd(),
+            value: n.propertyName.text,
+            kind: 'prop',
+          });
+        } else {
+          propAccesses.push({
+            start: n.propertyName.getStart(sf),
+            end: n.propertyName.getEnd(),
+            name: n.propertyName.text,
             optional: false,
           });
         }
@@ -2488,7 +2613,7 @@ function planBlockSlotLayout(
   sf: ts.SourceFile,
   role: ChunkCopyRole,
 ): BlockSlotLayout {
-  const minSeq = role === 'main' ? 4 : 5;
+  const minSeq = role === 'main' ? 3 : 5;
   const byBlock = new Map<ts.Block, { item: ChunkCollectedItem; id: number }[]>();
   const nonSeq: { item: ChunkCollectedItem; id: number }[] = [];
 
@@ -2622,7 +2747,7 @@ export function collectChunkCopyBlocks(
   const itemToId = (it: ChunkCollectedItem): number | undefined =>
     it.objKey !== undefined ? objKeyToNegId.get(it.objKey) : allMap.get(it.value);
 
-  const minCount = role === 'worker' ? 3 : 2;
+  const minCount = 2;
   const blocks: number[][] = [];
   const blockSigSet = new Set<string>();
   const singleFreq = new Map<number, number>();
@@ -2734,6 +2859,12 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
     for (const c of '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ') {
       extraPool.push(`${p}${c}`);
     }
+  }
+  for (const c of 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+    extraPool.push(`${c}$`, `${c}_`);
+  }
+  for (const c of '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ') {
+    extraPool.push(`$${c}_`, `_${c}$`);
   }
   const pickSym = (...candidates: readonly string[]): string | null => {
     for (const c of candidates) {
@@ -2854,7 +2985,7 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
   if (mapCtorSym !== null) declMap.set('NEW_Map', `${mapCtorSym}=Map`);
   const setCtorSym = role === 'worker' ? pickSym('$s', '_s', '$z') : null;
   if (setCtorSym !== null) declMap.set('NEW_Set', `${setCtorSym}=Set`);
-  const void0Sym = pickSym('_u', '$u', '$0', '_0', '$_u');
+  const void0Sym = pickSym('_u', '$u', '$0', '_0');
   if (void0Sym !== null) declMap.set('VOID_0', `${void0Sym}=void 0`);
 
   const rangeThrowSym = pickSym('_R', '$R', '$5');
@@ -3110,7 +3241,7 @@ export function optimizeChunkWithCopyBlocks(
   const cloneSym = pickShortSym(['_c', '$c', '_k', '$k'], '__sjC');
   const fmtSym = pickShortSym(['_f', '$f', '_t', '$t'], '__sjF');
   const objSym = pickShortSym(['_o', '$o', '_m', '$m'], '__sjO');
-  const minCount = role === 'worker' ? 3 : 2;
+  const minCount = 2;
   const edits: { start: number; end: number; rep: string }[] = [];
   let usedB = false;
   let usedK = false;
@@ -3194,7 +3325,7 @@ export function optimizeChunkWithCopyBlocks(
           const insPos = getBlockInsertOffset(blk, sf);
           usedB = true;
           const cursorByBlock = new Map<ts.Block, string>();
-          let outerCursorDecl = '';
+          let outerCursorBind = '';
           for (const sp of layout.seqPlans) {
             const subIdents = sp.block === blk ? blkIdents : collectAstIdentifiers(sp.block);
             let pName = '$p';
@@ -3206,7 +3337,7 @@ export function optimizeChunkWithCopyBlocks(
             }
             cursorByBlock.set(sp.block, pName);
             if (sp.block === blk) {
-              outerCursorDecl = `let ${pName}=${String(sp.startOffset)};`;
+              outerCursorBind = `,${pName}=${String(sp.startOffset)}`;
             } else {
               const subIns = getBlockInsertOffset(sp.block, sf);
               edits.push({ start: subIns, end: subIns, rep: `let ${pName}=${String(sp.startOffset)};` });
@@ -3215,7 +3346,9 @@ export function optimizeChunkWithCopyBlocks(
           edits.push({
             start: insPos,
             end: insPos,
-            rep: `const ${vName}=${bSym}[${String(bid)}];${outerCursorDecl}`,
+            rep: outerCursorBind.length > 0
+              ? `let ${vName}=${bSym}[${String(bid)}]${outerCursorBind};`
+              : `const ${vName}=${bSym}[${String(bid)}];`,
           });
           for (const it of items) {
             const seqBlk = layout.seqItemToBlock.get(it);

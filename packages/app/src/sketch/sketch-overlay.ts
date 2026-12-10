@@ -1354,9 +1354,9 @@ export class SketchOverlayLayer {
       node.group.style.display = '';
       node.group.dataset['state'] = state;
       node.group.dataset['selected'] = String(selected);
-      node.group.setAttribute('transform', `translate(${gx.toFixed(1)}, ${gy.toFixed(1)})`);
-      node.bg.setAttribute('stroke', color);
-      node.text.setAttribute('fill', color);
+      setSvgAttrs(node.group, { transform: `translate(${gx.toFixed(1)}, ${gy.toFixed(1)})` });
+      setSvgAttrs(node.bg, { stroke: color });
+      setSvgAttrs(node.text, { fill: color });
     }
 
     for (const [id, node] of this.#constraintPool.entries()) {

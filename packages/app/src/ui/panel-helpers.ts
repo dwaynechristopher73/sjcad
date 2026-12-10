@@ -159,21 +159,23 @@ export function createMachCheckLabel(checkbox: HTMLInputElement, text: string): 
 export function createNumberField(options: {
   readonly testId: string;
   readonly ariaLabel: string;
-  readonly value: number;
+  readonly value?: number | undefined;
   readonly step?: string | undefined;
   readonly min?: string | undefined;
   readonly max?: string | undefined;
+  readonly placeholder?: string | undefined;
   readonly className?: string | undefined;
   readonly onChange?: ((value: number) => void) | undefined;
 }): HTMLInputElement {
   const attrs: Record<string, string> = {
     type: 'number',
-    value: String(options.value),
     'aria-label': options.ariaLabel,
   };
+  if (options.value !== undefined) attrs['value'] = String(options.value);
   if (options.step !== undefined) attrs['step'] = options.step;
   if (options.min !== undefined) attrs['min'] = options.min;
   if (options.max !== undefined) attrs['max'] = options.max;
+  if (options.placeholder !== undefined) attrs['placeholder'] = options.placeholder;
 
   const input = createEl('input', {
     className: options.className ?? 'studio-input',
@@ -803,4 +805,28 @@ export function parseDisplayVec3Mm(
     ok: true,
     vec: [parsed.vec[0] * scale, parsed.vec[1] * scale, parsed.vec[2] * scale],
   };
+}
+
+/** Bind `input` + `change` listeners converting a display-unit numeric input into canonical mm (`W24-R1`). */
+export function bindDisplayLengthInput(
+  input: HTMLInputElement,
+  getUnit: () => DisplayUnit,
+  setMm: (mm: number) => void,
+  options?: { readonly positiveOnly?: boolean | undefined; readonly isRawCount?: (() => boolean) | undefined },
+): void {
+  const sync = (): void => {
+    const raw = Number(input.value);
+    if (options?.positiveOnly === true) {
+      if (!Number.isFinite(raw) || raw <= 0) return;
+      setMm(options.isRawCount?.() === true ? raw : raw * DISPLAY_UNIT_TO_MM[getUnit()]);
+      return;
+    }
+    setMm(
+      input.value.trim().length > 0 && Number.isFinite(raw)
+        ? raw * DISPLAY_UNIT_TO_MM[getUnit()]
+        : Number.NaN,
+    );
+  };
+  input.addEventListener('input', sync);
+  input.addEventListener('change', sync);
 }
