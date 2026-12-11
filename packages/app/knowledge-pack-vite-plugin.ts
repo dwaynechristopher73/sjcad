@@ -1391,6 +1391,29 @@ const EAGER_CALLBACK_METHODS = new Set([
   'sort',
 ]);
 
+// Hot per-triangle / per-edge Three.js raycasting methods in `index-*.js` (`P-11` hover-pick gate):
+// keeping direct dot-property accesses avoids computed `_B[...]` bracket overhead inside tight pick loops.
+const HOT_RAYCAST_METHODS = new Set([
+  'raycast',
+  '_computeIntersections',
+  '_checkIntersection',
+  'intersectTriangle',
+  'intersectBox',
+  'intersectSphere',
+  'distanceSqToSegment',
+  'fromBufferAttribute',
+  'getX',
+  'getY',
+  'getZ',
+  'getNormal',
+  'setFromCamera',
+  'updateMatrixWorld',
+  'updateWorldMatrix',
+  'applyMatrix4',
+  'setHoveredFace',
+  'setHoveredEdge',
+]);
+
 function isAstIife(n: ts.Node): boolean {
   if (!ts.isFunctionExpression(n) && !ts.isArrowFunction(n)) return false;
   let cur: ts.Node = n;
@@ -1836,15 +1859,20 @@ function scanChunkCopyItems(
 
   const walk = (n: ts.Node, outerBlock: ts.Block | null, inSafeFn: boolean): void => {
     // Skip any class/function invoked eagerly at module evaluation before hydration completes!
+    // In `main`, pre-hydration classes include Three.js hot math/geometry/raycast/WebGL classes
+    // (Vector3, Matrix4, BufferAttribute, Mesh, Object3D, WebGLRenderer, Viewport); keeping their
+    // methods free of `_B` computed-property lookups preserves Wave 23 `P-11` hover-pick latency.
     if (ts.isClassDeclaration(n) && n.name !== undefined && preHydrationNames.has(n.name.text)) {
-      for (const member of n.members) {
-        if (
-          ts.isMethodDeclaration(member) &&
-          ts.isIdentifier(member.name) &&
-          !preHydrationMethods.has(member.name.text) &&
-          member.body !== undefined
-        ) {
-          walk(member, outerBlock, inSafeFn);
+      if (role !== 'main') {
+        for (const member of n.members) {
+          if (
+            ts.isMethodDeclaration(member) &&
+            ts.isIdentifier(member.name) &&
+            !preHydrationMethods.has(member.name.text) &&
+            member.body !== undefined
+          ) {
+            walk(member, outerBlock, inSafeFn);
+          }
         }
       }
       return;
@@ -1866,6 +1894,15 @@ function scanChunkCopyItems(
     let nextSafe = inSafeFn;
     if (isAstFunctionLike(n)) {
       if (isAstIife(n) || (!inSafeFn && isAstEagerTopLevelCallback(n))) {
+        return;
+      }
+      if (
+        role === 'main' &&
+        ((ts.isMethodDeclaration(n) && ts.isIdentifier(n.name) && HOT_RAYCAST_METHODS.has(n.name.text)) ||
+          (ts.isFunctionDeclaration(n) &&
+            n.body !== undefined &&
+            code.slice(n.body.getStart(sf), n.body.getEnd()).includes('.intersectTriangle(')))
+      ) {
         return;
       }
       if (hasBootstrapMarker(n, code, sf)) {
