@@ -34,7 +34,9 @@
     "src/turning/turning-backplot.ts",
     "src/turning/turning-post.ts",
     "src/turning/turning-schema.ts",
-    "src/verify/cnc-offline-verifier.ts"
+    "src/verify/cnc-offline-verifier.ts",
+    "src/workholding/multi-setup-workholding.ts",
+    "src/workholding/probing-and-pickup.ts"
   ],
   "thresholds": {
     "high": 80,

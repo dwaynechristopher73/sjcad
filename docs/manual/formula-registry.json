@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.12.0",
+  "platformVersion": "1.13.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2237,6 +2237,77 @@
         "X-07"
       ],
       "calibrationTests": []
+    },
+    {
+      "id": "EQ-CAM-012",
+      "title": "Multi-Setup Workholding, Proper SE(3) Op10 -> Op20 Flip-Op Datum Transfer (G54..G59), Soft-Jaw/Parallel Z-Stackup & Fixture Keep-Out Envelope Verification (C-08 / K-08)",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "exact-analytical",
+      "formula": "p_Op20 = R_flip * p_Op10 + t_flip (R^T R = I_3, det(R) = +1); R_x(pi) = diag(1,-1,-1); R_y(pi) = diag(-1,1,-1); Z_partBottom = Z_viseBed + h_seat; h_grip = Z_jawTop - Z_partBottom >= min(3.0, 0.25*H_stock); Z_clear >= max(Z_partTop, Z_fixtureMax) + m_retract",
+      "units": "mm, deg",
+      "toleranceOrBound": "|det(R) - 1| <= 1e-12 & ||R^T R - I_3||_max <= 1e-12 (mirror reflections det = -1 strictly rejected); SE(3) inverse round-trip <= 1e-12 mm; Z-stackup closure <= 1e-6 mm; 5 shop fixtures keep-out collision & Z_clear guard; 3 shop machine envelopes (Bridgeport 762x305x406, Haas Mini Mill 406x356x381, Tormach 1100MX 457x279x413 mm)",
+      "sourceFiles": [
+        "packages/cam/src/workholding/multi-setup-workholding.ts"
+      ],
+      "exportedSymbols": [
+        "WORKHOLDING_MACHINE_ENVELOPES",
+        "KURT_D688_VISE_DEFAULTS_MM",
+        "buildProperRotationX",
+        "buildProperRotationY",
+        "validateSe3Transform",
+        "applySe3Point",
+        "invertSe3Transform",
+        "computeFlipOpSe3Transform",
+        "buildFixtureKeepOutBoxes",
+        "checkToolEnvelopeAgainstKeepOuts",
+        "buildMultiSetupWorkholdingPlan"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/workholding/multi-setup-workholding.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-08",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
+    },
+    {
+      "id": "EQ-CAM-013",
+      "title": "CNC Touch-Probing (G65 P9832..P9833 Haas Renishaw WIPS & G38.2 + G10 L20 P1..P6 LinuxCNC/PathPilot), Analytic 3-Point Bore Circumcenter & Bridgeport Series I OR-04 Edge-Finder Pickup Law (C-07 / K-08)",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "normative",
+      "formula": "G54..G59 <-> S1..S6 / P1..P6; x_center = x_nom - s * (D_tip/2); D_bore = 2*(R_circum + R_tip), D_boss = 2*(R_circum - R_tip); CNC spindle M05 strictly (0 M03/M04); Bridgeport DRO findForbiddenCncCodeTokens(md) === 0",
+      "units": "mm, in, deg, mm/min, rpm",
+      "toleranceOrBound": "Signed +/-R_tip compensation <= 1e-12 mm (no Haas G65 double-comp); 3-point bore circumcenter <= 1e-9 mm (collinear rejected); 7/7 safety interlocks + adversarial tamper rejection; Bridgeport 0.200 in / 10.000 mm edge-finder 800-1200 RPM (<= 1500 RPM hard) & strictly 0 G/M tokens (OR-04); K-08 3x SHA-256 deterministic",
+      "sourceFiles": [
+        "packages/cam/src/workholding/probing-and-pickup.ts"
+      ],
+      "exportedSymbols": [
+        "wcsOffsetToRegisterIndex",
+        "computeStylusCompensatedCoordMm",
+        "solveThreePointCircleCenter",
+        "emitHaasRenishawProbeRoutine",
+        "emitLinuxCncG38ProbeRoutine",
+        "emitBridgeportEdgeFinderDroSheet",
+        "verifyProbeRoutineBackPlot",
+        "generateWorkholdingProbeRoutine"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/workholding/probing-and-pickup.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-07",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
     }
   ]
 }

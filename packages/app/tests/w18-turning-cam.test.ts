@@ -40,13 +40,14 @@ function makeValidTurningParams(overrides?: Partial<CamTurningGenerateParams>): 
 }
 
 describe('Wave 18 Phase 18B — H-07 Turning UI Contracts, Unit Parity & 52->52 RPC Compatibility', () => {
-  it('preserves existing milling CAM_STRATEGY_OPTIONS (5) and CAM_DIALECT_OPTIONS (8) intact', () => {
+  it('preserves existing milling CAM_STRATEGY_OPTIONS (6) and CAM_DIALECT_OPTIONS (8) intact', () => {
     expect(CAM_STRATEGY_OPTIONS.map((s) => s.value)).toEqual([
       '2d-contour',
       '2d-adaptive',
       '3d-parallel',
       '3plus2-positional',
       '5-axis-swarf',
+      'workholding-and-probing',
     ]);
     expect(CAM_DIALECT_OPTIONS.map((d) => d.value)).toEqual([
       'haas-ngc',
