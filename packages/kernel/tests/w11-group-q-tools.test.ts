@@ -334,13 +334,13 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         scripts: Record<string, string>;
       };
       expect(rootPkg.scripts['lint']).not.toContain('eslint.baseline.mjs');
-      expect(runLintMod.LINT_GROUPS).toHaveLength(8);
+      expect(runLintMod.LINT_GROUPS).toHaveLength(9);
       for (const group of runLintMod.LINT_GROUPS) {
         expect(group.args).toContain('--max-warnings=0');
       }
     });
 
-    it('proves the 8 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
+    it('proves the 9 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
       const eslintConfigMod = (await import(
         pathToFileURL(path.join(REPO_ROOT, 'eslint.config.mjs')).href
       )) as {
@@ -518,7 +518,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       const lockedFloors: Readonly<Record<(typeof allSixDirs)[number], number>> = {
         kernel: 60,
         interchange: 50,
-        leather: 40,
+        leather: 42,
         horology: 41,
         assembly: 61,
         cam: 42,
@@ -1478,6 +1478,33 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       );
       expect(lowHorologyCli.status).toBe(1);
       expect(lowHorologyCli.stderr).toContain('thresholds.break 41.00%');
+
+      const lowLeatherDir = makeTempDir('sjcad-mut-low-leather-');
+      const lowLeatherShardDir = path.join(lowLeatherDir, 'mutation-report-leather-patterns-stitch');
+      mkdirSync(lowLeatherShardDir, { recursive: true });
+      writeFileSync(
+        path.join(lowLeatherShardDir, 'mutation.json'),
+        JSON.stringify(
+          makeStrykerReport({
+            'src/stitch-line.ts': [
+              ...Array.from({ length: 41 }, () => 'Killed' as const),
+              ...Array.from({ length: 59 }, () => 'Survived' as const),
+            ],
+          }),
+        ),
+        'utf8',
+      );
+      const lowLeatherCli = spawnSync(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, 'scripts', 'run-mutation-summary.mjs'),
+          `--in-dir=${lowLeatherDir}`,
+          '--host-class=ci',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      );
+      expect(lowLeatherCli.status).toBe(1);
+      expect(lowLeatherCli.stderr).toContain('thresholds.break 42.00%');
     });
 
     it('enforces two-layer completeness guard (Layer A exact canonical shards + duplicate rejection; Layer B exact stryker.config.json::mutate files) with zero false positives on single-shard dispatch and desktop runs', () => {
