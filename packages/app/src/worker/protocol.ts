@@ -34,6 +34,9 @@ import type {
 } from '@sjcad/assembly';
 import type {
   BearingHousingHoleZone,
+  CaliberChronometryPresetId,
+  HairspringCurveKind,
+  MainspringAlloyId,
   MicroScrewDesignation,
   PmiToleranceStackLinkResult,
   WatchToothProfileMode,
@@ -930,6 +933,44 @@ export interface HorologyStepExportPayload {
   readonly vda4955: HorologyVda4955Summary;
 }
 
+export interface HorologyChronometryRequestParams {
+  readonly enabled: true;
+  readonly presetId: CaliberChronometryPresetId;
+  readonly alloyId: MainspringAlloyId;
+  readonly hairspringCurveKind: HairspringCurveKind;
+  readonly barrelInternalDiameterMm: number;
+  readonly poiseErrorUm: number;
+  readonly beatErrorMs: number;
+  readonly balanceLiftAngleDeg: number;
+}
+
+export interface HorologyChronometryPayload {
+  readonly presetId: CaliberChronometryPresetId;
+  readonly usableTurns: number;
+  readonly torquePlateauNmm: number;
+  readonly fatigueSafetyFactor: number;
+  readonly effectivePowerReserveHours: number;
+  readonly reserveLimiter: 'kinematic-turns' | 'energy-budget';
+  readonly beatRateVph: number;
+  readonly frequencyHz: number;
+  readonly poiseNullAmplitudeDeg: number;
+  readonly poiseDeltaAt270DegSPerDay: number;
+  readonly balanceLiftAngleDeg: number;
+  readonly palletForkLiftAngleDeg: number;
+  readonly hasPositiveDrawOnBothStones: boolean;
+  readonly beatErrorMs: number;
+  readonly beatErrorSeverity: 'ok' | 'warning' | 'fail';
+  readonly predictedAmplitudeFullWindDeg: number;
+  readonly coscMeanDailyRateSPerDay: number;
+  readonly coscMaxSpreadSPerDay: number;
+  readonly coscVerticalMinusHorizontalSPerDay: number;
+  readonly coscThermalCoeffSPerDayPerC: number;
+  readonly coscAllPassed: boolean;
+  readonly allPassed: boolean;
+  readonly warnings: readonly string[];
+  readonly timingSheetMarkdown: string;
+}
+
 export interface HorologyFitsRequestParams {
   readonly jewelOdMm: number;
   readonly jewelHoleMm: number;
@@ -941,6 +982,7 @@ export interface HorologyFitsRequestParams {
   readonly bearingHousingZone: BearingHousingHoleZone;
   readonly screwDesignation: MicroScrewDesignation;
   readonly symmetricPinFaultDemo: boolean;
+  readonly chronometry?: HorologyChronometryRequestParams | undefined;
 }
 
 export interface HorologyFitsPayload {
@@ -1022,6 +1064,7 @@ export interface HorologyFitsPayload {
     readonly rssMaxMm: number;
     readonly cpk: number | null;
   };
+  readonly chronometry?: HorologyChronometryPayload | undefined;
 }
 
 export interface Hg2PairRequestParams {

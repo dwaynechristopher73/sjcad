@@ -117,7 +117,12 @@ export const MUTATION_PACKAGES = Object.freeze([
     packageName: '@sjcad/horology',
     dir: 'packages/horology',
     phase: 'phase-2a',
-    shards: Object.freeze(['horology-pure', 'horology-pmi-link']),
+    shards: Object.freeze([
+      'horology-pure',
+      'horology-pmi-link',
+      'horology-mainspring-barrel',
+      'horology-chronometry-escapement',
+    ]),
   }),
   Object.freeze({
     id: 'assembly',

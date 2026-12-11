@@ -721,6 +721,45 @@
       "category": "Horology",
       "summary": "Generate the micron-precision B-Rep watch component and render it in the 3D viewport."
     },
+    "horo-chrono-alloy": {
+      "title": "Mainspring Alloy",
+      "category": "Horology",
+      "summary": "Select the reference-default mainspring strip alloy (Nivaflex 45/5, Carbon Steel C1095, or Elgiloy) to evaluate neutral-axis bending stress, yield safety factor, and barrel torque.",
+      "tip": "Thick blades on small arbors can exceed carbon-steel yield limits unless pre-curved."
+    },
+    "horo-chrono-barrel-id": {
+      "title": "Barrel Internal Diameter",
+      "category": "Horology",
+      "summary": "Set the internal mainspring barrel drum diameter D_b used with the classical 1/3 arbor rule and 50% annular occupancy to compute usable turns, energy, and power reserve.",
+      "tip": "Follows the active display unit (mm, um, or in) while solving in canonical millimeters."
+    },
+    "horo-chrono-beat-error-ms": {
+      "title": "Timegrapher Beat Error",
+      "category": "Horology",
+      "summary": "Enter the tick-to-tock asymmetry |t_tick - t_tock| in milliseconds to audit escapement centering and timing-sheet health.",
+      "tip": "Workshop target is <= 0.5 ms; values above 0.8 ms warn and above 1.5 ms fail."
+    },
+    "horo-chrono-hairspring": {
+      "title": "Hairspring Terminal Curve",
+      "category": "Horology",
+      "summary": "Compare a concentric Phillips overcoil against a flat spiral hairspring to evaluate Grossmann eccentric breathing isochronism drift across balance amplitudes."
+    },
+    "horo-chrono-lift-angle-deg": {
+      "title": "Balance-Roller Lift Angle",
+      "category": "Horology",
+      "summary": "Set the timegrapher balance-roller lift angle (typically 48 to 54 deg), distinct from the pallet-fork lift angle (~10.5 deg), for impulse duration and amplitude diagnostics."
+    },
+    "horo-chrono-poise-um": {
+      "title": "Balance Static Poise Error",
+      "category": "Horology",
+      "summary": "Specify balance wheel center-of-mass eccentricity in micrometers to compute the exact Bessel J_1 vertical positional rate error curve and its 219.54 deg null crossing.",
+      "tip": "Bottom-heavy poise gains below 219.54 deg and loses above 219.54 deg."
+    },
+    "horo-chrono-preset": {
+      "title": "Caliber Chronometry Preset",
+      "category": "Horology",
+      "summary": "Load a reference-default mechanical caliber preset (HG-3 18,000 vph, Wristwatch 28,800 vph, HG-3 High-Beat, 21,600 vph, or 36,000 vph) for barrel, balance, and ISO 3159 screening."
+    },
     "horo-clear-btn": {
       "title": "Clear Horology Preview",
       "category": "Horology",
@@ -730,6 +769,12 @@
       "title": "Close Horology Panel",
       "category": "Horology",
       "summary": "Close the Horology gear, jewel bearing, ISO 286 fits, and watch train panel."
+    },
+    "horo-eval-chronometry-btn": {
+      "title": "Evaluate Chronometry & COSC",
+      "category": "Horology",
+      "summary": "Run off-thread mainspring barrel torque/power-reserve, balance-hairspring isochronism, Bessel J_1 poise error, Swiss lever escapement, and ISO 3159 screening diagnostics.",
+      "tip": "Produces a deterministic timing sheet without mutating the 3D scene or undo history."
     },
     "horo-eval-fits-btn": {
       "title": "Evaluate Fits & Stack",

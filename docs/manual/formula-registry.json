@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.13.0",
+  "platformVersion": "1.14.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2308,6 +2308,76 @@
       "calibrationTests": [
         "Test 6"
       ]
+    },
+    {
+      "id": "EQ-HORO-010",
+      "title": "Mainspring Barrel 1/3 Arbor Rule, 50% Equal-Area Occupancy, Neutral-Axis Bending Stress, Torque Curve & Dual-Bounded Power Reserve (Trap H1 / Trap H6)",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "exact-analytical",
+      "formula": "d_a/D_b in [0.30, 0.36] (opt 1/3); L = phi*pi*(R_b^2 - r_a^2)/e (opt phi=0.50); R_min = d_a/2 + e/2; sigma_work = (E*e/2)*|1/R_min - 1/R_0|; SF = sigma_y/sigma_work; 1 N*mm === 1 mN*m === 1 mJ; T_reserve = min(N_usable*(Z_b/Z_c), E_usable*1e-3*eta_train/(P_esc*1e-6*3600))",
+      "units": "mm, MPa, N*mm, mJ, uW, h",
+      "toleranceOrBound": "Analytic parity <= 1e-12 mm; phi=0.50 maximizes usable turns; axial endshake H_b - h >= 0.05 mm; SF < 1.0 yield refusal; HG-3 18k >= 46 h & wrist-28k8 >= 42 h; 3 reference-default alloys (TODO-OWNER coil friction)",
+      "sourceFiles": [
+        "packages/horology/src/chronometry/mainspring-barrel.ts"
+      ],
+      "exportedSymbols": [
+        "MAINSPRING_ALLOY_CATALOG",
+        "STANDARD_GRAVITY_M_PER_S2",
+        "NMM_PER_GFMM",
+        "MJ_PER_NMM",
+        "computeGoingTrainPowerSummary",
+        "analyzeMainspringBarrel"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/mainspring-barrel.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-04",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-011",
+      "title": "Balance-Hairspring Harmonic Oscillator, Exact Bessel J_1 Poise Error Null (219.5406 deg), Timegrapher Lift-Angle Sensitivity, Swiss Lever Composition & ISO 3159 / COSC Cat 1 & Cat 2 Screening (Trap H2-H6)",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "exact-analytical",
+      "formula": "k_Nmm = E*b*h^3/(12*L) (h<b); k_SI = 1e-3*k_Nmm; I_SI = 1e-9*I_gmm2; f_0 = sqrt(k_SI/I_SI)/(2*pi); VPH = 7200*f_0; DeltaR_poise = 86400*(m*g_0*r_p/k_SI)*(J_1(theta_0)/theta_0)*cos(phi); theta_ind = (alpha_assumed/2)/sin(pi*f_0*t_i)",
+      "units": "mm, g*mm^2, kg*m^2, N*mm/rad, Hz, vph, deg, ms, s/day, s/(day*C)",
+      "toleranceOrBound": "SI inertia/stiffness parity <= 1e-12; |J_1(3.8317059702075125)| <= 1e-14 (219.540580 deg null, + at 180 deg, - at 270/300 deg); 49->52 deg lift inflates 270 deg to 286.531 deg; ISO 3159 Cat 1 & Cat 2 7/7 criteria (reference-default non-accredited); K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/horology/src/chronometry/balance-escapement-chronometry.ts"
+      ],
+      "exportedSymbols": [
+        "HAIRSPRING_ALLOY_CATALOG",
+        "ISO_3159_THRESHOLDS",
+        "CALIBER_CHRONOMETRY_PRESETS",
+        "BESSEL_J1_FIRST_ZERO_RAD",
+        "POISE_NULL_AMPLITUDE_DEG",
+        "besselJ1",
+        "balanceInertiaGmm2ToKgM2",
+        "hairspringStiffnessNmmToNm",
+        "analyzeBalanceHairspringOscillator",
+        "evaluatePoiseErrorCurve",
+        "computeTimegrapherIndicatedAmplitudeDeg",
+        "evaluateEscapementAndTimegrapher",
+        "resolveIso3159Category",
+        "evaluateIso3159CriteriaFromMetrics",
+        "evaluateIso3159CoscAudit",
+        "evaluateHorologyChronometryWorkbench"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/balance-escapement-chronometry.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-04",
+        "K-08"
+      ],
+      "calibrationTests": []
     }
   ]
 }

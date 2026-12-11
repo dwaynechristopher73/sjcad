@@ -19,7 +19,9 @@
     "src/iso-286.ts",
     "src/tolerance-stack.ts",
     "src/gears/watch-gear-profiles.ts",
-    "src/pmi-tolerance-link.ts"
+    "src/pmi-tolerance-link.ts",
+    "src/chronometry/mainspring-barrel.ts",
+    "src/chronometry/balance-escapement-chronometry.ts"
   ],
   "thresholds": {
     "high": 80,

@@ -117,3 +117,40 @@ This chapter documents the micron-scale horological mathematics in `@sjcad/horol
   - **Closed-Form Loop Evaluation (`<= 1e-9 mm` across `horology` `0.1 µm`, `machining` `1 µm`, `leather` `0.05 mm`):** Delegates read-only to `analyzeToleranceStack` with signed sensitivities $s_j m_j$ (`m_j = |n_face · u_gap|` for 3D planar projection, `1.0` for diametral zones), preserving exact `sum(varianceContributionPct) === 100` and live `PASS -> FAIL` capability flips when any linked PMI tolerance widens.
 
 > **`v1.2.0` Cross-References:** Cast precious-metal watch cases (`HG-1`, Ag925/Au/bronze) apply exact reciprocal compensation $S = 1/(1+\delta)$ (`OR-16`, `EQ-INT-006`) and verify STL/3MF watertightness, `0.019 mm` Elegoo Saturn 4 Ultra XY pixel resolution, and `>= 10.0 mm` investment flask clearance via `VM-3DP` (`OR-15`, `EQ-INT-008`); CNC-machined mainplates and bridges enforce horology-grade `<= 1e-4 mm` tip verification in `VM-CNC` (`EQ-CAM-007`).
+
+---
+
+## 6. Mainspring Barrel Torque, Power Reserve & Balance-Escapement Chronometry (`EQ-HORO-010`, `EQ-HORO-011`)
+
+Wave 25 (`v1.14.0`, [ADR 037](../decisions/037-wave-25-v1-14-architecture.md)) extends the Horology Workbench with pure IEEE-754 TypeScript chronometry and power-reserve solvers (`packages/horology/src/chronometry/`) with zero OCCT WASM additions (`+0 B` frozen WASM) and explicit `Trap H1`–`Trap H6` physical conversion guardrails.
+
+### 6.1 `EQ-HORO-010` — Mainspring Barrel `1/3` Arbor Rule, `50%` Equal-Area Occupancy, Neutral-Axis Bending Stress & Dual-Bounded Power Reserve
+
+- **Source:** `packages/horology/src/chronometry/mainspring-barrel.ts` (`analyzeMainspringBarrel`, `computeGoingTrainPowerSummary`, `MAINSPRING_ALLOY_CATALOG`, `STANDARD_GRAVITY_M_PER_S2`, `NMM_PER_GFMM`, `MJ_PER_NMM`)
+- **Provenance:** `exact-analytical` (classical Euler-Bernoulli beam & Reymondin *Theory of Horology* Ch. 5) + `reference-default` alloy catalog (`nivaflex-45-5`, `carbon-c1095`, `elgiloy`, carrying `TODO-OWNER` shop coil-wall friction annotations — `Trap H6`).
+- **Geometry & Optimal Turn Count:**
+  $$R_b = \frac{D_b}{2}, \quad r_a = \frac{d_a}{2} \;\; \left(\text{classical } \frac{d_a}{D_b} \in [0.30, 0.36],\;\text{optimal } \frac{1}{3}\right), \quad A_{\text{free}} = \pi (R_b^2 - r_a^2)$$
+  $$L = \frac{\phi \cdot A_{\text{free}}}{e} \;\; (\phi = 0.50 \text{ maximizes } N_{\text{usable}}), \quad r_{\text{unwound}} = \sqrt{R_b^2 - \frac{L e}{\pi}}, \quad r_{\text{wound}} = \sqrt{r_a^2 + \frac{L e}{\pi}}$$
+  $$N_{\text{usable,ideal}} = \frac{r_{\text{wound}} - r_a}{e} - \frac{R_b - r_{\text{unwound}}}{e}, \quad N_{\text{usable}} = N_{\text{usable,ideal}} \cdot (1 - f_{\text{dead}})$$
+  with $f_{\text{dead}} = 0.05$ (`fixed-bridle`) or $0.08$ (`slipping-bridle`) and axial endshake enforcement $H_b - h \ge 0.05\text{ mm}$.
+- **Neutral-Axis Stress, Exact SI Torque/Energy Parity & Dual-Bounded Reserve (`Trap H1`):**
+  $$R_{\min} = \frac{d_a}{2} + \frac{e}{2}, \quad \sigma_{\text{flat}} = \frac{E e}{2 R_{\min}}, \quad \sigma_{\text{work}} = \frac{E e}{2}\left|\frac{1}{R_{\min}} - \frac{1}{R_0}\right|, \quad SF = \frac{\sigma_y}{\sigma_{\text{work}}}$$
+  $$1\text{ N}\cdot\text{mm} \equiv 1\text{ mN}\cdot\text{m} \equiv 1\text{ mJ} \equiv 10^{-3}\text{ N}\cdot\text{m}, \quad 1\text{ gf}\cdot\text{mm} = 9.80665 \times 10^{-3}\text{ N}\cdot\text{mm}$$
+  $$T_{\text{kin}} = N_{\text{usable}} \cdot \frac{Z_{\text{barrel}}}{Z_{\text{center}}}, \quad T_{\text{energy}} = \frac{E_{\text{usable}} \cdot 10^{-3} \cdot \eta_{\text{train}}}{P_{\text{esc}} \cdot 10^{-6} \cdot 3600}, \quad T_{\text{reserve}} = \min(T_{\text{kin}}, T_{\text{energy}})$$
+  Yield refusal rejects `SF < 1.0` (e.g., thick blade `e = 0.16 mm` on small arbor `d_a = 3.20 mm` in Carbon Steel C1095 flags catastrophic plastic yield rather than returning an unphysical pass). Dual presets cross-check `HG-3` (`18,000 vph`, `80/12`, `>= 46 h`) and modern `4 Hz` wristwatch (`28,800 vph`, `>= 42 h`).
+
+### 6.2 `EQ-HORO-011` — Balance-Hairspring Oscillator, Exact Bessel $J_1$ Poise Null (`219.5406°`), Timegrapher Lift Angle & ISO 3159 / COSC Screening
+
+- **Source:** `packages/horology/src/chronometry/balance-escapement-chronometry.ts` (`besselJ1`, `balanceInertiaGmm2ToKgM2`, `hairspringStiffnessNmmToNm`, `analyzeBalanceHairspringOscillator`, `evaluatePoiseErrorCurve`, `computeTimegrapherIndicatedAmplitudeDeg`, `evaluateEscapementAndTimegrapher`, `resolveIso3159Category`, `evaluateIso3159CriteriaFromMetrics`, `evaluateIso3159CoscAudit`, `evaluateHorologyChronometryWorkbench`, `CALIBER_CHRONOMETRY_PRESETS`, `HAIRSPRING_ALLOY_CATALOG`, `ISO_3159_THRESHOLDS`)
+- **Provenance:** `exact-analytical` (harmonic oscillator, IEEE-754 Bessel $J_1$ series/Hankel, acoustic impulse kinematics) + `reference-default` (hairspring alloys & ISO 3159 engineering pre-screening criteria — explicitly non-accredited per `Trap H5` / `Trap H6`).
+- **Harmonic Oscillator & SI Inertia Scaling (`Trap H2`):**
+  $$k_{\text{N}\cdot\text{mm}} = \frac{E b h^3}{12 L} \;\; (h < b \text{ strictly enforced}), \quad k_{\text{SI}} = 10^{-3} k_{\text{N}\cdot\text{mm}}, \quad I_{\text{SI}} = 10^{-9} I_{\text{g}\cdot\text{mm}^2}$$
+  $$\omega_0 = \sqrt{\frac{k_{\text{SI}}}{I_{\text{SI}}}}, \quad f_0 = \frac{\omega_0}{2\pi}, \quad \text{VPH} = 7200 f_0, \quad 1\text{ g}\cdot\text{mm}^2 \equiv 1{,}000\text{ mg}\cdot\text{mm}^2 \equiv 10\text{ mg}\cdot\text{cm}^2 \equiv 10^{-9}\text{ kg}\cdot\text{m}^2$$
+- **Exact Bessel $J_1$ Vertical Poise Error & Phillips vs Flat Grossmann Isochronism (`Trap H3`):**
+  $$\Delta R_{\text{poise}}(\theta_0, \phi) = 86{,}400 \cdot \frac{m g_0 r_{\text{poise}}}{k_{\text{SI}}} \cdot \frac{J_1(\theta_0)}{\theta_0} \cdot \cos(\phi) \;\; [\text{s/day}]$$
+  First positive root $x_{1,1} = 3.8317059702075125\text{ rad} = \mathbf{219.540580^\circ}$ ($|J_1(x_{1,1})| \le 10^{-14}$): bottom-heavy balance runs **fast** ($> 0$) at $180^\circ$, crosses **zero** at $219.5406^\circ$, and runs **slow** ($< 0$) at $270^\circ$ and $300^\circ$.
+- **Timegrapher Lift-Angle Sensitivity & Swiss Lever Composition (`Trap H4`):**
+  Composes `analyzeSwissLeverEscapement()` directly (`0` geometry duplication), separates pallet-fork lift ($\approx 10.5^\circ$) from balance-roller lift ($\alpha_L \in [48^\circ, 54^\circ]$), enforces $0 \le \Delta t_{\text{beat}} < T/2$, and exposes acoustic lift-angle inflation:
+  $$\theta_{\text{indicated}} = \frac{\alpha_{\text{assumed}} / 2}{\sin(\pi f_0 t_i)}, \quad t_i = \frac{\arcsin(\alpha_{\text{true}} / (2\theta_0))}{\pi f_0}$$
+  proving that entering $52^\circ$ for a true $49^\circ$ caliber at $270^\circ$ inflates indicated amplitude to $286.531^\circ$ ($+16.531^\circ$ / $+6.12\%$).
+- **ISO 3159 / COSC 7-Criteria Screening (`Trap H5`):** Evaluates all `7` criteria for BOTH Category 1 ($\varnothing > 20\text{ mm}$ or area $> 314\text{ mm}^2$: `[-4.0, +6.0]`, `<= 2.0`, `<= 5.0`, `[-6.0, +8.0]`, `<= 10.0`, `<= 0.6 s/(day·°C)`, `[-5.0, +5.0]`) and Category 2 ($\varnothing \le 20\text{ mm}$ and area $\le 314\text{ mm}^2$: `[-5.0, +8.0]`, `<= 3.4`, `<= 7.0`, `[-8.0, +10.0]`, `<= 15.0`, `<= 0.7`, `[-6.0, +6.0]`), preserving signed vs unsigned bounds and deterministic `K-08 3×` Markdown/JSON timing sheets.
