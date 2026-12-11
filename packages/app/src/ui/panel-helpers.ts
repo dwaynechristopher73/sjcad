@@ -807,6 +807,57 @@ export function parseDisplayVec3Mm(
   };
 }
 
+/** Display suffix for length unit badges (`mm`, `µm`, `in`) (`W25-R3`). */
+export function displayUnitSuffix(unit: DisplayUnit): string {
+  return unit === 'um' ? 'µm' : unit;
+}
+
+/** Format canonical mm value for numeric input display in `unit` (`W25-R3`, bit-exact parity with `fromCanonicalMm`). */
+export function formatDisplayLengthValue(
+  mm: number,
+  unit: DisplayUnit,
+  mode: 'std' | 'gdt' | 'specialty' = 'std',
+): string {
+  const val = unit === 'um' ? mm * 1000 : unit === 'in' ? mm / 25.4 : mm;
+  const dec =
+    mode === 'gdt'
+      ? unit === 'in'
+        ? 6
+        : unit === 'um'
+          ? 2
+          : 4
+      : mode === 'specialty'
+        ? unit === 'in'
+          ? 6
+          : unit === 'um'
+            ? 1
+            : 3
+        : unit === 'um'
+          ? 1
+          : 4;
+  return String(Number(val.toFixed(dec)));
+}
+
+/** Sync a batch of display-unit length inputs' `step`, bounds, and formatted values (`W25-R3`). */
+export function syncDisplayLengthFields(
+  nextUnit: DisplayUnit,
+  fields: readonly (readonly [HTMLInputElement, string, number])[],
+  options?: { readonly clearBounds?: boolean | undefined; readonly mode?: 'std' | 'gdt' | 'specialty' | undefined },
+): void {
+  const isMm = nextUnit === 'mm';
+  const mode = options?.mode ?? 'std';
+  for (const [inp, mmStep, valMm] of fields) {
+    inp.step = isMm ? mmStep : 'any';
+    if (options?.clearBounds === true) {
+      inp.removeAttribute('min');
+      inp.removeAttribute('max');
+    }
+    if (Number.isFinite(valMm)) {
+      inp.value = formatDisplayLengthValue(valMm, nextUnit, mode);
+    }
+  }
+}
+
 /** Bind `input` + `change` listeners converting a display-unit numeric input into canonical mm (`W24-R1`). */
 export function bindDisplayLengthInput(
   input: HTMLInputElement,

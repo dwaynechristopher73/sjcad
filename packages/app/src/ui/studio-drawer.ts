@@ -3,7 +3,7 @@ import type {
   FeatureId,
   ParameterUnit,
 } from '@sjcad/kernel';
-import { fromCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
+import type { DisplayUnit } from '@sjcad/kernel/precision';
 import type {
   BeltSizeSystem,
   BeltStylePreset,
@@ -66,7 +66,9 @@ import {
   createStatusLine,
   createStudioRow,
   createTextField,
+  displayUnitSuffix,
   formatByteCount,
+  formatDisplayLengthValue,
   populateSelectOptions,
 } from './panel-helpers.js';
 import {
@@ -1897,9 +1899,8 @@ export class StudioDrawer {
   }
 
   #syncSpecialtyInputsForUnit(unit: DisplayUnit): void {
-    const uSuffix = unit === 'um' ? 'µm' : unit;
-    const dec = unit === 'in' ? 6 : unit === 'um' ? 1 : 3;
-    const fmt = (mm: number): string => String(Number(fromCanonicalMm(mm, unit).toFixed(dec)));
+    const uSuffix = displayUnitSuffix(unit);
+    const fmt = (mm: number): string => formatDisplayLengthValue(mm, unit, 'specialty');
     const mode = this.#specialtyModeSelect.value as SpecialtyLeatherConstructionMode;
     const isBraid = mode === 'mystery-braid-strap';
     const paramBase = (SPECIALTY_DEFAULTS[mode] ?? SPECIALTY_DEFAULTS['bombe-strap'])[3];
