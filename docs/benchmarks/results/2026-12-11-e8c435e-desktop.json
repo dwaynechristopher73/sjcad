@@ -1,0 +1,1044 @@
+{
+  "schemaVersion": "1.0.0",
+  "commit": "e8c435e",
+  "generatedAtIso": "2026-12-11T04:58:23.285Z",
+  "host": {
+    "hostClass": "desktop",
+    "os": "Linux 7.0.0-44-generic (linux x64)",
+    "cpuModel": "AMD Ryzen 9 3950X 16-Core Processor",
+    "logicalCores": 32,
+    "memoryGb": 31.25,
+    "gpuRenderer": "ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 3060/PCIe/SSE2, OpenGL 4.5.0)",
+    "browser": "Chromium 159.0.0.0",
+    "nodeVersion": "v26.13.1"
+  },
+  "results": [
+    {
+      "id": "K-01",
+      "value": 640.389,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "K-02",
+      "value": 23.256,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "K-03",
+      "value": 2151.061,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "K-04",
+      "value": 751.799,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "K-05",
+      "value": 362.112,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "K-06",
+      "value": 3040.492,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "K-07",
+      "value": 1e-9,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "K-08",
+      "value": 187.694,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 3,
+      "passedTestCount": 3
+    },
+    {
+      "id": "K-09",
+      "value": 6615.724,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "K-10",
+      "value": 4.192,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "K-11",
+      "value": 277.456,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "S-01",
+      "value": 20.184,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "S-02",
+      "value": 21,
+      "pass": true,
+      "unit": "count",
+      "testCount": 9,
+      "passedTestCount": 9
+    },
+    {
+      "id": "S-03",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 18,
+      "passedTestCount": 18
+    },
+    {
+      "id": "S-04",
+      "value": 20.614,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "S-05",
+      "value": 3.2,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        3.173,
+        3.12,
+        2.47,
+        2.811,
+        3.2,
+        3.353,
+        2.421,
+        2.359,
+        2.48,
+        2.385,
+        2.515,
+        2.25,
+        2.224,
+        2.214,
+        2.278,
+        2.44,
+        2.226,
+        2.24,
+        2.223,
+        2.153,
+        2.203
+      ],
+      "notes": "stat=p95; 150-var p95=1.803ms med=1.103ms (<=4ms); 400-var p95=3.2ms med=2.385ms (<=16ms)"
+    },
+    {
+      "id": "S-06",
+      "value": 6.864,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        6.802,
+        6.944,
+        5.612,
+        5.347,
+        6.37,
+        6.864,
+        6.652,
+        5.255,
+        5.19,
+        5.456,
+        5.645,
+        5.225,
+        5.352,
+        5.418,
+        5.382,
+        5.755,
+        5.357,
+        6.529,
+        5.729,
+        5.822,
+        5.536
+      ],
+      "notes": "stat=p95; 1000-var machining p95=5.474ms med=5.178ms res=9.66e-8mm; horology p95=6.864ms med=5.612ms res=9.35e-9mm; branchFlips=0"
+    },
+    {
+      "id": "S-07",
+      "value": 103.234,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "S-08",
+      "value": 44.021,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "F-01",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "F-02",
+      "value": 98.09,
+      "pass": false,
+      "unit": "pct",
+      "testCount": 1725,
+      "passedTestCount": 1692,
+      "notes": "1692/1725 Fusion designs replayed & valid (98.09%; replayed=1724; max vol rel 6.27e+0; 0 crashes; peakRSS=0.506GB; 0 leaked handles)"
+    },
+    {
+      "id": "F-03",
+      "value": 1198.608,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "F-04",
+      "value": 3258.755,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "F-05",
+      "value": 651.878,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "F-06",
+      "value": 2993.891,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "F-07",
+      "value": 32973.004,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "F-08",
+      "value": 435.966,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "F-09",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 3,
+      "passedTestCount": 3
+    },
+    {
+      "id": "F-10",
+      "value": 308.369,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "U-01",
+      "value": 0.05,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "U-02",
+      "value": 5,
+      "pass": true,
+      "unit": "count",
+      "testCount": 3,
+      "passedTestCount": 3
+    },
+    {
+      "id": "U-03",
+      "value": 4.556,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 5,
+      "passedTestCount": 5
+    },
+    {
+      "id": "U-04",
+      "value": 32.175,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "U-05",
+      "value": 112.358,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "U-06",
+      "value": 44.693,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 3,
+      "passedTestCount": 3
+    },
+    {
+      "id": "U-07",
+      "value": 1e-12,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "L-01",
+      "value": 10.402,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 3,
+      "passedTestCount": 3
+    },
+    {
+      "id": "L-02",
+      "value": 54.8,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "L-03",
+      "value": 93.248,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "L-04",
+      "value": 413.578,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "L-05",
+      "value": 9.797,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "A-01",
+      "value": 19,
+      "pass": true,
+      "unit": "count",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "A-02",
+      "value": 0.000001,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 4,
+      "passedTestCount": 4
+    },
+    {
+      "id": "A-03",
+      "value": 96.6,
+      "pass": true,
+      "unit": "fps",
+      "samples": [
+        1374.54,
+        96.6,
+        99,
+        96.04,
+        95.1
+      ],
+      "notes": "real 500-part OCCT instanced assembly (M5.1; 5 OCCT prototypes, 39,808,400 tris on ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 3060/PCIe/SSE2, OpenGL 4.5.0))"
+    },
+    {
+      "id": "A-04",
+      "value": 2000,
+      "pass": true,
+      "unit": "count",
+      "notes": "DECLARED-GAP report-only: 2,000-part DAG + locateShape buildMs=13.81, peakHeapGb=0.1250"
+    },
+    {
+      "id": "A-05",
+      "value": 0.00001,
+      "pass": true,
+      "unit": "mm3",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "A-06",
+      "value": 0.000001,
+      "pass": true,
+      "unit": "ratio",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "A-07",
+      "value": 0.000001,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "A-08",
+      "value": 2.274e-16,
+      "unit": "ratio",
+      "pass": true,
+      "notes": "4-stage 4,000:1 going train ratioErr=2.27e-16 (<=1e-9); 48-mo calendar maxLiftErr=1.35e-9 mm (<=1e-6 mm); HG-3 4x36 all-epicycloid Common(fuzzy=0): 0/144 overlap"
+    },
+    {
+      "id": "H-01",
+      "value": 0.00000788,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 3,
+      "passedTestCount": 3
+    },
+    {
+      "id": "H-02",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "H-03",
+      "value": 1e-9,
+      "pass": true,
+      "unit": "mm3",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "H-04",
+      "value": 3.884,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 4,
+      "passedTestCount": 4
+    },
+    {
+      "id": "H-05",
+      "value": 6.99,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 3,
+      "passedTestCount": 3
+    },
+    {
+      "id": "H-06",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "H-07",
+      "value": 0.000045,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 32,
+      "passedTestCount": 32
+    },
+    {
+      "id": "X-01",
+      "value": 1568.737,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "X-02",
+      "value": 27.154,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "X-03",
+      "value": 8.41903e-7,
+      "pass": true,
+      "unit": "ratio",
+      "testCount": 5,
+      "passedTestCount": 5,
+      "notes": "5/5 valid NIST STEP models; max vol rel 8.42e-7; max area rel 4.40e-7; max centroid 1.18e-3 mm; 0 leaked handles"
+    },
+    {
+      "id": "X-04",
+      "value": 1e-9,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 3,
+      "passedTestCount": 3
+    },
+    {
+      "id": "X-05",
+      "value": 98.2,
+      "pass": false,
+      "unit": "pct",
+      "testCount": 1000,
+      "passedTestCount": 982,
+      "notes": "982/1000 ABC STEP models valid & tessellated (98.2%; healed=11; relativeTess=277); 4 crashes; peakRSS=1.204GB; 0 leaked handles"
+    },
+    {
+      "id": "X-06",
+      "value": 102.431,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "X-07",
+      "value": 40.563,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "X-08",
+      "value": 46.201,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "X-09",
+      "value": 232.35,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "X-10",
+      "value": 1072.121,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "X-11",
+      "value": 148.792,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "X-13",
+      "value": 20.095,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 4,
+      "passedTestCount": 4
+    },
+    {
+      "id": "X-14",
+      "value": 0.03,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "C-01",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "C-02",
+      "value": 0.0001,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "C-03",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "C-04",
+      "value": 0.2596,
+      "unit": "deg",
+      "pass": true,
+      "notes": "desktop 0.25 mm Tri-Dexel / 360 rulings: NAS 979 step=0.2588 deg, dev=0.0016 mm, gouges=0, ram=18.51 MiB; S-piece step=0.2596 deg, dev=0.0067 mm, gouges=0, ram=14.15 MiB"
+    },
+    {
+      "id": "C-05",
+      "value": 0,
+      "pass": true,
+      "unit": "count",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "C-06",
+      "value": 1.5,
+      "pass": true,
+      "unit": "deg",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "C-07",
+      "value": 0.0001,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "C-08",
+      "value": 100,
+      "unit": "pct",
+      "pass": true,
+      "notes": "5/5 seeded collision classes caught (100%), falsePositives=0, tiltAway=18.0 deg (G-code Vericut sub-facet DECLARED-GAP)"
+    },
+    {
+      "id": "C-09",
+      "value": 6360.937,
+      "unit": "ms",
+      "pass": true,
+      "notes": "100x100 @ 0.1 mm (51200 tris, 1001 passes, BVH 20.6 ms, 1 warm-up + 5 runs median)"
+    },
+    {
+      "id": "C-10",
+      "value": 0.0175,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 2,
+      "passedTestCount": 2
+    },
+    {
+      "id": "P-01",
+      "value": 357.715,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        334.91,
+        347.81,
+        362.905,
+        357.715,
+        362.685
+      ],
+      "notes": "p95=362.861 ms; ADR 011 §3 desktop ratchet <=1000 ms"
+    },
+    {
+      "id": "P-02",
+      "value": 134.315,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        134.315,
+        133.97,
+        133.435,
+        134.395,
+        137.03
+      ],
+      "notes": "Browser Worker med=134.315 ms (p95=136.503 ms); Node cold med=91.257 ms"
+    },
+    {
+      "id": "P-03",
+      "value": 22.817,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        23.065,
+        22.384,
+        22.4,
+        20.973,
+        20.567,
+        20.265,
+        22.444,
+        20.319,
+        19.86
+      ],
+      "notes": "stat=p95; med=20.973ms; baseFaces=102"
+    },
+    {
+      "id": "P-04",
+      "value": 145.718,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        157.027,
+        146.837,
+        144.028,
+        145.718,
+        143.489
+      ],
+      "notes": "100 features cold rebuild; p95=154.989ms"
+    },
+    {
+      "id": "P-05",
+      "value": 1.613,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        1.998,
+        1.693,
+        1.659,
+        2.953,
+        1.613,
+        1.495,
+        1.52,
+        1.489,
+        1.603
+      ],
+      "notes": "100-feature warm edit feat-100; p95=2.571ms"
+    },
+    {
+      "id": "P-06",
+      "value": 340.178,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        344.638,
+        341.796,
+        340.178,
+        339.1,
+        338.014
+      ],
+      "notes": "50 edges on 206-face solid; p95=344.07ms"
+    },
+    {
+      "id": "P-07",
+      "value": 451.743,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        446.044,
+        446.39,
+        458.155,
+        461.154,
+        451.743
+      ],
+      "notes": "union 502-face + 502-face; p95=460.554ms"
+    },
+    {
+      "id": "P-08",
+      "value": 121478,
+      "pass": true,
+      "unit": "tri/s",
+      "samples": [
+        120723,
+        121906,
+        121478,
+        121198,
+        121889
+      ],
+      "notes": "253120 tris/run; p05=120818 tri/s"
+    },
+    {
+      "id": "P-09",
+      "value": 2749.38,
+      "pass": true,
+      "unit": "fps",
+      "samples": [
+        2791.71,
+        2749.38,
+        2747.02,
+        2668.91,
+        2912.54
+      ],
+      "notes": "1,006,000 tris on ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 3060/PCIe/SSE2, OpenGL 4.5.0)"
+    },
+    {
+      "id": "P-10",
+      "value": 96.6,
+      "pass": true,
+      "unit": "fps",
+      "samples": [
+        1374.54,
+        96.6,
+        99,
+        96.04,
+        95.1
+      ],
+      "notes": "real 500-part OCCT instanced assembly (M5.1; 5 OCCT prototypes, 39,808,400 tris on ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 3060/PCIe/SSE2, OpenGL 4.5.0))"
+    },
+    {
+      "id": "P-11",
+      "value": 0.81,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        0.78,
+        0.895,
+        0.81,
+        0.86,
+        0.91
+      ],
+      "notes": "face med=0.81 ms (p95=1.7 ms); edge med=0.78 ms (p95=2.322 ms)"
+    },
+    {
+      "id": "P-12",
+      "value": 0.125,
+      "pass": true,
+      "unit": "GB",
+      "notes": "500 instances (12 prototypes), peakHeapBytes=134217728, locateMs=5.61"
+    },
+    {
+      "id": "P-13",
+      "value": 22.141,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 4,
+      "passedTestCount": 4
+    },
+    {
+      "id": "P-14",
+      "value": 357.399,
+      "pass": true,
+      "unit": "ms",
+      "notes": "exportMs=357.40 (<=20000); importMs=204.70 (<=60000); stepBytes=1032453"
+    },
+    {
+      "id": "P-15",
+      "value": 47.564,
+      "pass": true,
+      "unit": "ms",
+      "notes": "medianMs=47.56; p95Ms=50.06; cullRatio=99.990%; candidates=12/124750; distEvals=12; boolEvals=12; clashes=2; tangents=10; peakHeapBytes=134217728 (0.1250 GB <= 2.5 GB); dense482StressMs=2179.41 (candidates=482, clashes=404)"
+    },
+    {
+      "id": "P-16",
+      "value": 0.772,
+      "pass": true,
+      "unit": "ms",
+      "samples": [
+        0.327,
+        1.163,
+        0.247,
+        1.105,
+        0.473,
+        1.09,
+        0.256,
+        1.07,
+        0.238,
+        1.266
+      ],
+      "notes": "undo med=0.256ms; redo med=1.105ms; p95=1.22ms"
+    },
+    {
+      "id": "P-17",
+      "value": 0,
+      "pass": true,
+      "unit": "count",
+      "samples": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "notes": "0 long tasks (>50 ms) across 5 Worker-op cycles"
+    },
+    {
+      "id": "P-18",
+      "value": 5.124,
+      "pass": true,
+      "unit": "MB",
+      "notes": "JS 0.490 MB (<=0.5 MB); WASM 4.634 MB (<=5.0 MB)"
+    },
+    {
+      "id": "D-01",
+      "value": 1.01e-7,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "D-02",
+      "value": 0.00001,
+      "pass": true,
+      "unit": "mm",
+      "testCount": 6,
+      "passedTestCount": 6
+    },
+    {
+      "id": "E-01",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 10,
+      "passedTestCount": 10
+    },
+    {
+      "id": "E-02",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "notes": "3/3 OSes verified (linux, darwin, win32 @ 8b019a1) identical [AP214=265356385ffb, AP242=cd89678028b5, SVG=3fc3d44b24b7, DXF=adc79d8f3ea6]"
+    },
+    {
+      "id": "E-03",
+      "value": 0,
+      "pass": true,
+      "unit": "count",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "E-04",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 1,
+      "passedTestCount": 1
+    },
+    {
+      "id": "E-05",
+      "value": 0,
+      "pass": true,
+      "unit": "count",
+      "testCount": 55,
+      "passedTestCount": 55
+    },
+    {
+      "id": "Q-01",
+      "value": 60.63,
+      "pass": true,
+      "unit": "pct",
+      "notes": "kernel=60.63% (21736 mutants), combined=51.70%; pkgs: @sjcad/kernel=60.63%, @sjcad/interchange=51.66%, @sjcad/leather=43.89%, @sjcad/horology=42.81%, @sjcad/assembly=62.53%, @sjcad/cam=48.89%; commit=8b019a1; runtimeErrors=0"
+    },
+    {
+      "id": "Q-02",
+      "value": 90.63,
+      "pass": true,
+      "unit": "pct",
+      "notes": "headless lines=90.63% (>=87%), branches=81.35% (>=76%), funcs=95.99% (>=95%); app Tier-A lines=94.90% (>=93%), branches=86.13% (>=86%), funcs=88.60% (>=88%); commit=e8c435e"
+    },
+    {
+      "id": "Q-03",
+      "value": 40.817,
+      "pass": true,
+      "unit": "ms",
+      "testCount": 17,
+      "passedTestCount": 17
+    },
+    {
+      "id": "Q-04",
+      "value": 0,
+      "pass": true,
+      "unit": "count",
+      "notes": "0 errors, 0 warnings, 0 baseline overrides, 0 forbidden disables across 581 files in 10.74 s (10738 ms)"
+    },
+    {
+      "id": "Q-05",
+      "value": 100,
+      "pass": true,
+      "unit": "pct",
+      "testCount": 119,
+      "passedTestCount": 119,
+      "notes": "27/27 scripts, 119/119 PASS, 0 window.__ hooks, maxDiff=0.1596% <= 0.5%, 0 errors, PROVED_FAIL verified (commit=e8c435e)"
+    }
+  ],
+  "summary": {
+    "parityPassed": 81,
+    "parityFailed": 2,
+    "parityUnmeasured": 0,
+    "parityTotal": 83,
+    "leadPassed": 25,
+    "leadFailed": 0,
+    "leadUnmeasured": 0,
+    "leadTotal": 25,
+    "declaredGaps": [
+      "A-04",
+      "A-09",
+      "X-12",
+      "C-11"
+    ],
+    "notYetMeasured": [
+      "A-09",
+      "X-12",
+      "C-11"
+    ],
+    "measuredCount": 109,
+    "totalMetrics": 112
+  }
+}
