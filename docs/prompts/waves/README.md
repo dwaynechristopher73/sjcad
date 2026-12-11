@@ -84,11 +84,12 @@ Builder tracks **never** edit shared state files. Once tracks finish and push th
    - GitHub Actions CI (`typecheck` across all 7 packages, `lint`, `test:unit` across all 7 packages, `build`, `check:bundle` `P-18`, Playwright `test:e2e`) is **green** and `@jay` issued **`CERTIFIED PASS`**.
    - On every geometry, export, CAM, or UI track, `@hamilton` issued **`METROLOGY & CONVERSION CERTIFIED PASS`** (sub-unit dimensional accuracy, UI-to-kernel-to-export parity, and 1:1 conversion fidelity for 3D print, CNC, laser, plotter, and die files).
 2. **Ordered Merge:** Merge green PRs into `main` in the manifest's recommended order (any track touching `package-lock.json` merges first so subsequent tracks rebase cleanly if needed).
-3. **Post-Wave Integration Commit (Coordinator-Only):** On a short integration PR (`chore/wave-N-close`) off updated `main`:
-   - Wire shared root barrel exports (`packages/interchange/src/index.ts`, `packages/kernel/src/index.ts`) for newly landed track modules.
-   - Run full `npm run verify` and `npm run bench` (generating real-run `docs/benchmarks/results/<YYYY-MM-DD>-<sha>-desktop.json` and updating `docs/benchmarks/SCORECARD.md`).
-   - Update `docs/handoffs/CURRENT-STATE.md` and `docs/roadmap/MASTER-ROADMAP.md` with verified commit SHAs, CI run URLs, and test/metric counts.
-   - Advance `docs/prompts/active-session.md` or publish `docs/prompts/waves/wave-(N+1)/`.
+3. **Post-Wave Integration Commit (Coordinator-Only):** On a short integration PR (`chore/wave-N-close` inside isolated `/tmp/sjcad-wN-close`) off updated `main`:
+   - Wire shared root barrel exports (`packages/interchange/src/index.ts`, `packages/kernel/src/index.ts`) for newly landed track modules (if not already integrated in a sequential sole-integrator Track C).
+   - Uniformly bump the release version across root `package.json`, `package-lock.json`, and all 7 workspace `package.json` files (`9` files, `+17/-17`).
+   - Run uncontended `npm run verify`, `npm run manual:audit && npm run manual:build`, `npm run test:coverage`, fresh cached corpora replay, Layer 2 `npm run test:handson`, live CI `Q-01` & 3-OS `E-02` ingestion, and `npm run bench -- --check-regression --use-cached-corpora-summary` (generating real-run `docs/benchmarks/results/<YYYY-MM-DD>-<sha>-desktop.json` and updating `docs/benchmarks/SCORECARD.md`).
+   - Update `docs/handoffs/CURRENT-STATE.md`, `docs/roadmap/MASTER-ROADMAP.md`, `CHANGELOG.md`, `README.md`, and `docs/USER-GUIDE.md` with verified commit SHAs, CI run URLs, and test/metric counts.
+   - Advance `docs/prompts/NEXT-CHAT.md` to plan Wave `N+1` (latest completed wave: **Wave 25 `v1.14.0`**, `105`-shard `Q-01` `52.19%` combined, `P-18 = 489,478 B`).
 
 ---
 
