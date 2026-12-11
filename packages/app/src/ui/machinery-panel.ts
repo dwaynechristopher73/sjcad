@@ -44,6 +44,8 @@ import {
   displayUnitSuffix,
   formatByteCount,
   formatDisplayLengthValue,
+  setLabelTexts,
+  syncBannerText,
   syncDisplayLengthFields,
 } from './panel-helpers.js';
 import type {
@@ -858,7 +860,7 @@ export class MachineryPanel {
     const s = displayUnitSuffix(nextUnit);
     const isMm = nextUnit === 'mm';
     this.#clearanceLabelEl.textContent = `Clearance (${s})`;
-    const lblPairs: readonly (readonly [HTMLLabelElement, string])[] = [
+    setLabelTexts([
       [this.#smThicknessLbl, `Thick (${s})`],
       [this.#smRadiusLbl, isMm ? 'Inside R' : `Inside R (${s})`],
       [this.#smFlangeLenLbl, isMm ? 'Flange L' : `Flange L (${s})`],
@@ -870,8 +872,7 @@ export class MachineryPanel {
       [this.#pmiLslLbl, `LSL (${s})`],
       [this.#pmiUslLbl, `USL (${s})`],
       [this.#pmiFosActualLbl, `Actual Size (${s})`],
-    ];
-    for (const [lbl, txt] of lblPairs) lbl.firstChild!.textContent = txt;
+    ]);
 
     syncDisplayLengthFields(nextUnit, [
       [this.#clearanceInput, '0.5', this.#clearanceMm],
@@ -1031,13 +1032,7 @@ export class MachineryPanel {
     this.#hlrPane.hidden = st.activeTab !== 'hlr';
     this.#updateMaterialBadge();
 
-    if (st.error !== null) {
-      this.#errorEl.hidden = false;
-      this.#errorEl.textContent = st.error;
-    } else {
-      this.#errorEl.hidden = true;
-      this.#errorEl.textContent = '';
-    }
+    syncBannerText(this.#errorEl, st.error);
 
     // Tab 1 buttons & state
     const hasAsm = st.assemblyScene !== null;
