@@ -15,6 +15,8 @@ export default defineConfig({
       'tests/pmi-tolerance-link.test.ts',
       'tests/tolerance-stack.test.ts',
       'tests/smoke.test.ts',
+      'tests/mainspring-barrel.test.ts',
+      'tests/balance-escapement-chronometry.test.ts',
     ],
   },
 });
