@@ -190,3 +190,39 @@ This chapter documents the complete machining science in `@sjcad/cam`: feeds and
   7. **`hasSynchronizedSubSpindleTransfer`** (`G199`/`M213` sync active & collet engaged before parting cutoff),
   8. **`hasZeroCollisionsAndCleanEnd`** (`Z >= chuckClearanceZMm`, live spindle stopped, safe home retract + `M30`/`M02`).
 - **Mill-Turn Shop Commissioning Notice (`OR-08`):** All 3 mill-turn machine presets and live-tool presets remain `sourceTag: 'reference-default'` until owner hardware calibration; dry-run Graphics + Single-Block C-brake, Y-travel, and sub-spindle sync verification is mandatory before cutting stock.
+
+---
+
+## 12. Multi-Setup Workholding, Proper `SE(3)` Flip-Op Datum Transfer & Fixture Keep-Out Envelopes (`EQ-CAM-012`, Option C)
+
+- **Provenance:** `exact-analytical` (`ADR 036` §3–§4, `C-08` / `K-08`, `Trap W2` & `Trap W3`)
+- **Source:** `packages/cam/src/workholding/multi-setup-workholding.ts` (`WORKHOLDING_MACHINE_ENVELOPES`, `KURT_D688_VISE_DEFAULTS_MM`, `buildProperRotationX`, `buildProperRotationY`, `validateSe3Transform`, `applySe3Point`, `invertSe3Transform`, `computeFlipOpSe3Transform`, `buildFixtureKeepOutBoxes`, `checkToolEnvelopeAgainstKeepOuts`, `buildMultiSetupWorkholdingPlan`)
+- **Right-Handed `SE(3)` `Op10 -> Op20` Flip-Op Datum Transfer (`Trap W2`, `det(R) === +1`):**
+  Every multi-setup flip (`single-setup-g54`, `flip-x-180-g55`, `flip-y-180-g55`, `rotary-a90-g55-g57`) enforces strict proper rigid-body rotation and exact inverse round-trip:
+  $$\mathbf{p}_{\text{Op20}} = R_{\text{flip}}\,\mathbf{p}_{\text{Op10}} + \mathbf{t}_{\text{flip}}, \qquad R_{\text{flip}}^T R_{\text{flip}} = I_3, \qquad \det(R_{\text{flip}}) = +1$$
+  $$R_x(\pi) = \operatorname{diag}(1, -1, -1), \qquad R_y(\pi) = \operatorname{diag}(-1, 1, -1), \qquad \left\|R_{\text{flip}}^T(\mathbf{p}_{\text{Op20}} - \mathbf{t}_{\text{flip}}) - \mathbf{p}_{\text{Op10}}\right\|_2 \le 10^{-12}\text{ mm}$$
+  Any improper mirror reflection ($\det(R) = -1$) or non-orthonormal frame (`|det(R) - 1| > 1e-12` or `||R^T R - I_3|| > 1e-12`) throws `CamValidationError('INVALID_WCS_FRAME')`. Distinct setups enforce non-conflicting `G54..G59` WCS assignment unless explicit sequential single-WCS re-pickup interlock is declared.
+- **Soft-Jaw Step / Parallel Z-Stackup & Grip Safety (`<= 1e-6 mm`):**
+  $$Z_{\text{partBottom}} = Z_{\text{viseBed}} + h_{\text{seat}}, \qquad h_{\text{grip}} = Z_{\text{jawTop}} - Z_{\text{partBottom}}, \qquad Z_{\text{clear}} \ge \max(Z_{\text{partTop}}, Z_{\text{fixtureMax}}) + m_{\text{retract}}$$
+  Sufficient clamping grip requires $h_{\text{grip}} > 0$ and $h_{\text{grip}} \ge \min(3.0\text{ mm},\; 0.25\,H_{\text{stock}})$; jaw strike hazard flags whenever $Z_{\text{cutMin}} < Z_{\text{jawTop}} + 1.0\text{ mm}$ or $Z_{\text{cutMin}} < Z_{\text{partBottom}} + 0.5\text{ mm}$.
+- **5 Shop Workholding Fixtures, Keep-Out Collision Guard & 3 Shop Envelopes (`Trap W3`):**
+  Deterministic 3D `CamFixtureKeepOutBox[]` volumes are generated for `kurt-d688-vise`, `soft-jaws`, `step-clamps`, `modular-fixture-plate`, and `rotary-tombstone-4ax` with configurable safety margin (`2.0 mm` default), checked against tool, holder, and rapid clearance plane (`WORKHOLDING_COLLISION` / `Z_CLEAR_BELOW_CLAMP`) and integrated into `HolderCollisionDetector` (`C-08`). Full setup assembly spans are validated against **Bridgeport Series I (`762 × 305 × 406 mm`, `owner-calibrated`)**, **Haas Mini Mill (`406 × 356 × 381 mm`, `reference-default`)**, and **Tormach 1100MX (`457 × 279 × 413 mm`, `reference-default`)** (`ENVELOPE_EXCEEDED`).
+
+---
+
+## 13. CNC Touch-Probing (`G65 P9832..P9833` / `G38.2` + `G10 L20`) & Bridgeport Series I `OR-04` Edge-Finder Pickup Cycles (`EQ-CAM-013`, Option C)
+
+- **Provenance:** `normative` (`ADR 036` §3–§4, `C-07` / `K-08`, `OR-04`, `OR-08`, `Trap W1`, `Trap W4`, `Trap W5`)
+- **Source:** `packages/cam/src/workholding/probing-and-pickup.ts` (`wcsOffsetToRegisterIndex`, `computeStylusCompensatedCoordMm`, `solveThreePointCircleCenter`, `emitHaasRenishawProbeRoutine`, `emitLinuxCncG38ProbeRoutine`, `emitBridgeportEdgeFinderDroSheet`, `verifyProbeRoutineBackPlot`, `generateWorkholdingProbeRoutine`)
+- **WCS Bijection & Signed Stylus / Edge-Finder Half-Tip Compensation Law (`Trap W1`):**
+  `G54..G59` maps bijectively to `1..6` (Haas Renishaw `S1..S6`, PathPilot/LinuxCNC `G10 L20 P1..P6`). For an approach along unit sign $s \in \{+1, -1\}$ onto nominal datum surface $x_{\text{nom}}$ with tip radius $R_{\text{tip}} = D_{\text{tip}}/2 > 0$:
+  $$x_{\text{center}} = x_{\text{nom}} - s \cdot R_{\text{tip}}, \qquad W_{\text{int}} = |p_+ - p_-| + 2 R_{\text{tip}}, \qquad W_{\text{ext}} = |p_+ - p_-| - 2 R_{\text{tip}}$$
+  Haas NGC Renishaw Inspection Plus (`G65 P9811`/`P9812`/`P9814`/`P9823`) applies the controller's calibrated effective stylus radius internally and therefore receives strictly nominal coordinates/dimensions (no double-compensation!). Oversize probes ($D_{\text{tip}} \ge W_{\text{internal}}$) and non-positive stylus diameters throw `CamValidationError('INVALID_TOOL_GEOMETRY')`.
+- **Analytic 3-Point Bore / Boss Circumcenter (`<= 1e-9 mm`):**
+  Given three non-collinear contact centers $P_1(x_1,y_1), P_2(x_2,y_2), P_3(x_3,y_3)$ with $D = 2(x_1(y_2-y_3) + x_2(y_3-y_1) + x_3(y_1-y_2))$ ($|D| > 10^{-9}\text{ mm}^2$; collinear inputs throw `CamValidationError`):
+  $$x_c = \frac{(x_1^2+y_1^2)(y_2-y_3) + (x_2^2+y_2^2)(y_3-y_1) + (x_3^2+y_3^2)(y_1-y_2)}{D}, \qquad y_c = \frac{(x_1^2+y_1^2)(x_3-x_2) + (x_2^2+y_2^2)(x_1-x_3) + (x_3^2+y_3^2)(x_2-x_1)}{D}$$
+  $$D_{\text{bore}} = 2(R_c + R_{\text{tip}}), \qquad D_{\text{boss}} = 2(R_c - R_{\text{tip}})$$
+- **3 Shop Dialects & Independent 7/7 Safety Back-Plot Verifier (`Trap W4`, `Trap W5`, `K-08 3×`):**
+  1. **Haas NGC Renishaw WIPS (`haas-renishaw`, `.nc`):** `G90 G94 G17 G40 G49 G80 G21/G20`, `M05` spindle-off interlock (`0` `M03`/`M04`!), `G65 P9832` Probe ON, bounded-feed `G65 P9810` protected moves, `G65 P9811`/`P9812`/`P9814`/`P9823` `S1..S6`, `G65 P9833` Probe OFF, `G53 G00 Z0.`, `M30`.
+  2. **PathPilot / LinuxCNC (`linuxcnc-g38`, `.ngc`):** Safe modal startup, `M5` interlock, `T/M6 G43 H`, two-stage fast/fine bounded-feed `G38.2` (NEVER silent `G38.3`!), `#5061/#5062` contact latches, exact `±R_tip` compensation, `G10 L20 P1..P6`, `G53 G00 Z0.0000`, `M30`.
+  3. **Bridgeport Series I Manual Edge-Finder DRO Card (`bridgeport-edge-finder-dro`, `.md`, `OR-04`):** Exact half-ball shift (`±0.1000 in` / `±2.5400 mm` for `0.200 in`; `±5.0000 mm` / `±0.19685 in` for `Ø10.000 mm`), `800–1,200 RPM` wiggler band (`<= 1,500 RPM` hard cap), Acme backlash approach rule, `Op10 -> Op20` dual `mm`/`in` flip-datum table, and strictly `findForbiddenCncCodeTokens(code).length === 0`.

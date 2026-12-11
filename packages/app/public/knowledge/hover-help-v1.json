@@ -450,6 +450,54 @@
       "category": "CAM & Toolpaths",
       "summary": "Select machine work coordinate system (G54–G59) emitted in the CNC program header."
     },
+    "cam-wh-emit-probe-btn": {
+      "category": "CAM & Toolpaths",
+      "title": "Emit Probe / Pickup Routine",
+      "summary": "Generates a back-plot-verified Haas Renishaw WIPS, PathPilot LinuxCNC touch-probe program, or zero-G-code Bridgeport Series I manual edge-finder DRO card.",
+      "tip": "Enforces spindle-off interlocks on CNC probes and zero CNC motion codes on manual Bridgeport DRO pickup sheets."
+    },
+    "cam-wh-fixture-kind": {
+      "category": "CAM & Toolpaths",
+      "title": "Workholding Fixture Type",
+      "summary": "Selects the 3D workholding fixture envelope (Kurt 6-inch vise, machinable soft jaws, step clamps, modular fixture plate, or 4-axis rotary tombstone).",
+      "tip": "Generates deterministic 3D keep-out volumes checked against tool, holder, and rapid clearance planes."
+    },
+    "cam-wh-flip-mode": {
+      "category": "CAM & Toolpaths",
+      "title": "Multi-Setup Flip-Op Mode",
+      "summary": "Configures single-setup or multi-setup datum transfer across Op10 and Op20 using exact right-handed rigid-body flips (G54–G59).",
+      "tip": "Assigns non-conflicting work offsets across setups and guarantees proper orientation with zero mirror reflections."
+    },
+    "cam-wh-jaw-step-mm": {
+      "category": "CAM & Toolpaths",
+      "title": "Soft-Jaw Step / Parallel Height",
+      "summary": "Sets the machined soft-jaw step depth or vise parallel height in the active display unit to compute Z-stackup and clamping grip.",
+      "tip": "Converts cleanly across mm, um, and in while validating sufficient clamping grip and jaw-top clearance."
+    },
+    "cam-wh-machine-select": {
+      "category": "CAM & Toolpaths",
+      "title": "Shop Machine Travel Envelope",
+      "summary": "Validates full stock-plus-fixture assembly bounds against Bridgeport Series I DRO, Haas Mini Mill, or Tormach 1100MX XYZ travel envelopes.",
+      "tip": "Flags any workholding setup that exceeds the selected mill's physical X, Y, or Z axis travel."
+    },
+    "cam-wh-probe-cycle": {
+      "category": "CAM & Toolpaths",
+      "title": "Probing / Edge-Finder Cycle",
+      "summary": "Chooses the datum pickup cycle: Single Surface Z, Corner XY Pickup, Web/Pocket Center, Bore/Boss Center, or 3-Point Bore/Boss.",
+      "tip": "Supports exact half-tip radius compensation and analytic 3-point circle circumcenter solving."
+    },
+    "cam-wh-probe-dialect": {
+      "category": "CAM & Toolpaths",
+      "title": "Probing / DRO Pickup Target",
+      "summary": "Selects Haas NGC Renishaw Inspection Plus (.nc), PathPilot/LinuxCNC straight-probe (.ngc), or Bridgeport Series I Manual Edge-Finder DRO (.md).",
+      "tip": "Bridgeport DRO cards emit dual mm/in bench instructions and flip-datum tables with strictly zero CNC G/M codes."
+    },
+    "cam-wh-probe-tip-mm": {
+      "category": "CAM & Toolpaths",
+      "title": "Probe Stylus / Edge-Finder Diameter",
+      "summary": "Sets the CNC ruby probe ball diameter (6.0 mm default) or Bridgeport mechanical edge-finder tip diameter (0.200 in / 10.0 mm).",
+      "tip": "Syncs with top-bar display units with zero rounding drift; Haas Renishaw macros apply calibrated stylus radius internally."
+    },
     "config-active-select": {
       "title": "Active Configuration",
       "category": "Customization & Config",

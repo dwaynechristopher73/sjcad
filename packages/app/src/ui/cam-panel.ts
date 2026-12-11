@@ -13,6 +13,12 @@ import type {
   TurningBackPlotReport,
   TurningDialectId,
   TurningMachineStyle,
+  WorkholdingFixtureKind,
+  WorkholdingFlipMode,
+  WorkholdingMachineId,
+  WorkholdingProbeBackPlotReport,
+  WorkholdingProbeCycleKind,
+  WorkholdingProbeDialect,
 } from '@sjcad/cam';
 import { fromCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
@@ -44,6 +50,7 @@ import type {
   CamTurningGenerateParams,
   CamTurningOpPresetId,
   CamUiStrategyId,
+  CamWorkholdingGenerateParams,
 } from '../worker/protocol.js';
 
 export type CamTab = 'toolpaths' | 'sim' | 'post';
@@ -73,6 +80,7 @@ export const CAM_STRATEGY_OPTIONS: readonly SelectOptionItem<CamUiStrategyId>[] 
   { value: '3d-parallel', label: '3D Parallel (C-02)' },
   { value: '3plus2-positional', label: '3+2 Indexed' },
   { value: '5-axis-swarf', label: '5-Axis Swarf' },
+  { value: 'workholding-and-probing', label: 'Multi-Setup Workholding & Probing' },
 ]);
 
 export const CAM_WCS_OPTIONS: readonly SelectOptionItem<CamWcsOffset>[] = Object.freeze(
@@ -214,9 +222,36 @@ export function formatMillTurnBackPlotSummary(bp: MillTurnBackPlotReport): strin
   return `${bp.passed ? 'H-07 MILL-TURN PASS' : 'H-07 MILL-TURN FAIL'} · safety ${String(safeCnt)}/8 · gouges ${String(bp.gougeCount)} · ${bp.dialect} · tipErr ${bp.maxTipErrorMm.toExponential(2)} mm`;
 }
 
+export function validateCamWorkholdingInput(
+  w: CamWorkholdingGenerateParams,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  if (!Number.isFinite(w.jawStepOrParallelHeightMm) || w.jawStepOrParallelHeightMm < 0 || w.jawStepOrParallelHeightMm > 200) {
+    return { ok: false, error: 'Jaw step / parallel height must be in [0, 200] mm.' };
+  }
+  if (!Number.isFinite(w.stylusOrEdgeFinderDiameterMm) || w.stylusOrEdgeFinderDiameterMm <= 0 || w.stylusOrEdgeFinderDiameterMm > 50) {
+    return { ok: false, error: 'Stylus / edge-finder diameter must be in (0, 50] mm.' };
+  }
+  return { ok: true };
+}
+
+export function formatWorkholdingProbeSummary(bp: WorkholdingProbeBackPlotReport): string {
+  const s = bp.safety;
+  const safeCnt = [
+    s.hasSafeStartupAndUnitLock,
+    s.hasSpindleStoppedForProbe,
+    s.hasBalancedProbeOnOff,
+    s.hasProtectedPositioning,
+    s.hasValidWcsTarget,
+    s.hasValidStylusCompensation,
+    s.hasSafeRetractAndEnd,
+  ].filter(Boolean).length;
+  return `${bp.passed ? 'PROBE BACK-PLOT PASS' : 'PROBE BACK-PLOT FAIL'} · ${bp.dialect} · ${bp.wcsOffset} · safety ${String(safeCnt)}/7 · forbidden ${String(bp.forbiddenCncTokenCount)}`;
+}
+
 export function validateCamGenerateInput(
   p: CamGenerateRequestParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  if (p.workholding?.enabled === true) return validateCamWorkholdingInput(p.workholding);
   if (p.turning?.enabled === true) {
     return p.turning.operation.startsWith('millturn-')
       ? validateCamMillTurnInput(p.turning)
@@ -318,6 +353,19 @@ export class CamPanel {
   readonly #turnDlBtn: HTMLButtonElement;
   readonly #turnStatEl: HTMLDivElement;
   readonly #turnPreEl: HTMLPreElement;
+  readonly #whControlsEl: HTMLDivElement;
+  readonly #whFixtureSel: HTMLSelectElement;
+  readonly #whMachineSel: HTMLSelectElement;
+  readonly #whFlipSel: HTMLSelectElement;
+  readonly #whJawStepIn: HTMLInputElement;
+  readonly #whJawStepLbl: HTMLLabelElement;
+  readonly #whProbeDiaSel: HTMLSelectElement;
+  readonly #whProbeCycleSel: HTMLSelectElement;
+  readonly #whProbeTipIn: HTMLInputElement;
+  readonly #whProbeTipLbl: HTMLLabelElement;
+  readonly #whEmitBtn: HTMLButtonElement;
+  readonly #whStatEl: HTMLDivElement;
+  readonly #whPreEl: HTMLPreElement;
   readonly #engSel: HTMLSelectElement;
   readonly #pitchIn: HTMLInputElement;
   readonly #pitchLbl: HTMLLabelElement;
@@ -345,6 +393,8 @@ export class CamPanel {
   #mtFeatSizeMm = 8.0;
   #mtToolDiaMm = 2.0;
   #mtCutDepthMm = 5.0;
+  #whJawStepMm = 6.35;
+  #whProbeTipMm = 6.0;
 
   constructor(cb: CamPanelCallbacks) {
     const mkF = (t: string, el: HTMLElement): HTMLLabelElement => createLabeledField(t, el);
@@ -386,17 +436,32 @@ export class CamPanel {
     this.#sdLbl = mkF('Stepdown', this.#sdIn);
     this.#soLbl = mkF('Stepover', this.#soIn);
 
-    this.#genBtn = mkB('studio-primary-btn', 'Generate Toolpath', 'cam-generate-btn', () =>
+    this.#genBtn = mkB('studio-primary-btn', 'Generate Toolpath', 'cam-generate-btn', () => {
+      const strat = this.#stratSel.value as CamUiStrategyId;
       cb.onGenerateToolpath({
         toolId: this.#toolSel.value,
         materialId: this.#matSel.value as CamMaterialPresetId,
-        strategy: this.#stratSel.value as CamUiStrategyId,
+        strategy: strat,
         wcsOffset: this.#wcsSel.value as CamWcsOffset,
         stepdownMm: this.#stepdownMm,
         stepoverMm: this.#stepoverMm,
         targetEngagementDeg: Number(this.#engIn.value),
-      }),
-    );
+        ...(strat === 'workholding-and-probing'
+          ? {
+              workholding: {
+                enabled: true as const,
+                fixtureKind: this.#whFixtureSel.value as WorkholdingFixtureKind,
+                machineId: this.#whMachineSel.value as WorkholdingMachineId,
+                flipMode: this.#whFlipSel.value as WorkholdingFlipMode,
+                jawStepOrParallelHeightMm: this.#whJawStepMm,
+                probeDialect: this.#whProbeDiaSel.value as WorkholdingProbeDialect,
+                probeCycle: this.#whProbeCycleSel.value as WorkholdingProbeCycleKind,
+                stylusOrEdgeFinderDiameterMm: this.#whProbeTipMm,
+              },
+            }
+          : {}),
+      });
+    });
     this.#clrBtn = mkB('studio-secondary-btn', 'Clear Overlay', 'cam-clear-btn', () => cb.onClearOverlay());
     this.#tpStat = createStatusBanner('cam-toolpath-status', { className: 'studio-result-box', hidden: false, dataset: { state: 'idle' } });
     this.#metEl = createFieldGroup('studio-hint', 'cam-metrics-readout');
@@ -530,11 +595,59 @@ export class CamPanel {
       ),
     );
 
+    this.#whFixtureSel = sel<WorkholdingFixtureKind>('cam-wh-fixture-kind', 'Workholding Fixture', 'soft-jaws');
+    this.#whMachineSel = sel<WorkholdingMachineId>('cam-wh-machine-select', 'Shop Machine Envelope', 'haas-mini-mill');
+    this.#whFlipSel = sel<WorkholdingFlipMode>('cam-wh-flip-mode', 'Multi-Setup Flip Mode', 'flip-x-180-g55');
+    this.#whJawStepIn = makeNumInput('cam-wh-jaw-step-mm', 'Jaw Step / Parallel Height', 6.35, '0.25', '0', '200');
+    this.#whProbeDiaSel = sel<WorkholdingProbeDialect>('cam-wh-probe-dialect', 'Probing / Pickup Dialect', 'haas-renishaw');
+    this.#whProbeCycleSel = sel<WorkholdingProbeCycleKind>('cam-wh-probe-cycle', 'Probing / Pickup Cycle', 'bore-boss-center');
+    this.#whProbeTipIn = makeNumInput('cam-wh-probe-tip-mm', 'Stylus / Edge-Finder Diameter', 6.0, '0.1', '0.5', '50');
+    bindLen(this.#whJawStepIn, (mm) => { this.#whJawStepMm = mm; });
+    bindLen(this.#whProbeTipIn, (mm) => { this.#whProbeTipMm = mm; });
+    this.#whJawStepLbl = mkF('Jaw Step / Parallel (mm)', this.#whJawStepIn);
+    this.#whProbeTipLbl = mkF('Stylus / Edge-Finder Ø (mm)', this.#whProbeTipIn);
+    this.#whEmitBtn = mkB('studio-secondary-btn', 'Emit Probe / Pickup Routine', 'cam-wh-emit-probe-btn', () =>
+      cb.onPostProcess({
+        dialect: 'haas-ngc',
+        outputUnits: this.#unitSel.value as 'mm' | 'in',
+        programNumber: 9001,
+        probingTarget: this.#whProbeDiaSel.value as WorkholdingProbeDialect,
+        probingCycle: this.#whProbeCycleSel.value as WorkholdingProbeCycleKind,
+        probingStylusDiameterMm: this.#whProbeTipMm,
+      }),
+    );
+    this.#whStatEl = createStatusBanner('cam-wh-status', {
+      className: 'studio-result-box',
+      hidden: false,
+      dataset: { state: 'idle', forbiddenTokens: '0' },
+    });
+    this.#whPreEl = createEl('pre', { className: 'horo-sheet-pre', testId: 'cam-wh-preview' });
+    this.#whPreEl.hidden = true;
+    this.#whControlsEl = createFieldGroup(
+      'mach-d02-body',
+      'cam-workholding-controls',
+      createDivRow('studio-row', mkF('Fixture', this.#whFixtureSel), mkF('Machine', this.#whMachineSel)),
+      createDivRow('studio-row', mkF('Setup / Flip', this.#whFlipSel), this.#whJawStepLbl),
+      createDivRow('studio-row', mkF('Probe / DRO Target', this.#whProbeDiaSel), mkF('Pickup Cycle', this.#whProbeCycleSel)),
+      createDivRow('studio-row', this.#whProbeTipLbl, this.#whEmitBtn),
+      this.#whStatEl,
+      this.#whPreEl,
+    );
+    this.#whControlsEl.hidden = true;
+    this.#whControlsEl.style.display = 'none';
+    const syncWorkholdingControls = (): void => {
+      const isWh = this.#stratSel.value === 'workholding-and-probing';
+      this.#whControlsEl.hidden = !isWh;
+      this.#whControlsEl.style.display = isWh ? '' : 'none';
+    };
+    this.#stratSel.addEventListener('change', syncWorkholdingControls);
+
     const tpPane = createFieldGroup(
       'studio-pane',
       'cam-toolpaths-pane',
       createHintText('reference-default feeds/speeds (6k–10k rpm shop CNC class — verify before cutting)', 'mach-dfm-item', 'cam-material-badge'),
       mkF('Strategy', this.#stratSel),
+      this.#whControlsEl,
       mkF('Tool', this.#toolSel),
       createDivRow('studio-grid-2', mkF('Material', this.#matSel), mkF('WCS', this.#wcsSel)),
       createDivRow('studio-grid-3', this.#sdLbl, this.#soLbl, mkF('Engage °', this.#engIn)),
@@ -625,6 +738,8 @@ export class CamPanel {
     this.#mtFeatSizeLbl.firstElementChild!.textContent = `Flats / BCD / Slot W (${s})`;
     this.#mtToolDiaLbl.firstElementChild!.textContent = `Live Tool Ø (${s})`;
     this.#mtCutDepthLbl.firstElementChild!.textContent = `Cut Depth / Z-Len (${s})`;
+    this.#whJawStepLbl.firstElementChild!.textContent = `Jaw Step / Parallel (${s})`;
+    this.#whProbeTipLbl.firstElementChild!.textContent = `Stylus / Edge-Finder Ø (${s})`;
     const isMm = nextUnit === 'mm';
     for (const [inp, step, mm] of [
       [this.#sdIn, '0.5', this.#stepdownMm],
@@ -637,6 +752,8 @@ export class CamPanel {
       [this.#mtFeatSizeIn, '0.5', this.#mtFeatSizeMm],
       [this.#mtToolDiaIn, '0.25', this.#mtToolDiaMm],
       [this.#mtCutDepthIn, '0.5', this.#mtCutDepthMm],
+      [this.#whJawStepIn, '0.25', this.#whJawStepMm],
+      [this.#whProbeTipIn, '0.1', this.#whProbeTipMm],
     ] as const) {
       inp.step = isMm ? step : 'any';
       inp.removeAttribute('min');
@@ -664,15 +781,17 @@ export class CamPanel {
 
     const hasTp = state.toolpath !== null;
     const hasTurn = state.toolpath?.turningMeta !== undefined;
+    const hasWh = state.toolpath?.workholdingMeta !== undefined;
     const hasTurnPost = state.post?.turningBackPlot !== undefined || state.post?.millTurnBackPlot !== undefined;
     this.#genBtn.disabled = state.busy;
     this.#clrBtn.disabled = state.busy || (!hasTp && state.sim === null);
-    this.#simBtn.disabled = state.busy || !hasTp || hasTurn;
-    this.#postBtn.disabled = state.busy || !hasTp || hasTurn;
+    this.#simBtn.disabled = state.busy || !hasTp || hasTurn || hasWh;
+    this.#postBtn.disabled = state.busy || !hasTp || hasTurn || hasWh;
     this.#dlBtn.disabled = state.busy || state.post === null;
     this.#turnGenBtn.disabled = state.busy;
     this.#turnPostBtn.disabled = state.busy || !hasTurn;
     this.#turnDlBtn.disabled = state.busy || !hasTurnPost;
+    this.#whEmitBtn.disabled = state.busy;
 
     if (state.toolpath !== null) {
       const t = state.toolpath;
@@ -786,6 +905,42 @@ export class CamPanel {
       this.#turnPreEl.hidden = true;
       this.#turnPreEl.textContent = '';
       this.#turnDlBtn.textContent = 'Download Turning NC';
+    }
+
+    if (state.post?.probingBackPlot !== undefined) {
+      const p = state.post;
+      const bp = p.probingBackPlot!;
+      Object.assign(this.#whStatEl.dataset, {
+        state: bp.passed ? 'valid' : 'invalid',
+        dialect: bp.dialect,
+        passed: String(bp.passed),
+        forbiddenTokens: String(bp.forbiddenCncTokenCount),
+        wcs: bp.wcsOffset,
+      });
+      this.#whStatEl.textContent = `${formatWorkholdingProbeSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`;
+      const lines = p.code.split('\n');
+      this.#whPreEl.hidden = false;
+      this.#whPreEl.textContent =
+        lines.length > 40 ? `${lines.slice(0, 40).join('\n')}\n... (${String(lines.length - 40)} more lines)` : p.code;
+    } else if (state.toolpath?.workholdingMeta !== undefined) {
+      const wm = state.toolpath.workholdingMeta;
+      Object.assign(this.#whStatEl.dataset, {
+        state: wm.passed ? 'valid' : 'invalid',
+        passed: String(wm.passed),
+        setups: String(wm.setupCount),
+        wcs: wm.wcsList.join('/'),
+        collisions: String(wm.collisionCount),
+        envelope: String(wm.fitsMachineEnvelope),
+        forbiddenTokens: '0',
+      });
+      this.#whStatEl.textContent = `Workholding ${wm.passed ? 'PASS' : 'CHECK'} · ${String(wm.setupCount)} setup(s) (${wm.wcsList.join('/')}) · det(R)=+1 · ${String(wm.totalKeepOutCount)} keep-outs · env ${wm.fitsMachineEnvelope ? 'OK' : 'EXCEEDED'} · ${String(wm.collisionCount)} collisions · grip ${wm.jawGripDepthMm.toFixed(2)} mm · Z_clr ${wm.recommendedClearanceZMm.toFixed(1)} mm`;
+      this.#whPreEl.hidden = true;
+      this.#whPreEl.textContent = '';
+    } else {
+      Object.assign(this.#whStatEl.dataset, { state: 'idle', forbiddenTokens: '0' });
+      this.#whStatEl.textContent = 'Select fixture/machine and click Generate Toolpath or Emit Probe / Pickup Routine.';
+      this.#whPreEl.hidden = true;
+      this.#whPreEl.textContent = '';
     }
 
     if (state.post !== null) {

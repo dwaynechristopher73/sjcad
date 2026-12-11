@@ -34,20 +34,33 @@ import {
   POST_DIALECT_ORDER,
   STARTER_SHOP_TOOL_LIBRARY,
   TURNING_DIALECT_ORDER,
+  WORKHOLDING_MACHINE_ENVELOPES,
+  KURT_D688_VISE_DEFAULTS_MM,
+  applySe3Point,
   assembleCamProgram,
+  buildFixtureKeepOutBoxes,
+  buildMultiSetupWorkholdingPlan,
+  buildProperRotationX,
+  buildProperRotationY,
+  checkToolEnvelopeAgainstKeepOuts,
   computeAnalyticEngagementDeg,
   computeConstantChipAreaThreadPasses,
   computeCssSpindleRpm,
+  computeFlipOpSe3Transform,
   computeMaterialFeedsAndSpeeds,
   computePolarInterpolationPoint,
   computePolarMinSafeRadiusMm,
   computePolygonAcrossFlatsVertices,
+  computeStylusCompensatedCoordMm,
   computeSwissSubSpindleTransferKinematics,
   computeSwissZones,
   computeTnrOffset,
   computeToolpathMetrics,
   createHybridSurfaceModelFromMesh,
   cutterTipOffsetZ,
+  emitBridgeportEdgeFinderDroSheet,
+  emitHaasRenishawProbeRoutine,
+  emitLinuxCncG38ProbeRoutine,
   findLiveToolPreset,
   findStarterShopTool,
   findTurningToolPreset,
@@ -55,15 +68,21 @@ import {
   generate3DScallopToolpath,
   generateMillTurnProgram,
   generateTurningProgram,
+  generateWorkholdingProbeRoutine,
   generateYAxisSlotOp,
+  invertSe3Transform,
   postProcessCamProgram,
   postProcessMillTurnProgram,
   postProcessTurningProgram,
   solveForwardKinematics,
   solveInverseKinematics,
+  solveThreePointCircleCenter,
+  validateSe3Transform,
   verifyCncOfflineArtifact,
   verifyMillTurnBackPlot,
+  verifyProbeRoutineBackPlot,
   verifyTurningBackPlot,
+  wcsOffsetToRegisterIndex,
   type CamOperationResult,
   type CamSetupSpec,
   type PostProcessOptions,
@@ -305,10 +324,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.12.0');
+    expect(registry.platformVersion).toBe('1.13.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(71);
+    expect(registry.formulas.length).toBe(73);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -2615,5 +2634,160 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(die1.report.kerfEnforcedMm).toBe(0);
     expect(sha256Hex(die1.dxf!.content)).toBe(sha256Hex(die2.dxf!.content));
     expect(Math.abs(die1.report.totalRuleLengthMm - 280)).toBeLessThanOrEqual(1e-4);
+  });
+
+  it('EQ-CAM-012 & EQ-CAM-013: verifies SE(3) det(R)=+1 flip-op datum transfer, 5 fixtures & 3 shop envelopes, 3-pt bore circumcenter, Haas 7/7 + M03 tamper, PathPilot +/-R_tip, Bridgeport OR-04 0 G/M tokens & K-08 3x determinism', () => {
+    // 1. EQ-CAM-012: SE(3) proper rotation det(R)===+1, inverse round-trip <= 1e-12 mm, mirror reflection rejection
+    const stock = { min: [0, 0, 0] as [number, number, number], max: [100, 60, 25] as [number, number, number] };
+    expect(KURT_D688_VISE_DEFAULTS_MM.jawWidthMm).toBe(152.4);
+    expect(WORKHOLDING_MACHINE_ENVELOPES['bridgeport-series-1'].xTravelMm).toBe(762);
+    expect(WORKHOLDING_MACHINE_ENVELOPES['haas-mini-mill'].xTravelMm).toBe(406);
+    expect(WORKHOLDING_MACHINE_ENVELOPES['tormach-1100mx'].xTravelMm).toBe(457);
+
+    const rx = buildProperRotationX(180);
+    const ry = buildProperRotationY(180);
+    expect(rx[0]).toBe(1);
+    expect(ry[4]).toBe(1);
+
+    const tfFlipX = computeFlipOpSe3Transform(stock, 'flip-x-180-g55', 180, 1.0, 1.0);
+    validateSe3Transform(tfFlipX);
+    expect(Math.abs(tfFlipX.determinant - 1)).toBeLessThanOrEqual(1e-12);
+    expect(tfFlipX.maxOrthonormalityError).toBeLessThanOrEqual(1e-12);
+    const ptOp10: [number, number, number] = [22, 18, 25];
+    const ptOp20 = applySe3Point(tfFlipX, ptOp10);
+    const ptBack = applySe3Point(invertSe3Transform(tfFlipX), ptOp20);
+    for (let i = 0; i < 3; i += 1) {
+      expect(Math.abs(ptBack[i]! - ptOp10[i]!)).toBeLessThanOrEqual(1e-12);
+    }
+    expect(Math.abs(ptOp20[0] - ptOp10[0])).toBeLessThanOrEqual(1e-12);
+
+    // Improper mirror reflection (det = -1) MUST throw INVALID_WCS_FRAME
+    expect(() =>
+      validateSe3Transform({
+        rotation3x3: [-1, 0, 0, 0, 1, 0, 0, 0, 1],
+        translationMm: [0, 0, 0],
+        determinant: -1,
+        maxOrthonormalityError: 0,
+      }),
+    ).toThrow(/det\(R\)/i);
+
+    // 2. Fixture keep-outs, Z_clear collision detection & 3 shop envelopes
+    const planOk = buildMultiSetupWorkholdingPlan({
+      fixtureKind: 'soft-jaws',
+      machineId: 'haas-mini-mill',
+      flipMode: 'flip-x-180-g55',
+      stockBoundsMm: stock,
+      jawStepOrParallelHeightMm: 6.35,
+    });
+    expect(planOk.passed).toBe(true);
+    expect(planOk.fitsMachineEnvelope).toBe(true);
+    expect(planOk.setups).toHaveLength(2);
+    expect(planOk.setups.map((s) => s.wcsOffset)).toEqual(['G54', 'G55']);
+    expect(planOk.collisions).toHaveLength(0);
+
+    const keepOuts = buildFixtureKeepOutBoxes('kurt-d688-vise', stock, {
+      jawWidthMm: 152.4,
+      jawHeightMm: 44.45,
+      jawStepOrParallelHeightMm: 25.4,
+    });
+    const clashFindings = checkToolEnvelopeAgainstKeepOuts(stock, keepOuts, {
+      toolDiameterMm: 10,
+      holderDiameterMm: 44,
+      toolStickoutMm: 35,
+      minPlannedCutZMm: 5,
+      clearanceZMm: 10,
+    });
+    expect(clashFindings.some((f) => f.code === 'Z_CLEAR_BELOW_CLAMP')).toBe(true);
+    expect(clashFindings.some((f) => f.code === 'WORKHOLDING_COLLISION')).toBe(true);
+
+    const wideStock = { min: [0, 0, 0] as [number, number, number], max: [500, 100, 30] as [number, number, number] };
+    const haasFail = buildMultiSetupWorkholdingPlan({
+      fixtureKind: 'step-clamps',
+      machineId: 'haas-mini-mill',
+      flipMode: 'single-setup-g54',
+      stockBoundsMm: wideStock,
+    });
+    const bpPass = buildMultiSetupWorkholdingPlan({
+      fixtureKind: 'step-clamps',
+      machineId: 'bridgeport-series-1',
+      flipMode: 'single-setup-g54',
+      stockBoundsMm: wideStock,
+    });
+    expect(haasFail.fitsMachineEnvelope).toBe(false);
+    expect(bpPass.fitsMachineEnvelope).toBe(true);
+
+    // 3. EQ-CAM-013: WCS bijection, signed +/-R_tip, analytic 3-point bore circumcenter <= 1e-9 mm
+    expect(wcsOffsetToRegisterIndex('G54')).toBe(1);
+    expect(wcsOffsetToRegisterIndex('G59')).toBe(6);
+    expect(Math.abs(computeStylusCompensatedCoordMm(10, 1, 6.0) - 7.0)).toBeLessThanOrEqual(1e-12);
+    expect(Math.abs(computeStylusCompensatedCoordMm(10, -1, 6.0) - 13.0)).toBeLessThanOrEqual(1e-12);
+
+    const cx = 35.25;
+    const cy = -18.5;
+    const dBore = 24.0;
+    const dTip = 6.0;
+    const rCenter = 0.5 * (dBore - dTip);
+    const pts = [15, 130, 255].map((a): [number, number] => [
+      cx + rCenter * Math.cos((a * Math.PI) / 180),
+      cy + rCenter * Math.sin((a * Math.PI) / 180),
+    ]);
+    const boreSol = solveThreePointCircleCenter(pts[0]!, pts[1]!, pts[2]!, dTip, 'internal');
+    expect(Math.abs(boreSol.centerMm[0] - cx)).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(boreSol.centerMm[1] - cy)).toBeLessThanOrEqual(1e-9);
+    expect(Math.abs(boreSol.compensatedDiameterMm - dBore)).toBeLessThanOrEqual(1e-9);
+    expect(() => solveThreePointCircleCenter([0, 0], [5, 0], [10, 0], 6, 'internal')).toThrow(/collinear/i);
+
+    // 4. Haas Renishaw 7/7 PASS + M03 tamper rejection, PathPilot G38.2+G10 L20, Bridgeport OR-04 0 G/M tokens, K-08 3x
+    const haasReq = {
+      dialect: 'haas-renishaw' as const,
+      cycle: 'bore-boss-center' as const,
+      wcsOffset: 'G55' as const,
+      stylusOrEdgeFinderDiameterMm: 6.0,
+      targetOriginMm: [50, 30, 25] as [number, number, number],
+      featureSizeMm: 24.0,
+      probeDepthZMm: -5.0,
+      clearanceZMm: 40.0,
+    };
+    const haas1 = emitHaasRenishawProbeRoutine(haasReq);
+    const haas2 = generateWorkholdingProbeRoutine(haasReq);
+    const haas3 = emitHaasRenishawProbeRoutine(haasReq);
+    expect(haas1.backPlot.passed).toBe(true);
+    expect(Object.values(haas1.backPlot.safety).every(Boolean)).toBe(true);
+    expect(sha256Hex(haas1.code)).toBe(sha256Hex(haas2.code));
+    expect(sha256Hex(haas2.code)).toBe(sha256Hex(haas3.code));
+    const tamperedHaas = verifyProbeRoutineBackPlot(haas1.code.replace('M05', 'M03 S1000'), haasReq);
+    expect(tamperedHaas.passed).toBe(false);
+    expect(tamperedHaas.safety.hasSpindleStoppedForProbe).toBe(false);
+
+    const lcOut = emitLinuxCncG38ProbeRoutine({
+      dialect: 'linuxcnc-g38',
+      cycle: 'corner-xy-pickup',
+      wcsOffset: 'G55',
+      stylusOrEdgeFinderDiameterMm: 6.0,
+      targetOriginMm: [0, 0, 25],
+      featureSizeMm: 40.0,
+      probeDepthZMm: -5.0,
+      clearanceZMm: 40.0,
+    });
+    expect(lcOut.backPlot.passed).toBe(true);
+    expect(lcOut.code).toContain('G38.2');
+    expect(lcOut.code).toContain('G10 L20 P2 X-3.0000');
+
+    const bpOut = emitBridgeportEdgeFinderDroSheet({
+      dialect: 'bridgeport-edge-finder-dro',
+      cycle: 'corner-xy-pickup',
+      wcsOffset: 'G54',
+      stylusOrEdgeFinderDiameterMm: 5.08,
+      targetOriginMm: [0, 0, 25],
+      featureSizeMm: 60.0,
+      probeDepthZMm: -5.0,
+      clearanceZMm: 40.0,
+      workholdingPlan: planOk,
+    });
+    expect(bpOut.backPlot.passed).toBe(true);
+    expect(bpOut.backPlot.forbiddenCncTokenCount).toBe(0);
+    expect(findForbiddenCncCodeTokens(bpOut.code)).toEqual([]);
+    expect(bpOut.code).toContain('2.5400 mm');
+    expect(bpOut.code).toContain('0.10000 in');
   });
 });

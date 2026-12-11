@@ -238,3 +238,10 @@ Every physical part starts with a file crossing from SJ Cad to a laser cutter, c
   Whenever `cutProcess === 'co2-laser'` and ANY ply is flagged `laserCutSafe === false` or matches FKM fluoroelastomer, PVC/vinyl/Kydex, ePTFE/Gore-Tex, chrome-tanned hide, Poron XRD urethane, Neoprene, G10/FR4, Dyneema UHMWPE, Kevlar/aramid, Cryptalloy/Shieldex metallic foil, or 316L stainless/cantle wire, sets `co2LaserBlocked = true`, emits a blocking `DFM-L04 / UNSAFE_LASER_MATERIAL` error, and prescribes an approved cutting fallback (`'wire-cut'`, `'knife-shear'`, or `'clicker-die-hardened'`).
 - **1:1 Conversion Fidelity & `K-08 3×` Determinism:**
   All emitted `LeatherPattern2D[]` export via `leatherPatternToExport2DDocument` to `<= 1e-4 mm` true-scale LightBurn SVG and zero-kerf closed `R12/AC1015` clicker-die DXF (`$INSUNITS = 4`), paired with exact `25.4` `mm`/`in`/`µm` display parity (`0.000 µm` round-trip) and deterministic LF-only zero-timestamp Markdown cut-lists (`K-08` `3×` SHA-256 identical).
+
+---
+
+## 16. Bridgeport Series I `OR-04` Edge-Finder Pickup & Multi-Setup DRO Reuse (`EQ-CAM-012` / `EQ-CAM-013`)
+
+- **Zero-Duplication Shop Contract (`setup-sheet.ts` -> `@sjcad/cam`):** Wave 24 Option C (`ADR 036`) composes `BRIDGEPORT_SERIES_I_TRAVEL_MM` (`762 × 305 × 406 mm`, `owner-calibrated`) and `findForbiddenCncCodeTokens` directly from `@sjcad/interchange` inside `@sjcad/cam/src/workholding/` with zero symbol duplication.
+- **Physical `OR-04` Guarantee:** Bridgeport Series I manual edge-finder pickup & `Op10 -> Op20` flip-datum DRO Markdown cards (`bridgeport-edge-finder-dro`, `.md`, `0.200 in` / `Ø10.000 mm` wiggler edge finders, `800–1,200 RPM` band, `<= 1,500 RPM` hard ceiling, Acme leadscrew backlash approach rule) are verified by `findForbiddenCncCodeTokens(md).length === 0` (strictly `0` CNC motion/spindle codes) and dual `mm`/`in` exact `25.4` parity (`0.000 µm` drift). See [Chapter 7 §§12–13](./07-cam-toolpaths-simulation-and-posts.md) for the complete `EQ-CAM-012` and `EQ-CAM-013` equations.

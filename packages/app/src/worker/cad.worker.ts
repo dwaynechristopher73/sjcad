@@ -243,6 +243,7 @@ import {
 import {
   assembleCamProgram,
   backPlotAndVerifyPostOutput,
+  buildMultiSetupWorkholdingPlan,
   CamValidationError,
   computeArcMoveGeometry,
   computeMaterialFeedsAndSpeeds,
@@ -262,6 +263,7 @@ import {
   generateMillTurnProgram,
   generateTiltedWorkplane3Plus2Operation,
   generateTurningProgram,
+  generateWorkholdingProbeRoutine,
   HolderCollisionDetector,
   MILLTURN_DIALECT_DESCRIPTORS,
   MILLTURN_MACHINE_PRESETS,
@@ -279,8 +281,10 @@ import {
   type CamProgram,
   type CamSetupSpec,
   type CamToolDefinition,
+  type CamWcsOffset,
   type LiveToolSpec,
   type MillTurnProgram,
+  type MultiSetupWorkholdingPlan,
   type PostDialectId,
   type TurningProfile2D,
   type TurningProgram,
@@ -318,6 +322,7 @@ import type {
   CamSimResultPayload,
   CamStockPreviewPayload,
   CamToolpathOverlayPayload,
+  CamWorkholdingGenerateParams,
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
   ConfigurationCsvExportPayload,
@@ -5307,10 +5312,14 @@ interface ActiveCamSession {
 let activeCamSession: ActiveCamSession | null = null;
 let activeTurningProgram: TurningProgram | null = null;
 let activeMillTurnProgram: MillTurnProgram | null = null;
+let activeWorkholdingPlan: MultiSetupWorkholdingPlan | null = null;
+let activeWorkholdingParams: CamWorkholdingGenerateParams | null = null;
 const disposeActiveCam = (): void => {
   activeCamSession = null;
   activeTurningProgram = null;
   activeMillTurnProgram = null;
+  activeWorkholdingPlan = null;
+  activeWorkholdingParams = null;
 };
 
 function buildRoundedRectContour2D(x0: number, y0: number, x1: number, y1: number, r: number): Contour2D {
@@ -6555,9 +6564,187 @@ function handleGenerateMillTurnToolpath(
   };
 }
 
+function pushBoxWireframe(dst: number[], b: BoundingBox): void {
+  const [x0, y0, z0] = b.min;
+  const [x1, y1, z1] = b.max;
+  dst.push(
+    x0, y0, z0, x1, y0, z0, x1, y0, z0, x1, y1, z0, x1, y1, z0, x0, y1, z0, x0, y1, z0, x0, y0, z0,
+    x0, y0, z1, x1, y0, z1, x1, y0, z1, x1, y1, z1, x1, y1, z1, x0, y1, z1, x0, y1, z1, x0, y0, z1,
+    x0, y0, z0, x0, y0, z1, x1, y0, z0, x1, y0, z1, x1, y1, z0, x1, y1, z1, x0, y1, z0, x0, y1, z1,
+  );
+}
+
+export function buildWorkholdingPlanForContext(
+  params: CamGenerateRequestParams,
+  stockBoundsMm: BoundingBox,
+  geometrySource: CamGeometrySource,
+  geometrySourceLabel: string,
+): {
+  readonly plan: MultiSetupWorkholdingPlan;
+  readonly payload: CamGenerateResultPayload;
+  readonly transferables: Transferable[];
+} {
+  const wh = params.workholding!;
+  const secondaryWcs: CamWcsOffset = params.wcsOffset === 'G55' ? 'G56' : 'G55';
+  const plan = buildMultiSetupWorkholdingPlan({
+    fixtureKind: wh.fixtureKind,
+    machineId: wh.machineId,
+    flipMode: wh.flipMode,
+    stockBoundsMm,
+    primaryWcs: params.wcsOffset,
+    secondaryWcs,
+    jawStepOrParallelHeightMm: wh.jawStepOrParallelHeightMm,
+  });
+  const rapid: number[] = [];
+  const cut: number[] = [];
+  const quills: number[] = [];
+  const s0 = plan.setups[0]!;
+  for (const ko of s0.keepOutBoxes) pushBoxWireframe(rapid, ko.boundsMm);
+  pushBoxWireframe(cut, s0.transformedStockBoundsMm);
+  for (const s of plan.setups) {
+    const o = s.wcsFrame.originMm;
+    const L = 12;
+    cut.push(
+      o[0], o[1], o[2], o[0] + s.wcsFrame.xAxis[0] * L, o[1] + s.wcsFrame.xAxis[1] * L, o[2] + s.wcsFrame.xAxis[2] * L,
+      o[0], o[1], o[2], o[0] + s.wcsFrame.yAxis[0] * L, o[1] + s.wcsFrame.yAxis[1] * L, o[2] + s.wcsFrame.yAxis[2] * L,
+    );
+    quills.push(
+      o[0], o[1], o[2], o[0] + s.wcsFrame.zAxis[0] * L, o[1] + s.wcsFrame.zAxis[1] * L, o[2] + s.wcsFrame.zAxis[2] * L,
+    );
+  }
+  const overlay = packCamOverlay(rapid, cut, quills, plan.assemblyBoundsMm);
+  const segCount = Math.floor((rapid.length + cut.length) / 6);
+  const tool = resolveUiCamTool(params.toolId);
+  const payload: CamGenerateResultPayload = {
+    programId: `wh-${wh.fixtureKind}-${wh.machineId}`,
+    strategy: 'workholding-and-probing',
+    axisTier: wh.flipMode === 'rotary-a90-g55-g57' ? '4-axis-indexed' : '3-axis',
+    toolId: tool.id,
+    toolName: tool.name,
+    materialId: params.materialId,
+    materialName: DEFAULT_MATERIAL_PRESETS[params.materialId].name,
+    wcsOffset: params.wcsOffset,
+    spindleRpm: 0,
+    feedRateMmPerMin: 0,
+    moveCount: segCount,
+    linearMoveCount: segCount,
+    analyticArcCount: 0,
+    totalCutLengthMm: 0,
+    rapidLengthMm: 0,
+    estimatedTimeSec: 0,
+    maxEngagementAngleDeg: 0,
+    maxAxisStepDeg: 0,
+    sourceTag: plan.sourceTag,
+    warnings: plan.warnings,
+    overlay,
+    geometrySource,
+    geometrySourceLabel,
+    workholdingMeta: {
+      fixtureKind: plan.fixtureKind,
+      machineId: plan.machine.id,
+      flipMode: plan.flipMode,
+      setupCount: plan.setups.length,
+      wcsList: plan.setups.map((s) => s.wcsOffset),
+      totalKeepOutCount: plan.totalKeepOutCount,
+      fitsMachineEnvelope: plan.fitsMachineEnvelope,
+      collisionCount: plan.collisions.length,
+      jawGripDepthMm: s0.stackup.jawGripDepthMm,
+      recommendedClearanceZMm: s0.stackup.recommendedClearanceZMm,
+      passed: plan.passed,
+    },
+  };
+  return { plan, payload, transferables: extractOverlayTransferables(overlay) };
+}
+
+export function buildWorkholdingProbePostPayload(
+  params: CamPostRequestParams,
+  plan: MultiSetupWorkholdingPlan | null,
+  whParams: CamWorkholdingGenerateParams | null,
+): CamPostResultPayload {
+  const dialect = params.probingTarget!;
+  const setup0 = plan?.setups[0];
+  const sb: BoundingBox = setup0?.transformedStockBoundsMm ?? { min: [0, 0, 0], max: [60, 40, 20] };
+  const cycle = params.probingCycle ?? whParams?.probeCycle ?? 'bore-boss-center';
+  const stylusMm =
+    params.probingStylusDiameterMm ??
+    whParams?.stylusOrEdgeFinderDiameterMm ??
+    (dialect === 'bridgeport-edge-finder-dro' ? 5.08 : 6.0);
+  const wcsOffset = setup0?.wcsOffset ?? 'G54';
+  const topZ = sb.max[2];
+  const clearanceZMm = Math.max(topZ + 10, setup0?.stackup.recommendedClearanceZMm ?? topZ + 15);
+  const targetOriginMm: Vec3 =
+    cycle === 'corner-xy-pickup'
+      ? [sb.min[0], sb.min[1], topZ]
+      : [0.5 * (sb.min[0] + sb.max[0]), 0.5 * (sb.min[1] + sb.max[1]), topZ];
+  const spanMin = Math.min(sb.max[0] - sb.min[0], sb.max[1] - sb.min[1]);
+  const featureSizeMm = Math.max(stylusMm + 12, Math.min(spanMin * 0.6, 40));
+  const out = generateWorkholdingProbeRoutine({
+    dialect,
+    cycle,
+    wcsOffset,
+    outputUnits: params.outputUnits ?? 'mm',
+    programNumber: params.programNumber ?? 9001,
+    stylusOrEdgeFinderDiameterMm: stylusMm,
+    targetOriginMm,
+    featureSizeMm,
+    probeDepthZMm: -5.0,
+    clearanceZMm,
+    ...(plan !== null ? { workholdingPlan: plan } : {}),
+  });
+  const bp = out.backPlot;
+  return {
+    dialect: out.dialect,
+    displayName: out.displayName,
+    fileExtension: out.fileExtension,
+    filename: out.filename,
+    code: out.code,
+    lineCount: out.lineCount,
+    bytes: out.bytes,
+    sourceTag: out.sourceTag,
+    or08OwnerNote: out.or08OwnerNote,
+    warnings: out.warnings,
+    backPlot: {
+      dialect: 'haas-ngc',
+      passed: bp.passed,
+      parsedMotionCount: bp.parsedProbeCallCount,
+      maxTipErrorMm: bp.maxCompensationErrorMm,
+      maxAxisErrorDeg: 0,
+      maxArcRadiusErrorMm: 0,
+      safetyChecks: {
+        hasSafeStartupModalBlock: bp.safety.hasSafeStartupAndUnitLock,
+        hasExplicitUnitLock: bp.safety.hasValidStylusCompensation,
+        hasSafeZFirstRetractBeforeToolChange: bp.safety.hasSpindleStoppedForProbe,
+        hasCleanProgramEnd: bp.safety.hasSafeRetractAndEnd,
+        hasBalancedTcpcAndWorkplaneCancel: bp.safety.hasBalancedProbeOnOff,
+        rotaryWithinLimits: bp.safety.hasProtectedPositioning && bp.safety.hasValidWcsTarget,
+      },
+      parseErrors: bp.failures,
+    },
+    probingBackPlot: bp,
+  };
+}
+
 function handleGenerateCamToolpath(
   params: CamGenerateRequestParams,
 ): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[] } {
+  if (params.workholding?.enabled === true) {
+    const b = session?.evaluate().boundingBox ?? null;
+    const validB =
+      b !== null && b.max[0] - b.min[0] > 1e-3 && b.max[1] - b.min[1] > 1e-3 && b.max[2] - b.min[2] > 1e-3;
+    const stockBoundsMm: BoundingBox = validB ? b : { min: [0, 0, 0], max: [60, 40, 20] };
+    const res = buildWorkholdingPlanForContext(
+      params,
+      stockBoundsMm,
+      validB ? 'active-document' : 'demo-fallback',
+      validB ? 'Active document solid' : 'Demo Proxy Geometry — empty document (60×40×20 mm billet)',
+    );
+    activeCamSession = null;
+    activeTurningProgram = null;
+    activeMillTurnProgram = null;
+    activeWorkholdingPlan = res.plan;
+    activeWorkholdingParams = params.workholding;
+    return { payload: res.payload, transferables: res.transferables };
+  }
   if (params.turning?.enabled === true) {
     if (params.turning.operation.startsWith('millturn-')) {
       const res = handleGenerateMillTurnToolpath(params, requireKernel(), session);
@@ -6587,7 +6774,8 @@ function handleRunCamSimulation(
     throw new RangeError('Simulation pitch must be > 0 mm.');
   }
   const { program, targetSurfaceFn, stockBoundsMm } = activeCamSession;
-  const keepOutBoxes: CamFixtureKeepOutBox[] = [];
+  const keepOutBoxes: CamFixtureKeepOutBox[] =
+    activeWorkholdingPlan !== null ? [...activeWorkholdingPlan.setups[0]!.keepOutBoxes] : [];
   if (params.seedFixtureCollision) {
     let mid: Vec3 = [0.5 * (stockBoundsMm.min[0] + stockBoundsMm.max[0]), 0.5 * (stockBoundsMm.min[1] + stockBoundsMm.max[1]), stockBoundsMm.max[2]];
     outer: for (const op of program.operations) {
@@ -6692,6 +6880,9 @@ function handleRunCamSimulation(
 }
 
 function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResultPayload {
+  if (params.probingTarget !== undefined) {
+    return buildWorkholdingProbePostPayload(params, activeWorkholdingPlan, activeWorkholdingParams);
+  }
   if (params.turningDialect !== undefined) {
     const units = params.outputUnits ?? 'mm';
     if (activeMillTurnProgram !== null) {

@@ -51,6 +51,12 @@ import type {
   TurningBackPlotReport,
   TurningDialectId,
   TurningMachineStyle,
+  WorkholdingFixtureKind,
+  WorkholdingFlipMode,
+  WorkholdingMachineId,
+  WorkholdingProbeBackPlotReport,
+  WorkholdingProbeCycleKind,
+  WorkholdingProbeDialect,
 } from '@sjcad/cam';
 import type {
   BeltMeasurementDatum,
@@ -1097,7 +1103,33 @@ export type CamUiStrategyId =
   | '3d-parallel'
   | '3plus2-positional'
   | '5-axis-swarf'
+  | 'workholding-and-probing'
   | CamTurningOpPresetId;
+
+export interface CamWorkholdingGenerateParams {
+  readonly enabled: true;
+  readonly fixtureKind: WorkholdingFixtureKind;
+  readonly machineId: WorkholdingMachineId;
+  readonly flipMode: WorkholdingFlipMode;
+  readonly jawStepOrParallelHeightMm: number;
+  readonly probeDialect: WorkholdingProbeDialect;
+  readonly probeCycle: WorkholdingProbeCycleKind;
+  readonly stylusOrEdgeFinderDiameterMm: number;
+}
+
+export interface CamWorkholdingSummaryMeta {
+  readonly fixtureKind: WorkholdingFixtureKind;
+  readonly machineId: WorkholdingMachineId;
+  readonly flipMode: WorkholdingFlipMode;
+  readonly setupCount: number;
+  readonly wcsList: readonly CamWcsOffset[];
+  readonly totalKeepOutCount: number;
+  readonly fitsMachineEnvelope: boolean;
+  readonly collisionCount: number;
+  readonly jawGripDepthMm: number;
+  readonly recommendedClearanceZMm: number;
+  readonly passed: boolean;
+}
 
 export interface CamTurningGenerateParams {
   readonly enabled: true;
@@ -1143,6 +1175,7 @@ export interface CamGenerateRequestParams {
   readonly stepoverMm: number;
   readonly targetEngagementDeg: number;
   readonly turning?: CamTurningGenerateParams | undefined;
+  readonly workholding?: CamWorkholdingGenerateParams | undefined;
 }
 
 export type CamGeometrySource = 'active-document' | 'demo-fallback';
@@ -1185,6 +1218,7 @@ export interface CamGenerateResultPayload {
   readonly geometrySourceLabel?: string | undefined;
   readonly effectiveStepoverMm?: number | undefined;
   readonly turningMeta?: CamTurningSummaryMeta | undefined;
+  readonly workholdingMeta?: CamWorkholdingSummaryMeta | undefined;
 }
 
 export interface CamSimRequestParams {
@@ -1216,12 +1250,15 @@ export interface CamPostRequestParams {
   readonly safeRetractMode?: 'g53-z0' | 'g28-z0' | 'clearance-z' | undefined;
   readonly turningDialect?: TurningDialectId | undefined;
   readonly emitCannedThreadCycle?: boolean | undefined;
+  readonly probingTarget?: WorkholdingProbeDialect | undefined;
+  readonly probingCycle?: WorkholdingProbeCycleKind | undefined;
+  readonly probingStylusDiameterMm?: number | undefined;
 }
 
 export interface CamPostResultPayload {
-  readonly dialect: PostDialectId | TurningDialectId;
+  readonly dialect: PostDialectId | TurningDialectId | WorkholdingProbeDialect;
   readonly displayName: string;
-  readonly fileExtension: PostProcessOutput['fileExtension'];
+  readonly fileExtension: PostProcessOutput['fileExtension'] | '.md';
   readonly filename: string;
   readonly code: string;
   readonly lineCount: number;
@@ -1232,6 +1269,7 @@ export interface CamPostResultPayload {
   readonly backPlot: BackPlotVerificationReport;
   readonly turningBackPlot?: TurningBackPlotReport | undefined;
   readonly millTurnBackPlot?: MillTurnBackPlotReport | undefined;
+  readonly probingBackPlot?: WorkholdingProbeBackPlotReport | undefined;
 }
 
 export interface ConfigurationCsvImportRequestParams {

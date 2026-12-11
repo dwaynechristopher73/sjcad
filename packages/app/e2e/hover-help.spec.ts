@@ -215,6 +215,11 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
         await page.getByTestId('cam-turning-op-select').selectOption('millturn-c-polar-hex');
         await check(`panel:${ctab}`);
         await page.getByTestId('cam-turning-op-select').selectOption('turn-swiss-complete');
+        await page.getByTestId('cam-strategy-select').selectOption('workholding-and-probing');
+        await expect(page.getByTestId('cam-workholding-controls')).toBeVisible();
+        await check(`panel:${ctab}:workholding`);
+        await page.getByTestId('cam-strategy-select').selectOption('2d-contour');
+        await expect(page.getByTestId('cam-workholding-controls')).toBeHidden();
       } else {
         await check(`panel:${ctab}`);
       }
