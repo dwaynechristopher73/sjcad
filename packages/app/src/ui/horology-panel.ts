@@ -10,6 +10,9 @@
 
 import type {
   BearingHousingHoleZone,
+  CaliberChronometryPresetId,
+  HairspringCurveKind,
+  MainspringAlloyId,
   MicroScrewDesignation,
   WatchToothProfileMode,
 } from '@sjcad/horology';
@@ -41,6 +44,8 @@ import type {
   Hg2HandoffExportPayload,
   Hg2MeshCyclePayload,
   Hg2PairPayload,
+  HorologyChronometryPayload,
+  HorologyChronometryRequestParams,
   HorologyFitsPayload,
   HorologyFitsRequestParams,
   HorologyPartKind,
@@ -51,6 +56,7 @@ import type {
 } from '../worker/protocol.js';
 
 export type HorologyTab = 'gears' | 'jewels' | 'hg2';
+export type HorologyPartSelectKind = HorologyPartKind | 'chronometry-bench';
 
 export const CLASSICAL_REFERENCE_BADGE_TEXT =
   'Classical Reference — normativelyVerified: false (OWNER-INPUTS §4)';
@@ -185,6 +191,44 @@ export function formatHg2MeshSummary(res: Hg2MeshCyclePayload): string {
   return `${verdict}: ${String(res.steps)}-step Common(fuzzy=0) · ${String(res.interferenceStepCount)} clashes · maxOverlap ${res.maxOverlapVolumeMm3.toExponential(2)} mm³ · a_w=${res.centerDistanceMm.toFixed(4)} mm`;
 }
 
+const CHRONO_PRESET_UI_DEFAULTS: Readonly<
+  Record<CaliberChronometryPresetId, readonly [number, number, number, number]>
+> = {
+  'hg3-18k': [15.0, 0.25, 0.2, 50],
+  'wrist-28k8': [10.6, 0.25, 0.2, 52],
+  'hg3-28k8-highbeat': [15.0, 0.25, 0.2, 52],
+  'pocket-21k6': [12.6, 0.2, 0.25, 51],
+  'hi-beat-36k': [13.8, 0.2, 0.15, 52],
+};
+
+/** Pure validator for Horology Chronometry Bench inputs (Node-testable, zero @sjcad/horology runtime import). */
+export function validateHorologyChronometryInput(
+  p: HorologyChronometryRequestParams,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  const checks: readonly [number, number, number, string][] = [
+    [p.barrelInternalDiameterMm, 4, 40, 'Barrel internal diameter must be in [4, 40] mm.'],
+    [p.poiseErrorUm, 0, 100, 'Balance poise error must be in [0, 100] µm.'],
+    [p.beatErrorMs, 0, 50, 'Timegrapher beat error must be in [0, 50] ms.'],
+    [p.balanceLiftAngleDeg, 30, 65, 'Balance-roller lift angle must be in [30, 65]°.'],
+  ];
+  for (const [v, lo, hi, error] of checks) {
+    if (!Number.isFinite(v) || v < lo || v > hi) return { ok: false, error };
+  }
+  return { ok: true };
+}
+
+/** Pure formatter for Horology Chronometry Bench readout (Node-testable). */
+export function formatChronometrySummary(c: HorologyChronometryPayload): string {
+  const verdict = c.allPassed ? 'PASS' : 'FAIL';
+  return (
+    `${verdict} [${c.presetId}] · ${String(Math.round(c.beatRateVph))} vph (${c.frequencyHz.toFixed(2)} Hz) · ` +
+    `Reserve ${c.effectivePowerReserveHours.toFixed(1)} h (${c.usableTurns.toFixed(2)}t, M=${c.torquePlateauNmm.toFixed(2)} N·mm, SF=${c.fatigueSafetyFactor.toFixed(2)}) · ` +
+    `Poise null ${c.poiseNullAmplitudeDeg.toFixed(2)}° (Δ@270° ${c.poiseDeltaAt270DegSPerDay.toFixed(2)} s/d) · ` +
+    `Beat ${c.beatErrorMs.toFixed(2)} ms (${c.beatErrorSeverity}) · Lift ${c.balanceLiftAngleDeg.toFixed(1)}°/${c.palletForkLiftAngleDeg.toFixed(1)}° · ` +
+    `COSC ${c.coscAllPassed ? 'PASS' : 'FAIL'} (mean ${c.coscMeanDailyRateSPerDay.toFixed(2)}, spread ${c.coscMaxSpreadSPerDay.toFixed(2)} s/d)`
+  );
+}
+
 export class HorologyPanel {
   readonly element: HTMLElement;
   readonly #errorEl: HTMLDivElement;
@@ -210,6 +254,20 @@ export class HorologyPanel {
   readonly #partStatusEl: HTMLDivElement;
   readonly #vdaReadoutEl: HTMLDivElement;
   readonly #stepExportStatusEl: HTMLDivElement;
+
+  // Tab 1 Contextual Chronometry Bench ([hidden] unless horo-part-kind === 'chronometry-bench')
+  readonly #chronoControlsEl: HTMLDivElement;
+  readonly #chronoPresetSelect: HTMLSelectElement;
+  readonly #chronoAlloySelect: HTMLSelectElement;
+  readonly #chronoHairspringSelect: HTMLSelectElement;
+  readonly #chronoBarrelIdLbl: HTMLLabelElement;
+  readonly #chronoBarrelIdInput: HTMLInputElement;
+  readonly #chronoPoiseInput: HTMLInputElement;
+  readonly #chronoBeatErrInput: HTMLInputElement;
+  readonly #chronoLiftAngleInput: HTMLInputElement;
+  readonly #evalChronoBtn: HTMLButtonElement;
+  readonly #chronoStatusEl: HTMLDivElement;
+  readonly #chronoSheetPreEl: HTMLPreElement;
 
   // Tab 2: Jewels & Fits
   readonly #jewelOdLbl: HTMLLabelElement;
@@ -249,6 +307,7 @@ export class HorologyPanel {
   #displayUnit: DisplayUnit = 'mm';
   #moduleMm = 0.05;
   #thicknessMm = 0.22;
+  #chronoBarrelIdMm = 15.0;
   #jewelOdMm = 1.2;
   #jewelBoreMm = 0.16;
   #jewelPivotMm = 0.15;
@@ -279,12 +338,20 @@ export class HorologyPanel {
       bindDisplayLengthInput(input, () => this.#displayUnit, setMm);
 
     // ===== TAB 1: GEARS & BLANKS =====
-    this.#partKindSelect = createCatalogSelectField<HorologyPartKind>({
+    this.#partKindSelect = createCatalogSelectField<HorologyPartSelectKind>({
       testId: 'horo-part-kind',
       ariaLabel: 'Horology Part Generator',
       catalogKey: 'horo-part-kind',
       defaultValue: 'watch-wheel',
       onChange: (kind) => {
+        const isChrono = kind === 'chronometry-bench';
+        this.#chronoControlsEl.hidden = !isChrono;
+        this.#chronoControlsEl.style.display = isChrono ? '' : 'none';
+        if (isChrono) {
+          this.#classicalBadgeEl.hidden = true;
+          this.#buildPartBtn.disabled = true;
+          return;
+        }
         const d = getHorologyPartDefaults(kind);
         this.#moduleMm = d.moduleMm;
         this.#thicknessMm = d.thicknessMm;
@@ -295,6 +362,7 @@ export class HorologyPanel {
         this.#spokesCheckbox.checked = d.spokesEnabled;
         const isWatchGear = kind === 'watch-wheel' || kind === 'watch-pinion';
         this.#classicalBadgeEl.hidden = !isWatchGear;
+        this.#buildPartBtn.disabled = false;
       },
     });
     this.#toothModeSelect = createCatalogSelectField<WatchToothProfileMode>({
@@ -323,7 +391,8 @@ export class HorologyPanel {
     this.#buildPartBtn = createActionButton(
       'Build Part',
       'horo-build-part-btn',
-      () =>
+      () => {
+        if (this.#partKindSelect.value === 'chronometry-bench') return;
         callbacks.onBuildPart({
           kind: this.#partKindSelect.value as HorologyPartKind,
           toothMode: this.#toothModeSelect.value as WatchToothProfileMode,
@@ -332,7 +401,8 @@ export class HorologyPanel {
           matingTeeth: Number(this.#matingTeethInput.value),
           thicknessMm: this.#thicknessMm,
           spokesEnabled: this.#spokesCheckbox.checked,
-        }),
+        });
+      },
       'studio-btn studio-btn-accent studio-input-grow',
     );
     this.#clearPreviewBtn = createActionButton('Clear 3D', 'horo-clear-btn', () => callbacks.onClearPreview());
@@ -341,6 +411,73 @@ export class HorologyPanel {
     this.#partStatusEl = createStatusLine('horo-part-status', 'Select a generator and click Build Part (horology profile 5e-4 mm).');
     this.#vdaReadoutEl = createStatusLine('horo-vda-readout', 'H-06 VDA 4955 (<0.020 mm): waiting for B-Rep build.');
     this.#stepExportStatusEl = createHintText('', 'studio-hint-text', 'horo-step-export-status');
+
+    // Contextual Chronometry Bench controls ([hidden] by default -> 0.0000% drift on 01..27)
+    const applyChronoPreset = (id: CaliberChronometryPresetId): void => {
+      const [dbMm, poise, beat, lift] = CHRONO_PRESET_UI_DEFAULTS[id];
+      this.#chronoBarrelIdMm = dbMm;
+      this.#chronoBarrelIdInput.value = formatDisplayLengthValue(dbMm, this.#displayUnit);
+      this.#chronoAlloySelect.value = id === 'pocket-21k6' ? 'elgiloy' : 'nivaflex-45-5';
+      this.#chronoHairspringSelect.value = 'phillips-overcoil';
+      this.#chronoPoiseInput.value = String(poise);
+      this.#chronoBeatErrInput.value = String(beat);
+      this.#chronoLiftAngleInput.value = String(lift);
+    };
+    this.#chronoPresetSelect = createCatalogSelectField<CaliberChronometryPresetId>({
+      testId: 'horo-chrono-preset',
+      ariaLabel: 'Caliber Chronometry Preset',
+      catalogKey: 'horo-chrono-preset',
+      defaultValue: 'hg3-18k',
+      onChange: applyChronoPreset,
+    });
+    this.#chronoAlloySelect = createCatalogSelectField<MainspringAlloyId>({
+      testId: 'horo-chrono-alloy',
+      ariaLabel: 'Mainspring Alloy',
+      catalogKey: 'horo-chrono-alloy',
+      defaultValue: 'nivaflex-45-5',
+    });
+    this.#chronoHairspringSelect = createCatalogSelectField<HairspringCurveKind>({
+      testId: 'horo-chrono-hairspring',
+      ariaLabel: 'Hairspring Terminal Curve',
+      catalogKey: 'horo-chrono-hairspring',
+      defaultValue: 'phillips-overcoil',
+    });
+    this.#chronoBarrelIdInput = makeNumInput('horo-chrono-barrel-id', 'Barrel Internal Diameter', 15.0, '0.1');
+    this.#chronoPoiseInput = makeNumInput('horo-chrono-poise-um', 'Balance Poise Error (µm)', 0.25, '0.05');
+    this.#chronoBeatErrInput = makeNumInput('horo-chrono-beat-error-ms', 'Timegrapher Beat Error (ms)', 0.2, '0.05');
+    this.#chronoLiftAngleInput = makeNumInput('horo-chrono-lift-angle-deg', 'Balance Lift Angle (°)', 50, '1');
+    bindLen(this.#chronoBarrelIdInput, (mm) => { this.#chronoBarrelIdMm = mm; });
+    this.#chronoBarrelIdLbl = createMachFieldLabel('Barrel Ø (mm)', this.#chronoBarrelIdInput);
+    this.#evalChronoBtn = createActionButton(
+      'Evaluate Chronometry & COSC',
+      'horo-eval-chronometry-btn',
+      () => callbacks.onEvaluateFits({ ...this.#collectFitsParams(), chronometry: this.#collectChronometryParams() }),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    this.#chronoStatusEl = createStatusLine('horo-chrono-status', 'Select a caliber preset and click Evaluate Chronometry & COSC.');
+    this.#chronoSheetPreEl = createEl('pre', { className: 'horo-sheet-pre', text: '', testId: 'horo-chrono-sheet-preview' });
+    this.#chronoSheetPreEl.hidden = true;
+    this.#chronoControlsEl = createFieldGroup(
+      'mach-pane',
+      'horo-chronometry-controls',
+      createPanelSection(
+        'CHRONOMETRY, MAINSPRING & ISO 3159 BENCH',
+        createStudioRow(this.#chronoPresetSelect, this.#chronoAlloySelect),
+        createStudioRow(this.#chronoHairspringSelect),
+        createDivRow(
+          'mach-param-grid',
+          this.#chronoBarrelIdLbl,
+          createMachFieldLabel('Poise (µm)', this.#chronoPoiseInput),
+          createMachFieldLabel('Beat (ms)', this.#chronoBeatErrInput),
+          createMachFieldLabel('Lift (°)', this.#chronoLiftAngleInput),
+        ),
+        createStudioRow(this.#evalChronoBtn),
+        this.#chronoStatusEl,
+        this.#chronoSheetPreEl,
+      ),
+    );
+    this.#chronoControlsEl.hidden = true;
+    this.#chronoControlsEl.style.display = 'none';
 
     this.#gearsPane = createFieldGroup(
       'mach-pane',
@@ -359,6 +496,7 @@ export class HorologyPanel {
         createStudioRow(createMachCheckLabel(this.#spokesCheckbox, '5 Crossing Spokes'), this.#buildPartBtn, this.#clearPreviewBtn),
         this.#partStatusEl,
       ),
+      this.#chronoControlsEl,
       createPanelSection(
         'H-06 VDA 4955 & AP242 STEP EXPORT',
         this.#vdaReadoutEl,
@@ -505,6 +643,7 @@ export class HorologyPanel {
     const lbls: readonly [HTMLLabelElement, string][] = [
       [this.#moduleLbl, `Mod (${s})`],
       [this.#thicknessLbl, `Thick (${s})`],
+      [this.#chronoBarrelIdLbl, `Barrel Ø (${s})`],
       [this.#jewelOdLbl, isMm ? 'Jewel OD' : `Jewel OD (${s})`],
       [this.#jewelBoreLbl, `Bore (${s})`],
       [this.#jewelPivotLbl, `Pivot (${s})`],
@@ -516,12 +655,26 @@ export class HorologyPanel {
     syncDisplayLengthFields(nextUnit, [
       [this.#moduleInput, '0.01', this.#moduleMm],
       [this.#thicknessInput, '0.05', this.#thicknessMm],
+      [this.#chronoBarrelIdInput, '0.1', this.#chronoBarrelIdMm],
       [this.#jewelOdInput, '0.05', this.#jewelOdMm],
       [this.#jewelBoreInput, '0.01', this.#jewelBoreMm],
       [this.#jewelPivotInput, '0.01', this.#jewelPivotMm],
       [this.#jewelInterfInput, '0.002', this.#jewelInterfMm],
       [this.#isoNominalInput, '1', this.#isoNominalMm],
     ]);
+  }
+
+  #collectChronometryParams(): HorologyChronometryRequestParams {
+    return {
+      enabled: true,
+      presetId: this.#chronoPresetSelect.value as CaliberChronometryPresetId,
+      alloyId: this.#chronoAlloySelect.value as MainspringAlloyId,
+      hairspringCurveKind: this.#chronoHairspringSelect.value as HairspringCurveKind,
+      barrelInternalDiameterMm: this.#chronoBarrelIdMm,
+      poiseErrorUm: Number(this.#chronoPoiseInput.value),
+      beatErrorMs: Number(this.#chronoBeatErrInput.value),
+      balanceLiftAngleDeg: Number(this.#chronoLiftAngleInput.value),
+    };
   }
 
   #collectFitsParams(): HorologyFitsRequestParams {
@@ -560,8 +713,10 @@ export class HorologyPanel {
       this.#errorEl.textContent = '';
     }
 
+    const isChrono = this.#partKindSelect.value === 'chronometry-bench';
     const hasPreview = st.partPreview !== null || st.hg2Pair !== null;
-    this.#buildPartBtn.disabled = st.busy;
+    this.#buildPartBtn.disabled = st.busy || isChrono;
+    this.#evalChronoBtn.disabled = st.busy;
     this.#clearPreviewBtn.disabled = st.busy || !hasPreview;
     this.#exportStepBtn.disabled = st.busy || !hasPreview;
     this.#evalFitsBtn.disabled = st.busy;
@@ -575,7 +730,7 @@ export class HorologyPanel {
     // Tab 1 readouts
     if (st.partPreview !== null) {
       const p = st.partPreview;
-      this.#classicalBadgeEl.hidden = p.normativelyVerified;
+      this.#classicalBadgeEl.hidden = isChrono || p.normativelyVerified;
       this.#classicalBadgeEl.textContent =
         p.provenance === 'classical-reference' ? CLASSICAL_REFERENCE_BADGE_TEXT : p.provenanceNote;
       this.#partStatusEl.dataset['state'] = p.isValid ? 'valid' : 'invalid';
@@ -637,8 +792,24 @@ export class HorologyPanel {
       this.#pinStatusEl.textContent = p.valid
         ? `Steady Pins (${String(p.pinCount)}): ASYMMETRIC FOOLPROOF PASS · dist ${p.minCenterDistanceMm?.toFixed(2) ?? 'n/a'} mm`
         : `Steady Pins FAIL (180° symmetric=${String(p.is180DegSymmetric)}): ${p.errors.join(' | ')}`;
+
+      if (f.chronometry !== undefined) {
+        const c = f.chronometry;
+        this.#chronoStatusEl.dataset['state'] = c.allPassed ? 'pass' : 'fail';
+        this.#chronoStatusEl.dataset['coscPass'] = String(c.coscAllPassed);
+        this.#chronoStatusEl.dataset['beatSeverity'] = c.beatErrorSeverity;
+        this.#chronoStatusEl.dataset['vph'] = String(Math.round(c.beatRateVph));
+        this.#chronoStatusEl.dataset['reserveHours'] = c.effectivePowerReserveHours.toFixed(2);
+        this.#chronoStatusEl.dataset['poiseNullDeg'] = c.poiseNullAmplitudeDeg.toFixed(2);
+        this.#chronoStatusEl.className = c.allPassed ? 'studio-status-line' : 'studio-alert';
+        this.#chronoStatusEl.textContent = formatChronometrySummary(c);
+        this.#chronoSheetPreEl.hidden = false;
+        this.#chronoSheetPreEl.textContent = c.timingSheetMarkdown;
+      }
     } else {
       delete this.#jewelFitStatusEl.dataset['state'];
+      delete this.#chronoStatusEl.dataset['state'];
+      this.#chronoSheetPreEl.hidden = true;
     }
 
     // Tab 3 readouts

@@ -195,6 +195,15 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
     await expect(page.getByTestId('horology-panel')).toBeVisible();
     for (const htab of ['horo-tab-gears', 'horo-tab-jewels', 'horo-tab-hg2']) {
       await page.getByTestId(htab).click();
+      if (htab === 'horo-tab-gears') {
+        await check(`panel:${htab}`);
+        await page.getByTestId('horo-part-kind').selectOption('chronometry-bench');
+        await expect(page.getByTestId('horo-chronometry-controls')).toBeVisible();
+        await check(`panel:${htab}:chronometry`);
+        await page.getByTestId('horo-part-kind').selectOption('watch-wheel');
+        await expect(page.getByTestId('horo-chronometry-controls')).toBeHidden();
+        continue;
+      }
       await check(`panel:${htab}`);
     }
     await page.getByTestId('horo-close-btn').click();

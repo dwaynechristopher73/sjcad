@@ -227,6 +227,7 @@ import {
   buildWatchMovement3D,
   buildWatchPlateOrBridge,
   evaluateBearingHousingHoleLimits,
+  evaluateHorologyChronometryWorkbench,
   evaluateIso286Fit,
   evaluateJewelBearingFit,
   evaluatePmiLinkedToleranceStack,
@@ -234,6 +235,8 @@ import {
   toPlateScrewHoleSpec,
   validateSteadyPinPattern,
   verifyWatchGearPairMeshCycle,
+  type CaliberChronometryPresetId,
+  type ChronometryWorkbenchInput,
   type JewelBearingSpec,
   type PmiToleranceStackLinkResult,
   type SubThresholdExportWarningReport,
@@ -339,6 +342,8 @@ import type {
   Hg2MeshCyclePayload,
   Hg2PairPayload,
   Hg2PairRequestParams,
+  HorologyChronometryPayload,
+  HorologyChronometryRequestParams,
   HorologyFitsPayload,
   HorologyFitsRequestParams,
   HorologyPartPayload,
@@ -4794,19 +4799,74 @@ function handleExportHorologyStep(schema: StepSchema = 'AP242'): HorologyStepExp
   };
 }
 
+export function evaluateHorologyChronometryForWorker(
+  req: HorologyChronometryRequestParams,
+  presetOverride?: ChronometryWorkbenchInput,
+): HorologyChronometryPayload {
+  const preset = presetOverride ?? requireWorkerPresets().horologyChronometryPresets[req.presetId];
+  if (preset === undefined) {
+    throw new RangeError(`Unknown caliber chronometry preset: ${String(req.presetId)}`);
+  }
+  const scale = req.barrelInternalDiameterMm / preset.barrel.barrelInternalDiameterMm;
+  const scaled = Math.abs(scale - 1) > 1e-12;
+  const report = evaluateHorologyChronometryWorkbench({
+    ...preset,
+    barrel: {
+      ...preset.barrel,
+      barrelInternalDiameterMm: req.barrelInternalDiameterMm,
+      arborDiameterMm: scaled ? req.barrelInternalDiameterMm / 3 : preset.barrel.arborDiameterMm,
+      preCurvatureRadiusMm:
+        preset.barrel.preCurvatureRadiusMm !== undefined && scaled
+          ? preset.barrel.preCurvatureRadiusMm * scale
+          : preset.barrel.preCurvatureRadiusMm,
+      alloyId: req.alloyId,
+    },
+    balance: {
+      ...preset.balance,
+      hairspringCurveKind: req.hairspringCurveKind,
+      poiseErrorUm: req.poiseErrorUm,
+    },
+    timegrapher: {
+      ...preset.timegrapher,
+      beatErrorMs: req.beatErrorMs,
+      balanceLiftAngleDeg: req.balanceLiftAngleDeg,
+    },
+  });
+  const poise270 = report.oscillator.poiseCurve.find((s) => Math.abs(s.amplitudeDeg - 270) < 1e-6);
+  const { barrel: b, oscillator: o, escapementAudit: e, coscAudit: c } = report;
+  return {
+    presetId: req.presetId,
+    usableTurns: b.usableTurns,
+    torquePlateauNmm: b.torquePlateauNmm,
+    fatigueSafetyFactor: b.fatigueSafetyFactor,
+    effectivePowerReserveHours: b.effectivePowerReserveHours,
+    reserveLimiter: b.reserveLimiter,
+    beatRateVph: o.beatRateVph,
+    frequencyHz: o.frequencyHz,
+    poiseNullAmplitudeDeg: o.poiseNullAmplitudeDeg,
+    poiseDeltaAt270DegSPerDay: poise270?.verticalRateDeltaSPerDay ?? 0,
+    balanceLiftAngleDeg: e.balanceLiftAngleDeg,
+    palletForkLiftAngleDeg: e.palletForkLiftAngleDeg,
+    hasPositiveDrawOnBothStones: e.swissLever.hasPositiveDrawOnBothStones,
+    beatErrorMs: e.beatErrorMs,
+    beatErrorSeverity: e.beatErrorSeverity,
+    predictedAmplitudeFullWindDeg: e.predictedAmplitudeFullWindDeg,
+    coscMeanDailyRateSPerDay: c.meanDailyRateSPerDay,
+    coscMaxSpreadSPerDay: c.maxPositionalSpreadSPerDay,
+    coscVerticalMinusHorizontalSPerDay: c.verticalMinusHorizontalSPerDay,
+    coscThermalCoeffSPerDayPerC: c.thermalCoeffSPerDayPerC,
+    coscAllPassed: c.allCriteriaPassed,
+    allPassed: report.allPassed,
+    warnings: report.warnings,
+    timingSheetMarkdown: report.timingSheetMarkdown,
+  };
+}
+
 function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): HorologyFitsPayload {
-  if (!Number.isFinite(params.jewelOdMm) || params.jewelOdMm <= 0) {
-    throw new RangeError('Jewel OD must be > 0 mm.');
-  }
-  if (!Number.isFinite(params.jewelHoleMm) || params.jewelHoleMm <= 0) {
-    throw new RangeError('Jewel bore must be > 0 mm.');
-  }
-  if (!Number.isFinite(params.pivotDiameterMm) || params.pivotDiameterMm <= 0) {
-    throw new RangeError('Pivot diameter must be > 0 mm.');
-  }
-  if (!Number.isFinite(params.isoNominalMm) || params.isoNominalMm <= 0 || params.isoNominalMm > 500) {
-    throw new RangeError('ISO 286 nominal diameter must be in (0, 500] mm.');
-  }
+  validateFiniteSpec(params.jewelOdMm, 'Jewel OD must be > 0 mm.', 0, Infinity, true);
+  validateFiniteSpec(params.jewelHoleMm, 'Jewel bore must be > 0 mm.', 0, Infinity, true);
+  validateFiniteSpec(params.pivotDiameterMm, 'Pivot diameter must be > 0 mm.', 0, Infinity, true);
+  validateFiniteSpec(params.isoNominalMm, 'ISO 286 nominal diameter must be in (0, 500] mm.', 0, 500, true);
 
   const jewelSpec: JewelBearingSpec = {
     id: 'ui-jewel-fit',
@@ -4819,54 +4879,52 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
       : {}),
   };
   const fitsCfg = requireWorkerPresets().horologyFits;
-  const jewelReport = evaluateJewelBearingFit(jewelSpec, fitsCfg.jewelEndshakeConfig);
-
-  const parts = params.isoFitDesignation.split('/');
-  const holeZone = parts[0]?.trim() || 'H7';
-  const shaftZone = parts[1]?.trim() || 'g6';
-  const isoFit = evaluateIso286Fit(params.isoNominalMm, holeZone, shaftZone);
-  const housing = evaluateBearingHousingHoleLimits(params.isoNominalMm, params.bearingHousingZone);
+  const jr = evaluateJewelBearingFit(jewelSpec, fitsCfg.jewelEndshakeConfig);
+  const [hZone, sZone] = params.isoFitDesignation.split('/');
+  const isoFit = evaluateIso286Fit(params.isoNominalMm, hZone?.trim() || 'H7', sZone?.trim() || 'g6');
+  const bearingHousing = evaluateBearingHousingHoleLimits(params.isoNominalMm, params.bearingHousingZone);
   const screw = getMicroScrewEnvelope(params.screwDesignation);
-
   const steadyPins = validateSteadyPinPattern({
     pins: params.symmetricPinFaultDemo ? fitsCfg.steadyPinsFault : fitsCfg.steadyPinsNormal,
     enforceAsymmetricFoolproof: true,
     referenceCenterXY: [0, 0],
   });
-
   const stack3D = analyze3DToleranceStack({
     gapUnitDirection: [0, 0, 1],
     contributors: fitsCfg.stack3DContributors,
     lslMm: 0.01,
     uslMm: 0.03,
   });
-
-  const endStack = jewelReport.endshakeStack!;
+  const ss = jr.sideshakeStack;
+  const es = jr.endshakeStack!;
+  const chronometry = params.chronometry?.enabled
+    ? evaluateHorologyChronometryForWorker(params.chronometry)
+    : undefined;
   return {
     jewel: {
-      sourceTag: jewelReport.sourceTag,
-      citationNote: jewelReport.citationNote,
-      reamedHoleMm: jewelReport.pressFit.holeDiameterMm,
-      interferenceUm: jewelReport.pressFit.interferenceUm,
-      pressFitMinUm: jewelReport.pressFitStack.worstCase.minMm * 1e3,
-      pressFitMaxUm: jewelReport.pressFitStack.worstCase.maxMm * 1e3,
-      sideshakeNominalUm: jewelReport.sideshakeStack.nominalMm * 1e3,
-      sideshakeWcMinUm: jewelReport.sideshakeStack.worstCase.minMm * 1e3,
-      sideshakeWcMaxUm: jewelReport.sideshakeStack.worstCase.maxMm * 1e3,
-      sideshakeRssMinUm: jewelReport.sideshakeStack.rss.minMm * 1e3,
-      sideshakeRssMaxUm: jewelReport.sideshakeStack.rss.maxMm * 1e3,
-      sideshakeCp: jewelReport.sideshakeStack.capability?.cp ?? null,
-      sideshakeCpk: jewelReport.sideshakeStack.capability?.cpk ?? null,
-      endshakeNominalUm: endStack.nominalMm * 1e3,
-      endshakeWcMinUm: endStack.worstCase.minMm * 1e3,
-      endshakeWcMaxUm: endStack.worstCase.maxMm * 1e3,
-      endshakeRssMinUm: endStack.rss.minMm * 1e3,
-      endshakeRssMaxUm: endStack.rss.maxMm * 1e3,
-      endshakeCp: endStack.capability?.cp ?? null,
-      endshakeCpk: endStack.capability?.cpk ?? null,
-      allWithinSpecRss: jewelReport.allWithinSpecRss,
-      allWithinSpecWorstCase: jewelReport.allWithinSpecWorstCase,
-      warnings: jewelReport.warnings,
+      sourceTag: jr.sourceTag,
+      citationNote: jr.citationNote,
+      reamedHoleMm: jr.pressFit.holeDiameterMm,
+      interferenceUm: jr.pressFit.interferenceUm,
+      pressFitMinUm: jr.pressFitStack.worstCase.minMm * 1e3,
+      pressFitMaxUm: jr.pressFitStack.worstCase.maxMm * 1e3,
+      sideshakeNominalUm: ss.nominalMm * 1e3,
+      sideshakeWcMinUm: ss.worstCase.minMm * 1e3,
+      sideshakeWcMaxUm: ss.worstCase.maxMm * 1e3,
+      sideshakeRssMinUm: ss.rss.minMm * 1e3,
+      sideshakeRssMaxUm: ss.rss.maxMm * 1e3,
+      sideshakeCp: ss.capability?.cp ?? null,
+      sideshakeCpk: ss.capability?.cpk ?? null,
+      endshakeNominalUm: es.nominalMm * 1e3,
+      endshakeWcMinUm: es.worstCase.minMm * 1e3,
+      endshakeWcMaxUm: es.worstCase.maxMm * 1e3,
+      endshakeRssMinUm: es.rss.minMm * 1e3,
+      endshakeRssMaxUm: es.rss.maxMm * 1e3,
+      endshakeCp: es.capability?.cp ?? null,
+      endshakeCpk: es.capability?.cpk ?? null,
+      allWithinSpecRss: jr.allWithinSpecRss,
+      allWithinSpecWorstCase: jr.allWithinSpecWorstCase,
+      warnings: jr.warnings,
     },
     iso286: {
       designation: isoFit.designation,
@@ -4883,36 +4941,9 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
       minInterferenceUm: isoFit.minInterferenceUm,
       maxInterferenceUm: isoFit.maxInterferenceUm,
     },
-    bearingHousing: {
-      zone: housing.zone,
-      nominalDiameterMm: housing.nominalDiameterMm,
-      upperDeviationUm: housing.upperDeviationUm,
-      lowerDeviationUm: housing.lowerDeviationUm,
-      minDiameterMm: housing.minDiameterMm,
-      maxDiameterMm: housing.maxDiameterMm,
-      toleranceUm: housing.toleranceUm,
-    },
-    screw: {
-      designation: screw.designation,
-      majorDiameterMm: screw.majorDiameterMm,
-      pitchMm: screw.pitchMm,
-      headDiameterMm: screw.headDiameterMm,
-      headHeightMm: screw.headHeightMm,
-      tapDrillMm: screw.tapDrillMm,
-      clearanceHoleMm: screw.clearanceHoleMm,
-      counterboreDiameterMm: screw.counterboreDiameterMm,
-      sourceTag: screw.sourceTag,
-      citationNote: screw.citationNote,
-    },
-    steadyPins: {
-      valid: steadyPins.valid,
-      pinCount: steadyPins.pinCount,
-      is180DegSymmetric: steadyPins.is180DegSymmetric,
-      minCenterDistanceMm: steadyPins.minCenterDistanceMm,
-      minEdgeClearanceMm: steadyPins.minEdgeClearanceMm,
-      errors: steadyPins.errors,
-      warnings: steadyPins.warnings,
-    },
+    bearingHousing,
+    screw,
+    steadyPins,
     stack3D: {
       nominalMm: stack3D.nominalMm,
       worstCaseMinMm: stack3D.worstCase.minMm,
@@ -4921,6 +4952,7 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
       rssMaxMm: stack3D.rss.maxMm,
       cpk: stack3D.capability?.cpk ?? null,
     },
+    ...(chronometry !== undefined ? { chronometry } : {}),
   };
 }
 
@@ -7238,6 +7270,7 @@ interface WorkerPresetsCatalog {
     readonly steadyPinsNormal: Parameters<typeof validateSteadyPinPattern>[0]['pins'];
     readonly stack3DContributors: Parameters<typeof analyze3DToleranceStack>[0]['contributors'];
   };
+  readonly horologyChronometryPresets: Readonly<Record<CaliberChronometryPresetId, ChronometryWorkbenchInput>>;
   readonly horologyPartPresets: {
     readonly steppedArborSteps: Parameters<typeof buildWatchArbor>[1]['steps'];
     readonly mainplateBlank: {

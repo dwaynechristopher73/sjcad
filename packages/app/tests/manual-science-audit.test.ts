@@ -91,25 +91,47 @@ import {
   type TurningStockSpec,
 } from '@sjcad/cam';
 import {
+  BESSEL_J1_FIRST_ZERO_RAD,
+  CALIBER_CHRONOMETRY_PRESETS,
   DEFAULT_FRICTION_JEWEL_INTERFERENCE_MM,
+  HAIRSPRING_ALLOY_CATALOG,
   HG3_ENVELOPE_SPECS,
+  ISO_3159_THRESHOLDS,
+  MAINSPRING_ALLOY_CATALOG,
+  MJ_PER_NMM,
   NIHS_20_02_CLASSICAL_REFERENCE,
+  NMM_PER_GFMM,
   PERPETUAL_CALENDAR_MONTH_COUNT,
+  POISE_NULL_AMPLITUDE_DEG,
+  STANDARD_GRAVITY_M_PER_S2,
+  analyzeBalanceHairspringOscillator,
   analyzeInvoluteGearPair,
+  analyzeMainspringBarrel,
   analyzeSwissLeverEscapement,
   analyzeToleranceStack,
+  balanceInertiaGmm2ToKgM2,
+  besselJ1,
   buildDefaultMbdStackBindingsFromScene,
   buildPerpetualCalendarCamProfile,
   computeFrictionJewelPressFit,
+  computeGoingTrainPowerSummary,
   computeInvoluteGearGeometry,
+  computeTimegrapherIndicatedAmplitudeDeg,
   convertPmiFrameToH04Contributor,
   createHg3GoingTrainSpec,
   evaluateBearingHousingHoleLimits,
+  evaluateEscapementAndTimegrapher,
+  evaluateHorologyChronometryWorkbench,
   evaluateIso286Fit,
+  evaluateIso3159CoscAudit,
+  evaluateIso3159CriteriaFromMetrics,
   evaluatePmiLinkedToleranceStack,
+  evaluatePoiseErrorCurve,
   getIso286DiameterStep,
+  hairspringStiffnessNmmToNm,
   inverseInvolute,
   involute,
+  resolveIso3159Category,
 } from '@sjcad/horology';
 import {
   ALL_CALIBRATION_COUPON_IDS,
@@ -324,10 +346,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.13.0');
+    expect(registry.platformVersion).toBe('1.14.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(73);
+    expect(registry.formulas.length).toBe(75);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -2789,5 +2811,135 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(findForbiddenCncCodeTokens(bpOut.code)).toEqual([]);
     expect(bpOut.code).toContain('2.5400 mm');
     expect(bpOut.code).toContain('0.10000 in');
+  });
+
+  it('EQ-HORO-010 & EQ-HORO-011: verifies mainspring barrel 1/3 rule & 50% occupancy, Trap H1-H6, Bessel J_1 219.5406 deg null, acoustic lift inflation, ISO 3159 Cat 1/Cat 2 & K-08 3x determinism', () => {
+    // 1. EQ-HORO-010 + Trap H1 & Trap H6: SI torque/energy parity & alloy provenance
+    expect(MJ_PER_NMM).toBe(1.0);
+    expect(NMM_PER_GFMM).toBeCloseTo(STANDARD_GRAVITY_M_PER_S2 * 1e-3, 15);
+    for (const alloy of Object.values(MAINSPRING_ALLOY_CATALOG)) {
+      expect(alloy.sourceTag).toBe('reference-default');
+      expect(alloy.citationNote).toContain('TODO-OWNER');
+    }
+
+    const hg3Train = computeGoingTrainPowerSummary(CALIBER_CHRONOMETRY_PRESETS['hg3-18k'].barrel.goingTrain);
+    expect(hg3Train.barrelToCenterRatio).toBeCloseTo(80 / 12, 12);
+    expect(hg3Train.goingTrainEfficiency).toBeCloseTo(0.92 ** 4, 12);
+
+    const hg3Barrel = analyzeMainspringBarrel(CALIBER_CHRONOMETRY_PRESETS['hg3-18k'].barrel);
+    expect(hg3Barrel.passed).toBe(true);
+    expect(hg3Barrel.arborToBarrelRatio).toBeCloseTo(1 / 3, 12);
+    expect(hg3Barrel.minNeutralAxisRadiusMm).toBeCloseTo(5.0 / 2 + 0.155 / 2, 12);
+    expect(hg3Barrel.effectivePowerReserveHours).toBeGreaterThanOrEqual(46.0);
+
+    // 50% occupancy optimality proof vs 40% and 60%
+    const b40 = analyzeMainspringBarrel({ ...CALIBER_CHRONOMETRY_PRESETS['hg3-18k'].barrel, annularOccupancyFraction: 0.4 });
+    const b60 = analyzeMainspringBarrel({ ...CALIBER_CHRONOMETRY_PRESETS['hg3-18k'].barrel, annularOccupancyFraction: 0.6 });
+    expect(hg3Barrel.usableTurns).toBeGreaterThan(b40.usableTurns);
+    expect(hg3Barrel.usableTurns).toBeGreaterThan(b60.usableTurns);
+
+    // Trap H1 Carbon Steel thick-blade small-arbor yield refusal (SF < 1.0)
+    const yieldFail = analyzeMainspringBarrel({
+      barrelInternalDiameterMm: 14.5,
+      barrelInternalHeightMm: 2.2,
+      arborDiameterMm: 3.2,
+      bladeThicknessMm: 0.16,
+      bladeHeightMm: 2.0,
+      alloyId: 'carbon-c1095',
+      bridleKind: 'fixed-bridle',
+      goingTrain: { barrelToCenterRatio: 80 / 12, escapementPowerDemandUw: 1.5 },
+    });
+    expect(yieldFail.fatigueSafetyFactor).toBeLessThan(1.0);
+    expect(yieldFail.passed).toBe(false);
+
+    // 2. EQ-HORO-011 + Trap H2: SI inertia/stiffness scaling & axis-swap guard
+    expect(balanceInertiaGmm2ToKgM2(2.5378957)).toBeCloseTo(2.5378957e-9, 18);
+    expect(hairspringStiffnessNmmToNm(1.25e-3)).toBeCloseTo(1.25e-6, 18);
+    const wristOsc = analyzeBalanceHairspringOscillator(CALIBER_CHRONOMETRY_PRESETS['wrist-28k8'].balance);
+    expect(wristOsc.beatRateVph).toBeCloseTo(28_800, 2);
+    expect(wristOsc.frequencyHz).toBeCloseTo(4.0, 4);
+    expect(() =>
+      analyzeBalanceHairspringOscillator({
+        ...CALIBER_CHRONOMETRY_PRESETS['wrist-28k8'].balance,
+        bladeHeightBMm: 0.03,
+        radialThicknessHMm: 0.14,
+      }),
+    ).toThrow(/Trap H2/);
+
+    // 3. Trap H3: Exact Bessel J_1 poise null at 219.540580 deg & sign reversal (+180 deg, -270/300 deg)
+    expect(Math.abs(besselJ1(BESSEL_J1_FIRST_ZERO_RAD))).toBeLessThanOrEqual(1e-14);
+    expect(POISE_NULL_AMPLITUDE_DEG).toBeCloseTo(219.54058, 4);
+    const poiseCurve = evaluatePoiseErrorCurve(
+      { ...CALIBER_CHRONOMETRY_PRESETS['wrist-28k8'].balance, poiseErrorUm: 1.0 },
+      [180, POISE_NULL_AMPLITUDE_DEG, 270, 300],
+    );
+    expect(poiseCurve[0]!.verticalRateDeltaSPerDay).toBeGreaterThan(0);
+    expect(Math.abs(poiseCurve[1]!.verticalRateDeltaSPerDay)).toBeLessThanOrEqual(1e-9);
+    expect(poiseCurve[2]!.verticalRateDeltaSPerDay).toBeLessThan(0);
+    expect(poiseCurve[3]!.verticalRateDeltaSPerDay).toBeLessThan(0);
+
+    // 4. Trap H4: Acoustic lift-angle inflation (49 -> 52 deg at 270 deg => 286.531 deg) & escapement composition
+    const liftInfl = computeTimegrapherIndicatedAmplitudeDeg(49, 52, 270, 4.0);
+    expect(liftInfl.indicatedAmplitudeDeg).toBeCloseTo(286.5306, 2);
+    expect(liftInfl.amplitudeErrorDeg).toBeCloseTo(16.5306, 2);
+    const esc = evaluateEscapementAndTimegrapher(
+      wristOsc,
+      analyzeMainspringBarrel(CALIBER_CHRONOMETRY_PRESETS['wrist-28k8'].barrel),
+      CALIBER_CHRONOMETRY_PRESETS['wrist-28k8'].timegrapher,
+    );
+    expect(esc.swissLever.hasPositiveDrawOnBothStones).toBe(true);
+    expect(esc.balanceLiftAngleDeg).toBe(52);
+    expect(esc.palletForkLiftAngleDeg).toBeCloseTo(10.5, 1);
+
+    // 5. Trap H5 & Trap H6: ISO 3159 Cat 1 & Cat 2 7-criteria screening + K-08 3x determinism
+    expect(resolveIso3159Category({ movementDiameterMm: 25.6 })).toBe('category-1');
+    expect(resolveIso3159Category({ movementDiameterMm: 18.0 })).toBe('category-2');
+    expect(ISO_3159_THRESHOLDS['category-1'].meanDailyRateMinSPerDay).toBe(-4.0);
+    expect(ISO_3159_THRESHOLDS['category-2'].meanDailyRateMaxSPerDay).toBe(8.0);
+    for (const hs of Object.values(HAIRSPRING_ALLOY_CATALOG)) {
+      expect(hs.sourceTag).toBe('reference-default');
+    }
+    const cat2Border = evaluateIso3159CriteriaFromMetrics({
+      category: 'category-2',
+      meanDailyRateSPerDay: 7.5,
+      meanDailyVariationSPerDay: 3.0,
+      greatestDailyVariationSPerDay: 6.5,
+      verticalMinusHorizontalSPerDay: 9.0,
+      maxPositionalSpreadSPerDay: 14.0,
+      thermalCoeffSPerDayPerC: 0.65,
+      resumptionOfRateSPerDay: -5.5,
+    });
+    expect(cat2Border.allCriteriaPassed).toBe(true);
+    const cat1Same = evaluateIso3159CriteriaFromMetrics({
+      category: 'category-1',
+      meanDailyRateSPerDay: 7.5,
+      meanDailyVariationSPerDay: 3.0,
+      greatestDailyVariationSPerDay: 6.5,
+      verticalMinusHorizontalSPerDay: 9.0,
+      maxPositionalSpreadSPerDay: 14.0,
+      thermalCoeffSPerDayPerC: 0.65,
+      resumptionOfRateSPerDay: -5.5,
+    });
+    expect(cat1Same.allCriteriaPassed).toBe(false);
+
+    const coscDirect = evaluateIso3159CoscAudit(
+      wristOsc,
+      esc,
+      CALIBER_CHRONOMETRY_PRESETS['wrist-28k8'].balance,
+      CALIBER_CHRONOMETRY_PRESETS['wrist-28k8'].coscOptions,
+    );
+    expect(coscDirect.allCriteriaPassed).toBe(true);
+    expect(coscDirect.sourceTag).toBe('reference-default');
+
+    // K-08 3x byte-identical workbench execution
+    const r1 = evaluateHorologyChronometryWorkbench(CALIBER_CHRONOMETRY_PRESETS['hg3-18k']);
+    const r2 = evaluateHorologyChronometryWorkbench(CALIBER_CHRONOMETRY_PRESETS['hg3-18k']);
+    const r3 = evaluateHorologyChronometryWorkbench(CALIBER_CHRONOMETRY_PRESETS['hg3-18k']);
+    expect(r1.allPassed).toBe(true);
+    expect(r1.barrel.effectivePowerReserveHours).toBeGreaterThanOrEqual(46.0);
+    expect(sha256Hex(r1.timingSheetMarkdown)).toBe(sha256Hex(r2.timingSheetMarkdown));
+    expect(sha256Hex(r2.timingSheetMarkdown)).toBe(sha256Hex(r3.timingSheetMarkdown));
+    expect(sha256Hex(r1.reportJson)).toBe(sha256Hex(r2.reportJson));
+    expect(sha256Hex(r2.reportJson)).toBe(sha256Hex(r3.reportJson));
   });
 });
