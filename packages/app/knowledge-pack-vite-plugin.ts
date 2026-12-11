@@ -1724,7 +1724,7 @@ function collectPreHydrationNames(
   };
 
   const scanEagerCalls = (node: ts.Node): void => {
-    if (isAstFunctionLike(node) && !isAstIife(node)) {
+    if (isAstFunctionLike(node) && !isAstIife(node) && !isAstEagerTopLevelCallback(node)) {
       return;
     }
     if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
@@ -1736,6 +1736,11 @@ function collectPreHydrationNames(
       }
       if (ts.isIdentifier(node.expression.name)) {
         enqueueMethod(node.expression.name.text);
+        if (EAGER_CALLBACK_METHODS.has(node.expression.name.text)) {
+          for (const arg of node.arguments) {
+            if (ts.isIdentifier(arg)) enqueue(arg.text);
+          }
+        }
       }
     }
     ts.forEachChild(node, scanEagerCalls);
@@ -3008,6 +3013,9 @@ function usesFunctionSpecialBindings(fn: ts.FunctionDeclaration): boolean {
     }
     ts.forEachChild(n, walk);
   };
+  for (const p of fn.parameters) {
+    walk(p);
+  }
   walk(fn.body);
   return found;
 }
@@ -3017,7 +3025,7 @@ function usesFunctionSpecialBindings(fn: ts.FunctionDeclaration): boolean {
  * Shared identically by Pass 1 (`collectChunkCopyBlocks`) and Pass 2 (`optimizeChunkWithCopyBlocks`)
  * so top-level non-exported, hoist-safe functions (`_v`) and classes (`_w`) bind their block rows
  * sequentially without 3–4 digit `_B[bid]` integer entropy while preserving exact JS semantics,
- * hoisting safety, `this`/`arguments`/`new` fidelity, and all `e8c435e` hot-path guards.
+ * hoisting safety, `this`/`arguments`/`new`/`extends` fidelity, and all `e8c435e` hot-path guards.
  */
 function planChunkBlockWrapping(
   sf: ts.SourceFile,
@@ -3043,10 +3051,59 @@ function planChunkBlockWrapping(
       n.name.text === 'prototype'
     ) {
       newOrProtoTargets.add(n.expression.text);
+    } else if (ts.isHeritageClause(n) && n.token === ts.SyntaxKind.ExtendsKeyword) {
+      for (const t of n.types) {
+        if (ts.isIdentifier(t.expression)) {
+          newOrProtoTargets.add(t.expression.text);
+        }
+      }
     }
     ts.forEachChild(n, walkTargets);
   };
   walkTargets(sf);
+
+  // Pre-map all top-level Function/Class/Variable declarations so eager references propagate via
+  // transitive BFS closure (`a() -> b()`, `[1].map(x => A(x)) -> B`, `[1].map(A) -> B`, post-await `boot() -> helper()`).
+  const topDecls = new Map<string, ts.Node>();
+  for (const st of sf.statements) {
+    if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name !== undefined) {
+      topDecls.set(st.name.text, st);
+    } else if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) {
+        if (ts.isIdentifier(d.name)) topDecls.set(d.name.text, d);
+      }
+    }
+  }
+  const declRefsCache = new Map<string, readonly string[]>();
+  const getDeclRefs = (name: string): readonly string[] => {
+    const cached = declRefsCache.get(name);
+    if (cached !== undefined) return cached;
+    const decl = topDecls.get(name);
+    if (decl === undefined) {
+      declRefsCache.set(name, []);
+      return [];
+    }
+    const refs = new Set<string>();
+    const scanDecl = (n: ts.Node): void => {
+      if (ts.isIdentifier(n)) {
+        const p = n.parent;
+        const isNonRef =
+          (ts.isPropertyAccessExpression(p) && p.name === n) ||
+          (ts.isPropertyAssignment(p) && p.name === n) ||
+          (ts.isVariableDeclaration(p) && p.name === n) ||
+          (ts.isFunctionDeclaration(p) && p.name === n) ||
+          (ts.isClassDeclaration(p) && p.name === n) ||
+          (ts.isMethodDeclaration(p) && p.name === n) ||
+          (ts.isParameter(p) && p.name === n);
+        if (!isNonRef && topDecls.has(n.text)) refs.add(n.text);
+      }
+      ts.forEachChild(n, scanDecl);
+    };
+    scanDecl(decl);
+    const arr = [...refs];
+    declRefsCache.set(name, arr);
+    return arr;
+  };
 
   const collectEagerRefs = (n: ts.Node, out: Set<string>): void => {
     if (isAstFunctionLike(n)) {
@@ -3085,6 +3142,27 @@ function planChunkBlockWrapping(
     ts.forEachChild(n, (c) => collectEagerRefs(c, out));
   };
 
+  const propagateEagerRefs = (st: ts.Node, eagerRefsBefore: Set<string>): void => {
+    const seeds = new Set<string>();
+    collectEagerRefs(st, seeds);
+    const bfs: string[] = [];
+    for (const s of seeds) {
+      if (!eagerRefsBefore.has(s)) {
+        eagerRefsBefore.add(s);
+        bfs.push(s);
+      }
+    }
+    while (bfs.length > 0) {
+      const cur = bfs.shift()!;
+      for (const next of getDeclRefs(cur)) {
+        if (!eagerRefsBefore.has(next)) {
+          eagerRefsBefore.add(next);
+          bfs.push(next);
+        }
+      }
+    }
+  };
+
   const eagerRefsBefore = new Set<string>();
   const wrappedUnits: (WrappedFnUnit | WrappedClsUnit)[] = [];
   const wrappedBlockSet = new Set<ts.Block>();
@@ -3118,7 +3196,7 @@ function planChunkBlockWrapping(
       }
     } else if (ts.isClassDeclaration(st) && st.name !== undefined && !isExported) {
       const name = st.name.text;
-      if (!preHydrationNames.has(name)) {
+      if (!preHydrationNames.has(name) && !eagerRefsBefore.has(name)) {
         const clsBlocks: ts.Block[] = [];
         const walkCls = (n: ts.Node): void => {
           if (ts.isBlock(n) && qualifyingBlocks.has(n)) {
@@ -3133,10 +3211,10 @@ function planChunkBlockWrapping(
           for (const b of clsBlocks) wrappedBlockSet.add(b);
         }
       }
-      collectEagerRefs(st, eagerRefsBefore);
+      propagateEagerRefs(st, eagerRefsBefore);
       continue;
     }
-    collectEagerRefs(st, eagerRefsBefore);
+    propagateEagerRefs(st, eagerRefsBefore);
   }
   return { wrappedUnits, wrappedBlockSet, plainArrows };
 }
@@ -4048,6 +4126,19 @@ export function optimizeChunkWithCopyBlocks(
     for (const it of fnGroups.get(blk)!) emitSingle(it);
   }
 
+  const preambleSyms = new Set([
+    bSym,
+    kSym,
+    pSym,
+    qSym,
+    vSym,
+    wSym,
+    iterSym,
+    cloneSym,
+    fmtSym,
+    objSym,
+  ]);
+
   const emitBlockBody = (
     blk: ts.Block,
     layout: BlockSlotLayout,
@@ -4058,7 +4149,7 @@ export function optimizeChunkWithCopyBlocks(
     const blkIdents = collectAstIdentifiers(blk.parent !== undefined && isAstFunctionLike(blk.parent) ? blk.parent : blk);
     let vName = '$_';
     for (const cand of SINGLE_CHAR_V_POOL) {
-      if (!blkIdents.has(cand) && (reserved === undefined || !reserved.has(cand))) {
+      if (!blkIdents.has(cand) && !preambleSyms.has(cand) && (reserved === undefined || !reserved.has(cand))) {
         vName = cand;
         break;
       }
@@ -4081,7 +4172,12 @@ export function optimizeChunkWithCopyBlocks(
       const subIdents = sp.block === blk ? blkIdents : collectAstIdentifiers(subIdentRoot);
       let pName = '$p';
       for (const cand of SINGLE_CHAR_P_POOL) {
-        if (cand !== vName && !subIdents.has(cand) && (reserved === undefined || !reserved.has(cand))) {
+        if (
+          cand !== vName &&
+          !subIdents.has(cand) &&
+          !preambleSyms.has(cand) &&
+          (reserved === undefined || !reserved.has(cand))
+        ) {
           pName = cand;
           break;
         }
@@ -4199,7 +4295,7 @@ export function optimizeChunkWithCopyBlocks(
       const clsIdents = collectAstIdentifiers(unit.stmt);
       let clsParam = '$_b';
       for (const cand of ['_b', '$b', '_r', '$r', '_q0', '$q0', '_b0', '$b0']) {
-        if (!clsIdents.has(cand)) {
+        if (!clsIdents.has(cand) && !preambleSyms.has(cand)) {
           clsParam = cand;
           break;
         }

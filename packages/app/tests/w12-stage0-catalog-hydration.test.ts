@@ -1552,4 +1552,161 @@ function run(x) {
       (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
     }
   });
+
+  it('W26-R4 AST soundness (H22-T1 review): preserves preambleSyms non-shadowing, transitive BFS hoisting, default-param special bindings, and extends heritage bases', async () => {
+    const symKey = Symbol.for('sjcad.knowledge.hydrators');
+    const prevA = (globalThis as Record<string, unknown>)['__sjA'];
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+
+    // 1. preambleSyms exclusion: force fmtSym === '$b' inside a wrapped class that uses `_b` and a packed template literal
+    const preambleSrc = [
+      'const _f = 1, $f = 2, _t = 3, $t = 4, $a = 5;',
+      'class ShadowProbe {',
+      '  render(val) {',
+      '    const _b = "local_b_marker";',
+      '    return [`prefix_alpha_${val}_suffix_beta`, _b, "extra_one", "extra_two"];',
+      '  }',
+      '}',
+    ].join('\n');
+    const preRes = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'index-preamble.js', code: preambleSrc, role: 'main' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const preOpt = optimizeChunkWithCopyBlocks('index-preamble.js', preambleSrc, 'main', {
+      copyTable: preRes.copyTable,
+      shortCopyTable: preRes.shortCopyTable,
+      tinyCopyTable: preRes.tinyCopyTable,
+      chunkCopyBlocksMain: preRes.byRole.main,
+    });
+    expect(preOpt).toMatch(/\b(?:const|let)\s+\$b=/);
+    expect(preOpt).not.toMatch(/_w\(\d+,\$b=>/);
+
+    // 2. Transitive BFS hoisting (`[1].map(x => A(x)) -> B`, `[1].map(A) -> B`, and post-await `boot() -> helper()`)
+    const bfsSrc = [
+      'const mappedArrow = [1].map(x => callArrowA(x));',
+      'const mappedDirect = [2].map(callDirectA);',
+      'function callArrowA(x) { return leafB(x); }',
+      'function callDirectA(x) { return leafC(x); }',
+      'function leafB(x) { return [x, "leaf_b_one", "leaf_b_two", "leaf_b_three"]; }',
+      'function leafC(x) { return [x, "leaf_c_one", "leaf_c_two", "leaf_c_three"]; }',
+      'await __triggerHydrate();',
+      'const postBootOut = postAwaitBoot();',
+      'function postAwaitBoot() { return postAwaitHelper(); }',
+      'function postAwaitHelper() { const a = "post_one", b = "post_two", c = "post_three"; return [a, b, c]; }',
+    ].join('\n');
+    const bfsRes = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'index-bfs.js', code: bfsSrc, role: 'main' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const bfsOpt = optimizeChunkWithCopyBlocks('index-bfs.js', bfsSrc, 'main', {
+      copyTable: bfsRes.copyTable,
+      shortCopyTable: bfsRes.shortCopyTable,
+      tinyCopyTable: bfsRes.tinyCopyTable,
+      chunkCopyBlocksMain: bfsRes.byRole.main,
+    });
+    expect(bfsOpt).toContain('function leafB');
+    expect(bfsOpt).toContain('function leafC');
+    expect(bfsOpt).toContain('function postAwaitHelper');
+
+    // 3. Default-parameter special bindings (`this`, `arguments`, `new.target`) + 4. `extends` heritage base function
+    const bindingSrc = [
+      'function paramThis(x = this.tag) {',
+      '  return [x, "pt_alpha", "pt_beta", "pt_gamma"];',
+      '}',
+      'function paramArgs(x = arguments.length) {',
+      '  return [x, "pa_alpha", "pa_beta", "pa_gamma"];',
+      '}',
+      'function paramNewTarget(x = new.target ? "ctor" : "call") {',
+      '  return { x, a: "nt_alpha", b: "nt_beta", c: "nt_gamma" };',
+      '}',
+      'let baseCalls = [];',
+      'function ExtendableBase(val) {',
+      '  baseCalls.push(val, "base_alpha", "base_beta", "base_gamma");',
+      '}',
+      'class DerivedChild extends ExtendableBase {',
+      '  constructor(val) { super(val); this.val = val; }',
+      '  describe() {',
+      '    return [this.val, baseCalls.length, "child_alpha", "child_beta"];',
+      '  }',
+      '}',
+    ].join('\n');
+    const bindRes = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'cad.worker-bind.js', code: bindingSrc, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const bindOpt = optimizeChunkWithCopyBlocks('cad.worker-bind.js', bindingSrc, 'worker', {
+      copyTable: bindRes.copyTable,
+      shortCopyTable: bindRes.shortCopyTable,
+      tinyCopyTable: bindRes.tinyCopyTable,
+      chunkCopyBlocksWorker: bindRes.byRole.worker,
+    });
+    expect(bindOpt).toContain('function paramThis(');
+    expect(bindOpt).toContain('function paramArgs(');
+    expect(bindOpt).toMatch(/let paramNewTarget=_v\([^=]+=>function\(/);
+    expect(bindOpt).toContain('function ExtendableBase(');
+
+    try {
+      // Execute test 1 (preambleSyms)
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...preRes.copyTable,
+        ...preRes.shortCopyTable,
+        ...preRes.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runPre = new Function(`${preOpt}\nreturn () => new ShadowProbe().render(7);`)() as () => string[];
+      (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!['chunkCopyBlocksMain']!(
+        preRes.byRole.main,
+      );
+      expect(runPre()).toEqual(['prefix_alpha_7_suffix_beta', 'local_b_marker', 'extra_one', 'extra_two']);
+
+      // Execute test 2 (transitive BFS hoisting pre- and post-hydration)
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...bfsRes.copyTable,
+        ...bfsRes.shortCopyTable,
+        ...bfsRes.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const bfsTrigger = async () => {
+        (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!['chunkCopyBlocksMain']!(
+          bfsRes.byRole.main,
+        );
+      };
+      const AsyncFn = Object.getPrototypeOf(async function () {}).constructor as new (
+        ...args: string[]
+      ) => (fn: () => Promise<void>) => Promise<Record<string, unknown>>;
+      const bfsOut = await new AsyncFn(
+        '__triggerHydrate',
+        `${bfsOpt}\nreturn { mappedArrow, mappedDirect, postBootOut };`,
+      )(bfsTrigger);
+      expect(bfsOut).toEqual({
+        mappedArrow: [[1, 'leaf_b_one', 'leaf_b_two', 'leaf_b_three']],
+        mappedDirect: [[2, 'leaf_c_one', 'leaf_c_two', 'leaf_c_three']],
+        postBootOut: ['post_one', 'post_two', 'post_three'],
+      });
+
+      // Execute tests 3 & 4 (default-param special bindings & extends heritage base)
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...bindRes.copyTable,
+        ...bindRes.shortCopyTable,
+        ...bindRes.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runBind = new Function(
+        `${bindOpt}\nreturn () => ({ t: paramThis.call({ tag: "ctx" }), a: paramArgs(), n1: paramNewTarget(), n2: new paramNewTarget(), d: new DerivedChild(99).describe() });`,
+      )() as () => Record<string, unknown>;
+      (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!['chunkCopyBlocksWorker']!(
+        bindRes.byRole.worker,
+      );
+      expect(runBind()).toEqual({
+        t: ['ctx', 'pt_alpha', 'pt_beta', 'pt_gamma'],
+        a: [0, 'pa_alpha', 'pa_beta', 'pa_gamma'],
+        n1: { x: 'call', a: 'nt_alpha', b: 'nt_beta', c: 'nt_gamma' },
+        n2: { x: 'ctor', a: 'nt_alpha', b: 'nt_beta', c: 'nt_gamma' },
+        d: [99, 4, 'child_alpha', 'child_beta'],
+      });
+    } finally {
+      (globalThis as Record<string, unknown>)['__sjA'] = prevA;
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
+  });
 });
