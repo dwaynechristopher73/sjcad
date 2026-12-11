@@ -278,9 +278,28 @@ describe('EQ-CAM-013: 3-Dialect CNC Probing & Bridgeport Edge-Finder Pickup Cycl
     expect(boreInt.code).toContain('#<w_y> = [ABS[#<y_pos> - #<y_neg>] + [2.0 * #<r_tip>]]');
     expect(boreInt.backPlot.parsedProbeCallCount).toBe(8);
 
-    const webExt = emitLinuxCncG38ProbeRoutine(makeBaseReq({ dialect: 'linuxcnc-g38', cycle: 'web-pocket-center', wcsOffset: 'G54', featurePolarity: 'external' }));
-    expect(webExt.code).toContain('G00 X21.0000 Y0.0000\nG01 Z20.0000 F250.0\nG38.2 X0.0000 F250.0\nG91 G01 X1.5000 F250.0\nG90 G38.2 X0.0000 F30.0\n#<x_pos> = #5061\nG01 Z50.0000 F250.0\nG00 X-21.0000 Y0.0000\n');
-    expect(webExt.code).toContain('#<w_ext> = [ABS[#<x_pos> - #<x_neg>] - [2.0 * #<r_tip>]]');
+    const webExtReq = makeBaseReq({ dialect: 'linuxcnc-g38', cycle: 'web-pocket-center', wcsOffset: 'G54', featurePolarity: 'external' });
+    const webExt = emitLinuxCncG38ProbeRoutine(webExtReq);
+    expect(webExt.code).toContain(
+      'G00 X21.0000 Y0.0000\nG01 Z20.0000 F250.0\nG38.2 X0.0000 F250.0\nG91 G01 X1.5000 F250.0\nG90 G38.2 X0.0000 F30.0\n' +
+      '#<x_pos> = #5061\nG91 G01 X1.5000 F250.0\nG90 G01 Z50.0000 F250.0\nG00 X-21.0000 Y0.0000\n',
+    );
+    expect(webExt.code).toContain('#<w_x> = [ABS[#<x_pos> - #<x_neg>] - [2.0 * #<r_tip>]]');
+    expect(webExt.backPlot.parsedProbeCallCount).toBe(4);
+    expect(webExt.backPlot.passed).toBe(true);
+
+    // Defect #2 positive test: external bore-boss-center probes BOTH X and Y outside-in with clearance-Z hops & G10 L20 X+Y
+    const bossExtReq = makeBaseReq({ dialect: 'linuxcnc-g38', cycle: 'bore-boss-center', wcsOffset: 'G54', featurePolarity: 'external' });
+    const bossExt = emitLinuxCncG38ProbeRoutine(bossExtReq);
+    expect(bossExt.code).toContain('G00 X21.0000 Y0.0000\nG01 Z20.0000 F250.0\nG38.2 X0.0000 F250.0\n');
+    expect(bossExt.code).toContain('G90 G01 Z50.0000 F250.0\nG00 X-21.0000 Y0.0000\nG01 Z20.0000 F250.0\n');
+    expect(bossExt.code).toContain('#<w_x> = [ABS[#<x_pos> - #<x_neg>] - [2.0 * #<r_tip>]]\nG91 G01 X-1.5000 F250.0\nG90 G01 Z50.0000 F250.0\nG00 X#<x_mid> Y0.0000\nG10 L20 P1 X0.0000\n');
+    expect(bossExt.code).toContain('G00 X0.0000 Y21.0000\nG01 Z20.0000 F250.0\nG38.2 Y0.0000 F250.0\nG91 G01 Y1.5000 F250.0\nG90 G38.2 Y0.0000 F30.0\n');
+    expect(bossExt.code).toContain('G90 G01 Z50.0000 F250.0\nG00 X0.0000 Y-21.0000\nG01 Z20.0000 F250.0\n');
+    expect(bossExt.code).toContain('#<w_y> = [ABS[#<y_pos> - #<y_neg>] - [2.0 * #<r_tip>]]\nG91 G01 Y-1.5000 F250.0\nG90 G01 Z50.0000 F250.0\nG00 X0.0000 Y#<y_mid>\nG10 L20 P1 Y0.0000\n');
+    expect(bossExt.backPlot.parsedProbeCallCount).toBe(8);
+    expect(bossExt.backPlot.passed).toBe(true);
+    expect(Object.values(bossExt.backPlot.safety).every(Boolean)).toBe(true);
 
     const threePtInt = emitLinuxCncG38ProbeRoutine(makeBaseReq({ dialect: 'linuxcnc-g38', cycle: 'three-point-bore', wcsOffset: 'G54', featurePolarity: 'internal', threePointAnglesDeg: [0, 90, 180] }));
     expect(threePtInt.code).toContain('G38.2 X18.0000 Y0.0000 F250.0\nG91 G01 X-1.5000 Y0.0000 F250.0\nG90 G38.2 X18.0000 Y0.0000 F30.0\n#<x1> = #5061\n#<y1> = #5062\n');
@@ -288,8 +307,55 @@ describe('EQ-CAM-013: 3-Dialect CNC Probing & Bridgeport Edge-Finder Pickup Cycl
     expect(threePtInt.code).toContain('#<d_comp> = [2.0 * [#<rc> + #<r_tip>]]');
     expect(threePtInt.backPlot.parsedProbeCallCount).toBe(6);
 
-    const threePtExt = emitLinuxCncG38ProbeRoutine(makeBaseReq({ dialect: 'linuxcnc-g38', cycle: 'three-point-bore', wcsOffset: 'G54', featurePolarity: 'external' }));
-    expect(threePtExt.code).toContain('#<d_comp> = [2.0 * [#<rc> - #<r_tip>]]');
+    // Defect #1 positive test: external three-point-bore outside-in at rOuter = 0.5*24 + 6 + 3 = 21 mm, clearance-Z hops, G00 X#<xc> Y#<yc> at clearanceZMm
+    const threePtExtReq = makeBaseReq({ dialect: 'linuxcnc-g38', cycle: 'three-point-bore', wcsOffset: 'G54', featurePolarity: 'external', threePointAnglesDeg: [0, 90, 180] });
+    const threePtExt = emitLinuxCncG38ProbeRoutine(threePtExtReq);
+    expect(threePtExt.code).toContain(
+      'G00 Z50.0000\nG00 X0.0000 Y0.0000\n#<r_tip> = 3.0000\n' +
+      'G00 X21.0000 Y0.0000\nG01 Z20.0000 F250.0\nG38.2 X0.0000 Y0.0000 F250.0\nG91 G01 X1.5000 Y0.0000 F250.0\nG90 G38.2 X0.0000 Y0.0000 F30.0\n#<x1> = #5061\n#<y1> = #5062\nG91 G01 X1.5000 Y0.0000 F250.0\nG90 G01 Z50.0000 F250.0\n' +
+      'G00 X0.0000 Y21.0000\nG01 Z20.0000 F250.0\nG38.2 X0.0000 Y0.0000 F250.0\nG91 G01 X0.0000 Y1.5000 F250.0\nG90 G38.2 X0.0000 Y0.0000 F30.0\n#<x2> = #5061\n#<y2> = #5062\nG91 G01 X0.0000 Y1.5000 F250.0\nG90 G01 Z50.0000 F250.0\n' +
+      'G00 X-21.0000 Y0.0000\nG01 Z20.0000 F250.0\nG38.2 X0.0000 Y0.0000 F250.0\nG91 G01 X-1.5000 Y0.0000 F250.0\nG90 G38.2 X0.0000 Y0.0000 F30.0\n#<x3> = #5061\n#<y3> = #5062\nG91 G01 X-1.5000 Y0.0000 F250.0\nG90 G01 Z50.0000 F250.0\n',
+    );
+    expect(threePtExt.code).toContain('#<d_comp> = [2.0 * [#<rc> - #<r_tip>]]\nG00 X#<xc> Y#<yc>\nG10 L20 P1 X0.0000 Y0.0000\nG53 G00 Z0.0000\nM30\n');
+    expect(threePtExt.backPlot.passed).toBe(true);
+    expect(threePtExt.backPlot.failures).toEqual([]);
+    expect(threePtExt.backPlot.parsedProbeCallCount).toBe(6);
+    expect(Object.values(threePtExt.backPlot.safety).every(Boolean)).toBe(true);
+    const extHashes = [0, 1, 2].map(() => sha256(emitLinuxCncG38ProbeRoutine(threePtExtReq).code));
+    expect(extHashes[0]).toBe(extHashes[1]);
+    expect(extHashes[1]).toBe(extHashes[2]);
+
+    // Defect #1 & #2 adversarial negative-control back-plot tests
+    const tBossCenterPlunge = verifyProbeRoutineBackPlot(threePtExt.code.replace('#<r_tip> = 3.0000\n', '#<r_tip> = 3.0000\nG01 Z20.0000 F250.0\n'), threePtExtReq);
+    expect(tBossCenterPlunge.passed).toBe(false);
+    expect(tBossCenterPlunge.safety.hasProtectedPositioning).toBe(false);
+    expect(tBossCenterPlunge.failures.some((f) => f.includes('Z plunge inside boss/web envelope'))).toBe(true);
+
+    const tBossLatAtProbeZ = verifyProbeRoutineBackPlot(
+      threePtExt.code.replace('G90 G01 Z50.0000 F250.0\n#<det>', 'G90\n#<det>').replace('G00 X#<xc> Y#<yc>', 'G01 X#<xc> Y#<yc> F250.0'),
+      threePtExtReq,
+    );
+    expect(tBossLatAtProbeZ.passed).toBe(false);
+    expect(tBossLatAtProbeZ.safety.hasProtectedPositioning).toBe(false);
+    expect(tBossLatAtProbeZ.failures.some((f) => f.includes('lateral move below clearance Z'))).toBe(true);
+
+    const tBossInwardBackoff = verifyProbeRoutineBackPlot(threePtExt.code.replace('G91 G01 X1.5000 Y0.0000 F250.0', 'G91 G01 X-1.5000 Y0.0000 F250.0'), threePtExtReq);
+    expect(tBossInwardBackoff.passed).toBe(false);
+    expect(tBossInwardBackoff.safety.hasProtectedPositioning).toBe(false);
+
+    const tBossPlungeAfterVarCenter = verifyProbeRoutineBackPlot(threePtExt.code.replace('G00 X#<xc> Y#<yc>\n', 'G00 X#<xc> Y#<yc>\nG01 Z20.0000 F250.0\n'), threePtExtReq);
+    expect(tBossPlungeAfterVarCenter.passed).toBe(false);
+    expect(tBossPlungeAfterVarCenter.safety.hasProtectedPositioning).toBe(false);
+
+    const tWebPlungeInside = verifyProbeRoutineBackPlot(webExt.code.replace('G00 X21.0000 Y0.0000\n', 'G00 X5.0000 Y0.0000\n'), webExtReq);
+    expect(tWebPlungeInside.passed).toBe(false);
+    expect(tWebPlungeInside.safety.hasProtectedPositioning).toBe(false);
+    expect(tWebPlungeInside.failures.some((f) => f.includes('Z plunge inside boss/web envelope'))).toBe(true);
+
+    const tBossMissingY = verifyProbeRoutineBackPlot(bossExt.code.replace('G10 L20 P1 Y0.0000\n', ''), bossExtReq);
+    expect(tBossMissingY.passed).toBe(false);
+    expect(tBossMissingY.safety.hasValidWcsTarget).toBe(false);
+    expect(tBossMissingY.failures.some((f) => f.includes('must set both X and Y'))).toBe(true);
 
     const zReq = makeBaseReq({ dialect: 'linuxcnc-g38', cycle: 'single-surface-z', wcsOffset: 'G54', targetOriginMm: [0, 0, 25] });
     const zOut = emitLinuxCncG38ProbeRoutine(zReq);

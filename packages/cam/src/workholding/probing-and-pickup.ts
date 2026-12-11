@@ -10,87 +10,46 @@ import { CamValidationError, type CamSourceTag } from '../library/tool-library.j
 import { applySe3Point, type MultiSetupWorkholdingPlan } from './multi-setup-workholding.js';
 
 export type WorkholdingProbeDialect = 'haas-renishaw' | 'linuxcnc-g38' | 'bridgeport-edge-finder-dro';
-export type WorkholdingProbeCycleKind =
-  | 'single-surface-z' | 'corner-xy-pickup' | 'web-pocket-center' | 'bore-boss-center' | 'three-point-bore';
+export type WorkholdingProbeCycleKind = 'single-surface-z' | 'corner-xy-pickup' | 'web-pocket-center' | 'bore-boss-center' | 'three-point-bore';
 
 export interface WorkholdingProbeRequest {
-  readonly dialect: WorkholdingProbeDialect;
-  readonly cycle: WorkholdingProbeCycleKind;
-  readonly wcsOffset: CamWcsOffset;
-  readonly outputUnits?: 'mm' | 'in' | undefined;
-  readonly programNumber?: number | undefined;
-  readonly probeToolNumber?: number | undefined;
-  readonly stylusOrEdgeFinderDiameterMm: number;
-  readonly targetOriginMm: Vec3;
-  readonly featureSizeMm: number;
-  readonly probeDepthZMm: number;
-  readonly clearanceZMm: number;
-  readonly protectedFeedMmPerMin?: number | undefined;
-  readonly fineProbeFeedMmPerMin?: number | undefined;
-  readonly maxProbeFeedMmPerMin?: number | undefined;
-  readonly featurePolarity?: 'internal' | 'external' | undefined;
-  readonly threePointAnglesDeg?: readonly [number, number, number] | undefined;
-  readonly approachSignX?: 1 | -1 | undefined;
-  readonly approachSignY?: 1 | -1 | undefined;
-  readonly edgeFinderRpm?: number | undefined;
+  readonly dialect: WorkholdingProbeDialect; readonly cycle: WorkholdingProbeCycleKind; readonly wcsOffset: CamWcsOffset;
+  readonly outputUnits?: 'mm' | 'in' | undefined; readonly programNumber?: number | undefined; readonly probeToolNumber?: number | undefined;
+  readonly stylusOrEdgeFinderDiameterMm: number; readonly targetOriginMm: Vec3; readonly featureSizeMm: number;
+  readonly probeDepthZMm: number; readonly clearanceZMm: number;
+  readonly protectedFeedMmPerMin?: number | undefined; readonly fineProbeFeedMmPerMin?: number | undefined; readonly maxProbeFeedMmPerMin?: number | undefined;
+  readonly featurePolarity?: 'internal' | 'external' | undefined; readonly threePointAnglesDeg?: readonly [number, number, number] | undefined;
+  readonly approachSignX?: 1 | -1 | undefined; readonly approachSignY?: 1 | -1 | undefined; readonly edgeFinderRpm?: number | undefined;
   readonly workholdingPlan?: MultiSetupWorkholdingPlan | undefined;
   readonly transferFeaturesMm?: readonly { readonly id: string; readonly label: string; readonly pointOp10Mm: Vec3 }[] | undefined;
 }
 
 export interface ThreePointBoreSolution {
-  readonly centerMm: Vec2;
-  readonly circumradiusMm: number;
-  readonly compensatedDiameterMm: number;
-  readonly maxResidualMm: number;
+  readonly centerMm: Vec2; readonly circumradiusMm: number; readonly compensatedDiameterMm: number; readonly maxResidualMm: number;
 }
 
 export interface BridgeportEdgeFinderStep {
-  readonly stepNumber: number;
-  readonly axis: 'X' | 'Y' | 'Z';
-  readonly approachDirection: '+X' | '-X' | '+Y' | '-Y' | '-Z';
-  readonly nominalDatumMm: number;
-  readonly halfTipOffsetMm: number;
-  readonly droPresetValueMm: number;
-  readonly droPresetValueIn: number;
+  readonly stepNumber: number; readonly axis: 'X' | 'Y' | 'Z'; readonly approachDirection: '+X' | '-X' | '+Y' | '-Y' | '-Z';
+  readonly nominalDatumMm: number; readonly halfTipOffsetMm: number; readonly droPresetValueMm: number; readonly droPresetValueIn: number;
   readonly instruction: string;
 }
 
 export interface WorkholdingProbeBackPlotReport {
-  readonly dialect: WorkholdingProbeDialect;
-  readonly passed: boolean;
-  readonly wcsOffset: CamWcsOffset;
-  readonly expectedWcsIndex: number;
-  readonly parsedProbeCallCount: number;
-  readonly maxCompensationErrorMm: number;
-  readonly forbiddenCncTokenCount: number;
+  readonly dialect: WorkholdingProbeDialect; readonly passed: boolean; readonly wcsOffset: CamWcsOffset;
+  readonly expectedWcsIndex: number; readonly parsedProbeCallCount: number; readonly maxCompensationErrorMm: number; readonly forbiddenCncTokenCount: number;
   readonly safety: {
-    readonly hasSafeStartupAndUnitLock: boolean;
-    readonly hasSpindleStoppedForProbe: boolean;
-    readonly hasBalancedProbeOnOff: boolean;
-    readonly hasProtectedPositioning: boolean;
-    readonly hasValidWcsTarget: boolean;
-    readonly hasValidStylusCompensation: boolean;
-    readonly hasSafeRetractAndEnd: boolean;
+    readonly hasSafeStartupAndUnitLock: boolean; readonly hasSpindleStoppedForProbe: boolean; readonly hasBalancedProbeOnOff: boolean;
+    readonly hasProtectedPositioning: boolean; readonly hasValidWcsTarget: boolean; readonly hasValidStylusCompensation: boolean; readonly hasSafeRetractAndEnd: boolean;
   };
   readonly failures: readonly string[];
 }
 
 export interface WorkholdingProbeOutput {
-  readonly schemaVersion: '1.0.0';
-  readonly dialect: WorkholdingProbeDialect;
-  readonly cycle: WorkholdingProbeCycleKind;
-  readonly wcsOffset: CamWcsOffset;
-  readonly displayName: string;
-  readonly fileExtension: '.nc' | '.ngc' | '.md';
-  readonly filename: string;
-  readonly code: string;
-  readonly lineCount: number;
-  readonly bytes: number;
-  readonly sourceTag: CamSourceTag;
-  readonly or08OwnerNote: string;
-  readonly backPlot: WorkholdingProbeBackPlotReport;
-  readonly bridgeportSteps?: readonly BridgeportEdgeFinderStep[] | undefined;
-  readonly warnings: readonly string[];
+  readonly schemaVersion: '1.0.0'; readonly dialect: WorkholdingProbeDialect; readonly cycle: WorkholdingProbeCycleKind; readonly wcsOffset: CamWcsOffset;
+  readonly displayName: string; readonly fileExtension: '.nc' | '.ngc' | '.md'; readonly filename: string;
+  readonly code: string; readonly lineCount: number; readonly bytes: number;
+  readonly sourceTag: CamSourceTag; readonly or08OwnerNote: string; readonly backPlot: WorkholdingProbeBackPlotReport;
+  readonly bridgeportSteps?: readonly BridgeportEdgeFinderStep[] | undefined; readonly warnings: readonly string[];
 }
 
 const MM_PER_INCH = 25.4;
@@ -104,16 +63,13 @@ const fmt = (val: number, decimals: number): string => {
 
 function utf8ByteLength(text: string): number {
   let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const c = text.charCodeAt(i);
-    bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : 3;
-  }
+  for (let i = 0; i < text.length; i += 1) { const c = text.charCodeAt(i); bytes += c < 0x80 ? 1 : c < 0x800 ? 2 : 3; }
   return bytes;
 }
 
-function fail(code: 'INVALID_TOOL_GEOMETRY' | 'INVALID_STEP_PARAMETER' | 'INVALID_WCS_FRAME' | 'INVALID_OPERATION', msg: string, field: string): never {
+const fail = (code: 'INVALID_TOOL_GEOMETRY' | 'INVALID_STEP_PARAMETER' | 'INVALID_WCS_FRAME' | 'INVALID_OPERATION', msg: string, field: string): never => {
   throw new CamValidationError(code, msg, field);
-}
+};
 
 /** Exact bijection `G54..G59 -> 1..6` (`EQ-CAM-013`). */
 export function wcsOffsetToRegisterIndex(wcs: CamWcsOffset): 1 | 2 | 3 | 4 | 5 | 6 {
@@ -152,20 +108,14 @@ export function solveThreePointCircleCenter(
 
 function validateProbeRequest(req: WorkholdingProbeRequest) {
   const wcsIndex = wcsOffsetToRegisterIndex(req.wcsOffset);
-  if (!Number.isFinite(req.stylusOrEdgeFinderDiameterMm) || req.stylusOrEdgeFinderDiameterMm <= 0) {
-    fail('INVALID_TOOL_GEOMETRY', 'Stylus/edge-finder diameter must be > 0.', 'stylusOrEdgeFinderDiameterMm');
-  }
+  if (!Number.isFinite(req.stylusOrEdgeFinderDiameterMm) || req.stylusOrEdgeFinderDiameterMm <= 0) fail('INVALID_TOOL_GEOMETRY', 'Stylus/edge-finder diameter must be > 0.', 'stylusOrEdgeFinderDiameterMm');
   if (!req.targetOriginMm.every(Number.isFinite)) fail('INVALID_WCS_FRAME', 'targetOriginMm must be finite.', 'targetOriginMm');
   if (!Number.isFinite(req.featureSizeMm) || req.featureSizeMm <= 0) fail('INVALID_STEP_PARAMETER', 'featureSizeMm must be > 0.', 'featureSizeMm');
   if (!Number.isFinite(req.probeDepthZMm) || req.probeDepthZMm > 0) fail('INVALID_STEP_PARAMETER', 'probeDepthZMm must be <= 0.', 'probeDepthZMm');
-  if (!Number.isFinite(req.clearanceZMm) || req.clearanceZMm <= req.targetOriginMm[2]) {
-    fail('INVALID_STEP_PARAMETER', 'clearanceZMm must be > targetOriginMm[2].', 'clearanceZMm');
-  }
+  if (!Number.isFinite(req.clearanceZMm) || req.clearanceZMm <= req.targetOriginMm[2]) fail('INVALID_STEP_PARAMETER', 'clearanceZMm must be > targetOriginMm[2].', 'clearanceZMm');
   const polarity: 'internal' | 'external' = req.featurePolarity ?? 'internal';
   const isInternal = polarity === 'internal' && (req.cycle === 'web-pocket-center' || req.cycle === 'bore-boss-center' || req.cycle === 'three-point-bore');
-  if (isInternal && req.stylusOrEdgeFinderDiameterMm >= req.featureSizeMm) {
-    fail('INVALID_TOOL_GEOMETRY', 'Stylus diameter must be < internal feature size.', 'stylusOrEdgeFinderDiameterMm');
-  }
+  if (isInternal && req.stylusOrEdgeFinderDiameterMm >= req.featureSizeMm) fail('INVALID_TOOL_GEOMETRY', 'Stylus diameter must be < internal feature size.', 'stylusOrEdgeFinderDiameterMm');
   const probeTool = req.probeToolNumber ?? 25;
   if (!Number.isInteger(probeTool) || probeTool < 1) fail('INVALID_TOOL_GEOMETRY', 'probeToolNumber must be >= 1.', 'probeToolNumber');
   const programNumber = req.programNumber ?? 9001;
@@ -178,13 +128,8 @@ function validateProbeRequest(req: WorkholdingProbeRequest) {
   if (!Number.isFinite(fineFeedMm) || fineFeedMm <= 0 || fineFeedMm > fastFeedMm) fail('INVALID_STEP_PARAMETER', `fineProbeFeedMmPerMin out of (0, ${String(fastFeedMm)}].`, 'fineProbeFeedMmPerMin');
   const anglesDeg: readonly [number, number, number] = req.threePointAnglesDeg ?? [0, 120, 240];
   if (req.cycle === 'three-point-bore') {
-    const rC = polarity === 'internal'
-      ? 0.5 * (req.featureSizeMm - req.stylusOrEdgeFinderDiameterMm)
-      : 0.5 * (req.featureSizeMm + req.stylusOrEdgeFinderDiameterMm);
-    const pts = anglesDeg.map((a): Vec2 => [
-      req.targetOriginMm[0] + rC * Math.cos((a * Math.PI) / 180),
-      req.targetOriginMm[1] + rC * Math.sin((a * Math.PI) / 180),
-    ]);
+    const rC = 0.5 * (polarity === 'internal' ? req.featureSizeMm - req.stylusOrEdgeFinderDiameterMm : req.featureSizeMm + req.stylusOrEdgeFinderDiameterMm);
+    const pts = anglesDeg.map((a): Vec2 => [req.targetOriginMm[0] + rC * Math.cos((a * Math.PI) / 180), req.targetOriginMm[1] + rC * Math.sin((a * Math.PI) / 180)]);
     solveThreePointCircleCenter(pts[0]!, pts[1]!, pts[2]!, req.stylusOrEdgeFinderDiameterMm, polarity);
   }
   const units = req.outputUnits ?? 'mm';
@@ -247,12 +192,8 @@ export function emitHaasRenishawProbeRoutine(req: WorkholdingProbeRequest): Work
     }
   }
   lines.push(`G65 P9810 Z${u(haasReq.clearanceZMm)} F${fStr}`, 'G65 P9833', 'G53 G00 Z0.', 'M30', '%');
-  return mkOutput(
-    haasReq, 'Haas NGC Renishaw WIPS', '.nc', `haas-probe-${haasReq.cycle}-${haasReq.wcsOffset.toLowerCase()}.nc`,
-    lines, 'reference-default',
-    'OR-08 reference-default: Haas NGC Renishaw Inspection Plus applies calibrated stylus radius internally; verify calibration.',
-    [],
-  );
+  return mkOutput(haasReq, 'Haas NGC Renishaw WIPS', '.nc', `haas-probe-${haasReq.cycle}-${haasReq.wcsOffset.toLowerCase()}.nc`, lines, 'reference-default',
+    'OR-08 reference-default: Haas NGC Renishaw Inspection Plus applies calibrated stylus radius internally; verify calibration.', []);
 }
 
 /** Emit a deterministic PathPilot / LinuxCNC two-stage `G38.2` + `G10 L20 P1..P6` routine (`Trap W1`, `Trap W4`). */
@@ -285,6 +226,24 @@ export function emitLinuxCncG38ProbeRoutine(req: WorkholdingProbeRequest): Workh
     );
   };
 
+  const extTwoPtAxis = (axis: 'X' | 'Y', nomMm: number, otherMm: number, outer: number, reg: '#5061' | '#5062', pfx: 'x' | 'y'): void => {
+    const xy = (a: string, b: string): readonly string[] => (axis === 'X' ? [`X${a}`, `Y${b}`] : [`X${b}`, `Y${a}`]);
+    lines.push(blk('G00', ...xy(u(nomMm + outer), u(otherMm))), blk('G01', `Z${u(probeZ)}`, `F${fFast}`));
+    twoStage(axis, nomMm, backoffMm);
+    lines.push(
+      `#<${pfx}_pos> = ${reg}`, blk('G91', 'G01', `${axis}${u(backoffMm)}`, `F${fFast}`),
+      blk('G90', 'G01', `Z${u(lcReq.clearanceZMm)}`, `F${fFast}`),
+      blk('G00', ...xy(u(nomMm - outer), u(otherMm))), blk('G01', `Z${u(probeZ)}`, `F${fFast}`),
+    );
+    twoStage(axis, nomMm, -backoffMm);
+    lines.push(
+      `#<${pfx}_neg> = ${reg}`, `#<${pfx}_mid> = [[#<${pfx}_pos> + #<${pfx}_neg>] / 2.0]`,
+      `#<w_${pfx}> = [ABS[#<${pfx}_pos> - #<${pfx}_neg>] - [2.0 * #<r_tip>]]`,
+      blk('G91', 'G01', `${axis}${u(-backoffMm)}`, `F${fFast}`), blk('G90', 'G01', `Z${u(lcReq.clearanceZMm)}`, `F${fFast}`),
+      blk('G00', ...xy(`#<${pfx}_mid>`, u(otherMm))), `G10 L20 P${String(v.wcsIndex)} ${axis}${u(nomMm)}`,
+    );
+  };
+
   if (lcReq.cycle === 'single-surface-z') {
     lines.push(blk('G01', `Z${u(Math.min(lcReq.clearanceZMm, tz + standoffMm))}`, `F${fFast}`));
     twoStage('Z', tz - standoffMm, backoffMm);
@@ -306,27 +265,31 @@ export function emitLinuxCncG38ProbeRoutine(req: WorkholdingProbeRequest): Workh
       if (lcReq.cycle === 'bore-boss-center') twoPtAxis('Y', ty, travel, '#5062', '+', 'y');
       lines.push(blk('G01', `Z${u(lcReq.clearanceZMm)}`, `F${fFast}`));
     } else {
-      const outerX = halfF + standoffMm + rTipMm;
-      lines.push(blk('G00', `X${u(tx + outerX)}`, `Y${u(ty)}`), blk('G01', `Z${u(probeZ)}`, `F${fFast}`));
-      twoStage('X', tx, backoffMm);
-      lines.push('#<x_pos> = #5061', blk('G01', `Z${u(lcReq.clearanceZMm)}`, `F${fFast}`), blk('G00', `X${u(tx - outerX)}`, `Y${u(ty)}`), blk('G01', `Z${u(probeZ)}`, `F${fFast}`));
-      twoStage('X', tx, -backoffMm);
-      lines.push(
-        '#<x_neg> = #5061', '#<x_mid> = [[#<x_pos> + #<x_neg>] / 2.0]', '#<w_ext> = [ABS[#<x_pos> - #<x_neg>] - [2.0 * #<r_tip>]]',
-        blk('G01', `Z${u(lcReq.clearanceZMm)}`, `F${fFast}`), blk('G00', 'X#<x_mid>', `Y${u(ty)}`), `G10 L20 P${String(v.wcsIndex)} X${u(tx)}`,
-      );
+      const outer = halfF + standoffMm + rTipMm;
+      extTwoPtAxis('X', tx, ty, outer, '#5061', 'x');
+      if (lcReq.cycle === 'bore-boss-center') extTwoPtAxis('Y', ty, tx, outer, '#5062', 'y');
     }
   } else {
-    const rTravel = 0.5 * lcReq.featureSizeMm + standoffMm, dSign = v.polarity === 'internal' ? '+' : '-';
-    lines.push(blk('G01', `Z${u(probeZ)}`, `F${fFast}`));
+    const isExt = v.polarity === 'external', rProbe = 0.5 * lcReq.featureSizeMm + standoffMm + (isExt ? rTipMm : 0);
+    if (!isExt) lines.push(blk('G01', `Z${u(probeZ)}`, `F${fFast}`));
     for (let i = 0; i < 3; i += 1) {
       const rad = (v.anglesDeg[i]! * Math.PI) / 180, dx = Math.cos(rad), dy = Math.sin(rad);
-      const px = tx + rTravel * dx, py = ty + rTravel * dy;
-      lines.push(
-        blk('G01', `X${u(tx)}`, `Y${u(ty)}`, `F${fFast}`), blk('G38.2', `X${u(px)}`, `Y${u(py)}`, `F${fFast}`),
-        blk('G91', 'G01', `X${u(-backoffMm * dx)}`, `Y${u(-backoffMm * dy)}`, `F${fFast}`), blk('G90', 'G38.2', `X${u(px)}`, `Y${u(py)}`, `F${fFine}`),
-        `#<x${String(i + 1)}> = #5061`, `#<y${String(i + 1)}> = #5062`,
-      );
+      const px = tx + rProbe * dx, py = ty + rProbe * dy;
+      if (isExt) {
+        lines.push(
+          blk('G00', `X${u(px)}`, `Y${u(py)}`), blk('G01', `Z${u(probeZ)}`, `F${fFast}`),
+          blk('G38.2', `X${u(tx)}`, `Y${u(ty)}`, `F${fFast}`),
+          blk('G91', 'G01', `X${u(backoffMm * dx)}`, `Y${u(backoffMm * dy)}`, `F${fFast}`),
+          blk('G90', 'G38.2', `X${u(tx)}`, `Y${u(ty)}`, `F${fFine}`), `#<x${String(i + 1)}> = #5061`, `#<y${String(i + 1)}> = #5062`,
+          blk('G91', 'G01', `X${u(backoffMm * dx)}`, `Y${u(backoffMm * dy)}`, `F${fFast}`), blk('G90', 'G01', `Z${u(lcReq.clearanceZMm)}`, `F${fFast}`),
+        );
+      } else {
+        lines.push(
+          blk('G01', `X${u(tx)}`, `Y${u(ty)}`, `F${fFast}`), blk('G38.2', `X${u(px)}`, `Y${u(py)}`, `F${fFast}`),
+          blk('G91', 'G01', `X${u(-backoffMm * dx)}`, `Y${u(-backoffMm * dy)}`, `F${fFast}`), blk('G90', 'G38.2', `X${u(px)}`, `Y${u(py)}`, `F${fFine}`),
+          `#<x${String(i + 1)}> = #5061`, `#<y${String(i + 1)}> = #5062`,
+        );
+      }
     }
     lines.push(
       '#<det> = [2.0 * [#<x1> * [#<y2> - #<y3>] + #<x2> * [#<y3> - #<y1>] + #<x3> * [#<y1> - #<y2>]]]',
@@ -334,17 +297,15 @@ export function emitLinuxCncG38ProbeRoutine(req: WorkholdingProbeRequest): Workh
       '#<xc> = [[#<s1> * [#<y2> - #<y3>] + #<s2> * [#<y3> - #<y1>] + #<s3> * [#<y1> - #<y2>]] / #<det>]',
       '#<yc> = [[#<s1> * [#<x3> - #<x2>] + #<s2> * [#<x1> - #<x3>] + #<s3> * [#<x2> - #<x1>]] / #<det>]',
       '#<rc> = [SQRT[[#<x1> - #<xc>] * [#<x1> - #<xc>] + [#<y1> - #<yc>] * [#<y1> - #<yc>]]]',
-      `#<d_comp> = [2.0 * [#<rc> ${dSign} #<r_tip>]]`,
-      blk('G01', 'X#<xc>', 'Y#<yc>', `F${fFast}`), `G10 L20 P${String(v.wcsIndex)} X${u(tx)} Y${u(ty)}`, blk('G01', `Z${u(lcReq.clearanceZMm)}`, `F${fFast}`),
+      `#<d_comp> = [2.0 * [#<rc> ${isExt ? '-' : '+'} #<r_tip>]]`,
+      ...(isExt
+        ? [blk('G00', 'X#<xc>', 'Y#<yc>'), `G10 L20 P${String(v.wcsIndex)} X${u(tx)} Y${u(ty)}`]
+        : [blk('G01', 'X#<xc>', 'Y#<yc>', `F${fFast}`), `G10 L20 P${String(v.wcsIndex)} X${u(tx)} Y${u(ty)}`, blk('G01', `Z${u(lcReq.clearanceZMm)}`, `F${fFast}`)]),
     );
   }
   lines.push('G53 G00 Z0.0000', 'M30');
-  return mkOutput(
-    lcReq, 'PathPilot / LinuxCNC G38.2', '.ngc', `linuxcnc-probe-${lcReq.cycle}-${lcReq.wcsOffset.toLowerCase()}.ngc`,
-    lines, 'reference-default',
-    'OR-08 reference-default: PathPilot / LinuxCNC G38.2 touch-off with explicit ±R_tip compensation and G10 L20 P1..P6.',
-    [],
-  );
+  return mkOutput(lcReq, 'PathPilot / LinuxCNC G38.2', '.ngc', `linuxcnc-probe-${lcReq.cycle}-${lcReq.wcsOffset.toLowerCase()}.ngc`, lines, 'reference-default',
+    'OR-08 reference-default: PathPilot / LinuxCNC G38.2 touch-off with explicit ±R_tip compensation and G10 L20 P1..P6.', []);
 }
 
 /** Emit a deterministic Bridgeport Series I edge-finder & flip-datum DRO Markdown card (`Trap W5`, `OR-04`: 0 G/M tokens). */
@@ -397,12 +358,10 @@ export function emitBridgeportEdgeFinderDroSheet(req: WorkholdingProbeRequest): 
   ];
   if (bpReq.workholdingPlan !== undefined && bpReq.workholdingPlan.setups.length >= 2) {
     const op10 = bpReq.workholdingPlan.setups[0]!, op20 = bpReq.workholdingPlan.setups[1]!, b10 = op10.transformedStockBoundsMm;
-    const features = bpReq.transferFeaturesMm !== undefined && bpReq.transferFeaturesMm.length > 0
-      ? bpReq.transferFeaturesMm
-      : [
-          { id: 'DATUM-ORIGIN', label: 'Primary Datum Origin', pointOp10Mm: bpReq.targetOriginMm },
-          { id: 'STOCK-CENTER', label: 'Stock Centerline', pointOp10Mm: [0.5 * (b10.min[0] + b10.max[0]), 0.5 * (b10.min[1] + b10.max[1]), b10.max[2]] as Vec3 },
-        ];
+    const features = bpReq.transferFeaturesMm !== undefined && bpReq.transferFeaturesMm.length > 0 ? bpReq.transferFeaturesMm : [
+      { id: 'DATUM-ORIGIN', label: 'Primary Datum Origin', pointOp10Mm: bpReq.targetOriginMm },
+      { id: 'STOCK-CENTER', label: 'Stock Centerline', pointOp10Mm: [0.5 * (b10.min[0] + b10.max[0]), 0.5 * (b10.min[1] + b10.max[1]), b10.max[2]] as Vec3 },
+    ];
     lines.push('', `## Op10 to Op20 Flip-Datum Coordinate Transfer (${op20.label})`, '',
       '| Feature | Op10 X/Y/Z (mm) | Op20 X (mm) | Op20 Y (mm) | Op20 Z (mm) | Op20 X (in) | Op20 Y (in) |',
       '| :--- | :--- | ---: | ---: | ---: | ---: | ---: |');
@@ -412,22 +371,15 @@ export function emitBridgeportEdgeFinderDroSheet(req: WorkholdingProbeRequest): 
     }
   }
   lines.push('', '### Final Bench Verification', '- Confirm DRO zero against datum edge, retract quill to safe clearance plane, and lock knee.');
-  return mkOutput(
-    bpReq, 'Bridgeport Series I Manual Edge-Finder DRO', '.md', `bridgeport-dro-pickup-${bpReq.cycle}-slot${String(v.wcsIndex)}.md`,
-    lines, 'owner-calibrated',
-    'OR-04 manual Bridgeport Series I DRO card (owner-calibrated travel 762×305×406 mm); zero CNC motion codes emitted.',
-    warnings, steps,
-  );
+  return mkOutput(bpReq, 'Bridgeport Series I Manual Edge-Finder DRO', '.md', `bridgeport-dro-pickup-${bpReq.cycle}-slot${String(v.wcsIndex)}.md`, lines, 'owner-calibrated',
+    'OR-04 manual Bridgeport Series I DRO card (owner-calibrated travel 762×305×406 mm); zero CNC motion codes emitted.', warnings, steps);
 }
 
-function stripCncComments(line: string): string {
-  return line.replace(/\([^)]*\)/g, ' ').replace(/;.*$/, '').trim().toUpperCase();
-}
-
-function parseWord(line: string, letter: string): number | undefined {
+const stripCncComments = (line: string): string => line.replace(/\([^)]*\)/g, ' ').replace(/;.*$/, '').trim().toUpperCase();
+const parseWord = (line: string, letter: string): number | undefined => {
   const m = new RegExp(`\\b${letter}([+-]?\\d+(?:\\.\\d*)?)\\b`).exec(line);
   return m === null ? undefined : Number(m[1]);
-}
+};
 
 function verifyBridgeportDroBackPlot(
   code: string, req: WorkholdingProbeRequest, expectedWcsIndex: number,
@@ -478,6 +430,36 @@ function hasUnprotectedRapidBelowClearance(
         failures.push(`Unprotected G00 rapid to Z=${zVal.toFixed(4)} below clearance Z.`);
       }
     }
+  }
+  return bad;
+}
+
+function checkExternalBossClearance(
+  cleanLines: readonly string[], req: WorkholdingProbeRequest, toMm: number, zTol: number, failures: string[],
+): boolean {
+  const [tx, ty, tz] = req.targetOriginMm;
+  const rSafe = 0.5 * req.featureSizeMm + 0.5 * req.stylusOrEdgeFinderDiameterMm - 1e-3;
+  let isAbs = true, curX = tx, curY = ty, curZ = req.clearanceZMm, bad = false;
+  for (const l of cleanLines) {
+    if (/\bG90\b/.test(l)) isAbs = true;
+    if (/\bG91\b/.test(l)) isAbs = false;
+    if (/^#</.test(l) || /\bG10\b|\bG53\b/.test(l)) continue;
+    const xN = parseWord(l, 'X'), yN = parseWord(l, 'Y'), zN = parseWord(l, 'Z');
+    const vX = /\bX#</.test(l), vY = /\bY#</.test(l), isProbe = /\bG38\.2\b/.test(l);
+    const hasLat = xN !== undefined || yN !== undefined || vX || vY;
+    const nX = xN !== undefined ? (isAbs ? xN * toMm : curX + xN * toMm) : (vX ? tx : curX);
+    const nY = yN !== undefined ? (isAbs ? yN * toMm : curY + yN * toMm) : (vY ? ty : curY);
+    const nZ = zN !== undefined ? (isAbs ? zN * toMm : curZ + zN * toMm) : curZ;
+    if (hasLat && !isProbe && (curZ < req.clearanceZMm - zTol || nZ < req.clearanceZMm - zTol)) {
+      const outBack = !isAbs && !/\bG0?0\b/.test(l) && !vX && !vY && (curX - tx) * ((xN ?? 0) * toMm) + (curY - ty) * ((yN ?? 0) * toMm) > 0;
+      if (!outBack) { bad = true; failures.push('External cycle lateral move below clearance Z.'); }
+    }
+    if (zN !== undefined && nZ < tz - zTol) {
+      const inEnv = req.cycle === 'web-pocket-center' ? Math.abs(nX - tx) < rSafe && Math.abs(nY - ty) < rSafe : Math.hypot(nX - tx, nY - ty) < rSafe;
+      if (inEnv) { bad = true; failures.push('External cycle Z plunge inside boss/web envelope.'); }
+    }
+    if (!isProbe) { curX = nX; curY = nY; }
+    curZ = nZ;
   }
   return bad;
 }
@@ -551,10 +533,12 @@ export function verifyProbeRoutineBackPlot(code: string, req: WorkholdingProbeRe
     if (!hasSafeRetractAndEnd) failures.push('Missing G53 G00 Z0. and M30 after G65 P9833.');
   } else {
     if (hasUnprotectedRapidBelowClearance(cleanLines, /\bG0?1\b|\bG38\.2\b/, req.clearanceZMm, toMm, failures)) hasProtectedPositioning = false;
+    const isExtCycle = req.featurePolarity === 'external' && (req.cycle === 'three-point-bore' || req.cycle === 'bore-boss-center' || req.cycle === 'web-pocket-center');
+    if (isExtCycle && checkExternalBossClearance(cleanLines, req, toMm, units === 'in' ? 2e-4 : 1e-6, failures)) hasProtectedPositioning = false;
     const firstG38Idx = cleanLines.findIndex((l) => /\bG38\.2\b/.test(l)), hasSilentG383 = /\bG38\.3\b/.test(joined);
     if (hasSilentG383) failures.push('Silent G38.3 is forbidden; use G38.2.');
     const toolIdx = cleanLines.findIndex((l) => /\bT\d+\b/.test(l) && /\bM0?6\b/.test(l) && /\bG43\b/.test(l) && /\bH\d+\b/.test(l));
-    let g10Count = 0, g10AllValid = true;
+    let g10Count = 0, g10AllValid = true, g10X = false, g10Y = false;
     const expX = computeStylusCompensatedCoordMm(req.targetOriginMm[0], req.approachSignX ?? 1, req.stylusOrEdgeFinderDiameterMm);
     const expY = computeStylusCompensatedCoordMm(req.targetOriginMm[1], req.approachSignY ?? 1, req.stylusOrEdgeFinderDiameterMm);
     for (const l of cleanLines) {
@@ -567,6 +551,8 @@ export function verifyProbeRoutineBackPlot(code: string, req: WorkholdingProbeRe
         g10Count += 1;
         const pVal = parseWord(l, 'P');
         if (pVal !== expectedWcsIndex) { g10AllValid = false; failures.push(`G10 L20 expected P${String(expectedWcsIndex)}, got P${String(pVal)}.`); }
+        if (/\bX/.test(l)) g10X = true;
+        if (/\bY/.test(l)) g10Y = true;
         if (req.cycle === 'corner-xy-pickup') {
           const xV = parseWord(l, 'X'), yV = parseWord(l, 'Y');
           if (xV !== undefined) maxCompErrMm = Math.max(maxCompErrMm, Math.abs(xV * toMm - expX));
@@ -577,6 +563,7 @@ export function verifyProbeRoutineBackPlot(code: string, req: WorkholdingProbeRe
         }
       }
     }
+    if (req.cycle === 'bore-boss-center' && (!g10X || !g10Y)) { g10AllValid = false; failures.push('bore-boss-center G10 L20 must set both X and Y.'); }
     const rTipMatch = /#<R_TIP>\s*=\s*([+-]?\d+(?:\.\d*)?)/.exec(joined);
     const parsedRTipMm = rTipMatch === null ? NaN : Number(rTipMatch[1]) * toMm;
     const expRTip = 0.5 * req.stylusOrEdgeFinderDiameterMm;
