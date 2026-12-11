@@ -38,7 +38,10 @@ import {
   displayUnitSuffix,
   formatByteCount,
   formatDisplayLengthValue,
+  setLabelTexts,
+  syncBannerText,
   syncDisplayLengthFields,
+  validateNumericRanges,
 } from './panel-helpers.js';
 import type {
   Hg2HandoffExportPayload,
@@ -135,21 +138,15 @@ export function validateHorologyPartInput(
     params.kind === 'involute-helical' ||
     params.kind === 'involute-internal'
   ) {
-    if (!Number.isFinite(params.moduleMm) || params.moduleMm < 0.05 || params.moduleMm > 10) {
-      return { ok: false, error: 'Gear module must be finite and within [0.05, 10.0] mm.' };
-    }
-    if (!Number.isInteger(params.teeth) || params.teeth < 6 || params.teeth > 240) {
-      return { ok: false, error: 'Tooth count must be an integer in [6, 240].' };
-    }
-    if (
-      (params.kind === 'watch-wheel' || params.kind === 'watch-pinion') &&
-      (!Number.isInteger(params.matingTeeth) || params.matingTeeth < 6 || params.matingTeeth > 240)
-    ) {
-      return { ok: false, error: 'Mating tooth count must be an integer in [6, 240].' };
-    }
-    if (!Number.isFinite(params.thicknessMm) || params.thicknessMm <= 0) {
-      return { ok: false, error: 'Thickness must be > 0 mm.' };
-    }
+    const isWatch = params.kind === 'watch-wheel' || params.kind === 'watch-pinion';
+    return validateNumericRanges([
+      [params.moduleMm, 0.05, 10, 'Gear module must be finite and within [0.05, 10.0] mm.'],
+      [params.teeth, 6, 240, 'Tooth count must be an integer in [6, 240].', 'int'],
+      ...(isWatch
+        ? [[params.matingTeeth, 6, 240, 'Mating tooth count must be an integer in [6, 240].', 'int'] as const]
+        : []),
+      [params.thicknessMm, 0, Infinity, 'Thickness must be > 0 mm.', 'open-lo'],
+    ]);
   }
   return { ok: true };
 }
@@ -158,25 +155,21 @@ export function validateHorologyPartInput(
 export function validateHorologyFitsInput(
   params: HorologyFitsRequestParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
-  if (!Number.isFinite(params.jewelOdMm) || params.jewelOdMm <= 0) {
-    return { ok: false, error: 'Jewel OD must be > 0 mm.' };
-  }
-  if (!Number.isFinite(params.jewelHoleMm) || params.jewelHoleMm <= 0) {
-    return { ok: false, error: 'Jewel bore must be > 0 mm.' };
-  }
-  if (!Number.isFinite(params.pivotDiameterMm) || params.pivotDiameterMm <= 0) {
-    return { ok: false, error: 'Pivot diameter must be > 0 mm.' };
-  }
+  const base = validateNumericRanges([
+    [params.jewelOdMm, 0, Infinity, 'Jewel OD must be > 0 mm.', 'open-lo'],
+    [params.jewelHoleMm, 0, Infinity, 'Jewel bore must be > 0 mm.', 'open-lo'],
+    [params.pivotDiameterMm, 0, Infinity, 'Pivot diameter must be > 0 mm.', 'open-lo'],
+  ]);
+  if (!base.ok) return base;
   if (params.jewelHoleMm >= params.jewelOdMm) {
     return { ok: false, error: 'Jewel bore must be strictly smaller than jewel OD.' };
   }
   if (params.pivotDiameterMm >= params.jewelHoleMm) {
     return { ok: false, error: 'Pivot diameter must be strictly smaller than jewel bore.' };
   }
-  if (!Number.isFinite(params.isoNominalMm) || params.isoNominalMm <= 0 || params.isoNominalMm > 500) {
-    return { ok: false, error: 'ISO 286 nominal diameter must be in (0, 500] mm.' };
-  }
-  return { ok: true };
+  return validateNumericRanges([
+    [params.isoNominalMm, 0, 500, 'ISO 286 nominal diameter must be in (0, 500] mm.', 'open-lo'],
+  ]);
 }
 
 /** Pure formatter for H-06 VDA 4955 sub-0.020 mm feature summary (Node-testable). */
@@ -205,16 +198,12 @@ const CHRONO_PRESET_UI_DEFAULTS: Readonly<
 export function validateHorologyChronometryInput(
   p: HorologyChronometryRequestParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
-  const checks: readonly [number, number, number, string][] = [
+  return validateNumericRanges([
     [p.barrelInternalDiameterMm, 4, 40, 'Barrel internal diameter must be in [4, 40] mm.'],
     [p.poiseErrorUm, 0, 100, 'Balance poise error must be in [0, 100] µm.'],
     [p.beatErrorMs, 0, 50, 'Timegrapher beat error must be in [0, 50] ms.'],
     [p.balanceLiftAngleDeg, 30, 65, 'Balance-roller lift angle must be in [30, 65]°.'],
-  ];
-  for (const [v, lo, hi, error] of checks) {
-    if (!Number.isFinite(v) || v < lo || v > hi) return { ok: false, error };
-  }
-  return { ok: true };
+  ]);
 }
 
 /** Pure formatter for Horology Chronometry Bench readout (Node-testable). */
@@ -640,7 +629,7 @@ export class HorologyPanel {
     this.#displayUnit = nextUnit;
     const s = displayUnitSuffix(nextUnit);
     const isMm = nextUnit === 'mm';
-    const lbls: readonly [HTMLLabelElement, string][] = [
+    setLabelTexts([
       [this.#moduleLbl, `Mod (${s})`],
       [this.#thicknessLbl, `Thick (${s})`],
       [this.#chronoBarrelIdLbl, `Barrel Ø (${s})`],
@@ -648,8 +637,7 @@ export class HorologyPanel {
       [this.#jewelBoreLbl, `Bore (${s})`],
       [this.#jewelPivotLbl, `Pivot (${s})`],
       [this.#jewelInterfLbl, isMm ? 'Interf.' : `Interf. (${s})`],
-    ];
-    for (const [el, txt] of lbls) el.firstChild!.textContent = txt;
+    ]);
     this.#isoNominalLbl.textContent = isMm ? 'ISO Ø' : `ISO Ø (${s})`;
 
     syncDisplayLengthFields(nextUnit, [
@@ -705,13 +693,7 @@ export class HorologyPanel {
     this.#jewelsPane.hidden = st.activeTab !== 'jewels';
     this.#hg2Pane.hidden = st.activeTab !== 'hg2';
 
-    if (st.error !== null) {
-      this.#errorEl.hidden = false;
-      this.#errorEl.textContent = st.error;
-    } else {
-      this.#errorEl.hidden = true;
-      this.#errorEl.textContent = '';
-    }
+    syncBannerText(this.#errorEl, st.error);
 
     const isChrono = this.#partKindSelect.value === 'chronometry-bench';
     const hasPreview = st.partPreview !== null || st.hg2Pair !== null;

@@ -881,3 +881,36 @@ export function bindDisplayLengthInput(
   input.addEventListener('input', sync);
   input.addEventListener('change', sync);
 }
+
+/** Validate numeric range checks in order, returning first failure (`W26-R3`). */
+export function validateNumericRanges(
+  checks: readonly (readonly [number, number, number, string, ('open-lo' | 'open-hi' | 'int')?])[],
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  for (const [v, lo, hi, error, mode] of checks) {
+    const validNum = mode === 'int' ? Number.isInteger(v) : Number.isFinite(v);
+    const below = mode === 'open-lo' ? v <= lo : v < lo;
+    const above = mode === 'open-hi' ? v >= hi : v > hi;
+    if (!validNum || below || above) return { ok: false, error };
+  }
+  return { ok: true };
+}
+
+/** Truncate multi-line code preview beyond `maxLines` (`W26-R3`). */
+export function formatTruncatedLines(text: string, maxLines: number): string {
+  const lines = text.split('\n');
+  return lines.length > maxLines
+    ? `${lines.slice(0, maxLines).join('\n')}\n... (${String(lines.length - maxLines)} more lines)`
+    : text;
+}
+
+/** Sync a status/error banner visibility and text (`W26-R3`). */
+export function syncBannerText(el: HTMLElement, text: string | null): void {
+  const empty = text === null || text.length === 0;
+  el.hidden = empty;
+  el.textContent = text ?? '';
+}
+
+/** Batch-update first text node of labeled controls (`W26-R3`). */
+export function setLabelTexts(pairs: readonly (readonly [HTMLLabelElement, string])[]): void {
+  for (const [el, txt] of pairs) el.firstChild!.textContent = txt;
+}

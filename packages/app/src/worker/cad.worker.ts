@@ -4863,10 +4863,14 @@ export function evaluateHorologyChronometryForWorker(
 }
 
 function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): HorologyFitsPayload {
-  validateFiniteSpec(params.jewelOdMm, 'Jewel OD must be > 0 mm.', 0, Infinity, true);
-  validateFiniteSpec(params.jewelHoleMm, 'Jewel bore must be > 0 mm.', 0, Infinity, true);
-  validateFiniteSpec(params.pivotDiameterMm, 'Pivot diameter must be > 0 mm.', 0, Infinity, true);
-  validateFiniteSpec(params.isoNominalMm, 'ISO 286 nominal diameter must be in (0, 500] mm.', 0, 500, true);
+  for (const [val, msg, max] of [
+    [params.jewelOdMm, 'Jewel OD must be > 0 mm.', Infinity],
+    [params.jewelHoleMm, 'Jewel bore must be > 0 mm.', Infinity],
+    [params.pivotDiameterMm, 'Pivot diameter must be > 0 mm.', Infinity],
+    [params.isoNominalMm, 'ISO 286 nominal diameter must be in (0, 500] mm.', 500],
+  ] as const) {
+    validateFiniteSpec(val, msg, 0, max, true);
+  }
 
   const jewelSpec: JewelBearingSpec = {
     id: 'ui-jewel-fit',
@@ -4895,8 +4899,17 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
     lslMm: 0.01,
     uslMm: 0.03,
   });
-  const ss = jr.sideshakeStack;
-  const es = jr.endshakeStack!;
+  const toStackUm = (s: typeof jr.sideshakeStack) => ({
+    nom: s.nominalMm * 1e3,
+    wcMin: s.worstCase.minMm * 1e3,
+    wcMax: s.worstCase.maxMm * 1e3,
+    rssMin: s.rss.minMm * 1e3,
+    rssMax: s.rss.maxMm * 1e3,
+    cp: s.capability?.cp ?? null,
+    cpk: s.capability?.cpk ?? null,
+  });
+  const ss = toStackUm(jr.sideshakeStack);
+  const es = toStackUm(jr.endshakeStack!);
   const chronometry = params.chronometry?.enabled
     ? evaluateHorologyChronometryForWorker(params.chronometry)
     : undefined;
@@ -4908,20 +4921,20 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
       interferenceUm: jr.pressFit.interferenceUm,
       pressFitMinUm: jr.pressFitStack.worstCase.minMm * 1e3,
       pressFitMaxUm: jr.pressFitStack.worstCase.maxMm * 1e3,
-      sideshakeNominalUm: ss.nominalMm * 1e3,
-      sideshakeWcMinUm: ss.worstCase.minMm * 1e3,
-      sideshakeWcMaxUm: ss.worstCase.maxMm * 1e3,
-      sideshakeRssMinUm: ss.rss.minMm * 1e3,
-      sideshakeRssMaxUm: ss.rss.maxMm * 1e3,
-      sideshakeCp: ss.capability?.cp ?? null,
-      sideshakeCpk: ss.capability?.cpk ?? null,
-      endshakeNominalUm: es.nominalMm * 1e3,
-      endshakeWcMinUm: es.worstCase.minMm * 1e3,
-      endshakeWcMaxUm: es.worstCase.maxMm * 1e3,
-      endshakeRssMinUm: es.rss.minMm * 1e3,
-      endshakeRssMaxUm: es.rss.maxMm * 1e3,
-      endshakeCp: es.capability?.cp ?? null,
-      endshakeCpk: es.capability?.cpk ?? null,
+      sideshakeNominalUm: ss.nom,
+      sideshakeWcMinUm: ss.wcMin,
+      sideshakeWcMaxUm: ss.wcMax,
+      sideshakeRssMinUm: ss.rssMin,
+      sideshakeRssMaxUm: ss.rssMax,
+      sideshakeCp: ss.cp,
+      sideshakeCpk: ss.cpk,
+      endshakeNominalUm: es.nom,
+      endshakeWcMinUm: es.wcMin,
+      endshakeWcMaxUm: es.wcMax,
+      endshakeRssMinUm: es.rssMin,
+      endshakeRssMaxUm: es.rssMax,
+      endshakeCp: es.cp,
+      endshakeCpk: es.cpk,
       allWithinSpecRss: jr.allWithinSpecRss,
       allWithinSpecWorstCase: jr.allWithinSpecWorstCase,
       warnings: jr.warnings,
@@ -7745,25 +7758,30 @@ export function handleEvaluateLeatherDfm(
     hideTannage: camPlies.some((p) => p.tannage === 'chrome-tan') ? 'chrome-tan' : 'veg-tan',
   });
 
+  const toDfmIssue = (
+    ruleId: string,
+    severity: LeatherDfmIssuePayload['severity'],
+    label: string,
+    message: string,
+    remedy: string,
+    measuredValue?: number,
+    thresholdValue?: number,
+  ): LeatherDfmIssuePayload => ({
+    ruleId,
+    severity,
+    label,
+    message,
+    remedy,
+    ...(measuredValue !== undefined ? { measuredValue } : {}),
+    ...(thresholdValue !== undefined ? { thresholdValue } : {}),
+  });
   const dfmIssues: LeatherDfmIssuePayload[] = [
-    ...dfmReport.issues.map((iss) => ({
-      ruleId: iss.ruleId,
-      severity: iss.severity,
-      label: iss.title,
-      message: iss.message,
-      remedy: iss.remedy,
-      ...(iss.measuredValue !== undefined ? { measuredValue: iss.measuredValue } : {}),
-      ...(iss.thresholdValue !== undefined ? { thresholdValue: iss.thresholdValue } : {}),
-    })),
-    ...stitchDfm.findings.map((f) => ({
-      ruleId: f.code,
-      severity: f.severity,
-      label: f.title,
-      message: f.message,
-      remedy: f.suggestedFix,
-      ...(f.measuredValue !== undefined ? { measuredValue: f.measuredValue } : {}),
-      ...(f.thresholdValue !== undefined ? { thresholdValue: f.thresholdValue } : {}),
-    })),
+    ...dfmReport.issues.map((i) =>
+      toDfmIssue(i.ruleId, i.severity, i.title, i.message, i.remedy, i.measuredValue, i.thresholdValue),
+    ),
+    ...stitchDfm.findings.map((f) =>
+      toDfmIssue(f.code, f.severity, f.title, f.message, f.suggestedFix, f.measuredValue, f.thresholdValue),
+    ),
   ];
 
   const blockedPlies = camPlies.filter((p) => !p.laserCutSafe).map((p) => p.label ?? p.materialId);

@@ -38,7 +38,10 @@ import {
   createTabStrip,
   displayUnitSuffix,
   formatByteCount,
+  formatTruncatedLines,
+  syncBannerText,
   syncDisplayLengthFields,
+  validateNumericRanges,
   type SelectOptionItem,
 } from './panel-helpers.js';
 import type {
@@ -130,25 +133,14 @@ export const CAM_TURNING_REF_BADGE_TEXT =
 export function validateCamTurningInput(
   t: CamTurningGenerateParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
-  if (!Number.isFinite(t.stockOdMm) || t.stockOdMm <= 0 || t.stockOdMm > 500) {
-    return { ok: false, error: 'Stock OD must be in (0, 500] mm.' };
-  }
-  if (!Number.isFinite(t.chuckClearanceZMm) || t.chuckClearanceZMm >= -2) {
-    return { ok: false, error: 'Chuck clearance Z must be <= -2 mm.' };
-  }
-  if (!Number.isFinite(t.threadPitchMm) || t.threadPitchMm <= 0 || t.threadPitchMm > 10) {
-    return { ok: false, error: 'Thread pitch must be in (0, 10] mm.' };
-  }
-  if (!Number.isFinite(t.grooveBladeWidthMm) || t.grooveBladeWidthMm <= 0 || t.grooveBladeWidthMm > 20) {
-    return { ok: false, error: 'Blade width must be in (0, 20] mm.' };
-  }
-  if (!Number.isFinite(t.cssMPerMin) || t.cssMPerMin <= 0 || t.cssMPerMin > 1000) {
-    return { ok: false, error: 'CSS must be in (0, 1000] m/min.' };
-  }
-  if (!Number.isFinite(t.maxRpmG50) || t.maxRpmG50 < 100 || t.maxRpmG50 > 30000) {
-    return { ok: false, error: 'Max RPM (G50) must be in [100, 30000].' };
-  }
-  return { ok: true };
+  return validateNumericRanges([
+    [t.stockOdMm, 0, 500, 'Stock OD must be in (0, 500] mm.', 'open-lo'],
+    [t.chuckClearanceZMm, -Infinity, -2, 'Chuck clearance Z must be <= -2 mm.', 'open-hi'],
+    [t.threadPitchMm, 0, 10, 'Thread pitch must be in (0, 10] mm.', 'open-lo'],
+    [t.grooveBladeWidthMm, 0, 20, 'Blade width must be in (0, 20] mm.', 'open-lo'],
+    [t.cssMPerMin, 0, 1000, 'CSS must be in (0, 1000] m/min.', 'open-lo'],
+    [t.maxRpmG50, 100, 30000, 'Max RPM (G50) must be in [100, 30000].'],
+  ]);
 }
 
 export function formatTurningBackPlotSummary(bp: TurningBackPlotReport): string {
@@ -173,18 +165,13 @@ export function validateCamMillTurnInput(
   if (mt === undefined) {
     return { ok: false, error: 'Mill-turn parameters are required for live-tooling operations.' };
   }
-  if (!Number.isFinite(mt.featureSizeMm) || mt.featureSizeMm <= 0 || mt.featureSizeMm > 500) {
-    return { ok: false, error: 'Feature size (Flats / BCD / Slot W) must be in (0, 500] mm.' };
-  }
-  if (!Number.isFinite(mt.liveToolDiameterMm) || mt.liveToolDiameterMm <= 0 || mt.liveToolDiameterMm > 100) {
-    return { ok: false, error: 'Live tool diameter must be in (0, 100] mm.' };
-  }
-  if (!Number.isFinite(mt.cutDepthMm) || mt.cutDepthMm <= 0 || mt.cutDepthMm > 500) {
-    return { ok: false, error: 'Cut depth / Z-length must be in (0, 500] mm.' };
-  }
-  if (!Number.isInteger(mt.featureCount) || mt.featureCount < 1 || mt.featureCount > 64) {
-    return { ok: false, error: 'Sides / Holes count must be an integer in [1, 64].' };
-  }
+  const r1 = validateNumericRanges([
+    [mt.featureSizeMm, 0, 500, 'Feature size (Flats / BCD / Slot W) must be in (0, 500] mm.', 'open-lo'],
+    [mt.liveToolDiameterMm, 0, 100, 'Live tool diameter must be in (0, 100] mm.', 'open-lo'],
+    [mt.cutDepthMm, 0, 500, 'Cut depth / Z-length must be in (0, 500] mm.', 'open-lo'],
+    [mt.featureCount, 1, 64, 'Sides / Holes count must be an integer in [1, 64].', 'int'],
+  ]);
+  if (!r1.ok) return r1;
   if (
     (t.operation === 'millturn-c-polar-hex' || t.operation === 'millturn-swiss-subspindle-complete') &&
     mt.featureCount !== 2 &&
@@ -194,10 +181,7 @@ export function validateCamMillTurnInput(
   ) {
     return { ok: false, error: 'Polar polygon sides must be 2, 4, 6, or 8.' };
   }
-  if (!Number.isFinite(mt.liveRpm) || mt.liveRpm < 100 || mt.liveRpm > 30000) {
-    return { ok: false, error: 'Live tool RPM must be in [100, 30000].' };
-  }
-  return { ok: true };
+  return validateNumericRanges([[mt.liveRpm, 100, 30000, 'Live tool RPM must be in [100, 30000].']]);
 }
 
 export function formatMillTurnBackPlotSummary(bp: MillTurnBackPlotReport): string {
@@ -218,13 +202,10 @@ export function formatMillTurnBackPlotSummary(bp: MillTurnBackPlotReport): strin
 export function validateCamWorkholdingInput(
   w: CamWorkholdingGenerateParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
-  if (!Number.isFinite(w.jawStepOrParallelHeightMm) || w.jawStepOrParallelHeightMm < 0 || w.jawStepOrParallelHeightMm > 200) {
-    return { ok: false, error: 'Jaw step / parallel height must be in [0, 200] mm.' };
-  }
-  if (!Number.isFinite(w.stylusOrEdgeFinderDiameterMm) || w.stylusOrEdgeFinderDiameterMm <= 0 || w.stylusOrEdgeFinderDiameterMm > 50) {
-    return { ok: false, error: 'Stylus / edge-finder diameter must be in (0, 50] mm.' };
-  }
-  return { ok: true };
+  return validateNumericRanges([
+    [w.jawStepOrParallelHeightMm, 0, 200, 'Jaw step / parallel height must be in [0, 200] mm.'],
+    [w.stylusOrEdgeFinderDiameterMm, 0, 50, 'Stylus / edge-finder diameter must be in (0, 50] mm.', 'open-lo'],
+  ]);
 }
 
 export function formatWorkholdingProbeSummary(bp: WorkholdingProbeBackPlotReport): string {
@@ -250,25 +231,17 @@ export function validateCamGenerateInput(
       ? validateCamMillTurnInput(p.turning)
       : validateCamTurningInput(p.turning);
   }
-  if (!Number.isFinite(p.stepdownMm) || p.stepdownMm <= 0 || p.stepdownMm > 50) {
-    return { ok: false, error: 'Stepdown must be in (0, 50] mm.' };
-  }
-  if (!Number.isFinite(p.stepoverMm) || p.stepoverMm <= 0 || p.stepoverMm > 50) {
-    return { ok: false, error: 'Stepover must be in (0, 50] mm.' };
-  }
-  if (!Number.isFinite(p.targetEngagementDeg) || p.targetEngagementDeg < 5 || p.targetEngagementDeg > 175) {
-    return { ok: false, error: 'Engagement must be in [5, 175] deg.' };
-  }
-  return { ok: true };
+  return validateNumericRanges([
+    [p.stepdownMm, 0, 50, 'Stepdown must be in (0, 50] mm.', 'open-lo'],
+    [p.stepoverMm, 0, 50, 'Stepover must be in (0, 50] mm.', 'open-lo'],
+    [p.targetEngagementDeg, 5, 175, 'Engagement must be in [5, 175] deg.'],
+  ]);
 }
 
 export function validateCamSimInput(
   p: CamSimRequestParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
-  if (!Number.isFinite(p.requestedPitchMm) || p.requestedPitchMm <= 0 || p.requestedPitchMm > 10) {
-    return { ok: false, error: 'Pitch must be in (0, 10] mm.' };
-  }
-  return { ok: true };
+  return validateNumericRanges([[p.requestedPitchMm, 0, 10, 'Pitch must be in (0, 10] mm.', 'open-lo']]);
 }
 
 export function formatCamToolpathMetrics(r: CamGenerateResultPayload): string {
@@ -772,8 +745,7 @@ export class CamPanel {
     this.#panes.sim.hidden = state.activeTab !== 'sim';
     this.#panes.post.hidden = state.activeTab !== 'post';
 
-    this.#errorEl.hidden = state.error === null || state.error.length === 0;
-    this.#errorEl.textContent = state.error ?? '';
+    syncBannerText(this.#errorEl, state.error);
 
     const hasTp = state.toolpath !== null;
     const hasTurn = state.toolpath?.turningMeta !== undefined;
@@ -855,10 +827,7 @@ export class CamPanel {
         millTurn: 'true',
       });
       this.#turnStatEl.textContent = `${formatMillTurnBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`;
-      const lines = p.code.split('\n');
-      this.#turnPreEl.hidden = false;
-      this.#turnPreEl.textContent =
-        lines.length > 36 ? `${lines.slice(0, 36).join('\n')}\n... (${String(lines.length - 36)} more lines)` : p.code;
+      syncBannerText(this.#turnPreEl, formatTruncatedLines(p.code, 36));
       this.#turnDlBtn.textContent = `Download ${p.fileExtension}`;
     } else if (state.post?.turningBackPlot !== undefined) {
       const p = state.post;
@@ -871,10 +840,7 @@ export class CamPanel {
       });
       delete this.#turnStatEl.dataset['millTurn'];
       this.#turnStatEl.textContent = `${formatTurningBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`;
-      const lines = p.code.split('\n');
-      this.#turnPreEl.hidden = false;
-      this.#turnPreEl.textContent =
-        lines.length > 36 ? `${lines.slice(0, 36).join('\n')}\n... (${String(lines.length - 36)} more lines)` : p.code;
+      syncBannerText(this.#turnPreEl, formatTruncatedLines(p.code, 36));
       this.#turnDlBtn.textContent = `Download ${p.fileExtension}`;
     } else if (state.toolpath?.turningMeta !== undefined) {
       const tm = state.toolpath.turningMeta;
@@ -891,15 +857,13 @@ export class CamPanel {
         delete this.#turnStatEl.dataset['millTurn'];
         this.#turnStatEl.textContent = `H-07 ready · ${tm.machineStyle} · ${String(tm.operationCount)} ops · ${String(tm.swissZoneCount)} Swiss zone(s) · ${String(state.toolpath.moveCount)} moves`;
       }
-      this.#turnPreEl.hidden = true;
-      this.#turnPreEl.textContent = '';
+      syncBannerText(this.#turnPreEl, null);
       this.#turnDlBtn.textContent = 'Download Turning NC';
     } else {
       this.#turnStatEl.dataset['state'] = 'idle';
       delete this.#turnStatEl.dataset['millTurn'];
       this.#turnStatEl.textContent = 'Expand and click Generate Turning Program (H-07).';
-      this.#turnPreEl.hidden = true;
-      this.#turnPreEl.textContent = '';
+      syncBannerText(this.#turnPreEl, null);
       this.#turnDlBtn.textContent = 'Download Turning NC';
     }
 
@@ -914,10 +878,7 @@ export class CamPanel {
         wcs: bp.wcsOffset,
       });
       this.#whStatEl.textContent = `${formatWorkholdingProbeSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`;
-      const lines = p.code.split('\n');
-      this.#whPreEl.hidden = false;
-      this.#whPreEl.textContent =
-        lines.length > 40 ? `${lines.slice(0, 40).join('\n')}\n... (${String(lines.length - 40)} more lines)` : p.code;
+      syncBannerText(this.#whPreEl, formatTruncatedLines(p.code, 40));
     } else if (state.toolpath?.workholdingMeta !== undefined) {
       const wm = state.toolpath.workholdingMeta;
       Object.assign(this.#whStatEl.dataset, {
@@ -930,13 +891,11 @@ export class CamPanel {
         forbiddenTokens: '0',
       });
       this.#whStatEl.textContent = `Workholding ${wm.passed ? 'PASS' : 'CHECK'} · ${String(wm.setupCount)} setup(s) (${wm.wcsList.join('/')}) · det(R)=+1 · ${String(wm.totalKeepOutCount)} keep-outs · env ${wm.fitsMachineEnvelope ? 'OK' : 'EXCEEDED'} · ${String(wm.collisionCount)} collisions · grip ${wm.jawGripDepthMm.toFixed(2)} mm · Z_clr ${wm.recommendedClearanceZMm.toFixed(1)} mm`;
-      this.#whPreEl.hidden = true;
-      this.#whPreEl.textContent = '';
+      syncBannerText(this.#whPreEl, null);
     } else {
       Object.assign(this.#whStatEl.dataset, { state: 'idle', forbiddenTokens: '0' });
       this.#whStatEl.textContent = 'Select fixture/machine and click Generate Toolpath or Emit Probe / Pickup Routine.';
-      this.#whPreEl.hidden = true;
-      this.#whPreEl.textContent = '';
+      syncBannerText(this.#whPreEl, null);
     }
 
     if (state.post !== null) {
@@ -958,9 +917,7 @@ export class CamPanel {
         lines: String(p.lineCount),
       });
       this.#postStat.textContent = `${p.displayName} · ${p.filename} (${String(p.lineCount)} lines, ${formatByteCount(p.bytes)})`;
-      const lines = p.code.split('\n');
-      this.#preEl.textContent =
-        lines.length > 60 ? `${lines.slice(0, 60).join('\n')}\n... (${String(lines.length - 60)} more lines)` : p.code;
+      this.#preEl.textContent = formatTruncatedLines(p.code, 60);
       this.#dlBtn.textContent = `Download ${p.fileExtension}`;
     } else {
       this.#bpEl.dataset['passed'] = 'false';

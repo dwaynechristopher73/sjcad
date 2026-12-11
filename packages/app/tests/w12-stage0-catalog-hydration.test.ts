@@ -53,6 +53,12 @@ import {
 import { DEFAULT_CLICKER_PRESSES } from '../../interchange/src/2d/clicker-die.js';
 import { LIGHTBURN_PALETTE, TROTEC_EPILOG_PALETTE } from '../../interchange/src/2d/svg-exporter.js';
 import { ISO_286_MAIN_STEPS } from '../../horology/src/iso-286.js';
+import {
+  CALIBER_CHRONOMETRY_PRESETS,
+  HAIRSPRING_ALLOY_CATALOG,
+  ISO_3159_THRESHOLDS,
+} from '../../horology/src/chronometry/balance-escapement-chronometry.js';
+import { MAINSPRING_ALLOY_CATALOG } from '../../horology/src/chronometry/mainspring-barrel.js';
 import { CASTING_DRAFT_PRESETS_RAD } from '../../kernel/src/features/draft-builder.js';
 import { ALL_LEATHER_DFM_RULES } from '../../leather/src/dfm/leather-dfm.js';
 import { DEFAULT_LEATHER_DFM_PARAMS } from '../src/ui/leather-dfm-panel.js';
@@ -782,6 +788,12 @@ function run(x) {
           '',
         ].join('\n'),
         threemfRelsXml: loadCanonicalConstFromTs('/packages/interchange/src/3d/threemf-exporter.ts', 'RELS_XML'),
+        // W26-R1 Wave 26 Stage 0A verified zero-init-deref Wave 25 horology static tables (67 -> 72)
+        caliberChronometryPresets: CALIBER_CHRONOMETRY_PRESETS,
+        mainspringAlloyCatalog: MAINSPRING_ALLOY_CATALOG,
+        iso3159Thresholds: ISO_3159_THRESHOLDS,
+        hairspringAlloyCatalog: HAIRSPRING_ALLOY_CATALOG,
+        chronoPresetUiDefaults: loadCanonicalConstFromTs('/packages/app/src/ui/horology-panel.ts', 'CHRONO_PRESET_UI_DEFAULTS'),
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -1114,7 +1126,15 @@ function run(x) {
     expect(rawPack['threemfRelsXml']).toEqual(
       loadCanonicalConstFromTs('/packages/interchange/src/3d/threemf-exporter.ts', 'RELS_XML'),
     );
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(67);
+    // W26-R1 Wave 26 Stage 0A 1:1 parity assertions (67 -> 72)
+    expect(rawPack['caliberChronometryPresets']).toEqual(CALIBER_CHRONOMETRY_PRESETS);
+    expect(rawPack['mainspringAlloyCatalog']).toEqual(MAINSPRING_ALLOY_CATALOG);
+    expect(rawPack['iso3159Thresholds']).toEqual(ISO_3159_THRESHOLDS);
+    expect(rawPack['hairspringAlloyCatalog']).toEqual(HAIRSPRING_ALLOY_CATALOG);
+    expect(rawPack['chronoPresetUiDefaults']).toEqual(
+      loadCanonicalConstFromTs('/packages/app/src/ui/horology-panel.ts', 'CHRONO_PRESET_UI_DEFAULTS'),
+    );
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(72);
     const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
     for (const banned of [
       'DIALECT_DESCRIPTORS',
@@ -1126,6 +1146,7 @@ function run(x) {
       'NIHS_20_02_CLASSICAL_REFERENCE',
       'LACING_PATTERN_PHYSICS',
       'PRECISION_PROFILES',
+      'DEFAULT_POISE_AMPLITUDES_DEG',
     ]) {
       expect(specVarNames.has(banned), `Banned table ${banned} must never enter W15_STATIC_TABLE_SPECS`).toBe(false);
     }
@@ -1381,6 +1402,308 @@ function run(x) {
       expect(resEvaluated).toEqual(runRef(null, fn, items, obj, false));
       expect(resEvaluated['a']).toBe(1);
       expect(resEvaluated['y']).toBe('gamma_three');
+    } finally {
+      (globalThis as Record<string, unknown>)['__sjA'] = prevA;
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
+  });
+
+  it('W26-R4 AST soundness: _v/_w sequential binding and _i sub-array cursors preserve hoisting, this/arguments/new, multi-call independence, and HOT_RAYCAST_METHODS exclusion', () => {
+    const workerSrc = [
+      'const EAGER_CAPTURED = hoistedRef;',
+      'function hoistedRef() { return "hoisted_ok"; }',
+      'function CtorBox(tag) {',
+      '  this.firstLabel = "ctor_alpha";',
+      '  this.secondLabel = "ctor_beta";',
+      '  this.tag = tag;',
+      '}',
+      'function usesArgs() {',
+      '  return [arguments[0], "args_alpha", "args_beta", "args_gamma"];',
+      '}',
+      'class ColdWorkerClass {',
+      '  compute(flag) {',
+      '    const out = ["cls_a", "cls_b", "cls_c"];',
+      '    if (flag) {',
+      '      out.push("branch_one", "branch_two", "branch_three", "branch_four");',
+      '    }',
+      '    return out;',
+      '  }',
+      '}',
+      'function runW26(flag) {',
+      '  const box = new CtorBox("t1");',
+      '  const cls = new ColdWorkerClass();',
+      '  const res = {',
+      '    hoisted: EAGER_CAPTURED(),',
+      '    boxLabels: [box.firstLabel, box.secondLabel, box.tag],',
+      '    argsRes: usesArgs("x"),',
+      '    clsRun1: cls.compute(flag),',
+      '    clsRun2: cls.compute(!flag),',
+      '  };',
+      '  return res;',
+      '}',
+    ].join('\n');
+
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'cad.worker-w26r4.js', code: workerSrc, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const opt = optimizeChunkWithCopyBlocks('cad.worker-w26r4.js', workerSrc, 'worker', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksWorker: res.byRole.worker,
+    });
+
+    // Hoisted function must remain `function hoistedRef` (no TDZ), and CtorBox/usesArgs must not become arrow functions
+    expect(opt).toContain('function hoistedRef');
+    expect(opt).toContain('_v(');
+    expect(opt).toContain('_w(');
+    expect(opt).toContain('_i(');
+
+    const symKey = Symbol.for('sjcad.knowledge.hydrators');
+    const prevA = (globalThis as Record<string, unknown>)['__sjA'];
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+    try {
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...res.copyTable,
+        ...res.shortCopyTable,
+        ...res.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runRef = new Function(`${workerSrc}\nreturn runW26;`)() as (f: boolean) => Record<string, unknown>;
+      const runOpt = new Function(`${opt}\nreturn runW26;`)() as (f: boolean) => Record<string, unknown>;
+      const reg = (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!;
+      reg['chunkCopyBlocksWorker']!(res.byRole.worker);
+
+      expect(runOpt(true)).toEqual(runRef(true));
+      expect(runOpt(false)).toEqual(runRef(false));
+      expect(runOpt(true)).toEqual(runRef(true));
+    } finally {
+      (globalThis as Record<string, unknown>)['__sjA'] = prevA;
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
+
+    // Main-chunk hot-path guard proof: HOT_RAYCAST_METHODS must remain 100% free of _B[ / _b[ / _i(
+    const mainSrc = [
+      'class RaycasterHot {',
+      '  raycast(mesh) {',
+      '    return [mesh.firstProp, mesh.secondProp, mesh.thirdProp, "hot_alpha", "hot_beta", "hot_gamma"];',
+      '  }',
+      '  coldPanelRender(v) {',
+      '    return [v.alphaField, v.betaField, v.gammaField, "cold_one", "cold_two", "cold_three"];',
+      '  }',
+      '}',
+    ].join('\n');
+    const mainRes = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'index-w26r4.js', code: mainSrc, role: 'main' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const mainOpt = optimizeChunkWithCopyBlocks('index-w26r4.js', mainSrc, 'main', {
+      copyTable: mainRes.copyTable,
+      shortCopyTable: mainRes.shortCopyTable,
+      tinyCopyTable: mainRes.tinyCopyTable,
+      chunkCopyBlocksMain: mainRes.byRole.main,
+    });
+    const raycastSlice = mainOpt.slice(mainOpt.indexOf('raycast('), mainOpt.indexOf('coldPanelRender('));
+    expect(raycastSlice).not.toContain('_B[');
+    expect(raycastSlice).not.toContain('_b[');
+    expect(raycastSlice).not.toContain('_i(');
+    expect(raycastSlice).toContain('"hot_alpha"');
+
+    // Top-level-await soundness: `_v`/`_w` functions declared AFTER `await hydrate()` runs must receive their exact populated `_B[i]` row
+    const tlaSrc = [
+      'function beforeAwait() { return ["before_one", "before_two", "before_three"]; }',
+      '__triggerHydrate();',
+      'function afterAwait() { return ["after_one", "after_two", "after_three"]; }',
+      'class AfterAwaitClass { read() { return ["cls_after_1", "cls_after_2", "cls_after_3"]; } }',
+    ].join('\n');
+    const tlaRes = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'index-tla.js', code: tlaSrc, role: 'main' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const tlaOpt = optimizeChunkWithCopyBlocks('index-tla.js', tlaSrc, 'main', {
+      copyTable: tlaRes.copyTable,
+      shortCopyTable: tlaRes.shortCopyTable,
+      tinyCopyTable: tlaRes.tinyCopyTable,
+      chunkCopyBlocksMain: tlaRes.byRole.main,
+    });
+    try {
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...tlaRes.copyTable,
+        ...tlaRes.shortCopyTable,
+        ...tlaRes.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const trigger = () => {
+        const reg = (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!;
+        reg['chunkCopyBlocksMain']!(tlaRes.byRole.main);
+      };
+      const out = new Function(
+        '__triggerHydrate',
+        `${tlaOpt}\nreturn { b: beforeAwait(), a: afterAwait(), c: new AfterAwaitClass().read() };`,
+      )(trigger) as { b: string[]; a: string[]; c: string[] };
+      expect(out).toEqual({
+        b: ['before_one', 'before_two', 'before_three'],
+        a: ['after_one', 'after_two', 'after_three'],
+        c: ['cls_after_1', 'cls_after_2', 'cls_after_3'],
+      });
+    } finally {
+      (globalThis as Record<string, unknown>)['__sjA'] = prevA;
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
+  });
+
+  it('W26-R4 AST soundness (H22-T1 review): preserves preambleSyms non-shadowing, transitive BFS hoisting, default-param special bindings, and extends heritage bases', async () => {
+    const symKey = Symbol.for('sjcad.knowledge.hydrators');
+    const prevA = (globalThis as Record<string, unknown>)['__sjA'];
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+
+    // 1. preambleSyms exclusion: force fmtSym === '$b' inside a wrapped class that uses `_b` and a packed template literal
+    const preambleSrc = [
+      'const _f = 1, $f = 2, _t = 3, $t = 4, $a = 5;',
+      'class ShadowProbe {',
+      '  render(val) {',
+      '    const _b = "local_b_marker";',
+      '    return [`prefix_alpha_${val}_suffix_beta`, _b, "extra_one", "extra_two"];',
+      '  }',
+      '}',
+    ].join('\n');
+    const preRes = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'index-preamble.js', code: preambleSrc, role: 'main' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const preOpt = optimizeChunkWithCopyBlocks('index-preamble.js', preambleSrc, 'main', {
+      copyTable: preRes.copyTable,
+      shortCopyTable: preRes.shortCopyTable,
+      tinyCopyTable: preRes.tinyCopyTable,
+      chunkCopyBlocksMain: preRes.byRole.main,
+    });
+    expect(preOpt).toMatch(/\b(?:const|let)\s+\$b=/);
+    expect(preOpt).not.toMatch(/_w\(\d+,\$b=>/);
+
+    // 2. Transitive BFS hoisting (`[1].map(x => A(x)) -> B`, `[1].map(A) -> B`, and post-await `boot() -> helper()`)
+    const bfsSrc = [
+      'const mappedArrow = [1].map(x => callArrowA(x));',
+      'const mappedDirect = [2].map(callDirectA);',
+      'function callArrowA(x) { return leafB(x); }',
+      'function callDirectA(x) { return leafC(x); }',
+      'function leafB(x) { return [x, "leaf_b_one", "leaf_b_two", "leaf_b_three"]; }',
+      'function leafC(x) { return [x, "leaf_c_one", "leaf_c_two", "leaf_c_three"]; }',
+      'await __triggerHydrate();',
+      'const postBootOut = postAwaitBoot();',
+      'function postAwaitBoot() { return postAwaitHelper(); }',
+      'function postAwaitHelper() { const a = "post_one", b = "post_two", c = "post_three"; return [a, b, c]; }',
+    ].join('\n');
+    const bfsRes = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'index-bfs.js', code: bfsSrc, role: 'main' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const bfsOpt = optimizeChunkWithCopyBlocks('index-bfs.js', bfsSrc, 'main', {
+      copyTable: bfsRes.copyTable,
+      shortCopyTable: bfsRes.shortCopyTable,
+      tinyCopyTable: bfsRes.tinyCopyTable,
+      chunkCopyBlocksMain: bfsRes.byRole.main,
+    });
+    expect(bfsOpt).toContain('function leafB');
+    expect(bfsOpt).toContain('function leafC');
+    expect(bfsOpt).toContain('function postAwaitHelper');
+
+    // 3. Default-parameter special bindings (`this`, `arguments`, `new.target`) + 4. `extends` heritage base function
+    const bindingSrc = [
+      'function paramThis(x = this.tag) {',
+      '  return [x, "pt_alpha", "pt_beta", "pt_gamma"];',
+      '}',
+      'function paramArgs(x = arguments.length) {',
+      '  return [x, "pa_alpha", "pa_beta", "pa_gamma"];',
+      '}',
+      'function paramNewTarget(x = new.target ? "ctor" : "call") {',
+      '  return { x, a: "nt_alpha", b: "nt_beta", c: "nt_gamma" };',
+      '}',
+      'let baseCalls = [];',
+      'function ExtendableBase(val) {',
+      '  baseCalls.push(val, "base_alpha", "base_beta", "base_gamma");',
+      '}',
+      'class DerivedChild extends ExtendableBase {',
+      '  constructor(val) { super(val); this.val = val; }',
+      '  describe() {',
+      '    return [this.val, baseCalls.length, "child_alpha", "child_beta"];',
+      '  }',
+      '}',
+    ].join('\n');
+    const bindRes = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'cad.worker-bind.js', code: bindingSrc, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const bindOpt = optimizeChunkWithCopyBlocks('cad.worker-bind.js', bindingSrc, 'worker', {
+      copyTable: bindRes.copyTable,
+      shortCopyTable: bindRes.shortCopyTable,
+      tinyCopyTable: bindRes.tinyCopyTable,
+      chunkCopyBlocksWorker: bindRes.byRole.worker,
+    });
+    expect(bindOpt).toContain('function paramThis(');
+    expect(bindOpt).toContain('function paramArgs(');
+    expect(bindOpt).toMatch(/let paramNewTarget=_v\([^=]+=>function\(/);
+    expect(bindOpt).toContain('function ExtendableBase(');
+
+    try {
+      // Execute test 1 (preambleSyms)
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...preRes.copyTable,
+        ...preRes.shortCopyTable,
+        ...preRes.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runPre = new Function(`${preOpt}\nreturn () => new ShadowProbe().render(7);`)() as () => string[];
+      (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!['chunkCopyBlocksMain']!(
+        preRes.byRole.main,
+      );
+      expect(runPre()).toEqual(['prefix_alpha_7_suffix_beta', 'local_b_marker', 'extra_one', 'extra_two']);
+
+      // Execute test 2 (transitive BFS hoisting pre- and post-hydration)
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...bfsRes.copyTable,
+        ...bfsRes.shortCopyTable,
+        ...bfsRes.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const bfsTrigger = async () => {
+        (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!['chunkCopyBlocksMain']!(
+          bfsRes.byRole.main,
+        );
+      };
+      const AsyncFn = Object.getPrototypeOf(async function () {}).constructor as new (
+        ...args: string[]
+      ) => (fn: () => Promise<void>) => Promise<Record<string, unknown>>;
+      const bfsOut = await new AsyncFn(
+        '__triggerHydrate',
+        `${bfsOpt}\nreturn { mappedArrow, mappedDirect, postBootOut };`,
+      )(bfsTrigger);
+      expect(bfsOut).toEqual({
+        mappedArrow: [[1, 'leaf_b_one', 'leaf_b_two', 'leaf_b_three']],
+        mappedDirect: [[2, 'leaf_c_one', 'leaf_c_two', 'leaf_c_three']],
+        postBootOut: ['post_one', 'post_two', 'post_three'],
+      });
+
+      // Execute tests 3 & 4 (default-param special bindings & extends heritage base)
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...bindRes.copyTable,
+        ...bindRes.shortCopyTable,
+        ...bindRes.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runBind = new Function(
+        `${bindOpt}\nreturn () => ({ t: paramThis.call({ tag: "ctx" }), a: paramArgs(), n1: paramNewTarget(), n2: new paramNewTarget(), d: new DerivedChild(99).describe() });`,
+      )() as () => Record<string, unknown>;
+      (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!['chunkCopyBlocksWorker']!(
+        bindRes.byRole.worker,
+      );
+      expect(runBind()).toEqual({
+        t: ['ctx', 'pt_alpha', 'pt_beta', 'pt_gamma'],
+        a: [0, 'pa_alpha', 'pa_beta', 'pa_gamma'],
+        n1: { x: 'call', a: 'nt_alpha', b: 'nt_beta', c: 'nt_gamma' },
+        n2: { x: 'ctor', a: 'nt_alpha', b: 'nt_beta', c: 'nt_gamma' },
+        d: [99, 4, 'child_alpha', 'child_beta'],
+      });
     } finally {
       (globalThis as Record<string, unknown>)['__sjA'] = prevA;
       (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
