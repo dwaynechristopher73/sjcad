@@ -521,7 +521,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         leather: 42,
         horology: 41,
         assembly: 61,
-        cam: 42,
+        cam: 46,
       };
       for (const dir of allSixDirs) {
         const pkgDir = path.join(REPO_ROOT, 'packages', dir);
@@ -1399,7 +1399,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify upward ratchet boundaries: @sjcad/cam 41% (< 42%, Wave 22 ADR 034), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), and @sjcad/horology 40% (< 41%, Wave 23 ADR 035) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 45% (< 46%, Wave 25 ADR 037), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), and @sjcad/horology 40% (< 41%, Wave 23 ADR 035) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1408,8 +1408,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/turning/turning-2axis.ts': [
-              ...Array.from({ length: 41 }, () => 'Killed' as const),
-              ...Array.from({ length: 59 }, () => 'Survived' as const),
+              ...Array.from({ length: 45 }, () => 'Killed' as const),
+              ...Array.from({ length: 55 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1425,7 +1425,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowCamCli.status).toBe(1);
-      expect(lowCamCli.stderr).toContain('thresholds.break 42.00%');
+      expect(lowCamCli.stderr).toContain('thresholds.break 46.00%');
 
       const lowInterchangeDir = makeTempDir('sjcad-mut-low-interchange-');
       const lowInterchangeShardDir = path.join(lowInterchangeDir, 'mutation-report-interchange-2d-svg');
