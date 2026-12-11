@@ -6656,6 +6656,34 @@ export function buildWorkholdingPlanForContext(
   return { plan, payload, transferables: extractOverlayTransferables(overlay) };
 }
 
+function makePostBackPlot(
+  passed: boolean,
+  parsedMotionCount: number,
+  maxTipErrorMm: number,
+  maxAxisErrorDeg: number,
+  maxArcRadiusErrorMm: number,
+  s: readonly [boolean, boolean, boolean, boolean, boolean, boolean],
+  parseErrors: readonly string[],
+): CamPostResultPayload['backPlot'] {
+  return {
+    dialect: 'haas-ngc',
+    passed,
+    parsedMotionCount,
+    maxTipErrorMm,
+    maxAxisErrorDeg,
+    maxArcRadiusErrorMm,
+    safetyChecks: {
+      hasSafeStartupModalBlock: s[0],
+      hasExplicitUnitLock: s[1],
+      hasSafeZFirstRetractBeforeToolChange: s[2],
+      hasCleanProgramEnd: s[3],
+      hasBalancedTcpcAndWorkplaneCancel: s[4],
+      rotaryWithinLimits: s[5],
+    },
+    parseErrors,
+  };
+}
+
 export function buildWorkholdingProbePostPayload(
   params: CamPostRequestParams,
   plan: MultiSetupWorkholdingPlan | null,
@@ -6703,23 +6731,22 @@ export function buildWorkholdingProbePostPayload(
     sourceTag: out.sourceTag,
     or08OwnerNote: out.or08OwnerNote,
     warnings: out.warnings,
-    backPlot: {
-      dialect: 'haas-ngc',
-      passed: bp.passed,
-      parsedMotionCount: bp.parsedProbeCallCount,
-      maxTipErrorMm: bp.maxCompensationErrorMm,
-      maxAxisErrorDeg: 0,
-      maxArcRadiusErrorMm: 0,
-      safetyChecks: {
-        hasSafeStartupModalBlock: bp.safety.hasSafeStartupAndUnitLock,
-        hasExplicitUnitLock: bp.safety.hasValidStylusCompensation,
-        hasSafeZFirstRetractBeforeToolChange: bp.safety.hasSpindleStoppedForProbe,
-        hasCleanProgramEnd: bp.safety.hasSafeRetractAndEnd,
-        hasBalancedTcpcAndWorkplaneCancel: bp.safety.hasBalancedProbeOnOff,
-        rotaryWithinLimits: bp.safety.hasProtectedPositioning && bp.safety.hasValidWcsTarget,
-      },
-      parseErrors: bp.failures,
-    },
+    backPlot: makePostBackPlot(
+      bp.passed,
+      bp.parsedProbeCallCount,
+      bp.maxCompensationErrorMm,
+      0,
+      0,
+      [
+        bp.safety.hasSafeStartupAndUnitLock,
+        bp.safety.hasValidStylusCompensation,
+        bp.safety.hasSpindleStoppedForProbe,
+        bp.safety.hasSafeRetractAndEnd,
+        bp.safety.hasBalancedProbeOnOff,
+        bp.safety.hasProtectedPositioning && bp.safety.hasValidWcsTarget,
+      ],
+      bp.failures,
+    ),
     probingBackPlot: bp,
   };
 }
@@ -6910,26 +6937,24 @@ function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResul
         or08OwnerNote:
           'OR-08 REFERENCE-DEFAULT MILL-TURN (TODO-OWNER): Verify C-brake, Y-travel limits & sub-spindle sync via dry-run before cutting.',
         warnings: out.warnings,
-        backPlot: {
-          dialect: 'haas-ngc',
-          passed: bp.passed,
-          parsedMotionCount: bp.moveCount,
-          maxTipErrorMm: bp.maxTipErrorMm,
-          maxAxisErrorDeg: bp.maxCAxisErrorDeg,
-          maxArcRadiusErrorMm: bp.maxAcrossFlatsErrorMm,
-          safetyChecks: {
-            hasSafeStartupModalBlock: bp.safety.hasSafeMillTurnStartup,
-            hasExplicitUnitLock: bp.safety.hasFeedPerMinuteForLiveTooling,
-            hasSafeZFirstRetractBeforeToolChange: bp.safety.hasMainSpindleStoppedBeforeLiveEngage,
-            hasCleanProgramEnd: bp.safety.hasZeroCollisionsAndCleanEnd,
-            hasBalancedTcpcAndWorkplaneCancel: bp.safety.hasBalancedPolarModeCancel,
-            rotaryWithinLimits:
-              bp.safety.hasCAxisClampDuringDrillingAndYSlot &&
+        backPlot: makePostBackPlot(
+          bp.passed,
+          bp.moveCount,
+          bp.maxTipErrorMm,
+          bp.maxCAxisErrorDeg,
+          bp.maxAcrossFlatsErrorMm,
+          [
+            bp.safety.hasSafeMillTurnStartup,
+            bp.safety.hasFeedPerMinuteForLiveTooling,
+            bp.safety.hasMainSpindleStoppedBeforeLiveEngage,
+            bp.safety.hasZeroCollisionsAndCleanEnd,
+            bp.safety.hasBalancedPolarModeCancel,
+            bp.safety.hasCAxisClampDuringDrillingAndYSlot &&
               bp.safety.hasYAxisWithinMachineEnvelope &&
               bp.safety.hasSynchronizedSubSpindleTransfer,
-          },
-          parseErrors: bp.failures,
-        },
+          ],
+          bp.failures,
+        ),
         millTurnBackPlot: bp,
       };
     }
@@ -6960,23 +6985,22 @@ function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResul
       or08OwnerNote:
         'OR-08 REFERENCE-DEFAULT LATHE (TODO-OWNER): No physical lathe configured — verify chuck clearance & dry-run before cutting.',
       warnings: out.warnings,
-      backPlot: {
-        dialect: 'haas-ngc',
-        passed: bp.passed,
-        parsedMotionCount: bp.moveCount,
-        maxTipErrorMm: bp.maxTipErrorMm,
-        maxAxisErrorDeg: 0,
-        maxArcRadiusErrorMm: bp.maxArcRadiusErrorMm,
-        safetyChecks: {
-          hasSafeStartupModalBlock: bp.safety.hasG18PlaneAndSafeStartup,
-          hasExplicitUnitLock: bp.safety.hasExplicitUnitAndDiaRadMode,
-          hasSafeZFirstRetractBeforeToolChange: bp.safety.hasG50SpindleClampBeforeCss,
-          hasCleanProgramEnd: bp.safety.hasCleanProgramEndAndRetract,
-          hasBalancedTcpcAndWorkplaneCancel: bp.safety.hasFixedRpmDuringThreading,
-          rotaryWithinLimits: bp.safety.hasZeroChuckJawCollisions,
-        },
-        parseErrors: bp.failures,
-      },
+      backPlot: makePostBackPlot(
+        bp.passed,
+        bp.moveCount,
+        bp.maxTipErrorMm,
+        0,
+        bp.maxArcRadiusErrorMm,
+        [
+          bp.safety.hasG18PlaneAndSafeStartup,
+          bp.safety.hasExplicitUnitAndDiaRadMode,
+          bp.safety.hasG50SpindleClampBeforeCss,
+          bp.safety.hasCleanProgramEndAndRetract,
+          bp.safety.hasFixedRpmDuringThreading,
+          bp.safety.hasZeroChuckJawCollisions,
+        ],
+        bp.failures,
+      ),
       turningBackPlot: bp,
     };
   }

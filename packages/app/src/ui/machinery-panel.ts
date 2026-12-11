@@ -9,7 +9,7 @@
  */
 
 import type { SheetMetalMaterialPresetId } from '@sjcad/kernel';
-import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
+import { toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import type {
   DrawingDisplayUnit,
   DrawingSheetFormatId,
@@ -41,7 +41,10 @@ import {
   createTableRow,
   createTabStrip,
   createTextField,
+  displayUnitSuffix,
   formatByteCount,
+  formatDisplayLengthValue,
+  syncDisplayLengthFields,
 } from './panel-helpers.js';
 import type {
   AssemblyInterferencePayload,
@@ -113,20 +116,6 @@ export interface MachineryRuntimeState {
   readonly calibratedAlloyKFactors?:
     | Readonly<Record<string, { readonly kFactor: number; readonly sourceTag: CalibrationSourceTag }>>
     | undefined;
-}
-
-function unitSuffix(u: DisplayUnit): string {
-  return u === 'um' ? 'µm' : u;
-}
-
-function fmtUnitVal(mm: number, u: DisplayUnit): string {
-  const dec = u === 'in' ? 4 : u === 'um' ? 1 : 4;
-  return String(Number(fromCanonicalMm(mm, u).toFixed(dec)));
-}
-
-function fmtGdtTolVal(mm: number, u: DisplayUnit): string {
-  const dec = u === 'in' ? 6 : u === 'um' ? 2 : 4;
-  return String(Number(fromCanonicalMm(mm, u).toFixed(dec)));
 }
 
 /** Pure parser for optional Test 5 K-factor override input `(0.05, 0.95]` (Node-testable). */
@@ -556,10 +545,10 @@ export class MachineryPanel {
       this.#smThicknessMm = d.thicknessMm;
       this.#smRadiusMm = d.insideBendRadiusMm;
       this.#smFlangeLenMm = d.flangeLengthMm;
-      this.#smThicknessInput.value = fmtUnitVal(this.#smThicknessMm, this.#displayUnit);
-      this.#smRadiusInput.value = fmtUnitVal(this.#smRadiusMm, this.#displayUnit);
+      this.#smThicknessInput.value = formatDisplayLengthValue(this.#smThicknessMm, this.#displayUnit);
+      this.#smRadiusInput.value = formatDisplayLengthValue(this.#smRadiusMm, this.#displayUnit);
       this.#smAngleInput.value = String(d.bendAngleDeg);
-      this.#smFlangeLenInput.value = fmtUnitVal(this.#smFlangeLenMm, this.#displayUnit);
+      this.#smFlangeLenInput.value = formatDisplayLengthValue(this.#smFlangeLenMm, this.#displayUnit);
     });
     this.#smMaterialSelect = sel<SheetMetalMaterialPresetId>('mach-sm-material', 'Sheet Metal Alloy Preset', 'mild_steel_crs', () =>
       this.#updateMaterialBadge(),
@@ -866,7 +855,7 @@ export class MachineryPanel {
 
   #applyDisplayUnit(nextUnit: DisplayUnit): void {
     this.#displayUnit = nextUnit;
-    const s = unitSuffix(nextUnit);
+    const s = displayUnitSuffix(nextUnit);
     const isMm = nextUnit === 'mm';
     this.#clearanceLabelEl.textContent = `Clearance (${s})`;
     const lblPairs: readonly (readonly [HTMLLabelElement, string])[] = [
@@ -884,7 +873,7 @@ export class MachineryPanel {
     ];
     for (const [lbl, txt] of lblPairs) lbl.firstChild!.textContent = txt;
 
-    const numSpecs: readonly (readonly [HTMLInputElement, string, number])[] = [
+    syncDisplayLengthFields(nextUnit, [
       [this.#clearanceInput, '0.5', this.#clearanceMm],
       [this.#smThicknessInput, '0.5', this.#smThicknessMm],
       [this.#smRadiusInput, '0.5', this.#smRadiusMm],
@@ -893,24 +882,21 @@ export class MachineryPanel {
       [this.#d02DetailCxInput, '1', this.#d02DetailCxMm],
       [this.#d02DetailCyInput, '1', this.#d02DetailCyMm],
       [this.#d02DetailRadiusInput, '1', this.#d02DetailRadiusMm],
-    ];
-    for (const [inp, mmStep, valMm] of numSpecs) {
-      inp.step = isMm ? mmStep : 'any';
-      if (Number.isFinite(valMm)) inp.value = fmtUnitVal(valMm, nextUnit);
-    }
-    for (const [inp, mmStep, valMm] of [
-      [this.#d02GdtTolInput, '0.005', this.#d02GdtTolMm],
-      [this.#pmiLslInput, '0.01', this.#pmiLslMm],
-      [this.#pmiUslInput, '0.01', this.#pmiUslMm],
-      [this.#pmiFosActualInput, '0.002', this.#pmiFosActualMm],
-    ] as const) {
-      inp.step = isMm ? mmStep : 'any';
-      if (Number.isFinite(valMm)) inp.value = fmtGdtTolVal(valMm, nextUnit);
-    }
+    ]);
+    syncDisplayLengthFields(
+      nextUnit,
+      [
+        [this.#d02GdtTolInput, '0.005', this.#d02GdtTolMm],
+        [this.#pmiLslInput, '0.01', this.#pmiLslMm],
+        [this.#pmiUslInput, '0.01', this.#pmiUslMm],
+        [this.#pmiFosActualInput, '0.002', this.#pmiFosActualMm],
+      ],
+      { mode: 'gdt' },
+    );
     this.#quickMateValueInput.step = isMm ? '1' : 'any';
     const kind = this.#quickMateKindSelect.value as QuickAddMateKind;
     if ((kind === 'distance' || kind === 'limits') && Number.isFinite(this.#quickMateVal)) {
-      this.#quickMateValueInput.value = fmtUnitVal(this.#quickMateVal, nextUnit);
+      this.#quickMateValueInput.value = formatDisplayLengthValue(this.#quickMateVal, nextUnit);
     }
   }
 

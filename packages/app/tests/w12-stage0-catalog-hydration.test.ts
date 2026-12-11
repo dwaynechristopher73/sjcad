@@ -33,6 +33,11 @@ import { TURNING_MACHINE_PRESETS, TURNING_TOOL_PRESETS } from '../../cam/src/tur
 import { LIVE_TOOL_PRESETS, MILLTURN_MACHINE_PRESETS } from '../../cam/src/turning/millturn-schema.js';
 import { MILLTURN_DIALECT_DESCRIPTORS } from '../../cam/src/turning/millturn-post.js';
 import { TURNING_DIALECT_DESCRIPTORS } from '../../cam/src/turning/turning-post.js';
+import {
+  KURT_D688_VISE_DEFAULTS_MM,
+  WORKHOLDING_MACHINE_ENVELOPES,
+} from '../../cam/src/workholding/multi-setup-workholding.js';
+import { THREEMF_MODEL_CONTENT_TYPE } from '../../interchange/src/3d/threemf-exporter.js';
 import { GDT_CHARACTERISTIC_IDS } from '../../interchange/src/2d/technical-drawing-gdt.js';
 import { PMI_3D_CHARACTERISTIC_GLYPHS } from '../../interchange/src/3d/pmi-3d-annotations.js';
 import {
@@ -683,7 +688,15 @@ function run(x) {
         const extras = (spec.extraEmptyArrays ?? [])
           .map((e) => `export const ${e} = ['placeholder'];`)
           .join('\n');
-        const raw = `export const ${spec.varName} = ${spec.kind === 'object' ? '{ a: 1 }' : '[1]'};\n${extras}\n`;
+        const init =
+          spec.kind === 'object'
+            ? '{ a: 1 }'
+            : spec.kind === 'array'
+              ? '[1]'
+              : spec.kind === 'set'
+                ? 'new Set(["placeholder"])'
+                : '"placeholder"';
+        const raw = `export const ${spec.varName} = ${init};\n${extras}\n`;
         return externalizeStaticTableForId(raw, `/repo${spec.suffix}`);
       };
 
@@ -748,6 +761,27 @@ function run(x) {
         quadrantTipShift: loadCanonicalConstFromTs('/packages/cam/src/turning/turning-2axis.ts', 'QUADRANT_TIP_SHIFT'),
         layerCutPriority: LAYER_CUT_PRIORITY,
         categoryPrecedence: loadCanonicalConstFromTs('/packages/interchange/src/2d/hlr-projection.ts', 'CATEGORY_PRECEDENCE'),
+        // W25-R1 Wave 25 Stage 0A verified zero-init-deref bundled tables (58 -> 67)
+        workholdingMachineEnvelopes: WORKHOLDING_MACHINE_ENVELOPES,
+        kurtD688ViseDefaultsMm: KURT_D688_VISE_DEFAULTS_MM,
+        workholdingWcsOrder: loadCanonicalConstFromTs('/packages/cam/src/workholding/multi-setup-workholding.ts', 'WCS_ORDER'),
+        probingWcsToIndex: loadCanonicalConstFromTs('/packages/cam/src/workholding/probing-and-pickup.ts', 'WCS_TO_INDEX'),
+        sketchPointerTools: loadCanonicalConstFromTs('/packages/app/src/ui/sketch-advanced-popover.ts', 'POINTER_TOOLS'),
+        metallicLaceClasses: Array.from(
+          loadCanonicalConstFromTs('/packages/leather/src/stitching/catalog.ts', 'METALLIC_LACE_CLASSES') as Set<string>,
+        ),
+        slitOrDiamondStyles: Array.from(
+          loadCanonicalConstFromTs('/packages/leather/src/stitching/stitch-lace-dfm.ts', 'SLIT_OR_DIAMOND_STYLES') as Set<string>,
+        ),
+        threemfContentTypesXml: [
+          '<?xml version="1.0" encoding="UTF-8"?>',
+          '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+          '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+          `  <Default Extension="model" ContentType="${THREEMF_MODEL_CONTENT_TYPE}"/>`,
+          '</Types>',
+          '',
+        ].join('\n'),
+        threemfRelsXml: loadCanonicalConstFromTs('/packages/interchange/src/3d/threemf-exporter.ts', 'RELS_XML'),
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -757,10 +791,15 @@ function run(x) {
         expect(stubbed).toContain(`.${spec.sectionKey}=`);
 
         const exportsObj: Record<string, unknown> = {};
-        const cjs = stubbed.replace(
-          /export const ([A-Za-z0-9_]+)\s*=\s*([^;]+);/g,
-          'const $1 = $2; exports.$1 = $1;',
-        );
+        const cjs = stubbed
+          .replace(
+            /export const ([A-Za-z0-9_]+)\s*=\s*([^;]+);/g,
+            'const $1 = $2; exports.$1 = $1;',
+          )
+          .replace(
+            /export let ([A-Za-z0-9_]+)\s*=\s*([^;]+);/g,
+            'let $1 = $2; Object.defineProperty(exports, "$1", { get: () => $1 });',
+          );
         const runner = new Function('exports', cjs) as (exp: Record<string, unknown>) => void;
         runner(exportsObj);
 
@@ -768,7 +807,9 @@ function run(x) {
         expect(typeof hydrate, `Missing hydrator for ${spec.sectionKey}`).toBe('function');
         hydrate!(packRecord[spec.sectionKey]);
 
-        expect(exportsObj[spec.varName], `Hydrated ${spec.varName} parity`).toEqual(
+        const actualVal =
+          spec.kind === 'set' ? Array.from(exportsObj[spec.varName] as Set<unknown>) : exportsObj[spec.varName];
+        expect(actualVal, `Hydrated ${spec.varName} parity`).toEqual(
           expectedBySection[spec.sectionKey],
         );
         if (spec.sectionKey === 'uiShopReadiness') {
@@ -1038,7 +1079,42 @@ function run(x) {
     expect(rawPack['categoryPrecedence']).toEqual(
       loadCanonicalConstFromTs('/packages/interchange/src/2d/hlr-projection.ts', 'CATEGORY_PRECEDENCE'),
     );
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(58);
+    // W25-R1 Wave 25 Stage 0A 1:1 parity assertions (58 -> 67)
+    expect(rawPack['workholdingMachineEnvelopes']).toEqual(WORKHOLDING_MACHINE_ENVELOPES);
+    expect(rawPack['kurtD688ViseDefaultsMm']).toEqual(KURT_D688_VISE_DEFAULTS_MM);
+    expect(rawPack['workholdingWcsOrder']).toEqual(
+      loadCanonicalConstFromTs('/packages/cam/src/workholding/multi-setup-workholding.ts', 'WCS_ORDER'),
+    );
+    expect(rawPack['probingWcsToIndex']).toEqual(
+      loadCanonicalConstFromTs('/packages/cam/src/workholding/probing-and-pickup.ts', 'WCS_TO_INDEX'),
+    );
+    expect(rawPack['sketchPointerTools']).toEqual(
+      loadCanonicalConstFromTs('/packages/app/src/ui/sketch-advanced-popover.ts', 'POINTER_TOOLS'),
+    );
+    expect(rawPack['metallicLaceClasses']).toEqual(
+      Array.from(
+        loadCanonicalConstFromTs('/packages/leather/src/stitching/catalog.ts', 'METALLIC_LACE_CLASSES') as Set<string>,
+      ),
+    );
+    expect(rawPack['slitOrDiamondStyles']).toEqual(
+      Array.from(
+        loadCanonicalConstFromTs('/packages/leather/src/stitching/stitch-lace-dfm.ts', 'SLIT_OR_DIAMOND_STYLES') as Set<string>,
+      ),
+    );
+    expect(rawPack['threemfContentTypesXml']).toEqual(
+      [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+        '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+        `  <Default Extension="model" ContentType="${THREEMF_MODEL_CONTENT_TYPE}"/>`,
+        '</Types>',
+        '',
+      ].join('\n'),
+    );
+    expect(rawPack['threemfRelsXml']).toEqual(
+      loadCanonicalConstFromTs('/packages/interchange/src/3d/threemf-exporter.ts', 'RELS_XML'),
+    );
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(67);
     const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
     for (const banned of [
       'DIALECT_DESCRIPTORS',
@@ -1217,6 +1293,94 @@ function run(x) {
           );
         }
       }
+    } finally {
+      (globalThis as Record<string, unknown>)['__sjA'] = prevA;
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
+  });
+
+  it('W25-R4 AST soundness: preserves short-circuit ternary RHS, arrow/catch param shadowing, and non-numeric for += 1', () => {
+    // Repro 1: short-circuit RHS containing ternary condition (`a ??= fn("beta_two") ? 1 : 2`)
+    // Repro 2a: expression-bodied arrow with unused parameter named `p`
+    // Repro 2b: catch clause with unused binding named `p`
+    // Repro 3: non-numeric `for (let s = obj.str; s.length < 5; s += 1)` MUST NOT become `s++`
+    const src = [
+      'function runSoundness(a, fn, items, obj, shouldThrow) {',
+      '  const x = "alpha_one";',
+      '  a ??= fn("beta_two") ? 1 : 2;',
+      '  const y = "gamma_three";',
+      '  const mapped = items.map((p, item) => [item.firstField, item.secondField, item.thirdField, item.fourthField]);',
+      '  let caught = null;',
+      '  try {',
+      '    if (shouldThrow) throw new Error("boom_error_token");',
+      '  } catch (p) {',
+      '    caught = ["catch_alpha", "catch_beta", "catch_gamma", "catch_delta"];',
+      '  }',
+      '  const concatSteps = [];',
+      '  for (let s = obj.str; s.length < 5; s += 1) {',
+      '    concatSteps.push(s);',
+      '  }',
+      '  let numSum = 0;',
+      '  for (let i = 0; i < 4; i += 1) {',
+      '    numSum += i;',
+      '  }',
+      '  return { x, a, y, mapped, caught, concatSteps, numSum };',
+      '}',
+    ].join('\n');
+
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'cad.worker-w25r4.js', code: src, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const opt = optimizeChunkWithCopyBlocks('cad.worker-w25r4.js', src, 'worker', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksWorker: res.byRole.worker,
+    });
+
+    // Repro 3 static proof: non-numeric `s += 1` preserved while numeric `i += 1` becomes `i++`
+    expect(opt).toContain('s += 1');
+    expect(opt).not.toContain('s++');
+    expect(opt).toContain('i++');
+
+    const symKey = Symbol.for('sjcad.knowledge.hydrators');
+    const prevA = (globalThis as Record<string, unknown>)['__sjA'];
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+    try {
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...res.copyTable,
+        ...res.shortCopyTable,
+        ...res.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runRef = new Function(`${src}\nreturn runSoundness;`)() as (
+        ...args: unknown[]
+      ) => Record<string, unknown>;
+      const runOpt = new Function(`${opt}\nreturn runSoundness;`)() as (
+        ...args: unknown[]
+      ) => Record<string, unknown>;
+      const reg = (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!;
+      reg['chunkCopyBlocksWorker']!(res.byRole.worker);
+
+      const items = [
+        { firstField: 'f1', secondField: 'f2', thirdField: 'f3', fourthField: 'f4' },
+      ];
+      const obj = { str: 'ab' };
+      const fn = (tok: string): boolean => tok === 'beta_two';
+
+      // Repro 1: when `a = 99` (`??=` skips RHS), `y` MUST remain `"gamma_three"` (no cursor desync!)
+      const resShortCircuited = runOpt(99, fn, items, obj, true);
+      expect(resShortCircuited).toEqual(runRef(99, fn, items, obj, true));
+      expect(resShortCircuited['y']).toBe('gamma_three');
+      expect(resShortCircuited['concatSteps']).toEqual(['ab', 'ab1', 'ab11']);
+      expect(resShortCircuited['numSum']).toBe(6);
+
+      // Also verify when `a = null` (`??=` evaluates RHS) and `shouldThrow = false`
+      const resEvaluated = runOpt(null, fn, items, obj, false);
+      expect(resEvaluated).toEqual(runRef(null, fn, items, obj, false));
+      expect(resEvaluated['a']).toBe(1);
+      expect(resEvaluated['y']).toBe('gamma_three');
     } finally {
       (globalThis as Record<string, unknown>)['__sjA'] = prevA;
       (globalThis as Record<symbol, unknown>)[symKey] = prevReg;

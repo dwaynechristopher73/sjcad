@@ -20,7 +20,7 @@ import type {
   WorkholdingProbeCycleKind,
   WorkholdingProbeDialect,
 } from '@sjcad/cam';
-import { fromCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
+import type { DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
   bindDisplayLengthInput,
@@ -36,7 +36,9 @@ import {
   createNumberField,
   createStatusBanner,
   createTabStrip,
+  displayUnitSuffix,
   formatByteCount,
+  syncDisplayLengthFields,
   type SelectOptionItem,
 } from './panel-helpers.js';
 import type {
@@ -120,15 +122,6 @@ export interface CamRuntimeState {
   readonly showStockPreview: boolean;
   readonly post: CamPostResultPayload | null;
   readonly displayUnit?: DisplayUnit | undefined;
-}
-
-function unitSuffix(u: DisplayUnit): string {
-  return u === 'um' ? 'µm' : u;
-}
-
-function fmtUnitVal(mm: number, u: DisplayUnit): string {
-  const dec = u === 'in' ? 4 : u === 'um' ? 1 : 4;
-  return String(Number(fromCanonicalMm(mm, u).toFixed(dec)));
 }
 
 export const CAM_TURNING_REF_BADGE_TEXT =
@@ -727,39 +720,42 @@ export class CamPanel {
 
   #applyDisplayUnit(nextUnit: DisplayUnit): void {
     this.#displayUnit = nextUnit;
-    const s = unitSuffix(nextUnit);
-    this.#sdLbl.firstElementChild!.textContent = nextUnit === 'mm' ? 'Stepdown' : `Stepdown (${s})`;
-    this.#soLbl.firstElementChild!.textContent = nextUnit === 'mm' ? 'Stepover' : `Stepover (${s})`;
-    this.#pitchLbl.firstElementChild!.textContent = `Pitch (${s})`;
-    this.#turnOdLbl.firstElementChild!.textContent = `Stock OD (${s})`;
-    this.#turnChuckLbl.firstElementChild!.textContent = `Chuck Z (${s})`;
-    this.#turnPitchLbl.firstElementChild!.textContent = `Thread Pitch (${s})`;
-    this.#turnBladeLbl.firstElementChild!.textContent = `Blade Width (${s})`;
-    this.#mtFeatSizeLbl.firstElementChild!.textContent = `Flats / BCD / Slot W (${s})`;
-    this.#mtToolDiaLbl.firstElementChild!.textContent = `Live Tool Ø (${s})`;
-    this.#mtCutDepthLbl.firstElementChild!.textContent = `Cut Depth / Z-Len (${s})`;
-    this.#whJawStepLbl.firstElementChild!.textContent = `Jaw Step / Parallel (${s})`;
-    this.#whProbeTipLbl.firstElementChild!.textContent = `Stylus / Edge-Finder Ø (${s})`;
+    const s = displayUnitSuffix(nextUnit);
     const isMm = nextUnit === 'mm';
-    for (const [inp, step, mm] of [
-      [this.#sdIn, '0.5', this.#stepdownMm],
-      [this.#soIn, '0.25', this.#stepoverMm],
-      [this.#pitchIn, '0.1', this.#pitchMm],
-      [this.#turnOdIn, '0.5', this.#turnStockOdMm],
-      [this.#turnChuckIn, '1', this.#turnChuckZMm],
-      [this.#turnPitchIn, '0.05', this.#turnThreadPitchMm],
-      [this.#turnBladeIn, '0.1', this.#turnBladeWidthMm],
-      [this.#mtFeatSizeIn, '0.5', this.#mtFeatSizeMm],
-      [this.#mtToolDiaIn, '0.25', this.#mtToolDiaMm],
-      [this.#mtCutDepthIn, '0.5', this.#mtCutDepthMm],
-      [this.#whJawStepIn, '0.25', this.#whJawStepMm],
-      [this.#whProbeTipIn, '0.1', this.#whProbeTipMm],
+    for (const [el, txt] of [
+      [this.#sdLbl, isMm ? 'Stepdown' : `Stepdown (${s})`],
+      [this.#soLbl, isMm ? 'Stepover' : `Stepover (${s})`],
+      [this.#pitchLbl, `Pitch (${s})`],
+      [this.#turnOdLbl, `Stock OD (${s})`],
+      [this.#turnChuckLbl, `Chuck Z (${s})`],
+      [this.#turnPitchLbl, `Thread Pitch (${s})`],
+      [this.#turnBladeLbl, `Blade Width (${s})`],
+      [this.#mtFeatSizeLbl, `Flats / BCD / Slot W (${s})`],
+      [this.#mtToolDiaLbl, `Live Tool Ø (${s})`],
+      [this.#mtCutDepthLbl, `Cut Depth / Z-Len (${s})`],
+      [this.#whJawStepLbl, `Jaw Step / Parallel (${s})`],
+      [this.#whProbeTipLbl, `Stylus / Edge-Finder Ø (${s})`],
     ] as const) {
-      inp.step = isMm ? step : 'any';
-      inp.removeAttribute('min');
-      inp.removeAttribute('max');
-      if (Number.isFinite(mm)) inp.value = fmtUnitVal(mm, nextUnit);
+      el.firstElementChild!.textContent = txt;
     }
+    syncDisplayLengthFields(
+      nextUnit,
+      [
+        [this.#sdIn, '0.5', this.#stepdownMm],
+        [this.#soIn, '0.25', this.#stepoverMm],
+        [this.#pitchIn, '0.1', this.#pitchMm],
+        [this.#turnOdIn, '0.5', this.#turnStockOdMm],
+        [this.#turnChuckIn, '1', this.#turnChuckZMm],
+        [this.#turnPitchIn, '0.05', this.#turnThreadPitchMm],
+        [this.#turnBladeIn, '0.1', this.#turnBladeWidthMm],
+        [this.#mtFeatSizeIn, '0.5', this.#mtFeatSizeMm],
+        [this.#mtToolDiaIn, '0.25', this.#mtToolDiaMm],
+        [this.#mtCutDepthIn, '0.5', this.#mtCutDepthMm],
+        [this.#whJawStepIn, '0.25', this.#whJawStepMm],
+        [this.#whProbeTipIn, '0.1', this.#whProbeTipMm],
+      ],
+      { clearBounds: true },
+    );
   }
 
   render(state: CamRuntimeState, displayUnit?: DisplayUnit): void {

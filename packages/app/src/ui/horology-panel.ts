@@ -13,9 +13,10 @@ import type {
   MicroScrewDesignation,
   WatchToothProfileMode,
 } from '@sjcad/horology';
-import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
+import type { DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
+  bindDisplayLengthInput,
   createActionButton,
   createBadge,
   createCatalogSelectField,
@@ -31,7 +32,10 @@ import {
   createStatusLine,
   createStudioRow,
   createTabStrip,
+  displayUnitSuffix,
   formatByteCount,
+  formatDisplayLengthValue,
+  syncDisplayLengthFields,
 } from './panel-helpers.js';
 import type {
   Hg2HandoffExportPayload,
@@ -78,15 +82,6 @@ export interface HorologyRuntimeState {
   readonly hg2MeshResult: Hg2MeshCyclePayload | null;
   readonly lastHg2Handoff: Hg2HandoffExportPayload | null;
   readonly displayUnit?: DisplayUnit | undefined;
-}
-
-function unitSuffix(u: DisplayUnit): string {
-  return u === 'um' ? 'µm' : u;
-}
-
-function fmtUnitVal(mm: number, u: DisplayUnit): string {
-  const dec = u === 'in' ? 4 : u === 'um' ? 1 : 4;
-  return String(Number(fromCanonicalMm(mm, u).toFixed(dec)));
 }
 
 /** Pure preset defaults for Horology Tab 1 generators (Node-testable). */
@@ -280,14 +275,8 @@ export class HorologyPanel {
       'Horology Workbench Tabs',
     );
 
-    const bindLen = (input: HTMLInputElement, setMm: (mm: number) => void): void => {
-      const sync = (): void => {
-        const raw = Number(input.value);
-        setMm(input.value.trim().length > 0 && Number.isFinite(raw) ? toCanonicalMm(raw, this.#displayUnit) : Number.NaN);
-      };
-      input.addEventListener('input', sync);
-      input.addEventListener('change', sync);
-    };
+    const bindLen = (input: HTMLInputElement, setMm: (mm: number) => void): void =>
+      bindDisplayLengthInput(input, () => this.#displayUnit, setMm);
 
     // ===== TAB 1: GEARS & BLANKS =====
     this.#partKindSelect = createCatalogSelectField<HorologyPartKind>({
@@ -299,10 +288,10 @@ export class HorologyPanel {
         const d = getHorologyPartDefaults(kind);
         this.#moduleMm = d.moduleMm;
         this.#thicknessMm = d.thicknessMm;
-        this.#moduleInput.value = fmtUnitVal(this.#moduleMm, this.#displayUnit);
+        this.#moduleInput.value = formatDisplayLengthValue(this.#moduleMm, this.#displayUnit);
         this.#teethInput.value = String(d.teeth);
         this.#matingTeethInput.value = String(d.matingTeeth);
-        this.#thicknessInput.value = fmtUnitVal(this.#thicknessMm, this.#displayUnit);
+        this.#thicknessInput.value = formatDisplayLengthValue(this.#thicknessMm, this.#displayUnit);
         this.#spokesCheckbox.checked = d.spokesEnabled;
         const isWatchGear = kind === 'watch-wheel' || kind === 'watch-pinion';
         this.#classicalBadgeEl.hidden = !isWatchGear;
@@ -511,7 +500,7 @@ export class HorologyPanel {
 
   #applyDisplayUnit(nextUnit: DisplayUnit): void {
     this.#displayUnit = nextUnit;
-    const s = unitSuffix(nextUnit);
+    const s = displayUnitSuffix(nextUnit);
     const isMm = nextUnit === 'mm';
     const lbls: readonly [HTMLLabelElement, string][] = [
       [this.#moduleLbl, `Mod (${s})`],
@@ -524,7 +513,7 @@ export class HorologyPanel {
     for (const [el, txt] of lbls) el.firstChild!.textContent = txt;
     this.#isoNominalLbl.textContent = isMm ? 'ISO Ø' : `ISO Ø (${s})`;
 
-    const flds: readonly [HTMLInputElement, string, number][] = [
+    syncDisplayLengthFields(nextUnit, [
       [this.#moduleInput, '0.01', this.#moduleMm],
       [this.#thicknessInput, '0.05', this.#thicknessMm],
       [this.#jewelOdInput, '0.05', this.#jewelOdMm],
@@ -532,11 +521,7 @@ export class HorologyPanel {
       [this.#jewelPivotInput, '0.01', this.#jewelPivotMm],
       [this.#jewelInterfInput, '0.002', this.#jewelInterfMm],
       [this.#isoNominalInput, '1', this.#isoNominalMm],
-    ];
-    for (const [inp, step, mm] of flds) {
-      inp.step = isMm ? step : 'any';
-      if (Number.isFinite(mm)) inp.value = fmtUnitVal(mm, nextUnit);
-    }
+    ]);
   }
 
   #collectFitsParams(): HorologyFitsRequestParams {
