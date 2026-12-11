@@ -10,11 +10,13 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Exact 8 disjoint workspace ESLint groups (ADR 028 §3.4, ADR 034 Reconciliation #3 & ADR 035
- * Reconciliation #3 — splitting `kernel-and-scripts` into `kernel-src-and-scripts` + `kernel-tests`,
- * `app-suites` into `app-unit-tests` + `app-e2e-handson-perf`, and `domain-interchange-leather` into
- * `domain-interchange` + `domain-leather` while preserving all 12 `typeAwareBlock` configs and
- * `--max-warnings=0` enforcement across the entire repository).
+ * Exact 9 disjoint workspace ESLint groups (ADR 028 §3.4, ADR 034 Reconciliation #3, ADR 035
+ * Reconciliation #3 & ADR 036 Reconciliation #3 — splitting `kernel-and-scripts` into
+ * `kernel-src-and-scripts` + `kernel-tests`, `app-suites` into `app-unit-tests` +
+ * `app-e2e-handson-perf`, `domain-interchange-leather` into `domain-interchange` +
+ * `domain-leather`, and `domain-horology-asm-cam` into `domain-horology-asm` + `domain-cam` while
+ * preserving all 12 `typeAwareBlock` configs and `--max-warnings=0` enforcement across the entire
+ * repository).
  */
 export const LINT_GROUPS = Object.freeze([
   Object.freeze({
@@ -40,13 +42,12 @@ export const LINT_GROUPS = Object.freeze([
     args: Object.freeze(['packages/leather', '--max-warnings=0']),
   }),
   Object.freeze({
-    id: 'domain-horology-asm-cam',
-    args: Object.freeze([
-      'packages/horology',
-      'packages/assembly',
-      'packages/cam',
-      '--max-warnings=0',
-    ]),
+    id: 'domain-horology-asm',
+    args: Object.freeze(['packages/horology', 'packages/assembly', '--max-warnings=0']),
+  }),
+  Object.freeze({
+    id: 'domain-cam',
+    args: Object.freeze(['packages/cam', '--max-warnings=0']),
   }),
   Object.freeze({
     id: 'app-src',
@@ -122,7 +123,7 @@ function runGroup(group, eslintBin, extraArgs) {
 }
 
 /**
- * Run all 8 disjoint ESLint groups in parallel.
+ * Run all 9 disjoint ESLint groups in parallel.
  *
  * @param {readonly string[]} [extraArgs]
  */
