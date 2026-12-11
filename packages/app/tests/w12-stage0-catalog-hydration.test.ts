@@ -1298,4 +1298,92 @@ function run(x) {
       (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
     }
   });
+
+  it('W25-R4 AST soundness: preserves short-circuit ternary RHS, arrow/catch param shadowing, and non-numeric for += 1', () => {
+    // Repro 1: short-circuit RHS containing ternary condition (`a ??= fn("beta_two") ? 1 : 2`)
+    // Repro 2a: expression-bodied arrow with unused parameter named `p`
+    // Repro 2b: catch clause with unused binding named `p`
+    // Repro 3: non-numeric `for (let s = obj.str; s.length < 5; s += 1)` MUST NOT become `s++`
+    const src = [
+      'function runSoundness(a, fn, items, obj, shouldThrow) {',
+      '  const x = "alpha_one";',
+      '  a ??= fn("beta_two") ? 1 : 2;',
+      '  const y = "gamma_three";',
+      '  const mapped = items.map((p, item) => [item.firstField, item.secondField, item.thirdField, item.fourthField]);',
+      '  let caught = null;',
+      '  try {',
+      '    if (shouldThrow) throw new Error("boom_error_token");',
+      '  } catch (p) {',
+      '    caught = ["catch_alpha", "catch_beta", "catch_gamma", "catch_delta"];',
+      '  }',
+      '  const concatSteps = [];',
+      '  for (let s = obj.str; s.length < 5; s += 1) {',
+      '    concatSteps.push(s);',
+      '  }',
+      '  let numSum = 0;',
+      '  for (let i = 0; i < 4; i += 1) {',
+      '    numSum += i;',
+      '  }',
+      '  return { x, a, y, mapped, caught, concatSteps, numSum };',
+      '}',
+    ].join('\n');
+
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'cad.worker-w25r4.js', code: src, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const opt = optimizeChunkWithCopyBlocks('cad.worker-w25r4.js', src, 'worker', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksWorker: res.byRole.worker,
+    });
+
+    // Repro 3 static proof: non-numeric `s += 1` preserved while numeric `i += 1` becomes `i++`
+    expect(opt).toContain('s += 1');
+    expect(opt).not.toContain('s++');
+    expect(opt).toContain('i++');
+
+    const symKey = Symbol.for('sjcad.knowledge.hydrators');
+    const prevA = (globalThis as Record<string, unknown>)['__sjA'];
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+    try {
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...res.copyTable,
+        ...res.shortCopyTable,
+        ...res.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runRef = new Function(`${src}\nreturn runSoundness;`)() as (
+        ...args: unknown[]
+      ) => Record<string, unknown>;
+      const runOpt = new Function(`${opt}\nreturn runSoundness;`)() as (
+        ...args: unknown[]
+      ) => Record<string, unknown>;
+      const reg = (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!;
+      reg['chunkCopyBlocksWorker']!(res.byRole.worker);
+
+      const items = [
+        { firstField: 'f1', secondField: 'f2', thirdField: 'f3', fourthField: 'f4' },
+      ];
+      const obj = { str: 'ab' };
+      const fn = (tok: string): boolean => tok === 'beta_two';
+
+      // Repro 1: when `a = 99` (`??=` skips RHS), `y` MUST remain `"gamma_three"` (no cursor desync!)
+      const resShortCircuited = runOpt(99, fn, items, obj, true);
+      expect(resShortCircuited).toEqual(runRef(99, fn, items, obj, true));
+      expect(resShortCircuited['y']).toBe('gamma_three');
+      expect(resShortCircuited['concatSteps']).toEqual(['ab', 'ab1', 'ab11']);
+      expect(resShortCircuited['numSum']).toBe(6);
+
+      // Also verify when `a = null` (`??=` evaluates RHS) and `shouldThrow = false`
+      const resEvaluated = runOpt(null, fn, items, obj, false);
+      expect(resEvaluated).toEqual(runRef(null, fn, items, obj, false));
+      expect(resEvaluated['a']).toBe(1);
+      expect(resEvaluated['y']).toBe('gamma_three');
+    } finally {
+      (globalThis as Record<string, unknown>)['__sjA'] = prevA;
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
+  });
 });

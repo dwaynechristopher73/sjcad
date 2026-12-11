@@ -2704,9 +2704,11 @@ function findEnclosingStraightBlock(
   if (deepest === blk) return null;
 
   let cur: ts.Node = deepest;
+  let allowBarrier = false;
   while (cur !== blk) {
     if (ts.isBlock(cur)) return { node: cur, wrapMode: 'block' };
-    if (isSeqControlBarrier(cur)) return null;
+    if (!allowBarrier && isSeqControlBarrier(cur)) return null;
+    allowBarrier = false;
     if (
       ts.isOptionalChain(cur) ||
       ((ts.isCallExpression(cur) ||
@@ -2727,11 +2729,13 @@ function findEnclosingStraightBlock(
     if ((ts.isCaseClause(parent) || ts.isDefaultClause(parent)) && parent.statements.includes(cur as ts.Statement)) {
       return isTerminatingCaseClause(parent) ? { node: parent, wrapMode: 'case-braces' } : null;
     }
-    // W25-R4: Unconditional header/condition expressions execute strictly once in the enclosing block.
+    // W25-R4: Unconditional header/condition expressions execute strictly once in the enclosing context.
+    // Step to `parent` with `allowBarrier = true` so `parent` is still validated against its own parent
+    // (e.g., short-circuit RHS `a ??= (cond ? 1 : 2)`, outer ternary branch, or non-wrapping `if`).
     if (ts.isIfStatement(parent)) {
       if (parent.expression === cur) {
-        cur = parent.parent!;
-        if (cur === undefined) return null;
+        cur = parent;
+        allowBarrier = true;
         continue;
       }
       if ((parent.thenStatement === cur || parent.elseStatement === cur) && isSimpleWrapStmt(cur)) {
@@ -2741,24 +2745,24 @@ function findEnclosingStraightBlock(
     }
     if (ts.isConditionalExpression(parent)) {
       if (parent.condition === cur) {
-        cur = parent.parent!;
-        if (cur === undefined) return null;
+        cur = parent;
+        allowBarrier = true;
         continue;
       }
       return null;
     }
     if (ts.isSwitchStatement(parent)) {
       if (parent.expression === cur) {
-        cur = parent.parent!;
-        if (cur === undefined) return null;
+        cur = parent;
+        allowBarrier = true;
         continue;
       }
       return null;
     }
     if (ts.isForStatement(parent)) {
       if (parent.initializer === cur) {
-        cur = parent.parent!;
-        if (cur === undefined) return null;
+        cur = parent;
+        allowBarrier = true;
         continue;
       }
       if (parent.statement === cur && isSimpleWrapStmt(cur)) {
@@ -2768,8 +2772,8 @@ function findEnclosingStraightBlock(
     }
     if (ts.isForOfStatement(parent) || ts.isForInStatement(parent)) {
       if (parent.expression === cur) {
-        cur = parent.parent!;
-        if (cur === undefined) return null;
+        cur = parent;
+        allowBarrier = true;
         continue;
       }
       if (parent.statement === cur && isSimpleWrapStmt(cur)) {
@@ -3425,17 +3429,46 @@ function unifyConstAndMergeAdjacentLets(fileName: string, code: string, role: Ch
     if (st.modifiers !== undefined && st.modifiers.length > 0) return null;
     return isPureBlockVarList(st.declarationList);
   };
+  const isProvablyNumericExpr = (expr: ts.Expression): boolean => {
+    if (ts.isParenthesizedExpression(expr)) return isProvablyNumericExpr(expr.expression);
+    if (ts.isNumericLiteral(expr)) return true;
+    if (ts.isPrefixUnaryExpression(expr)) {
+      return (
+        (expr.operator === ts.SyntaxKind.MinusToken ||
+          expr.operator === ts.SyntaxKind.PlusToken ||
+          expr.operator === ts.SyntaxKind.TildeToken) &&
+        isProvablyNumericExpr(expr.operand)
+      );
+    }
+    if (ts.isBinaryExpression(expr)) {
+      const op = expr.operatorToken.kind;
+      if (
+        op === ts.SyntaxKind.MinusToken ||
+        op === ts.SyntaxKind.AsteriskToken ||
+        op === ts.SyntaxKind.SlashToken ||
+        op === ts.SyntaxKind.PercentToken ||
+        op === ts.SyntaxKind.AsteriskAsteriskToken ||
+        op === ts.SyntaxKind.LessThanLessThanToken ||
+        op === ts.SyntaxKind.GreaterThanGreaterThanToken ||
+        op === ts.SyntaxKind.GreaterThanGreaterThanGreaterThanToken ||
+        op === ts.SyntaxKind.AmpersandToken ||
+        op === ts.SyntaxKind.BarToken ||
+        op === ts.SyntaxKind.CaretToken
+      ) {
+        return true;
+      }
+      if (op === ts.SyntaxKind.PlusToken) {
+        return isProvablyNumericExpr(expr.left) && isProvablyNumericExpr(expr.right);
+      }
+    }
+    return false;
+  };
   const isNumericForInit = (init: ts.ForInitializer | undefined, varName: string): boolean => {
     if (init === undefined) return false;
     if (ts.isVariableDeclarationList(init)) {
       for (const d of init.declarations) {
         if (ts.isIdentifier(d.name) && d.name.text === varName && d.initializer !== undefined) {
-          return (
-            ts.isNumericLiteral(d.initializer) ||
-            (ts.isPrefixUnaryExpression(d.initializer) && ts.isNumericLiteral(d.initializer.operand)) ||
-            ts.isBinaryExpression(d.initializer) ||
-            ts.isPropertyAccessExpression(d.initializer)
-          );
+          return isProvablyNumericExpr(d.initializer);
         }
       }
     }
@@ -3697,7 +3730,17 @@ export function optimizeChunkWithCopyBlocks(
           const cursorByBlock = new Map<ts.Node, string>();
           let outerCursorBind = '';
           for (const sp of layout.seqPlans) {
-            const subIdents = sp.block === blk ? blkIdents : collectAstIdentifiers(sp.block);
+            const subIdentRoot =
+              sp.block.parent !== undefined &&
+              (ts.isArrowFunction(sp.block.parent) ||
+                ts.isCatchClause(sp.block.parent) ||
+                isAstFunctionLike(sp.block.parent) ||
+                ts.isForStatement(sp.block.parent) ||
+                ts.isForOfStatement(sp.block.parent) ||
+                ts.isForInStatement(sp.block.parent))
+                ? sp.block.parent
+                : sp.block;
+            const subIdents = sp.block === blk ? blkIdents : collectAstIdentifiers(subIdentRoot);
             let pName = '$p';
             for (const cand of ['p', 'v', 'w', 'z', 'y', 'x', 'g', 'j', 'h', 'q', 'k', 'm', 'n', 'r', 's', '$p', '_p']) {
               if (cand !== vName && !subIdents.has(cand)) {
