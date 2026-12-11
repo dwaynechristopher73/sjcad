@@ -19,6 +19,8 @@ export default defineConfig({
       'tests/turning/millturn-cy.test.ts',
       'tests/turning/millturn-post-backplot.test.ts',
       'tests/verify/cnc-offline-verifier.test.ts',
+      'tests/workholding/multi-setup-workholding.test.ts',
+      'tests/workholding/probing-and-pickup.test.ts',
     ],
   },
 });
