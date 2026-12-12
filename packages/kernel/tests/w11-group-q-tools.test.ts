@@ -334,13 +334,17 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         scripts: Record<string, string>;
       };
       expect(rootPkg.scripts['lint']).not.toContain('eslint.baseline.mjs');
-      expect(runLintMod.LINT_GROUPS).toHaveLength(9);
+      expect(runLintMod.LINT_GROUPS).toHaveLength(10);
       for (const group of runLintMod.LINT_GROUPS) {
         expect(group.args).toContain('--max-warnings=0');
       }
+      const runLintSrc = readFileSync(path.join(REPO_ROOT, 'scripts', 'run-lint.mjs'), 'utf8');
+      expect(runLintSrc).toContain(
+        'Math.min(LINT_GROUPS.length, Math.max(4, Math.min(10, availableParallelism())))',
+      );
     });
 
-    it('proves the 9 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
+    it('proves the 10 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
       const eslintConfigMod = (await import(
         pathToFileURL(path.join(REPO_ROOT, 'eslint.config.mjs')).href
       )) as {
@@ -519,9 +523,9 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         kernel: 60,
         interchange: 50,
         leather: 42,
-        horology: 41,
+        horology: 58,
         assembly: 61,
-        cam: 46,
+        cam: 47,
       };
       for (const dir of allSixDirs) {
         const pkgDir = path.join(REPO_ROOT, 'packages', dir);
@@ -1417,7 +1421,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify upward ratchet boundaries: @sjcad/cam 45% (< 46%, Wave 25 ADR 037), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), and @sjcad/horology 40% (< 41%, Wave 23 ADR 035) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 46% (< 47%, Wave 26 ADR 038), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), and @sjcad/horology 57% (< 58%, Wave 26 ADR 038) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1426,8 +1430,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/turning/turning-2axis.ts': [
-              ...Array.from({ length: 45 }, () => 'Killed' as const),
-              ...Array.from({ length: 55 }, () => 'Survived' as const),
+              ...Array.from({ length: 46 }, () => 'Killed' as const),
+              ...Array.from({ length: 54 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1443,7 +1447,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowCamCli.status).toBe(1);
-      expect(lowCamCli.stderr).toContain('thresholds.break 46.00%');
+      expect(lowCamCli.stderr).toContain('thresholds.break 47.00%');
 
       const lowInterchangeDir = makeTempDir('sjcad-mut-low-interchange-');
       const lowInterchangeShardDir = path.join(lowInterchangeDir, 'mutation-report-interchange-2d-svg');
@@ -1480,8 +1484,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/involute-gear.ts': [
-              ...Array.from({ length: 40 }, () => 'Killed' as const),
-              ...Array.from({ length: 60 }, () => 'Survived' as const),
+              ...Array.from({ length: 57 }, () => 'Killed' as const),
+              ...Array.from({ length: 43 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1497,7 +1501,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowHorologyCli.status).toBe(1);
-      expect(lowHorologyCli.stderr).toContain('thresholds.break 41.00%');
+      expect(lowHorologyCli.stderr).toContain('thresholds.break 58.00%');
 
       const lowLeatherDir = makeTempDir('sjcad-mut-low-leather-');
       const lowLeatherShardDir = path.join(lowLeatherDir, 'mutation-report-leather-patterns-stitch');
