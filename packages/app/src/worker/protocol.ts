@@ -67,10 +67,16 @@ import type {
   BeltStylePreset,
   BombeProfileKind,
   DevelopabilityClass,
+  FastenerStackupResult,
   GrainLockMode,
   GussetConstructionKind,
+  HideCutRegionId,
   HideMaterialProfile,
+  LacingPatternKind,
   LeatherCutProcess,
+  LeatherFastenerKind,
+  LeatherProductionMode,
+  MultiPlyClickerTonnageEvaluation,
   SpecialtyCutListReport,
   SpecialtyLeatherConstructionMode,
   SquishElasticityPreset,
@@ -123,7 +129,8 @@ export type LeatherStudioTemplateKind =
   | 'wallet'
   | 'watch-strap'
   | 'gusset'
-  | 'specialty-multi-ply';
+  | 'specialty-multi-ply'
+  | 'production-grading-lacing';
 export type Tier1Export2DFormat = 'svg' | 'dxf' | 'clicker-die' | 'tiled-belt' | 'hpgl';
 export type Tier1Export3DFormat = 'stl' | '3mf' | 'setup-sheet-md' | 'setup-sheet-json';
 export type NurbsPreviewPreset = 'ruled' | 'lofted' | 'network';
@@ -219,6 +226,42 @@ export interface LeatherSpecialtyCutListSummary {
   readonly cutListMarkdown: string;
 }
 
+export interface LeatherProductionRequestParams {
+  readonly mode: LeatherProductionMode;
+  readonly hideCutRegionId: HideCutRegionId;
+  readonly fastenerKind: LeatherFastenerKind;
+  readonly lacingPatternKind: LacingPatternKind;
+  readonly minSize: number;
+  readonly maxSize: number;
+  readonly torsoTaperAngleDeg: number;
+  readonly rawStackMm: number;
+  readonly candidatePostLengthMm?: number | undefined;
+  readonly hidePricePerSqFtUsd?: number | null | undefined;
+  readonly tonnageFactorTonsPerInch?: number | null | undefined;
+}
+
+export interface LeatherProductionReportSummary {
+  readonly mode: LeatherProductionMode;
+  readonly patternCount: number;
+  readonly hideCutRegionId: HideCutRegionId;
+  readonly hidesRequired: number;
+  readonly totalGrossHideSqFt: number;
+  readonly netYieldPct: number;
+  readonly interlockCapacityGainRatio: number;
+  readonly stitchArcDifferentialMm: number | null;
+  readonly fastenerPostFitStatus: FastenerStackupResult['postFitStatus'] | null;
+  readonly recommendedPostMm: number | null;
+  readonly fastenerSafetyFactor: number | null;
+  readonly workingLaceStrandCount: number | null;
+  readonly spliceCount: number | null;
+  readonly spiralDiscDiameterMm: number | null;
+  readonly totalCuttingRuleMm: number;
+  readonly tonnageStatus: MultiPlyClickerTonnageEvaluation['tonnageStatus'];
+  readonly costStatus: 'priced' | 'unpriced_todo_owner';
+  readonly warnings: readonly string[];
+  readonly productionSheetMarkdown: string;
+}
+
 export interface LeatherPatternRequestParams {
   readonly kind: LeatherStudioTemplateKind;
   readonly hideId: string;
@@ -234,6 +277,7 @@ export interface LeatherPatternRequestParams {
   readonly gussetKind?: GussetConstructionKind | undefined;
   readonly gussetDepthMm?: number | undefined;
   readonly specialty?: LeatherSpecialtyRequestParams | undefined;
+  readonly production?: LeatherProductionRequestParams | undefined;
   readonly dfmEval?: LeatherDfmEvalRequestParams | undefined;
 }
 
@@ -257,6 +301,7 @@ export interface LeatherPatternResultPayload {
   readonly preview3D?: readonly InstancedPreviewPrototypePayload[] | undefined;
   readonly dfmResult?: LeatherDfmEvalResultPayload | undefined;
   readonly specialtyReport?: LeatherSpecialtyCutListSummary | undefined;
+  readonly productionReport?: LeatherProductionReportSummary | undefined;
   readonly notes: readonly string[];
 }
 

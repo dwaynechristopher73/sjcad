@@ -81,7 +81,10 @@ import {
   buildBeltPattern,
   buildBeltTiledExport,
   buildBuckledLoopBelt3D,
+  buildGradedBeltSizeRun,
   buildGussetPattern,
+  buildLeatherProductionBom,
+  buildLeatherProductionWorkbench,
   buildSpecialtyCutListReport,
   buildSpecialtyLeatherConstruction,
   buildWalletPatterns,
@@ -91,6 +94,7 @@ import {
   computeStitchLaceBom,
   convertBeltDatum,
   createConeFrustumInput,
+  evaluateHardwareFastenerStackup,
   generate3DLaceRibbonPaths,
   generate3DStitchCurves,
   getCoreOrLinerById,
@@ -104,10 +108,13 @@ import {
   nestLeatherPatterns,
   OWNER_HIDE_LIBRARY,
   OWNER_TANNERIES,
+  planHideStripYield,
   project3DPointToFlat,
   recommendCobraClass4Setup,
   resolveHideFlattenPreset,
   squishBackCurve,
+  STANDARD_CHICAGO_POST_LENGTHS_MM,
+  STANDARD_RIVET_POST_LENGTHS_MM,
   unrollSurface,
   validateLeatherStackDFM,
   validateStitchAndLaceFeature,
@@ -361,6 +368,8 @@ import type {
   LeatherNestingResultPayload,
   LeatherPatternRequestParams,
   LeatherPatternResultPayload,
+  LeatherProductionReportSummary,
+  LeatherProductionRequestParams,
   NurbsPreviewPreset,
   NurbsPreviewResultPayload,
   SheetMetalFlatExportPayload,
@@ -1478,6 +1487,92 @@ export function offsetPatternsForPreview(patterns: readonly LeatherPattern2D[]):
   return shifted;
 }
 
+export function buildLeatherProductionForWorker(
+  p?: LeatherProductionRequestParams,
+  beltWidthMm = 38.1,
+): {
+  readonly title: string;
+  readonly patterns: readonly LeatherPattern2D[];
+  readonly productionReport: LeatherProductionReportSummary;
+  readonly note: string;
+} {
+  const mode = p?.mode ?? 'contoured-belt';
+  const hideCutRegionId = p?.hideCutRegionId ?? 'double-bend';
+  const fastenerKind = p?.fastenerKind ?? 'chicago-screw';
+  const lo = Math.min(p?.minSize ?? 32, p?.maxSize ?? 40);
+  const hi = Math.max(p?.minSize ?? 32, p?.maxSize ?? 40);
+  const sizeSystem: 'EU' | 'US' = lo >= 70 ? 'EU' : 'US';
+  const mid = Math.round((lo + hi) * 0.5);
+  const taper = p?.torsoTaperAngleDeg ?? 10;
+  const stack = p?.rawStackMm ?? 6.4;
+  const widthMm = beltWidthMm > 0 ? beltWidthMm : 38.1;
+  const runCfg = { sizeSystem, geometryKind: 'contoured' as const, widthMm, torsoTaperAngleDeg: taper };
+
+  const resolveFastener = () => {
+    const base = { fastenerKind, layerThicknessesMm: [stack * 0.5, stack * 0.5], strapWidthMm: widthMm, endDistanceMm: 12 };
+    let cand = p?.candidatePostLengthMm;
+    if (cand === undefined) {
+      const probe = evaluateHardwareFastenerStackup(base);
+      if (probe.recommendedStandardPostMm === null && probe.postFitStatus === 'ok') {
+        const ladder = fastenerKind === 'chicago-screw' ? STANDARD_CHICAGO_POST_LENGTHS_MM : STANDARD_RIVET_POST_LENGTHS_MM;
+        cand = ladder.reduce((a, b) => (Math.abs(b - probe.selectedPostLengthMm) < Math.abs(a - probe.selectedPostLengthMm) ? b : a));
+      }
+    }
+    return { ...base, candidatePostLengthMm: cand };
+  };
+
+  const wb = buildLeatherProductionWorkbench({
+    mode,
+    contoured: mode === 'contoured-belt' ? { sizeSystem, nominalSize: mid, widthMm, torsoTaperAngleDeg: taper } : undefined,
+    gradedRun: mode === 'graded-size-run' ? { ...runCfg, minSize: lo, maxSize: hi } : undefined,
+    lacingDisc:
+      mode === 'lacing-spiral-disc'
+        ? { panelWidthMm: 220, panelHeightMm: 140, cornerRadiusMm: 10, patternKind: p?.lacingPatternKind ?? 'lace-mexican-round-1color', stackThicknessMm: stack }
+        : undefined,
+    fastener: mode === 'fastener-stackup' ? resolveFastener() : undefined,
+  });
+
+  const yieldRun = wb.gradedRun ?? (mode === 'contoured-belt' ? buildGradedBeltSizeRun({ ...runCfg, minSize: mid, maxSize: mid }) : undefined);
+  const hideYield = yieldRun !== undefined ? planHideStripYield({ hideCutRegionId, gradedRun: yieldRun }) : undefined;
+  const bom = buildLeatherProductionBom({
+    workbench: wb,
+    hideYield,
+    hidePricePerSqFtUsd: p?.hidePricePerSqFtUsd ?? null,
+    tonnageFactorTonsPerInch: p?.tonnageFactorTonsPerInch ?? null,
+  });
+
+  const { hidesRequired, totalGrossHideSqFt, netYieldPct, totalCuttingRuleMm, costStatus, warnings, productionSheetMarkdown } = bom;
+  const fa = wb.fastenerAudit;
+  const ld = wb.lacingDisc;
+  const productionReport: LeatherProductionReportSummary = {
+    mode: wb.mode,
+    patternCount: wb.patterns.length,
+    hideCutRegionId,
+    hidesRequired,
+    totalGrossHideSqFt,
+    netYieldPct,
+    interlockCapacityGainRatio: hideYield?.interlockCapacityGainRatio ?? 1,
+    stitchArcDifferentialMm: wb.contoured?.stitchArcDifferentialMm ?? null,
+    fastenerPostFitStatus: fa?.postFitStatus ?? null,
+    recommendedPostMm: fa?.recommendedStandardPostMm ?? null,
+    fastenerSafetyFactor: fa?.safetyFactor ?? null,
+    workingLaceStrandCount: ld?.workingStrandCount ?? null,
+    spliceCount: ld?.spliceCount ?? null,
+    spiralDiscDiameterMm: ld?.spiralDisc.outerDiameterMm ?? null,
+    totalCuttingRuleMm,
+    tonnageStatus: bom.clickerTonnage.tonnageStatus,
+    costStatus,
+    warnings,
+    productionSheetMarkdown,
+  };
+  return {
+    title: wb.title,
+    patterns: wb.patterns,
+    productionReport,
+    note: `${wb.mode} · ${String(wb.patterns.length)} parts · Rule ${totalCuttingRuleMm.toFixed(1)} mm · Hide ${totalGrossHideSqFt.toFixed(2)} ft² · Cost ${costStatus}`,
+  };
+}
+
 function handleBuildLeatherPattern(
   params: LeatherPatternRequestParams,
 ): { readonly payload: LeatherPatternResultPayload; readonly transferables: Transferable[] } {
@@ -1487,6 +1582,7 @@ function handleBuildLeatherPattern(
   let tiledInfo: LeatherPatternResultPayload['tiledInfo'] = null;
   let preview3D: InstancedPreviewPrototypePayload[] | undefined;
   let specialtyReport: LeatherPatternResultPayload['specialtyReport'];
+  let productionReport: LeatherPatternResultPayload['productionReport'];
   const transferables: Transferable[] = [];
   const notes: string[] = [];
 
@@ -1629,30 +1725,43 @@ function handleBuildLeatherPattern(
       });
       const cutRep = buildSpecialtyCutListReport(built, {
         cutProcess: sp?.cutProcess ?? 'clicker-die',
-        ...(sp?.tonnageFactorTonsPerInch !== undefined ? { tonnageFactorTonsPerInch: sp.tonnageFactorTonsPerInch } : {}),
+        tonnageFactorTonsPerInch: sp?.tonnageFactorTonsPerInch,
       });
       patterns = built.patterns;
       title = built.title;
+      const {
+        totalAreaMm2, totalCuttingRuleMm, totalCuttingRuleIn, tonnageStatus, requiredTonnageTons,
+        recommendedPress, co2LaserBlocked, safeCuttingFallback, blockingErrors,
+        recommendedCobraNeedleNm, estimatedThreadLengthMm, cutListMarkdown,
+      } = cutRep;
       specialtyReport = {
         mode: built.mode,
         plyCount: built.patterns.length,
         maxWidthDeltaMm: Math.max(0, ...built.plyMetrics.map((r) => Math.abs(r.widthDeltaMm))),
         maxLengthDeltaMm: Math.max(0, ...built.plyMetrics.map((r) => Math.abs(r.lengthDeltaMm))),
         allMatingSeamsMatched: built.allMatingSeamsMatched,
-        totalAreaMm2: cutRep.totalAreaMm2,
-        totalCuttingRuleMm: cutRep.totalCuttingRuleMm,
-        totalCuttingRuleIn: cutRep.totalCuttingRuleIn,
-        tonnageStatus: cutRep.tonnageStatus,
-        requiredTonnageTons: cutRep.requiredTonnageTons,
-        recommendedPress: cutRep.recommendedPress,
-        co2LaserBlocked: cutRep.co2LaserBlocked,
-        safeCuttingFallback: cutRep.safeCuttingFallback,
-        blockingErrors: cutRep.blockingErrors,
-        recommendedCobraNeedleNm: cutRep.recommendedCobraNeedleNm,
-        estimatedThreadLengthM: cutRep.estimatedThreadLengthMm / 1000,
-        cutListMarkdown: cutRep.cutListMarkdown,
+        totalAreaMm2,
+        totalCuttingRuleMm,
+        totalCuttingRuleIn,
+        tonnageStatus,
+        requiredTonnageTons,
+        recommendedPress,
+        co2LaserBlocked,
+        safeCuttingFallback,
+        blockingErrors,
+        recommendedCobraNeedleNm,
+        estimatedThreadLengthM: estimatedThreadLengthMm / 1000,
+        cutListMarkdown,
       };
-      notes.push(`${String(built.patterns.length)} plies · Rule ${cutRep.totalCuttingRuleMm.toFixed(1)} mm · Parity: ${built.allMatingSeamsMatched ? '1:1 MATCHED' : 'CHECK'} · Tonnage: ${cutRep.tonnageStatus}`);
+      notes.push(`${String(built.patterns.length)} plies · Rule ${totalCuttingRuleMm.toFixed(1)} mm · Parity: ${built.allMatingSeamsMatched ? '1:1 MATCHED' : 'CHECK'} · Tonnage: ${tonnageStatus}`);
+      break;
+    }
+    case 'production-grading-lacing': {
+      const prod = buildLeatherProductionForWorker(params.production, params.beltWidthMm);
+      patterns = prod.patterns;
+      title = prod.title;
+      productionReport = prod.productionReport;
+      notes.push(prod.note);
       break;
     }
   }
@@ -1690,8 +1799,9 @@ function handleBuildLeatherPattern(
       boundsHeightMm,
       tiledInfo,
       svgPreview: svgExport.content,
-      ...(preview3D !== undefined ? { preview3D } : {}),
-      ...(specialtyReport !== undefined ? { specialtyReport } : {}),
+      preview3D,
+      specialtyReport,
+      productionReport,
       notes,
     },
     transferables,
@@ -2271,49 +2381,28 @@ function handleRunSurfaceAnalysis(
             nurbsSpec !== undefined
               ? computeNurbsCurvatureMap(nurbsSpec, { uSamples: 13, vSamples: 13 })
               : computeCurvatureMap(k, shapeId, { faceIndex: 0, uSamples: 11, vSamples: 11 });
-          const pickScalar = (s: (typeof curv.samples)[number]): number =>
-            channel === 'gaussian'
-              ? s.gaussianCurvature
-              : channel === 'mean'
-                ? s.meanCurvature
-                : channel === 'kMin'
-                  ? s.minCurvature
-                  : s.maxCurvature;
-
-          let minVal = Number.POSITIVE_INFINITY;
-          let maxVal = Number.NEGATIVE_INFINITY;
-          for (const s of curv.samples) {
-            const v = pickScalar(s);
-            if (v < minVal) minVal = v;
-            if (v > maxVal) maxVal = v;
-          }
+          const chKey = ({ gaussian: 'gaussianCurvature', mean: 'meanCurvature', kMin: 'minCurvature', kMax: 'maxCurvature' } as const)[channel];
+          const vals = curv.samples.map((s) => s[chKey]);
+          const minVal = Math.min(...vals);
+          const maxVal = Math.max(...vals);
           const maxAbs = Math.max(Math.abs(minVal), Math.abs(maxVal), 1e-4);
           const samplePoints = packVec3Array(curv.samples.map((s) => s.point));
-          const samplePointColors = fillRgbArray(curv.samples.length, (i) =>
-            divergingScalarToRgb(pickScalar(curv.samples[i]!), maxAbs),
-          );
+          const samplePointColors = fillRgbArray(vals.length, (i) => divergingScalarToRgb(vals[i]!, maxAbs));
           const colors = fillRgbArray(mesh.vertexCount, (vi) => {
-            const px = positions[vi * 3]!;
-            const py = positions[vi * 3 + 1]!;
-            const pz = positions[vi * 3 + 2]!;
+            const o = vi * 3;
+            const [px, py, pz] = [positions[o]!, positions[o + 1]!, positions[o + 2]!];
             let bestIdx = 0;
-            let bestD2 = Number.POSITIVE_INFINITY;
+            let bestD2 = Infinity;
             for (let si = 0; si < curv.samples.length; si += 1) {
               const sp = curv.samples[si]!.point;
-              const dx = px - sp[0];
-              const dy = py - sp[1];
-              const dz = pz - sp[2];
-              const d2 = dx * dx + dy * dy + dz * dz;
+              const d2 = (px - sp[0]) ** 2 + (py - sp[1]) ** 2 + (pz - sp[2]) ** 2;
               if (d2 < bestD2) {
                 bestD2 = d2;
                 bestIdx = si;
               }
             }
-            return [
-              samplePointColors[bestIdx * 3]!,
-              samplePointColors[bestIdx * 3 + 1]!,
-              samplePointColors[bestIdx * 3 + 2]!,
-            ];
+            const c = bestIdx * 3;
+            return [samplePointColors[c]!, samplePointColors[c + 1]!, samplePointColors[c + 2]!];
           });
 
           return meshReply(
@@ -2400,22 +2489,17 @@ function handleRunSurfaceAnalysis(
           const undercutPoints = packVec3Array(draft.undercutSampleIndices.map((idx) => draft.samples[idx]!.point));
           const worstUndercutDeg =
             draft.worstUndercutAngleRad !== null ? (draft.worstUndercutAngleRad * 180) / Math.PI : null;
+          const { positiveCount, neutralCount, undercutCount, hasUndercut } = draft;
+          const undercutFaceCount = draft.undercutFaceIndices.length;
           return meshReply(
             'draft',
             draft.sampleCount,
-            `OR-03 Draft (${sourceLabel}, min ${minDraftAngleDeg.toFixed(1)}°): ${String(draft.positiveCount)} pos · ${String(draft.neutralCount)} neutral · ${String(draft.undercutCount)} undercut (${String(draft.undercutFaceIndices.length)} faces)${worstUndercutDeg !== null ? ` · worst ${worstUndercutDeg.toFixed(1)}°` : ''}`,
+            `OR-03 Draft (${sourceLabel}, min ${minDraftAngleDeg.toFixed(1)}°): ${String(positiveCount)} pos · ${String(neutralCount)} neutral · ${String(undercutCount)} undercut (${String(undercutFaceCount)} faces)${worstUndercutDeg !== null ? ` · worst ${worstUndercutDeg.toFixed(1)}°` : ''}`,
             colors,
             {
               pullDirection: draft.pullDirection,
               undercutPoints,
-              draftStats: {
-                positiveCount: draft.positiveCount,
-                neutralCount: draft.neutralCount,
-                undercutCount: draft.undercutCount,
-                undercutFaceCount: draft.undercutFaceIndices.length,
-                hasUndercut: draft.hasUndercut,
-                worstUndercutDeg,
-              },
+              draftStats: { positiveCount, neutralCount, undercutCount, undercutFaceCount, hasUndercut, worstUndercutDeg },
             },
             [undercutPoints.buffer],
           );
@@ -2433,23 +2517,19 @@ function handleRunSurfaceAnalysis(
             uSamples: 8,
             vSamples: 8,
           });
-          const maxAbs = Math.max(Math.abs(dev.signedMinMm), Math.abs(dev.signedMaxMm), dev.maxMm, 1e-4);
+          const { minMm, maxMm, meanMm, rmsMm } = dev;
+          const maxAbs = Math.max(Math.abs(dev.signedMinMm), Math.abs(dev.signedMaxMm), maxMm, 1e-4);
           const samplePoints = packVec3Array(dev.samples.map((s) => s.sourcePoint));
           const samplePointColors = fillRgbArray(dev.samples.length, (i) =>
             divergingScalarToRgb(dev.samples[i]!.signedDistanceMm, maxAbs),
           );
-          const meanRgb = divergingScalarToRgb(dev.meanMm, maxAbs);
-          const colors = fillRgbArray(mesh.vertexCount, () => meanRgb);
+          const meanRgb = divergingScalarToRgb(meanMm, maxAbs);
           return meshReply(
             'deviation',
             dev.sampleCount,
-            `Deviation (${sourceLabel}): min ${dev.minMm.toFixed(3)} · max ${dev.maxMm.toFixed(3)} · RMS ${dev.rmsMm.toFixed(3)} mm (${String(dev.sampleCount)} pts)`,
-            colors,
-            {
-              samplePoints,
-              samplePointColors,
-              deviationStats: { minMm: dev.minMm, maxMm: dev.maxMm, meanMm: dev.meanMm, rmsMm: dev.rmsMm },
-            },
+            `Deviation (${sourceLabel}): min ${minMm.toFixed(3)} · max ${maxMm.toFixed(3)} · RMS ${rmsMm.toFixed(3)} mm (${String(dev.sampleCount)} pts)`,
+            fillRgbArray(mesh.vertexCount, () => meanRgb),
+            { samplePoints, samplePointColors, deviationStats: { minMm, maxMm, meanMm, rmsMm } },
             [samplePoints.buffer, samplePointColors.buffer],
           );
         }
@@ -4511,13 +4591,7 @@ function handleBuildHorologyPart(
     }
   }
 
-  if (
-    params.kind !== 'friction-jewel' &&
-    params.kind !== 'micro-screw' &&
-    params.kind !== 'stepped-arbor' &&
-    params.kind !== 'mainplate-blank' &&
-    params.kind !== 'mainspring-barrel'
-  ) {
+  if (!['friction-jewel', 'micro-screw', 'stepped-arbor', 'mainplate-blank', 'mainspring-barrel'].includes(params.kind)) {
     if (!Number.isFinite(params.moduleMm) || params.moduleMm < 0.05 || params.moduleMm > 10) {
       throw new RangeError('Gear module must be finite and within [0.05, 10.0] mm.');
     }
@@ -4621,12 +4695,7 @@ function handleBuildHorologyPart(
       case 'involute-spur':
       case 'involute-helical':
       case 'involute-internal': {
-        const topology =
-          params.kind === 'involute-spur'
-            ? 'external_spur'
-            : params.kind === 'involute-helical'
-              ? 'external_helical'
-              : 'internal_ring';
+        const topology = ({ 'involute-spur': 'external_spur', 'involute-helical': 'external_helical', 'involute-internal': 'internal_ring' } as const)[params.kind];
         const pitchDia = params.moduleMm * params.teeth;
         const built = buildInvoluteGear3D(k, {
           topology,
@@ -4754,22 +4823,18 @@ function handleBuildHorologyPart(
     activeHorologyPreview = { kind: 'single', title: meta!.title, shapeId: ownedId, vda4955 };
     shapeId = null;
 
-    const packed = packTessellatedMeshPayload(mesh);
+    const { transferables, ...packedMesh } = packTessellatedMeshPayload(mesh);
     return {
       payload: {
         partId: `horo-${params.kind}-${String(ownedId)}`,
         kind: params.kind,
         ...meta!,
-        positions: packed.positions,
-        normals: packed.normals,
-        indices: packed.indices,
-        vertexCount: packed.vertexCount,
-        triangleCount: packed.triangleCount,
+        ...packedMesh,
         boundingBox: bbox,
         linearDeflectionMm,
         vda4955,
       },
-      transferables: packed.transferables,
+      transferables,
     };
   } finally {
     if (shapeId !== null) releaseShapesBestEffort(k, [shapeId]);
@@ -5606,10 +5671,7 @@ export function generateCamToolpathForContext(
   const k = ctx.kernel;
   const activeSession = ctx.session;
   if (
-    !Number.isFinite(params.stepdownMm) ||
-    params.stepdownMm <= 0 ||
-    !Number.isFinite(params.stepoverMm) ||
-    params.stepoverMm <= 0 ||
+    [params.stepdownMm, params.stepoverMm].some((v) => !Number.isFinite(v) || v <= 0) ||
     !Number.isFinite(params.targetEngagementDeg) ||
     params.targetEngagementDeg < 5
   ) {
@@ -5872,6 +5934,7 @@ export function generateCamToolpathForContext(
 
   const program = assembleCamProgram(`cam-${params.strategy}`, `SJ Cad ${params.strategy}`, setup, [op]);
   const overlay = buildCamToolpathOverlay(program);
+  const { linearMoveCount, analyticArcCount, totalCutLengthMm, rapidLengthMm, estimatedTimeSec, maxEngagementAngleDeg } = program;
   return {
     sessionState: { program, targetSurfaceFn, stockBoundsMm },
     payload: {
@@ -5886,12 +5949,12 @@ export function generateCamToolpathForContext(
       spindleRpm: feeds.spindleRpm,
       feedRateMmPerMin: feeds.feedRateMmPerMin,
       moveCount: op.moves.length,
-      linearMoveCount: program.linearMoveCount,
-      analyticArcCount: program.analyticArcCount,
-      totalCutLengthMm: program.totalCutLengthMm,
-      rapidLengthMm: program.rapidLengthMm,
-      estimatedTimeSec: program.estimatedTimeSec,
-      maxEngagementAngleDeg: program.maxEngagementAngleDeg,
+      linearMoveCount,
+      analyticArcCount,
+      totalCutLengthMm,
+      rapidLengthMm,
+      estimatedTimeSec,
+      maxEngagementAngleDeg,
       maxAxisStepDeg: op.maxAxisStepDeg ?? 0,
       sourceTag: 'reference-default',
       warnings,
@@ -6119,31 +6182,18 @@ function buildTurningCommonPayload(
     readonly turningMeta: NonNullable<CamGenerateResultPayload['turningMeta']>;
   },
 ): CamGenerateResultPayload {
+  const { tool, ...rest } = opts;
   return {
-    programId: opts.programId,
+    ...rest,
     strategy: params.turning!.operation,
-    axisTier: opts.axisTier,
-    toolId: opts.tool.id,
-    toolName: opts.tool.name,
+    toolId: tool.id,
+    toolName: tool.name,
     materialId: params.materialId,
     materialName: DEFAULT_MATERIAL_PRESETS[params.materialId].name,
     wcsOffset: params.wcsOffset,
-    spindleRpm: opts.spindleRpm,
-    feedRateMmPerMin: opts.feedRateMmPerMin,
-    moveCount: opts.moveCount,
-    linearMoveCount: opts.linearMoveCount,
-    analyticArcCount: opts.analyticArcCount,
-    totalCutLengthMm: opts.totalCutLengthMm,
-    rapidLengthMm: opts.rapidLengthMm,
-    estimatedTimeSec: opts.estimatedTimeSec,
     maxEngagementAngleDeg: 0,
     maxAxisStepDeg: 0,
     sourceTag: 'reference-default',
-    warnings: opts.warnings,
-    overlay: opts.overlay,
-    geometrySource: opts.geometrySource,
-    geometrySourceLabel: opts.geometrySourceLabel,
-    turningMeta: opts.turningMeta,
   };
 }
 
@@ -6154,16 +6204,9 @@ function handleGenerateTurningToolpath(
 ): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[]; readonly program: TurningProgram } {
   const t = params.turning!;
   if (
-    !Number.isFinite(t.stockOdMm) ||
-    t.stockOdMm <= 0 ||
+    [t.stockOdMm, t.threadPitchMm, t.grooveBladeWidthMm, t.cssMPerMin].some((v) => !Number.isFinite(v) || v <= 0) ||
     !Number.isFinite(t.chuckClearanceZMm) ||
     t.chuckClearanceZMm >= 0 ||
-    !Number.isFinite(t.threadPitchMm) ||
-    t.threadPitchMm <= 0 ||
-    !Number.isFinite(t.grooveBladeWidthMm) ||
-    t.grooveBladeWidthMm <= 0 ||
-    !Number.isFinite(t.cssMPerMin) ||
-    t.cssMPerMin <= 0 ||
     !Number.isFinite(t.maxRpmG50) ||
     t.maxRpmG50 < 100
   ) {
@@ -6293,19 +6336,14 @@ function buildMillTurnOverlay(program: MillTurnProgram): {
   let totalCutLengthMm = 0;
   let rapidLengthMm = 0;
   let cAxisIndexCount = 0;
-  let minX = Number.POSITIVE_INFINITY;
-  let minY = Number.POSITIVE_INFINITY;
-  let minZ = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  let maxZ = Number.NEGATIVE_INFINITY;
+  let [minX, minY, minZ, maxX, maxY, maxZ] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   const grow = (x: number, y: number, z: number): void => {
-    if (x < minX) minX = x;
-    if (x > maxX) maxX = x;
-    if (y < minY) minY = y;
-    if (y > maxY) maxY = y;
-    if (z < minZ) minZ = z;
-    if (z > maxZ) maxZ = z;
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+    minZ = Math.min(minZ, z);
+    maxZ = Math.max(maxZ, z);
   };
   const quillLen = Math.max(2.0, Math.min(8.0, program.stock.stockOdMm * 0.3));
   let curR = program.stock.stockOdMm / 2 + 2;
@@ -6398,12 +6436,7 @@ function buildMillTurnOverlay(program: MillTurnProgram): {
   }
   if (!Number.isFinite(minX)) {
     const r = program.stock.stockOdMm / 2;
-    minX = -r;
-    maxX = r;
-    minY = -r;
-    maxY = r;
-    minZ = program.stock.chuckClearanceZMm;
-    maxZ = 2;
+    [minX, maxX, minY, maxY, minZ, maxZ] = [-r, r, -r, r, program.stock.chuckClearanceZMm, 2];
   }
   return {
     overlay: packCamOverlay(rapid, cut, quills, { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }),
@@ -6578,7 +6611,7 @@ function handleGenerateMillTurnToolpath(
       : {}),
   });
 
-  const built = buildMillTurnOverlay(program);
+  const { cAxisIndexCount, ...builtOverlay } = buildMillTurnOverlay(program);
   return {
     program,
     payload: buildTurningCommonPayload(params, {
@@ -6587,7 +6620,7 @@ function handleGenerateMillTurnToolpath(
       tool: program.operations[0]!.tool,
       spindleRpm: Math.round(mt.liveRpm),
       feedRateMmPerMin: 240,
-      ...built,
+      ...builtOverlay,
       analyticArcCount: 0,
       estimatedTimeSec: program.totalEstimatedTimeSec,
       warnings: program.warnings,
@@ -6602,10 +6635,10 @@ function handleGenerateMillTurnToolpath(
         millTurnMode: true,
         liveOpCount: program.operations.length,
         hasSubSpindleTransfer: program.hasSubSpindleTransfer,
-        cAxisIndexCount: built.cAxisIndexCount,
+        cAxisIndexCount,
       },
     }),
-    transferables: extractOverlayTransferables(built.overlay),
+    transferables: extractOverlayTransferables(builtOverlay.overlay),
   };
 }
 
@@ -8204,7 +8237,7 @@ function handleVerifyMachineArtifact(
   const cls = preset.machineClass;
 
   if (cls === 'printer-dlp' || cls === 'printer-fdm' || cls === 'printer-sls') {
-    if (primarySolid?.mesh === null || primarySolid?.boundingBox === null || primarySolid === undefined) {
+    if (!primarySolid?.mesh || !primarySolid.boundingBox) {
       throw new Error('No visible solid body is available for 3D printer verification.');
     }
     const fmt: 'stl' | '3mf' = params.format === '3mf' ? '3mf' : 'stl';
@@ -8295,7 +8328,7 @@ function handleVerifyMachineArtifact(
         '';
       report = verifyClickerDieArtifact({ ...common, dxfText, nominalBoundsMm }).report;
     } else {
-      const targetContours = doc.layers.filter((l) => l.operation === 'cut').flatMap((l) => l.contours);
+      const targetContours = cutLayers.flatMap((l) => l.contours);
       const hpglText =
         params.artifactText ??
         exportToHpgl(doc, {
@@ -8377,9 +8410,16 @@ const evalOp = <K extends WorkerRequest['type']>(
   fn: (req: Extract<WorkerRequest, { readonly type: K }>) => DocumentEvaluation,
 ) => (r: Extract<WorkerRequest, { readonly type: K }>): void => postEvaluated(r.id, fn(r));
 
+const okReply = (
+  id: number,
+  type: WorkerOkResponseType,
+  extra: Record<string, unknown>,
+  transferables?: Transferable[],
+): void => postWorkerResponse({ id, ok: true, type, ...extra } as WorkerResponse, transferables);
+
 const okOp = (type: WorkerOkResponseType, before?: () => void) => (r: { readonly id: number }): void => {
   before?.();
-  postWorkerResponse({ id: r.id, ok: true, type } as WorkerResponse);
+  okReply(r.id, type, {});
 };
 
 const payloadOp = <K extends WorkerRequest['type']>(
@@ -8428,13 +8468,7 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
   UNDO: evalOp(() => requireSession().undo()),
   REDO: evalOp(() => requireSession().redo()),
   SERIALIZE_DOCUMENT: (r) =>
-    postWorkerResponse({
-      id: r.id,
-      ok: true,
-      type: 'DOCUMENT_SERIALIZED',
-      json: requireSession().toJSON(),
-      schemaVersion: CURRENT_DOCUMENT_SCHEMA_VERSION,
-    }),
+    okReply(r.id, 'DOCUMENT_SERIALIZED', { json: requireSession().toJSON(), schemaVersion: CURRENT_DOCUMENT_SCHEMA_VERSION }),
   LOAD_DOCUMENT: evalOp((r) => requireSession().loadState(deserializeDocument(r.json))),
   EXPORT_STEP: async (r) => {
     const activeSession = requireSession();
@@ -8466,28 +8500,21 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
           );
           return k.exportStep(scaledId, { schema: r.schema ?? 'AP242' });
         });
-        postWorkerResponse({ id: r.id, ok: true, type: 'STEP_EXPORTED', stepText });
+        okReply(r.id, 'STEP_EXPORTED', { stepText });
         return;
       }
     }
-    postWorkerResponse({ id: r.id, ok: true, type: 'STEP_EXPORTED', stepText: activeSession.exportStep(opts) });
+    okReply(r.id, 'STEP_EXPORTED', { stepText: activeSession.exportStep(opts) });
   },
-  INSPECT_PLANAR_FACES: (r) =>
-    postWorkerResponse({ id: r.id, ok: true, type: 'PLANAR_FACES_INSPECTED', featureId: r.featureId, faces: requireSession().getFeaturePlanarFaces(r.featureId) }),
-  INSPECT_EDGES: (r) =>
-    postWorkerResponse({ id: r.id, ok: true, type: 'EDGES_INSPECTED', featureId: r.featureId, edges: requireSession().getFeatureEdges(r.featureId, { includeSamples: true }) }),
-  INSPECT_FACES: (r) =>
-    postWorkerResponse({ id: r.id, ok: true, type: 'FACES_INSPECTED', featureId: r.featureId, faces: requireSession().getFeatureFaces(r.featureId) }),
+  INSPECT_PLANAR_FACES: (r) => okReply(r.id, 'PLANAR_FACES_INSPECTED', { featureId: r.featureId, faces: requireSession().getFeaturePlanarFaces(r.featureId) }),
+  INSPECT_EDGES: (r) => okReply(r.id, 'EDGES_INSPECTED', { featureId: r.featureId, edges: requireSession().getFeatureEdges(r.featureId, { includeSamples: true }) }),
+  INSPECT_FACES: (r) => okReply(r.id, 'FACES_INSPECTED', { featureId: r.featureId, faces: requireSession().getFeatureFaces(r.featureId) }),
   SOLVE_SKETCH_PREVIEW: (r) => handleSketchSolvePreview(r),
-  GET_STUDIO_METADATA: (r) =>
-    postWorkerResponse({ id: r.id, ok: true, type: 'STUDIO_METADATA', metadata: buildStudioMetadata() }),
+  GET_STUDIO_METADATA: (r) => okReply(r.id, 'STUDIO_METADATA', { metadata: buildStudioMetadata() }),
   GET_VALID_REORDER_RANGE: (r) => {
     const features = requireSession().evaluate().state.features;
     const [minTargetIndex, maxTargetIndex] = getValidFeatureReorderRange(features, r.featureId);
-    postWorkerResponse({
-      id: r.id,
-      ok: true,
-      type: 'VALID_REORDER_RANGE',
+    okReply(r.id, 'VALID_REORDER_RANGE', {
       featureId: r.featureId,
       currentIndex: features.findIndex((f) => f.id === r.featureId),
       minTargetIndex,
@@ -8573,7 +8600,7 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
   CLEAR_ASSEMBLY: okOp('ASSEMBLY_CLEARED', disposeActiveAssembly),
   SOLVE_ASSEMBLY_MATES: (r) => {
     const { result, scene, transferables } = handleSolveAssemblyMates(r.mates, r.applySolvedPoses);
-    postWorkerResponse({ id: r.id, ok: true, type: 'ASSEMBLY_MATES_SOLVED', result, scene }, transferables);
+    okReply(r.id, 'ASSEMBLY_MATES_SOLVED', { result, scene }, transferables);
   },
   RUN_ASSEMBLY_INTERFERENCE: transferOp('ASSEMBLY_INTERFERENCE_RESULT', (r) => handleRunAssemblyInterference(r.clearanceLimitMm, r.includeClearPairs, r.seedDemoClash)),
   EVALUATE_ASSEMBLY_EXPLODE: payloadOp('ASSEMBLY_EXPLODE_EVALUATED', (r) =>
@@ -8623,11 +8650,10 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
     if (session !== null) {
       session.dispose(true);
       session = null;
-      kernel = null;
-    } else if (kernel !== null) {
-      kernel.dispose();
-      kernel = null;
+    } else {
+      kernel?.dispose();
     }
+    kernel = null;
   }),
 };
 

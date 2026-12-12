@@ -10,6 +10,10 @@ import type {
   BombeProfileKind,
   GrainLockMode,
   GussetConstructionKind,
+  HideCutRegionId,
+  LacingPatternKind,
+  LeatherFastenerKind,
+  LeatherProductionMode,
   SpecialtyLeatherConstructionMode,
   SquishElasticityPreset,
   WalletStyleKind,
@@ -358,6 +362,19 @@ export class StudioDrawer {
   #specialtyWidthMm = 20;
   #specialtyParamAVal = 2;
   #specialtyPitchMm = 3.85;
+  readonly #productionControlsBox: HTMLDivElement;
+  readonly #prodModeSelect: HTMLSelectElement;
+  readonly #prodCutRegionSelect: HTMLSelectElement;
+  readonly #prodFastenerSelect: HTMLSelectElement;
+  readonly #prodLacePatternSelect: HTMLSelectElement;
+  readonly #prodSizeMinInput: HTMLInputElement;
+  readonly #prodSizeMaxInput: HTMLInputElement;
+  readonly #prodTaperDegInput: HTMLInputElement;
+  readonly #prodStackLbl: HTMLSpanElement;
+  readonly #prodStackInput: HTMLInputElement;
+  readonly #prodMetricsEl: HTMLDivElement;
+  readonly #prodSheetPre: HTMLPreElement;
+  #prodRawStackMm = 6.4;
   readonly #leatherBuildBtn: HTMLButtonElement;
   readonly #leatherErrorEl: HTMLDivElement;
   readonly #leatherPatternSummary: HTMLDivElement;
@@ -869,6 +886,62 @@ export class StudioDrawer {
       this.#syncSpecialtyInputsForUnit(this.#lastDisplayUnit);
     });
 
+    this.#prodModeSelect = createCatalogSelectField({
+      testId: 'leather-prod-mode',
+      ariaLabel: 'Leather production mode',
+      defaultValue: 'contoured-belt',
+      className: 'studio-select studio-input-grow',
+    });
+    this.#prodCutRegionSelect = createCatalogSelectField({
+      testId: 'leather-prod-cut-region',
+      ariaLabel: 'Tannery hide cut region',
+      defaultValue: 'double-bend',
+      className: 'studio-select studio-input-grow',
+    });
+    this.#prodFastenerSelect = createCatalogSelectField({
+      testId: 'leather-prod-fastener',
+      ariaLabel: 'Hardware fastener kind',
+      defaultValue: 'chicago-screw',
+      className: 'studio-select studio-input-grow',
+    });
+    this.#prodLacePatternSelect = createCatalogSelectField({
+      testId: 'leather-prod-lace-pattern',
+      ariaLabel: 'Edge lacing pattern',
+      defaultValue: 'lace-mexican-round-1color',
+      className: 'studio-select studio-input-grow',
+    });
+    this.#prodSizeMinInput = makeNumInput('leather-prod-size-min', 'Minimum graded belt size', 32, '26', '130', '1');
+    this.#prodSizeMaxInput = makeNumInput('leather-prod-size-max', 'Maximum graded belt size', 40, '26', '130', '1');
+    this.#prodTaperDegInput = makeNumInput('leather-prod-taper-deg', 'Torso taper angle degrees', 10, '2', '25', '0.5');
+    this.#prodStackLbl = inlineLbl('Stack (mm)');
+    this.#prodStackInput = makeNumInput('leather-prod-stack-mm', 'Fastener raw leather stack thickness', 6.4, '0.001', undefined, 'any');
+    bindDisplayLengthInput(
+      this.#prodStackInput,
+      () => this.#lastDisplayUnit,
+      (v) => { this.#prodRawStackMm = v; },
+      { positiveOnly: true },
+    );
+    this.#prodMetricsEl = createHintText('', 'studio-hint-text', 'leather-production-metrics');
+    this.#prodMetricsEl.hidden = true;
+    this.#prodSheetPre = createEl('pre', {
+      className: 'studio-specialty-cutlist',
+      testId: 'leather-production-sheet-pre',
+    });
+    this.#prodSheetPre.hidden = true;
+    this.#productionControlsBox = createFieldGroup(
+      'studio-specialty-box',
+      'leather-production-controls',
+      createLabeledRow('Mode', this.#prodModeSelect),
+      createLabeledRow('Hide Cut', this.#prodCutRegionSelect),
+      createLabeledRow('Fastener', this.#prodFastenerSelect),
+      createLabeledRow('Lacing', this.#prodLacePatternSelect),
+      createStudioRow(inlineLbl('Min'), this.#prodSizeMinInput, inlineLbl('Max'), this.#prodSizeMaxInput),
+      createStudioRow(inlineLbl('Taper°'), this.#prodTaperDegInput, this.#prodStackLbl, this.#prodStackInput),
+      this.#prodMetricsEl,
+      this.#prodSheetPre,
+    );
+    this.#productionControlsBox.hidden = true;
+
     this.#leatherTemplateSelect.value = 'wallet';
     this.#syncTemplateVisibility('wallet');
     this.#leatherTemplateSelect.addEventListener('change', () =>
@@ -907,6 +980,20 @@ export class StudioDrawer {
                   finishedWidthMm: this.#specialtyWidthMm,
                   primaryParamMm: this.#specialtyParamAVal,
                   stitchPitchMm: this.#specialtyPitchMm,
+                },
+              }
+            : {}),
+          ...(kind === 'production-grading-lacing'
+            ? {
+                production: {
+                  mode: this.#prodModeSelect.value as LeatherProductionMode,
+                  hideCutRegionId: this.#prodCutRegionSelect.value as HideCutRegionId,
+                  fastenerKind: this.#prodFastenerSelect.value as LeatherFastenerKind,
+                  lacingPatternKind: this.#prodLacePatternSelect.value as LacingPatternKind,
+                  minSize: Number(this.#prodSizeMinInput.value) || 32,
+                  maxSize: Number(this.#prodSizeMaxInput.value) || 40,
+                  torsoTaperAngleDeg: Number(this.#prodTaperDegInput.value) || 10,
+                  rawStackMm: this.#prodRawStackMm,
                 },
               }
             : {}),
@@ -979,6 +1066,7 @@ export class StudioDrawer {
         this.#strapOptionsRow,
         this.#gussetOptionsRow,
         this.#specialtyControlsBox,
+        this.#productionControlsBox,
         createLabeledRow('Hide', this.#leatherHideSelect),
         this.#leatherHideMeta,
         this.#leatherPatternSummary,
@@ -1742,21 +1830,66 @@ export class StudioDrawer {
     const sr = studio.leatherPattern?.specialtyReport;
     if (sr !== undefined && this.#leatherTemplateSelect.value === 'specialty-multi-ply') {
       this.#specialtyMetricsEl.hidden = false;
-      this.#specialtyMetricsEl.dataset['mode'] = sr.mode;
-      this.#specialtyMetricsEl.dataset['plyCount'] = String(sr.plyCount);
-      this.#specialtyMetricsEl.dataset['deltaWMm'] = sr.maxWidthDeltaMm.toFixed(3);
-      this.#specialtyMetricsEl.dataset['deltaLMm'] = sr.maxLengthDeltaMm.toFixed(3);
-      this.#specialtyMetricsEl.dataset['matingParity'] = String(sr.allMatingSeamsMatched);
-      this.#specialtyMetricsEl.dataset['totalRuleMm'] = sr.totalCuttingRuleMm.toFixed(2);
-      this.#specialtyMetricsEl.dataset['tonnageStatus'] = sr.tonnageStatus;
-      this.#specialtyMetricsEl.dataset['co2LaserBlocked'] = String(sr.co2LaserBlocked);
+      Object.assign(this.#specialtyMetricsEl.dataset, {
+        mode: sr.mode,
+        plyCount: String(sr.plyCount),
+        deltaWMm: sr.maxWidthDeltaMm.toFixed(3),
+        deltaLMm: sr.maxLengthDeltaMm.toFixed(3),
+        matingParity: String(sr.allMatingSeamsMatched),
+        totalRuleMm: sr.totalCuttingRuleMm.toFixed(2),
+        tonnageStatus: sr.tonnageStatus,
+        co2LaserBlocked: String(sr.co2LaserBlocked),
+      });
       this.#specialtyMetricsEl.textContent =
         `${String(sr.plyCount)} plies · ΔW ${sr.maxWidthDeltaMm.toFixed(2)} mm · ΔL ${sr.maxLengthDeltaMm.toFixed(2)} mm · Parity ${sr.allMatingSeamsMatched ? '1:1' : 'CHECK'} · Rule ${sr.totalCuttingRuleMm.toFixed(1)} mm (${sr.totalCuttingRuleIn.toFixed(2)} in) · Tonnage ${sr.tonnageStatus} · Cobra Nm ${String(sr.recommendedCobraNeedleNm)}`;
       this.#specialtyCutListPre.hidden = sr.cutListMarkdown.length === 0;
       this.#specialtyCutListPre.textContent = sr.cutListMarkdown;
     } else {
-      this.#specialtyMetricsEl.hidden = true;
-      this.#specialtyCutListPre.hidden = true;
+      this.#specialtyMetricsEl.hidden = this.#specialtyCutListPre.hidden = true;
+    }
+    const pr = studio.leatherPattern?.productionReport;
+    if (pr !== undefined && this.#leatherTemplateSelect.value === 'production-grading-lacing') {
+      this.#prodMetricsEl.hidden = false;
+      const ds = this.#prodMetricsEl.dataset;
+      Object.assign(ds, {
+        mode: pr.mode,
+        hideCutRegion: pr.hideCutRegionId,
+        hidesRequired: String(pr.hidesRequired),
+        grossSqFt: pr.totalGrossHideSqFt.toFixed(4),
+        netYieldPct: pr.netYieldPct.toFixed(2),
+        interlockGain: pr.interlockCapacityGainRatio.toFixed(2),
+        costStatus: pr.costStatus,
+        tonnageStatus: pr.tonnageStatus,
+      });
+      const optDs: readonly (readonly [string, string | null])[] = [
+        ['stitchDiffMm', pr.stitchArcDifferentialMm?.toFixed(3) ?? null],
+        ['postFitStatus', pr.fastenerPostFitStatus],
+        ['recommendedPostMm', pr.recommendedPostMm?.toFixed(4) ?? null],
+        ['strandCount', pr.workingLaceStrandCount !== null ? String(pr.workingLaceStrandCount) : null],
+        ['spliceCount', pr.spliceCount !== null ? String(pr.spliceCount) : null],
+        ['spiralDiscOdMm', pr.spiralDiscDiameterMm?.toFixed(2) ?? null],
+      ];
+      for (const [k, v] of optDs) {
+        if (v !== null) ds[k] = v;
+        else delete ds[k];
+      }
+      const segs = [`${pr.mode} · ${String(pr.patternCount)} parts`];
+      if (pr.stitchArcDifferentialMm !== null) segs.push(`ΔStitch ${pr.stitchArcDifferentialMm.toFixed(1)} mm`);
+      if (pr.mode === 'contoured-belt' || pr.mode === 'graded-size-run') {
+        segs.push(`Interlock ${pr.interlockCapacityGainRatio.toFixed(2)}× · ${pr.totalGrossHideSqFt.toFixed(2)} ft² (${String(pr.hidesRequired)} hide)`);
+      }
+      if (pr.fastenerPostFitStatus !== null) {
+        segs.push(`Post ${pr.fastenerPostFitStatus === 'ok' ? 'PASS' : 'FAIL'} (${pr.fastenerPostFitStatus})${pr.recommendedPostMm !== null ? ` · Rec ${pr.recommendedPostMm.toFixed(3)} mm` : ''}`);
+      }
+      if (pr.workingLaceStrandCount !== null) {
+        segs.push(`${String(pr.workingLaceStrandCount)} strands (${String(pr.spliceCount ?? 0)} splice) · Disc OD ${(pr.spiralDiscDiameterMm ?? 0).toFixed(1)} mm`);
+      }
+      segs.push(`Rule ${pr.totalCuttingRuleMm.toFixed(1)} mm · Tonnage ${pr.tonnageStatus} · Cost ${pr.costStatus}`);
+      this.#prodMetricsEl.textContent = segs.join(' · ');
+      this.#prodSheetPre.hidden = pr.productionSheetMarkdown.length === 0;
+      this.#prodSheetPre.textContent = pr.productionSheetMarkdown;
+    } else {
+      this.#prodMetricsEl.hidden = this.#prodSheetPre.hidden = true;
     }
     if (studio.leatherNesting !== null) {
       const ln = studio.leatherNesting;
@@ -1851,6 +1984,7 @@ export class StudioDrawer {
     if (this.#lastDisplayUnit !== wb.displayUnit) {
       this.#lastDisplayUnit = wb.displayUnit;
       this.#syncSpecialtyInputsForUnit(wb.displayUnit);
+      this.#syncProductionInputsForUnit(wb.displayUnit);
     }
     const activeMoldComp = wb.evaluation?.features.find(
       (f) =>
@@ -1917,6 +2051,11 @@ export class StudioDrawer {
     this.#specialtyPitchInput.value = fmt(this.#specialtyPitchMm);
   }
 
+  #syncProductionInputsForUnit(unit: DisplayUnit): void {
+    this.#prodStackLbl.textContent = `Stack (${displayUnitSuffix(unit)})`;
+    this.#prodStackInput.value = formatDisplayLengthValue(this.#prodRawStackMm, unit, 'specialty');
+  }
+
   #syncTemplateVisibility(kind: LeatherStudioTemplateKind): void {
     this.#beltOptionsRow.hidden = kind !== 'belt';
     this.#beltFinishRow.hidden = kind !== 'belt';
@@ -1930,6 +2069,14 @@ export class StudioDrawer {
     } else {
       this.#specialtyMetricsEl.hidden = true;
       this.#specialtyCutListPre.hidden = true;
+    }
+    const isProd = kind === 'production-grading-lacing';
+    this.#productionControlsBox.hidden = !isProd;
+    if (isProd) {
+      this.#syncProductionInputsForUnit(this.#lastDisplayUnit);
+    } else {
+      this.#prodMetricsEl.hidden = true;
+      this.#prodSheetPre.hidden = true;
     }
   }
 

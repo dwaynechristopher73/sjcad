@@ -254,13 +254,22 @@ import {
   DEFAULT_EU_BUCKLE_FOLD_MM,
   DEFAULT_US_BUCKLE_FOLD_MM,
   DEVELOPABLE_CURVATURE_THRESHOLD,
+  HIDE_CUT_REGION_CATALOG,
+  LEATHER_FASTENER_CATALOG,
   LEATHER_OZ_TO_MM,
   MM2_PER_SQ_FT,
   SQUISH_ELASTICITY_PRESETS,
+  STANDARD_CHICAGO_POST_LENGTHS_MM,
+  STANDARD_RIVET_POST_LENGTHS_MM,
   buildBombeCrownPlyPatterns,
+  buildContouredBeltPattern,
   buildCurvedMandrelPlyPatterns,
   buildDefaultSpecialtyStack,
   buildDropInBagLinerPatterns,
+  buildGradedBeltSizeRun,
+  buildLacingAndSpiralDiscPatterns,
+  buildLeatherProductionBom,
+  buildLeatherProductionWorkbench,
   buildMysteryBraidPatterns,
   buildQuiltedPanelPatterns,
   buildSpecialtyCutListReport,
@@ -278,16 +287,23 @@ import {
   convertSpecialtyLengthFromMm,
   convertSpecialtyLengthToMm,
   createConeFrustumInput,
+  evaluateHardwareFastenerStackup,
   evaluateMultiPlyClickerTonnage,
   generateTurksHeadGeometry,
+  getHideCutRegion,
   isMaterialLaserSafe,
   isPlySafeForCo2Laser,
   leatherPatternToExport2DDocument,
+  mm2ToSqFt,
   mmToOz,
   ozToMm,
   pitchMmToSpi,
+  planHideStripYield,
+  renderLeatherProductionMarkdown,
+  serializeLeatherProductionJson,
   solveMatingSeamParity,
   spiToPitchMm,
+  sqFtToMm2,
   unrollAnalyticSurface,
   validateLeatherStackDFM,
   validateStitchAndLaceFeature,
@@ -346,10 +362,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.14.0');
+    expect(registry.platformVersion).toBe('1.15.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(75);
+    expect(registry.formulas.length).toBe(77);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -2941,5 +2957,154 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(sha256Hex(r2.timingSheetMarkdown)).toBe(sha256Hex(r3.timingSheetMarkdown));
     expect(sha256Hex(r1.reportJson)).toBe(sha256Hex(r2.reportJson));
     expect(sha256Hex(r2.reportJson)).toBe(sha256Hex(r3.reportJson));
+  });
+
+  it('verifies Wave 26 Option A Leathercraft Production Studio (EQ-LEATH-014 & EQ-LEATH-015: Trap L5-L10, 41.001264 mm stitch diff, 62.812919 mm kerf spiral disc, 4.60x Double Bend interlock, Zero-Fabrication BOM & K-08 3x)', () => {
+    // 1. Trap L5 + Hamilton Reconciliation #1: US 36 / 10 deg contoured frustum & piecewise phi > pi AABB guard
+    const belt = buildContouredBeltPattern({
+      sizeSystem: 'US',
+      nominalSize: 36,
+      widthMm: 38.1,
+      torsoTaperAngleDeg: 10,
+    });
+    expect(belt.centerlineArcRadiusMm).toBeCloseTo(838.081239, 5);
+    expect(belt.camberRiseMm).toBeCloseTo(175.584653, 5);
+    expect(belt.chordSpanMm).toBeCloseTo(1049.938208, 5);
+    expect(belt.aabbHeightMm).toBeCloseTo(209.693528, 5);
+    expect(belt.stitchArcDifferentialMm).toBeCloseTo(41.001264, 5);
+    expect(belt.requiresLaserPassThroughTiling).toBe(true);
+
+    const steepBelt = buildContouredBeltPattern({
+      sizeSystem: 'US',
+      nominalSize: 26,
+      widthMm: 38.1,
+      torsoTaperAngleDeg: 25,
+    });
+    expect(steepBelt.sweepAngleRad).toBeGreaterThan(Math.PI);
+    expect(steepBelt.chordSpanMm).toBeCloseTo(2 * steepBelt.outerEdgeRadiusMm, 5);
+    expect(steepBelt.aabbHeightMm).toBeCloseTo(
+      steepBelt.outerEdgeRadiusMm * (1 - Math.cos(steepBelt.sweepAngleRad * 0.5)),
+      5,
+    );
+
+    // 2. Trap L6: Fastener compression stackup PASS/FAIL flips across reference-default catalog
+    expect(STANDARD_CHICAGO_POST_LENGTHS_MM).toContain(4.7625);
+    expect(STANDARD_RIVET_POST_LENGTHS_MM).toContain(7.9375);
+    for (const spec of Object.values(LEATHER_FASTENER_CATALOG)) {
+      expect(spec.sourceTag).toBe('reference-default');
+    }
+    const chicagoPass = evaluateHardwareFastenerStackup({
+      fastenerKind: 'chicago-screw',
+      layerThicknessesMm: [3.2, 3.2],
+      candidatePostLengthMm: 4.7625,
+      strapWidthMm: 38.1,
+      endDistanceMm: 12.0,
+    });
+    expect(chicagoPass.passed).toBe(true);
+    expect(chicagoPass.postFitStatus).toBe('ok');
+    expect(chicagoPass.compressedStackMm).toBeCloseTo(5.76, 6);
+
+    const chicagoBottomed = evaluateHardwareFastenerStackup({
+      fastenerKind: 'chicago-screw',
+      layerThicknessesMm: [3.2, 3.2],
+      candidatePostLengthMm: 6.35,
+      strapWidthMm: 38.1,
+      endDistanceMm: 12.0,
+    });
+    expect(chicagoBottomed.passed).toBe(false);
+    expect(chicagoBottomed.postFitStatus).toBe('bottomed-out');
+
+    // 3. Trap L7: 2-yard working-strand splice rule & kerf-compensated Archimedean spiral lace disc
+    const lacingZeroKerf = buildLacingAndSpiralDiscPatterns({
+      panelWidthMm: 220,
+      panelHeightMm: 140,
+      cornerRadiusMm: 10,
+      patternKind: 'lace-mexican-round-1color',
+      stackThicknessMm: 3.6,
+      kerfMm: 0.0,
+      laceWidthOverrideMm: 3.175,
+      netLaceLengthOverrideMm: 3200,
+    });
+    const lacingLaserKerf = buildLacingAndSpiralDiscPatterns({
+      panelWidthMm: 220,
+      panelHeightMm: 140,
+      cornerRadiusMm: 10,
+      patternKind: 'lace-mexican-round-1color',
+      stackThicknessMm: 3.6,
+      kerfMm: 0.14,
+      laceWidthOverrideMm: 3.175,
+      netLaceLengthOverrideMm: 3200,
+    });
+    expect(lacingLaserKerf.workingStrandCount).toBe(2);
+    expect(lacingLaserKerf.spliceCount).toBe(1);
+    expect(lacingLaserKerf.grossLaceLengthMm).toBeCloseTo(3360.0, 6);
+    expect(lacingZeroKerf.spiralDisc.outerRadiusMm).toBeCloseTo(61.609495, 5);
+    expect(lacingLaserKerf.spiralDisc.outerRadiusMm).toBeCloseTo(62.812919, 5);
+    expect(
+      Math.abs(lacingLaserKerf.verifiedSpiralCutLengthMm - lacingLaserKerf.grossLaceLengthMm) /
+        lacingLaserKerf.grossLaceLengthMm,
+    ).toBeLessThanOrEqual(0.005);
+
+    // 4. Trap L8 & Trap L9: Exact MM2_PER_SQ_FT, Full-Side 220 mm belly exclusion & 4.60x Double Bend interlock
+    expect(sqFtToMm2(mm2ToSqFt(MM2_PER_SQ_FT))).toBeCloseTo(MM2_PER_SQ_FT, 10);
+    for (const region of Object.values(HIDE_CUT_REGION_CATALOG)) {
+      expect(region.sourceTag).toBe('reference-default');
+    }
+    const doubleBend = getHideCutRegion('double-bend');
+    const fullSide = getHideCutRegion('full-side');
+    expect(mm2ToSqFt(doubleBend.nominalLengthMm * doubleBend.nominalWidthMm)).toBeCloseTo(18.164099, 5);
+    expect(mm2ToSqFt(fullSide.nominalLengthMm * fullSide.nominalWidthMm)).toBeCloseTo(24.864633, 5);
+
+    const run36 = buildGradedBeltSizeRun({
+      sizeSystem: 'US',
+      minSize: 36,
+      maxSize: 36,
+      geometryKind: 'contoured',
+      widthMm: 38.1,
+      torsoTaperAngleDeg: 10,
+    });
+    const yieldDb = planHideStripYield({ hideCutRegionId: 'double-bend', gradedRun: run36 });
+    expect(yieldDb.naiveAabbStripsPerHide).toBe(5);
+    expect(yieldDb.stripsPerHideCapacity).toBe(23);
+    expect(yieldDb.interlockCapacityGainRatio).toBeCloseTo(4.6, 5);
+
+    const straightRun = buildGradedBeltSizeRun({
+      sizeSystem: 'US',
+      minSize: 36,
+      maxSize: 36,
+      geometryKind: 'straight',
+      widthMm: 38.1,
+    });
+    const yieldFullSide = planHideStripYield({ hideCutRegionId: 'full-side', gradedRun: straightRun });
+    expect(yieldFullSide.usableWidthMm).toBe(820);
+    expect(yieldFullSide.stripsPerHideCapacity).toBe(19);
+
+    // 5. Trap L10 & K-08 3x determinism: Zero-Fabrication BOM (unpriced_todo_owner & unknown_factor)
+    const wb = buildLeatherProductionWorkbench({
+      mode: 'graded-size-run',
+      gradedRun: {
+        sizeSystem: 'US',
+        minSize: 32,
+        maxSize: 40,
+        geometryKind: 'contoured',
+        widthMm: 38.1,
+        torsoTaperAngleDeg: 10,
+      },
+    });
+    const yieldRun = planHideStripYield({ hideCutRegionId: 'double-bend', gradedRun: wb.gradedRun! });
+    const bom1 = buildLeatherProductionBom({ workbench: wb, hideYield: yieldRun });
+    const bom2 = buildLeatherProductionBom({ workbench: wb, hideYield: yieldRun });
+    const bom3 = buildLeatherProductionBom({ workbench: wb, hideYield: yieldRun });
+    expect(bom1.costStatus).toBe('unpriced_todo_owner');
+    expect(bom1.totalMaterialCostUsd).toBeNull();
+    expect(bom1.clickerTonnage.tonnageStatus).toBe('unknown_factor');
+    expect(bom1.clickerTonnage.requiredTonnageTons).toBeNull();
+    const { productionSheetMarkdown, reportJson, ...bomCore } = bom1;
+    expect(renderLeatherProductionMarkdown(bomCore)).toBe(productionSheetMarkdown);
+    expect(serializeLeatherProductionJson(bomCore)).toBe(reportJson);
+    expect(sha256Hex(bom1.productionSheetMarkdown)).toBe(sha256Hex(bom2.productionSheetMarkdown));
+    expect(sha256Hex(bom2.productionSheetMarkdown)).toBe(sha256Hex(bom3.productionSheetMarkdown));
+    expect(sha256Hex(bom1.reportJson)).toBe(sha256Hex(bom2.reportJson));
+    expect(sha256Hex(bom2.reportJson)).toBe(sha256Hex(bom3.reportJson));
   });
 });

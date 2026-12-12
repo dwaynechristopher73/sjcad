@@ -1105,6 +1105,46 @@
       "category": "Surfacing & Leather",
       "summary": "Select the hide tannage, thickness, and usable sheet dimensions for pattern nesting."
     },
+    "leather-prod-cut-region": {
+      "title": "Tannery Hide Cut Region",
+      "category": "Surfacing & Leather",
+      "summary": "Select Double Bend, Single Bend, Double Shoulder, Culatta, or Full Side with exact 92,903.04 mm²/ft² area and belly-exclusion margins."
+    },
+    "leather-prod-fastener": {
+      "title": "Hardware Fastener Stackup Kind",
+      "category": "Surfacing & Leather",
+      "summary": "Choose Chicago Screw, Double-Cap Rivet, #9 Copper Rivet & Burr, Line 24 Snap, or Line 20 Snap for compressed post-length and tear-out verification."
+    },
+    "leather-prod-lace-pattern": {
+      "title": "Edge-Lacing Pattern",
+      "category": "Surfacing & Leather",
+      "summary": "Select Mexican Round Braid, Double Loop, Whip Stitch, Florentine, or Running Stitch for 2-yard working-strand splices and kerf spiral lace discs."
+    },
+    "leather-prod-mode": {
+      "title": "Leather Production Mode",
+      "category": "Surfacing & Leather",
+      "summary": "Switch between Contoured Frustum Belt, Graded Size-Run & Hide Yield, Edge-Lacing & Spiral Disc CAM, and Hardware Fastener Stackup."
+    },
+    "leather-prod-size-max": {
+      "title": "Maximum Graded Belt Size",
+      "category": "Surfacing & Leather",
+      "summary": "Upper commercial belt size for graded size runs (US 26–60 in or EU 70–130 cm), tagged for laser pass-through tiling over 1016 mm."
+    },
+    "leather-prod-size-min": {
+      "title": "Minimum Graded Belt Size",
+      "category": "Surfacing & Leather",
+      "summary": "Lower commercial belt size for graded size runs (US 26–60 in or EU 70–130 cm); midpoint drives single contoured belt preview."
+    },
+    "leather-prod-stack-mm": {
+      "title": "Fastener Raw Leather Stack Thickness",
+      "category": "Surfacing & Leather",
+      "summary": "Uncompressed leather stack thickness at the fastener or lacing station in the active display unit (mm, µm, or in) for compression stackup checks."
+    },
+    "leather-prod-taper-deg": {
+      "title": "Contoured Belt Torso Taper Angle",
+      "category": "Surfacing & Leather",
+      "summary": "Half-cone torso taper angle (2°–25°, typically 8°–14°) governing frustum arc radius, camber rise, and inner-vs-outer stitch arc differential."
+    },
     "leather-specialty-bombe-profile": {
       "title": "Bombe Crown Cross-Section Profile",
       "category": "Surfacing & Leather",
