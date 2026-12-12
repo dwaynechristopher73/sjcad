@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.14.0",
+  "platformVersion": "1.15.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2378,6 +2378,76 @@
         "K-08"
       ],
       "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-014",
+      "title": "Contoured Frustum Belt Concentric-Arc Mapping (Piecewise phi > pi AABB Guard), Hardware Fastener Compression/Tear-Out Stackup & 2-Yard Kerf-Compensated Archimedean Spiral Lace Disc (Trap L5-L7)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "R_c = (S/(2*pi))/sin(alpha); phi = L/R_c; C_span = phi <= pi ? 2*R_out*sin(phi/2) : 2*R_out; H_AABB = phi <= pi ? R_out - R_in*cos(phi/2) : R_out*(1 - cos(phi/2)); DeltaL_stitch = phi*(W - 2*m); T_comp = T_raw*(1 - c_comp); p = L_post - (T_comp + t_burr); L_gross = L_net + (N_strands - 1)*L_splice + 2*L_tail; R_disc = sqrt(r_core^2 + L_gross*(w_lace + w_kerf)/pi)",
+      "units": "mm, deg, rad, mm^2, N, MPa",
+      "toleranceOrBound": "US 36 / 10 deg analytic parity <= 1e-6 mm (R_c=838.081239, DeltaL_stitch=41.001264 mm); piecewise phi > pi guard on US 26 / 25 deg; 5 reference-default fasteners PASS/FAIL stackup & r_edge >= 2.0 tear-out; 2-yard rule (1828.8 mm) & 0.14 mm CO2 kerf spiral disc R_disc=62.812919 mm <= 1e-6 mm (polygonal arc <= 0.5%)",
+      "sourceFiles": [
+        "packages/leather/src/production/contoured-grading-and-lacing.ts"
+      ],
+      "exportedSymbols": [
+        "STANDARD_CHICAGO_POST_LENGTHS_MM",
+        "STANDARD_RIVET_POST_LENGTHS_MM",
+        "LEATHER_FASTENER_CATALOG",
+        "buildContouredBeltPattern",
+        "evaluateHardwareFastenerStackup",
+        "buildLacingAndSpiralDiscPatterns",
+        "buildGradedBeltSizeRun",
+        "buildLeatherProductionWorkbench"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/production/contoured-grading-and-lacing.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-01",
+        "L-02",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 1",
+        "Test 4"
+      ]
+    },
+    {
+      "id": "EQ-LEATH-015",
+      "title": "Tannery Hide-Cut Region Yield (1 ft^2 = 92,903.04 mm^2 & Full-Side 220 mm Belly Exclusion), Concentric-Arc Interlock Packing (4.60x) & Zero-Fabrication Shop BOM / Clicker Tonnage (Trap L8-L10)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "normative",
+      "formula": "1 ft^2 === 144 * 25.4^2 = 92903.04 mm^2; W_usable = W_hide - m_spine - m_belly; N_AABB = floor((W_usable + g)/(H_AABB + g)); N_interlock = 1 + floor((W_usable - H_AABB)/(W + g)); G_interlock = N_interlock / N_AABB",
+      "units": "mm, mm^2, ft^2, in, tons, USD",
+      "toleranceOrBound": "MM2_PER_SQ_FT=92903.04 round-trip <= 1e-12; Double Bend=18.164099 ft^2, Full Side=24.864633 ft^2 (220 mm belly excl -> W_usable=820 mm preventing 5/7 rows); US 36 / 10 deg Double Bend interlock 23 vs 5 = 4.600x; Zero-Fabrication unpriced_todo_owner (null USD) & unknown_factor (null tons); DFM-L04 CO2 interlock; K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/leather/src/production/hide-yield-and-shop-costing.ts"
+      ],
+      "exportedSymbols": [
+        "HIDE_CUT_REGION_CATALOG",
+        "mm2ToSqFt",
+        "sqFtToMm2",
+        "getHideCutRegion",
+        "planHideStripYield",
+        "buildLeatherProductionBom",
+        "renderLeatherProductionMarkdown",
+        "serializeLeatherProductionJson"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/production/hide-yield-and-shop-costing.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-04",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 4"
+      ]
     }
   ]
 }
