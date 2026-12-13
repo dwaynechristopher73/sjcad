@@ -165,7 +165,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'cam-millturn-cy',
       'cam-millturn-post-backplot',
       'cam-workholding-setups',
-      'cam-probing-pickup',
+      'cam-probing-pickup-a',
+      'cam-probing-pickup-b',
     ]),
   }),
 ]);
