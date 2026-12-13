@@ -53,17 +53,26 @@ import {
 } from '@sjcad/kernel';
 import {
   applySolvedPosesToAssembly,
+  buildMachineryMechanismsBenchReport,
   checkAssemblyInterference,
   computeAssemblyMassProperties,
   computeCachedPartBomMetrics,
   createSE3,
+  evaluateBoltedJoint,
   evaluateExplodedView,
+  evaluateShaftKeyway,
   expSO3,
   extractAssemblyBom,
   flattenAssemblyInstances,
   generateAutoExplodedView,
   identityMat3,
+  PLANAR_MECHANISM_PRESETS,
   solveAssemblyMatesV2,
+  solveCrankSliderPose,
+  solveFourBarPose,
+  sweepCrankSliderCycle,
+  sweepFourBarCycle,
+  synthesizeRadialDiscCam,
   validateAssemblyDocument,
   validateAssemblyMateConstraint,
   type AssemblyDocument,
@@ -204,6 +213,7 @@ import {
   type AssemblyXcafNode,
   type ClickerPressSpec,
   type Contour2D,
+  type Curve2D,
   type DrawingBomRow,
   type DroHoleInput,
   type Export2DDocument,
@@ -370,6 +380,8 @@ import type {
   LeatherPatternResultPayload,
   LeatherProductionReportSummary,
   LeatherProductionRequestParams,
+  MachineryMechanismsReportPayload,
+  MachineryMechanismsRequestParams,
   NurbsPreviewPreset,
   NurbsPreviewResultPayload,
   SheetMetalFlatExportPayload,
@@ -3971,7 +3983,243 @@ function buildDrawingHlrPreview(
   };
 }
 
-function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPayload {
+function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
+  readonly title: string;
+  readonly doc: Export2DDocument;
+  readonly report: MachineryMechanismsReportPayload;
+} {
+  const req: MachineryMechanismsRequestParams = params.mechanisms ?? {
+    mode: 'four-bar',
+    camLaw: 'cycloidal',
+    crankRpm: 120,
+    boltClass: '10.9',
+    boltLubrication: 'dry-black-oxide',
+    boltExternalLoadN: 20000,
+    shaftDiameterMm: 25,
+    shaftTorqueNm: 120,
+  };
+  const omega = Math.max(0.1, Number.isFinite(req.crankRpm) ? req.crankRpm : 120) * (Math.PI / 30);
+  const mkC = (id: string, role: Contour2D['role'], closed: boolean, curves: readonly Curve2D[]): Contour2D => ({
+    id, role, closed, nestingDepth: 0, curves,
+  });
+  const mkL = (a: readonly [number, number], b: readonly [number, number]): Curve2D => ({
+    kind: 'line', start: [a[0], a[1]], end: [b[0], b[1]],
+  });
+  const mkCir = (c: readonly [number, number], radius: number): Curve2D => ({
+    kind: 'circle', center: [c[0], c[1]], radius,
+  });
+  const mkPoly = (pts: readonly (readonly [number, number])[], closed: boolean): Curve2D => ({
+    kind: 'polyline', points: pts.map((p) => [p[0], p[1]]), closed,
+  });
+  const mkBox = (x0: number, y0: number, x1: number, y1: number): Curve2D =>
+    mkPoly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true);
+
+  const cutContours: Contour2D[] = [];
+  const penContours: Contour2D[] = [];
+  const constrContours: Contour2D[] = [];
+  let title = 'Mechanisms Bench';
+  const baseReport: MachineryMechanismsReportPayload = {
+    mode: req.mode,
+    passed: true,
+    grashofClass: null,
+    minTransmissionAngleDeg: null,
+    crankSliderStrokeMm: null,
+    quickReturnRatio: null,
+    camMaxPressureAngleDeg: null,
+    camMinConvexRadiusMm: null,
+    camHasUndercut: false,
+    boltStiffnessFactorC: null,
+    boltSeparationFactorN0: null,
+    boltProofUtilizationPct: null,
+    boltMinEngagementAlMm: null,
+    shaftTwistDegPerM: null,
+    keyShearSafetyFactor: null,
+    keyCrushingSafetyFactor: null,
+    governingKeyMode: 'none',
+    warnings: [],
+    calculationSheetMarkdown: '',
+  };
+  let report: MachineryMechanismsReportPayload = baseReport;
+
+  if (req.mode === 'four-bar') {
+    const spec = PLANAR_MECHANISM_PRESETS['grashof-crank-rocker'].fourBar;
+    const sw = sweepFourBarCycle(spec, { omega2RadPerS: omega, stepCount: 72 });
+    const pose = solveFourBarPose(spec, Math.PI / 3, omega, 0);
+    const o4: readonly [number, number] = [spec.groundMm, 0];
+    cutContours.push(mkC('four-bar-locus', 'outer', true, [mkPoly(sw.couplerLocusMm, true)]));
+    penContours.push(mkC('four-bar-links', 'open', false, [
+      mkL([0, 0], pose.jointAMm), mkL(pose.jointAMm, pose.jointBMm), mkL(pose.jointBMm, o4), mkL([0, 0], o4),
+      mkCir([0, 0], 2.5), mkCir(o4, 2.5), mkCir(pose.jointAMm, 2.5), mkCir(pose.jointBMm, 2.5), mkCir(pose.couplerPointMm, 2),
+    ]));
+    constrContours.push(mkC('four-bar-crank', 'open', true, [mkCir([0, 0], spec.crankMm)]));
+    title = `Grashof 4-Bar Linkage (${sw.classification.linkageClass})`;
+    const calculationSheetMarkdown = buildMachineryMechanismsBenchReport({
+      title,
+      mode: 'four-bar',
+      kinematicsSummaryLines: [
+        `4-Bar (${sw.classification.linkageClass}, L=${spec.groundMm}/${spec.crankMm}/${spec.couplerMm}/${spec.rockerMm} mm, ${req.crankRpm} RPM)`,
+        `Min/Max Transmission Angle: ${sw.minTransmissionAngleDeg.toFixed(2)} / ${sw.maxTransmissionAngleDeg.toFixed(2)} deg (${sw.transmissionStatus})`,
+        `Pose @ 60 deg: mu=${pose.transmissionAngleDeg.toFixed(2)} deg, w4=${pose.omega4RadPerS.toFixed(3)} rad/s, MA=${pose.mechanicalAdvantage !== null ? pose.mechanicalAdvantage.toFixed(3) : 'n/a'}`,
+      ],
+    }).calculationSheetMarkdown;
+    report = {
+      ...baseReport,
+      passed: sw.transmissionStatus === 'ok' && !sw.classification.isChangePoint,
+      grashofClass: sw.classification.linkageClass,
+      minTransmissionAngleDeg: sw.minTransmissionAngleDeg,
+      warnings: sw.warnings,
+      calculationSheetMarkdown,
+    };
+  } else if (req.mode === 'crank-slider') {
+    const spec = PLANAR_MECHANISM_PRESETS['offset-crank-slider'].crankSlider;
+    const sw = sweepCrankSliderCycle(spec, { omega2RadPerS: omega, stepCount: 72 });
+    const pose = solveCrankSliderPose(spec, Math.PI / 4, omega, 0);
+    const e = spec.offsetMm ?? 0;
+    const [sx, sy] = pose.sliderPinMm;
+    cutContours.push(
+      mkC('cs-crank', 'outer', true, [mkCir([0, 0], spec.crankRadiusMm)]),
+      mkC('cs-slider', 'outer', true, [mkBox(sx - 8, sy - 5, sx + 8, sy + 5)]),
+    );
+    penContours.push(mkC('cs-links', 'open', false, [
+      mkL([0, 0], pose.crankPinMm), mkL(pose.crankPinMm, pose.sliderPinMm),
+      mkCir([0, 0], 2.5), mkCir(pose.crankPinMm, 2.5), mkCir(pose.sliderPinMm, 2.5),
+    ]));
+    constrContours.push(mkC('cs-rail', 'open', false, [mkL([sw.xMinMm, e], [sw.xMaxMm, e])]));
+    title = `Offset Crank-Slider (S=${sw.strokeMm.toFixed(2)} mm)`;
+    const calculationSheetMarkdown = buildMachineryMechanismsBenchReport({
+      title,
+      mode: 'crank-slider',
+      kinematicsSummaryLines: [
+        `Offset Crank-Slider (r=${spec.crankRadiusMm}, l=${spec.rodLengthMm}, e=${e} mm, ${req.crankRpm} RPM)`,
+        `Exact Stroke: ${sw.strokeMm.toFixed(3)} mm (+${sw.strokeDeltaOverInlineMm.toFixed(3)} mm vs 2r), Q_R=${sw.quickReturnRatio.toFixed(4)}`,
+        `Peak Velocity/Accel: ${sw.peakAbsVelocityMmPerS.toFixed(1)} mm/s, ${sw.peakAbsAccelMmPerS2.toFixed(0)} mm/s^2`,
+      ],
+    }).calculationSheetMarkdown;
+    report = {
+      ...baseReport,
+      crankSliderStrokeMm: sw.strokeMm,
+      quickReturnRatio: sw.quickReturnRatio,
+      warnings: sw.warnings,
+      calculationSheetMarkdown,
+    };
+  } else if (req.mode === 'radial-cam') {
+    const baseCam = PLANAR_MECHANISM_PRESETS['radial-disc-cam'].radialCam;
+    const law = req.camLaw === 'dwell' ? 'cycloidal' : req.camLaw;
+    const cam = synthesizeRadialDiscCam({
+      ...baseCam,
+      omegaRadPerS: omega,
+      segments: baseCam.segments.map((s) => (s.law === 'dwell' ? s : { ...s, law })),
+    });
+    const boreR = Math.max(4, Math.min(14, (Number.isFinite(req.shaftDiameterMm) ? req.shaftDiameterMm : 25) * 0.5));
+    cutContours.push(
+      mkC('cam-profile', 'outer', true, [mkPoly(cam.camProfilePointsMm, true)]),
+      mkC('cam-bore', 'hole', true, [mkCir([0, 0], boreR)]),
+    );
+    constrContours.push(
+      mkC('cam-pitch', 'open', true, [mkPoly(cam.pitchCurvePointsMm, true)]),
+      mkC('cam-circles', 'open', true, [mkCir([0, 0], cam.baseRadiusMm), mkCir([0, 0], cam.primeRadiusMm)]),
+    );
+    title = `Radial Disc Cam (${law})`;
+    const calculationSheetMarkdown = buildMachineryMechanismsBenchReport({
+      title,
+      mode: 'radial-cam',
+      kinematicsSummaryLines: [
+        `Radial Disc Cam (${law}, Rb=${cam.baseRadiusMm} mm, rf=${cam.rollerRadiusMm} mm, lift=${cam.maxLiftMm.toFixed(1)} mm, ${req.crankRpm} RPM)`,
+        `Max Pressure Angle: ${cam.maxAbsPressureAngleDeg.toFixed(2)} deg (<= 30 deg: ${cam.exceedsPressureAngleLimit ? 'FAIL' : 'PASS'})`,
+        `Min Convex Cam Radius: ${cam.minConvexCamRadiusMm.toFixed(3)} mm (undercut: ${cam.hasUndercutOrCusp ? 'YES' : 'NO'})`,
+      ],
+    }).calculationSheetMarkdown;
+    report = {
+      ...baseReport,
+      passed: cam.passed,
+      camMaxPressureAngleDeg: cam.maxAbsPressureAngleDeg,
+      camMinConvexRadiusMm: cam.minConvexCamRadiusMm,
+      camHasUndercut: cam.hasUndercutOrCusp,
+      warnings: cam.warnings,
+      calculationSheetMarkdown,
+    };
+  } else {
+    const loadN = Math.max(0, Number.isFinite(req.boltExternalLoadN) ? req.boltExternalLoadN : 20000);
+    const dO = Math.max(6, Math.min(110, Number.isFinite(req.shaftDiameterMm) ? req.shaftDiameterMm : 25));
+    const torqueNm = Math.max(0, Number.isFinite(req.shaftTorqueNm) ? req.shaftTorqueNm : 120);
+    const jointBase = {
+      nominalDiameterMm: 10, pitchMm: 1.5, propertyClass: req.boltClass, gripLengthMm: 30,
+      memberMaterial: 'steel-1018' as const, lubrication: req.boltLubrication,
+      externalTensileLoadN: loadN, tappedHostMaterial: 'aluminum-6061-t6' as const, threadEngagementLengthMm: 10,
+    };
+    const baseJoint = evaluateBoltedJoint(jointBase);
+    const bj = req.boltLubrication === 'moly-anti-seize'
+      ? evaluateBoltedJoint({ ...jointBase, appliedTorqueNm: baseJoint.drySpecTorqueNm })
+      : baseJoint;
+    const sk = evaluateShaftKeyway({
+      outerDiameterMm: dO, unsupportedLengthMm: 500, torqueNm, bendingMomentNm: torqueNm * 0.5,
+      shaftMaterial: 'steel-1045-cd', hubMaterial: 'aluminum-6061-t6',
+      keyEffectiveLengthMm: 32, hasKeyway: true, stiffnessTier: 'general-1.00-deg-m',
+    });
+    const rS = dO * 0.5, kb = sk.keySpec?.widthBMm ?? 8, kh = sk.keySpec?.heightHMm ?? 7, kt1 = sk.keySpec?.shaftGrooveDepthT1Mm ?? 4;
+    cutContours.push(
+      mkC('shaft-od', 'outer', true, [mkCir([0, 0], rS)]),
+      mkC('hub-od', 'outer', true, [mkCir([0, 0], rS * 1.9)]),
+      mkC('parallel-key', 'outer', true, [mkBox(-kb * 0.5, rS - kt1, kb * 0.5, rS - kt1 + kh)]),
+    );
+    const bx = rS * 3.4;
+    penContours.push(mkC('bolt-frustum', 'open', false, [
+      mkBox(bx - 5, -15, bx + 5, 15),
+      mkL([bx - 7.5, 15], [bx - 16.16, 0]), mkL([bx + 7.5, 15], [bx + 16.16, 0]),
+      mkL([bx - 7.5, -15], [bx - 16.16, 0]), mkL([bx + 7.5, -15], [bx + 16.16, 0]),
+    ]));
+    constrContours.push(mkC('shaft-axes', 'open', false, [mkL([-rS * 2.1, 0], [rS * 2.1, 0]), mkL([0, -rS * 2.1], [0, rS * 2.1])]));
+    title = `Bolted Joint (M10 Cl.${req.boltClass}) & Shaft (Ø${dO.toFixed(1)} mm)`;
+    const rep = buildMachineryMechanismsBenchReport({ title, mode: 'bolted-joint-shaft', boltedJoint: bj, shaftKeyway: sk });
+    report = {
+      ...baseReport,
+      passed: rep.passed,
+      boltStiffnessFactorC: bj.jointStiffnessFactorC,
+      boltSeparationFactorN0: bj.separationSafetyFactorN0,
+      boltProofUtilizationPct: bj.proofUtilizationPct,
+      boltMinEngagementAlMm: bj.minThreadEngagementMm,
+      shaftTwistDegPerM: sk.twistDegPerMeter,
+      keyShearSafetyFactor: sk.keyShearSafetyFactor,
+      keyCrushingSafetyFactor: sk.keyCrushingSafetyFactor,
+      governingKeyMode: sk.governingKeyMode,
+      warnings: rep.warnings,
+      calculationSheetMarkdown: rep.calculationSheetMarkdown,
+    };
+  }
+
+  const layers: Layer2D[] = [
+    ...(cutContours.length > 0 ? [{ name: 'CUT', operation: 'cut' as const, contours: cutContours }] : []),
+    ...(penContours.length > 0 ? [{ name: 'PEN', operation: 'pen' as const, contours: penContours }] : []),
+    ...(constrContours.length > 0 ? [{ name: 'CONSTRUCTION', operation: 'construction' as const, contours: constrContours }] : []),
+  ];
+  return {
+    title,
+    doc: { name: `mechanisms-${req.mode}`, precisionProfile: 'machining', units: 'mm', bounds: computeDocumentBounds(layers, 0.05), layers },
+    report,
+  };
+}
+
+export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPayload {
+  if (params.source === 'mechanisms-bench') {
+    const { title, doc, report } = evaluateMechanismsBench(params);
+    const svgRes = exportLightburnSvg(doc, 8, 0.45);
+    const edgeCount = doc.layers.reduce((acc, l) => acc + l.contours.length, 0);
+    return {
+      title,
+      source: params.source,
+      convention: params.convention,
+      includeHiddenLines: params.includeHiddenLines,
+      svgPreview: svgRes.content,
+      views: [{ view: 'front', visibleEdgeCount: edgeCount, hiddenEdgeCount: 0, deduplicatedHiddenCount: 0 }],
+      bounds2D: {
+        widthMm: Math.max(0, doc.bounds.max[0] - doc.bounds.min[0]),
+        heightMm: Math.max(0, doc.bounds.max[1] - doc.bounds.min[1]),
+      },
+      totalVisibleEdges: edgeCount,
+      totalHiddenEdges: 0,
+      mechanismsReport: report,
+    };
+  }
   if (params.views.length === 0) {
     throw new RangeError('Select at least one orthographic or isometric view before generating HLR.');
   }
@@ -4076,10 +4324,38 @@ function makeHlrTextArtifact(
   return { filename, mimeType, payloadText, bytes: payloadText.length, summary };
 }
 
-function handleExportHlrOrSetupPackage(
+export function handleExportHlrOrSetupPackage(
   format: HlrPackageExportFormat,
   params: HlrPreviewRequestParams,
 ): HlrPackageExportPayload {
+  if (params.source === 'mechanisms-bench') {
+    const { doc, report } = evaluateMechanismsBench(params);
+    const slug = `mechanisms-${report.mode}`;
+    if (format === 'hlr-svg') {
+      const svg = exportLightburnSvg(doc, 8, 0.35);
+      return makeHlrTextArtifact(
+        `${slug}.svg`,
+        'image/svg+xml;charset=utf-8',
+        svg.content,
+        `Mechanisms 1:1 SVG (${report.mode}, ${String(svg.content.length)} B)`,
+      );
+    }
+    if (format === 'hlr-dxf') {
+      const dxf = exportAc1015Dxf(doc);
+      return makeHlrTextArtifact(
+        `${slug}.dxf`,
+        'application/dxf;charset=utf-8',
+        dxf.content,
+        `Mechanisms 1:1 DXF AC1015 (${report.mode}, ${String(dxf.content.length)} B)`,
+      );
+    }
+    return makeHlrTextArtifact(
+      `${slug}-calc-sheet.md`,
+      'text/markdown;charset=utf-8',
+      report.calculationSheetMarkdown,
+      `Mechanisms Calc Sheet MD (${report.mode}, ${report.passed ? 'PASS' : 'WARN'}, ${String(report.calculationSheetMarkdown.length)} B)`,
+    );
+  }
   if (params.views.length === 0) {
     throw new RangeError('Select at least one orthographic or isometric view before exporting HLR.');
   }

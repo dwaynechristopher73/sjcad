@@ -20,7 +20,9 @@
     "src/mate-schema.ts",
     "src/exploded-view.ts",
     "src/mate-residuals.ts",
-    "src/mate-solver.ts"
+    "src/mate-solver.ts",
+    "src/mechanisms/planar-kinematics.ts",
+    "src/mechanisms/bolted-joint-and-shaft-keyway.ts"
   ],
   "thresholds": {
     "high": 80,

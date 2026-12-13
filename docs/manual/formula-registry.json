@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.15.0",
+  "platformVersion": "1.16.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2448,6 +2448,74 @@
       "calibrationTests": [
         "Test 4"
       ]
+    },
+    {
+      "id": "EQ-ASSY-006",
+      "title": "Planar Mechanism Kinematics: Grashof 4-Bar Linkage, Offset Crank-Slider & Radial Disc Cam-Follower Synthesis (Trap M4-M6)",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "assembly",
+      "provenance": "exact-analytical",
+      "formula": "mu_eff = acos(|(L3^2+L4^2-s^2)/(2*L3*L4)|); w3 = L2*w2*sin(th4-th2)/(L3*sin(th3-th4)); w4 = L2*w2*sin(th3-th2)/(L4*sin(th3-th4)); S = sqrt((l+r)^2-e^2) - sqrt((l-r)^2-e^2); alpha(th) = atan2(s'-e, R); rho_pitch = (R^2+(s'-e)^2)^(3/2)/(R^2+(s'-e)*(2*s'-e)-R*s''); rho_cam = rho_pitch - r_f",
+      "units": "mm, rad, deg, rad/s, rad/s^2, mm/s, mm/s^2",
+      "toleranceOrBound": "4-bar closure <= 1e-12 mm (100/40/90/70 mu_min=41.752205 deg; Trap M4 100/45/80/70 mu_min=29.737902 deg < 40 deg); offset crank-slider 30/100/20 S=61.370286 mm & Q_R=1.090006 (|e|+r>=l throws CRANK_SLIDER_LOCKUP); radial cam decoupled fine sub-grid (>= 600 sub-steps/seg) Trap M6 Rb=18,rf=14,h=20,beta=45 deg rho_cam=-2.004599 mm < 0 & |alpha_max|=51.151272 deg",
+      "sourceFiles": [
+        "packages/assembly/src/mechanisms/planar-kinematics.ts"
+      ],
+      "exportedSymbols": [
+        "MechanismError",
+        "PLANAR_MECHANISM_PRESETS",
+        "classifyGrashofFourBar",
+        "solveFourBarPose",
+        "sweepFourBarCycle",
+        "solveCrankSliderPose",
+        "sweepCrankSliderCycle",
+        "evaluateRadialCamMotionLaw",
+        "synthesizeRadialDiscCam"
+      ],
+      "verificationTests": [
+        "packages/assembly/tests/mechanisms/planar-kinematics.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-ASSY-007",
+      "title": "Bolted-Joint Preload, Two-Frusta Stiffness, Fatigue & Thread-Stripping Mechanics + Shaft-Keyway Wind-Up & Hub Crushing Bench (Trap M7-M9)",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "assembly",
+      "provenance": "reference-default",
+      "formula": "A_t = (pi/4)*(d-0.938194*p)^2; k_b = A_d*A_t*E_b/(A_d*l_t+A_t*l_d); k_m = k_frustum(E,d,D_w,L/2)/2; C = k_b/(k_b+k_m); T = K*F_i*d/1000; n_0 = F_i/((1-C)*P); L_e,min = sqrt(3)*S_ut,b*A_t/(0.75*pi*d*S_ut,h); theta_deg_m = T*1000*180/(pi*G*J); k_w = 1-0.2*(b/d_o)-1.1*(t1/d_o); h_eff = min(t1, h-t1)",
+      "units": "mm, mm^2, mm^4, N, N/mm, MPa, N*m, rad, deg/m",
+      "toleranceOrBound": "M10x1.5 Cl.10.9 A_t=57.989597, C=0.192107, n_0=2.234114; Trap M7 dry torque on moly K=0.12 hits 125.00% F_p over-yield (Soderberg clamped >= 0); Trap M8 6061-T6 L_e,min=14.301159 mm (1D SF=0.699244); Trap M9 25 mm 1045 CD @ 120 N*m hits 2.260845 deg/m & 8x7 key Al hub crushing h_eff=3.0 mm governs 2.3736x over shear; K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/assembly/src/mechanisms/bolted-joint-and-shaft-keyway.ts"
+      ],
+      "exportedSymbols": [
+        "BOLT_PROPERTY_CLASS_CATALOG",
+        "BOLT_LUBRICATION_CATALOG",
+        "CLAMPED_MEMBER_MATERIAL_CATALOG",
+        "PARALLEL_KEY_CATALOG",
+        "SHAFT_MATERIAL_CATALOG",
+        "computeMetricTensileStressAreaMm2",
+        "computeFrustumMemberStiffnessNPerMm",
+        "evaluateBoltedJoint",
+        "selectParallelKeyForShaft",
+        "evaluateShaftKeyway",
+        "buildMachineryMechanismsBenchReport",
+        "renderMachineryBenchMarkdown",
+        "serializeMachineryBenchJson"
+      ],
+      "verificationTests": [
+        "packages/assembly/tests/mechanisms/bolted-joint-and-shaft-keyway.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "K-08"
+      ],
+      "calibrationTests": []
     }
   ]
 }

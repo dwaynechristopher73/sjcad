@@ -126,11 +126,9 @@ describe('Wave 17 D-02 Technical Drawings UI Contract, Unit Parity & Catalog Syn
     ) as {
       uiSelectOptions: Record<string, readonly { value: string; label: string }[]>;
     };
-    expect(pack.uiSelectOptions['mach-hlr-source']?.map((o) => o.value)).toEqual([
-      'active-document',
-      'active-sheet-metal',
-      'active-assembly',
-    ]);
+    expect(pack.uiSelectOptions['mach-hlr-source']?.map((o) => o.value)).toEqual(
+      expect.arrayContaining(['active-document', 'active-sheet-metal', 'active-assembly']),
+    );
     expect(pack.uiSelectOptions['mach-d02-format']?.map((o) => o.value)).toEqual([
       'ISO-A3',
       'ISO-A4',

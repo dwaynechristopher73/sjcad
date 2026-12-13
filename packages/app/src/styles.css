@@ -1643,8 +1643,18 @@ select:focus-visible {
   padding: 2px 6px;
 }
 
-.mach-pmi-3d-controls[hidden] {
+.mach-pmi-3d-controls[hidden],
+.mach-mechanisms-controls[hidden] {
   display: none;
+}
+
+.mach-mechanisms-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
 }
 
 .mach-pmi-3d-controls {
