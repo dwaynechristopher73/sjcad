@@ -5,8 +5,8 @@
   "pinnedRef": "abc-dataset-v00-step-chunk0000-first1000",
   "manifestChecksumsPinned": true,
   "licenseAccepted": true,
-  "commit": "b521eaf",
-  "generatedAtIso": "2026-12-12T09:37:02.866Z",
+  "commit": "6436176",
+  "generatedAtIso": "2026-12-13T17:03:12.866Z",
   "hostClass": "desktop",
   "totalModels": 1000,
   "passedModels": 982,
@@ -19,6 +19,6 @@
     "unit": "pct",
     "testCount": 1000,
     "passedTestCount": 982,
-    "notes": "982/1000 ABC STEP models valid & tessellated (98.2%; healed=11; relativeTess=277); 4 crashes; peakRSS=1.204GB; 0 leaked handles"
+    "notes": "982/1000 ABC STEP models valid & tessellated (98.2%; healed=11; relativeTess=277); 4 crashes; peakRSS=1.211GB; 0 leaked handles"
   }
 }
