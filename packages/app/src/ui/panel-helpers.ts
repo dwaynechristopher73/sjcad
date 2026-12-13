@@ -914,3 +914,110 @@ export function syncBannerText(el: HTMLElement, text: string | null): void {
 export function setLabelTexts(pairs: readonly (readonly [HTMLLabelElement, string])[]): void {
   for (const [el, txt] of pairs) el.firstChild!.textContent = txt;
 }
+
+/** Compact positional wrapper over `createCatalogSelectField` (or `createEmptySelect` when `defaultValue === null`) (`W27-R3`). */
+export function sel<T extends string = string>(
+  testId: string,
+  ariaLabel: string,
+  defaultValue?: T | null,
+  className?: string,
+  onChange?: (value: T) => void,
+): HTMLSelectElement {
+  if (defaultValue === null) {
+    return createEmptySelect(testId, ariaLabel, className, onChange as ((value: string) => void) | undefined);
+  }
+  return createCatalogSelectField<T>({ testId, ariaLabel, defaultValue, className, onChange });
+}
+
+/** Compact positional wrapper over `createNumberField` (`W27-R3`). */
+export function makeNumInput(
+  testId: string,
+  ariaLabel: string,
+  value?: number,
+  min?: string,
+  max?: string,
+  step?: string,
+  className = 'studio-input studio-input-narrow',
+  placeholder?: string,
+): HTMLInputElement {
+  return createNumberField({ testId, ariaLabel, value, min, max, step, className, placeholder });
+}
+
+/** Compact `<span class="studio-inline-label">` helper (`W27-R3`). */
+export function inlineLbl(text: string): HTMLSpanElement {
+  return createEl('span', { className: 'studio-inline-label', text });
+}
+
+/** Batch-toggle `.hidden` across elements (`W27-R3`). */
+export function setHidden(hidden: boolean, ...els: readonly HTMLElement[]): void {
+  for (const el of els) el.hidden = hidden;
+}
+
+/** Batch-toggle `.disabled` across form controls (`W27-R3`). */
+export function setDisabled(
+  disabled: boolean,
+  ...els: readonly (HTMLButtonElement | HTMLInputElement | HTMLSelectElement)[]
+): void {
+  for (const el of els) el.disabled = disabled;
+}
+
+/** Mark element hidden and return it for inline builder chaining (`W27-R3`). */
+export function hiddenEl<T extends HTMLElement>(el: T): T {
+  el.hidden = true;
+  return el;
+}
+
+/** Assign non-null dataset keys and delete null/undefined keys (`W27-R3`). */
+export function applyDataset(
+  el: HTMLElement,
+  entries: Readonly<Record<string, string | null | undefined>>,
+): void {
+  for (const [k, v] of Object.entries(entries)) {
+    if (v != null) el.dataset[k] = v;
+    else delete el.dataset[k];
+  }
+}
+
+/** Delete a list of dataset keys from an element (`W27-R3`). */
+export function clearDataset(el: HTMLElement, ...keys: readonly string[]): void {
+  for (const k of keys) delete el.dataset[k];
+}
+
+/** Compact hidden-by-default `<pre>` readout box (`W27-R3`). */
+export function createPreBox(
+  testId: string,
+  className = 'studio-specialty-cutlist',
+  hidden = true,
+): HTMLPreElement {
+  const el = createEl('pre', { className, testId });
+  el.hidden = hidden;
+  return el;
+}
+
+/** Compact empty-state table row (`W27-R3`). */
+export function createEmptyTableRow(colspan: string, text: string): HTMLTableRowElement {
+  return createEl('tr', {}, createEl('td', { className: 'studio-table-empty', text, attrs: { colspan } }));
+}
+
+/** Toggle both `.hidden` and inline `display` on collapsible detail containers (`W27-R3`). */
+export function setDisplayVisible(el: HTMLElement, visible: boolean): void {
+  el.hidden = !visible;
+  el.style.display = visible ? '' : 'none';
+}
+
+/** Batch-sync unit-suffixed `<label><span>` texts and display-length inputs (`W27-R3`). */
+export function syncUnitFieldGroup(
+  nextUnit: DisplayUnit,
+  specs: readonly (readonly [HTMLLabelElement, string, HTMLInputElement, string, () => number, boolean?])[],
+  options?: { readonly clearBounds?: boolean | undefined; readonly mode?: 'std' | 'gdt' | 'specialty' | undefined; readonly useFirstChild?: boolean | undefined },
+): void {
+  const s = displayUnitSuffix(nextUnit);
+  const isMm = nextUnit === 'mm';
+  const rows: (readonly [HTMLInputElement, string, number])[] = [];
+  for (const [lbl, base, inp, step, getMm, omitMmSuffix] of specs) {
+    const txt = omitMmSuffix === true && isMm ? base : `${base} (${s})`;
+    (options?.useFirstChild === true ? lbl.firstChild! : lbl.firstElementChild!).textContent = txt;
+    rows.push([inp, step, getMm()]);
+  }
+  syncDisplayLengthFields(nextUnit, rows, options);
+}

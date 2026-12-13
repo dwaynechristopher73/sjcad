@@ -12,20 +12,25 @@ import type { BeltMeasurementDatum, LeatherCutProcess } from '@sjcad/leather';
 import { fromCanonicalMm, toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
+  applyDataset,
+  clearDataset,
   createActionButton,
   createBadge,
-  createCatalogSelectField,
   createDivRow,
   createDrawerHeader,
   createFieldGroup,
   createHintText,
   createLabeledCheckbox,
   createLabeledRow,
-  createNumberField,
   createPanelSection,
   createStatusBanner,
   createStatusLine,
   createStudioRow,
+  hiddenEl,
+  inlineLbl,
+  makeNumInput,
+  sel,
+  setDisabled,
 } from './panel-helpers.js';
 import type {
   LeatherCamExportFormatKind,
@@ -158,14 +163,7 @@ export class LeatherDfmPanel {
       step: string,
       min: string,
       max: string,
-    ): HTMLInputElement =>
-      createNumberField({ testId, ariaLabel, value, step, min, max, className: 'studio-input studio-input-tiny' });
-    const sel = <T extends string = string>(
-      testId: string,
-      ariaLabel: string,
-      defaultValue: T,
-    ): HTMLSelectElement =>
-      createCatalogSelectField<T>({ testId, ariaLabel, catalogKey: testId, defaultValue });
+    ): HTMLInputElement => makeNumInput(testId, ariaLabel, value, min, max, step, 'studio-input studio-input-tiny');
 
     const header = createDrawerHeader(
       'LEATHER DFM & STITCH STUDIO',
@@ -191,15 +189,7 @@ export class LeatherDfmPanel {
 
     this.#datumSelect = sel<BeltMeasurementDatum>('leather-dfm-datum', 'Datum', 'D1_buckle_fold_to_center');
     this.#datumUnitTag = createBadge('mm', 'studio-inline-label', 'leather-dfm-unit');
-    this.#datumValInput = createNumberField({
-      testId: 'leather-dfm-datum-val',
-      ariaLabel: 'Belt size',
-      value: d.beltInputMm,
-      step: '0.1',
-      min: '10',
-      max: '2500000',
-      className: 'studio-input studio-input-narrow',
-    });
+    this.#datumValInput = makeNumInput('leather-dfm-datum-val', 'Belt size', d.beltInputMm, '10', '2500000', '0.1', 'studio-input studio-input-narrow');
     const syncBeltInput = (): void => {
       if (this.#datumValInput.value === this.#lastSyncedVal) return;
       const raw = Number(this.#datumValInput.value);
@@ -236,8 +226,7 @@ export class LeatherDfmPanel {
     );
 
     this.#l04BannerEl = createStatusBanner('leather-dfm-l04-banner');
-    this.#advisoryEl = createFieldGroup('studio-hint-text', 'leather-dfm-advisory');
-    this.#advisoryEl.hidden = true;
+    this.#advisoryEl = hiddenEl(createFieldGroup('studio-hint-text', 'leather-dfm-advisory'));
     this.#summaryEl = createStatusLine('leather-dfm-summary', 'Configure Face / Core / Liner stack and click Evaluate Stack & DFM.');
     this.#issuesListEl = createFieldGroup('leather-dfm-issues', 'leather-dfm-issues');
     this.#bomEl = createStatusLine('leather-dfm-bom', 'Cobra Class 4 setup & BOM will appear after evaluation.');
@@ -270,7 +259,7 @@ export class LeatherDfmPanel {
         createLabeledRow('Core', this.#coreSelect, this.#coreThickInput),
         createLabeledRow('Liner', this.#linerSelect, this.#linerThickInput),
         createLabeledRow('Process', this.#cutProcessSelect),
-        createLabeledRow('L01 mm', this.#coreEdgeClearInput, createBadge('ST-04 mm', 'studio-inline-label'), this.#coreHoleClearInput),
+        createLabeledRow('L01 mm', this.#coreEdgeClearInput, inlineLbl('ST-04 mm'), this.#coreHoleClearInput),
       ),
       createPanelSection(
         'BELT SIZING DATUM (D1–D4)',
@@ -393,9 +382,7 @@ export class LeatherDfmPanel {
 
     this.#errorEl.hidden = state.error === null;
     this.#errorEl.textContent = state.error ?? '';
-    this.#evalBtn.disabled = state.busy;
-    this.#exportClickerBtn.disabled = state.busy;
-    this.#exportDstBtn.disabled = state.busy;
+    setDisabled(state.busy, this.#evalBtn, this.#exportClickerBtn, this.#exportDstBtn);
 
     const r = state.result;
     const cutProcess = this.#cutProcessSelect.value as LeatherCutProcess;
@@ -404,7 +391,7 @@ export class LeatherDfmPanel {
 
     if (state.lastExport !== null) {
       this.#exportStatusEl.textContent = state.lastExport.summary;
-      this.#exportStatusEl.dataset['ok'] = String(state.lastExport.ok);
+      applyDataset(this.#exportStatusEl, { ok: String(state.lastExport.ok) });
     }
 
     const advText = [
@@ -424,11 +411,11 @@ export class LeatherDfmPanel {
 
     if (r.co2LaserBlocked) {
       this.#l04BannerEl.hidden = false;
-      this.#l04BannerEl.dataset['blocked'] = 'true';
+      applyDataset(this.#l04BannerEl, { blocked: 'true' });
       this.#l04BannerEl.textContent = `DFM-L04 CO2 LASER BLOCKED (0 B emitted): Toxic/prohibited plies — ${r.co2LaserBlockedPlies.join(', ')}. Switch to Clicker Die or Knife.`;
     } else {
       this.#l04BannerEl.hidden = true;
-      delete this.#l04BannerEl.dataset['blocked'];
+      clearDataset(this.#l04BannerEl, 'blocked');
     }
 
     this.#issuesListEl.replaceChildren();
