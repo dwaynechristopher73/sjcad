@@ -11,6 +11,11 @@
 import type { SheetMetalMaterialPresetId } from '@sjcad/kernel';
 import { toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import type {
+  BoltLubricationPresetId,
+  BoltPropertyClassId,
+  RadialCamMotionLaw,
+} from '@sjcad/assembly';
+import type {
   DrawingDisplayUnit,
   DrawingSheetFormatId,
   GdtCharacteristicId,
@@ -64,6 +69,8 @@ import type {
   HlrPreviewPayload,
   HlrPreviewRequestParams,
   HlrSourceKind,
+  MachineryMechanismsMode,
+  MachineryMechanismsReportPayload,
   QuickAddMateKind,
   SheetMetalBendRowPayload,
   SheetMetalFlatExportPayload,
@@ -274,6 +281,9 @@ export function validateTechnicalDrawingDraft(
 
 /** Pure formatter for HLR multi-view or D-02 dimensioned drawing summary (Node-testable). */
 export function formatHlrSummary(res: HlrPreviewPayload): string {
+  if (res.mechanismsReport !== undefined) {
+    return formatMechanismsSummary(res.mechanismsReport);
+  }
   if (res.drawingMeta !== undefined) {
     const m = res.drawingMeta;
     if (m.sheetCount !== undefined && m.sheetCount > 0) {
@@ -285,6 +295,20 @@ export function formatHlrSummary(res: HlrPreviewPayload): string {
     .map((v) => `${v.view.toUpperCase()}(${String(v.visibleEdgeCount)}v/${String(v.hiddenEdgeCount)}h)`)
     .join(' · ');
   return `${res.convention} · ${res.bounds2D.widthMm.toFixed(1)}×${res.bounds2D.heightMm.toFixed(1)} mm · ${perView}`;
+}
+
+function formatMechanismsSummary(r: MachineryMechanismsReportPayload): string {
+  const tag = r.passed ? 'PASS' : 'WARN';
+  if (r.mode === 'four-bar') {
+    return `4-Bar (${r.grashofClass ?? 'n/a'}) · μmin ${r.minTransmissionAngleDeg?.toFixed(2) ?? 'n/a'}° · ${tag}`;
+  }
+  if (r.mode === 'crank-slider') {
+    return `Crank-Slider · Stroke ${r.crankSliderStrokeMm?.toFixed(3) ?? 'n/a'} mm · QR ${r.quickReturnRatio?.toFixed(4) ?? 'n/a'} · ${tag}`;
+  }
+  if (r.mode === 'radial-cam') {
+    return `Radial Cam · αmax ${r.camMaxPressureAngleDeg?.toFixed(2) ?? 'n/a'}° · ρmin ${r.camMinConvexRadiusMm?.toFixed(2) ?? 'n/a'} mm${r.camHasUndercut ? ' · UNDERCUT' : ''} · ${tag}`;
+  }
+  return `Bolt C=${r.boltStiffnessFactorC?.toFixed(3) ?? 'n/a'} · n0=${r.boltSeparationFactorN0?.toFixed(2) ?? 'n/a'} · ${r.boltProofUtilizationPct?.toFixed(1) ?? 'n/a'}% Fp · Le(Al)=${r.boltMinEngagementAlMm?.toFixed(2) ?? 'n/a'} mm · Shaft ${r.shaftTwistDegPerM?.toFixed(2) ?? 'n/a'}°/m · Key ${r.governingKeyMode} ${r.keyCrushingSafetyFactor?.toFixed(2) ?? 'n/a'} (shear ${r.keyShearSafetyFactor?.toFixed(2) ?? 'n/a'}) · ${tag}`;
 }
 
 function mountInlineSvg(container: HTMLElement, svgText: string): void {
@@ -331,6 +355,8 @@ export class MachineryPanel {
 
   // Tab 3: HLR 2D Drawing
   readonly #hlrSourceSelect: HTMLSelectElement;
+  readonly #mechanismsControlsEl: HTMLDivElement;
+  readonly #mechanismsReportEl: HTMLDivElement;
   readonly #hlrStatusEl: HTMLDivElement;
   readonly #hlrSvgEl: HTMLDivElement;
   readonly #hlrExportStatusEl: HTMLDivElement;
@@ -386,6 +412,7 @@ export class MachineryPanel {
       clr: 0, qm: 15, smT: 2, smR: 2, smL: 45,
       secOff: 0, detX: 0, detY: 0, detR: 15,
       gdtTol: 0.025, lsl: 39.9, usl: 40.1, fos: 10.01,
+      mechShaftDia: 25,
     };
     const bindMm = (input: HTMLInputElement, key: keyof typeof mmVals): void =>
       bindDisplayLengthInput(input, () => this.#displayUnit, (mm) => { mmVals[key] = mm; });
@@ -569,7 +596,32 @@ export class MachineryPanel {
     );
 
     // ===== TAB 3: HLR 2D DRAWING =====
-    this.#hlrSourceSelect = sel<HlrSourceKind>('mach-hlr-source', 'HLR Source Solid', 'active-document');
+    this.#hlrSourceSelect = sel<HlrSourceKind>('mach-hlr-source', 'HLR Source Solid', 'active-document', undefined, (v) => {
+      this.#mechanismsControlsEl.hidden = v !== 'mechanisms-bench';
+    });
+    const mechModeSelect = sel<MachineryMechanismsMode>('mach-mech-mode', 'Mechanisms Analysis Mode', 'four-bar');
+    const mechCamLawSelect = sel<RadialCamMotionLaw>('mach-mech-cam-law', 'Radial Disc Cam Motion Law', 'cycloidal');
+    const mechRpmInput = tinyNum('mach-mech-crank-rpm', 'Input Crank / Cam Speed (RPM)', 120, '10', '1', true);
+    const mechBoltClassSelect = sel<BoltPropertyClassId>('mach-mech-bolt-class', 'ISO Metric Bolt Property Class', '10.9');
+    mechBoltClassSelect.value = '10.9';
+    const mechBoltLubeSelect = sel<BoltLubricationPresetId>('mach-mech-bolt-lube', 'Bolt Lubrication & Nut Factor K', 'dry-black-oxide');
+    const mechBoltLoadInput = tinyNum('mach-mech-bolt-load-n', 'External Bolted-Joint Tensile Load (N)', 20000, '500', '0', true);
+    const mechShaftDiaInput = tinyNum('mach-mech-shaft-dia-mm', 'Shaft Outer Diameter', 25, '1', '6', true);
+    bindMm(mechShaftDiaInput, 'mechShaftDia');
+    const mechShaftDiaLbl = createMachFieldLabel('Shaft Ø (mm)', mechShaftDiaInput);
+    const mechShaftTorqueInput = tinyNum('mach-mech-shaft-torque-nm', 'Transmitted Shaft Torque (N·m)', 120, '10', '0', true);
+    this.#mechanismsReportEl = createStatusLine('mach-mechanisms-report', 'Click Generate Orthographic HLR to evaluate mechanisms & joints.');
+    this.#mechanismsControlsEl = hiddenEl(
+      createEl(
+        'div',
+        { className: 'mach-mechanisms-controls', testId: 'mach-mechanisms-controls' },
+        createStudioRow(createMachFieldLabel('Mode', mechModeSelect), createMachFieldLabel('Cam Law', mechCamLawSelect)),
+        createStudioRow(createMachFieldLabel('Crank RPM', mechRpmInput), createMachFieldLabel('Bolt Class', mechBoltClassSelect)),
+        createStudioRow(createMachFieldLabel('Lubrication', mechBoltLubeSelect), createMachFieldLabel('Bolt Load (N)', mechBoltLoadInput)),
+        createStudioRow(mechShaftDiaLbl, createMachFieldLabel('Torque (N·m)', mechShaftTorqueInput)),
+        this.#mechanismsReportEl,
+      ),
+    );
     const hlrConventionSelect = sel<ProjectionAngleConvention>('mach-hlr-convention', 'Projection Angle Convention', 'third-angle');
     const hlrViews = {
       front: checkedEl(createEl('input', { testId: 'mach-hlr-view-front', attrs: { type: 'checkbox', checked: 'checked' } })),
@@ -634,11 +686,27 @@ export class MachineryPanel {
       const displayUnit: DrawingDisplayUnit =
         this.#displayUnit === 'um' || this.#displayUnit === 'in' ? this.#displayUnit : 'mm';
       const isMbd = this.#d02SheetModeSelect.value === 'mbd-3d-pmi';
+      const source = this.#hlrSourceSelect.value as HlrSourceKind;
+      const isMech = source === 'mechanisms-bench';
       return {
-        source: this.#hlrSourceSelect.value as HlrSourceKind,
+        source,
         convention: hlrConventionSelect.value as ProjectionAngleConvention,
-        views,
+        views: isMech && views.length === 0 ? ['front'] : views,
         includeHiddenLines: hlrHiddenCheckbox.checked,
+        ...(isMech
+          ? {
+              mechanisms: {
+                mode: mechModeSelect.value as MachineryMechanismsMode,
+                camLaw: mechCamLawSelect.value as RadialCamMotionLaw,
+                crankRpm: Number(mechRpmInput.value) || 120,
+                boltClass: mechBoltClassSelect.value as BoltPropertyClassId,
+                boltLubrication: mechBoltLubeSelect.value as BoltLubricationPresetId,
+                boltExternalLoadN: Number(mechBoltLoadInput.value) || 0,
+                shaftDiameterMm: mmVals.mechShaftDia,
+                shaftTorqueNm: Number(mechShaftTorqueInput.value) || 0,
+              },
+            }
+          : {}),
         ...(includeDrawingSheet
           ? {
               drawingSheet: {
@@ -789,6 +857,7 @@ export class MachineryPanel {
         createPanelSection(
           'ANALYTIC ORTHOGRAPHIC HLR (D-01)',
           createStudioRow(this.#hlrSourceSelect),
+          this.#mechanismsControlsEl,
           createStudioRow(hlrConventionSelect),
           createDivRow(
             'mach-views-row',
@@ -826,6 +895,7 @@ export class MachineryPanel {
           [d02DetailCxLbl, 'Detail X', d02DetailCxInput, '1', () => mmVals.detX],
           [d02DetailCyLbl, 'Detail Y', d02DetailCyInput, '1', () => mmVals.detY],
           [d02DetailRadiusLbl, 'Detail R', d02DetailRadiusInput, '1', () => mmVals.detR],
+          [mechShaftDiaLbl, 'Shaft Ø', mechShaftDiaInput, '1', () => mmVals.mechShaftDia],
         ],
         { useFirstChild: true },
       );
@@ -1108,6 +1178,19 @@ export class MachineryPanel {
         });
         this.#d02GdtStatusEl.textContent = `Sheet ${String(pIdx + 1)}/${String(dm.sheetCount)} · ${String(dm.gdtFrameCount ?? 0)} GD&T · ${String(dm.datumFeatureCount ?? 0)} Datums · ${String(dm.droHoleCount ?? 0)} DRO`;
       }
+      if (hlr.mechanismsReport !== undefined) {
+        const mr = hlr.mechanismsReport;
+        applyDataset(this.#mechanismsReportEl, {
+          mode: mr.mode,
+          passed: String(mr.passed),
+          warningCount: String(mr.warnings.length),
+        });
+        this.#mechanismsReportEl.textContent =
+          mr.warnings.length > 0 ? `${formatMechanismsSummary(mr)} · ${mr.warnings[0]}` : formatMechanismsSummary(mr);
+      } else {
+        clearDataset(this.#mechanismsReportEl, 'mode', 'passed', 'warningCount');
+        this.#mechanismsReportEl.textContent = 'Click Generate Orthographic HLR to evaluate mechanisms & joints.';
+      }
       const pmiScene = hlr.pmi3dScene;
       const pmiStack = hlr.pmiStackResult;
       if (pmiScene !== undefined && pmiStack !== undefined) {
@@ -1159,6 +1242,8 @@ export class MachineryPanel {
       clearDataset(this.#d02GdtStatusEl, 'sheetCount', 'previewSheet', 'gdtFrames', 'datumCount', 'droHoles');
       this.#d02GdtStatusEl.textContent = 'Ready (D-02 Ph. 2)';
       this.#clearPmiReadouts();
+      clearDataset(this.#mechanismsReportEl, 'mode', 'passed', 'warningCount');
+      this.#mechanismsReportEl.textContent = 'Click Generate Orthographic HLR to evaluate mechanisms & joints.';
     }
 
     if (st.lastHlrExport !== null) {

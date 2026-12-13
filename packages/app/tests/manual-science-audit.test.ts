@@ -6,13 +6,26 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   ALL_ASSEMBLY_MATE_KINDS_V2,
+  BOLT_LUBRICATION_CATALOG,
+  BOLT_PROPERTY_CLASS_CATALOG,
+  CLAMPED_MEMBER_MATERIAL_CATALOG,
   DEFAULT_INTERFERENCE_VOLUME_THRESHOLDS,
   EXPLODED_VIEW_SCHEMA_VERSION,
   MAX_EXPLODE_STEP_DISTANCE_MM,
+  PARALLEL_KEY_CATALOG,
+  PLANAR_MECHANISM_PRESETS,
+  SHAFT_MATERIAL_CATALOG,
+  buildMachineryMechanismsBenchReport,
+  classifyGrashofFourBar,
   computeAssemblyMassProperties,
+  computeFrustumMemberStiffnessNPerMm,
+  computeMetricTensileStressAreaMm2,
   createSE3,
   deserializeExplodedViewSpec,
+  evaluateBoltedJoint,
   evaluateExplodedView,
+  evaluateRadialCamMotionLaw,
+  evaluateShaftKeyway,
   expSE3,
   expSO3,
   extractAssemblyBom,
@@ -21,7 +34,15 @@ import {
   identityMat3,
   logSE3,
   logSO3,
+  renderMachineryBenchMarkdown,
+  selectParallelKeyForShaft,
   serializeExplodedViewSpec,
+  serializeMachineryBenchJson,
+  solveCrankSliderPose,
+  solveFourBarPose,
+  sweepCrankSliderCycle,
+  sweepFourBarCycle,
+  synthesizeRadialDiscCam,
   type AssemblyDocument,
 } from '@sjcad/assembly';
 import {
@@ -362,10 +383,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.15.0');
+    expect(registry.platformVersion).toBe('1.16.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(77);
+    expect(registry.formulas.length).toBe(79);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -3106,5 +3127,133 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(sha256Hex(bom2.productionSheetMarkdown)).toBe(sha256Hex(bom3.productionSheetMarkdown));
     expect(sha256Hex(bom1.reportJson)).toBe(sha256Hex(bom2.reportJson));
     expect(sha256Hex(bom2.reportJson)).toBe(sha256Hex(bom3.reportJson));
+  });
+
+  it('audits EQ-ASSY-006 & EQ-ASSY-007 (Wave 27 Option B Industrial Machinery Planar Mechanism Kinematics & Bolted-Joint / Shaft-Keyway Bench: Trap M4-M9 & K-08 3x)', () => {
+    // 1. EQ-ASSY-006 Trap M4: Grashof 4-Bar 100/40/90/70 (mu_min=41.752205 deg) & jamming control 100/45/80/70 (29.737902 deg)
+    const fbPreset = PLANAR_MECHANISM_PRESETS['grashof-crank-rocker'].fourBar;
+    const fbClass = classifyGrashofFourBar(fbPreset);
+    expect(fbClass.linkageClass).toBe('crank-rocker');
+    expect(fbClass.analyticMinTransmissionDeg).toBeCloseTo(41.752205202, 6);
+    const fbPose = solveFourBarPose(fbPreset, Math.PI / 3, 10, 0);
+    expect(fbPose.closureResidualMm).toBeLessThanOrEqual(1e-12);
+    expect((fbPose.theta3Rad * 180) / Math.PI).toBeCloseTo(23.095256209, 6);
+    expect((fbPose.theta4Rad * 180) / Math.PI).toBeCloseTo(87.718322683, 6);
+    expect(fbPose.omega3RadPerS).toBeCloseTo(-2.28799653, 6);
+    expect(fbPose.omega4RadPerS).toBeCloseTo(3.797809665, 6);
+    const fbSweep = sweepFourBarCycle(fbPreset, { omega2RadPerS: 10, stepCount: 72 });
+    expect(fbSweep.minTransmissionAngleDeg).toBeCloseTo(41.752205202, 5);
+    expect(fbSweep.transmissionStatus).toBe('ok');
+    const trapM4 = sweepFourBarCycle({ groundMm: 100, crankMm: 45, couplerMm: 80, rockerMm: 70 });
+    expect(trapM4.minTransmissionAngleDeg).toBeCloseTo(29.737902, 5);
+    expect(trapM4.transmissionStatus).toBe('warning-below-40deg');
+
+    // 2. EQ-ASSY-006 Trap M5: Offset crank-slider 30/100/20 exact stroke 61.370286 mm & QR 1.090006
+    const csPreset = PLANAR_MECHANISM_PRESETS['offset-crank-slider'].crankSlider;
+    const csSweep = sweepCrankSliderCycle(csPreset, { omega2RadPerS: 20, stepCount: 72 });
+    expect(csSweep.strokeMm).toBeCloseTo(61.370286462, 6);
+    expect(csSweep.strokeDeltaOverInlineMm).toBeCloseTo(1.370286462, 6);
+    expect(csSweep.quickReturnRatio).toBeCloseTo(1.090005707, 6);
+    const csPose = solveCrankSliderPose(csPreset, Math.PI / 4, 20, 0);
+    expect(csPose.sliderPositionMm).toBeCloseTo(121.205843852, 6);
+    expect(() => solveCrankSliderPose({ crankRadiusMm: 30, rodLengthMm: 100, offsetMm: 70 }, 0)).toThrow();
+
+    // 3. EQ-ASSY-006 Trap M6: Radial disc cam motion laws & convex-nose undercut (-2.004599 mm)
+    const lawHalf = evaluateRadialCamMotionLaw('cycloidal', 0.5, 20, (120 * Math.PI) / 180);
+    expect(lawHalf.s).toBeCloseTo(10.0, 9);
+    expect(lawHalf.dsDTheta).toBeCloseTo(19.098593, 5);
+    const camOk = synthesizeRadialDiscCam(PLANAR_MECHANISM_PRESETS['radial-disc-cam'].radialCam);
+    expect(camOk.passed).toBe(true);
+    expect(camOk.maxAbsPressureAngleDeg).toBeCloseTo(17.846592, 5);
+    expect(camOk.minConvexCamRadiusMm).toBeCloseTo(37.774146, 5);
+    const camUndercut = synthesizeRadialDiscCam({
+      baseRadiusMm: 18,
+      rollerRadiusMm: 14,
+      offsetMm: 0,
+      omegaRadPerS: 10,
+      segments: [
+        { law: 'cycloidal', spanDeg: 45, liftDeltaMm: 20 },
+        { law: 'dwell', spanDeg: 135, liftDeltaMm: 0 },
+        { law: 'cycloidal', spanDeg: 45, liftDeltaMm: -20 },
+        { law: 'dwell', spanDeg: 135, liftDeltaMm: 0 },
+      ],
+    });
+    expect(camUndercut.hasUndercutOrCusp).toBe(true);
+    expect(camUndercut.minConvexCamRadiusMm).toBeCloseTo(-2.004599, 5);
+    expect(camUndercut.maxAbsPressureAngleDeg).toBeCloseTo(51.151272, 5);
+
+    // 4. EQ-ASSY-007 Trap M7 & M8: M10x1.5 Cl.10.9 preload, frustum stiffness, dry-vs-moly 125% over-yield & Al stripping
+    expect(computeMetricTensileStressAreaMm2(10, 1.5)).toBeCloseTo(57.989597, 5);
+    expect(computeFrustumMemberStiffnessNPerMm(207000, 10, 15, 15) * 0.5).toBeCloseTo(1935997.227, 2);
+    for (const c of [
+      ...Object.values(BOLT_PROPERTY_CLASS_CATALOG),
+      ...Object.values(BOLT_LUBRICATION_CATALOG),
+      ...Object.values(CLAMPED_MEMBER_MATERIAL_CATALOG),
+      ...PARALLEL_KEY_CATALOG,
+      ...Object.values(SHAFT_MATERIAL_CATALOG),
+    ]) {
+      expect(c.sourceTag).toBe('reference-default');
+    }
+    const bjDry = evaluateBoltedJoint({
+      nominalDiameterMm: 10,
+      pitchMm: 1.5,
+      propertyClass: '10.9',
+      gripLengthMm: 30,
+      memberMaterial: 'steel-1018',
+      lubrication: 'dry-black-oxide',
+      externalTensileLoadN: 20000,
+      tappedHostMaterial: 'aluminum-6061-t6',
+      threadEngagementLengthMm: 10,
+    });
+    expect(bjDry.jointStiffnessFactorC).toBeCloseTo(0.192106556, 6);
+    expect(bjDry.separationSafetyFactorN0).toBeCloseTo(2.234114, 5);
+    expect(bjDry.minThreadEngagementMm).toBeCloseTo(14.301159, 5);
+    expect(bjDry.threadStrippingSafetyFactor).toBeCloseTo(0.699244, 5);
+    expect(bjDry.threadStripStatus).toBe('stripping-risk');
+    const bjMolyTrap = evaluateBoltedJoint({
+      nominalDiameterMm: 10,
+      pitchMm: 1.5,
+      propertyClass: '10.9',
+      gripLengthMm: 30,
+      memberMaterial: 'steel-1018',
+      lubrication: 'moly-anti-seize',
+      appliedTorqueNm: bjDry.drySpecTorqueNm,
+      externalTensileLoadN: 20000,
+    });
+    expect(bjMolyTrap.proofUtilizationPct).toBeCloseTo(125.0, 4);
+    expect(bjMolyTrap.preloadStatus).toBe('over-yield-trap');
+    expect(bjMolyTrap.soderbergFatigueFactor).toBeGreaterThanOrEqual(0);
+
+    // 5. EQ-ASSY-007 Trap M9 & K-08 3x: 25 mm 1045 CD shaft wind-up 2.260845 deg/m & Al hub crushing 2.3736x
+    expect(selectParallelKeyForShaft(25).widthBMm).toBe(8);
+    const sk = evaluateShaftKeyway({
+      outerDiameterMm: 25,
+      unsupportedLengthMm: 500,
+      torqueNm: 120,
+      bendingMomentNm: 60,
+      shaftMaterial: 'steel-1045-cd',
+      hubMaterial: 'aluminum-6061-t6',
+      keyEffectiveLengthMm: 32,
+      hasKeyway: true,
+      stiffnessTier: 'general-1.00-deg-m',
+    });
+    expect(sk.twistDegPerMeter).toBeCloseTo(2.260845, 5);
+    expect(sk.stiffnessStatus).toBe('exceeds-stiffness-limit');
+    expect(sk.keywayWeakeningFactorKw).toBeCloseTo(0.76, 6);
+    expect(sk.keyShearSafetyFactor).toBeCloseTo(5.696523, 5);
+    expect(sk.keyCrushingSafetyFactor).toBeCloseTo(2.4, 5);
+    expect(sk.keyShearSafetyFactor / sk.keyCrushingSafetyFactor).toBeCloseTo(2.373551, 5);
+    expect(sk.governingKeyMode).toBe('crushing');
+
+    const r1 = buildMachineryMechanismsBenchReport({ title: 'Audit Bench', mode: 'bolted-joint-shaft', boltedJoint: bjDry, shaftKeyway: sk });
+    const r2 = buildMachineryMechanismsBenchReport({ title: 'Audit Bench', mode: 'bolted-joint-shaft', boltedJoint: bjDry, shaftKeyway: sk });
+    const r3 = buildMachineryMechanismsBenchReport({ title: 'Audit Bench', mode: 'bolted-joint-shaft', boltedJoint: bjDry, shaftKeyway: sk });
+    const { calculationSheetMarkdown, reportJson, ...core } = r1;
+    expect(renderMachineryBenchMarkdown(core, { title: 'Audit Bench', mode: 'bolted-joint-shaft', boltedJoint: bjDry, shaftKeyway: sk })).toBe(calculationSheetMarkdown);
+    expect(serializeMachineryBenchJson(core, { title: 'Audit Bench', mode: 'bolted-joint-shaft', boltedJoint: bjDry, shaftKeyway: sk })).toBe(reportJson);
+    expect(sha256Hex(r1.calculationSheetMarkdown)).toBe(sha256Hex(r2.calculationSheetMarkdown));
+    expect(sha256Hex(r2.calculationSheetMarkdown)).toBe(sha256Hex(r3.calculationSheetMarkdown));
+    expect(sha256Hex(r1.reportJson)).toBe(sha256Hex(r2.reportJson));
+    expect(sha256Hex(r2.reportJson)).toBe(sha256Hex(r3.reportJson));
   });
 });

@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (108-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (110-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 108 parallel shards)'
+        description: 'Optional single shard to run (empty = all 110 parallel shards)'
         required: false
         default: ''
         type: string
@@ -463,6 +463,16 @@ jobs:
             workspace: '@sjcad/assembly'
             multi_shard: true
             mutate: 'src/mate-solver.ts:@solveSparseLDLT-999999'
+          - shard: assembly-mechanisms-kinematics
+            pkg: assembly
+            workspace: '@sjcad/assembly'
+            multi_shard: true
+            mutate: 'src/mechanisms/planar-kinematics.ts'
+          - shard: assembly-mechanisms-joints
+            pkg: assembly
+            workspace: '@sjcad/assembly'
+            multi_shard: true
+            mutate: 'src/mechanisms/bolted-joint-and-shaft-keyway.ts'
           - shard: cam-ir-tools
             pkg: cam
             workspace: '@sjcad/cam'
@@ -686,7 +696,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 108 Shards & Enforce Package Thresholds
+    name: Merge 110 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

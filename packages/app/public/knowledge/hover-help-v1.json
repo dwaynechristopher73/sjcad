@@ -1415,6 +1415,54 @@
       "category": "Machinery & Sheet Metal",
       "summary": "Toggle inclusion of the Top orthographic projection aligned to the selected angle standard."
     },
+    "mach-mech-bolt-class": {
+      "title": "ISO Metric Bolt Property Class",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select the ISO 898-1 reference bolt property class (4.6, 8.8, 10.9, 12.9, A2-70, or A4-80) for bolted-joint preload, stiffness, fatigue, and thread-stripping checks.",
+      "tip": "All property-class strengths are tagged reference-default; verify physical fastener grade markings before torquing."
+    },
+    "mach-mech-bolt-load-n": {
+      "title": "External Bolted-Joint Tensile Load (N)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Enter the external separating tensile load per bolt in newtons to compute joint stiffness sharing, separation factor n0, proof factor np, and Goodman/Soderberg fatigue safety.",
+      "tip": "With stiffness factor C, the bolt carries C*P while clamped members unload by (1-C)*P."
+    },
+    "mach-mech-bolt-lube": {
+      "title": "Bolt Thread Lubrication & Nut Factor K",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select the fastener lubrication condition (dry black oxide, zinc-plated, oiled, moly anti-seize, PTFE, or dry stainless) to evaluate torque-preload sensitivity and over-yield risk.",
+      "tip": "Applying dry-spec wrench torque (K=0.20) to a moly-lubricated bolt (K=0.12) drives preload to 125% of proof load."
+    },
+    "mach-mech-cam-law": {
+      "title": "Radial Disc Cam Motion Law",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose the follower displacement schedule (Cycloidal, Simple Harmonic, or 3-4-5 Polynomial) for 360-degree radial disc cam pressure-angle, curvature, and undercut synthesis.",
+      "tip": "Cycloidal eliminates infinite jerk at dwell transitions; all laws verify prime-circle pressure angle <= 30 deg and cam undercut."
+    },
+    "mach-mech-crank-rpm": {
+      "title": "Input Crank or Cam Speed (RPM)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the constant input crank or camshaft rotational speed in RPM to evaluate linkage angular velocity/acceleration, slider inertia, and cam follower velocity/acceleration/jerk.",
+      "tip": "Converted internally to rad/s via omega = RPM * pi / 30."
+    },
+    "mach-mech-mode": {
+      "title": "Mechanisms & Machine Elements Bench Mode",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose between Grashof 4-Bar Linkage, Offset Crank-Slider, Radial Disc Cam-Follower, or Bolted-Joint & Shaft-Keyway Torque-Deflection analysis.",
+      "tip": "Exports 1:1 AC1015 DXF and LightBurn SVG schematics plus deterministic Markdown calculation sheets off-thread."
+    },
+    "mach-mech-shaft-dia-mm": {
+      "title": "Shaft Outer Diameter",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Specify the circular drive-shaft outer diameter (synced across mm, um, and in) for torsional shear, wind-up twist (deg/m), and parallel-keyway shear vs. hub crushing checks.",
+      "tip": "Automatically selects the matching parallel key cross-section (6-110 mm range) and checks aluminum hub keyway crushing."
+    },
+    "mach-mech-shaft-torque-nm": {
+      "title": "Transmitted Shaft Torque (N*m)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Enter the steady transmitted shaft torque in newton-meters to evaluate keyseat von Mises yield, torsional wind-up stiffness (deg/m), and parallel-key shear vs. bearing crushing.",
+      "tip": "Long drive shafts frequently exceed the 1.00 deg/m general or 0.25 deg/m precision twist limit long before static yield."
+    },
     "mach-pmi-3d-clear-btn": {
       "title": "Clear 3D PMI Overlay",
       "category": "Machinery & Sheet Metal",

@@ -29,8 +29,12 @@ import type {
 } from '@sjcad/kernel';
 import type {
   AssemblyMateKindV2,
+  BoltLubricationPresetId,
+  BoltPropertyClassId,
+  GrashofLinkageClass,
   MateSolveStatus,
   PairContactStatus,
+  RadialCamMotionLaw,
 } from '@sjcad/assembly';
 import type {
   BearingHousingHoleZone,
@@ -765,7 +769,50 @@ export interface SheetMetalFlatExportPayload {
   readonly bytes: number;
 }
 
-export type HlrSourceKind = 'active-document' | 'active-sheet-metal' | 'active-assembly';
+export type HlrSourceKind =
+  | 'active-document'
+  | 'active-sheet-metal'
+  | 'active-assembly'
+  | 'mechanisms-bench';
+
+export type MachineryMechanismsMode =
+  | 'four-bar'
+  | 'crank-slider'
+  | 'radial-cam'
+  | 'bolted-joint-shaft';
+
+export interface MachineryMechanismsRequestParams {
+  readonly mode: MachineryMechanismsMode;
+  readonly camLaw: RadialCamMotionLaw;
+  readonly crankRpm: number;
+  readonly boltClass: BoltPropertyClassId;
+  readonly boltLubrication: BoltLubricationPresetId;
+  readonly boltExternalLoadN: number;
+  readonly shaftDiameterMm: number;
+  readonly shaftTorqueNm: number;
+}
+
+export interface MachineryMechanismsReportPayload {
+  readonly mode: MachineryMechanismsMode;
+  readonly passed: boolean;
+  readonly grashofClass: GrashofLinkageClass | null;
+  readonly minTransmissionAngleDeg: number | null;
+  readonly crankSliderStrokeMm: number | null;
+  readonly quickReturnRatio: number | null;
+  readonly camMaxPressureAngleDeg: number | null;
+  readonly camMinConvexRadiusMm: number | null;
+  readonly camHasUndercut: boolean;
+  readonly boltStiffnessFactorC: number | null;
+  readonly boltSeparationFactorN0: number | null;
+  readonly boltProofUtilizationPct: number | null;
+  readonly boltMinEngagementAlMm: number | null;
+  readonly shaftTwistDegPerM: number | null;
+  readonly keyShearSafetyFactor: number | null;
+  readonly keyCrushingSafetyFactor: number | null;
+  readonly governingKeyMode: 'crushing' | 'shear' | 'none';
+  readonly warnings: readonly string[];
+  readonly calculationSheetMarkdown: string;
+}
 
 export type DrawingSectionAxis = 'X' | 'Y' | 'Z';
 
@@ -814,6 +861,7 @@ export interface HlrPreviewRequestParams {
   readonly views: readonly StandardViewName[];
   readonly includeHiddenLines: boolean;
   readonly drawingSheet?: TechnicalDrawingRequestParams | undefined;
+  readonly mechanisms?: MachineryMechanismsRequestParams | undefined;
 }
 
 export interface HlrViewSummaryPayload {
@@ -854,6 +902,7 @@ export interface HlrPreviewPayload {
   readonly drawingMeta?: TechnicalDrawingMetaPayload | undefined;
   readonly pmi3dScene?: Pmi3DAnnotationScene | undefined;
   readonly pmiStackResult?: PmiToleranceStackLinkResult | undefined;
+  readonly mechanismsReport?: MachineryMechanismsReportPayload | undefined;
 }
 
 export type HlrPackageExportFormat =
