@@ -516,14 +516,14 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
     });
   });
 
-  describe('Q-01: Phase 1 + 2A StrykerJS configs, 107-shard matrix, 6/6 timeout tuning & strict run-mutation-summary.mjs', () => {
-    it('configures all 6 packages with timeoutMS=5000, timeoutFactor=2, 6/6 vitest testTimeout >= 15000, vitest.stryker-pure.config.ts, 107-shard --concurrency 2 mutation.yml, and contiguous blank-line range partitions', () => {
+  describe('Q-01: Phase 1 + 2A StrykerJS configs, 108-shard matrix, 6/6 timeout tuning & strict run-mutation-summary.mjs', () => {
+    it('configures all 6 packages with timeoutMS=5000, timeoutFactor=2, 6/6 vitest testTimeout >= 15000, vitest.stryker-pure.config.ts, 108-shard --concurrency 2 mutation.yml, and contiguous blank-line range partitions', () => {
       const allSixDirs = ['kernel', 'interchange', 'leather', 'horology', 'assembly', 'cam'] as const;
       const lockedFloors: Readonly<Record<(typeof allSixDirs)[number], number>> = {
         kernel: 60,
         interchange: 50,
-        leather: 42,
-        horology: 58,
+        leather: 44,
+        horology: 59,
         assembly: 61,
         cam: 47,
       };
@@ -728,9 +728,10 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         'cam-millturn-cy',
         'cam-millturn-post-backplot',
         'cam-workholding-setups',
-        'cam-probing-pickup',
+        'cam-probing-pickup-a',
+        'cam-probing-pickup-b',
       ];
-      expect(expectedShards).toHaveLength(107);
+      expect(expectedShards).toHaveLength(108);
       expect(mutationYml).toContain(`(${expectedShards.length}-Shard Phase 1 + 2A)`);
       expect(mutationYml).toContain(`all ${expectedShards.length} parallel shards`);
       expect(mutationYml).toContain(`Merge ${expectedShards.length} Shards & Enforce Package Thresholds`);
@@ -741,14 +742,14 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         (acc, pkg) => acc + pkg.shards.length,
         0,
       );
-      expect(totalConfiguredShards).toBe(107);
+      expect(totalConfiguredShards).toBe(108);
       expect(mutationYml).toContain('summarize:');
       expect(mutationYml).toContain('scripts/run-mutation-summary.mjs');
 
       // Programmatic partition check: every package's mutation.yml shard union === stryker.config.json::mutate
       // (0 missing, 0 duplicate full-files, and exact contiguous blank-line [1..L1],[L1+1..L2],..,[Lk+1..999999] partitions for split files)
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(107);
+      expect(parsedShards).toHaveLength(108);
       expect(parsedShards.map((s) => s.shard)).toEqual(expectedShards);
       const summaryShards = runMutationMod.MUTATION_PACKAGES.flatMap((p) => p.shards);
       expect(summaryShards).toEqual(expectedShards);
@@ -928,7 +929,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         totalMutatedFiles += expectedPkgFiles.size;
       }
       expect(totalMutatedFiles).toBe(121);
-      expect(splitFileCount).toBe(18);
+      expect(splitFileCount).toBe(19);
 
       const ciYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
       expect(ciYml).not.toContain('stryker');
@@ -940,7 +941,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(mutationYml).toContain('resolve-mutation-ranges.mjs');
     });
 
-    it('resolves symbolic @<symbol> mutation ranges across all 18 split files and rejects unknown or duplicate anchors', () => {
+    it('resolves symbolic @<symbol> mutation ranges across all 19 split files and rejects unknown or duplicate anchors', () => {
       const kernelDir = path.join(REPO_ROOT, 'packages', 'kernel');
       const interchangeDir = path.join(REPO_ROOT, 'packages', 'interchange');
       const leatherDir = path.join(REPO_ROOT, 'packages', 'leather');
@@ -964,7 +965,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(nestBMatch).not.toBeNull();
       expect(Number(nestBMatch![1])).toBe(Number(nestAMatch![1]) + 1);
 
-      // All 18 split files resolve contiguously with 999999 EOF sentinels
+      // All 19 split files resolve contiguously with 999999 EOF sentinels
       const doglegSplit = resolveRangesMod.resolveShardMutatePatterns(kernelDir, [
         'src/sketch/solver/dogleg-solver.ts:1-@analyzeConvergedFullRank',
         'src/sketch/solver/dogleg-solver.ts:@analyzeConvergedFullRank-999999',
@@ -1109,6 +1110,15 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(turningAMatch).not.toBeNull();
       expect(turningBMatch).not.toBeNull();
       expect(Number(turningBMatch![1])).toBe(Number(turningAMatch![1]) + 1);
+
+      const probingSplit = resolveRangesMod.resolveShardMutatePatterns(camDir, [
+        'src/workholding/probing-and-pickup.ts:1-@emitBridgeportEdgeFinderDroSheet',
+        'src/workholding/probing-and-pickup.ts:@emitBridgeportEdgeFinderDroSheet-999999',
+      ]);
+      expect(probingSplit).toEqual([
+        'src/workholding/probing-and-pickup.ts:1-310',
+        'src/workholding/probing-and-pickup.ts:311-999999',
+      ]);
 
       // Synthetic fixtures proving unknown, duplicate, and bad-boundary anchors throw loudly
       const tmpPkg = makeTempDir('sjcad-resolve-ranges-');
@@ -1423,7 +1433,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify upward ratchet boundaries: @sjcad/cam 46% (< 47%, Wave 26 ADR 038), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), and @sjcad/horology 57% (< 58%, Wave 26 ADR 038) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 46% (< 47%, Wave 26 ADR 038), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 58% (< 59%, Wave 27 ADR 039), and @sjcad/leather 43% (< 44%, Wave 27 ADR 039) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1486,8 +1496,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/involute-gear.ts': [
-              ...Array.from({ length: 57 }, () => 'Killed' as const),
-              ...Array.from({ length: 43 }, () => 'Survived' as const),
+              ...Array.from({ length: 58 }, () => 'Killed' as const),
+              ...Array.from({ length: 42 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1503,7 +1513,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowHorologyCli.status).toBe(1);
-      expect(lowHorologyCli.stderr).toContain('thresholds.break 58.00%');
+      expect(lowHorologyCli.stderr).toContain('thresholds.break 59.00%');
 
       const lowLeatherDir = makeTempDir('sjcad-mut-low-leather-');
       const lowLeatherShardDir = path.join(lowLeatherDir, 'mutation-report-leather-patterns-stitch');
@@ -1513,8 +1523,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/stitch-line.ts': [
-              ...Array.from({ length: 41 }, () => 'Killed' as const),
-              ...Array.from({ length: 59 }, () => 'Survived' as const),
+              ...Array.from({ length: 43 }, () => 'Killed' as const),
+              ...Array.from({ length: 57 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1530,19 +1540,19 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowLeatherCli.status).toBe(1);
-      expect(lowLeatherCli.stderr).toContain('thresholds.break 42.00%');
+      expect(lowLeatherCli.stderr).toContain('thresholds.break 44.00%');
     });
 
     it('enforces two-layer completeness guard (Layer A exact canonical shards + duplicate rejection; Layer B exact stryker.config.json::mutate files) with zero false positives on single-shard dispatch and desktop runs', () => {
       const mutationYml = readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'mutation.yml'), 'utf8');
       const parsedShards = parseMutationWorkflowShards(mutationYml);
-      expect(parsedShards).toHaveLength(107);
+      expect(parsedShards).toHaveLength(108);
 
       /**
-       * Build a complete synthetic 107-shard report map covering all 121 configured stryker.config.json
+       * Build a complete synthetic 108-shard report map covering all 121 configured stryker.config.json
        * files with non-overlapping line-numbered mutants so Layer A and Layer B both pass when intact.
        */
-      function buildComplete107ShardInputs(): { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] {
+      function buildComplete108ShardInputs(): { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] {
         const inputs: { shardId: string; report: ReturnType<typeof makeStrykerReport> }[] = [];
         let uniqueLine = 10;
         for (const shard of parsedShards) {
@@ -1598,10 +1608,10 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         }
       }
 
-      const fullInputs = buildComplete107ShardInputs();
-      expect(fullInputs).toHaveLength(107);
+      const fullInputs = buildComplete108ShardInputs();
+      expect(fullInputs).toHaveLength(108);
 
-      // Baseline positive control: complete 107/107 shards + 121/121 files passes unit & CLI with --require-all-packages --require-all-shards
+      // Baseline positive control: complete 108/108 shards + 121/121 files passes unit & CLI with --require-all-packages --require-all-shards
       const completeUnit = runMutationMod.summarizeMutationReports(fullInputs, {
         commit: 'abc1234',
         commitFullSha: 'a'.repeat(40),

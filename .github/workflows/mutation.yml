@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (107-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (108-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 107 parallel shards)'
+        description: 'Optional single shard to run (empty = all 108 parallel shards)'
         required: false
         default: ''
         type: string
@@ -568,11 +568,16 @@ jobs:
             workspace: '@sjcad/cam'
             multi_shard: true
             mutate: 'src/workholding/multi-setup-workholding.ts'
-          - shard: cam-probing-pickup
+          - shard: cam-probing-pickup-a
             pkg: cam
             workspace: '@sjcad/cam'
             multi_shard: true
-            mutate: 'src/workholding/probing-and-pickup.ts'
+            mutate: 'src/workholding/probing-and-pickup.ts:1-@emitBridgeportEdgeFinderDroSheet'
+          - shard: cam-probing-pickup-b
+            pkg: cam
+            workspace: '@sjcad/cam'
+            multi_shard: true
+            mutate: 'src/workholding/probing-and-pickup.ts:@emitBridgeportEdgeFinderDroSheet-999999'
     steps:
       - name: Skip unselected shard on manual dispatch
         id: filter
@@ -681,7 +686,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 107 Shards & Enforce Package Thresholds
+    name: Merge 108 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest
