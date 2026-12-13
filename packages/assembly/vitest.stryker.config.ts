@@ -15,6 +15,8 @@ export default defineConfig({
       'tests/wave-7-seam-prep-warmstart.test.ts',
       'tests/exploded-view.test.ts',
       'tests/smoke.test.ts',
+      'tests/mechanisms/planar-kinematics.test.ts',
+      'tests/mechanisms/bolted-joint-and-shaft-keyway.test.ts',
     ],
   },
 });
