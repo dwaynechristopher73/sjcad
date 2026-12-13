@@ -11,6 +11,13 @@ import {
   type Page,
 } from '@playwright/test';
 import type { CrossOsDeterminismArtifact } from '../../kernel/src/bench/cross-os-determinism.ts';
+import {
+  applyHeadedWindowBounds,
+  buildHeadedChromiumEnv,
+  buildHeadedChromiumLaunchArgs,
+  resolveHeadedWindowPlacement,
+  type HeadedWindowPlacement,
+} from '../handson/window-placement.ts';
 import { runStandaloneE02Emitter } from './emit-e02-determinism.ts';
 
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -290,15 +297,21 @@ function buildLaunchConfig(
   readonly executablePath?: string | undefined;
   readonly args: string[];
   readonly env: Record<string, string>;
+  readonly windowPlacement: HeadedWindowPlacement | null;
 } {
   const executablePath = resolveChromiumExecutable();
+  const windowPlacement = useHardwareGpu
+    ? resolveHeadedWindowPlacement({ viewport: { width: 1280, height: 720 } })
+    : null;
   const args = useHardwareGpu
-    ? [
-        '--enable-webgl',
-        '--ignore-gpu-blocklist',
-        '--ozone-platform-hint=auto',
-        ...(uncapFrameRate ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
-      ]
+    ? buildHeadedChromiumLaunchArgs(
+        [
+          '--enable-webgl',
+          '--ignore-gpu-blocklist',
+          ...(uncapFrameRate ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : []),
+        ],
+        windowPlacement,
+      )
     : [
         '--use-gl=angle',
         '--use-angle=swiftshader',
@@ -307,20 +320,21 @@ function buildLaunchConfig(
         '--ignore-gpu-blocklist',
       ];
 
-  const env: Record<string, string> = {};
-  for (const [key, val] of Object.entries(process.env)) {
-    if (val !== undefined) {
-      env[key] = val;
-    }
-  }
-  env['XDG_CONFIG_HOME'] = path.join(os.tmpdir(), 'sjcad-perf-playwright-config');
-  env['XDG_CACHE_HOME'] = path.join(os.tmpdir(), 'sjcad-perf-playwright-cache');
+  const env = buildHeadedChromiumEnv(
+    {
+      ...process.env,
+      XDG_CONFIG_HOME: path.join(os.tmpdir(), 'sjcad-perf-playwright-config'),
+      XDG_CACHE_HOME: path.join(os.tmpdir(), 'sjcad-perf-playwright-cache'),
+    },
+    windowPlacement,
+  );
 
   return {
     headless: !useHardwareGpu,
     ...(executablePath !== undefined ? { executablePath } : {}),
     args,
     env,
+    windowPlacement,
   };
 }
 
@@ -408,6 +422,7 @@ async function measureP01AndP02(
     });
 
     const page = context.pages()[0] ?? (await context.newPage());
+    await applyHeadedWindowBounds(page, launch.windowPlacement);
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     page.on('console', (msg) => {
@@ -1197,6 +1212,7 @@ async function main(): Promise<void> {
       const gpuContext = await browser.newContext({ viewport: { width: 1280, height: 720 } });
       try {
         const gpuPage = await gpuContext.newPage();
+        await applyHeadedWindowBounds(gpuPage, launch.windowPlacement);
         await gpuPage.route('**/p10-occt-prototypes.bin', async (route) => {
           await route.fulfill({
             status: 200,
@@ -1257,6 +1273,7 @@ async function main(): Promise<void> {
     const p11Context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     try {
       const p11Page = await p11Context.newPage();
+      await applyHeadedWindowBounds(p11Page, launch.windowPlacement);
       const p11 = await measureP11HoverPick(p11Page, options.json);
       results.push(p11);
     } finally {
@@ -1270,6 +1287,7 @@ async function main(): Promise<void> {
     });
     try {
       const p17Page = await p17Context.newPage();
+      await applyHeadedWindowBounds(p17Page, launch.windowPlacement);
       const p17 = await measureP17LongTasks(p17Page, options.json);
       results.push(p17);
     } finally {
