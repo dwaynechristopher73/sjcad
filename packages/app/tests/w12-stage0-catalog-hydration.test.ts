@@ -61,6 +61,12 @@ import {
 import { MAINSPRING_ALLOY_CATALOG } from '../../horology/src/chronometry/mainspring-barrel.js';
 import { CASTING_DRAFT_PRESETS_RAD } from '../../kernel/src/features/draft-builder.js';
 import { ALL_LEATHER_DFM_RULES } from '../../leather/src/dfm/leather-dfm.js';
+import {
+  LEATHER_FASTENER_CATALOG,
+  STANDARD_CHICAGO_POST_LENGTHS_MM,
+  STANDARD_RIVET_POST_LENGTHS_MM,
+} from '../../leather/src/production/contoured-grading-and-lacing.js';
+import { HIDE_CUT_REGION_CATALOG } from '../../leather/src/production/hide-yield-and-shop-costing.js';
 import { DEFAULT_LEATHER_DFM_PARAMS } from '../src/ui/leather-dfm-panel.js';
 import { RIBBON_TABS } from '../src/ui/state.js';
 import {
@@ -794,6 +800,12 @@ function run(x) {
         iso3159Thresholds: ISO_3159_THRESHOLDS,
         hairspringAlloyCatalog: HAIRSPRING_ALLOY_CATALOG,
         chronoPresetUiDefaults: loadCanonicalConstFromTs('/packages/app/src/ui/horology-panel.ts', 'CHRONO_PRESET_UI_DEFAULTS'),
+        // W27-R1 Wave 27 Stage 0A verified zero-init-deref static tables (72 -> 77)
+        leatherFastenerCatalog: LEATHER_FASTENER_CATALOG,
+        hideCutRegionCatalog: HIDE_CUT_REGION_CATALOG,
+        standardChicagoPostLengthsMm: STANDARD_CHICAGO_POST_LENGTHS_MM,
+        standardRivetPostLengthsMm: STANDARD_RIVET_POST_LENGTHS_MM,
+        sjcadDocumentFilter: loadCanonicalConstFromTs('/packages/app/src/persistence/file-io.ts', 'SJCAD_DOCUMENT_FILTER'),
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -882,24 +894,38 @@ function run(x) {
     }
 
     const totalStringCount = pack.copyTable.length + (pack.shortCopyTable?.length ?? 0) + tinyTbl.length;
+    expect('chunkCopyBlocks' in (pack as unknown as Record<string, unknown>)).toBe(false);
     for (const [label, blockPack] of [
       ['chunkCopyBlocksWorker', pack.chunkCopyBlocksWorker],
       ['chunkCopyBlocksMain', pack.chunkCopyBlocksMain],
     ] as const) {
       expect(blockPack, `Missing ${label}`).toBeDefined();
       const objCount = blockPack!.o?.length ?? 0;
-      const checkIdx = (idx: number): void => {
+      const subRows = blockPack!.s ?? [];
+      const totalNegCount = objCount + subRows.length;
+      const usedNeg = new Set<number>();
+      const checkIdx = (idx: number, maxNeg: number): void => {
         if (idx >= 0) {
           expect(idx, `${label} string index out of bounds`).toBeLessThan(totalStringCount);
         } else {
-          expect(-idx - 1, `${label} obj index out of bounds`).toBeLessThan(objCount);
+          const pos = -idx - 1;
+          expect(pos, `${label} obj/sub index out of bounds`).toBeLessThan(maxNeg);
+          usedNeg.add(pos);
         }
       };
+      for (let j = 0; j < subRows.length; j++) {
+        for (const idx of subRows[j]!) {
+          // Strict topological ordering: sub-array row j may only reference d.o or earlier d.s[0..j-1]
+          checkIdx(idx, objCount + j);
+        }
+      }
       for (const row of blockPack!.b) {
         expect(row.length).toBeGreaterThan(0);
-        for (const idx of row) checkIdx(idx);
+        for (const idx of row) checkIdx(idx, totalNegCount);
       }
-      for (const idx of blockPack!.k) checkIdx(idx);
+      for (const idx of blockPack!.k) checkIdx(idx, totalNegCount);
+      // W27-R4: zero dead unreferenced d.o or d.s entries
+      expect(usedNeg.size, `${label} has dead unreferenced d.o/d.s entries`).toBe(totalNegCount);
       for (const idx of blockPack!.p ?? []) {
         expect(idx, `${label} prop index must be non-negative`).toBeGreaterThanOrEqual(0);
         expect(idx, `${label} prop index out of bounds`).toBeLessThan(totalStringCount);
@@ -968,9 +994,12 @@ function run(x) {
     expect(optimizedWorker).not.toContain('"alpha1"');
     expect(optimizedWorker).not.toContain('"beta22"');
 
-    // Verify all decoded worker block entries match original literals (strings or arr-spread tuples)
+    // Verify all decoded worker block entries match original literals (strings or d.o/d.s tuples)
     const allStrings = [...res.copyTable, ...res.shortCopyTable, ...res.tinyCopyTable];
-    const objs = res.byRole.worker!.o ?? [];
+    const objs: unknown[] = [...(res.byRole.worker!.o ?? [])];
+    for (const sub of res.byRole.worker!.s ?? []) {
+      objs.push(sub.map((i) => (i < 0 ? objs[-i - 1] : allStrings[i])));
+    }
     const decodedWorkerTokens = res.byRole.worker!.b[0]!.flatMap((idx) =>
       idx < 0 ? (objs[-idx - 1] as string[]) : [allStrings[idx]],
     );
@@ -1134,7 +1163,15 @@ function run(x) {
     expect(rawPack['chronoPresetUiDefaults']).toEqual(
       loadCanonicalConstFromTs('/packages/app/src/ui/horology-panel.ts', 'CHRONO_PRESET_UI_DEFAULTS'),
     );
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(72);
+    // W27-R1 Wave 27 Stage 0A 1:1 parity assertions (72 -> 77)
+    expect(rawPack['leatherFastenerCatalog']).toEqual(LEATHER_FASTENER_CATALOG);
+    expect(rawPack['hideCutRegionCatalog']).toEqual(HIDE_CUT_REGION_CATALOG);
+    expect(rawPack['standardChicagoPostLengthsMm']).toEqual(STANDARD_CHICAGO_POST_LENGTHS_MM);
+    expect(rawPack['standardRivetPostLengthsMm']).toEqual(STANDARD_RIVET_POST_LENGTHS_MM);
+    expect(rawPack['sjcadDocumentFilter']).toEqual(
+      loadCanonicalConstFromTs('/packages/app/src/persistence/file-io.ts', 'SJCAD_DOCUMENT_FILTER'),
+    );
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(77);
     const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
     for (const banned of [
       'DIALECT_DESCRIPTORS',
@@ -1704,6 +1741,127 @@ function run(x) {
         n2: { x: 'ctor', a: 'nt_alpha', b: 'nt_beta', c: 'nt_gamma' },
         d: [99, 4, 'child_alpha', 'child_beta'],
       });
+    } finally {
+      (globalThis as Record<string, unknown>)['__sjA'] = prevA;
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
+  });
+
+  it('W27-R4 lossless d.o dead-entry pruning, d.s sub-array hydration, _.a slot keys, expr-iife (_e), direct member-assign LHS, and shop-catalogs-v1.json <= 1,260,000 B', () => {
+    // 1. Live shop-catalogs-v1.json raw size budget & zero dead d.o/d.s entries
+    const rawJsonText = readFileSync(SHOP_CATALOG_JSON_PATH, 'utf8');
+    expect(Buffer.byteLength(rawJsonText, 'utf8')).toBeLessThanOrEqual(1_260_000);
+    const livePack = JSON.parse(rawJsonText) as {
+      readonly copyTable: readonly string[];
+      readonly shortCopyTable?: readonly string[];
+      readonly tinyCopyTable?: readonly string[];
+      readonly chunkCopyBlocksWorker?: ChunkCopyBlocksData;
+      readonly chunkCopyBlocksMain?: ChunkCopyBlocksData;
+      readonly chunkCopyBlocks?: unknown;
+    };
+    expect(livePack.chunkCopyBlocks).toBeUndefined();
+    const liveAllStrings = [
+      ...livePack.copyTable,
+      ...(livePack.shortCopyTable ?? []),
+      ...(livePack.tinyCopyTable ?? []),
+    ];
+    for (const [roleLabel, section] of [
+      ['chunkCopyBlocksWorker', livePack.chunkCopyBlocksWorker],
+      ['chunkCopyBlocksMain', livePack.chunkCopyBlocksMain],
+    ] as const) {
+      expect(section, `Missing ${roleLabel}`).toBeDefined();
+      expect((section!.s?.length ?? 0), `${roleLabel} must populate compact d.s sub-array table`).toBeGreaterThan(100);
+      // Verify 100% lossless topological hydration of d.o + d.s -> d.b / d.k
+      const hydratedObjs: unknown[] = [...(section!.o ?? [])];
+      const objCount = hydratedObjs.length;
+      const subRows = section!.s ?? [];
+      const refSet = new Set<number>();
+      const decode = (id: number, maxNeg: number): unknown => {
+        if (id >= 0) {
+          expect(id).toBeLessThan(liveAllStrings.length);
+          return liveAllStrings[id];
+        }
+        const pos = -id - 1;
+        expect(pos).toBeLessThan(maxNeg);
+        refSet.add(pos);
+        return hydratedObjs[pos];
+      };
+      for (let j = 0; j < subRows.length; j++) {
+        hydratedObjs.push(subRows[j]!.map((id) => decode(id, objCount + j)));
+      }
+      for (const row of section!.b) {
+        for (const id of row) expect(decode(id, hydratedObjs.length)).not.toBeUndefined();
+      }
+      for (const id of section!.k) {
+        expect(decode(id, hydratedObjs.length)).not.toBeUndefined();
+      }
+      expect(refSet.size, `${roleLabel} must have 0 dead unreferenced d.o/d.s entries`).toBe(hydratedObjs.length);
+    }
+
+    // 2. Synthetic round-trip soundness proof: d.o + d.s, direct member-assign LHS, destructuring barrier,
+    //    expr-iife (_e) on ternary/short-circuit, _.a slot keys, typeof predicates, and numeric tolerance aliases
+    const src = [
+      'function runW27(flag, rawVal, arrIn, objIn) {',
+      '  const target = {};',
+      '  target.firstField = "val_alpha";',
+      '  target.secondField = "val_beta";',
+      '  target.thirdField = "val_gamma";',
+      '  target.fourthField = "val_delta";',
+      '  let destrVal = "";',
+      '  const holder = { propTarget: "" };',
+      '  [holder.propTarget = "default_arr_item"] = arrIn;',
+      '  ({ sourceKey: destrVal = "default_obj_item" } = objIn);',
+      '  const branchOut = flag',
+      '    ? { alphaKey: "t_one", betaKey: "t_two", gammaKey: "t_three", deltaKey: "t_four", eps: 1e-6 }',
+      '    : { alphaKey: "f_one", betaKey: "f_two", gammaKey: "f_three", deltaKey: "f_four", eps: 1e-9 };',
+      '  const scOut = flag && ["sc_alpha", "sc_beta", "sc_gamma", "sc_delta", rawVal];',
+      '  const kindTag = typeof rawVal === "string" ? "is_str" : typeof rawVal === "number" ? "is_num" : "is_other";',
+      '  const items = [1, 2].map((x) => ({ firstProp: x, secondProp: "m_one", thirdProp: "m_two", fourthProp: "m_three" }));',
+      '  return { target, holder, destrVal, branchOut, scOut, kindTag, items };',
+      '}',
+    ].join('\n');
+
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'cad.worker-w27r4.js', code: src, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const workerData = res.byRole.worker!;
+    expect((workerData.s?.length ?? 0)).toBeGreaterThan(0);
+
+    const opt = optimizeChunkWithCopyBlocks('cad.worker-w27r4.js', src, 'worker', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksWorker: workerData,
+    });
+    expect(opt).toContain('d.s?.forEach(');
+    expect(opt).toContain('_e(');
+
+    const symKey = Symbol.for('sjcad.knowledge.hydrators');
+    const prevA = (globalThis as Record<string, unknown>)['__sjA'];
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+    try {
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...res.copyTable,
+        ...res.shortCopyTable,
+        ...res.tinyCopyTable,
+      ];
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      const runRef = new Function(`${src}\nreturn runW27;`)() as (...args: unknown[]) => Record<string, unknown>;
+      const runOpt = new Function(`${opt}\nreturn runW27;`)() as (...args: unknown[]) => Record<string, unknown>;
+      (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!['chunkCopyBlocksWorker']!(
+        workerData,
+      );
+
+      for (const flag of [false, true]) {
+        for (const rawVal of ['hello', 42, null]) {
+          for (const arrIn of [[], ['override_arr']]) {
+            for (const objIn of [{}, { sourceKey: 'override_obj' }]) {
+              expect(runOpt(flag, rawVal, arrIn, objIn)).toEqual(runRef(flag, rawVal, arrIn, objIn));
+            }
+          }
+        }
+      }
     } finally {
       (globalThis as Record<string, unknown>)['__sjA'] = prevA;
       (globalThis as Record<symbol, unknown>)[symKey] = prevReg;

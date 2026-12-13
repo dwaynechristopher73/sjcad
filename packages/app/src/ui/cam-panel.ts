@@ -23,24 +23,27 @@ import type {
 import type { DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
+  applyDataset,
   bindDisplayLengthInput,
+  sel,
   createActionButton,
   createButtonRow,
-  createCatalogSelectField,
   createDivRow,
   createDrawerHeader,
   createFieldGroup,
   createHintText,
   createLabeledCheckbox,
   createLabeledField,
-  createNumberField,
+  createPreBox,
   createStatusBanner,
   createTabStrip,
-  displayUnitSuffix,
   formatByteCount,
   formatTruncatedLines,
+  hiddenEl,
+  makeNumInput,
+  setDisplayVisible,
   syncBannerText,
-  syncDisplayLengthFields,
+  syncUnitFieldGroup,
   validateNumericRanges,
   type SelectOptionItem,
 } from './panel-helpers.js';
@@ -275,101 +278,49 @@ export class CamPanel {
   readonly #errorEl: HTMLDivElement;
   readonly #tabStrip: ReturnType<typeof createTabStrip<CamTab>>;
   readonly #panes: Record<CamTab, HTMLDivElement>;
-  readonly #toolSel: HTMLSelectElement;
-  readonly #matSel: HTMLSelectElement;
-  readonly #stratSel: HTMLSelectElement;
-  readonly #wcsSel: HTMLSelectElement;
-  readonly #sdIn: HTMLInputElement;
-  readonly #soIn: HTMLInputElement;
-  readonly #engIn: HTMLInputElement;
-  readonly #sdLbl: HTMLLabelElement;
-  readonly #soLbl: HTMLLabelElement;
   readonly #genBtn: HTMLButtonElement;
   readonly #clrBtn: HTMLButtonElement;
   readonly #tpStat: HTMLDivElement;
   readonly #metEl: HTMLDivElement;
   readonly #geomBadgeEl: HTMLDivElement;
   readonly #warningsEl: HTMLDivElement;
-  readonly #turnOpSel: HTMLSelectElement;
-  readonly #turnStyleSel: HTMLSelectElement;
-  readonly #turnDiaSel: HTMLSelectElement;
-  readonly #turnOdIn: HTMLInputElement;
-  readonly #turnChuckIn: HTMLInputElement;
-  readonly #turnPitchIn: HTMLInputElement;
-  readonly #turnBladeIn: HTMLInputElement;
-  readonly #turnCssIn: HTMLInputElement;
-  readonly #turnRpmIn: HTMLInputElement;
-  readonly #turnOdLbl: HTMLLabelElement;
-  readonly #turnChuckLbl: HTMLLabelElement;
-  readonly #turnPitchLbl: HTMLLabelElement;
-  readonly #turnBladeLbl: HTMLLabelElement;
-  readonly #mtControlsEl: HTMLDivElement;
-  readonly #mtMachineSel: HTMLSelectElement;
-  readonly #mtFeatSizeIn: HTMLInputElement;
-  readonly #mtToolDiaIn: HTMLInputElement;
-  readonly #mtCutDepthIn: HTMLInputElement;
-  readonly #mtCountIn: HTMLInputElement;
-  readonly #mtRpmIn: HTMLInputElement;
-  readonly #mtSubCb: HTMLInputElement;
-  readonly #mtFeatSizeLbl: HTMLLabelElement;
-  readonly #mtToolDiaLbl: HTMLLabelElement;
-  readonly #mtCutDepthLbl: HTMLLabelElement;
   readonly #turnGenBtn: HTMLButtonElement;
   readonly #turnPostBtn: HTMLButtonElement;
   readonly #turnDlBtn: HTMLButtonElement;
   readonly #turnStatEl: HTMLDivElement;
   readonly #turnPreEl: HTMLPreElement;
-  readonly #whControlsEl: HTMLDivElement;
-  readonly #whFixtureSel: HTMLSelectElement;
-  readonly #whMachineSel: HTMLSelectElement;
-  readonly #whFlipSel: HTMLSelectElement;
-  readonly #whJawStepIn: HTMLInputElement;
-  readonly #whJawStepLbl: HTMLLabelElement;
-  readonly #whProbeDiaSel: HTMLSelectElement;
-  readonly #whProbeCycleSel: HTMLSelectElement;
-  readonly #whProbeTipIn: HTMLInputElement;
-  readonly #whProbeTipLbl: HTMLLabelElement;
   readonly #whEmitBtn: HTMLButtonElement;
   readonly #whStatEl: HTMLDivElement;
   readonly #whPreEl: HTMLPreElement;
-  readonly #engSel: HTMLSelectElement;
-  readonly #pitchIn: HTMLInputElement;
-  readonly #pitchLbl: HTMLLabelElement;
-  readonly #fixChk: HTMLInputElement;
-  readonly #prevChk: HTMLInputElement;
+  readonly #whControlsEl: HTMLDivElement;
+  readonly #stratSel: HTMLSelectElement;
+  readonly #whJawStepIn: HTMLInputElement;
+  readonly #whProbeTipIn: HTMLInputElement;
   readonly #simBtn: HTMLButtonElement;
   readonly #ramEl: HTMLDivElement;
   readonly #simStat: HTMLDivElement;
-  readonly #diaSel: HTMLSelectElement;
-  readonly #unitSel: HTMLSelectElement;
   readonly #postBtn: HTMLButtonElement;
   readonly #dlBtn: HTMLButtonElement;
   readonly #bpEl: HTMLDivElement;
   readonly #postStat: HTMLDivElement;
   readonly #preEl: HTMLPreElement;
+  readonly #syncUnit: (u: DisplayUnit) => void;
 
   #displayUnit: DisplayUnit = 'mm';
-  #stepdownMm = 2.5;
-  #stepoverMm = 2.0;
-  #pitchMm = 0.5;
-  #turnStockOdMm = 12.0;
-  #turnChuckZMm = -48.0;
-  #turnThreadPitchMm = 1.0;
-  #turnBladeWidthMm = 2.0;
-  #mtFeatSizeMm = 8.0;
-  #mtToolDiaMm = 2.0;
-  #mtCutDepthMm = 5.0;
-  #whJawStepMm = 6.35;
-  #whProbeTipMm = 6.0;
 
   constructor(cb: CamPanelCallbacks) {
     const mkF = (t: string, el: HTMLElement): HTMLLabelElement => createLabeledField(t, el);
     const mkB = (cls: string, text: string, testId: string, fn: () => void): HTMLButtonElement =>
       createActionButton(text, testId, fn, cls);
-    const sel = <T extends string = string>(testId: string, ariaLabel: string, defaultValue: T) =>
-      createCatalogSelectField<T>({ testId, ariaLabel, defaultValue });
-    const makeNumInput = (testId: string, ariaLabel: string, value: number, step: string, min: string, max: string) =>
-      createNumberField({ testId, ariaLabel, value, step, min, max });
+    const tinyNum = (testId: string, ariaLabel: string, value: number, step: string, min: string, max: string) =>
+      makeNumInput(testId, ariaLabel, value, min, max, step, 'studio-input');
+
+    const mmVals = {
+      sd: 2.5, so: 2.0, pitch: 0.5, od: 12.0, chuck: -48.0, tPitch: 1.0, blade: 2.0,
+      mtFeat: 8.0, mtDia: 2.0, mtDepth: 5.0, whJaw: 6.35, whTip: 6.0,
+    };
+    const bindMm = (input: HTMLInputElement, key: keyof typeof mmVals): void =>
+      bindDisplayLengthInput(input, () => this.#displayUnit, (mm) => { mmVals[key] = mm; });
 
     this.#errorEl = createStatusBanner('cam-error');
     this.#tabStrip = createTabStrip<CamTab>(
@@ -382,47 +333,54 @@ export class CamPanel {
       'CAM Tabs',
     );
 
-    this.#toolSel = sel('cam-tool-select', 'Tool', 'endmill-flat-6mm');
-    this.#matSel = sel<CamMaterialPresetId>('cam-material-select', 'Material', 'al-6061-t6');
+    const toolSel = sel('cam-tool-select', 'Tool', 'endmill-flat-6mm');
+    const matSel = sel<CamMaterialPresetId>('cam-material-select', 'Material', 'al-6061-t6');
     this.#stratSel = sel<CamUiStrategyId>('cam-strategy-select', 'Strategy', '2d-contour');
-    this.#wcsSel = sel<CamWcsOffset>('cam-wcs-select', 'WCS', 'G54');
-    this.#sdIn = makeNumInput('cam-stepdown', 'Stepdown', 2.5, '0.5', '0.1', '50');
-    this.#soIn = makeNumInput('cam-stepover', 'Stepover', 2.0, '0.25', '0.05', '50');
-    this.#engIn = makeNumInput('cam-engagement', 'Engagement', 45, '1', '5', '175');
+    const wcsSel = sel<CamWcsOffset>('cam-wcs-select', 'WCS', 'G54');
+    const sdIn = tinyNum('cam-stepdown', 'Stepdown', 2.5, '0.5', '0.1', '50');
+    const soIn = tinyNum('cam-stepover', 'Stepover', 2.0, '0.25', '0.05', '50');
+    const engIn = tinyNum('cam-engagement', 'Engagement', 45, '1', '5', '175');
+    bindMm(sdIn, 'sd');
+    bindMm(soIn, 'so');
+    const sdLbl = mkF('Stepdown', sdIn);
+    const soLbl = mkF('Stepover', soIn);
 
-    const bindLen = (input: HTMLInputElement, setMm: (mm: number) => void): void =>
-      bindDisplayLengthInput(input, () => this.#displayUnit, setMm);
-    bindLen(this.#sdIn, (mm) => {
-      this.#stepdownMm = mm;
-    });
-    bindLen(this.#soIn, (mm) => {
-      this.#stepoverMm = mm;
-    });
+    const whFixtureSel = sel<WorkholdingFixtureKind>('cam-wh-fixture-kind', 'Workholding Fixture', 'soft-jaws');
+    const whMachineSel = sel<WorkholdingMachineId>('cam-wh-machine-select', 'Shop Machine Envelope', 'haas-mini-mill');
+    const whFlipSel = sel<WorkholdingFlipMode>('cam-wh-flip-mode', 'Multi-Setup Flip Mode', 'flip-x-180-g55');
+    this.#whJawStepIn = tinyNum('cam-wh-jaw-step-mm', 'Jaw Step / Parallel Height', 6.35, '0.25', '0', '200');
+    const whProbeDiaSel = sel<WorkholdingProbeDialect>('cam-wh-probe-dialect', 'Probing / Pickup Dialect', 'haas-renishaw');
+    const whProbeCycleSel = sel<WorkholdingProbeCycleKind>('cam-wh-probe-cycle', 'Probing / Pickup Cycle', 'bore-boss-center');
+    this.#whProbeTipIn = tinyNum('cam-wh-probe-tip-mm', 'Stylus / Edge-Finder Diameter', 6.0, '0.1', '0.5', '50');
+    bindMm(this.#whJawStepIn, 'whJaw');
+    bindMm(this.#whProbeTipIn, 'whTip');
+    const whJawStepLbl = mkF('Jaw Step / Parallel (mm)', this.#whJawStepIn);
+    const whProbeTipLbl = mkF('Stylus / Edge-Finder Ø (mm)', this.#whProbeTipIn);
 
-    this.#sdLbl = mkF('Stepdown', this.#sdIn);
-    this.#soLbl = mkF('Stepover', this.#soIn);
+    const diaSel = sel<PostDialectId>('cam-dialect-select', 'Dialect', 'haas-ngc');
+    const unitSel = sel<'mm' | 'in'>('cam-units-select', 'Units', 'mm');
 
     this.#genBtn = mkB('studio-primary-btn', 'Generate Toolpath', 'cam-generate-btn', () => {
       const strat = this.#stratSel.value as CamUiStrategyId;
       cb.onGenerateToolpath({
-        toolId: this.#toolSel.value,
-        materialId: this.#matSel.value as CamMaterialPresetId,
+        toolId: toolSel.value,
+        materialId: matSel.value as CamMaterialPresetId,
         strategy: strat,
-        wcsOffset: this.#wcsSel.value as CamWcsOffset,
-        stepdownMm: this.#stepdownMm,
-        stepoverMm: this.#stepoverMm,
-        targetEngagementDeg: Number(this.#engIn.value),
+        wcsOffset: wcsSel.value as CamWcsOffset,
+        stepdownMm: mmVals.sd,
+        stepoverMm: mmVals.so,
+        targetEngagementDeg: Number(engIn.value),
         ...(strat === 'workholding-and-probing'
           ? {
               workholding: {
                 enabled: true as const,
-                fixtureKind: this.#whFixtureSel.value as WorkholdingFixtureKind,
-                machineId: this.#whMachineSel.value as WorkholdingMachineId,
-                flipMode: this.#whFlipSel.value as WorkholdingFlipMode,
-                jawStepOrParallelHeightMm: this.#whJawStepMm,
-                probeDialect: this.#whProbeDiaSel.value as WorkholdingProbeDialect,
-                probeCycle: this.#whProbeCycleSel.value as WorkholdingProbeCycleKind,
-                stylusOrEdgeFinderDiameterMm: this.#whProbeTipMm,
+                fixtureKind: whFixtureSel.value as WorkholdingFixtureKind,
+                machineId: whMachineSel.value as WorkholdingMachineId,
+                flipMode: whFlipSel.value as WorkholdingFlipMode,
+                jawStepOrParallelHeightMm: mmVals.whJaw,
+                probeDialect: whProbeDiaSel.value as WorkholdingProbeDialect,
+                probeCycle: whProbeCycleSel.value as WorkholdingProbeCycleKind,
+                stylusOrEdgeFinderDiameterMm: mmVals.whTip,
               },
             }
           : {}),
@@ -432,96 +390,90 @@ export class CamPanel {
     this.#tpStat = createStatusBanner('cam-toolpath-status', { className: 'studio-result-box', hidden: false, dataset: { state: 'idle' } });
     this.#metEl = createFieldGroup('studio-hint', 'cam-metrics-readout');
     this.#geomBadgeEl = createStatusBanner('cam-geometry-source-badge', { className: 'studio-badge-warn', hidden: true, dataset: { geometrySource: 'idle' } });
-    this.#warningsEl = createFieldGroup('mach-dfm-item', 'cam-warnings');
-    this.#warningsEl.hidden = true;
+    this.#warningsEl = hiddenEl(createFieldGroup('mach-dfm-item', 'cam-warnings'));
 
-    this.#turnOpSel = sel<CamTurningOpPresetId>('cam-turning-op-select', 'Turning Operation', 'turn-swiss-complete');
-    this.#turnStyleSel = sel<TurningMachineStyle>('cam-turning-machine-style', 'Lathe Machine Style', 'conventional-chuck');
-    this.#turnDiaSel = sel<TurningDialectId>('cam-turning-dialect-select', 'Lathe Dialect', 'haas-lathe');
-    this.#turnOdIn = makeNumInput('cam-turning-stock-od', 'Stock OD', 12, '0.5', '0.5', '500');
-    this.#turnChuckIn = makeNumInput('cam-turning-chuck-z', 'Chuck Clearance Z', -48, '1', '-500', '-2');
-    this.#turnPitchIn = makeNumInput('cam-turning-thread-pitch', 'Thread Pitch', 1.0, '0.05', '0.1', '10');
-    this.#turnBladeIn = makeNumInput('cam-turning-blade-width', 'Groove / Parting Blade Width', 2.0, '0.1', '0.1', '20');
-    this.#turnCssIn = makeNumInput('cam-turning-css', 'CSS m/min', 150, '5', '1', '1000');
-    this.#turnRpmIn = makeNumInput('cam-turning-max-rpm', 'Max RPM G50', 6000, '100', '100', '30000');
-    bindLen(this.#turnOdIn, (mm) => { this.#turnStockOdMm = mm; });
-    bindLen(this.#turnChuckIn, (mm) => { this.#turnChuckZMm = mm; });
-    bindLen(this.#turnPitchIn, (mm) => { this.#turnThreadPitchMm = mm; });
-    bindLen(this.#turnBladeIn, (mm) => { this.#turnBladeWidthMm = mm; });
-    this.#turnOdLbl = mkF('Stock OD (mm)', this.#turnOdIn);
-    this.#turnChuckLbl = mkF('Chuck Z (mm)', this.#turnChuckIn);
-    this.#turnPitchLbl = mkF('Thread Pitch (mm)', this.#turnPitchIn);
-    this.#turnBladeLbl = mkF('Blade Width (mm)', this.#turnBladeIn);
+    const turnOpSel = sel<CamTurningOpPresetId>('cam-turning-op-select', 'Turning Operation', 'turn-swiss-complete');
+    const turnStyleSel = sel<TurningMachineStyle>('cam-turning-machine-style', 'Lathe Machine Style', 'conventional-chuck');
+    const turnDiaSel = sel<TurningDialectId>('cam-turning-dialect-select', 'Lathe Dialect', 'haas-lathe');
+    const turnOdIn = tinyNum('cam-turning-stock-od', 'Stock OD', 12, '0.5', '0.5', '500');
+    const turnChuckIn = tinyNum('cam-turning-chuck-z', 'Chuck Clearance Z', -48, '1', '-500', '-2');
+    const turnPitchIn = tinyNum('cam-turning-thread-pitch', 'Thread Pitch', 1.0, '0.05', '0.1', '10');
+    const turnBladeIn = tinyNum('cam-turning-blade-width', 'Groove / Parting Blade Width', 2.0, '0.1', '0.1', '20');
+    const turnCssIn = tinyNum('cam-turning-css', 'CSS m/min', 150, '5', '1', '1000');
+    const turnRpmIn = tinyNum('cam-turning-max-rpm', 'Max RPM G50', 6000, '100', '100', '30000');
+    bindMm(turnOdIn, 'od');
+    bindMm(turnChuckIn, 'chuck');
+    bindMm(turnPitchIn, 'tPitch');
+    bindMm(turnBladeIn, 'blade');
+    const turnOdLbl = mkF('Stock OD (mm)', turnOdIn);
+    const turnChuckLbl = mkF('Chuck Z (mm)', turnChuckIn);
+    const turnPitchLbl = mkF('Thread Pitch (mm)', turnPitchIn);
+    const turnBladeLbl = mkF('Blade Width (mm)', turnBladeIn);
 
-    this.#mtMachineSel = sel<MillTurnMachinePresetId>('cam-millturn-machine-select', 'Mill-Turn Machine Preset', 'haas-st10y-millturn');
-    this.#mtFeatSizeIn = makeNumInput('cam-millturn-feature-size', 'Flats / BCD / Slot W', 8.0, '0.5', '0.1', '500');
-    this.#mtToolDiaIn = makeNumInput('cam-millturn-tool-dia', 'Live Tool Diameter', 2.0, '0.25', '0.1', '100');
-    this.#mtCutDepthIn = makeNumInput('cam-millturn-cut-depth', 'Cut Depth / Z-Len', 5.0, '0.5', '0.1', '500');
-    this.#mtCountIn = makeNumInput('cam-millturn-count', 'Sides / Holes (N)', 6, '1', '1', '64');
-    this.#mtRpmIn = makeNumInput('cam-millturn-live-rpm', 'Live Tool RPM', 3000, '100', '100', '30000');
+    const mtMachineSel = sel<MillTurnMachinePresetId>('cam-millturn-machine-select', 'Mill-Turn Machine Preset', 'haas-st10y-millturn');
+    const mtFeatSizeIn = tinyNum('cam-millturn-feature-size', 'Flats / BCD / Slot W', 8.0, '0.5', '0.1', '500');
+    const mtToolDiaIn = tinyNum('cam-millturn-tool-dia', 'Live Tool Diameter', 2.0, '0.25', '0.1', '100');
+    const mtCutDepthIn = tinyNum('cam-millturn-cut-depth', 'Cut Depth / Z-Len', 5.0, '0.5', '0.1', '500');
+    const mtCountIn = tinyNum('cam-millturn-count', 'Sides / Holes (N)', 6, '1', '1', '64');
+    const mtRpmIn = tinyNum('cam-millturn-live-rpm', 'Live Tool RPM', 3000, '100', '100', '30000');
     const mtSubBox = createLabeledCheckbox('Sync Sub-Spindle Transfer (G199/M213)', 'cam-millturn-subspindle-cb', false);
-    this.#mtSubCb = mtSubBox.checkbox;
-    bindLen(this.#mtFeatSizeIn, (mm) => { this.#mtFeatSizeMm = mm; });
-    bindLen(this.#mtToolDiaIn, (mm) => { this.#mtToolDiaMm = mm; });
-    bindLen(this.#mtCutDepthIn, (mm) => { this.#mtCutDepthMm = mm; });
-    this.#mtFeatSizeLbl = mkF('Flats / BCD / Slot W (mm)', this.#mtFeatSizeIn);
-    this.#mtToolDiaLbl = mkF('Live Tool Ø (mm)', this.#mtToolDiaIn);
-    this.#mtCutDepthLbl = mkF('Cut Depth / Z-Len (mm)', this.#mtCutDepthIn);
-    this.#mtControlsEl = createFieldGroup(
+    bindMm(mtFeatSizeIn, 'mtFeat');
+    bindMm(mtToolDiaIn, 'mtDia');
+    bindMm(mtCutDepthIn, 'mtDepth');
+    const mtFeatSizeLbl = mkF('Flats / BCD / Slot W (mm)', mtFeatSizeIn);
+    const mtToolDiaLbl = mkF('Live Tool Ø (mm)', mtToolDiaIn);
+    const mtCutDepthLbl = mkF('Cut Depth / Z-Len (mm)', mtCutDepthIn);
+    const mtControlsEl = createFieldGroup(
       'mach-d02-body',
       'cam-millturn-controls',
-      mkF('Mill-Turn Machine (OR-08)', this.#mtMachineSel),
-      createDivRow('studio-row', this.#mtFeatSizeLbl, this.#mtToolDiaLbl),
-      createDivRow('studio-row', this.#mtCutDepthLbl, mkF('Sides / Holes (N)', this.#mtCountIn)),
-      mkF('Live Tool RPM', this.#mtRpmIn),
+      mkF('Mill-Turn Machine (OR-08)', mtMachineSel),
+      createDivRow('studio-row', mtFeatSizeLbl, mtToolDiaLbl),
+      createDivRow('studio-row', mtCutDepthLbl, mkF('Sides / Holes (N)', mtCountIn)),
+      mkF('Live Tool RPM', mtRpmIn),
       mtSubBox.row,
     );
-    this.#mtControlsEl.hidden = true;
-    this.#mtControlsEl.style.display = 'none';
-    const syncMillTurnControls = (): void => {
-      const op = this.#turnOpSel.value as CamTurningOpPresetId;
-      const isMt = op.startsWith('millturn-');
-      this.#mtControlsEl.hidden = !isMt;
-      this.#mtControlsEl.style.display = isMt ? '' : 'none';
-      if (op === 'millturn-swiss-subspindle-complete') this.#mtSubCb.checked = true;
-    };
-    this.#turnOpSel.addEventListener('change', syncMillTurnControls);
-    this.#mtMachineSel.addEventListener('change', () => {
-      const m = this.#mtMachineSel.value as MillTurnMachinePresetId;
-      this.#turnDiaSel.value = m === 'fanuc-0itf-swiss-sub' ? 'fanuc-lathe' : m === 'linuxcnc-cy-millturn' ? 'linuxcnc-lathe' : 'haas-lathe';
+    setDisplayVisible(mtControlsEl, false);
+    turnOpSel.addEventListener('change', () => {
+      const op = turnOpSel.value as CamTurningOpPresetId;
+      setDisplayVisible(mtControlsEl, op.startsWith('millturn-'));
+      if (op === 'millturn-swiss-subspindle-complete') mtSubBox.checkbox.checked = true;
+    });
+    mtMachineSel.addEventListener('change', () => {
+      const m = mtMachineSel.value as MillTurnMachinePresetId;
+      turnDiaSel.value = m === 'fanuc-0itf-swiss-sub' ? 'fanuc-lathe' : m === 'linuxcnc-cy-millturn' ? 'linuxcnc-lathe' : 'haas-lathe';
     });
 
     this.#turnGenBtn = mkB('studio-primary-btn', 'Generate Turning Program (H-07)', 'cam-turning-generate-btn', () => {
-      const op = this.#turnOpSel.value as CamTurningOpPresetId;
+      const op = turnOpSel.value as CamTurningOpPresetId;
       const isMt = op.startsWith('millturn-');
       cb.onGenerateToolpath({
-        toolId: this.#toolSel.value,
-        materialId: this.#matSel.value as CamMaterialPresetId,
+        toolId: toolSel.value,
+        materialId: matSel.value as CamMaterialPresetId,
         strategy: op,
-        wcsOffset: this.#wcsSel.value as CamWcsOffset,
-        stepdownMm: this.#stepdownMm,
-        stepoverMm: this.#stepoverMm,
-        targetEngagementDeg: Number(this.#engIn.value),
+        wcsOffset: wcsSel.value as CamWcsOffset,
+        stepdownMm: mmVals.sd,
+        stepoverMm: mmVals.so,
+        targetEngagementDeg: Number(engIn.value),
         turning: {
           enabled: true,
           operation: op,
-          machineStyle: this.#turnStyleSel.value as TurningMachineStyle,
-          stockOdMm: this.#turnStockOdMm,
-          chuckClearanceZMm: this.#turnChuckZMm,
-          threadPitchMm: this.#turnThreadPitchMm,
-          grooveBladeWidthMm: this.#turnBladeWidthMm,
-          cssMPerMin: Number(this.#turnCssIn.value),
-          maxRpmG50: Number(this.#turnRpmIn.value),
+          machineStyle: turnStyleSel.value as TurningMachineStyle,
+          stockOdMm: mmVals.od,
+          chuckClearanceZMm: mmVals.chuck,
+          threadPitchMm: mmVals.tPitch,
+          grooveBladeWidthMm: mmVals.blade,
+          cssMPerMin: Number(turnCssIn.value),
+          maxRpmG50: Number(turnRpmIn.value),
           ...(isMt
             ? {
                 millTurn: {
-                  machinePresetId: this.#mtMachineSel.value as MillTurnMachinePresetId,
-                  featureSizeMm: this.#mtFeatSizeMm,
-                  liveToolDiameterMm: this.#mtToolDiaMm,
-                  cutDepthMm: this.#mtCutDepthMm,
-                  featureCount: Number(this.#mtCountIn.value),
-                  liveRpm: Number(this.#mtRpmIn.value),
-                  includeSubSpindleTransfer: this.#mtSubCb.checked || op === 'millturn-swiss-subspindle-complete',
+                  machinePresetId: mtMachineSel.value as MillTurnMachinePresetId,
+                  featureSizeMm: mmVals.mtFeat,
+                  liveToolDiameterMm: mmVals.mtDia,
+                  cutDepthMm: mmVals.mtDepth,
+                  featureCount: Number(mtCountIn.value),
+                  liveRpm: Number(mtRpmIn.value),
+                  includeSubSpindleTransfer: mtSubBox.checkbox.checked || op === 'millturn-swiss-subspindle-complete',
                 },
               }
             : {}),
@@ -531,15 +483,14 @@ export class CamPanel {
     this.#turnPostBtn = mkB('studio-secondary-btn', 'Post & Back-Plot Turning NC', 'cam-turning-post-btn', () =>
       cb.onPostProcess({
         dialect: 'haas-ngc',
-        turningDialect: this.#turnDiaSel.value as TurningDialectId,
-        outputUnits: this.#unitSel.value as 'mm' | 'in',
+        turningDialect: turnDiaSel.value as TurningDialectId,
+        outputUnits: unitSel.value as 'mm' | 'in',
         programNumber: 1001,
       }),
     );
     this.#turnDlBtn = mkB('studio-secondary-btn', 'Download Turning NC', 'cam-turning-download-btn', () => cb.onDownloadPost());
     this.#turnStatEl = createStatusBanner('cam-turning-status', { className: 'studio-result-box', hidden: false, dataset: { state: 'idle' } });
-    this.#turnPreEl = createEl('pre', { className: 'horo-sheet-pre', testId: 'cam-turning-gcode-preview' });
-    this.#turnPreEl.hidden = true;
+    this.#turnPreEl = createPreBox('cam-turning-gcode-preview', 'horo-sheet-pre');
 
     const turningDetails = createEl(
       'details',
@@ -548,12 +499,12 @@ export class CamPanel {
       createDivRow(
         'mach-d02-body',
         createHintText(CAM_TURNING_REF_BADGE_TEXT, 'mach-dfm-item', 'cam-turning-reference-badge'),
-        createDivRow('studio-row', mkF('Operation', this.#turnOpSel), mkF('Machine Style', this.#turnStyleSel)),
-        this.#mtControlsEl,
-        mkF('Lathe Dialect', this.#turnDiaSel),
-        createDivRow('studio-row', this.#turnOdLbl, this.#turnChuckLbl),
-        createDivRow('studio-row', this.#turnPitchLbl, this.#turnBladeLbl),
-        createDivRow('studio-row', mkF('CSS (m/min)', this.#turnCssIn), mkF('Max RPM (G50)', this.#turnRpmIn)),
+        createDivRow('studio-row', mkF('Operation', turnOpSel), mkF('Machine Style', turnStyleSel)),
+        mtControlsEl,
+        mkF('Lathe Dialect', turnDiaSel),
+        createDivRow('studio-row', turnOdLbl, turnChuckLbl),
+        createDivRow('studio-row', turnPitchLbl, turnBladeLbl),
+        createDivRow('studio-row', mkF('CSS (m/min)', turnCssIn), mkF('Max RPM (G50)', turnRpmIn)),
         this.#turnGenBtn,
         createButtonRow('studio-btn-row', this.#turnPostBtn, this.#turnDlBtn),
         this.#turnStatEl,
@@ -561,25 +512,14 @@ export class CamPanel {
       ),
     );
 
-    this.#whFixtureSel = sel<WorkholdingFixtureKind>('cam-wh-fixture-kind', 'Workholding Fixture', 'soft-jaws');
-    this.#whMachineSel = sel<WorkholdingMachineId>('cam-wh-machine-select', 'Shop Machine Envelope', 'haas-mini-mill');
-    this.#whFlipSel = sel<WorkholdingFlipMode>('cam-wh-flip-mode', 'Multi-Setup Flip Mode', 'flip-x-180-g55');
-    this.#whJawStepIn = makeNumInput('cam-wh-jaw-step-mm', 'Jaw Step / Parallel Height', 6.35, '0.25', '0', '200');
-    this.#whProbeDiaSel = sel<WorkholdingProbeDialect>('cam-wh-probe-dialect', 'Probing / Pickup Dialect', 'haas-renishaw');
-    this.#whProbeCycleSel = sel<WorkholdingProbeCycleKind>('cam-wh-probe-cycle', 'Probing / Pickup Cycle', 'bore-boss-center');
-    this.#whProbeTipIn = makeNumInput('cam-wh-probe-tip-mm', 'Stylus / Edge-Finder Diameter', 6.0, '0.1', '0.5', '50');
-    bindLen(this.#whJawStepIn, (mm) => { this.#whJawStepMm = mm; });
-    bindLen(this.#whProbeTipIn, (mm) => { this.#whProbeTipMm = mm; });
-    this.#whJawStepLbl = mkF('Jaw Step / Parallel (mm)', this.#whJawStepIn);
-    this.#whProbeTipLbl = mkF('Stylus / Edge-Finder Ø (mm)', this.#whProbeTipIn);
     this.#whEmitBtn = mkB('studio-secondary-btn', 'Emit Probe / Pickup Routine', 'cam-wh-emit-probe-btn', () =>
       cb.onPostProcess({
         dialect: 'haas-ngc',
-        outputUnits: this.#unitSel.value as 'mm' | 'in',
+        outputUnits: unitSel.value as 'mm' | 'in',
         programNumber: 9001,
-        probingTarget: this.#whProbeDiaSel.value as WorkholdingProbeDialect,
-        probingCycle: this.#whProbeCycleSel.value as WorkholdingProbeCycleKind,
-        probingStylusDiameterMm: this.#whProbeTipMm,
+        probingTarget: whProbeDiaSel.value as WorkholdingProbeDialect,
+        probingCycle: whProbeCycleSel.value as WorkholdingProbeCycleKind,
+        probingStylusDiameterMm: mmVals.whTip,
       }),
     );
     this.#whStatEl = createStatusBanner('cam-wh-status', {
@@ -587,26 +527,23 @@ export class CamPanel {
       hidden: false,
       dataset: { state: 'idle', forbiddenTokens: '0' },
     });
-    this.#whPreEl = createEl('pre', { className: 'horo-sheet-pre', testId: 'cam-wh-preview' });
-    this.#whPreEl.hidden = true;
+    this.#whPreEl = createPreBox('cam-wh-preview', 'horo-sheet-pre');
     this.#whControlsEl = createFieldGroup(
       'mach-d02-body',
       'cam-workholding-controls',
-      createDivRow('studio-row', mkF('Fixture', this.#whFixtureSel), mkF('Machine', this.#whMachineSel)),
-      createDivRow('studio-row', mkF('Setup / Flip', this.#whFlipSel), this.#whJawStepLbl),
-      createDivRow('studio-row', mkF('Probe / DRO Target', this.#whProbeDiaSel), mkF('Pickup Cycle', this.#whProbeCycleSel)),
-      createDivRow('studio-row', this.#whProbeTipLbl, this.#whEmitBtn),
+      createDivRow('studio-row', mkF('Fixture', whFixtureSel), mkF('Machine', whMachineSel)),
+      createDivRow('studio-row', mkF('Setup / Flip', whFlipSel), whJawStepLbl),
+      createDivRow('studio-row', mkF('Probe / DRO Target', whProbeDiaSel), mkF('Pickup Cycle', whProbeCycleSel)),
+      createDivRow('studio-row', whProbeTipLbl, this.#whEmitBtn),
       this.#whStatEl,
       this.#whPreEl,
     );
     this.#whControlsEl.hidden = true;
     this.#whControlsEl.style.display = 'none';
-    const syncWorkholdingControls = (): void => {
+    this.#stratSel.addEventListener('change', () => {
       const isWh = this.#stratSel.value === 'workholding-and-probing';
-      this.#whControlsEl.hidden = !isWh;
-      this.#whControlsEl.style.display = isWh ? '' : 'none';
-    };
-    this.#stratSel.addEventListener('change', syncWorkholdingControls);
+      setDisplayVisible(this.#whControlsEl, isWh);
+    });
 
     const tpPane = createFieldGroup(
       'studio-pane',
@@ -614,9 +551,9 @@ export class CamPanel {
       createHintText('reference-default feeds/speeds (6k–10k rpm shop CNC class — verify before cutting)', 'mach-dfm-item', 'cam-material-badge'),
       mkF('Strategy', this.#stratSel),
       this.#whControlsEl,
-      mkF('Tool', this.#toolSel),
-      createDivRow('studio-grid-2', mkF('Material', this.#matSel), mkF('WCS', this.#wcsSel)),
-      createDivRow('studio-grid-3', this.#sdLbl, this.#soLbl, mkF('Engage °', this.#engIn)),
+      mkF('Tool', toolSel),
+      createDivRow('studio-grid-2', mkF('Material', matSel), mkF('WCS', wcsSel)),
+      createDivRow('studio-grid-3', sdLbl, soLbl, mkF('Engage °', engIn)),
       createButtonRow('studio-btn-row', this.#genBtn, this.#clrBtn),
       this.#tpStat,
       this.#metEl,
@@ -625,20 +562,18 @@ export class CamPanel {
       turningDetails,
     );
 
-    this.#engSel = sel<CamSimEngineId>('cam-sim-engine-select', 'Sim Engine', 'zmap');
-    this.#pitchIn = makeNumInput('cam-sim-pitch', 'Pitch', 0.5, '0.1', '0.01', '10');
-    bindLen(this.#pitchIn, (mm) => { this.#pitchMm = mm; });
-    this.#pitchLbl = mkF('Pitch (mm)', this.#pitchIn);
+    const engSel = sel<CamSimEngineId>('cam-sim-engine-select', 'Sim Engine', 'zmap');
+    const pitchIn = tinyNum('cam-sim-pitch', 'Pitch', 0.5, '0.1', '0.01', '10');
+    bindMm(pitchIn, 'pitch');
+    const pitchLbl = mkF('Pitch (mm)', pitchIn);
     const fixBox = createLabeledCheckbox('Seed Fixture Clamp Keep-Out (C-08)', 'cam-sim-fixture-checkbox', false);
-    this.#fixChk = fixBox.checkbox;
     const prevBox = createLabeledCheckbox('3D Stock Preview Mesh', 'cam-sim-preview-checkbox', true, (v) => cb.onToggleStockPreviewVisible(v));
-    this.#prevChk = prevBox.checkbox;
     this.#simBtn = mkB('studio-primary-btn', 'Run Stock & Collision Sim', 'cam-run-sim-btn', () =>
       cb.onRunSimulation({
-        engine: this.#engSel.value as CamSimEngineId,
-        requestedPitchMm: this.#pitchMm,
-        seedFixtureCollision: this.#fixChk.checked,
-        includeStockPreview: this.#prevChk.checked,
+        engine: engSel.value as CamSimEngineId,
+        requestedPitchMm: mmVals.pitch,
+        seedFixtureCollision: fixBox.checkbox.checked,
+        includeStockPreview: prevBox.checkbox.checked,
       }),
     );
     this.#ramEl = createStatusBanner('cam-sim-ram-badge', { className: 'horo-ok-badge', hidden: false, dataset: { clamped: 'false', bytes: '0' } });
@@ -647,7 +582,7 @@ export class CamPanel {
     const simPane = createFieldGroup(
       'studio-pane',
       'cam-sim-pane',
-      createDivRow('studio-grid-2', mkF('Engine', this.#engSel), this.#pitchLbl),
+      createDivRow('studio-grid-2', mkF('Engine', engSel), pitchLbl),
       fixBox.row,
       prevBox.row,
       this.#simBtn,
@@ -655,86 +590,66 @@ export class CamPanel {
       this.#simStat,
     );
 
-    this.#diaSel = sel<PostDialectId>('cam-dialect-select', 'Dialect', 'haas-ngc');
-    this.#unitSel = sel<'mm' | 'in'>('cam-units-select', 'Units', 'mm');
     this.#postBtn = mkB('studio-primary-btn', 'Post-Process & Back-Plot', 'cam-post-btn', () =>
-      cb.onPostProcess({ dialect: this.#diaSel.value as PostDialectId, outputUnits: this.#unitSel.value as 'mm' | 'in', programNumber: 1001 }),
+      cb.onPostProcess({ dialect: diaSel.value as PostDialectId, outputUnits: unitSel.value as 'mm' | 'in', programNumber: 1001 }),
     );
     this.#dlBtn = mkB('studio-secondary-btn', 'Download NC', 'cam-download-btn', () => cb.onDownloadPost());
     this.#bpEl = createStatusBanner('cam-backplot-badge', { className: 'horo-ok-badge', hidden: false, dataset: { passed: 'false' } });
     this.#postStat = createStatusBanner('cam-post-status', { className: 'studio-result-box', hidden: false, dataset: { state: 'idle' } });
-    this.#preEl = createEl('pre', { className: 'horo-sheet-pre', testId: 'cam-gcode-preview' });
+    this.#preEl = createPreBox('cam-gcode-preview', 'horo-sheet-pre', false);
 
     const postPane = createFieldGroup(
       'studio-pane',
       'cam-post-pane',
       createHintText('OR-08 reference-default (TODO-OWNER CNC): Haas Mini Mill / Tormach 1100MX class — dry-run at 25% rapid', 'mach-dfm-item', 'cam-or08-badge'),
-      mkF('Dialect (OR-08)', this.#diaSel),
-      mkF('Units', this.#unitSel),
+      mkF('Dialect (OR-08)', diaSel),
+      mkF('Units', unitSel),
       createButtonRow('studio-btn-row', this.#postBtn, this.#dlBtn),
       this.#bpEl,
       this.#postStat,
       this.#preEl,
     );
 
-    this.#panes = { toolpaths: tpPane, sim: simPane, post: postPane };
-    this.element = createEl(
-      'aside',
-      { className: 'studio-drawer', testId: 'cam-panel', attrs: { 'aria-label': 'CAM Workbench' } },
-      createDrawerHeader('CAM WORKBENCH', 'cam-close-btn', 'Close CAM Workbench (Esc)', () => cb.onClose()),
-      this.#errorEl,
-      this.#tabStrip.container,
-      tpPane,
-      simPane,
-      postPane,
-    );
-    this.element.hidden = true;
-  }
+    this.#syncUnit = (u: DisplayUnit): void =>
+      syncUnitFieldGroup(
+        u,
+        [
+          [sdLbl, 'Stepdown', sdIn, '0.5', () => mmVals.sd, true],
+          [soLbl, 'Stepover', soIn, '0.25', () => mmVals.so, true],
+          [pitchLbl, 'Pitch', pitchIn, '0.1', () => mmVals.pitch],
+          [turnOdLbl, 'Stock OD', turnOdIn, '0.5', () => mmVals.od],
+          [turnChuckLbl, 'Chuck Z', turnChuckIn, '1', () => mmVals.chuck],
+          [turnPitchLbl, 'Thread Pitch', turnPitchIn, '0.05', () => mmVals.tPitch],
+          [turnBladeLbl, 'Blade Width', turnBladeIn, '0.1', () => mmVals.blade],
+          [mtFeatSizeLbl, 'Flats / BCD / Slot W', mtFeatSizeIn, '0.5', () => mmVals.mtFeat],
+          [mtToolDiaLbl, 'Live Tool Ø', mtToolDiaIn, '0.25', () => mmVals.mtDia],
+          [mtCutDepthLbl, 'Cut Depth / Z-Len', mtCutDepthIn, '0.5', () => mmVals.mtDepth],
+          [whJawStepLbl, 'Jaw Step / Parallel', this.#whJawStepIn, '0.25', () => mmVals.whJaw],
+          [whProbeTipLbl, 'Stylus / Edge-Finder Ø', this.#whProbeTipIn, '0.1', () => mmVals.whTip],
+        ],
+        { clearBounds: true },
+      );
 
-  #applyDisplayUnit(nextUnit: DisplayUnit): void {
-    this.#displayUnit = nextUnit;
-    const s = displayUnitSuffix(nextUnit);
-    const isMm = nextUnit === 'mm';
-    for (const [el, txt] of [
-      [this.#sdLbl, isMm ? 'Stepdown' : `Stepdown (${s})`],
-      [this.#soLbl, isMm ? 'Stepover' : `Stepover (${s})`],
-      [this.#pitchLbl, `Pitch (${s})`],
-      [this.#turnOdLbl, `Stock OD (${s})`],
-      [this.#turnChuckLbl, `Chuck Z (${s})`],
-      [this.#turnPitchLbl, `Thread Pitch (${s})`],
-      [this.#turnBladeLbl, `Blade Width (${s})`],
-      [this.#mtFeatSizeLbl, `Flats / BCD / Slot W (${s})`],
-      [this.#mtToolDiaLbl, `Live Tool Ø (${s})`],
-      [this.#mtCutDepthLbl, `Cut Depth / Z-Len (${s})`],
-      [this.#whJawStepLbl, `Jaw Step / Parallel (${s})`],
-      [this.#whProbeTipLbl, `Stylus / Edge-Finder Ø (${s})`],
-    ] as const) {
-      el.firstElementChild!.textContent = txt;
-    }
-    syncDisplayLengthFields(
-      nextUnit,
-      [
-        [this.#sdIn, '0.5', this.#stepdownMm],
-        [this.#soIn, '0.25', this.#stepoverMm],
-        [this.#pitchIn, '0.1', this.#pitchMm],
-        [this.#turnOdIn, '0.5', this.#turnStockOdMm],
-        [this.#turnChuckIn, '1', this.#turnChuckZMm],
-        [this.#turnPitchIn, '0.05', this.#turnThreadPitchMm],
-        [this.#turnBladeIn, '0.1', this.#turnBladeWidthMm],
-        [this.#mtFeatSizeIn, '0.5', this.#mtFeatSizeMm],
-        [this.#mtToolDiaIn, '0.25', this.#mtToolDiaMm],
-        [this.#mtCutDepthIn, '0.5', this.#mtCutDepthMm],
-        [this.#whJawStepIn, '0.25', this.#whJawStepMm],
-        [this.#whProbeTipIn, '0.1', this.#whProbeTipMm],
-      ],
-      { clearBounds: true },
+    this.#panes = { toolpaths: tpPane, sim: simPane, post: postPane };
+    this.element = hiddenEl(
+      createEl(
+        'aside',
+        { className: 'studio-drawer', testId: 'cam-panel', attrs: { 'aria-label': 'CAM Workbench' } },
+        createDrawerHeader('CAM WORKBENCH', 'cam-close-btn', 'Close CAM Workbench (Esc)', () => cb.onClose()),
+        this.#errorEl,
+        this.#tabStrip.container,
+        tpPane,
+        simPane,
+        postPane,
+      ),
     );
   }
 
   render(state: CamRuntimeState, displayUnit?: DisplayUnit): void {
     const nextUnit = displayUnit ?? state.displayUnit ?? 'mm';
     if (nextUnit !== this.#displayUnit) {
-      this.#applyDisplayUnit(nextUnit);
+      this.#displayUnit = nextUnit;
+      this.#syncUnit(nextUnit);
     }
 
     this.element.hidden = !state.open;
@@ -785,16 +700,12 @@ export class CamPanel {
       this.#warningsEl.hidden = t.warnings.length === 0;
       this.#warningsEl.textContent = t.warnings.join(' | ');
     } else {
-      this.#tpStat.dataset['state'] = 'idle';
-      delete this.#tpStat.dataset['geometrySource'];
-      delete this.#tpStat.dataset['effectiveStepoverMm'];
+      applyDataset(this.#tpStat, { state: 'idle', geometrySource: null, effectiveStepoverMm: null });
       this.#tpStat.textContent = 'Select strategy and click Generate Toolpath.';
       this.#metEl.textContent = 'Metrics: —';
-      this.#geomBadgeEl.hidden = true;
       this.#geomBadgeEl.dataset['geometrySource'] = 'idle';
-      this.#geomBadgeEl.textContent = '';
-      this.#warningsEl.hidden = true;
-      this.#warningsEl.textContent = '';
+      syncBannerText(this.#geomBadgeEl, null);
+      syncBannerText(this.#warningsEl, null);
     }
 
     if (state.sim !== null) {

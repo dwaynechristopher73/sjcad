@@ -4257,13 +4257,12 @@ function handleExportHlrOrSetupPackage(
       2,
     );
 
-    return {
-      filename: `${slug}-bridgeport-dro-package.json`,
-      mimeType: 'application/json;charset=utf-8',
-      payloadText: bundle,
-      bytes: bundle.length,
-      summary: `Bridgeport DRO Package (MANUAL-DRO-ZERO, ${String(droHoles.length)} holes, AP242 + HLR SVG/DXF, 0 G-code)`,
-    };
+    return makeHlrTextArtifact(
+      `${slug}-bridgeport-dro-package.json`,
+      'application/json;charset=utf-8',
+      bundle,
+      `Bridgeport DRO Package (MANUAL-DRO-ZERO, ${String(droHoles.length)} holes, AP242 + HLR SVG/DXF, 0 G-code)`,
+    );
   });
 }
 
@@ -6014,6 +6013,26 @@ function buildReferenceTurningProfile(
   };
 }
 
+function createBboxAccumulator(): {
+  grow(x: number, y: number, z: number): void;
+  finish(fallback: BoundingBox): BoundingBox;
+} {
+  let [minX, minY, minZ, maxX, maxY, maxZ] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  return {
+    grow(x, y, z) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    },
+    finish(fallback) {
+      return Number.isFinite(minX) ? { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] } : fallback;
+    },
+  };
+}
+
 function buildTurningOverlay(program: TurningProgram): {
   readonly overlay: CamToolpathOverlayPayload;
   readonly moveCount: number;
@@ -6029,16 +6048,8 @@ function buildTurningOverlay(program: TurningProgram): {
   let analyticArcCount = 0;
   let totalCutLengthMm = 0;
   let rapidLengthMm = 0;
-  let minX = Number.POSITIVE_INFINITY;
-  let minZ = Number.POSITIVE_INFINITY;
-  let maxX = Number.NEGATIVE_INFINITY;
-  let maxZ = Number.NEGATIVE_INFINITY;
-  const grow = (r: number, z: number): void => {
-    if (r < minX) minX = r;
-    if (r > maxX) maxX = r;
-    if (z < minZ) minZ = z;
-    if (z > maxZ) maxZ = z;
-  };
+  const box = createBboxAccumulator();
+  const grow = (r: number, z: number): void => box.grow(r, 0, z);
   let curR = program.stock.stockOdMm / 2 + 2;
   let curZ = program.profile.zFrontMm + 2;
   for (const op of program.operations) {
@@ -6085,14 +6096,12 @@ function buildTurningOverlay(program: TurningProgram): {
       curZ = nz;
     }
   }
-  if (!Number.isFinite(minX)) {
-    minX = 0;
-    maxX = program.stock.stockOdMm / 2;
-    minZ = program.profile.zBackMm;
-    maxZ = 0;
-  }
+  const bb = box.finish({
+    min: [0, 0, program.profile.zBackMm],
+    max: [program.stock.stockOdMm / 2, 0, 0],
+  });
   return {
-    overlay: packCamOverlay(rapid, cut, [], { min: [-maxX, -maxX, minZ], max: [maxX, maxX, maxZ] }),
+    overlay: packCamOverlay(rapid, cut, [], { min: [-bb.max[0], -bb.max[0], bb.min[2]], max: [bb.max[0], bb.max[0], bb.max[2]] }),
     moveCount,
     linearMoveCount,
     analyticArcCount,
@@ -6336,15 +6345,8 @@ function buildMillTurnOverlay(program: MillTurnProgram): {
   let totalCutLengthMm = 0;
   let rapidLengthMm = 0;
   let cAxisIndexCount = 0;
-  let [minX, minY, minZ, maxX, maxY, maxZ] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  const grow = (x: number, y: number, z: number): void => {
-    minX = Math.min(minX, x);
-    maxX = Math.max(maxX, x);
-    minY = Math.min(minY, y);
-    maxY = Math.max(maxY, y);
-    minZ = Math.min(minZ, z);
-    maxZ = Math.max(maxZ, z);
-  };
+  const box = createBboxAccumulator();
+  const grow = (x: number, y: number, z: number): void => box.grow(x, y, z);
   const quillLen = Math.max(2.0, Math.min(8.0, program.stock.stockOdMm * 0.3));
   let curR = program.stock.stockOdMm / 2 + 2;
   let curY = 0;
@@ -6434,12 +6436,9 @@ function buildMillTurnOverlay(program: MillTurnProgram): {
       curYw = nyw;
     }
   }
-  if (!Number.isFinite(minX)) {
-    const r = program.stock.stockOdMm / 2;
-    [minX, maxX, minY, maxY, minZ, maxZ] = [-r, r, -r, r, program.stock.chuckClearanceZMm, 2];
-  }
+  const r = program.stock.stockOdMm / 2;
   return {
-    overlay: packCamOverlay(rapid, cut, quills, { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }),
+    overlay: packCamOverlay(rapid, cut, quills, box.finish({ min: [-r, -r, program.stock.chuckClearanceZMm], max: [r, r, 2] })),
     moveCount,
     linearMoveCount,
     totalCutLengthMm,
@@ -7945,29 +7944,42 @@ export function handleExportLeatherCam(
     pts.push([20 + i * pitch, 4.0]);
   }
 
+  const mkCamRes = (
+    ok: boolean,
+    format: LeatherCamExportResultPayload['format'],
+    filename: string,
+    mimeType: string,
+    payloadText: string | null,
+    payloadBytes: ArrayBuffer | null,
+    byteLength: number,
+    blockedByRule: string | null,
+    advisories: readonly string[],
+    summary: string,
+    transferables: Transferable[] = [],
+  ): { readonly payload: LeatherCamExportResultPayload; readonly transferables: Transferable[] } => ({
+    payload: { ok, format, filename, mimeType, payloadText, payloadBytes, byteLength, blockedByRule, advisories, summary },
+    transferables,
+  });
+
   if (params.format === 'dst') {
     const dst = exportTajimaDst(
       [{ pointsMm: pts, backTackStitches: 3 }],
       { label: 'SJCAD_BELT', generateClampJigDxf: true },
     );
     const { buffer: ab } = packBinaryTransfer(dst.bytes);
-    return {
-      payload: {
-        ok: true,
-        format: 'dst',
-        filename: 'sjcad-leather-stitch.dst',
-        mimeType: 'application/octet-stream',
-        payloadText: null,
-        payloadBytes: ab,
-        byteLength: ab.byteLength,
-        blockedByRule: null,
-        advisories: [
-          `Clamp jig DXF ready (±6.0 mm channel, max quantization err ${dst.maxPerStitchQuantizationErrorMm.toFixed(4)} mm).`,
-        ],
-        summary: `Tajima .DST (${String(dst.stitchCount)} stitches, ${String(dst.jumpCount)} jumps, ${String(ab.byteLength)} B)`,
-      },
-      transferables: [ab],
-    };
+    return mkCamRes(
+      true,
+      'dst',
+      'sjcad-leather-stitch.dst',
+      'application/octet-stream',
+      null,
+      ab,
+      ab.byteLength,
+      null,
+      [`Clamp jig DXF ready (±6.0 mm channel, max quantization err ${dst.maxPerStitchQuantizationErrorMm.toFixed(4)} mm).`],
+      `Tajima .DST (${String(dst.stitchCount)} stitches, ${String(dst.jumpCount)} jumps, ${String(ab.byteLength)} B)`,
+      [ab],
+    );
   }
 
   const tf = params.tonnageFactorTonsPerInch ?? 0.45;
@@ -7993,24 +8005,21 @@ export function handleExportLeatherCam(
   );
 
   if (!camRes.ok || camRes.payload === null) {
-    return {
-      payload: {
-        ok: false,
-        format: params.format,
-        filename: `sjcad-leather.${params.format === 'svg' ? 'svg' : 'dxf'}`,
-        mimeType: camRes.mimeType ?? 'text/plain',
-        payloadText: null,
-        payloadBytes: null,
-        byteLength: 0,
-        blockedByRule: camRes.blockedPlyIds.length > 0 ? 'DFM-L04' : 'CAM_EXPORT_ERROR',
-        advisories: camRes.advisories,
-        summary:
-          camRes.blockedPlyIds.length > 0
-            ? `BLOCKED (DFM-L04): 0 bytes emitted — unsafe CO2 laser plies: ${camRes.blockedMaterialIds.join(', ')}`
-            : 'CAM export refused.',
-      },
-      transferables: [],
-    };
+    const blocked = camRes.blockedPlyIds.length > 0;
+    return mkCamRes(
+      false,
+      params.format,
+      `sjcad-leather.${params.format === 'svg' ? 'svg' : 'dxf'}`,
+      camRes.mimeType ?? 'text/plain',
+      null,
+      null,
+      0,
+      blocked ? 'DFM-L04' : 'CAM_EXPORT_ERROR',
+      camRes.advisories,
+      blocked
+        ? `BLOCKED (DFM-L04): 0 bytes emitted — unsafe CO2 laser plies: ${camRes.blockedMaterialIds.join(', ')}`
+        : 'CAM export refused.',
+    );
   }
 
   const byteLength = encodeUtf8(camRes.payload).byteLength;
@@ -8018,26 +8027,22 @@ export function handleExportLeatherCam(
     camRes.clickerDieReport !== null && camRes.clickerDieReport.requiredTons !== null
       ? ` · ${camRes.clickerDieReport.requiredTons.toFixed(2)} tons (bridged ${tonnageFactorTonsPerInchToLbfPerMm(tf).toFixed(2)} lbf/mm)`
       : '';
-  return {
-    payload: {
-      ok: true,
-      format: params.format,
-      filename:
-        params.format === 'svg'
-          ? 'sjcad-leather-lightburn.svg'
-          : params.format === 'clicker-die'
-            ? 'sjcad-leather-clicker-die.dxf'
-            : 'sjcad-leather-cam.dxf',
-      mimeType: camRes.mimeType ?? 'image/svg+xml',
-      payloadText: camRes.payload,
-      payloadBytes: null,
-      byteLength,
-      blockedByRule: null,
-      advisories: camRes.advisories,
-      summary: `${params.format.toUpperCase()} 1:1 ready (${String(byteLength)} B${pressNote})`,
-    },
-    transferables: [],
-  };
+  return mkCamRes(
+    true,
+    params.format,
+    params.format === 'svg'
+      ? 'sjcad-leather-lightburn.svg'
+      : params.format === 'clicker-die'
+        ? 'sjcad-leather-clicker-die.dxf'
+        : 'sjcad-leather-cam.dxf',
+    camRes.mimeType ?? 'image/svg+xml',
+    camRes.payload,
+    null,
+    byteLength,
+    null,
+    camRes.advisories,
+    `${params.format.toUpperCase()} 1:1 ready (${String(byteLength)} B${pressNote})`,
+  );
 }
 
 async function ensureShopCatalogsHydrated(): Promise<void> {
