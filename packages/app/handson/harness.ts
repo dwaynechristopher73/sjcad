@@ -12,6 +12,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import pixelmatch from 'pixelmatch';
 import { PNG } from 'pngjs';
+import {
+  applyHeadedWindowBounds,
+  buildHeadedChromiumEnv,
+  buildHeadedChromiumLaunchArgs,
+  resolveHeadedWindowPlacement,
+  type HeadedWindowPlacement,
+} from './window-placement.ts';
 
 export const HANDSON_VIEWPORT = { width: 1280, height: 720 } as const;
 export const HANDSON_DEVICE_SCALE_FACTOR = 1;
@@ -725,6 +732,7 @@ async function runSingleScript(
     readonly trace: boolean;
     readonly enableVideo: boolean;
     readonly pauseMs: number;
+    readonly windowPlacement: HeadedWindowPlacement | null;
   },
 ): Promise<ScriptRunResult> {
   const scriptStart = Date.now();
@@ -749,6 +757,7 @@ async function runSingleScript(
   }
 
   const page = await context.newPage();
+  await applyHeadedWindowBounds(page, options.windowPlacement);
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   page.on('console', (msg) => {
@@ -1107,14 +1116,28 @@ async function main(): Promise<void> {
 
   const server = await startPreviewServer();
   const chromiumExecutablePath = resolveChromiumExecutable();
-  const launchArgs = [
-    '--use-gl=angle',
-    '--use-angle=swiftshader',
-    '--enable-webgl',
-    '--enable-unsafe-swiftshader',
-    '--ignore-gpu-blocklist',
-    '--ozone-platform-hint=auto',
-  ];
+  const windowPlacement = resolveHeadedWindowPlacement({ viewport: HANDSON_VIEWPORT });
+  if (windowPlacement !== null) {
+    console.log(`[handson] Window placement: ${windowPlacement.summary}`);
+  }
+  const launchArgs = buildHeadedChromiumLaunchArgs(
+    [
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-webgl',
+      '--enable-unsafe-swiftshader',
+      '--ignore-gpu-blocklist',
+    ],
+    windowPlacement,
+  );
+  const launchEnv = buildHeadedChromiumEnv(
+    {
+      ...process.env,
+      XDG_CONFIG_HOME: join(tmpdir(), 'sjcad-handson-config'),
+      XDG_CACHE_HOME: join(tmpdir(), 'sjcad-handson-cache'),
+    },
+    windowPlacement,
+  );
 
   let browser: Browser | null = null;
   const runs: ScriptRunResult[] = [];
@@ -1123,11 +1146,7 @@ async function main(): Promise<void> {
       headless: false,
       ...(chromiumExecutablePath !== undefined ? { executablePath: chromiumExecutablePath } : {}),
       ...(slowMoMs > 0 ? { slowMo: slowMoMs } : {}),
-      env: {
-        ...process.env,
-        XDG_CONFIG_HOME: join(tmpdir(), 'sjcad-handson-config'),
-        XDG_CACHE_HOME: join(tmpdir(), 'sjcad-handson-cache'),
-      },
+      env: launchEnv,
       args: launchArgs,
     });
 
@@ -1137,6 +1156,7 @@ async function main(): Promise<void> {
         trace: cli.trace,
         enableVideo,
         pauseMs,
+        windowPlacement,
       });
       runs.push(result);
     }

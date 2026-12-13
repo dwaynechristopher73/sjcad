@@ -2,6 +2,11 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, defineConfig } from '@playwright/test';
+import {
+  buildHeadedChromiumEnv,
+  buildHeadedChromiumLaunchArgs,
+  resolveHeadedWindowPlacement,
+} from './handson/window-placement';
 
 function resolveChromiumExecutable(): string | undefined {
   const override = process.env['SJCAD_CHROMIUM_PATH'];
@@ -53,9 +58,22 @@ const baseLaunchArgs = [
   '--ignore-gpu-blocklist',
 ];
 
+const headedWindowPlacement = isHeaded
+  ? resolveHeadedWindowPlacement({ viewport: { width: 1280, height: 720 } })
+  : null;
+
 const launchArgs = isHeaded
-  ? [...baseLaunchArgs, '--ozone-platform-hint=auto']
+  ? buildHeadedChromiumLaunchArgs(baseLaunchArgs, headedWindowPlacement)
   : baseLaunchArgs;
+
+const launchEnv = buildHeadedChromiumEnv(
+  {
+    ...process.env,
+    XDG_CONFIG_HOME: join(tmpdir(), 'sjcad-playwright-config'),
+    XDG_CACHE_HOME: join(tmpdir(), 'sjcad-playwright-cache'),
+  },
+  headedWindowPlacement,
+);
 
 export default defineConfig({
   testDir: './e2e',
@@ -77,11 +95,7 @@ export default defineConfig({
         launchOptions: {
           ...(chromiumExecutablePath !== undefined ? { executablePath: chromiumExecutablePath } : {}),
           ...(slowMoMs !== undefined ? { slowMo: slowMoMs } : {}),
-          env: {
-            ...process.env,
-            XDG_CONFIG_HOME: join(tmpdir(), 'sjcad-playwright-config'),
-            XDG_CACHE_HOME: join(tmpdir(), 'sjcad-playwright-cache'),
-          },
+          env: launchEnv,
           args: launchArgs,
         },
       },
