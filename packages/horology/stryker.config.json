@@ -21,7 +21,9 @@
     "src/gears/watch-gear-profiles.ts",
     "src/pmi-tolerance-link.ts",
     "src/chronometry/mainspring-barrel.ts",
-    "src/chronometry/balance-escapement-chronometry.ts"
+    "src/chronometry/balance-escapement-chronometry.ts",
+    "src/sealing/case-oring-gland.ts",
+    "src/winding/automatic-rotor-and-magic-lever.ts"
   ],
   "thresholds": {
     "high": 80,

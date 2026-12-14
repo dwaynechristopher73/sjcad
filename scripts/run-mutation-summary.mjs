@@ -124,6 +124,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'horology-pmi-link',
       'horology-mainspring-barrel',
       'horology-chronometry-escapement',
+      'horology-case-oring-gland',
+      'horology-automatic-rotor',
     ]),
   }),
   Object.freeze({

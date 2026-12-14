@@ -721,6 +721,39 @@
       "category": "Horology",
       "summary": "Generate the micron-precision B-Rep watch component and render it in the 3D viewport."
     },
+    "horo-case-cord-dia-mm": {
+      "title": "O-Ring Cord Diameter",
+      "category": "Horology",
+      "summary": "Set the unstretched watch-case O-ring cross-section diameter to compute Poisson stretch-induced thinning, effective squeeze, and hot/cold gland fill.",
+      "tip": "Follows the active display unit (mm, um, or in) while solving in canonical millimeters."
+    },
+    "horo-case-depth-m": {
+      "title": "Target Water-Resistance Depth",
+      "category": "Horology",
+      "summary": "Enter the analytical hydrostatic water depth in meters to evaluate self-energized contact margin, extrusion safety factor, and pre-screening ATM tier.",
+      "tip": "Analytical pre-screening only; verify physical watch cases via dry-vacuum and wet-pressure testing."
+    },
+    "horo-case-elastomer": {
+      "title": "O-Ring Elastomer Compound",
+      "category": "Horology",
+      "summary": "Select the reference-default elastomer compound (FKM 70A, NBR 70A/60A, EPDM 70A, or Silicone 70A) for Gent modulus, thermal expansion, and cold-service limits."
+    },
+    "horo-case-ext-gap-mm": {
+      "title": "Gland Extrusion Clearance Gap",
+      "category": "Horology",
+      "summary": "Specify the mating radial or axial caseback clearance gap to guard against high-pressure elastomer lip-shear extrusion blowout.",
+      "tip": "Follows the active display unit (mm, um, or in); keep clearance tight (0.04 to 0.05 mm) for dive ratings."
+    },
+    "horo-case-rotor-preset": {
+      "title": "Case Sealing & Rotor Preset",
+      "category": "Horology",
+      "summary": "Load a reference-default watch-case O-ring sealing and automatic winding rotor preset (200 m dive, 50 m dress, 300 m crown-stem, 90 deg desk wear, or fault trap demo)."
+    },
+    "horo-case-seal-orientation": {
+      "title": "O-Ring Gland Orientation",
+      "category": "Horology",
+      "summary": "Choose axial caseback, radial crown-stem, or radial crystal gland geometry to apply the proper static or dynamic squeeze window and mean gland diameter."
+    },
     "horo-chrono-alloy": {
       "title": "Mainspring Alloy",
       "category": "Horology",
@@ -769,6 +802,12 @@
       "title": "Close Horology Panel",
       "category": "Horology",
       "summary": "Close the Horology gear, jewel bearing, ISO 286 fits, and watch train panel."
+    },
+    "horo-eval-case-rotor-btn": {
+      "title": "Evaluate Case Sealing & Rotor",
+      "category": "Horology",
+      "summary": "Run off-thread watch-case O-ring squeeze, hot/cold fill, extrusion screening, and automatic rotor inertia, bearing stiction, Magic-Lever pawl, and shock-load analysis.",
+      "tip": "Produces a deterministic engineering bench sheet without mutating the 3D scene or undo history."
     },
     "horo-eval-chronometry-btn": {
       "title": "Evaluate Chronometry & COSC",
@@ -865,6 +904,21 @@
       "title": "Preview Micro-Fastener",
       "category": "Horology",
       "summary": "Build and display the selected horological micro-screw with matching counterbore seat."
+    },
+    "horo-rotor-alloy": {
+      "title": "Automatic Rotor Rim Alloy",
+      "category": "Horology",
+      "summary": "Select the oscillating weight peripheral rim alloy (Tungsten 18.0, 22k Gold, Platinum 950, Brass C360, or 316L Steel) to compute static first moment, gravitational torque, and inertia."
+    },
+    "horo-rotor-bearing": {
+      "title": "Rotor Pivot Bearing Type",
+      "category": "Horology",
+      "summary": "Compare a low-friction micro ball bearing against a jeweled sleeve bushing for stiction dead-zone angle, stall risk, and 5,000 g drop-shock radial load safety."
+    },
+    "horo-rotor-mechanism": {
+      "title": "Automatic Winding Mechanism",
+      "category": "Horology",
+      "summary": "Select Magic-Lever eccentric pawl, bidirectional twin reverser, or unidirectional freewheel clutch to evaluate pawl-skip clearance, dead-angle loss, and effective turns per day."
     },
     "horo-screw-designation": {
       "title": "Micro-Screw Spec",

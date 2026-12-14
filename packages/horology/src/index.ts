@@ -89,3 +89,5 @@ export * from './kinematics/hg3-movement.js';
 export * from './kinematics/external-movement-specimens.js';
 export * from './pmi-tolerance-link.js';
 export * from './chronometry/index.js';
+export * from './sealing/index.js';
+export * from './winding/index.js';

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.16.0",
+  "platformVersion": "1.17.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2513,6 +2513,76 @@
         "packages/app/tests/manual-science-audit.test.ts"
       ],
       "benchmarkIds": [
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-012",
+      "title": "Watch-Case O-Ring Gland Squeeze, Finite-Strain Poisson Stretch Thinning, Hot/Cold Thermal-Swell Fill & Hydrostatic/Extrusion Mechanics (Trap H7-H9)",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "exact-analytical",
+      "formula": "d_eff = d_0*(1+eps_th)^(-nu); eps_eff = (d_eff-h_g)/d_eff; V_ring,hot = (pi^2/4)*d_0^2*(D_i0+d_0)*(1+eps_th)^(1-2*nu)*(1+3*a_e*dT+s_V); D_g,mean = axial ? D_inst+w_g : D_inst+h_g; E_Gent = 0.0981*(56+7.62336*S_A)/(0.137505*(254-2.54*S_A)); f_line = E*d_eff*(1.25*eps^1.5+50*eps^6); b_c = sqrt(2*f_line*d_eff*(1-nu^2)/(pi*E)); p_c0 = 2*f_line/(pi*b_c); Pi_ext = (dP/E)*(g_ext/d_eff)",
+      "units": "mm, mm^2, mm^3, MPa, bar, N, N/mm, N*mm, deg C, m",
+      "toleranceOrBound": "Ref 1 200 m axial FKM 70A: d_eff=0.788380, eps_eff=21.357714%, phi_hot=78.967177%, w_contact=2*b_c=0.391281, p_c0=1.814553 MPa, SF_ext=5.195785 (30-atm-300m-plus); Ref 2 crown-stem: phi_hot=73.787638%, T_crown=0.224262 N*mm; Trap H7 (+12% -> 10.095414%, +25% -> -0.510855% no-contact-leak, 0 NaN at nu=0.50); Trap H8 (hot 92.024874% & cold -30C 14.967175%); Trap H9 (300 m NBR 60A g_ext=0.25 SF_ext=0.454593 -> 5-atm-50m FAIL); verbatim CASE_SEALING_NON_CERTIFICATION_DISCLAIMER; K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/horology/src/sealing/case-oring-gland.ts"
+      ],
+      "exportedSymbols": [
+        "HorologySealingError",
+        "CASE_SEALING_NON_CERTIFICATION_DISCLAIMER",
+        "ELASTOMER_COMPOUND_CATALOG",
+        "WATCH_CASE_ALLOY_CATALOG",
+        "computeGentYoungsModulusMpa",
+        "computeHydrostaticPressureMpa",
+        "classifyWaterResistanceScreeningTier",
+        "analyzeWatchCaseORingGland",
+        "evaluateWatchCaseORingDepthSweep",
+        "renderCaseORingGlandMarkdown",
+        "serializeCaseORingGlandJson"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/sealing/case-oring-gland.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-04",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-013",
+      "title": "Composite Automatic Winding Rotor Mass/Inertia, Bearing Friction & 5,000 g Drop-Shock Load, Magic-Lever Pawl-Skip & Reverser TPD Efficiency Coupled to Mainspring Barrel (Trap H10-H12)",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "domain": "horology",
+      "provenance": "exact-analytical",
+      "formula": "m_sec = rho*1e-3*t*th_s*(r2^2-r1^2); r_cm,sec = (2*sin(th_s)/(3*th_s))*(r2^3-r1^3)/(r2^2-r1^2); tau_grav = M_1*NMM_PER_GFMM; tau_brg = mu_b*(m_tot*NMM_PER_GFMM)*r_b; SF_wind = max(0,tau_grav-tau_brg)*i_auto*eta_torque/tau_barrel; pawlSkip <=> 2*e_cam <= 2*pi*R_pw/Z_pw; th_dead,ml = (180*alpha_drop*p_pw)/(2*e_cam); TPD_eff = i_auto*(24/R_b2c)/(k_dir*k_dead); alpha_rotor = max(0,tau_grav+tau_wrist-tau_load)*1e6/I_tot; SF_shock = C_0r/(m_tot*1e-3*G_shock*g_0)",
+      "units": "mm, g, g*mm, g*mm^2, N, N*mm, gf*mm, deg, rad/s^2, TPD, h",
+      "toleranceOrBound": "Coupled live to wrist-28k8 slip bridle (4.725741922 N*mm, NMM_PER_GFMM parity <= 1e-12); Trap H10 tungsten Magic Lever: m=2.631736 g, M_1=16.581356, r_cm=6.300539, I=277.697176, SF_wind=2.734395, phi_min=21.496010 deg, TPD_eff=531.857589, alpha=663.766208 rad/s^2, SF_shock=1.394888; Trap H11 brass+sleeve stall SF=0.750805 & th_s=180 deg exact 0 M_1 vs tungsten rescue SF=2.172479; Trap H12 e_cam=0.25 pawlSkip=true (th_dead=72.570790 deg) & unidirectional 90 deg TPD_eff=1364.210526 (+136.842%); K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/horology/src/winding/automatic-rotor-and-magic-lever.ts"
+      ],
+      "exportedSymbols": [
+        "HorologyWindingError",
+        "ROTOR_ALLOY_CATALOG",
+        "ROTOR_BEARING_CATALOG",
+        "CASE_ROTOR_WORKBENCH_PRESETS",
+        "computeCompositeRotorMassProperties",
+        "analyzeAutomaticRotorWinding",
+        "evaluateCaseRotorWorkbench",
+        "renderAutomaticRotorMarkdown",
+        "serializeAutomaticRotorJson",
+        "renderCaseRotorBenchMarkdown",
+        "serializeCaseRotorBenchJson"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/winding/automatic-rotor-and-magic-lever.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "H-04",
         "K-08"
       ],
       "calibrationTests": []

@@ -9,11 +9,17 @@
  */
 
 import type {
+  AutomaticWindingMechanismKind,
   BearingHousingHoleZone,
   CaliberChronometryPresetId,
+  CaseRotorWorkbenchPresetId,
+  ElastomerCompoundId,
   HairspringCurveKind,
   MainspringAlloyId,
   MicroScrewDesignation,
+  ORingGlandOrientation,
+  RotorAlloyId,
+  RotorBearingKind,
   WatchToothProfileMode,
 } from '@sjcad/horology';
 import type { DisplayUnit } from '@sjcad/kernel/precision';
@@ -52,6 +58,8 @@ import type {
   Hg2HandoffExportPayload,
   Hg2MeshCyclePayload,
   Hg2PairPayload,
+  HorologyCaseRotorPayload,
+  HorologyCaseRotorRequestParams,
   HorologyChronometryPayload,
   HorologyChronometryRequestParams,
   HorologyFitsPayload,
@@ -64,7 +72,7 @@ import type {
 } from '../worker/protocol.js';
 
 export type HorologyTab = 'gears' | 'jewels' | 'hg2';
-export type HorologyPartSelectKind = HorologyPartKind | 'chronometry-bench';
+export type HorologyPartSelectKind = HorologyPartKind | 'chronometry-bench' | 'case-rotor-bench';
 
 export const CLASSICAL_REFERENCE_BADGE_TEXT =
   'Classical Reference — normativelyVerified: false (OWNER-INPUTS §4)';
@@ -172,9 +180,12 @@ export function validateHorologyFitsInput(
   if (params.pivotDiameterMm >= params.jewelHoleMm) {
     return { ok: false, error: 'Pivot diameter must be strictly smaller than jewel bore.' };
   }
-  return validateNumericRanges([
+  const iso = validateNumericRanges([
     [params.isoNominalMm, 0, 500, 'ISO 286 nominal diameter must be in (0, 500] mm.', 'open-lo'],
   ]);
+  if (!iso.ok) return iso;
+  if (params.caseRotor?.enabled) return validateHorologyCaseRotorInput(params.caseRotor);
+  return { ok: true };
 }
 
 /** Pure formatter for H-06 VDA 4955 sub-0.020 mm feature summary (Node-testable). */
@@ -223,10 +234,60 @@ export function formatChronometrySummary(c: HorologyChronometryPayload): string 
   );
 }
 
+const CASE_ROTOR_PRESET_UI_DEFAULTS: Readonly<
+  Record<
+    CaseRotorWorkbenchPresetId,
+    readonly [
+      ORingGlandOrientation,
+      ElastomerCompoundId,
+      number,
+      number,
+      number,
+      RotorAlloyId,
+      AutomaticWindingMechanismKind,
+      RotorBearingKind,
+    ]
+  >
+> = {
+  'dive-200m-magic-lever': ['axial-caseback', 'fkm-70a', 200, 0.8, 0.05, 'tungsten-heavy-18', 'magic-lever', 'ball-bearing'],
+  'dress-50m-twin-reverser': ['axial-caseback', 'fkm-70a', 50, 0.8, 0.05, 'tungsten-heavy-18', 'bidirectional-reverser', 'ball-bearing'],
+  'tool-300m-crown-stem': ['radial-crown-stem', 'fkm-70a', 300, 0.5, 0.04, 'tungsten-heavy-18', 'magic-lever', 'ball-bearing'],
+  'unidirectional-90deg-desk': ['axial-caseback', 'fkm-70a', 100, 0.8, 0.05, 'tungsten-heavy-18', 'unidirectional-clutch', 'ball-bearing'],
+  'brass-stall-trap-demo': ['axial-caseback', 'nbr-60a', 300, 0.8, 0.25, 'brass-c360', 'bidirectional-reverser', 'sleeve-bushing'],
+};
+
+/** Pure validator for Horology Case O-Ring & Automatic Rotor inputs (Node-testable, zero @sjcad/horology runtime import). */
+export function validateHorologyCaseRotorInput(
+  p: HorologyCaseRotorRequestParams,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  return validateNumericRanges([
+    [p.cordDiameterMm, 0, 10, 'O-ring cord diameter must be in (0, 10] mm.', 'open-lo'],
+    [p.extrusionGapMm, 0, 2, 'Extrusion gap must be in (0, 2] mm.', 'open-lo'],
+    [p.targetDepthM, 0, 12000, 'Target depth must be in [0, 12000] m.'],
+  ]);
+}
+
+/** Pure formatter for Horology Case O-Ring & Automatic Rotor readout (Node-testable). */
+export function formatCaseRotorSummary(c: HorologyCaseRotorPayload): string {
+  const sfExt = Number.isFinite(c.extrusionSafetyFactor) ? c.extrusionSafetyFactor.toFixed(2) : 'Inf';
+  const tpd = Number.isFinite(c.effectiveTurnsPerDay) ? c.effectiveTurnsPerDay.toFixed(0) : 'Inf';
+  const phi = c.stalled ? 'STALLED' : `phi=${c.stictionDeadZoneAngleDeg?.toFixed(1) ?? 'n/a'}°`;
+  return (
+    `${c.allPassed ? 'PASS' : 'FAIL'} [${c.presetId}] · Seal ${c.sealingPassed ? 'PASS' : 'FAIL'} ` +
+    `(${c.analyticalRatingTier}, sq=${c.effectiveSqueezePct.toFixed(1)}% / cold ${c.coldEffectiveSqueezePct.toFixed(1)}%, ` +
+    `fill=${c.hotGlandFillPct.toFixed(1)}%, SF_ext=${sfExt}) · ` +
+    `Rotor ${c.windingPassed ? 'PASS' : 'FAIL'} (m=${c.rotorTotalMassG.toFixed(2)} g, SF_wind=${c.windTorqueSafetyFactor.toFixed(2)}, ` +
+    `${phi}${c.pawlSkip ? ', PAWL SKIP' : ''}, TPD=${tpd}, SF_shock=${c.bearingShockSafetyFactor.toFixed(2)}) · ${c.disclaimer}`
+  );
+}
+
 export class HorologyPanel {
   readonly element: HTMLElement;
   readonly #chronoControlsEl: HTMLDivElement;
   readonly #chronoBarrelIdInput: HTMLInputElement;
+  readonly #caseRotorControlsEl: HTMLDivElement;
+  readonly #caseCordDiaInput: HTMLInputElement;
+  readonly #caseExtGapInput: HTMLInputElement;
   readonly render: (st: HorologyRuntimeState, displayUnit?: DisplayUnit) => void;
 
   constructor(callbacks: HorologyPanelCallbacks) {
@@ -250,7 +311,10 @@ export class HorologyPanel {
       'Horology Workbench Tabs',
     );
 
-    const mmVals = { mod: 0.05, thick: 0.22, barrelId: 15.0, jOd: 1.2, jBore: 0.16, jPivot: 0.15, jInterf: 0.01, isoNom: 8 };
+    const mmVals = {
+      mod: 0.05, thick: 0.22, barrelId: 15.0, caseCord: 0.8, caseExtGap: 0.05,
+      jOd: 1.2, jBore: 0.16, jPivot: 0.15, jInterf: 0.01, isoNom: 8,
+    };
     const bindMm = (input: HTMLInputElement, key: keyof typeof mmVals): void =>
       bindDisplayLengthInput(input, () => displayUnit, (mm) => { mmVals[key] = mm; });
     const tinyNum = (testId: string, ariaLabel: string, value: number, step: string) =>
@@ -372,11 +436,88 @@ export class HorologyPanel {
     this.#chronoControlsEl.hidden = true;
     this.#chronoControlsEl.style.display = 'none';
 
+    // Contextual Case O-Ring Sealing & Automatic Rotor Bench controls ([hidden] by default -> 0.0000% drift on 01..30)
+    const caseOrientSelect = sel<ORingGlandOrientation>('horo-case-seal-orientation', 'O-Ring Gland Orientation', 'axial-caseback');
+    const caseElastSelect = sel<ElastomerCompoundId>('horo-case-elastomer', 'O-Ring Elastomer Compound', 'fkm-70a');
+    const caseDepthInput = tinyNum('horo-case-depth-m', 'Target Water-Resistance Depth (m)', 200, '10');
+    this.#caseCordDiaInput = tinyNum('horo-case-cord-dia-mm', 'O-Ring Cord Diameter', 0.8, '0.05');
+    this.#caseExtGapInput = tinyNum('horo-case-ext-gap-mm', 'Extrusion Clearance Gap', 0.05, '0.01');
+    bindMm(this.#caseCordDiaInput, 'caseCord');
+    bindMm(this.#caseExtGapInput, 'caseExtGap');
+    const caseCordDiaLbl = createMachFieldLabel('Cord Ø (mm)', this.#caseCordDiaInput);
+    const caseExtGapLbl = createMachFieldLabel('Ext Gap (mm)', this.#caseExtGapInput);
+    const rotorAlloySelect = sel<RotorAlloyId>('horo-rotor-alloy', 'Rotor Rim Alloy', 'tungsten-heavy-18');
+    const rotorMechSelect = sel<AutomaticWindingMechanismKind>('horo-rotor-mechanism', 'Automatic Winding Mechanism', 'magic-lever');
+    const rotorBrgSelect = sel<RotorBearingKind>('horo-rotor-bearing', 'Rotor Pivot Bearing', 'ball-bearing');
+    const caseRotorPresetSelect = sel<CaseRotorWorkbenchPresetId>(
+      'horo-case-rotor-preset',
+      'Case Sealing & Automatic Rotor Preset',
+      'dive-200m-magic-lever',
+      undefined,
+      (id) => {
+        const [orient, elast, depthM, cordMm, gapMm, alloy, mech, brg] = CASE_ROTOR_PRESET_UI_DEFAULTS[id];
+        caseOrientSelect.value = orient;
+        caseElastSelect.value = elast;
+        caseDepthInput.value = String(depthM);
+        mmVals.caseCord = cordMm;
+        mmVals.caseExtGap = gapMm;
+        this.#caseCordDiaInput.value = formatDisplayLengthValue(cordMm, displayUnit);
+        this.#caseExtGapInput.value = formatDisplayLengthValue(gapMm, displayUnit);
+        rotorAlloySelect.value = alloy;
+        rotorMechSelect.value = mech;
+        rotorBrgSelect.value = brg;
+      },
+    );
+    const evalCaseRotorBtn = createActionButton(
+      'Evaluate Case Sealing & Rotor',
+      'horo-eval-case-rotor-btn',
+      () =>
+        callbacks.onEvaluateFits({
+          ...collectFitsParams(),
+          caseRotor: {
+            enabled: true,
+            presetId: caseRotorPresetSelect.value as CaseRotorWorkbenchPresetId,
+            orientation: caseOrientSelect.value as ORingGlandOrientation,
+            elastomerId: caseElastSelect.value as ElastomerCompoundId,
+            targetDepthM: Number(caseDepthInput.value),
+            cordDiameterMm: mmVals.caseCord,
+            extrusionGapMm: mmVals.caseExtGap,
+            rotorAlloyId: rotorAlloySelect.value as RotorAlloyId,
+            mechanismKind: rotorMechSelect.value as AutomaticWindingMechanismKind,
+            bearingKind: rotorBrgSelect.value as RotorBearingKind,
+          },
+        }),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    const caseRotorStatusEl = createStatusLine('horo-case-rotor-status', 'Select a case/rotor preset and click Evaluate Case Sealing & Rotor.');
+    const caseRotorSheetPreEl = createPreBox('horo-case-rotor-sheet-preview', 'horo-sheet-pre');
+    this.#caseRotorControlsEl = createFieldGroup(
+      'mach-pane horo-case-rotor-controls',
+      'horo-case-rotor-controls',
+      createPanelSection(
+        'CASE O-RING SEALING & AUTOMATIC ROTOR BENCH',
+        createStudioRow(caseRotorPresetSelect, caseOrientSelect),
+        createStudioRow(caseElastSelect, rotorAlloySelect),
+        createStudioRow(rotorMechSelect, rotorBrgSelect),
+        createDivRow(
+          'mach-param-grid',
+          createMachFieldLabel('Depth (m)', caseDepthInput),
+          caseCordDiaLbl,
+          caseExtGapLbl,
+        ),
+        createStudioRow(evalCaseRotorBtn),
+        caseRotorStatusEl,
+        caseRotorSheetPreEl,
+      ),
+    );
+    this.#caseRotorControlsEl.hidden = true;
+    this.#caseRotorControlsEl.style.display = 'none';
+
     const buildPartBtn = createActionButton(
       'Build Part',
       'horo-build-part-btn',
       () => {
-        if (partKindSelect.value === 'chronometry-bench') return;
+        if (partKindSelect.value === 'chronometry-bench' || partKindSelect.value === 'case-rotor-bench') return;
         callbacks.onBuildPart({
           kind: partKindSelect.value as HorologyPartKind,
           toothMode: toothModeSelect.value as WatchToothProfileMode,
@@ -397,8 +538,10 @@ export class HorologyPanel {
       undefined,
       (kind) => {
         const isChrono = kind === 'chronometry-bench';
+        const isCaseRotor = kind === 'case-rotor-bench';
         setDisplayVisible(this.#chronoControlsEl, isChrono);
-        if (isChrono) {
+        setDisplayVisible(this.#caseRotorControlsEl, isCaseRotor);
+        if (isChrono || isCaseRotor) {
           classicalBadgeEl.hidden = true;
           buildPartBtn.disabled = true;
           return;
@@ -439,6 +582,7 @@ export class HorologyPanel {
         partStatusEl,
       ),
       this.#chronoControlsEl,
+      this.#caseRotorControlsEl,
       createPanelSection(
         'H-06 VDA 4955 & AP242 STEP EXPORT',
         vdaReadoutEl,
@@ -505,7 +649,7 @@ export class HorologyPanel {
     const hg2ClearBtn = createActionButton('Clear', 'horo-hg2-clear-btn', () => callbacks.onClearPreview());
     const hg2MeshBtn = createActionButton('Run 12-Step Mesh Check', 'horo-hg2-mesh-btn', () => callbacks.onRunHg2MeshCycle(), 'studio-btn studio-input-grow');
     const hg2ExportBtn = createActionButton('Export HG-2 AP242 + H-07 Handoff', 'horo-hg2-export-btn', () => callbacks.onExportHg2Handoff(), 'studio-btn studio-btn-accent studio-input-grow');
-    const busyBtns = [evalChronoBtn, evalFitsBtn, previewJewelBtn, previewScrewBtn, hg2BuildBtn];
+    const busyBtns = [evalChronoBtn, evalCaseRotorBtn, evalFitsBtn, previewJewelBtn, previewScrewBtn, hg2BuildBtn];
 
     const hg2StatusEl = createStatusLine('horo-hg2-status', 'One-click m=0.05 mm spoked 60T wheel + 10T pinion + arbors + ruby jewels + plates.');
     const hg2VdaStatusEl = createStatusLine('horo-hg2-vda-status', 'H-06 VDA 4955 (<0.020 mm): build HG-2 pair to inspect.');
@@ -546,6 +690,8 @@ export class HorologyPanel {
           [moduleLbl, 'Mod', moduleInput, '0.01', () => mmVals.mod],
           [thicknessLbl, 'Thick', thicknessInput, '0.05', () => mmVals.thick],
           [chronoBarrelIdLbl, 'Barrel Ø', this.#chronoBarrelIdInput, '0.1', () => mmVals.barrelId],
+          [caseCordDiaLbl, 'Cord Ø', this.#caseCordDiaInput, '0.05', () => mmVals.caseCord],
+          [caseExtGapLbl, 'Ext Gap', this.#caseExtGapInput, '0.01', () => mmVals.caseExtGap],
           [jewelOdLbl, 'Jewel OD', jewelOdInput, '0.05', () => mmVals.jOd, true],
           [jewelBoreLbl, 'Bore', jewelBoreInput, '0.01', () => mmVals.jBore],
           [jewelPivotLbl, 'Pivot', jewelPivotInput, '0.01', () => mmVals.jPivot],
@@ -590,8 +736,9 @@ export class HorologyPanel {
       syncBannerText(errorEl, st.error);
 
       const isChrono = partKindSelect.value === 'chronometry-bench';
+      const isCaseRotor = partKindSelect.value === 'case-rotor-bench';
       const hasPreview = st.partPreview !== null || st.hg2Pair !== null;
-      buildPartBtn.disabled = st.busy || isChrono;
+      buildPartBtn.disabled = st.busy || isChrono || isCaseRotor;
       setDisabled(st.busy, ...busyBtns);
       setDisabled(st.busy || !hasPreview, clearPreviewBtn, exportStepBtn, hg2ClearBtn);
       setDisabled(st.busy || st.hg2Pair === null, hg2MeshBtn, hg2ExportBtn);
@@ -599,7 +746,7 @@ export class HorologyPanel {
       // Tab 1 readouts
       if (st.partPreview !== null) {
         const p = st.partPreview;
-        classicalBadgeEl.hidden = isChrono || p.normativelyVerified;
+        classicalBadgeEl.hidden = isChrono || isCaseRotor || p.normativelyVerified;
         classicalBadgeEl.textContent =
           p.provenance === 'classical-reference' ? CLASSICAL_REFERENCE_BADGE_TEXT : p.provenanceNote;
         applyDataset(partStatusEl, {
@@ -680,10 +827,27 @@ export class HorologyPanel {
           chronoSheetPreEl.hidden = false;
           chronoSheetPreEl.textContent = c.timingSheetMarkdown;
         }
+        if (f.caseRotor !== undefined) {
+          const cr = f.caseRotor;
+          applyDataset(caseRotorStatusEl, {
+            state: cr.allPassed ? 'pass' : 'fail',
+            sealingPass: String(cr.sealingPassed),
+            windingPass: String(cr.windingPassed),
+            ratingTier: cr.analyticalRatingTier,
+            stalled: String(cr.stalled),
+            pawlSkip: String(cr.pawlSkip),
+          });
+          caseRotorStatusEl.className = cr.allPassed ? 'studio-status-line' : 'studio-alert';
+          caseRotorStatusEl.textContent = formatCaseRotorSummary(cr);
+          caseRotorSheetPreEl.hidden = false;
+          caseRotorSheetPreEl.textContent = cr.benchSheetMarkdown;
+        }
       } else {
         delete jewelFitStatusEl.dataset['state'];
         delete chronoStatusEl.dataset['state'];
         chronoSheetPreEl.hidden = true;
+        delete caseRotorStatusEl.dataset['state'];
+        caseRotorSheetPreEl.hidden = true;
       }
 
       // Tab 3 readouts

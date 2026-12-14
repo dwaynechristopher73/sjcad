@@ -114,7 +114,11 @@ import {
 import {
   BESSEL_J1_FIRST_ZERO_RAD,
   CALIBER_CHRONOMETRY_PRESETS,
+  CASE_ROTOR_WORKBENCH_PRESETS,
+  CASE_SEALING_NON_CERTIFICATION_DISCLAIMER,
   DEFAULT_FRICTION_JEWEL_INTERFERENCE_MM,
+  ELASTOMER_COMPOUND_CATALOG,
+  GFMM_PER_NMM,
   HAIRSPRING_ALLOY_CATALOG,
   HG3_ENVELOPE_SPECS,
   ISO_3159_THRESHOLDS,
@@ -124,23 +128,33 @@ import {
   NMM_PER_GFMM,
   PERPETUAL_CALENDAR_MONTH_COUNT,
   POISE_NULL_AMPLITUDE_DEG,
+  ROTOR_ALLOY_CATALOG,
+  ROTOR_BEARING_CATALOG,
   STANDARD_GRAVITY_M_PER_S2,
+  WATCH_CASE_ALLOY_CATALOG,
+  analyzeAutomaticRotorWinding,
   analyzeBalanceHairspringOscillator,
   analyzeInvoluteGearPair,
   analyzeMainspringBarrel,
   analyzeSwissLeverEscapement,
   analyzeToleranceStack,
+  analyzeWatchCaseORingGland,
   balanceInertiaGmm2ToKgM2,
   besselJ1,
   buildDefaultMbdStackBindingsFromScene,
   buildPerpetualCalendarCamProfile,
+  classifyWaterResistanceScreeningTier,
+  computeCompositeRotorMassProperties,
   computeFrictionJewelPressFit,
+  computeGentYoungsModulusMpa,
   computeGoingTrainPowerSummary,
+  computeHydrostaticPressureMpa,
   computeInvoluteGearGeometry,
   computeTimegrapherIndicatedAmplitudeDeg,
   convertPmiFrameToH04Contributor,
   createHg3GoingTrainSpec,
   evaluateBearingHousingHoleLimits,
+  evaluateCaseRotorWorkbench,
   evaluateEscapementAndTimegrapher,
   evaluateHorologyChronometryWorkbench,
   evaluateIso286Fit,
@@ -148,11 +162,18 @@ import {
   evaluateIso3159CriteriaFromMetrics,
   evaluatePmiLinkedToleranceStack,
   evaluatePoiseErrorCurve,
+  evaluateWatchCaseORingDepthSweep,
   getIso286DiameterStep,
   hairspringStiffnessNmmToNm,
   inverseInvolute,
   involute,
+  renderAutomaticRotorMarkdown,
+  renderCaseORingGlandMarkdown,
+  renderCaseRotorBenchMarkdown,
   resolveIso3159Category,
+  serializeAutomaticRotorJson,
+  serializeCaseORingGlandJson,
+  serializeCaseRotorBenchJson,
 } from '@sjcad/horology';
 import {
   ALL_CALIBRATION_COUPON_IDS,
@@ -383,10 +404,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.16.0');
+    expect(registry.platformVersion).toBe('1.17.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(79);
+    expect(registry.formulas.length).toBe(81);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -3255,5 +3276,190 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(sha256Hex(r2.calculationSheetMarkdown)).toBe(sha256Hex(r3.calculationSheetMarkdown));
     expect(sha256Hex(r1.reportJson)).toBe(sha256Hex(r2.reportJson));
     expect(sha256Hex(r2.reportJson)).toBe(sha256Hex(r3.reportJson));
+  });
+
+  it('audits EQ-HORO-012 & EQ-HORO-013 (Wave 28 Option D Watch-Case O-Ring Sealing & Automatic Rotor / Magic-Lever Bench: Ref 1/2, Trap H7-H12, Hamilton Recs #1-#4, wrist-28k8 Coupling & K-08 3x)', () => {
+    // 0. Provenance lock on all Wave 28 catalogs
+    for (const c of [
+      ...Object.values(ELASTOMER_COMPOUND_CATALOG),
+      ...Object.values(WATCH_CASE_ALLOY_CATALOG),
+      ...Object.values(ROTOR_ALLOY_CATALOG),
+      ...Object.values(ROTOR_BEARING_CATALOG),
+    ]) {
+      expect(c.sourceTag).toBe('reference-default');
+    }
+
+    // 1. EQ-HORO-012 Ref 1 (200 m axial FKM 70A / 316L) & Rec #2a full contact width = 2*b_c
+    expect(computeGentYoungsModulusMpa(70)).toBeCloseTo(5.520507, 5);
+    expect(computeHydrostaticPressureMpa(200, 'seawater', 1)).toBeCloseTo(2.010363, 5);
+    const ref1 = analyzeWatchCaseORingGland(CASE_ROTOR_WORKBENCH_PRESETS['dive-200m-magic-lever'].sealing);
+    expect(ref1.passed).toBe(true);
+    expect(ref1.disclaimer).toBe(CASE_SEALING_NON_CERTIFICATION_DISCLAIMER);
+    expect(ref1.effectiveCordDiameterMm).toBeCloseTo(0.78838, 5);
+    expect(ref1.effectiveSqueezeFraction * 100).toBeCloseTo(21.357714, 5);
+    expect(ref1.coldEffectiveSqueezeFraction * 100).toBeCloseTo(20.982022, 5);
+    expect(ref1.hotGlandFillFraction * 100).toBeCloseTo(78.967177, 5);
+    expect(ref1.contactBandWidthMm).toBeCloseTo(0.391281, 5);
+    expect(ref1.dryContactStressMpa).toBeCloseTo(1.814553, 5);
+    expect(ref1.extrusionSafetyFactor).toBeCloseTo(5.195785, 5);
+    expect(ref1.analyticalRatingTier).toBe('30-atm-300m-plus');
+    expect(ref1.perScrewTorqueNmm).toBeCloseTo(19.107969, 5);
+    const sweep = evaluateWatchCaseORingDepthSweep(CASE_ROTOR_WORKBENCH_PRESETS['dive-200m-magic-lever'].sealing, [0, 100, 200, 300]);
+    expect(sweep.maxPassingDepthM).toBe(300);
+    expect(sweep.samples[0]?.extrusionSafetyFactor).toBe(Number.POSITIVE_INFINITY);
+
+    // 2. EQ-HORO-012 Ref 2 (200 m radial crown-stem, Rec #2b D_g,mean = D_inst + h_g)
+    const ref2 = analyzeWatchCaseORingGland({
+      ...CASE_ROTOR_WORKBENCH_PRESETS['tool-300m-crown-stem'].sealing,
+      targetDepthM: 200,
+    });
+    expect(ref2.passed).toBe(true);
+    expect(ref2.effectiveSqueezeFraction * 100).toBeCloseTo(14.940661, 5);
+    expect(ref2.hotGlandFillFraction * 100).toBeCloseTo(73.787638, 5);
+    expect(ref2.extrusionSafetyFactor).toBeCloseTo(4.067738, 5);
+    expect(ref2.crownStemDragTorqueNmm).toBeCloseTo(0.224262, 5);
+
+    // 3. Trap H7(a) +12% stretch & Trap H7(b) +25% negative-squeeze open gap + Rec #2c nu=0.50 0/0 guard
+    const trapH7a = analyzeWatchCaseORingGland({
+      orientation: 'axial-caseback',
+      cordDiameterMm: 0.8,
+      ringInnerDiameterMm: 28.0,
+      installedInnerDiameterMm: 31.36,
+      glandDepthMm: 0.68,
+      glandWidthMm: 1.05,
+      cornerFilletRadiusMm: 0.08,
+      elastomerId: 'fkm-70a',
+      caseAlloyId: 'steel-316l',
+      targetDepthM: 100,
+      extrusionGapMm: 0.05,
+    });
+    expect(trapH7a.squeezeStatus).toBe('under-squeezed');
+    expect(trapH7a.stretchCritical).toBe(true);
+    expect(trapH7a.effectiveSqueezeFraction * 100).toBeCloseTo(10.095414, 5);
+    const trapH7b = analyzeWatchCaseORingGland({
+      orientation: 'axial-caseback',
+      cordDiameterMm: 0.8,
+      ringInnerDiameterMm: 26.0,
+      installedInnerDiameterMm: 32.5,
+      glandDepthMm: 0.72,
+      glandWidthMm: 1.05,
+      cornerFilletRadiusMm: 0.08,
+      elastomerId: 'fkm-70a',
+      caseAlloyId: 'steel-316l',
+      measuredPoissonRatio: 0.5,
+      targetDepthM: 50,
+      extrusionGapMm: 0.05,
+    });
+    expect(trapH7b.squeezeStatus).toBe('no-contact-leak');
+    expect(trapH7b.compressionLineLoadNPerMm).toBe(0);
+    expect(trapH7b.maxAnalyticalSafeBar).toBe(0);
+    expect(trapH7b.analyticalRatingTier).toBe('unrated');
+    expect(Number.isNaN(trapH7b.maxAnalyticalSafeBar)).toBe(false);
+
+    // 4. Trap H8(a) hot overfill > 90% & Trap H8(b) cold -30 C contraction
+    const trapH8a = analyzeWatchCaseORingGland({
+      orientation: 'axial-caseback',
+      cordDiameterMm: 0.8,
+      ringInnerDiameterMm: 31.0,
+      installedInnerDiameterMm: 31.62,
+      glandDepthMm: 0.64,
+      glandWidthMm: 0.94,
+      cornerFilletRadiusMm: 0.1,
+      elastomerId: 'nbr-70a',
+      caseAlloyId: 'steel-316l',
+      measuredFluidSwellFraction: 0.1,
+      hotServiceTempC: 63,
+      targetDepthM: 100,
+      extrusionGapMm: 0.05,
+    });
+    expect(trapH8a.hotGlandFillFraction * 100).toBeCloseTo(92.024874, 5);
+    expect(trapH8a.fillStatus).toBe('severe-overfill-above-90pct');
+    const trapH8b = analyzeWatchCaseORingGland({
+      ...CASE_ROTOR_WORKBENCH_PRESETS['dive-200m-magic-lever'].sealing,
+      caseAlloyId: 'titanium-gr5',
+      glandDepthMm: 0.665,
+      coldServiceTempC: -30,
+    });
+    expect(trapH8b.coldEffectiveSqueezeFraction * 100).toBeCloseTo(14.967175, 5);
+    expect(trapH8b.coldStatus).toBe('below-elastomer-tmin-and-low-squeeze');
+
+    // 5. Trap H9 (300 m NBR 60A extrusion blowout) & Rec #4 decoupled screening tier ('5-atm-50m')
+    const trapH9 = analyzeWatchCaseORingGland(CASE_ROTOR_WORKBENCH_PRESETS['brass-stall-trap-demo'].sealing);
+    expect(trapH9.contactSealingMarginMpa).toBeGreaterThan(0);
+    expect(trapH9.extrusionSafetyFactor).toBeCloseTo(0.454593, 5);
+    expect(trapH9.extrusionStatus).toBe('extrusion-blowout-fail');
+    expect(trapH9.passed).toBe(false);
+    expect(trapH9.analyticalRatingTier).toBe('5-atm-50m');
+    expect(classifyWaterResistanceScreeningTier(9.139, true)).toBe('5-atm-50m');
+    expect(classifyWaterResistanceScreeningTier(9.139, false)).toBe('unrated');
+
+    // 6. EQ-HORO-013 Trap H10: live wrist-28k8 slip bridle coupling, NMM_PER_GFMM parity & 5,000 g shock
+    expect(NMM_PER_GFMM * GFMM_PER_NMM).toBeCloseTo(1, 12);
+    const diveWinding = analyzeAutomaticRotorWinding(CASE_ROTOR_WORKBENCH_PRESETS['dive-200m-magic-lever'].winding);
+    expect(diveWinding.passed).toBe(true);
+    expect(diveWinding.targetBarrelTorqueNmm).toBeCloseTo(4.725741922, 6);
+    expect(diveWinding.massProperties.totalMassG).toBeCloseTo(2.631736, 5);
+    expect(diveWinding.massProperties.staticFirstMomentGmm).toBeCloseTo(16.581356, 5);
+    expect(diveWinding.massProperties.centroidEccentricityMm).toBeCloseTo(6.300539, 5);
+    expect(diveWinding.massProperties.momentOfInertiaGmm2).toBeCloseTo(277.697176, 5);
+    expect(diveWinding.massProperties.maxGravitationalTorqueNmm).toBeCloseTo(
+      diveWinding.massProperties.staticFirstMomentGmm * NMM_PER_GFMM,
+      12,
+    );
+    expect(diveWinding.windTorqueSafetyFactor).toBeCloseTo(2.734395, 5);
+    expect(diveWinding.stictionDeadZoneAngleDeg).toBeCloseTo(21.49601, 4);
+    expect(diveWinding.effectiveTurnsPerDay).toBeCloseTo(531.857589, 4);
+    expect(diveWinding.peakRotorAngularAccelRadPerS2).toBeCloseTo(663.766208, 3);
+    expect(diveWinding.bearingShockSafetyFactor).toBeCloseTo(1.394888, 5);
+
+    // 7. Trap H11(a)/(b)/(c): brass stall vs tungsten rescue & exact zero M_1 at theta_s=180 deg (Rec #3a)
+    const stallBrass = analyzeAutomaticRotorWinding(CASE_ROTOR_WORKBENCH_PRESETS['brass-stall-trap-demo'].winding);
+    expect(stallBrass.stalled).toBe(true);
+    expect(stallBrass.stictionDeadZoneAngleDeg).toBeNull();
+    expect(stallBrass.windTorqueSafetyFactor).toBeCloseTo(0.750805, 5);
+    expect(stallBrass.passed).toBe(false);
+    const rescueTungsten = analyzeAutomaticRotorWinding(CASE_ROTOR_WORKBENCH_PRESETS['dress-50m-twin-reverser'].winding);
+    expect(rescueTungsten.stalled).toBe(false);
+    expect(rescueTungsten.windTorqueSafetyFactor).toBeCloseTo(2.172479, 5);
+    expect(rescueTungsten.stictionDeadZoneAngleDeg).toBeCloseTo(27.447307, 4);
+    const symDisk = computeCompositeRotorMassProperties({
+      ...CASE_ROTOR_WORKBENCH_PRESETS['dive-200m-magic-lever'].winding.rotor,
+      sectorHalfAngleDeg: 180,
+    });
+    expect(symDisk.staticFirstMomentGmm).toBe(0);
+    expect(symDisk.centroidEccentricityMm).toBe(0);
+    expect(symDisk.maxGravitationalTorqueNmm).toBe(0);
+
+    // 8. Trap H12(a) Magic-Lever pawl-skip (Rec #3b 180/pi) & Trap H12(b) unidirectional 90 deg TPD inflation
+    const pawlSkipRes = analyzeAutomaticRotorWinding({
+      ...CASE_ROTOR_WORKBENCH_PRESETS['dive-200m-magic-lever'].winding,
+      magicLever: {
+        ...CASE_ROTOR_WORKBENCH_PRESETS['dive-200m-magic-lever'].winding.magicLever!,
+        camEccentricityMm: 0.25,
+      },
+    });
+    expect(pawlSkipRes.pawlSkip).toBe(true);
+    expect(pawlSkipRes.passed).toBe(false);
+    expect(pawlSkipRes.reversalDeadAngleDeg).toBeCloseTo(72.57079, 4);
+    const unidirDesk = analyzeAutomaticRotorWinding(CASE_ROTOR_WORKBENCH_PRESETS['unidirectional-90deg-desk'].winding);
+    expect(unidirDesk.effectiveTurnsPerDay).toBeCloseTo(1364.210526, 4);
+
+    // 9. K-08 3x byte-identical LF-only Markdown & JSON determinism across sealing, winding & workbench
+    const { calculationSheetMarkdown: sMd, reportJson: sJson, ...sCore } = ref1;
+    expect(renderCaseORingGlandMarkdown(sCore)).toBe(sMd);
+    expect(serializeCaseORingGlandJson(sCore)).toBe(sJson);
+    const { calculationSheetMarkdown: wMd, reportJson: wJson, ...wCore } = diveWinding;
+    expect(renderAutomaticRotorMarkdown(wCore)).toBe(wMd);
+    expect(serializeAutomaticRotorJson(wCore)).toBe(wJson);
+    const wb1 = evaluateCaseRotorWorkbench(CASE_ROTOR_WORKBENCH_PRESETS['dive-200m-magic-lever']);
+    const wb2 = evaluateCaseRotorWorkbench(CASE_ROTOR_WORKBENCH_PRESETS['dive-200m-magic-lever']);
+    const wb3 = evaluateCaseRotorWorkbench(CASE_ROTOR_WORKBENCH_PRESETS['dive-200m-magic-lever']);
+    const { benchSheetMarkdown, reportJson: wbJson, ...wbCore } = wb1;
+    expect(renderCaseRotorBenchMarkdown(wbCore)).toBe(benchSheetMarkdown);
+    expect(serializeCaseRotorBenchJson(wbCore)).toBe(wbJson);
+    expect(sha256Hex(wb1.benchSheetMarkdown)).toBe(sha256Hex(wb2.benchSheetMarkdown));
+    expect(sha256Hex(wb2.benchSheetMarkdown)).toBe(sha256Hex(wb3.benchSheetMarkdown));
+    expect(sha256Hex(wb1.reportJson)).toBe(sha256Hex(wb2.reportJson));
+    expect(sha256Hex(wb2.reportJson)).toBe(sha256Hex(wb3.reportJson));
   });
 });

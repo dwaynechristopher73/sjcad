@@ -37,13 +37,20 @@ import type {
   RadialCamMotionLaw,
 } from '@sjcad/assembly';
 import type {
+  AutomaticWindingMechanismKind,
   BearingHousingHoleZone,
   CaliberChronometryPresetId,
+  CaseRotorWorkbenchPresetId,
+  ElastomerCompoundId,
   HairspringCurveKind,
   MainspringAlloyId,
   MicroScrewDesignation,
+  ORingGlandOrientation,
   PmiToleranceStackLinkResult,
+  RotorAlloyId,
+  RotorBearingKind,
   WatchToothProfileMode,
+  WaterResistanceScreeningTier,
 } from '@sjcad/horology';
 import type {
   BackPlotVerificationReport,
@@ -1065,6 +1072,46 @@ export interface HorologyChronometryPayload {
   readonly timingSheetMarkdown: string;
 }
 
+export interface HorologyCaseRotorRequestParams {
+  readonly enabled: true;
+  readonly presetId: CaseRotorWorkbenchPresetId;
+  readonly orientation: ORingGlandOrientation;
+  readonly elastomerId: ElastomerCompoundId;
+  readonly targetDepthM: number;
+  readonly cordDiameterMm: number;
+  readonly extrusionGapMm: number;
+  readonly rotorAlloyId: RotorAlloyId;
+  readonly mechanismKind: AutomaticWindingMechanismKind;
+  readonly bearingKind: RotorBearingKind;
+}
+
+export interface HorologyCaseRotorPayload {
+  readonly presetId: CaseRotorWorkbenchPresetId;
+  readonly analyticalRatingTier: WaterResistanceScreeningTier;
+  readonly effectiveSqueezePct: number;
+  readonly coldEffectiveSqueezePct: number;
+  readonly hotGlandFillPct: number;
+  readonly extrusionSafetyFactor: number;
+  readonly contactSealingMarginMpa: number;
+  readonly sealingPassed: boolean;
+  readonly rotorTotalMassG: number;
+  readonly rotorCentroidMm: number;
+  readonly rotorInertiaGmm2: number;
+  readonly maxGravitationalTorqueNmm: number;
+  readonly windTorqueSafetyFactor: number;
+  readonly stictionDeadZoneAngleDeg: number | null;
+  readonly stalled: boolean;
+  readonly pawlSkip: boolean;
+  readonly effectiveTurnsPerDay: number;
+  readonly rotorRevsToFullWind: number;
+  readonly bearingShockSafetyFactor: number;
+  readonly windingPassed: boolean;
+  readonly allPassed: boolean;
+  readonly disclaimer: string;
+  readonly warnings: readonly string[];
+  readonly benchSheetMarkdown: string;
+}
+
 export interface HorologyFitsRequestParams {
   readonly jewelOdMm: number;
   readonly jewelHoleMm: number;
@@ -1077,6 +1124,7 @@ export interface HorologyFitsRequestParams {
   readonly screwDesignation: MicroScrewDesignation;
   readonly symmetricPinFaultDemo: boolean;
   readonly chronometry?: HorologyChronometryRequestParams | undefined;
+  readonly caseRotor?: HorologyCaseRotorRequestParams | undefined;
 }
 
 export interface HorologyFitsPayload {
@@ -1159,6 +1207,7 @@ export interface HorologyFitsPayload {
     readonly cpk: number | null;
   };
   readonly chronometry?: HorologyChronometryPayload | undefined;
+  readonly caseRotor?: HorologyCaseRotorPayload | undefined;
 }
 
 export interface Hg2PairRequestParams {
