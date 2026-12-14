@@ -851,6 +851,7 @@ export class StudioDrawer {
 
     const formModeSelect = sel('leather-form-mode', 'Leather forming and seam mode', 'wet-mold-tooling');
     const formNeedleSelect = sel('leather-form-needle-nm', 'Cobra Class 4 needle metric size Nm', '200');
+    formNeedleSelect.value = '200';
     this.#formBuckDepthLbl = inlineLbl('Depth (mm)');
     this.#formBuckDepthInput = makeNumInput('leather-form-buck-depth-mm', 'Wet-mold buck draw depth', 16, '0.001', undefined, 'any');
     const formDraftInput = makeNumInput('leather-form-draft-deg', 'Buck sidewall draft angle degrees', 8, '0', '25', '0.5');
