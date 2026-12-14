@@ -2212,23 +2212,24 @@ function buildPresetNurbsSurfaceShape(
 } {
   const temps: ShapeId[] = [];
   let resultId: ShapeId | undefined;
+  const makeRailWire = (pts: readonly Vec3[]): ShapeId => {
+    const edgeId = k.createNurbsEdgeShape(interpolateNurbsCurve3D(pts));
+    const wireId = k.createWireFromEdgesShape([edgeId]);
+    temps.push(edgeId, wireId);
+    return wireId;
+  };
   try {
     if (preset === 'ruled') {
-      const cA = interpolateNurbsCurve3D([
+      const wA = makeRailWire([
         [0, 0, 48],
         [15, 6, 54],
         [32, 0, 50],
       ]);
-      const cB = interpolateNurbsCurve3D([
+      const wB = makeRailWire([
         [0, 28, 52],
         [15, 22, 62],
         [32, 28, 56],
       ]);
-      const eA = k.createNurbsEdgeShape(cA);
-      const eB = k.createNurbsEdgeShape(cB);
-      const wA = k.createWireFromEdgesShape([eA]);
-      const wB = k.createWireFromEdgesShape([eB]);
-      temps.push(eA, eB, wA, wB);
       resultId = createRuledSurface(k, wA, wB);
       return {
         shapeId: resultId,
@@ -2255,12 +2256,7 @@ function buildPresetNurbsSurfaceShape(
           [28, 30, 48],
         ],
       ];
-      const sectionIds = sections.map((pts) => {
-        const edgeId = k.createNurbsEdgeShape(interpolateNurbsCurve3D(pts));
-        const wireId = k.createWireFromEdgesShape([edgeId]);
-        temps.push(edgeId, wireId);
-        return wireId;
-      });
+      const sectionIds = sections.map(makeRailWire);
       resultId = createLoftedSurface(k, sectionIds, { isSolid: false, ruled: false });
       return {
         shapeId: resultId,
@@ -3822,23 +3818,24 @@ function buildMultiSheetDrawingForTarget(
 
   let datums: readonly GdtDatumFeatureSpec[] | undefined;
   let featureControlFrames: readonly GdtFeatureControlFrameSpec[] | undefined;
+  const makeDatumSpec = (label: GdtDatumFeatureSpec['label'], idx: number): GdtDatumFeatureSpec => ({
+    id: `ui-datum-${label}`,
+    label,
+    viewId: idx === 0 ? frontViewId : topViewId,
+    anchorModelMm:
+      idx === 0
+        ? [midX, bbox.min[2]]
+        : idx === 1
+          ? [midX, bbox.min[1]]
+          : [bbox.min[0], midY],
+    stemDirection: idx === 2 ? [-1, 0] : [0, -1],
+  });
   if (ds?.pmi3d?.enabled === true) {
     const profile = baseOpts.precisionProfile ?? 'machining';
     const partLabel = [ds.partNumber?.trim(), ds.title?.trim() || title].filter(Boolean).join(' - ');
     const unified = buildUnifiedMbdPmiPayload(k, shapeId, partLabel, profile, ds);
-    const datumList: GdtDatumFeatureSpec[] = unified.pmi.datums.map((d, idx) => ({
-      id: `ui-datum-${d.label}`,
-      label: d.label,
-      viewId: idx === 0 ? frontViewId : topViewId,
-      anchorModelMm:
-        idx === 0
-          ? ([midX, bbox.min[2]] as [number, number])
-          : idx === 1
-            ? ([midX, bbox.min[1]] as [number, number])
-            : ([bbox.min[0], midY] as [number, number]),
-      stemDirection: idx === 2 ? ([-1, 0] as [number, number]) : ([0, -1] as [number, number]),
-    }));
-    const fcfList: GdtFeatureControlFrameSpec[] = unified.pmi.frames.map((f, idx) => ({
+    datums = unified.pmi.datums.map((d, idx) => makeDatumSpec(d.label, idx));
+    featureControlFrames = unified.pmi.frames.map((f, idx) => ({
       id: f.id,
       viewId: f.characteristic === 'position' && hasTop ? topViewId : frontViewId,
       characteristic: f.characteristic,
@@ -3850,8 +3847,6 @@ function buildMultiSheetDrawingForTarget(
         f.characteristic === 'position' && hasTop ? [midX, midY] : [bbox.max[0], bbox.min[2]],
       offsetSheetMm: idx === 0 ? [-8, -12] : [10, -12],
     }));
-    datums = datumList;
-    featureControlFrames = fcfList;
   } else if (ds?.gdtEnabled === true) {
     const ch = ds.gdtCharacteristic ?? 'position';
     const tol =
@@ -3859,17 +3854,8 @@ function buildMultiSheetDrawingForTarget(
         ? ds.gdtToleranceMm
         : 0.025;
     const includeDatums = (ds.gdtIncludeDatums ?? true) || ch !== 'flatness';
-    const datumList: GdtDatumFeatureSpec[] = includeDatums
-      ? [
-          { id: 'ui-datum-A', label: 'A', viewId: frontViewId, anchorModelMm: [midX, bbox.min[2]], stemDirection: [0, -1] },
-          ...(hasTop
-            ? [
-                { id: 'ui-datum-B', label: 'B', viewId: topViewId, anchorModelMm: [midX, bbox.min[1]] as [number, number], stemDirection: [0, -1] as [number, number] },
-                { id: 'ui-datum-C', label: 'C', viewId: topViewId, anchorModelMm: [bbox.min[0], midY] as [number, number], stemDirection: [-1, 0] as [number, number] },
-              ]
-            : []),
-        ]
-      : [];
+    const datumLabels: readonly GdtDatumFeatureSpec['label'][] = includeDatums ? (hasTop ? ['A', 'B', 'C'] : ['A']) : [];
+    const datumList: GdtDatumFeatureSpec[] = datumLabels.map((lbl, idx) => makeDatumSpec(lbl, idx));
     const datumRefs = datumList.map((d) => ({ label: d.label }));
     const rawMod = ds.gdtModifier ?? 'MMC';
     const isRunout = ch === 'circular-runout' || ch === 'total-runout';
@@ -4867,15 +4853,11 @@ function handleBuildHorologyPart(
   }
 
   if (!['friction-jewel', 'micro-screw', 'stepped-arbor', 'mainplate-blank', 'mainspring-barrel'].includes(params.kind)) {
-    if (!Number.isFinite(params.moduleMm) || params.moduleMm < 0.05 || params.moduleMm > 10) {
-      throw new RangeError('Gear module must be finite and within [0.05, 10.0] mm.');
-    }
+    validateFiniteSpec(params.moduleMm, 'Gear module must be finite and within [0.05, 10.0] mm.', 0.05, 10);
     if (!Number.isInteger(params.teeth) || params.teeth < 6 || params.teeth > 240) {
       throw new RangeError('Tooth count must be an integer in [6, 240].');
     }
-    if (!Number.isFinite(params.thicknessMm) || params.thicknessMm <= 0) {
-      throw new RangeError('Thickness / face width must be > 0 mm.');
-    }
+    validateFiniteSpec(params.thicknessMm, 'Thickness / face width must be > 0 mm.', 0, Number.POSITIVE_INFINITY, true);
   }
 
   let shapeId: ShapeId | null = null;

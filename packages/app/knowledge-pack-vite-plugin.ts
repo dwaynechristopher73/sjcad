@@ -1290,6 +1290,43 @@ export const W15_STATIC_TABLE_SPECS: readonly StaticTableExternalizationSpec[] =
     varName: 'SJCAD_DOCUMENT_FILTER',
     kind: 'object',
   },
+  // Wave 28 Stage 0A (`W28-R1a`, 77 -> 83): Wave 27 `@sjcad/assembly/src/mechanisms/` zero-init-deref tables
+  {
+    suffix: '/packages/assembly/src/mechanisms/bolted-joint-and-shaft-keyway.ts',
+    sectionKey: 'boltPropertyClassCatalog',
+    varName: 'BOLT_PROPERTY_CLASS_CATALOG',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/assembly/src/mechanisms/bolted-joint-and-shaft-keyway.ts',
+    sectionKey: 'boltLubricationCatalog',
+    varName: 'BOLT_LUBRICATION_CATALOG',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/assembly/src/mechanisms/bolted-joint-and-shaft-keyway.ts',
+    sectionKey: 'clampedMemberMaterialCatalog',
+    varName: 'CLAMPED_MEMBER_MATERIAL_CATALOG',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/assembly/src/mechanisms/bolted-joint-and-shaft-keyway.ts',
+    sectionKey: 'parallelKeyCatalog',
+    varName: 'PARALLEL_KEY_CATALOG',
+    kind: 'array',
+  },
+  {
+    suffix: '/packages/assembly/src/mechanisms/bolted-joint-and-shaft-keyway.ts',
+    sectionKey: 'shaftMaterialCatalog',
+    varName: 'SHAFT_MATERIAL_CATALOG',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/assembly/src/mechanisms/planar-kinematics.ts',
+    sectionKey: 'planarMechanismPresets',
+    varName: 'PLANAR_MECHANISM_PRESETS',
+    kind: 'object',
+  },
 ];
 
 function findConstStatementEnd(code: string, eqPos: number): number {
@@ -1527,7 +1564,7 @@ const EAGER_CALLBACK_METHODS = new Set([
 
 // Hot per-triangle / per-edge Three.js raycasting methods in `index-*.js` (`P-11` hover-pick gate):
 // keeping direct dot-property accesses avoids computed `_B[...]` bracket overhead inside tight pick loops.
-const HOT_RAYCAST_METHODS = new Set([
+export const HOT_RAYCAST_METHODS = new Set([
   'raycast',
   '_computeIntersections',
   '_checkIntersection',
@@ -1546,6 +1583,9 @@ const HOT_RAYCAST_METHODS = new Set([
   'applyMatrix4',
   'setHoveredFace',
   'setHoveredEdge',
+  'hitTestEdge',
+  'setEdges',
+  'setFaces',
 ]);
 
 function isAstIife(n: ts.Node): boolean {
@@ -1592,7 +1632,18 @@ function hasBootstrapMarker(fn: ts.FunctionLikeDeclaration, code: string, sf: ts
 function collectAstIdentifiers(node: ts.Node): Set<string> {
   const out = new Set<string>();
   const walk = (n: ts.Node): void => {
-    if (ts.isIdentifier(n)) out.add(n.text);
+    if (ts.isIdentifier(n)) {
+      const p = n.parent;
+      const isNonLexicalPropName =
+        p !== undefined &&
+        ((ts.isPropertyAccessExpression(p) && p.name === n) ||
+          (ts.isPropertyAssignment(p) && p.name === n) ||
+          (ts.isMethodDeclaration(p) && p.name === n) ||
+          (ts.isGetAccessorDeclaration(p) && p.name === n) ||
+          (ts.isSetAccessorDeclaration(p) && p.name === n) ||
+          (ts.isPropertyDeclaration(p) && p.name === n));
+      if (!isNonLexicalPropName) out.add(n.text);
+    }
     ts.forEachChild(n, walk);
   };
   walk(node);
@@ -3058,17 +3109,17 @@ interface PlainArrowUnit {
 }
 
 const SINGLE_CHAR_V_POOL: readonly string[] = [
-  '_', '$', 'Q', 'q', 'V', 'W', 'Z', 'Y', 'X', 'U', 'K', 'J',
+  '_', 'J', 'K', 'X', 'W', 'Y', 'G', 'Z', 'U', 'V', 'H', 'B', 'Q', '$', 'q',
   'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
   'n', 'o', 'p', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
-  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'L', 'M', 'N', 'O', 'P', 'R', 'S', 'T',
+  'A', 'C', 'D', 'E', 'F', 'I', 'L', 'M', 'N', 'O', 'P', 'R', 'S', 'T',
 ];
 
 const SINGLE_CHAR_P_POOL: readonly string[] = [
-  'p', 'v', 'w', 'z', 'y', 'x', 'g', 'j', 'h', 'q', 'k', 'm', 'n', 'r', 's',
+  'q', 'j', 'z', 'Q', 'Z', 'J', 'K', 'X', 'W', 'Y', 'G', 'U', 'V', 'H', 'B', '$',
+  'v', 'w', 'p', 'y', 'x', 'g', 'h', 'k', 'm', 'n', 'r', 's',
   'a', 'b', 'c', 'd', 'e', 'f', 'i', 'l', 'o', 't', 'u',
-  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
-  'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', '_', '$', '$p', '_p',
+  'A', 'C', 'D', 'E', 'F', 'I', 'L', 'M', 'N', 'O', 'P', 'R', 'S', 'T', '_', '$p', '_p',
 ];
 
 function usesFunctionSpecialBindings(fn: ts.FunctionDeclaration): boolean {
