@@ -13,6 +13,7 @@ import type {
   HideCutRegionId,
   LacingPatternKind,
   LeatherFastenerKind,
+  LeatherFormingWorkbenchMode,
   LeatherProductionMode,
   SpecialtyLeatherConstructionMode,
   SquishElasticityPreset,
@@ -356,6 +357,18 @@ export class StudioDrawer {
   readonly #prodMetricsEl: HTMLDivElement;
   readonly #prodSheetPre: HTMLPreElement;
   #prodRawStackMm = 6.4;
+  readonly #formingControlsBox: HTMLDivElement;
+  readonly #formBuckDepthLbl: HTMLSpanElement;
+  readonly #formBuckDepthInput: HTMLInputElement;
+  readonly #formCornerRadiusLbl: HTMLSpanElement;
+  readonly #formCornerRadiusInput: HTMLInputElement;
+  readonly #formPipingLbl: HTMLSpanElement;
+  readonly #formPipingInput: HTMLInputElement;
+  readonly #formMetricsEl: HTMLDivElement;
+  readonly #formSheetPre: HTMLPreElement;
+  #formBuckDepthMm = 16;
+  #formCornerRadiusMm = 25;
+  #formPipingMm = 2.5;
   readonly #leatherBuildBtn: HTMLButtonElement;
   readonly #leatherErrorEl: HTMLDivElement;
   readonly #leatherPatternSummary: HTMLDivElement;
@@ -836,6 +849,38 @@ export class StudioDrawer {
     );
     this.#productionControlsBox.hidden = true;
 
+    const formModeSelect = sel('leather-form-mode', 'Leather forming and seam mode', 'wet-mold-tooling');
+    const formNeedleSelect = sel('leather-form-needle-nm', 'Cobra Class 4 needle metric size Nm', '200');
+    formNeedleSelect.value = '200';
+    this.#formBuckDepthLbl = inlineLbl('Depth (mm)');
+    this.#formBuckDepthInput = makeNumInput('leather-form-buck-depth-mm', 'Wet-mold buck draw depth', 16, '0.001', undefined, 'any');
+    const formDraftInput = makeNumInput('leather-form-draft-deg', 'Buck sidewall draft angle degrees', 8, '0', '25', '0.5');
+    this.#formCornerRadiusLbl = inlineLbl('Corner R (mm)');
+    this.#formCornerRadiusInput = makeNumInput('leather-form-corner-radius-mm', 'Turned gusset corner stitch radius', 25, '0.001', undefined, 'any');
+    this.#formPipingLbl = inlineLbl('Piping (mm)');
+    this.#formPipingInput = makeNumInput('leather-form-piping-mm', 'Piping cord diameter', 2.5, '0', undefined, 'any');
+    const formSkivePctInput = makeNumInput('leather-form-skive-pct', 'Turned seam skive reduction percent', 45, '0', '80', '1');
+    const formTopTensionInput = makeNumInput('leather-form-top-tension-n', 'Upper thread tension in Newtons', 10.14, '0.5', '50', '0.01');
+    bindSpecialtyLen(this.#formBuckDepthInput, (v) => { this.#formBuckDepthMm = v; });
+    bindSpecialtyLen(this.#formCornerRadiusInput, (v) => { this.#formCornerRadiusMm = v; });
+    bindDisplayLengthInput(this.#formPipingInput, () => this.#lastDisplayUnit, (v) => {
+      if (Number.isFinite(v) && v >= 0) this.#formPipingMm = v;
+    });
+    this.#formMetricsEl = hiddenEl(createHintText('', 'studio-hint-text', 'leather-forming-metrics'));
+    this.#formSheetPre = createPreBox('leather-forming-sheet-pre');
+    this.#formingControlsBox = createFieldGroup(
+      'studio-specialty-box',
+      'leather-forming-controls',
+      createLabeledRow('Mode', formModeSelect),
+      createLabeledRow('Needle', formNeedleSelect),
+      createStudioRow(this.#formBuckDepthLbl, this.#formBuckDepthInput, inlineLbl('Draft°'), formDraftInput),
+      createStudioRow(this.#formCornerRadiusLbl, this.#formCornerRadiusInput, this.#formPipingLbl, this.#formPipingInput),
+      createStudioRow(inlineLbl('Skive%'), formSkivePctInput, inlineLbl('Top N'), formTopTensionInput),
+      this.#formMetricsEl,
+      this.#formSheetPre,
+    );
+    this.#formingControlsBox.hidden = true;
+
     this.#leatherTemplateSelect.value = 'wallet';
     this.#syncTemplateVisibility('wallet');
     this.#leatherTemplateSelect.addEventListener('change', () =>
@@ -888,6 +933,20 @@ export class StudioDrawer {
                   maxSize: Number(prodSizeMaxInput.value) || 40,
                   torsoTaperAngleDeg: Number(prodTaperDegInput.value) || 10,
                   rawStackMm: this.#prodRawStackMm,
+                },
+              }
+            : {}),
+          ...(kind === 'forming-mold-seam'
+            ? {
+                forming: {
+                  mode: formModeSelect.value as LeatherFormingWorkbenchMode,
+                  buckDepthMm: this.#formBuckDepthMm,
+                  draftAngleDeg: Number.isFinite(Number(formDraftInput.value)) ? Number(formDraftInput.value) : 8,
+                  cornerStitchRadiusMm: this.#formCornerRadiusMm,
+                  pipingCordDiameterMm: this.#formPipingMm,
+                  seamSkivePct: Number.isFinite(Number(formSkivePctInput.value)) ? Number(formSkivePctInput.value) : 45,
+                  needleNm: Number(formNeedleSelect.value) || 200,
+                  topTensionN: Number(formTopTensionInput.value) || 10.14,
                 },
               }
             : {}),
@@ -953,6 +1012,7 @@ export class StudioDrawer {
         this.#gussetOptionsRow,
         this.#specialtyControlsBox,
         this.#productionControlsBox,
+        this.#formingControlsBox,
         createLabeledRow('Hide', this.#leatherHideSelect),
         this.#leatherHideMeta,
         this.#leatherPatternSummary,
@@ -1730,6 +1790,37 @@ export class StudioDrawer {
     } else {
       this.#prodMetricsEl.hidden = this.#prodSheetPre.hidden = true;
     }
+    const fr = studio.leatherPattern?.formingReport;
+    if (fr !== undefined && this.#leatherTemplateSelect.value === 'forming-mold-seam') {
+      this.#formMetricsEl.hidden = false;
+      applyDataset(this.#formMetricsEl, {
+        mode: fr.mode,
+        passed: String(fr.passed),
+        cavityStatus: fr.cavityFitStatus,
+        stretchPct: fr.peakMeridionalStretchPct?.toFixed(2) ?? null,
+        thinningPct: fr.wallThinningPct?.toFixed(2) ?? null,
+        turnStatus: fr.turnStatus,
+        dartCount: fr.dartCountPerCorner !== null ? String(fr.dartCountPerCorner) : null,
+        knotDepth: fr.knotDepthFraction?.toFixed(4) ?? null,
+        tensionStatus: fr.tensionBalanceStatus,
+      });
+      const segs = [`${fr.mode} · ${String(fr.patternCount)} parts · ${fr.passed ? 'PASS' : 'FAIL'}`];
+      if (fr.cavityFitStatus !== null) {
+        segs.push(`Cavity ${fr.cavityFitStatus} · Stretch ${(fr.peakMeridionalStretchPct ?? 0).toFixed(1)}% · Thin ${(fr.wallThinningPct ?? 0).toFixed(1)}%`);
+      }
+      if (fr.turnStatus !== null) {
+        segs.push(`Turn ${fr.turnStatus} · ${String(fr.dartCountPerCorner ?? 0)} darts · Pipe ${(fr.pipingStripWidthMm ?? 0).toFixed(1)} mm`);
+      }
+      if (fr.tensionBalanceStatus !== null) {
+        segs.push(`z* ${(fr.knotDepthFraction ?? 0).toFixed(3)} (${fr.tensionBalanceStatus}) · Needle ${fr.needleFitStatus ?? 'ok'}`);
+      }
+      segs.push(`Rule ${fr.totalCuttingRuleMm.toFixed(1)} mm`);
+      this.#formMetricsEl.textContent = segs.join(' · ');
+      this.#formSheetPre.hidden = fr.calculationSheetMarkdown.length === 0;
+      this.#formSheetPre.textContent = fr.calculationSheetMarkdown;
+    } else {
+      this.#formMetricsEl.hidden = this.#formSheetPre.hidden = true;
+    }
     if (studio.leatherNesting !== null) {
       const ln = studio.leatherNesting;
       this.#nestingUtilVal.textContent = `${ln.utilizationPct.toFixed(1)}% / ${ln.bboxUtilizationPct.toFixed(1)}%`;
@@ -1810,6 +1901,7 @@ export class StudioDrawer {
       this.#lastDisplayUnit = wb.displayUnit;
       this.#syncSpecialtyInputsForUnit(wb.displayUnit);
       this.#syncProductionInputsForUnit(wb.displayUnit);
+      this.#syncFormingInputsForUnit(wb.displayUnit);
     }
     const activeMoldComp = wb.evaluation?.features.find(
       (f) =>
@@ -1876,6 +1968,17 @@ export class StudioDrawer {
     this.#prodStackInput.value = formatDisplayLengthValue(this.#prodRawStackMm, unit, 'specialty');
   }
 
+  #syncFormingInputsForUnit(unit: DisplayUnit): void {
+    const u = displayUnitSuffix(unit);
+    const fmt = (mm: number): string => formatDisplayLengthValue(mm, unit, 'specialty');
+    this.#formBuckDepthLbl.textContent = `Depth (${u})`;
+    this.#formCornerRadiusLbl.textContent = `Corner R (${u})`;
+    this.#formPipingLbl.textContent = `Piping (${u})`;
+    this.#formBuckDepthInput.value = fmt(this.#formBuckDepthMm);
+    this.#formCornerRadiusInput.value = fmt(this.#formCornerRadiusMm);
+    this.#formPipingInput.value = fmt(this.#formPipingMm);
+  }
+
   #syncTemplateVisibility(kind: LeatherStudioTemplateKind): void {
     setHidden(kind !== 'belt', this.#beltOptionsRow, this.#beltFinishRow);
     this.#walletOptionsRow.hidden = kind !== 'wallet';
@@ -1889,6 +1992,10 @@ export class StudioDrawer {
     this.#productionControlsBox.hidden = !isProd;
     if (isProd) this.#syncProductionInputsForUnit(this.#lastDisplayUnit);
     else setHidden(true, this.#prodMetricsEl, this.#prodSheetPre);
+    const isForm = kind === 'forming-mold-seam';
+    this.#formingControlsBox.hidden = !isForm;
+    if (isForm) this.#syncFormingInputsForUnit(this.#lastDisplayUnit);
+    else setHidden(true, this.#formMetricsEl, this.#formSheetPre);
   }
 
   syncBeltControls(params: LeatherPatternRequestParams): void {

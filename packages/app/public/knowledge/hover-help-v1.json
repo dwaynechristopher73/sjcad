@@ -1144,6 +1144,46 @@
       "category": "Surfacing & Leather",
       "summary": "Choose waxed linen or bonded nylon thread weight (e.g. #138/#207/#277) to match hole diameter and Cobra Class 4 needle size."
     },
+    "leather-form-buck-depth-mm": {
+      "title": "Wet-Mold Buck Draw Depth",
+      "category": "Surfacing & Leather",
+      "summary": "Total vertical draw depth of the positive wet-molding buck in the active display unit (mm, µm, or in) governing sidewall draw length, corner strain, and wall thinning."
+    },
+    "leather-form-corner-radius-mm": {
+      "title": "Turned Gusset Corner Stitch Radius",
+      "category": "Surfacing & Leather",
+      "summary": "Plan corner stitch radius in the active display unit (mm, µm, or in) controlling turned-bag excess seam arc, V-dart count, and turn-inversion severity."
+    },
+    "leather-form-draft-deg": {
+      "title": "Wet-Mold Buck Sidewall Draft Angle",
+      "category": "Surfacing & Leather",
+      "summary": "Positive forming buck sidewall draft angle from vertical (0°–25°, typically 6°–12°) for clean release and female hold-down frame cavity clearance."
+    },
+    "leather-form-mode": {
+      "title": "Leather Forming & Seam Mode",
+      "category": "Surfacing & Leather",
+      "summary": "Switch between Wet-Mold Tooling & Blank Set, Turned-Bag Corner Darts & Piping, and Cobra Class 4 Lockstitch vs Hand Saddle-Stitch Tension Balance."
+    },
+    "leather-form-needle-nm": {
+      "title": "Cobra Class 4 Needle Metric Size (Nm)",
+      "category": "Surfacing & Leather",
+      "summary": "Metric leather needle size (Nm 140–250; blade diameter Nm/100 mm) checked against upper thread diameter for safe eye-clearance ratio [2.6, 4.2] and hole fill."
+    },
+    "leather-form-piping-mm": {
+      "title": "Piping Cord Diameter",
+      "category": "Surfacing & Leather",
+      "summary": "Piping filler cord diameter in the active display unit (mm, µm, or in; 0 for unpiped seams) used to compute bias wrap strip width and cord-pinch clearance."
+    },
+    "leather-form-skive-pct": {
+      "title": "Turned Seam Skive Reduction (%)",
+      "category": "Surfacing & Leather",
+      "summary": "Percentage edge-skiving thickness reduction (0%–80%) applied to turned-bag seam allowances to keep firm veg-tan turn-inversion stiffness within crease-free bounds."
+    },
+    "leather-form-top-tension-n": {
+      "title": "Upper Thread Tension (N)",
+      "category": "Surfacing & Leather",
+      "summary": "Applied upper thread tension in Newtons for lockstitch knot-centering equilibrium z* (0.50 centered mid-plane; catches knots pulled to top or bottom face)."
+    },
     "leather-gusset-depth": {
       "title": "Gusset Depth",
       "category": "Surfacing & Leather",

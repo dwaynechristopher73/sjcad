@@ -86,15 +86,24 @@ import type {
   LacingPatternKind,
   LeatherCutProcess,
   LeatherFastenerKind,
+  LeatherFormingWorkbenchMode,
   LeatherProductionMode,
   MultiPlyClickerTonnageEvaluation,
+  NeedleFitStatus,
+  SeamStitchMode,
+  SeamTensionBalanceStatus,
   SpecialtyCutListReport,
   SpecialtyLeatherConstructionMode,
   SquishElasticityPreset,
   SquishElasticityWeights,
+  TurnedBagTemper,
+  TurnedCornerStatus,
   UnrollAlgorithmUsed,
   WalletStyleKind,
   WatchStrapStyleKind,
+  WetMoldCavityFitStatus,
+  WetMoldPressForceStatus,
+  WetMoldStretchStatus,
 } from '@sjcad/leather';
 import type {
   BatchExportFormat,
@@ -141,7 +150,8 @@ export type LeatherStudioTemplateKind =
   | 'watch-strap'
   | 'gusset'
   | 'specialty-multi-ply'
-  | 'production-grading-lacing';
+  | 'production-grading-lacing'
+  | 'forming-mold-seam';
 export type Tier1Export2DFormat = 'svg' | 'dxf' | 'clicker-die' | 'tiled-belt' | 'hpgl';
 export type Tier1Export3DFormat = 'stl' | '3mf' | 'setup-sheet-md' | 'setup-sheet-json';
 export type NurbsPreviewPreset = 'ruled' | 'lofted' | 'network';
@@ -273,6 +283,69 @@ export interface LeatherProductionReportSummary {
   readonly productionSheetMarkdown: string;
 }
 
+export interface LeatherFormingRequestParams {
+  readonly mode: LeatherFormingWorkbenchMode;
+  readonly buckDepthMm?: number | undefined;
+  readonly draftAngleDeg?: number | undefined;
+  readonly cornerStitchRadiusMm?: number | undefined;
+  readonly pipingCordDiameterMm?: number | undefined;
+  readonly seamSkivePct?: number | undefined;
+  readonly needleNm?: number | undefined;
+  readonly topTensionN?: number | undefined;
+  readonly bobbinTensionN?: number | undefined;
+  readonly stitchMode?: SeamStitchMode | undefined;
+  readonly temper?: TurnedBagTemper | undefined;
+  readonly candidateCavityGapMm?: number | undefined;
+  readonly stitchClearanceMm?: number | undefined;
+  readonly measuredWetStretchLimitPct?: number | null | undefined;
+  readonly formingPressureMpa?: number | null | undefined;
+  readonly materialLabel?: string | undefined;
+  readonly seamAllowanceMm?: number | undefined;
+  readonly topEdgeRadiusMm?: number | undefined;
+  readonly planCornerRadiusMm?: number | undefined;
+  readonly dryThicknessMm?: number | undefined;
+  readonly flangeSlipFraction?: number | undefined;
+  readonly shellThicknessMm?: number | undefined;
+  readonly linerThicknessMm?: number | undefined;
+  readonly pipingWrapThicknessMm?: number | undefined;
+  readonly stackThicknessMm?: number | undefined;
+  readonly pitchMm?: number | undefined;
+  readonly topThreadDiaMm?: number | undefined;
+  readonly bobbinThreadDiaMm?: number | undefined;
+  readonly topBreakStrengthN?: number | undefined;
+  readonly bobbinBreakStrengthN?: number | undefined;
+  readonly holeLengthMm?: number | undefined;
+}
+
+export interface LeatherFormingReportSummary {
+  readonly mode: LeatherFormingWorkbenchMode;
+  readonly patternCount: number;
+  readonly passed: boolean;
+  readonly co2LaserBlocked: boolean;
+  readonly totalCuttingRuleMm: number;
+  readonly cavityFitStatus: WetMoldCavityFitStatus | null;
+  readonly stretchStatus: WetMoldStretchStatus | null;
+  readonly peakMeridionalStretchPct: number | null;
+  readonly wallThinningPct: number | null;
+  readonly predictedMinWallThicknessMm: number | null;
+  readonly presserFootCollision: boolean | null;
+  readonly measuredWithinOwnerLimit: boolean | null;
+  readonly pressForceStatus: WetMoldPressForceStatus | null;
+  readonly turnStatus: TurnedCornerStatus | null;
+  readonly dartCountPerCorner: number | null;
+  readonly pipingStripWidthMm: number | null;
+  readonly pipingPinchFail: boolean | null;
+  readonly turnInversionIndex: number | null;
+  readonly needleFitStatus: NeedleFitStatus | null;
+  readonly tensionBalanceStatus: SeamTensionBalanceStatus | null;
+  readonly knotDepthFraction: number | null;
+  readonly targetCenteringTopTensionN: number | null;
+  readonly singleCutIntegrityRatio: number | null;
+  readonly warnings: readonly string[];
+  readonly calculationSheetMarkdown: string;
+  readonly reportJson: string;
+}
+
 export interface LeatherPatternRequestParams {
   readonly kind: LeatherStudioTemplateKind;
   readonly hideId: string;
@@ -289,6 +362,7 @@ export interface LeatherPatternRequestParams {
   readonly gussetDepthMm?: number | undefined;
   readonly specialty?: LeatherSpecialtyRequestParams | undefined;
   readonly production?: LeatherProductionRequestParams | undefined;
+  readonly forming?: LeatherFormingRequestParams | undefined;
   readonly dfmEval?: LeatherDfmEvalRequestParams | undefined;
 }
 
@@ -313,6 +387,7 @@ export interface LeatherPatternResultPayload {
   readonly dfmResult?: LeatherDfmEvalResultPayload | undefined;
   readonly specialtyReport?: LeatherSpecialtyCutListSummary | undefined;
   readonly productionReport?: LeatherProductionReportSummary | undefined;
+  readonly formingReport?: LeatherFormingReportSummary | undefined;
   readonly notes: readonly string[];
 }
 

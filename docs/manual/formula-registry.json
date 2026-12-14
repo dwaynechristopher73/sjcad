@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.17.0",
+  "platformVersion": "1.18.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2583,6 +2583,75 @@
       ],
       "benchmarkIds": [
         "H-04",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-016",
+      "title": "Wet-Molding Positive/Negative Tooling Clearance, Biaxial Corner Membrane Strain, Incompressible Test 4 Wall Thinning, Dry-Shrinkage Blank & Cobra Class 4 Presser-Foot Guard (Trap L11-L13)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "t_wet = t_0*(1-c_wet); g_rec = t_wet+c_slide; h_wall = H_b-R_e*(1-sin(th_d)); d_draft = h_wall*tan(th_d); L_base = L_b+2*d_draft; L_cav = L_base+2*g_cand; s_wall = (R_e+R_f)*(pi/2-th_d)+h_wall/cos(th_d); x_proj = (R_e+R_f)*cos(th_d)+d_draft; dS = s_wall-x_proj; eps_1 = (1-k_wet)*t_wet/(R_e+k_wet*t_wet)+(1-eta_slip)*dS/(0.5*min(L_b,W_b)+s_wall); eps_2c = (1-k_wet)*t_wet/(R_c+k_wet*t_wet)+0.5*eps_draw; t_min = t_0/((1+eps_1)*(1+eps_2c)); c_stitch_min = max(t_0+2.0, w_foot_half+0.5); L_trim = L_base+2*(c_stitch+m_trim); L_blank = (L_b+2*s_wall+2*(c_stitch+m_trim+w_flange))/(1-s_dry); F_tons = (P_form*A_proj/1000)/8.896443230521",
+      "units": "mm, mm^2, deg, %, kN, MPa, tons",
+      "toleranceOrBound": "Baseline A LG-4 holster (120x50x16, R_e=10, R_c=15, 8 deg, 2.8 mm): t_wet=2.38, g_rec=2.73, L_base=122.077680, L_cav=127.537680, peakStretch=17.765138%, t_min=2.139761, wallThinning=23.579952%, finishedTrim=140.077680x70.077680, preMoldBlank=234.251734x162.823162, measuredWithinOwnerLimit=null, pressForceStatus=unmeasured_pressure_todo_owner; Trap L11 (pinch 1.80 mm / loose 4.50 mm); Trap L12 (68.000305% crack, t_min=1.557433, Test 4 override); Trap L13 (c_stitch_min=4.8, 3.068351 kN / 0.344896 tons); DFM-L04 laser interlock; 3 CCW/CW patterns; K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/leather/src/forming/wet-molding-tooling.ts"
+      ],
+      "exportedSymbols": [
+        "LeatherFormingError",
+        "KN_PER_US_SHORT_TON",
+        "REFERENCE_WET_STRETCH_WARN_PCT",
+        "REFERENCE_WET_STRETCH_CRACK_PCT",
+        "DEFAULT_WET_COMPRESSION_RATIO",
+        "DEFAULT_WET_SLIDE_CLEARANCE_MM",
+        "DEFAULT_DRY_SHRINKAGE_FRACTION",
+        "evaluateWetMoldTooling",
+        "buildWetMoldPatternSet",
+        "renderWetMoldCalculationMarkdown",
+        "serializeWetMoldReportJson"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/forming/wet-molding-tooling.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-01",
+        "L-02",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 4"
+      ]
+    },
+    {
+      "id": "EQ-LEATH-017",
+      "title": "Turned-Bag (Pique Retourne) Corner-Dart Relief, Piped-Seam Bias Strip & Inversion Stiffness Solver, and Cobra Class 4 ISO 4915-301 Lockstitch vs Hand Saddle-Stitch Tension Balance (Trap L14-L16)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "t_seam = 2*(t_shell+t_liner)+1_{d_pipe>0}*(2*t_wrap+d_pipe); m_min_pipe = d_pipe/2+t_wrap+3.0; W_pipe = pi*(d_pipe+t_wrap)+2*m; dL_excess = R_s>=m ? 2*th_c*m : th_c*(R_s+m); N_darts = max(1, ceil(dL_excess/w_dart_max)); lambda_turn = t_seam*(1-eta_skive)/R_s; eta_skive_req = max(0, 1-lambda_ok_max*R_s/t_seam); d_ndl = Nm/100; rho_clr = d_ndl/d_top; z* = T_bob_eff/(T_top_eff+T_bob_eff); F_top_target = F_bob*(1+mu*d_top/d_ndl)/(1+mu*d_bob/d_ndl); F_thread = 2*N_st*eta_knot*min(F_top_brk,F_bob_brk); F_leather = L*(1-d_hole/p)*T*tau_leather",
+      "units": "mm, deg, N, MPa, ratio",
+      "toleranceOrBound": "Baseline B LG-3 turned piped bag (R_s=25, m=8, d_pipe=2.5, 45% skive): W_pipe=26.367256, dL_excess=25.132741, hoopRatio=0.640000, N_darts=7, dartStep=12.857143 deg, lambda_turn=0.195800 (ok); Trap L14(a) piping pinch & L14(b) radiusCollapse priority (corner-radius-collapse); Trap L15 un-skived 0.533333 fail -> 55% skive 0.240000 ok; Trap L16 Cobra Class 4 #277/#207 Nm 200 F_top_target=10.144828 N (z*=0.500000, threadCap=3976.70 N vs leatherCap=6425.196850 N), knots-on-top/bottom, needle-too-small-fray-skip, Hand Saddle 0.6 mm Tiger d_hole=1.20 leather-perforation-governed (4129.870130 N, singleCutIntegrityRatio=1.0 vs 0.0); K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/leather/src/forming/gusset-darts-and-seam-balance.ts"
+      ],
+      "exportedSymbols": [
+        "evaluateGussetCornerDart",
+        "buildDartedBagPanelAndPiping",
+        "evaluateSeamTensionBalance",
+        "buildLeatherFormingWorkbench",
+        "renderLeatherFormingMarkdown",
+        "serializeLeatherFormingJson"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/forming/gusset-darts-and-seam-balance.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-01",
+        "L-02",
         "K-08"
       ],
       "calibrationTests": []

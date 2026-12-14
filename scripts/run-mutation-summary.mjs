@@ -112,6 +112,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'leather-specialty-cutlist',
       'leather-production-grading',
       'leather-production-yield',
+      'leather-forming-wet-mold',
+      'leather-forming-seam-balance',
     ]),
   }),
   Object.freeze({

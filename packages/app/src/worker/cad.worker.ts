@@ -92,6 +92,7 @@ import {
   buildBuckledLoopBelt3D,
   buildGradedBeltSizeRun,
   buildGussetPattern,
+  buildLeatherFormingWorkbench,
   buildLeatherProductionBom,
   buildLeatherProductionWorkbench,
   buildSpecialtyCutListReport,
@@ -379,6 +380,8 @@ import type {
   LeatherDfmEvalRequestParams,
   LeatherDfmEvalResultPayload,
   LeatherDfmIssuePayload,
+  LeatherFormingReportSummary,
+  LeatherFormingRequestParams,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
   LeatherPatternRequestParams,
@@ -1604,6 +1607,114 @@ export function buildLeatherProductionForWorker(
   };
 }
 
+function omitUndef<T extends Record<string, unknown>>(
+  obj: T,
+): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = v;
+  return out as { [K in keyof T]?: Exclude<T[K], undefined> };
+}
+
+/** Off-thread helper for Wave 29 leather wet-molding, corner-dart & seam-balance workbench. */
+export function buildLeatherFormingForWorker(
+  p: LeatherFormingRequestParams | undefined,
+  hideLabel?: string,
+): {
+  readonly title: string;
+  readonly patterns: readonly LeatherPattern2D[];
+  readonly formingReport: LeatherFormingReportSummary;
+  readonly note: string;
+} {
+  const mode = p?.mode ?? 'wet-mold-tooling';
+  const mat = p?.materialLabel ?? hideLabel;
+  const wb = buildLeatherFormingWorkbench({
+    mode,
+    wetMold:
+      mode === 'wet-mold-tooling'
+        ? omitUndef({
+            drawDepthMm: p?.buckDepthMm,
+            draftAngleDeg: p?.draftAngleDeg,
+            candidateCavityGapMm: p?.candidateCavityGapMm,
+            stitchClearanceMm: p?.stitchClearanceMm,
+            measuredWetStretchLimitPct: p?.measuredWetStretchLimitPct,
+            formingPressureMpa: p?.formingPressureMpa,
+            materialLabel: mat,
+            topEdgeRadiusMm: p?.topEdgeRadiusMm,
+            planCornerRadiusMm: p?.planCornerRadiusMm,
+            dryThicknessMm: p?.dryThicknessMm,
+            flangeSlipFraction: p?.flangeSlipFraction,
+          })
+        : undefined,
+    cornerDart:
+      mode === 'turned-gusset-darts'
+        ? omitUndef({
+            cornerStitchRadiusMm: p?.cornerStitchRadiusMm,
+            pipingCordDiameterMm: p?.pipingCordDiameterMm,
+            seamSkiveReduction: p?.seamSkivePct !== undefined ? p.seamSkivePct / 100 : undefined,
+            temper: p?.temper,
+            seamAllowanceMm: p?.seamAllowanceMm,
+            shellThicknessMm: p?.shellThicknessMm,
+            linerThicknessMm: p?.linerThicknessMm,
+            pipingWrapThicknessMm: p?.pipingWrapThicknessMm,
+            materialLabel: mat,
+          })
+        : undefined,
+    seamBalance:
+      mode === 'seam-tension-balance'
+        ? omitUndef({
+            stitchMode: p?.stitchMode,
+            needleNm: p?.needleNm,
+            topTensionN: p?.topTensionN,
+            bobbinTensionN: p?.bobbinTensionN,
+            stackThicknessMm: p?.stackThicknessMm,
+            pitchMm: p?.pitchMm,
+            topThreadDiaMm: p?.topThreadDiaMm,
+            bobbinThreadDiaMm: p?.bobbinThreadDiaMm,
+            topBreakStrengthN: p?.topBreakStrengthN,
+            bobbinBreakStrengthN: p?.bobbinBreakStrengthN,
+            holeLengthMm: p?.holeLengthMm,
+          })
+        : undefined,
+  });
+  const wm = wb.wetMold;
+  const cd = wb.cornerDart;
+  const sb = wb.seamBalance;
+  const formingReport: LeatherFormingReportSummary = {
+    mode: wb.mode,
+    patternCount: wb.patterns.length,
+    passed: wb.passed,
+    co2LaserBlocked: wb.co2LaserBlocked,
+    totalCuttingRuleMm: wb.totalCuttingRuleMm,
+    cavityFitStatus: wm?.cavityFitStatus ?? null,
+    stretchStatus: wm?.stretchStatus ?? null,
+    peakMeridionalStretchPct: wm?.peakMeridionalStretchPct ?? null,
+    wallThinningPct: wm?.wallThinningPct ?? null,
+    predictedMinWallThicknessMm: wm?.predictedMinWallThicknessMm ?? null,
+    presserFootCollision: wm?.presserFootCollision ?? null,
+    measuredWithinOwnerLimit: wm?.measuredWithinOwnerLimit ?? null,
+    pressForceStatus: wm?.pressForceStatus ?? null,
+    turnStatus: cd?.turnStatus ?? null,
+    dartCountPerCorner: cd?.dartCountPerCorner ?? null,
+    pipingStripWidthMm: cd?.pipingStripWidthMm ?? null,
+    pipingPinchFail: cd?.pipingPinchFail ?? null,
+    turnInversionIndex: cd?.turnInversionIndex ?? null,
+    needleFitStatus: sb?.needleFitStatus ?? null,
+    tensionBalanceStatus: sb?.tensionBalanceStatus ?? null,
+    knotDepthFraction: sb?.knotDepthFraction ?? null,
+    targetCenteringTopTensionN: sb?.targetCenteringTopTensionN ?? null,
+    singleCutIntegrityRatio: sb?.singleCutIntegrityRatio ?? null,
+    warnings: wb.warnings,
+    calculationSheetMarkdown: wb.calculationSheetMarkdown,
+    reportJson: wb.reportJson,
+  };
+  return {
+    title: wb.title,
+    patterns: wb.patterns,
+    formingReport,
+    note: `${wb.mode} · ${String(wb.patterns.length)} parts · Rule ${wb.totalCuttingRuleMm.toFixed(1)} mm · ${wb.passed ? 'PASS' : 'CHECK'}`,
+  };
+}
+
 function handleBuildLeatherPattern(
   params: LeatherPatternRequestParams,
 ): { readonly payload: LeatherPatternResultPayload; readonly transferables: Transferable[] } {
@@ -1614,6 +1725,7 @@ function handleBuildLeatherPattern(
   let preview3D: InstancedPreviewPrototypePayload[] | undefined;
   let specialtyReport: LeatherPatternResultPayload['specialtyReport'];
   let productionReport: LeatherPatternResultPayload['productionReport'];
+  let formingReport: LeatherPatternResultPayload['formingReport'];
   const transferables: Transferable[] = [];
   const notes: string[] = [];
 
@@ -1787,6 +1899,14 @@ function handleBuildLeatherPattern(
       notes.push(prod.note);
       break;
     }
+    case 'forming-mold-seam': {
+      const form = buildLeatherFormingForWorker(params.forming, hideProfile.name);
+      patterns = form.patterns;
+      title = form.title;
+      formingReport = form.formingReport;
+      notes.push(form.note);
+      break;
+    }
   }
 
   cachedStudioPatterns = patterns;
@@ -1825,6 +1945,7 @@ function handleBuildLeatherPattern(
       preview3D,
       specialtyReport,
       productionReport,
+      formingReport,
       notes,
     },
     transferables,
