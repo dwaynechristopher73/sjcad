@@ -45,6 +45,53 @@ interface RunCoverageModule {
   };
 }
 
+interface ShardStatsEntry {
+  readonly killed: number;
+  readonly timeout: number;
+  readonly survived: number;
+  readonly noCoverage: number;
+  readonly scored: number;
+  readonly mutationScore: number;
+  readonly durationSeconds: number;
+}
+
+interface MutationPackageMetrics {
+  readonly packageName: string;
+  readonly phase: 'phase-1' | 'phase-2a';
+  readonly killed: number;
+  readonly timeout: number;
+  readonly survived: number;
+  readonly noCoverage: number;
+  readonly compileError: number;
+  readonly runtimeError: number;
+  readonly ignored: number;
+  readonly detected: number;
+  readonly undetected: number;
+  readonly totalMutants: number;
+  readonly mutationScore: number;
+  readonly coveredMutationScore: number;
+  readonly thresholdBreak: number;
+  readonly passedThreshold: boolean;
+  readonly durationSeconds: number;
+  readonly maxShardDurationSeconds: number;
+  readonly slowestShardId: string | null;
+  readonly shardStats: Readonly<Record<string, ShardStatsEntry>>;
+}
+
+interface MutationSummaryReport {
+  readonly schemaVersion: '1.0.0';
+  readonly commit: string;
+  readonly commitFullSha: string;
+  readonly hostClass: 'desktop' | 'ci';
+  readonly packages: Readonly<Record<string, MutationPackageMetrics>>;
+  readonly kernelScore: number;
+  readonly combinedScore: number;
+  readonly totalMutants: number;
+  readonly totalRuntimeErrors: number;
+  readonly allThresholdsPassed: boolean;
+  readonly failures: readonly string[];
+}
+
 interface RunMutationSummaryModule {
   readonly MUTATION_PACKAGES: readonly {
     readonly id: string;
@@ -54,6 +101,9 @@ interface RunMutationSummaryModule {
     readonly shards: readonly string[];
   }[];
   expandPackageMutateGlobs(pkgAbsDir: string, mutatedGlobs: readonly string[]): string[];
+  discoverReportInputs(
+    inDir: string | null,
+  ): { readonly shardId: string; readonly report: unknown; readonly durationSeconds?: number }[];
   summarizeMutationReports(
     inputs: readonly { readonly shardId: string; readonly packageId?: string; readonly report: unknown; readonly durationSeconds?: number }[],
     options?: {
@@ -65,41 +115,8 @@ interface RunMutationSummaryModule {
       readonly verifyMutatedFiles?: boolean;
       readonly thresholdOverrides?: Readonly<Record<string, number>>;
     },
-  ): {
-    readonly schemaVersion: '1.0.0';
-    readonly commit: string;
-    readonly commitFullSha: string;
-    readonly hostClass: 'desktop' | 'ci';
-    readonly packages: Readonly<
-      Record<
-        string,
-        {
-          readonly packageName: string;
-          readonly phase: 'phase-1' | 'phase-2a';
-          readonly killed: number;
-          readonly timeout: number;
-          readonly survived: number;
-          readonly noCoverage: number;
-          readonly compileError: number;
-          readonly runtimeError: number;
-          readonly ignored: number;
-          readonly detected: number;
-          readonly undetected: number;
-          readonly totalMutants: number;
-          readonly mutationScore: number;
-          readonly coveredMutationScore: number;
-          readonly thresholdBreak: number;
-          readonly passedThreshold: boolean;
-        }
-      >
-    >;
-    readonly kernelScore: number;
-    readonly combinedScore: number;
-    readonly totalMutants: number;
-    readonly totalRuntimeErrors: number;
-    readonly allThresholdsPassed: boolean;
-    readonly failures: readonly string[];
-  };
+  ): MutationSummaryReport;
+  renderMutationSummaryMarkdown(summary: MutationSummaryReport): string;
 }
 
 interface WaveWorktreesModule {
@@ -522,9 +539,9 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       const lockedFloors: Readonly<Record<(typeof allSixDirs)[number], number>> = {
         kernel: 60,
         interchange: 50,
-        leather: 44,
+        leather: 45,
         horology: 59,
-        assembly: 61,
+        assembly: 64,
         cam: 47,
       };
       for (const dir of allSixDirs) {
@@ -620,6 +637,10 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(mutationYml).toContain('npm run test:mutation --workspace="$WORKSPACE_NAME" -- --concurrency 2');
       expect(mutationYml).toContain('--require-all-packages --require-all-shards');
       expect(mutationYml).toContain('VITEST_CONFIG');
+      expect(mutationYml).toContain('START_TS=$(date +%s)');
+      expect(mutationYml).toContain('END_TS=$(date +%s)');
+      expect(mutationYml).toContain('DURATION_SEC=$((END_TS - START_TS))');
+      expect(mutationYml).toContain('packages/${{ matrix.pkg }}/reports/mutation/shard-meta.json');
 
       const expectedShards = [
         'kernel-solver-dogleg-a',
@@ -1435,7 +1456,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify upward ratchet boundaries: @sjcad/cam 46% (< 47%, Wave 26 ADR 038), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 58% (< 59%, Wave 27 ADR 039), and @sjcad/leather 43% (< 44%, Wave 27 ADR 039) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 46% (< 47%, Wave 26 ADR 038), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 58% (< 59%, Wave 27 ADR 039), @sjcad/leather 44% (< 45%, Wave 28 ADR 040), and @sjcad/assembly 63% (< 64%, Wave 28 ADR 040) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1525,8 +1546,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/stitch-line.ts': [
-              ...Array.from({ length: 43 }, () => 'Killed' as const),
-              ...Array.from({ length: 57 }, () => 'Survived' as const),
+              ...Array.from({ length: 44 }, () => 'Killed' as const),
+              ...Array.from({ length: 56 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1542,7 +1563,233 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowLeatherCli.status).toBe(1);
-      expect(lowLeatherCli.stderr).toContain('thresholds.break 44.00%');
+      expect(lowLeatherCli.stderr).toContain('thresholds.break 45.00%');
+
+      const lowAssemblyDir = makeTempDir('sjcad-mut-low-assembly-');
+      const lowAssemblyShardDir = path.join(lowAssemblyDir, 'mutation-report-assembly-schema-se3');
+      mkdirSync(lowAssemblyShardDir, { recursive: true });
+      writeFileSync(
+        path.join(lowAssemblyShardDir, 'mutation.json'),
+        JSON.stringify(
+          makeStrykerReport({
+            'src/se3.ts': [
+              ...Array.from({ length: 63 }, () => 'Killed' as const),
+              ...Array.from({ length: 37 }, () => 'Survived' as const),
+            ],
+          }),
+        ),
+        'utf8',
+      );
+      const lowAssemblyCli = spawnSync(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, 'scripts', 'run-mutation-summary.mjs'),
+          `--in-dir=${lowAssemblyDir}`,
+          '--host-class=ci',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      );
+      expect(lowAssemblyCli.status).toBe(1);
+      expect(lowAssemblyCli.stderr).toContain('thresholds.break 64.00%');
+    });
+
+    it('ingests sibling shard-meta.json wall-time durations into deterministic key-sorted shardStats and slowest-shard Markdown while preserving backward compatibility when shard-meta.json is absent', () => {
+      // Unit test: intentionally pass unsorted shards with non-zero durationSeconds
+      const timedSummary = runMutationMod.summarizeMutationReports(
+        [
+          {
+            shardId: 'assembly-schema-se3',
+            durationSeconds: 185,
+            report: makeStrykerReport({
+              'src/se3.ts': ['Killed', 'Killed', 'Killed', 'Timeout', 'Survived'],
+            }),
+          },
+          {
+            shardId: 'assembly-mate-residuals',
+            durationSeconds: 420,
+            report: makeStrykerReport({
+              'src/mate-residuals.ts': ['Killed', 'Killed', 'Killed', 'NoCoverage'],
+            }),
+          },
+          {
+            shardId: 'leather-patterns-stitch',
+            durationSeconds: 612,
+            report: makeStrykerReport({
+              'src/stitch-line.ts': ['Killed', 'Killed', 'Killed', 'Survived', 'Survived'],
+            }),
+          },
+        ],
+        { commit: 'abc1234', commitFullSha: 'a'.repeat(40), hostClass: 'ci' },
+      );
+
+      expect(timedSummary.allThresholdsPassed).toBe(true);
+      const asmMetrics = timedSummary.packages['@sjcad/assembly'];
+      expect(asmMetrics).toBeDefined();
+      expect(asmMetrics?.durationSeconds).toBe(605);
+      expect(asmMetrics?.maxShardDurationSeconds).toBe(420);
+      expect(asmMetrics?.slowestShardId).toBe('assembly-mate-residuals');
+      expect(Object.keys(asmMetrics?.shardStats ?? {})).toEqual([
+        'assembly-mate-residuals',
+        'assembly-schema-se3',
+      ]);
+      expect(asmMetrics?.shardStats['assembly-mate-residuals']).toEqual({
+        killed: 3,
+        timeout: 0,
+        survived: 0,
+        noCoverage: 1,
+        scored: 4,
+        mutationScore: 75,
+        durationSeconds: 420,
+      });
+      expect(asmMetrics?.shardStats['assembly-schema-se3']).toEqual({
+        killed: 3,
+        timeout: 1,
+        survived: 1,
+        noCoverage: 0,
+        scored: 5,
+        mutationScore: 80,
+        durationSeconds: 185,
+      });
+
+      const timedMd = runMutationMod.renderMutationSummaryMarkdown(timedSummary);
+      expect(timedMd).toContain('**Slowest Shard:** `leather-patterns-stitch` (`612s` / `10.20 min`)');
+      expect(timedMd).toContain('`assembly-mate-residuals` (420s)');
+
+      // CLI test with sibling shard-meta.json files (including graceful fallback on invalid sidecar)
+      const timedDir = makeTempDir('sjcad-mut-shard-meta-');
+      const se3Dir = path.join(timedDir, 'mutation-report-assembly-schema-se3');
+      const resDir = path.join(timedDir, 'mutation-report-assembly-mate-residuals');
+      const stitchDir = path.join(timedDir, 'mutation-report-leather-patterns-stitch');
+      const invalidMetaDir = path.join(timedDir, 'mutation-report-horology-pure');
+      mkdirSync(se3Dir, { recursive: true });
+      mkdirSync(resDir, { recursive: true });
+      mkdirSync(stitchDir, { recursive: true });
+      mkdirSync(invalidMetaDir, { recursive: true });
+
+      writeFileSync(
+        path.join(se3Dir, 'mutation.json'),
+        JSON.stringify(makeStrykerReport({ 'src/se3.ts': ['Killed', 'Killed', 'Killed', 'Timeout', 'Survived'] })),
+        'utf8',
+      );
+      writeFileSync(
+        path.join(se3Dir, 'shard-meta.json'),
+        JSON.stringify({ shardId: 'assembly-schema-se3', durationSeconds: 185 }),
+        'utf8',
+      );
+
+      writeFileSync(
+        path.join(resDir, 'mutation.json'),
+        JSON.stringify(makeStrykerReport({ 'src/mate-residuals.ts': ['Killed', 'Killed', 'Killed', 'NoCoverage'] })),
+        'utf8',
+      );
+      writeFileSync(
+        path.join(resDir, 'shard-meta.json'),
+        JSON.stringify({ shardId: 'assembly-mate-residuals', durationSeconds: 420 }),
+        'utf8',
+      );
+
+      writeFileSync(
+        path.join(stitchDir, 'mutation.json'),
+        JSON.stringify(makeStrykerReport({ 'src/stitch-line.ts': ['Killed', 'Killed', 'Killed', 'Survived', 'Survived'] })),
+        'utf8',
+      );
+      writeFileSync(
+        path.join(stitchDir, 'shard-meta.json'),
+        JSON.stringify({ shardId: 'leather-patterns-stitch', durationSeconds: 612 }),
+        'utf8',
+      );
+
+      writeFileSync(
+        path.join(invalidMetaDir, 'mutation.json'),
+        JSON.stringify(makeStrykerReport({ 'src/iso-286.ts': ['Killed', 'Killed', 'Killed', 'Survived'] })),
+        'utf8',
+      );
+      writeFileSync(
+        path.join(invalidMetaDir, 'shard-meta.json'),
+        JSON.stringify({ shardId: 'horology-pure', durationSeconds: -5 }),
+        'utf8',
+      );
+
+      const discoveredTimed = runMutationMod.discoverReportInputs(timedDir);
+      const discoveredByShard = new Map(discoveredTimed.map((item) => [item.shardId, item.durationSeconds]));
+      expect(discoveredByShard.get('assembly-schema-se3')).toBe(185);
+      expect(discoveredByShard.get('assembly-mate-residuals')).toBe(420);
+      expect(discoveredByShard.get('leather-patterns-stitch')).toBe(612);
+      expect(discoveredByShard.get('horology-pure')).toBeUndefined();
+
+      const timedOutJson = path.join(timedDir, 'summary.json');
+      const timedOutMd = path.join(timedDir, 'summary.md');
+      const timedCli = spawnSync(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, 'scripts', 'run-mutation-summary.mjs'),
+          `--in-dir=${timedDir}`,
+          `--out=${timedOutJson}`,
+          `--markdown-out=${timedOutMd}`,
+          '--host-class=ci',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      );
+      expect(timedCli.status).toBe(0);
+      const emittedTimed = JSON.parse(readFileSync(timedOutJson, 'utf8')) as MutationSummaryReport;
+      expect(emittedTimed.allThresholdsPassed).toBe(true);
+      expect(emittedTimed.packages['@sjcad/assembly']?.durationSeconds).toBe(605);
+      expect(emittedTimed.packages['@sjcad/assembly']?.maxShardDurationSeconds).toBe(420);
+      expect(emittedTimed.packages['@sjcad/assembly']?.slowestShardId).toBe('assembly-mate-residuals');
+      expect(Object.keys(emittedTimed.packages['@sjcad/assembly']?.shardStats ?? {})).toEqual([
+        'assembly-mate-residuals',
+        'assembly-schema-se3',
+      ]);
+      expect(emittedTimed.packages['@sjcad/leather']?.durationSeconds).toBe(612);
+      expect(emittedTimed.packages['@sjcad/horology']?.durationSeconds).toBe(0);
+      expect(emittedTimed.packages['@sjcad/horology']?.slowestShardId).toBeNull();
+      const emittedMdText = readFileSync(timedOutMd, 'utf8');
+      expect(emittedMdText).toContain('**Slowest Shard:** `leather-patterns-stitch` (`612s` / `10.20 min`)');
+      expect(emittedMdText).toContain('`assembly-mate-residuals` (420s)');
+
+      // Backward compatibility test: shard-meta.json completely absent
+      const legacyDir = makeTempDir('sjcad-mut-legacy-nometa-');
+      const legacyShardDir = path.join(legacyDir, 'mutation-report-assembly-schema-se3');
+      mkdirSync(legacyShardDir, { recursive: true });
+      writeFileSync(
+        path.join(legacyShardDir, 'mutation.json'),
+        JSON.stringify(makeStrykerReport({ 'src/se3.ts': ['Killed', 'Killed', 'Killed', 'Survived'] })),
+        'utf8',
+      );
+      const discoveredLegacy = runMutationMod.discoverReportInputs(legacyDir);
+      expect(discoveredLegacy).toHaveLength(1);
+      expect(discoveredLegacy[0]?.durationSeconds).toBeUndefined();
+
+      const legacyOutJson = path.join(legacyDir, 'summary.json');
+      const legacyOutMd = path.join(legacyDir, 'summary.md');
+      const legacyCli = spawnSync(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, 'scripts', 'run-mutation-summary.mjs'),
+          `--in-dir=${legacyDir}`,
+          `--out=${legacyOutJson}`,
+          `--markdown-out=${legacyOutMd}`,
+          '--host-class=ci',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      );
+      expect(legacyCli.status).toBe(0);
+      const emittedLegacy = JSON.parse(readFileSync(legacyOutJson, 'utf8')) as MutationSummaryReport;
+      expect(emittedLegacy.packages['@sjcad/assembly']?.durationSeconds).toBe(0);
+      expect(emittedLegacy.packages['@sjcad/assembly']?.maxShardDurationSeconds).toBe(0);
+      expect(emittedLegacy.packages['@sjcad/assembly']?.slowestShardId).toBeNull();
+      expect(emittedLegacy.packages['@sjcad/assembly']?.shardStats['assembly-schema-se3']).toEqual({
+        killed: 3,
+        timeout: 0,
+        survived: 1,
+        noCoverage: 0,
+        scored: 4,
+        mutationScore: 75,
+        durationSeconds: 0,
+      });
+      const legacyMdText = readFileSync(legacyOutMd, 'utf8');
+      expect(legacyMdText).not.toContain('**Slowest Shard:**');
+      expect(legacyMdText).toContain('| 0 | — |');
     });
 
     it('enforces two-layer completeness guard (Layer A exact canonical shards + duplicate rejection; Layer B exact stryker.config.json::mutate files) with zero false positives on single-shard dispatch and desktop runs', () => {
