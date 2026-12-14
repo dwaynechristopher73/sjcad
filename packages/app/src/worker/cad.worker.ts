@@ -505,10 +505,7 @@ function disposeActiveAssembly(): void {
 
 function srgbToHex(color?: XcafColor3): string {
   if (color === undefined) return '#6b9be2';
-  const toByte = (v: number): string =>
-    Math.max(0, Math.min(255, Math.round(v * 255)))
-      .toString(16)
-      .padStart(2, '0');
+  const toByte = (v: number): string => clampNum(Math.round(v * 255), 0, 255).toString(16).padStart(2, '0');
   return `#${toByte(color[0])}${toByte(color[1])}${toByte(color[2])}`;
 }
 
@@ -750,6 +747,23 @@ function validateFiniteSpec(
   ) {
     throw new RangeError(msg);
   }
+}
+
+function clampNum(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function finiteOr(v: number | undefined, fallback: number): number {
+  return v !== undefined && Number.isFinite(v) ? v : fallback;
+}
+
+function buildTiledBeltInfo(tiles: readonly { readonly registrationPointsGlobalMm: readonly unknown[] }[]) {
+  return {
+    tileCount: tiles.length,
+    bedWidthMm: DEFAULT_LASER_BED_MM.widthMm,
+    bedHeightMm: DEFAULT_LASER_BED_MM.heightMm,
+    registrationMarkCount: tiles.reduce((acc, t) => acc + t.registrationPointsGlobalMm.length, 0),
+  };
 }
 
 function slugifyName(name: string, fallback: string, lower = false): string {
@@ -1622,15 +1636,7 @@ function handleBuildLeatherPattern(
       const tiledRes = buildBeltTiledExport(beltSpec);
       patterns = beltRes.patterns;
       title = `LG-1 Belt (${sizeSystem} ${String(sizeValue)}, ${widthMm.toFixed(1)} mm ${stylePreset})`;
-      tiledInfo = {
-        tileCount: tiledRes.tiled.tiles.length,
-        bedWidthMm: DEFAULT_LASER_BED_MM.widthMm,
-        bedHeightMm: DEFAULT_LASER_BED_MM.heightMm,
-        registrationMarkCount: tiledRes.tiled.tiles.reduce(
-          (acc, t) => acc + t.registrationPointsGlobalMm.length,
-          0,
-        ),
-      };
+      tiledInfo = buildTiledBeltInfo(tiledRes.tiled.tiles);
       notes.push(
         `Cut length L = ${beltRes.cutLengthMmL.toFixed(1)} mm (${String(beltRes.holeCount)} holes @ ${beltRes.holePitchMm.toFixed(2)} mm pitch)`,
       );
@@ -1799,7 +1805,7 @@ function handleBuildLeatherPattern(
   );
   const boundsWidthMm = Math.max(0, exportDoc.bounds.max[0] - exportDoc.bounds.min[0]);
   const boundsHeightMm = Math.max(0, exportDoc.bounds.max[1] - exportDoc.bounds.min[1]);
-  const strokeWidthMm = Math.max(0.4, Math.min(2.2, Math.max(boundsWidthMm, boundsHeightMm) * 0.0022));
+  const strokeWidthMm = clampNum(Math.max(boundsWidthMm, boundsHeightMm) * 0.0022, 0.4, 2.2);
 
   const svgExport = exportLightburnSvg(exportDoc, 6, strokeWidthMm);
 
@@ -1944,7 +1950,7 @@ function handleRunLeatherNesting(params: LeatherNestingRequestParams): LeatherNe
     timeBudgetMs: 1200,
   };
 
-  const qty = Math.max(1, Math.min(4, Math.floor(params.quantityMultiplier)));
+  const qty = clampNum(Math.floor(params.quantityMultiplier), 1, 4);
   const nestInputs: NestablePartInput[] = cachedStudioPatterns.map((pattern) => ({
     patternId: pattern.id,
     pattern,
@@ -2111,10 +2117,6 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
       const svgFirst = exportToSvg(firstTile !== undefined ? firstTile.tileDocument : tiledBelt.document, {
         palette: params.svgPalette ?? 'lightburn-default',
       });
-      const regMarks = tiledBelt.tiled.tiles.reduce(
-        (acc, t) => acc + t.registrationPointsGlobalMm.length,
-        0,
-      );
       return mk2d(
         'tiled-belt',
         `belt-tiled-${String(tiledBelt.tiled.tiles.length)}tiles-tile1.svg`,
@@ -2124,12 +2126,7 @@ function handleExportTier12D(params: Tier1Export2DRequestParams): Tier1Export2DR
         tiledBelt.tiled.diagnostics,
         {
           sourceLabel: `Tiled Belt (${cachedLastBeltSpec.sizeSystem} ${String(cachedLastBeltSpec.sizeValue)}, ${String(cachedLastBeltSpec.widthMm)} mm)`,
-          tiledSummary: {
-            tileCount: tiledBelt.tiled.tiles.length,
-            bedWidthMm: DEFAULT_LASER_BED_MM.widthMm,
-            bedHeightMm: DEFAULT_LASER_BED_MM.heightMm,
-            registrationMarkCount: regMarks,
-          },
+          tiledSummary: buildTiledBeltInfo(tiledBelt.tiled.tiles),
         },
       );
     }
@@ -2487,9 +2484,10 @@ function handleRunSurfaceAnalysis(
             const py = pullDirection[1] / lenPull;
             const pz = pullDirection[2] / lenPull;
             for (let vi = 0; vi < mesh.vertexCount; vi += 1) {
-              const dot = Math.max(
+              const dot = clampNum(
+                normals[vi * 3]! * px + normals[vi * 3 + 1]! * py + normals[vi * 3 + 2]! * pz,
                 -1,
-                Math.min(1, normals[vi * 3]! * px + normals[vi * 3 + 1]! * py + normals[vi * 3 + 2]! * pz),
+                1,
               );
               const ang = Math.asin(dot);
               colors.set(
@@ -2577,7 +2575,7 @@ function handleBuildInstancedPreview(
   totalInstancesRequested: number,
 ): { readonly payload: InstancedPreviewResultPayload; readonly transferables: Transferable[] } {
   const k = requireKernel();
-  const totalInstances = Math.max(5, Math.min(500, Math.floor(totalInstancesRequested)));
+  const totalInstances = clampNum(Math.floor(totalInstancesRequested), 5, 500);
   const transferables: Transferable[] = [];
 
   return withTempShapes(k, (track) => {
@@ -3704,6 +3702,41 @@ function buildUnifiedMbdPmiPayload(
   };
 }
 
+function resolveHlrProfile(
+  source: HlrPreviewRequestParams['source'],
+): 'horology' | 'machining' | 'leather' {
+  return source === 'active-document' && session !== null
+    ? session.evaluate().state.precisionProfile
+    : 'machining';
+}
+
+function buildHlrMultiView(
+  k: BRepKernel,
+  shapeId: ShapeId,
+  title: string,
+  params: HlrPreviewRequestParams,
+): ReturnType<typeof generateMultiViewHlrDrawing> {
+  return generateMultiViewHlrDrawing(k, shapeId, {
+    title,
+    precisionProfile: 'machining',
+    projectionConvention: params.convention,
+    views: params.views,
+    includeHiddenLines: params.includeHiddenLines,
+    viewSpacingMm: 18,
+    includeViewLabels: true,
+  });
+}
+
+function buildSetupSheetArtifacts(sheet: Parameters<typeof renderSetupSheetMarkdown>[0]): {
+  readonly setupSheetMarkdown: string;
+  readonly setupSheet: unknown;
+} {
+  return {
+    setupSheetMarkdown: renderSetupSheetMarkdown(sheet),
+    setupSheet: JSON.parse(serializeSetupSheetJson(sheet)) as unknown,
+  };
+}
+
 function buildTechnicalDrawingOptionsForTarget(
   title: string,
   bbox: BoundingBox,
@@ -3712,10 +3745,7 @@ function buildTechnicalDrawingOptionsForTarget(
   materialName: string | undefined,
 ): TechnicalDrawingOptions {
   const ds = params.drawingSheet;
-  const profile =
-    params.source === 'active-document' && session !== null
-      ? session.evaluate().state.precisionProfile
-      : 'machining';
+  const profile = resolveHlrProfile(params.source);
   const cx = 0.5 * (bbox.min[0] + bbox.max[0]);
   const cy = 0.5 * (bbox.min[1] + bbox.max[1]);
   const cz = 0.5 * (bbox.min[2] + bbox.max[2]);
@@ -3989,7 +4019,7 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
     shaftDiameterMm: 25,
     shaftTorqueNm: 120,
   };
-  const omega = Math.max(0.1, Number.isFinite(req.crankRpm) ? req.crankRpm : 120) * (Math.PI / 30);
+  const omega = Math.max(0.1, finiteOr(req.crankRpm, 120)) * (Math.PI / 30);
   const mkC = (id: string, role: Contour2D['role'], closed: boolean, curves: readonly Curve2D[]): Contour2D => ({
     id, role, closed, nestingDepth: 0, curves,
   });
@@ -4101,7 +4131,7 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
       omegaRadPerS: omega,
       segments: baseCam.segments.map((s) => (s.law === 'dwell' ? s : { ...s, law })),
     });
-    const boreR = Math.max(4, Math.min(14, (Number.isFinite(req.shaftDiameterMm) ? req.shaftDiameterMm : 25) * 0.5));
+    const boreR = clampNum(finiteOr(req.shaftDiameterMm, 25) * 0.5, 4, 14);
     cutContours.push(
       mkC('cam-profile', 'outer', true, [mkPoly(cam.camProfilePointsMm, true)]),
       mkC('cam-bore', 'hole', true, [mkCir([0, 0], boreR)]),
@@ -4130,9 +4160,9 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
       calculationSheetMarkdown,
     };
   } else {
-    const loadN = Math.max(0, Number.isFinite(req.boltExternalLoadN) ? req.boltExternalLoadN : 20000);
-    const dO = Math.max(6, Math.min(110, Number.isFinite(req.shaftDiameterMm) ? req.shaftDiameterMm : 25));
-    const torqueNm = Math.max(0, Number.isFinite(req.shaftTorqueNm) ? req.shaftTorqueNm : 120);
+    const loadN = Math.max(0, finiteOr(req.boltExternalLoadN, 20000));
+    const dO = clampNum(finiteOr(req.shaftDiameterMm, 25), 6, 110);
+    const torqueNm = Math.max(0, finiteOr(req.shaftTorqueNm, 120));
     const jointBase = {
       nominalDiameterMm: 10, pitchMm: 1.5, propertyClass: req.boltClass, gripLengthMm: 30,
       memberMaterial: 'steel-1018' as const, lubrication: req.boltLubrication,
@@ -4218,17 +4248,14 @@ export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPr
     if (params.drawingSheet?.enabled === true) {
       if (isPhase2DrawingRequested(params)) {
         const pack = buildMultiSheetDrawingForTarget(k, shapeId, title, bbox, params, droHoles, bomRows, materialName);
-        const idx = Math.max(0, Math.min(pack.sheets.length - 1, Math.trunc(params.drawingSheet.previewSheetIndex ?? 0)));
+        const idx = clampNum(Math.trunc(params.drawingSheet.previewSheetIndex ?? 0), 0, pack.sheets.length - 1);
         const activeSheet = pack.sheets[idx]!;
         let pmi3dScene: Pmi3DAnnotationScene | undefined;
         let pmiStackResult: PmiToleranceStackLinkResult | undefined;
         const pmiReq = params.drawingSheet.pmi3d;
         if (pmiReq?.enabled === true) {
           const ds = params.drawingSheet;
-          const profile =
-            params.source === 'active-document' && session !== null
-              ? session.evaluate().state.precisionProfile
-              : 'machining';
+          const profile = resolveHlrProfile(params.source);
           const partLabel = [ds.partNumber?.trim(), ds.title?.trim() || title].filter(Boolean).join(' - ');
           const unified = buildUnifiedMbdPmiPayload(k, shapeId, partLabel, profile, ds);
           pmi3dScene = extractPmi3DAnnotationsFromBRep(k, shapeId, {
@@ -4266,15 +4293,7 @@ export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPr
       const art = buildTechnicalDrawingForTarget(k, shapeId, title, bbox, params, bomRows, materialName);
       return buildDrawingHlrPreview(title, params, art.svg, art.sheet, art);
     }
-    const hlr = generateMultiViewHlrDrawing(k, shapeId, {
-      title,
-      precisionProfile: 'machining',
-      projectionConvention: params.convention,
-      views: params.views,
-      includeHiddenLines: params.includeHiddenLines,
-      viewSpacingMm: 18,
-      includeViewLabels: true,
-    });
+    const hlr = buildHlrMultiView(k, shapeId, title, params);
     const svgRes = exportLightburnSvg(hlr.document, 8, 0.45);
     const b = hlr.document.bounds;
     let totalVisibleEdges = 0;
@@ -4354,10 +4373,7 @@ export function handleExportHlrOrSetupPackage(
     const slug = slugifyName(title, 'part', true);
     if (format === 'step-ap242-pmi') {
       const ds = params.drawingSheet;
-      const profile =
-        params.source === 'active-document' && session !== null
-          ? session.evaluate().state.precisionProfile
-          : 'machining';
+      const profile = resolveHlrProfile(params.source);
       const partLabel = [ds?.partNumber?.trim(), ds?.title?.trim() || title].filter(Boolean).join(' - ');
       const unified = buildUnifiedMbdPmiPayload(k, shapeId, partLabel, profile, ds);
       const res = exportStepAp242WithSemanticPmi(k, shapeId, {
@@ -4408,7 +4424,7 @@ export function handleExportHlrOrSetupPackage(
       if (isPhase2DrawingRequested(params)) {
         const pack = buildMultiSheetDrawingForTarget(k, shapeId, title, bbox, params, droHoles, bomRows, materialName);
         const art = pack.primary;
-        const idx = Math.max(0, Math.min(pack.sheets.length - 1, Math.trunc(params.drawingSheet?.previewSheetIndex ?? 0)));
+        const idx = clampNum(Math.trunc(params.drawingSheet?.previewSheetIndex ?? 0), 0, pack.sheets.length - 1);
         const activeSheet = pack.sheets[idx]!;
         return makeDrawingPayload(
           art.sheet.format.toLowerCase(),
@@ -4435,15 +4451,7 @@ export function handleExportHlrOrSetupPackage(
         art.bomRowCount,
       );
     }
-    const hlr = generateMultiViewHlrDrawing(k, shapeId, {
-      title,
-      precisionProfile: 'machining',
-      projectionConvention: params.convention,
-      views: params.views,
-      includeHiddenLines: params.includeHiddenLines,
-      viewSpacingMm: 18,
-      includeViewLabels: true,
-    });
+    const hlr = buildHlrMultiView(k, shapeId, title, params);
 
     if (format === 'hlr-svg') {
       const svg = exportLightburnSvg(hlr.document, 8, 0.35);
@@ -4488,8 +4496,7 @@ export function handleExportHlrOrSetupPackage(
         `STEP AP242 B-Rep attached (${String(stepAp242.length)} B); manual knee-mill DRO zero (0 G-code tokens).`,
       ],
     });
-    const setupSheetMarkdown = renderSetupSheetMarkdown(sheet);
-    const setupSheetJson = serializeSetupSheetJson(sheet);
+    const { setupSheet, setupSheetMarkdown } = buildSetupSheetArtifacts(sheet);
 
     const bundle = JSON.stringify(
       {
@@ -4506,7 +4513,7 @@ export function handleExportHlrOrSetupPackage(
           hiddenEdgeCount: v.hiddenEdgeCount,
         })),
         droHoleCount: droHoles.length,
-        setupSheet: JSON.parse(setupSheetJson) as unknown,
+        setupSheet,
         setupSheetMarkdown,
         artifacts: {
           stepAp242Filename: `${slug}-ap242.step`,
@@ -4608,55 +4615,40 @@ function handleExportTier13D(
     case 'stl':
     case '3mf': {
       const isStl = params.format === 'stl';
-      let bytes: Uint8Array;
-      let buffer: ArrayBuffer;
-      let mimeType: string;
-      let summary: string;
-      let watertight: boolean;
-      let triangleCount: number;
-      let shrinkSummary: string;
-      let resolvedComp: ResolvedMaterialCompensation | undefined;
-      if (isStl) {
-        const stl = exportStl(resolveExportMesh(primarySolid.id, primarySolid.mesh), {
-          format: 'binary',
-          solidName: primarySolid.name,
-          ...compOrShrinkOpt,
-          requireWatertight: false,
-        });
-        ({ bytes, buffer } = packBinaryTransfer(stl.payload));
-        resolvedComp = stl.compensation;
-        const shrinkTag = formatCompShrinkTag(resolvedComp, stl.shrink);
-        const chordTag = resinPreset !== undefined ? `, chord ${String(resinPreset.chordToleranceMm)} mm` : '';
-        mimeType = 'application/octet-stream';
-        watertight = stl.watertightness.isWatertight;
-        triangleCount = stl.triangleCount;
-        shrinkSummary = `${stl.shrink.displayName} (${stl.shrink.source})`;
-        summary = `STL binary (${String(triangleCount)} tris, ${watertight ? 'watertight' : 'open edges'}${shrinkTag}${chordTag})`;
-      } else {
-        const threeMf = exportThreeMf(
-          activeSolids.map((f) => ({ name: f.name, mesh: resolveExportMesh(f.id, f.mesh!) })),
-          { title: docName, ...compOrShrinkOpt, requireWatertight: false },
-        );
-        ({ bytes, buffer } = packBinaryTransfer(threeMf.payload));
-        resolvedComp = threeMf.compensation;
-        const shrinkTag = formatCompShrinkTag(resolvedComp, threeMf.shrink);
-        mimeType = threeMf.mimeType;
-        watertight = threeMf.watertightnessReports.every((r) => r.isWatertight);
-        triangleCount = threeMf.totalTriangleCount;
-        shrinkSummary = `${threeMf.shrink.displayName} (${threeMf.shrink.source})`;
-        summary = `3MF OPC (${String(threeMf.objectCount)} object(s), ${String(triangleCount)} tris${shrinkTag})`;
-      }
+      const stl = isStl
+        ? exportStl(resolveExportMesh(primarySolid.id, primarySolid.mesh), {
+            format: 'binary',
+            solidName: primarySolid.name,
+            ...compOrShrinkOpt,
+            requireWatertight: false,
+          })
+        : null;
+      const threeMf = isStl
+        ? null
+        : exportThreeMf(
+            activeSolids.map((f) => ({ name: f.name, mesh: resolveExportMesh(f.id, f.mesh!) })),
+            { title: docName, ...compOrShrinkOpt, requireWatertight: false },
+          );
+      const { bytes, buffer } = packBinaryTransfer(stl ? stl.payload : threeMf!.payload);
+      const resolvedComp = stl ? stl.compensation : threeMf!.compensation;
+      const shrink = stl ? stl.shrink : threeMf!.shrink;
+      const shrinkTag = formatCompShrinkTag(resolvedComp, shrink);
+      const watertight = stl ? stl.watertightness.isWatertight : threeMf!.watertightnessReports.every((r) => r.isWatertight);
+      const triangleCount = stl ? stl.triangleCount : threeMf!.totalTriangleCount;
+      const chordTag = stl && resinPreset !== undefined ? `, chord ${String(resinPreset.chordToleranceMm)} mm` : '';
       return {
         payload: {
           format: params.format,
           filename: `${baseName}.${params.format}`,
-          mimeType,
+          mimeType: stl ? 'application/octet-stream' : threeMf!.mimeType,
           payloadBytes: bytes,
           bytes: bytes.byteLength,
-          summary,
+          summary: stl
+            ? `STL binary (${String(triangleCount)} tris, ${watertight ? 'watertight' : 'open edges'}${shrinkTag}${chordTag})`
+            : `3MF OPC (${String(threeMf!.objectCount)} object(s), ${String(triangleCount)} tris${shrinkTag})`,
           watertight,
           triangleCount,
-          shrinkSummary,
+          shrinkSummary: `${shrink.displayName} (${shrink.source})`,
           ...(resolvedComp !== undefined ? { compensation: resolvedComp, doubleCompensationBlocked: resolvedComp.doubleCompensationBlocked } : {}),
           ...(resolvedComp?.warning !== undefined ? { warnings: [resolvedComp.warning] } : {}),
         },
@@ -4917,7 +4909,7 @@ function handleBuildHorologyPart(
         });
         const approxRootR =
           0.5 * (role === 'wheel' ? depthing.wheelRootDiameterMm : depthing.pinionRootDiameterMm);
-        const boreDia = Math.max(0.12, Math.min(approxRootR * 0.42, approxRootR * 0.6));
+        const boreDia = clampNum(approxRootR * 0.42, 0.12, approxRootR * 0.6);
         const useSpokes = role === 'wheel' && params.spokesEnabled !== false && params.teeth >= 24 && approxRootR >= 0.6;
         const built = buildWatchGear3D(k, {
           mode: toothMode,
@@ -4982,7 +4974,7 @@ function handleBuildHorologyPart(
 
       case 'mainspring-barrel': {
         const built = buildMainspringBarrel(k, {
-          outerDiameterMm: Math.max(4, Math.min(24, Number.isFinite(params.moduleMm) && params.moduleMm >= 4 ? params.moduleMm : 11.5)),
+          outerDiameterMm: clampNum(Number.isFinite(params.moduleMm) && params.moduleMm >= 4 ? params.moduleMm : 11.5, 4, 24),
           wallThicknessMm: 0.45,
           internalHeightMm: Math.max(0.8, params.thicknessMm > 0.8 ? params.thicknessMm : 1.6),
           floorThicknessMm: 0.35,
@@ -5193,28 +5185,25 @@ export function evaluateHorologyCaseRotorForWorker(
   req: HorologyCaseRotorRequestParams,
   presetOverride?: CaseRotorWorkbenchInput,
 ): HorologyCaseRotorPayload {
-  const preset = presetOverride ?? requireWorkerPresets().horologyCaseRotorPresets[req.presetId];
+  const {
+    presetId, orientation, elastomerId, targetDepthM, cordDiameterMm,
+    extrusionGapMm, rotorAlloyId, bearingKind, mechanismKind,
+  } = req;
+  const preset = presetOverride ?? requireWorkerPresets().horologyCaseRotorPresets[presetId];
   if (preset === undefined) {
-    throw new RangeError(`Unknown case/rotor workbench preset: ${String(req.presetId)}`);
+    throw new RangeError(`Unknown case/rotor workbench preset: ${String(presetId)}`);
   }
-  const sameMech = preset.winding.mechanismKind === req.mechanismKind;
+  const isUni = mechanismKind === 'unidirectional-clutch';
   const report = evaluateCaseRotorWorkbench({
-    presetId: req.presetId,
-    sealing: {
-      ...preset.sealing,
-      orientation: req.orientation,
-      elastomerId: req.elastomerId,
-      targetDepthM: req.targetDepthM,
-      cordDiameterMm: req.cordDiameterMm,
-      extrusionGapMm: req.extrusionGapMm,
-    },
+    presetId,
+    sealing: { ...preset.sealing, orientation, elastomerId, targetDepthM, cordDiameterMm, extrusionGapMm },
     winding: {
       ...preset.winding,
-      rotor: { ...preset.winding.rotor, rimAlloyId: req.rotorAlloyId },
-      bearingKind: req.bearingKind,
-      mechanismKind: req.mechanismKind,
-      ...(sameMech ? {} : { stageEfficiencies: undefined }),
-      ...(req.mechanismKind === 'magic-lever'
+      rotor: { ...preset.winding.rotor, rimAlloyId: rotorAlloyId },
+      bearingKind,
+      mechanismKind,
+      ...(preset.winding.mechanismKind === mechanismKind ? {} : { stageEfficiencies: undefined }),
+      ...(mechanismKind === 'magic-lever'
         ? {
             magicLever: preset.winding.magicLever ?? {
               camEccentricityMm: 0.5,
@@ -5226,41 +5215,47 @@ export function evaluateHorologyCaseRotorForWorker(
             },
           }
         : {
-            reverser:
-              preset.winding.reverser ??
-              (req.mechanismKind === 'unidirectional-clutch'
-                ? { totalGearRatio: 150, clutchEfficiency: 0.88, reversalDeadAngleDeg: 14 }
-                : { totalGearRatio: 110, clutchEfficiency: 0.78, reversalDeadAngleDeg: 15 }),
+            reverser: preset.winding.reverser ?? {
+              totalGearRatio: isUni ? 150 : 110,
+              clutchEfficiency: isUni ? 0.88 : 0.78,
+              reversalDeadAngleDeg: isUni ? 14 : 15,
+            },
           }),
     },
   });
-  const { sealing: s, winding: w } = report;
-  const m = w.massProperties;
+  const { sealing: s, winding: w, allPassed, warnings, benchSheetMarkdown } = report;
+  const {
+    analyticalRatingTier, extrusionSafetyFactor, contactSealingMarginMpa, disclaimer,
+  } = s;
+  const {
+    windTorqueSafetyFactor, stictionDeadZoneAngleDeg, stalled, pawlSkip,
+    effectiveTurnsPerDay, rotorRevsToFullWind, bearingShockSafetyFactor, massProperties: m,
+  } = w;
   return {
-    presetId: req.presetId,
-    analyticalRatingTier: s.analyticalRatingTier,
+    presetId,
+    analyticalRatingTier,
     effectiveSqueezePct: s.effectiveSqueezeFraction * 100,
     coldEffectiveSqueezePct: s.coldEffectiveSqueezeFraction * 100,
     hotGlandFillPct: s.hotGlandFillFraction * 100,
-    extrusionSafetyFactor: s.extrusionSafetyFactor,
-    contactSealingMarginMpa: s.contactSealingMarginMpa,
+    extrusionSafetyFactor,
+    contactSealingMarginMpa,
     sealingPassed: s.passed,
     rotorTotalMassG: m.totalMassG,
     rotorCentroidMm: m.centroidEccentricityMm,
     rotorInertiaGmm2: m.momentOfInertiaGmm2,
     maxGravitationalTorqueNmm: m.maxGravitationalTorqueNmm,
-    windTorqueSafetyFactor: w.windTorqueSafetyFactor,
-    stictionDeadZoneAngleDeg: w.stictionDeadZoneAngleDeg,
-    stalled: w.stalled,
-    pawlSkip: w.pawlSkip,
-    effectiveTurnsPerDay: w.effectiveTurnsPerDay,
-    rotorRevsToFullWind: w.rotorRevsToFullWind,
-    bearingShockSafetyFactor: w.bearingShockSafetyFactor,
+    windTorqueSafetyFactor,
+    stictionDeadZoneAngleDeg,
+    stalled,
+    pawlSkip,
+    effectiveTurnsPerDay,
+    rotorRevsToFullWind,
+    bearingShockSafetyFactor,
     windingPassed: w.passed,
-    allPassed: report.allPassed,
-    disclaimer: s.disclaimer,
-    warnings: report.warnings,
-    benchSheetMarkdown: report.benchSheetMarkdown,
+    allPassed,
+    disclaimer,
+    warnings,
+    benchSheetMarkdown,
   };
 }
 
@@ -5450,7 +5445,7 @@ function handleBuildHg2Pair(
 
   try {
     const wheelRootR = 0.5 * depthing.wheelRootDiameterMm;
-    const wheelBore = Math.max(0.18, Math.min(0.44, 0.32 * wheelRootR));
+    const wheelBore = clampNum(0.32 * wheelRootR, 0.18, 0.44);
     const wheelRes = buildWatchGear3D(k, {
       mode: toothMode,
       role: 'wheel',
@@ -5469,7 +5464,7 @@ function handleBuildHg2Pair(
     created.push(wheelRes.shapeId);
 
     const pinionRootR = 0.5 * depthing.pinionRootDiameterMm;
-    const pinionBore = Math.max(0.1, Math.min(0.16, 0.55 * pinionRootR));
+    const pinionBore = clampNum(0.55 * pinionRootR, 0.1, 0.16);
     const pinionRes = buildWatchGear3D(k, {
       mode: toothMode,
       role: 'pinion',
@@ -5613,6 +5608,8 @@ function handleBuildHg2Pair(
     };
     committed = true;
 
+    const fmtJewel = (role: string, od: string, fit: ReturnType<typeof evaluateJewelBearingFit>): string =>
+      `${role} Ruby OD ${od} -> ream Ø${fit.pressFit.holeDiameterMm.toFixed(3)} mm (0.010 mm press-fit, sideshake ${(fit.sideshakeStack.nominalMm * 1e3).toFixed(1)} µm)`;
     return {
       payload: {
         prototypes,
@@ -5629,8 +5626,8 @@ function handleBuildHg2Pair(
         provenance: depthing.provenance,
         normativelyVerified: depthing.normativelyVerified,
         vda4955,
-        wheelJewelSummary: `Wheel Ruby OD 1.00 -> ream Ø${wheelJewelFit.pressFit.holeDiameterMm.toFixed(3)} mm (0.010 mm press-fit, sideshake ${(wheelJewelFit.sideshakeStack.nominalMm * 1e3).toFixed(1)} µm)`,
-        pinionJewelSummary: `Pinion Ruby OD 0.80 -> ream Ø${pinionJewelFit.pressFit.holeDiameterMm.toFixed(3)} mm (0.010 mm press-fit, sideshake ${(pinionJewelFit.sideshakeStack.nominalMm * 1e3).toFixed(1)} µm)`,
+        wheelJewelSummary: fmtJewel('Wheel', '1.00', wheelJewelFit),
+        pinionJewelSummary: fmtJewel('Pinion', '0.80', pinionJewelFit),
       },
       transferables,
     };
@@ -5715,8 +5712,7 @@ function handleExportHg2Handoff(schema: StepSchema = 'AP242'): Hg2HandoffExportP
     ),
     notes: tpl.notes,
   });
-  const setupSheetMarkdown = renderSetupSheetMarkdown(sheet);
-  const setupSheetJson = serializeSetupSheetJson(sheet);
+  const { setupSheet, setupSheetMarkdown } = buildSetupSheetArtifacts(sheet);
   const forbiddenTokens = findForbiddenCncCodeTokens(setupSheetMarkdown);
 
   const stepFilename = `hg2-watch-gear-pair-${schema.toLowerCase()}.step`;
@@ -5730,7 +5726,7 @@ function handleExportHg2Handoff(schema: StepSchema = 'AP242'): Hg2HandoffExportP
       h07DeclaredGap: true,
       forbiddenTokenCount: forbiddenTokens.length,
       vda4955: hg2.vda4955,
-      setupSheet: JSON.parse(setupSheetJson) as unknown,
+      setupSheet,
       setupSheetMarkdown,
       stepFilename,
       stepAp242: stepRes.stepText,
@@ -5809,7 +5805,7 @@ function isInsideRoundedRect(
   const ay1 = y1 - m;
   if (x < ax0 || x > ax1 || y < ay0 || y > ay1) return false;
   const cr = Math.max(0, r - m);
-  return Math.hypot(x - Math.max(ax0 + cr, Math.min(ax1 - cr, x)), y - Math.max(ay0 + cr, Math.min(ay1 - cr, y))) <= cr;
+  return Math.hypot(x - clampNum(x, ax0 + cr, ax1 - cr), y - clampNum(y, ay0 + cr, ay1 - cr)) <= cr;
 }
 
 interface CamWpFrame {
@@ -6278,15 +6274,12 @@ export function generateCamToolpathForContext(
   const { linearMoveCount, analyticArcCount, totalCutLengthMm, rapidLengthMm, estimatedTimeSec, maxEngagementAngleDeg } = program;
   return {
     sessionState: { program, targetSurfaceFn, stockBoundsMm },
-    payload: {
+    payload: buildCamResultPayload(params, {
       programId: program.id,
       strategy: params.strategy,
       axisTier: op.axisTier,
-      toolId: tool.id,
-      toolName: tool.name,
-      materialId: params.materialId,
+      tool,
       materialName: matPreset.name,
-      wcsOffset: params.wcsOffset,
       spindleRpm: feeds.spindleRpm,
       feedRateMmPerMin: feeds.feedRateMmPerMin,
       moveCount: op.moves.length,
@@ -6297,13 +6290,12 @@ export function generateCamToolpathForContext(
       estimatedTimeSec,
       maxEngagementAngleDeg,
       maxAxisStepDeg: op.maxAxisStepDeg ?? 0,
-      sourceTag: 'reference-default',
       warnings,
       overlay,
       geometrySource,
       geometrySourceLabel,
       effectiveStepoverMm,
-    },
+    }),
     transferables: extractOverlayTransferables(overlay),
   };
 }
@@ -6329,8 +6321,8 @@ function buildReferenceTurningProfile(
   machineStyle: 'conventional-chuck' | 'swiss-guide-bushing',
 ): TurningProfile2D {
   const stockR = stockOdMm / 2;
-  const r2 = Math.max(0.35, Math.min(stockR * 0.85, stockR - Math.min(1.0, stockR * 0.15)));
-  const r1 = Math.max(0.2, Math.min(r2 * 0.72, r2 - Math.min(1.5, r2 * 0.25)));
+  const r2 = clampNum(stockR - Math.min(1.0, stockR * 0.15), 0.35, stockR * 0.85);
+  const r1 = clampNum(r2 - Math.min(1.5, r2 * 0.25), 0.2, r2 * 0.72);
   const maxSafeLen = Math.max(4, Math.abs(chuckClearanceZMm) - bladeWidthMm - 2.0);
   const targetLen =
     machineStyle === 'swiss-guide-bushing'
@@ -6512,39 +6504,52 @@ function buildTurningStockSpec(
   };
 }
 
-function buildTurningCommonPayload(
+function buildCamResultPayload(
   params: CamGenerateRequestParams,
   opts: {
     readonly programId: string;
+    readonly strategy?: CamGenerateResultPayload['strategy'];
     readonly axisTier: CamGenerateResultPayload['axisTier'];
     readonly tool: { readonly id: string; readonly name: string };
-    readonly spindleRpm: number;
-    readonly feedRateMmPerMin: number;
+    readonly materialName?: string;
+    readonly spindleRpm?: number;
+    readonly feedRateMmPerMin?: number;
     readonly moveCount: number;
     readonly linearMoveCount: number;
-    readonly analyticArcCount: number;
-    readonly totalCutLengthMm: number;
-    readonly rapidLengthMm: number;
-    readonly estimatedTimeSec: number;
+    readonly analyticArcCount?: number;
+    readonly totalCutLengthMm?: number;
+    readonly rapidLengthMm?: number;
+    readonly estimatedTimeSec?: number;
+    readonly maxEngagementAngleDeg?: number;
+    readonly maxAxisStepDeg?: number;
+    readonly sourceTag?: CamGenerateResultPayload['sourceTag'];
     readonly warnings: readonly string[];
     readonly overlay: CamToolpathOverlayPayload;
     readonly geometrySource: CamGeometrySource;
     readonly geometrySourceLabel: string;
-    readonly turningMeta: NonNullable<CamGenerateResultPayload['turningMeta']>;
+    readonly effectiveStepoverMm?: number;
+    readonly turningMeta?: CamGenerateResultPayload['turningMeta'];
+    readonly workholdingMeta?: CamGenerateResultPayload['workholdingMeta'];
   },
 ): CamGenerateResultPayload {
-  const { tool, ...rest } = opts;
+  const { tool, strategy, materialName, sourceTag, ...rest } = opts;
   return {
+    spindleRpm: 0,
+    feedRateMmPerMin: 0,
+    analyticArcCount: 0,
+    totalCutLengthMm: 0,
+    rapidLengthMm: 0,
+    estimatedTimeSec: 0,
+    maxEngagementAngleDeg: 0,
+    maxAxisStepDeg: 0,
     ...rest,
-    strategy: params.turning!.operation,
+    strategy: strategy ?? params.turning!.operation,
     toolId: tool.id,
     toolName: tool.name,
     materialId: params.materialId,
-    materialName: DEFAULT_MATERIAL_PRESETS[params.materialId].name,
+    materialName: materialName ?? DEFAULT_MATERIAL_PRESETS[params.materialId].name,
     wcsOffset: params.wcsOffset,
-    maxEngagementAngleDeg: 0,
-    maxAxisStepDeg: 0,
-    sourceTag: 'reference-default',
+    sourceTag: sourceTag ?? 'reference-default',
   };
 }
 
@@ -6648,7 +6653,7 @@ function handleGenerateTurningToolpath(
   const built = buildTurningOverlay(program);
   return {
     program,
-    payload: buildTurningCommonPayload(params, {
+    payload: buildCamResultPayload(params, {
       programId: program.id,
       axisTier: '2.5-axis',
       tool: odTool,
@@ -6689,7 +6694,7 @@ function buildMillTurnOverlay(program: MillTurnProgram): {
   let cAxisIndexCount = 0;
   const box = createBboxAccumulator();
   const grow = (x: number, y: number, z: number): void => box.grow(x, y, z);
-  const quillLen = Math.max(2.0, Math.min(8.0, program.stock.stockOdMm * 0.3));
+  const quillLen = clampNum(program.stock.stockOdMm * 0.3, 2.0, 8.0);
   let curR = program.stock.stockOdMm / 2 + 2;
   let curY = 0;
   let curZ = 2;
@@ -6816,7 +6821,7 @@ function handleGenerateMillTurnToolpath(
     false,
   );
   const maxPartLen = Math.max(12, Math.abs(t.chuckClearanceZMm) - t.grooveBladeWidthMm - 4);
-  const partLen = Math.max(12, Math.min(maxPartLen, Math.max(24, mt.cutDepthMm + 10)));
+  const partLen = clampNum(Math.max(24, mt.cutDepthMm + 10), 12, maxPartLen);
   const stock = buildTurningStockSpec(params, partLen);
 
   const makeLiveTool = (baseId: string, diaMm: number): LiveToolSpec => {
@@ -6896,7 +6901,7 @@ function handleGenerateMillTurnToolpath(
               tool: radialDrill,
               spec: {
                 anglesDeg: radialAngles,
-                zCenterMm: -Math.max(4, Math.min(partLen * 0.4, 12)),
+                zCenterMm: -clampNum(partLen * 0.4, 4, 12),
                 depthFromOdMm: mt.cutDepthMm,
                 peckDepthMm: Math.min(mt.cutDepthMm, mt.liveToolDiameterMm * 2.0),
                 retractClearanceMm: 2.0,
@@ -6919,7 +6924,7 @@ function handleGenerateMillTurnToolpath(
                 slotWidthMm:
                   op === 'millturn-y-axis-slot'
                     ? mt.featureSizeMm
-                    : Math.max(mt.liveToolDiameterMm, Math.min(mt.featureSizeMm, t.stockOdMm * 0.35)),
+                    : clampNum(mt.featureSizeMm, mt.liveToolDiameterMm, t.stockOdMm * 0.35),
                 zStartMm: -2,
                 zEndMm: -2 - mt.cutDepthMm,
                 floorRadiusOrZMm: Math.max(0.5, t.stockOdMm / 2 - Math.min(2.0, t.stockOdMm * 0.15)),
@@ -6955,14 +6960,13 @@ function handleGenerateMillTurnToolpath(
   const { cAxisIndexCount, ...builtOverlay } = buildMillTurnOverlay(program);
   return {
     program,
-    payload: buildTurningCommonPayload(params, {
+    payload: buildCamResultPayload(params, {
       programId: program.id,
       axisTier: '4-axis-indexed',
       tool: program.operations[0]!.tool,
       spindleRpm: Math.round(mt.liveRpm),
       feedRateMmPerMin: 240,
       ...builtOverlay,
-      analyticArcCount: 0,
       estimatedTimeSec: program.totalEstimatedTimeSec,
       warnings: program.warnings,
       geometrySource,
@@ -6984,13 +6988,18 @@ function handleGenerateMillTurnToolpath(
 }
 
 function pushBoxWireframe(dst: number[], b: BoundingBox): void {
-  const [x0, y0, z0] = b.min;
-  const [x1, y1, z1] = b.max;
-  dst.push(
-    x0, y0, z0, x1, y0, z0, x1, y0, z0, x1, y1, z0, x1, y1, z0, x0, y1, z0, x0, y1, z0, x0, y0, z0,
-    x0, y0, z1, x1, y0, z1, x1, y0, z1, x1, y1, z1, x1, y1, z1, x0, y1, z1, x0, y1, z1, x0, y0, z1,
-    x0, y0, z0, x0, y0, z1, x1, y0, z0, x1, y0, z1, x1, y1, z0, x1, y1, z1, x0, y1, z0, x0, y1, z1,
-  );
+  const x = [b.min[0], b.max[0]];
+  const y = [b.min[1], b.max[1]];
+  const z = [b.min[2], b.max[2]];
+  for (let i = 0; i < 2; i++) {
+    for (let j = 0; j < 2; j++) {
+      dst.push(
+        x[0]!, y[i]!, z[j]!, x[1]!, y[i]!, z[j]!,
+        x[i]!, y[0]!, z[j]!, x[i]!, y[1]!, z[j]!,
+        x[i]!, y[j]!, z[0]!, x[i]!, y[j]!, z[1]!,
+      );
+    }
+  }
 }
 
 export function buildWorkholdingPlanForContext(
@@ -7020,39 +7029,24 @@ export function buildWorkholdingPlanForContext(
   const s0 = plan.setups[0]!;
   for (const ko of s0.keepOutBoxes) pushBoxWireframe(rapid, ko.boundsMm);
   pushBoxWireframe(cut, s0.transformedStockBoundsMm);
+  const pushAxis = (dst: number[], o: Vec3, a: Vec3): void => {
+    dst.push(o[0], o[1], o[2], o[0] + a[0] * 12, o[1] + a[1] * 12, o[2] + a[2] * 12);
+  };
   for (const s of plan.setups) {
-    const o = s.wcsFrame.originMm;
-    const L = 12;
-    cut.push(
-      o[0], o[1], o[2], o[0] + s.wcsFrame.xAxis[0] * L, o[1] + s.wcsFrame.xAxis[1] * L, o[2] + s.wcsFrame.xAxis[2] * L,
-      o[0], o[1], o[2], o[0] + s.wcsFrame.yAxis[0] * L, o[1] + s.wcsFrame.yAxis[1] * L, o[2] + s.wcsFrame.yAxis[2] * L,
-    );
-    quills.push(
-      o[0], o[1], o[2], o[0] + s.wcsFrame.zAxis[0] * L, o[1] + s.wcsFrame.zAxis[1] * L, o[2] + s.wcsFrame.zAxis[2] * L,
-    );
+    const { originMm: o, xAxis, yAxis, zAxis } = s.wcsFrame;
+    pushAxis(cut, o, xAxis);
+    pushAxis(cut, o, yAxis);
+    pushAxis(quills, o, zAxis);
   }
   const overlay = packCamOverlay(rapid, cut, quills, plan.assemblyBoundsMm);
   const segCount = Math.floor((rapid.length + cut.length) / 6);
-  const tool = resolveUiCamTool(params.toolId);
-  const payload: CamGenerateResultPayload = {
+  const payload = buildCamResultPayload(params, {
     programId: `wh-${wh.fixtureKind}-${wh.machineId}`,
     strategy: 'workholding-and-probing',
     axisTier: wh.flipMode === 'rotary-a90-g55-g57' ? '4-axis-indexed' : '3-axis',
-    toolId: tool.id,
-    toolName: tool.name,
-    materialId: params.materialId,
-    materialName: DEFAULT_MATERIAL_PRESETS[params.materialId].name,
-    wcsOffset: params.wcsOffset,
-    spindleRpm: 0,
-    feedRateMmPerMin: 0,
+    tool: resolveUiCamTool(params.toolId),
     moveCount: segCount,
     linearMoveCount: segCount,
-    analyticArcCount: 0,
-    totalCutLengthMm: 0,
-    rapidLengthMm: 0,
-    estimatedTimeSec: 0,
-    maxEngagementAngleDeg: 0,
-    maxAxisStepDeg: 0,
     sourceTag: plan.sourceTag,
     warnings: plan.warnings,
     overlay,
@@ -7071,7 +7065,7 @@ export function buildWorkholdingPlanForContext(
       recommendedClearanceZMm: s0.stackup.recommendedClearanceZMm,
       passed: plan.passed,
     },
-  };
+  });
   return { plan, payload, transferables: extractOverlayTransferables(overlay) };
 }
 
@@ -7124,7 +7118,7 @@ export function buildWorkholdingProbePostPayload(
       ? [sb.min[0], sb.min[1], topZ]
       : [0.5 * (sb.min[0] + sb.max[0]), 0.5 * (sb.min[1] + sb.max[1]), topZ];
   const spanMin = Math.min(sb.max[0] - sb.min[0], sb.max[1] - sb.min[1]);
-  const featureSizeMm = Math.max(stylusMm + 12, Math.min(spanMin * 0.6, 40));
+  const featureSizeMm = clampNum(spanMin * 0.6, stylusMm + 12, 40);
   const out = generateWorkholdingProbeRoutine({
     dialect,
     cycle,
@@ -7861,9 +7855,9 @@ function buildDarbouxPreviewBuffers(
   const thread = getThreadSpec(params.threadId) ?? getThreadSpec('ae-poly-138')!;
   const halfW = params.beltWidthMm * 0.5;
   const edgeMargin = 4.0;
-  const pitch = Math.max(2.0, Math.min(10.0, params.stitchPitchMm));
-  const spanLen = Math.min(240, Math.max(80, beltLenMm * 0.25));
-  const count = Math.max(4, Math.min(48, Math.floor(spanLen / pitch)));
+  const pitch = clampNum(params.stitchPitchMm, 2.0, 10.0);
+  const spanLen = clampNum(beltLenMm * 0.25, 80, 240);
+  const count = clampNum(Math.floor(spanLen / pitch), 4, 48);
   const holes: DarbouxHoleFrame[] = [];
   for (let i = 0; i < count; i += 1) {
     const x = -spanLen * 0.5 + i * pitch;
@@ -7933,7 +7927,7 @@ function buildDarbouxPreviewBuffers(
     laceIsMetallic = isMetallicLace(laceSpec);
     laceColorHex = laceIsMetallic ? '#c8d0d8' : '#8b4513';
     const edgeHoles: DarbouxEdgeHoleFrame[] = [];
-    const laceCount = Math.max(4, Math.min(20, Math.floor(spanLen / Math.max(3.5, laceSpec.widthMm * 1.4))));
+    const laceCount = clampNum(Math.floor(spanLen / Math.max(3.5, laceSpec.widthMm * 1.4)), 4, 20);
     const laceStep = spanLen / laceCount;
     for (let i = 0; i < laceCount; i += 1) {
       const x = -spanLen * 0.5 + i * laceStep;
@@ -8282,7 +8276,7 @@ export function handleExportLeatherCam(
     0,
   );
   const pts: [number, number][] = [];
-  const steps = Math.max(4, Math.min(2000, Math.floor((len - 40) / pitch)));
+  const steps = clampNum(Math.floor((len - 40) / pitch), 4, 2000);
   for (let i = 0; i <= steps; i += 1) {
     pts.push([20 + i * pitch, 4.0]);
   }

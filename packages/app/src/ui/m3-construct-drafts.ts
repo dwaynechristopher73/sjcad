@@ -29,9 +29,12 @@ import type {
   TopoFaceSelector,
   Vec3,
 } from '@sjcad/kernel';
-import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
+import { toCanonicalMm } from '@sjcad/kernel/precision';
 import { listActiveSolidFeatures } from './m3-dressing-drafts.js';
 import {
+  convertDisplayLengthString,
+  formatEditableLengthMm,
+  formatLosslessDisplayMm,
   parseDisplayVec3Mm,
   parseFiniteNumber,
   parsePositiveNumber as parsePositive,
@@ -341,10 +344,8 @@ export function listPlaneRefChoices(
   return choices;
 }
 
-function formatEditableLength(mm: number, unit: DisplayUnit): string {
-  const decimals = unit === 'um' ? 1 : 3;
-  return String(Number(fromCanonicalMm(mm, unit).toFixed(decimals)));
-}
+const formatEditableLength = (mm: number, unit: DisplayUnit): string =>
+  formatEditableLengthMm(mm, unit, 3);
 
 function formatNum(value: number, decimals = 4): string {
   return String(Number(value.toFixed(decimals)));
@@ -663,20 +664,8 @@ export function computeDefaultLoftDraft(
   };
 }
 
-function formatSketch3DLength(mm: number, unit: DisplayUnit): string {
-  const v = fromCanonicalMm(mm, unit);
-  const rounded = Number(v.toPrecision(12));
-  return String(Object.is(rounded, -0) ? 0 : rounded);
-}
-
-function convertSketch3DLengthString(raw: string, fromUnit: DisplayUnit, toUnit: DisplayUnit): string {
-  if (fromUnit === toUnit) return raw;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return raw;
-  const n = Number(trimmed);
-  if (!Number.isFinite(n)) return raw;
-  return formatSketch3DLength(toCanonicalMm(n, fromUnit), toUnit);
-}
+const formatSketch3DLength = (mm: number, unit: DisplayUnit): string =>
+  formatLosslessDisplayMm(mm, unit, 12);
 
 /** Losslessly convert all length/coordinate strings in a `Sketch3DDraft` between display units (`0.000 um` drift). */
 export function convertSketch3DDraftDisplayUnit(
@@ -685,7 +674,7 @@ export function convertSketch3DDraftDisplayUnit(
   toUnit: DisplayUnit,
 ): Sketch3DDraft {
   if (fromUnit === toUnit) return draft;
-  const cv = (s: string): string => convertSketch3DLengthString(s, fromUnit, toUnit);
+  const cv = (s: string): string => convertDisplayLengthString(s, fromUnit, toUnit, 12);
   return {
     ...draft,
     points: draft.points.map((p) => ({ x: cv(p.x), y: cv(p.y), z: cv(p.z) })),
@@ -700,9 +689,9 @@ export function convertSketch3DDraftDisplayUnit(
 
 function vec3ToPointDraft(v: Vec3, unit: DisplayUnit): Sketch3DPointDraft {
   return {
-    x: formatSketch3DLength(v[0], unit),
-    y: formatSketch3DLength(v[1], unit),
-    z: formatSketch3DLength(v[2], unit),
+    x: formatLosslessDisplayMm(v[0], unit, 12),
+    y: formatLosslessDisplayMm(v[1], unit, 12),
+    z: formatLosslessDisplayMm(v[2], unit, 12),
   };
 }
 

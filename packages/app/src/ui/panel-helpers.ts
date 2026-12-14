@@ -1021,3 +1021,32 @@ export function syncUnitFieldGroup(
   }
   syncDisplayLengthFields(nextUnit, rows, options);
 }
+
+/** Lossless canonical-mm formatter for display-unit text inputs (`W29-R3`). */
+export function formatLosslessDisplayMm(mm: number, unit: DisplayUnit, precision = 14): string {
+  const v = unit === 'um' ? mm * 1000 : unit === 'in' ? mm / 25.4 : mm;
+  const rounded = Number(v.toPrecision(precision));
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+/** Losslessly convert a numeric display-length string between units (`W29-R3`). */
+export function convertDisplayLengthString(
+  raw: string,
+  fromUnit: DisplayUnit,
+  toUnit: DisplayUnit,
+  precision = 14,
+): string {
+  if (fromUnit === toUnit) return raw;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return raw;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n)) return raw;
+  return formatLosslessDisplayMm(n * DISPLAY_UNIT_TO_MM[fromUnit], toUnit, precision);
+}
+
+/** Format canonical mm for editable numeric draft inputs (`W29-R3`). */
+export function formatEditableLengthMm(mm: number, unit: DisplayUnit, inchDigits: 3 | 4 = 3): string {
+  const v = unit === 'um' ? mm * 1000 : unit === 'in' ? mm / 25.4 : mm;
+  const digits = unit === 'um' ? 1 : unit === 'in' ? inchDigits : 3;
+  return String(Number(v.toFixed(digits)));
+}
