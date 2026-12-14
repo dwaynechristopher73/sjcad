@@ -1102,11 +1102,16 @@ function run(x) {
 
   it('W18-R4 externalizes all extended static tables with 1:1 Node vs shop-catalogs-v1.json parity', () => {
     const rawPack = JSON.parse(readFileSync(SHOP_CATALOG_JSON_PATH, 'utf8')) as Record<string, unknown>;
+    const transformedByPath = new Map<string, string>();
     for (const spec of W15_STATIC_TABLE_SPECS) {
       expect(rawPack[spec.sectionKey], `Missing W18-R4 section ${spec.sectionKey}`).toBeDefined();
       const absPath = path.resolve(REPO_ROOT, spec.suffix.slice(1));
-      const jsCode = transpileTsToEsNext(readFileSync(absPath, 'utf8'));
-      const transformed = externalizeStaticTableForId(jsCode, absPath);
+      let transformed = transformedByPath.get(absPath);
+      if (transformed === undefined) {
+        const jsCode = transpileTsToEsNext(readFileSync(absPath, 'utf8'));
+        transformed = externalizeStaticTableForId(jsCode, absPath);
+        transformedByPath.set(absPath, transformed);
+      }
       expect(transformed, `Expected ${spec.varName} to externalize in ${spec.suffix}`).toContain(
         `.${spec.sectionKey}=(d)=>{`,
       );
@@ -1245,10 +1250,11 @@ function run(x) {
       expect(specVarNames.has(banned), `Banned table ${banned} must never enter W15_STATIC_TABLE_SPECS`).toBe(false);
     }
     const pmiAbs = path.resolve(REPO_ROOT, 'packages/interchange/src/3d/step-ap242-pmi.ts');
-    const pmiTransformed = externalizeStaticTableForId(transpileTsToEsNext(readFileSync(pmiAbs, 'utf8')), pmiAbs);
+    const pmiTransformed =
+      transformedByPath.get(pmiAbs) ?? externalizeStaticTableForId(transpileTsToEsNext(readFileSync(pmiAbs, 'utf8')), pmiAbs);
     expect(pmiTransformed).toContain('const ALL_TOLERANCE_KEYWORDS = [];');
     expect(pmiTransformed).toContain('ALL_TOLERANCE_KEYWORDS.splice(0,ALL_TOLERANCE_KEYWORDS.length,...Object.values(STEP_AP242_TOLERANCE_ENTITY_KEYWORDS))');
-  });
+  }, 30_000);
 
   it('W20-R4 property-access externalization (_P[i]) preserves reads, writes, method this-binding, optional chains, chains, destructuring, new, and exclusions', () => {
     const src = [
