@@ -40,6 +40,9 @@ import { fromCanonicalMm, toCanonicalMm } from '@sjcad/kernel/precision';
 import { listActiveSolidFeatures } from './m3-dressing-drafts.js';
 import type { PlaneRefChoice } from './m3-construct-drafts.js';
 import {
+  convertDisplayLengthString,
+  formatEditableLengthMm,
+  formatLosslessDisplayMm,
   parseDisplayLengthMm as parseDisplayLengthToMm,
   parseDisplayVec3Mm,
   parseFiniteNumber,
@@ -264,11 +267,8 @@ export interface HoleDroPreview {
   readonly callout: string;
 }
 
-function formatEditableMm(mm: number, unit: DisplayUnit): string {
-  const val = fromCanonicalMm(mm, unit);
-  const digits = unit === 'in' ? 4 : unit === 'um' ? 1 : 3;
-  return String(Number(val.toFixed(digits)));
-}
+const formatEditableMm = (mm: number, unit: DisplayUnit): string =>
+  formatEditableLengthMm(mm, unit, 4);
 
 const AXIS_PRESET_VECS: Readonly<Record<Exclude<AxisDirectionChoice, 'custom'>, Vec3>> = {
   '-Z': [0, 0, -1],
@@ -483,21 +483,6 @@ export function computeDefaultSplitBodyDraft(
     explicitNormalZ: '1',
     keepSides: 'both',
   };
-}
-
-function formatLosslessDisplayMm(mm: number, unit: DisplayUnit): string {
-  const v = fromCanonicalMm(mm, unit);
-  const rounded = Number(v.toPrecision(14));
-  return String(Object.is(rounded, -0) ? 0 : rounded);
-}
-
-function convertDisplayLengthString(raw: string, fromUnit: DisplayUnit, toUnit: DisplayUnit): string {
-  if (fromUnit === toUnit) return raw;
-  const trimmed = raw.trim();
-  if (trimmed.length === 0) return raw;
-  const n = Number(trimmed);
-  if (!Number.isFinite(n)) return raw;
-  return formatLosslessDisplayMm(toCanonicalMm(n, fromUnit), toUnit);
 }
 
 /** Losslessly convert all length/coordinate strings in a `DirectEditDraft` between display units (`0.000 um` drift). */

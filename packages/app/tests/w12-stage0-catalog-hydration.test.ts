@@ -60,6 +60,15 @@ import {
   ISO_3159_THRESHOLDS,
 } from '../../horology/src/chronometry/balance-escapement-chronometry.js';
 import { MAINSPRING_ALLOY_CATALOG } from '../../horology/src/chronometry/mainspring-barrel.js';
+import {
+  CASE_SEALING_NON_CERTIFICATION_DISCLAIMER,
+  ELASTOMER_COMPOUND_CATALOG,
+  WATCH_CASE_ALLOY_CATALOG,
+} from '../../horology/src/sealing/case-oring-gland.js';
+import {
+  ROTOR_ALLOY_CATALOG,
+  ROTOR_BEARING_CATALOG,
+} from '../../horology/src/winding/automatic-rotor-and-magic-lever.js';
 import { CASTING_DRAFT_PRESETS_RAD } from '../../kernel/src/features/draft-builder.js';
 import { ALL_LEATHER_DFM_RULES } from '../../leather/src/dfm/leather-dfm.js';
 import {
@@ -822,6 +831,16 @@ function run(x) {
         parallelKeyCatalog: PARALLEL_KEY_CATALOG,
         shaftMaterialCatalog: SHAFT_MATERIAL_CATALOG,
         planarMechanismPresets: PLANAR_MECHANISM_PRESETS,
+        // W29-R1a Wave 29 Stage 0A verified zero-init-deref Wave 28 horology static tables & UI defaults (83 -> 89)
+        elastomerCompoundCatalog: ELASTOMER_COMPOUND_CATALOG,
+        watchCaseAlloyCatalog: WATCH_CASE_ALLOY_CATALOG,
+        caseSealingDisclaimer: CASE_SEALING_NON_CERTIFICATION_DISCLAIMER,
+        rotorAlloyCatalog: ROTOR_ALLOY_CATALOG,
+        rotorBearingCatalog: ROTOR_BEARING_CATALOG,
+        caseRotorPresetUiDefaults: loadCanonicalConstFromTs(
+          '/packages/app/src/ui/horology-panel.ts',
+          'CASE_ROTOR_PRESET_UI_DEFAULTS',
+        ),
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -1194,8 +1213,23 @@ function run(x) {
     expect(rawPack['parallelKeyCatalog']).toEqual(PARALLEL_KEY_CATALOG);
     expect(rawPack['shaftMaterialCatalog']).toEqual(SHAFT_MATERIAL_CATALOG);
     expect(rawPack['planarMechanismPresets']).toEqual(PLANAR_MECHANISM_PRESETS);
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(83);
+    // W29-R1a Wave 29 Stage 0A 1:1 parity assertions (83 -> 89)
+    expect(rawPack['elastomerCompoundCatalog']).toEqual(ELASTOMER_COMPOUND_CATALOG);
+    expect(rawPack['watchCaseAlloyCatalog']).toEqual(WATCH_CASE_ALLOY_CATALOG);
+    expect(rawPack['caseSealingDisclaimer']).toEqual(CASE_SEALING_NON_CERTIFICATION_DISCLAIMER);
+    expect(rawPack['rotorAlloyCatalog']).toEqual(ROTOR_ALLOY_CATALOG);
+    expect(rawPack['rotorBearingCatalog']).toEqual(ROTOR_BEARING_CATALOG);
+    expect(rawPack['caseRotorPresetUiDefaults']).toEqual(
+      loadCanonicalConstFromTs('/packages/app/src/ui/horology-panel.ts', 'CASE_ROTOR_PRESET_UI_DEFAULTS'),
+    );
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(89);
     const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
+    for (const excluded of [
+      'CASE_ROTOR_WORKBENCH_PRESETS',
+      'DEFAULT_SWEEP_DEPTHS_M',
+    ]) {
+      expect(specVarNames.has(excluded), `Tree-shaken Wave 28 table ${excluded} must remain excluded`).toBe(false);
+    }
     for (const banned of [
       'DIALECT_DESCRIPTORS',
       'ALL_ASSEMBLY_MATE_KINDS_V2',
@@ -1960,11 +1994,11 @@ function run(x) {
     }
   });
 
-  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,180,000 B catalog cap', () => {
+  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,260,000 B catalog cap', () => {
     const rawCatalogBytes = readFileSync(
       path.resolve(REPO_ROOT, 'packages/app/public/knowledge/shop-catalogs-v1.json'),
     ).byteLength;
-    expect(rawCatalogBytes).toBeLessThanOrEqual(1_180_000);
+    expect(rawCatalogBytes).toBeLessThanOrEqual(1_260_000);
 
     const src = [
       'function propOnly(obj) {',
@@ -2004,6 +2038,120 @@ function run(x) {
     } finally {
       (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
       (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
+    }
+  });
+
+  it('W29-R4 cursor-fused obj/tmpl, 1-prop objects, prop-opt short-circuit, destructuring keys, 1-item _u wrap, and _w class slots preserve bit-exact JS semantics', () => {
+    const src = [
+      'function singlePropFn(obj) {',
+      '  return obj.uniqueLongField;',
+      '}',
+      'function singleBranchedFn(flag, obj) {',
+      '  return flag ? obj?.branchedField : obj.branchedField;',
+      '}',
+      'function singleObjKeysFn(a, b) {',
+      '  return { alphaKey: a, betaKey: b };',
+      '}',
+      'function nestedFusedAndOpt(srcObj, maybeObj, flag) {',
+      '  const { firstDestruct: d1 = "fallback_default", secondDestruct: d2 } = srcObj.nestedProfile.innerBag;',
+      '  const optVal = maybeObj?.optionalLongKey ?? "none_value";',
+      '  const nested = {',
+      '    outerWrap: { innerLeft: srcObj.leftValue, innerRight: `tag:${srcObj.rightValue}:${d2}` },',
+      '    singleOnly: { solitaryKey: d1 },',
+      '    ...(flag ? { condKeyA: optVal, condKeyB: "branch_hit" } : {}),',
+      '  };',
+      '  const arr = [1, 2].map((x) => x * 2);',
+      '  return { nested, optVal, arr };',
+      '}',
+      'class W29Class {',
+      '  onlySeq(x) {',
+      '    return { fieldAlpha: x.propAlpha, fieldBeta: x.propBeta };',
+      '  }',
+      '  mixed(x, flag) {',
+      '    return flag ? x?.optGamma : { fieldDelta: x.propDelta, fieldEps: "eps_val" };',
+      '  }',
+      '}',
+    ].join('\n');
+
+    for (const role of ['worker', 'main'] as const) {
+      const fileName = role === 'worker' ? 'cad.worker-w29r4.js' : 'index-w29r4.js';
+      const res = collectUnifiedChunkCopyBlocks(
+        [{ fileName, code: src, role }],
+        { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+      );
+      const packData = role === 'worker' ? res.byRole.worker : res.byRole.main;
+      const opt = optimizeChunkWithCopyBlocks(fileName, src, role, {
+        copyTable: res.copyTable,
+        shortCopyTable: res.shortCopyTable,
+        tinyCopyTable: res.tinyCopyTable,
+        ...(role === 'worker' ? { chunkCopyBlocksWorker: packData } : { chunkCopyBlocksMain: packData }),
+      });
+
+      const symKey = Symbol.for('sjcad.knowledge.hydrators');
+      const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+      const prevAll = (globalThis as Record<string, unknown>)['__sjA'];
+      try {
+        const reg: Record<string, (d: unknown) => void> = {};
+        (globalThis as Record<symbol, unknown>)[symKey] = reg;
+        (globalThis as Record<string, unknown>)['__sjA'] = [
+          ...res.copyTable,
+          ...res.shortCopyTable,
+          ...res.tinyCopyTable,
+        ];
+        const refMod = new Function(
+          `${src}\nreturn { singlePropFn, singleBranchedFn, singleObjKeysFn, nestedFusedAndOpt, W29Class };`,
+        )() as Record<string, unknown>;
+        const optMod = new Function(
+          `${opt}\nreturn { singlePropFn, singleBranchedFn, singleObjKeysFn, nestedFusedAndOpt, W29Class };`,
+        )() as Record<string, unknown>;
+        const secKey = role === 'worker' ? 'chunkCopyBlocksWorker' : 'chunkCopyBlocksMain';
+        reg[secKey]!(packData);
+
+        const refSingle = refMod['singlePropFn'] as (o: unknown) => unknown;
+        const optSingle = optMod['singlePropFn'] as (o: unknown) => unknown;
+        expect(optSingle({ uniqueLongField: 77 })).toBe(refSingle({ uniqueLongField: 77 }));
+
+        const refBr = refMod['singleBranchedFn'] as (f: boolean, o: unknown) => unknown;
+        const optBr = optMod['singleBranchedFn'] as (f: boolean, o: unknown) => unknown;
+        expect(optBr(true, null)).toBe(refBr(true, null));
+        expect(optBr(true, { branchedField: 'ok' })).toBe(refBr(true, { branchedField: 'ok' }));
+        expect(optBr(false, { branchedField: 'direct' })).toBe(refBr(false, { branchedField: 'direct' }));
+
+        const refObj = refMod['singleObjKeysFn'] as (a: number, b: number) => unknown;
+        const optObj = optMod['singleObjKeysFn'] as (a: number, b: number) => unknown;
+        expect(optObj(1, 2)).toEqual(refObj(1, 2));
+
+        const refNested = refMod['nestedFusedAndOpt'] as (s: unknown, m: unknown, f: boolean) => unknown;
+        const optNested = optMod['nestedFusedAndOpt'] as (s: unknown, m: unknown, f: boolean) => unknown;
+        for (const srcObj of [
+          { nestedProfile: { innerBag: { secondDestruct: 'B' } }, leftValue: 10, rightValue: 20 },
+          { nestedProfile: { innerBag: { firstDestruct: 'A', secondDestruct: 'B2' } }, leftValue: 30, rightValue: 40 },
+        ]) {
+          for (const maybeObj of [null, undefined, { optionalLongKey: 'present' }]) {
+            for (const flag of [false, true]) {
+              expect(optNested(srcObj, maybeObj, flag)).toEqual(refNested(srcObj, maybeObj, flag));
+            }
+          }
+        }
+
+        const RefCls = refMod['W29Class'] as new () => {
+          onlySeq: (x: unknown) => unknown;
+          mixed: (x: unknown, f: boolean) => unknown;
+        };
+        const OptCls = optMod['W29Class'] as new () => {
+          onlySeq: (x: unknown) => unknown;
+          mixed: (x: unknown, f: boolean) => unknown;
+        };
+        const rInst = new RefCls();
+        const oInst = new OptCls();
+        expect(oInst.onlySeq({ propAlpha: 1, propBeta: 2 })).toEqual(rInst.onlySeq({ propAlpha: 1, propBeta: 2 }));
+        expect(oInst.mixed(null, true)).toEqual(rInst.mixed(null, true));
+        expect(oInst.mixed({ optGamma: 'g' }, true)).toEqual(rInst.mixed({ optGamma: 'g' }, true));
+        expect(oInst.mixed({ propDelta: 'd' }, false)).toEqual(rInst.mixed({ propDelta: 'd' }, false));
+      } finally {
+        (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+        (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
+      }
     }
   });
 });
