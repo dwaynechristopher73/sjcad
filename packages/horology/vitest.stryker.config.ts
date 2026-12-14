@@ -17,6 +17,8 @@ export default defineConfig({
       'tests/smoke.test.ts',
       'tests/mainspring-barrel.test.ts',
       'tests/balance-escapement-chronometry.test.ts',
+      'tests/sealing/case-oring-gland.test.ts',
+      'tests/winding/automatic-rotor-and-magic-lever.test.ts',
     ],
   },
 });
