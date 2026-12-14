@@ -244,6 +244,7 @@ import {
   buildWatchMovement3D,
   buildWatchPlateOrBridge,
   evaluateBearingHousingHoleLimits,
+  evaluateCaseRotorWorkbench,
   evaluateHorologyChronometryWorkbench,
   evaluateIso286Fit,
   evaluateJewelBearingFit,
@@ -253,6 +254,8 @@ import {
   validateSteadyPinPattern,
   verifyWatchGearPairMeshCycle,
   type CaliberChronometryPresetId,
+  type CaseRotorWorkbenchInput,
+  type CaseRotorWorkbenchPresetId,
   type ChronometryWorkbenchInput,
   type JewelBearingSpec,
   type PmiToleranceStackLinkResult,
@@ -359,6 +362,8 @@ import type {
   Hg2MeshCyclePayload,
   Hg2PairPayload,
   Hg2PairRequestParams,
+  HorologyCaseRotorPayload,
+  HorologyCaseRotorRequestParams,
   HorologyChronometryPayload,
   HorologyChronometryRequestParams,
   HorologyFitsPayload,
@@ -5184,6 +5189,81 @@ export function evaluateHorologyChronometryForWorker(
   };
 }
 
+export function evaluateHorologyCaseRotorForWorker(
+  req: HorologyCaseRotorRequestParams,
+  presetOverride?: CaseRotorWorkbenchInput,
+): HorologyCaseRotorPayload {
+  const preset = presetOverride ?? requireWorkerPresets().horologyCaseRotorPresets[req.presetId];
+  if (preset === undefined) {
+    throw new RangeError(`Unknown case/rotor workbench preset: ${String(req.presetId)}`);
+  }
+  const sameMech = preset.winding.mechanismKind === req.mechanismKind;
+  const report = evaluateCaseRotorWorkbench({
+    presetId: req.presetId,
+    sealing: {
+      ...preset.sealing,
+      orientation: req.orientation,
+      elastomerId: req.elastomerId,
+      targetDepthM: req.targetDepthM,
+      cordDiameterMm: req.cordDiameterMm,
+      extrusionGapMm: req.extrusionGapMm,
+    },
+    winding: {
+      ...preset.winding,
+      rotor: { ...preset.winding.rotor, rimAlloyId: req.rotorAlloyId },
+      bearingKind: req.bearingKind,
+      mechanismKind: req.mechanismKind,
+      ...(sameMech ? {} : { stageEfficiencies: undefined }),
+      ...(req.mechanismKind === 'magic-lever'
+        ? {
+            magicLever: preset.winding.magicLever ?? {
+              camEccentricityMm: 0.5,
+              pawlWheelPitchRadiusMm: 2.2,
+              pawlWheelTeeth: 24,
+              downstreamGearRatio: 16,
+              dropBacklashFraction: 0.35,
+              camPawlEfficiency: 0.85,
+            },
+          }
+        : {
+            reverser:
+              preset.winding.reverser ??
+              (req.mechanismKind === 'unidirectional-clutch'
+                ? { totalGearRatio: 150, clutchEfficiency: 0.88, reversalDeadAngleDeg: 14 }
+                : { totalGearRatio: 110, clutchEfficiency: 0.78, reversalDeadAngleDeg: 15 }),
+          }),
+    },
+  });
+  const { sealing: s, winding: w } = report;
+  const m = w.massProperties;
+  return {
+    presetId: req.presetId,
+    analyticalRatingTier: s.analyticalRatingTier,
+    effectiveSqueezePct: s.effectiveSqueezeFraction * 100,
+    coldEffectiveSqueezePct: s.coldEffectiveSqueezeFraction * 100,
+    hotGlandFillPct: s.hotGlandFillFraction * 100,
+    extrusionSafetyFactor: s.extrusionSafetyFactor,
+    contactSealingMarginMpa: s.contactSealingMarginMpa,
+    sealingPassed: s.passed,
+    rotorTotalMassG: m.totalMassG,
+    rotorCentroidMm: m.centroidEccentricityMm,
+    rotorInertiaGmm2: m.momentOfInertiaGmm2,
+    maxGravitationalTorqueNmm: m.maxGravitationalTorqueNmm,
+    windTorqueSafetyFactor: w.windTorqueSafetyFactor,
+    stictionDeadZoneAngleDeg: w.stictionDeadZoneAngleDeg,
+    stalled: w.stalled,
+    pawlSkip: w.pawlSkip,
+    effectiveTurnsPerDay: w.effectiveTurnsPerDay,
+    rotorRevsToFullWind: w.rotorRevsToFullWind,
+    bearingShockSafetyFactor: w.bearingShockSafetyFactor,
+    windingPassed: w.passed,
+    allPassed: report.allPassed,
+    disclaimer: s.disclaimer,
+    warnings: report.warnings,
+    benchSheetMarkdown: report.benchSheetMarkdown,
+  };
+}
+
 function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): HorologyFitsPayload {
   for (const [val, msg, max] of [
     [params.jewelOdMm, 'Jewel OD must be > 0 mm.', Infinity],
@@ -5234,6 +5314,9 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
   const es = toStackUm(jr.endshakeStack!);
   const chronometry = params.chronometry?.enabled
     ? evaluateHorologyChronometryForWorker(params.chronometry)
+    : undefined;
+  const caseRotor = params.caseRotor?.enabled
+    ? evaluateHorologyCaseRotorForWorker(params.caseRotor)
     : undefined;
   return {
     jewel: {
@@ -5288,6 +5371,7 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
       cpk: stack3D.capability?.cpk ?? null,
     },
     ...(chronometry !== undefined ? { chronometry } : {}),
+    ...(caseRotor !== undefined ? { caseRotor } : {}),
   };
 }
 
@@ -7574,6 +7658,7 @@ interface WorkerPresetsCatalog {
     readonly stack3DContributors: Parameters<typeof analyze3DToleranceStack>[0]['contributors'];
   };
   readonly horologyChronometryPresets: Readonly<Record<CaliberChronometryPresetId, ChronometryWorkbenchInput>>;
+  readonly horologyCaseRotorPresets: Readonly<Record<CaseRotorWorkbenchPresetId, CaseRotorWorkbenchInput>>;
   readonly horologyPartPresets: {
     readonly steppedArborSteps: Parameters<typeof buildWatchArbor>[1]['steps'];
     readonly mainplateBlank: {

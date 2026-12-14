@@ -3778,6 +3778,9 @@ summary.studio-section-title {
   color: var(--text-secondary);
   white-space: pre-wrap;
 }
+.horo-case-rotor-controls[hidden] {
+  display: none;
+}
 
 /* Wave 12 Leather DFM & Stitch Studio */
 .leather-dfm-issues {
