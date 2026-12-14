@@ -629,6 +629,8 @@ jobs:
             TARGET_MUTATE="$INPUT_MUTATE"
           fi
 
+          START_TS=$(date +%s)
+          SHARD_STATUS=0
           if [ "$MULTI_SHARD" = "true" ] || [ -n "$TARGET_MUTATE" ] || [ -n "$VITEST_CONFIG" ]; then
             TARGET_MUTATE="$TARGET_MUTATE" VITEST_CONFIG="$VITEST_CONFIG" node --input-type=module -e '
               import fs from "node:fs";
@@ -648,10 +650,18 @@ jobs:
               fs.writeFileSync(path.join(pkgDir, "stryker.shard.tmp.json"), JSON.stringify(baseCfg, null, 2));
             '
             trap 'rm -f "$PKG_DIR/stryker.shard.tmp.json"' EXIT
-            npm run test:mutation --workspace="$WORKSPACE_NAME" -- stryker.shard.tmp.json --concurrency 2
+            npm run test:mutation --workspace="$WORKSPACE_NAME" -- stryker.shard.tmp.json --concurrency 2 || SHARD_STATUS=$?
           else
-            npm run test:mutation --workspace="$WORKSPACE_NAME" -- --concurrency 2
+            npm run test:mutation --workspace="$WORKSPACE_NAME" -- --concurrency 2 || SHARD_STATUS=$?
           fi
+          END_TS=$(date +%s)
+          DURATION_SEC=$((END_TS - START_TS))
+          if [ "$DURATION_SEC" -lt 0 ]; then
+            DURATION_SEC=0
+          fi
+          mkdir -p "$PKG_DIR/reports/mutation"
+          printf '{"shardId":"%s","durationSeconds":%d}\n' "$SHARD_NAME" "$DURATION_SEC" > "$PKG_DIR/reports/mutation/shard-meta.json"
+          exit "$SHARD_STATUS"
 
       - name: Validate shard JSON integrity and runtimeError === 0
         if: steps.filter.outputs.skip != 'true'
@@ -691,7 +701,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mutation-report-${{ matrix.shard }}
-          path: packages/${{ matrix.pkg }}/reports/mutation/mutation.json
+          path: |
+            packages/${{ matrix.pkg }}/reports/mutation/mutation.json
+            packages/${{ matrix.pkg }}/reports/mutation/shard-meta.json
           retention-days: 14
           if-no-files-found: warn
 

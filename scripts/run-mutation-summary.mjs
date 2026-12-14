@@ -469,11 +469,29 @@ function aggregatePackageShards(shardReports, meta) {
     Pending: 0,
   };
   let durationSeconds = 0;
+  /** @type {Map<string, { killed: number; timeout: number; survived: number; noCoverage: number; durationSeconds: number }>} */
+  const shardAccum = new Map();
 
   for (const entry of shardReports) {
     shardIdCounts.set(entry.shardId, (shardIdCounts.get(entry.shardId) ?? 0) + 1);
-    if (typeof entry.durationSeconds === 'number' && Number.isFinite(entry.durationSeconds)) {
+    let shardBucket = shardAccum.get(entry.shardId);
+    if (!shardBucket) {
+      shardBucket = {
+        killed: 0,
+        timeout: 0,
+        survived: 0,
+        noCoverage: 0,
+        durationSeconds: 0,
+      };
+      shardAccum.set(entry.shardId, shardBucket);
+    }
+    if (
+      typeof entry.durationSeconds === 'number' &&
+      Number.isFinite(entry.durationSeconds) &&
+      entry.durationSeconds >= 0
+    ) {
       durationSeconds += entry.durationSeconds;
+      shardBucket.durationSeconds += entry.durationSeconds;
     }
     const files = entry.report?.files;
     if (!files || typeof files !== 'object') {
@@ -495,6 +513,15 @@ function aggregatePackageShards(shardReports, meta) {
         const status = mutant?.status;
         if (typeof status === 'string' && status in counts) {
           counts[status] += 1;
+          if (status === 'Killed') {
+            shardBucket.killed += 1;
+          } else if (status === 'Timeout') {
+            shardBucket.timeout += 1;
+          } else if (status === 'Survived') {
+            shardBucket.survived += 1;
+          } else if (status === 'NoCoverage') {
+            shardBucket.noCoverage += 1;
+          }
         }
       }
     }
@@ -577,6 +604,33 @@ function aggregatePackageShards(shardReports, meta) {
     );
   }
 
+  /** @type {Record<string, { killed: number; timeout: number; survived: number; noCoverage: number; scored: number; mutationScore: number; durationSeconds: number }>} */
+  const shardStats = {};
+  let maxShardDurationSeconds = 0;
+  /** @type {string | null} */
+  let slowestShardId = null;
+  for (const shardId of [...shardAccum.keys()].sort()) {
+    const bucket = shardAccum.get(shardId);
+    const shardDetected = bucket.killed + bucket.timeout;
+    const shardScored = shardDetected + bucket.survived + bucket.noCoverage;
+    const shardMutationScore =
+      shardScored === 0 ? 0 : Number(((shardDetected / shardScored) * 100).toFixed(2));
+    const shardDurationSeconds = Number(bucket.durationSeconds.toFixed(2));
+    shardStats[shardId] = {
+      killed: bucket.killed,
+      timeout: bucket.timeout,
+      survived: bucket.survived,
+      noCoverage: bucket.noCoverage,
+      scored: shardScored,
+      mutationScore: shardMutationScore,
+      durationSeconds: shardDurationSeconds,
+    };
+    if (shardDurationSeconds > maxShardDurationSeconds) {
+      maxShardDurationSeconds = shardDurationSeconds;
+      slowestShardId = shardId;
+    }
+  }
+
   const metrics = {
     packageName: meta.packageName,
     phase: meta.phase,
@@ -595,8 +649,11 @@ function aggregatePackageShards(shardReports, meta) {
     thresholdBreak: meta.thresholdBreak,
     passedThreshold: failures.length === 0,
     durationSeconds: Number(durationSeconds.toFixed(2)),
+    maxShardDurationSeconds,
+    slowestShardId,
     mutatedGlobs: meta.mutatedGlobs,
     shards: shardReports.map((s) => s.shardId).sort(),
+    shardStats,
   };
 
   return { metrics, failures };
@@ -725,13 +782,44 @@ export function summarizeMutationReports(inputs, options = {}) {
 }
 
 /**
+ * Read optional non-invasive `shard-meta.json` sidecar written by `.github/workflows/mutation.yml`.
+ * Returns a validated non-negative integer duration in seconds, or `undefined` when absent/invalid
+ * to preserve full backward compatibility with legacy shard artifacts.
+ *
+ * @param {string} dirPath
+ * @returns {number | undefined}
+ */
+function readSiblingShardDurationSeconds(dirPath) {
+  const metaPath = path.join(dirPath, 'shard-meta.json');
+  if (!existsSync(metaPath)) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(readFileSync(metaPath, 'utf8'));
+    if (
+      parsed !== null &&
+      typeof parsed === 'object' &&
+      typeof parsed.durationSeconds === 'number' &&
+      Number.isInteger(parsed.durationSeconds) &&
+      parsed.durationSeconds >= 0
+    ) {
+      return parsed.durationSeconds;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
  * Discover StrykerJS `mutation.json` files from an artifact directory (`--in-dir`) or live
- * workspace `packages/*\/reports/mutation/mutation.json`.
+ * workspace `packages/*\/reports/mutation/mutation.json`, opportunistically loading sibling
+ * `shard-meta.json` wall-time metadata when present.
  *
  * @param {string | null} inDir
  */
-function discoverReportInputs(inDir) {
-  /** @type {Array<{ shardId: string; report: any }>} */
+export function discoverReportInputs(inDir) {
+  /** @type {Array<{ shardId: string; report: any; durationSeconds?: number }>} */
   const inputs = [];
 
   if (inDir !== null) {
@@ -745,12 +833,19 @@ function discoverReportInputs(inDir) {
       if (st.isDirectory()) {
         const nestedJson = path.join(fullPath, 'mutation.json');
         if (existsSync(nestedJson)) {
+          const durationSeconds = readSiblingShardDurationSeconds(fullPath);
           inputs.push({
             shardId: entry.replace(/^mutation-report-/, ''),
             report: JSON.parse(readFileSync(nestedJson, 'utf8')),
+            ...(durationSeconds !== undefined ? { durationSeconds } : {}),
           });
         }
-      } else if (st.isFile() && entry.endsWith('.json') && !entry.endsWith('-summary.json')) {
+      } else if (
+        st.isFile() &&
+        entry.endsWith('.json') &&
+        !entry.endsWith('-summary.json') &&
+        entry !== 'shard-meta.json'
+      ) {
         inputs.push({
           shardId: entry.replace(/^mutation-report-/, '').replace(/\.json$/, ''),
           report: JSON.parse(readFileSync(fullPath, 'utf8')),
@@ -763,9 +858,11 @@ function discoverReportInputs(inDir) {
   for (const pkg of MUTATION_PACKAGES) {
     const reportPath = path.join(REPO_ROOT, pkg.dir, 'reports', 'mutation', 'mutation.json');
     if (existsSync(reportPath)) {
+      const durationSeconds = readSiblingShardDurationSeconds(path.dirname(reportPath));
       inputs.push({
         shardId: pkg.id,
         report: JSON.parse(readFileSync(reportPath, 'utf8')),
+        ...(durationSeconds !== undefined ? { durationSeconds } : {}),
       });
     }
   }
@@ -779,24 +876,81 @@ function discoverReportInputs(inDir) {
  * @returns {string}
  */
 export function renderMutationSummaryMarkdown(summary) {
-  const lines = [
-    '## StrykerJS Mutation Testing Summary (`Q-01` — Phase 1 + Phase 2A)',
-    '',
-    `- **Status:** **${summary.allThresholdsPassed ? 'PASS' : 'FAIL'}**`,
-    `- **Commit:** \`${summary.commit}\` (\`${summary.commitFullSha}\`) | **Date:** \`${summary.date}\` | **Host:** \`${summary.hostClass}\` | **Stryker:** \`${summary.strykerVersion}\``,
-    `- **Kernel Score:** \`${summary.kernelScore.toFixed(2)}%\` | **Combined Mutant-Weighted Score:** \`${summary.combinedScore.toFixed(2)}%\` | **Total Mutants:** \`${summary.totalMutants}\` | **Runtime Errors:** \`${summary.totalRuntimeErrors}\``,
-    '',
-    '| Package | Phase | Score | Covered | Floor | Status | Killed | Timeout | Survived | NoCov | CompileErr | RuntimeErr |',
-    '| :--- | :---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: |',
-  ];
+  let fleetMaxShardDurationSeconds = 0;
+  /** @type {string | null} */
+  let fleetSlowestShardId = null;
 
   for (const pkg of MUTATION_PACKAGES) {
     const m = summary.packages[pkg.packageName];
     if (!m) {
       continue;
     }
+    if (
+      typeof m.maxShardDurationSeconds === 'number' &&
+      m.maxShardDurationSeconds > 0 &&
+      typeof m.slowestShardId === 'string'
+    ) {
+      if (
+        m.maxShardDurationSeconds > fleetMaxShardDurationSeconds ||
+        (m.maxShardDurationSeconds === fleetMaxShardDurationSeconds &&
+          fleetSlowestShardId !== null &&
+          m.slowestShardId < fleetSlowestShardId)
+      ) {
+        fleetMaxShardDurationSeconds = m.maxShardDurationSeconds;
+        fleetSlowestShardId = m.slowestShardId;
+      }
+    } else if (m.shardStats && typeof m.shardStats === 'object') {
+      for (const shardId of Object.keys(m.shardStats).sort()) {
+        const st = m.shardStats[shardId];
+        if (st && typeof st.durationSeconds === 'number' && st.durationSeconds > 0) {
+          if (
+            st.durationSeconds > fleetMaxShardDurationSeconds ||
+            (st.durationSeconds === fleetMaxShardDurationSeconds &&
+              fleetSlowestShardId !== null &&
+              shardId < fleetSlowestShardId)
+          ) {
+            fleetMaxShardDurationSeconds = st.durationSeconds;
+            fleetSlowestShardId = shardId;
+          }
+        }
+      }
+    }
+  }
+
+  const lines = [
+    '## StrykerJS Mutation Testing Summary (`Q-01` — Phase 1 + Phase 2A)',
+    '',
+    `- **Status:** **${summary.allThresholdsPassed ? 'PASS' : 'FAIL'}**`,
+    `- **Commit:** \`${summary.commit}\` (\`${summary.commitFullSha}\`) | **Date:** \`${summary.date}\` | **Host:** \`${summary.hostClass}\` | **Stryker:** \`${summary.strykerVersion}\``,
+    `- **Kernel Score:** \`${summary.kernelScore.toFixed(2)}%\` | **Combined Mutant-Weighted Score:** \`${summary.combinedScore.toFixed(2)}%\` | **Total Mutants:** \`${summary.totalMutants}\` | **Runtime Errors:** \`${summary.totalRuntimeErrors}\``,
+  ];
+
+  if (fleetSlowestShardId !== null && fleetMaxShardDurationSeconds > 0) {
+    const slowestMinutes = (fleetMaxShardDurationSeconds / 60).toFixed(2);
     lines.push(
-      `| \`${m.packageName}\` | ${m.phase} | ${m.mutationScore.toFixed(2)}% | ${m.coveredMutationScore.toFixed(2)}% | >= ${m.thresholdBreak.toFixed(2)}% | ${m.passedThreshold ? 'PASS' : 'FAIL'} | ${m.killed} | ${m.timeout} | ${m.survived} | ${m.noCoverage} | ${m.compileError} | ${m.runtimeError} |`,
+      `- **Slowest Shard:** \`${fleetSlowestShardId}\` (\`${fleetMaxShardDurationSeconds}s\` / \`${slowestMinutes} min\`)`,
+    );
+  }
+
+  lines.push(
+    '',
+    '| Package | Phase | Score | Covered | Floor | Status | Killed | Timeout | Survived | NoCov | CompileErr | RuntimeErr | Duration (s) | Slowest Shard |',
+    '| :--- | :---: | ---: | ---: | ---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |',
+  );
+
+  for (const pkg of MUTATION_PACKAGES) {
+    const m = summary.packages[pkg.packageName];
+    if (!m) {
+      continue;
+    }
+    const slowestCell =
+      typeof m.slowestShardId === 'string' &&
+      typeof m.maxShardDurationSeconds === 'number' &&
+      m.maxShardDurationSeconds > 0
+        ? `\`${m.slowestShardId}\` (${m.maxShardDurationSeconds}s)`
+        : '—';
+    lines.push(
+      `| \`${m.packageName}\` | ${m.phase} | ${m.mutationScore.toFixed(2)}% | ${m.coveredMutationScore.toFixed(2)}% | >= ${m.thresholdBreak.toFixed(2)}% | ${m.passedThreshold ? 'PASS' : 'FAIL'} | ${m.killed} | ${m.timeout} | ${m.survived} | ${m.noCoverage} | ${m.compileError} | ${m.runtimeError} | ${m.durationSeconds} | ${slowestCell} |`,
     );
   }
 
