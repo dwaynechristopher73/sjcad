@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -10,6 +10,7 @@ import {
   externalizeStaticTableForId,
   externalizeThreeShaderChunks,
   externalizeUiDraftPresets,
+  HOT_RAYCAST_METHODS,
   KNOWLEDGE_HYDRATOR_SYMBOL_KEY,
   optimizeChunkWithCopyBlocks,
   resolveKnowledgeStubSource,
@@ -67,6 +68,14 @@ import {
   STANDARD_RIVET_POST_LENGTHS_MM,
 } from '../../leather/src/production/contoured-grading-and-lacing.js';
 import { HIDE_CUT_REGION_CATALOG } from '../../leather/src/production/hide-yield-and-shop-costing.js';
+import {
+  BOLT_LUBRICATION_CATALOG,
+  BOLT_PROPERTY_CLASS_CATALOG,
+  CLAMPED_MEMBER_MATERIAL_CATALOG,
+  PARALLEL_KEY_CATALOG,
+  SHAFT_MATERIAL_CATALOG,
+} from '../../assembly/src/mechanisms/bolted-joint-and-shaft-keyway.js';
+import { PLANAR_MECHANISM_PRESETS } from '../../assembly/src/mechanisms/planar-kinematics.js';
 import { DEFAULT_LEATHER_DFM_PARAMS } from '../src/ui/leather-dfm-panel.js';
 import { RIBBON_TABS } from '../src/ui/state.js';
 import {
@@ -806,6 +815,13 @@ function run(x) {
         standardChicagoPostLengthsMm: STANDARD_CHICAGO_POST_LENGTHS_MM,
         standardRivetPostLengthsMm: STANDARD_RIVET_POST_LENGTHS_MM,
         sjcadDocumentFilter: loadCanonicalConstFromTs('/packages/app/src/persistence/file-io.ts', 'SJCAD_DOCUMENT_FILTER'),
+        // W28-R1a Wave 28 Stage 0A verified zero-init-deref Wave 27 assembly static tables (77 -> 83)
+        boltPropertyClassCatalog: BOLT_PROPERTY_CLASS_CATALOG,
+        boltLubricationCatalog: BOLT_LUBRICATION_CATALOG,
+        clampedMemberMaterialCatalog: CLAMPED_MEMBER_MATERIAL_CATALOG,
+        parallelKeyCatalog: PARALLEL_KEY_CATALOG,
+        shaftMaterialCatalog: SHAFT_MATERIAL_CATALOG,
+        planarMechanismPresets: PLANAR_MECHANISM_PRESETS,
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -1171,7 +1187,14 @@ function run(x) {
     expect(rawPack['sjcadDocumentFilter']).toEqual(
       loadCanonicalConstFromTs('/packages/app/src/persistence/file-io.ts', 'SJCAD_DOCUMENT_FILTER'),
     );
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(77);
+    // W28-R1a Wave 28 Stage 0A 1:1 parity assertions (77 -> 83)
+    expect(rawPack['boltPropertyClassCatalog']).toEqual(BOLT_PROPERTY_CLASS_CATALOG);
+    expect(rawPack['boltLubricationCatalog']).toEqual(BOLT_LUBRICATION_CATALOG);
+    expect(rawPack['clampedMemberMaterialCatalog']).toEqual(CLAMPED_MEMBER_MATERIAL_CATALOG);
+    expect(rawPack['parallelKeyCatalog']).toEqual(PARALLEL_KEY_CATALOG);
+    expect(rawPack['shaftMaterialCatalog']).toEqual(SHAFT_MATERIAL_CATALOG);
+    expect(rawPack['planarMechanismPresets']).toEqual(PLANAR_MECHANISM_PRESETS);
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(83);
     const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
     for (const banned of [
       'DIALECT_DESCRIPTORS',
@@ -1865,6 +1888,122 @@ function run(x) {
     } finally {
       (globalThis as Record<string, unknown>)['__sjA'] = prevA;
       (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+    }
+  });
+
+  it('W28-R4 HOT_RAYCAST_METHODS (18 -> 21) protects hitTestEdge, setEdges, and setFaces with 0 _B[/_b[/_K[/_P[/_i( lookups', () => {
+    expect(HOT_RAYCAST_METHODS.size).toBe(21);
+    for (const m of ['setHoveredFace', 'setHoveredEdge', 'hitTestEdge', 'setEdges', 'setFaces']) {
+      expect(HOT_RAYCAST_METHODS.has(m), `HOT_RAYCAST_METHODS missing ${m}`).toBe(true);
+    }
+
+    const src = [
+      'class TopologyPickerHot {',
+      '  hitTestEdge(mesh) {',
+      '    return [mesh.firstProp, mesh.secondProp, mesh.thirdProp, "edge_alpha", "edge_beta", "edge_gamma"];',
+      '  }',
+      '  setEdges(mesh) {',
+      '    return [mesh.edgePropA, mesh.edgePropB, mesh.edgePropC, "set_edge_1", "set_edge_2", "set_edge_3"];',
+      '  }',
+      '  setFaces(mesh) {',
+      '    return [mesh.facePropA, mesh.facePropB, mesh.facePropC, "set_face_1", "set_face_2", "set_face_3"];',
+      '  }',
+      '  coldHelper(v) {',
+      '    return [v.alphaField, v.betaField, v.gammaField, "cold_one", "cold_two", "cold_three"];',
+      '  }',
+      '}',
+    ].join('\n');
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'index-w28r4.js', code: src, role: 'main' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const opt = optimizeChunkWithCopyBlocks('index-w28r4.js', src, 'main', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksMain: res.byRole.main,
+    });
+    const hotSlice = opt.slice(opt.indexOf('hitTestEdge('), opt.indexOf('coldHelper('));
+    for (const forbidden of ['_B[', '_b[', '_K[', '_P[', '_i(']) {
+      expect(hotSlice, `Forbidden ${forbidden} inside HOT_RAYCAST_METHODS`).not.toContain(forbidden);
+    }
+    expect(hotSlice).toContain('"edge_alpha"');
+    expect(hotSlice).toContain('"set_edge_1"');
+    expect(hotSlice).toContain('"set_face_1"');
+
+    // Audit built dist/assets/index-*.js whenever production build exists
+    const assetsDir = path.resolve(REPO_ROOT, 'packages/app/dist/assets');
+    if (existsSync(assetsDir)) {
+      const indexFile = readdirSync(assetsDir).find((f) => /^index-.*\.js$/.test(f));
+      if (indexFile !== undefined) {
+        const bundle = readFileSync(path.join(assetsDir, indexFile), 'utf8');
+        const sf = ts.createSourceFile(indexFile, bundle, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
+        let auditedCount = 0;
+        const scan = (node: ts.Node): void => {
+          if (
+            ts.isMethodDeclaration(node) &&
+            ts.isIdentifier(node.name) &&
+            HOT_RAYCAST_METHODS.has(node.name.text) &&
+            node.body !== undefined
+          ) {
+            auditedCount++;
+            const bodyText = bundle.slice(node.body.getStart(sf), node.body.getEnd());
+            for (const forbidden of ['_B[', '_b[', '_K[', '_P[', '_i(']) {
+              expect(bodyText, `Built ${indexFile} ${node.name.text}() contains ${forbidden}`).not.toContain(forbidden);
+            }
+          }
+          ts.forEachChild(node, scan);
+        };
+        scan(sf);
+        expect(auditedCount).toBeGreaterThanOrEqual(21);
+      }
+    }
+  });
+
+  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,180,000 B catalog cap', () => {
+    const rawCatalogBytes = readFileSync(
+      path.resolve(REPO_ROOT, 'packages/app/public/knowledge/shop-catalogs-v1.json'),
+    ).byteLength;
+    expect(rawCatalogBytes).toBeLessThanOrEqual(1_180_000);
+
+    const src = [
+      'function propOnly(obj) {',
+      '  const o = { q: obj.q, first: "alpha_one", second: "beta_two", third: "gamma_three" };',
+      '  return [o.q, o.first, o.second, o.third];',
+      '}',
+      'function shorthandAndLocal(q) {',
+      '  const o = { q, first: "delta_four", second: "epsilon_five", third: "zeta_six" };',
+      '  return [q, o.q, o.first, o.second, o.third];',
+      '}',
+    ].join('\n');
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'worker-w28r4-scope.js', code: src, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const opt = optimizeChunkWithCopyBlocks('worker-w28r4-scope.js', src, 'worker', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksWorker: res.byRole.worker,
+    });
+    const symKey = Symbol.for('sjcad.knowledge.hydrators');
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+    const prevAll = (globalThis as Record<string, unknown>)['__sjA'];
+    try {
+      const reg: Record<string, (d: unknown) => void> = {};
+      (globalThis as Record<symbol, unknown>)[symKey] = reg;
+      (globalThis as Record<string, unknown>)['__sjA'] = [...res.copyTable, ...res.shortCopyTable, ...res.tinyCopyTable];
+      const factory = new Function(`${opt}\nreturn { propOnly, shorthandAndLocal };`) as () => {
+        propOnly: (obj: { q: number }) => unknown[];
+        shorthandAndLocal: (q: number) => unknown[];
+      };
+      const mod = factory();
+      reg['chunkCopyBlocksWorker']!(res.byRole.worker);
+      expect(mod.propOnly({ q: 42 })).toEqual([42, 'alpha_one', 'beta_two', 'gamma_three']);
+      expect(mod.shorthandAndLocal(99)).toEqual([99, 99, 'delta_four', 'epsilon_five', 'zeta_six']);
+    } finally {
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+      (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
     }
   });
 });

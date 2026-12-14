@@ -116,46 +116,18 @@ export const DEFAULT_LEATHER_DFM_PARAMS: LeatherDfmEvalRequestParams = {
 
 export class LeatherDfmPanel {
   readonly element: HTMLElement;
-  readonly #errorEl: HTMLDivElement;
-  readonly #knowledgeStatusEl: HTMLDivElement;
-  readonly #faceSelect: HTMLSelectElement;
-  readonly #faceThickInput: HTMLInputElement;
-  readonly #coreSelect: HTMLSelectElement;
-  readonly #coreThickInput: HTMLInputElement;
-  readonly #linerSelect: HTMLSelectElement;
-  readonly #linerThickInput: HTMLInputElement;
-  readonly #cutProcessSelect: HTMLSelectElement;
-  readonly #coreEdgeClearInput: HTMLInputElement;
-  readonly #coreHoleClearInput: HTMLInputElement;
-  readonly #datumSelect: HTMLSelectElement;
-  readonly #datumValInput: HTMLInputElement;
-  readonly #datumUnitTag: HTMLSpanElement;
-  readonly #datumReadoutEl: HTMLDivElement;
-  readonly #threadSelect: HTMLSelectElement;
-  readonly #pitchInput: HTMLInputElement;
-  readonly #stitchKindSelect: HTMLSelectElement;
-  readonly #laceSelect: HTMLSelectElement;
-  readonly #preview3DCheck: HTMLInputElement;
-  readonly #evalBtn: HTMLButtonElement;
-  readonly #clear3DBtn: HTMLButtonElement;
-  readonly #l04BannerEl: HTMLDivElement;
-  readonly #advisoryEl: HTMLDivElement;
-  readonly #summaryEl: HTMLDivElement;
-  readonly #issuesListEl: HTMLDivElement;
-  readonly #bomEl: HTMLDivElement;
-  readonly #exportSvgBtn: HTMLButtonElement;
-  readonly #exportClickerBtn: HTMLButtonElement;
-  readonly #exportDstBtn: HTMLButtonElement;
-  readonly #exportStatusEl: HTMLDivElement;
-
-  #displayUnit: DisplayUnit = 'mm';
-  #beltInputMm = DEFAULT_LEATHER_DFM_PARAMS.beltInputMm;
-  #lastSyncedVal = String(DEFAULT_LEATHER_DFM_PARAMS.beltInputMm);
-  #knowledgeLoaded = false;
-  #knowledgeLoading = false;
+  readonly collectParams: () => LeatherDfmEvalRequestParams;
+  readonly syncParams: (params: LeatherDfmEvalRequestParams) => void;
+  readonly render: (state: LeatherDfmPanelState) => void;
 
   constructor(callbacks: LeatherDfmPanelCallbacks) {
     const d = DEFAULT_LEATHER_DFM_PARAMS;
+    let displayUnit: DisplayUnit = 'mm';
+    let beltInputMm = d.beltInputMm;
+    let lastSyncedVal = String(d.beltInputMm);
+    let knowledgeLoaded = false;
+    let knowledgeLoading = false;
+
     const tinyNum = (
       testId: string,
       ariaLabel: string,
@@ -171,68 +143,138 @@ export class LeatherDfmPanel {
       'Close Leather DFM Studio (Esc)',
       () => callbacks.onClose(),
     );
-    this.#errorEl = createStatusBanner('leather-dfm-error');
-    this.#knowledgeStatusEl = createHintText('Knowledge pack: pending lazy load', 'studio-hint-text', 'leather-knowledge-status');
+    const errorEl = createStatusBanner('leather-dfm-error');
+    const knowledgeStatusEl = createHintText('Knowledge pack: pending lazy load', 'studio-hint-text', 'leather-knowledge-status');
 
-    this.#faceSelect = sel('leather-dfm-face', 'Face', 'wickett-and-craig-veg-tan-bridle');
-    this.#faceThickInput = tinyNum('leather-dfm-face-mm', 'Face mm', d.faceThicknessMm, '0.1', '0.4', '8');
+    const faceSelect = sel('leather-dfm-face', 'Face', 'wickett-and-craig-veg-tan-bridle');
+    const faceThickInput = tinyNum('leather-dfm-face-mm', 'Face mm', d.faceThicknessMm, '0.1', '0.4', '8');
 
-    this.#coreSelect = sel('leather-dfm-core', 'Core', 'steel-301-spring');
-    this.#coreThickInput = tinyNum('leather-dfm-core-mm', 'Core mm', d.coreThicknessMm, '0.1', '0', '5');
+    const coreSelect = sel('leather-dfm-core', 'Core', 'steel-301-spring');
+    const coreThickInput = tinyNum('leather-dfm-core-mm', 'Core mm', d.coreThicknessMm, '0.1', '0', '5');
 
-    this.#linerSelect = sel('leather-dfm-liner', 'Liner', 'zermatt-haas-calf');
-    this.#linerThickInput = tinyNum('leather-dfm-liner-mm', 'Liner mm', d.linerThicknessMm, '0.1', '0', '5');
+    const linerSelect = sel('leather-dfm-liner', 'Liner', 'zermatt-haas-calf');
+    const linerThickInput = tinyNum('leather-dfm-liner-mm', 'Liner mm', d.linerThicknessMm, '0.1', '0', '5');
 
-    this.#cutProcessSelect = sel<LeatherCutProcess>('leather-dfm-cut-process', 'Process', 'clicker-die');
-    this.#coreEdgeClearInput = tinyNum('leather-dfm-core-edge-mm', 'L01 mm', d.coreEdgeClearanceMm, '0.1', '0', '15');
-    this.#coreHoleClearInput = tinyNum('leather-dfm-core-hole-mm', 'ST-04 mm', d.coreHoleClearanceMm, '0.1', '0', '15');
+    const cutProcessSelect = sel<LeatherCutProcess>('leather-dfm-cut-process', 'Process', 'clicker-die');
+    const coreEdgeClearInput = tinyNum('leather-dfm-core-edge-mm', 'L01 mm', d.coreEdgeClearanceMm, '0.1', '0', '15');
+    const coreHoleClearInput = tinyNum('leather-dfm-core-hole-mm', 'ST-04 mm', d.coreHoleClearanceMm, '0.1', '0', '15');
 
-    this.#datumSelect = sel<BeltMeasurementDatum>('leather-dfm-datum', 'Datum', 'D1_buckle_fold_to_center');
-    this.#datumUnitTag = createBadge('mm', 'studio-inline-label', 'leather-dfm-unit');
-    this.#datumValInput = makeNumInput('leather-dfm-datum-val', 'Belt size', d.beltInputMm, '10', '2500000', '0.1', 'studio-input studio-input-narrow');
+    const datumSelect = sel<BeltMeasurementDatum>('leather-dfm-datum', 'Datum', 'D1_buckle_fold_to_center');
+    const datumUnitTag = createBadge('mm', 'studio-inline-label', 'leather-dfm-unit');
+    const datumValInput = makeNumInput('leather-dfm-datum-val', 'Belt size', d.beltInputMm, '10', '2500000', '0.1', 'studio-input studio-input-narrow');
     const syncBeltInput = (): void => {
-      if (this.#datumValInput.value === this.#lastSyncedVal) return;
-      const raw = Number(this.#datumValInput.value);
-      if (this.#datumValInput.value.trim().length > 0 && Number.isFinite(raw) && raw > 0) {
-        this.#beltInputMm = toCanonicalMm(raw, this.#displayUnit);
+      if (datumValInput.value === lastSyncedVal) return;
+      const raw = Number(datumValInput.value);
+      if (datumValInput.value.trim().length > 0 && Number.isFinite(raw) && raw > 0) {
+        beltInputMm = toCanonicalMm(raw, displayUnit);
       }
     };
-    this.#datumValInput.addEventListener('input', syncBeltInput);
-    this.#datumValInput.addEventListener('change', syncBeltInput);
-    this.#datumReadoutEl = createHintText('Evaluate stack to compute D1–D4 datums.', 'studio-hint-text', 'leather-dfm-datum-readout');
+    datumValInput.addEventListener('input', syncBeltInput);
+    datumValInput.addEventListener('change', syncBeltInput);
+    const datumReadoutEl = createHintText('Evaluate stack to compute D1–D4 datums.', 'studio-hint-text', 'leather-dfm-datum-readout');
 
-    this.#threadSelect = sel('leather-dfm-thread', 'Thread', 'ae-poly-138');
-    this.#pitchInput = tinyNum('leather-dfm-pitch', 'Pitch mm', d.stitchPitchMm, '0.05', '2', '10');
-    this.#stitchKindSelect = sel<'hand-saddle' | 'machine-lockstitch'>('leather-dfm-stitch-kind', 'Method', 'machine-lockstitch');
-    this.#laceSelect = sel('leather-dfm-lace', 'Lace', 'none');
+    const threadSelect = sel('leather-dfm-thread', 'Thread', 'ae-poly-138');
+    const pitchInput = tinyNum('leather-dfm-pitch', 'Pitch mm', d.stitchPitchMm, '0.05', '2', '10');
+    const stitchKindSelect = sel<'hand-saddle' | 'machine-lockstitch'>('leather-dfm-stitch-kind', 'Method', 'machine-lockstitch');
+    const laceSelect = sel('leather-dfm-lace', 'Lace', 'none');
     const previewToggle = createLabeledCheckbox(
       '3D Darboux Stitch/Lace Preview',
       'leather-dfm-preview-3d',
       true,
     );
-    this.#preview3DCheck = previewToggle.checkbox;
+    const preview3DCheck = previewToggle.checkbox;
 
-    this.#evalBtn = createActionButton(
+    const collectParams = (): LeatherDfmEvalRequestParams => ({
+      faceId: faceSelect.value,
+      faceThicknessMm: Number(faceThickInput.value) || 2.4,
+      coreId: coreSelect.value,
+      coreThicknessMm: Number(coreThickInput.value) || 0,
+      coreEdgeClearanceMm: Number(coreEdgeClearInput.value),
+      coreHoleClearanceMm: Number(coreHoleClearInput.value),
+      linerId: linerSelect.value,
+      linerThicknessMm: Number(linerThickInput.value) || 0,
+      cutProcess: cutProcessSelect.value as LeatherCutProcess,
+      beltDatum: datumSelect.value as BeltMeasurementDatum,
+      beltInputMm,
+      beltWidthMm: 38.1,
+      threadId: threadSelect.value,
+      stitchPitchMm: Number(pitchInput.value) || 3.85,
+      stitchKind: stitchKindSelect.value as 'hand-saddle' | 'machine-lockstitch',
+      laceId: laceSelect.value,
+      lacePattern: 'double-loop',
+      tonnageFactorTonsPerInch: 0.45,
+      include3DPreview: preview3DCheck.checked,
+    });
+
+    const syncDatumInputDisplay = (): void => {
+      const dec = displayUnit === 'in' ? 4 : displayUnit === 'um' ? 1 : 2;
+      datumUnitTag.textContent = displayUnit === 'um' ? 'µm' : displayUnit;
+      lastSyncedVal = String(Number(fromCanonicalMm(beltInputMm, displayUnit).toFixed(dec)));
+      datumValInput.value = lastSyncedVal;
+    };
+
+    const syncParams = (params: LeatherDfmEvalRequestParams): void => {
+      faceSelect.value = params.faceId;
+      faceThickInput.value = String(params.faceThicknessMm);
+      coreSelect.value = params.coreId;
+      coreThickInput.value = String(params.coreThicknessMm);
+      linerSelect.value = params.linerId;
+      linerThickInput.value = String(params.linerThicknessMm);
+      cutProcessSelect.value = params.cutProcess;
+      coreEdgeClearInput.value = String(params.coreEdgeClearanceMm);
+      coreHoleClearInput.value = String(params.coreHoleClearanceMm);
+      datumSelect.value = params.beltDatum;
+      beltInputMm = params.beltInputMm;
+      syncDatumInputDisplay();
+      threadSelect.value = params.threadId;
+      pitchInput.value = String(params.stitchPitchMm);
+      stitchKindSelect.value = params.stitchKind;
+      laceSelect.value = params.laceId;
+      preview3DCheck.checked = params.include3DPreview !== false;
+    };
+
+    const ensureLazyKnowledgePack = (): void => {
+      if (knowledgeLoaded || knowledgeLoading || typeof fetch !== 'function') return;
+      knowledgeLoading = true;
+      void fetch('/knowledge/leather-knowledge-v1.json')
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
+          return res.json() as Promise<{ readonly schemaVersion?: string }>;
+        })
+        .then((pack) => {
+          knowledgeLoaded = true;
+          knowledgeStatusEl.textContent = `Offline knowledge pack v${pack.schemaVersion ?? '1.0.0'} hydrated`;
+          knowledgeStatusEl.dataset['hydrated'] = 'true';
+        })
+        .catch(() => {
+          knowledgeStatusEl.textContent = 'Offline knowledge pack unavailable';
+        })
+        .finally(() => {
+          knowledgeLoading = false;
+        });
+    };
+
+    const evalBtn = createActionButton(
       'Evaluate Stack & DFM',
       'leather-dfm-eval-btn',
-      () => callbacks.onEvaluate(this.collectParams()),
+      () => callbacks.onEvaluate(collectParams()),
       'studio-btn studio-btn-accent',
     );
-    this.#clear3DBtn = createActionButton(
+    const clear3DBtn = createActionButton(
       'Clear 3D',
       'leather-dfm-clear-3d-btn',
       () => callbacks.onClearPreview(),
       'studio-btn',
     );
 
-    this.#l04BannerEl = createStatusBanner('leather-dfm-l04-banner');
-    this.#advisoryEl = hiddenEl(createFieldGroup('studio-hint-text', 'leather-dfm-advisory'));
-    this.#summaryEl = createStatusLine('leather-dfm-summary', 'Configure Face / Core / Liner stack and click Evaluate Stack & DFM.');
-    this.#issuesListEl = createFieldGroup('leather-dfm-issues', 'leather-dfm-issues');
-    this.#bomEl = createStatusLine('leather-dfm-bom', 'Cobra Class 4 setup & BOM will appear after evaluation.');
+    const l04BannerEl = createStatusBanner('leather-dfm-l04-banner');
+    const advisoryEl = hiddenEl(createFieldGroup('studio-hint-text', 'leather-dfm-advisory'));
+    const summaryEl = createStatusLine('leather-dfm-summary', 'Configure Face / Core / Liner stack and click Evaluate Stack & DFM.');
+    const issuesListEl = createFieldGroup('leather-dfm-issues', 'leather-dfm-issues');
+    const bomEl = createStatusLine('leather-dfm-bom', 'Cobra Class 4 setup & BOM will appear after evaluation.');
 
     const triggerCam = (format: LeatherCamExportFormatKind): void => {
-      const p = this.collectParams();
+      const p = collectParams();
       const targetProcess =
         format === 'clicker-die'
           ? 'clicker-die'
@@ -244,48 +286,48 @@ export class LeatherDfmPanel {
       callbacks.onExportCam({ ...p, format, targetProcess });
     };
 
-    this.#exportSvgBtn = createActionButton('LightBurn SVG', 'leather-cam-export-svg-btn', () => triggerCam('svg'), 'studio-btn');
-    this.#exportClickerBtn = createActionButton('Clicker DXF', 'leather-cam-export-clicker-btn', () => triggerCam('clicker-die'), 'studio-btn');
-    this.#exportDstBtn = createActionButton('Tajima .DST', 'leather-cam-export-dst-btn', () => triggerCam('dst'), 'studio-btn');
-    this.#exportStatusEl = createStatusLine('leather-cam-export-status', '1:1 CAM export ready.');
+    const exportSvgBtn = createActionButton('LightBurn SVG', 'leather-cam-export-svg-btn', () => triggerCam('svg'), 'studio-btn');
+    const exportClickerBtn = createActionButton('Clicker DXF', 'leather-cam-export-clicker-btn', () => triggerCam('clicker-die'), 'studio-btn');
+    const exportDstBtn = createActionButton('Tajima .DST', 'leather-cam-export-dst-btn', () => triggerCam('dst'), 'studio-btn');
+    const exportStatusEl = createStatusLine('leather-cam-export-status', '1:1 CAM export ready.');
 
     const body = createDivRow(
       'studio-pane',
-      this.#errorEl,
-      this.#knowledgeStatusEl,
+      errorEl,
+      knowledgeStatusEl,
       createPanelSection(
         'MULTI-LAYER STACK (FACE / CORE / LINER)',
-        createLabeledRow('Face', this.#faceSelect, this.#faceThickInput),
-        createLabeledRow('Core', this.#coreSelect, this.#coreThickInput),
-        createLabeledRow('Liner', this.#linerSelect, this.#linerThickInput),
-        createLabeledRow('Process', this.#cutProcessSelect),
-        createLabeledRow('L01 mm', this.#coreEdgeClearInput, inlineLbl('ST-04 mm'), this.#coreHoleClearInput),
+        createLabeledRow('Face', faceSelect, faceThickInput),
+        createLabeledRow('Core', coreSelect, coreThickInput),
+        createLabeledRow('Liner', linerSelect, linerThickInput),
+        createLabeledRow('Process', cutProcessSelect),
+        createLabeledRow('L01 mm', coreEdgeClearInput, inlineLbl('ST-04 mm'), coreHoleClearInput),
       ),
       createPanelSection(
         'BELT SIZING DATUM (D1–D4)',
-        createStudioRow(this.#datumSelect, this.#datumValInput, this.#datumUnitTag),
-        this.#datumReadoutEl,
+        createStudioRow(datumSelect, datumValInput, datumUnitTag),
+        datumReadoutEl,
       ),
       createPanelSection(
         'STITCH / LACE & 19-RULE DFM INSPECTOR',
-        createLabeledRow('Thread', this.#threadSelect, this.#pitchInput),
-        createStudioRow(this.#stitchKindSelect, this.#laceSelect),
+        createLabeledRow('Thread', threadSelect, pitchInput),
+        createStudioRow(stitchKindSelect, laceSelect),
         previewToggle.row,
-        createStudioRow(this.#evalBtn, this.#clear3DBtn),
-        this.#l04BannerEl,
-        this.#advisoryEl,
-        this.#summaryEl,
-        this.#issuesListEl,
+        createStudioRow(evalBtn, clear3DBtn),
+        l04BannerEl,
+        advisoryEl,
+        summaryEl,
+        issuesListEl,
       ),
       createPanelSection(
         'COBRA CLASS 4, BOM & MULTI-MACHINE CAM',
-        this.#bomEl,
-        createStudioRow(this.#exportSvgBtn, this.#exportClickerBtn, this.#exportDstBtn),
-        this.#exportStatusEl,
+        bomEl,
+        createStudioRow(exportSvgBtn, exportClickerBtn, exportDstBtn),
+        exportStatusEl,
       ),
     );
 
-    this.element = createEl(
+    const element = createEl(
       'aside',
       {
         className: 'studio-drawer horology-panel leather-dfm-panel',
@@ -295,154 +337,84 @@ export class LeatherDfmPanel {
       header,
       body,
     );
-    this.element.hidden = true;
-  }
+    element.hidden = true;
+    this.element = element;
+    this.collectParams = collectParams;
+    this.syncParams = syncParams;
+    this.render = (state: LeatherDfmPanelState): void => {
+      element.hidden = !state.open;
+      if (!state.open) return;
+      ensureLazyKnowledgePack();
 
-  collectParams(): LeatherDfmEvalRequestParams {
-    return {
-      faceId: this.#faceSelect.value,
-      faceThicknessMm: Number(this.#faceThickInput.value) || 2.4,
-      coreId: this.#coreSelect.value,
-      coreThicknessMm: Number(this.#coreThickInput.value) || 0,
-      coreEdgeClearanceMm: Number(this.#coreEdgeClearInput.value),
-      coreHoleClearanceMm: Number(this.#coreHoleClearInput.value),
-      linerId: this.#linerSelect.value,
-      linerThicknessMm: Number(this.#linerThickInput.value) || 0,
-      cutProcess: this.#cutProcessSelect.value as LeatherCutProcess,
-      beltDatum: this.#datumSelect.value as BeltMeasurementDatum,
-      beltInputMm: this.#beltInputMm,
-      beltWidthMm: 38.1,
-      threadId: this.#threadSelect.value,
-      stitchPitchMm: Number(this.#pitchInput.value) || 3.85,
-      stitchKind: this.#stitchKindSelect.value as 'hand-saddle' | 'machine-lockstitch',
-      laceId: this.#laceSelect.value,
-      lacePattern: 'double-loop',
-      tonnageFactorTonsPerInch: 0.45,
-      include3DPreview: this.#preview3DCheck.checked,
-    };
-  }
-
-  syncParams(params: LeatherDfmEvalRequestParams): void {
-    this.#faceSelect.value = params.faceId;
-    this.#faceThickInput.value = String(params.faceThicknessMm);
-    this.#coreSelect.value = params.coreId;
-    this.#coreThickInput.value = String(params.coreThicknessMm);
-    this.#linerSelect.value = params.linerId;
-    this.#linerThickInput.value = String(params.linerThicknessMm);
-    this.#cutProcessSelect.value = params.cutProcess;
-    this.#coreEdgeClearInput.value = String(params.coreEdgeClearanceMm);
-    this.#coreHoleClearInput.value = String(params.coreHoleClearanceMm);
-    this.#datumSelect.value = params.beltDatum;
-    this.#beltInputMm = params.beltInputMm;
-    this.#syncDatumInputDisplay();
-    this.#threadSelect.value = params.threadId;
-    this.#pitchInput.value = String(params.stitchPitchMm);
-    this.#stitchKindSelect.value = params.stitchKind;
-    this.#laceSelect.value = params.laceId;
-    this.#preview3DCheck.checked = params.include3DPreview !== false;
-  }
-
-  #syncDatumInputDisplay(): void {
-    const dec = this.#displayUnit === 'in' ? 4 : this.#displayUnit === 'um' ? 1 : 2;
-    this.#datumUnitTag.textContent = this.#displayUnit === 'um' ? 'µm' : this.#displayUnit;
-    this.#lastSyncedVal = String(Number(fromCanonicalMm(this.#beltInputMm, this.#displayUnit).toFixed(dec)));
-    this.#datumValInput.value = this.#lastSyncedVal;
-  }
-
-  #ensureLazyKnowledgePack(): void {
-    if (this.#knowledgeLoaded || this.#knowledgeLoading || typeof fetch !== 'function') return;
-    this.#knowledgeLoading = true;
-    void fetch('/knowledge/leather-knowledge-v1.json')
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${String(res.status)}`);
-        return res.json() as Promise<{ readonly schemaVersion?: string }>;
-      })
-      .then((pack) => {
-        this.#knowledgeLoaded = true;
-        this.#knowledgeStatusEl.textContent = `Offline knowledge pack v${pack.schemaVersion ?? '1.0.0'} hydrated`;
-        this.#knowledgeStatusEl.dataset['hydrated'] = 'true';
-      })
-      .catch(() => {
-        this.#knowledgeStatusEl.textContent = 'Offline knowledge pack unavailable';
-      })
-      .finally(() => {
-        this.#knowledgeLoading = false;
-      });
-  }
-
-  render(state: LeatherDfmPanelState): void {
-    this.element.hidden = !state.open;
-    if (!state.open) return;
-    this.#ensureLazyKnowledgePack();
-
-    if (state.displayUnit !== this.#displayUnit) {
-      this.#displayUnit = state.displayUnit;
-      this.#syncDatumInputDisplay();
-    }
-
-    this.#errorEl.hidden = state.error === null;
-    this.#errorEl.textContent = state.error ?? '';
-    setDisabled(state.busy, this.#evalBtn, this.#exportClickerBtn, this.#exportDstBtn);
-
-    const r = state.result;
-    const cutProcess = this.#cutProcessSelect.value as LeatherCutProcess;
-    const laserLocked = isCo2LaserExportLocked(cutProcess, r);
-    this.#exportSvgBtn.disabled = state.busy || laserLocked;
-
-    if (state.lastExport !== null) {
-      this.#exportStatusEl.textContent = state.lastExport.summary;
-      applyDataset(this.#exportStatusEl, { ok: String(state.lastExport.ok) });
-    }
-
-    const advText = [
-      ...new Set(
-        [r?.chromeTanAdvisory, ...(state.lastExport?.advisories ?? [])].filter(
-          (s): s is string => typeof s === 'string' && s.length > 0,
-        ),
-      ),
-    ].join(' ');
-    this.#advisoryEl.hidden = advText.length === 0;
-    this.#advisoryEl.textContent = advText;
-
-    if (r === null) return;
-
-    this.#datumReadoutEl.textContent = formatBeltDatumReadout(r.beltDatumMm, this.#displayUnit);
-    this.#summaryEl.textContent = `Stack ${r.totalThicknessMm.toFixed(2)} mm · k=${r.effectiveNeutralAxisK.toFixed(3)} · ${r.clickerTonnageTons.toFixed(2)}T (${r.clickerPressRecommendation}) · ${String(r.errorCount)} err / ${String(r.warningCount)} warn`;
-
-    if (r.co2LaserBlocked) {
-      this.#l04BannerEl.hidden = false;
-      applyDataset(this.#l04BannerEl, { blocked: 'true' });
-      this.#l04BannerEl.textContent = `DFM-L04 CO2 LASER BLOCKED (0 B emitted): Toxic/prohibited plies — ${r.co2LaserBlockedPlies.join(', ')}. Switch to Clicker Die or Knife.`;
-    } else {
-      this.#l04BannerEl.hidden = true;
-      clearDataset(this.#l04BannerEl, 'blocked');
-    }
-
-    this.#issuesListEl.replaceChildren();
-    if (r.dfmIssues.length === 0) {
-      this.#issuesListEl.append(createHintText('All 19 Leather & Stitch DFM rules PASS.', 'studio-hint-text'));
-    } else {
-      for (const iss of r.dfmIssues) {
-        const label = getDfmRuleDisplayLabel(iss.ruleId, iss.label);
-        this.#issuesListEl.append(
-          createFieldGroup(
-            `leather-dfm-card leather-dfm-${iss.severity}`,
-            `dfm-issue-${iss.ruleId}`,
-            createHintText(`[${iss.ruleId}] ${label}`, 'leather-dfm-card-head'),
-            createHintText(iss.message, 'leather-dfm-card-msg'),
-            iss.remedy.length > 0 ? createHintText(`Fix: ${iss.remedy}`, 'leather-dfm-card-remedy') : null,
-          ),
-        );
+      if (state.displayUnit !== displayUnit) {
+        displayUnit = state.displayUnit;
+        syncDatumInputDisplay();
       }
-    }
 
-    const cobra = r.cobraClass4Setup;
-    const cobraTxt =
-      cobra !== null
-        ? `Cobra Class 4: Nm ${String(cobra.needleSizeMetric)} (#${String(cobra.needleSizeSinger)}) ${cobra.needlePointCode} · ${cobra.spiRange}`
-        : '';
-    const laceTxt =
-      r.bomSummary.laceId !== null ? ` · Lace ${r.bomSummary.laceLengthM.toFixed(2)} m` : '';
-    this.#bomEl.textContent = `Thread ${r.bomSummary.threadLengthM.toFixed(2)} m (${String(r.bomSummary.stitchCount)} st)${laceTxt}${cobraTxt.length > 0 ? ` · ${cobraTxt}` : ''}`;
+      errorEl.hidden = state.error === null;
+      errorEl.textContent = state.error ?? '';
+      setDisabled(state.busy, evalBtn, exportClickerBtn, exportDstBtn);
+
+      const r = state.result;
+      const cutProcess = cutProcessSelect.value as LeatherCutProcess;
+      const laserLocked = isCo2LaserExportLocked(cutProcess, r);
+      exportSvgBtn.disabled = state.busy || laserLocked;
+
+      if (state.lastExport !== null) {
+        exportStatusEl.textContent = state.lastExport.summary;
+        applyDataset(exportStatusEl, { ok: String(state.lastExport.ok) });
+      }
+
+      const advText = [
+        ...new Set(
+          [r?.chromeTanAdvisory, ...(state.lastExport?.advisories ?? [])].filter(
+            (s): s is string => typeof s === 'string' && s.length > 0,
+          ),
+        ),
+      ].join(' ');
+      advisoryEl.hidden = advText.length === 0;
+      advisoryEl.textContent = advText;
+
+      if (r === null) return;
+
+      datumReadoutEl.textContent = formatBeltDatumReadout(r.beltDatumMm, displayUnit);
+      summaryEl.textContent = `Stack ${r.totalThicknessMm.toFixed(2)} mm · k=${r.effectiveNeutralAxisK.toFixed(3)} · ${r.clickerTonnageTons.toFixed(2)}T (${r.clickerPressRecommendation}) · ${String(r.errorCount)} err / ${String(r.warningCount)} warn`;
+
+      if (r.co2LaserBlocked) {
+        l04BannerEl.hidden = false;
+        applyDataset(l04BannerEl, { blocked: 'true' });
+        l04BannerEl.textContent = `DFM-L04 CO2 LASER BLOCKED (0 B emitted): Toxic/prohibited plies — ${r.co2LaserBlockedPlies.join(', ')}. Switch to Clicker Die or Knife.`;
+      } else {
+        l04BannerEl.hidden = true;
+        clearDataset(l04BannerEl, 'blocked');
+      }
+
+      issuesListEl.replaceChildren();
+      if (r.dfmIssues.length === 0) {
+        issuesListEl.append(createHintText('All 19 Leather & Stitch DFM rules PASS.', 'studio-hint-text'));
+      } else {
+        for (const iss of r.dfmIssues) {
+          const label = getDfmRuleDisplayLabel(iss.ruleId, iss.label);
+          issuesListEl.append(
+            createFieldGroup(
+              `leather-dfm-card leather-dfm-${iss.severity}`,
+              `dfm-issue-${iss.ruleId}`,
+              createHintText(`[${iss.ruleId}] ${label}`, 'leather-dfm-card-head'),
+              createHintText(iss.message, 'leather-dfm-card-msg'),
+              iss.remedy.length > 0 ? createHintText(`Fix: ${iss.remedy}`, 'leather-dfm-card-remedy') : null,
+            ),
+          );
+        }
+      }
+
+      const cobra = r.cobraClass4Setup;
+      const cobraTxt =
+        cobra !== null
+          ? `Cobra Class 4: Nm ${String(cobra.needleSizeMetric)} (#${String(cobra.needleSizeSinger)}) ${cobra.needlePointCode} · ${cobra.spiRange}`
+          : '';
+      const laceTxt =
+        r.bomSummary.laceId !== null ? ` · Lace ${r.bomSummary.laceLengthM.toFixed(2)} m` : '';
+      bomEl.textContent = `Thread ${r.bomSummary.threadLengthM.toFixed(2)} m (${String(r.bomSummary.stitchCount)} st)${laceTxt}${cobraTxt.length > 0 ? ` · ${cobraTxt}` : ''}`;
+    };
   }
 }

@@ -9,6 +9,8 @@
 import { fromCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
+  applyDataset,
+  clearDataset,
   createActionButton,
   createCatalogSelectField,
   createDataTable,
@@ -22,6 +24,8 @@ import {
   createStatusLine,
   createStudioRow,
   createTableRow,
+  setDisabled,
+  syncBannerText,
 } from './panel-helpers.js';
 import type {
   AssemblyBomRowPayload,
@@ -203,31 +207,12 @@ export function sumBomQuantities(rows: readonly AssemblyBomRowPayload[]): number
 
 export class AssemblyWorkbenchPanel {
   readonly element: HTMLElement;
-  readonly #callbacks: AssemblyPanelCallbacks;
-  readonly #presetSelect: HTMLSelectElement;
-  readonly #loadBtn: HTMLButtonElement;
-  readonly #exportStepBtn: HTMLButtonElement;
-  readonly #clearBtn: HTMLButtonElement;
-  readonly #errorEl: HTMLDivElement;
-  readonly #treeEl: HTMLDivElement;
-  readonly #massEl: HTMLDivElement;
-  readonly #inertiaEl: HTMLDivElement;
-  readonly #bomBodyEl: HTMLTableSectionElement;
-  readonly #stepStatusEl: HTMLDivElement;
-  readonly #explodeStrategySelect: HTMLSelectElement;
-  readonly #explodeAutoBtn: HTMLButtonElement;
-  readonly #explodeCollapseBtn: HTMLButtonElement;
-  readonly #explodeFactorInput: HTMLInputElement;
-  readonly #explodeTrailsInput: HTMLInputElement;
-  readonly #explodeUndoBtn: HTMLButtonElement;
-  readonly #explodeRedoBtn: HTMLButtonElement;
-  readonly #explodeReadoutEl: HTMLDivElement;
-
-  readonly #collapsedPaths = new Set<string>();
-  #lastTreeSig = '';
+  readonly render: (st: AssemblyRuntimeState, displayUnit?: DisplayUnit) => void;
 
   constructor(callbacks: AssemblyPanelCallbacks) {
-    this.#callbacks = callbacks;
+    const collapsedPaths = new Set<string>();
+    let lastTreeSig = '';
+    let lastState: AssemblyRuntimeState | null = null;
 
     const header = createDrawerHeader(
       'ASSEMBLY WORKBENCH',
@@ -236,38 +221,38 @@ export class AssemblyWorkbenchPanel {
       () => callbacks.onClose(),
     );
 
-    this.#errorEl = createStatusBanner('asm-error');
+    const errorEl = createStatusBanner('asm-error');
 
-    this.#presetSelect = createCatalogSelectField<AssemblyPresetId>({
+    const presetSelect = createCatalogSelectField<AssemblyPresetId>({
       testId: 'asm-preset-select',
       ariaLabel: 'Assembly Preset',
       defaultValue: 'voron-3level-mini',
     });
-    this.#loadBtn = createActionButton(
+    const loadBtn = createActionButton(
       'Load',
       'asm-load-btn',
-      () => callbacks.onLoadPreset(this.#presetSelect.value as AssemblyPresetId),
+      () => callbacks.onLoadPreset(presetSelect.value as AssemblyPresetId),
       'studio-btn studio-btn-accent',
     );
-    this.#exportStepBtn = createActionButton(
+    const exportStepBtn = createActionButton(
       'Export AP242 XCAF STEP',
       'asm-export-step-btn',
       () => callbacks.onExportStep(),
       'studio-btn studio-btn-accent studio-input-grow',
     );
-    this.#clearBtn = createActionButton('Clear', 'asm-clear-btn', () => callbacks.onClear());
+    const clearBtn = createActionButton('Clear', 'asm-clear-btn', () => callbacks.onClear());
 
-    this.#treeEl = createFieldGroup('asm-tree', 'asm-tree');
-    this.#massEl = createStatusLine('asm-mass-readout', 'Load an assembly preset to compute parallel-axis mass & CoM.');
-    this.#inertiaEl = createHintText('', 'studio-hint-text', 'asm-inertia-readout');
+    const treeEl = createFieldGroup('asm-tree', 'asm-tree');
+    const massEl = createStatusLine('asm-mass-readout', 'Load an assembly preset to compute parallel-axis mass & CoM.');
+    const inertiaEl = createHintText('', 'studio-hint-text', 'asm-inertia-readout');
 
-    this.#bomBodyEl = createEl('tbody');
-    const bomTable = createDataTable(['P/N', 'Part', 'Qty', 'Unit g', 'Total g'], this.#bomBodyEl, 'asm-bom-table', 'asm-bom-table');
+    const bomBodyEl = createEl('tbody');
+    const bomTable = createDataTable(['P/N', 'Part', 'Qty', 'Unit g', 'Total g'], bomBodyEl, 'asm-bom-table', 'asm-bom-table');
 
-    this.#stepStatusEl = createStatusLine('asm-step-status', 'AP242 XCAF STEP export preserves hierarchy & part colors.');
+    const stepStatusEl = createStatusLine('asm-step-status', 'AP242 XCAF STEP export preserves hierarchy & part colors.');
 
     const emitExplode = (patch: Partial<AssemblyExplodeSnapshot>): void => {
-      const cur = this.#lastState?.explode.current ?? createInitialAssemblyExplodeState().current;
+      const cur = lastState?.explode.current ?? createInitialAssemblyExplodeState().current;
       callbacks.onExplodeChange({
         factor: patch.factor ?? cur.factor,
         strategy: patch.strategy ?? cur.strategy,
@@ -275,24 +260,24 @@ export class AssemblyWorkbenchPanel {
       });
     };
 
-    this.#explodeStrategySelect = createCatalogSelectField<AssemblyExplodeStrategy>({
+    const explodeStrategySelect = createCatalogSelectField<AssemblyExplodeStrategy>({
       testId: 'asm-explode-strategy',
       ariaLabel: 'Explode Strategy',
       defaultValue: 'auto',
       onChange: (strategy) => emitExplode({ strategy }),
     });
-    this.#explodeAutoBtn = createActionButton(
+    const explodeAutoBtn = createActionButton(
       'Auto-Explode',
       'asm-explode-auto-btn',
       () => emitExplode({ factor: 1 }),
       'studio-btn studio-btn-accent',
     );
-    this.#explodeCollapseBtn = createActionButton(
+    const explodeCollapseBtn = createActionButton(
       'Collapse',
       'asm-explode-collapse-btn',
       () => emitExplode({ factor: 0 }),
     );
-    this.#explodeFactorInput = createEl('input', {
+    const explodeFactorInput = createEl('input', {
       className: 'asm-explode-slider studio-input-grow',
       testId: 'asm-explode-factor',
       attrs: {
@@ -304,55 +289,55 @@ export class AssemblyWorkbenchPanel {
         'aria-label': 'Explode Factor Percent',
       },
     });
-    this.#explodeFactorInput.addEventListener('input', () => {
-      const pct = Number(this.#explodeFactorInput.value);
+    explodeFactorInput.addEventListener('input', () => {
+      const pct = Number(explodeFactorInput.value);
       if (Number.isFinite(pct)) emitExplode({ factor: pct / 100 });
     });
-    this.#explodeTrailsInput = createEl('input', {
+    const explodeTrailsInput = createEl('input', {
       testId: 'asm-explode-trails-toggle',
       attrs: { type: 'checkbox', 'aria-label': 'Show Explosion Trace Lines' },
     });
-    this.#explodeTrailsInput.checked = true;
-    this.#explodeTrailsInput.addEventListener('change', () => {
-      emitExplode({ showTraceLines: this.#explodeTrailsInput.checked });
+    explodeTrailsInput.checked = true;
+    explodeTrailsInput.addEventListener('change', () => {
+      emitExplode({ showTraceLines: explodeTrailsInput.checked });
     });
-    this.#explodeUndoBtn = createActionButton(
+    const explodeUndoBtn = createActionButton(
       'Undo',
       'asm-explode-undo-btn',
       () => callbacks.onExplodeUndo(),
     );
-    this.#explodeRedoBtn = createActionButton(
+    const explodeRedoBtn = createActionButton(
       'Redo',
       'asm-explode-redo-btn',
       () => callbacks.onExplodeRedo(),
     );
-    this.#explodeReadoutEl = createStatusLine('asm-explode-readout', formatAssemblyExplodeReadout(createInitialAssemblyExplodeState(), 'mm'));
+    const explodeReadoutEl = createStatusLine('asm-explode-readout', formatAssemblyExplodeReadout(createInitialAssemblyExplodeState(), 'mm'));
 
     const body = createDivRow(
       'studio-drawer-body',
-      this.#errorEl,
+      errorEl,
       createPanelSection(
         'MULTI-LEVEL ASSEMBLY SESSION',
-        createStudioRow(this.#presetSelect, this.#loadBtn, this.#clearBtn),
-        createStudioRow(this.#exportStepBtn),
-        this.#stepStatusEl,
+        createStudioRow(presetSelect, loadBtn, clearBtn),
+        createStudioRow(exportStepBtn),
+        stepStatusEl,
       ),
-      createPanelSection('ASSEMBLY TREE (EXPAND / VISIBILITY / SUPPRESS)', this.#treeEl),
-      createPanelSection('MASS & PARALLEL-AXIS INERTIA (A-06)', this.#massEl, this.#inertiaEl),
+      createPanelSection('ASSEMBLY TREE (EXPAND / VISIBILITY / SUPPRESS)', treeEl),
+      createPanelSection('MASS & PARALLEL-AXIS INERTIA (A-06)', massEl, inertiaEl),
       createPanelSection('BILL OF MATERIALS (A-07)', bomTable),
       createPanelSection(
         'EXPLODED VIEW (DISPLAY ONLY)',
-        createStudioRow(this.#explodeStrategySelect, this.#explodeAutoBtn, this.#explodeCollapseBtn),
+        createStudioRow(explodeStrategySelect, explodeAutoBtn, explodeCollapseBtn),
         createStudioRow(
-          this.#explodeFactorInput,
-          createMachCheckLabel(this.#explodeTrailsInput, 'Trace Lines'),
+          explodeFactorInput,
+          createMachCheckLabel(explodeTrailsInput, 'Trace Lines'),
         ),
-        createStudioRow(this.#explodeUndoBtn, this.#explodeRedoBtn),
-        this.#explodeReadoutEl,
+        createStudioRow(explodeUndoBtn, explodeRedoBtn),
+        explodeReadoutEl,
       ),
     );
 
-    this.element = createEl(
+    const element = createEl(
       'section',
       {
         className: 'studio-drawer asm-panel',
@@ -362,215 +347,204 @@ export class AssemblyWorkbenchPanel {
       header,
       body,
     );
-    this.element.hidden = true;
-    this.element.addEventListener('pointerdown', (e) => e.stopPropagation());
-  }
+    element.hidden = true;
+    element.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.element = element;
 
-  #renderTreeNodes(
-    nodes: readonly AssemblyTreeNodePayload[],
-    depth: number,
-    selectedPathKey: string | null,
-    busy: boolean,
-  ): void {
-    for (const node of nodes) {
-      const isSub = node.targetKind === 'subassembly';
-      const collapsed = this.#collapsedPaths.has(node.pathKey);
-      const isSelected = selectedPathKey === node.pathKey;
+    const renderTreeNodes = (
+      nodes: readonly AssemblyTreeNodePayload[],
+      depth: number,
+      selectedPathKey: string | null,
+      busy: boolean,
+    ): void => {
+      for (const node of nodes) {
+        const isSub = node.targetKind === 'subassembly';
+        const collapsed = collapsedPaths.has(node.pathKey);
+        const isSelected = selectedPathKey === node.pathKey;
 
-      const row = createEl('div', {
-        className: `asm-tree-row${isSelected ? ' selected' : ''}${node.suppressed ? ' suppressed' : ''}`,
-        testId: `asm-row-${node.pathKey}`,
-        dataset: { pathKey: node.pathKey, selected: String(isSelected), visible: String(node.visible), suppressed: String(node.suppressed) },
-      });
-      row.style.paddingLeft = `${String(6 + depth * 14)}px`;
-
-      if (isSub) {
-        const expBtn = createEl('button', {
-          className: 'asm-mini-btn',
-          text: collapsed ? '▸' : '▾',
-          title: collapsed ? 'Expand subassembly' : 'Collapse subassembly',
-          testId: `asm-expand-${node.pathKey}`,
-          attrs: { type: 'button', 'aria-expanded': String(!collapsed) },
+        const row = createEl('div', {
+          className: `asm-tree-row${isSelected ? ' selected' : ''}${node.suppressed ? ' suppressed' : ''}`,
+          testId: `asm-row-${node.pathKey}`,
+          dataset: { pathKey: node.pathKey, selected: String(isSelected), visible: String(node.visible), suppressed: String(node.suppressed) },
         });
-        expBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          if (collapsed) this.#collapsedPaths.delete(node.pathKey);
-          else this.#collapsedPaths.add(node.pathKey);
-          this.#lastTreeSig = '';
-          this.#renderCurrentTree();
+        row.style.paddingLeft = `${String(6 + depth * 14)}px`;
+
+        if (isSub) {
+          const expBtn = createEl('button', {
+            className: 'asm-mini-btn',
+            text: collapsed ? '▸' : '▾',
+            title: collapsed ? 'Expand subassembly' : 'Collapse subassembly',
+            testId: `asm-expand-${node.pathKey}`,
+            attrs: { type: 'button', 'aria-expanded': String(!collapsed) },
+          });
+          expBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (collapsed) collapsedPaths.delete(node.pathKey);
+            else collapsedPaths.add(node.pathKey);
+            lastTreeSig = '';
+            renderCurrentTree();
+          });
+          row.append(expBtn);
+        } else {
+          const swatch = createEl('span', { className: 'asm-swatch' });
+          if (node.colorHex !== undefined) swatch.style.background = node.colorHex;
+          row.append(swatch);
+        }
+
+        const labelBtn = createEl('button', {
+          className: 'asm-node-label',
+          text: isSub ? `${node.name} (${String(node.children.length)})` : node.name,
+          title: node.materialName ? `${node.name} · ${node.materialName}` : node.name,
+          attrs: { type: 'button' },
         });
-        row.append(expBtn);
-      } else {
-        const swatch = createEl('span', { className: 'asm-swatch' });
-        if (node.colorHex !== undefined) swatch.style.background = node.colorHex;
-        row.append(swatch);
-      }
-
-      const labelBtn = createEl('button', {
-        className: 'asm-node-label',
-        text: isSub ? `${node.name} (${String(node.children.length)})` : node.name,
-        title: node.materialName ? `${node.name} · ${node.materialName}` : node.name,
-        attrs: { type: 'button' },
-      });
-      labelBtn.addEventListener('click', () => {
-        this.#callbacks.onSelectInstance(isSelected ? null : node.pathKey);
-      });
-
-      const mkB = (
-        className: string,
-        text: string,
-        testId: string,
-        title: string,
-        pressed: boolean,
-        patch: { readonly visible?: boolean; readonly suppressed?: boolean },
-      ): HTMLButtonElement => {
-        const btn = createEl('button', {
-          className,
-          text,
-          title,
-          testId,
-          attrs: { type: 'button', 'aria-pressed': String(pressed) },
+        labelBtn.addEventListener('click', () => {
+          callbacks.onSelectInstance(isSelected ? null : node.pathKey);
         });
-        btn.disabled = busy;
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          this.#callbacks.onUpdateInstance(node.parentAssemblyId, node.instanceId, patch);
-        });
-        return btn;
-      };
 
-      const visBtn = mkB(
-        `asm-mini-btn${node.visible ? ' active' : ''}`,
-        node.visible ? '👁' : '◌',
-        `asm-vis-${node.pathKey}`,
-        node.visible ? 'Hide instance' : 'Show instance',
-        node.visible,
-        { visible: !node.visible },
-      );
+        const mkB = (
+          className: string,
+          text: string,
+          testId: string,
+          title: string,
+          pressed: boolean,
+          patch: { readonly visible?: boolean; readonly suppressed?: boolean },
+        ): HTMLButtonElement => {
+          const btn = createEl('button', {
+            className,
+            text,
+            title,
+            testId,
+            attrs: { type: 'button', 'aria-pressed': String(pressed) },
+          });
+          btn.disabled = busy;
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.onUpdateInstance(node.parentAssemblyId, node.instanceId, patch);
+          });
+          return btn;
+        };
 
-      const supBtn = mkB(
-        `asm-mini-btn${node.suppressed ? ' warn' : ''}`,
-        node.suppressed ? '⊘' : '✓',
-        `asm-sup-${node.pathKey}`,
-        node.suppressed ? 'Unsuppress instance' : 'Suppress instance',
-        node.suppressed,
-        { suppressed: !node.suppressed },
-      );
-
-      row.append(labelBtn, visBtn, supBtn);
-      this.#treeEl.append(row);
-
-      if (isSub && !collapsed && node.children.length > 0) {
-        this.#renderTreeNodes(node.children, depth + 1, selectedPathKey, busy);
-      }
-    }
-  }
-
-  #lastState: AssemblyRuntimeState | null = null;
-
-  #renderCurrentTree(): void {
-    const st = this.#lastState;
-    if (st === null) return;
-    this.#treeEl.replaceChildren();
-    if (st.scene === null || st.scene.tree.length === 0) {
-      this.#treeEl.append(createHintText('No active assembly loaded. Click Load above.', 'studio-hint-text'));
-      return;
-    }
-    this.#renderTreeNodes(st.scene.tree, 0, st.selectedPathKey, st.busy);
-  }
-
-  render(st: AssemblyRuntimeState, displayUnit: DisplayUnit = 'mm'): void {
-    this.#lastState = st;
-    this.element.hidden = !st.open;
-    if (!st.open) return;
-
-    if (this.#presetSelect.value !== st.presetId) {
-      this.#presetSelect.value = st.presetId;
-    }
-    const noScene = st.busy || st.scene === null;
-    this.#loadBtn.disabled = st.busy;
-    this.#clearBtn.disabled = noScene;
-    this.#exportStepBtn.disabled = noScene;
-
-    const ex = st.explode;
-    if (!st.busy) {
-      if (this.#explodeStrategySelect.value !== ex.current.strategy) {
-        this.#explodeStrategySelect.value = ex.current.strategy;
-      }
-      const factorPctStr = String(Math.round(ex.current.factor * 100));
-      if (this.#explodeFactorInput.value !== factorPctStr) {
-        this.#explodeFactorInput.value = factorPctStr;
-      }
-      if (this.#explodeTrailsInput.checked !== ex.current.showTraceLines) {
-        this.#explodeTrailsInput.checked = ex.current.showTraceLines;
-      }
-    }
-    this.#explodeStrategySelect.disabled = noScene;
-    this.#explodeAutoBtn.disabled = noScene;
-    this.#explodeCollapseBtn.disabled = noScene || ex.current.factor === 0;
-    this.#explodeFactorInput.disabled = noScene;
-    this.#explodeTrailsInput.disabled = noScene;
-    this.#explodeUndoBtn.disabled = noScene || ex.undoStack.length === 0;
-    this.#explodeRedoBtn.disabled = noScene || ex.redoStack.length === 0;
-    this.#explodeReadoutEl.textContent = formatAssemblyExplodeReadout(ex, displayUnit);
-    this.#explodeReadoutEl.dataset['factor'] = ex.current.factor.toFixed(2);
-    this.#explodeReadoutEl.dataset['maxDisplacementMm'] = ex.maxDisplacementMm.toFixed(6);
-    this.#explodeReadoutEl.dataset['unit'] = displayUnit;
-    this.#explodeReadoutEl.dataset['strategy'] = ex.current.strategy;
-
-    if (st.error !== null) {
-      this.#errorEl.hidden = false;
-      this.#errorEl.textContent = st.error;
-    } else {
-      this.#errorEl.hidden = true;
-      this.#errorEl.textContent = '';
-    }
-
-    const treeSig = JSON.stringify([
-      st.scene?.assemblyId ?? null,
-      st.scene?.totalInstances ?? 0,
-      st.scene?.mass.totalMassGrams ?? 0,
-      st.selectedPathKey,
-      st.busy,
-      [...this.#collapsedPaths],
-      st.scene?.tree,
-    ]);
-    if (treeSig !== this.#lastTreeSig) {
-      this.#lastTreeSig = treeSig;
-      this.#renderCurrentTree();
-    }
-
-    if (st.scene !== null) {
-      this.#massEl.textContent = formatAssemblyMassReadout(st.scene.mass);
-      this.#massEl.dataset['totalMassGrams'] = st.scene.mass.totalMassGrams.toFixed(3);
-      this.#massEl.dataset['activeInstances'] = String(st.scene.mass.activeInstanceCount);
-      this.#inertiaEl.textContent = formatAssemblyInertiaReadout(st.scene.mass);
-
-      this.#bomBodyEl.replaceChildren();
-      for (const row of st.scene.bom) {
-        const tr = createTableRow(
-          [row.partNumber || '—', row.name, String(row.quantity), row.unitMassGrams.toFixed(1), row.totalMassGrams.toFixed(1)],
-          `asm-bom-row-${row.partDefinitionId}`,
+        const visBtn = mkB(
+          `asm-mini-btn${node.visible ? ' active' : ''}`,
+          node.visible ? '👁' : '◌',
+          `asm-vis-${node.pathKey}`,
+          node.visible ? 'Hide instance' : 'Show instance',
+          node.visible,
+          { visible: !node.visible },
         );
-        if (row.materialName) (tr.children[1] as HTMLElement).title = row.materialName;
-        this.#bomBodyEl.append(tr);
-      }
-    } else {
-      this.#massEl.textContent = 'Load an assembly preset to compute parallel-axis mass & CoM.';
-      delete this.#massEl.dataset['totalMassGrams'];
-      delete this.#massEl.dataset['activeInstances'];
-      this.#inertiaEl.textContent = '';
-      this.#bomBodyEl.replaceChildren();
-    }
 
-    if (st.lastStepExport !== null) {
-      this.#stepStatusEl.dataset['state'] = 'valid';
-      this.#stepStatusEl.dataset['stepBytes'] = String(st.lastStepExport.bytes);
-      this.#stepStatusEl.textContent = `PASS: ${st.lastStepExport.filename} (${st.lastStepExport.schema}, ${String(st.lastStepExport.leafCount)} leaves, ${String(st.lastStepExport.bytes)} B)`;
-    } else {
-      delete this.#stepStatusEl.dataset['state'];
-      delete this.#stepStatusEl.dataset['stepBytes'];
-      this.#stepStatusEl.textContent = 'AP242 XCAF STEP export preserves hierarchy & part colors.';
-    }
+        const supBtn = mkB(
+          `asm-mini-btn${node.suppressed ? ' warn' : ''}`,
+          node.suppressed ? '⊘' : '✓',
+          `asm-sup-${node.pathKey}`,
+          node.suppressed ? 'Unsuppress instance' : 'Suppress instance',
+          node.suppressed,
+          { suppressed: !node.suppressed },
+        );
+
+        row.append(labelBtn, visBtn, supBtn);
+        treeEl.append(row);
+
+        if (isSub && !collapsed && node.children.length > 0) {
+          renderTreeNodes(node.children, depth + 1, selectedPathKey, busy);
+        }
+      }
+    };
+
+    const renderCurrentTree = (): void => {
+      const st = lastState;
+      if (st === null) return;
+      treeEl.replaceChildren();
+      if (st.scene === null || st.scene.tree.length === 0) {
+        treeEl.append(createHintText('No active assembly loaded. Click Load above.', 'studio-hint-text'));
+        return;
+      }
+      renderTreeNodes(st.scene.tree, 0, st.selectedPathKey, st.busy);
+    };
+
+    this.render = (st: AssemblyRuntimeState, displayUnit: DisplayUnit = 'mm'): void => {
+      lastState = st;
+      element.hidden = !st.open;
+      if (!st.open) return;
+
+      if (presetSelect.value !== st.presetId) {
+        presetSelect.value = st.presetId;
+      }
+      const noScene = st.busy || st.scene === null;
+      loadBtn.disabled = st.busy;
+      setDisabled(noScene, clearBtn, exportStepBtn, explodeStrategySelect, explodeAutoBtn, explodeFactorInput, explodeTrailsInput);
+
+      const ex = st.explode;
+      if (!st.busy) {
+        if (explodeStrategySelect.value !== ex.current.strategy) {
+          explodeStrategySelect.value = ex.current.strategy;
+        }
+        const factorPctStr = String(Math.round(ex.current.factor * 100));
+        if (explodeFactorInput.value !== factorPctStr) {
+          explodeFactorInput.value = factorPctStr;
+        }
+        if (explodeTrailsInput.checked !== ex.current.showTraceLines) {
+          explodeTrailsInput.checked = ex.current.showTraceLines;
+        }
+      }
+      explodeCollapseBtn.disabled = noScene || ex.current.factor === 0;
+      explodeUndoBtn.disabled = noScene || ex.undoStack.length === 0;
+      explodeRedoBtn.disabled = noScene || ex.redoStack.length === 0;
+      explodeReadoutEl.textContent = formatAssemblyExplodeReadout(ex, displayUnit);
+      applyDataset(explodeReadoutEl, {
+        factor: ex.current.factor.toFixed(2),
+        maxDisplacementMm: ex.maxDisplacementMm.toFixed(6),
+        unit: displayUnit,
+        strategy: ex.current.strategy,
+      });
+
+      syncBannerText(errorEl, st.error);
+
+      const treeSig = JSON.stringify([
+        st.scene?.assemblyId ?? null,
+        st.scene?.totalInstances ?? 0,
+        st.scene?.mass.totalMassGrams ?? 0,
+        st.selectedPathKey,
+        st.busy,
+        [...collapsedPaths],
+        st.scene?.tree,
+      ]);
+      if (treeSig !== lastTreeSig) {
+        lastTreeSig = treeSig;
+        renderCurrentTree();
+      }
+
+      if (st.scene !== null) {
+        massEl.textContent = formatAssemblyMassReadout(st.scene.mass);
+        applyDataset(massEl, {
+          totalMassGrams: st.scene.mass.totalMassGrams.toFixed(3),
+          activeInstances: String(st.scene.mass.activeInstanceCount),
+        });
+        inertiaEl.textContent = formatAssemblyInertiaReadout(st.scene.mass);
+
+        bomBodyEl.replaceChildren();
+        for (const row of st.scene.bom) {
+          const tr = createTableRow(
+            [row.partNumber || '—', row.name, String(row.quantity), row.unitMassGrams.toFixed(1), row.totalMassGrams.toFixed(1)],
+            `asm-bom-row-${row.partDefinitionId}`,
+          );
+          if (row.materialName) (tr.children[1] as HTMLElement).title = row.materialName;
+          bomBodyEl.append(tr);
+        }
+      } else {
+        massEl.textContent = 'Load an assembly preset to compute parallel-axis mass & CoM.';
+        clearDataset(massEl, 'totalMassGrams', 'activeInstances');
+        inertiaEl.textContent = '';
+        bomBodyEl.replaceChildren();
+      }
+
+      if (st.lastStepExport !== null) {
+        applyDataset(stepStatusEl, { state: 'valid', stepBytes: String(st.lastStepExport.bytes) });
+        stepStatusEl.textContent = `PASS: ${st.lastStepExport.filename} (${st.lastStepExport.schema}, ${String(st.lastStepExport.leafCount)} leaves, ${String(st.lastStepExport.bytes)} B)`;
+      } else {
+        clearDataset(stepStatusEl, 'state', 'stepBytes');
+        stepStatusEl.textContent = 'AP242 XCAF STEP export preserves hierarchy & part colors.';
+      }
+    };
   }
 }
