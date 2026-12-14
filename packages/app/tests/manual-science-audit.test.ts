@@ -293,29 +293,38 @@ import {
   COBRA_CLASS_4_SPI_MAX,
   COBRA_CLASS_4_SPI_MIN,
   CURVED_LAMINATION_BUCKLE_STRAIN_THRESHOLD,
+  DEFAULT_DRY_SHRINKAGE_FRACTION,
   DEFAULT_EU_BUCKLE_FOLD_MM,
   DEFAULT_US_BUCKLE_FOLD_MM,
+  DEFAULT_WET_COMPRESSION_RATIO,
+  DEFAULT_WET_SLIDE_CLEARANCE_MM,
   DEVELOPABLE_CURVATURE_THRESHOLD,
   HIDE_CUT_REGION_CATALOG,
+  KN_PER_US_SHORT_TON,
   LEATHER_FASTENER_CATALOG,
   LEATHER_OZ_TO_MM,
   MM2_PER_SQ_FT,
+  REFERENCE_WET_STRETCH_CRACK_PCT,
+  REFERENCE_WET_STRETCH_WARN_PCT,
   SQUISH_ELASTICITY_PRESETS,
   STANDARD_CHICAGO_POST_LENGTHS_MM,
   STANDARD_RIVET_POST_LENGTHS_MM,
   buildBombeCrownPlyPatterns,
   buildContouredBeltPattern,
   buildCurvedMandrelPlyPatterns,
+  buildDartedBagPanelAndPiping,
   buildDefaultSpecialtyStack,
   buildDropInBagLinerPatterns,
   buildGradedBeltSizeRun,
   buildLacingAndSpiralDiscPatterns,
+  buildLeatherFormingWorkbench,
   buildLeatherProductionBom,
   buildLeatherProductionWorkbench,
   buildMysteryBraidPatterns,
   buildQuiltedPanelPatterns,
   buildSpecialtyCutListReport,
   buildSpecialtyLeatherConstruction,
+  buildWetMoldPatternSet,
   classifyNonLaserableMaterial,
   computeBombeDrapeExpansion,
   computeContouredBeltArc,
@@ -329,8 +338,11 @@ import {
   convertSpecialtyLengthFromMm,
   convertSpecialtyLengthToMm,
   createConeFrustumInput,
+  evaluateGussetCornerDart,
   evaluateHardwareFastenerStackup,
   evaluateMultiPlyClickerTonnage,
+  evaluateSeamTensionBalance,
+  evaluateWetMoldTooling,
   generateTurksHeadGeometry,
   getHideCutRegion,
   isMaterialLaserSafe,
@@ -341,8 +353,12 @@ import {
   ozToMm,
   pitchMmToSpi,
   planHideStripYield,
+  renderLeatherFormingMarkdown,
   renderLeatherProductionMarkdown,
+  renderWetMoldCalculationMarkdown,
+  serializeLeatherFormingJson,
   serializeLeatherProductionJson,
+  serializeWetMoldReportJson,
   solveMatingSeamParity,
   spiToPitchMm,
   sqFtToMm2,
@@ -404,10 +420,10 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.17.0');
+    expect(registry.platformVersion).toBe('1.18.0');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(81);
+    expect(registry.formulas.length).toBe(83);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -3461,5 +3477,263 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(sha256Hex(wb2.benchSheetMarkdown)).toBe(sha256Hex(wb3.benchSheetMarkdown));
     expect(sha256Hex(wb1.reportJson)).toBe(sha256Hex(wb2.reportJson));
     expect(sha256Hex(wb2.reportJson)).toBe(sha256Hex(wb3.reportJson));
+  });
+
+  it('EQ-LEATH-016 & EQ-LEATH-017: executes live wet-molding tooling compensation, Test 4 wall thinning, turned-bag corner darts, piping inversion & lockstitch/saddle-stitch tension balance (Trap L11-L16, Reconciliations #1-#3, K-08 3x)', () => {
+    expect(KN_PER_US_SHORT_TON).toBeCloseTo(8.896443230521, 12);
+    expect(REFERENCE_WET_STRETCH_WARN_PCT).toBe(18);
+    expect(REFERENCE_WET_STRETCH_CRACK_PCT).toBe(25);
+    expect(DEFAULT_WET_COMPRESSION_RATIO).toBe(0.15);
+    expect(DEFAULT_WET_SLIDE_CLEARANCE_MM).toBe(0.35);
+    expect(DEFAULT_DRY_SHRINKAGE_FRACTION).toBe(0.02);
+
+    // 1. Baseline A (EQ-LEATH-016 PASS, LG-4 Holster Buck + Rec #1 finishedTrim & Zero-Fabrication)
+    const baseAInput = {
+      buckLengthMm: 120,
+      buckWidthMm: 50,
+      drawDepthMm: 16,
+      topEdgeRadiusMm: 10,
+      planCornerRadiusMm: 15,
+      draftAngleDeg: 8,
+      dryThicknessMm: 2.8,
+    } as const;
+    const baseA = evaluateWetMoldTooling(baseAInput);
+    expect(baseA.passed).toBe(true);
+    expect(baseA.sourceTag).toBe('reference-default');
+    expect(baseA.cavityFitStatus).toBe('ok');
+    expect(baseA.stretchStatus).toBe('ok');
+    expect(baseA.measuredWithinOwnerLimit).toBeNull();
+    expect(baseA.pressForceStatus).toBe('unmeasured_pressure_todo_owner');
+    expect(baseA.requiredForceKn).toBeNull();
+    expect(baseA.requiredPressTons).toBeNull();
+    expect(baseA.compressedWetThicknessMm).toBeCloseTo(2.38, 6);
+    expect(baseA.recommendedCavityGapMm).toBeCloseTo(2.73, 6);
+    expect(baseA.baseFootprintLengthMm).toBeCloseTo(122.07768, 5);
+    expect(baseA.femaleCavityLengthMm).toBeCloseTo(127.53768, 5);
+    expect(baseA.femaleCavityWidthMm).toBeCloseTo(57.53768, 5);
+    expect(baseA.sidewallArcLengthMm).toBeCloseTo(25.78335, 5);
+    expect(baseA.peakMeridionalStretchPct).toBeCloseTo(17.765138, 5);
+    expect(baseA.predictedMinWallThicknessMm).toBeCloseTo(2.139761, 5);
+    expect(baseA.wallThinningPct).toBeCloseTo(23.579952, 5);
+    expect(baseA.finishedTrimLengthMm).toBeCloseTo(140.07768, 5);
+    expect(baseA.finishedTrimWidthMm).toBeCloseTo(70.07768, 5);
+    expect(baseA.preMoldBlankLengthMm).toBeCloseTo(234.251734, 5);
+    expect(baseA.preMoldBlankWidthMm).toBeCloseTo(162.823162, 5);
+    expect(baseA.projectedBaseAreaMm2).toBeCloseTo(6136.701896, 4);
+    expect(baseA.requiresFlangeReliefNotches).toBe(true);
+
+    // 2. Trap L11(a) pinch-shear-fail & Trap L11(b) loose-wrinkle-warn
+    const l11a = evaluateWetMoldTooling({ ...baseAInput, candidateCavityGapMm: 1.8 });
+    expect(l11a.cavityFitStatus).toBe('pinch-shear-fail');
+    expect(l11a.passed).toBe(false);
+    expect(l11a.femaleCavityLengthMm).toBeCloseTo(125.67768, 5);
+    const l11b = evaluateWetMoldTooling({ ...baseAInput, candidateCavityGapMm: 4.5 });
+    expect(l11b.cavityFitStatus).toBe('loose-wrinkle-warn');
+    expect(l11b.femaleCavityLengthMm).toBeCloseTo(131.07768, 5);
+
+    // 3. Trap L12 deep-draw crack + Test 4 owner override
+    const l12 = evaluateWetMoldTooling({
+      buckLengthMm: 120,
+      buckWidthMm: 50,
+      drawDepthMm: 32,
+      topEdgeRadiusMm: 3,
+      planCornerRadiusMm: 6,
+      draftAngleDeg: 2,
+      dryThicknessMm: 3.6,
+      flangeSlipFraction: 0.4,
+    });
+    expect(l12.stretchStatus).toBe('grain-crack-fail');
+    expect(l12.presserFootCollision).toBe(true);
+    expect(l12.passed).toBe(false);
+    expect(l12.peakMeridionalStretchPct).toBeCloseTo(68.000305, 5);
+    expect(l12.predictedMinWallThicknessMm).toBeCloseTo(1.557433, 5);
+    expect(l12.wallThinningPct).toBeCloseTo(56.737977, 5);
+    const l12Owner = evaluateWetMoldTooling({ ...baseAInput, measuredWetStretchLimitPct: 15.0 });
+    expect(l12Owner.sourceTag).toBe('owner-measured');
+    expect(l12Owner.measuredWithinOwnerLimit).toBe(false);
+    expect(l12Owner.passed).toBe(false);
+
+    // 4. Trap L13 Cobra Class 4 presser-foot collision + 20T/40T press force
+    const l13 = evaluateWetMoldTooling({ ...baseAInput, stitchClearanceMm: 3.0, formingPressureMpa: 0.5 });
+    expect(l13.minStitchClearanceMm).toBeCloseTo(4.8, 6);
+    expect(l13.presserFootCollision).toBe(true);
+    expect(l13.passed).toBe(false);
+    expect(l13.finishedTrimLengthMm).toBeCloseTo(136.07768, 5);
+    expect(l13.finishedTrimWidthMm).toBeCloseTo(66.07768, 5);
+    expect(l13.requiredForceKn).toBeCloseTo(3.068351, 5);
+    expect(l13.requiredPressTons).toBeCloseTo(0.344896, 5);
+    expect(l13.pressForceStatus).toBe('fits_20t_and_40t');
+
+    // 5. Baseline B + Trap L14(a)/(b) + Trap L15(a)/(b) (EQ-LEATH-017 + Rec #2)
+    const baseB = evaluateGussetCornerDart({
+      cornerStitchRadiusMm: 25,
+      seamAllowanceMm: 8,
+      shellThicknessMm: 1.6,
+      linerThicknessMm: 0.8,
+      pipingCordDiameterMm: 2.5,
+      pipingWrapThicknessMm: 0.8,
+      seamSkiveReduction: 0.45,
+      temper: 'firm-vegtan',
+    });
+    expect(baseB.passed).toBe(true);
+    expect(baseB.turnStatus).toBe('ok');
+    expect(baseB.pipingStripWidthMm).toBeCloseTo(26.367256, 5);
+    expect(baseB.cornerExcessArcMm).toBeCloseTo(25.132741, 5);
+    expect(baseB.cornerHoopCompressionRatio).toBeCloseTo(0.64, 6);
+    expect(baseB.dartCountPerCorner).toBe(7);
+    expect(baseB.dartAngularStepDeg).toBeCloseTo(12.857143, 5);
+    expect(baseB.turnInversionIndex).toBeCloseTo(0.1958, 6);
+    const l14a = evaluateGussetCornerDart({
+      cornerStitchRadiusMm: 6,
+      seamAllowanceMm: 4.5,
+      shellThicknessMm: 1.6,
+      linerThicknessMm: 0.8,
+      pipingCordDiameterMm: 3.0,
+      pipingWrapThicknessMm: 1.0,
+      seamSkiveReduction: 0,
+      temper: 'firm-vegtan',
+    });
+    expect(l14a.pipingPinchFail).toBe(true);
+    expect(l14a.passed).toBe(false);
+    const l14b = evaluateGussetCornerDart({
+      cornerStitchRadiusMm: 5,
+      seamAllowanceMm: 6,
+      shellThicknessMm: 1.6,
+      linerThicknessMm: 0.8,
+      seamSkiveReduction: 0,
+      temper: 'firm-vegtan',
+    });
+    expect(l14b.radiusCollapse).toBe(true);
+    expect(l14b.turnStatus).toBe('corner-radius-collapse');
+    expect(l14b.passed).toBe(false);
+    const l15a = evaluateGussetCornerDart({
+      cornerStitchRadiusMm: 15,
+      seamAllowanceMm: 7,
+      shellThicknessMm: 2.8,
+      linerThicknessMm: 1.2,
+      seamSkiveReduction: 0,
+      temper: 'firm-vegtan',
+    });
+    expect(l15a.turnStatus).toBe('unturnable-crease-fail');
+    expect(l15a.turnInversionIndex).toBeCloseTo(0.533333, 5);
+    expect(l15a.requiredSkiveFractionForOk).toBeCloseTo(0.53125, 6);
+    const l15b = evaluateGussetCornerDart({
+      cornerStitchRadiusMm: 15,
+      seamAllowanceMm: 7,
+      shellThicknessMm: 2.8,
+      linerThicknessMm: 1.2,
+      seamSkiveReduction: 0.55,
+      temper: 'firm-vegtan',
+    });
+    expect(l15b.turnStatus).toBe('ok');
+    expect(l15b.turnInversionIndex).toBeCloseTo(0.24, 6);
+    expect(l15b.passed).toBe(true);
+
+    // 6. Trap L16 Cobra Class 4 #277/#207 Lockstitch vs Hand Saddle-Stitch (Rec #3)
+    const cobraPass = evaluateSeamTensionBalance({
+      stitchMode: 'machine-lockstitch-301',
+      stackThicknessMm: 6.4,
+      seamLengthMm: 100,
+      pitchMm: 25.4 / 6,
+      topThreadDiaMm: 0.59,
+      bobbinThreadDiaMm: 0.5,
+      topBreakStrengthN: 178,
+      bobbinBreakStrengthN: 133,
+      needleNm: 200,
+      holeLengthMm: 1.4,
+      topTensionN: 10.144828,
+      bobbinTensionN: 10,
+      holeDragCoeff: 0.35,
+      leatherShearStrengthMpa: 15,
+    });
+    expect(cobraPass.passed).toBe(true);
+    expect(cobraPass.needleFitStatus).toBe('ok');
+    expect(cobraPass.tensionBalanceStatus).toBe('balanced');
+    expect(cobraPass.targetCenteringTopTensionN).toBeCloseTo(10.144828, 5);
+    expect(cobraPass.knotDepthFraction).toBeCloseTo(0.5, 5);
+    expect(cobraPass.threadSeamCapacityN).toBeCloseTo(3976.7, 3);
+    expect(cobraPass.leatherNetSeamCapacityN).toBeCloseTo(6425.19685, 3);
+    expect(cobraPass.singleCutIntegrityRatio).toBe(0);
+
+    const cobraTopTight = evaluateSeamTensionBalance({
+      stitchMode: 'machine-lockstitch-301',
+      stackThicknessMm: 6.4,
+      seamLengthMm: 100,
+      pitchMm: 25.4 / 6,
+      topThreadDiaMm: 0.59,
+      bobbinThreadDiaMm: 0.5,
+      topBreakStrengthN: 178,
+      bobbinBreakStrengthN: 133,
+      needleNm: 200,
+      topTensionN: 18,
+      bobbinTensionN: 6,
+    });
+    expect(cobraTopTight.tensionBalanceStatus).toBe('knots-on-top');
+    expect(cobraTopTight.knotDepthFraction).toBeCloseTo(0.252706, 5);
+    expect(cobraTopTight.passed).toBe(false);
+
+    const cobraSmallNeedle = evaluateSeamTensionBalance({
+      stitchMode: 'machine-lockstitch-301',
+      stackThicknessMm: 6.4,
+      seamLengthMm: 100,
+      pitchMm: 25.4 / 6,
+      topThreadDiaMm: 0.59,
+      bobbinThreadDiaMm: 0.5,
+      topBreakStrengthN: 178,
+      bobbinBreakStrengthN: 133,
+      needleNm: 140,
+      topTensionN: 4,
+      bobbinTensionN: 12,
+    });
+    expect(cobraSmallNeedle.needleFitStatus).toBe('needle-too-small-fray-skip');
+    expect(cobraSmallNeedle.tensionBalanceStatus).toBe('knots-on-bottom');
+    expect(cobraSmallNeedle.passed).toBe(false);
+
+    const saddle = evaluateSeamTensionBalance({
+      stitchMode: 'hand-saddle-stitch',
+      stackThicknessMm: 4.0,
+      seamLengthMm: 100,
+      pitchMm: 3.85,
+      topThreadDiaMm: 0.6,
+      bobbinThreadDiaMm: 0.6,
+      topBreakStrengthN: 145,
+      bobbinBreakStrengthN: 145,
+      holeLengthMm: 1.2,
+    });
+    expect(saddle.passed).toBe(true);
+    expect(saddle.governingFailureMode).toBe('leather-perforation-governed');
+    expect(saddle.threadSeamCapacityN).toBeCloseTo(5800, 4);
+    expect(saddle.leatherNetSeamCapacityN).toBeCloseTo(4129.87013, 4);
+    expect(saddle.singleCutIntegrityRatio).toBe(1);
+
+    // 7. 3-pattern & 2-pattern 2D CAM + K-08 3x byte-identical LF-only Markdown & JSON determinism
+    const set = buildWetMoldPatternSet(baseAInput);
+    expect(set.patterns).toHaveLength(3);
+    expect(renderWetMoldCalculationMarkdown(baseA)).toBe(set.calculationSheetMarkdown);
+    expect(serializeWetMoldReportJson(baseA)).toBe(set.reportJson);
+    const darted = buildDartedBagPanelAndPiping({
+      cornerStitchRadiusMm: 25,
+      seamAllowanceMm: 8,
+      shellThicknessMm: 1.6,
+      linerThicknessMm: 0.8,
+      pipingCordDiameterMm: 2.5,
+      pipingWrapThicknessMm: 0.8,
+      seamSkiveReduction: 0.45,
+      temper: 'firm-vegtan',
+    });
+    expect(darted.patterns).toHaveLength(2);
+
+    for (const mode of ['wet-mold-tooling', 'turned-gusset-darts', 'seam-tension-balance'] as const) {
+      const r1 = buildLeatherFormingWorkbench({ mode });
+      const r2 = buildLeatherFormingWorkbench({ mode });
+      const r3 = buildLeatherFormingWorkbench({ mode });
+      expect(renderLeatherFormingMarkdown(r1)).toBe(r1.calculationSheetMarkdown);
+      expect(serializeLeatherFormingJson(r1)).toBe(r1.reportJson);
+      expect(r1.calculationSheetMarkdown).not.toContain('\r');
+      expect(sha256Hex(r1.calculationSheetMarkdown)).toBe(sha256Hex(r2.calculationSheetMarkdown));
+      expect(sha256Hex(r2.calculationSheetMarkdown)).toBe(sha256Hex(r3.calculationSheetMarkdown));
+      expect(sha256Hex(r1.reportJson)).toBe(sha256Hex(r2.reportJson));
+      expect(sha256Hex(r2.reportJson)).toBe(sha256Hex(r3.reportJson));
+    }
   });
 });

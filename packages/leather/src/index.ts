@@ -79,3 +79,4 @@ export * from './materials/index.js';
 export * from './dfm/index.js';
 export * from './stitching/index.js';
 export * from './production/index.js';
+export * from './forming/index.js';

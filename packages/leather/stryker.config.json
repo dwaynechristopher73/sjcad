@@ -35,6 +35,8 @@
     "src/patterns/specialty-cutlist.ts",
     "src/production/contoured-grading-and-lacing.ts",
     "src/production/hide-yield-and-shop-costing.ts",
+    "src/forming/wet-molding-tooling.ts",
+    "src/forming/gusset-darts-and-seam-balance.ts",
     "src/patterns/wallet-template.ts",
     "src/patterns/watch-strap-template.ts",
     "src/stitching/catalog.ts",
