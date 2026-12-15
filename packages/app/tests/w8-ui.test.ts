@@ -56,6 +56,7 @@ describe('W8-UI-CAM: CamPanel Pure Helpers & OR-08 Dialect Ordering', () => {
       '3plus2-positional',
       '5-axis-swarf',
       'workholding-and-probing',
+      'highspeed-trochoidal-sld',
     ]);
     expect(CAM_WCS_OPTIONS.map((w) => w.value)).toEqual(['G54', 'G55', 'G56', 'G57', 'G58', 'G59']);
   });

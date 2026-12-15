@@ -173,6 +173,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'cam-workholding-setups',
       'cam-probing-pickup-a',
       'cam-probing-pickup-b',
+      'cam-highspeed-trochoidal',
+      'cam-highspeed-chatter-sld',
     ]),
   }),
 ]);

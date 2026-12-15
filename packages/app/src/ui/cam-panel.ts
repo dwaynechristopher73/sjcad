@@ -7,6 +7,9 @@
 import type {
   CamMaterialPresetId,
   CamWcsOffset,
+  EndmillSubstrateKind,
+  HighSpeedMachineId,
+  HighSpeedWorkbenchMode,
   MillTurnBackPlotReport,
   MillTurnMachinePresetId,
   PostDialectId,
@@ -52,6 +55,8 @@ import {
 import type {
   CamGenerateRequestParams,
   CamGenerateResultPayload,
+  CamHighSpeedGenerateParams,
+  CamHighSpeedSummaryMeta,
   CamPostRequestParams,
   CamPostResultPayload,
   CamSimEngineId,
@@ -91,6 +96,7 @@ export const CAM_STRATEGY_OPTIONS: readonly SelectOptionItem<CamUiStrategyId>[] 
   { value: '3plus2-positional', label: '3+2 Indexed' },
   { value: '5-axis-swarf', label: '5-Axis Swarf' },
   { value: 'workholding-and-probing', label: 'Multi-Setup Workholding & Probing' },
+  { value: 'highspeed-trochoidal-sld', label: 'High-Speed Trochoidal, Deflection & Chatter SLD' },
 ]);
 
 export const CAM_WCS_OPTIONS: readonly SelectOptionItem<CamWcsOffset>[] = Object.freeze(
@@ -227,9 +233,32 @@ export function formatWorkholdingProbeSummary(bp: WorkholdingProbeBackPlotReport
   return `${bp.passed ? 'PROBE BACK-PLOT PASS' : 'PROBE BACK-PLOT FAIL'} · ${bp.dialect} · ${bp.wcsOffset} · safety ${String(safeCnt)}/7 · forbidden ${String(bp.forbiddenCncTokenCount)}`;
 }
 
+export function validateCamHighSpeedInput(
+  h: CamHighSpeedGenerateParams,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  const base = validateNumericRanges([
+    [h.slotWidthMm, 0, 1000, 'Slot width must be in (0, 1000] mm.', 'open-lo'],
+    [h.slotLengthMm, 0, 1000, 'Slot length must be in (0, 1000] mm.', 'open-lo'],
+    [h.overallStickoutMm, 0, 250, 'Overall stickout must be in (0, 250] mm.', 'open-lo'],
+    ...(h.internalCornerRadiusMm !== null
+      ? [[h.internalCornerRadiusMm, 0, 500, 'Internal corner radius must be in (0, 500] mm.', 'open-lo'] as const]
+      : []),
+  ]);
+  if (!base.ok) return base;
+  if (h.slotLengthMm < h.slotWidthMm) {
+    return { ok: false, error: 'Slot length must be >= slot width.' };
+  }
+  return { ok: true };
+}
+
+export function formatHighSpeedSummary(m: CamHighSpeedSummaryMeta): string {
+  return `${m.passed ? 'HS CAM PASS' : 'HS CAM FAIL'} · RCTF ${m.rctfApplied.toFixed(3)} · corner ${m.cornerStatus} · defl ${m.tipDeflectionUm.toFixed(2)} µm · chatter ${m.chatterStatus} (sweet ${String(Math.round(m.sweetSpotRpm))} RPM)`;
+}
+
 export function validateCamGenerateInput(
   p: CamGenerateRequestParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  if (p.highSpeed?.enabled === true) return validateCamHighSpeedInput(p.highSpeed);
   if (p.workholding?.enabled === true) return validateCamWorkholdingInput(p.workholding);
   if (p.turning?.enabled === true) {
     return p.turning.operation.startsWith('millturn-')
@@ -278,9 +307,14 @@ export function formatCamBackPlotSummary(r: CamPostResultPayload): string {
 export class CamPanel {
   readonly element: HTMLElement;
   readonly #whControlsEl: HTMLDivElement;
+  readonly #hsControlsEl: HTMLDivElement;
   readonly #stratSel: HTMLSelectElement;
   readonly #whJawStepIn: HTMLInputElement;
   readonly #whProbeTipIn: HTMLInputElement;
+  readonly #hsSlotWidthIn: HTMLInputElement;
+  readonly #hsSlotLengthIn: HTMLInputElement;
+  readonly #hsCornerRadiusIn: HTMLInputElement;
+  readonly #hsStickoutIn: HTMLInputElement;
   readonly render: (state: CamRuntimeState, displayUnit?: DisplayUnit) => void;
 
   constructor(cb: CamPanelCallbacks) {
@@ -294,6 +328,7 @@ export class CamPanel {
     const mmVals = {
       sd: 2.5, so: 2.0, pitch: 0.5, od: 12.0, chuck: -48.0, tPitch: 1.0, blade: 2.0,
       mtFeat: 8.0, mtDia: 2.0, mtDepth: 5.0, whJaw: 6.35, whTip: 6.0,
+      hsSlotW: 16.0, hsSlotL: 60.0, hsCornerR: 12.0, hsStickout: 32.0,
     };
 
     const errorEl = createStatusBanner('cam-error');
@@ -327,19 +362,48 @@ export class CamPanel {
     const whJawStepLbl = mkF('Jaw Step / Parallel (mm)', this.#whJawStepIn);
     const whProbeTipLbl = mkF('Stylus / Edge-Finder Ø (mm)', this.#whProbeTipIn);
 
+    const hsModeSel = sel<HighSpeedWorkbenchMode>('cam-hs-mode-select', 'High-Speed Analysis Mode', 'full-highspeed-workbench');
+    const hsMachineSel = sel<HighSpeedMachineId>('cam-hs-machine-select', 'High-Speed Machine Preset', 'haas-mini-mill');
+    const hsSubSel = sel<EndmillSubstrateKind>('cam-hs-substrate-select', 'Endmill Substrate', 'carbide');
+    this.#hsSlotWidthIn = tinyNum('cam-hs-slot-width-mm', 'Slot Width', 16.0, '0.5', '1', '1000');
+    this.#hsSlotLengthIn = tinyNum('cam-hs-slot-length-mm', 'Slot Length', 60.0, '1', '1', '1000');
+    this.#hsCornerRadiusIn = tinyNum('cam-hs-corner-radius-mm', 'Internal Corner Radius', 12.0, '0.5', '0', '500');
+    this.#hsStickoutIn = tinyNum('cam-hs-stickout-mm', 'Tool Stickout', 32.0, '1', '4', '250');
+    const hsSlotWLbl = mkF('Slot Width (mm)', this.#hsSlotWidthIn);
+    const hsSlotLLbl = mkF('Slot Length (mm)', this.#hsSlotLengthIn);
+    const hsCornerRLbl = mkF('Corner Radius (mm)', this.#hsCornerRadiusIn);
+    const hsStickoutLbl = mkF('Tool Stickout (mm)', this.#hsStickoutIn);
+    const hsApplyRctfBox = createLabeledCheckbox('Apply Radial Chip-Thinning (RCTF)', 'cam-hs-apply-rctf-cb', true);
+
     const diaSel = sel<PostDialectId>('cam-dialect-select', 'Dialect', 'haas-ngc');
     const unitSel = sel<'mm' | 'in'>('cam-units-select', 'Units', 'mm');
+    const buildHsParams = (): CamHighSpeedGenerateParams => ({
+      enabled: true as const,
+      mode: hsModeSel.value as HighSpeedWorkbenchMode,
+      machineId: hsMachineSel.value as HighSpeedMachineId,
+      substrate: hsSubSel.value as EndmillSubstrateKind,
+      slotWidthMm: mmVals.hsSlotW,
+      slotLengthMm: mmVals.hsSlotL,
+      internalCornerRadiusMm: mmVals.hsCornerR > 0 ? mmVals.hsCornerR : null,
+      overallStickoutMm: mmVals.hsStickout,
+      applyRctf: hsApplyRctfBox.checkbox.checked,
+      outputUnits: unitSel.value as 'mm' | 'in',
+    });
+
+    const baseCamReq = (strategy: CamUiStrategyId) => ({
+      toolId: toolSel.value,
+      materialId: matSel.value as CamMaterialPresetId,
+      strategy,
+      wcsOffset: wcsSel.value as CamWcsOffset,
+      stepdownMm: mmVals.sd,
+      stepoverMm: mmVals.so,
+      targetEngagementDeg: Number(engIn.value),
+    });
 
     const genBtn = mkB('studio-primary-btn', 'Generate Toolpath', 'cam-generate-btn', () => {
       const strat = this.#stratSel.value as CamUiStrategyId;
       cb.onGenerateToolpath({
-        toolId: toolSel.value,
-        materialId: matSel.value as CamMaterialPresetId,
-        strategy: strat,
-        wcsOffset: wcsSel.value as CamWcsOffset,
-        stepdownMm: mmVals.sd,
-        stepoverMm: mmVals.so,
-        targetEngagementDeg: Number(engIn.value),
+        ...baseCamReq(strat),
         ...(strat === 'workholding-and-probing'
           ? {
               workholding: {
@@ -353,7 +417,9 @@ export class CamPanel {
                 stylusOrEdgeFinderDiameterMm: mmVals.whTip,
               },
             }
-          : {}),
+          : strat === 'highspeed-trochoidal-sld'
+            ? { highSpeed: buildHsParams() }
+            : {}),
       });
     });
     const clrBtn = mkB('studio-secondary-btn', 'Clear Overlay', 'cam-clear-btn', () => cb.onClearOverlay());
@@ -410,13 +476,7 @@ export class CamPanel {
       const op = turnOpSel.value as CamTurningOpPresetId;
       const isMt = op.startsWith('millturn-');
       cb.onGenerateToolpath({
-        toolId: toolSel.value,
-        materialId: matSel.value as CamMaterialPresetId,
-        strategy: op,
-        wcsOffset: wcsSel.value as CamWcsOffset,
-        stepdownMm: mmVals.sd,
-        stepoverMm: mmVals.so,
-        targetEngagementDeg: Number(engIn.value),
+        ...baseCamReq(op),
         turning: {
           enabled: true,
           operation: op,
@@ -500,9 +560,45 @@ export class CamPanel {
     );
     this.#whControlsEl.hidden = true;
     this.#whControlsEl.style.display = 'none';
+
+    const hsEmitBtn = mkB('studio-secondary-btn', 'Emit High-Speed NC / DRO Sheet', 'cam-hs-emit-nc-btn', () =>
+      cb.onPostProcess({
+        dialect: 'haas-ngc',
+        outputUnits: unitSel.value as 'mm' | 'in',
+        programNumber: 9101,
+        highSpeedPost: {
+          enabled: true,
+          machineId: hsMachineSel.value as HighSpeedMachineId,
+          mode: hsModeSel.value as HighSpeedWorkbenchMode,
+          outputUnits: unitSel.value as 'mm' | 'in',
+          generateSnapshot: { ...baseCamReq('highspeed-trochoidal-sld'), highSpeed: buildHsParams() },
+        },
+      }),
+    );
+    const hsStatEl = createStatusBanner('cam-hs-status', {
+      className: 'studio-result-box',
+      hidden: false,
+      dataset: { state: 'idle', forbiddenTokens: '0', frfCalibrated: 'false' },
+    });
+    const hsPreEl = createPreBox('cam-hs-preview', 'horo-sheet-pre');
+    this.#hsControlsEl = createFieldGroup(
+      'mach-d02-body',
+      'cam-highspeed-controls',
+      mkF('Analysis Mode', hsModeSel),
+      createDivRow('studio-row', mkF('Machine (FRF)', hsMachineSel), mkF('Substrate', hsSubSel)),
+      createDivRow('studio-row', hsSlotWLbl, hsSlotLLbl),
+      createDivRow('studio-row', hsCornerRLbl, hsStickoutLbl),
+      hsApplyRctfBox.row,
+      hsEmitBtn,
+      hsStatEl,
+      hsPreEl,
+    );
+    this.#hsControlsEl.hidden = true;
+    this.#hsControlsEl.style.display = 'none';
     this.#stratSel.addEventListener('change', () => {
       const isWh = this.#stratSel.value === 'workholding-and-probing';
       setDisplayVisible(this.#whControlsEl, isWh);
+      setDisplayVisible(this.#hsControlsEl, this.#stratSel.value === 'highspeed-trochoidal-sld');
     });
 
     const tpPane = createFieldGroup(
@@ -511,6 +607,7 @@ export class CamPanel {
       createHintText('reference-default feeds/speeds (6k–10k rpm shop CNC class — verify before cutting)', 'mach-dfm-item', 'cam-material-badge'),
       mkF('Strategy', this.#stratSel),
       this.#whControlsEl,
+      this.#hsControlsEl,
       mkF('Tool', toolSel),
       createDivRow('studio-grid-2', mkF('Material', matSel), mkF('WCS', wcsSel)),
       createDivRow('studio-grid-3', sdLbl, soLbl, mkF('Engage °', engIn)),
@@ -529,6 +626,10 @@ export class CamPanel {
       [soIn, 'so'],
       [this.#whJawStepIn, 'whJaw'],
       [this.#whProbeTipIn, 'whTip'],
+      [this.#hsSlotWidthIn, 'hsSlotW'],
+      [this.#hsSlotLengthIn, 'hsSlotL'],
+      [this.#hsCornerRadiusIn, 'hsCornerR'],
+      [this.#hsStickoutIn, 'hsStickout'],
       [turnOdIn, 'od'],
       [turnChuckIn, 'chuck'],
       [turnPitchIn, 'tPitch'],
@@ -599,6 +700,10 @@ export class CamPanel {
           [mtCutDepthLbl, 'Cut Depth / Z-Len', mtCutDepthIn, '0.5', () => mmVals.mtDepth],
           [whJawStepLbl, 'Jaw Step / Parallel', this.#whJawStepIn, '0.25', () => mmVals.whJaw],
           [whProbeTipLbl, 'Stylus / Edge-Finder Ø', this.#whProbeTipIn, '0.1', () => mmVals.whTip],
+          [hsSlotWLbl, 'Slot Width', this.#hsSlotWidthIn, '0.5', () => mmVals.hsSlotW],
+          [hsSlotLLbl, 'Slot Length', this.#hsSlotLengthIn, '1', () => mmVals.hsSlotL],
+          [hsCornerRLbl, 'Corner Radius', this.#hsCornerRadiusIn, '0.5', () => mmVals.hsCornerR],
+          [hsStickoutLbl, 'Tool Stickout', this.#hsStickoutIn, '1', () => mmVals.hsStickout],
         ],
         { clearBounds: true },
       );
@@ -636,16 +741,18 @@ export class CamPanel {
       const hasTp = state.toolpath !== null;
       const hasTurn = state.toolpath?.turningMeta !== undefined;
       const hasWh = state.toolpath?.workholdingMeta !== undefined;
+      const hasHs = state.toolpath?.highSpeedMeta !== undefined;
       const hasTurnPost = state.post?.turningBackPlot !== undefined || state.post?.millTurnBackPlot !== undefined;
       genBtn.disabled = state.busy;
       clrBtn.disabled = state.busy || (!hasTp && state.sim === null);
-      simBtn.disabled = state.busy || !hasTp || hasTurn || hasWh;
-      postBtn.disabled = state.busy || !hasTp || hasTurn || hasWh;
+      simBtn.disabled = state.busy || !hasTp || hasTurn || hasWh || hasHs;
+      postBtn.disabled = state.busy || !hasTp || hasTurn || hasWh || hasHs;
       dlBtn.disabled = state.busy || state.post === null;
       turnGenBtn.disabled = state.busy;
       turnPostBtn.disabled = state.busy || !hasTurn;
       turnDlBtn.disabled = state.busy || !hasTurnPost;
       whEmitBtn.disabled = state.busy;
+      hsEmitBtn.disabled = state.busy;
 
       if (state.toolpath !== null) {
         const t = state.toolpath;
@@ -782,6 +889,34 @@ export class CamPanel {
           forbiddenTokens: '0',
         });
         syncBannerText(whPreEl, null);
+      }
+
+      const hsPost = state.post?.highSpeedPostReport;
+      const hsMeta = state.toolpath?.highSpeedMeta;
+      if (hsPost !== undefined || hsMeta !== undefined) {
+        const src = hsPost ?? hsMeta!;
+        const txt = hsPost !== undefined
+          ? `${hsPost.passed ? 'HS POST PASS' : 'HS POST FAIL'} · ${hsPost.machineId} · ${state.post!.filename} (${String(state.post!.lineCount)} lines) · forbidden ${String(hsPost.forbiddenCncTokenCount)} · sweet ${String(Math.round(hsPost.sweetSpotRpm))} RPM`
+          : formatHighSpeedSummary(hsMeta!);
+        const deflUm = hsPost !== undefined ? hsPost.deflectionUm : hsMeta!.tipDeflectionUm;
+        setStatusBox(hsStatEl, txt, {
+          state: src.passed ? 'valid' : 'invalid',
+          passed: String(src.passed),
+          rctf: src.rctfApplied.toFixed(3),
+          cornerStatus: src.cornerStatus,
+          deflectionUm: deflUm.toFixed(2),
+          chatterStatus: src.chatterStatus,
+          sweetRpm: String(Math.round(src.sweetSpotRpm)),
+          forbiddenTokens: String(src.forbiddenCncTokenCount),
+          frfCalibrated: String(src.frfCalibrated),
+        });
+        syncBannerText(hsPreEl, formatTruncatedLines(hsPost !== undefined ? state.post!.code : hsMeta!.calculationSheetMarkdown, 42));
+      } else {
+        setStatusBox(hsStatEl, 'Select mode/machine and click Generate Toolpath or Emit High-Speed NC / DRO Sheet.', {
+          state: 'idle', passed: null, rctf: null, cornerStatus: null, deflectionUm: null,
+          chatterStatus: null, sweetRpm: null, forbiddenTokens: '0', frfCalibrated: 'false',
+        });
+        syncBannerText(hsPreEl, null);
       }
 
       if (state.post !== null) {

@@ -95,5 +95,6 @@ export * from './posts/index.js';
 export * from './verify/index.js';
 export * from './turning/index.js';
 export * from './workholding/index.js';
+export * from './highspeed/index.js';
 // NOTE (ADR 018): `./benchmarks/multiaxis-benchmarks.js` is intentionally omitted from the
 // runtime barrel so `cad.worker.ts` can never transitively bundle clean-room benchmark fixtures.

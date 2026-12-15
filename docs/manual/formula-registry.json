@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.18.0",
+  "platformVersion": "1.19.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2655,6 +2655,79 @@
         "K-08"
       ],
       "calibrationTests": []
+    },
+    {
+      "id": "EQ-CAM-014",
+      "title": "High-Speed Trochoidal / Adaptive Slot Milling, Radial Chip-Thinning Factor (RCTF), Law-of-Cosines Internal Corner Engagement Guard & Zero-G-Code Bridgeport DRO (Trap C1, C2, C6a)",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "exact-analytical",
+      "formula": "theta_e = acos(1 - 2*a_e/D); RCTF_exact = a_e < D/2 ? 1/(2*sqrt((a_e/D)*(1 - a_e/D))) : 1.0; f_z_prog = h_target * min(RCTF_exact, RCTF_max); v_f = min(N*z*f_z_prog, v_f_max); h_m = f_z_act*(2*a_e/(D*theta_e)); cos(theta_corner) = ((R_c - a_e)^2 - (R_c - R_t)^2 - R_t^2)/(2*R_t*(R_c - R_t)); k_arc = (R_c - R_t)/R_c; v_f_corner = v_f*k_arc*min(1, theta_e/theta_corner); R_loop = (W_slot - D)/2; v_f_loop = v_f*R_loop/(R_loop + R_t); Q_inst = a_p*a_e*v_f/1000",
+      "units": "mm, deg, mm/min, rev/min, cm^3/min",
+      "toleranceOrBound": "BaseA1 Al 6061-T6 (D=10, z=4, N=6400, W=16, L=60, a_p=8, a_e=1, h=0.04, R_c=12): theta_e=36.869898 deg, rctfExact=1.666667, v_f=1706.666667, v_f_loop=640.000000, theta_corner=47.822581 deg, v_f_corner=767.546008, N_loops=44, Q_inst=13.653333, Q_avg=8.864969; BaseA2 316L PASS; Trap C1 rubbing FAIL (0.013022 < 0.015 mm) / servo clamp 3.5 / D/2 exact 1.0; Trap C2 corner peel WARN (63.896119 deg) & choke FAIL (R_c=5.1); Trap C6a Bridgeport DRO .md forbiddenCncTokenCount === 0 (OR-04); K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/cam/src/highspeed/trochoidal-slot-rctf.ts"
+      ],
+      "exportedSymbols": [
+        "HighSpeedCamError",
+        "DEFAULT_MAX_RCTF_FACTOR",
+        "DEFAULT_CHIP_CLEAR_LIFT_MM",
+        "HIGHSPEED_MACHINE_DYNAMICS_PRESETS",
+        "HIGHSPEED_MATERIAL_KIENZLE_PRESETS",
+        "computeRadialChipThinningFactor",
+        "computeInternalCornerEngagement",
+        "evaluateTrochoidalSlotKinematics",
+        "generateTrochoidalSlotPlan",
+        "renderTrochoidalSlotSvg",
+        "renderTrochoidalCalculationMarkdown",
+        "serializeTrochoidalReportJson"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/highspeed/trochoidal-slot-rctf.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-06",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
+    },
+    {
+      "id": "EQ-CAM-015",
+      "title": "Kienzle Cutting Force, Stepped-Shank Cantilever Endmill Deflection & Altintas-Budak (1995) ZOA Regenerative Chatter Stability Lobe Diagram (Trap C3-C6b)",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "domain": "cam",
+      "provenance": "exact-analytical",
+      "formula": "k_c = k_c1.1*h_m^(-m_c); P_cut = k_c*Q_inst/60000; T = F_t_mean*(D/2)/1000; F_lat = F_t_peak*sqrt(1 + K_r^2); d_eff = kappa_core(z)*D; delta_tip = (F_lat/E)*(J(a,L,0,L_s)/I_s + J(a,L,L_s,a)/I_f); SF_bend = sigma_allow/max(sigma_shank, sigma_flute); det(I + Lambda*G(i*w_c)*A_0) = 0; b_lim = -2*pi*Lambda_R/(z*K_t)*(1 + (Lambda_I/Lambda_R)^2)*1e3; N_k = 60*f_c/(z*(k + eps/(2*pi)))",
+      "units": "mm, um, N, MPa, kW, N*m, Hz, rev/min",
+      "toleranceOrBound": "BaseB1 D10 4F Carbide (L_f=22, L=32): k_c=1186.083200, F_lat=396.258309, delta_tip=16.180403 um, taper=6.300447 um, SF=11.383658, b_lim_min=7.253495, b_lim(6400)=39.271815, sweetSpot=10000 RPM; BaseB2 stepped D3/D6 (I_s=63.617251 vs I_f=1.628602, sigma_flute=445.983105); Trap C3 carbide 2266.408731 vs HSS 6475.453517 um (exact 600/210 ratio); Trap C4 chatter FAIL 1.212372 -> sweetSpot 14.678970 PASS; Trap C5 Tormach overload (2.258870 kW / 8.628247 N*m) & 9000 RPM harmonic (2.000000); Trap C6b customFrf owner-calibrated (10.477596 / 20.373805 / 7250 RPM); |det| <= 1e-12; K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/cam/src/highspeed/deflection-and-chatter-sld.ts"
+      ],
+      "exportedSymbols": [
+        "HIGHSPEED_FRF_NON_CERTIFICATION_DISCLAIMER",
+        "ENDMILL_SUBSTRATE_PROPERTIES",
+        "getFluteCoreStiffnessFactor",
+        "evaluateCantileverEndmillDeflection",
+        "evaluateAltintasBudakSld",
+        "evaluateDeflectionAndChatterSld",
+        "buildHighSpeedCamWorkbench",
+        "renderHighSpeedWorkbenchMarkdown",
+        "serializeHighSpeedWorkbenchJson"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/highspeed/deflection-and-chatter-sld.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-06",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
     }
   ]
 }
