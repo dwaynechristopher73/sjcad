@@ -255,6 +255,60 @@
       "category": "CAM & Toolpaths",
       "summary": "Compute the multi-axis cutter trajectory off-thread and display rapid/feed moves in the viewport."
     },
+    "cam-hs-apply-rctf-cb": {
+      "category": "CAM & Toolpaths",
+      "title": "Apply Radial Chip-Thinning Factor (RCTF)",
+      "summary": "Compensates programmed feed per tooth when radial stepover is under half the cutter diameter so flutes maintain safe uncut chip thickness.",
+      "tip": "Disabling RCTF on light stepovers exposes stainless steel and tough alloys to rubbing and rapid work-hardening."
+    },
+    "cam-hs-corner-radius-mm": {
+      "category": "CAM & Toolpaths",
+      "title": "Internal Concave Corner Radius",
+      "summary": "Specifies the internal fillet radius along the slot wall to compute Law-of-Cosines engagement spikes and throttled arc centerline feed.",
+      "tip": "Enter 0 for a straight slot; radii near the tool radius trigger a corner-choke fail requiring a smaller cutter."
+    },
+    "cam-hs-emit-nc-btn": {
+      "category": "CAM & Toolpaths",
+      "title": "Emit High-Speed NC / DRO Sheet",
+      "summary": "Exports a deterministic Haas NGC (.nc), Tormach PathPilot (.ngc), or zero-G-code Bridgeport Series I manual DRO slot sheet (.md).",
+      "tip": "Bridgeport Series I mode outputs dual mm/in coordinate passes with strictly zero numerical control motion codes."
+    },
+    "cam-hs-machine-select": {
+      "category": "CAM & Toolpaths",
+      "title": "High-Speed Shop Machine & FRF Preset",
+      "summary": "Selects the Haas Mini Mill, Tormach 1100MX, or Bridgeport Series I travel envelope, spindle power/torque limits, and reference modal FRF.",
+      "tip": "Default modal stiffness and natural frequency are reference estimates until calibrated via owner impact tap testing."
+    },
+    "cam-hs-mode-select": {
+      "category": "CAM & Toolpaths",
+      "title": "High-Speed CAM Analysis Mode",
+      "summary": "Chooses Trochoidal Slot & RCTF kinematics, Stepped-Shank Deflection & Altintas-Budak Chatter SLD, or the combined High-Speed Workbench.",
+      "tip": "Combined workbench mode feeds the exact RCTF-adjusted chip load directly into cutting-force, deflection, and stability-lobe calculations."
+    },
+    "cam-hs-slot-length-mm": {
+      "category": "CAM & Toolpaths",
+      "title": "Trochoidal Slot Overall Length",
+      "summary": "Sets the total end-to-end slot length in the active display unit to compute trochoidal loop count, cycle time, and average removal rate.",
+      "tip": "Syncs cleanly across mm, um, and in without rounding drift and must be at least as large as slot width."
+    },
+    "cam-hs-slot-width-mm": {
+      "category": "CAM & Toolpaths",
+      "title": "Trochoidal Slot Width",
+      "summary": "Sets the target finished slot width in the active display unit to compute loop radius, outer-edge feed compensation, and chip clearance.",
+      "tip": "Must exceed the selected cutter diameter; slot widths below 1.15x cutter diameter trigger a narrow-slot choke fail."
+    },
+    "cam-hs-stickout-mm": {
+      "category": "CAM & Toolpaths",
+      "title": "Endmill Overall Stickout",
+      "summary": "Sets total cutter overhang from collet face to tip for two-step Euler-Bernoulli shank and fluted-core deflection and bending stress.",
+      "tip": "Tip deflection scales roughly with the cube of stickout; choke the endmill as short as clearance allows."
+    },
+    "cam-hs-substrate-select": {
+      "category": "CAM & Toolpaths",
+      "title": "Endmill Substrate Material",
+      "summary": "Selects solid carbide (600 GPa elastic modulus) or high-speed steel (210 GPa) for endmill tip deflection, wall taper, and fracture safety factor.",
+      "tip": "Switching from carbide to HSS increases lateral deflection by 2.857x under identical cutting forces."
+    },
     "cam-material-select": {
       "title": "Workpiece Material",
       "category": "CAM & Toolpaths",

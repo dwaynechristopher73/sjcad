@@ -54,14 +54,25 @@ import type {
 } from '@sjcad/horology';
 import type {
   BackPlotVerificationReport,
+  BendingStressStatus,
   CamAxisTier,
   CamMaterialPresetId,
   CamSourceTag,
   CamWcsOffset,
+  ChatterStabilityStatus,
+  ChipThinningStatus,
+  CornerEngagementStatus,
+  CustomSpindleFrfInput,
+  DeflectionStatus,
+  EndmillSubstrateKind,
+  HighSpeedMachineId,
+  HighSpeedWorkbenchMode,
   MillTurnBackPlotReport,
   MillTurnMachinePresetId,
   PostDialectId,
   PostProcessOutput,
+  SpindlePowerTorqueStatus,
+  TrochoidalSlotStatus,
   TurningBackPlotReport,
   TurningDialectId,
   TurningMachineStyle,
@@ -1365,6 +1376,7 @@ export type CamUiStrategyId =
   | '3plus2-positional'
   | '5-axis-swarf'
   | 'workholding-and-probing'
+  | 'highspeed-trochoidal-sld'
   | CamTurningOpPresetId;
 
 export interface CamWorkholdingGenerateParams {
@@ -1390,6 +1402,90 @@ export interface CamWorkholdingSummaryMeta {
   readonly jawGripDepthMm: number;
   readonly recommendedClearanceZMm: number;
   readonly passed: boolean;
+}
+
+export interface CamHighSpeedGenerateParams {
+  readonly enabled: true;
+  readonly mode: HighSpeedWorkbenchMode;
+  readonly machineId: HighSpeedMachineId;
+  readonly substrate: EndmillSubstrateKind;
+  readonly slotWidthMm: number;
+  readonly slotLengthMm: number;
+  readonly internalCornerRadiusMm: number | null;
+  readonly overallStickoutMm: number;
+  readonly applyRctf: boolean;
+  readonly spindleRpm?: number | undefined;
+  readonly targetChipThicknessMm?: number | undefined;
+  readonly shankDiameterMm?: number | undefined;
+  readonly fluteLengthMm?: number | undefined;
+  readonly maxAllowedDeflectionMm?: number | undefined;
+  readonly outputUnits?: 'mm' | 'in' | undefined;
+  readonly customFrf?: CustomSpindleFrfInput | null | undefined;
+}
+
+export interface CamHighSpeedSummaryMeta {
+  readonly mode: HighSpeedWorkbenchMode;
+  readonly machineId: HighSpeedMachineId;
+  readonly substrate: EndmillSubstrateKind;
+  readonly isManualDroOnly: boolean;
+  readonly rctfExact: number;
+  readonly rctfApplied: number;
+  readonly engagementAngleDeg: number;
+  readonly programmedLinearFeedMmPerMin: number;
+  readonly trochoidalLoopCenterFeedMmPerMin: number;
+  readonly achievedMaxChipThicknessMm: number;
+  readonly chipThinningStatus: ChipThinningStatus;
+  readonly cornerEngagementAngleDeg: number;
+  readonly throttledCornerFeedMmPerMin: number;
+  readonly cornerStatus: CornerEngagementStatus;
+  readonly slotStatus: TrochoidalSlotStatus;
+  readonly loopCount: number;
+  readonly mrrInstantaneousCm3PerMin: number;
+  readonly mrrAverageCycleCm3PerMin: number;
+  readonly tipDeflectionUm: number;
+  readonly wallTaperErrorUm: number;
+  readonly bendingSafetyFactor: number;
+  readonly deflectionStatus: DeflectionStatus;
+  readonly stressStatus: BendingStressStatus;
+  readonly powerTorqueStatus: SpindlePowerTorqueStatus;
+  readonly unconditionalStableDepthMm: number;
+  readonly criticalDepthAtOperatingRpmMm: number;
+  readonly chatterMarginRatio: number;
+  readonly sweetSpotRpm: number;
+  readonly sweetSpotDepthMm: number;
+  readonly forcedHarmonicWarning: boolean;
+  readonly chatterStatus: ChatterStabilityStatus;
+  readonly frfCalibrated: boolean;
+  readonly nonCertificationDisclaimer: string | null;
+  readonly forbiddenCncTokenCount: number;
+  readonly passed: boolean;
+  readonly calculationSheetMarkdown: string;
+}
+
+export interface CamHighSpeedPostParams {
+  readonly enabled: true;
+  readonly machineId?: HighSpeedMachineId | undefined;
+  readonly mode?: HighSpeedWorkbenchMode | undefined;
+  readonly outputUnits?: 'mm' | 'in' | undefined;
+  readonly generateSnapshot?: CamGenerateRequestParams | undefined;
+}
+
+export interface CamHighSpeedPostReport {
+  readonly machineId: HighSpeedMachineId;
+  readonly isManualDroOnly: boolean;
+  readonly fileExtension: '.nc' | '.ngc' | '.md';
+  readonly filename: string;
+  readonly forbiddenCncTokenCount: number;
+  readonly passed: boolean;
+  readonly frfCalibrated: boolean;
+  readonly sweetSpotRpm: number;
+  readonly rctfApplied: number;
+  readonly cornerStatus: CornerEngagementStatus;
+  readonly chatterStatus: ChatterStabilityStatus;
+  readonly deflectionUm: number;
+  readonly svgPreview: string;
+  readonly calculationSheetMarkdown: string;
+  readonly reportJson: string;
 }
 
 export interface CamTurningGenerateParams {
@@ -1437,6 +1533,7 @@ export interface CamGenerateRequestParams {
   readonly targetEngagementDeg: number;
   readonly turning?: CamTurningGenerateParams | undefined;
   readonly workholding?: CamWorkholdingGenerateParams | undefined;
+  readonly highSpeed?: CamHighSpeedGenerateParams | undefined;
 }
 
 export type CamGeometrySource = 'active-document' | 'demo-fallback';
@@ -1480,6 +1577,7 @@ export interface CamGenerateResultPayload {
   readonly effectiveStepoverMm?: number | undefined;
   readonly turningMeta?: CamTurningSummaryMeta | undefined;
   readonly workholdingMeta?: CamWorkholdingSummaryMeta | undefined;
+  readonly highSpeedMeta?: CamHighSpeedSummaryMeta | undefined;
 }
 
 export interface CamSimRequestParams {
@@ -1514,6 +1612,7 @@ export interface CamPostRequestParams {
   readonly probingTarget?: WorkholdingProbeDialect | undefined;
   readonly probingCycle?: WorkholdingProbeCycleKind | undefined;
   readonly probingStylusDiameterMm?: number | undefined;
+  readonly highSpeedPost?: CamHighSpeedPostParams | undefined;
 }
 
 export interface CamPostResultPayload {
@@ -1531,6 +1630,7 @@ export interface CamPostResultPayload {
   readonly turningBackPlot?: TurningBackPlotReport | undefined;
   readonly millTurnBackPlot?: MillTurnBackPlotReport | undefined;
   readonly probingBackPlot?: WorkholdingProbeBackPlotReport | undefined;
+  readonly highSpeedPostReport?: CamHighSpeedPostReport | undefined;
 }
 
 export interface ConfigurationCsvImportRequestParams {

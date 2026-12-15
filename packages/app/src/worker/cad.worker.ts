@@ -267,6 +267,7 @@ import {
 import {
   assembleCamProgram,
   backPlotAndVerifyPostOutput,
+  buildHighSpeedCamWorkbench,
   buildMultiSetupWorkholdingPlan,
   CamValidationError,
   computeArcMoveGeometry,
@@ -277,6 +278,7 @@ import {
   DEFAULT_CNC_ENVELOPE_MM,
   DEFAULT_MATERIAL_PRESETS,
   DEFAULT_WCS_G54,
+  evaluateTrochoidalSlotKinematics,
   extractTurningProfileFromBRep,
   findLiveToolPreset,
   findTurningToolPreset,
@@ -286,11 +288,14 @@ import {
   generate5AxisSwarfToolpath,
   generateMillTurnProgram,
   generateTiltedWorkplane3Plus2Operation,
+  generateTrochoidalSlotPlan,
   generateTurningProgram,
   generateWorkholdingProbeRoutine,
+  HIGHSPEED_MACHINE_DYNAMICS_PRESETS,
   HolderCollisionDetector,
   MILLTURN_DIALECT_DESCRIPTORS,
   MILLTURN_MACHINE_PRESETS,
+  OR08_DEFAULT_OWNER_NOTE,
   postProcessCamProgram,
   postProcessMillTurnProgram,
   postProcessTurningProgram,
@@ -306,6 +311,8 @@ import {
   type CamSetupSpec,
   type CamToolDefinition,
   type CamWcsOffset,
+  type HighSpeedWorkbenchInput,
+  type HighSpeedWorkbenchResult,
   type LiveToolSpec,
   type MillTurnProgram,
   type MultiSetupWorkholdingPlan,
@@ -5850,12 +5857,16 @@ let activeTurningProgram: TurningProgram | null = null;
 let activeMillTurnProgram: MillTurnProgram | null = null;
 let activeWorkholdingPlan: MultiSetupWorkholdingPlan | null = null;
 let activeWorkholdingParams: CamWorkholdingGenerateParams | null = null;
+let activeHighSpeedResult: HighSpeedWorkbenchResult | null = null;
+let activeHighSpeedInput: HighSpeedWorkbenchInput | null = null;
 const disposeActiveCam = (): void => {
   activeCamSession = null;
   activeTurningProgram = null;
   activeMillTurnProgram = null;
   activeWorkholdingPlan = null;
   activeWorkholdingParams = null;
+  activeHighSpeedResult = null;
+  activeHighSpeedInput = null;
 };
 
 function buildRoundedRectContour2D(x0: number, y0: number, x1: number, y1: number, r: number): Contour2D {
@@ -6619,6 +6630,7 @@ function buildCamResultPayload(
     readonly effectiveStepoverMm?: number;
     readonly turningMeta?: CamGenerateResultPayload['turningMeta'];
     readonly workholdingMeta?: CamGenerateResultPayload['workholdingMeta'];
+    readonly highSpeedMeta?: CamGenerateResultPayload['highSpeedMeta'];
   },
 ): CamGenerateResultPayload {
   const { tool, strategy, materialName, sourceTag, ...rest } = opts;
@@ -7200,7 +7212,7 @@ function makeCamPostPayload(
     readonly warnings: readonly string[];
     readonly backPlot: CamPostResultPayload['backPlot'];
   },
-  extra?: Partial<Pick<CamPostResultPayload, 'probingBackPlot' | 'millTurnBackPlot' | 'turningBackPlot'>>,
+  extra?: Partial<Pick<CamPostResultPayload, 'probingBackPlot' | 'millTurnBackPlot' | 'turningBackPlot' | 'highSpeedPostReport'>>,
 ): CamPostResultPayload {
   return { ...base, ...extra };
 }
@@ -7275,9 +7287,212 @@ export function buildWorkholdingProbePostPayload(
   );
 }
 
+function buildHighSpeedWorkbenchInput(
+  params: CamGenerateRequestParams,
+  overrides?: {
+    readonly machineId?: HighSpeedWorkbenchInput['trochoidal']['machineId'];
+    readonly mode?: HighSpeedWorkbenchInput['mode'];
+    readonly outputUnits?: 'mm' | 'in';
+  },
+): HighSpeedWorkbenchInput {
+  const hs = params.highSpeed!;
+  const tool = resolveUiCamTool(params.toolId);
+  const machineId = overrides?.machineId ?? hs.machineId;
+  const mach = HIGHSPEED_MACHINE_DYNAMICS_PRESETS[machineId];
+  const fs = computeMaterialFeedsAndSpeeds(tool, params.materialId);
+  const mat = DEFAULT_MATERIAL_PRESETS[params.materialId];
+  const spindleRpm = hs.spindleRpm ?? Math.min(mach.maxSpindleRpm, Math.max(mach.minSpindleRpm, fs.spindleRpm));
+  const fluteLengthMm = hs.fluteLengthMm ?? Math.min(Math.max(tool.fluteLengthMm, params.stepdownMm), hs.overallStickoutMm);
+  return {
+    mode: overrides?.mode ?? hs.mode,
+    trochoidal: {
+      toolDiameterMm: tool.diameterMm,
+      fluteCount: tool.fluteCount,
+      spindleRpm,
+      slotWidthMm: hs.slotWidthMm,
+      slotLengthMm: hs.slotLengthMm,
+      axialDepthMm: params.stepdownMm,
+      radialStepoverMm: params.stepoverMm,
+      targetChipThicknessMm: hs.targetChipThicknessMm ?? mat.chipLoadMmPerTooth,
+      materialId: params.materialId,
+      machineId,
+      applyRctf: hs.applyRctf,
+      internalCornerRadiusMm: hs.internalCornerRadiusMm,
+      outputUnits: overrides?.outputUnits ?? hs.outputUnits ?? 'mm',
+    },
+    shankDiameterMm: hs.shankDiameterMm ?? tool.shankDiameterMm,
+    fluteLengthMm,
+    overallStickoutMm: hs.overallStickoutMm,
+    substrate: hs.substrate,
+    ...(hs.maxAllowedDeflectionMm !== undefined ? { maxAllowedDeflectionMm: hs.maxAllowedDeflectionMm } : {}),
+    ...(hs.customFrf !== undefined ? { customFrf: hs.customFrf } : {}),
+  };
+}
+
+export function handleGenerateHighSpeedCam(params: CamGenerateRequestParams): {
+  readonly result: HighSpeedWorkbenchResult;
+  readonly input: HighSpeedWorkbenchInput;
+  readonly payload: CamGenerateResultPayload;
+  readonly transferables: Transferable[];
+} {
+  const wbInput = buildHighSpeedWorkbenchInput(params);
+  const tr = wbInput.trochoidal;
+  const result = buildHighSpeedCamWorkbench(wbInput);
+  const a = result.trochoidalPlan?.analysis ?? evaluateTrochoidalSlotKinematics(tr);
+  const seg = result.trochoidalPlan?.segments ?? null;
+  const overlay =
+    seg !== null
+      ? packCamOverlay(seg.rapidSegments, seg.cutSegments, [], seg.boundingBox)
+      : packCamOverlay([], [], [], { min: [0, 0, -params.stepdownMm], max: [tr.slotLengthMm, tr.slotWidthMm, 5] });
+  const d = result.dynamics?.deflection;
+  const s = result.dynamics?.sld;
+  const moveCount = seg !== null ? Math.floor((seg.rapidSegments.length + seg.cutSegments.length) / 6) : 0;
+  const payload = buildCamResultPayload(params, {
+    programId: `hs-${wbInput.mode}-${tr.machineId}`,
+    strategy: 'highspeed-trochoidal-sld',
+    axisTier: '2.5-axis',
+    tool: resolveUiCamTool(params.toolId),
+    spindleRpm: Math.round(tr.spindleRpm),
+    feedRateMmPerMin: a.programmedLinearFeedMmPerMin,
+    moveCount,
+    linearMoveCount: moveCount,
+    analyticArcCount: seg?.arcCount ?? 0,
+    totalCutLengthMm: a.totalCutLengthMm,
+    rapidLengthMm: a.totalReturnLengthMm,
+    estimatedTimeSec: a.estimatedCycleTimeSec,
+    maxEngagementAngleDeg: a.corner.cornerEngagementAngleDeg,
+    sourceTag: result.sourceTag,
+    warnings: result.warnings,
+    overlay,
+    geometrySource: 'active-document',
+    geometrySourceLabel: `High-Speed Trochoidal & Chatter SLD (${tr.machineId})`,
+    effectiveStepoverMm: tr.radialStepoverMm,
+    highSpeedMeta: {
+      ...a,
+      mode: result.mode,
+      substrate: d?.substrate ?? wbInput.substrate ?? 'carbide',
+      cornerEngagementAngleDeg: a.corner.cornerEngagementAngleDeg,
+      throttledCornerFeedMmPerMin: a.corner.throttledCornerFeedMmPerMin,
+      cornerStatus: a.corner.status,
+      tipDeflectionUm: d?.tipDeflectionUm ?? 0,
+      wallTaperErrorUm: d?.wallTaperErrorUm ?? 0,
+      bendingSafetyFactor: d?.bendingSafetyFactor ?? 0,
+      deflectionStatus: d?.deflectionStatus ?? 'ok',
+      stressStatus: d?.stressStatus ?? 'ok',
+      powerTorqueStatus: d?.powerTorqueStatus ?? 'ok',
+      unconditionalStableDepthMm: s?.unconditionalStableDepthMm ?? 0,
+      criticalDepthAtOperatingRpmMm: s?.criticalDepthAtOperatingRpmMm ?? 0,
+      chatterMarginRatio: s?.chatterMarginRatio ?? 0,
+      sweetSpotRpm: s?.sweetSpotRpm ?? tr.spindleRpm,
+      sweetSpotDepthMm: s?.sweetSpotDepthMm ?? 0,
+      forcedHarmonicWarning: s?.forcedHarmonicWarning ?? false,
+      chatterStatus: s?.chatterStatus ?? 'unconditionally-stable',
+      frfCalibrated: s?.frfCalibrated ?? false,
+      nonCertificationDisclaimer: s?.nonCertificationDisclaimer ?? null,
+      forbiddenCncTokenCount: result.trochoidalPlan?.forbiddenCncTokenCount ?? 0,
+      passed: result.passed,
+      calculationSheetMarkdown: result.calculationSheetMarkdown,
+    },
+  });
+  return { result, input: wbInput, payload, transferables: extractOverlayTransferables(overlay) };
+}
+
+export function buildHighSpeedCamPostPayload(
+  params: CamPostRequestParams,
+  activeRes: HighSpeedWorkbenchResult | null,
+  activeIn: HighSpeedWorkbenchInput | null,
+): CamPostResultPayload {
+  const hp = params.highSpeedPost!;
+  const units = hp.outputUnits ?? params.outputUnits ?? 'mm';
+  let wbInput: HighSpeedWorkbenchInput;
+  let wb: HighSpeedWorkbenchResult;
+  if (hp.generateSnapshot?.highSpeed?.enabled === true) {
+    wbInput = buildHighSpeedWorkbenchInput(hp.generateSnapshot, {
+      ...(hp.machineId !== undefined ? { machineId: hp.machineId } : {}),
+      ...(hp.mode !== undefined ? { mode: hp.mode } : {}),
+      outputUnits: units,
+    });
+    wb = buildHighSpeedCamWorkbench(wbInput);
+  } else if (activeIn !== null) {
+    const nextMachine = hp.machineId ?? activeIn.trochoidal.machineId;
+    const nextMode = hp.mode ?? activeIn.mode;
+    const same =
+      activeRes !== null &&
+      nextMachine === activeIn.trochoidal.machineId &&
+      nextMode === activeIn.mode &&
+      units === (activeIn.trochoidal.outputUnits ?? 'mm');
+    wbInput = same
+      ? activeIn
+      : { ...activeIn, mode: nextMode, trochoidal: { ...activeIn.trochoidal, machineId: nextMachine, outputUnits: units } };
+    wb = same ? activeRes! : buildHighSpeedCamWorkbench(wbInput);
+  } else {
+    const machineId = hp.machineId ?? 'haas-mini-mill';
+    wbInput = {
+      mode: hp.mode ?? 'full-highspeed-workbench',
+      trochoidal: {
+        toolDiameterMm: 10, fluteCount: 4,
+        spindleRpm: Math.min(6400, HIGHSPEED_MACHINE_DYNAMICS_PRESETS[machineId].maxSpindleRpm),
+        slotWidthMm: 16, slotLengthMm: 60, axialDepthMm: 8, radialStepoverMm: 1,
+        targetChipThicknessMm: 0.04, materialId: 'al-6061-t6', machineId,
+        applyRctf: true, internalCornerRadiusMm: 12, outputUnits: units,
+      },
+      overallStickoutMm: 32, fluteLengthMm: 22, shankDiameterMm: 10, substrate: 'carbide',
+    };
+    wb = buildHighSpeedCamWorkbench(wbInput);
+  }
+  const plan = wb.trochoidalPlan ?? generateTrochoidalSlotPlan(wbInput.trochoidal);
+  const a = plan.analysis;
+  const mach = HIGHSPEED_MACHINE_DYNAMICS_PRESETS[a.machineId];
+  const code = plan.ncSnippet;
+  const droSafe = !a.isManualDroOnly || plan.forbiddenCncTokenCount === 0;
+  const ok = wb.passed && droSafe;
+  const s = wb.dynamics?.sld;
+  return makeCamPostPayload(
+    {
+      dialect: a.isManualDroOnly ? 'bridgeport-edge-finder-dro' : a.machineId === 'tormach-1100mx' ? 'linuxcnc-pathpilot' : 'haas-ngc',
+      displayName: mach.label,
+      fileExtension: plan.fileExtension,
+      filename: plan.filename,
+      code,
+      lineCount: code.split('\n').length,
+      bytes: encodeUtf8(code).byteLength,
+      sourceTag: wb.sourceTag,
+      or08OwnerNote: a.isManualDroOnly ? mach.ownerTodoNote : OR08_DEFAULT_OWNER_NOTE,
+      warnings: wb.warnings,
+      backPlot: makePostBackPlot(ok, a.loopCount, 0, 0, 0, [true, true, true, true, true, droSafe], ok ? [] : wb.warnings),
+    },
+    {
+      highSpeedPostReport: {
+        machineId: a.machineId,
+        isManualDroOnly: a.isManualDroOnly,
+        fileExtension: plan.fileExtension,
+        filename: plan.filename,
+        forbiddenCncTokenCount: plan.forbiddenCncTokenCount,
+        passed: ok,
+        frfCalibrated: s?.frfCalibrated ?? false,
+        sweetSpotRpm: s?.sweetSpotRpm ?? wbInput.trochoidal.spindleRpm,
+        rctfApplied: a.rctfApplied,
+        cornerStatus: a.corner.status,
+        chatterStatus: s?.chatterStatus ?? 'unconditionally-stable',
+        deflectionUm: wb.dynamics?.deflection.tipDeflectionUm ?? 0,
+        svgPreview: plan.svgPreview,
+        calculationSheetMarkdown: wb.calculationSheetMarkdown,
+        reportJson: wb.reportJson,
+      },
+    },
+  );
+}
+
 function handleGenerateCamToolpath(
   params: CamGenerateRequestParams,
 ): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[] } {
+  if (params.highSpeed?.enabled === true) {
+    const res = handleGenerateHighSpeedCam(params);
+    disposeActiveCam();
+    activeHighSpeedResult = res.result;
+    activeHighSpeedInput = res.input;
+    return { payload: res.payload, transferables: res.transferables };
+  }
   if (params.workholding?.enabled === true) {
     const b = session?.evaluate().boundingBox ?? null;
     const validB =
@@ -7428,6 +7643,9 @@ function handleRunCamSimulation(
 }
 
 function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResultPayload {
+  if (params.highSpeedPost?.enabled === true) {
+    return buildHighSpeedCamPostPayload(params, activeHighSpeedResult, activeHighSpeedInput);
+  }
   if (params.probingTarget !== undefined) {
     return buildWorkholdingProbePostPayload(params, activeWorkholdingPlan, activeWorkholdingParams);
   }

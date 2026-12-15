@@ -36,7 +36,9 @@
     "src/turning/turning-schema.ts",
     "src/verify/cnc-offline-verifier.ts",
     "src/workholding/multi-setup-workholding.ts",
-    "src/workholding/probing-and-pickup.ts"
+    "src/workholding/probing-and-pickup.ts",
+    "src/highspeed/trochoidal-slot-rctf.ts",
+    "src/highspeed/deflection-and-chatter-sld.ts"
   ],
   "thresholds": {
     "high": 80,

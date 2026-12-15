@@ -47,8 +47,15 @@ import {
 } from '@sjcad/assembly';
 import {
   DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS,
+  DEFAULT_CHIP_CLEAR_LIFT_MM,
   DEFAULT_CNC_ENVELOPE_MM,
+  DEFAULT_MAX_RCTF_FACTOR,
   DEFAULT_WCS_G54,
+  ENDMILL_SUBSTRATE_PROPERTIES,
+  HIGHSPEED_FRF_NON_CERTIFICATION_DISCLAIMER,
+  HIGHSPEED_MACHINE_DYNAMICS_PRESETS,
+  HIGHSPEED_MATERIAL_KIENZLE_PRESETS,
+  HighSpeedCamError,
   LIVE_TOOL_PRESETS,
   MILLTURN_DIALECT_ORDER,
   MILLTURN_MACHINE_PRESETS,
@@ -60,6 +67,7 @@ import {
   applySe3Point,
   assembleCamProgram,
   buildFixtureKeepOutBoxes,
+  buildHighSpeedCamWorkbench,
   buildMultiSetupWorkholdingPlan,
   buildProperRotationX,
   buildProperRotationY,
@@ -68,10 +76,12 @@ import {
   computeConstantChipAreaThreadPasses,
   computeCssSpindleRpm,
   computeFlipOpSe3Transform,
+  computeInternalCornerEngagement,
   computeMaterialFeedsAndSpeeds,
   computePolarInterpolationPoint,
   computePolarMinSafeRadiusMm,
   computePolygonAcrossFlatsVertices,
+  computeRadialChipThinningFactor,
   computeStylusCompensatedCoordMm,
   computeSwissSubSpindleTransferKinematics,
   computeSwissZones,
@@ -82,19 +92,30 @@ import {
   emitBridgeportEdgeFinderDroSheet,
   emitHaasRenishawProbeRoutine,
   emitLinuxCncG38ProbeRoutine,
+  evaluateAltintasBudakSld,
+  evaluateCantileverEndmillDeflection,
+  evaluateDeflectionAndChatterSld,
+  evaluateTrochoidalSlotKinematics,
   findLiveToolPreset,
   findStarterShopTool,
   findTurningToolPreset,
   format4dp,
   generate3DScallopToolpath,
   generateMillTurnProgram,
+  generateTrochoidalSlotPlan,
   generateTurningProgram,
   generateWorkholdingProbeRoutine,
   generateYAxisSlotOp,
+  getFluteCoreStiffnessFactor,
   invertSe3Transform,
   postProcessCamProgram,
   postProcessMillTurnProgram,
   postProcessTurningProgram,
+  renderHighSpeedWorkbenchMarkdown,
+  renderTrochoidalCalculationMarkdown,
+  renderTrochoidalSlotSvg,
+  serializeHighSpeedWorkbenchJson,
+  serializeTrochoidalReportJson,
   solveForwardKinematics,
   solveInverseKinematics,
   solveThreePointCircleCenter,
@@ -420,10 +441,11 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.18.0');
+    expect(registry.platformVersion).toBe('1.19.0');
+    expect(registry.adr).toBe('docs/decisions/024-platform-science-manual-and-calculation-audit.md');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(83);
+    expect(registry.formulas.length).toBe(85);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -3734,6 +3756,170 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
       expect(sha256Hex(r2.calculationSheetMarkdown)).toBe(sha256Hex(r3.calculationSheetMarkdown));
       expect(sha256Hex(r1.reportJson)).toBe(sha256Hex(r2.reportJson));
       expect(sha256Hex(r2.reportJson)).toBe(sha256Hex(r3.reportJson));
+    }
+  });
+
+  it('executes EQ-CAM-014 & EQ-CAM-015 live across BaseA1/A2/B1/B2, Trap C1-C6, Reconciliations #1-#3 & K-08 3x determinism', () => {
+    expect(DEFAULT_MAX_RCTF_FACTOR).toBe(3.5);
+    expect(DEFAULT_CHIP_CLEAR_LIFT_MM).toBe(0.25);
+    expect(HIGHSPEED_MATERIAL_KIENZLE_PRESETS['al-6061-t6'].kc11Mpa).toBe(450);
+    expect(HIGHSPEED_MATERIAL_KIENZLE_PRESETS['brass-c36000'].kc11Mpa).toBe(750);
+    expect(HIGHSPEED_MATERIAL_KIENZLE_PRESETS['stainless-304-316l'].kc11Mpa).toBe(1900);
+    expect(ENDMILL_SUBSTRATE_PROPERTIES.carbide.elasticModulusMpa).toBe(600000);
+    expect(ENDMILL_SUBSTRATE_PROPERTIES.hss.elasticModulusMpa).toBe(210000);
+    expect(getFluteCoreStiffnessFactor(4)).toBe(0.82);
+    expect(HIGHSPEED_MACHINE_DYNAMICS_PRESETS['bridgeport-series-1'].isManualDroOnly).toBe(true);
+    expect(() => computeRadialChipThinningFactor(10, 12)).toThrow(HighSpeedCamError);
+
+    // 1. BaseA1 (Al 6061-T6 PASS) & BaseA2 (316L Stainless PASS)
+    const baseA1Input = {
+      toolDiameterMm: 10, fluteCount: 4, spindleRpm: 6400, slotWidthMm: 16, slotLengthMm: 60,
+      axialDepthMm: 8.0, radialStepoverMm: 1.0, targetChipThicknessMm: 0.04,
+      materialId: 'al-6061-t6' as const, machineId: 'haas-mini-mill' as const,
+      applyRctf: true, internalCornerRadiusMm: 12.0,
+    };
+    const baseA1 = evaluateTrochoidalSlotKinematics(baseA1Input);
+    expect(baseA1.passed).toBe(true);
+    expect(baseA1.engagementAngleDeg).toBeCloseTo(36.869898, 5);
+    expect(baseA1.rctfExact).toBeCloseTo(5 / 3, 6);
+    expect(baseA1.programmedLinearFeedMmPerMin).toBeCloseTo(1706.666667, 4);
+    expect(baseA1.trochoidalLoopCenterFeedMmPerMin).toBeCloseTo(640.0, 5);
+    expect(baseA1.corner.cornerEngagementAngleDeg).toBeCloseTo(47.822581, 5);
+    expect(baseA1.corner.throttledCornerFeedMmPerMin).toBeCloseTo(767.546008, 4);
+    expect(baseA1.loopCount).toBe(44);
+    expect(baseA1.mrrInstantaneousCm3PerMin).toBeCloseTo(13.653333, 5);
+    expect(baseA1.mrrAverageCycleCm3PerMin).toBeCloseTo(8.864969, 5);
+
+    const baseA2Input = {
+      toolDiameterMm: 10, fluteCount: 4, spindleRpm: 2165, slotWidthMm: 14, slotLengthMm: 40,
+      axialDepthMm: 10.0, radialStepoverMm: 0.8, targetChipThicknessMm: 0.024,
+      materialId: 'stainless-304-316l' as const, machineId: 'haas-mini-mill' as const,
+      applyRctf: true, internalCornerRadiusMm: null,
+    };
+    const baseA2 = evaluateTrochoidalSlotKinematics(baseA2Input);
+    expect(baseA2.passed).toBe(true);
+    expect(baseA2.programmedLinearFeedMmPerMin).toBeCloseTo(383.054202, 4);
+
+    // 2. Trap C1 (a) Rubbing FAIL, (b) Servo Clamp WARN, (c) D/2 exact 1.0 & Trap C2 Corner Spike/Choke
+    const c1a = evaluateTrochoidalSlotKinematics({ ...baseA2Input, applyRctf: false });
+    expect(c1a.chipThinningStatus).toBe('rubbing-work-hardening-fail');
+    expect(c1a.achievedMaxChipThicknessMm).toBeCloseTo(0.013022, 5);
+    expect(c1a.passed).toBe(false);
+    const c1b = evaluateTrochoidalSlotKinematics({ ...baseA1Input, radialStepoverMm: 0.1, internalCornerRadiusMm: null });
+    expect(c1b.rctfClamped).toBe(true);
+    expect(c1b.rctfApplied).toBe(3.5);
+    expect(c1b.chipThinningStatus).toBe('rctf-or-feed-clamped-warn');
+    expect(computeRadialChipThinningFactor(10, 5).rctfExact).toBe(1.0);
+    const c2a = computeInternalCornerEngagement(10, 1, 7.5, baseA1.programmedLinearFeedMmPerMin, 48);
+    expect(c2a.status).toBe('corner-peel-required-warn');
+    expect(c2a.cornerEngagementAngleDeg).toBeCloseTo(63.896119, 5);
+    const c2b = evaluateTrochoidalSlotKinematics({ ...baseA1Input, internalCornerRadiusMm: 5.1 });
+    expect(c2b.corner.status).toBe('corner-choke-fail');
+    expect(c2b.passed).toBe(false);
+
+    // 3. BaseB1 (D10 4F Carbide) & BaseB2 (Stepped D3/D6) & Trap C3 (Carbide vs HSS exact 600/210 ratio)
+    const baseB1Input = {
+      toolDiameterMm: 10, shankDiameterMm: 10, fluteLengthMm: 22, overallStickoutMm: 32, fluteCount: 4,
+      axialDepthMm: 8.0, radialStepoverMm: 1.0, chipLoadMmPerTooth: baseA1.actualChipLoadMm, spindleRpm: 6400,
+      materialId: 'al-6061-t6' as const, machineId: 'haas-mini-mill' as const, substrate: 'carbide' as const,
+    };
+    const baseB1 = evaluateDeflectionAndChatterSld(baseB1Input);
+    expect(baseB1.passed).toBe(true);
+    expect(baseB1.deflection.tipDeflectionUm).toBeCloseTo(16.180403, 4);
+    expect(baseB1.deflection.wallTaperErrorUm).toBeCloseTo(6.300447, 4);
+    expect(baseB1.sld.unconditionalStableDepthMm).toBeCloseTo(7.253495, 5);
+    expect(baseB1.sld.criticalDepthAtOperatingRpmMm).toBeCloseTo(39.271815, 4);
+    expect(baseB1.sld.sweetSpotRpm).toBe(10000);
+    expect(baseB1.sld.nonCertificationDisclaimer).toBe(HIGHSPEED_FRF_NON_CERTIFICATION_DISCLAIMER);
+
+    const baseB2 = evaluateCantileverEndmillDeflection({
+      toolDiameterMm: 3, shankDiameterMm: 6, fluteLengthMm: 10, overallStickoutMm: 18, fluteCount: 3,
+      axialDepthMm: 3, radialStepoverMm: 0.3, chipLoadMmPerTooth: 0.025, spindleRpm: 10000,
+      materialId: 'al-6061-t6', machineId: 'haas-mini-mill', substrate: 'carbide',
+    });
+    expect(baseB2.tipDeflectionUm).toBeCloseTo(21.557898, 4);
+    expect(baseB2.fluteShoulderStressMpa).toBeCloseTo(445.983105, 3);
+
+    const c3Base = {
+      toolDiameterMm: 6, shankDiameterMm: 6, fluteLengthMm: 30, overallStickoutMm: 50, fluteCount: 3,
+      axialDepthMm: 15, radialStepoverMm: 0.9, chipLoadMmPerTooth: 0.035, spindleRpm: 3600,
+      materialId: 'stainless-304-316l' as const, machineId: 'haas-mini-mill' as const,
+    };
+    const c3Carb = evaluateCantileverEndmillDeflection({ ...c3Base, substrate: 'carbide' });
+    const c3Hss = evaluateCantileverEndmillDeflection({ ...c3Base, substrate: 'hss' });
+    expect(c3Hss.tipDeflectionUm / c3Carb.tipDeflectionUm).toBeCloseTo(600 / 210, 6);
+    expect(c3Carb.deflectionStatus).toBe('tolerance-exceeded-fail');
+    expect(c3Carb.stressStatus).toBe('fracture-risk-fail');
+
+    // 4. Trap C4 (Chatter FAIL -> Sweet-Spot Recovery) & Trap C5 (Tormach Overload & Harmonic Warning)
+    const c4Fail = evaluateDeflectionAndChatterSld({
+      toolDiameterMm: 10, shankDiameterMm: 10, fluteLengthMm: 25, overallStickoutMm: 36, fluteCount: 4,
+      axialDepthMm: 5, radialStepoverMm: 5, chipLoadMmPerTooth: 0.04, spindleRpm: 7000,
+      materialId: 'al-6061-t6', machineId: 'haas-mini-mill',
+    });
+    expect(c4Fail.sld.chatterStatus).toBe('chatter-unstable-fail');
+    expect(c4Fail.passed).toBe(false);
+    const c4Pass = evaluateDeflectionAndChatterSld({
+      toolDiameterMm: 10, shankDiameterMm: 10, fluteLengthMm: 25, overallStickoutMm: 36, fluteCount: 4,
+      axialDepthMm: 5, radialStepoverMm: 5, chipLoadMmPerTooth: 0.04, spindleRpm: c4Fail.sld.sweetSpotRpm,
+      materialId: 'al-6061-t6', machineId: 'haas-mini-mill',
+    });
+    expect(c4Pass.sld.chatterStatus).toBe('stable-lobe-pocket');
+    expect(c4Pass.passed).toBe(true);
+
+    const c5a = evaluateDeflectionAndChatterSld({
+      toolDiameterMm: 12, shankDiameterMm: 12, fluteLengthMm: 30, overallStickoutMm: 42, fluteCount: 4,
+      axialDepthMm: 15, radialStepoverMm: 4, chipLoadMmPerTooth: 0.05, spindleRpm: 2500,
+      materialId: 'stainless-304-316l', machineId: 'tormach-1100mx',
+    });
+    expect(c5a.deflection.powerTorqueStatus).toBe('spindle-overload-fail');
+    expect(c5a.passed).toBe(false);
+    const c5b = evaluateAltintasBudakSld({
+      toolDiameterMm: 10, shankDiameterMm: 10, fluteLengthMm: 25, overallStickoutMm: 36, fluteCount: 4,
+      axialDepthMm: 6, radialStepoverMm: 1, chipLoadMmPerTooth: 0.05, spindleRpm: 9000,
+      materialId: 'al-6061-t6', machineId: 'haas-mini-mill',
+    });
+    expect(c5b.forcedHarmonicWarning).toBe(true);
+    expect(c5b.dominantHarmonicRatio).toBeCloseTo(2.0, 6);
+
+    // 5. Trap C6 (Bridgeport Zero-G-Code DRO & Tap-Test customFrf Override) + K-08 3x Determinism
+    const c6a = generateTrochoidalSlotPlan({
+      toolDiameterMm: 10, fluteCount: 4, spindleRpm: 1800, slotWidthMm: 16, slotLengthMm: 60,
+      axialDepthMm: 5, radialStepoverMm: 1, targetChipThicknessMm: 0.03,
+      materialId: 'al-6061-t6', machineId: 'bridgeport-series-1',
+    });
+    expect(c6a.fileExtension).toBe('.md');
+    expect(c6a.forbiddenCncTokenCount).toBe(0);
+    expect(findForbiddenCncCodeTokens(c6a.ncSnippet)).toEqual([]);
+    expect(renderTrochoidalSlotSvg(c6a.analysis, {
+      toolDiameterMm: 10, fluteCount: 4, spindleRpm: 1800, slotWidthMm: 16, slotLengthMm: 60,
+      axialDepthMm: 5, radialStepoverMm: 1, targetChipThicknessMm: 0.03,
+      materialId: 'al-6061-t6', machineId: 'bridgeport-series-1',
+    })).toBe(c6a.svgPreview);
+    expect(renderTrochoidalCalculationMarkdown(c6a.analysis)).toBe(c6a.calculationSheetMarkdown);
+    expect(serializeTrochoidalReportJson(c6a.analysis)).toBe(c6a.reportJson);
+
+    const c6b = evaluateAltintasBudakSld({
+      ...baseB1Input,
+      customFrf: { naturalFreqHz: 1350, dampingRatio: 0.042, modalStiffnessNPerM: 1.8e7 },
+    });
+    expect(c6b.frfCalibrated).toBe(true);
+    expect(c6b.sourceTag).toBe('owner-calibrated');
+    expect(c6b.nonCertificationDisclaimer).toBeNull();
+    expect(c6b.unconditionalStableDepthMm).toBeCloseTo(10.477596, 5);
+    expect(c6b.sweetSpotRpm).toBe(7250);
+
+    for (const mode of ['trochoidal-slot-rctf', 'deflection-chatter-sld', 'full-highspeed-workbench'] as const) {
+      const w1 = buildHighSpeedCamWorkbench({ mode, trochoidal: baseA1Input, overallStickoutMm: 32, fluteLengthMm: 22 });
+      const w2 = buildHighSpeedCamWorkbench({ mode, trochoidal: baseA1Input, overallStickoutMm: 32, fluteLengthMm: 22 });
+      const w3 = buildHighSpeedCamWorkbench({ mode, trochoidal: baseA1Input, overallStickoutMm: 32, fluteLengthMm: 22 });
+      expect(renderHighSpeedWorkbenchMarkdown(w1)).toBe(w1.calculationSheetMarkdown);
+      expect(serializeHighSpeedWorkbenchJson(w1)).toBe(w1.reportJson);
+      expect(w1.calculationSheetMarkdown).not.toContain('\r');
+      expect(sha256Hex(w1.calculationSheetMarkdown)).toBe(sha256Hex(w2.calculationSheetMarkdown));
+      expect(sha256Hex(w2.calculationSheetMarkdown)).toBe(sha256Hex(w3.calculationSheetMarkdown));
+      expect(sha256Hex(w1.reportJson)).toBe(sha256Hex(w2.reportJson));
+      expect(sha256Hex(w2.reportJson)).toBe(sha256Hex(w3.reportJson));
     }
   });
 });
