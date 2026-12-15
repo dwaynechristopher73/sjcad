@@ -206,64 +206,20 @@ type RibbonSketchToolId = CoreSketchToolId | 'spline-control' | 'spline-fit';
 
 export class RibbonBar {
   readonly element: HTMLElement;
-  readonly #callbacks: RibbonCallbacks;
-  readonly #docTitleEl: HTMLSpanElement;
-  readonly #fileBtns: readonly HTMLButtonElement[];
-  readonly #fileOpenInput: HTMLInputElement;
-  readonly #autosaveStatusEl: HTMLSpanElement;
-  readonly #statusBadgeEl: HTMLSpanElement;
-  readonly #precisionSelect: HTMLSelectElement;
-  readonly #displayUnitSelect: HTMLSelectElement;
-  readonly #quickUndoBtn: HTMLButtonElement;
-  readonly #quickRedoBtn: HTMLButtonElement;
-  readonly #quickExportBtn: HTMLButtonElement;
-  readonly #hoverHelpToggleBtn: HTMLButtonElement;
-  readonly #tabButtons: Record<RibbonTab, HTMLButtonElement>;
-  readonly #panels: Record<RibbonTab, HTMLDivElement>;
-
-  readonly #solidCreateBtns: readonly HTMLButtonElement[];
-  readonly #panelToggleBtns: readonly (readonly [HTMLButtonElement, (() => boolean) | undefined])[];
-  readonly #ribbonUndoBtn: HTMLButtonElement;
-  readonly #ribbonRedoBtn: HTMLButtonElement;
-
-  // Sketch Ribbon controls
-  readonly #sketchNewBtn: HTMLButtonElement;
-  readonly #sketchFinishBtn: HTMLButtonElement;
-  readonly #sketchCancelBtn: HTMLButtonElement;
-  readonly #sketchNormalToBtn: HTMLButtonElement;
-  readonly #sketchToolButtons: Record<RibbonSketchToolId, HTMLButtonElement>;
-  readonly #sketchConstructionBtn: HTMLButtonElement;
-  readonly #sketchConstraintButtons: Record<CoreConstraintKind, HTMLButtonElement>;
-  readonly #sketchAdvancedBtn: HTMLButtonElement;
-  readonly #sketchG2Btn: HTMLButtonElement;
-  readonly #sketch3dBtn: HTMLButtonElement;
-
-  readonly #inspectTotalVolume: HTMLSpanElement;
-  readonly #inspectSelectedVolume: HTMLSpanElement;
-  readonly #inspectBoundingBoxLabel: HTMLSpanElement;
-  readonly #inspectBoundingBox: HTMLSpanElement;
-  readonly #inspectMeshStats: HTMLSpanElement;
-  readonly #inspectFeatureCount: HTMLSpanElement;
-  readonly #studioBtns: readonly (readonly [HTMLButtonElement, () => boolean])[];
-  readonly #fileShopFolderBtn: HTMLButtonElement;
-
-  readonly #exportSchemaSelect: HTMLSelectElement;
-  readonly #exportScopeSelect: HTMLSelectElement;
-  readonly #exportStepBtn: HTMLButtonElement;
-  readonly #stepStatusEl: HTMLSpanElement;
+  readonly setHoverHelpEnabled: (enabled: boolean) => void;
+  readonly render: (state: WorkbenchState) => void;
 
   constructor(callbacks: RibbonCallbacks) {
-    this.#callbacks = callbacks;
     this.element = createEl('header', { className: 'workbench-header' });
 
     // 1. Quick-Access Title Bar
-    this.#docTitleEl = createBadge('Part1', 'doc-title');
+    const docTitleEl = createBadge('Part1', 'doc-title');
     const brandGroup = createDivRow(
       'header-brand',
       createIcon('part', 18),
       createBadge('SJ Cad', 'brand-name'),
       createBadge('/', 'brand-divider'),
-      this.#docTitleEl,
+      docTitleEl,
     );
 
     const mkB = (
@@ -293,34 +249,34 @@ export class RibbonBar {
 
     const fileNewBtn = mkB('quick-file-btn', 'New document', 'file-new-btn', 'file-new', 13, () => callbacks.onNewDocument(), 'New');
 
-    this.#fileOpenInput = createEl('input', {
+    const fileOpenInput = createEl('input', {
       className: 'visually-hidden-file-input',
       testId: 'file-open-input',
       attrs: { type: 'file', accept: '.sjcad.json,.json,application/json', 'aria-label': 'Open SJ Cad document file' },
     });
-    this.#fileOpenInput.addEventListener('change', () => {
-      const file = this.#fileOpenInput.files?.[0];
-      this.#fileOpenInput.value = '';
+    fileOpenInput.addEventListener('change', () => {
+      const file = fileOpenInput.files?.[0];
+      fileOpenInput.value = '';
       if (file !== undefined) callbacks.onOpenDocumentFile(file);
     });
 
     const fileOpenBtn = mkB('quick-file-btn', 'Open .sjcad.json document', 'file-open-btn', 'file-open', 13, () => {
-      if (callbacks.onOpenDocumentRequest?.() !== true) this.#fileOpenInput.click();
+      if (callbacks.onOpenDocumentRequest?.() !== true) fileOpenInput.click();
     }, 'Open');
 
     const fileSaveBtn = mkB('quick-file-btn', 'Save .sjcad.json document (Ctrl+S)', 'file-save-btn', 'file-save', 13, () => callbacks.onSaveDocument(), 'Save');
-    this.#fileBtns = [fileNewBtn, fileOpenBtn, fileSaveBtn];
+    const fileBtns = [fileNewBtn, fileOpenBtn, fileSaveBtn];
 
-    this.#autosaveStatusEl = createBadge('Ready', 'autosave-status-pill', 'autosave-status');
-    this.#autosaveStatusEl.dataset['autosaveState'] = 'idle';
+    const autosaveStatusEl = createBadge('Ready', 'autosave-status-pill', 'autosave-status');
+    autosaveStatusEl.dataset['autosaveState'] = 'idle';
 
     const headerLeft = createDivRow(
       'header-left-group',
       brandGroup,
-      createDivRow('header-file-actions', fileNewBtn, fileOpenBtn, this.#fileOpenInput, fileSaveBtn, this.#autosaveStatusEl),
+      createDivRow('header-file-actions', fileNewBtn, fileOpenBtn, fileOpenInput, fileSaveBtn, autosaveStatusEl),
     );
 
-    this.#precisionSelect = createCatalogSelectField<PrecisionProfileId>({
+    const precisionSelect = createCatalogSelectField<PrecisionProfileId>({
       className: 'cad-select cad-select-compact',
       testId: 'precision-profile-select',
       title: 'Domain Precision Profile',
@@ -330,7 +286,7 @@ export class RibbonBar {
       onChange: (v) => callbacks.onChangePrecisionProfile(v),
     });
 
-    this.#displayUnitSelect = createCatalogSelectField<DisplayUnit>({
+    const displayUnitSelect = createCatalogSelectField<DisplayUnit>({
       className: 'cad-select cad-select-compact cad-select-unit',
       testId: 'display-unit-select',
       title: 'Presentational Display Unit (canonical kernel remains mm)',
@@ -340,30 +296,30 @@ export class RibbonBar {
       onChange: (v) => callbacks.onChangeDisplayUnit(v),
     });
 
-    this.#quickUndoBtn = mkB('icon-btn', 'Undo (Ctrl+Z)', 'quick-undo-btn', 'undo', 15, () => callbacks.onUndo(), undefined, 'Undo');
-    this.#quickRedoBtn = mkB('icon-btn', 'Redo (Ctrl+Y)', 'quick-redo-btn', 'redo', 15, () => callbacks.onRedo(), undefined, 'Redo');
-    this.#quickExportBtn = mkB('quick-export-btn', 'Export ISO-10303-21 STEP', 'quick-export-step-btn', 'export', 14, () => callbacks.onQuickExportStep(), 'Export STEP');
+    const quickUndoBtn = mkB('icon-btn', 'Undo (Ctrl+Z)', 'quick-undo-btn', 'undo', 15, () => callbacks.onUndo(), undefined, 'Undo');
+    const quickRedoBtn = mkB('icon-btn', 'Redo (Ctrl+Y)', 'quick-redo-btn', 'redo', 15, () => callbacks.onRedo(), undefined, 'Redo');
+    const quickExportBtn = mkB('quick-export-btn', 'Export ISO-10303-21 STEP', 'quick-export-step-btn', 'export', 14, () => callbacks.onQuickExportStep(), 'Export STEP');
 
     const initialHoverHelp = callbacks.isHoverHelpEnabled?.() ?? true;
-    this.#hoverHelpToggleBtn = createActionButton('?', 'hover-help-toggle-btn', () => callbacks.onToggleHoverHelp?.(), 'icon-btn hover-help-toggle-btn');
-    this.#hoverHelpToggleBtn.dataset['active'] = String(initialHoverHelp);
-    this.#hoverHelpToggleBtn.setAttribute('aria-pressed', String(initialHoverHelp));
-    this.#hoverHelpToggleBtn.setAttribute('aria-label', 'Toggle Hover-Help (F1)');
+    const hoverHelpToggleBtn = createActionButton('?', 'hover-help-toggle-btn', () => callbacks.onToggleHoverHelp?.(), 'icon-btn hover-help-toggle-btn');
+    hoverHelpToggleBtn.dataset['active'] = String(initialHoverHelp);
+    hoverHelpToggleBtn.setAttribute('aria-pressed', String(initialHoverHelp));
+    hoverHelpToggleBtn.setAttribute('aria-label', 'Toggle Hover-Help (F1)');
 
-    this.#statusBadgeEl = createBadge('loading', 'status-badge', 'status-badge');
-    this.#statusBadgeEl.dataset['status'] = 'loading';
+    const statusBadgeEl = createBadge('loading', 'status-badge', 'status-badge');
+    statusBadgeEl.dataset['status'] = 'loading';
 
     const quickTools = createDivRow(
       'header-quick-tools',
-      createLabeledField('Profile', this.#precisionSelect, 'header-select-field', 'header-select-label'),
-      createLabeledField('Units', this.#displayUnitSelect, 'header-select-field', 'header-select-label'),
+      createLabeledField('Profile', precisionSelect, 'header-select-field', 'header-select-label'),
+      createLabeledField('Units', displayUnitSelect, 'header-select-field', 'header-select-label'),
       createBadge('', 'toolbar-sep'),
-      this.#quickUndoBtn,
-      this.#quickRedoBtn,
+      quickUndoBtn,
+      quickRedoBtn,
       createBadge('', 'toolbar-sep'),
-      this.#quickExportBtn,
-      this.#hoverHelpToggleBtn,
-      this.#statusBadgeEl,
+      quickExportBtn,
+      hoverHelpToggleBtn,
+      statusBadgeEl,
     );
 
     const topBar = createDivRow('header-top-bar', headerLeft, quickTools);
@@ -385,7 +341,6 @@ export class RibbonBar {
       tabButtons[spec.tab] = btn;
       tabBar.append(btn);
     }
-    this.#tabButtons = tabButtons;
 
     // Build all declarative ribbon action buttons from `RIBBON_BUTTON_SPECS` (`W15-R2`).
     const actions: Readonly<Record<string, () => void>> = {
@@ -458,20 +413,20 @@ export class RibbonBar {
     const b = (k: string): HTMLButtonElement => btnByKey.get(k)!;
     const bs = (...ks: string[]): HTMLButtonElement[] => ks.map(b);
 
-    this.#solidCreateBtns = bs(
+    const solidCreateBtns = bs(
       'box', 'cylinder', 'sphere', 'extrude', 'revolve', 'fillet', 'chamfer', 'shell', 'boolean',
       'datumPlane', 'datumAxis', 'mirror', 'linearPattern', 'circularPattern', 'loft', 'sweep',
       'hole', 'draft', 'rib', 'splitBody', 'scaleBody', 'moveCopyBody', 'moldComp', 'directEdit',
     );
-    this.#panelToggleBtns = [
+    const panelToggleBtns: readonly (readonly [HTMLButtonElement, (() => boolean) | undefined])[] = [
       [b('surfaceAnalysis'), callbacks.isSurfaceAnalysisPanelOpen],
       [b('assembly'), callbacks.isAssemblyPanelOpen],
       [b('machinery'), callbacks.isMachineryPanelOpen],
       [b('horology'), callbacks.isHorologyPanelOpen],
       [b('cam'), callbacks.isCamPanelOpen],
     ];
-    this.#ribbonUndoBtn = b('ribbonUndo');
-    this.#ribbonRedoBtn = b('ribbonRedo');
+    const ribbonUndoBtn = b('ribbonUndo');
+    const ribbonRedoBtn = b('ribbonRedo');
 
     const makeGroup = (
       title: string,
@@ -497,35 +452,34 @@ export class RibbonBar {
       makeGroup('PATTERN & MIRROR', bs('mirror', 'linearPattern', 'circularPattern')),
       makeGroup('SWEEP & LOFT', bs('loft', 'sweep')),
       makeGroup('SOLID TOOLS', bs('hole', 'draft', 'rib', 'splitBody', 'scaleBody', 'moveCopyBody', 'moldComp', 'directEdit'), { testId: 'ribbon-group-m34c' }),
-      makeGroup('HISTORY', [this.#ribbonUndoBtn, this.#ribbonRedoBtn]),
+      makeGroup('HISTORY', [ribbonUndoBtn, ribbonRedoBtn]),
     );
 
     // 4. SKETCH Ribbon Panel
-    this.#sketchNewBtn = b('sketchNew');
-    this.#sketchFinishBtn = b('sketchFinish');
-    this.#sketchCancelBtn = b('sketchCancel');
-    this.#sketchNormalToBtn = b('sketchNormalTo');
+    const sketchNewBtn = b('sketchNew');
+    const sketchFinishBtn = b('sketchFinish');
+    const sketchCancelBtn = b('sketchCancel');
+    const sketchNormalToBtn = b('sketchNormalTo');
 
     const sketchSessionGroup = makeGroup('SKETCH SESSION', [
-      this.#sketchNewBtn,
-      this.#sketchFinishBtn,
-      this.#sketchCancelBtn,
-      this.#sketchNormalToBtn,
+      sketchNewBtn,
+      sketchFinishBtn,
+      sketchCancelBtn,
+      sketchNormalToBtn,
     ]);
 
-    const sketchTools = {} as Record<RibbonSketchToolId, HTMLButtonElement>;
+    const sketchToolButtons = {} as Record<RibbonSketchToolId, HTMLButtonElement>;
     for (const t of ['select', 'line', 'rectangle', 'circle', 'arc', 'point', 'dimension', 'spline-control', 'spline-fit'] as const) {
-      sketchTools[t] = b(`tool:${t}`);
+      sketchToolButtons[t] = b(`tool:${t}`);
     }
-    this.#sketchToolButtons = sketchTools;
-    this.#sketchConstructionBtn = b('sketchConstruction');
+    const sketchConstructionBtn = b('sketchConstruction');
 
     const sketchDrawGroup = makeGroup('DRAW', [
       ...bs('tool:select', 'tool:line', 'tool:rectangle', 'tool:circle', 'tool:arc', 'tool:point', 'tool:dimension'),
-      this.#sketchConstructionBtn,
+      sketchConstructionBtn,
     ]);
 
-    const constraintButtonsMap = {} as Record<CoreConstraintKind, HTMLButtonElement>;
+    const sketchConstraintButtons = {} as Record<CoreConstraintKind, HTMLButtonElement>;
     const constraintGrid = createDivRow('sketch-constraint-grid');
     for (const def of getConstraintButtonDefs()) {
       const btn = createActionButton(
@@ -536,10 +490,9 @@ export class RibbonBar {
         def.title,
       );
       btn.setAttribute('aria-label', def.title);
-      constraintButtonsMap[def.kind] = btn;
+      sketchConstraintButtons[def.kind] = btn;
       constraintGrid.append(btn);
     }
-    this.#sketchConstraintButtons = constraintButtonsMap;
 
     const sketchConstraintGroup = createDivRow(
       'ribbon-group ribbon-group-no-border',
@@ -547,36 +500,36 @@ export class RibbonBar {
       createDivRow('ribbon-group-title', 'CONSTRAINTS'),
     );
 
-    this.#sketchAdvancedBtn = createActionButton(
+    const sketchAdvancedBtn = createActionButton(
       'More ▾',
       'sketch-advanced-tools-btn',
       () => callbacks.onToggleSketchAdvancedPopover(),
       'sketch-advanced-trigger-btn',
       'Advanced Sketch Tools (Ellipse, Slots, Polygon, Project, Text, Modify, Symmetric/Collinear)',
     );
-    this.#sketchAdvancedBtn.setAttribute('aria-expanded', 'false');
+    sketchAdvancedBtn.setAttribute('aria-expanded', 'false');
 
-    const sketchAdvancedWrap = createDivRow('sketch-advanced-trigger-wrap', this.#sketchAdvancedBtn);
+    const sketchAdvancedWrap = createDivRow('sketch-advanced-trigger-wrap', sketchAdvancedBtn);
 
-    this.#sketchG2Btn = createActionButton(
+    const sketchG2Btn = createActionButton(
       'G2',
       'sketch-constraint-g2',
       () => callbacks.onApplySketchConstraint('g2'),
       'sketch-constraint-btn sketch-g2-btn',
       'G2 Curvature Continuity (select spline + spline/arc/line)',
     );
-    this.#sketchG2Btn.setAttribute('aria-label', 'G2 Curvature Continuity');
+    sketchG2Btn.setAttribute('aria-label', 'G2 Curvature Continuity');
 
     const sketchSplineGroup = makeGroup(
       'SPLINE & G2',
-      [sketchTools['spline-control'], sketchTools['spline-fit'], this.#sketchG2Btn],
+      [sketchToolButtons['spline-control'], sketchToolButtons['spline-fit'], sketchG2Btn],
       { testId: 'ribbon-group-sketch-spline' },
     );
 
-    this.#sketch3dBtn = b('sketch3d');
+    const sketch3dBtn = b('sketch3d');
     const sketch3dGroup = makeGroup(
       '3D SKETCH',
-      [this.#sketch3dBtn],
+      [sketch3dBtn],
       { testId: 'ribbon-group-sketch-3d' },
     );
 
@@ -598,15 +551,8 @@ export class RibbonBar {
     const meshMetric = createMetricBox('Tessellation', 'inspect-mesh-stats');
     const featMetric = createMetricBox('Features', 'inspect-feature-count');
 
-    this.#inspectTotalVolume = totalVol.value;
-    this.#inspectSelectedVolume = selectedVol.value;
-    this.#inspectBoundingBoxLabel = bboxMetric.labelEl;
-    this.#inspectBoundingBox = bboxMetric.value;
-    this.#inspectMeshStats = meshMetric.value;
-    this.#inspectFeatureCount = featMetric.value;
-
-    this.#fileShopFolderBtn = b('shopFolder');
-    this.#studioBtns = [
+    const fileShopFolderBtn = b('shopFolder');
+    const studioBtns: readonly (readonly [HTMLButtonElement, () => boolean])[] = [
       [b('studioParams'), () => (callbacks.getActiveStudioTab?.() ?? null) === 'params'],
       [b('calibration'), () => callbacks.isCalibrationPanelOpen?.() === true],
       [b('verifyMachine'), () => callbacks.isOfflineVerifierPanelOpen?.() === true],
@@ -628,7 +574,7 @@ export class RibbonBar {
     );
 
     // 6. EXPORT Ribbon Panel
-    this.#exportSchemaSelect = createCatalogSelectField<StepSchema>({
+    const exportSchemaSelect = createCatalogSelectField<StepSchema>({
       className: 'cad-select',
       testId: 'export-schema-select',
       ariaLabel: 'STEP Schema',
@@ -637,7 +583,7 @@ export class RibbonBar {
       onChange: (v) => callbacks.onChangeExportSchema(v),
     });
 
-    this.#exportScopeSelect = createCatalogSelectField<StepExportScope>({
+    const exportScopeSelect = createCatalogSelectField<StepExportScope>({
       className: 'cad-select',
       testId: 'export-scope-select',
       ariaLabel: 'Export Scope',
@@ -646,26 +592,25 @@ export class RibbonBar {
       onChange: (v) => callbacks.onChangeExportScope(v),
     });
 
-    this.#exportStepBtn = b('exportStep');
-
-    this.#stepStatusEl = createBadge('Ready to export ISO-10303-21 STEP', 'step-status-pill', 'step-status');
+    const exportStepBtn = b('exportStep');
+    const stepStatusEl = createBadge('Ready to export ISO-10303-21 STEP', 'step-status-pill', 'step-status');
 
     const exportPanel = makePanel(
       'ribbon-panel-export',
       makeGroup(
         'EXACT B-REP INTERCHANGE (ISO-10303-21)',
         [
-          createLabeledField('Schema', this.#exportSchemaSelect, 'inline-field', 'inline-field-label'),
-          createLabeledField('Scope', this.#exportScopeSelect, 'inline-field', 'inline-field-label'),
-          this.#exportStepBtn,
-          this.#stepStatusEl,
+          createLabeledField('Schema', exportSchemaSelect, 'inline-field', 'inline-field-label'),
+          createLabeledField('Scope', exportScopeSelect, 'inline-field', 'inline-field-label'),
+          exportStepBtn,
+          stepStatusEl,
         ],
         { bodyClass: 'export-controls-row' },
       ),
-      makeGroup('PRODUCTION 2D / 3D INTERCHANGE', [b('studioExport2d'), this.#fileShopFolderBtn], { testId: 'ribbon-group-export-production' }),
+      makeGroup('PRODUCTION 2D / 3D INTERCHANGE', [b('studioExport2d'), fileShopFolderBtn], { testId: 'ribbon-group-export-production' }),
     );
 
-    this.#panels = {
+    const panels: Record<RibbonTab, HTMLDivElement> = {
       solid: solidPanel,
       sketch: sketchPanel,
       leather: leatherPanel,
@@ -677,148 +622,149 @@ export class RibbonBar {
       export: exportPanel,
     };
 
-    const ribbonDeck = createDivRow('ribbon-deck', ...RIBBON_TABS.map((tab) => this.#panels[tab]));
+    const ribbonDeck = createDivRow('ribbon-deck', ...RIBBON_TABS.map((tab) => panels[tab]));
 
     this.element.append(topBar, tabBar, ribbonDeck);
-  }
 
-  setHoverHelpEnabled(enabled: boolean): void {
-    const val = String(enabled);
-    this.#hoverHelpToggleBtn.setAttribute('aria-pressed', val);
-    this.#hoverHelpToggleBtn.dataset['active'] = val;
-  }
+    const setHoverHelpEnabled = (enabled: boolean): void => {
+      const val = String(enabled);
+      hoverHelpToggleBtn.setAttribute('aria-pressed', val);
+      hoverHelpToggleBtn.dataset['active'] = val;
+    };
+    this.setHoverHelpEnabled = setHoverHelpEnabled;
 
-  render(state: WorkbenchState): void {
-    if (this.#callbacks.isHoverHelpEnabled !== undefined) {
-      this.setHoverHelpEnabled(this.#callbacks.isHoverHelpEnabled());
-    }
-    const evaluation = state.evaluation;
-    this.#docTitleEl.textContent = evaluation?.state.name ?? 'Part1';
-
-    this.#statusBadgeEl.dataset['status'] = state.appStatus;
-    this.#statusBadgeEl.textContent = state.appStatus;
-
-    this.#autosaveStatusEl.dataset['autosaveState'] = state.autosaveState;
-    this.#autosaveStatusEl.textContent = AUTOSAVE_LABELS[state.autosaveState];
-
-    const ready = state.appStatus === 'ready' && !state.busy;
-    const editingSketch = state.sketchMode === 'editing';
-    const pickingPlane = state.sketchMode === 'picking-plane';
-    const sketchSnap = state.sketchSnapshot;
-
-    const allowFileActions = ready && !editingSketch;
-    for (const btn of this.#fileBtns) btn.disabled = !allowFileActions;
-
-    syncSelectValue(this.#precisionSelect, evaluation?.state.precisionProfile ?? 'machining');
-    this.#precisionSelect.disabled = !ready;
-
-    syncSelectValue(this.#displayUnitSelect, state.displayUnit);
-    this.#displayUnitSelect.disabled = state.appStatus !== 'ready';
-
-    const canUndo = editingSketch ? sketchSnap?.canUndo === true : ready && (evaluation?.canUndo ?? false);
-    const canRedo = editingSketch ? sketchSnap?.canRedo === true : ready && (evaluation?.canRedo ?? false);
-    this.#quickUndoBtn.disabled = !canUndo;
-    this.#quickRedoBtn.disabled = !canRedo;
-    this.#ribbonUndoBtn.disabled = !ready || editingSketch || !(evaluation?.canUndo ?? false);
-    this.#ribbonRedoBtn.disabled = !ready || editingSketch || !(evaluation?.canRedo ?? false);
-
-    const allowSolidCreate = ready && state.sketchMode === 'inactive';
-    for (const btn of this.#solidCreateBtns) btn.disabled = !allowSolidCreate;
-    for (const [btn, isOpen] of this.#panelToggleBtns) {
-      btn.disabled = !allowSolidCreate;
-      btn.classList.toggle('active', isOpen?.() === true);
-    }
-
-    const exporting = state.stepStatus.state === 'exporting';
-    this.#quickExportBtn.disabled = !ready || exporting || editingSketch;
-    this.#exportStepBtn.disabled = !ready || exporting || editingSketch;
-
-    for (const tab of RIBBON_TABS) {
-      const btn = this.#tabButtons[tab];
-      const active = state.activeTab === tab;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-selected', String(active));
-      this.#panels[tab].hidden = !active;
-    }
-
-    // Update SKETCH panel button states
-    this.#sketchNewBtn.disabled = !ready || state.sketchMode !== 'inactive';
-    this.#sketchFinishBtn.disabled = !ready || !editingSketch;
-    this.#sketchCancelBtn.disabled = !ready || (!editingSketch && !pickingPlane);
-    this.#sketchNormalToBtn.disabled = !editingSketch;
-
-    for (const [tool, btn] of Object.entries(this.#sketchToolButtons) as [RibbonSketchToolId, HTMLButtonElement][]) {
-      btn.disabled = !editingSketch;
-      const isActiveTool = editingSketch && sketchSnap?.activeTool === tool;
-      btn.classList.toggle('active', isActiveTool);
-      btn.dataset['active'] = String(isActiveTool);
-    }
-
-    const constructionOn = editingSketch && sketchSnap?.constructionMode === true;
-    this.#sketchConstructionBtn.disabled = !editingSketch;
-    this.#sketchConstructionBtn.classList.toggle('active', constructionOn);
-    this.#sketchConstructionBtn.dataset['active'] = String(constructionOn);
-
-    for (const [kind, btn] of Object.entries(this.#sketchConstraintButtons) as [CoreConstraintKind, HTMLButtonElement][]) {
-      btn.disabled = !editingSketch || !this.#callbacks.canApplySketchConstraint(kind);
-    }
-
-    const advOpen = editingSketch && this.#callbacks.isSketchAdvancedPopoverOpen();
-    this.#sketchAdvancedBtn.disabled = !editingSketch;
-    this.#sketchAdvancedBtn.classList.toggle('active', advOpen);
-    this.#sketchAdvancedBtn.setAttribute('aria-expanded', String(advOpen));
-
-    this.#sketchG2Btn.disabled = !editingSketch;
-    this.#sketchG2Btn.dataset['eligible'] = String(editingSketch && this.#callbacks.canApplySketchConstraint('g2'));
-    this.#sketch3dBtn.disabled = !ready || state.sketchMode !== 'inactive';
-
-    // Update INSPECT / LEATHER / EXPORT Studio, Calibration & Shop Folder buttons
-    const allowStudio = ready && !editingSketch;
-    for (const [btn, isActive] of this.#studioBtns) {
-      btn.disabled = !allowStudio;
-      btn.classList.toggle('active', isActive());
-    }
-    this.#fileShopFolderBtn.disabled = !allowStudio;
-    const shopFolderName = this.#callbacks.getShopOutputFolderName?.() ?? null;
-    this.#fileShopFolderBtn.classList.toggle('active', shopFolderName !== null);
-    this.#fileShopFolderBtn.dataset['folderName'] = shopFolderName ?? '';
-    this.#fileShopFolderBtn.title =
-      shopFolderName !== null
-        ? `Shop Output Folder: ${shopFolderName} (click to change)`
-        : 'Select Shop Output Folder for direct file exports';
-
-    this.#inspectBoundingBoxLabel.textContent = `Bounding Box (${displayUnitLabel(state.displayUnit)})`;
-    if (evaluation === null) {
-      for (const el of [this.#inspectTotalVolume, this.#inspectSelectedVolume, this.#inspectBoundingBox, this.#inspectMeshStats, this.#inspectFeatureCount]) {
-        el.textContent = '—';
+    this.render = (state: WorkbenchState): void => {
+      if (callbacks.isHoverHelpEnabled !== undefined) {
+        setHoverHelpEnabled(callbacks.isHoverHelpEnabled());
       }
-    } else {
-      this.#inspectTotalVolume.textContent = formatVolume(evaluation.totalVisibleVolume, state.displayUnit);
-      const selected = evaluation.features.find((f) => f.id === state.selectedFeatureId);
-      this.#inspectSelectedVolume.textContent =
-        selected !== undefined ? `${formatVolume(selected.volume, state.displayUnit)} (${selected.name})` : 'None';
-      this.#inspectBoundingBox.textContent =
-        evaluation.boundingBox === null ? 'Empty' : formatBoundingBoxDimensions(evaluation.boundingBox, state.displayUnit);
-      this.#inspectMeshStats.textContent = `${String(evaluation.totalTriangleCount)} tris / ${String(evaluation.totalVertexCount)} verts`;
-      this.#inspectFeatureCount.textContent = `${String(evaluation.visibleFeatureCount)} / ${String(evaluation.featureCount)} visible`;
-    }
+      const evaluation = state.evaluation;
+      docTitleEl.textContent = evaluation?.state.name ?? 'Part1';
 
-    syncSelectValue(this.#exportSchemaSelect, state.exportSchema);
-    syncSelectValue(this.#exportScopeSelect, state.exportScope);
+      statusBadgeEl.dataset['status'] = state.appStatus;
+      statusBadgeEl.textContent = state.appStatus;
 
-    this.#stepStatusEl.textContent = state.stepStatus.message;
-    this.#stepStatusEl.dataset['state'] = state.stepStatus.state;
-    if (state.stepStatus.state === 'valid') {
-      this.#stepStatusEl.dataset['stepValid'] = 'true';
-      if (state.stepStatus.bytes !== null) {
-        this.#stepStatusEl.dataset['stepBytes'] = String(state.stepStatus.bytes);
+      autosaveStatusEl.dataset['autosaveState'] = state.autosaveState;
+      autosaveStatusEl.textContent = AUTOSAVE_LABELS[state.autosaveState];
+
+      const ready = state.appStatus === 'ready' && !state.busy;
+      const editingSketch = state.sketchMode === 'editing';
+      const pickingPlane = state.sketchMode === 'picking-plane';
+      const sketchSnap = state.sketchSnapshot;
+
+      const allowFileActions = ready && !editingSketch;
+      for (const btn of fileBtns) btn.disabled = !allowFileActions;
+
+      syncSelectValue(precisionSelect, evaluation?.state.precisionProfile ?? 'machining');
+      precisionSelect.disabled = !ready;
+
+      syncSelectValue(displayUnitSelect, state.displayUnit);
+      displayUnitSelect.disabled = state.appStatus !== 'ready';
+
+      const canUndo = editingSketch ? sketchSnap?.canUndo === true : ready && (evaluation?.canUndo ?? false);
+      const canRedo = editingSketch ? sketchSnap?.canRedo === true : ready && (evaluation?.canRedo ?? false);
+      quickUndoBtn.disabled = !canUndo;
+      quickRedoBtn.disabled = !canRedo;
+      ribbonUndoBtn.disabled = !ready || editingSketch || !(evaluation?.canUndo ?? false);
+      ribbonRedoBtn.disabled = !ready || editingSketch || !(evaluation?.canRedo ?? false);
+
+      const allowSolidCreate = ready && state.sketchMode === 'inactive';
+      for (const btn of solidCreateBtns) btn.disabled = !allowSolidCreate;
+      for (const [btn, isOpen] of panelToggleBtns) {
+        btn.disabled = !allowSolidCreate;
+        btn.classList.toggle('active', isOpen?.() === true);
       }
-    } else if (state.stepStatus.state === 'error') {
-      this.#stepStatusEl.dataset['stepValid'] = 'false';
-      delete this.#stepStatusEl.dataset['stepBytes'];
-    } else {
-      delete this.#stepStatusEl.dataset['stepValid'];
-      delete this.#stepStatusEl.dataset['stepBytes'];
-    }
+
+      const exporting = state.stepStatus.state === 'exporting';
+      quickExportBtn.disabled = !ready || exporting || editingSketch;
+      exportStepBtn.disabled = !ready || exporting || editingSketch;
+
+      for (const tab of RIBBON_TABS) {
+        const btn = tabButtons[tab];
+        const active = state.activeTab === tab;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', String(active));
+        panels[tab].hidden = !active;
+      }
+
+      // Update SKETCH panel button states
+      sketchNewBtn.disabled = !ready || state.sketchMode !== 'inactive';
+      sketchFinishBtn.disabled = !ready || !editingSketch;
+      sketchCancelBtn.disabled = !ready || (!editingSketch && !pickingPlane);
+      sketchNormalToBtn.disabled = !editingSketch;
+
+      for (const [tool, btn] of Object.entries(sketchToolButtons) as [RibbonSketchToolId, HTMLButtonElement][]) {
+        btn.disabled = !editingSketch;
+        const isActiveTool = editingSketch && sketchSnap?.activeTool === tool;
+        btn.classList.toggle('active', isActiveTool);
+        btn.dataset['active'] = String(isActiveTool);
+      }
+
+      const constructionOn = editingSketch && sketchSnap?.constructionMode === true;
+      sketchConstructionBtn.disabled = !editingSketch;
+      sketchConstructionBtn.classList.toggle('active', constructionOn);
+      sketchConstructionBtn.dataset['active'] = String(constructionOn);
+
+      for (const [kind, btn] of Object.entries(sketchConstraintButtons) as [CoreConstraintKind, HTMLButtonElement][]) {
+        btn.disabled = !editingSketch || !callbacks.canApplySketchConstraint(kind);
+      }
+
+      const advOpen = editingSketch && callbacks.isSketchAdvancedPopoverOpen();
+      sketchAdvancedBtn.disabled = !editingSketch;
+      sketchAdvancedBtn.classList.toggle('active', advOpen);
+      sketchAdvancedBtn.setAttribute('aria-expanded', String(advOpen));
+
+      sketchG2Btn.disabled = !editingSketch;
+      sketchG2Btn.dataset['eligible'] = String(editingSketch && callbacks.canApplySketchConstraint('g2'));
+      sketch3dBtn.disabled = !ready || state.sketchMode !== 'inactive';
+
+      // Update INSPECT / LEATHER / EXPORT Studio, Calibration & Shop Folder buttons
+      const allowStudio = ready && !editingSketch;
+      for (const [btn, isActive] of studioBtns) {
+        btn.disabled = !allowStudio;
+        btn.classList.toggle('active', isActive());
+      }
+      fileShopFolderBtn.disabled = !allowStudio;
+      const shopFolderName = callbacks.getShopOutputFolderName?.() ?? null;
+      fileShopFolderBtn.classList.toggle('active', shopFolderName !== null);
+      fileShopFolderBtn.dataset['folderName'] = shopFolderName ?? '';
+      fileShopFolderBtn.title =
+        shopFolderName !== null
+          ? `Shop Output Folder: ${shopFolderName} (click to change)`
+          : 'Select Shop Output Folder for direct file exports';
+
+      bboxMetric.labelEl.textContent = `Bounding Box (${displayUnitLabel(state.displayUnit)})`;
+      if (evaluation === null) {
+        for (const el of [totalVol.value, selectedVol.value, bboxMetric.value, meshMetric.value, featMetric.value]) {
+          el.textContent = '—';
+        }
+      } else {
+        totalVol.value.textContent = formatVolume(evaluation.totalVisibleVolume, state.displayUnit);
+        const selected = evaluation.features.find((f) => f.id === state.selectedFeatureId);
+        selectedVol.value.textContent =
+          selected !== undefined ? `${formatVolume(selected.volume, state.displayUnit)} (${selected.name})` : 'None';
+        bboxMetric.value.textContent =
+          evaluation.boundingBox === null ? 'Empty' : formatBoundingBoxDimensions(evaluation.boundingBox, state.displayUnit);
+        meshMetric.value.textContent = `${String(evaluation.totalTriangleCount)} tris / ${String(evaluation.totalVertexCount)} verts`;
+        featMetric.value.textContent = `${String(evaluation.visibleFeatureCount)} / ${String(evaluation.featureCount)} visible`;
+      }
+
+      syncSelectValue(exportSchemaSelect, state.exportSchema);
+      syncSelectValue(exportScopeSelect, state.exportScope);
+
+      stepStatusEl.textContent = state.stepStatus.message;
+      stepStatusEl.dataset['state'] = state.stepStatus.state;
+      if (state.stepStatus.state === 'valid') {
+        stepStatusEl.dataset['stepValid'] = 'true';
+        if (state.stepStatus.bytes !== null) {
+          stepStatusEl.dataset['stepBytes'] = String(state.stepStatus.bytes);
+        }
+      } else if (state.stepStatus.state === 'error') {
+        stepStatusEl.dataset['stepValid'] = 'false';
+        delete stepStatusEl.dataset['stepBytes'];
+      } else {
+        delete stepStatusEl.dataset['stepValid'];
+        delete stepStatusEl.dataset['stepBytes'];
+      }
+    };
   }
 }

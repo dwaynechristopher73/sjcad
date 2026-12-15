@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -1383,6 +1383,31 @@ export const W15_STATIC_TABLE_SPECS: readonly StaticTableExternalizationSpec[] =
     varName: 'OR08_DEFAULT_OWNER_NOTE',
     kind: 'string',
   },
+  // Wave 31 Stage 0A (`W31-R1a`, 92 -> 96): 4 verified live Wave 30 CAM zero-init-deref tables/strings
+  {
+    suffix: '/packages/cam/src/highspeed/trochoidal-slot-rctf.ts',
+    sectionKey: 'highspeedMachineDynamicsPresets',
+    varName: 'HIGHSPEED_MACHINE_DYNAMICS_PRESETS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/cam/src/highspeed/trochoidal-slot-rctf.ts',
+    sectionKey: 'highspeedMaterialKienzlePresets',
+    varName: 'HIGHSPEED_MATERIAL_KIENZLE_PRESETS',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/cam/src/highspeed/deflection-and-chatter-sld.ts',
+    sectionKey: 'endmillSubstrateProperties',
+    varName: 'ENDMILL_SUBSTRATE_PROPERTIES',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/cam/src/highspeed/deflection-and-chatter-sld.ts',
+    sectionKey: 'highspeedFrfDisclaimer',
+    varName: 'HIGHSPEED_FRF_NON_CERTIFICATION_DISCLAIMER',
+    kind: 'string',
+  },
 ];
 
 function findConstStatementEnd(code: string, eqPos: number): number {
@@ -1834,6 +1859,8 @@ function collectPreHydrationNames(
   const called = new Set<string>();
   const calledMethods = new Set<string>();
   const visitedClassMethods = new Set<string>();
+  const objMethodsByName = new Map<string, ts.MethodDeclaration[]>();
+  const visitedObjMethods = new Set<ts.MethodDeclaration>();
   const queue: string[] = [];
   const enqueue = (name: string): void => {
     if (!called.has(name)) {
@@ -1846,6 +1873,11 @@ function collectPreHydrationNames(
     const key = `${cname}.${m.name.text}`;
     if (visitedClassMethods.has(key)) return;
     visitedClassMethods.add(key);
+    ts.forEachChild(m.body, scanEagerCalls);
+  };
+  const scanObjMethod = (m: ts.MethodDeclaration): void => {
+    if (m.body === undefined || visitedObjMethods.has(m)) return;
+    visitedObjMethods.add(m);
     ts.forEachChild(m.body, scanEagerCalls);
   };
   const enqueueMethod = (mname: string): void => {
@@ -1861,9 +1893,29 @@ function collectPreHydrationNames(
         }
       }
     }
+    for (const om of objMethodsByName.get(mname) ?? []) {
+      scanObjMethod(om);
+    }
   };
 
   const scanEagerCalls = (node: ts.Node): void => {
+    if (
+      ts.isMethodDeclaration(node) &&
+      ts.isObjectLiteralExpression(node.parent) &&
+      ts.isIdentifier(node.name) &&
+      node.body !== undefined
+    ) {
+      let arr = objMethodsByName.get(node.name.text);
+      if (arr === undefined) {
+        arr = [];
+        objMethodsByName.set(node.name.text, arr);
+      }
+      arr.push(node);
+      if (calledMethods.has(node.name.text)) {
+        scanObjMethod(node);
+      }
+      return;
+    }
     if (isAstFunctionLike(node) && !isAstIife(node) && !isAstEagerTopLevelCallback(node)) {
       return;
     }
@@ -2417,7 +2469,7 @@ function scanChunkCopyItems(
         ) {
           const k = p.name.text;
           if (
-            k.length >= 4 &&
+            k.length >= 2 &&
             k !== '__proto__' &&
             !k.startsWith('__sj') &&
             !CHUNK_COPY_SKIP.has(k)
@@ -2425,7 +2477,8 @@ function scanChunkCopyItems(
             pushItem(nextBlock, {
               start: n.getStart(sf),
               end: n.getEnd(),
-              value: k,
+              value: k.length >= 4 ? k : '',
+              ...(k.length < 4 ? { objValue: k, objKey: JSON.stringify(k) } : {}),
               kind: 'obj-keys',
               spans: [[p.initializer.getStart(sf), p.initializer.getEnd()] as const],
             });
@@ -2729,7 +2782,7 @@ function scanChunkCopyItems(
         if (
           !skipParent &&
           role !== 'occt' &&
-          n.text.length >= 2 &&
+          n.text.length >= 1 &&
           n.text.length <= 3 &&
           !CHUNK_COPY_SKIP.has(n.text) &&
           !/^(?:\/|\.\.?\/)/.test(n.text)
@@ -2743,6 +2796,61 @@ function scanChunkCopyItems(
             kind: 'expr',
           });
           return;
+        }
+      }
+      if (
+        role !== 'occt' &&
+        ts.isPrefixUnaryExpression(n) &&
+        n.operator === ts.SyntaxKind.MinusToken &&
+        ts.isNumericLiteral(n.operand)
+      ) {
+        const st = n.getStart(sf);
+        const ed = n.getEnd();
+        if (ed - st >= 3) {
+          const val = -Number(n.operand.text);
+          if (Number.isFinite(val) && !Object.is(val, -0) && Object.is(JSON.parse(JSON.stringify(val)), val)) {
+            pushItem(nextBlock, {
+              start: st,
+              end: ed,
+              value: '',
+              objValue: val,
+              objKey: JSON.stringify(val),
+              kind: 'expr',
+            });
+            return;
+          }
+        }
+      }
+      if (role !== 'occt' && ts.isNumericLiteral(n)) {
+        const st = n.getStart(sf);
+        const ed = n.getEnd();
+        if (ed - st >= 2) {
+          const p = n.parent;
+          const isUnsafeParent =
+            (ts.isPropertyAssignment(p) && p.name === n) ||
+            (ts.isPropertyDeclaration(p) && p.name === n) ||
+            (ts.isMethodDeclaration(p) && p.name === n) ||
+            (ts.isGetAccessorDeclaration(p) && p.name === n) ||
+            (ts.isSetAccessorDeclaration(p) && p.name === n) ||
+            (ts.isPropertyAccessExpression(p) && p.expression === n) ||
+            (ts.isElementAccessExpression(p) && p.argumentExpression === n) ||
+            (ts.isCallExpression(p) &&
+              ts.isIdentifier(p.expression) &&
+              (sjTNames.has(p.expression.text) || sjSNames.has(p.expression.text)));
+          if (!isUnsafeParent) {
+            const val = Number(n.text);
+            if (Number.isFinite(val) && Object.is(JSON.parse(JSON.stringify(val)), val)) {
+              pushItem(nextBlock, {
+                start: st,
+                end: ed,
+                value: '',
+                objValue: val,
+                objKey: JSON.stringify(val),
+                kind: 'expr',
+              });
+              return;
+            }
+          }
         }
       }
       if (role !== 'occt' && ts.isTemplateExpression(n)) {
@@ -4656,6 +4764,29 @@ function unifyConstAndMergeAdjacentLets(fileName: string, code: string, role: Ch
     if (
       (role === 'worker' || role === 'main') &&
       ts.isArrowFunction(n) &&
+      ts.isParenthesizedExpression(n.body)
+    ) {
+      const inner = n.body.expression;
+      const bStart = n.body.getStart(sf);
+      const bEnd = n.body.getEnd();
+      const iStart = inner.getStart(sf);
+      const startsWithBrace = code[iStart] === '{';
+      const isComma =
+        ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.CommaToken;
+      if (
+        !startsWithBrace &&
+        !ts.isObjectLiteralExpression(inner) &&
+        !isComma &&
+        code[bStart] === '(' &&
+        code[bEnd - 1] === ')'
+      ) {
+        constEdits.push({ start: bStart, end: bStart + 1, rep: '' });
+        constEdits.push({ start: bEnd - 1, end: bEnd, rep: '' });
+      }
+    }
+    if (
+      (role === 'worker' || role === 'main') &&
+      ts.isArrowFunction(n) &&
       n.parameters.length === 1 &&
       n.parameters[0]!.dotDotDotToken === undefined &&
       n.parameters[0]!.initializer === undefined &&
@@ -5623,8 +5754,98 @@ export function optimizeChunkWithCopyBlocks(
   return next;
 }
 
+export const SHOP_CATALOG_MAIN_URL = '/knowledge/shop-catalogs-main-v1.json';
+export const SHOP_CATALOG_WORKER_URL = '/knowledge/shop-catalogs-worker-v1.json';
+
+const SHARED_ROLE_CATALOG_KEYS: ReadonlySet<string> = new Set([
+  'schemaVersion',
+  'copyTable',
+  'shortCopyTable',
+  'tinyCopyTable',
+  'parameterUnitDefinitions',
+  'sketchGlyphs',
+]);
+
+const STATIC_MAIN_ONLY_CATALOG_KEYS: ReadonlySet<string> = new Set([
+  'chunkCopyBlocksMain',
+  'uiSelectOptions',
+  'shaderChunks',
+  'uiIcons',
+  'uiDraftPresets',
+]);
+
+const STATIC_WORKER_ONLY_CATALOG_KEYS: ReadonlySet<string> = new Set([
+  'chunkCopyBlocksWorker',
+  'chunkCopyBlocksOcct',
+  'workerPresets',
+  'camDialects',
+]);
+
+export interface SplitShopCatalogsResult {
+  readonly main: Record<string, unknown>;
+  readonly worker: Record<string, unknown>;
+  readonly sharedKeys: readonly string[];
+  readonly mainOnlyKeys: readonly string[];
+  readonly workerOnlyKeys: readonly string[];
+}
+
 /**
- * Vite build-only plugin trio (ADR 022 `W12-R5a` / ADR 025 `W13-R1..R2` / ADR 027 `W15-R1`):
+ * Pure deterministic Option 1 Two-Tier `shop-catalogs` role-split (`ADR 043` / `A27` §1.2).
+ * Classifies every top-level key in canonical `shop-catalogs-v1.json` into `main`, `worker`, or `shared`,
+ * asserting `0` unclassified keys and `mainKeys ∪ workerKeys === allKeys`.
+ */
+export function splitShopCatalogsByRole(
+  catalog: Readonly<Record<string, unknown>>,
+): SplitShopCatalogsResult {
+  const mainOnlyAllowed = new Set<string>(STATIC_MAIN_ONLY_CATALOG_KEYS);
+  const workerOnlyAllowed = new Set<string>(STATIC_WORKER_ONLY_CATALOG_KEYS);
+  for (const stub of SHOP_CATALOG_LEAF_STUBS) {
+    if (!SHARED_ROLE_CATALOG_KEYS.has(stub.sectionKey)) {
+      workerOnlyAllowed.add(stub.sectionKey);
+    }
+  }
+  for (const spec of W15_STATIC_TABLE_SPECS) {
+    if (SHARED_ROLE_CATALOG_KEYS.has(spec.sectionKey)) continue;
+    if (spec.suffix.startsWith('/packages/app/')) {
+      mainOnlyAllowed.add(spec.sectionKey);
+    } else {
+      workerOnlyAllowed.add(spec.sectionKey);
+    }
+  }
+
+  const main: Record<string, unknown> = {};
+  const worker: Record<string, unknown> = {};
+  const sharedKeys: string[] = [];
+  const mainOnlyKeys: string[] = [];
+  const workerOnlyKeys: string[] = [];
+  const unclassified: string[] = [];
+
+  for (const [key, value] of Object.entries(catalog)) {
+    if (SHARED_ROLE_CATALOG_KEYS.has(key)) {
+      main[key] = value;
+      worker[key] = value;
+      sharedKeys.push(key);
+    } else if (mainOnlyAllowed.has(key)) {
+      main[key] = value;
+      mainOnlyKeys.push(key);
+    } else if (workerOnlyAllowed.has(key)) {
+      worker[key] = value;
+      workerOnlyKeys.push(key);
+    } else {
+      unclassified.push(key);
+    }
+  }
+
+  if (unclassified.length > 0) {
+    throw new Error(`Unclassified shop-catalogs-v1.json key(s): ${unclassified.join(', ')}`);
+  }
+
+  return { main, worker, sharedKeys, mainOnlyKeys, workerOnlyKeys };
+}
+
+/**
+ * Vite build-only plugin trio + Option 1 Role-Split runtime pack emitter
+ * (ADR 022 `W12-R5a` / ADR 025 `W13-R1..R2` / ADR 027 `W15-R1` / ADR 043 Wave 31 Stage 0A):
  *  1. `load` (`enforce: 'pre'`): swaps pure declarative `*-catalog-data.ts` leaves with tiny
  *     runtime hydration stores so `0 B` of static reference catalogs enter `dist/assets/*.js`.
  *  2. `transform` (post-TS): swaps committed static copy literals & template quasis from
@@ -5632,9 +5853,67 @@ export function optimizeChunkWithCopyBlocks(
  *     tables, and externalizes minified GLSL `ShaderChunk` strings.
  *  3. `generateBundle` (`enforce: 'post'`): deterministic post-minify AST `chunkCopyBlocks`
  *     consolidation + safe `cad.worker` stdlib/throw aliasing.
+ *  4. `configureServer` + main-build `writeBundle`: derives & serves/emits role-split
+ *     `shop-catalogs-main-v1.json` and `shop-catalogs-worker-v1.json`, removing redundant
+ *     `dist/knowledge/shop-catalogs-v1.json` before `sjcadPwaSwPlugin.closeBundle()`.
  */
 export function knowledgePackVitePlugin(): Plugin[] {
+  let resolvedOutDir = resolve(__dirname, 'dist');
   return [
+    {
+      name: 'sjcad-knowledge-role-split-plugin',
+      configResolved(config) {
+        resolvedOutDir = resolve(config.root, config.build.outDir);
+      },
+      configureServer(server) {
+        server.middlewares.use((req, res, next) => {
+          const urlPath = (req.url ?? '').split('?')[0] ?? '';
+          if (urlPath !== SHOP_CATALOG_MAIN_URL && urlPath !== SHOP_CATALOG_WORKER_URL) {
+            next();
+            return;
+          }
+          try {
+            const rawCatalog = JSON.parse(readFileSync(SHOP_CATALOGS_JSON_PATH, 'utf8')) as Record<
+              string,
+              unknown
+            >;
+            const split = splitShopCatalogsByRole(rawCatalog);
+            const payload = JSON.stringify(urlPath === SHOP_CATALOG_MAIN_URL ? split.main : split.worker);
+            res.statusCode = 200;
+            res.setHeader('Content-Type', 'application/json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.end(payload);
+          } catch (err) {
+            next(err);
+          }
+        });
+      },
+      writeBundle(options, bundle) {
+        if (!('index.html' in bundle)) return;
+        const outDir = options.dir ? resolve(options.dir) : resolvedOutDir;
+        const rawCatalog = JSON.parse(readFileSync(SHOP_CATALOGS_JSON_PATH, 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        const split = splitShopCatalogsByRole(rawCatalog);
+        const knowledgeDir = resolve(outDir, 'knowledge');
+        mkdirSync(knowledgeDir, { recursive: true });
+        writeFileSync(
+          resolve(knowledgeDir, 'shop-catalogs-main-v1.json'),
+          JSON.stringify(split.main),
+          'utf8',
+        );
+        writeFileSync(
+          resolve(knowledgeDir, 'shop-catalogs-worker-v1.json'),
+          JSON.stringify(split.worker),
+          'utf8',
+        );
+        const monolithicDistPath = resolve(knowledgeDir, 'shop-catalogs-v1.json');
+        if (existsSync(monolithicDistPath)) {
+          rmSync(monolithicDistPath, { force: true });
+        }
+      },
+    },
     {
       name: 'sjcad-knowledge-pack-vite-plugin',
       apply: 'build',

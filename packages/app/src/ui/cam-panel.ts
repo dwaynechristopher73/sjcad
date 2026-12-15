@@ -808,28 +808,21 @@ export class CamPanel {
         setStatusBox(simStat, hasTp ? 'Ready to simulate.' : 'Generate a toolpath first.', { state: 'idle' });
       }
 
-      if (state.post?.millTurnBackPlot !== undefined) {
+      if (state.post?.millTurnBackPlot !== undefined || state.post?.turningBackPlot !== undefined) {
         const p = state.post;
-        const bp = p.millTurnBackPlot!;
-        setStatusBox(turnStatEl, `${formatMillTurnBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`, {
-          state: bp.passed ? 'valid' : 'invalid',
-          dialect: bp.dialect,
-          passed: String(bp.passed),
-          gouges: String(bp.gougeCount),
-          millTurn: 'true',
-        });
-        syncBannerText(turnPreEl, formatTruncatedLines(p.code, 36));
-        turnDlBtn.textContent = `Download ${p.fileExtension}`;
-      } else if (state.post?.turningBackPlot !== undefined) {
-        const p = state.post;
-        const bp = p.turningBackPlot!;
-        setStatusBox(turnStatEl, `${formatTurningBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`, {
-          state: bp.passed ? 'valid' : 'invalid',
-          dialect: bp.dialect,
-          passed: String(bp.passed),
-          gouges: String(bp.gougeCount),
-          millTurn: null,
-        });
+        const isMt = p.millTurnBackPlot !== undefined;
+        const bp = isMt ? p.millTurnBackPlot! : p.turningBackPlot!;
+        setStatusBox(
+          turnStatEl,
+          `${isMt ? formatMillTurnBackPlotSummary(p.millTurnBackPlot!) : formatTurningBackPlotSummary(p.turningBackPlot!)} · ${p.filename} (${String(p.lineCount)} lines)`,
+          {
+            state: bp.passed ? 'valid' : 'invalid',
+            dialect: bp.dialect,
+            passed: String(bp.passed),
+            gouges: String(bp.gougeCount),
+            millTurn: isMt ? 'true' : null,
+          },
+        );
         syncBannerText(turnPreEl, formatTruncatedLines(p.code, 36));
         turnDlBtn.textContent = `Download ${p.fileExtension}`;
       } else if (state.toolpath?.turningMeta !== undefined) {

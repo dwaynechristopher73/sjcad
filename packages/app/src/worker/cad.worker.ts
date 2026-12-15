@@ -1362,87 +1362,65 @@ function handleRunUnrollSquish(
 ): { readonly payload: UnrollSquishResultPayload; readonly transferables: Transferable[] } {
   const startMs = performance.now();
   const hideProfile = getHideMaterialById(params.hideId) ?? OWNER_HIDE_LIBRARY[0]!;
+  const ov = params.measuredStretchOverridePct;
   const resolvedHide = resolveHideFlattenPreset(
     hideProfile,
-    params.measuredStretchOverridePct !== undefined && params.measuredStretchOverridePct !== null
-      ? {
-          stretchAlongBackbonePct: params.measuredStretchOverridePct,
-          stretchAcrossBackbonePct: params.measuredStretchOverridePct,
-          wetMoldingStretchLimitPct: params.measuredStretchOverridePct,
-        }
+    ov != null
+      ? { stretchAlongBackbonePct: ov, stretchAcrossBackbonePct: ov, wetMoldingStretchLimitPct: ov }
       : undefined,
   );
 
   const { input, testCurve3D } = createSurfacePresetInput(params.surfacePreset);
-  const mode =
-    params.surfacePreset === 'dome' || params.surfacePreset === 'saddle'
-      ? 'squish-lscm-arap'
-      : 'auto';
-
   const unroll = unrollSurface(input, {
-    mode,
+    mode: params.surfacePreset === 'dome' || params.surfacePreset === 'saddle' ? 'squish-lscm-arap' : 'auto',
     precisionProfile: 'leather',
     elasticityPreset: params.elasticityPreset,
-    ...(params.elasticityPreset === 'custom' && params.customWeights !== undefined
-      ? { customWeights: params.customWeights }
-      : {}),
+    ...(params.elasticityPreset === 'custom' && params.customWeights !== undefined ? { customWeights: params.customWeights } : {}),
   });
 
-  const hideCheck = validateStrainAgainstHidePreset(unroll.strain, resolvedHide);
-
-  // Run SquishBack round-trip telemetry: 3D curve -> project3DPointToFlat -> squishBackCurve -> 3D error
-  const projected2D: Vec2[] = testCurve3D.map(
-    (pt) => project3DPointToFlat(unroll.correspondence, pt).point2D,
-  );
-  const squishBackRes = squishBackCurve(unroll.correspondence, projected2D, {
+  const { strain, correspondence } = unroll;
+  const hideCheck = validateStrainAgainstHidePreset(strain, resolvedHide);
+  const projected2D: Vec2[] = testCurve3D.map((pt) => project3DPointToFlat(correspondence, pt).point2D);
+  const squishBackRes = squishBackCurve(correspondence, projected2D, {
     clampToNearestBoundary: true,
     boundaryToleranceMm: 0.05,
   });
 
   let maxRoundTripErrorMm = 0;
-  for (let i = 0; i < testCurve3D.length; i += 1) {
-    const orig = testCurve3D[i]!;
-    // Find closest reconstructed point on the SquishBack curve for honest round-trip error
-    let bestDist = Number.POSITIVE_INFINITY;
-    for (const mapped of squishBackRes.points3D) {
-      const d = Math.hypot(mapped[0] - orig[0], mapped[1] - orig[1], mapped[2] - orig[2]);
-      if (d < bestDist) {
-        bestDist = d;
-      }
+  for (const orig of testCurve3D) {
+    let bestDist = Infinity;
+    for (const m of squishBackRes.points3D) {
+      const d = Math.hypot(m[0] - orig[0], m[1] - orig[1], m[2] - orig[2]);
+      if (d < bestDist) bestDist = d;
     }
-    if (bestDist > maxRoundTripErrorMm) {
-      maxRoundTripErrorMm = bestDist;
-    }
+    if (bestDist > maxRoundTripErrorMm) maxRoundTripErrorMm = bestDist;
   }
 
   const exportDoc = unrollResultToExport2DDocument(unroll, projected2D);
   cachedActive2DDocument = exportDoc;
   cachedActive2DSourceLabel = `Unroll: ${params.surfacePreset} (${params.elasticityPreset})`;
 
-  const svgExport = exportLightburnSvg(exportDoc, 4, 0.6);
-
-  const vertices3D = new Float32Array(unroll.correspondence.vertices3D);
-  const triangles = new Uint32Array(unroll.correspondence.triangles);
-  const perTriangleArealStrain = new Float32Array(unroll.strain.perTriangleArealStrain);
-  const perTriangleMaxStretch = new Float32Array(unroll.strain.perTriangleMaxStretch);
-  const perTriangleMinStretch = new Float32Array(unroll.strain.perTriangleMinStretch);
+  const vertices3D = new Float32Array(correspondence.vertices3D);
+  const triangles = new Uint32Array(correspondence.triangles);
+  const perTriangleArealStrain = new Float32Array(strain.perTriangleArealStrain);
+  const perTriangleMaxStretch = new Float32Array(strain.perTriangleMaxStretch);
+  const perTriangleMinStretch = new Float32Array(strain.perTriangleMinStretch);
   const squishBackCurve3D = packVec3Array(squishBackRes.points3D);
 
-  const durationMs = performance.now() - startMs;
   const payload: UnrollSquishResultPayload = {
     patternId: unroll.patternId,
     surfacePreset: params.surfacePreset,
     elasticityPreset: params.elasticityPreset,
-    developabilityClass: unroll.strain.developabilityClass,
-    algorithmUsed: unroll.strain.algorithmUsed,
-    area3DMm2: unroll.strain.area3DMm2,
-    area2DMm2: unroll.strain.area2DMm2,
-    areaDeltaPct: unroll.strain.areaDeltaPct,
-    maxBoundaryEdgeErrorMm: unroll.strain.maxBoundaryEdgeErrorMm,
-    maxArealStrainPct: unroll.strain.maxArealStrainPct,
-    maxLinearStretchPct: unroll.strain.maxLinearStretchPct,
-    maxLinearCompressionPct: unroll.strain.maxLinearCompressionPct,
-    invertedTriangleCount: unroll.strain.invertedTriangleCount,
+    developabilityClass: strain.developabilityClass,
+    algorithmUsed: strain.algorithmUsed,
+    area3DMm2: strain.area3DMm2,
+    area2DMm2: strain.area2DMm2,
+    areaDeltaPct: strain.areaDeltaPct,
+    maxBoundaryEdgeErrorMm: strain.maxBoundaryEdgeErrorMm,
+    maxArealStrainPct: strain.maxArealStrainPct,
+    maxLinearStretchPct: strain.maxLinearStretchPct,
+    maxLinearCompressionPct: strain.maxLinearCompressionPct,
+    invertedTriangleCount: strain.invertedTriangleCount,
     vertexCount: vertices3D.length / 3,
     triangleCount: triangles.length / 3,
     vertices3D,
@@ -1466,20 +1444,22 @@ function handleRunUnrollSquish(
       withinLimits: hideCheck.withinLimits ?? null,
       diagnostics: [...resolvedHide.diagnostics, ...hideCheck.diagnostics],
     },
-    svgPreview: svgExport.content,
+    svgPreview: exportLightburnSvg(exportDoc, 4, 0.6).content,
     warnings: unroll.warnings,
-    durationMs,
+    durationMs: performance.now() - startMs,
   };
 
-  const transferables: Transferable[] = [
-    vertices3D.buffer,
-    triangles.buffer,
-    perTriangleArealStrain.buffer,
-    perTriangleMaxStretch.buffer,
-    perTriangleMinStretch.buffer,
-    squishBackCurve3D.buffer,
-  ];
-  return { payload, transferables };
+  return {
+    payload,
+    transferables: [
+      vertices3D,
+      triangles,
+      perTriangleArealStrain,
+      perTriangleMaxStretch,
+      perTriangleMinStretch,
+      squishBackCurve3D,
+    ].map((a) => a.buffer),
+  };
 }
 
 export function offsetPatternsForPreview(patterns: readonly LeatherPattern2D[]): readonly LeatherPattern2D[] {
@@ -4106,6 +4086,35 @@ function buildDrawingHlrPreview(
   };
 }
 
+const mkC = (id: string, role: Contour2D['role'], closed: boolean, curves: readonly Curve2D[]): Contour2D => ({
+  id, role, closed, nestingDepth: 0, curves,
+});
+const mkL = (a: readonly [number, number], b: readonly [number, number]): Curve2D => ({
+  kind: 'line', start: [a[0], a[1]], end: [b[0], b[1]],
+});
+const mkCir = (c: readonly [number, number], radius: number): Curve2D => ({
+  kind: 'circle', center: [c[0], c[1]], radius,
+});
+const mkPoly = (pts: readonly (readonly [number, number])[], closed: boolean): Curve2D => ({
+  kind: 'polyline', points: pts.map((p) => [p[0], p[1]]), closed,
+});
+const mkBox = (x0: number, y0: number, x1: number, y1: number): Curve2D =>
+  mkPoly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true);
+
+function buildBench2DDocument(
+  name: string,
+  cutContours: readonly Contour2D[],
+  penContours: readonly Contour2D[],
+  constrContours: readonly Contour2D[],
+): Export2DDocument {
+  const layers: Layer2D[] = [
+    ...(cutContours.length > 0 ? [{ name: 'CUT', operation: 'cut' as const, contours: cutContours }] : []),
+    ...(penContours.length > 0 ? [{ name: 'PEN', operation: 'pen' as const, contours: penContours }] : []),
+    ...(constrContours.length > 0 ? [{ name: 'CONSTRUCTION', operation: 'construction' as const, contours: constrContours }] : []),
+  ];
+  return { name, precisionProfile: 'machining', units: 'mm', bounds: computeDocumentBounds(layers, 0.05), layers };
+}
+
 function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
   readonly title: string;
   readonly doc: Export2DDocument;
@@ -4122,25 +4131,9 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
     shaftTorqueNm: 120,
   };
   const omega = Math.max(0.1, finiteOr(req.crankRpm, 120)) * (Math.PI / 30);
-  const mkC = (id: string, role: Contour2D['role'], closed: boolean, curves: readonly Curve2D[]): Contour2D => ({
-    id, role, closed, nestingDepth: 0, curves,
-  });
-  const mkL = (a: readonly [number, number], b: readonly [number, number]): Curve2D => ({
-    kind: 'line', start: [a[0], a[1]], end: [b[0], b[1]],
-  });
-  const mkCir = (c: readonly [number, number], radius: number): Curve2D => ({
-    kind: 'circle', center: [c[0], c[1]], radius,
-  });
-  const mkPoly = (pts: readonly (readonly [number, number])[], closed: boolean): Curve2D => ({
-    kind: 'polyline', points: pts.map((p) => [p[0], p[1]]), closed,
-  });
-  const mkBox = (x0: number, y0: number, x1: number, y1: number): Curve2D =>
-    mkPoly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], true);
-
   const cutContours: Contour2D[] = [];
   const penContours: Contour2D[] = [];
   const constrContours: Contour2D[] = [];
-  let title = 'Mechanisms Bench';
   const baseReport: MachineryMechanismsReportPayload = {
     mode: req.mode,
     passed: true,
@@ -4162,8 +4155,21 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
     warnings: [],
     calculationSheetMarkdown: '',
   };
-  let report: MachineryMechanismsReportPayload = baseReport;
+  const mkKinReport = (
+    title: string,
+    mode: 'four-bar' | 'crank-slider' | 'radial-cam',
+    kinematicsSummaryLines: readonly string[],
+    extra: Partial<MachineryMechanismsReportPayload>,
+  ): { readonly title: string; readonly report: MachineryMechanismsReportPayload } => ({
+    title,
+    report: {
+      ...baseReport,
+      ...extra,
+      calculationSheetMarkdown: buildMachineryMechanismsBenchReport({ title, mode, kinematicsSummaryLines }).calculationSheetMarkdown,
+    },
+  });
 
+  let out: { readonly title: string; readonly report: MachineryMechanismsReportPayload };
   if (req.mode === 'four-bar') {
     const spec = PLANAR_MECHANISM_PRESETS['grashof-crank-rocker'].fourBar;
     const sw = sweepFourBarCycle(spec, { omega2RadPerS: omega, stepCount: 72 });
@@ -4175,24 +4181,21 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
       mkCir([0, 0], 2.5), mkCir(o4, 2.5), mkCir(pose.jointAMm, 2.5), mkCir(pose.jointBMm, 2.5), mkCir(pose.couplerPointMm, 2),
     ]));
     constrContours.push(mkC('four-bar-crank', 'open', true, [mkCir([0, 0], spec.crankMm)]));
-    title = `Grashof 4-Bar Linkage (${sw.classification.linkageClass})`;
-    const calculationSheetMarkdown = buildMachineryMechanismsBenchReport({
-      title,
-      mode: 'four-bar',
-      kinematicsSummaryLines: [
+    out = mkKinReport(
+      `Grashof 4-Bar Linkage (${sw.classification.linkageClass})`,
+      'four-bar',
+      [
         `4-Bar (${sw.classification.linkageClass}, L=${spec.groundMm}/${spec.crankMm}/${spec.couplerMm}/${spec.rockerMm} mm, ${req.crankRpm} RPM)`,
         `Min/Max Transmission Angle: ${sw.minTransmissionAngleDeg.toFixed(2)} / ${sw.maxTransmissionAngleDeg.toFixed(2)} deg (${sw.transmissionStatus})`,
         `Pose @ 60 deg: mu=${pose.transmissionAngleDeg.toFixed(2)} deg, w4=${pose.omega4RadPerS.toFixed(3)} rad/s, MA=${pose.mechanicalAdvantage !== null ? pose.mechanicalAdvantage.toFixed(3) : 'n/a'}`,
       ],
-    }).calculationSheetMarkdown;
-    report = {
-      ...baseReport,
-      passed: sw.transmissionStatus === 'ok' && !sw.classification.isChangePoint,
-      grashofClass: sw.classification.linkageClass,
-      minTransmissionAngleDeg: sw.minTransmissionAngleDeg,
-      warnings: sw.warnings,
-      calculationSheetMarkdown,
-    };
+      {
+        passed: sw.transmissionStatus === 'ok' && !sw.classification.isChangePoint,
+        grashofClass: sw.classification.linkageClass,
+        minTransmissionAngleDeg: sw.minTransmissionAngleDeg,
+        warnings: sw.warnings,
+      },
+    );
   } else if (req.mode === 'crank-slider') {
     const spec = PLANAR_MECHANISM_PRESETS['offset-crank-slider'].crankSlider;
     const sw = sweepCrankSliderCycle(spec, { omega2RadPerS: omega, stepCount: 72 });
@@ -4208,23 +4211,16 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
       mkCir([0, 0], 2.5), mkCir(pose.crankPinMm, 2.5), mkCir(pose.sliderPinMm, 2.5),
     ]));
     constrContours.push(mkC('cs-rail', 'open', false, [mkL([sw.xMinMm, e], [sw.xMaxMm, e])]));
-    title = `Offset Crank-Slider (S=${sw.strokeMm.toFixed(2)} mm)`;
-    const calculationSheetMarkdown = buildMachineryMechanismsBenchReport({
-      title,
-      mode: 'crank-slider',
-      kinematicsSummaryLines: [
+    out = mkKinReport(
+      `Offset Crank-Slider (S=${sw.strokeMm.toFixed(2)} mm)`,
+      'crank-slider',
+      [
         `Offset Crank-Slider (r=${spec.crankRadiusMm}, l=${spec.rodLengthMm}, e=${e} mm, ${req.crankRpm} RPM)`,
         `Exact Stroke: ${sw.strokeMm.toFixed(3)} mm (+${sw.strokeDeltaOverInlineMm.toFixed(3)} mm vs 2r), Q_R=${sw.quickReturnRatio.toFixed(4)}`,
         `Peak Velocity/Accel: ${sw.peakAbsVelocityMmPerS.toFixed(1)} mm/s, ${sw.peakAbsAccelMmPerS2.toFixed(0)} mm/s^2`,
       ],
-    }).calculationSheetMarkdown;
-    report = {
-      ...baseReport,
-      crankSliderStrokeMm: sw.strokeMm,
-      quickReturnRatio: sw.quickReturnRatio,
-      warnings: sw.warnings,
-      calculationSheetMarkdown,
-    };
+      { crankSliderStrokeMm: sw.strokeMm, quickReturnRatio: sw.quickReturnRatio, warnings: sw.warnings },
+    );
   } else if (req.mode === 'radial-cam') {
     const baseCam = PLANAR_MECHANISM_PRESETS['radial-disc-cam'].radialCam;
     const law = req.camLaw === 'dwell' ? 'cycloidal' : req.camLaw;
@@ -4242,25 +4238,22 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
       mkC('cam-pitch', 'open', true, [mkPoly(cam.pitchCurvePointsMm, true)]),
       mkC('cam-circles', 'open', true, [mkCir([0, 0], cam.baseRadiusMm), mkCir([0, 0], cam.primeRadiusMm)]),
     );
-    title = `Radial Disc Cam (${law})`;
-    const calculationSheetMarkdown = buildMachineryMechanismsBenchReport({
-      title,
-      mode: 'radial-cam',
-      kinematicsSummaryLines: [
+    out = mkKinReport(
+      `Radial Disc Cam (${law})`,
+      'radial-cam',
+      [
         `Radial Disc Cam (${law}, Rb=${cam.baseRadiusMm} mm, rf=${cam.rollerRadiusMm} mm, lift=${cam.maxLiftMm.toFixed(1)} mm, ${req.crankRpm} RPM)`,
         `Max Pressure Angle: ${cam.maxAbsPressureAngleDeg.toFixed(2)} deg (<= 30 deg: ${cam.exceedsPressureAngleLimit ? 'FAIL' : 'PASS'})`,
         `Min Convex Cam Radius: ${cam.minConvexCamRadiusMm.toFixed(3)} mm (undercut: ${cam.hasUndercutOrCusp ? 'YES' : 'NO'})`,
       ],
-    }).calculationSheetMarkdown;
-    report = {
-      ...baseReport,
-      passed: cam.passed,
-      camMaxPressureAngleDeg: cam.maxAbsPressureAngleDeg,
-      camMinConvexRadiusMm: cam.minConvexCamRadiusMm,
-      camHasUndercut: cam.hasUndercutOrCusp,
-      warnings: cam.warnings,
-      calculationSheetMarkdown,
-    };
+      {
+        passed: cam.passed,
+        camMaxPressureAngleDeg: cam.maxAbsPressureAngleDeg,
+        camMinConvexRadiusMm: cam.minConvexCamRadiusMm,
+        camHasUndercut: cam.hasUndercutOrCusp,
+        warnings: cam.warnings,
+      },
+    );
   } else {
     const loadN = Math.max(0, finiteOr(req.boltExternalLoadN, 20000));
     const dO = clampNum(finiteOr(req.shaftDiameterMm, 25), 6, 110);
@@ -4292,47 +4285,46 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
       mkL([bx - 7.5, -15], [bx - 16.16, 0]), mkL([bx + 7.5, -15], [bx + 16.16, 0]),
     ]));
     constrContours.push(mkC('shaft-axes', 'open', false, [mkL([-rS * 2.1, 0], [rS * 2.1, 0]), mkL([0, -rS * 2.1], [0, rS * 2.1])]));
-    title = `Bolted Joint (M10 Cl.${req.boltClass}) & Shaft (Ø${dO.toFixed(1)} mm)`;
+    const title = `Bolted Joint (M10 Cl.${req.boltClass}) & Shaft (Ø${dO.toFixed(1)} mm)`;
     const rep = buildMachineryMechanismsBenchReport({ title, mode: 'bolted-joint-shaft', boltedJoint: bj, shaftKeyway: sk });
-    report = {
-      ...baseReport,
-      passed: rep.passed,
-      boltStiffnessFactorC: bj.jointStiffnessFactorC,
-      boltSeparationFactorN0: bj.separationSafetyFactorN0,
-      boltProofUtilizationPct: bj.proofUtilizationPct,
-      boltMinEngagementAlMm: bj.minThreadEngagementMm,
-      shaftTwistDegPerM: sk.twistDegPerMeter,
-      keyShearSafetyFactor: sk.keyShearSafetyFactor,
-      keyCrushingSafetyFactor: sk.keyCrushingSafetyFactor,
-      governingKeyMode: sk.governingKeyMode,
-      warnings: rep.warnings,
-      calculationSheetMarkdown: rep.calculationSheetMarkdown,
+    out = {
+      title,
+      report: {
+        ...baseReport,
+        passed: rep.passed,
+        boltStiffnessFactorC: bj.jointStiffnessFactorC,
+        boltSeparationFactorN0: bj.separationSafetyFactorN0,
+        boltProofUtilizationPct: bj.proofUtilizationPct,
+        boltMinEngagementAlMm: bj.minThreadEngagementMm,
+        shaftTwistDegPerM: sk.twistDegPerMeter,
+        keyShearSafetyFactor: sk.keyShearSafetyFactor,
+        keyCrushingSafetyFactor: sk.keyCrushingSafetyFactor,
+        governingKeyMode: sk.governingKeyMode,
+        warnings: rep.warnings,
+        calculationSheetMarkdown: rep.calculationSheetMarkdown,
+      },
     };
   }
 
-  const layers: Layer2D[] = [
-    ...(cutContours.length > 0 ? [{ name: 'CUT', operation: 'cut' as const, contours: cutContours }] : []),
-    ...(penContours.length > 0 ? [{ name: 'PEN', operation: 'pen' as const, contours: penContours }] : []),
-    ...(constrContours.length > 0 ? [{ name: 'CONSTRUCTION', operation: 'construction' as const, contours: constrContours }] : []),
-  ];
-  return {
-    title,
-    doc: { name: `mechanisms-${req.mode}`, precisionProfile: 'machining', units: 'mm', bounds: computeDocumentBounds(layers, 0.05), layers },
-    report,
-  };
+  return { ...out, doc: buildBench2DDocument(`mechanisms-${req.mode}`, cutContours, penContours, constrContours) };
 }
+
+const resolveHlrPartLabel = (ds: HlrPreviewRequestParams['drawingSheet'], title: string): string =>
+  [ds?.partNumber?.trim(), ds?.title?.trim() || title].filter(Boolean).join(' - ');
+
+const resolveHlrSheetIdx = (ds: HlrPreviewRequestParams['drawingSheet'], count: number): number =>
+  clampNum(Math.trunc(ds?.previewSheetIndex ?? 0), 0, count - 1);
 
 export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPayload {
   if (params.source === 'mechanisms-bench') {
     const { title, doc, report } = evaluateMechanismsBench(params);
-    const svgRes = exportLightburnSvg(doc, 8, 0.45);
     const edgeCount = doc.layers.reduce((acc, l) => acc + l.contours.length, 0);
     return {
       title,
       source: params.source,
       convention: params.convention,
       includeHiddenLines: params.includeHiddenLines,
-      svgPreview: svgRes.content,
+      svgPreview: exportLightburnSvg(doc, 8, 0.45).content,
       views: [{ view: 'front', visibleEdgeCount: edgeCount, hiddenEdgeCount: 0, deduplicatedHiddenCount: 0 }],
       bounds2D: bboxSpan2D(doc.bounds),
       totalVisibleEdges: edgeCount,
@@ -4344,18 +4336,18 @@ export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPr
     throw new RangeError('Select at least one orthographic or isometric view before generating HLR.');
   }
   return withHlrTargetShape(params.source, ({ kernel: k, shapeId, title, bbox, droHoles, bomRows, materialName }) => {
-    if (params.drawingSheet?.enabled === true) {
+    const ds = params.drawingSheet;
+    if (ds?.enabled === true) {
       if (isPhase2DrawingRequested(params)) {
         const pack = buildMultiSheetDrawingForTarget(k, shapeId, title, bbox, params, droHoles, bomRows, materialName);
-        const idx = clampNum(Math.trunc(params.drawingSheet.previewSheetIndex ?? 0), 0, pack.sheets.length - 1);
+        const idx = resolveHlrSheetIdx(ds, pack.sheets.length);
         const activeSheet = pack.sheets[idx]!;
         let pmi3dScene: Pmi3DAnnotationScene | undefined;
         let pmiStackResult: PmiToleranceStackLinkResult | undefined;
-        const pmiReq = params.drawingSheet.pmi3d;
+        const pmiReq = ds.pmi3d;
         if (pmiReq?.enabled === true) {
-          const ds = params.drawingSheet;
           const profile = resolveHlrProfile(params.source);
-          const partLabel = [ds.partNumber?.trim(), ds.title?.trim() || title].filter(Boolean).join(' - ');
+          const partLabel = resolveHlrPartLabel(ds, title);
           const unified = buildUnifiedMbdPmiPayload(k, shapeId, partLabel, profile, ds);
           pmi3dScene = extractPmi3DAnnotationsFromBRep(k, shapeId, {
             partName: partLabel,
@@ -4366,7 +4358,7 @@ export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPr
           pmiStackResult = evaluatePmiLinkedToleranceStack(
             buildDefaultMbdStackBindingsFromScene(pmi3dScene, {
               gapAxis: pmiReq.gapAxis,
-              ...(pmiReq.fosActualMm !== undefined ? { fosActualMm: pmiReq.fosActualMm } : {}),
+              ...omitUndef({ fosActualMm: pmiReq.fosActualMm }),
               lslMm: pmiReq.lslMm,
               uslMm: pmiReq.uslMm,
             }),
@@ -4393,41 +4385,42 @@ export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPr
       return buildDrawingHlrPreview(title, params, art.svg, art.sheet, art);
     }
     const hlr = buildHlrMultiView(k, shapeId, title, params);
-    const svgRes = exportLightburnSvg(hlr.document, 8, 0.45);
-    const b = hlr.document.bounds;
     let totalVisibleEdges = 0;
     let totalHiddenEdges = 0;
-    const views = hlr.views.map((v) => {
-      totalVisibleEdges += v.visibleEdgeCount;
-      totalHiddenEdges += v.hiddenEdgeCount;
-      return {
-        view: v.view,
-        visibleEdgeCount: v.visibleEdgeCount,
-        hiddenEdgeCount: v.hiddenEdgeCount,
-        deduplicatedHiddenCount: v.deduplicatedHiddenCount,
-      };
+    const views = hlr.views.map(({ view, visibleEdgeCount, hiddenEdgeCount, deduplicatedHiddenCount }) => {
+      totalVisibleEdges += visibleEdgeCount;
+      totalHiddenEdges += hiddenEdgeCount;
+      return { view, visibleEdgeCount, hiddenEdgeCount, deduplicatedHiddenCount };
     });
     return {
       title,
       source: params.source,
       convention: params.convention,
       includeHiddenLines: params.includeHiddenLines,
-      svgPreview: svgRes.content,
+      svgPreview: exportLightburnSvg(hlr.document, 8, 0.45).content,
       views,
-      bounds2D: bboxSpan2D(b),
+      bounds2D: bboxSpan2D(hlr.document.bounds),
       totalVisibleEdges,
       totalHiddenEdges,
     };
   });
 }
 
+const HLR_MIMES = {
+  svg: 'image/svg+xml;charset=utf-8',
+  dxf: 'application/dxf;charset=utf-8',
+  md: 'text/markdown;charset=utf-8',
+  json: 'application/json;charset=utf-8',
+  step: 'application/step;charset=utf-8',
+} as const;
+
 function makeHlrTextArtifact(
   filename: string,
-  mimeType: string,
+  mimeKind: keyof typeof HLR_MIMES,
   payloadText: string,
   summary: string,
 ): HlrPackageExportPayload {
-  return { filename, mimeType, payloadText, bytes: payloadText.length, summary };
+  return { filename, mimeType: HLR_MIMES[mimeKind], payloadText, bytes: payloadText.length, summary };
 }
 
 export function handleExportHlrOrSetupPackage(
@@ -4438,29 +4431,15 @@ export function handleExportHlrOrSetupPackage(
     const { doc, report } = evaluateMechanismsBench(params);
     const slug = `mechanisms-${report.mode}`;
     if (format === 'hlr-svg') {
-      const svg = exportLightburnSvg(doc, 8, 0.35);
-      return makeHlrTextArtifact(
-        `${slug}.svg`,
-        'image/svg+xml;charset=utf-8',
-        svg.content,
-        `Mechanisms 1:1 SVG (${report.mode}, ${String(svg.content.length)} B)`,
-      );
+      const content = exportLightburnSvg(doc, 8, 0.35).content;
+      return makeHlrTextArtifact(`${slug}.svg`, 'svg', content, `Mechanisms 1:1 SVG (${report.mode}, ${String(content.length)} B)`);
     }
     if (format === 'hlr-dxf') {
-      const dxf = exportAc1015Dxf(doc);
-      return makeHlrTextArtifact(
-        `${slug}.dxf`,
-        'application/dxf;charset=utf-8',
-        dxf.content,
-        `Mechanisms 1:1 DXF AC1015 (${report.mode}, ${String(dxf.content.length)} B)`,
-      );
+      const content = exportAc1015Dxf(doc).content;
+      return makeHlrTextArtifact(`${slug}.dxf`, 'dxf', content, `Mechanisms 1:1 DXF AC1015 (${report.mode}, ${String(content.length)} B)`);
     }
-    return makeHlrTextArtifact(
-      `${slug}-calc-sheet.md`,
-      'text/markdown;charset=utf-8',
-      report.calculationSheetMarkdown,
-      `Mechanisms Calc Sheet MD (${report.mode}, ${report.passed ? 'PASS' : 'WARN'}, ${String(report.calculationSheetMarkdown.length)} B)`,
-    );
+    const md = report.calculationSheetMarkdown;
+    return makeHlrTextArtifact(`${slug}-calc-sheet.md`, 'md', md, `Mechanisms Calc Sheet MD (${report.mode}, ${report.passed ? 'PASS' : 'WARN'}, ${String(md.length)} B)`);
   }
   if (params.views.length === 0) {
     throw new RangeError('Select at least one orthographic or isometric view before exporting HLR.');
@@ -4470,7 +4449,7 @@ export function handleExportHlrOrSetupPackage(
     if (format === 'step-ap242-pmi') {
       const ds = params.drawingSheet;
       const profile = resolveHlrProfile(params.source);
-      const partLabel = [ds?.partNumber?.trim(), ds?.title?.trim() || title].filter(Boolean).join(' - ');
+      const partLabel = resolveHlrPartLabel(ds, title);
       const unified = buildUnifiedMbdPmiPayload(k, shapeId, partLabel, profile, ds);
       const res = exportStepAp242WithSemanticPmi(k, shapeId, {
         partName: partLabel,
@@ -4479,13 +4458,11 @@ export function handleExportHlrOrSetupPackage(
         includeCaxIf: true,
       });
       if (!res.syntaxAudit.valid || !res.pmiAudit.valid) {
-        throw new Error(
-          `STEP AP242 + PMI export verification failed: ${[...res.syntaxAudit.errors, ...res.pmiAudit.errors].join('; ')}`,
-        );
+        throw new Error(`STEP AP242 + PMI export verification failed: ${[...res.syntaxAudit.errors, ...res.pmiAudit.errors].join('; ')}`);
       }
       return makeHlrTextArtifact(
         `${slug}-ap242-pmi.step`,
-        'application/step;charset=utf-8',
+        'step',
         res.stepText,
         `STEP AP242 + PMI (${String(res.payload.datums.length)} datums, ${String(res.payload.frames.length)} FCFs, CAx-IF GVP v4.6, ${String(res.stepText.length)} B)`,
       );
@@ -4502,10 +4479,11 @@ export function handleExportHlrOrSetupPackage(
         metaSummary: string,
         bomRowCount: number,
       ): HlrPackageExportPayload => {
+        const stem = `${slug}-drawing-${fmtSlug}${suffix}`;
         if (format === 'drawing-pdf') {
           const bytes = toExactUint8Array(pdfSrc);
           return {
-            filename: `${slug}-drawing-${fmtSlug}${suffix}.pdf`,
+            filename: `${stem}.pdf`,
             mimeType: 'application/pdf',
             payloadText: '',
             payloadBytes: bytes,
@@ -4514,13 +4492,13 @@ export function handleExportHlrOrSetupPackage(
           };
         }
         return format === 'drawing-svg'
-          ? makeHlrTextArtifact(`${slug}-drawing-${fmtSlug}${suffix}.svg`, 'image/svg+xml;charset=utf-8', svgText, `${vecPrefix} SVG (${metaSummary})`)
-          : makeHlrTextArtifact(`${slug}-drawing-${fmtSlug}${suffix}.dxf`, 'application/dxf;charset=utf-8', dxfText, `${vecPrefix} DXF AC1015 (${metaSummary})`);
+          ? makeHlrTextArtifact(`${stem}.svg`, 'svg', svgText, `${vecPrefix} SVG (${metaSummary})`)
+          : makeHlrTextArtifact(`${stem}.dxf`, 'dxf', dxfText, `${vecPrefix} DXF AC1015 (${metaSummary})`);
       };
       if (isPhase2DrawingRequested(params)) {
         const pack = buildMultiSheetDrawingForTarget(k, shapeId, title, bbox, params, droHoles, bomRows, materialName);
         const art = pack.primary;
-        const idx = clampNum(Math.trunc(params.drawingSheet?.previewSheetIndex ?? 0), 0, pack.sheets.length - 1);
+        const idx = resolveHlrSheetIdx(params.drawingSheet, pack.sheets.length);
         const activeSheet = pack.sheets[idx]!;
         return makeDrawingPayload(
           art.sheet.format.toLowerCase(),
@@ -4548,35 +4526,21 @@ export function handleExportHlrOrSetupPackage(
       );
     }
     const hlr = buildHlrMultiView(k, shapeId, title, params);
-
+    const hlrStem = `${slug}-hlr-${params.convention}`;
     if (format === 'hlr-svg') {
-      const svg = exportLightburnSvg(hlr.document, 8, 0.35);
-      return makeHlrTextArtifact(
-        `${slug}-hlr-${params.convention}.svg`,
-        'image/svg+xml;charset=utf-8',
-        svg.content,
-        `HLR SVG (${params.convention}, ${String(hlr.views.length)} views, ${String(svg.content.length)} B)`,
-      );
+      const content = exportLightburnSvg(hlr.document, 8, 0.35).content;
+      return makeHlrTextArtifact(`${hlrStem}.svg`, 'svg', content, `HLR SVG (${params.convention}, ${String(hlr.views.length)} views, ${String(content.length)} B)`);
     }
-
     if (format === 'hlr-dxf') {
-      const dxf = exportAc1015Dxf(hlr.document);
-      return makeHlrTextArtifact(
-        `${slug}-hlr-${params.convention}.dxf`,
-        'application/dxf;charset=utf-8',
-        dxf.content,
-        `HLR DXF AC1015 (${params.convention}, ${String(hlr.views.length)} views, ${String(dxf.content.length)} B)`,
-      );
+      const content = exportAc1015Dxf(hlr.document).content;
+      return makeHlrTextArtifact(`${hlrStem}.dxf`, 'dxf', content, `HLR DXF AC1015 (${params.convention}, ${String(hlr.views.length)} views, ${String(content.length)} B)`);
     }
 
     const stepAp242 = k.exportStep(shapeId, { schema: 'AP242' });
-    const hlrSvg = exportLightburnSvg(hlr.document, 8, 0.35);
-    const hlrDxf = exportAc1015Dxf(hlr.document);
-
-    const activeMoldComp = getSessionActiveMoldComp();
-    const hlrCompCfg = resolveCompConfigWithTree(undefined, undefined, activeMoldComp);
-    const hlrMatComp: ResolvedMaterialCompensation | null =
-      hlrCompCfg !== undefined ? resolveMaterialCompensationConfig(hlrCompCfg) : null;
+    const hlrSvg = exportLightburnSvg(hlr.document, 8, 0.35).content;
+    const hlrDxf = exportAc1015Dxf(hlr.document).content;
+    const hlrCompCfg = resolveCompConfigWithTree(undefined, undefined, getSessionActiveMoldComp());
+    const isSm = params.source === 'active-sheet-metal';
     const sheet = buildStandardSetupSheet({
       documentTitle: title,
       partName: title,
@@ -4584,16 +4548,15 @@ export function handleExportHlrOrSetupPackage(
       machineMode: 'manual-knee-mill-dro',
       bbox,
       droHoles,
-      materialGrade: params.source === 'active-sheet-metal' ? 'Sheet Metal Blank' : '6061-T6 Aluminum',
-      stockForm: params.source === 'active-sheet-metal' ? 'plate' : 'billet',
-      materialCompensation: hlrMatComp,
+      materialGrade: isSm ? 'Sheet Metal Blank' : '6061-T6 Aluminum',
+      stockForm: isSm ? 'plate' : 'billet',
+      materialCompensation: hlrCompCfg !== undefined ? resolveMaterialCompensationConfig(hlrCompCfg) : null,
       notes: [
         `Orthographic HLR drawing: ${params.convention}, ${String(hlr.views.length)} view(s) (${params.views.join(', ')})`,
         `STEP AP242 B-Rep attached (${String(stepAp242.length)} B); manual knee-mill DRO zero (0 G-code tokens).`,
       ],
     });
     const { setupSheet, setupSheetMarkdown } = buildSetupSheetArtifacts(sheet);
-
     const bundle = JSON.stringify(
       {
         schemaVersion: 1,
@@ -4603,33 +4566,28 @@ export function handleExportHlrOrSetupPackage(
         machineMode: 'manual-knee-mill-dro',
         wcsCode: 'MANUAL-DRO-ZERO',
         convention: params.convention,
-        views: hlr.views.map((v) => ({
-          view: v.view,
-          visibleEdgeCount: v.visibleEdgeCount,
-          hiddenEdgeCount: v.hiddenEdgeCount,
-        })),
+        views: hlr.views.map(({ view, visibleEdgeCount, hiddenEdgeCount }) => ({ view, visibleEdgeCount, hiddenEdgeCount })),
         droHoleCount: droHoles.length,
         setupSheet,
         setupSheetMarkdown,
         artifacts: {
           stepAp242Filename: `${slug}-ap242.step`,
           stepAp242Bytes: stepAp242.length,
-          hlrSvgFilename: `${slug}-hlr-${params.convention}.svg`,
-          hlrSvgBytes: hlrSvg.content.length,
-          hlrDxfFilename: `${slug}-hlr-${params.convention}.dxf`,
-          hlrDxfBytes: hlrDxf.content.length,
+          hlrSvgFilename: `${hlrStem}.svg`,
+          hlrSvgBytes: hlrSvg.length,
+          hlrDxfFilename: `${hlrStem}.dxf`,
+          hlrDxfBytes: hlrDxf.length,
         },
         stepAp242,
-        hlrSvg: hlrSvg.content,
-        hlrDxf: hlrDxf.content,
+        hlrSvg,
+        hlrDxf,
       },
       null,
       2,
     );
-
     return makeHlrTextArtifact(
       `${slug}-bridgeport-dro-package.json`,
-      'application/json;charset=utf-8',
+      'json',
       bundle,
       `Bridgeport DRO Package (MANUAL-DRO-ZERO, ${String(droHoles.length)} holes, AP242 + HLR SVG/DXF, 0 G-code)`,
     );
@@ -5536,13 +5494,18 @@ function handleBuildHg2Pair(
   const wheelJewelFit = evaluateJewelBearingFit(wheelJewelSpec);
   const pinionJewelFit = evaluateJewelBearingFit(pinionJewelSpec);
 
-  const created: ShapeId[] = [];
+    const created: ShapeId[] = [];
   let committed = false;
+  const own = <T extends { readonly shapeId: ShapeId }>(r: T): T => {
+    created.push(r.shapeId);
+    return r;
+  };
+  const mkJewelHole = (id: string, x: number, boreDiameterMm: number) => ({ id, centerXY: [x, 0] as const, boreDiameterMm });
 
   try {
     const wheelRootR = 0.5 * depthing.wheelRootDiameterMm;
     const wheelBore = clampNum(0.32 * wheelRootR, 0.18, 0.44);
-    const wheelRes = buildWatchGear3D(k, {
+    const wheelRes = own(buildWatchGear3D(k, {
       mode: toothMode,
       role: 'wheel',
       moduleMm,
@@ -5556,12 +5519,11 @@ function handleBuildHg2Pair(
         rimWidthMm: Math.max(2 * moduleMm, 0.22 * wheelRootR),
         spokeWidthMm: Math.max(2 * moduleMm, 0.14 * wheelRootR),
       },
-    });
-    created.push(wheelRes.shapeId);
+    }));
 
     const pinionRootR = 0.5 * depthing.pinionRootDiameterMm;
     const pinionBore = clampNum(0.55 * pinionRootR, 0.1, 0.16);
-    const pinionRes = buildWatchGear3D(k, {
+    const pinionRes = own(buildWatchGear3D(k, {
       mode: toothMode,
       role: 'pinion',
       moduleMm,
@@ -5569,44 +5531,39 @@ function handleBuildHg2Pair(
       matingTeeth: wheelTeeth,
       thicknessMm: 0.34,
       boreDiameterMm: pinionBore,
-    });
-    created.push(pinionRes.shapeId);
+    }));
 
-    const wheelArborRes = buildWatchArbor(k, {
+    const shdDia = Math.min(0.34, wheelBore * 0.85);
+    const wheelArborRes = own(buildWatchArbor(k, {
       steps: [
         { id: 'w-piv-l', diameterMm: 0.14, lengthMm: 0.35, role: 'pivot' },
-        { id: 'w-shd-l', diameterMm: Math.min(0.34, wheelBore * 0.85), lengthMm: 0.6, role: 'shoulder' },
+        { id: 'w-shd-l', diameterMm: shdDia, lengthMm: 0.6, role: 'shoulder' },
         { id: 'w-seat', diameterMm: wheelBore, lengthMm: 0.22, role: 'wheel_seat' },
-        { id: 'w-shd-u', diameterMm: Math.min(0.34, wheelBore * 0.85), lengthMm: 0.78, role: 'shoulder' },
+        { id: 'w-shd-u', diameterMm: shdDia, lengthMm: 0.78, role: 'shoulder' },
         { id: 'w-piv-u', diameterMm: 0.14, lengthMm: 0.35, role: 'pivot' },
       ],
-    });
-    created.push(wheelArborRes.shapeId);
+    }));
 
-    const pinionArborRes = buildWatchArbor(k, {
+    const pinionArborRes = own(buildWatchArbor(k, {
       steps: [
         { id: 'p-piv-l', diameterMm: 0.12, lengthMm: 0.35, role: 'pivot' },
         { id: 'p-seat', diameterMm: pinionBore, lengthMm: 1.6, role: 'pinion_body' },
         { id: 'p-piv-u', diameterMm: 0.12, lengthMm: 0.35, role: 'pivot' },
       ],
-    });
-    created.push(pinionArborRes.shapeId);
+    }));
 
-    const wheelJewelRes = buildFrictionJewelSolid(k, wheelJewelSpec);
-    created.push(wheelJewelRes.shapeId);
-    const pinionJewelRes = buildFrictionJewelSolid(k, pinionJewelSpec);
-    created.push(pinionJewelRes.shapeId);
+    const wheelJewelRes = own(buildFrictionJewelSolid(k, wheelJewelSpec));
+    const pinionJewelRes = own(buildFrictionJewelSolid(k, pinionJewelSpec));
 
     const plateCenterX = 0.5 * aW;
     const plateRadius = Math.max(3.6, aW + 0.5 * depthing.wheelTipDiameterMm + 0.9);
-    const mainplateRes = buildWatchPlateOrBridge(k, {
+    const wHole = wheelJewelFit.pressFit.holeDiameterMm;
+    const pHole = pinionJewelFit.pressFit.holeDiameterMm;
+    const mainplateRes = own(buildWatchPlateOrBridge(k, {
       kind: 'mainplate',
       thicknessMm: 0.42,
       outerLoop: [{ kind: 'circle', center: [plateCenterX, 0], radius: plateRadius, ccw: true }],
-      jewelHoles: [
-        { id: 'jwl-wheel', centerXY: [0, 0], boreDiameterMm: wheelJewelFit.pressFit.holeDiameterMm },
-        { id: 'jwl-pinion', centerXY: [aW, 0], boreDiameterMm: pinionJewelFit.pressFit.holeDiameterMm },
-      ],
+      jewelHoles: [mkJewelHole('jwl-wheel', 0, wHole), mkJewelHole('jwl-pinion', aW, pHole)],
       steadyPins: [
         { id: 'pin-1', centerXY: [plateCenterX - plateRadius * 0.62, -plateRadius * 0.42], diameterMm: 0.45, depthMm: 0.3 },
         { id: 'pin-2', centerXY: [plateCenterX + plateRadius * 0.62, plateRadius * 0.48], diameterMm: 0.45, depthMm: 0.3 },
@@ -5615,13 +5572,10 @@ function handleBuildHg2Pair(
         toPlateScrewHoleSpec({ id: 'scr-1', centerXY: [plateCenterX - plateRadius * 0.6, plateRadius * 0.42], designation: 'S0.8', role: 'tapped' }),
         toPlateScrewHoleSpec({ id: 'scr-2', centerXY: [plateCenterX + plateRadius * 0.6, -plateRadius * 0.46], designation: 'S0.8', role: 'tapped' }),
       ],
-    });
-    created.push(mainplateRes.shapeId);
+    }));
 
-    const bx0 = -0.68;
-    const bx1 = aW + 0.62;
-    const by = 0.66;
-    const bridgeRes = buildWatchPlateOrBridge(k, {
+    const bx0 = -0.68, bx1 = aW + 0.62, by = 0.66;
+    const bridgeRes = own(buildWatchPlateOrBridge(k, {
       kind: 'bridge',
       thicknessMm: 0.36,
       outerLoop: [
@@ -5630,12 +5584,8 @@ function handleBuildHg2Pair(
         { kind: 'line', start: [bx1, by], end: [bx0, by] },
         { kind: 'line', start: [bx0, by], end: [bx0, -by] },
       ],
-      jewelHoles: [
-        { id: 'jwl-wheel-u', centerXY: [0, 0], boreDiameterMm: wheelJewelFit.pressFit.holeDiameterMm },
-        { id: 'jwl-pinion-u', centerXY: [aW, 0], boreDiameterMm: pinionJewelFit.pressFit.holeDiameterMm },
-      ],
-    });
-    created.push(bridgeRes.shapeId);
+      jewelHoles: [mkJewelHole('jwl-wheel-u', 0, wHole), mkJewelHole('jwl-pinion-u', aW, pHole)],
+    }));
 
     const vda4955 = toVdaSummary(analyzeVda4955SubThresholdFeatures(k, wheelRes.shapeId));
 
@@ -6105,8 +6055,7 @@ export function generateCamToolpathForContext(
     readonly stockBoundsMm: BoundingBox;
   };
 } {
-  const k = ctx.kernel;
-  const activeSession = ctx.session;
+  const { kernel: k, session: activeSession } = ctx;
   if (
     [params.stepdownMm, params.stepoverMm].some((v) => !Number.isFinite(v) || v <= 0) ||
     !Number.isFinite(params.targetEngagementDeg) ||
@@ -6119,9 +6068,7 @@ export function generateCamToolpathForContext(
   const matPreset = DEFAULT_MATERIAL_PRESETS[params.materialId];
   const feeds = computeMaterialFeedsAndSpeeds(tool, params.materialId);
   const b = activeSession?.evaluate().boundingBox ?? null;
-  let x0 = b !== null ? b.min[0] : 0;
-  let y0 = b !== null ? b.min[1] : 0;
-  let z0 = b !== null ? b.min[2] : 0;
+  let [x0, y0, z0] = b !== null ? b.min : [0, 0, 0];
   let x1 = b !== null ? Math.max(b.max[0], x0 + 24) : 40;
   let y1 = b !== null ? Math.max(b.max[1], y0 + 24) : 30;
   let z1 = b !== null ? Math.max(b.max[2], z0 + 10) : 20;
@@ -6150,6 +6097,9 @@ export function generateCamToolpathForContext(
     b !== null ? 'Active document solid' : 'Demo Proxy Geometry — empty document (40×30×20 mm block)';
   let effectiveStepoverMm = params.stepoverMm;
   const warnings: string[] = [];
+  const demoWarn = (suffix = '40×30×20 mm demo block.'): void => {
+    warnings.push(`No visible solid in active document — showing labeled ${suffix}`);
+  };
   const commonFeeds = {
     spindleRpm: feeds.spindleRpm,
     feedRateMmPerMin: feeds.feedRateMmPerMin,
@@ -6199,9 +6149,7 @@ export function generateCamToolpathForContext(
     });
 
   if (params.strategy === '2d-contour') {
-    if (b === null) {
-      warnings.push('No visible solid in active document — showing labeled 40×30×20 mm demo block.');
-    }
+    if (b === null) demoWarn();
     const r = Math.min(5, (x1 - x0) * 0.2, (y1 - y0) * 0.2);
     const botZ = Math.max(z0, z1 - Math.min(10, (z1 - z0) * 0.5));
     op = generate2DContourToolpath({
@@ -6222,11 +6170,8 @@ export function generateCamToolpathForContext(
     });
     targetSurfaceFn = (x, y) => (isInsideRoundedRect(x, y, x0, y0, x1, y1, r) ? z1 : botZ);
   } else if (params.strategy === '2d-adaptive') {
-    if (b === null) {
-      warnings.push('No visible solid in active document — showing labeled 40×30×20 mm demo block.');
-    }
-    const px0 = x0 + 3;
-    const py0 = y0 + 3;
+    if (b === null) demoWarn();
+    const px0 = x0 + 3, py0 = y0 + 3;
     const px1 = Math.max(px0 + tool.diameterMm * 2.6, x1 - 3);
     const py1 = Math.max(py0 + tool.diameterMm * 2.2, y1 - 3);
     const botZ = Math.max(z0 + 2, z1 - Math.min(6, (z1 - z0) * 0.4));
@@ -6260,9 +6205,8 @@ export function generateCamToolpathForContext(
                   prof.defaultTessellation.linearDeflectionMm,
                 ),
               );
-              const faceCount = target.kernel.getFaceDescriptors(target.shapeId).length;
               geometrySource = 'active-document';
-              geometrySourceLabel = `Active solid: ${target.title} (${String(faceCount)} faces)`;
+              geometrySourceLabel = `Active solid: ${target.title} (${String(target.kernel.getFaceDescriptors(target.shapeId).length)} faces)`;
               return run3DParallelOnShape(target.shapeId, linDefl, z0);
             },
             { kernel: k, session: activeSession },
@@ -6274,16 +6218,13 @@ export function generateCamToolpathForContext(
     } else {
       geometrySource = 'demo-fallback';
       geometrySourceLabel = 'Demo Proxy Geometry — empty document (40×30×20 mm reference block)';
-      warnings.push('No visible solid in active document — showing labeled 40×30×20 mm demo block.');
-      op = withTempShapes(k, (track) => {
-        const tid = track(k.createBox({ width: x1 - x0, depth: y1 - y0, height: z1 - z0, origin: [x0, y0, z0] }));
-        return run3DParallelOnShape(tid, 0.1, z0);
-      });
+      demoWarn();
+      op = withTempShapes(k, (track) =>
+        run3DParallelOnShape(track(k.createBox({ width: x1 - x0, depth: y1 - y0, height: z1 - z0, origin: [x0, y0, z0] })), 0.1, z0),
+      );
     }
   } else if (params.strategy === '3plus2-positional') {
-    if (b === null) {
-      warnings.push('No visible solid in active document — showing labeled 40×30×20 mm demo workplane.');
-    }
+    if (b === null) demoWarn('40×30×20 mm demo workplane.');
     const t = (20 * Math.PI) / 180;
     const localOp = generate2DContourToolpath({
       operationId: 'op-3plus2-local',
@@ -6338,13 +6279,12 @@ export function generateCamToolpathForContext(
         activeSolidTitle !== null
           ? `Demo Proxy Geometry — "${activeSolidTitle}" has no ruled/drafted swarf face`
           : 'Demo Proxy Geometry — empty document (tilted cone 5-axis demo)';
-      warnings.push(
-        activeSolidTitle !== null
-          ? `Active solid "${activeSolidTitle}" has no conical, cylindrical, ruled-NURBS, or drafted swarf face — showing labeled tilted-cone 5-axis demo.`
-          : 'No visible solid in active document — showing labeled tilted-cone 5-axis demo.',
-      );
-      const cx = 0.5 * (x0 + x1);
-      const cy = 0.5 * (y0 + y1);
+      if (activeSolidTitle !== null) {
+        warnings.push(`Active solid "${activeSolidTitle}" has no conical, cylindrical, ruled-NURBS, or drafted swarf face — showing labeled tilted-cone 5-axis demo.`);
+      } else {
+        demoWarn('tilted-cone 5-axis demo.');
+      }
+      const cx = 0.5 * (x0 + x1), cy = 0.5 * (y0 + y1);
       const rBot = Math.min(16, (x1 - x0) * 0.4);
       op = withTempShapes(k, (track) => {
         const raw = track(
@@ -7300,20 +7240,17 @@ function buildHighSpeedWorkbenchInput(
   const machineId = overrides?.machineId ?? hs.machineId;
   const mach = HIGHSPEED_MACHINE_DYNAMICS_PRESETS[machineId];
   const fs = computeMaterialFeedsAndSpeeds(tool, params.materialId);
-  const mat = DEFAULT_MATERIAL_PRESETS[params.materialId];
-  const spindleRpm = hs.spindleRpm ?? Math.min(mach.maxSpindleRpm, Math.max(mach.minSpindleRpm, fs.spindleRpm));
-  const fluteLengthMm = hs.fluteLengthMm ?? Math.min(Math.max(tool.fluteLengthMm, params.stepdownMm), hs.overallStickoutMm);
   return {
     mode: overrides?.mode ?? hs.mode,
     trochoidal: {
       toolDiameterMm: tool.diameterMm,
       fluteCount: tool.fluteCount,
-      spindleRpm,
+      spindleRpm: hs.spindleRpm ?? clampNum(fs.spindleRpm, mach.minSpindleRpm, mach.maxSpindleRpm),
       slotWidthMm: hs.slotWidthMm,
       slotLengthMm: hs.slotLengthMm,
       axialDepthMm: params.stepdownMm,
       radialStepoverMm: params.stepoverMm,
-      targetChipThicknessMm: hs.targetChipThicknessMm ?? mat.chipLoadMmPerTooth,
+      targetChipThicknessMm: hs.targetChipThicknessMm ?? DEFAULT_MATERIAL_PRESETS[params.materialId].chipLoadMmPerTooth,
       materialId: params.materialId,
       machineId,
       applyRctf: hs.applyRctf,
@@ -7321,11 +7258,10 @@ function buildHighSpeedWorkbenchInput(
       outputUnits: overrides?.outputUnits ?? hs.outputUnits ?? 'mm',
     },
     shankDiameterMm: hs.shankDiameterMm ?? tool.shankDiameterMm,
-    fluteLengthMm,
+    fluteLengthMm: hs.fluteLengthMm ?? Math.min(Math.max(tool.fluteLengthMm, params.stepdownMm), hs.overallStickoutMm),
     overallStickoutMm: hs.overallStickoutMm,
     substrate: hs.substrate,
-    ...(hs.maxAllowedDeflectionMm !== undefined ? { maxAllowedDeflectionMm: hs.maxAllowedDeflectionMm } : {}),
-    ...(hs.customFrf !== undefined ? { customFrf: hs.customFrf } : {}),
+    ...omitUndef({ maxAllowedDeflectionMm: hs.maxAllowedDeflectionMm, customFrf: hs.customFrf }),
   };
 }
 
@@ -7340,10 +7276,12 @@ export function handleGenerateHighSpeedCam(params: CamGenerateRequestParams): {
   const result = buildHighSpeedCamWorkbench(wbInput);
   const a = result.trochoidalPlan?.analysis ?? evaluateTrochoidalSlotKinematics(tr);
   const seg = result.trochoidalPlan?.segments ?? null;
-  const overlay =
-    seg !== null
-      ? packCamOverlay(seg.rapidSegments, seg.cutSegments, [], seg.boundingBox)
-      : packCamOverlay([], [], [], { min: [0, 0, -params.stepdownMm], max: [tr.slotLengthMm, tr.slotWidthMm, 5] });
+  const overlay = packCamOverlay(
+    seg?.rapidSegments ?? [],
+    seg?.cutSegments ?? [],
+    [],
+    seg?.boundingBox ?? { min: [0, 0, -params.stepdownMm], max: [tr.slotLengthMm, tr.slotWidthMm, 5] },
+  );
   const d = result.dynamics?.deflection;
   const s = result.dynamics?.sld;
   const moveCount = seg !== null ? Math.floor((seg.rapidSegments.length + seg.cutSegments.length) / 6) : 0;
@@ -7408,8 +7346,7 @@ export function buildHighSpeedCamPostPayload(
   let wb: HighSpeedWorkbenchResult;
   if (hp.generateSnapshot?.highSpeed?.enabled === true) {
     wbInput = buildHighSpeedWorkbenchInput(hp.generateSnapshot, {
-      ...(hp.machineId !== undefined ? { machineId: hp.machineId } : {}),
-      ...(hp.mode !== undefined ? { mode: hp.mode } : {}),
+      ...omitUndef({ machineId: hp.machineId, mode: hp.mode }),
       outputUnits: units,
     });
     wb = buildHighSpeedCamWorkbench(wbInput);
@@ -8717,9 +8654,9 @@ async function ensureShopCatalogsHydrated(): Promise<void> {
     shopCatalogsHydrated = true;
     return;
   }
-  const res = await fetch('/knowledge/shop-catalogs-v1.json');
+  const res = await fetch('/knowledge/shop-catalogs-worker-v1.json');
   if (!res.ok) {
-    throw new Error(`Failed to fetch /knowledge/shop-catalogs-v1.json (HTTP ${String(res.status)})`);
+    throw new Error(`Failed to fetch /knowledge/shop-catalogs-worker-v1.json (HTTP ${String(res.status)})`);
   }
   const pack = (await res.json()) as Record<string, unknown>;
   if (Array.isArray(pack['copyTable'])) {
