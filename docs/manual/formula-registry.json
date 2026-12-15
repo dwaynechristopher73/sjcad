@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.19.0",
+  "platformVersion": "1.20.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2728,6 +2728,72 @@
       "calibrationTests": [
         "Test 6"
       ]
+    },
+    {
+      "id": "EQ-ASSY-008",
+      "title": "Helical Compression & Helical Torsion Springs: Wahl/Bergstrasser Curvature, Exact Euler-Haringx Buckling, 1D Wave Longitudinal Surge, Goodman/Soderberg/Gerber + Basquin Fatigue, Unwind Knockdown & Arbor Binding (Trap S1-S4b)",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "assembly",
+      "provenance": "exact-analytical",
+      "formula": "C = D/d; k = G*d^4/(8*D^3*Na); Kw = (4C-1)/(4C-4)+0.615/C; Kb = (4C+2)/(4C-3); tau_W = Kw*8*F*D/(pi*d^3); L0_abs = (pi*D/alpha)*sqrt(2*(E-G)/(2G+E)); y_cr = L0*C1*(1 - sqrt(1 - C2/(alpha*L0/D)^2)); fn = (1000*d/(2*pi*D^2*Na))*sqrt(500*G/rho); Ki = (4C^2-C-1)/(4C*(C-1)); k_theta = E*d^4/(64*D*Ne); Sy_eff(unwind) = 0.60*f_by*Sut; Di' = (Nb/(Nb +/- rev))*D - d",
+      "units": "mm, N, MPa, N/mm, N*mm, rad, deg, Hz, g/cm^3",
+      "toleranceOrBound": "BaseS1 music-wire-a228 (d=2.5, D=20, Na=8, L0=60, y=[4,16]): k=6.179810, Kw=1.184018, tau_W=381.595647, n_sW=2.282951, n_Sod=1.440840 < n_Good=1.655230 < n_Gerb=2.043482, L0_abs=103.847717, fn=282.424810 Hz (PASS); BaseS2 torsion (d=2, D=12, Nb=8, M=[100,700], arbor=8.5): k_rad=516.239695, theta=77.690743 deg, n_Good=1.094222 (passed=true, fatigue-margin-warn), clr=+1.184792; Trap S1 C=3 Wahl yield-fail (n_sW=0.980644, Nest=193059.56); Trap S2 buckling-fail (y_cr=18.866787 < 28, guided clears); Trap S3 surge 6.002078x fail; Trap S4a unwind 0.60x fail (ny=0.757385); Trap S4b arbor bind (-0.087091 mm); 5-alloy exact Haringx & zero-branch Gerber NaN guards",
+      "sourceFiles": [
+        "packages/assembly/src/springs/helical-springs-fatigue-buckling.ts"
+      ],
+      "exportedSymbols": [
+        "SpringBenchError",
+        "SPRING_WIRE_MATERIAL_CATALOG",
+        "SPRING_BUCKLING_FIXITY_ALPHA",
+        "TORSION_UNWIND_YIELD_KNOCKDOWN",
+        "computeWahlFactor",
+        "computeBergstrasserFactor",
+        "computeTorsionCurvatureFactors",
+        "evaluateHelicalCompressionSpring",
+        "evaluateHelicalTorsionSpring"
+      ],
+      "verificationTests": [
+        "packages/assembly/tests/springs/helical-springs-fatigue-buckling.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "A-02",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-ASSY-009",
+      "title": "Almen-Laszlo (1936) Belleville Conical Disc Springs: Nonlinear Load/Stiffness, h0/t Snap-Through & Bistable Regimes, 15-Digit 4-Point Stress Identity, Stack Friction Hysteresis & Radial Guide Seizure (Trap S5a-S6)",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "assembly",
+      "provenance": "exact-analytical",
+      "formula": "delta = De/Di; M_AL = (6/(pi*ln(delta)))*((delta-1)/delta)^2; C1 = (6/(pi*ln(delta)))*((delta-1)/ln(delta) - 1); C2 = (6/(pi*ln(delta)))*(delta-1)/2; F(s) = (4*E/(1-nu^2))*(t^4/(M_AL*De^2))*u*((gamma-u)*(gamma-u/2)+1); k(s) = (4*E/(1-nu^2))*(t^3/(M_AL*De^2))*(1.5*(u-gamma)^2 + 1 - 0.5*gamma^2); F_load = np*F/(1-f_fric); F_unload = np*F/(1+f_fric); hyst = 2*f_fric/(1-f_fric^2)",
+      "units": "mm, N, MPa, N/mm, pct",
+      "toleranceOrBound": "BaseS3 51CrV4 (De=50, Di=25.4, t=2, h0=1.2, s=[0.2,0.8], 1P x 4S): M_AL=0.682602, C1=1.212576, C2=1.365553, F_disc=3667.602436, F_load=3781.033440, hyst=6.005405%, nf_III=1.212695 (passed=true, fatigue-margin-warn), rigid-section stress identity <= 9.09e-13 MPa; Zero-Rate h0/t=sqrt(2) |k(h0)| <= 1e-12 N/mm; Trap S5a snap-through (s_peak=1.479379, k=-548.853627); Trap S5b bistable (F_valley=-717.426991 < 0); Trap S6 5P x 2S dry (f_fric=0.45, F_load=49639.521940, hyst=112.852665%, bore -0.090835 & rod -0.073189 seizure); K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/assembly/src/springs/belleville-disc-springs.ts"
+      ],
+      "exportedSymbols": [
+        "BELLEVILLE_MATERIAL_CATALOG",
+        "BELLEVILLE_CYCLIC_DEFLECTION_LIMIT_RATIO",
+        "SPRING_BENCH_PRESETS",
+        "computeAlmenLaszloConstants",
+        "evaluateBellevilleDiscPoint",
+        "evaluateBellevilleDiscSpring",
+        "buildSpringsBenchReport",
+        "renderSpringsBenchMarkdown",
+        "serializeSpringsBenchJson"
+      ],
+      "verificationTests": [
+        "packages/assembly/tests/springs/belleville-disc-springs.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "A-02",
+        "K-08"
+      ],
+      "calibrationTests": []
     }
   ]
 }

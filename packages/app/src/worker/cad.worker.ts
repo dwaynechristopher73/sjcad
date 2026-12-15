@@ -54,12 +54,16 @@ import {
 import {
   applySolvedPosesToAssembly,
   buildMachineryMechanismsBenchReport,
+  buildSpringsBenchReport,
   checkAssemblyInterference,
   computeAssemblyMassProperties,
   computeCachedPartBomMetrics,
   createSE3,
+  evaluateBellevilleDiscSpring,
   evaluateBoltedJoint,
   evaluateExplodedView,
+  evaluateHelicalCompressionSpring,
+  evaluateHelicalTorsionSpring,
   evaluateShaftKeyway,
   expSO3,
   extractAssemblyBom,
@@ -397,6 +401,8 @@ import type {
   LeatherProductionRequestParams,
   MachineryMechanismsReportPayload,
   MachineryMechanismsRequestParams,
+  MachinerySpringsReportPayload,
+  MachinerySpringsRequestParams,
   NurbsPreviewPreset,
   NurbsPreviewResultPayload,
   SheetMetalFlatExportPayload,
@@ -4309,6 +4315,248 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
   return { ...out, doc: buildBench2DDocument(`mechanisms-${req.mode}`, cutContours, penContours, constrContours) };
 }
 
+function evaluateSpringsBench(params: HlrPreviewRequestParams): {
+  readonly title: string;
+  readonly doc: Export2DDocument;
+  readonly report: MachinerySpringsReportPayload;
+} {
+  const req: MachinerySpringsRequestParams = params.springs ?? {
+    mode: 'helical-compression',
+    wireMaterialId: 'music-wire-a228',
+    bellevilleMaterialId: '51CrV4-spring-steel',
+    torsionDirection: 'wind-up',
+    wireDiameterMm: 2.5,
+    meanCoilDiameterMm: 20,
+    freeLengthMm: 60,
+    bellevilleOuterDiameterMm: 50,
+    bellevilleH0OverTRatio: 0.6,
+    bellevilleParallelCount: 1,
+  };
+  const cutContours: Contour2D[] = [];
+  const penContours: Contour2D[] = [];
+  const constrContours: Contour2D[] = [];
+  const mkRep = (
+    sourceTag: MachinerySpringsReportPayload['sourceTag'],
+    staticSafetyFactor: number,
+    fatigueSafetyFactor: number,
+    outerEnvelopeWidthMm: number,
+    outerEnvelopeHeightMm: number,
+    rep: ReturnType<typeof buildSpringsBenchReport>,
+    extra: Partial<MachinerySpringsReportPayload>,
+  ): MachinerySpringsReportPayload => ({
+    mode: req.mode,
+    passed: rep.passed,
+    sourceTag,
+    springRateNPerMm: null,
+    wahlFactorKw: null,
+    staticSafetyFactor,
+    fatigueSafetyFactor,
+    bucklingSafetyFactor: null,
+    surgeHarmonicRatio: null,
+    arborClearanceMm: null,
+    bellevilleRegime: null,
+    stackForceLoadingN: null,
+    hysteresisBandwidthPct: null,
+    outerEnvelopeWidthMm,
+    outerEnvelopeHeightMm,
+    warnings: rep.warnings,
+    calculationSheetMarkdown: rep.calculationSheetMarkdown,
+    reportJson: rep.reportJson,
+    ...extra,
+  });
+
+  let title: string;
+  let report: MachinerySpringsReportPayload;
+  if (req.mode === 'helical-compression') {
+    const d = Math.max(0.1, finiteOr(req.wireDiameterMm, 2.5));
+    const D = Math.max(d * 1.6, finiteOr(req.meanCoilDiameterMm, 20));
+    const na = Math.max(1, finiteOr(req.activeCoils, 8));
+    const l0 = Math.max(d * (na + 2) + 0.5, finiteOr(req.freeLengthMm, 60));
+    const solidDefl = l0 - d * (na + 2);
+    const yMax = req.maxDeflectionMm ?? (solidDefl > 16 ? 16 : Math.max(0.5, solidDefl * 0.5));
+    const res = evaluateHelicalCompressionSpring({
+      wireDiameterMm: d,
+      meanCoilDiameterMm: D,
+      activeCoils: na,
+      freeLengthMm: l0,
+      endType: 'squared-ground',
+      endFixity: 'fixed-parallel-flat',
+      materialId: req.wireMaterialId,
+      customMaterial: req.customWireMaterial,
+      minDeflectionMm: req.minDeflectionMm ?? Math.min(4, yMax * 0.25),
+      maxDeflectionMm: yMax,
+      excitationFreqHz: req.excitationFreqHz ?? 10,
+      isGuided: req.isGuided ?? false,
+    });
+    const w = res.outerDiameterMm;
+    const steps = clampNum(Math.round(na), 4, 24) * 2;
+    const zig: [number, number][] = Array.from({ length: steps + 1 }, (_, i) => [
+      i % 2 === 0 ? d * 0.5 : w - d * 0.5,
+      d * 0.5 + ((l0 - d) * i) / steps,
+    ]);
+    cutContours.push(mkC('spr-comp-env', 'outer', true, [mkBox(0, 0, w, l0)]));
+    penContours.push(
+      mkC('spr-comp-coils', 'open', false, [
+        mkPoly(zig, false),
+        mkL([0, res.solidHeightMm], [w, res.solidHeightMm]),
+        mkL([0, Math.max(0, l0 - res.maxDeflectionMm)], [w, Math.max(0, l0 - res.maxDeflectionMm)]),
+      ]),
+    );
+    constrContours.push(mkC('spr-comp-axis', 'open', false, [mkL([w * 0.5, 0], [w * 0.5, l0])]));
+    title = `Helical Compression Spring (d=${d.toFixed(2)}, D=${D.toFixed(1)}, L0=${l0.toFixed(1)} mm)`;
+    report = mkRep(
+      res.sourceTag,
+      res.staticSafetyFactorWahl,
+      res.goodmanSafetyFactor,
+      w,
+      l0,
+      buildSpringsBenchReport({ title, mode: 'helical-compression', compression: res }),
+      {
+        springRateNPerMm: res.springRateNPerMm,
+        wahlFactorKw: res.wahlFactorKw,
+        bucklingSafetyFactor: res.bucklingSafetyFactor,
+        surgeHarmonicRatio: res.surgeHarmonicRatio,
+      },
+    );
+  } else if (req.mode === 'helical-torsion') {
+    const d = Math.max(0.1, finiteOr(req.wireDiameterMm, 2.0));
+    const D = Math.max(d * 1.6, finiteOr(req.meanCoilDiameterMm, 12));
+    const arbor = req.arborDiameterMm !== undefined ? req.arborDiameterMm : Math.min(8.5, (D - d) * 0.85);
+    const res = evaluateHelicalTorsionSpring({
+      wireDiameterMm: d,
+      meanCoilDiameterMm: D,
+      bodyCoils: Math.max(1, finiteOr(req.activeCoils, 8)),
+      leg1LengthMm: 20,
+      leg2LengthMm: 20,
+      materialId: req.wireMaterialId,
+      customMaterial: req.customWireMaterial,
+      minTorqueNmm: req.minTorqueNmm ?? 100,
+      maxTorqueNmm: req.maxTorqueNmm ?? 700,
+      loadingDirection: req.torsionDirection,
+      arborDiameterMm: arbor,
+    });
+    const rOut = (D + d) * 0.5;
+    cutContours.push(
+      mkC('spr-tors-od', 'outer', true, [mkCir([0, 0], rOut)]),
+      mkC('spr-tors-id', 'hole', true, [mkCir([0, 0], (D - d) * 0.5)]),
+    );
+    const penCurves: Curve2D[] = [mkCir([0, 0], Math.max(0.1, res.deflectedInnerDiameterMm * 0.5))];
+    if (arbor !== null && arbor > 0 && arbor * 0.5 < rOut) penCurves.push(mkCir([0, 0], arbor * 0.5));
+    penContours.push(mkC('spr-tors-deflected', 'open', true, penCurves));
+    constrContours.push(mkC('spr-tors-axes', 'open', false, [mkL([-rOut, 0], [rOut, 0]), mkL([0, -rOut], [0, rOut])]));
+    title = `Helical Torsion Spring (${req.torsionDirection}, d=${d.toFixed(2)}, D=${D.toFixed(1)} mm)`;
+    report = mkRep(
+      res.sourceTag,
+      res.staticSafetyFactor,
+      res.goodmanSafetyFactor,
+      D + d,
+      D + d,
+      buildSpringsBenchReport({ title, mode: 'helical-torsion', torsion: res }),
+      {
+        springRateNPerMm: res.angularRateNmmPerDeg,
+        wahlFactorKw: res.innerCurvatureKi,
+        arborClearanceMm: res.arborClearanceMm,
+      },
+    );
+  } else {
+    const de = Math.max(5, finiteOr(req.bellevilleOuterDiameterMm, 50));
+    const di = req.bellevilleInnerDiameterMm ?? de * (25.4 / 50);
+    const t = Math.max(0.1, finiteOr(req.bellevilleThicknessMm, 2.0));
+    const ratio = Math.max(0.05, finiteOr(req.bellevilleH0OverTRatio, 0.6));
+    const h0 = t * ratio;
+    const np = Math.max(1, Math.round(finiteOr(req.bellevilleParallelCount, 1)));
+    const ns = Math.max(1, Math.round(finiteOr(req.bellevilleSeriesCount, 4)));
+    const res = evaluateBellevilleDiscSpring({
+      outerDiameterMm: de,
+      innerDiameterMm: di,
+      thicknessMm: t,
+      freeConeHeightMm: h0,
+      minDiscDeflectionMm: req.bellevilleMinDeflectionMm ?? h0 * (0.2 / 1.2),
+      maxDiscDeflectionMm: req.bellevilleMaxDeflectionMm ?? h0 * (0.8 / 1.2),
+      materialId: req.bellevilleMaterialId,
+      customMaterial: req.customBellevilleMaterial,
+      parallelCount: np,
+      seriesCount: ns,
+      coneFrictionMuM: req.coneFrictionMuM ?? 0.05,
+      edgeFrictionMuR: req.edgeFrictionMuR ?? 0.03,
+      guideRodDiameterMm: req.guideRodDiameterMm !== undefined ? req.guideRodDiameterMm : di - 0.6,
+      housingBoreDiameterMm: req.housingBoreDiameterMm !== undefined ? req.housingBoreDiameterMm : de + 0.6,
+    });
+    const h = res.stackFreeHeightMm;
+    const ro = de * 0.5;
+    const ri = di * 0.5;
+    cutContours.push(mkC('spr-bel-env', 'outer', true, [mkBox(-ro, 0, ro, h)]));
+    const stageH = h / ns;
+    const penCurves: Curve2D[] = [mkL([-ro, res.stackSolidHeightMm], [ro, res.stackSolidHeightMm])];
+    for (let i = 0; i < Math.min(ns, 8); i++) {
+      const y0 = i * stageH;
+      const y1 = y0 + stageH;
+      const yOut = i % 2 === 0 ? y0 : y1;
+      const yIn = i % 2 === 0 ? y1 : y0;
+      penCurves.push(mkL([-ro, yOut], [-ri, yIn]), mkL([ri, yIn], [ro, yOut]));
+    }
+    penContours.push(mkC('spr-bel-cones', 'open', false, penCurves));
+    constrContours.push(mkC('spr-bel-axis', 'open', false, [mkL([0, 0], [0, h])]));
+    title = `Belleville Disc Stack (${String(np)}P x ${String(ns)}S, De=${de.toFixed(1)} mm, h0/t=${ratio.toFixed(2)})`;
+    report = mkRep(
+      res.sourceTag,
+      res.staticOmSafetyFactor,
+      res.governingFatigueFactor,
+      de,
+      h,
+      buildSpringsBenchReport({ title, mode: 'belleville-disc-stack', belleville: res }),
+      {
+        springRateNPerMm: res.discTangentStiffnessAtMaxNPerMm,
+        bellevilleRegime: res.regime,
+        stackForceLoadingN: res.stackForceLoadingN,
+        hysteresisBandwidthPct: res.hysteresisBandwidthPct,
+      },
+    );
+  }
+  return { title, doc: buildBench2DDocument(`springs-${req.mode}`, cutContours, penContours, constrContours), report };
+}
+
+function makeBenchHlrPreview(
+  params: HlrPreviewRequestParams,
+  title: string,
+  doc: Export2DDocument,
+  extra: Pick<HlrPreviewPayload, 'mechanismsReport' | 'springsReport'>,
+): HlrPreviewPayload {
+  const edgeCount = doc.layers.reduce((acc, l) => acc + l.contours.length, 0);
+  return {
+    title,
+    source: params.source,
+    convention: params.convention,
+    includeHiddenLines: params.includeHiddenLines,
+    svgPreview: exportLightburnSvg(doc, 8, 0.45).content,
+    views: [{ view: 'front', visibleEdgeCount: edgeCount, hiddenEdgeCount: 0, deduplicatedHiddenCount: 0 }],
+    bounds2D: bboxSpan2D(doc.bounds),
+    totalVisibleEdges: edgeCount,
+    totalHiddenEdges: 0,
+    ...extra,
+  };
+}
+
+function exportBenchHlrArtifact(
+  format: HlrPackageExportFormat,
+  doc: Export2DDocument,
+  slug: string,
+  label: string,
+  mode: string,
+  statusTag: string,
+  md: string,
+): HlrPackageExportPayload {
+  if (format === 'hlr-svg') {
+    const c = exportLightburnSvg(doc, 8, 0.35).content;
+    return makeHlrTextArtifact(`${slug}.svg`, 'svg', c, `${label} 1:1 SVG (${mode}, ${String(c.length)} B)`);
+  }
+  if (format === 'hlr-dxf') {
+    const c = exportAc1015Dxf(doc).content;
+    return makeHlrTextArtifact(`${slug}.dxf`, 'dxf', c, `${label} 1:1 DXF AC1015 (${mode}, ${String(c.length)} B)`);
+  }
+  return makeHlrTextArtifact(`${slug}-calc-sheet.md`, 'md', md, `${label} Calc Sheet MD (${mode}, ${statusTag}, ${String(md.length)} B)`);
+}
+
 const resolveHlrPartLabel = (ds: HlrPreviewRequestParams['drawingSheet'], title: string): string =>
   [ds?.partNumber?.trim(), ds?.title?.trim() || title].filter(Boolean).join(' - ');
 
@@ -4318,19 +4566,11 @@ const resolveHlrSheetIdx = (ds: HlrPreviewRequestParams['drawingSheet'], count: 
 export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPreviewPayload {
   if (params.source === 'mechanisms-bench') {
     const { title, doc, report } = evaluateMechanismsBench(params);
-    const edgeCount = doc.layers.reduce((acc, l) => acc + l.contours.length, 0);
-    return {
-      title,
-      source: params.source,
-      convention: params.convention,
-      includeHiddenLines: params.includeHiddenLines,
-      svgPreview: exportLightburnSvg(doc, 8, 0.45).content,
-      views: [{ view: 'front', visibleEdgeCount: edgeCount, hiddenEdgeCount: 0, deduplicatedHiddenCount: 0 }],
-      bounds2D: bboxSpan2D(doc.bounds),
-      totalVisibleEdges: edgeCount,
-      totalHiddenEdges: 0,
-      mechanismsReport: report,
-    };
+    return makeBenchHlrPreview(params, title, doc, { mechanismsReport: report });
+  }
+  if (params.source === 'springs-belleville-bench') {
+    const { title, doc, report } = evaluateSpringsBench(params);
+    return makeBenchHlrPreview(params, title, doc, { springsReport: report });
   }
   if (params.views.length === 0) {
     throw new RangeError('Select at least one orthographic or isometric view before generating HLR.');
@@ -4429,17 +4669,11 @@ export function handleExportHlrOrSetupPackage(
 ): HlrPackageExportPayload {
   if (params.source === 'mechanisms-bench') {
     const { doc, report } = evaluateMechanismsBench(params);
-    const slug = `mechanisms-${report.mode}`;
-    if (format === 'hlr-svg') {
-      const content = exportLightburnSvg(doc, 8, 0.35).content;
-      return makeHlrTextArtifact(`${slug}.svg`, 'svg', content, `Mechanisms 1:1 SVG (${report.mode}, ${String(content.length)} B)`);
-    }
-    if (format === 'hlr-dxf') {
-      const content = exportAc1015Dxf(doc).content;
-      return makeHlrTextArtifact(`${slug}.dxf`, 'dxf', content, `Mechanisms 1:1 DXF AC1015 (${report.mode}, ${String(content.length)} B)`);
-    }
-    const md = report.calculationSheetMarkdown;
-    return makeHlrTextArtifact(`${slug}-calc-sheet.md`, 'md', md, `Mechanisms Calc Sheet MD (${report.mode}, ${report.passed ? 'PASS' : 'WARN'}, ${String(md.length)} B)`);
+    return exportBenchHlrArtifact(format, doc, `mechanisms-${report.mode}`, 'Mechanisms', report.mode, report.passed ? 'PASS' : 'WARN', report.calculationSheetMarkdown);
+  }
+  if (params.source === 'springs-belleville-bench') {
+    const { doc, report } = evaluateSpringsBench(params);
+    return exportBenchHlrArtifact(format, doc, `springs-${report.mode}`, 'Springs', report.mode, report.passed ? 'PASS' : 'FAIL', report.calculationSheetMarkdown);
   }
   if (params.views.length === 0) {
     throw new RangeError('Select at least one orthographic or isometric view before exporting HLR.');

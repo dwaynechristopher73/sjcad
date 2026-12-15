@@ -11,9 +11,13 @@
 import type { SheetMetalMaterialPresetId } from '@sjcad/kernel';
 import { toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import type {
+  BellevilleMaterialId,
   BoltLubricationPresetId,
   BoltPropertyClassId,
   RadialCamMotionLaw,
+  SpringsBenchMode,
+  SpringWireMaterialId,
+  TorsionLoadingDirection,
 } from '@sjcad/assembly';
 import type {
   DrawingDisplayUnit,
@@ -74,6 +78,7 @@ import type {
   HlrSourceKind,
   MachineryMechanismsMode,
   MachineryMechanismsReportPayload,
+  MachinerySpringsReportPayload,
   QuickAddMateKind,
   SheetMetalBendRowPayload,
   SheetMetalFlatExportPayload,
@@ -287,6 +292,9 @@ export function formatHlrSummary(res: HlrPreviewPayload): string {
   if (res.mechanismsReport !== undefined) {
     return formatMechanismsSummary(res.mechanismsReport);
   }
+  if (res.springsReport !== undefined) {
+    return formatSpringsSummary(res.springsReport);
+  }
   if (res.drawingMeta !== undefined) {
     const m = res.drawingMeta;
     if (m.sheetCount !== undefined && m.sheetCount > 0) {
@@ -312,6 +320,16 @@ function formatMechanismsSummary(r: MachineryMechanismsReportPayload): string {
     return `Radial Cam · αmax ${r.camMaxPressureAngleDeg?.toFixed(2) ?? 'n/a'}° · ρmin ${r.camMinConvexRadiusMm?.toFixed(2) ?? 'n/a'} mm${r.camHasUndercut ? ' · UNDERCUT' : ''} · ${tag}`;
   }
   return `Bolt C=${r.boltStiffnessFactorC?.toFixed(3) ?? 'n/a'} · n0=${r.boltSeparationFactorN0?.toFixed(2) ?? 'n/a'} · ${r.boltProofUtilizationPct?.toFixed(1) ?? 'n/a'}% Fp · Le(Al)=${r.boltMinEngagementAlMm?.toFixed(2) ?? 'n/a'} mm · Shaft ${r.shaftTwistDegPerM?.toFixed(2) ?? 'n/a'}°/m · Key ${r.governingKeyMode} ${r.keyCrushingSafetyFactor?.toFixed(2) ?? 'n/a'} (shear ${r.keyShearSafetyFactor?.toFixed(2) ?? 'n/a'}) · ${tag}`;
+}
+
+function formatSpringsSummary(r: MachinerySpringsReportPayload): string {
+  const tag = r.passed ? 'PASS' : 'FAIL';
+  const f2 = (v: number | null): string => v?.toFixed(2) ?? 'n/a';
+  return r.mode === 'helical-compression'
+    ? `Compression k=${f2(r.springRateNPerMm)} N/mm · Kw=${r.wahlFactorKw?.toFixed(3) ?? 'n/a'} · ns=${r.staticSafetyFactor.toFixed(2)} · nf=${r.fatigueSafetyFactor.toFixed(2)} · ${tag}`
+    : r.mode === 'helical-torsion'
+      ? `Torsion k=${f2(r.springRateNPerMm)} N·mm/° · ny=${r.staticSafetyFactor.toFixed(2)} · nf=${r.fatigueSafetyFactor.toFixed(2)} · clr=${r.arborClearanceMm !== null ? `${r.arborClearanceMm.toFixed(2)} mm` : 'n/a'} · ${tag}`
+      : `Belleville (${r.bellevilleRegime ?? 'n/a'}) · Fload=${r.stackForceLoadingN?.toFixed(1) ?? 'n/a'} N · hyst=${r.hysteresisBandwidthPct?.toFixed(1) ?? 'n/a'}% · nf=${r.fatigueSafetyFactor.toFixed(2)} · ${tag}`;
 }
 
 function mountInlineSvg(container: HTMLElement, svgText: string): void {
@@ -352,6 +370,8 @@ export class MachineryPanel {
   readonly #hlrSourceSelect: HTMLSelectElement;
   readonly #mechanismsControlsEl: HTMLDivElement;
   readonly #mechanismsReportEl: HTMLDivElement;
+  readonly #springsControlsEl: HTMLDivElement;
+  readonly #springsReportEl: HTMLDivElement;
   readonly #hlrStatusEl: HTMLDivElement;
   readonly #hlrSvgEl: HTMLDivElement;
   readonly #hlrExportStatusEl: HTMLDivElement;
@@ -408,6 +428,7 @@ export class MachineryPanel {
       secOff: 0, detX: 0, detY: 0, detR: 15,
       gdtTol: 0.025, lsl: 39.9, usl: 40.1, fos: 10.01,
       mechShaftDia: 25,
+      sprWireDia: 2.5, sprMeanDia: 20, sprFreeLen: 60, sprBelOd: 50,
     };
     const tinyNum = (testId: string, ariaLabel: string, value: number | string, stepOrPh: string, min?: string, full?: boolean) =>
       typeof value === 'string'
@@ -582,6 +603,7 @@ export class MachineryPanel {
     // ===== TAB 3: HLR 2D DRAWING =====
     this.#hlrSourceSelect = sel<HlrSourceKind>('mach-hlr-source', 'HLR Source Solid', 'active-document', undefined, (v) => {
       this.#mechanismsControlsEl.hidden = v !== 'mechanisms-bench';
+      this.#springsControlsEl.hidden = v !== 'springs-belleville-bench';
     });
     const mechModeSelect = sel<MachineryMechanismsMode>('mach-mech-mode', 'Mechanisms Analysis Mode', 'four-bar');
     const mechCamLawSelect = sel<RadialCamMotionLaw>('mach-mech-cam-law', 'Radial Disc Cam Motion Law', 'cycloidal');
@@ -603,6 +625,33 @@ export class MachineryPanel {
         createStudioRow(createMachFieldLabel('Lubrication', mechBoltLubeSelect), createMachFieldLabel('Bolt Load (N)', mechBoltLoadInput)),
         createStudioRow(mechShaftDiaLbl, createMachFieldLabel('Torque (N·m)', mechShaftTorqueInput)),
         this.#mechanismsReportEl,
+      ),
+    );
+    const sprModeSelect = sel<SpringsBenchMode>('mach-spr-mode', 'Springs & Belleville Bench Mode', 'helical-compression');
+    const sprWireMatSelect = sel<SpringWireMaterialId>('mach-spr-wire-mat', 'Helical Spring Wire Alloy', 'music-wire-a228');
+    const sprBelMatSelect = sel<BellevilleMaterialId>('mach-spr-belleville-mat', 'Belleville Disc Spring Alloy', '51CrV4-spring-steel');
+    const sprDirSelect = sel<TorsionLoadingDirection>('mach-spr-direction', 'Torsion Spring Loading Direction', 'wind-up');
+    const sprWireDiaInput = tinyNum('mach-spr-wire-dia-mm', 'Spring Wire Diameter', 2.5, '0.1', '0.1', true);
+    const sprWireDiaLbl = createMachFieldLabel('Wire Ø (mm)', sprWireDiaInput);
+    const sprMeanDiaInput = tinyNum('mach-spr-mean-dia-mm', 'Mean Coil Diameter', 20, '0.5', '1', true);
+    const sprMeanDiaLbl = createMachFieldLabel('Mean Ø (mm)', sprMeanDiaInput);
+    const sprFreeLenInput = tinyNum('mach-spr-free-len-mm', 'Spring Free Length', 60, '1', '2', true);
+    const sprFreeLenLbl = createMachFieldLabel('Free L0 (mm)', sprFreeLenInput);
+    const sprBelOdInput = tinyNum('mach-spr-belleville-od-mm', 'Belleville Outer Diameter', 50, '1', '5', true);
+    const sprBelOdLbl = createMachFieldLabel('Disc OD (mm)', sprBelOdInput);
+    const sprH0RatioInput = tinyNum('mach-spr-belleville-h0-ratio', 'Belleville Cone Ratio h0/t', 0.6, '0.05', '0.05', true);
+    const sprStackParInput = tinyNum('mach-spr-stack-parallel', 'Belleville Parallel Discs (np)', 1, '1', '1', true);
+    this.#springsReportEl = createStatusLine('mach-springs-report', 'Click Generate Orthographic HLR to evaluate helical & Belleville springs.');
+    this.#springsControlsEl = hiddenEl(
+      createEl(
+        'div',
+        { className: 'mach-mechanisms-controls', testId: 'mach-springs-controls' },
+        createStudioRow(createMachFieldLabel('Mode', sprModeSelect), createMachFieldLabel('Direction', sprDirSelect)),
+        createStudioRow(createMachFieldLabel('Wire Alloy', sprWireMatSelect), createMachFieldLabel('Disc Alloy', sprBelMatSelect)),
+        createStudioRow(sprWireDiaLbl, sprMeanDiaLbl),
+        createStudioRow(sprFreeLenLbl, sprBelOdLbl),
+        createStudioRow(createMachFieldLabel('Cone h0/t', sprH0RatioInput), createMachFieldLabel('Parallel np', sprStackParInput)),
+        this.#springsReportEl,
       ),
     );
     const hlrConventionSelect = sel<ProjectionAngleConvention>('mach-hlr-convention', 'Projection Angle Convention', 'third-angle');
@@ -654,6 +703,10 @@ export class MachineryPanel {
       [smRadiusInput, 'smR'],
       [smFlangeLenInput, 'smL'],
       [mechShaftDiaInput, 'mechShaftDia'],
+      [sprWireDiaInput, 'sprWireDia'],
+      [sprMeanDiaInput, 'sprMeanDia'],
+      [sprFreeLenInput, 'sprFreeLen'],
+      [sprBelOdInput, 'sprBelOd'],
       [d02SectionOffsetInput, 'secOff'],
       [d02DetailCxInput, 'detX'],
       [d02DetailCyInput, 'detY'],
@@ -679,10 +732,11 @@ export class MachineryPanel {
       const isMbd = this.#d02SheetModeSelect.value === 'mbd-3d-pmi';
       const source = this.#hlrSourceSelect.value as HlrSourceKind;
       const isMech = source === 'mechanisms-bench';
+      const isSpr = source === 'springs-belleville-bench';
       return {
         source,
         convention: hlrConventionSelect.value as ProjectionAngleConvention,
-        views: isMech && views.length === 0 ? ['front'] : views,
+        views: (isMech || isSpr) && views.length === 0 ? ['front'] : views,
         includeHiddenLines: hlrHiddenCheckbox.checked,
         ...(isMech
           ? {
@@ -695,6 +749,22 @@ export class MachineryPanel {
                 boltExternalLoadN: Number(mechBoltLoadInput.value) || 0,
                 shaftDiameterMm: mmVals.mechShaftDia,
                 shaftTorqueNm: Number(mechShaftTorqueInput.value) || 0,
+              },
+            }
+          : {}),
+        ...(isSpr
+          ? {
+              springs: {
+                mode: sprModeSelect.value as SpringsBenchMode,
+                wireMaterialId: sprWireMatSelect.value as SpringWireMaterialId,
+                bellevilleMaterialId: sprBelMatSelect.value as BellevilleMaterialId,
+                torsionDirection: sprDirSelect.value as TorsionLoadingDirection,
+                wireDiameterMm: mmVals.sprWireDia,
+                meanCoilDiameterMm: mmVals.sprMeanDia,
+                freeLengthMm: mmVals.sprFreeLen,
+                bellevilleOuterDiameterMm: mmVals.sprBelOd,
+                bellevilleH0OverTRatio: Number(sprH0RatioInput.value) || 0.6,
+                bellevilleParallelCount: Math.max(1, Math.round(Number(sprStackParInput.value) || 1)),
               },
             }
           : {}),
@@ -843,6 +913,7 @@ export class MachineryPanel {
           'ANALYTIC ORTHOGRAPHIC HLR (D-01)',
           createStudioRow(this.#hlrSourceSelect),
           this.#mechanismsControlsEl,
+          this.#springsControlsEl,
           createStudioRow(hlrConventionSelect),
           createDivRow(
             'mach-views-row',
@@ -881,6 +952,10 @@ export class MachineryPanel {
           [d02DetailCyLbl, 'Detail Y', d02DetailCyInput, '1', () => mmVals.detY],
           [d02DetailRadiusLbl, 'Detail R', d02DetailRadiusInput, '1', () => mmVals.detR],
           [mechShaftDiaLbl, 'Shaft Ø', mechShaftDiaInput, '1', () => mmVals.mechShaftDia],
+          [sprWireDiaLbl, 'Wire Ø', sprWireDiaInput, '0.1', () => mmVals.sprWireDia],
+          [sprMeanDiaLbl, 'Mean Ø', sprMeanDiaInput, '0.5', () => mmVals.sprMeanDia],
+          [sprFreeLenLbl, 'Free L0', sprFreeLenInput, '1', () => mmVals.sprFreeLen],
+          [sprBelOdLbl, 'Disc OD', sprBelOdInput, '1', () => mmVals.sprBelOd],
         ],
         { useFirstChild: true },
       );
@@ -1178,6 +1253,20 @@ export class MachineryPanel {
         clearDataset(this.#mechanismsReportEl, 'mode', 'passed', 'warningCount');
         this.#mechanismsReportEl.textContent = 'Click Generate Orthographic HLR to evaluate mechanisms & joints.';
       }
+      if (hlr.springsReport !== undefined) {
+        const sr = hlr.springsReport;
+        applyDataset(this.#springsReportEl, {
+          mode: sr.mode,
+          passed: String(sr.passed),
+          sourceTag: sr.sourceTag,
+          warningCount: String(sr.warnings.length),
+        });
+        this.#springsReportEl.textContent =
+          sr.warnings.length > 0 ? `${formatSpringsSummary(sr)} · ${sr.warnings[0]}` : formatSpringsSummary(sr);
+      } else {
+        clearDataset(this.#springsReportEl, 'mode', 'passed', 'sourceTag', 'warningCount');
+        this.#springsReportEl.textContent = 'Click Generate Orthographic HLR to evaluate helical & Belleville springs.';
+      }
       const pmiScene = hlr.pmi3dScene;
       const pmiStack = hlr.pmiStackResult;
       if (pmiScene !== undefined && pmiStack !== undefined) {
@@ -1231,6 +1320,8 @@ export class MachineryPanel {
       this.#clearPmiReadouts();
       clearDataset(this.#mechanismsReportEl, 'mode', 'passed', 'warningCount');
       this.#mechanismsReportEl.textContent = 'Click Generate Orthographic HLR to evaluate mechanisms & joints.';
+      clearDataset(this.#springsReportEl, 'mode', 'passed', 'sourceTag', 'warningCount');
+      this.#springsReportEl.textContent = 'Click Generate Orthographic HLR to evaluate helical & Belleville springs.';
     }
 
     if (st.lastHlrExport !== null) {

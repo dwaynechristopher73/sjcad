@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   ALL_ASSEMBLY_MATE_KINDS_V2,
+  BELLEVILLE_CYCLIC_DEFLECTION_LIMIT_RATIO,
+  BELLEVILLE_MATERIAL_CATALOG,
   BOLT_LUBRICATION_CATALOG,
   BOLT_PROPERTY_CLASS_CATALOG,
   CLAMPED_MEMBER_MATERIAL_CATALOG,
@@ -15,15 +17,29 @@ import {
   PARALLEL_KEY_CATALOG,
   PLANAR_MECHANISM_PRESETS,
   SHAFT_MATERIAL_CATALOG,
+  SPRING_BENCH_PRESETS,
+  SPRING_BUCKLING_FIXITY_ALPHA,
+  SPRING_WIRE_MATERIAL_CATALOG,
+  SpringBenchError,
+  TORSION_UNWIND_YIELD_KNOCKDOWN,
   buildMachineryMechanismsBenchReport,
+  buildSpringsBenchReport,
   classifyGrashofFourBar,
+  computeAlmenLaszloConstants,
   computeAssemblyMassProperties,
+  computeBergstrasserFactor,
   computeFrustumMemberStiffnessNPerMm,
   computeMetricTensileStressAreaMm2,
+  computeTorsionCurvatureFactors,
+  computeWahlFactor,
   createSE3,
   deserializeExplodedViewSpec,
+  evaluateBellevilleDiscPoint,
+  evaluateBellevilleDiscSpring,
   evaluateBoltedJoint,
   evaluateExplodedView,
+  evaluateHelicalCompressionSpring,
+  evaluateHelicalTorsionSpring,
   evaluateRadialCamMotionLaw,
   evaluateShaftKeyway,
   expSE3,
@@ -35,9 +51,11 @@ import {
   logSE3,
   logSO3,
   renderMachineryBenchMarkdown,
+  renderSpringsBenchMarkdown,
   selectParallelKeyForShaft,
   serializeExplodedViewSpec,
   serializeMachineryBenchJson,
+  serializeSpringsBenchJson,
   solveCrankSliderPose,
   solveFourBarPose,
   sweepCrankSliderCycle,
@@ -441,11 +459,11 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.19.0');
+    expect(registry.platformVersion).toBe('1.20.0');
     expect(registry.adr).toBe('docs/decisions/024-platform-science-manual-and-calculation-audit.md');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(85);
+    expect(registry.formulas.length).toBe(87);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -3921,5 +3939,159 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
       expect(sha256Hex(w1.reportJson)).toBe(sha256Hex(w2.reportJson));
       expect(sha256Hex(w2.reportJson)).toBe(sha256Hex(w3.reportJson));
     }
+  });
+
+  it('EQ-ASSY-008..009: verifies Helical Compression/Torsion Springs & Almen-Laszlo Belleville Disc Springs (BaseS1-S3, Trap S1-S6, Zero-Rate, Reconciliations #1-#2, K-08 3x)', () => {
+    expect(Object.keys(SPRING_WIRE_MATERIAL_CATALOG)).toHaveLength(5);
+    expect(Object.keys(BELLEVILLE_MATERIAL_CATALOG)).toHaveLength(5);
+    expect(SPRING_BUCKLING_FIXITY_ALPHA['fixed-parallel-flat']).toBe(0.5);
+    expect(TORSION_UNWIND_YIELD_KNOCKDOWN).toBe(0.6);
+    expect(BELLEVILLE_CYCLIC_DEFLECTION_LIMIT_RATIO).toBe(0.75);
+    expect(() => computeWahlFactor(1.2)).toThrow(SpringBenchError);
+    expect(computeWahlFactor(8)).toBeCloseTo(1.18401785714, 9);
+    expect(computeBergstrasserFactor(8)).toBeCloseTo(1.17241379310, 9);
+    expect(computeTorsionCurvatureFactors(6).innerKi).toBeCloseTo(1.14166666667, 9);
+
+    // 1. BaseS1 Compression PASS
+    const baseS1 = evaluateHelicalCompressionSpring(SPRING_BENCH_PRESETS.compressionBaseline);
+    expect(baseS1.passed).toBe(true);
+    expect(baseS1.sourceTag).toBe('reference-default');
+    expect(baseS1.springRateNPerMm).toBeCloseTo(6.17980957031, 6);
+    expect(baseS1.wahlFactorKw).toBeCloseTo(1.18401785714, 6);
+    expect(baseS1.wahlShearStressMaxMpa).toBeCloseTo(381.595646714, 5);
+    expect(baseS1.staticSafetyFactorWahl).toBeCloseTo(2.28295075495, 6);
+    expect(baseS1.soderbergSafetyFactor).toBeCloseTo(1.44083996204, 6);
+    expect(baseS1.goodmanSafetyFactor).toBeCloseTo(1.65523047924, 6);
+    expect(baseS1.gerberSafetyFactor).toBeCloseTo(2.04348206560, 6);
+    expect(baseS1.absoluteStableLengthMm).toBeCloseTo(103.847716507, 5);
+    expect(baseS1.fundamentalSurgeFreqHz).toBeCloseTo(282.424809981, 5);
+    expect(baseS1.bucklingStatus).toBe('unconditionally-stable');
+
+    // 2. BaseS2 Torsion PASS (Hamilton Reconciliation #1c: fatigue-margin-warn, passed: true)
+    const baseS2 = evaluateHelicalTorsionSpring(SPRING_BENCH_PRESETS.torsionBaseline);
+    expect(baseS2.passed).toBe(true);
+    expect(baseS2.fatigueStatus).toBe('fatigue-margin-warn');
+    expect(baseS2.angularRateNmmPerRad).toBeCloseTo(516.239694660, 5);
+    expect(baseS2.maxDeflectionDeg).toBeCloseTo(77.6907434164, 5);
+    expect(baseS2.goodmanSafetyFactor).toBeCloseTo(1.09422169525, 6);
+    expect(baseS2.arborClearanceMm).toBeCloseTo(1.18479161553, 6);
+
+    // 3. Trap S1 (C=3 Wahl Yield + Basquin), Trap S2 (Exact Haringx Buckling), Trap S3 (6th Harmonic Surge), Trap S4a/S4b
+    const trapS1 = evaluateHelicalCompressionSpring({
+      wireDiameterMm: 4.0, meanCoilDiameterMm: 12.0, activeCoils: 6, freeLengthMm: 45.0,
+      endType: 'squared-ground', endFixity: 'fixed-parallel-flat', materialId: 'music-wire-a228',
+      minForceN: 200, maxForceN: 1100, excitationFreqHz: 5,
+    });
+    expect(trapS1.passed).toBe(false);
+    expect(trapS1.indexStatus).toBe('tight-index-warn');
+    expect(trapS1.staticStressStatus).toBe('yield-fail');
+    expect(trapS1.staticSafetyFactorWahl).toBeCloseTo(0.980644053423, 6);
+    expect(trapS1.estimatedLifeCycles).toBeCloseTo(193059.564984, 2);
+
+    const trapS2 = evaluateHelicalCompressionSpring({
+      wireDiameterMm: 1.5, meanCoilDiameterMm: 12.0, activeCoils: 20, freeLengthMm: 96.0,
+      endType: 'squared-ground', endFixity: 'fixed-parallel-flat', materialId: 'music-wire-a228',
+      minDeflectionMm: 4, maxDeflectionMm: 28, excitationFreqHz: 5, isGuided: false,
+    });
+    expect(trapS2.passed).toBe(false);
+    expect(trapS2.bucklingStatus).toBe('buckling-fail');
+    expect(trapS2.criticalBucklingDeflectionMm).toBeCloseTo(18.8667872941, 5);
+    expect(trapS2.bucklingSafetyFactor).toBeCloseTo(0.673813831933, 6);
+    const trapS2Guided = evaluateHelicalCompressionSpring({
+      wireDiameterMm: 1.5, meanCoilDiameterMm: 12.0, activeCoils: 20, freeLengthMm: 96.0,
+      endType: 'squared-ground', endFixity: 'fixed-parallel-flat', materialId: 'music-wire-a228',
+      minDeflectionMm: 4, maxDeflectionMm: 28, excitationFreqHz: 5, isGuided: true,
+    });
+    expect(trapS2Guided.passed).toBe(true);
+    expect(trapS2Guided.bucklingStatus).toBe('guided-constrained');
+
+    const trapS3 = evaluateHelicalCompressionSpring({
+      wireDiameterMm: 2.0, meanCoilDiameterMm: 20.0, activeCoils: 12, freeLengthMm: 60.0,
+      endType: 'squared-ground', endFixity: 'fixed-parallel-flat', materialId: 'chrome-vanadium-a231',
+      minDeflectionMm: 4, maxDeflectionMm: 14, excitationFreqHz: 24.5,
+    });
+    expect(trapS3.passed).toBe(false);
+    expect(trapS3.surgeStatus).toBe('surge-resonance-fail');
+    expect(trapS3.surgeHarmonicRatio).toBeCloseTo(6.00207792440, 5);
+
+    const trapS4a = evaluateHelicalTorsionSpring({
+      ...SPRING_BENCH_PRESETS.torsionBaseline, loadingDirection: 'unwind', maxTorqueNmm: 850,
+    });
+    expect(trapS4a.passed).toBe(false);
+    expect(trapS4a.windingDirectionStatus).toBe('unwind-residual-stress-fail');
+    expect(trapS4a.staticSafetyFactor).toBeCloseTo(0.757385315918, 6);
+
+    const trapS4b = evaluateHelicalTorsionSpring({
+      ...SPRING_BENCH_PRESETS.torsionBaseline, minTorqueNmm: 250, maxTorqueNmm: 750, arborDiameterMm: 9.75,
+    });
+    expect(trapS4b.passed).toBe(false);
+    expect(trapS4b.arborStatus).toBe('arbor-bind-fail');
+    expect(trapS4b.arborClearanceMm).toBeCloseTo(-0.0870908056933, 6);
+
+    // 4. BaseS3 Belleville PASS, Zero-Rate Plateau, Trap S5a/S5b, Trap S6 & Owner-Calibrated Override
+    const al = computeAlmenLaszloConstants(50, 25.4);
+    expect(al.almenM).toBeCloseTo(0.682601577529, 8);
+    expect(al.almenC1).toBeCloseTo(1.21257624012, 8);
+    expect(al.almenC2).toBeCloseTo(1.36555273656, 8);
+
+    const baseS3 = evaluateBellevilleDiscSpring(SPRING_BENCH_PRESETS.bellevilleBaseline);
+    expect(baseS3.passed).toBe(true);
+    expect(baseS3.fatigueStatus).toBe('fatigue-margin-warn');
+    expect(baseS3.discForceAtMaxN).toBeCloseTo(3667.60243634, 4);
+    expect(baseS3.stackForceLoadingN).toBeCloseTo(3781.03343952, 4);
+    expect(baseS3.governingFatigueFactor).toBeCloseTo(1.21269469857, 6);
+
+    const zeroRatePt = evaluateBellevilleDiscPoint(50, 25.4, 2.0, 2.0 * Math.SQRT2, 2.0 * Math.SQRT2, 206000, 0.3);
+    expect(Math.abs(zeroRatePt.tangentStiffnessNPerMm)).toBeLessThanOrEqual(1e-12);
+
+    const trapS5a = evaluateBellevilleDiscSpring({
+      outerDiameterMm: 50, innerDiameterMm: 25.4, thicknessMm: 1.25, freeConeHeightMm: 2.50,
+      minDiscDeflectionMm: 0.20, maxDiscDeflectionMm: 1.80, materialId: '51CrV4-spring-steel',
+    });
+    expect(trapS5a.passed).toBe(false);
+    expect(trapS5a.regime).toBe('snap-through-negative-rate');
+    expect(trapS5a.snapThroughStatus).toBe('snap-through-unstable-fail');
+    expect(trapS5a.discTangentStiffnessAtMaxNPerMm).toBeCloseTo(-548.853627038, 4);
+
+    const trapS5b = evaluateBellevilleDiscSpring({
+      outerDiameterMm: 50, innerDiameterMm: 25.4, thicknessMm: 1.0, freeConeHeightMm: 3.20,
+      minDiscDeflectionMm: 0.20, maxDiscDeflectionMm: 2.80, materialId: '51CrV4-spring-steel',
+    });
+    expect(trapS5b.passed).toBe(false);
+    expect(trapS5b.regime).toBe('bistable-inversion');
+    expect(trapS5b.snapValleyForceN).toBeCloseTo(-717.426991460, 4);
+
+    const trapS6 = evaluateBellevilleDiscSpring({
+      outerDiameterMm: 50, innerDiameterMm: 25.4, thicknessMm: 2.0, freeConeHeightMm: 1.40,
+      minDiscDeflectionMm: 0.15, maxDiscDeflectionMm: 1.25, materialId: '51CrV4-spring-steel',
+      parallelCount: 5, seriesCount: 2, coneFrictionMuM: 0.10, edgeFrictionMuR: 0.05,
+      guideRodDiameterMm: 25.2, housingBoreDiameterMm: 50.2,
+    });
+    expect(trapS6.passed).toBe(false);
+    expect(trapS6.frictionStatus).toBe('excessive-hysteresis-fail');
+    expect(trapS6.deflectionStatus).toBe('bottoming-overload-fail');
+    expect(trapS6.guideStatus).toBe('guide-bind-fail');
+    expect(trapS6.stackForceLoadingN).toBeCloseTo(49639.5219400, 3);
+    expect(trapS6.hysteresisBandwidthPct).toBeCloseTo(112.852664577, 4);
+
+    // 5. Reconciliation #2: sourceTag reference-default -> owner-calibrated + K-08 3x determinism
+    const calS3 = evaluateBellevilleDiscSpring({
+      ...SPRING_BENCH_PRESETS.bellevilleBaseline,
+      customMaterial: { yieldStrengthMpa: 1450 },
+    });
+    expect(calS3.sourceTag).toBe('owner-calibrated');
+
+    const repInput = { title: 'Wave 31 Springs Audit', mode: 'belleville-disc-stack' as const, belleville: baseS3 };
+    const r1 = buildSpringsBenchReport(repInput);
+    const r2 = buildSpringsBenchReport(repInput);
+    const r3 = buildSpringsBenchReport(repInput);
+    expect(renderSpringsBenchMarkdown(repInput)).toBe(r1.calculationSheetMarkdown);
+    expect(serializeSpringsBenchJson(repInput)).toBe(r1.reportJson);
+    expect(r1.calculationSheetMarkdown).not.toContain('\r');
+    expect(r1.calculationSheetMarkdown).toContain('reference-default');
+    expect(sha256Hex(r1.calculationSheetMarkdown)).toBe(sha256Hex(r2.calculationSheetMarkdown));
+    expect(sha256Hex(r2.calculationSheetMarkdown)).toBe(sha256Hex(r3.calculationSheetMarkdown));
+    expect(sha256Hex(r1.reportJson)).toBe(sha256Hex(r2.reportJson));
+    expect(sha256Hex(r2.reportJson)).toBe(sha256Hex(r3.reportJson));
   });
 });
