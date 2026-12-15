@@ -539,7 +539,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       const lockedFloors: Readonly<Record<(typeof allSixDirs)[number], number>> = {
         kernel: 60,
         interchange: 50,
-        leather: 45,
+        leather: 47,
         horology: 65,
         assembly: 64,
         cam: 47,
@@ -1476,7 +1476,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify upward ratchet boundaries: @sjcad/cam 46% (< 47%, Wave 26 ADR 038), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 64% (< 65%, Wave 29 ADR 041), @sjcad/leather 44% (< 45%, Wave 28 ADR 040), and @sjcad/assembly 63% (< 64%, Wave 28 ADR 040) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 46% (< 47%, Wave 26 ADR 038), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 64% (< 65%, Wave 29 ADR 041), @sjcad/leather 46% (< 47%, Wave 30 ADR 042), and @sjcad/assembly 63% (< 64%, Wave 28 ADR 040) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1566,8 +1566,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/stitch-line.ts': [
-              ...Array.from({ length: 44 }, () => 'Killed' as const),
-              ...Array.from({ length: 56 }, () => 'Survived' as const),
+              ...Array.from({ length: 46 }, () => 'Killed' as const),
+              ...Array.from({ length: 54 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1583,7 +1583,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowLeatherCli.status).toBe(1);
-      expect(lowLeatherCli.stderr).toContain('thresholds.break 45.00%');
+      expect(lowLeatherCli.stderr).toContain('thresholds.break 47.00%');
 
       const lowAssemblyDir = makeTempDir('sjcad-mut-low-assembly-');
       const lowAssemblyShardDir = path.join(lowAssemblyDir, 'mutation-report-assembly-schema-se3');
