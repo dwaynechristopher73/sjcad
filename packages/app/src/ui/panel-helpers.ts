@@ -1050,3 +1050,91 @@ export function formatEditableLengthMm(mm: number, unit: DisplayUnit, inchDigits
   const digits = unit === 'um' ? 1 : unit === 'in' ? inchDigits : 3;
   return String(Number(v.toFixed(digits)));
 }
+
+/** Batch-bind display-length `<input>` controls onto a canonical-mm map (`W30-R3`). */
+export function bindMmFields<T extends Record<string, number>>(
+  mmVals: T,
+  getUnit: () => DisplayUnit,
+  pairs: readonly (readonly [HTMLInputElement, keyof T])[],
+  options?: { readonly positiveOnly?: boolean | undefined },
+): void {
+  for (const [inp, key] of pairs) {
+    bindDisplayLengthInput(inp, getUnit, (mm) => {
+      mmVals[key] = mm as T[keyof T];
+    }, options);
+  }
+}
+
+/** Update status element text, optional dataset entries, and optional className (`W30-R3`). */
+export function setStatusBox(
+  el: HTMLElement,
+  text: string,
+  dataset?: Readonly<Record<string, string | null | undefined>>,
+  className?: string,
+): void {
+  if (dataset !== undefined) applyDataset(el, dataset);
+  if (className !== undefined) el.className = className;
+  el.textContent = text;
+}
+
+/** Count truthy flags (`W30-R3`). */
+export function countTruthy(...flags: readonly boolean[]): number {
+  let n = 0;
+  for (const f of flags) if (f) n += 1;
+  return n;
+}
+
+/** Shared collapsible `<details class="mach-d02-details">` builder (`W30-R3`). */
+export function createMachDetails(
+  detailsId: string,
+  summaryId: string,
+  summaryText: string,
+  ...bodyChildren: readonly (Node | string | null | undefined)[]
+): HTMLDetailsElement {
+  return createEl(
+    'details',
+    { className: 'mach-d02-details', testId: detailsId },
+    createEl('summary', { className: 'mach-d02-summary', text: summaryText, testId: summaryId }),
+    createDivRow('mach-d02-body', ...bodyChildren),
+  );
+}
+
+/** Shared inline SVG preview mounter with optional empty placeholder and high-contrast stroke lift (`W30-R3`). */
+export function mountSvgPreview(
+  container: HTMLElement,
+  svgText: string,
+  options?: {
+    readonly emptyLabel?: string | undefined;
+    readonly highContrast?: boolean | undefined;
+    readonly svgClass?: string | undefined;
+  },
+): void {
+  container.replaceChildren();
+  const showEmpty = (msg: string) => container.append(createHintText(msg, 'studio-preview-empty'));
+  if (options?.emptyLabel !== undefined && svgText.trim().length === 0) {
+    showEmpty(options.emptyLabel);
+    return;
+  }
+  try {
+    const root = new DOMParser().parseFromString(svgText, 'image/svg+xml').documentElement;
+    if (root === null || root.nodeName.toLowerCase() !== 'svg') {
+      if (options?.emptyLabel !== undefined) showEmpty('SVG preview unavailable');
+      return;
+    }
+    const imported = document.importNode(root, true) as unknown as SVGSVGElement;
+    imported.removeAttribute('width');
+    imported.removeAttribute('height');
+    imported.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    if (options?.svgClass !== undefined) imported.classList.add(options.svgClass);
+    if (options?.highContrast === true) {
+      for (const el of imported.querySelectorAll('g, path, line, polyline, polygon, circle, ellipse, rect')) {
+        const stroke = el.getAttribute('stroke');
+        if (stroke === '#000000' || stroke === 'black') el.setAttribute('stroke', '#7dd3fc');
+        else if (stroke === '#0000FF') el.setAttribute('stroke', '#60a5fa');
+      }
+    }
+    container.append(imported);
+  } catch {
+    if (options?.emptyLabel !== undefined) showEmpty('SVG preview parse failed');
+  }
+}

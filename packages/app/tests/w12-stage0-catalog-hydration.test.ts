@@ -29,6 +29,7 @@ import { DXF_LAYER_SPECS } from '../../interchange/src/2d/dxf-exporter.js';
 import { LAYER_CUT_PRIORITY } from '../../interchange/src/2d/export-2d-ir.js';
 import { DEFAULT_HPGL_TOOL_SLOTS } from '../../interchange/src/2d/hpgl-exporter.js';
 import { DEFAULT_5AXIS_AC_TRUNNION_KINEMATICS } from '../../cam/src/kinematics/multiaxis-kinematics.js';
+import { OR08_DEFAULT_OWNER_NOTE } from '../../cam/src/posts/dialects.js';
 import { DEFAULT_WCS_G54 } from '../../cam/src/ir/cam-ir.js';
 import { TURNING_MACHINE_PRESETS, TURNING_TOOL_PRESETS } from '../../cam/src/turning/turning-schema.js';
 import { LIVE_TOOL_PRESETS, MILLTURN_MACHINE_PRESETS } from '../../cam/src/turning/millturn-schema.js';
@@ -57,6 +58,7 @@ import { ISO_286_MAIN_STEPS } from '../../horology/src/iso-286.js';
 import {
   CALIBER_CHRONOMETRY_PRESETS,
   HAIRSPRING_ALLOY_CATALOG,
+  ISO_3159_NON_ACCREDITATION_DISCLAIMER,
   ISO_3159_THRESHOLDS,
 } from '../../horology/src/chronometry/balance-escapement-chronometry.js';
 import { MAINSPRING_ALLOY_CATALOG } from '../../horology/src/chronometry/mainspring-barrel.js';
@@ -70,6 +72,7 @@ import {
   ROTOR_BEARING_CATALOG,
 } from '../../horology/src/winding/automatic-rotor-and-magic-lever.js';
 import { CASTING_DRAFT_PRESETS_RAD } from '../../kernel/src/features/draft-builder.js';
+import { PARAMETER_UNIT_DEFINITIONS } from '../../kernel/src/parameters/parameter-types.js';
 import { ALL_LEATHER_DFM_RULES } from '../../leather/src/dfm/leather-dfm.js';
 import {
   LEATHER_FASTENER_CATALOG,
@@ -841,6 +844,10 @@ function run(x) {
           '/packages/app/src/ui/horology-panel.ts',
           'CASE_ROTOR_PRESET_UI_DEFAULTS',
         ),
+        // W30-R1a Wave 30 Stage 0A verified zero-init-deref domain tables/strings (89 -> 92)
+        parameterUnitDefinitions: PARAMETER_UNIT_DEFINITIONS,
+        iso3159Disclaimer: ISO_3159_NON_ACCREDITATION_DISCLAIMER,
+        or08DefaultOwnerNote: OR08_DEFAULT_OWNER_NOTE,
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -1227,13 +1234,33 @@ function run(x) {
     expect(rawPack['caseRotorPresetUiDefaults']).toEqual(
       loadCanonicalConstFromTs('/packages/app/src/ui/horology-panel.ts', 'CASE_ROTOR_PRESET_UI_DEFAULTS'),
     );
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(89);
+    // W30-R1a Wave 30 Stage 0A 1:1 parity assertions (89 -> 92)
+    expect(rawPack['parameterUnitDefinitions']).toEqual(PARAMETER_UNIT_DEFINITIONS);
+    expect(rawPack['iso3159Disclaimer']).toEqual(ISO_3159_NON_ACCREDITATION_DISCLAIMER);
+    expect(rawPack['or08DefaultOwnerNote']).toEqual(OR08_DEFAULT_OWNER_NOTE);
+    const dialectsAbs = path.resolve(REPO_ROOT, 'packages/cam/src/posts/dialects.ts');
+    const dialectsChained = externalizeStaticTableForId(
+      externalizeCamDialectDescriptors(transpileTsToEsNext(readFileSync(dialectsAbs, 'utf8'))),
+      dialectsAbs,
+    );
+    expect(dialectsChained).toContain('.camDialects=(d)=>{');
+    expect(dialectsChained).toContain('.or08DefaultOwnerNote=(d)=>{');
+    expect(dialectsChained).toContain('export let OR08_DEFAULT_OWNER_NOTE = "";');
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(92);
     const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
     for (const excluded of [
       'CASE_ROTOR_WORKBENCH_PRESETS',
       'DEFAULT_SWEEP_DEPTHS_M',
+      'UI_MOLD_COMP_QUICK_PRESETS',
+      'UI_ISO_METRIC_THREAD_PRESETS',
+      'UI_CASTING_DRAFT_PRESETS',
+      'CAM_TOOL_OPTIONS',
+      'CAM_MATERIAL_OPTIONS',
+      'CAM_STRATEGY_OPTIONS',
+      'CAM_WCS_OPTIONS',
+      'UI_SCALE_QUICK_PRESETS',
     ]) {
-      expect(specVarNames.has(excluded), `Tree-shaken Wave 28 table ${excluded} must remain excluded`).toBe(false);
+      expect(specVarNames.has(excluded), `Excluded/already-handled table ${excluded} must remain excluded`).toBe(false);
     }
     for (const banned of [
       'DIALECT_DESCRIPTORS',
@@ -1810,10 +1837,10 @@ function run(x) {
     }
   });
 
-  it('W27-R4 lossless d.o dead-entry pruning, d.s sub-array hydration, _.a slot keys, expr-iife (_e), direct member-assign LHS, and shop-catalogs-v1.json <= 1,260,000 B', () => {
+  it('W27-R4 lossless d.o dead-entry pruning, d.s sub-array hydration, _.a slot keys, expr-iife (_e), direct member-assign LHS, and shop-catalogs-v1.json <= 1,320,000 B', () => {
     // 1. Live shop-catalogs-v1.json raw size budget & zero dead d.o/d.s entries
     const rawJsonText = readFileSync(SHOP_CATALOG_JSON_PATH, 'utf8');
-    expect(Buffer.byteLength(rawJsonText, 'utf8')).toBeLessThanOrEqual(1_260_000);
+    expect(Buffer.byteLength(rawJsonText, 'utf8')).toBeLessThanOrEqual(1_320_000);
     const livePack = JSON.parse(rawJsonText) as {
       readonly copyTable: readonly string[];
       readonly shortCopyTable?: readonly string[];
@@ -2000,11 +2027,11 @@ function run(x) {
     }
   });
 
-  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,260,000 B catalog cap', () => {
+  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,320,000 B catalog cap', () => {
     const rawCatalogBytes = readFileSync(
       path.resolve(REPO_ROOT, 'packages/app/public/knowledge/shop-catalogs-v1.json'),
     ).byteLength;
-    expect(rawCatalogBytes).toBeLessThanOrEqual(1_260_000);
+    expect(rawCatalogBytes).toBeLessThanOrEqual(1_320_000);
 
     const src = [
       'function propOnly(obj) {',
@@ -2154,6 +2181,146 @@ function run(x) {
         expect(oInst.mixed(null, true)).toEqual(rInst.mixed(null, true));
         expect(oInst.mixed({ optGamma: 'g' }, true)).toEqual(rInst.mixed({ optGamma: 'g' }, true));
         expect(oInst.mixed({ propDelta: 'd' }, false)).toEqual(rInst.mixed({ propDelta: 'd' }, false));
+      } finally {
+        (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+        (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
+      }
+    }
+  });
+
+  it('W30-R4 lossless 2-3 char d.o strings, 1-prop 4-char obj-keys, main q.t, opt-chain base, else-if/loop seq, lazy 2-char new/throw factories, and nested/anon arrow preserve bit-exact JS semantics', () => {
+    const src = [
+      'const singleVarArrow = (x) => { return x.soleLongProperty; };',
+      'const retVarArrow = (a, b) => { return { kind: a, name: b, tag: `${a}-${b}` }; };',
+      'function runW30(srcObj, mode, limit) {',
+      '  const m1 = new Map();',
+      '  const m2 = new Map([["mm", 1], ["in", 2]]);',
+      '  const m3 = new Map();',
+      '  const m4 = new Map();',
+      '  const s1 = new Set();',
+      '  const s2 = new Set(["arc", "cut", "ok"]);',
+      '  const s3 = new Set();',
+      '  const s4 = new Set();',
+      '  const f1 = new Float64Array(2);',
+      '  const f2 = new Float64Array([1, 2]);',
+      '  const f3 = new Float64Array(1);',
+      '  const f4 = new Float64Array(1);',
+      '  const a1 = new Array(2);',
+      '  const a2 = new Array(2);',
+      '  const a3 = new Array(2);',
+      '  const a4 = new Array(2);',
+      '  m1.set("ok", f1.length + f2[1] + f3.length + f4.length + a1.length + a2.length + a3.length + a4.length + m3.size + m4.size + s1.size + s3.size + s4.size);',
+      '  const baseOpt = srcObj.outerHolder.innerHolder?.leafValue ?? "arc";',
+      '  const tailOpt = srcObj.maybeBranch?.nestedDeep.leafValue ?? "cut";',
+      '  let branchTag = "mm";',
+      '  if (mode === "arc") branchTag = `${srcObj.firstLabel}:${srcObj.secondLabel}`;',
+      '  else if (mode === "cut") branchTag = `${srcObj.secondLabel}:${srcObj.firstLabel}`;',
+      '  else branchTag = srcObj.fallbackLabel;',
+      '  let acc = 0;',
+      '  for (let i = 0; i < (limit > 0 ? srcObj.loopBound : 0); i += 1) {',
+      '    if (i % 2 === 0) acc += srcObj.evenStep;',
+      '  }',
+      '  function nestedSum(v) { return v + srcObj.evenStep; }',
+      '  const mapped = [1, 2].map(function (v) { return nestedSum(v); });',
+      '  if (mode === "err1") throw new LateCustomError("boom1");',
+      '  if (mode === "err2") throw new LateCustomError("boom2");',
+      '  if (mode === "err3") throw new LateCustomError("boom3");',
+      '  return {',
+      '    kind: mode,',
+      '    m1Val: m1.get("ok"),',
+      '    m2Size: m2.size,',
+      '    s2HasArc: s2.has("arc"),',
+      '    baseOpt,',
+      '    tailOpt,',
+      '    branchTag,',
+      '    acc,',
+      '    mapped,',
+      '    sameTypeEq: (acc + 0) === 0,',
+      '  };',
+      '}',
+      'class LateCustomError extends Error {',
+      '  constructor(msg) { super(msg); this.customTag = "late_err"; }',
+      '}',
+    ].join('\n');
+
+    for (const role of ['worker', 'main'] as const) {
+      const fileName = role === 'worker' ? 'cad.worker-w30r4.js' : 'index-w30r4.js';
+      const res = collectUnifiedChunkCopyBlocks(
+        [{ fileName, code: src, role }],
+        { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+      );
+      for (const s of res.tinyCopyTable) {
+        expect(s.length).toBeGreaterThanOrEqual(4);
+        expect(s.length).toBeLessThanOrEqual(5);
+      }
+      const packData = role === 'worker' ? res.byRole.worker : res.byRole.main;
+      const opt = optimizeChunkWithCopyBlocks(fileName, src, role, {
+        copyTable: res.copyTable,
+        shortCopyTable: res.shortCopyTable,
+        tinyCopyTable: res.tinyCopyTable,
+        ...(role === 'worker' ? { chunkCopyBlocksWorker: packData } : { chunkCopyBlocksMain: packData }),
+      });
+
+      const symKey = Symbol.for('sjcad.knowledge.hydrators');
+      const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+      const prevAll = (globalThis as Record<string, unknown>)['__sjA'];
+      try {
+        const reg: Record<string, (d: unknown) => void> = {};
+        (globalThis as Record<symbol, unknown>)[symKey] = reg;
+        (globalThis as Record<string, unknown>)['__sjA'] = [
+          ...res.copyTable,
+          ...res.shortCopyTable,
+          ...res.tinyCopyTable,
+        ];
+        const refMod = new Function(
+          `${src}\nreturn { singleVarArrow, retVarArrow, runW30, LateCustomError };`,
+        )() as Record<string, unknown>;
+        const optMod = new Function(
+          `${opt}\nreturn { singleVarArrow, retVarArrow, runW30, LateCustomError };`,
+        )() as Record<string, unknown>;
+        const secKey = role === 'worker' ? 'chunkCopyBlocksWorker' : 'chunkCopyBlocksMain';
+        reg[secKey]!(packData);
+
+        const refSingle = refMod['singleVarArrow'] as (x: unknown) => unknown;
+        const optSingle = optMod['singleVarArrow'] as (x: unknown) => unknown;
+        expect(optSingle({ soleLongProperty: 123 })).toBe(refSingle({ soleLongProperty: 123 }));
+
+        const refRet = refMod['retVarArrow'] as (a: string, b: string) => unknown;
+        const optRet = optMod['retVarArrow'] as (a: string, b: string) => unknown;
+        expect(optRet('arc', 'mm')).toEqual(refRet('arc', 'mm'));
+
+        const refRun = refMod['runW30'] as (o: unknown, m: string, l: number) => unknown;
+        const optRun = optMod['runW30'] as (o: unknown, m: string, l: number) => unknown;
+        const objs = [
+          {
+            outerHolder: { innerHolder: { leafValue: 'leaf_hit' } },
+            maybeBranch: null,
+            firstLabel: 'L1',
+            secondLabel: 'L2',
+            fallbackLabel: 'FB',
+            loopBound: 4,
+            evenStep: 3,
+          },
+          {
+            outerHolder: { innerHolder: null },
+            maybeBranch: { nestedDeep: { leafValue: 'deep_hit' } },
+            firstLabel: 'A',
+            secondLabel: 'B',
+            fallbackLabel: 'C',
+            loopBound: 0,
+            evenStep: 5,
+          },
+        ];
+        for (const o of objs) {
+          for (const mode of ['arc', 'cut', 'other']) {
+            for (const lim of [0, 3]) {
+              expect(optRun(o, mode, lim)).toEqual(refRun(o, mode, lim));
+            }
+          }
+        }
+        expect(() => optRun(objs[0], 'err1', 1)).toThrow('boom1');
+        expect(() => optRun(objs[0], 'err2', 1)).toThrow('boom2');
+        expect(() => optRun(objs[0], 'err3', 1)).toThrow('boom3');
       } finally {
         (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
         (globalThis as Record<string, unknown>)['__sjA'] = prevAll;

@@ -760,6 +760,21 @@ function finiteOr(v: number | undefined, fallback: number): number {
   return v !== undefined && Number.isFinite(v) ? v : fallback;
 }
 
+function omitUndef<T extends Record<string, unknown>>(
+  obj: T,
+): { [K in keyof T]?: Exclude<T[K], undefined> } {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = v;
+  return out as { [K in keyof T]?: Exclude<T[K], undefined> };
+}
+
+function bboxSpan2D(b: { readonly min: readonly number[]; readonly max: readonly number[] }): {
+  readonly widthMm: number;
+  readonly heightMm: number;
+} {
+  return { widthMm: Math.max(0, b.max[0]! - b.min[0]!), heightMm: Math.max(0, b.max[1]! - b.min[1]!) };
+}
+
 function buildTiledBeltInfo(tiles: readonly { readonly registrationPointsGlobalMm: readonly unknown[] }[]) {
   return {
     tileCount: tiles.length,
@@ -1471,11 +1486,17 @@ export function offsetPatternsForPreview(patterns: readonly LeatherPattern2D[]):
     const dx = -minX;
     const dy = cursorY - minY;
     const shiftPt = (pt: Point2D): Point2D => [pt[0] + dx, pt[1] + dy];
+    const shiftPoly = (poly: readonly Point2D[]): Point2D[] => poly.map(shiftPt);
+    const shiftSeg = <S extends { readonly start: Point2D; readonly end: Point2D }>(seg: S): S => ({
+      ...seg,
+      start: shiftPt(seg.start),
+      end: shiftPt(seg.end),
+    });
     shifted.push({
       ...p,
-      netContour: p.netContour.map(shiftPt),
-      cutContour: p.cutContour.map(shiftPt),
-      cutHoles: p.cutHoles.map((hole) => hole.map(shiftPt)),
+      netContour: shiftPoly(p.netContour),
+      cutContour: shiftPoly(p.cutContour),
+      cutHoles: p.cutHoles.map(shiftPoly),
       stitchLines: p.stitchLines.map((sl) => ({
         ...sl,
         stitchLine: {
@@ -1483,38 +1504,23 @@ export function offsetPatternsForPreview(patterns: readonly LeatherPattern2D[]):
           holes: sl.stitchLine.holes.map((h) => ({
             ...h,
             position: shiftPt(h.position),
-            contour2D: h.contour2D.map(shiftPt),
+            contour2D: shiftPoly(h.contour2D),
           })),
         },
       })),
       skivingZones: p.skivingZones.map((z) => ({
         ...z,
-        zonePolygons: z.zonePolygons?.map((poly) => poly.map(shiftPt)),
-        ...(z.creaseSegments !== undefined
-          ? {
-              creaseSegments: z.creaseSegments.map((seg) => ({
-                ...seg,
-                start: shiftPt(seg.start),
-                end: shiftPt(seg.end),
-              })),
-            }
-          : {}),
+        zonePolygons: z.zonePolygons?.map(shiftPoly),
+        ...omitUndef({ creaseSegments: z.creaseSegments?.map(shiftSeg) }),
       })),
       hardwareMarkers: p.hardwareMarkers.map((hw) => ({
         ...hw,
         position: shiftPt(hw.position),
-        cutContours: hw.cutContours?.map((c) => c.map(shiftPt)),
-        clearanceContours: hw.clearanceContours?.map((c) => c.map(shiftPt)),
+        cutContours: hw.cutContours?.map(shiftPoly),
+        clearanceContours: hw.clearanceContours?.map(shiftPoly),
       })),
-      alignmentNotches: p.alignmentNotches.map((n) => ({
-        ...n,
-        position: shiftPt(n.position),
-      })),
-      foldCreases: p.foldCreases?.map((fc) => ({
-        ...fc,
-        start: shiftPt(fc.start),
-        end: shiftPt(fc.end),
-      })),
+      alignmentNotches: p.alignmentNotches.map((n) => ({ ...n, position: shiftPt(n.position) })),
+      foldCreases: p.foldCreases?.map(shiftSeg),
     });
     cursorY += Math.max(10, maxY - minY) + 12;
   }
@@ -1605,14 +1611,6 @@ export function buildLeatherProductionForWorker(
     productionReport,
     note: `${wb.mode} · ${String(wb.patterns.length)} parts · Rule ${totalCuttingRuleMm.toFixed(1)} mm · Hide ${totalGrossHideSqFt.toFixed(2)} ft² · Cost ${costStatus}`,
   };
-}
-
-function omitUndef<T extends Record<string, unknown>>(
-  obj: T,
-): { [K in keyof T]?: Exclude<T[K], undefined> } {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = v;
-  return out as { [K in keyof T]?: Exclude<T[K], undefined> };
 }
 
 /** Off-thread helper for Wave 29 leather wet-molding, corner-dart & seam-balance workbench. */
@@ -1755,13 +1753,11 @@ function handleBuildLeatherPattern(
       if (kernel !== null) {
         const belt3d = buildBuckledLoopBelt3D(kernel, {
           belt: beltSpec,
-          ...(params.leatherColorId !== undefined
-            ? { leatherColorId: params.leatherColorId as LeatherColorId }
-            : {}),
-          ...(params.buckleStyle !== undefined ? { buckleStyle: params.buckleStyle } : {}),
-          ...(params.hardwareFinishId !== undefined
-            ? { hardwareFinishId: params.hardwareFinishId as BuckleHardwareFinishId }
-            : {}),
+          ...omitUndef({
+            leatherColorId: params.leatherColorId as LeatherColorId | undefined,
+            buckleStyle: params.buckleStyle,
+            hardwareFinishId: params.hardwareFinishId as BuckleHardwareFinishId | undefined,
+          }),
         });
         try {
           preview3D = belt3d.parts.map((part) =>
@@ -1923,8 +1919,7 @@ function handleBuildLeatherPattern(
     (sum, p) => sum + p.stitchLines.reduce((s2, sl) => s2 + sl.stitchLine.holes.length, 0),
     0,
   );
-  const boundsWidthMm = Math.max(0, exportDoc.bounds.max[0] - exportDoc.bounds.min[0]);
-  const boundsHeightMm = Math.max(0, exportDoc.bounds.max[1] - exportDoc.bounds.min[1]);
+  const { widthMm: boundsWidthMm, heightMm: boundsHeightMm } = bboxSpan2D(exportDoc.bounds);
   const strokeWidthMm = clampNum(Math.max(boundsWidthMm, boundsHeightMm) * 0.0022, 0.4, 2.2);
 
   const svgExport = exportLightburnSvg(exportDoc, 6, strokeWidthMm);
@@ -2020,6 +2015,8 @@ function handleRunLeatherNesting(params: LeatherNestingRequestParams): LeatherNe
   }
 
   // Natural irregular hide silhouette polygon inside [0..sheetW] x [0..sheetH]
+  const scPts = (pts: readonly (readonly [number, number])[]): Point2D[] =>
+    pts.map(([fx, fy]) => [sheetW * fx, sheetH * fy]);
   const boundaryPolygon: readonly Point2D[] = [
     [18, 12],
     [sheetW * 0.45, 0],
@@ -2033,26 +2030,8 @@ function handleRunLeatherNesting(params: LeatherNestingRequestParams): LeatherNe
 
   const defectZones: readonly HideDefectZone[] = params.includeScars
     ? [
-        {
-          id: 'scar-brand-1',
-          label: 'Shoulder Brand Scar',
-          polygon: [
-            [sheetW * 0.62, sheetH * 0.16],
-            [sheetW * 0.72, sheetH * 0.16],
-            [sheetW * 0.74, sheetH * 0.28],
-            [sheetW * 0.60, sheetH * 0.27],
-          ],
-        },
-        {
-          id: 'scar-nick-2',
-          label: 'Belly Defect Zone',
-          polygon: [
-            [sheetW * 0.22, sheetH * 0.74],
-            [sheetW * 0.34, sheetH * 0.73],
-            [sheetW * 0.33, sheetH * 0.85],
-            [sheetW * 0.21, sheetH * 0.84],
-          ],
-        },
+        { id: 'scar-brand-1', label: 'Shoulder Brand Scar', polygon: scPts([[0.62, 0.16], [0.72, 0.16], [0.74, 0.28], [0.6, 0.27]]) },
+        { id: 'scar-nick-2', label: 'Belly Defect Zone', polygon: scPts([[0.22, 0.74], [0.34, 0.73], [0.33, 0.85], [0.21, 0.84]]) },
       ]
     : [];
 
@@ -3621,11 +3600,13 @@ function harvestDocumentDroHoles(
         diameterMm: hp.diameter,
         depthMm: resolvedDepth,
         through: hp.through === true,
-        ...(hp.counterbore !== undefined ? { counterbore: hp.counterbore } : {}),
-        ...(hp.countersink !== undefined ? { countersink: hp.countersink } : {}),
-        ...(hp.threadSpec !== undefined ? { threadSpec: hp.threadSpec } : {}),
-        ...(hp.xcafFaceName !== undefined ? { xcafFaceName: hp.xcafFaceName } : {}),
-        ...(hp.notes !== undefined ? { notes: hp.notes } : {}),
+        ...omitUndef({
+          counterbore: hp.counterbore,
+          countersink: hp.countersink,
+          threadSpec: hp.threadSpec,
+          xcafFaceName: hp.xcafFaceName,
+          notes: hp.notes,
+        }),
       },
       f.name,
       resolvedDepth,
@@ -3637,8 +3618,7 @@ function harvestDocumentDroHoles(
       depthMm: meta.depthMm,
       through: meta.through,
       callout: meta.callout,
-      ...(meta.xcafFaceName !== undefined ? { xcafFaceName: meta.xcafFaceName } : {}),
-      ...(meta.notes !== undefined ? { notes: meta.notes } : {}),
+      ...omitUndef({ xcafFaceName: meta.xcafFaceName, notes: meta.notes }),
     });
   }
   return droHoles;
@@ -3759,6 +3739,16 @@ function isPhase2DrawingRequested(params: HlrPreviewRequestParams): boolean {
   );
 }
 
+function resolveGdtRule(ds: HlrPreviewRequestParams['drawingSheet']) {
+  const ch = ds?.gdtCharacteristic ?? 'position';
+  const tol = isPositiveFinite(ds?.gdtToleranceMm) ? ds.gdtToleranceMm : 0.025;
+  const isFlat = ch === 'flatness';
+  const isRunout = ch === 'circular-runout' || ch === 'total-runout';
+  const isConcentric = ch === 'concentricity';
+  const effMod = isFlat || isRunout || isConcentric ? ('RFS' as const) : (ds?.gdtModifier ?? 'MMC');
+  return { ch, tol, isFlat, isRunout, isConcentric, effMod };
+}
+
 function buildUnifiedMbdPmiPayload(
   k: BRepKernel,
   shapeId: ShapeId,
@@ -3770,15 +3760,7 @@ function buildUnifiedMbdPmiPayload(
   readonly featureOfSizeByFrameId: Readonly<Record<string, GdtFeatureOfSizeSpec>>;
 } {
   const basePmi = proposeDefaultStepAp242Pmi(k, shapeId, partLabel, profile);
-  const ch = ds?.gdtCharacteristic ?? 'position';
-  const tol =
-    ds?.gdtToleranceMm !== undefined && Number.isFinite(ds.gdtToleranceMm) && ds.gdtToleranceMm > 0
-      ? ds.gdtToleranceMm
-      : 0.025;
-  const isFlat = ch === 'flatness';
-  const isRunout = ch === 'circular-runout' || ch === 'total-runout';
-  const isConcentric = ch === 'concentricity';
-  const effMod = isFlat || isRunout || isConcentric ? 'RFS' : (ds?.gdtModifier ?? 'MMC');
+  const { ch, tol, isFlat, isRunout, isConcentric, effMod } = resolveGdtRule(ds);
   const datums =
     basePmi.datums.length > 0
       ? basePmi.datums
@@ -4004,19 +3986,11 @@ function buildMultiSheetDrawingForTarget(
       offsetSheetMm: idx === 0 ? [-8, -12] : [10, -12],
     }));
   } else if (ds?.gdtEnabled === true) {
-    const ch = ds.gdtCharacteristic ?? 'position';
-    const tol =
-      ds.gdtToleranceMm !== undefined && Number.isFinite(ds.gdtToleranceMm) && ds.gdtToleranceMm > 0
-        ? ds.gdtToleranceMm
-        : 0.025;
-    const includeDatums = (ds.gdtIncludeDatums ?? true) || ch !== 'flatness';
+    const { ch, tol, isFlat, isConcentric, effMod } = resolveGdtRule(ds);
+    const includeDatums = (ds.gdtIncludeDatums ?? true) || !isFlat;
     const datumLabels: readonly GdtDatumFeatureSpec['label'][] = includeDatums ? (hasTop ? ['A', 'B', 'C'] : ['A']) : [];
     const datumList: GdtDatumFeatureSpec[] = datumLabels.map((lbl, idx) => makeDatumSpec(lbl, idx));
     const datumRefs = datumList.map((d) => ({ label: d.label }));
-    const rawMod = ds.gdtModifier ?? 'MMC';
-    const isRunout = ch === 'circular-runout' || ch === 'total-runout';
-    const isFlat = ch === 'flatness';
-    const isConcentric = ch === 'concentricity';
     const fcfList: GdtFeatureControlFrameSpec[] = [
       {
         id: 'ui-fcf-primary',
@@ -4024,7 +3998,7 @@ function buildMultiSheetDrawingForTarget(
         characteristic: ch,
         toleranceMm: tol,
         diameterZone: ch === 'position' || isConcentric,
-        modifier: isFlat || isRunout || isConcentric ? 'RFS' : rawMod,
+        modifier: effMod,
         ...(isFlat ? {} : { datums: ch === 'position' ? datumRefs : [{ label: 'A' }] }),
         anchorModelMm:
           ch === 'position' && hasTop ? [midX, midY] : [bbox.max[0], bbox.min[2]],
@@ -4353,10 +4327,7 @@ export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPr
       includeHiddenLines: params.includeHiddenLines,
       svgPreview: svgRes.content,
       views: [{ view: 'front', visibleEdgeCount: edgeCount, hiddenEdgeCount: 0, deduplicatedHiddenCount: 0 }],
-      bounds2D: {
-        widthMm: Math.max(0, doc.bounds.max[0] - doc.bounds.min[0]),
-        heightMm: Math.max(0, doc.bounds.max[1] - doc.bounds.min[1]),
-      },
+      bounds2D: bboxSpan2D(doc.bounds),
       totalVisibleEdges: edgeCount,
       totalHiddenEdges: 0,
       mechanismsReport: report,
@@ -4436,10 +4407,7 @@ export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPr
       includeHiddenLines: params.includeHiddenLines,
       svgPreview: svgRes.content,
       views,
-      bounds2D: {
-        widthMm: Math.max(0, b.max[0] - b.min[0]),
-        heightMm: Math.max(0, b.max[1] - b.min[1]),
-      },
+      bounds2D: bboxSpan2D(b),
       totalVisibleEdges,
       totalHiddenEdges,
     };
@@ -7218,6 +7186,25 @@ function makePostBackPlot(
   };
 }
 
+function makeCamPostPayload(
+  base: {
+    readonly dialect: CamPostResultPayload['dialect'];
+    readonly displayName: string;
+    readonly fileExtension: CamPostResultPayload['fileExtension'];
+    readonly filename: string;
+    readonly code: string;
+    readonly lineCount: number;
+    readonly bytes: number;
+    readonly sourceTag: CamPostResultPayload['sourceTag'];
+    readonly or08OwnerNote: string;
+    readonly warnings: readonly string[];
+    readonly backPlot: CamPostResultPayload['backPlot'];
+  },
+  extra?: Partial<Pick<CamPostResultPayload, 'probingBackPlot' | 'millTurnBackPlot' | 'turningBackPlot'>>,
+): CamPostResultPayload {
+  return { ...base, ...extra };
+}
+
 export function buildWorkholdingProbePostPayload(
   params: CamPostRequestParams,
   plan: MultiSetupWorkholdingPlan | null,
@@ -7254,35 +7241,38 @@ export function buildWorkholdingProbePostPayload(
     ...(plan !== null ? { workholdingPlan: plan } : {}),
   });
   const bp = out.backPlot;
-  return {
-    dialect: out.dialect,
-    displayName: out.displayName,
-    fileExtension: out.fileExtension,
-    filename: out.filename,
-    code: out.code,
-    lineCount: out.lineCount,
-    bytes: out.bytes,
-    sourceTag: out.sourceTag,
-    or08OwnerNote: out.or08OwnerNote,
-    warnings: out.warnings,
-    backPlot: makePostBackPlot(
-      bp.passed,
-      bp.parsedProbeCallCount,
-      bp.maxCompensationErrorMm,
-      0,
-      0,
-      [
-        bp.safety.hasSafeStartupAndUnitLock,
-        bp.safety.hasValidStylusCompensation,
-        bp.safety.hasSpindleStoppedForProbe,
-        bp.safety.hasSafeRetractAndEnd,
-        bp.safety.hasBalancedProbeOnOff,
-        bp.safety.hasProtectedPositioning && bp.safety.hasValidWcsTarget,
-      ],
-      bp.failures,
-    ),
-    probingBackPlot: bp,
-  };
+  const s = bp.safety;
+  return makeCamPostPayload(
+    {
+      dialect: out.dialect,
+      displayName: out.displayName,
+      fileExtension: out.fileExtension,
+      filename: out.filename,
+      code: out.code,
+      lineCount: out.lineCount,
+      bytes: out.bytes,
+      sourceTag: out.sourceTag,
+      or08OwnerNote: out.or08OwnerNote,
+      warnings: out.warnings,
+      backPlot: makePostBackPlot(
+        bp.passed,
+        bp.parsedProbeCallCount,
+        bp.maxCompensationErrorMm,
+        0,
+        0,
+        [
+          s.hasSafeStartupAndUnitLock,
+          s.hasValidStylusCompensation,
+          s.hasSpindleStoppedForProbe,
+          s.hasSafeRetractAndEnd,
+          s.hasBalancedProbeOnOff,
+          s.hasProtectedPositioning && s.hasValidWcsTarget,
+        ],
+        bp.failures,
+      ),
+    },
+    { probingBackPlot: bp },
+  );
 }
 
 function handleGenerateCamToolpath(
@@ -7299,30 +7289,27 @@ function handleGenerateCamToolpath(
       validB ? 'active-document' : 'demo-fallback',
       validB ? 'Active document solid' : 'Demo Proxy Geometry — empty document (60×40×20 mm billet)',
     );
-    activeCamSession = null;
-    activeTurningProgram = null;
-    activeMillTurnProgram = null;
+    disposeActiveCam();
     activeWorkholdingPlan = res.plan;
     activeWorkholdingParams = params.workholding;
     return { payload: res.payload, transferables: res.transferables };
   }
+  const keepWh = activeWorkholdingPlan;
+  const keepWhP = activeWorkholdingParams;
+  disposeActiveCam();
+  activeWorkholdingPlan = keepWh;
+  activeWorkholdingParams = keepWhP;
   if (params.turning?.enabled === true) {
     if (params.turning.operation.startsWith('millturn-')) {
       const res = handleGenerateMillTurnToolpath(params, requireKernel(), session);
-      activeCamSession = null;
-      activeTurningProgram = null;
       activeMillTurnProgram = res.program;
       return { payload: res.payload, transferables: res.transferables };
     }
     const res = handleGenerateTurningToolpath(params, requireKernel(), session);
-    activeCamSession = null;
-    activeMillTurnProgram = null;
     activeTurningProgram = res.program;
     return { payload: res.payload, transferables: res.transferables };
   }
   const res = generateCamToolpathForContext(params, { kernel: requireKernel(), session });
-  activeTurningProgram = null;
-  activeMillTurnProgram = null;
   activeCamSession = res.sessionState;
   return { payload: res.payload, transferables: res.transferables };
 }
@@ -7444,122 +7431,121 @@ function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResul
   if (params.probingTarget !== undefined) {
     return buildWorkholdingProbePostPayload(params, activeWorkholdingPlan, activeWorkholdingParams);
   }
+  const units = params.outputUnits ?? 'mm';
+  const programNumber = params.programNumber ?? 1001;
   if (params.turningDialect !== undefined) {
-    const units = params.outputUnits ?? 'mm';
-    if (activeMillTurnProgram !== null) {
-      const out = postProcessMillTurnProgram(activeMillTurnProgram, {
-        dialect: params.turningDialect,
-        units,
-        coordinateMode: 'diameter',
-        programNumber: params.programNumber ?? 1001,
-      });
-      const bp = verifyMillTurnBackPlot(out.gcode, activeMillTurnProgram, {
-        dialect: params.turningDialect,
-        expectedUnits: units,
-        expectedCoordinateMode: 'diameter',
-      });
-      const desc = MILLTURN_DIALECT_DESCRIPTORS[params.turningDialect];
-      return {
+    const dialect = params.turningDialect;
+    const isMt = activeMillTurnProgram !== null;
+    if (!isMt && activeTurningProgram === null) throw new Error('Generate an H-07 turning program first.');
+    const prog = isMt ? activeMillTurnProgram! : activeTurningProgram!;
+    const out = isMt
+      ? postProcessMillTurnProgram(activeMillTurnProgram!, { dialect, units, coordinateMode: 'diameter', programNumber })
+      : postProcessTurningProgram(activeTurningProgram!, {
+          dialect,
+          units,
+          coordinateMode: 'diameter',
+          programNumber,
+          emitCannedThreadCycle: params.emitCannedThreadCycle ?? false,
+        });
+    const desc = isMt ? MILLTURN_DIALECT_DESCRIPTORS[dialect] : TURNING_DIALECT_DESCRIPTORS[dialect];
+    if (isMt) {
+      const bp = verifyMillTurnBackPlot(out.gcode, activeMillTurnProgram!, { dialect, expectedUnits: units, expectedCoordinateMode: 'diameter' });
+      const s = bp.safety;
+      return makeCamPostPayload(
+        {
+          dialect: out.dialect,
+          displayName: desc.label,
+          fileExtension: out.fileExtension,
+          filename: `sjcad-${prog.id}-${out.dialect}${out.fileExtension}`,
+          code: out.gcode,
+          lineCount: out.lineCount,
+          bytes: out.byteLength,
+          sourceTag: out.sourceTag,
+          or08OwnerNote:
+            'OR-08 REFERENCE-DEFAULT MILL-TURN (TODO-OWNER): Verify C-brake, Y-travel limits & sub-spindle sync via dry-run before cutting.',
+          warnings: out.warnings,
+          backPlot: makePostBackPlot(
+            bp.passed,
+            bp.moveCount,
+            bp.maxTipErrorMm,
+            bp.maxCAxisErrorDeg,
+            bp.maxAcrossFlatsErrorMm,
+            [
+              s.hasSafeMillTurnStartup,
+              s.hasFeedPerMinuteForLiveTooling,
+              s.hasMainSpindleStoppedBeforeLiveEngage,
+              s.hasZeroCollisionsAndCleanEnd,
+              s.hasBalancedPolarModeCancel,
+              s.hasCAxisClampDuringDrillingAndYSlot && s.hasYAxisWithinMachineEnvelope && s.hasSynchronizedSubSpindleTransfer,
+            ],
+            bp.failures,
+          ),
+        },
+        { millTurnBackPlot: bp },
+      );
+    }
+    const bp = verifyTurningBackPlot(out.gcode, activeTurningProgram!, {
+      dialect,
+      expectedUnits: units,
+      expectedCoordinateMode: 'diameter',
+      partingBladeDatumEdge: 'left',
+    });
+    const s = bp.safety;
+    return makeCamPostPayload(
+      {
         dialect: out.dialect,
         displayName: desc.label,
         fileExtension: out.fileExtension,
-        filename: `sjcad-${activeMillTurnProgram.id}-${out.dialect}${out.fileExtension}`,
+        filename: `sjcad-${prog.id}-${out.dialect}${out.fileExtension}`,
         code: out.gcode,
         lineCount: out.lineCount,
         bytes: out.byteLength,
         sourceTag: out.sourceTag,
         or08OwnerNote:
-          'OR-08 REFERENCE-DEFAULT MILL-TURN (TODO-OWNER): Verify C-brake, Y-travel limits & sub-spindle sync via dry-run before cutting.',
+          'OR-08 REFERENCE-DEFAULT LATHE (TODO-OWNER): No physical lathe configured — verify chuck clearance & dry-run before cutting.',
         warnings: out.warnings,
         backPlot: makePostBackPlot(
           bp.passed,
           bp.moveCount,
           bp.maxTipErrorMm,
-          bp.maxCAxisErrorDeg,
-          bp.maxAcrossFlatsErrorMm,
+          0,
+          bp.maxArcRadiusErrorMm,
           [
-            bp.safety.hasSafeMillTurnStartup,
-            bp.safety.hasFeedPerMinuteForLiveTooling,
-            bp.safety.hasMainSpindleStoppedBeforeLiveEngage,
-            bp.safety.hasZeroCollisionsAndCleanEnd,
-            bp.safety.hasBalancedPolarModeCancel,
-            bp.safety.hasCAxisClampDuringDrillingAndYSlot &&
-              bp.safety.hasYAxisWithinMachineEnvelope &&
-              bp.safety.hasSynchronizedSubSpindleTransfer,
+            s.hasG18PlaneAndSafeStartup,
+            s.hasExplicitUnitAndDiaRadMode,
+            s.hasG50SpindleClampBeforeCss,
+            s.hasCleanProgramEndAndRetract,
+            s.hasFixedRpmDuringThreading,
+            s.hasZeroChuckJawCollisions,
           ],
           bp.failures,
         ),
-        millTurnBackPlot: bp,
-      };
-    }
-    if (activeTurningProgram === null) throw new Error('Generate an H-07 turning program first.');
-    const out = postProcessTurningProgram(activeTurningProgram, {
-      dialect: params.turningDialect,
-      units,
-      coordinateMode: 'diameter',
-      programNumber: params.programNumber ?? 1001,
-      emitCannedThreadCycle: params.emitCannedThreadCycle ?? false,
-    });
-    const bp = verifyTurningBackPlot(out.gcode, activeTurningProgram, {
-      dialect: params.turningDialect,
-      expectedUnits: units,
-      expectedCoordinateMode: 'diameter',
-      partingBladeDatumEdge: 'left',
-    });
-    const desc = TURNING_DIALECT_DESCRIPTORS[params.turningDialect];
-    return {
-      dialect: out.dialect,
-      displayName: desc.label,
-      fileExtension: out.fileExtension,
-      filename: `sjcad-${activeTurningProgram.id}-${out.dialect}${out.fileExtension}`,
-      code: out.gcode,
-      lineCount: out.lineCount,
-      bytes: out.byteLength,
-      sourceTag: out.sourceTag,
-      or08OwnerNote:
-        'OR-08 REFERENCE-DEFAULT LATHE (TODO-OWNER): No physical lathe configured — verify chuck clearance & dry-run before cutting.',
-      warnings: out.warnings,
-      backPlot: makePostBackPlot(
-        bp.passed,
-        bp.moveCount,
-        bp.maxTipErrorMm,
-        0,
-        bp.maxArcRadiusErrorMm,
-        [
-          bp.safety.hasG18PlaneAndSafeStartup,
-          bp.safety.hasExplicitUnitAndDiaRadMode,
-          bp.safety.hasG50SpindleClampBeforeCss,
-          bp.safety.hasCleanProgramEndAndRetract,
-          bp.safety.hasFixedRpmDuringThreading,
-          bp.safety.hasZeroChuckJawCollisions,
-        ],
-        bp.failures,
-      ),
-      turningBackPlot: bp,
-    };
+      },
+      { turningBackPlot: bp },
+    );
   }
   if (activeCamSession === null) throw new Error('Generate a CAM toolpath first.');
   const { program } = activeCamSession;
   const opts = {
     dialect: params.dialect,
-    outputUnits: params.outputUnits ?? 'mm',
-    programNumber: params.programNumber ?? 1001,
+    outputUnits: units,
+    programNumber,
     ...(params.safeRetractMode !== undefined ? { safeRetractMode: params.safeRetractMode } : {}),
   } as const;
-  const output = postProcessCamProgram(program, opts);
-  return {
-    dialect: output.dialect,
-    displayName: output.displayName,
-    fileExtension: output.fileExtension,
-    filename: `sjcad-${program.id}-${output.dialect}${output.fileExtension}`,
-    code: output.code,
-    lineCount: output.lineCount,
-    bytes: output.bytes,
-    sourceTag: output.sourceTag,
-    or08OwnerNote: output.or08OwnerNote,
-    warnings: output.warnings,
-    backPlot: backPlotAndVerifyPostOutput(program, output, opts),
-  };
+  const o = postProcessCamProgram(program, opts);
+  return makeCamPostPayload({
+    dialect: o.dialect,
+    displayName: o.displayName,
+    fileExtension: o.fileExtension,
+    filename: `sjcad-${program.id}-${o.dialect}${o.fileExtension}`,
+    code: o.code,
+    lineCount: o.lineCount,
+    bytes: o.bytes,
+    sourceTag: o.sourceTag,
+    or08OwnerNote: o.or08OwnerNote,
+    warnings: o.warnings,
+    backPlot: backPlotAndVerifyPostOutput(program, o, opts),
+  });
 }
 
 function handleImportConfigurationCsv(
@@ -8240,11 +8226,13 @@ export function handleEvaluateLeatherDfm(
     holeStyle: params.stitchKind === 'hand-saddle' ? 'french-slant' : 'needle-lr',
     edgeMarginMm: stitchEdgeMarginMm,
     stackThicknessMm: totalThicknessMm,
-    ...(threadSpec !== undefined ? { thread: threadSpec } : {}),
-    ...(laceSpec !== undefined ? { laceSpec } : {}),
-    ...(params.laceBendRadiusMm !== undefined ? { localBendRadiusMm: params.laceBendRadiusMm } : {}),
-    ...(steelCorePoly !== undefined ? { steelCorePolygon: steelCorePoly } : {}),
-    ...(sampleHoles !== undefined ? { holes: sampleHoles } : {}),
+    ...omitUndef({
+      thread: threadSpec,
+      laceSpec,
+      localBendRadiusMm: params.laceBendRadiusMm,
+      steelCorePolygon: steelCorePoly,
+      holes: sampleHoles,
+    }),
     hideTannage: camPlies.some((p) => p.tannage === 'chrome-tan') ? 'chrome-tan' : 'veg-tan',
   });
 
@@ -8262,8 +8250,7 @@ export function handleEvaluateLeatherDfm(
     label,
     message,
     remedy,
-    ...(measuredValue !== undefined ? { measuredValue } : {}),
-    ...(thresholdValue !== undefined ? { thresholdValue } : {}),
+    ...omitUndef({ measuredValue, thresholdValue }),
   });
   const dfmIssues: LeatherDfmIssuePayload[] = [
     ...dfmReport.issues.map((i) =>
@@ -8761,19 +8748,18 @@ function handleVerifyMachineArtifact(
       format: fmt,
       artifactBytes,
       nominalBoundsMm,
-      ...(nominalVolumeMm3 !== undefined ? { nominalVolumeMm3 } : {}),
       chordToleranceMm: resinPreset?.chordToleranceMm ?? (preset.xyResolutionMm !== undefined ? preset.xyResolutionMm / 4 : 0.01),
-      ...(compApplied !== undefined ? { compensationApplied: compApplied } : {}),
-      ...(params.castingFlaskId !== undefined ? { castingFlaskId: params.castingFlaskId, checkCastingFlaskFit: true } : {}),
+      ...omitUndef({
+        nominalVolumeMm3,
+        compensationApplied: compApplied,
+        castingFlaskId: params.castingFlaskId,
+        checkCastingFlaskFit: params.castingFlaskId !== undefined ? true : undefined,
+      }),
     });
   } else if (cls === 'laser-engraver' || cls === 'clicker-die' || cls === 'knife-plotter') {
     const { doc } = getOrCreateActive2DDocument();
     const cutLayers = doc.layers.filter((l) => l.operation === 'cut');
-    const bounds = computeDocumentBounds(cutLayers.length > 0 ? cutLayers : doc.layers);
-    const nominalBoundsMm = {
-      widthMm: Math.max(0, bounds.max[0] - bounds.min[0]),
-      heightMm: Math.max(0, bounds.max[1] - bounds.min[1]),
-    };
+    const nominalBoundsMm = bboxSpan2D(computeDocumentBounds(cutLayers.length > 0 ? cutLayers : doc.layers));
     if (cls === 'laser-engraver') {
       const fmt: 'svg' | 'dxf' = params.format === 'dxf' ? 'dxf' : 'svg';
       const kerfMm = params.kerfMm ?? 0;
@@ -8921,8 +8907,7 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
             tessellationResolver: horologyTessellationResolver,
           })
         : new DocumentSession(kernel, r.initialFeatures ?? [], {
-            ...(r.documentName !== undefined ? { documentName: r.documentName } : {}),
-            ...(r.precisionProfile !== undefined ? { precisionProfile: r.precisionProfile } : {}),
+            ...omitUndef({ documentName: r.documentName, precisionProfile: r.precisionProfile }),
             tessellationResolver: horologyTessellationResolver,
           });
     postEvaluated(r.id, session.evaluate(), wasmInitMs);
@@ -8937,10 +8922,7 @@ const REQUEST_HANDLERS: RequestHandlerMap = {
     const activeSession = requireSession();
     const evaluation = activeSession.evaluate();
     const activeMoldComp = getActiveMoldCompForExport(evaluation, r.featureId);
-    const opts: DocumentStepExportOptions = {
-      ...(r.featureId !== undefined ? { featureId: r.featureId } : {}),
-      ...(r.schema !== undefined ? { schema: r.schema } : {}),
-    };
+    const opts: DocumentStepExportOptions = omitUndef({ featureId: r.featureId, schema: r.schema });
     if (r.compensation !== undefined) {
       await ensureMaterialCompensationHydrated();
       const resolved = resolveMaterialCompensationConfig(mergeActiveMoldComp(r.compensation, activeMoldComp));
@@ -9127,9 +9109,11 @@ function buildWorkerErrorResponse(id: number, error: unknown): WorkerResponse {
       ...base,
       topologyError: {
         code: error.code,
-        ...(error.faultyEdgeIndices !== undefined ? { faultyEdgeIndices: [...error.faultyEdgeIndices] } : {}),
-        ...(error.faultyEdgeTags !== undefined ? { faultyEdgeTags: [...error.faultyEdgeTags] } : {}),
-        ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
+        ...omitUndef({
+          faultyEdgeIndices: error.faultyEdgeIndices !== undefined ? [...error.faultyEdgeIndices] : undefined,
+          faultyEdgeTags: error.faultyEdgeTags !== undefined ? [...error.faultyEdgeTags] : undefined,
+          featureId: error.featureId,
+        }),
       },
     };
   }
@@ -9138,8 +9122,7 @@ function buildWorkerErrorResponse(id: number, error: unknown): WorkerResponse {
       ...base,
       migrationError: {
         code: error.code,
-        ...(error.sourceVersion !== undefined ? { sourceVersion: error.sourceVersion } : {}),
-        ...(error.targetVersion !== undefined ? { targetVersion: error.targetVersion } : {}),
+        ...omitUndef({ sourceVersion: error.sourceVersion, targetVersion: error.targetVersion }),
       },
     };
   }
@@ -9148,9 +9131,11 @@ function buildWorkerErrorResponse(id: number, error: unknown): WorkerResponse {
       ...base,
       parameterError: {
         code: error.code,
-        ...(error.parameterName !== undefined ? { parameterName: error.parameterName } : {}),
-        ...(error.cyclePath !== undefined ? { cyclePath: [...error.cyclePath] } : {}),
-        ...(error.referencingItems !== undefined ? { referencingItems: [...error.referencingItems] } : {}),
+        ...omitUndef({
+          parameterName: error.parameterName,
+          cyclePath: error.cyclePath !== undefined ? [...error.cyclePath] : undefined,
+          referencingItems: error.referencingItems !== undefined ? [...error.referencingItems] : undefined,
+        }),
       },
     };
   }
@@ -9159,10 +9144,12 @@ function buildWorkerErrorResponse(id: number, error: unknown): WorkerResponse {
       ...base,
       timelineReorderError: {
         code: error.code,
-        ...(error.featureId !== undefined ? { featureId: error.featureId } : {}),
-        ...(error.targetIndex !== undefined ? { targetIndex: error.targetIndex } : {}),
-        ...(error.blockingFeatureIds.length > 0 ? { blockingFeatureIds: [...error.blockingFeatureIds] } : {}),
-        ...(error.validRange !== undefined ? { validRange: error.validRange } : {}),
+        ...omitUndef({
+          featureId: error.featureId,
+          targetIndex: error.targetIndex,
+          blockingFeatureIds: error.blockingFeatureIds.length > 0 ? [...error.blockingFeatureIds] : undefined,
+          validRange: error.validRange,
+        }),
       },
     };
   }

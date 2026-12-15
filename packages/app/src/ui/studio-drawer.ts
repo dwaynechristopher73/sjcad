@@ -78,6 +78,7 @@ import {
   hiddenEl,
   inlineLbl,
   makeNumInput,
+  mountSvgPreview,
   populateSelectOptions,
   setDisabled,
   setHidden,
@@ -246,39 +247,7 @@ export interface StudioDrawerRuntimeState {
 }
 
 function mountSafeSvgPreview(container: HTMLElement, svgText: string, emptyLabel: string): void {
-  container.replaceChildren();
-  const showEmpty = (msg: string) => container.append(createHintText(msg, 'studio-preview-empty'));
-  if (svgText.trim().length === 0) {
-    showEmpty(emptyLabel);
-    return;
-  }
-  try {
-    const parser = new DOMParser();
-    const doc = parser.parseFromString(svgText, 'image/svg+xml');
-    const root = doc.documentElement;
-    if (root === null || root.nodeName.toLowerCase() !== 'svg') {
-      showEmpty('SVG preview unavailable');
-      return;
-    }
-    const imported = document.importNode(root, true) as unknown as SVGSVGElement;
-    imported.removeAttribute('width');
-    imported.removeAttribute('height');
-    imported.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-    imported.classList.add('studio-preview-svg');
-    // Ensure high contrast strokes on dark canvas for black LightBurn cut lines (set on <g> or primitives)
-    const paths = imported.querySelectorAll('g, path, line, polyline, polygon, circle, ellipse, rect');
-    for (const el of paths) {
-      const stroke = el.getAttribute('stroke');
-      if (stroke === '#000000' || stroke === 'black') {
-        el.setAttribute('stroke', '#7dd3fc');
-      } else if (stroke === '#0000FF') {
-        el.setAttribute('stroke', '#60a5fa');
-      }
-    }
-    container.append(imported);
-  } catch {
-    showEmpty('SVG preview parse failed');
-  }
+  mountSvgPreview(container, svgText, { emptyLabel, highContrast: true, svgClass: 'studio-preview-svg' });
 }
 
 export class StudioDrawer {

@@ -28,7 +28,7 @@ import type { CalibrationSourceTag } from '../persistence/shop-calibration-store
 import { createEl } from './dom.js';
 import {
   applyDataset,
-  bindDisplayLengthInput,
+  bindMmFields,
   sel,
   clearDataset,
   createActionButton,
@@ -39,6 +39,7 @@ import {
   createFieldGroup,
   createHintText,
   createMachCheckLabel,
+  createMachDetails,
   createMachFieldLabel,
   createPanelSection,
   createStatusBanner,
@@ -52,6 +53,7 @@ import {
   formatDisplayLengthValue,
   hiddenEl,
   makeNumInput,
+  mountSvgPreview,
   setDisabled,
   syncBannerText,
   syncDisplayLengthFields,
@@ -312,15 +314,7 @@ function formatMechanismsSummary(r: MachineryMechanismsReportPayload): string {
 }
 
 function mountInlineSvg(container: HTMLElement, svgText: string): void {
-  container.replaceChildren();
-  const parsed = new DOMParser().parseFromString(svgText, 'image/svg+xml');
-  const root = parsed.documentElement;
-  if (root.tagName.toLowerCase() === 'svg') {
-    root.removeAttribute('width');
-    root.removeAttribute('height');
-    root.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-    container.append(document.importNode(root, true));
-  }
+  mountSvgPreview(container, svgText);
 }
 
 export class MachineryPanel {
@@ -414,16 +408,10 @@ export class MachineryPanel {
       gdtTol: 0.025, lsl: 39.9, usl: 40.1, fos: 10.01,
       mechShaftDia: 25,
     };
-    const bindMm = (input: HTMLInputElement, key: keyof typeof mmVals): void =>
-      bindDisplayLengthInput(input, () => this.#displayUnit, (mm) => { mmVals[key] = mm; });
     const tinyNum = (testId: string, ariaLabel: string, value: number | string, stepOrPh: string, min?: string, full?: boolean) =>
       typeof value === 'string'
         ? createTextField({ testId, ariaLabel, value, placeholder: stepOrPh })
         : makeNumInput(testId, ariaLabel, value, min, undefined, stepOrPh, full ? 'studio-input' : 'studio-input mach-num-sm');
-    const checkedEl = (el: HTMLInputElement): HTMLInputElement => {
-      el.checked = true;
-      return el;
-    };
 
     // ===== TAB 1: MATES & CLASH =====
     const asmPresetSelect = sel<AssemblyPresetId>('mach-asm-preset', 'Machinery Assembly Preset', 'gearbox-subassembly');
@@ -472,7 +460,6 @@ export class MachineryPanel {
 
     const clearanceLabelEl = createBadge('Clearance (mm)', 'studio-hint-text');
     const clearanceInput = tinyNum('mach-clearance-input', 'Clearance Limit', 0, '0.5', '0');
-    bindMm(clearanceInput, 'clr');
     const seedClashCheckbox = createEl('input', { testId: 'mach-seed-clash-checkbox', attrs: { type: 'checkbox' } });
     const runInterferenceBtn = createActionButton(
       'Run Exact B-Rep Clash Check',
@@ -531,10 +518,6 @@ export class MachineryPanel {
     this.#smKFactorInput = makeNumInput('mach-sm-kfactor-override', 'K-Factor Override (Test 5)', undefined, '0.05', '0.95', '0.01', 'studio-input mach-num-sm', 'Auto (preset K)');
     this.#smKFactorInput.addEventListener('input', () => this.#updateMaterialBadge());
     this.#smKFactorInput.addEventListener('change', () => this.#updateMaterialBadge());
-
-    bindMm(smThicknessInput, 'smT');
-    bindMm(smRadiusInput, 'smR');
-    bindMm(smFlangeLenInput, 'smL');
 
     const smThicknessLbl = createMachFieldLabel('Thick (mm)', smThicknessInput);
     const smRadiusLbl = createMachFieldLabel('Inside R', smRadiusInput);
@@ -607,7 +590,6 @@ export class MachineryPanel {
     const mechBoltLubeSelect = sel<BoltLubricationPresetId>('mach-mech-bolt-lube', 'Bolt Lubrication & Nut Factor K', 'dry-black-oxide');
     const mechBoltLoadInput = tinyNum('mach-mech-bolt-load-n', 'External Bolted-Joint Tensile Load (N)', 20000, '500', '0', true);
     const mechShaftDiaInput = tinyNum('mach-mech-shaft-dia-mm', 'Shaft Outer Diameter', 25, '1', '6', true);
-    bindMm(mechShaftDiaInput, 'mechShaftDia');
     const mechShaftDiaLbl = createMachFieldLabel('Shaft Ø (mm)', mechShaftDiaInput);
     const mechShaftTorqueInput = tinyNum('mach-mech-shaft-torque-nm', 'Transmitted Shaft Torque (N·m)', 120, '10', '0', true);
     this.#mechanismsReportEl = createStatusLine('mach-mechanisms-report', 'Click Generate Orthographic HLR to evaluate mechanisms & joints.');
@@ -624,17 +606,17 @@ export class MachineryPanel {
     );
     const hlrConventionSelect = sel<ProjectionAngleConvention>('mach-hlr-convention', 'Projection Angle Convention', 'third-angle');
     const hlrViews = {
-      front: checkedEl(createEl('input', { testId: 'mach-hlr-view-front', attrs: { type: 'checkbox', checked: 'checked' } })),
-      top: checkedEl(createEl('input', { testId: 'mach-hlr-view-top', attrs: { type: 'checkbox', checked: 'checked' } })),
-      right: checkedEl(createEl('input', { testId: 'mach-hlr-view-right', attrs: { type: 'checkbox', checked: 'checked' } })),
-      iso: checkedEl(createEl('input', { testId: 'mach-hlr-view-iso', attrs: { type: 'checkbox', checked: 'checked' } })),
+      front: createEl('input', { testId: 'mach-hlr-view-front', attrs: { type: 'checkbox', checked: 'checked' } }),
+      top: createEl('input', { testId: 'mach-hlr-view-top', attrs: { type: 'checkbox', checked: 'checked' } }),
+      right: createEl('input', { testId: 'mach-hlr-view-right', attrs: { type: 'checkbox', checked: 'checked' } }),
+      iso: createEl('input', { testId: 'mach-hlr-view-iso', attrs: { type: 'checkbox', checked: 'checked' } }),
     };
-    const hlrHiddenCheckbox = checkedEl(createEl('input', { testId: 'mach-hlr-hidden-checkbox', attrs: { type: 'checkbox', checked: 'checked' } }));
+    const hlrHiddenCheckbox = createEl('input', { testId: 'mach-hlr-hidden-checkbox', attrs: { type: 'checkbox', checked: 'checked' } });
 
     // D-02 Dimensioned Technical Drawing Sheet controls inside collapsed <details>
     const d02FormatSelect = sel<DrawingSheetFormatId>('mach-d02-format', 'Drawing Sheet Format', 'ISO-A3');
     const d02ScaleSelect = sel('mach-d02-scale', 'Base Sheet Scale', 'auto');
-    const d02AutoDimsCb = checkedEl(createEl('input', { testId: 'mach-d02-auto-dims', attrs: { type: 'checkbox', checked: 'checked' } }));
+    const d02AutoDimsCb = createEl('input', { testId: 'mach-d02-auto-dims', attrs: { type: 'checkbox', checked: 'checked' } });
     const d02SectionCb = createEl('input', { testId: 'mach-d02-section-enabled', attrs: { type: 'checkbox' } });
     const d02SectionAxisSelect = sel<DrawingSectionAxis>('mach-d02-section-axis', 'Section A-A Axis', 'Y');
     const d02SectionOffsetInput = tinyNum('mach-d02-section-offset', 'Section A-A Offset', 0, '1', undefined, true);
@@ -643,10 +625,6 @@ export class MachineryPanel {
     const d02DetailCxInput = tinyNum('mach-d02-detail-cx', 'Detail Center X', 0, '1', undefined, true);
     const d02DetailCyInput = tinyNum('mach-d02-detail-cy', 'Detail Center Y', 0, '1', undefined, true);
     const d02DetailRadiusInput = tinyNum('mach-d02-detail-radius', 'Detail Clip Radius', 15, '1', '0.01', true);
-    bindMm(d02SectionOffsetInput, 'secOff');
-    bindMm(d02DetailCxInput, 'detX');
-    bindMm(d02DetailCyInput, 'detY');
-    bindMm(d02DetailRadiusInput, 'detR');
     const d02SectionOffsetLbl = createMachFieldLabel('Offset (mm)', d02SectionOffsetInput);
     const d02DetailCxLbl = createMachFieldLabel('Detail X (mm)', d02DetailCxInput);
     const d02DetailCyLbl = createMachFieldLabel('Detail Y (mm)', d02DetailCyInput);
@@ -662,7 +640,6 @@ export class MachineryPanel {
     const d02GdtCharSelect = sel<GdtCharacteristicId>('mach-d02-gdt-char', 'GD&T Geometric Characteristic', 'position');
     const d02GdtModifierSelect = sel<GdtMaterialModifier>('mach-d02-gdt-modifier', 'GD&T Material Condition Modifier', 'MMC');
     const d02GdtTolInput = tinyNum('mach-d02-gdt-tol', 'GD&T Tolerance', 0.025, '0.005', '0.0001', true);
-    bindMm(d02GdtTolInput, 'gdtTol');
     const d02GdtTolLbl = createMachFieldLabel('Tol (mm)', d02GdtTolInput);
 
     // Contextual Option C 3D PMI + H-04 Stack-Up controls (hidden unless sheet mode === 'mbd-3d-pmi')
@@ -670,13 +647,26 @@ export class MachineryPanel {
     const pmiLslInput = tinyNum('mach-pmi-3d-lsl', 'Stack-Up Lower Spec Limit (LSL)', 39.9, '0.01', undefined, true);
     const pmiUslInput = tinyNum('mach-pmi-3d-usl', 'Stack-Up Upper Spec Limit (USL)', 40.1, '0.01', undefined, true);
     const pmiFosActualInput = tinyNum('mach-pmi-3d-fos-actual', 'Actual Feature Size for MMC/LMC Bonus', 10.01, '0.002', '0.001', true);
-    bindMm(pmiLslInput, 'lsl');
-    bindMm(pmiUslInput, 'usl');
-    bindMm(pmiFosActualInput, 'fos');
+    bindMmFields(mmVals, () => this.#displayUnit, [
+      [clearanceInput, 'clr'],
+      [smThicknessInput, 'smT'],
+      [smRadiusInput, 'smR'],
+      [smFlangeLenInput, 'smL'],
+      [mechShaftDiaInput, 'mechShaftDia'],
+      [d02SectionOffsetInput, 'secOff'],
+      [d02DetailCxInput, 'detX'],
+      [d02DetailCyInput, 'detY'],
+      [d02DetailRadiusInput, 'detR'],
+      [d02GdtTolInput, 'gdtTol'],
+      [pmiLslInput, 'lsl'],
+      [pmiUslInput, 'usl'],
+      [pmiFosActualInput, 'fos'],
+    ]);
     const pmiLslLbl = createMachFieldLabel('LSL (mm)', pmiLslInput);
     const pmiUslLbl = createMachFieldLabel('USL (mm)', pmiUslInput);
     const pmiFosActualLbl = createMachFieldLabel('Actual Size (mm)', pmiFosActualInput);
-    const pmiShowDatumsCb = checkedEl(createEl('input', { testId: 'mach-pmi-3d-show-datums-cb', attrs: { type: 'checkbox', checked: 'checked' } }));
+    const pmiShowDatumsCb = createEl('input', { testId: 'mach-pmi-3d-show-datums-cb', attrs: { type: 'checkbox', checked: 'checked' } });
+    pmiShowDatumsCb.checked = true;
     pmiShowDatumsCb.addEventListener('change', () => callbacks.onTogglePmi3DDatums?.(pmiShowDatumsCb.checked));
 
     const collectHlrParams = (includeDrawingSheet = false, includePhase2 = false): HlrPreviewRequestParams => {
@@ -771,13 +761,7 @@ export class MachineryPanel {
     this.#d02ExportDxfBtn = createActionButton('Export Drawing DXF', 'mach-d02-export-dxf-btn', () => callbacks.onExportHlrOrPackage('drawing-dxf', collectHlrParams(true)), 'studio-btn studio-input-grow');
     this.#d02ExportStepPmiBtn = createActionButton('Export STEP AP242 + PMI (X-04)', 'mach-d02-export-step-pmi-btn', () => callbacks.onExportHlrOrPackage('step-ap242-pmi', collectHlrParams(true, true)), 'studio-btn studio-btn-accent studio-input-grow');
 
-    const mkD02Details = (detailsId: string, summaryId: string, summaryText: string, ...bodyChildren: readonly (Node | string | null | undefined)[]) =>
-      createEl(
-        'details',
-        { className: 'mach-d02-details', testId: detailsId },
-        createEl('summary', { className: 'mach-d02-summary', text: summaryText, testId: summaryId }),
-        createDivRow('mach-d02-body', ...bodyChildren),
-      );
+    const mkD02Details = createMachDetails;
     const d02Details = mkD02Details(
       'mach-d02-details',
       'mach-d02-summary',
