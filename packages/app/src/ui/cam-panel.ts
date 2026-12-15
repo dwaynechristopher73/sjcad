@@ -23,8 +23,8 @@ import type {
 import type { DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
-  applyDataset,
-  bindDisplayLengthInput,
+  bindMmFields,
+  countTruthy,
   sel,
   createActionButton,
   createButtonRow,
@@ -34,6 +34,7 @@ import {
   createHintText,
   createLabeledCheckbox,
   createLabeledField,
+  createMachDetails,
   createPreBox,
   createStatusBanner,
   createTabStrip,
@@ -42,6 +43,7 @@ import {
   hiddenEl,
   makeNumInput,
   setDisplayVisible,
+  setStatusBox,
   syncBannerText,
   syncUnitFieldGroup,
   validateNumericRanges,
@@ -148,14 +150,14 @@ export function validateCamTurningInput(
 
 export function formatTurningBackPlotSummary(bp: TurningBackPlotReport): string {
   const s = bp.safety;
-  const safeCnt = [
+  const safeCnt = countTruthy(
     s.hasG18PlaneAndSafeStartup,
     s.hasExplicitUnitAndDiaRadMode,
     s.hasG50SpindleClampBeforeCss,
     s.hasFixedRpmDuringThreading,
     s.hasZeroChuckJawCollisions,
     s.hasCleanProgramEndAndRetract,
-  ].filter(Boolean).length;
+  );
   return `${bp.passed ? 'H-07 BACK-PLOT PASS' : 'H-07 BACK-PLOT FAIL'} · ${bp.dialect} · tipErr ${bp.maxTipErrorMm.toExponential(2)} mm · gouges ${String(bp.gougeCount)} · safety ${String(safeCnt)}/6`;
 }
 
@@ -189,7 +191,7 @@ export function validateCamMillTurnInput(
 
 export function formatMillTurnBackPlotSummary(bp: MillTurnBackPlotReport): string {
   const s = bp.safety;
-  const safeCnt = [
+  const safeCnt = countTruthy(
     s.hasSafeMillTurnStartup,
     s.hasMainSpindleStoppedBeforeLiveEngage,
     s.hasFeedPerMinuteForLiveTooling,
@@ -198,7 +200,7 @@ export function formatMillTurnBackPlotSummary(bp: MillTurnBackPlotReport): strin
     s.hasYAxisWithinMachineEnvelope,
     s.hasSynchronizedSubSpindleTransfer,
     s.hasZeroCollisionsAndCleanEnd,
-  ].filter(Boolean).length;
+  );
   return `${bp.passed ? 'H-07 MILL-TURN PASS' : 'H-07 MILL-TURN FAIL'} · safety ${String(safeCnt)}/8 · gouges ${String(bp.gougeCount)} · ${bp.dialect} · tipErr ${bp.maxTipErrorMm.toExponential(2)} mm`;
 }
 
@@ -213,7 +215,7 @@ export function validateCamWorkholdingInput(
 
 export function formatWorkholdingProbeSummary(bp: WorkholdingProbeBackPlotReport): string {
   const s = bp.safety;
-  const safeCnt = [
+  const safeCnt = countTruthy(
     s.hasSafeStartupAndUnitLock,
     s.hasSpindleStoppedForProbe,
     s.hasBalancedProbeOnOff,
@@ -221,7 +223,7 @@ export function formatWorkholdingProbeSummary(bp: WorkholdingProbeBackPlotReport
     s.hasValidWcsTarget,
     s.hasValidStylusCompensation,
     s.hasSafeRetractAndEnd,
-  ].filter(Boolean).length;
+  );
   return `${bp.passed ? 'PROBE BACK-PLOT PASS' : 'PROBE BACK-PLOT FAIL'} · ${bp.dialect} · ${bp.wcsOffset} · safety ${String(safeCnt)}/7 · forbidden ${String(bp.forbiddenCncTokenCount)}`;
 }
 
@@ -293,8 +295,6 @@ export class CamPanel {
       sd: 2.5, so: 2.0, pitch: 0.5, od: 12.0, chuck: -48.0, tPitch: 1.0, blade: 2.0,
       mtFeat: 8.0, mtDia: 2.0, mtDepth: 5.0, whJaw: 6.35, whTip: 6.0,
     };
-    const bindMm = (input: HTMLInputElement, key: keyof typeof mmVals): void =>
-      bindDisplayLengthInput(input, () => displayUnit, (mm) => { mmVals[key] = mm; });
 
     const errorEl = createStatusBanner('cam-error');
     const tabStrip = createTabStrip<CamTab>(
@@ -314,8 +314,6 @@ export class CamPanel {
     const sdIn = tinyNum('cam-stepdown', 'Stepdown', 2.5, '0.5', '0.1', '50');
     const soIn = tinyNum('cam-stepover', 'Stepover', 2.0, '0.25', '0.05', '50');
     const engIn = tinyNum('cam-engagement', 'Engagement', 45, '1', '5', '175');
-    bindMm(sdIn, 'sd');
-    bindMm(soIn, 'so');
     const sdLbl = mkF('Stepdown', sdIn);
     const soLbl = mkF('Stepover', soIn);
 
@@ -326,8 +324,6 @@ export class CamPanel {
     const whProbeDiaSel = sel<WorkholdingProbeDialect>('cam-wh-probe-dialect', 'Probing / Pickup Dialect', 'haas-renishaw');
     const whProbeCycleSel = sel<WorkholdingProbeCycleKind>('cam-wh-probe-cycle', 'Probing / Pickup Cycle', 'bore-boss-center');
     this.#whProbeTipIn = tinyNum('cam-wh-probe-tip-mm', 'Stylus / Edge-Finder Diameter', 6.0, '0.1', '0.5', '50');
-    bindMm(this.#whJawStepIn, 'whJaw');
-    bindMm(this.#whProbeTipIn, 'whTip');
     const whJawStepLbl = mkF('Jaw Step / Parallel (mm)', this.#whJawStepIn);
     const whProbeTipLbl = mkF('Stylus / Edge-Finder Ø (mm)', this.#whProbeTipIn);
 
@@ -375,10 +371,6 @@ export class CamPanel {
     const turnBladeIn = tinyNum('cam-turning-blade-width', 'Groove / Parting Blade Width', 2.0, '0.1', '0.1', '20');
     const turnCssIn = tinyNum('cam-turning-css', 'CSS m/min', 150, '5', '1', '1000');
     const turnRpmIn = tinyNum('cam-turning-max-rpm', 'Max RPM G50', 6000, '100', '100', '30000');
-    bindMm(turnOdIn, 'od');
-    bindMm(turnChuckIn, 'chuck');
-    bindMm(turnPitchIn, 'tPitch');
-    bindMm(turnBladeIn, 'blade');
     const turnOdLbl = mkF('Stock OD (mm)', turnOdIn);
     const turnChuckLbl = mkF('Chuck Z (mm)', turnChuckIn);
     const turnPitchLbl = mkF('Thread Pitch (mm)', turnPitchIn);
@@ -391,9 +383,6 @@ export class CamPanel {
     const mtCountIn = tinyNum('cam-millturn-count', 'Sides / Holes (N)', 6, '1', '1', '64');
     const mtRpmIn = tinyNum('cam-millturn-live-rpm', 'Live Tool RPM', 3000, '100', '100', '30000');
     const mtSubBox = createLabeledCheckbox('Sync Sub-Spindle Transfer (G199/M213)', 'cam-millturn-subspindle-cb', false);
-    bindMm(mtFeatSizeIn, 'mtFeat');
-    bindMm(mtToolDiaIn, 'mtDia');
-    bindMm(mtCutDepthIn, 'mtDepth');
     const mtFeatSizeLbl = mkF('Flats / BCD / Slot W (mm)', mtFeatSizeIn);
     const mtToolDiaLbl = mkF('Live Tool Ø (mm)', mtToolDiaIn);
     const mtCutDepthLbl = mkF('Cut Depth / Z-Len (mm)', mtCutDepthIn);
@@ -466,24 +455,21 @@ export class CamPanel {
     const turnStatEl = createStatusBanner('cam-turning-status', { className: 'studio-result-box', hidden: false, dataset: { state: 'idle' } });
     const turnPreEl = createPreBox('cam-turning-gcode-preview', 'horo-sheet-pre');
 
-    const turningDetails = createEl(
-      'details',
-      { className: 'mach-d02-details', testId: 'cam-turning-details' },
-      createEl('summary', { className: 'mach-d02-summary', text: '2-Axis Turning & Swiss-Type Lathe (H-07)', testId: 'cam-turning-summary' }),
-      createDivRow(
-        'mach-d02-body',
-        createHintText(CAM_TURNING_REF_BADGE_TEXT, 'mach-dfm-item', 'cam-turning-reference-badge'),
-        createDivRow('studio-row', mkF('Operation', turnOpSel), mkF('Machine Style', turnStyleSel)),
-        mtControlsEl,
-        mkF('Lathe Dialect', turnDiaSel),
-        createDivRow('studio-row', turnOdLbl, turnChuckLbl),
-        createDivRow('studio-row', turnPitchLbl, turnBladeLbl),
-        createDivRow('studio-row', mkF('CSS (m/min)', turnCssIn), mkF('Max RPM (G50)', turnRpmIn)),
-        turnGenBtn,
-        createButtonRow('studio-btn-row', turnPostBtn, turnDlBtn),
-        turnStatEl,
-        turnPreEl,
-      ),
+    const turningDetails = createMachDetails(
+      'cam-turning-details',
+      'cam-turning-summary',
+      '2-Axis Turning & Swiss-Type Lathe (H-07)',
+      createHintText(CAM_TURNING_REF_BADGE_TEXT, 'mach-dfm-item', 'cam-turning-reference-badge'),
+      createDivRow('studio-row', mkF('Operation', turnOpSel), mkF('Machine Style', turnStyleSel)),
+      mtControlsEl,
+      mkF('Lathe Dialect', turnDiaSel),
+      createDivRow('studio-row', turnOdLbl, turnChuckLbl),
+      createDivRow('studio-row', turnPitchLbl, turnBladeLbl),
+      createDivRow('studio-row', mkF('CSS (m/min)', turnCssIn), mkF('Max RPM (G50)', turnRpmIn)),
+      turnGenBtn,
+      createButtonRow('studio-btn-row', turnPostBtn, turnDlBtn),
+      turnStatEl,
+      turnPreEl,
     );
 
     const whEmitBtn = mkB('studio-secondary-btn', 'Emit Probe / Pickup Routine', 'cam-wh-emit-probe-btn', () =>
@@ -538,7 +524,20 @@ export class CamPanel {
 
     const engSel = sel<CamSimEngineId>('cam-sim-engine-select', 'Sim Engine', 'zmap');
     const pitchIn = tinyNum('cam-sim-pitch', 'Pitch', 0.5, '0.1', '0.01', '10');
-    bindMm(pitchIn, 'pitch');
+    bindMmFields(mmVals, () => displayUnit, [
+      [sdIn, 'sd'],
+      [soIn, 'so'],
+      [this.#whJawStepIn, 'whJaw'],
+      [this.#whProbeTipIn, 'whTip'],
+      [turnOdIn, 'od'],
+      [turnChuckIn, 'chuck'],
+      [turnPitchIn, 'tPitch'],
+      [turnBladeIn, 'blade'],
+      [mtFeatSizeIn, 'mtFeat'],
+      [mtToolDiaIn, 'mtDia'],
+      [mtCutDepthIn, 'mtDepth'],
+      [pitchIn, 'pitch'],
+    ]);
     const pitchLbl = mkF('Pitch (mm)', pitchIn);
     const fixBox = createLabeledCheckbox('Seed Fixture Clamp Keep-Out (C-08)', 'cam-sim-fixture-checkbox', false);
     const prevBox = createLabeledCheckbox('3D Stock Preview Mesh', 'cam-sim-preview-checkbox', true, (v) => cb.onToggleStockPreviewVisible(v));
@@ -651,29 +650,32 @@ export class CamPanel {
       if (state.toolpath !== null) {
         const t = state.toolpath;
         const src = t.geometrySource ?? 'active-document';
-        Object.assign(tpStat.dataset, {
-          state: 'valid',
-          strategy: t.strategy,
-          axisTier: t.axisTier,
-          arcs: String(t.analyticArcCount),
-          moves: String(t.moveCount),
-          maxAxisStep: t.maxAxisStepDeg.toFixed(3),
-          geometrySource: src,
-          ...(t.effectiveStepoverMm !== undefined ? { effectiveStepoverMm: String(t.effectiveStepoverMm) } : {}),
-        });
-        tpStat.textContent = `${t.strategy} (${t.axisTier}) · ${t.wcsOffset} · ${t.toolName} · S${String(t.spindleRpm)} F${String(Math.round(t.feedRateMmPerMin))}`;
+        setStatusBox(
+          tpStat,
+          `${t.strategy} (${t.axisTier}) · ${t.wcsOffset} · ${t.toolName} · S${String(t.spindleRpm)} F${String(Math.round(t.feedRateMmPerMin))}`,
+          {
+            state: 'valid',
+            strategy: t.strategy,
+            axisTier: t.axisTier,
+            arcs: String(t.analyticArcCount),
+            moves: String(t.moveCount),
+            maxAxisStep: t.maxAxisStepDeg.toFixed(3),
+            geometrySource: src,
+            ...(t.effectiveStepoverMm !== undefined ? { effectiveStepoverMm: String(t.effectiveStepoverMm) } : {}),
+          },
+        );
         metEl.textContent = formatCamToolpathMetrics(t);
         const showFallback = src === 'demo-fallback';
         geomBadgeEl.hidden = !showFallback;
-        geomBadgeEl.dataset['geometrySource'] = src;
-        geomBadgeEl.textContent = showFallback
-          ? (t.geometrySourceLabel ?? 'Demo Proxy Geometry — create/select a solid to machine your part')
-          : '';
+        setStatusBox(
+          geomBadgeEl,
+          showFallback ? (t.geometrySourceLabel ?? 'Demo Proxy Geometry — create/select a solid to machine your part') : '',
+          { geometrySource: src },
+        );
         warningsEl.hidden = t.warnings.length === 0;
         warningsEl.textContent = t.warnings.join(' | ');
       } else {
-        applyDataset(tpStat, { state: 'idle', geometrySource: null, effectiveStepoverMm: null });
-        tpStat.textContent = 'Select strategy and click Generate Toolpath.';
+        setStatusBox(tpStat, 'Select strategy and click Generate Toolpath.', { state: 'idle', geometrySource: null, effectiveStepoverMm: null });
         metEl.textContent = 'Metrics: —';
         geomBadgeEl.dataset['geometrySource'] = 'idle';
         syncBannerText(geomBadgeEl, null);
@@ -682,70 +684,67 @@ export class CamPanel {
 
       if (state.sim !== null) {
         const s = state.sim;
-        Object.assign(ramEl.dataset, { clamped: String(s.wasAutoClamped), bytes: String(s.memoryBytes) });
-        ramEl.textContent = `RAM: ${formatByteCount(s.memoryBytes)} / 64.00 MB${s.wasAutoClamped ? ' (AUTO-CLAMPED <= 64 MiB)' : ''}`;
-        Object.assign(simStat.dataset, {
+        setStatusBox(
+          ramEl,
+          `RAM: ${formatByteCount(s.memoryBytes)} / 64.00 MB${s.wasAutoClamped ? ' (AUTO-CLAMPED <= 64 MiB)' : ''}`,
+          { clamped: String(s.wasAutoClamped), bytes: String(s.memoryBytes) },
+        );
+        setStatusBox(simStat, `${formatCamSimSummary(s)} · ${s.collisionSummary}`, {
           state: 'valid',
           engine: s.engine,
           gouges: String(s.gougeCount),
           collisions: String(s.collisionCount),
           hasPreview: String(s.stockPreview !== null && state.showStockPreview),
         });
-        simStat.textContent = `${formatCamSimSummary(s)} · ${s.collisionSummary}`;
       } else {
-        Object.assign(ramEl.dataset, { clamped: 'false', bytes: '0' });
-        ramEl.textContent = 'RAM Cap: <= 64 MiB auto-clamp';
-        simStat.dataset['state'] = 'idle';
-        simStat.textContent = hasTp ? 'Ready to simulate.' : 'Generate a toolpath first.';
+        setStatusBox(ramEl, 'RAM Cap: <= 64 MiB auto-clamp', { clamped: 'false', bytes: '0' });
+        setStatusBox(simStat, hasTp ? 'Ready to simulate.' : 'Generate a toolpath first.', { state: 'idle' });
       }
 
       if (state.post?.millTurnBackPlot !== undefined) {
         const p = state.post;
         const bp = p.millTurnBackPlot!;
-        Object.assign(turnStatEl.dataset, {
+        setStatusBox(turnStatEl, `${formatMillTurnBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`, {
           state: bp.passed ? 'valid' : 'invalid',
           dialect: bp.dialect,
           passed: String(bp.passed),
           gouges: String(bp.gougeCount),
           millTurn: 'true',
         });
-        turnStatEl.textContent = `${formatMillTurnBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`;
         syncBannerText(turnPreEl, formatTruncatedLines(p.code, 36));
         turnDlBtn.textContent = `Download ${p.fileExtension}`;
       } else if (state.post?.turningBackPlot !== undefined) {
         const p = state.post;
         const bp = p.turningBackPlot!;
-        Object.assign(turnStatEl.dataset, {
+        setStatusBox(turnStatEl, `${formatTurningBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`, {
           state: bp.passed ? 'valid' : 'invalid',
           dialect: bp.dialect,
           passed: String(bp.passed),
           gouges: String(bp.gougeCount),
+          millTurn: null,
         });
-        delete turnStatEl.dataset['millTurn'];
-        turnStatEl.textContent = `${formatTurningBackPlotSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`;
         syncBannerText(turnPreEl, formatTruncatedLines(p.code, 36));
         turnDlBtn.textContent = `Download ${p.fileExtension}`;
       } else if (state.toolpath?.turningMeta !== undefined) {
         const tm = state.toolpath.turningMeta;
-        Object.assign(turnStatEl.dataset, {
-          state: 'generated',
-          style: tm.machineStyle,
-          zones: String(tm.swissZoneCount),
-          ops: String(tm.operationCount),
-        });
-        if (tm.millTurnMode === true) {
-          turnStatEl.dataset['millTurn'] = 'true';
-          turnStatEl.textContent = `H-07 Mill-Turn ready · ${String(tm.liveOpCount ?? tm.operationCount)} live op(s) · C-indexes ${String(tm.cAxisIndexCount ?? 0)}${tm.hasSubSpindleTransfer ? ' · Sub-Spindle G55' : ''} · ${String(state.toolpath.moveCount)} moves`;
-        } else {
-          delete turnStatEl.dataset['millTurn'];
-          turnStatEl.textContent = `H-07 ready · ${tm.machineStyle} · ${String(tm.operationCount)} ops · ${String(tm.swissZoneCount)} Swiss zone(s) · ${String(state.toolpath.moveCount)} moves`;
-        }
+        const isMt = tm.millTurnMode === true;
+        setStatusBox(
+          turnStatEl,
+          isMt
+            ? `H-07 Mill-Turn ready · ${String(tm.liveOpCount ?? tm.operationCount)} live op(s) · C-indexes ${String(tm.cAxisIndexCount ?? 0)}${tm.hasSubSpindleTransfer ? ' · Sub-Spindle G55' : ''} · ${String(state.toolpath.moveCount)} moves`
+            : `H-07 ready · ${tm.machineStyle} · ${String(tm.operationCount)} ops · ${String(tm.swissZoneCount)} Swiss zone(s) · ${String(state.toolpath.moveCount)} moves`,
+          {
+            state: 'generated',
+            style: tm.machineStyle,
+            zones: String(tm.swissZoneCount),
+            ops: String(tm.operationCount),
+            millTurn: isMt ? 'true' : null,
+          },
+        );
         syncBannerText(turnPreEl, null);
         turnDlBtn.textContent = 'Download Turning NC';
       } else {
-        turnStatEl.dataset['state'] = 'idle';
-        delete turnStatEl.dataset['millTurn'];
-        turnStatEl.textContent = 'Expand and click Generate Turning Program (H-07).';
+        setStatusBox(turnStatEl, 'Expand and click Generate Turning Program (H-07).', { state: 'idle', millTurn: null });
         syncBannerText(turnPreEl, null);
         turnDlBtn.textContent = 'Download Turning NC';
       }
@@ -753,60 +752,58 @@ export class CamPanel {
       if (state.post?.probingBackPlot !== undefined) {
         const p = state.post;
         const bp = p.probingBackPlot!;
-        Object.assign(whStatEl.dataset, {
+        setStatusBox(whStatEl, `${formatWorkholdingProbeSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`, {
           state: bp.passed ? 'valid' : 'invalid',
           dialect: bp.dialect,
           passed: String(bp.passed),
           forbiddenTokens: String(bp.forbiddenCncTokenCount),
           wcs: bp.wcsOffset,
         });
-        whStatEl.textContent = `${formatWorkholdingProbeSummary(bp)} · ${p.filename} (${String(p.lineCount)} lines)`;
         syncBannerText(whPreEl, formatTruncatedLines(p.code, 40));
       } else if (state.toolpath?.workholdingMeta !== undefined) {
         const wm = state.toolpath.workholdingMeta;
-        Object.assign(whStatEl.dataset, {
-          state: wm.passed ? 'valid' : 'invalid',
-          passed: String(wm.passed),
-          setups: String(wm.setupCount),
-          wcs: wm.wcsList.join('/'),
-          collisions: String(wm.collisionCount),
-          envelope: String(wm.fitsMachineEnvelope),
-          forbiddenTokens: '0',
-        });
-        whStatEl.textContent = `Workholding ${wm.passed ? 'PASS' : 'CHECK'} · ${String(wm.setupCount)} setup(s) (${wm.wcsList.join('/')}) · det(R)=+1 · ${String(wm.totalKeepOutCount)} keep-outs · env ${wm.fitsMachineEnvelope ? 'OK' : 'EXCEEDED'} · ${String(wm.collisionCount)} collisions · grip ${wm.jawGripDepthMm.toFixed(2)} mm · Z_clr ${wm.recommendedClearanceZMm.toFixed(1)} mm`;
+        setStatusBox(
+          whStatEl,
+          `Workholding ${wm.passed ? 'PASS' : 'CHECK'} · ${String(wm.setupCount)} setup(s) (${wm.wcsList.join('/')}) · det(R)=+1 · ${String(wm.totalKeepOutCount)} keep-outs · env ${wm.fitsMachineEnvelope ? 'OK' : 'EXCEEDED'} · ${String(wm.collisionCount)} collisions · grip ${wm.jawGripDepthMm.toFixed(2)} mm · Z_clr ${wm.recommendedClearanceZMm.toFixed(1)} mm`,
+          {
+            state: wm.passed ? 'valid' : 'invalid',
+            passed: String(wm.passed),
+            setups: String(wm.setupCount),
+            wcs: wm.wcsList.join('/'),
+            collisions: String(wm.collisionCount),
+            envelope: String(wm.fitsMachineEnvelope),
+            forbiddenTokens: '0',
+          },
+        );
         syncBannerText(whPreEl, null);
       } else {
-        Object.assign(whStatEl.dataset, { state: 'idle', forbiddenTokens: '0' });
-        whStatEl.textContent = 'Select fixture/machine and click Generate Toolpath or Emit Probe / Pickup Routine.';
+        setStatusBox(whStatEl, 'Select fixture/machine and click Generate Toolpath or Emit Probe / Pickup Routine.', {
+          state: 'idle',
+          forbiddenTokens: '0',
+        });
         syncBannerText(whPreEl, null);
       }
 
       if (state.post !== null) {
         const p = state.post;
         const safe = isCamBackPlotSafe(p);
-        Object.assign(bpEl.dataset, {
+        setStatusBox(bpEl, formatCamBackPlotSummary(p), {
           passed: String(p.backPlot.passed && safe),
           dialect: p.dialect,
           tipErr: p.backPlot.maxTipErrorMm.toExponential(2),
           axisErr: p.backPlot.maxAxisErrorDeg.toExponential(2),
           safe: String(safe),
         });
-        bpEl.textContent = formatCamBackPlotSummary(p);
-        Object.assign(postStat.dataset, {
-          state: 'valid',
-          dialect: p.dialect,
-          ext: p.fileExtension,
-          bytes: String(p.bytes),
-          lines: String(p.lineCount),
-        });
-        postStat.textContent = `${p.displayName} · ${p.filename} (${String(p.lineCount)} lines, ${formatByteCount(p.bytes)})`;
+        setStatusBox(
+          postStat,
+          `${p.displayName} · ${p.filename} (${String(p.lineCount)} lines, ${formatByteCount(p.bytes)})`,
+          { state: 'valid', dialect: p.dialect, ext: p.fileExtension, bytes: String(p.bytes), lines: String(p.lineCount) },
+        );
         preEl.textContent = formatTruncatedLines(p.code, 60);
         dlBtn.textContent = `Download ${p.fileExtension}`;
       } else {
-        bpEl.dataset['passed'] = 'false';
-        bpEl.textContent = 'C-07 Back-Plot: waiting';
-        postStat.dataset['state'] = 'idle';
-        postStat.textContent = 'No post output yet.';
+        setStatusBox(bpEl, 'C-07 Back-Plot: waiting', { passed: 'false' });
+        setStatusBox(postStat, 'No post output yet.', { state: 'idle' });
         preEl.textContent = '(Post-process to preview 4dp G-code / Klartext / HPGL)';
         dlBtn.textContent = 'Download NC';
       }

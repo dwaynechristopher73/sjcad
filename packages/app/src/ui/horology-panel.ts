@@ -25,8 +25,7 @@ import type {
 import type { DisplayUnit } from '@sjcad/kernel/precision';
 import { createEl } from './dom.js';
 import {
-  applyDataset,
-  bindDisplayLengthInput,
+  bindMmFields,
   sel,
   createActionButton,
   createBadge,
@@ -49,6 +48,7 @@ import {
   makeNumInput,
   setDisabled,
   setDisplayVisible,
+  setStatusBox,
   syncBannerText,
   syncDisplayLengthFields,
   syncUnitFieldGroup,
@@ -315,8 +315,6 @@ export class HorologyPanel {
       mod: 0.05, thick: 0.22, barrelId: 15.0, caseCord: 0.8, caseExtGap: 0.05,
       jOd: 1.2, jBore: 0.16, jPivot: 0.15, jInterf: 0.01, isoNom: 8,
     };
-    const bindMm = (input: HTMLInputElement, key: keyof typeof mmVals): void =>
-      bindDisplayLengthInput(input, () => displayUnit, (mm) => { mmVals[key] = mm; });
     const tinyNum = (testId: string, ariaLabel: string, value: number, step: string) =>
       makeNumInput(testId, ariaLabel, value, undefined, undefined, step, 'studio-input mach-num-sm');
 
@@ -325,11 +323,9 @@ export class HorologyPanel {
     const teethInput = tinyNum('horo-teeth', 'Teeth Count', 60, '1');
     const matingTeethInput = tinyNum('horo-mating-teeth', 'Mating Teeth', 10, '1');
     const thicknessInput = tinyNum('horo-thickness', 'Thickness', 0.22, '0.05');
-    bindMm(moduleInput, 'mod');
-    bindMm(thicknessInput, 'thick');
     const moduleLbl = createMachFieldLabel('Mod (mm)', moduleInput);
     const thicknessLbl = createMachFieldLabel('Thick (mm)', thicknessInput);
-    const spokesCheckbox = createEl('input', { testId: 'horo-spokes-checkbox', attrs: { type: 'checkbox' } });
+    const spokesCheckbox = createEl('input', { testId: 'horo-spokes-checkbox', attrs: { type: 'checkbox', checked: 'checked' } });
     spokesCheckbox.checked = true;
     const toothModeSelect = sel<WatchToothProfileMode>('horo-tooth-mode', 'Watch Tooth Mode', 'epicycloid');
     const classicalBadgeEl = createHintText(CLASSICAL_REFERENCE_BADGE_TEXT, 'studio-badge-warn', 'horo-classical-badge');
@@ -340,11 +336,6 @@ export class HorologyPanel {
     const jewelPivotInput = tinyNum('horo-jewel-pivot', 'Pivot Diameter', 0.15, '0.01');
     const jewelInterfInput = tinyNum('horo-jewel-interference', 'Press-Fit Interference', 0.01, '0.002');
     const isoNominalInput = tinyNum('horo-iso-nominal', 'ISO 286 Nominal Diameter', 8, '1');
-    bindMm(jewelOdInput, 'jOd');
-    bindMm(jewelBoreInput, 'jBore');
-    bindMm(jewelPivotInput, 'jPivot');
-    bindMm(jewelInterfInput, 'jInterf');
-    bindMm(isoNominalInput, 'isoNom');
     const jewelOdLbl = createMachFieldLabel('Jewel OD', jewelOdInput);
     const jewelBoreLbl = createMachFieldLabel('Bore (mm)', jewelBoreInput);
     const jewelPivotLbl = createMachFieldLabel('Pivot (mm)', jewelPivotInput);
@@ -375,7 +366,6 @@ export class HorologyPanel {
     const chronoPoiseInput = tinyNum('horo-chrono-poise-um', 'Balance Poise Error (µm)', 0.25, '0.05');
     const chronoBeatErrInput = tinyNum('horo-chrono-beat-error-ms', 'Timegrapher Beat Error (ms)', 0.2, '0.05');
     const chronoLiftAngleInput = tinyNum('horo-chrono-lift-angle-deg', 'Balance Lift Angle (°)', 50, '1');
-    bindMm(this.#chronoBarrelIdInput, 'barrelId');
     const chronoBarrelIdLbl = createMachFieldLabel('Barrel Ø (mm)', this.#chronoBarrelIdInput);
     const chronoPresetSelect = sel<CaliberChronometryPresetId>(
       'horo-chrono-preset',
@@ -442,8 +432,18 @@ export class HorologyPanel {
     const caseDepthInput = tinyNum('horo-case-depth-m', 'Target Water-Resistance Depth (m)', 200, '10');
     this.#caseCordDiaInput = tinyNum('horo-case-cord-dia-mm', 'O-Ring Cord Diameter', 0.8, '0.05');
     this.#caseExtGapInput = tinyNum('horo-case-ext-gap-mm', 'Extrusion Clearance Gap', 0.05, '0.01');
-    bindMm(this.#caseCordDiaInput, 'caseCord');
-    bindMm(this.#caseExtGapInput, 'caseExtGap');
+    bindMmFields(mmVals, () => displayUnit, [
+      [moduleInput, 'mod'],
+      [thicknessInput, 'thick'],
+      [jewelOdInput, 'jOd'],
+      [jewelBoreInput, 'jBore'],
+      [jewelPivotInput, 'jPivot'],
+      [jewelInterfInput, 'jInterf'],
+      [isoNominalInput, 'isoNom'],
+      [this.#chronoBarrelIdInput, 'barrelId'],
+      [this.#caseCordDiaInput, 'caseCord'],
+      [this.#caseExtGapInput, 'caseExtGap'],
+    ]);
     const caseCordDiaLbl = createMachFieldLabel('Cord Ø (mm)', this.#caseCordDiaInput);
     const caseExtGapLbl = createMachFieldLabel('Ext Gap (mm)', this.#caseExtGapInput);
     const rotorAlloySelect = sel<RotorAlloyId>('horo-rotor-alloy', 'Rotor Rim Alloy', 'tungsten-heavy-18');
@@ -749,31 +749,30 @@ export class HorologyPanel {
         classicalBadgeEl.hidden = isChrono || isCaseRotor || p.normativelyVerified;
         classicalBadgeEl.textContent =
           p.provenance === 'classical-reference' ? CLASSICAL_REFERENCE_BADGE_TEXT : p.provenanceNote;
-        applyDataset(partStatusEl, {
-          state: p.isValid ? 'valid' : 'invalid',
-          deflectionMm: String(p.linearDeflectionMm),
-          provenance: p.provenance,
-        });
-        partStatusEl.textContent =
+        setStatusBox(
+          partStatusEl,
           `${p.title} · ${String(p.triangleCount)} tris (defl ${p.linearDeflectionMm.toExponential(1)} mm) · maxTol ${p.maxToleranceMm.toExponential(1)} mm` +
-          (p.depthingSummary !== null ? ` · ${p.depthingSummary}` : '');
-        applyDataset(vdaReadoutEl, {
+            (p.depthingSummary !== null ? ` · ${p.depthingSummary}` : ''),
+          { state: p.isValid ? 'valid' : 'invalid', deflectionMm: String(p.linearDeflectionMm), provenance: p.provenance },
+        );
+        setStatusBox(vdaReadoutEl, formatHorologyVdaSummary(p.vda4955), {
           subEdges: String(p.vda4955.subThresholdEdgeCount),
           subFaces: String(p.vda4955.subThresholdFaceCount),
           hasWarnings: String(p.vda4955.hasWarnings),
         });
-        vdaReadoutEl.textContent = formatHorologyVdaSummary(p.vda4955);
       } else {
         partStatusEl.dataset['state'] = 'idle';
         delete vdaReadoutEl.dataset['subEdges'];
       }
 
       if (st.lastStepExport !== null) {
-        stepExportStatusEl.dataset['stepBytes'] = String(st.lastStepExport.bytes);
-        stepExportStatusEl.textContent = `Exported ${st.lastStepExport.filename} (${formatByteCount(st.lastStepExport.bytes)}, ${st.lastStepExport.schema})`;
+        setStatusBox(
+          stepExportStatusEl,
+          `Exported ${st.lastStepExport.filename} (${formatByteCount(st.lastStepExport.bytes)}, ${st.lastStepExport.schema})`,
+          { stepBytes: String(st.lastStepExport.bytes) },
+        );
       } else {
-        delete stepExportStatusEl.dataset['stepBytes'];
-        stepExportStatusEl.textContent = '';
+        setStatusBox(stepExportStatusEl, '', { stepBytes: null });
       }
 
       // Tab 2 readouts
@@ -782,65 +781,78 @@ export class HorologyPanel {
         const j = f.jewel;
         const sideCpk = j.sideshakeCpk !== null ? j.sideshakeCpk.toFixed(2) : 'n/a';
         const endCpk = j.endshakeCpk !== null ? j.endshakeCpk.toFixed(2) : 'n/a';
-        applyDataset(jewelFitStatusEl, {
-          state: j.allWithinSpecRss ? 'pass' : 'warn',
-          sourceTag: j.sourceTag,
-          withinSpecRss: String(j.allWithinSpecRss),
-          withinSpecWc: String(j.allWithinSpecWorstCase),
-        });
-        jewelFitStatusEl.textContent =
+        setStatusBox(
+          jewelFitStatusEl,
           `[${j.sourceTag}] Ream Ø${j.reamedHoleMm.toFixed(3)} mm (${j.interferenceUm.toFixed(1)} µm press) · ` +
-          `Sideshake ${j.sideshakeNominalUm.toFixed(1)} µm WC[${j.sideshakeWcMinUm.toFixed(1)},${j.sideshakeWcMaxUm.toFixed(1)}] RSS[${j.sideshakeRssMinUm.toFixed(1)},${j.sideshakeRssMaxUm.toFixed(1)}] Cpk=${sideCpk} · ` +
-          `Endshake ${j.endshakeNominalUm.toFixed(1)} µm Cpk=${endCpk} · 3D Stack ${(f.stack3D.nominalMm * 1e3).toFixed(1)} µm (${j.allWithinSpecRss ? 'PASS' : 'WARN'})`;
+            `Sideshake ${j.sideshakeNominalUm.toFixed(1)} µm WC[${j.sideshakeWcMinUm.toFixed(1)},${j.sideshakeWcMaxUm.toFixed(1)}] RSS[${j.sideshakeRssMinUm.toFixed(1)},${j.sideshakeRssMaxUm.toFixed(1)}] Cpk=${sideCpk} · ` +
+            `Endshake ${j.endshakeNominalUm.toFixed(1)} µm Cpk=${endCpk} · 3D Stack ${(f.stack3D.nominalMm * 1e3).toFixed(1)} µm (${j.allWithinSpecRss ? 'PASS' : 'WARN'})`,
+          {
+            state: j.allWithinSpecRss ? 'pass' : 'warn',
+            sourceTag: j.sourceTag,
+            withinSpecRss: String(j.allWithinSpecRss),
+            withinSpecWc: String(j.allWithinSpecWorstCase),
+          },
+        );
 
         const iso = f.iso286;
         const h = f.bearingHousing;
-        applyDataset(isoStatusEl, { fit: iso.designation, housingZone: h.zone });
-        isoStatusEl.textContent =
+        setStatusBox(
+          isoStatusEl,
           `ISO 286 Ø${iso.nominalDiameterMm} ${iso.designation} (${iso.classification}): clr [${iso.minClearanceUm.toFixed(1)}, ${iso.maxClearanceUm.toFixed(1)}] µm · ` +
-          `Housing ${h.zone}: [${h.lowerDeviationUm >= 0 ? '+' : ''}${h.lowerDeviationUm.toFixed(1)}, ${h.upperDeviationUm >= 0 ? '+' : ''}${h.upperDeviationUm.toFixed(1)}] µm`;
+            `Housing ${h.zone}: [${h.lowerDeviationUm >= 0 ? '+' : ''}${h.lowerDeviationUm.toFixed(1)}, ${h.upperDeviationUm >= 0 ? '+' : ''}${h.upperDeviationUm.toFixed(1)}] µm`,
+          { fit: iso.designation, housingZone: h.zone },
+        );
 
         const s = f.screw;
-        applyDataset(screwStatusEl, { designation: s.designation, sourceTag: s.sourceTag });
-        screwStatusEl.textContent =
-          `${s.designation} [${s.sourceTag}]: Ø${s.majorDiameterMm.toFixed(2)}×P${s.pitchMm.toFixed(3)} · head Ø${s.headDiameterMm.toFixed(2)} · tap Ø${s.tapDrillMm.toFixed(2)} · clr Ø${s.clearanceHoleMm.toFixed(2)} mm`;
+        setStatusBox(
+          screwStatusEl,
+          `${s.designation} [${s.sourceTag}]: Ø${s.majorDiameterMm.toFixed(2)}×P${s.pitchMm.toFixed(3)} · head Ø${s.headDiameterMm.toFixed(2)} · tap Ø${s.tapDrillMm.toFixed(2)} · clr Ø${s.clearanceHoleMm.toFixed(2)} mm`,
+          { designation: s.designation, sourceTag: s.sourceTag },
+        );
 
         const p = f.steadyPins;
-        applyDataset(pinStatusEl, { valid: String(p.valid), symmetric: String(p.is180DegSymmetric) });
-        pinStatusEl.className = p.valid ? 'studio-status-line' : 'studio-alert';
-        pinStatusEl.textContent = p.valid
-          ? `Steady Pins (${String(p.pinCount)}): ASYMMETRIC FOOLPROOF PASS · dist ${p.minCenterDistanceMm?.toFixed(2) ?? 'n/a'} mm`
-          : `Steady Pins FAIL (180° symmetric=${String(p.is180DegSymmetric)}): ${p.errors.join(' | ')}`;
+        setStatusBox(
+          pinStatusEl,
+          p.valid
+            ? `Steady Pins (${String(p.pinCount)}): ASYMMETRIC FOOLPROOF PASS · dist ${p.minCenterDistanceMm?.toFixed(2) ?? 'n/a'} mm`
+            : `Steady Pins FAIL (180° symmetric=${String(p.is180DegSymmetric)}): ${p.errors.join(' | ')}`,
+          { valid: String(p.valid), symmetric: String(p.is180DegSymmetric) },
+          p.valid ? 'studio-status-line' : 'studio-alert',
+        );
 
         if (f.chronometry !== undefined) {
           const c = f.chronometry;
-          applyDataset(chronoStatusEl, {
-            state: c.allPassed ? 'pass' : 'fail',
-            coscPass: String(c.coscAllPassed),
-            beatSeverity: c.beatErrorSeverity,
-            vph: String(Math.round(c.beatRateVph)),
-            reserveHours: c.effectivePowerReserveHours.toFixed(2),
-            poiseNullDeg: c.poiseNullAmplitudeDeg.toFixed(2),
-          });
-          chronoStatusEl.className = c.allPassed ? 'studio-status-line' : 'studio-alert';
-          chronoStatusEl.textContent = formatChronometrySummary(c);
-          chronoSheetPreEl.hidden = false;
-          chronoSheetPreEl.textContent = c.timingSheetMarkdown;
+          setStatusBox(
+            chronoStatusEl,
+            formatChronometrySummary(c),
+            {
+              state: c.allPassed ? 'pass' : 'fail',
+              coscPass: String(c.coscAllPassed),
+              beatSeverity: c.beatErrorSeverity,
+              vph: String(Math.round(c.beatRateVph)),
+              reserveHours: c.effectivePowerReserveHours.toFixed(2),
+              poiseNullDeg: c.poiseNullAmplitudeDeg.toFixed(2),
+            },
+            c.allPassed ? 'studio-status-line' : 'studio-alert',
+          );
+          syncBannerText(chronoSheetPreEl, c.timingSheetMarkdown);
         }
         if (f.caseRotor !== undefined) {
           const cr = f.caseRotor;
-          applyDataset(caseRotorStatusEl, {
-            state: cr.allPassed ? 'pass' : 'fail',
-            sealingPass: String(cr.sealingPassed),
-            windingPass: String(cr.windingPassed),
-            ratingTier: cr.analyticalRatingTier,
-            stalled: String(cr.stalled),
-            pawlSkip: String(cr.pawlSkip),
-          });
-          caseRotorStatusEl.className = cr.allPassed ? 'studio-status-line' : 'studio-alert';
-          caseRotorStatusEl.textContent = formatCaseRotorSummary(cr);
-          caseRotorSheetPreEl.hidden = false;
-          caseRotorSheetPreEl.textContent = cr.benchSheetMarkdown;
+          setStatusBox(
+            caseRotorStatusEl,
+            formatCaseRotorSummary(cr),
+            {
+              state: cr.allPassed ? 'pass' : 'fail',
+              sealingPass: String(cr.sealingPassed),
+              windingPass: String(cr.windingPassed),
+              ratingTier: cr.analyticalRatingTier,
+              stalled: String(cr.stalled),
+              pawlSkip: String(cr.pawlSkip),
+            },
+            cr.allPassed ? 'studio-status-line' : 'studio-alert',
+          );
+          syncBannerText(caseRotorSheetPreEl, cr.benchSheetMarkdown);
         }
       } else {
         delete jewelFitStatusEl.dataset['state'];
@@ -853,18 +865,15 @@ export class HorologyPanel {
       // Tab 3 readouts
       if (st.hg2Pair !== null) {
         const hg2 = st.hg2Pair;
-        applyDataset(hg2StatusEl, {
-          state: 'valid',
-          instances: String(hg2.totalInstances),
-          deflectionMm: String(hg2.linearDeflectionMm),
-        });
-        hg2StatusEl.textContent =
-          `${hg2.depthingSummary} · ${String(hg2.totalInstances)} instances (${String(hg2.totalTriangles)} tris, defl ${hg2.linearDeflectionMm.toExponential(1)} mm) · ${hg2.wheelJewelSummary}`;
-        applyDataset(hg2VdaStatusEl, {
+        setStatusBox(
+          hg2StatusEl,
+          `${hg2.depthingSummary} · ${String(hg2.totalInstances)} instances (${String(hg2.totalTriangles)} tris, defl ${hg2.linearDeflectionMm.toExponential(1)} mm) · ${hg2.wheelJewelSummary}`,
+          { state: 'valid', instances: String(hg2.totalInstances), deflectionMm: String(hg2.linearDeflectionMm) },
+        );
+        setStatusBox(hg2VdaStatusEl, formatHorologyVdaSummary(hg2.vda4955), {
           subEdges: String(hg2.vda4955.subThresholdEdgeCount),
           subFaces: String(hg2.vda4955.subThresholdFaceCount),
         });
-        hg2VdaStatusEl.textContent = formatHorologyVdaSummary(hg2.vda4955);
       } else {
         hg2StatusEl.dataset['state'] = 'idle';
         delete hg2VdaStatusEl.dataset['subEdges'];
@@ -872,29 +881,29 @@ export class HorologyPanel {
 
       if (st.hg2MeshResult !== null) {
         const m = st.hg2MeshResult;
-        applyDataset(hg2MeshStatusEl, {
+        setStatusBox(hg2MeshStatusEl, formatHg2MeshSummary(m), {
           passed: String(m.passed),
           overlapMm3: String(m.maxOverlapVolumeMm3),
           interferenceSteps: String(m.interferenceStepCount),
           steps: String(m.steps),
         });
-        hg2MeshStatusEl.textContent = formatHg2MeshSummary(m);
       } else {
         delete hg2MeshStatusEl.dataset['passed'];
       }
 
       if (st.lastHg2Handoff !== null) {
         const h = st.lastHg2Handoff;
-        hg2H07BadgeEl.dataset['forbiddenTokens'] = String(h.forbiddenTokenCount);
-        hg2H07BadgeEl.textContent = `H-07 DECLARED-GAP Turning Handoff · ${String(h.forbiddenTokenCount)} forbidden G-code tokens`;
-        applyDataset(hg2HandoffStatusEl, {
-          state: 'valid',
-          stepBytes: String(h.stepBytes),
-          forbiddenTokens: String(h.forbiddenTokenCount),
-        });
-        hg2HandoffStatusEl.textContent = `${h.summary} · ${h.bundleFilename} (${formatByteCount(h.bundleBytes)})`;
-        hg2SheetPreviewEl.hidden = false;
-        hg2SheetPreviewEl.textContent = h.setupSheetMarkdown.split('\n').slice(0, 14).join('\n');
+        setStatusBox(
+          hg2H07BadgeEl,
+          `H-07 DECLARED-GAP Turning Handoff · ${String(h.forbiddenTokenCount)} forbidden G-code tokens`,
+          { forbiddenTokens: String(h.forbiddenTokenCount) },
+        );
+        setStatusBox(
+          hg2HandoffStatusEl,
+          `${h.summary} · ${h.bundleFilename} (${formatByteCount(h.bundleBytes)})`,
+          { state: 'valid', stepBytes: String(h.stepBytes), forbiddenTokens: String(h.forbiddenTokenCount) },
+        );
+        syncBannerText(hg2SheetPreviewEl, h.setupSheetMarkdown.split('\n').slice(0, 14).join('\n'));
       } else {
         delete hg2H07BadgeEl.dataset['forbiddenTokens'];
         delete hg2HandoffStatusEl.dataset['state'];
