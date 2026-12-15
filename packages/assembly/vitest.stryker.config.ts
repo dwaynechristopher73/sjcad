@@ -17,6 +17,8 @@ export default defineConfig({
       'tests/smoke.test.ts',
       'tests/mechanisms/planar-kinematics.test.ts',
       'tests/mechanisms/bolted-joint-and-shaft-keyway.test.ts',
+      'tests/springs/helical-springs-fatigue-buckling.test.ts',
+      'tests/springs/belleville-disc-springs.test.ts',
     ],
   },
 });
