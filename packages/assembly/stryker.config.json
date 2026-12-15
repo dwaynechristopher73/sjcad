@@ -22,7 +22,9 @@
     "src/mate-residuals.ts",
     "src/mate-solver.ts",
     "src/mechanisms/planar-kinematics.ts",
-    "src/mechanisms/bolted-joint-and-shaft-keyway.ts"
+    "src/mechanisms/bolted-joint-and-shaft-keyway.ts",
+    "src/springs/helical-springs-fatigue-buckling.ts",
+    "src/springs/belleville-disc-springs.ts"
   ],
   "thresholds": {
     "high": 80,

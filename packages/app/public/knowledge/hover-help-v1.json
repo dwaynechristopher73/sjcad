@@ -1726,6 +1726,66 @@
       "category": "Machinery & Sheet Metal",
       "summary": "Run the nonlinear Levenberg-Marquardt SE(3) mate solver and report linear/angular residuals."
     },
+    "mach-spr-belleville-h0-ratio": {
+      "title": "Belleville Cone Height Ratio (h0/t)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the dimensionless free cone height to disc thickness ratio (h0/t) controlling the Almen-Laszlo load-deflection curve shape.",
+      "tip": "Ratios <= 0.40 are near-linear, around 1.414 produce a zero-stiffness plateau, above 1.414 risk negative-rate snap-through, and above 2.828 latch bistably."
+    },
+    "mach-spr-belleville-mat": {
+      "title": "Belleville Disc Spring Alloy",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose the reference-default conical disc spring alloy for elastic modulus, Poisson ratio, static rim yield, and cyclic Goodman tensile fatigue.",
+      "tip": "Verify nominal catalog strength against physical mill-lot and heat-treat certificates before shop release."
+    },
+    "mach-spr-belleville-od-mm": {
+      "title": "Belleville Disc Outer Diameter",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Specify the conical disc washer outer diameter (synced across mm, um, and in) for Almen-Laszlo force, 4-point stress, and radial bore clearance checks.",
+      "tip": "Loaded outer diameter expands as the cone flattens; keep positive housing bore clearance to prevent radial seizure."
+    },
+    "mach-spr-direction": {
+      "title": "Torsion Spring Loading Direction",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose whether torque winds the helical torsion coils tighter (favorable residual stress) or unwinds them against cold-coiling residual stress.",
+      "tip": "Unwind loading applies a 0.60x effective bending yield knockdown and flags a wrong-way failure warning."
+    },
+    "mach-spr-free-len-mm": {
+      "title": "Compression Spring Free Length",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Specify the unloaded helical compression spring length L0 (synced across mm, um, and in) for clash allowance and exact material-dependent Euler-Haringx buckling.",
+      "tip": "Slender unguided springs exceeding the absolute stable length require a guide rod or housing sleeve to prevent lateral buckling."
+    },
+    "mach-spr-mean-dia-mm": {
+      "title": "Spring Mean Coil Diameter",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Specify the center-to-center mean coil diameter D (synced across mm, um, and in) governing spring index C = D/d, stiffness, Wahl curvature, and surge frequency.",
+      "tip": "Keep spring index C between 4 and 12 to avoid severe inner-coil curvature stress or coil tangling."
+    },
+    "mach-spr-mode": {
+      "title": "Springs & Belleville Bench Mode",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select between Helical Compression Spring, Helical Torsion Spring, or Almen-Laszlo Belleville Conical Disc Stack engineering analysis.",
+      "tip": "Emits 1:1 LightBurn SVG and AC1015 DXF schematics plus deterministic LF-only Markdown calculation sheets off-thread."
+    },
+    "mach-spr-stack-parallel": {
+      "title": "Belleville Parallel Disc Count (np)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the number of nested parallel conical discs per series packet to multiply stack force and evaluate cone-on-cone friction hysteresis.",
+      "tip": "Stacking more than 3-4 discs in parallel sharply amplifies loading/unloading hysteresis friction and can lock up preload repeatability."
+    },
+    "mach-spr-wire-dia-mm": {
+      "title": "Spring Wire Diameter",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Specify the round spring wire diameter d (synced across mm, um, and in) for power-law tensile strength, spring rate, and Wahl/curved-beam stresses.",
+      "tip": "Rate scales with wire diameter to the fourth power; measure physical wire stock with a micrometer."
+    },
+    "mach-spr-wire-mat": {
+      "title": "Helical Spring Wire Alloy",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose the reference-default spring wire alloy for shear/elastic moduli, density, cold-drawn power-law tensile strength, and Zimmerli fatigue limits.",
+      "tip": "Nominal presets carry reference-default provenance; validate against wire mill certificates for production hardware."
+    },
     "mach-tab-hlr": {
       "title": "2D HLR Drawings Tab",
       "category": "Machinery & Sheet Metal",

@@ -95,3 +95,4 @@ export * from './interference.js';
 export * from './interference-benchmark.js';
 export * from './exploded-view.js';
 export * from './mechanisms/index.js';
+export * from './springs/index.js';

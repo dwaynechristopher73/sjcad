@@ -142,6 +142,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'assembly-mate-solver-b',
       'assembly-mechanisms-kinematics',
       'assembly-mechanisms-joints',
+      'assembly-springs-helical',
+      'assembly-springs-belleville',
     ]),
   }),
   Object.freeze({

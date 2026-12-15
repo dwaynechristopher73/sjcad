@@ -29,12 +29,20 @@ import type {
 } from '@sjcad/kernel';
 import type {
   AssemblyMateKindV2,
+  BellevilleCharacteristicRegime,
+  BellevilleMaterialId,
   BoltLubricationPresetId,
   BoltPropertyClassId,
+  CustomBellevilleMaterialOverride,
+  CustomSpringWireMaterialOverride,
   GrashofLinkageClass,
   MateSolveStatus,
   PairContactStatus,
   RadialCamMotionLaw,
+  SpringSourceTag,
+  SpringsBenchMode,
+  SpringWireMaterialId,
+  TorsionLoadingDirection,
 } from '@sjcad/assembly';
 import type {
   AutomaticWindingMechanismKind,
@@ -866,7 +874,8 @@ export type HlrSourceKind =
   | 'active-document'
   | 'active-sheet-metal'
   | 'active-assembly'
-  | 'mechanisms-bench';
+  | 'mechanisms-bench'
+  | 'springs-belleville-bench';
 
 export type MachineryMechanismsMode =
   | 'four-bar'
@@ -905,6 +914,59 @@ export interface MachineryMechanismsReportPayload {
   readonly governingKeyMode: 'crushing' | 'shear' | 'none';
   readonly warnings: readonly string[];
   readonly calculationSheetMarkdown: string;
+}
+
+export interface MachinerySpringsRequestParams {
+  readonly mode: SpringsBenchMode;
+  readonly wireMaterialId: SpringWireMaterialId;
+  readonly bellevilleMaterialId: BellevilleMaterialId;
+  readonly torsionDirection: TorsionLoadingDirection;
+  readonly wireDiameterMm: number;
+  readonly meanCoilDiameterMm: number;
+  readonly freeLengthMm: number;
+  readonly bellevilleOuterDiameterMm: number;
+  readonly bellevilleH0OverTRatio: number;
+  readonly bellevilleParallelCount: number;
+  readonly customWireMaterial?: CustomSpringWireMaterialOverride | null | undefined;
+  readonly customBellevilleMaterial?: CustomBellevilleMaterialOverride | null | undefined;
+  readonly isGuided?: boolean | undefined;
+  readonly activeCoils?: number | undefined;
+  readonly minDeflectionMm?: number | undefined;
+  readonly maxDeflectionMm?: number | undefined;
+  readonly excitationFreqHz?: number | undefined;
+  readonly minTorqueNmm?: number | undefined;
+  readonly maxTorqueNmm?: number | undefined;
+  readonly arborDiameterMm?: number | null | undefined;
+  readonly bellevilleInnerDiameterMm?: number | undefined;
+  readonly bellevilleThicknessMm?: number | undefined;
+  readonly bellevilleMinDeflectionMm?: number | undefined;
+  readonly bellevilleMaxDeflectionMm?: number | undefined;
+  readonly bellevilleSeriesCount?: number | undefined;
+  readonly coneFrictionMuM?: number | undefined;
+  readonly edgeFrictionMuR?: number | undefined;
+  readonly guideRodDiameterMm?: number | null | undefined;
+  readonly housingBoreDiameterMm?: number | null | undefined;
+}
+
+export interface MachinerySpringsReportPayload {
+  readonly mode: SpringsBenchMode;
+  readonly passed: boolean;
+  readonly sourceTag: SpringSourceTag;
+  readonly springRateNPerMm: number | null;
+  readonly wahlFactorKw: number | null;
+  readonly staticSafetyFactor: number;
+  readonly fatigueSafetyFactor: number;
+  readonly bucklingSafetyFactor: number | null;
+  readonly surgeHarmonicRatio: number | null;
+  readonly arborClearanceMm: number | null;
+  readonly bellevilleRegime: BellevilleCharacteristicRegime | null;
+  readonly stackForceLoadingN: number | null;
+  readonly hysteresisBandwidthPct: number | null;
+  readonly outerEnvelopeWidthMm: number;
+  readonly outerEnvelopeHeightMm: number;
+  readonly warnings: readonly string[];
+  readonly calculationSheetMarkdown: string;
+  readonly reportJson: string;
 }
 
 export type DrawingSectionAxis = 'X' | 'Y' | 'Z';
@@ -955,6 +1017,7 @@ export interface HlrPreviewRequestParams {
   readonly includeHiddenLines: boolean;
   readonly drawingSheet?: TechnicalDrawingRequestParams | undefined;
   readonly mechanisms?: MachineryMechanismsRequestParams | undefined;
+  readonly springs?: MachinerySpringsRequestParams | undefined;
 }
 
 export interface HlrViewSummaryPayload {
@@ -996,6 +1059,7 @@ export interface HlrPreviewPayload {
   readonly pmi3dScene?: Pmi3DAnnotationScene | undefined;
   readonly pmiStackResult?: PmiToleranceStackLinkResult | undefined;
   readonly mechanismsReport?: MachineryMechanismsReportPayload | undefined;
+  readonly springsReport?: MachinerySpringsReportPayload | undefined;
 }
 
 export type HlrPackageExportFormat =
