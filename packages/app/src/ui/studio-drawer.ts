@@ -1441,8 +1441,7 @@ export class StudioDrawer {
 
   #showLocalParamError(code: string, message: string): void {
     this.#paramsAlertEl.hidden = false;
-    this.#paramsAlertEl.dataset['errorCode'] = code;
-    this.#paramsAlertEl.textContent = `${code}: ${message}`;
+    setStatusBox(this.#paramsAlertEl, `${code}: ${message}`, { errorCode: code });
   }
 
   #syncMetadataOptions(metadata: StudioMetadataPayload | null): void {

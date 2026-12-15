@@ -46,6 +46,7 @@ import {
   formatDisplayLengthValue,
   hiddenEl,
   makeNumInput,
+  setActivePane,
   setDisabled,
   setDisplayVisible,
   setStatusBox,
@@ -729,9 +730,7 @@ export class HorologyPanel {
       if (!st.open) return;
 
       tabStrip.setActive(st.activeTab);
-      gearsPane.hidden = st.activeTab !== 'gears';
-      jewelsPane.hidden = st.activeTab !== 'jewels';
-      hg2Pane.hidden = st.activeTab !== 'hg2';
+      setActivePane(st.activeTab, { gears: gearsPane, jewels: jewelsPane, hg2: hg2Pane });
 
       syncBannerText(errorEl, st.error);
 

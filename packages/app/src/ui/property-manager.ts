@@ -11,6 +11,7 @@ import type {
 import { formatLength } from '@sjcad/kernel/precision';
 import { createEl, createIcon } from './dom.js';
 import {
+  applyDataset,
   buildNamedEntityOptions,
   createActionButton,
   createBadge,
@@ -27,7 +28,10 @@ import {
   createStatusBanner,
   getUiSelectOptions,
   populateSelectOptions,
+  setDisabled,
+  syncBannerText,
   syncInputValue,
+  syncUnitLabels,
 } from './panel-helpers.js';
 import { ConstructPropertyManagerController } from './property-manager-construct.js';
 import { M34cPropertyManagerController } from './property-manager-m34c.js';
@@ -816,9 +820,7 @@ export class PropertyManagerPanel {
     c.radiusField.hidden = isVariable;
     c.radiusStartField.hidden = !isVariable;
     c.radiusEndField.hidden = !isVariable;
-    c.radiusUnit.textContent = unit;
-    c.radiusStartUnit.textContent = unit;
-    c.radiusEndUnit.textContent = unit;
+    syncUnitLabels(unit, c.radiusUnit, c.radiusStartUnit, c.radiusEndUnit);
     syncInputValue(c.radiusInput, draft.radius);
     syncInputValue(c.radiusStartInput, draft.radiusStart);
     syncInputValue(c.radiusEndInput, draft.radiusEnd);
@@ -1167,22 +1169,9 @@ export class PropertyManagerPanel {
     this.element.dataset['kind'] = panel.draft.kind;
     this.#titleEl.textContent = `${panel.mode === 'create' ? 'Create' : 'Edit'} ${KIND_LABELS[panel.draft.kind]}`;
 
-    this.#okBtn.disabled = busy;
-    this.#cancelBtn.disabled = busy;
-
-    if (panel.error !== null) {
-      this.#errorEl.hidden = false;
-      this.#errorEl.textContent = panel.error;
-      if (panel.errorCode != null) {
-        this.#errorEl.dataset['errorCode'] = panel.errorCode;
-      } else {
-        delete this.#errorEl.dataset['errorCode'];
-      }
-    } else {
-      this.#errorEl.hidden = true;
-      this.#errorEl.textContent = '';
-      delete this.#errorEl.dataset['errorCode'];
-    }
+    setDisabled(busy, this.#okBtn, this.#cancelBtn);
+    syncBannerText(this.#errorEl, panel.error);
+    applyDataset(this.#errorEl, { errorCode: panel.error !== null ? (panel.errorCode ?? null) : null });
 
     // Only rebuild form inputs when opening a new create/edit session so active inputs keep focus.
     if (this.#activeSessionKey !== panel.sessionKey) {

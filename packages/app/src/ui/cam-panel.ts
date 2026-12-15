@@ -45,6 +45,8 @@ import {
   formatTruncatedLines,
   hiddenEl,
   makeNumInput,
+  setActivePane,
+  setDisabled,
   setDisplayVisible,
   setStatusBox,
   syncBannerText,
@@ -732,9 +734,7 @@ export class CamPanel {
       if (!state.open) return;
 
       tabStrip.setActive(state.activeTab);
-      tpPane.hidden = state.activeTab !== 'toolpaths';
-      simPane.hidden = state.activeTab !== 'sim';
-      postPane.hidden = state.activeTab !== 'post';
+      setActivePane(state.activeTab, { toolpaths: tpPane, sim: simPane, post: postPane });
 
       syncBannerText(errorEl, state.error);
 
@@ -743,16 +743,12 @@ export class CamPanel {
       const hasWh = state.toolpath?.workholdingMeta !== undefined;
       const hasHs = state.toolpath?.highSpeedMeta !== undefined;
       const hasTurnPost = state.post?.turningBackPlot !== undefined || state.post?.millTurnBackPlot !== undefined;
-      genBtn.disabled = state.busy;
+      setDisabled(state.busy, genBtn, turnGenBtn, whEmitBtn, hsEmitBtn);
       clrBtn.disabled = state.busy || (!hasTp && state.sim === null);
-      simBtn.disabled = state.busy || !hasTp || hasTurn || hasWh || hasHs;
-      postBtn.disabled = state.busy || !hasTp || hasTurn || hasWh || hasHs;
+      setDisabled(state.busy || !hasTp || hasTurn || hasWh || hasHs, simBtn, postBtn);
       dlBtn.disabled = state.busy || state.post === null;
-      turnGenBtn.disabled = state.busy;
       turnPostBtn.disabled = state.busy || !hasTurn;
       turnDlBtn.disabled = state.busy || !hasTurnPost;
-      whEmitBtn.disabled = state.busy;
-      hsEmitBtn.disabled = state.busy;
 
       if (state.toolpath !== null) {
         const t = state.toolpath;

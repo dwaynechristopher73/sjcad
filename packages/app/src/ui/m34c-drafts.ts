@@ -12,7 +12,6 @@ import type {
   DirectFaceOffsetJoinType,
   DisplayUnit,
   DocumentEvaluation,
-  DraftFeatureParams,
   DraftNeutralPlaneRef,
   EvaluatedFeature,
   FeatureId,
@@ -20,18 +19,14 @@ import type {
   HoleFeatureParams,
   HoleThreadMode,
   IsoMetricThreadDesignation,
-  MoldCompensationFeatureParams,
   MoldCompensationRole,
   MoldCompensationScaleMode,
-  MoveCopyBodyFeatureParams,
   OriginPlaneId,
   RibDirectionMode,
-  RibFeatureParams,
   RibSideMode,
   ScaleBodyFeatureParams,
   SketchPlaneRef,
   SplitBodyDocToolSpec,
-  SplitBodyFeatureParams,
   SplitKeepSides,
   TopoFaceSelector,
   Vec3,
@@ -43,10 +38,13 @@ import {
   convertDisplayLengthString,
   formatEditableLengthMm,
   formatLosslessDisplayMm,
+  guardDraft as guard,
   parseDisplayLengthMm as parseDisplayLengthToMm,
   parseDisplayVec3Mm,
   parseFiniteNumber,
   parseVec3Numbers,
+  runDraftValidation,
+  unwrapDraftOk as reqOk,
 } from './panel-helpers.js';
 import type { DraftValidationResult, EvaluatedSketchFeature } from './state.js';
 
@@ -850,310 +848,224 @@ export function validateM34cDraft(
   draft: M34cDraft,
   unit: DisplayUnit = 'mm',
 ): DraftValidationResult {
-  const fail = (error: string): DraftValidationResult => ({ ok: false, error });
-  const name = draft.name.trim();
-  if (name.length === 0) return fail('Feature name is required.');
-  if (draft.targetFeatureId.trim().length === 0) return fail('Select a target solid body.');
-  const ok = <K extends M34cFeatureKind>(
-    kind: K,
-    params: Extract<DraftValidationResult, { readonly ok: true }>['input'] extends infer U
-      ? U extends { readonly kind: K; readonly params: infer P }
-        ? P
-        : never
-      : never,
-  ): DraftValidationResult => {
-    const entry = { kind, name, params } as Extract<DraftValidationResult, { readonly ok: true }>['input'];
-    return {
-      ok: true,
-      input: entry,
-      patch: entry as Extract<DraftValidationResult, { readonly ok: true }>['patch'],
-      preview: null,
-    };
-  };
+  const lenMm = (raw: string, label: string, positive: boolean): number =>
+    reqOk(parseDisplayLengthToMm(raw, unit, label, positive)).mm;
+  const vecMm = (x: string, y: string, z: string, label: string): Vec3 =>
+    reqOk(parseDisplayVec3Mm(x, y, z, unit, label)).vec;
+  const fin = (raw: string, label: string): number => reqOk(parseFiniteNumber(raw, label)).value;
+  const axisVec = (preset: Parameters<typeof resolveAxisPresetVector>[0], x: string, y: string, z: string, label: string): Vec3 =>
+    reqOk(resolveAxisPresetVector(preset, x, y, z, label)).vec;
   const deg2Rad = (deg: number): number => (deg * Math.PI) / 180;
 
-  switch (draft.kind) {
-    case 'hole': {
-      const origRes = parseDisplayVec3Mm(draft.originX, draft.originY, draft.originZ, unit, 'Origin');
-      if (!origRes.ok) return origRes;
+  return runDraftValidation((): DraftValidationResult => {
+    const name = draft.name.trim();
+    guard(name.length === 0, 'Feature name is required.');
+    guard(draft.targetFeatureId.trim().length === 0, 'Select a target solid body.');
+    const ok = <K extends M34cFeatureKind>(
+      kind: K,
+      params: Extract<DraftValidationResult, { readonly ok: true }>['input'] extends infer U
+        ? U extends { readonly kind: K; readonly params: infer P }
+          ? P
+          : never
+        : never,
+    ): DraftValidationResult => {
+      const entry = { kind, name, params } as Extract<DraftValidationResult, { readonly ok: true }>['input'];
+      return {
+        ok: true,
+        input: entry,
+        patch: entry as Extract<DraftValidationResult, { readonly ok: true }>['patch'],
+        preview: null,
+      };
+    };
 
-      const axisRes = resolveAxisPresetVector(draft.axisPreset, draft.axisX, draft.axisY, draft.axisZ, 'Drill axis');
-      if (!axisRes.ok) return axisRes;
+    switch (draft.kind) {
+      case 'hole': {
+        const origin = vecMm(draft.originX, draft.originY, draft.originZ, 'Origin');
+        const axis = axisVec(draft.axisPreset, draft.axisX, draft.axisY, draft.axisZ, 'Drill axis');
+        const diaMm = lenMm(draft.diameter, 'Diameter', true);
+        const depthMm = !draft.through ? lenMm(draft.depth, 'Depth', true) : undefined;
+        const preset = draft.threadEnabled ? lookupUiIsoThreadPreset(draft.threadDesignation) : null;
+        const effectiveBoreDia = preset !== null ? preset.tapDrillDiameterMm : diaMm;
 
-      const diaRes = parseDisplayLengthToMm(draft.diameter, unit, 'Diameter', true);
-      if (!diaRes.ok) return diaRes;
-
-      let depthMm: number | undefined;
-      if (!draft.through) {
-        const depRes = parseDisplayLengthToMm(draft.depth, unit, 'Depth', true);
-        if (!depRes.ok) return depRes;
-        depthMm = depRes.mm;
-      }
-
-      const preset = draft.threadEnabled ? lookupUiIsoThreadPreset(draft.threadDesignation) : null;
-      const effectiveBoreDia = preset !== null ? preset.tapDrillDiameterMm : diaRes.mm;
-
-      let counterbore: HoleFeatureParams['counterbore'];
-      if (draft.holeKind === 'counterbore') {
-        const cbDia = parseDisplayLengthToMm(draft.cboreDiameter, unit, 'Counterbore diameter', true);
-        if (!cbDia.ok) return cbDia;
-        const cbDep = parseDisplayLengthToMm(draft.cboreDepth, unit, 'Counterbore depth', true);
-        if (!cbDep.ok) return cbDep;
-        if (cbDia.mm <= effectiveBoreDia) {
-          return fail(
-            `Counterbore diameter (${cbDia.mm.toFixed(2)} mm) must exceed bore diameter (${effectiveBoreDia.toFixed(2)} mm).`,
+        let counterbore: HoleFeatureParams['counterbore'];
+        if (draft.holeKind === 'counterbore') {
+          const cbDia = lenMm(draft.cboreDiameter, 'Counterbore diameter', true);
+          const cbDep = lenMm(draft.cboreDepth, 'Counterbore depth', true);
+          guard(
+            cbDia <= effectiveBoreDia,
+            `Counterbore diameter (${cbDia.toFixed(2)} mm) must exceed bore diameter (${effectiveBoreDia.toFixed(2)} mm).`,
           );
-        }
-        if (depthMm !== undefined && cbDep.mm >= depthMm) {
-          return fail(
-            `Counterbore depth (${cbDep.mm.toFixed(2)} mm) must be less than hole depth (${depthMm.toFixed(2)} mm).`,
+          guard(
+            depthMm !== undefined && cbDep >= depthMm,
+            `Counterbore depth (${cbDep.toFixed(2)} mm) must be less than hole depth (${(depthMm ?? 0).toFixed(2)} mm).`,
           );
+          counterbore = { diameterMm: cbDia, depthMm: cbDep };
         }
-        counterbore = { diameterMm: cbDia.mm, depthMm: cbDep.mm };
-      }
 
-      let countersink: HoleFeatureParams['countersink'];
-      if (draft.holeKind === 'countersink') {
-        const csDia = parseDisplayLengthToMm(draft.csinkDiameter, unit, 'Countersink diameter', true);
-        if (!csDia.ok) return csDia;
-        const csAng = parseFiniteNumber(draft.csinkAngleDeg, 'Countersink angle');
-        if (!csAng.ok) return csAng;
-        if (csAng.value <= 1 || csAng.value >= 179) {
-          return fail('Countersink angle must be strictly between 1° and 179°.');
-        }
-        if (csDia.mm <= effectiveBoreDia) {
-          return fail(
-            `Countersink diameter (${csDia.mm.toFixed(2)} mm) must exceed bore diameter (${effectiveBoreDia.toFixed(2)} mm).`,
+        let countersink: HoleFeatureParams['countersink'];
+        if (draft.holeKind === 'countersink') {
+          const csDia = lenMm(draft.csinkDiameter, 'Countersink diameter', true);
+          const csAng = fin(draft.csinkAngleDeg, 'Countersink angle');
+          guard(csAng <= 1 || csAng >= 179, 'Countersink angle must be strictly between 1° and 179°.');
+          guard(
+            csDia <= effectiveBoreDia,
+            `Countersink diameter (${csDia.toFixed(2)} mm) must exceed bore diameter (${effectiveBoreDia.toFixed(2)} mm).`,
           );
+          countersink = { diameterMm: csDia, angleRad: deg2Rad(csAng) };
         }
-        countersink = { diameterMm: csDia.mm, angleRad: deg2Rad(csAng.value) };
+
+        const notes = draft.notes.trim();
+        const params: HoleFeatureParams = {
+          targetFeatureId: draft.targetFeatureId,
+          placement: { kind: 'explicit3D', origin, axis },
+          holeKind: draft.holeKind,
+          diameter: effectiveBoreDia,
+          ...(depthMm !== undefined ? { depth: depthMm } : {}),
+          through: draft.through,
+          ...(counterbore !== undefined ? { counterbore } : {}),
+          ...(countersink !== undefined ? { countersink } : {}),
+          ...(draft.threadEnabled ? { threadSpec: { mode: draft.threadMode, designation: draft.threadDesignation } } : {}),
+          ...(notes.length > 0 ? { notes } : {}),
+        };
+        return ok('hole', params);
       }
 
-      const notes = draft.notes.trim();
-      const params: HoleFeatureParams = {
-        targetFeatureId: draft.targetFeatureId,
-        placement: { kind: 'explicit3D', origin: origRes.vec, axis: axisRes.vec },
-        holeKind: draft.holeKind,
-        diameter: effectiveBoreDia,
-        ...(depthMm !== undefined ? { depth: depthMm } : {}),
-        through: draft.through,
-        ...(counterbore !== undefined ? { counterbore } : {}),
-        ...(countersink !== undefined ? { countersink } : {}),
-        ...(draft.threadEnabled
-          ? { threadSpec: { mode: draft.threadMode, designation: draft.threadDesignation } }
-          : {}),
-        ...(notes.length > 0 ? { notes } : {}),
-      };
-      return ok('hole', params);
-    }
-
-    case 'draft': {
-      if (draft.faces.length === 0) return fail('Pick at least one side face to draft in the 3D viewport.');
-      const angRes = parseFiniteNumber(draft.angleDeg, 'Draft angle');
-      if (!angRes.ok) return angRes;
-      if (Math.abs(angRes.value) < 0.01 || Math.abs(angRes.value) >= 45) {
-        return fail('Draft angle must be non-zero and strictly within (-45°, +45°).');
-      }
-      const pullRes = resolveAxisPresetVector(draft.pullPreset, draft.pullX, draft.pullY, draft.pullZ, 'Pull direction');
-      if (!pullRes.ok) return pullRes;
-
-      let neutralPlane: DraftNeutralPlaneRef;
-      if (draft.neutralPlaneChoice === 'explicit') {
-        const nz = parseDisplayLengthToMm(draft.neutralOriginZ, unit, 'Neutral plane Z', false);
-        if (!nz.ok) return nz;
-        neutralPlane = { kind: 'explicit', origin: [0, 0, nz.mm], normal: pullRes.vec };
-      } else {
-        neutralPlane = parsePlaneRefChoice(draft.neutralPlaneChoice);
+      case 'draft': {
+        guard(draft.faces.length === 0, 'Pick at least one side face to draft in the 3D viewport.');
+        const angVal = fin(draft.angleDeg, 'Draft angle');
+        guard(Math.abs(angVal) < 0.01 || Math.abs(angVal) >= 45, 'Draft angle must be non-zero and strictly within (-45°, +45°).');
+        const pullDirection = axisVec(draft.pullPreset, draft.pullX, draft.pullY, draft.pullZ, 'Pull direction');
+        const neutralPlane: DraftNeutralPlaneRef =
+          draft.neutralPlaneChoice === 'explicit'
+            ? { kind: 'explicit', origin: [0, 0, lenMm(draft.neutralOriginZ, 'Neutral plane Z', false)], normal: pullDirection }
+            : parsePlaneRefChoice(draft.neutralPlaneChoice);
+        return ok('draft', {
+          targetFeatureId: draft.targetFeatureId,
+          faces: draft.faces,
+          angleRad: deg2Rad(angVal),
+          pullDirection,
+          neutralPlane,
+        });
       }
 
-      const params: DraftFeatureParams = {
-        targetFeatureId: draft.targetFeatureId,
-        faces: draft.faces,
-        angleRad: deg2Rad(angRes.value),
-        pullDirection: pullRes.vec,
-        neutralPlane,
-      };
-      return ok('draft', params);
-    }
-
-    case 'rib': {
-      if (draft.sketchFeatureId.trim().length === 0) {
-        return fail('Select an open 2D sketch profile for the rib.');
+      case 'rib': {
+        guard(draft.sketchFeatureId.trim().length === 0, 'Select an open 2D sketch profile for the rib.');
+        const thickness = lenMm(draft.thickness, 'Rib thickness', true);
+        const depthMm = draft.depth.trim().length > 0 ? lenMm(draft.depth, 'Rib depth', true) : undefined;
+        return ok('rib', {
+          targetFeatureId: draft.targetFeatureId,
+          sketchFeatureId: draft.sketchFeatureId,
+          thickness,
+          ...(depthMm !== undefined ? { depth: depthMm } : {}),
+          directionMode: draft.directionMode,
+          sideMode: draft.sideMode,
+          flipDirection: draft.flipDirection,
+        });
       }
-      const thickRes = parseDisplayLengthToMm(draft.thickness, unit, 'Rib thickness', true);
-      if (!thickRes.ok) return thickRes;
-      let depthMm: number | undefined;
-      if (draft.depth.trim().length > 0) {
-        const depRes = parseDisplayLengthToMm(draft.depth, unit, 'Rib depth', true);
-        if (!depRes.ok) return depRes;
-        depthMm = depRes.mm;
-      }
-      const params: RibFeatureParams = {
-        targetFeatureId: draft.targetFeatureId,
-        sketchFeatureId: draft.sketchFeatureId,
-        thickness: thickRes.mm,
-        ...(depthMm !== undefined ? { depth: depthMm } : {}),
-        directionMode: draft.directionMode,
-        sideMode: draft.sideMode,
-        flipDirection: draft.flipDirection,
-      };
-      return ok('rib', params);
-    }
 
-    case 'splitBody': {
-      let tool: SplitBodyDocToolSpec;
-      if (draft.planeChoice === 'explicit') {
-        const origRes = parseDisplayVec3Mm(
-          draft.explicitOriginX,
-          draft.explicitOriginY,
-          draft.explicitOriginZ,
-          unit,
-          'Split origin',
-        );
-        if (!origRes.ok) return origRes;
-        const normRes = parseVec3Numbers(
-          draft.explicitNormalX,
-          draft.explicitNormalY,
-          draft.explicitNormalZ,
-          'Split normal',
-          { requireNonZero: true, zeroError: 'Split plane normal must be non-zero.' },
-        );
-        if (!normRes.ok) return normRes;
-        tool = { kind: 'plane', origin: origRes.vec, normal: normRes.vec };
-      } else {
-        tool = { kind: 'planeRef', plane: parsePlaneRefChoice(draft.planeChoice) };
+      case 'splitBody': {
+        const tool: SplitBodyDocToolSpec =
+          draft.planeChoice === 'explicit'
+            ? {
+                kind: 'plane',
+                origin: vecMm(draft.explicitOriginX, draft.explicitOriginY, draft.explicitOriginZ, 'Split origin'),
+                normal: reqOk(
+                  parseVec3Numbers(draft.explicitNormalX, draft.explicitNormalY, draft.explicitNormalZ, 'Split normal', {
+                    requireNonZero: true,
+                    zeroError: 'Split plane normal must be non-zero.',
+                  }),
+                ).vec,
+              }
+            : { kind: 'planeRef', plane: parsePlaneRefChoice(draft.planeChoice) };
+        return ok('splitBody', { targetFeatureId: draft.targetFeatureId, tool, keepSides: draft.keepSides });
       }
-      const params: SplitBodyFeatureParams = {
-        targetFeatureId: draft.targetFeatureId,
-        tool,
-        keepSides: draft.keepSides,
-      };
-      return ok('splitBody', params);
-    }
 
-    case 'scaleBody': {
-      const fRes = parseFiniteNumber(draft.factor, 'Scale factor');
-      if (!fRes.ok) return fRes;
-      if (fRes.value <= 0) return fail('Scale factor must be a positive finite number (> 0).');
-      let anchor: ScaleBodyFeatureParams['anchor'] = 'centroid';
-      if (draft.anchorMode === 'origin') {
-        anchor = 'origin';
-      } else if (draft.anchorMode === 'custom') {
-        const aRes = parseDisplayVec3Mm(draft.anchorX, draft.anchorY, draft.anchorZ, unit, 'Anchor');
-        if (!aRes.ok) return aRes;
-        anchor = aRes.vec;
+      case 'scaleBody': {
+        const factor = fin(draft.factor, 'Scale factor');
+        guard(factor <= 0, 'Scale factor must be a positive finite number (> 0).');
+        const anchor: ScaleBodyFeatureParams['anchor'] =
+          draft.anchorMode === 'origin'
+            ? 'origin'
+            : draft.anchorMode === 'custom'
+              ? vecMm(draft.anchorX, draft.anchorY, draft.anchorZ, 'Anchor')
+              : 'centroid';
+        return ok('scaleBody', { targetFeatureId: draft.targetFeatureId, factor, anchor });
       }
-      const params: ScaleBodyFeatureParams = {
-        targetFeatureId: draft.targetFeatureId,
-        factor: fRes.value,
-        anchor,
-      };
-      return ok('scaleBody', params);
-    }
 
-    case 'moveCopyBody': {
-      const trRes = parseDisplayVec3Mm(draft.dx, draft.dy, draft.dz, unit, 'Translate');
-      if (!trRes.ok) return trRes;
-      const rotRes = parseVec3Numbers(draft.rxDeg, draft.ryDeg, draft.rzDeg, 'Rotate');
-      if (!rotRes.ok) return rotRes;
-      const [rx, ry, rz] = rotRes.vec;
-      const hasRotation = Math.abs(rx) > 1e-9 || Math.abs(ry) > 1e-9 || Math.abs(rz) > 1e-9;
-      const params: MoveCopyBodyFeatureParams = {
-        targetFeatureId: draft.targetFeatureId,
-        transform: hasRotation
-          ? {
-              kind: 'euler',
-              translationMm: trRes.vec,
-              rotationRad: [deg2Rad(rx), deg2Rad(ry), deg2Rad(rz)],
-            }
-          : { kind: 'translation', offsetMm: trRes.vec },
-        copy: draft.copy,
-      };
-      return ok('moveCopyBody', params);
-    }
-
-    case 'mold_compensation': {
-      const sxRes = parseFiniteNumber(draft.scaleX, 'Scale X');
-      if (!sxRes.ok) return sxRes;
-      let sx = sxRes.value;
-      let sy = sx;
-      let sz = sx;
-      if (draft.scaleMode === 'auto-material') {
-        const match = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === draft.materialId);
-        if (match !== undefined) [sx, sy, sz] = match.scale;
-      } else if (draft.scaleMode === 'custom-anisotropic') {
-        const syRes = parseFiniteNumber(draft.scaleY, 'Scale Y');
-        if (!syRes.ok) return syRes;
-        const szRes = parseFiniteNumber(draft.scaleZ, 'Scale Z');
-        if (!szRes.ok) return szRes;
-        sy = syRes.value;
-        sz = szRes.value;
+      case 'moveCopyBody': {
+        const trVec = vecMm(draft.dx, draft.dy, draft.dz, 'Translate');
+        const [rx, ry, rz] = reqOk(parseVec3Numbers(draft.rxDeg, draft.ryDeg, draft.rzDeg, 'Rotate')).vec;
+        const hasRot = Math.abs(rx) > 1e-9 || Math.abs(ry) > 1e-9 || Math.abs(rz) > 1e-9;
+        return ok('moveCopyBody', {
+          targetFeatureId: draft.targetFeatureId,
+          transform: hasRot
+            ? { kind: 'euler', translationMm: trVec, rotationRad: [deg2Rad(rx), deg2Rad(ry), deg2Rad(rz)] }
+            : { kind: 'translation', offsetMm: trVec },
+          copy: draft.copy,
+        });
       }
-      if ([sx, sy, sz].some((s) => !Number.isFinite(s) || s < 0.5 || s > 2.0)) {
-        return fail('Mold compensation scale factors must be finite numbers within [0.50, 2.00].');
-      }
-      const params: MoldCompensationFeatureParams = {
-        targetFeatureId: draft.targetFeatureId,
-        materialId: draft.materialId,
-        role: draft.role,
-        enabled: draft.enabled,
-        scaleMode: draft.scaleMode,
-        resolvedScale: [sx, sy, sz],
-        ...(draft.scaleMode !== 'auto-material' ? { customScale: [sx, sy, sz] as const } : {}),
-        anchor: draft.anchor,
-        keepNominalBody: draft.keepNominalBody,
-      };
-      return ok('mold_compensation', params);
-    }
 
-    case 'directEdit': {
-      if (draft.faces.length === 0) return fail('Pick at least one face on the target solid in the 3D viewport.');
-      const baseFields = { targetFeatureId: draft.targetFeatureId, faces: draft.faces };
-      let params: DirectFaceEditFeatureParams;
-      switch (draft.operation) {
-        case 'offsetFace': {
-          const distRes = parseDisplayLengthToMm(draft.distance, unit, 'Offset distance', false);
-          if (!distRes.ok) return distRes;
-          if (Math.abs(distRes.mm) <= 1e-6) return fail('Offset distance must be non-zero (|d| > 1e-6 mm).');
-          params = { operation: 'offsetFace', ...baseFields, distanceMm: distRes.mm, joinType: draft.joinType };
-          break;
+      case 'mold_compensation': {
+        let sx = fin(draft.scaleX, 'Scale X');
+        let sy = sx;
+        let sz = sx;
+        if (draft.scaleMode === 'auto-material') {
+          const match = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === draft.materialId);
+          if (match !== undefined) [sx, sy, sz] = match.scale;
+        } else if (draft.scaleMode === 'custom-anisotropic') {
+          sy = fin(draft.scaleY, 'Scale Y');
+          sz = fin(draft.scaleZ, 'Scale Z');
         }
-        case 'moveFaceTranslate': {
-          const vecRes = parseDisplayVec3Mm(draft.dx, draft.dy, draft.dz, unit, 'Translation');
-          if (!vecRes.ok) return vecRes;
-          if (Math.hypot(vecRes.vec[0], vecRes.vec[1], vecRes.vec[2]) <= 1e-6) {
-            return fail('Translation vector must be non-zero (||delta|| > 1e-6 mm).');
+        guard([sx, sy, sz].some((s) => !Number.isFinite(s) || s < 0.5 || s > 2.0), 'Mold compensation scale factors must be finite numbers within [0.50, 2.00].');
+        return ok('mold_compensation', {
+          targetFeatureId: draft.targetFeatureId,
+          materialId: draft.materialId,
+          role: draft.role,
+          enabled: draft.enabled,
+          scaleMode: draft.scaleMode,
+          resolvedScale: [sx, sy, sz],
+          ...(draft.scaleMode !== 'auto-material' ? { customScale: [sx, sy, sz] as const } : {}),
+          anchor: draft.anchor,
+          keepNominalBody: draft.keepNominalBody,
+        });
+      }
+
+      case 'directEdit': {
+        guard(draft.faces.length === 0, 'Pick at least one face on the target solid in the 3D viewport.');
+        const baseFields = { targetFeatureId: draft.targetFeatureId, faces: draft.faces };
+        let params: DirectFaceEditFeatureParams;
+        switch (draft.operation) {
+          case 'offsetFace': {
+            const distanceMm = lenMm(draft.distance, 'Offset distance', false);
+            guard(Math.abs(distanceMm) <= 1e-6, 'Offset distance must be non-zero (|d| > 1e-6 mm).');
+            params = { operation: 'offsetFace', ...baseFields, distanceMm, joinType: draft.joinType };
+            break;
           }
-          params = { operation: 'moveFaceTranslate', ...baseFields, deltaMm: vecRes.vec, joinType: draft.joinType };
-          break;
-        }
-        case 'moveFaceRotate': {
-          const origRes = parseDisplayVec3Mm(draft.axisOriginX, draft.axisOriginY, draft.axisOriginZ, unit, 'Pivot');
-          if (!origRes.ok) return origRes;
-          const axisRes = parseVec3Numbers(draft.axisDirX, draft.axisDirY, draft.axisDirZ, 'Rotation axis', {
-            requireNonZero: true,
-            zeroError: 'Rotation axis direction must be non-zero.',
-          });
-          if (!axisRes.ok) return axisRes;
-          const angRes = parseFiniteNumber(draft.angleDeg, 'Rotation angle');
-          if (!angRes.ok) return angRes;
-          if (Math.abs(angRes.value) <= 1e-6 || Math.abs(angRes.value) >= 85) {
-            return fail('Rotation angle must be non-zero and strictly within (-85°, +85°).');
+          case 'moveFaceTranslate': {
+            const deltaMm = vecMm(draft.dx, draft.dy, draft.dz, 'Translation');
+            guard(Math.hypot(deltaMm[0], deltaMm[1], deltaMm[2]) <= 1e-6, 'Translation vector must be non-zero (||delta|| > 1e-6 mm).');
+            params = { operation: 'moveFaceTranslate', ...baseFields, deltaMm, joinType: draft.joinType };
+            break;
           }
-          params = {
-            operation: 'moveFaceRotate',
-            ...baseFields,
-            axisOriginMm: origRes.vec,
-            axisDirection: axisRes.vec,
-            angleRad: deg2Rad(angRes.value),
-          };
-          break;
+          case 'moveFaceRotate': {
+            const axisOriginMm = vecMm(draft.axisOriginX, draft.axisOriginY, draft.axisOriginZ, 'Pivot');
+            const axisDirection = reqOk(
+              parseVec3Numbers(draft.axisDirX, draft.axisDirY, draft.axisDirZ, 'Rotation axis', {
+                requireNonZero: true,
+                zeroError: 'Rotation axis direction must be non-zero.',
+              }),
+            ).vec;
+            const angVal = fin(draft.angleDeg, 'Rotation angle');
+            guard(Math.abs(angVal) <= 1e-6 || Math.abs(angVal) >= 85, 'Rotation angle must be non-zero and strictly within (-85°, +85°).');
+            params = { operation: 'moveFaceRotate', ...baseFields, axisOriginMm, axisDirection, angleRad: deg2Rad(angVal) };
+            break;
+          }
+          case 'deleteFace':
+            params = { operation: 'deleteFace', ...baseFields, heal: true };
+            break;
         }
-        case 'deleteFace':
-          params = { operation: 'deleteFace', ...baseFields, heal: true };
-          break;
+        return ok('directEdit', params);
       }
-      return ok('directEdit', params);
     }
-  }
+  });
 }

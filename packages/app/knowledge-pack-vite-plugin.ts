@@ -1408,6 +1408,19 @@ export const W15_STATIC_TABLE_SPECS: readonly StaticTableExternalizationSpec[] =
     varName: 'HIGHSPEED_FRF_NON_CERTIFICATION_DISCLAIMER',
     kind: 'string',
   },
+  // Wave 32 Stage 0A (`W32-R1a`, 96 -> 98): 2 verified live Wave 31 spring zero-init-deref catalogs
+  {
+    suffix: '/packages/assembly/src/springs/helical-springs-fatigue-buckling.ts',
+    sectionKey: 'springWireMaterialCatalog',
+    varName: 'SPRING_WIRE_MATERIAL_CATALOG',
+    kind: 'object',
+  },
+  {
+    suffix: '/packages/assembly/src/springs/belleville-disc-springs.ts',
+    sectionKey: 'bellevilleMaterialCatalog',
+    varName: 'BELLEVILLE_MATERIAL_CATALOG',
+    kind: 'object',
+  },
 ];
 
 function findConstStatementEnd(code: string, eqPos: number): number {
@@ -2493,12 +2506,34 @@ function scanChunkCopyItems(
         n.properties.length >= 2 &&
         !isInAssignmentTarget(n)
       ) {
-        const keys: string[] = [];
+        const tryStaticPrim = (init: ts.Expression): { ok: true; value: string | number | boolean | null } | null => {
+          if (!isPurePrimitiveAst(init, sjTNames, sjSNames, copyTable, shortCopyTable)) return null;
+          const ev = evalPureJsonAst(init, sjTNames, sjSNames, copyTable, shortCopyTable);
+          if (!ev.ok) return null;
+          const v = ev.value;
+          if (
+            v === null ||
+            (typeof v === 'string' && v.length <= 24) ||
+            typeof v === 'boolean' ||
+            (typeof v === 'number' &&
+              Number.isFinite(v) &&
+              !Object.is(v, -0) &&
+              Object.is(JSON.parse(JSON.stringify(v)), v))
+          ) {
+            return { ok: true, value: v };
+          }
+          return null;
+        };
+        const entries: (string | readonly [string, string | number | boolean | null])[] = [];
+        const plainKeys: string[] = [];
+        const allValNodes: ts.Node[] = [];
+        const allValSpans: (readonly [number, number])[] = [];
         const valNodes: ts.Node[] = [];
         const valSpans: (readonly [number, number])[] = [];
         const seen = new Set<string>();
         let ok = true;
         let keyChars = 0;
+        let staticCount = 0;
         for (const p of n.properties) {
           if (ts.isPropertyAssignment(p)) {
             if (
@@ -2511,10 +2546,19 @@ function scanChunkCopyItems(
                 break;
               }
               seen.add(k);
-              keys.push(k);
               keyChars += k.length + 1;
-              valNodes.push(p.initializer);
-              valSpans.push([p.initializer.getStart(sf), p.initializer.getEnd()] as const);
+              plainKeys.push(k);
+              allValNodes.push(p.initializer);
+              allValSpans.push([p.initializer.getStart(sf), p.initializer.getEnd()] as const);
+              const stat = tryStaticPrim(p.initializer);
+              if (stat !== null) {
+                entries.push([k, stat.value] as const);
+                staticCount++;
+              } else {
+                entries.push(k);
+                valNodes.push(p.initializer);
+                valSpans.push([p.initializer.getStart(sf), p.initializer.getEnd()] as const);
+              }
             } else {
               ok = false;
               break;
@@ -2526,7 +2570,10 @@ function scanChunkCopyItems(
               break;
             }
             seen.add(k);
-            keys.push(k);
+            plainKeys.push(k);
+            allValNodes.push(p.name);
+            allValSpans.push([p.name.getStart(sf), p.name.getEnd()] as const);
+            entries.push(k);
             valNodes.push(p.name);
             valSpans.push([p.name.getStart(sf), p.name.getEnd()] as const);
           } else {
@@ -2535,16 +2582,20 @@ function scanChunkCopyItems(
           }
         }
         if (ok && keyChars >= 4) {
+          const useMixed = staticCount > 0 && valNodes.length >= 2;
+          const objValue = useMixed ? [0, ...entries] : plainKeys;
+          const chosenNodes = useMixed ? valNodes : allValNodes;
+          const chosenSpans = useMixed ? valSpans : allValSpans;
           pushItem(nextBlock, {
             start: n.getStart(sf),
             end: n.getEnd(),
             value: '',
-            objValue: keys,
-            objKey: JSON.stringify(keys),
+            objValue,
+            objKey: JSON.stringify(objValue),
             kind: 'obj-keys',
-            spans: valSpans,
+            spans: chosenSpans,
           });
-          for (const vn of valNodes) walk(vn, nextBlock, nextSafe);
+          for (const vn of chosenNodes) walk(vn, nextBlock, nextSafe);
           return;
         }
         // Contiguous non-spread property runs inside objects with spreads (`{ ...base, ..._o(_[slot], v0, v1) }`)
@@ -2555,11 +2606,15 @@ function scanChunkCopyItems(
         let i = 0;
         while (i < props.length) {
           let j = i;
-          const runKeys: string[] = [];
+          const runEntries: (string | readonly [string, string | number | boolean | null])[] = [];
+          const runPlainKeys: string[] = [];
+          const runAllValNodes: ts.Node[] = [];
+          const runAllValSpans: (readonly [number, number])[] = [];
           const runValNodes: ts.Node[] = [];
           const runValSpans: (readonly [number, number])[] = [];
           const runSeen = new Set<string>();
           let runKeyChars = 0;
+          let runStaticCount = 0;
           while (j < props.length) {
             const p = props[j]!;
             if (
@@ -2570,16 +2625,28 @@ function scanChunkCopyItems(
               const k = p.name.text;
               if (k === '__proto__' || runSeen.has(k)) break;
               runSeen.add(k);
-              runKeys.push(k);
               runKeyChars += k.length + 1;
-              runValNodes.push(p.initializer);
-              runValSpans.push([p.initializer.getStart(sf), p.initializer.getEnd()] as const);
+              runPlainKeys.push(k);
+              runAllValNodes.push(p.initializer);
+              runAllValSpans.push([p.initializer.getStart(sf), p.initializer.getEnd()] as const);
+              const stat = tryStaticPrim(p.initializer);
+              if (stat !== null) {
+                runEntries.push([k, stat.value] as const);
+                runStaticCount++;
+              } else {
+                runEntries.push(k);
+                runValNodes.push(p.initializer);
+                runValSpans.push([p.initializer.getStart(sf), p.initializer.getEnd()] as const);
+              }
               j++;
             } else if (ts.isShorthandPropertyAssignment(p) && p.objectAssignmentInitializer === undefined) {
               const k = p.name.text;
               if (k === '__proto__' || runSeen.has(k)) break;
               runSeen.add(k);
-              runKeys.push(k);
+              runPlainKeys.push(k);
+              runAllValNodes.push(p.name);
+              runAllValSpans.push([p.name.getStart(sf), p.name.getEnd()] as const);
+              runEntries.push(k);
               runValNodes.push(p.name);
               runValSpans.push([p.name.getStart(sf), p.name.getEnd()] as const);
               j++;
@@ -2588,17 +2655,21 @@ function scanChunkCopyItems(
             }
           }
           if (j - i >= 2 && !(i === 0 && j === props.length) && runKeyChars >= 4) {
+            const useMixed = runStaticCount > 0 && runValNodes.length >= 2;
+            const objValue = useMixed ? [0, ...runEntries] : runPlainKeys;
+            const chosenNodes = useMixed ? runValNodes : runAllValNodes;
+            const chosenSpans = useMixed ? runValSpans : runAllValSpans;
             pushItem(nextBlock, {
               start: props[i]!.getStart(sf),
               end: props[j - 1]!.getEnd(),
               value: '',
-              objValue: runKeys,
-              objKey: JSON.stringify(runKeys),
+              objValue,
+              objKey: JSON.stringify(objValue),
               kind: 'obj-keys-spread',
-              spans: runValSpans,
+              spans: chosenSpans,
             });
             for (let k = i; k < j; k++) covered[k] = true;
-            for (const vn of runValNodes) childWalkNodes.push(vn);
+            for (const vn of chosenNodes) childWalkNodes.push(vn);
             spreadExtracted = true;
           }
           i = j > i ? j : i + 1;
@@ -2857,15 +2928,94 @@ function scanChunkCopyItems(
         const p = n.parent;
         const isTagged = ts.isTaggedTemplateExpression(p) && p.template === n;
         if (!isTagged) {
+          const isBindingNameMatch = (bn: ts.BindingName, target: string): boolean => {
+            if (ts.isIdentifier(bn)) return bn.text === target;
+            for (const el of bn.elements) {
+              if (ts.isBindingElement(el) && isBindingNameMatch(el.name, target)) return true;
+            }
+            return false;
+          };
+          const isIdentShadowedAt = (node: ts.Node, target: string): boolean => {
+            let cur: ts.Node | undefined = node.parent;
+            while (cur !== undefined) {
+              if (isAstFunctionLike(cur)) {
+                for (const param of cur.parameters) {
+                  if (isBindingNameMatch(param.name, target)) return true;
+                }
+                if (
+                  (ts.isFunctionExpression(cur) || ts.isFunctionDeclaration(cur)) &&
+                  cur.name !== undefined &&
+                  cur.name.text === target
+                ) {
+                  return true;
+                }
+              } else if (ts.isCatchClause(cur) && cur.variableDeclaration !== undefined) {
+                if (isBindingNameMatch(cur.variableDeclaration.name, target)) return true;
+              } else if (
+                (ts.isClassDeclaration(cur) || ts.isClassExpression(cur)) &&
+                cur.name !== undefined &&
+                cur.name.text === target
+              ) {
+                return true;
+              } else if (
+                (ts.isForStatement(cur) || ts.isForInStatement(cur) || ts.isForOfStatement(cur)) &&
+                cur.initializer !== undefined &&
+                ts.isVariableDeclarationList(cur.initializer)
+              ) {
+                for (const d of cur.initializer.declarations) {
+                  if (isBindingNameMatch(d.name, target)) return true;
+                }
+              } else if (
+                ts.isBlock(cur) ||
+                ts.isSourceFile(cur) ||
+                ts.isCaseClause(cur) ||
+                ts.isDefaultClause(cur)
+              ) {
+                for (const st of cur.statements) {
+                  if (ts.isVariableStatement(st)) {
+                    for (const d of st.declarationList.declarations) {
+                      if (isBindingNameMatch(d.name, target)) return true;
+                    }
+                  } else if (
+                    (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) &&
+                    st.name !== undefined &&
+                    st.name.text === target
+                  ) {
+                    return true;
+                  }
+                }
+              }
+              cur = cur.parent;
+            }
+            return false;
+          };
           const quasis: string[] = [n.head.text];
           const dynExprs: ts.Expression[] = [];
           let canPack = true;
           for (const sp of n.templateSpans) {
-            const e = sp.expression;
+            let e: ts.Expression = sp.expression;
             let constStr: string | null = null;
-            if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) {
+            // W32-R4a: Unwrap unshadowed String(arg) inside packed templates (fmtSym coerces via String(v[i]))
+            while (
+              ts.isCallExpression(e) &&
+              ts.isIdentifier(e.expression) &&
+              e.expression.text === 'String' &&
+              !isIdentShadowedAt(e, 'String')
+            ) {
+              if (e.arguments.length === 0) {
+                constStr = '';
+                break;
+              }
+              if (e.arguments.length === 1 && !ts.isSpreadElement(e.arguments[0]!)) {
+                e = e.arguments[0]!;
+                continue;
+              }
+              break;
+            }
+            if (constStr === null && (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e))) {
               constStr = e.text;
             } else if (
+              constStr === null &&
               ts.isCallExpression(e) &&
               ts.isIdentifier(e.expression) &&
               e.arguments.length === 1 &&
@@ -4354,13 +4504,43 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
     ) {
       return;
     }
+    const addShadowBinding = (bn: ts.BindingName, base: ReadonlySet<string>, cur: Set<string> | null): Set<string> | null => {
+      if (ts.isIdentifier(bn)) {
+        if (watchedRoots.has(bn.text) || topClassNames.has(bn.text)) {
+          const out = cur ?? new Set(base);
+          out.add(bn.text);
+          return out;
+        }
+        return cur;
+      }
+      let out = cur;
+      for (const el of bn.elements) {
+        if (ts.isBindingElement(el)) out = addShadowBinding(el.name, base, out);
+      }
+      return out;
+    };
     let nextShadowed = shadowed;
     if (isAstFunctionLike(n)) {
       let added: Set<string> | null = null;
       for (const param of n.parameters) {
-        if (ts.isIdentifier(param.name) && (watchedRoots.has(param.name.text) || topClassNames.has(param.name.text))) {
-          added ??= new Set(shadowed);
-          added.add(param.name.text);
+        added = addShadowBinding(param.name, shadowed, added);
+      }
+      if (added !== null) nextShadowed = added;
+    } else if (ts.isCatchClause(n) && n.variableDeclaration !== undefined) {
+      const added = addShadowBinding(n.variableDeclaration.name, shadowed, null);
+      if (added !== null) nextShadowed = added;
+    } else if (ts.isBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) {
+      let added: Set<string> | null = null;
+      for (const st of n.statements) {
+        if (ts.isVariableStatement(st)) {
+          for (const d of st.declarationList.declarations) {
+            added = addShadowBinding(d.name, shadowed, added);
+          }
+        } else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name !== undefined) {
+          if (watchedRoots.has(st.name.text) || topClassNames.has(st.name.text)) {
+            added ??= new Set(shadowed);
+            added.add(st.name.text);
+          }
         }
       }
       if (added !== null) nextShadowed = added;
@@ -4517,20 +4697,30 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
       ts.isIdentifier(n.expression) &&
       !nextShadowed.has(n.expression.text)
     ) {
-      const ctorSpec = newFactoryCtors.get(n.expression.text);
-      if (ctorSpec !== undefined) {
+      const ctorName = n.expression.text;
+      const ctorSpec = newFactoryCtors.get(ctorName);
+      let hitKey: string | null = ctorSpec !== undefined ? ctorSpec[0] : null;
+      if (hitKey === null && topClassNames.has(ctorName)) {
+        // W32-R4b: Lazy new-factory for frequent top-level classes (zero TDZ; HOT_RAYCAST_METHODS skipped above)
+        hitKey = `NEWCLS_${ctorName}`;
+        if (!declRhsMap.has(hitKey)) {
+          preferredSyms.set(hitKey, []);
+          declRhsMap.set(hitKey, `(...a)=>new ${ctorName}(...a)`);
+        }
+      }
+      if (hitKey !== null) {
         const st = n.getStart(sf);
         const prev = st > 0 ? code[st - 1]! : '';
         const needLead = /[A-Za-z0-9_$]/.test(prev);
         if (n.arguments !== undefined) {
           const openParen = code.indexOf('(', n.expression.getEnd());
           if (openParen !== -1 && openParen < n.getEnd()) {
-            recordHit(ctorSpec[0], st, openParen, (s) => (needLead ? ` ${s}` : s));
+            recordHit(hitKey, st, openParen, (s) => (needLead ? ` ${s}` : s));
             for (const arg of n.arguments) walk(arg, nextShadowed);
             return;
           }
         } else {
-          recordHit(ctorSpec[0], st, n.getEnd(), (s) => (needLead ? ` ${s}()` : `${s}()`));
+          recordHit(hitKey, st, n.getEnd(), (s) => (needLead ? ` ${s}()` : `${s}()`));
           return;
         }
       }
@@ -4576,6 +4766,9 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
       threshold = 3;
     } else if (key.startsWith('THROW_')) {
       threshold = 3;
+    } else if (key.startsWith('NEWCLS_')) {
+      const ctorLen = key.length - 7;
+      threshold = Math.max(4, Math.ceil((14 + ctorLen) / (ctorLen + 2)));
     } else if (key.startsWith('NEW_')) {
       threshold = 4;
     } else if (key.startsWith('NUM_')) {
@@ -4601,10 +4794,20 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
   if (throwFactorySym !== null) {
     decls.push(`${throwFactorySym}=c=>(...a)=>{throw new c(...a)}`);
   }
+  const lazyThrowWinnerCount = winners.filter((w) => w.key.startsWith('THROW_') && !throwCtorByKey.has(w.key)).length;
+  const lazyThrowFactorySym = lazyThrowWinnerCount >= 4 ? pickSym() : null;
+  if (lazyThrowFactorySym !== null) {
+    decls.push(`${lazyThrowFactorySym}=g=>(...a)=>{throw new(g())(...a)}`);
+  }
   const newWinnerCount = winners.filter((w) => newFactoryCtorByKey.has(w.key)).length;
   const newFactorySym = newWinnerCount >= 3 ? pickSym() : null;
   if (newFactorySym !== null) {
     decls.push(`${newFactorySym}=c=>(...a)=>new c(...a)`);
+  }
+  const lazyNewWinnerCount = winners.filter((w) => w.key.startsWith('NEWCLS_')).length;
+  const lazyNewFactorySym = lazyNewWinnerCount >= 4 ? pickSym() : null;
+  if (lazyNewFactorySym !== null) {
+    decls.push(`${lazyNewFactorySym}=g=>(...a)=>new(g())(...a)`);
   }
 
   for (const { key, list } of winners) {
@@ -4615,9 +4818,13 @@ function applySafeChunkAliases(fileName: string, code: string, role: ChunkCopyRo
     const rhs =
       throwCtor !== undefined
         ? `${throwFactorySym}(${throwCtor})`
-        : newCtor !== undefined
-          ? `${newFactorySym}(${newCtor})`
-          : declRhsMap.get(key)!;
+        : lazyThrowFactorySym !== null && key.startsWith('THROW_') && !throwCtorByKey.has(key)
+          ? `${lazyThrowFactorySym}(()=>${key.slice(6)})`
+          : newCtor !== undefined
+            ? `${newFactorySym}(${newCtor})`
+            : lazyNewFactorySym !== null && key.startsWith('NEWCLS_')
+              ? `${lazyNewFactorySym}(()=>${key.slice(7)})`
+              : declRhsMap.get(key)!;
     decls.push(`${sym}=${rhs}`);
     for (const item of list) {
       edits.push({ start: item.start, end: item.end, rep: item.makeRep(sym) });
@@ -4725,16 +4932,33 @@ function unifyConstAndMergeAdjacentLets(fileName: string, code: string, role: Ch
   };
   const isProvablyStringExpr = (expr: ts.Expression): boolean => {
     if (ts.isParenthesizedExpression(expr)) return isProvablyStringExpr(expr.expression);
-    return (
+    if (
       ts.isStringLiteral(expr) ||
       ts.isNoSubstitutionTemplateLiteral(expr) ||
       ts.isTemplateExpression(expr) ||
       ts.isTypeOfExpression(expr)
-    );
+    ) {
+      return true;
+    }
+    if (ts.isCallExpression(expr)) {
+      if (ts.isIdentifier(expr.expression) && expr.expression.text === 'String') return true;
+      if (
+        ts.isPropertyAccessExpression(expr.expression) &&
+        ts.isIdentifier(expr.expression.name) &&
+        (expr.expression.name.text === 'trim' ||
+          expr.expression.name.text === 'toLowerCase' ||
+          expr.expression.name.text === 'toUpperCase' ||
+          expr.expression.name.text === 'join')
+      ) {
+        return true;
+      }
+    }
+    return false;
   };
   const mergeEdits: { start: number; end: number; rep: string }[] = [];
   const constEdits: { start: number; end: number; rep: string }[] = [];
   const mergedCurStarts = new Set<number>();
+  const collapsedReturnBlocks = new Set<ts.Block>();
 
   const visit = (n: ts.Node): void => {
     if (
@@ -4747,7 +4971,36 @@ function unifyConstAndMergeAdjacentLets(fileName: string, code: string, role: Ch
     }
     if (
       (role === 'worker' || role === 'main') &&
+      ts.isArrowFunction(n) &&
+      ts.isBlock(n.body) &&
+      n.body.statements.length === 1 &&
+      ts.isReturnStatement(n.body.statements[0]!) &&
+      n.body.statements[0]!.expression !== undefined
+    ) {
+      // W32-R4d: Collapse single-return arrow block x=>{return expr} -> x=>expr (skip object/comma/brace-leading expr)
+      const retExpr = n.body.statements[0]!.expression;
+      const rStart = retExpr.getStart(sf);
+      const rEnd = retExpr.getEnd();
+      const bStart = n.body.getStart(sf);
+      const bEnd = n.body.getEnd();
+      const isComma =
+        ts.isBinaryExpression(retExpr) && retExpr.operatorToken.kind === ts.SyntaxKind.CommaToken;
+      if (
+        !isComma &&
+        !ts.isObjectLiteralExpression(retExpr) &&
+        code[rStart] !== '{' &&
+        code[bStart] === '{' &&
+        code[bEnd - 1] === '}'
+      ) {
+        constEdits.push({ start: bStart, end: rStart, rep: '' });
+        constEdits.push({ start: rEnd, end: bEnd, rep: '' });
+        collapsedReturnBlocks.add(n.body);
+      }
+    }
+    if (
+      (role === 'worker' || role === 'main') &&
       ts.isBlock(n) &&
+      !collapsedReturnBlocks.has(n) &&
       n.statements.length > 0
     ) {
       const lastStmt = n.statements[n.statements.length - 1]!;
@@ -5153,7 +5406,7 @@ export function optimizeChunkWithCopyBlocks(
         if (it.kind === 'tmpl') {
           usedFmt = true;
           usedCursorFmt = true;
-          prefix = `${lead}${cursorSym}.t(`;
+          prefix = `${lead}${cursorSym}(`;
         } else {
           usedObj = true;
           usedCursorObj = true;
@@ -5177,10 +5430,18 @@ export function optimizeChunkWithCopyBlocks(
   };
 
   const SLOT_KEY_ALPHA = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ$_';
-  const slotRef = (base: string, idx: number): string =>
-    role !== 'occt' && idx < SLOT_KEY_ALPHA.length
-      ? `${base}.${SLOT_KEY_ALPHA[idx]!}`
-      : `${base}[${String(idx)}]`;
+  const SLOT_KEY_HI = '_$ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const SLOT_KEY_MAX = SLOT_KEY_ALPHA.length + SLOT_KEY_HI.length * SLOT_KEY_ALPHA.length;
+  const slotRef = (base: string, idx: number): string => {
+    if (role !== 'occt') {
+      if (idx < SLOT_KEY_ALPHA.length) return `${base}.${SLOT_KEY_ALPHA[idx]!}`;
+      if (idx < SLOT_KEY_MAX) {
+        const hi = Math.floor(idx / SLOT_KEY_ALPHA.length) - 1;
+        return `${base}.${SLOT_KEY_HI[hi]!}${SLOT_KEY_ALPHA[idx % SLOT_KEY_ALPHA.length]!}`;
+      }
+    }
+    return `${base}[${String(idx)}]`;
+  };
 
   const emitSingle = (it: ChunkCollectedItem): void => {
     const id = itemToId(it);
@@ -5409,10 +5670,18 @@ export function optimizeChunkWithCopyBlocks(
           : `let ${vName}=${clsRef}${outerCursorBind};`,
       });
     } else {
+      const directCursorOnly =
+        outerPName.length > 0 &&
+        layout.seqPlans.length === 1 &&
+        layout.seqPlans[0]!.startOffset === -1 &&
+        layout.indexedMap.size === 0;
+      const directRef = `${bSym}[${String(binding.bid)}]`;
       edits.push({
         start: insPos,
         end: insPos,
-        rep: `let ${vName}=${bSym}[${String(binding.bid)}]${outerCursorBind};`,
+        rep: directCursorOnly
+          ? `let ${outerPName}=${iterSym}(${directRef});`
+          : `let ${vName}=${directRef}${outerCursorBind};`,
       });
     }
     for (const it of items) {
@@ -5680,7 +5949,8 @@ export function optimizeChunkWithCopyBlocks(
     const pIdx = propIdToIdx.get(id);
     if (pIdx === undefined) continue;
     usedP = true;
-    const rep = pa.optional ? `?.[${pSym}[${String(pIdx)}]]` : `[${pSym}[${String(pIdx)}]]`;
+    const pRef = role === 'main' ? slotRef(pSym, pIdx) : `${pSym}[${String(pIdx)}]`;
+    const rep = pa.optional ? `?.[${pRef}]` : `[${pRef}]`;
     edits.push({ start: pa.start, end: pa.end, rep });
   }
 
@@ -5705,9 +5975,9 @@ export function optimizeChunkWithCopyBlocks(
         ? `,o=d.o,f=i=>i<0?o[-i-1]:a[i]`
         : '';
     const decodeRef = needsDecode ? 'f' : '(i=>a[i])';
-    const needsSlotHelper = role !== 'occt' && (usedB || usedK || usedW);
+    const needsSlotHelper = role !== 'occt' && (usedB || usedK || usedW || (role === 'main' && usedP));
     const slotHelperDecl = needsSlotHelper
-      ? `const ${slotHelperSym}=a=>{for(let i=0;i<54&&i<a.length;i++)a[${JSON.stringify(SLOT_KEY_ALPHA)}[i]]=a[i];return a};`
+      ? `const ${slotHelperSym}=a=>{let s=${JSON.stringify(SLOT_KEY_ALPHA)},h=${JSON.stringify(SLOT_KEY_HI)};for(let i=0;i<a.length&&i<${String(SLOT_KEY_MAX)};i++)a[i<54?s[i]:h[i/54-1|0]+s[i%54]]=a[i];return a};`
       : '';
     const bDecode =
       role !== 'occt'
@@ -5718,28 +5988,34 @@ export function optimizeChunkWithCopyBlocks(
         ? `${kSym}=${slotHelperSym}(d.k.map(${decodeRef}));`
         : `${kSym}=d.k.map(${decodeRef});`
       : '';
-    const pDecode = usedP ? `${pSym}=d.p.map(i=>a[i]);` : '';
+    const pDecode = usedP
+      ? role === 'main'
+        ? `${pSym}=${slotHelperSym}(d.p.map(i=>a[i]));`
+        : `${pSym}=d.p.map(i=>a[i]);`
+      : '';
     const unpackBody = `const a=globalThis.__sjA${decodeSetup};${usedB ? bDecode : ''}${kDecode}${pDecode}`;
     const declVars = [usedB ? bSym : '', usedK ? kSym : '', usedP ? pSym : ''].filter(Boolean).join(',');
     const wrapDecls = usedAnyWrap
       ? `let ${qSym}=[],${aSym}=()=>{let a=${bSym}?${bSym}[${qSym}.length]:[];${qSym}.push(a);return a}${usedV ? `,${vSym}=f=>f(${aSym}())` : ''}${usedVArrow ? `,${vArrowSym}=f=>{let a=${aSym}();return(...x)=>f(a,...x)}` : ''}${usedU ? `,${uSym}=f=>{let a=${aSym}();return(...x)=>f(${iterSym}(a),...x)}` : ''}${usedU2 ? `,${u2Sym}=f=>{let a=${aSym}();return(...x)=>f(a,${iterSym}(a[0]),...x)}` : ''}${usedW ? (role !== 'occt' ? `,${wSym}=(n,f)=>f(${slotHelperSym}(Array.from({length:n},${aSym})))` : `,${wSym}=(n,f)=>f(Array.from({length:n},${aSym}))`) : ''};`
       : '';
     const iterDecl = usedIter
-      ? usedCursorFmt
-        ? `const ${iterSym}=a=>{let i=0,q=(...v)=>v.length?${objSym}(a[i++],...v):a[i++];q.t=(...v)=>${fmtSym}(a[i++],...v);return q};`
-        : usedCursorObj
-          ? `const ${iterSym}=a=>{let i=0;return(...v)=>v.length?${objSym}(a[i++],...v):a[i++]};`
-          : `const ${iterSym}=a=>{let i=0;return()=>a[i++]};`
+      ? usedCursorFmt && usedCursorObj
+        ? `const ${iterSym}=a=>{let i=0;return(...v)=>{let k=a[i++];return v.length?typeof k=="string"||k[0]===0||k.length==v.length?${objSym}(k,...v):${fmtSym}(k,...v):k}};`
+        : usedCursorFmt
+          ? `const ${iterSym}=a=>{let i=0;return(...v)=>v.length?${fmtSym}(a[i++],...v):a[i++]};`
+          : usedCursorObj
+            ? `const ${iterSym}=a=>{let i=0;return(...v)=>v.length?${objSym}(a[i++],...v):a[i++]};`
+            : `const ${iterSym}=a=>{let i=0;return()=>a[i++]};`
       : '';
     const exprIterDecl = usedExprIter ? `const ${exprIterSym}=(a,f)=>f(${iterSym}(a));` : '';
     const cloneDecl = usedClone
       ? `const ${cloneSym}=v=>Array.isArray(v)?v.map(${cloneSym}):v&&typeof v==="object"?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,${cloneSym}(x)])):v;`
       : '';
     const fmtDecl = usedFmt
-      ? `const ${fmtSym}=(a,...v)=>{let s=a[0];for(let i=0;i<v.length;i++)s+=\`\${v[i]}\${a[i+1]}\`;return s};`
+      ? `const ${fmtSym}=(a,...v)=>{let s=a[0];for(let i=0;i<v.length;i++)s+=String(v[i])+a[i+1];return s};`
       : '';
     const objDecl = usedObj
-      ? `const ${objSym}=(k,...v)=>{if(typeof k=="string")return{[k]:v[0]};const o={};for(let i=0;i<k.length;i++)o[k[i]]=v[i];return o};`
+      ? `const ${objSym}=(k,...v)=>{if(typeof k=="string")return{[k]:v[0]};let o={},j=0;for(let i=k[0]===0?1:0;i<k.length;i++){let e=k[i];Array.isArray(e)?o[e[0]]=e[1]:o[e]=v[j++]}return o};`
       : '';
     const preamble =
       role === 'occt'
