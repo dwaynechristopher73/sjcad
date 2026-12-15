@@ -1138,3 +1138,34 @@ export function mountSvgPreview(
     if (options?.emptyLabel !== undefined) showEmpty('SVG preview parse failed');
   }
 }
+
+/** Sync a paired metrics status element + `<pre>` sheet readout (`W31-R3`). */
+export function renderMetricsPre(
+  metricsEl: HTMLElement,
+  preEl: HTMLElement,
+  active: boolean,
+  dataset?: Readonly<Record<string, string | null | undefined>>,
+  text?: string,
+  markdown?: string,
+): void {
+  if (!active) {
+    metricsEl.hidden = preEl.hidden = true;
+    return;
+  }
+  metricsEl.hidden = false;
+  setStatusBox(metricsEl, text ?? '', dataset);
+  syncBannerText(preEl, markdown ?? null);
+}
+
+/** Batch-sync standalone `<span class="studio-inline-label">` labels and display-length `<input>`s (`W31-R3`). */
+export function syncSpanUnitFields(
+  unit: DisplayUnit,
+  entries: readonly (readonly [HTMLElement, string, HTMLInputElement, number, boolean?])[],
+  mode: 'std' | 'gdt' | 'specialty' = 'specialty',
+): void {
+  const u = displayUnitSuffix(unit);
+  for (const [lbl, base, inp, mm, rawInt] of entries) {
+    lbl.textContent = rawInt === true ? base : `${base} (${u})`;
+    inp.value = rawInt === true ? String(Math.round(mm)) : formatDisplayLengthValue(mm, unit, mode);
+  }
+}

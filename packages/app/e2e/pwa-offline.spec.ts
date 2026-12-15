@@ -111,7 +111,9 @@ test('E-01 PWA offline reload, zero external network requests, and offline CAD m
   expect(swAudit.cachedPaths).toContain('/index.html');
   expect(swAudit.cachedPaths).toContain('/manifest.json');
   expect(swAudit.cachedPaths).toContain('/icon.svg');
-  expect(swAudit.cachedPaths).toContain('/knowledge/shop-catalogs-v1.json');
+  expect(swAudit.cachedPaths).toContain('/knowledge/shop-catalogs-main-v1.json');
+  expect(swAudit.cachedPaths).toContain('/knowledge/shop-catalogs-worker-v1.json');
+  expect(swAudit.cachedPaths).not.toContain('/knowledge/shop-catalogs-v1.json');
   expect(swAudit.cachedPaths.some((p) => p.includes('cad.worker-') && p.endsWith('.js'))).toBe(true);
   expect(swAudit.cachedPaths.some((p) => p.endsWith('.wasm'))).toBe(true);
 
@@ -125,33 +127,60 @@ test('E-01 PWA offline reload, zero external network requests, and offline CAD m
     await expect(page.getByTestId('viewport-volume-readout')).toHaveText('24000.00 mm³');
     await expect(page.getByTestId('webgl-status')).toHaveText('OK (0)');
 
-    // 3b. Verify /knowledge/shop-catalogs-v1.json loads cleanly from SW CacheStorage while offline
+    // 3b. Verify BOTH role-split catalogs load cleanly from SW CacheStorage with COOP/COEP while offline
     const offlineCatalogCheck = await page.evaluate(async () => {
-      const res = await fetch('/knowledge/shop-catalogs-v1.json');
-      const coop = res.headers.get('Cross-Origin-Opener-Policy');
-      const coep = res.headers.get('Cross-Origin-Embedder-Policy');
-      const json = (await res.json()) as {
+      const [mainRes, workerRes] = await Promise.all([
+        fetch('/knowledge/shop-catalogs-main-v1.json'),
+        fetch('/knowledge/shop-catalogs-worker-v1.json'),
+      ]);
+      const mainJson = (await mainRes.json()) as {
+        schemaVersion?: number;
+        uiSelectOptions?: Record<string, unknown>;
+        chunkCopyBlocksMain?: unknown;
+      };
+      const workerJson = (await workerRes.json()) as {
         schemaVersion?: number;
         camTools?: { starterShopToolLibrary?: unknown[] };
         sketchGlyphs?: Record<string, unknown>;
+        chunkCopyBlocksWorker?: unknown;
       };
       return {
-        ok: res.ok,
-        status: res.status,
-        coop,
-        coep,
-        schemaVersion: json.schemaVersion,
-        toolCount: json.camTools?.starterShopToolLibrary?.length ?? 0,
-        glyphCount: Object.keys(json.sketchGlyphs ?? {}).length,
+        main: {
+          ok: mainRes.ok,
+          status: mainRes.status,
+          coop: mainRes.headers.get('Cross-Origin-Opener-Policy'),
+          coep: mainRes.headers.get('Cross-Origin-Embedder-Policy'),
+          schemaVersion: mainJson.schemaVersion,
+          uiSelectCount: Object.keys(mainJson.uiSelectOptions ?? {}).length,
+          hasMainBlocks: mainJson.chunkCopyBlocksMain !== undefined,
+        },
+        worker: {
+          ok: workerRes.ok,
+          status: workerRes.status,
+          coop: workerRes.headers.get('Cross-Origin-Opener-Policy'),
+          coep: workerRes.headers.get('Cross-Origin-Embedder-Policy'),
+          schemaVersion: workerJson.schemaVersion,
+          toolCount: workerJson.camTools?.starterShopToolLibrary?.length ?? 0,
+          glyphCount: Object.keys(workerJson.sketchGlyphs ?? {}).length,
+          hasWorkerBlocks: workerJson.chunkCopyBlocksWorker !== undefined,
+        },
       };
     });
-    expect(offlineCatalogCheck.ok).toBe(true);
-    expect(offlineCatalogCheck.status).toBe(200);
-    expect(offlineCatalogCheck.coop).toBe('same-origin');
-    expect(offlineCatalogCheck.coep).toBe('require-corp');
-    expect(offlineCatalogCheck.schemaVersion).toBe(1);
-    expect(offlineCatalogCheck.toolCount).toBe(16);
-    expect(offlineCatalogCheck.glyphCount).toBeGreaterThanOrEqual(70);
+    expect(offlineCatalogCheck.main.ok).toBe(true);
+    expect(offlineCatalogCheck.main.status).toBe(200);
+    expect(offlineCatalogCheck.main.coop).toBe('same-origin');
+    expect(offlineCatalogCheck.main.coep).toBe('require-corp');
+    expect(offlineCatalogCheck.main.schemaVersion).toBe(1);
+    expect(offlineCatalogCheck.main.uiSelectCount).toBeGreaterThan(20);
+    expect(offlineCatalogCheck.main.hasMainBlocks).toBe(true);
+    expect(offlineCatalogCheck.worker.ok).toBe(true);
+    expect(offlineCatalogCheck.worker.status).toBe(200);
+    expect(offlineCatalogCheck.worker.coop).toBe('same-origin');
+    expect(offlineCatalogCheck.worker.coep).toBe('require-corp');
+    expect(offlineCatalogCheck.worker.schemaVersion).toBe(1);
+    expect(offlineCatalogCheck.worker.toolCount).toBe(16);
+    expect(offlineCatalogCheck.worker.glyphCount).toBeGreaterThanOrEqual(70);
+    expect(offlineCatalogCheck.worker.hasWorkerBlocks).toBe(true);
 
     // 4. Perform a real parametric CAD mutation offline (add Cylinder 1)
     await page.getByTestId('create-cylinder-btn').click();

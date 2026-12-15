@@ -55,6 +55,7 @@ import {
   makeNumInput,
   mountSvgPreview,
   setDisabled,
+  setStatusBox,
   syncBannerText,
   syncDisplayLengthFields,
   syncUnitFieldGroup,
@@ -1123,11 +1124,13 @@ export class MachineryPanel {
     }
 
     if (st.lastSheetMetalExport !== null) {
-      this.#smExportStatusEl.dataset['state'] = 'valid';
-      this.#smExportStatusEl.textContent = `Exported ${st.lastSheetMetalExport.filename} (${formatByteCount(st.lastSheetMetalExport.bytes)})`;
+      setStatusBox(
+        this.#smExportStatusEl,
+        `Exported ${st.lastSheetMetalExport.filename} (${formatByteCount(st.lastSheetMetalExport.bytes)})`,
+        { state: 'valid' },
+      );
     } else {
-      delete this.#smExportStatusEl.dataset['state'];
-      this.#smExportStatusEl.textContent = '';
+      setStatusBox(this.#smExportStatusEl, '', { state: null });
     }
 
     // Tab 3: HLR 2D Drawing

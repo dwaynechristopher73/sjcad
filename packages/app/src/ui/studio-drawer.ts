@@ -50,7 +50,6 @@ import type {
 import type { StrainHeatmapChannel } from '../viewport/strain-heatmap.js';
 import { createEl } from './dom.js';
 import {
-  applyDataset,
   bindDisplayLengthInput,
   sel,
   createActionButton,
@@ -72,17 +71,18 @@ import {
   createStatusLine,
   createStudioRow,
   createTextField,
-  displayUnitSuffix,
   formatByteCount,
-  formatDisplayLengthValue,
   hiddenEl,
   inlineLbl,
   makeNumInput,
   mountSvgPreview,
   populateSelectOptions,
+  renderMetricsPre,
   setDisabled,
   setHidden,
+  setStatusBox,
   syncBannerText,
+  syncSpanUnitFields,
 } from './panel-helpers.js';
 import {
   formatCompensatedDimensionParity,
@@ -1703,101 +1703,117 @@ export class StudioDrawer {
       this.#leatherPatternSummary.textContent = `${lp.title} · ${String(lp.patternCount)} parts · ${String(lp.stitchHoleCount)} stitch holes · ${lp.boundsWidthMm.toFixed(1)}×${lp.boundsHeightMm.toFixed(1)} mm${tiledSuffix}`;
     }
     const sr = studio.leatherPattern?.specialtyReport;
-    if (sr !== undefined && this.#leatherTemplateSelect.value === 'specialty-multi-ply') {
-      this.#specialtyMetricsEl.hidden = false;
-      Object.assign(this.#specialtyMetricsEl.dataset, {
-        mode: sr.mode,
-        plyCount: String(sr.plyCount),
-        deltaWMm: sr.maxWidthDeltaMm.toFixed(3),
-        deltaLMm: sr.maxLengthDeltaMm.toFixed(3),
-        matingParity: String(sr.allMatingSeamsMatched),
-        totalRuleMm: sr.totalCuttingRuleMm.toFixed(2),
-        tonnageStatus: sr.tonnageStatus,
-        co2LaserBlocked: String(sr.co2LaserBlocked),
-      });
-      this.#specialtyMetricsEl.textContent =
-        `${String(sr.plyCount)} plies · ΔW ${sr.maxWidthDeltaMm.toFixed(2)} mm · ΔL ${sr.maxLengthDeltaMm.toFixed(2)} mm · Parity ${sr.allMatingSeamsMatched ? '1:1' : 'CHECK'} · Rule ${sr.totalCuttingRuleMm.toFixed(1)} mm (${sr.totalCuttingRuleIn.toFixed(2)} in) · Tonnage ${sr.tonnageStatus} · Cobra Nm ${String(sr.recommendedCobraNeedleNm)}`;
-      this.#specialtyCutListPre.hidden = sr.cutListMarkdown.length === 0;
-      this.#specialtyCutListPre.textContent = sr.cutListMarkdown;
-    } else {
-      this.#specialtyMetricsEl.hidden = this.#specialtyCutListPre.hidden = true;
-    }
+    const isSpecActive = sr !== undefined && this.#leatherTemplateSelect.value === 'specialty-multi-ply';
+    renderMetricsPre(
+      this.#specialtyMetricsEl,
+      this.#specialtyCutListPre,
+      isSpecActive,
+      isSpecActive
+        ? {
+            mode: sr.mode,
+            plyCount: String(sr.plyCount),
+            deltaWMm: sr.maxWidthDeltaMm.toFixed(3),
+            deltaLMm: sr.maxLengthDeltaMm.toFixed(3),
+            matingParity: String(sr.allMatingSeamsMatched),
+            totalRuleMm: sr.totalCuttingRuleMm.toFixed(2),
+            tonnageStatus: sr.tonnageStatus,
+            co2LaserBlocked: String(sr.co2LaserBlocked),
+          }
+        : undefined,
+      isSpecActive
+        ? `${String(sr.plyCount)} plies · ΔW ${sr.maxWidthDeltaMm.toFixed(2)} mm · ΔL ${sr.maxLengthDeltaMm.toFixed(2)} mm · Parity ${sr.allMatingSeamsMatched ? '1:1' : 'CHECK'} · Rule ${sr.totalCuttingRuleMm.toFixed(1)} mm (${sr.totalCuttingRuleIn.toFixed(2)} in) · Tonnage ${sr.tonnageStatus} · Cobra Nm ${String(sr.recommendedCobraNeedleNm)}`
+        : undefined,
+      sr?.cutListMarkdown,
+    );
     const pr = studio.leatherPattern?.productionReport;
-    if (pr !== undefined && this.#leatherTemplateSelect.value === 'production-grading-lacing') {
-      this.#prodMetricsEl.hidden = false;
-      applyDataset(this.#prodMetricsEl, {
-        mode: pr.mode,
-        hideCutRegion: pr.hideCutRegionId,
-        hidesRequired: String(pr.hidesRequired),
-        grossSqFt: pr.totalGrossHideSqFt.toFixed(4),
-        netYieldPct: pr.netYieldPct.toFixed(2),
-        interlockGain: pr.interlockCapacityGainRatio.toFixed(2),
-        costStatus: pr.costStatus,
-        tonnageStatus: pr.tonnageStatus,
-        stitchDiffMm: pr.stitchArcDifferentialMm?.toFixed(3) ?? null,
-        postFitStatus: pr.fastenerPostFitStatus,
-        recommendedPostMm: pr.recommendedPostMm?.toFixed(4) ?? null,
-        strandCount: pr.workingLaceStrandCount !== null ? String(pr.workingLaceStrandCount) : null,
-        spliceCount: pr.spliceCount !== null ? String(pr.spliceCount) : null,
-        spiralDiscOdMm: pr.spiralDiscDiameterMm?.toFixed(2) ?? null,
-      });
-      const segs = [`${pr.mode} · ${String(pr.patternCount)} parts`];
-      if (pr.stitchArcDifferentialMm !== null) segs.push(`ΔStitch ${pr.stitchArcDifferentialMm.toFixed(1)} mm`);
-      if (pr.mode === 'contoured-belt' || pr.mode === 'graded-size-run') {
-        segs.push(`Interlock ${pr.interlockCapacityGainRatio.toFixed(2)}× · ${pr.totalGrossHideSqFt.toFixed(2)} ft² (${String(pr.hidesRequired)} hide)`);
-      }
-      if (pr.fastenerPostFitStatus !== null) {
-        segs.push(`Post ${pr.fastenerPostFitStatus === 'ok' ? 'PASS' : 'FAIL'} (${pr.fastenerPostFitStatus})${pr.recommendedPostMm !== null ? ` · Rec ${pr.recommendedPostMm.toFixed(3)} mm` : ''}`);
-      }
-      if (pr.workingLaceStrandCount !== null) {
-        segs.push(`${String(pr.workingLaceStrandCount)} strands (${String(pr.spliceCount ?? 0)} splice) · Disc OD ${(pr.spiralDiscDiameterMm ?? 0).toFixed(1)} mm`);
-      }
-      segs.push(`Rule ${pr.totalCuttingRuleMm.toFixed(1)} mm · Tonnage ${pr.tonnageStatus} · Cost ${pr.costStatus}`);
-      this.#prodMetricsEl.textContent = segs.join(' · ');
-      this.#prodSheetPre.hidden = pr.productionSheetMarkdown.length === 0;
-      this.#prodSheetPre.textContent = pr.productionSheetMarkdown;
-    } else {
-      this.#prodMetricsEl.hidden = this.#prodSheetPre.hidden = true;
-    }
+    const isProdActive = pr !== undefined && this.#leatherTemplateSelect.value === 'production-grading-lacing';
+    renderMetricsPre(
+      this.#prodMetricsEl,
+      this.#prodSheetPre,
+      isProdActive,
+      isProdActive
+        ? {
+            mode: pr.mode,
+            hideCutRegion: pr.hideCutRegionId,
+            hidesRequired: String(pr.hidesRequired),
+            grossSqFt: pr.totalGrossHideSqFt.toFixed(4),
+            netYieldPct: pr.netYieldPct.toFixed(2),
+            interlockGain: pr.interlockCapacityGainRatio.toFixed(2),
+            costStatus: pr.costStatus,
+            tonnageStatus: pr.tonnageStatus,
+            stitchDiffMm: pr.stitchArcDifferentialMm?.toFixed(3) ?? null,
+            postFitStatus: pr.fastenerPostFitStatus,
+            recommendedPostMm: pr.recommendedPostMm?.toFixed(4) ?? null,
+            strandCount: pr.workingLaceStrandCount !== null ? String(pr.workingLaceStrandCount) : null,
+            spliceCount: pr.spliceCount !== null ? String(pr.spliceCount) : null,
+            spiralDiscOdMm: pr.spiralDiscDiameterMm?.toFixed(2) ?? null,
+          }
+        : undefined,
+      isProdActive
+        ? [
+            `${pr.mode} · ${String(pr.patternCount)} parts`,
+            pr.stitchArcDifferentialMm !== null ? `ΔStitch ${pr.stitchArcDifferentialMm.toFixed(1)} mm` : null,
+            pr.mode === 'contoured-belt' || pr.mode === 'graded-size-run'
+              ? `Interlock ${pr.interlockCapacityGainRatio.toFixed(2)}× · ${pr.totalGrossHideSqFt.toFixed(2)} ft² (${String(pr.hidesRequired)} hide)`
+              : null,
+            pr.fastenerPostFitStatus !== null
+              ? `Post ${pr.fastenerPostFitStatus === 'ok' ? 'PASS' : 'FAIL'} (${pr.fastenerPostFitStatus})${pr.recommendedPostMm !== null ? ` · Rec ${pr.recommendedPostMm.toFixed(3)} mm` : ''}`
+              : null,
+            pr.workingLaceStrandCount !== null
+              ? `${String(pr.workingLaceStrandCount)} strands (${String(pr.spliceCount ?? 0)} splice) · Disc OD ${(pr.spiralDiscDiameterMm ?? 0).toFixed(1)} mm`
+              : null,
+            `Rule ${pr.totalCuttingRuleMm.toFixed(1)} mm · Tonnage ${pr.tonnageStatus} · Cost ${pr.costStatus}`,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : undefined,
+      pr?.productionSheetMarkdown,
+    );
     const fr = studio.leatherPattern?.formingReport;
-    if (fr !== undefined && this.#leatherTemplateSelect.value === 'forming-mold-seam') {
-      this.#formMetricsEl.hidden = false;
-      applyDataset(this.#formMetricsEl, {
-        mode: fr.mode,
-        passed: String(fr.passed),
-        cavityStatus: fr.cavityFitStatus,
-        stretchPct: fr.peakMeridionalStretchPct?.toFixed(2) ?? null,
-        thinningPct: fr.wallThinningPct?.toFixed(2) ?? null,
-        turnStatus: fr.turnStatus,
-        dartCount: fr.dartCountPerCorner !== null ? String(fr.dartCountPerCorner) : null,
-        knotDepth: fr.knotDepthFraction?.toFixed(4) ?? null,
-        tensionStatus: fr.tensionBalanceStatus,
-      });
-      const segs = [`${fr.mode} · ${String(fr.patternCount)} parts · ${fr.passed ? 'PASS' : 'FAIL'}`];
-      if (fr.cavityFitStatus !== null) {
-        segs.push(`Cavity ${fr.cavityFitStatus} · Stretch ${(fr.peakMeridionalStretchPct ?? 0).toFixed(1)}% · Thin ${(fr.wallThinningPct ?? 0).toFixed(1)}%`);
-      }
-      if (fr.turnStatus !== null) {
-        segs.push(`Turn ${fr.turnStatus} · ${String(fr.dartCountPerCorner ?? 0)} darts · Pipe ${(fr.pipingStripWidthMm ?? 0).toFixed(1)} mm`);
-      }
-      if (fr.tensionBalanceStatus !== null) {
-        segs.push(`z* ${(fr.knotDepthFraction ?? 0).toFixed(3)} (${fr.tensionBalanceStatus}) · Needle ${fr.needleFitStatus ?? 'ok'}`);
-      }
-      segs.push(`Rule ${fr.totalCuttingRuleMm.toFixed(1)} mm`);
-      this.#formMetricsEl.textContent = segs.join(' · ');
-      this.#formSheetPre.hidden = fr.calculationSheetMarkdown.length === 0;
-      this.#formSheetPre.textContent = fr.calculationSheetMarkdown;
-    } else {
-      this.#formMetricsEl.hidden = this.#formSheetPre.hidden = true;
-    }
+    const isFormActive = fr !== undefined && this.#leatherTemplateSelect.value === 'forming-mold-seam';
+    renderMetricsPre(
+      this.#formMetricsEl,
+      this.#formSheetPre,
+      isFormActive,
+      isFormActive
+        ? {
+            mode: fr.mode,
+            passed: String(fr.passed),
+            cavityStatus: fr.cavityFitStatus,
+            stretchPct: fr.peakMeridionalStretchPct?.toFixed(2) ?? null,
+            thinningPct: fr.wallThinningPct?.toFixed(2) ?? null,
+            turnStatus: fr.turnStatus,
+            dartCount: fr.dartCountPerCorner !== null ? String(fr.dartCountPerCorner) : null,
+            knotDepth: fr.knotDepthFraction?.toFixed(4) ?? null,
+            tensionStatus: fr.tensionBalanceStatus,
+          }
+        : undefined,
+      isFormActive
+        ? [
+            `${fr.mode} · ${String(fr.patternCount)} parts · ${fr.passed ? 'PASS' : 'FAIL'}`,
+            fr.cavityFitStatus !== null
+              ? `Cavity ${fr.cavityFitStatus} · Stretch ${(fr.peakMeridionalStretchPct ?? 0).toFixed(1)}% · Thin ${(fr.wallThinningPct ?? 0).toFixed(1)}%`
+              : null,
+            fr.turnStatus !== null
+              ? `Turn ${fr.turnStatus} · ${String(fr.dartCountPerCorner ?? 0)} darts · Pipe ${(fr.pipingStripWidthMm ?? 0).toFixed(1)} mm`
+              : null,
+            fr.tensionBalanceStatus !== null
+              ? `z* ${(fr.knotDepthFraction ?? 0).toFixed(3)} (${fr.tensionBalanceStatus}) · Needle ${fr.needleFitStatus ?? 'ok'}`
+              : null,
+            `Rule ${fr.totalCuttingRuleMm.toFixed(1)} mm`,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : undefined,
+      fr?.calculationSheetMarkdown,
+    );
     if (studio.leatherNesting !== null) {
       const ln = studio.leatherNesting;
       this.#nestingUtilVal.textContent = `${ln.utilizationPct.toFixed(1)}% / ${ln.bboxUtilizationPct.toFixed(1)}%`;
       this.#nestingPlacedVal.textContent = `${String(ln.placedCount)} placed (${String(ln.unplacedCount)} unplaced, ${String(ln.scarZoneCount)} scars)`;
       this.#nestingGrainErrVal.textContent = `${ln.maxGrainErrorDeg.toFixed(3)}°`;
       const ok = ln.verifiedNonOverlapping && ln.verifiedWithinUsableBounds;
-      this.#nestingVerifyBadge.textContent = ok ? 'PASS (0 overlap)' : 'CHECK';
-      this.#nestingVerifyBadge.dataset['valid'] = String(ok);
+      setStatusBox(this.#nestingVerifyBadge, ok ? 'PASS (0 overlap)' : 'CHECK', { valid: String(ok) });
     }
     const desiredLeatherSvg = studio.leatherNesting?.svgPreview ?? studio.leatherPattern?.svgPreview ?? '';
     if (desiredLeatherSvg !== this.#lastLeatherSvg && desiredLeatherSvg.length > 0) {
@@ -1820,17 +1836,12 @@ export class StudioDrawer {
     this.#batchExportRunBtn.disabled = disableActions || configRows.length === 0;
     if (studio.lastBatchConfigExport != null) {
       const bc = studio.lastBatchConfigExport;
-      this.#batchExportStatus.textContent = bc.message;
-      this.#batchExportStatus.dataset['state'] = bc.state;
-      if (bc.deliveryMode !== undefined) {
-        this.#batchExportStatus.dataset['deliveryMode'] = bc.deliveryMode;
-      }
+      setStatusBox(this.#batchExportStatus, bc.message, { state: bc.state, deliveryMode: bc.deliveryMode });
     }
 
     if (studio.lastSvgExport !== null) {
       const s = studio.lastSvgExport;
-      this.#tier1SvgStatus.textContent = `SVG PASS: ${s.filename} (${String(s.bytes)} B, ${String(s.contourCount)} contours)`;
-      this.#tier1SvgStatus.dataset['state'] = 'valid';
+      setStatusBox(this.#tier1SvgStatus, `SVG PASS: ${s.filename} (${String(s.bytes)} B, ${String(s.contourCount)} contours)`, { state: 'valid' });
     }
     if (studio.lastDxfExport !== null) {
       const audit = studio.lastDxfExport.dxfAudit;
@@ -1839,32 +1850,41 @@ export class StudioDrawer {
         audit !== undefined
           ? `auditDxf ${audit.ok ? 'PASS' : 'FAIL'} (${String(audit.errors.length)} err, ${String(totalEnts)} entities, $INSUNITS=${String(audit.insunits ?? 'n/a')})`
           : 'exported';
-      this.#tier1DxfStatus.textContent = `DXF ${audit?.version ?? ''}: ${auditTxt}`;
-      this.#tier1DxfStatus.dataset['state'] = audit?.ok ? 'valid' : 'error';
+      setStatusBox(this.#tier1DxfStatus, `DXF ${audit?.version ?? ''}: ${auditTxt}`, { state: audit?.ok ? 'valid' : 'error' });
     }
     if (studio.lastClickerExport?.clickerDieReport !== undefined) {
       const r = studio.lastClickerExport.clickerDieReport;
-      this.#tier1ClickerStatus.dataset['tonnageStatus'] = r.tonnageStatus;
-      this.#tier1ClickerStatus.dataset['state'] = r.openContourIds.length === 0 ? 'valid' : 'error';
       const tonnageMsg =
         r.tonnageStatus === 'unknown_factor'
           ? 'Tonnage: unknown_factor (Zero-Fabrication — enter die-maker tons/in to check presses)'
           : `Required: ${r.requiredTons?.toFixed(2) ?? '?'} tons (${r.tonnageStatus})`;
-      this.#tier1ClickerStatus.textContent = `Kerf: ${r.kerfEnforcedMm.toFixed(2)} mm · Rule: ${r.totalRuleLengthMm.toFixed(1)} mm (${r.totalRuleLengthIn.toFixed(2)} in) · ${String(r.closedContourCount)} closed · ${tonnageMsg}`;
+      setStatusBox(
+        this.#tier1ClickerStatus,
+        `Kerf: ${r.kerfEnforcedMm.toFixed(2)} mm · Rule: ${r.totalRuleLengthMm.toFixed(1)} mm (${r.totalRuleLengthIn.toFixed(2)} in) · ${String(r.closedContourCount)} closed · ${tonnageMsg}`,
+        { tonnageStatus: r.tonnageStatus, state: r.openContourIds.length === 0 ? 'valid' : 'error' },
+      );
       this.#renderPressChecks(this.#tier1ClickerPresses, r.pressChecks, studio.metadata, false);
     }
     if (studio.lastTiledExport?.tiledSummary !== undefined) {
       const t = studio.lastTiledExport.tiledSummary;
-      this.#tier1TiledStatus.textContent = `Tiled PASS: ${String(t.tileCount)} tiles on ${String(t.bedWidthMm)}×${String(t.bedHeightMm)} mm bed (${String(t.registrationMarkCount)} reg. marks)`;
-      this.#tier1TiledStatus.dataset['state'] = 'valid';
+      setStatusBox(
+        this.#tier1TiledStatus,
+        `Tiled PASS: ${String(t.tileCount)} tiles on ${String(t.bedWidthMm)}×${String(t.bedHeightMm)} mm bed (${String(t.registrationMarkCount)} reg. marks)`,
+        { state: 'valid' },
+      );
     }
     if (studio.last3DExport !== null) {
       const e3 = studio.last3DExport;
       const warnSuffix = e3.warnings !== undefined && e3.warnings.length > 0 ? ` · Note: ${e3.warnings.join('; ')}` : '';
-      this.#tier13dStatus.textContent = `3D PASS: ${e3.filename} — ${e3.summary} (${String(e3.bytes)} B)${warnSuffix}`;
-      this.#tier13dStatus.dataset['state'] = 'valid';
-      if (e3.machineMode !== undefined) this.#tier13dStatus.dataset['machineMode'] = e3.machineMode;
-      if (e3.droHoleCount !== undefined) this.#tier13dStatus.dataset['droHoleCount'] = String(e3.droHoleCount);
+      setStatusBox(
+        this.#tier13dStatus,
+        `3D PASS: ${e3.filename} — ${e3.summary} (${String(e3.bytes)} B)${warnSuffix}`,
+        {
+          state: 'valid',
+          machineMode: e3.machineMode,
+          droHoleCount: e3.droHoleCount !== undefined ? String(e3.droHoleCount) : undefined,
+        },
+      );
     }
     if (this.#lastDisplayUnit !== wb.displayUnit) {
       this.#lastDisplayUnit = wb.displayUnit;
@@ -1881,71 +1901,62 @@ export class StudioDrawer {
         !f.rolledBack &&
         f.activeMoldCompensation !== undefined,
     )?.activeMoldCompensation;
+    setHidden(activeMoldComp === undefined, this.#doubleCompBanner, this.#doubleCompOverrideRow);
     if (activeMoldComp !== undefined) {
-      setHidden(false, this.#doubleCompBanner, this.#doubleCompOverrideRow);
       this.#doubleCompBanner.textContent = `Double-Compensation Guard: Mode B "${activeMoldComp.featureName}" (${activeMoldComp.materialId} ${activeMoldComp.scale[0].toFixed(4)}×) active — export locked to 1.0000× to prevent S² scaling.`;
-      setDisabled(!this.#doubleCompOverrideChk.checked, this.#compMaterialSel, this.#shrinkSelect);
     } else {
-      setHidden(true, this.#doubleCompBanner, this.#doubleCompOverrideRow);
       this.#doubleCompOverrideChk.checked = false;
-      setDisabled(false, this.#compMaterialSel, this.#shrinkSelect);
     }
+    setDisabled(activeMoldComp !== undefined && !this.#doubleCompOverrideChk.checked, this.#compMaterialSel, this.#shrinkSelect);
     if (this.#compMaterialSel.value !== 'none') this.#syncCompSuggestionBanner();
     if (studio.lastHpglExport != null) {
       const h = studio.lastHpglExport;
       const hs = h.hpglSummary;
       const warnSuffix = hs !== undefined && hs.warningCodes.length > 0 ? ` · Warnings: ${hs.warningCodes.join(', ')}` : '';
-      this.#tier1HpglStatus.textContent = `HPGL PASS (${String(hs?.unitsPerMm ?? 40)} plu/mm): ${h.filename} (${String(h.bytes)} B, ${String(hs?.penCount ?? 0)} pens, ${String(hs?.strokeCount ?? 0)} strokes, ${String(hs?.backPlotErrors ?? 0)} err)${warnSuffix}`;
-      this.#tier1HpglStatus.dataset['state'] = hs !== undefined && hs.backPlotErrors === 0 ? 'valid' : 'error';
-      this.#tier1HpglStatus.dataset['warningCodes'] = hs?.warningCodes.join(',') ?? '';
+      setStatusBox(
+        this.#tier1HpglStatus,
+        `HPGL PASS (${String(hs?.unitsPerMm ?? 40)} plu/mm): ${h.filename} (${String(h.bytes)} B, ${String(hs?.penCount ?? 0)} pens, ${String(hs?.strokeCount ?? 0)} strokes, ${String(hs?.backPlotErrors ?? 0)} err)${warnSuffix}`,
+        { state: hs !== undefined && hs.backPlotErrors === 0 ? 'valid' : 'error', warningCodes: hs?.warningCodes.join(',') ?? '' },
+      );
     }
     if (studio.lastBatchReport != null) {
       const r = studio.lastBatchReport.report;
-      this.#tier1BatchStatus.dataset['tonnageStatus'] = r.tonnageStatus;
-      this.#tier1BatchStatus.dataset['bedStatus'] = r.bedStatus;
-      this.#tier1BatchStatus.dataset['state'] = r.ok ? 'valid' : 'error';
       const tonText =
         r.tonnageStatus === 'unknown_factor'
           ? 'Tonnage: unknown_factor (Zero-Fabrication)'
           : `Required: ${r.requiredTons?.toFixed(2) ?? '?'}T (${r.tonnageStatus})`;
-      this.#tier1BatchStatus.textContent = `Batch (${String(r.documentCount)} dies, ${String(r.closedContourCount)} closed): Rule ${r.totalRuleLengthMm.toFixed(1)} mm (${r.totalRuleLengthIn.toFixed(2)} in) · Bed: ${r.bedStatus} · ${tonText}`;
+      setStatusBox(
+        this.#tier1BatchStatus,
+        `Batch (${String(r.documentCount)} dies, ${String(r.closedContourCount)} closed): Rule ${r.totalRuleLengthMm.toFixed(1)} mm (${r.totalRuleLengthIn.toFixed(2)} in) · Bed: ${r.bedStatus} · ${tonText}`,
+        { tonnageStatus: r.tonnageStatus, bedStatus: r.bedStatus, state: r.ok ? 'valid' : 'error' },
+      );
       this.#renderPressChecks(this.#tier1BatchPresses, r.pressChecks, studio.metadata, true);
     }
   }
 
   #syncSpecialtyInputsForUnit(unit: DisplayUnit): void {
-    const uSuffix = displayUnitSuffix(unit);
-    const fmt = (mm: number): string => formatDisplayLengthValue(mm, unit, 'specialty');
     const mode = this.#specialtyModeSelect.value as SpecialtyLeatherConstructionMode;
     const isBraid = mode === 'mystery-braid-strap';
     const paramBase = (SPECIALTY_DEFAULTS[mode] ?? SPECIALTY_DEFAULTS['bombe-strap'])[3];
     this.#specialtyBombeProfileRow.hidden = mode !== 'bombe-strap';
-    this.#specialtyLenLbl.textContent = `Len (${uSuffix})`;
-    this.#specialtyWidthLbl.textContent = `W (${uSuffix})`;
-    this.#specialtyPitchLbl.textContent = `Pitch (${uSuffix})`;
-    this.#specialtyParamALbl.textContent = isBraid ? paramBase : `${paramBase} (${uSuffix})`;
-    this.#specialtyLengthInput.value = fmt(this.#specialtyLengthMm);
-    this.#specialtyWidthInput.value = fmt(this.#specialtyWidthMm);
-    this.#specialtyParamAInput.value = isBraid
-      ? String(Math.round(this.#specialtyParamAVal))
-      : fmt(this.#specialtyParamAVal);
-    this.#specialtyPitchInput.value = fmt(this.#specialtyPitchMm);
+    syncSpanUnitFields(unit, [
+      [this.#specialtyLenLbl, 'Len', this.#specialtyLengthInput, this.#specialtyLengthMm],
+      [this.#specialtyWidthLbl, 'W', this.#specialtyWidthInput, this.#specialtyWidthMm],
+      [this.#specialtyPitchLbl, 'Pitch', this.#specialtyPitchInput, this.#specialtyPitchMm],
+      [this.#specialtyParamALbl, paramBase, this.#specialtyParamAInput, this.#specialtyParamAVal, isBraid],
+    ]);
   }
 
   #syncProductionInputsForUnit(unit: DisplayUnit): void {
-    this.#prodStackLbl.textContent = `Stack (${displayUnitSuffix(unit)})`;
-    this.#prodStackInput.value = formatDisplayLengthValue(this.#prodRawStackMm, unit, 'specialty');
+    syncSpanUnitFields(unit, [[this.#prodStackLbl, 'Stack', this.#prodStackInput, this.#prodRawStackMm]]);
   }
 
   #syncFormingInputsForUnit(unit: DisplayUnit): void {
-    const u = displayUnitSuffix(unit);
-    const fmt = (mm: number): string => formatDisplayLengthValue(mm, unit, 'specialty');
-    this.#formBuckDepthLbl.textContent = `Depth (${u})`;
-    this.#formCornerRadiusLbl.textContent = `Corner R (${u})`;
-    this.#formPipingLbl.textContent = `Piping (${u})`;
-    this.#formBuckDepthInput.value = fmt(this.#formBuckDepthMm);
-    this.#formCornerRadiusInput.value = fmt(this.#formCornerRadiusMm);
-    this.#formPipingInput.value = fmt(this.#formPipingMm);
+    syncSpanUnitFields(unit, [
+      [this.#formBuckDepthLbl, 'Depth', this.#formBuckDepthInput, this.#formBuckDepthMm],
+      [this.#formCornerRadiusLbl, 'Corner R', this.#formCornerRadiusInput, this.#formCornerRadiusMm],
+      [this.#formPipingLbl, 'Piping', this.#formPipingInput, this.#formPipingMm],
+    ]);
   }
 
   #syncTemplateVisibility(kind: LeatherStudioTemplateKind): void {

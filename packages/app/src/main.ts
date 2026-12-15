@@ -180,7 +180,7 @@ async function ensureMainCatalogsHydrated(): Promise<void> {
   const reg = (
     globalThis as Record<symbol, Record<string, ((data: unknown) => void) | undefined> | undefined>
   )[Symbol.for('sjcad.knowledge.hydrators')];
-  const res = await fetch('/knowledge/shop-catalogs-v1.json');
+  const res = await fetch('/knowledge/shop-catalogs-main-v1.json');
   if (!res.ok) {
     throw new Error(`HTTP ${String(res.status)}`);
   }
