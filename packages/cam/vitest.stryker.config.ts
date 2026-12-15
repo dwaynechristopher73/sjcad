@@ -21,6 +21,8 @@ export default defineConfig({
       'tests/verify/cnc-offline-verifier.test.ts',
       'tests/workholding/multi-setup-workholding.test.ts',
       'tests/workholding/probing-and-pickup.test.ts',
+      'tests/highspeed/trochoidal-slot-rctf.test.ts',
+      'tests/highspeed/deflection-and-chatter-sld.test.ts',
     ],
   },
 });
