@@ -541,7 +541,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         interchange: 50,
         leather: 47,
         horology: 65,
-        assembly: 64,
+        assembly: 67,
         cam: 49,
       };
       for (const dir of allSixDirs) {
@@ -1490,7 +1490,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify upward ratchet boundaries: @sjcad/cam 48% (< 49%, Wave 31 ADR 043), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 64% (< 65%, Wave 29 ADR 041), @sjcad/leather 46% (< 47%, Wave 30 ADR 042), and @sjcad/assembly 63% (< 64%, Wave 28 ADR 040) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 48% (< 49%, Wave 31 ADR 043), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 64% (< 65%, Wave 29 ADR 041), @sjcad/leather 46% (< 47%, Wave 30 ADR 042), and @sjcad/assembly 66% (< 67%, Wave 32 ADR 044) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1607,8 +1607,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/se3.ts': [
-              ...Array.from({ length: 63 }, () => 'Killed' as const),
-              ...Array.from({ length: 37 }, () => 'Survived' as const),
+              ...Array.from({ length: 66 }, () => 'Killed' as const),
+              ...Array.from({ length: 34 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1624,7 +1624,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowAssemblyCli.status).toBe(1);
-      expect(lowAssemblyCli.stderr).toContain('thresholds.break 64.00%');
+      expect(lowAssemblyCli.stderr).toContain('thresholds.break 67.00%');
     });
 
     it('ingests sibling shard-meta.json wall-time durations into deterministic key-sorted shardStats and slowest-shard Markdown while preserving backward compatibility when shard-meta.json is absent', () => {
