@@ -1193,12 +1193,6 @@ export function guardDraft(cond: boolean, error: string): void {
   if (cond) throw new DraftValidationAbort(error);
 }
 
-/** Unwrap a `T | string` parse result or abort draft validation (`W32-R3`). */
-export function unwrapDraftStr<T>(v: T | string): T {
-  if (typeof v === 'string') throw new DraftValidationAbort(v);
-  return v;
-}
-
 /** Unwrap a `{ ok: true } | { ok: false; error }` parse result or abort draft validation (`W32-R3`). */
 export function unwrapDraftOk<T extends { readonly ok: true }>(
   r: T | { readonly ok: false; readonly error: string },
