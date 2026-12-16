@@ -254,6 +254,10 @@ export class M34cPropertyManagerController {
       this.#fieldInput(kind, keys[index]!, `${labelPrefix} ${axis}`, String(draft[keys[index]!]), testId, unitLabel);
   }
 
+  #nameRow<K extends M34cDraft['kind']>(kind: K, name: string): InputRow {
+    return this.#fieldInput(kind, 'name' as keyof Extract<M34cDraft, { readonly kind: K }>, 'Name', name, 'pm-input-name', undefined, true);
+  }
+
   #fieldCheck<K extends M34cDraft['kind']>(
     kind: K,
     key: keyof Extract<M34cDraft, { readonly kind: K }>,
@@ -348,7 +352,7 @@ export class M34cPropertyManagerController {
   // =========================================================================
   #buildHole(draft: HoleDraft): void {
     const u = displayUnitLabel(this.#host.getDisplayUnit());
-    const nameRow = this.#fieldInput('hole', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
+    const nameRow = this.#nameRow('hole', draft.name);
     const targetRow = this.#fieldSelect('hole', 'targetFeatureId', 'Target Body', 'pm-hole-target');
     const holeKindRow = this.#fieldSelect('hole', 'holeKind', 'Hole Type', 'pm-hole-kind', undefined, draft.holeKind);
     const diameterRow = this.#fieldInput('hole', 'diameter', 'Bore Ø', draft.diameter, 'pm-hole-diameter', u);
@@ -442,7 +446,7 @@ export class M34cPropertyManagerController {
   // =========================================================================
   #buildDraft(draft: DraftFeatureDraft): void {
     const u = displayUnitLabel(this.#host.getDisplayUnit());
-    const nameRow = this.#fieldInput('draft', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
+    const nameRow = this.#nameRow('draft', draft.name);
     const targetRow = createPmSelectRow('Target Body', 'pm-draft-target', (v) =>
       this.#patch('draft', { targetFeatureId: v, faces: [] }),
     );
@@ -542,7 +546,7 @@ export class M34cPropertyManagerController {
   // =========================================================================
   #buildRib(draft: RibDraft): void {
     const u = displayUnitLabel(this.#host.getDisplayUnit());
-    const nameRow = this.#fieldInput('rib', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
+    const nameRow = this.#nameRow('rib', draft.name);
     const targetRow = this.#fieldSelect('rib', 'targetFeatureId', 'Target Body', 'pm-rib-target');
     const sketchRow = this.#fieldSelect('rib', 'sketchFeatureId', 'Sketch Profile', 'pm-rib-sketch');
     const thicknessRow = this.#fieldInput('rib', 'thickness', 'Thickness', draft.thickness, 'pm-rib-thickness', u);
@@ -587,7 +591,7 @@ export class M34cPropertyManagerController {
   // =========================================================================
   #buildSplitBody(draft: SplitBodyDraft): void {
     const u = displayUnitLabel(this.#host.getDisplayUnit());
-    const nameRow = this.#fieldInput('splitBody', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
+    const nameRow = this.#nameRow('splitBody', draft.name);
     const targetRow = this.#fieldSelect('splitBody', 'targetFeatureId', 'Target Body', 'pm-split-target');
     const planeRow = this.#fieldSelect('splitBody', 'planeChoice', 'Split Plane', 'pm-split-plane');
     const [oxRow, oyRow, ozRow] = buildVec3Row(this.#vec3Builder('splitBody', draft, ['explicitOriginX', 'explicitOriginY', 'explicitOriginZ'], 'Origin', u), ['X', 'Y', 'Z'], ['pm-split-ox', 'pm-split-oy', 'pm-split-oz']);
@@ -622,7 +626,7 @@ export class M34cPropertyManagerController {
   // =========================================================================
   #buildScaleBody(draft: ScaleBodyDraft): void {
     const u = displayUnitLabel(this.#host.getDisplayUnit());
-    const nameRow = this.#fieldInput('scaleBody', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
+    const nameRow = this.#nameRow('scaleBody', draft.name);
     const targetRow = this.#fieldSelect('scaleBody', 'targetFeatureId', 'Target Body', 'pm-scale-target');
     const factorRow = this.#fieldInput('scaleBody', 'factor', 'Scale Factor', draft.factor, 'pm-scale-factor', '×');
     const shrinkHintEl = createHintText(
@@ -672,7 +676,7 @@ export class M34cPropertyManagerController {
   // =========================================================================
   #buildMoveCopyBody(draft: MoveCopyBodyDraft): void {
     const u = displayUnitLabel(this.#host.getDisplayUnit());
-    const nameRow = this.#fieldInput('moveCopyBody', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
+    const nameRow = this.#nameRow('moveCopyBody', draft.name);
     const targetRow = this.#fieldSelect('moveCopyBody', 'targetFeatureId', 'Target Body', 'pm-movecopy-target');
     const [dxRow, dyRow, dzRow] = buildVec3Row(this.#vec3Builder('moveCopyBody', draft, ['dx', 'dy', 'dz'], 'Delta', u), ['X', 'Y', 'Z'], ['pm-movecopy-dx', 'pm-movecopy-dy', 'pm-movecopy-dz']);
     const [rxRow, ryRow, rzRow] = buildVec3Row(this.#vec3Builder('moveCopyBody', draft, ['rxDeg', 'ryDeg', 'rzDeg'], 'Rot', '°'), ['X', 'Y', 'Z'], ['pm-movecopy-rx', 'pm-movecopy-ry', 'pm-movecopy-rz']);
@@ -700,7 +704,7 @@ export class M34cPropertyManagerController {
   // 7. MOLD COMPENSATION (OR-16 Mode B Parametric Shrink/Expansion)
   // =========================================================================
   #buildMoldComp(draft: MoldCompensationDraft): void {
-    const nameRow = this.#fieldInput('mold_compensation', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
+    const nameRow = this.#nameRow('mold_compensation', draft.name);
     const targetRow = this.#fieldSelect('mold_compensation', 'targetFeatureId', 'Target Body', 'pm-mold-target');
     const materialRow = createPmSelectRow('Material', 'pm-mold-material', (matId) => {
       const preset = UI_MOLD_COMP_QUICK_PRESETS.find((p) => p.id === matId);
@@ -798,7 +802,7 @@ export class M34cPropertyManagerController {
   // =========================================================================
   #buildDirectEdit(draft: DirectEditDraft): void {
     const u = displayUnitLabel(this.#host.getDisplayUnit());
-    const nameRow = this.#fieldInput('directEdit', 'name', 'Name', draft.name, 'pm-input-name', undefined, true);
+    const nameRow = this.#nameRow('directEdit', draft.name);
     const targetRow = createPmSelectRow('Target Body', 'pm-direct-edit-target', (v) => {
       this.#patch('directEdit', { targetFeatureId: v, faces: [] });
     });
@@ -877,19 +881,20 @@ export class M34cPropertyManagerController {
     const unitChanged = this.#lastDirectEditUnit !== null && this.#lastDirectEditUnit !== curUnit;
     this.#lastDirectEditUnit = curUnit;
     const u = displayUnitLabel(curUnit);
-    const syncLen = (row: InputRow, value: string): void => {
+    for (const [row, value] of [
+      [c.distanceRow, draft.distance],
+      [c.dxRow, draft.dx],
+      [c.dyRow, draft.dy],
+      [c.dzRow, draft.dz],
+      [c.originXRow, draft.axisOriginX],
+      [c.originYRow, draft.axisOriginY],
+      [c.originZRow, draft.axisOriginZ],
+    ] as const) {
       if (row.unitEl !== null) row.unitEl.textContent = u;
       if ((unitChanged || document.activeElement !== row.input) && row.input.value !== value) {
         row.input.value = value;
       }
-    };
-    syncLen(c.distanceRow, draft.distance);
-    syncLen(c.dxRow, draft.dx);
-    syncLen(c.dyRow, draft.dy);
-    syncLen(c.dzRow, draft.dz);
-    syncLen(c.originXRow, draft.axisOriginX);
-    syncLen(c.originYRow, draft.axisOriginY);
-    syncLen(c.originZRow, draft.axisOriginZ);
+    }
     if (document.activeElement !== c.angleRow.input && c.angleRow.input.value !== draft.angleDeg) {
       c.angleRow.input.value = draft.angleDeg;
     }

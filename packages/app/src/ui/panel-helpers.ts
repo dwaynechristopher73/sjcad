@@ -1169,3 +1169,44 @@ export function syncSpanUnitFields(
     inp.value = rawInt === true ? String(Math.round(mm)) : formatDisplayLengthValue(mm, unit, mode);
   }
 }
+
+/** Clear dataset keys and reset status box text (`W32-R3`). */
+export function resetStatusBox(el: HTMLElement, text: string, ...keys: readonly string[]): void {
+  clearDataset(el, ...keys);
+  el.textContent = text;
+}
+
+/** Sync textContent of unit badge spans (`W32-R3`). */
+export function syncUnitLabels(unit: string, ...els: readonly (HTMLSpanElement | null | undefined)[]): void {
+  for (const el of els) if (el != null) el.textContent = unit;
+}
+
+/** Toggle active pane visibility across a tab-pane map (`W32-R3`). */
+export function setActivePane(activeTab: string, panes: Readonly<Record<string, HTMLElement>>): void {
+  for (const [k, el] of Object.entries(panes)) el.hidden = k !== activeTab;
+}
+
+class DraftValidationAbort extends Error {}
+
+/** Throw a typed validation abort when `cond` is true (`W32-R3`). */
+export function guardDraft(cond: boolean, error: string): void {
+  if (cond) throw new DraftValidationAbort(error);
+}
+
+/** Unwrap a `{ ok: true } | { ok: false; error }` parse result or abort draft validation (`W32-R3`). */
+export function unwrapDraftOk<T extends { readonly ok: true }>(
+  r: T | { readonly ok: false; readonly error: string },
+): T {
+  if (!r.ok) throw new DraftValidationAbort(r.error);
+  return r;
+}
+
+/** Execute a draft validation body, converting `DraftValidationAbort` into `{ ok: false, error }` (`W32-R3`). */
+export function runDraftValidation<R>(fn: () => R): R | { readonly ok: false; readonly error: string } {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof DraftValidationAbort) return { ok: false, error: e.message };
+    throw e;
+  }
+}

@@ -31,10 +31,8 @@ import type {
 import type { CalibrationSourceTag } from '../persistence/shop-calibration-store.js';
 import { createEl } from './dom.js';
 import {
-  applyDataset,
   bindMmFields,
   sel,
-  clearDataset,
   createActionButton,
   createBadge,
   createDataTable,
@@ -58,6 +56,8 @@ import {
   hiddenEl,
   makeNumInput,
   mountSvgPreview,
+  resetStatusBox,
+  setActivePane,
   setDisabled,
   setStatusBox,
   syncBannerText,
@@ -175,25 +175,8 @@ export function getSheetMetalMaterialWarning(
   kFactorOverride?: number | null,
   profileCalibratedKFactor?: number | null,
 ): string | null {
-  if (
-    kFactorOverride !== undefined &&
-    kFactorOverride !== null &&
-    Number.isFinite(kFactorOverride) &&
-    kFactorOverride > 0.05 &&
-    kFactorOverride <= 0.95
-  ) {
-    return null;
-  }
-  if (
-    profileCalibratedKFactor !== undefined &&
-    profileCalibratedKFactor !== null &&
-    Number.isFinite(profileCalibratedKFactor) &&
-    profileCalibratedKFactor > 0.05 &&
-    profileCalibratedKFactor <= 0.95
-  ) {
-    return null;
-  }
-  return TEST5_REFERENCE_BADGE_TEXT;
+  const isCal = (v?: number | null): boolean => v != null && Number.isFinite(v) && v > 0.05 && v <= 0.95;
+  return isCal(kFactorOverride) || isCal(profileCalibratedKFactor) ? null : TEST5_REFERENCE_BADGE_TEXT;
 }
 
 /** Pure formatter for mate solve status readout (Node-testable). */
@@ -1002,12 +985,17 @@ export class MachineryPanel {
   #updateMaterialBadge(): void {
     const mat = this.#smMaterialSelect.value as SheetMetalMaterialPresetId;
     const parsedOverride = parseKFactorOverrideInput(this.#smKFactorInput.value);
-    const explicitK = parsedOverride.ok ? parsedOverride.kFactor : undefined;
-    const profileK = this.#getCalibratedProfileKFactor(mat);
-    const warn = getSheetMetalMaterialWarning(mat, explicitK, profileK);
-    this.#smRefBadgeEl.className = warn === null ? 'horo-ok-badge' : 'studio-badge-warn';
-    this.#smRefBadgeEl.textContent = warn ?? TEST5_CALIBRATED_BADGE_TEXT;
-    this.#smRefBadgeEl.dataset['calibrated'] = String(warn === null);
+    const warn = getSheetMetalMaterialWarning(
+      mat,
+      parsedOverride.ok ? parsedOverride.kFactor : undefined,
+      this.#getCalibratedProfileKFactor(mat),
+    );
+    setStatusBox(
+      this.#smRefBadgeEl,
+      warn ?? TEST5_CALIBRATED_BADGE_TEXT,
+      { calibrated: String(warn === null) },
+      warn === null ? 'horo-ok-badge' : 'studio-badge-warn',
+    );
     this.#smRefBadgeEl.hidden = false;
   }
 
@@ -1023,9 +1011,11 @@ export class MachineryPanel {
     if (!st.open) return;
 
     this.#tabStrip.setActive(st.activeTab);
-    this.#matesPane.hidden = st.activeTab !== 'mates-clash';
-    this.#sheetMetalPane.hidden = st.activeTab !== 'sheet-metal';
-    this.#hlrPane.hidden = st.activeTab !== 'hlr';
+    setActivePane(st.activeTab, {
+      'mates-clash': this.#matesPane,
+      'sheet-metal': this.#sheetMetalPane,
+      hlr: this.#hlrPane,
+    });
     this.#updateMaterialBadge();
 
     syncBannerText(this.#errorEl, st.error);
@@ -1081,31 +1071,26 @@ export class MachineryPanel {
     }
 
     if (st.mateResult !== null) {
-      Object.assign(this.#mateStatusEl.dataset, {
+      setStatusBox(this.#mateStatusEl, formatMateSolveSummary(st.mateResult), {
         status: st.mateResult.status,
         maxLinearResidualMm: st.mateResult.maxLinearResidualMm.toExponential(3),
         maxAngularResidualRad: st.mateResult.maxAngularResidualRad.toExponential(3),
         remainingDof: String(st.mateResult.remainingDof),
         conflictCount: String(st.mateResult.minimalConflictingMateIds.length),
       });
-      this.#mateStatusEl.textContent = formatMateSolveSummary(st.mateResult);
     } else {
-      clearDataset(this.#mateStatusEl, 'status', 'maxLinearResidualMm', 'maxAngularResidualRad', 'remainingDof', 'conflictCount');
-      this.#mateStatusEl.textContent = 'Load an assembly and click Solve Mates (SE3).';
+      resetStatusBox(this.#mateStatusEl, 'Load an assembly and click Solve Mates (SE3).', 'status', 'maxLinearResidualMm', 'maxAngularResidualRad', 'remainingDof', 'conflictCount');
     }
 
     if (st.interferenceResult !== null) {
       const ir = st.interferenceResult;
-      applyDataset(this.#interferenceStatusEl, {
+      setStatusBox(this.#interferenceStatusEl, formatInterferenceSummary(ir), {
         interferenceCount: String(ir.interferenceCount),
         checkedPairs: String(ir.checkedPairs),
         culledPairs: String(ir.culledPairs),
       });
-      this.#interferenceStatusEl.textContent = formatInterferenceSummary(ir);
     } else {
-      clearDataset(this.#interferenceStatusEl, 'interferenceCount', 'checkedPairs', 'culledPairs');
-      this.#interferenceStatusEl.textContent =
-        'SAP broad-phase + lazy OCCT distance + exact Common overlap volume.';
+      resetStatusBox(this.#interferenceStatusEl, 'SAP broad-phase + lazy OCCT distance + exact Common overlap volume.', 'interferenceCount', 'checkedPairs', 'culledPairs');
     }
 
     const clashSig = JSON.stringify([st.interferenceResult?.pairs ?? null, st.highlightedPathKey]);
@@ -1151,45 +1136,43 @@ export class MachineryPanel {
 
     const sm = st.sheetMetalPreview;
     if (sm !== null) {
-      applyDataset(this.#smStatusEl, {
-        state: 'valid',
-        bendCount: String(sm.bendTable.length),
-        areaMm2: sm.areaMm2.toFixed(1),
-        materialSource: sm.materialSource,
-        ...(sm.bendTable[0] !== undefined ? { kFactor: String(sm.bendTable[0].kFactor) } : {}),
-      });
-      this.#smStatusEl.textContent =
-        `${sm.partName} · Flat ${sm.totalFlatLengthXMm.toFixed(1)}×${sm.totalFlatWidthYMm.toFixed(1)} mm · ` +
-        `Area ${sm.areaMm2.toFixed(0)} mm² · ${String(sm.bendTable.length)} bends · ${String(sm.holeCount)} holes`;
+      setStatusBox(
+        this.#smStatusEl,
+        `${sm.partName} · Flat ${sm.totalFlatLengthXMm.toFixed(1)}×${sm.totalFlatWidthYMm.toFixed(1)} mm · Area ${sm.areaMm2.toFixed(0)} mm² · ${String(sm.bendTable.length)} bends · ${String(sm.holeCount)} holes`,
+        {
+          state: 'valid',
+          bendCount: String(sm.bendTable.length),
+          areaMm2: sm.areaMm2.toFixed(1),
+          materialSource: sm.materialSource,
+          ...(sm.bendTable[0] !== undefined ? { kFactor: String(sm.bendTable[0].kFactor) } : {}),
+        },
+      );
 
       if (sm.flatPatternSvg !== this.#lastSmSvgSig) {
         this.#lastSmSvgSig = sm.flatPatternSvg;
         mountInlineSvg(this.#smSvgEl, sm.flatPatternSvg);
       }
 
-      this.#smBendBodyEl.replaceChildren();
-      for (const b of sm.bendTable) {
-        const tr = createTableRow(
-          [
-            b.bendId,
-            b.direction.toUpperCase(),
-            `${b.angleDeg.toFixed(1)}°`,
-            b.bendAllowanceMm.toFixed(2),
-            b.ossbMm.toFixed(2),
-            b.bendDeductionMm.toFixed(2),
-          ],
-          `mach-sm-bend-${b.bendId}`,
-        );
-        this.#smBendBodyEl.append(tr);
-      }
-
-      this.#smDfmListEl.replaceChildren();
-      for (const w of sm.dfmWarnings) {
-        this.#smDfmListEl.append(createHintText(`[${w.code}] ${w.message}`, 'mach-dfm-item'));
-      }
+      this.#smBendBodyEl.replaceChildren(
+        ...sm.bendTable.map((b) =>
+          createTableRow(
+            [
+              b.bendId,
+              b.direction.toUpperCase(),
+              `${b.angleDeg.toFixed(1)}°`,
+              b.bendAllowanceMm.toFixed(2),
+              b.ossbMm.toFixed(2),
+              b.bendDeductionMm.toFixed(2),
+            ],
+            `mach-sm-bend-${b.bendId}`,
+          ),
+        ),
+      );
+      this.#smDfmListEl.replaceChildren(
+        ...sm.dfmWarnings.map((w) => createHintText(`[${w.code}] ${w.message}`, 'mach-dfm-item')),
+      );
     } else {
-      clearDataset(this.#smStatusEl, 'state', 'bendCount', 'areaMm2', 'materialSource', 'kFactor');
-      this.#smStatusEl.textContent = 'Configure sheet parameters and build 3D solid + 1:1 flat pattern.';
+      resetStatusBox(this.#smStatusEl, 'Configure sheet parameters and build 3D solid + 1:1 flat pattern.', 'state', 'bendCount', 'areaMm2', 'materialSource', 'kFactor');
       if (this.#lastSmSvgSig !== '') {
         this.#lastSmSvgSig = '';
         this.#smSvgEl.replaceChildren();
@@ -1198,26 +1181,25 @@ export class MachineryPanel {
       this.#smDfmListEl.replaceChildren();
     }
 
-    if (st.lastSheetMetalExport !== null) {
-      setStatusBox(
-        this.#smExportStatusEl,
-        `Exported ${st.lastSheetMetalExport.filename} (${formatByteCount(st.lastSheetMetalExport.bytes)})`,
-        { state: 'valid' },
-      );
-    } else {
-      setStatusBox(this.#smExportStatusEl, '', { state: null });
-    }
+    setStatusBox(
+      this.#smExportStatusEl,
+      st.lastSheetMetalExport !== null
+        ? `Exported ${st.lastSheetMetalExport.filename} (${formatByteCount(st.lastSheetMetalExport.bytes)})`
+        : '',
+      { state: st.lastSheetMetalExport !== null ? 'valid' : null },
+    );
 
     // Tab 3: HLR 2D Drawing
     const hlr = st.hlrPreview;
+    const resetMech = () => resetStatusBox(this.#mechanismsReportEl, 'Click Generate Orthographic HLR to evaluate mechanisms & joints.', 'mode', 'passed', 'warningCount');
+    const resetSpr = () => resetStatusBox(this.#springsReportEl, 'Click Generate Orthographic HLR to evaluate helical & Belleville springs.', 'mode', 'passed', 'sourceTag', 'warningCount');
     if (hlr !== null) {
-      applyDataset(this.#hlrStatusEl, {
+      setStatusBox(this.#hlrStatusEl, formatHlrSummary(hlr), {
         state: 'valid',
         viewCount: String(hlr.views.length),
         visibleEdges: String(hlr.totalVisibleEdges),
         hiddenEdges: String(hlr.totalHiddenEdges),
       });
-      this.#hlrStatusEl.textContent = formatHlrSummary(hlr);
       if (hlr.svgPreview !== this.#lastHlrSvgSig) {
         this.#lastHlrSvgSig = hlr.svgPreview;
         mountInlineSvg(this.#hlrSvgEl, hlr.svgPreview);
@@ -1231,41 +1213,37 @@ export class MachineryPanel {
           this.#d02PreviewSheetSelect.append(createEl('option', { text: `Sheet ${String(n + 1)}`, attrs: { value: String(n) } }));
         }
         this.#d02PreviewSheetSelect.value = String(pIdx);
-        applyDataset(this.#d02GdtStatusEl, {
-          sheetCount: String(dm.sheetCount),
-          previewSheet: String(pIdx + 1),
-          gdtFrames: String(dm.gdtFrameCount ?? 0),
-          datumCount: String(dm.datumFeatureCount ?? 0),
-          droHoles: String(dm.droHoleCount ?? 0),
-        });
-        this.#d02GdtStatusEl.textContent = `Sheet ${String(pIdx + 1)}/${String(dm.sheetCount)} · ${String(dm.gdtFrameCount ?? 0)} GD&T · ${String(dm.datumFeatureCount ?? 0)} Datums · ${String(dm.droHoleCount ?? 0)} DRO`;
+        setStatusBox(
+          this.#d02GdtStatusEl,
+          `Sheet ${String(pIdx + 1)}/${String(dm.sheetCount)} · ${String(dm.gdtFrameCount ?? 0)} GD&T · ${String(dm.datumFeatureCount ?? 0)} Datums · ${String(dm.droHoleCount ?? 0)} DRO`,
+          {
+            sheetCount: String(dm.sheetCount),
+            previewSheet: String(pIdx + 1),
+            gdtFrames: String(dm.gdtFrameCount ?? 0),
+            datumCount: String(dm.datumFeatureCount ?? 0),
+            droHoles: String(dm.droHoleCount ?? 0),
+          },
+        );
       }
       if (hlr.mechanismsReport !== undefined) {
         const mr = hlr.mechanismsReport;
-        applyDataset(this.#mechanismsReportEl, {
-          mode: mr.mode,
-          passed: String(mr.passed),
-          warningCount: String(mr.warnings.length),
-        });
-        this.#mechanismsReportEl.textContent =
-          mr.warnings.length > 0 ? `${formatMechanismsSummary(mr)} · ${mr.warnings[0]}` : formatMechanismsSummary(mr);
+        setStatusBox(
+          this.#mechanismsReportEl,
+          mr.warnings.length > 0 ? `${formatMechanismsSummary(mr)} · ${mr.warnings[0]}` : formatMechanismsSummary(mr),
+          { mode: mr.mode, passed: String(mr.passed), warningCount: String(mr.warnings.length) },
+        );
       } else {
-        clearDataset(this.#mechanismsReportEl, 'mode', 'passed', 'warningCount');
-        this.#mechanismsReportEl.textContent = 'Click Generate Orthographic HLR to evaluate mechanisms & joints.';
+        resetMech();
       }
       if (hlr.springsReport !== undefined) {
         const sr = hlr.springsReport;
-        applyDataset(this.#springsReportEl, {
-          mode: sr.mode,
-          passed: String(sr.passed),
-          sourceTag: sr.sourceTag,
-          warningCount: String(sr.warnings.length),
-        });
-        this.#springsReportEl.textContent =
-          sr.warnings.length > 0 ? `${formatSpringsSummary(sr)} · ${sr.warnings[0]}` : formatSpringsSummary(sr);
+        setStatusBox(
+          this.#springsReportEl,
+          sr.warnings.length > 0 ? `${formatSpringsSummary(sr)} · ${sr.warnings[0]}` : formatSpringsSummary(sr),
+          { mode: sr.mode, passed: String(sr.passed), sourceTag: sr.sourceTag, warningCount: String(sr.warnings.length) },
+        );
       } else {
-        clearDataset(this.#springsReportEl, 'mode', 'passed', 'sourceTag', 'warningCount');
-        this.#springsReportEl.textContent = 'Click Generate Orthographic HLR to evaluate helical & Belleville springs.';
+        resetSpr();
       }
       const pmiScene = hlr.pmi3dScene;
       const pmiStack = hlr.pmiStackResult;
@@ -1276,17 +1254,20 @@ export class MachineryPanel {
         const stateStr = pmiStack.passedSpec ? 'pass' : 'fail';
         const cpkStr = cap !== undefined ? cap.cpk.toFixed(2) : 'n/a';
         const cpStr = cap !== undefined ? cap.cp.toFixed(2) : 'n/a';
-        applyDataset(this.#pmiStackStatusEl, {
-          state: stateStr,
-          cpk: cpkStr,
-          wcMinMm: wc.minMm.toFixed(4),
-          wcMaxMm: wc.maxMm.toFixed(4),
-          rssMinMm: rss.minMm.toFixed(4),
-          rssMaxMm: rss.maxMm.toFixed(4),
-          calloutCount: String(pmiScene.callouts.length),
-          datumCount: String(pmiScene.datums.length),
-        });
-        this.#pmiStackStatusEl.textContent = `H-04 ${stateStr.toUpperCase()} · Cp ${cpStr} · Cpk ${cpkStr} · WC [${wc.minMm.toFixed(4)}, ${wc.maxMm.toFixed(4)}] mm · RSS [${rss.minMm.toFixed(4)}, ${rss.maxMm.toFixed(4)}] mm · ${String(pmiScene.callouts.length)} FCF / ${String(pmiScene.datums.length)} Datums`;
+        setStatusBox(
+          this.#pmiStackStatusEl,
+          `H-04 ${stateStr.toUpperCase()} · Cp ${cpStr} · Cpk ${cpkStr} · WC [${wc.minMm.toFixed(4)}, ${wc.maxMm.toFixed(4)}] mm · RSS [${rss.minMm.toFixed(4)}, ${rss.maxMm.toFixed(4)}] mm · ${String(pmiScene.callouts.length)} FCF / ${String(pmiScene.datums.length)} Datums`,
+          {
+            state: stateStr,
+            cpk: cpkStr,
+            wcMinMm: wc.minMm.toFixed(4),
+            wcMaxMm: wc.maxMm.toFixed(4),
+            rssMinMm: rss.minMm.toFixed(4),
+            rssMaxMm: rss.maxMm.toFixed(4),
+            calloutCount: String(pmiScene.callouts.length),
+            datumCount: String(pmiScene.datums.length),
+          },
+        );
         const sig = `${pmiStack.partName}|${String(pmiStack.passedSpec)}|${wc.minMm.toFixed(6)}|${st.selectedPmiCalloutId ?? ''}|${pmiStack.provenance.map((p) => `${p.frameId}:${p.bilateralHalfBandMm.toFixed(6)}`).join(',')}`;
         if (sig !== this.#lastPmiStackSig) {
           this.#lastPmiStackSig = sig;
@@ -1308,34 +1289,29 @@ export class MachineryPanel {
         this.#clearPmiReadouts();
       }
     } else {
-      clearDataset(this.#hlrStatusEl, 'state', 'viewCount', 'visibleEdges', 'hiddenEdges');
-      this.#hlrStatusEl.textContent = 'Select source and views to generate analytic 1:1 orthographic HLR.';
+      resetStatusBox(this.#hlrStatusEl, 'Select source and views to generate analytic 1:1 orthographic HLR.', 'state', 'viewCount', 'visibleEdges', 'hiddenEdges');
       if (this.#lastHlrSvgSig !== '') {
         this.#lastHlrSvgSig = '';
         this.#hlrSvgEl.replaceChildren();
       }
       this.#lastMultiSheetCount = 0;
-      clearDataset(this.#d02GdtStatusEl, 'sheetCount', 'previewSheet', 'gdtFrames', 'datumCount', 'droHoles');
-      this.#d02GdtStatusEl.textContent = 'Ready (D-02 Ph. 2)';
+      resetStatusBox(this.#d02GdtStatusEl, 'Ready (D-02 Ph. 2)', 'sheetCount', 'previewSheet', 'gdtFrames', 'datumCount', 'droHoles');
       this.#clearPmiReadouts();
-      clearDataset(this.#mechanismsReportEl, 'mode', 'passed', 'warningCount');
-      this.#mechanismsReportEl.textContent = 'Click Generate Orthographic HLR to evaluate mechanisms & joints.';
-      clearDataset(this.#springsReportEl, 'mode', 'passed', 'sourceTag', 'warningCount');
-      this.#springsReportEl.textContent = 'Click Generate Orthographic HLR to evaluate helical & Belleville springs.';
+      resetMech();
+      resetSpr();
     }
 
-    if (st.lastHlrExport !== null) {
-      this.#hlrExportStatusEl.dataset['state'] = 'valid';
-      this.#hlrExportStatusEl.textContent = `Exported ${st.lastHlrExport.filename} (${formatByteCount(st.lastHlrExport.bytes)}) · ${st.lastHlrExport.summary}`;
-    } else {
-      delete this.#hlrExportStatusEl.dataset['state'];
-      this.#hlrExportStatusEl.textContent = '';
-    }
+    setStatusBox(
+      this.#hlrExportStatusEl,
+      st.lastHlrExport !== null
+        ? `Exported ${st.lastHlrExport.filename} (${formatByteCount(st.lastHlrExport.bytes)}) · ${st.lastHlrExport.summary}`
+        : '',
+      { state: st.lastHlrExport !== null ? 'valid' : null },
+    );
   }
 
   #clearPmiReadouts(): void {
-    clearDataset(this.#pmiStackStatusEl, 'state', 'cpk', 'wcMinMm', 'wcMaxMm', 'rssMinMm', 'rssMaxMm', 'calloutCount', 'datumCount');
-    this.#pmiStackStatusEl.textContent = 'Click Show 3D PMI & Evaluate H-04 to anchor live 3D callouts & capability.';
+    resetStatusBox(this.#pmiStackStatusEl, 'Click Show 3D PMI & Evaluate H-04 to anchor live 3D callouts & capability.', 'state', 'cpk', 'wcMinMm', 'wcMaxMm', 'rssMinMm', 'rssMaxMm', 'calloutCount', 'datumCount');
     if (this.#lastPmiStackSig !== '') {
       this.#lastPmiStackSig = '';
       this.#pmiContributorsListEl.replaceChildren();

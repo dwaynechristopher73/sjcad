@@ -99,6 +99,8 @@ import {
   SHAFT_MATERIAL_CATALOG,
 } from '../../assembly/src/mechanisms/bolted-joint-and-shaft-keyway.js';
 import { PLANAR_MECHANISM_PRESETS } from '../../assembly/src/mechanisms/planar-kinematics.js';
+import { SPRING_WIRE_MATERIAL_CATALOG } from '../../assembly/src/springs/helical-springs-fatigue-buckling.js';
+import { BELLEVILLE_MATERIAL_CATALOG } from '../../assembly/src/springs/belleville-disc-springs.js';
 import { DEFAULT_LEATHER_DFM_PARAMS } from '../src/ui/leather-dfm-panel.js';
 import { RIBBON_TABS } from '../src/ui/state.js';
 import {
@@ -864,6 +866,9 @@ function run(x) {
         highspeedMaterialKienzlePresets: HIGHSPEED_MATERIAL_KIENZLE_PRESETS,
         endmillSubstrateProperties: ENDMILL_SUBSTRATE_PROPERTIES,
         highspeedFrfDisclaimer: HIGHSPEED_FRF_NON_CERTIFICATION_DISCLAIMER,
+        // W32-R1a Wave 32 Stage 0A verified zero-init-deref Wave 31 spring catalogs (96 -> 98)
+        springWireMaterialCatalog: SPRING_WIRE_MATERIAL_CATALOG,
+        bellevilleMaterialCatalog: BELLEVILLE_MATERIAL_CATALOG,
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -1267,7 +1272,10 @@ function run(x) {
     expect(rawPack['highspeedMaterialKienzlePresets']).toEqual(HIGHSPEED_MATERIAL_KIENZLE_PRESETS);
     expect(rawPack['endmillSubstrateProperties']).toEqual(ENDMILL_SUBSTRATE_PROPERTIES);
     expect(rawPack['highspeedFrfDisclaimer']).toEqual(HIGHSPEED_FRF_NON_CERTIFICATION_DISCLAIMER);
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(96);
+    // W32-R1a Wave 32 Stage 0A 1:1 parity assertions (96 -> 98)
+    expect(rawPack['springWireMaterialCatalog']).toEqual(SPRING_WIRE_MATERIAL_CATALOG);
+    expect(rawPack['bellevilleMaterialCatalog']).toEqual(BELLEVILLE_MATERIAL_CATALOG);
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(98);
     const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
     for (const excluded of [
       'CASE_ROTOR_WORKBENCH_PRESETS',
@@ -1280,6 +1288,8 @@ function run(x) {
       'CAM_STRATEGY_OPTIONS',
       'CAM_WCS_OPTIONS',
       'UI_SCALE_QUICK_PRESETS',
+      'SPRING_BENCH_PRESETS',
+      'SPRING_BUCKLING_FIXITY_ALPHA',
     ]) {
       expect(specVarNames.has(excluded), `Excluded/already-handled table ${excluded} must remain excluded`).toBe(false);
     }
@@ -1858,10 +1868,10 @@ function run(x) {
     }
   });
 
-  it('W27-R4 lossless d.o dead-entry pruning, d.s sub-array hydration, _.a slot keys, expr-iife (_e), direct member-assign LHS, and shop-catalogs-v1.json <= 1,400,000 B', () => {
+  it('W27-R4 lossless d.o dead-entry pruning, d.s sub-array hydration, _.a slot keys, expr-iife (_e), direct member-assign LHS, and shop-catalogs-v1.json <= 1,450,000 B', () => {
     // 1. Live shop-catalogs-v1.json raw size budget & zero dead d.o/d.s entries
     const rawJsonText = readFileSync(SHOP_CATALOG_JSON_PATH, 'utf8');
-    expect(Buffer.byteLength(rawJsonText, 'utf8')).toBeLessThanOrEqual(1_400_000);
+    expect(Buffer.byteLength(rawJsonText, 'utf8')).toBeLessThanOrEqual(1_450_000);
     const livePack = JSON.parse(rawJsonText) as {
       readonly copyTable: readonly string[];
       readonly shortCopyTable?: readonly string[];
@@ -2048,11 +2058,11 @@ function run(x) {
     }
   });
 
-  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,400,000 B catalog cap', () => {
+  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,450,000 B catalog cap', () => {
     const rawCatalogBytes = readFileSync(
       path.resolve(REPO_ROOT, 'packages/app/public/knowledge/shop-catalogs-v1.json'),
     ).byteLength;
-    expect(rawCatalogBytes).toBeLessThanOrEqual(1_400_000);
+    expect(rawCatalogBytes).toBeLessThanOrEqual(1_450_000);
 
     const src = [
       'function propOnly(obj) {',
@@ -2408,7 +2418,86 @@ function run(x) {
     }
   });
 
-  it('W31 Option 1 Two-Tier shop-catalogs Role-Split enforces main <= 650 KB, worker <= 1,050 KB, 0 unclassified keys, and exact union coverage', () => {
+  it('W32-R4 lossless template String() unwrap, lazy class new/throw factories, 2-char slot keys, fused q() dispatch, and mixed static obj-keys preserve bit-exact JS semantics', () => {
+    const src = [
+      'function runW32(a, b, sym, customStr) {',
+      '  const order = [];',
+      '  const track = (tag, v) => { order.push(tag); return v; };',
+      '  const t1 = `val=${String(a)}:${String(b)}:${String(sym)}:${String(-0)}:${String()}`;',
+      '  const shadow = ((String) => `shadow=${String(a)}:${String(b)}`)(customStr);',
+      '  const rec = {',
+      '    kind: "blind",',
+      '    firstDyn: track("d1", a),',
+      '    flagOff: false,',
+      '    secondDyn: track("d2", b),',
+      '    zeroNeg: -0,',
+      '    tol: 1e-6,',
+      '    emptyNull: null,',
+      '  };',
+      '  const spreadRec = { ...{ baseTag: "b" }, mode: "auto", xVal: track("s1", a + 1), enabled: true, yVal: track("s2", b + 2) };',
+      '  const made = [new BoxW32(a), new BoxW32(b), new BoxW32(a + 1), new BoxW32(b + 1), new BoxW32(a + 2), new BoxW32(b + 2), new BoxW32(a + 3), new BoxW32(b + 3)];',
+      '  const singleRet = [1, 2].map((v) => { return v * 3; });',
+      '  const objRet = [1, 2].map((v) => { return { k: v, z: 0 }; });',
+      '  return { t1, shadow, rec, recKeys: Object.keys(rec), negZeroOk: Object.is(rec.zeroNeg, -0), spreadRec, spreadKeys: Object.keys(spreadRec), order, madeVals: made.map((m) => m.v), madeInst: made.every((m) => m instanceof BoxW32), singleRet, objRet };',
+      '}',
+      'class BoxW32 { constructor(v) { this.v = v; } }',
+    ].join('\n');
+
+    for (const role of ['worker', 'main'] as const) {
+      const fileName = role === 'worker' ? 'cad.worker-w32r4.js' : 'index-w32r4.js';
+      const secKey = role === 'worker' ? 'chunkCopyBlocksWorker' : 'chunkCopyBlocksMain';
+      const res = collectUnifiedChunkCopyBlocks(
+        [{ fileName, code: src, role }],
+        { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+      );
+      const data = res.byRole[role]!;
+      const opt = optimizeChunkWithCopyBlocks(fileName, src, role, {
+        copyTable: res.copyTable,
+        shortCopyTable: res.shortCopyTable,
+        tinyCopyTable: res.tinyCopyTable,
+        ...(role === 'worker' ? { chunkCopyBlocksWorker: data } : { chunkCopyBlocksMain: data }),
+      });
+
+      const symKey = Symbol.for('sjcad.knowledge.hydrators');
+      const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+      const prevAll = (globalThis as Record<string, unknown>)['__sjA'];
+      try {
+        (globalThis as Record<symbol, unknown>)[symKey] = {};
+        (globalThis as Record<string, unknown>)['__sjA'] = [
+          ...res.copyTable,
+          ...res.shortCopyTable,
+          ...res.tinyCopyTable,
+        ];
+        const refRun = new Function(`${src}\nreturn runW32;`)() as (
+          a: unknown,
+          b: unknown,
+          sym: symbol,
+          customStr: (x: unknown) => string,
+        ) => unknown;
+        const optRun = new Function(`${opt}\nreturn runW32;`)() as (
+          a: unknown,
+          b: unknown,
+          sym: symbol,
+          customStr: (x: unknown) => string,
+        ) => unknown;
+        (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]![secKey]!(data);
+        const testSym = Symbol('w32');
+        const customStr = (x: unknown): string => `CUSTOM(${String(x)})`;
+        for (const [a, b] of [
+          [42, null],
+          [-0, undefined],
+          [Number.NaN, { toString: () => 'objStr' }],
+        ] as const) {
+          expect(optRun(a, b, testSym, customStr)).toEqual(refRun(a, b, testSym, customStr));
+        }
+      } finally {
+        (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+        (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
+      }
+    }
+  });
+
+  it('W31/W32 Option 1 Two-Tier shop-catalogs Role-Split enforces main <= 650 KB, worker <= 1,150 KB, 0 unclassified keys, and exact union coverage', () => {
     expect(SHOP_CATALOG_MAIN_URL).toBe('/knowledge/shop-catalogs-main-v1.json');
     expect(SHOP_CATALOG_WORKER_URL).toBe('/knowledge/shop-catalogs-worker-v1.json');
     const rawCatalog = JSON.parse(readFileSync(SHOP_CATALOG_JSON_PATH, 'utf8')) as Record<string, unknown>;
@@ -2466,6 +2555,8 @@ function run(x) {
       'highspeedMaterialKienzlePresets',
       'endmillSubstrateProperties',
       'highspeedFrfDisclaimer',
+      'springWireMaterialCatalog',
+      'bellevilleMaterialCatalog',
     ]) {
       expect(reqWorker in split.worker, `Missing worker catalog section ${reqWorker}`).toBe(true);
     }
@@ -2484,7 +2575,7 @@ function run(x) {
     const mainBytes = Buffer.byteLength(JSON.stringify(split.main), 'utf8');
     const workerBytes = Buffer.byteLength(JSON.stringify(split.worker), 'utf8');
     expect(mainBytes).toBeLessThanOrEqual(650_000);
-    expect(workerBytes).toBeLessThanOrEqual(1_050_000);
+    expect(workerBytes).toBeLessThanOrEqual(1_150_000);
 
     // Unclassified key guard throws immediately
     expect(() => splitShopCatalogsByRole({ ...rawCatalog, rogueUnclassifiedSection: 1 })).toThrow(
@@ -2501,7 +2592,7 @@ function run(x) {
       expect(existsSync(distWorkerPath)).toBe(true);
       expect(existsSync(distMonoPath)).toBe(false);
       expect(readFileSync(distMainPath).byteLength).toBeLessThanOrEqual(650_000);
-      expect(readFileSync(distWorkerPath).byteLength).toBeLessThanOrEqual(1_050_000);
+      expect(readFileSync(distWorkerPath).byteLength).toBeLessThanOrEqual(1_150_000);
     }
   });
 });
