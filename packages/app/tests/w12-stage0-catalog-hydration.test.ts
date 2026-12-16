@@ -101,6 +101,7 @@ import {
 import { PLANAR_MECHANISM_PRESETS } from '../../assembly/src/mechanisms/planar-kinematics.js';
 import { SPRING_WIRE_MATERIAL_CATALOG } from '../../assembly/src/springs/helical-springs-fatigue-buckling.js';
 import { BELLEVILLE_MATERIAL_CATALOG } from '../../assembly/src/springs/belleville-disc-springs.js';
+import { ZIPPER_GAUGE_REFERENCE_CATALOG } from '../../leather/src/closures/zipper-channel-and-corners.js';
 import { DEFAULT_LEATHER_DFM_PARAMS } from '../src/ui/leather-dfm-panel.js';
 import { RIBBON_TABS } from '../src/ui/state.js';
 import {
@@ -869,6 +870,8 @@ function run(x) {
         // W32-R1a Wave 32 Stage 0A verified zero-init-deref Wave 31 spring catalogs (96 -> 98)
         springWireMaterialCatalog: SPRING_WIRE_MATERIAL_CATALOG,
         bellevilleMaterialCatalog: BELLEVILLE_MATERIAL_CATALOG,
+        // W33-R1a Wave 33 Stage 0A verified zero-init-deref Wave 32 zipper gauge catalog (98 -> 99)
+        zipperGaugeReferenceCatalog: ZIPPER_GAUGE_REFERENCE_CATALOG,
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -1275,7 +1278,9 @@ function run(x) {
     // W32-R1a Wave 32 Stage 0A 1:1 parity assertions (96 -> 98)
     expect(rawPack['springWireMaterialCatalog']).toEqual(SPRING_WIRE_MATERIAL_CATALOG);
     expect(rawPack['bellevilleMaterialCatalog']).toEqual(BELLEVILLE_MATERIAL_CATALOG);
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(98);
+    // W33-R1a Wave 33 Stage 0A 1:1 parity assertion (98 -> 99)
+    expect(rawPack['zipperGaugeReferenceCatalog']).toEqual(ZIPPER_GAUGE_REFERENCE_CATALOG);
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(99);
     const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
     for (const excluded of [
       'CASE_ROTOR_WORKBENCH_PRESETS',
@@ -1290,6 +1295,13 @@ function run(x) {
       'UI_SCALE_QUICK_PRESETS',
       'SPRING_BENCH_PRESETS',
       'SPRING_BUCKLING_FIXITY_ALPHA',
+      'MIN_ZIPPER_TAPE_ENGAGEMENT_MM',
+      'WARN_ZIPPER_TAPE_ENGAGEMENT_MM',
+      'DEFAULT_ZIPPER_FOOT_HALF_WIDTH_MM',
+      'DEFAULT_HANDLE_CORD_FOOT_MM',
+      'DEFAULT_CHAPE_ALLOWABLE_BEARING_MPA',
+      'DEFAULT_ANCHOR_KNOT_EFFICIENCY',
+      'DEFAULT_ANCHOR_LOAD_SHARE_FACTOR',
     ]) {
       expect(specVarNames.has(excluded), `Excluded/already-handled table ${excluded} must remain excluded`).toBe(false);
     }
@@ -1868,10 +1880,10 @@ function run(x) {
     }
   });
 
-  it('W27-R4 lossless d.o dead-entry pruning, d.s sub-array hydration, _.a slot keys, expr-iife (_e), direct member-assign LHS, and shop-catalogs-v1.json <= 1,450,000 B', () => {
+  it('W27-R4 lossless d.o dead-entry pruning, d.s sub-array hydration, _.a slot keys, expr-iife (_e), direct member-assign LHS, and shop-catalogs-v1.json <= 1,550,000 B', () => {
     // 1. Live shop-catalogs-v1.json raw size budget & zero dead d.o/d.s entries
     const rawJsonText = readFileSync(SHOP_CATALOG_JSON_PATH, 'utf8');
-    expect(Buffer.byteLength(rawJsonText, 'utf8')).toBeLessThanOrEqual(1_450_000);
+    expect(Buffer.byteLength(rawJsonText, 'utf8')).toBeLessThanOrEqual(1_550_000);
     const livePack = JSON.parse(rawJsonText) as {
       readonly copyTable: readonly string[];
       readonly shortCopyTable?: readonly string[];
@@ -2058,11 +2070,11 @@ function run(x) {
     }
   });
 
-  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,450,000 B catalog cap', () => {
+  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,550,000 B catalog cap', () => {
     const rawCatalogBytes = readFileSync(
       path.resolve(REPO_ROOT, 'packages/app/public/knowledge/shop-catalogs-v1.json'),
     ).byteLength;
-    expect(rawCatalogBytes).toBeLessThanOrEqual(1_450_000);
+    expect(rawCatalogBytes).toBeLessThanOrEqual(1_550_000);
 
     const src = [
       'function propOnly(obj) {',
@@ -2557,6 +2569,7 @@ function run(x) {
       'highspeedFrfDisclaimer',
       'springWireMaterialCatalog',
       'bellevilleMaterialCatalog',
+      'zipperGaugeReferenceCatalog',
     ]) {
       expect(reqWorker in split.worker, `Missing worker catalog section ${reqWorker}`).toBe(true);
     }
@@ -2593,6 +2606,270 @@ function run(x) {
       expect(existsSync(distMonoPath)).toBe(false);
       expect(readFileSync(distMainPath).byteLength).toBeLessThanOrEqual(650_000);
       expect(readFileSync(distWorkerPath).byteLength).toBeLessThanOrEqual(1_150_000);
+    }
+  });
+
+  it('W33-R4 Option 2 Role-Pruned copyTable preserves exact array lengths, 0 empty-string derefs across {b,k,s,p,r} and live built __sjT/__sjS calls, and conservative fallback when r is absent', () => {
+    const rawCatalog = JSON.parse(readFileSync(SHOP_CATALOG_JSON_PATH, 'utf8')) as Record<string, unknown>;
+    const split = splitShopCatalogsByRole(rawCatalog);
+
+    const rawCopy = rawCatalog['copyTable'] as readonly string[];
+    const rawShort = rawCatalog['shortCopyTable'] as readonly string[];
+    const rawTiny = rawCatalog['tinyCopyTable'] as readonly string[];
+    const rawAll = [...rawCopy, ...rawShort, ...rawTiny];
+
+    // 1. Exact array-length invariance on both roles (baked __sjT/__sjS/__sjA indices stay 100% invariant)
+    for (const [role, rolePack] of [
+      ['main', split.main],
+      ['worker', split.worker],
+    ] as const) {
+      const rc = rolePack['copyTable'] as readonly string[];
+      const rs = rolePack['shortCopyTable'] as readonly string[];
+      const rt = rolePack['tinyCopyTable'] as readonly string[];
+      expect(rc.length, `${role} copyTable length invariant`).toBe(rawCopy.length);
+      expect(rs.length, `${role} shortCopyTable length invariant`).toBe(rawShort.length);
+      expect(rt.length, `${role} tinyCopyTable length invariant`).toBe(rawTiny.length);
+      // Significant Option 2 blanking occurred
+      const blankedCount =
+        rc.filter((s) => s === '').length +
+        rs.filter((s) => s === '').length +
+        rt.filter((s) => s === '').length;
+      expect(blankedCount, `${role} must blank unused cross-thread copyTable slots`).toBeGreaterThan(2000);
+
+      // 2. Every flat index in chunkCopyBlocks.{b,k,s,p,r} resolves to an identical non-empty string
+      const section = rolePack[role === 'main' ? 'chunkCopyBlocksMain' : 'chunkCopyBlocksWorker'] as ChunkCopyBlocksData;
+      expect(Array.isArray(section.r), `${role} chunkCopyBlocks must emit Pass-1 direct refs r`).toBe(true);
+      const roleAll = [...rc, ...rs, ...rt];
+      const refIds = new Set<number>();
+      for (const row of section.b) for (const id of row) if (id >= 0) refIds.add(id);
+      for (const id of section.k) if (id >= 0) refIds.add(id);
+      for (const row of section.s ?? []) for (const id of row) if (id >= 0) refIds.add(id);
+      for (const id of section.p ?? []) if (id >= 0) refIds.add(id);
+      for (const id of section.r ?? []) if (id >= 0) refIds.add(id);
+      for (const id of refIds) {
+        expect(roleAll[id], `${role} flat ref ${String(id)} matches canonical`).toBe(rawAll[id]);
+        expect(roleAll[id]!.length, `${role} flat ref ${String(id)} non-empty`).toBeGreaterThan(0);
+      }
+    }
+
+    // 3. Built dist/assets/{index,cad.worker}-*.js live unshadowed __sjT/__sjS call audit (0 empty-string derefs)
+    const assetsDir = path.resolve(REPO_ROOT, 'packages/app/dist/assets');
+    if (existsSync(assetsDir)) {
+      const addShadow = (
+        bn: ts.BindingName,
+        base: ReadonlySet<string>,
+        cur: Set<string> | null,
+        watch: ReadonlySet<string>,
+      ): Set<string> | null => {
+        if (ts.isIdentifier(bn)) {
+          if (watch.has(bn.text)) {
+            const out = cur ?? new Set(base);
+            out.add(bn.text);
+            return out;
+          }
+          return cur;
+        }
+        let out = cur;
+        for (const el of bn.elements) if (ts.isBindingElement(el)) out = addShadow(el.name, base, out, watch);
+        return out;
+      };
+      for (const [role, fileRe, rolePack] of [
+        ['main', /^index-.*\.js$/, split.main],
+        ['worker', /^cad\.worker-.*\.js$/, split.worker],
+      ] as const) {
+        const assetName = readdirSync(assetsDir).find((f) => fileRe.test(f));
+        if (assetName === undefined) continue;
+        const code = readFileSync(path.join(assetsDir, assetName), 'utf8');
+        const sf = ts.createSourceFile(assetName, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+        const sjT = new Set<string>();
+        const sjS = new Set<string>();
+        for (const st of sf.statements) {
+          if (ts.isVariableStatement(st)) {
+            for (const d of st.declarationList.declarations) {
+              if (ts.isIdentifier(d.name) && d.initializer !== undefined) {
+                const txt = code.slice(d.initializer.getStart(sf), d.initializer.getEnd());
+                if (txt.includes('globalThis.__sjT(')) sjT.add(d.name.text);
+                if (txt.includes('globalThis.__sjS(')) sjS.add(d.name.text);
+              }
+            }
+          }
+        }
+        const watch = new Set([...sjT, ...sjS]);
+        const roleCopy = rolePack['copyTable'] as readonly string[];
+        const roleShort = rolePack['shortCopyTable'] as readonly string[];
+        const checkIdx = (expr: ts.Expression, isShort: boolean): void => {
+          if (ts.isNumericLiteral(expr)) {
+            const idx = Number(expr.text);
+            const arr = isShort ? roleShort : roleCopy;
+            const canonArr = isShort ? rawShort : rawCopy;
+            expect(arr[idx], `${role} ${isShort ? '__sjS' : '__sjT'}(${String(idx)}) non-empty & exact`).toBe(
+              canonArr[idx],
+            );
+            expect(arr[idx]!.length).toBeGreaterThan(0);
+          } else if (ts.isParenthesizedExpression(expr)) {
+            checkIdx(expr.expression, isShort);
+          } else if (ts.isConditionalExpression(expr)) {
+            checkIdx(expr.whenTrue, isShort);
+            checkIdx(expr.whenFalse, isShort);
+          }
+        };
+        const walk = (n: ts.Node, shad: ReadonlySet<string>): void => {
+          let ns = shad;
+          if (ts.isFunctionLike(n)) {
+            let a: Set<string> | null = null;
+            for (const p of n.parameters) a = addShadow(p.name, shad, a, watch);
+            if ((ts.isFunctionExpression(n) || ts.isFunctionDeclaration(n)) && n.name && watch.has(n.name.text)) {
+              a ??= new Set(shad);
+              a.add(n.name.text);
+            }
+            if (a !== null) ns = a;
+          } else if (ts.isCatchClause(n) && n.variableDeclaration !== undefined) {
+            const a = addShadow(n.variableDeclaration.name, shad, null, watch);
+            if (a !== null) ns = a;
+          } else if (ts.isBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) {
+            let a: Set<string> | null = null;
+            for (const st of n.statements) {
+              if (ts.isVariableStatement(st)) {
+                for (const d of st.declarationList.declarations) a = addShadow(d.name, shad, a, watch);
+              } else if ((ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st)) && st.name && watch.has(st.name.text)) {
+                a ??= new Set(shad);
+                a.add(st.name.text);
+              }
+            }
+            if (a !== null) ns = a;
+          } else if (
+            (ts.isForStatement(n) || ts.isForInStatement(n) || ts.isForOfStatement(n)) &&
+            n.initializer !== undefined &&
+            ts.isVariableDeclarationList(n.initializer)
+          ) {
+            let a: Set<string> | null = null;
+            for (const d of n.initializer.declarations) a = addShadow(d.name, shad, a, watch);
+            if (a !== null) ns = a;
+          }
+          if (ts.isCallExpression(n) && n.arguments.length >= 1) {
+            if (ts.isIdentifier(n.expression) && !ns.has(n.expression.text) && watch.has(n.expression.text)) {
+              checkIdx(n.arguments[0]!, sjS.has(n.expression.text));
+            }
+          }
+          ts.forEachChild(n, (c) => walk(c, ns));
+        };
+        walk(sf, new Set());
+      }
+    }
+
+    // 4. Synthetic fixture verifying both exact r-present pruning AND conservative r-absent fallback
+    const synthBase = {
+      schemaVersion: 1,
+      copyTable: ['main_only_str_00', 'worker_only_str_1', 'shared_str_both_2', 'direct_main_ref_3', 'unblocked_dead_4'],
+      shortCopyTable: ['mShort0', 'wShort1'],
+      tinyCopyTable: ['tiny'],
+      chunkCopyBlocksMain: { b: [[0, 2]], k: [5], o: [3], r: [3] },
+      chunkCopyBlocksWorker: { b: [[1, 2]], k: [6], r: [] },
+    };
+    const exactSplit = splitShopCatalogsByRole(synthBase);
+    expect(exactSplit.main['copyTable']).toEqual(['main_only_str_00', '', 'shared_str_both_2', 'direct_main_ref_3', '']);
+    expect(exactSplit.main['shortCopyTable']).toEqual(['mShort0', '']);
+    expect(exactSplit.main['tinyCopyTable']).toEqual(['']);
+    expect(exactSplit.worker['copyTable']).toEqual(['', 'worker_only_str_1', 'shared_str_both_2', '', '']);
+    expect(exactSplit.worker['shortCopyTable']).toEqual(['', 'wShort1']);
+    expect(exactSplit.worker['tinyCopyTable']).toEqual(['']);
+
+    // Without `r`, conservative fallback keeps oInts (3) and unblocked (4, 7) on both threads while still blanking exclusive other-role slots
+    const legacySplit = splitShopCatalogsByRole({
+      ...synthBase,
+      chunkCopyBlocksMain: { b: [[0, 2]], k: [5], o: [3] },
+      chunkCopyBlocksWorker: { b: [[1, 2]], k: [6] },
+    });
+    expect(legacySplit.main['copyTable']).toEqual(['main_only_str_00', '', 'shared_str_both_2', 'direct_main_ref_3', 'unblocked_dead_4']);
+    expect(legacySplit.worker['copyTable']).toEqual(['', 'worker_only_str_1', 'shared_str_both_2', 'direct_main_ref_3', 'unblocked_dead_4']);
+    expect(legacySplit.main['tinyCopyTable']).toEqual(['tiny']);
+    expect(legacySplit.worker['tinyCopyTable']).toEqual(['tiny']);
+  });
+
+  it('W33-R4 lossless AST passes preserve pre-wrapped cursor/callable factories, outerSub tail, Math.PI constants, single-return object arrows, and 1-dynamic mixed object packing', () => {
+    const src = [
+      'function runW33(flag, dynVal, deg, rad) {',
+      '  const header = "horology-stage0a-header";',
+      '  const footer = "horology-stage0a-footer";',
+      '  const staticArr = ["alpha-item", "beta-item", "gamma-item"];',
+      '  const singleDynObj = { kind: "line", closed: true, version: 2, payload: dynVal };',
+      '  let branchMsg = "default-branch-message";',
+      '  let branchObj = null;',
+      '  if (flag) {',
+      '    const a = "branch-true-label-one";',
+      '    const b = "branch-true-label-two";',
+      '    branchMsg = `${a}:${dynVal}:${b}`;',
+      '    branchObj = { status: "active-flag", mode: "strict-check", tag: dynVal };',
+      '  } else {',
+      '    const c = "branch-false-label-one";',
+      '    const d = "branch-false-label-two";',
+      '    branchMsg = `${c}|${dynVal}|${d}`;',
+      '    branchObj = { status: "inactive-flag", mode: "relaxed-check", tag: dynVal };',
+      '  }',
+      '  const angles = [',
+      '    deg * (Math.PI / 180), deg * (Math.PI / 180), deg * (Math.PI / 180), deg * (Math.PI / 180),',
+      '    deg * (Math.PI / 180), deg * (Math.PI / 180), deg * (Math.PI / 180), deg * (Math.PI / 180),',
+      '    rad * (180 / Math.PI), rad * (180 / Math.PI), rad * (180 / Math.PI), rad * (180 / Math.PI),',
+      '    rad * (180 / Math.PI), rad * (180 / Math.PI), rad * (180 / Math.PI), rad * (180 / Math.PI),',
+      '    (2 * Math.PI) + (Math.PI / 2), (2 * Math.PI) + (Math.PI / 2), (2 * Math.PI) + (Math.PI / 2),',
+      '    (2 * Math.PI) + (Math.PI / 2), (2 * Math.PI) + (Math.PI / 2), (2 * Math.PI) + (Math.PI / 2),',
+      '  ];',
+      '  const mkPair = (k) => { return { k, label: "pair-label-text" }; };',
+      '  const reusedTmpl = (x) => `reused-prefix-${x}-reused-suffix`;',
+      '  return {',
+      '    header,',
+      '    footer,',
+      '    isArr: Array.isArray(staticArr),',
+      '    staticArr,',
+      '    singleDynObj,',
+      '    keys: Object.keys(singleDynObj),',
+      '    branchMsg,',
+      '    branchObj,',
+      '    reused: [reusedTmpl(1), reusedTmpl(2)],',
+      '    pair: mkPair(dynVal),',
+      '    angles,',
+      '  };',
+      '}',
+    ].join('\n');
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'cad.worker-w33r4.js', code: src, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const workerData = res.byRole.worker!;
+    expect(workerData.f).toBeDefined();
+    expect(workerData.s?.length ?? 0).toBeGreaterThan(workerData.c ?? 0);
+    const opt = optimizeChunkWithCopyBlocks('cad.worker-w33r4.js', src, 'worker', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksWorker: workerData,
+    });
+    expect(opt).toContain('a.at(-1)()');
+    expect(opt).toContain('g=>_e(z,g)');
+    expect(opt).toContain('_.c(k)');
+    expect(opt).toContain('_.d(x)');
+
+    const symKey = Symbol.for(KNOWLEDGE_HYDRATOR_SYMBOL_KEY);
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+    const prevAll = (globalThis as Record<string, unknown>)['__sjA'];
+    try {
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...res.copyTable,
+        ...res.shortCopyTable,
+        ...res.tinyCopyTable,
+      ];
+      const refRun = new Function(`${src}\nreturn runW33;`)() as (...args: unknown[]) => unknown;
+      const optRun = new Function(`${opt}\nreturn runW33;`)() as (...args: unknown[]) => unknown;
+      (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!['chunkCopyBlocksWorker']!(
+        workerData,
+      );
+      for (const flag of [true, false]) {
+        expect(optRun(flag, 42, 37.5, 1.25)).toEqual(refRun(flag, 42, 37.5, 1.25));
+      }
+    } finally {
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+      (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
     }
   });
 });

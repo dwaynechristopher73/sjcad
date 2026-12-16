@@ -1210,3 +1210,55 @@ export function runDraftValidation<R>(fn: () => R): R | { readonly ok: false; re
     throw e;
   }
 }
+
+/** Create a contextual bench pane hidden both via `[hidden]` and `display: none` (`W33-R3`). */
+export function createHiddenBenchPane(
+  className: string,
+  testId: string,
+  ...children: readonly (Node | string | null | undefined)[]
+): HTMLDivElement {
+  const el = createFieldGroup(className, testId, ...children);
+  el.hidden = true;
+  el.style.display = 'none';
+  return el;
+}
+
+/** Create a hidden-by-default workbench `<section>` drawer with pointerdown isolation (`W33-R3`). */
+export function mountWorkbenchDrawer(
+  className: string,
+  testId: string,
+  ariaLabel: string,
+  ...children: readonly (Node | string | null | undefined)[]
+): HTMLElement {
+  const el = hiddenEl(
+    createEl('section', { className, testId, attrs: { 'aria-label': ariaLabel } }, ...children),
+  );
+  el.addEventListener('pointerdown', (e) => e.stopPropagation());
+  return el;
+}
+
+/** Sync a paired bench status element (`studio-status-line` / `studio-alert`) + markdown `<pre>` readout (`W33-R3`). */
+export function syncBenchReportBox(
+  statusEl: HTMLElement,
+  preEl: HTMLElement,
+  passed: boolean,
+  text: string,
+  dataset: Readonly<Record<string, string | null | undefined>>,
+  markdown: string,
+): void {
+  setStatusBox(statusEl, text, dataset, passed ? 'studio-status-line' : 'studio-alert');
+  syncBannerText(preEl, markdown);
+}
+
+/** Update a status box when active, or reset text + dataset keys when cleared (`W33-R3`). */
+export function syncStatusOrReset(
+  el: HTMLElement,
+  active: boolean,
+  text: string,
+  dataset: Readonly<Record<string, string | null | undefined>>,
+  resetText: string,
+  resetKeys: readonly string[],
+): void {
+  if (active) setStatusBox(el, text, dataset);
+  else resetStatusBox(el, resetText, ...resetKeys);
+}
