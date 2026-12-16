@@ -136,7 +136,11 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
         await page.getByTestId('leather-template-select').selectOption('forming-mold-seam');
         await expect(page.getByTestId('leather-forming-controls')).toBeVisible();
         await check('studio:leather:forming');
+        await page.getByTestId('leather-template-select').selectOption('closure-handle-anchor');
+        await expect(page.getByTestId('leather-closure-controls')).toBeVisible();
+        await check('studio:leather:closures');
         await page.getByTestId('leather-template-select').selectOption('wallet');
+        await expect(page.getByTestId('leather-closure-controls')).toBeHidden();
       }
       if (stab === 'export2d') {
         await page.getByTestId('tier1-m44-toggle-btn').click();

@@ -874,6 +874,7 @@ export class StudioDrawer {
 
     const closureModeSelect = sel('leather-closure-mode', 'Leather closure workbench mode', 'full-closure-workbench');
     const closureGaugeSelect = sel('leather-closure-zipper-gauge', 'Zipper gauge class', 'size-5');
+    closureGaugeSelect.value = 'size-5';
     const closureFootSelect = sel('leather-closure-presser-foot', 'Cobra Class 4 presser foot preset', 'narrow-zipper-3.2');
     const closureAnchorPatternSelect = sel('leather-closure-anchor-pattern', 'D-ring anchor stitch pattern', 'box-x');
     this.#closureCornerRadiusLbl = inlineLbl('Corner R (mm)');
