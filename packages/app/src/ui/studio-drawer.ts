@@ -5,6 +5,7 @@ import type {
 } from '@sjcad/kernel';
 import type { DisplayUnit } from '@sjcad/kernel/precision';
 import type {
+  AnchorStitchPatternKind,
   BeltSizeSystem,
   BeltStylePreset,
   BombeProfileKind,
@@ -12,6 +13,7 @@ import type {
   GussetConstructionKind,
   HideCutRegionId,
   LacingPatternKind,
+  LeatherClosureWorkbenchMode,
   LeatherFastenerKind,
   LeatherFormingWorkbenchMode,
   LeatherProductionMode,
@@ -19,6 +21,7 @@ import type {
   SquishElasticityPreset,
   WalletStyleKind,
   WatchStrapStyleKind,
+  ZipperGaugeClass,
 } from '@sjcad/leather';
 import type {
   BatchExportFormat,
@@ -32,6 +35,7 @@ import type {
   ClickerDieBatchRequestParams,
   ClickerDieBatchResultPayload,
   HpglKnifeMode,
+  LeatherClosurePresserFootPreset,
   LeatherNestingRequestParams,
   LeatherNestingResultPayload,
   LeatherPatternRequestParams,
@@ -338,6 +342,24 @@ export class StudioDrawer {
   #formBuckDepthMm = 16;
   #formCornerRadiusMm = 25;
   #formPipingMm = 2.5;
+  readonly #closureControlsBox: HTMLDivElement;
+  readonly #closureCornerRadiusLbl: HTMLSpanElement;
+  readonly #closureCornerRadiusInput: HTMLInputElement;
+  readonly #closureWinClearLbl: HTMLSpanElement;
+  readonly #closureWinClearInput: HTMLInputElement;
+  readonly #closureHandleCoreLbl: HTMLSpanElement;
+  readonly #closureHandleCoreInput: HTMLInputElement;
+  readonly #closureHandleArchLbl: HTMLSpanElement;
+  readonly #closureHandleArchInput: HTMLInputElement;
+  readonly #closureChapeWidthLbl: HTMLSpanElement;
+  readonly #closureChapeWidthInput: HTMLInputElement;
+  readonly #closureMetricsEl: HTMLDivElement;
+  readonly #closureSheetPre: HTMLPreElement;
+  #closureCornerRadiusMm = 25;
+  #closureWinClearMm = 2.5;
+  #closureHandleCoreMm = 10;
+  #closureHandleArchMm = 75;
+  #closureChapeWidthMm = 25;
   readonly #leatherBuildBtn: HTMLButtonElement;
   readonly #leatherErrorEl: HTMLDivElement;
   readonly #leatherPatternSummary: HTMLDivElement;
@@ -850,6 +872,48 @@ export class StudioDrawer {
     );
     this.#formingControlsBox.hidden = true;
 
+    const closureModeSelect = sel('leather-closure-mode', 'Leather closure workbench mode', 'full-closure-workbench');
+    const closureGaugeSelect = sel('leather-closure-zipper-gauge', 'Zipper gauge class', 'size-5');
+    closureGaugeSelect.value = 'size-5';
+    const closureFootSelect = sel('leather-closure-presser-foot', 'Cobra Class 4 presser foot preset', 'narrow-zipper-3.2');
+    const closureAnchorPatternSelect = sel('leather-closure-anchor-pattern', 'D-ring anchor stitch pattern', 'box-x');
+    this.#closureCornerRadiusLbl = inlineLbl('Corner R (mm)');
+    this.#closureCornerRadiusInput = makeNumInput('leather-closure-corner-radius-mm', 'Zip-around corner centerline radius', 25, '0', undefined, 'any');
+    this.#closureWinClearLbl = inlineLbl('Win Clr (mm)');
+    this.#closureWinClearInput = makeNumInput('leather-closure-window-clear-mm', 'Recessed zipper window clearance per side', 2.5, '0', undefined, 'any');
+    this.#closureHandleCoreLbl = inlineLbl('Core Ø (mm)');
+    this.#closureHandleCoreInput = makeNumInput('leather-closure-handle-core-mm', 'Rolled handle cord core diameter', 10, '0.001', undefined, 'any');
+    this.#closureHandleArchLbl = inlineLbl('Arch R (mm)');
+    this.#closureHandleArchInput = makeNumInput('leather-closure-handle-arch-mm', 'Rolled handle arch bend centerline radius', 75, '0', undefined, 'any');
+    this.#closureChapeWidthLbl = inlineLbl('Chape W (mm)');
+    this.#closureChapeWidthInput = makeNumInput('leather-closure-chape-width-mm', 'D-ring folded chape strap width', 25, '0.001', undefined, 'any');
+    const closureLoadInput = makeNumInput('leather-closure-load-n', 'D-ring anchor design load Newtons', 400, '1', '5000', '10');
+    const bindNonNegLen = (input: HTMLInputElement, setMm: (mm: number) => void): void =>
+      bindDisplayLengthInput(input, () => this.#lastDisplayUnit, (v) => {
+        if (Number.isFinite(v) && v >= 0) setMm(v);
+      });
+    bindNonNegLen(this.#closureCornerRadiusInput, (v) => { this.#closureCornerRadiusMm = v; });
+    bindNonNegLen(this.#closureWinClearInput, (v) => { this.#closureWinClearMm = v; });
+    bindSpecialtyLen(this.#closureHandleCoreInput, (v) => { this.#closureHandleCoreMm = v; });
+    bindNonNegLen(this.#closureHandleArchInput, (v) => { this.#closureHandleArchMm = v; });
+    bindSpecialtyLen(this.#closureChapeWidthInput, (v) => { this.#closureChapeWidthMm = v; });
+    this.#closureMetricsEl = hiddenEl(createHintText('', 'studio-hint-text', 'leather-closure-metrics'));
+    this.#closureSheetPre = createPreBox('leather-closure-sheet-pre');
+    this.#closureControlsBox = createFieldGroup(
+      'studio-specialty-box',
+      'leather-closure-controls',
+      createLabeledRow('Mode', closureModeSelect),
+      createLabeledRow('Zipper', closureGaugeSelect),
+      createLabeledRow('Foot', closureFootSelect),
+      createLabeledRow('Anchor', closureAnchorPatternSelect),
+      createStudioRow(this.#closureCornerRadiusLbl, this.#closureCornerRadiusInput, this.#closureWinClearLbl, this.#closureWinClearInput),
+      createStudioRow(this.#closureHandleCoreLbl, this.#closureHandleCoreInput, this.#closureHandleArchLbl, this.#closureHandleArchInput),
+      createStudioRow(this.#closureChapeWidthLbl, this.#closureChapeWidthInput, inlineLbl('Load (N)'), closureLoadInput),
+      this.#closureMetricsEl,
+      this.#closureSheetPre,
+    );
+    this.#closureControlsBox.hidden = true;
+
     this.#leatherTemplateSelect.value = 'wallet';
     this.#syncTemplateVisibility('wallet');
     this.#leatherTemplateSelect.addEventListener('change', () =>
@@ -919,6 +983,22 @@ export class StudioDrawer {
                 },
               }
             : {}),
+          ...(kind === 'closure-handle-anchor'
+            ? {
+                closure: {
+                  mode: closureModeSelect.value as LeatherClosureWorkbenchMode,
+                  zipperGauge: closureGaugeSelect.value as ZipperGaugeClass,
+                  presserFoot: closureFootSelect.value as LeatherClosurePresserFootPreset,
+                  anchorStitchPattern: closureAnchorPatternSelect.value as AnchorStitchPatternKind,
+                  cornerCenterlineRadiusMm: this.#closureCornerRadiusMm > 0 ? this.#closureCornerRadiusMm : null,
+                  windowClearancePerSideMm: this.#closureWinClearMm,
+                  handleCoreDiameterMm: this.#closureHandleCoreMm,
+                  handleArchRadiusMm: this.#closureHandleArchMm > 0 ? this.#closureHandleArchMm : null,
+                  chapeWidthMm: this.#closureChapeWidthMm,
+                  designLoadN: Number(closureLoadInput.value) || 400,
+                },
+              }
+            : {}),
         });
       },
       'studio-btn studio-btn-accent',
@@ -982,6 +1062,7 @@ export class StudioDrawer {
         this.#specialtyControlsBox,
         this.#productionControlsBox,
         this.#formingControlsBox,
+        this.#closureControlsBox,
         createLabeledRow('Hide', this.#leatherHideSelect),
         this.#leatherHideMeta,
         this.#leatherPatternSummary,
@@ -1806,6 +1887,47 @@ export class StudioDrawer {
         : undefined,
       fr?.calculationSheetMarkdown,
     );
+    const cr = studio.leatherPattern?.closureReport;
+    const isClosureActive = cr !== undefined && this.#leatherTemplateSelect.value === 'closure-handle-anchor';
+    renderMetricsPre(
+      this.#closureMetricsEl,
+      this.#closureSheetPre,
+      isClosureActive,
+      isClosureActive
+        ? {
+            mode: cr.mode,
+            passed: String(cr.passed),
+            co2Blocked: String(cr.co2LaserBlocked),
+            zipperGauge: cr.zipperGauge,
+            tapeStatus: cr.tapeEngagementStatus,
+            footCollision: cr.presserFootCollision !== null ? String(cr.presserFootCollision) : null,
+            cornerStatus: cr.cornerStatus,
+            handleGrain: cr.handleGrainStatus,
+            handleArch: cr.handleArchStatus,
+            barFit: cr.barFitStatus,
+            anchorStatus: cr.structuralStatus,
+            anchorSf: cr.structuralSafetyFactor?.toFixed(3) ?? null,
+          }
+        : undefined,
+      isClosureActive
+        ? [
+            `${cr.mode} · ${String(cr.patternCount)} parts · ${cr.passed ? 'PASS' : 'FAIL'}`,
+            cr.zipperGauge !== null
+              ? `Zip ${cr.zipperGauge} · Win ${(cr.windowOpeningHeightMm ?? 0).toFixed(1)} mm · Corner ${cr.cornerStatus ?? 'ok'}${cr.presserFootCollision ? ' · Foot HIT' : ''}`
+              : null,
+            cr.handleBlankWidthMm !== null
+              ? `Handle ${cr.handleBlankWidthMm.toFixed(1)} mm · Arch ${cr.handleArchStatus ?? 'ok'}`
+              : null,
+            cr.structuralStatus !== null
+              ? `Chape ${cr.barFitStatus ?? 'ok'} · SF ${(cr.structuralSafetyFactor ?? 0).toFixed(2)} (${cr.structuralStatus})`
+              : null,
+            `Rule ${cr.totalCuttingRuleMm.toFixed(1)} mm`,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : undefined,
+      cr?.calculationSheetMarkdown,
+    );
     if (studio.leatherNesting !== null) {
       const ln = studio.leatherNesting;
       this.#nestingUtilVal.textContent = `${ln.utilizationPct.toFixed(1)}% / ${ln.bboxUtilizationPct.toFixed(1)}%`;
@@ -1890,6 +2012,7 @@ export class StudioDrawer {
       this.#syncSpecialtyInputsForUnit(wb.displayUnit);
       this.#syncProductionInputsForUnit(wb.displayUnit);
       this.#syncFormingInputsForUnit(wb.displayUnit);
+      this.#syncClosureInputsForUnit(wb.displayUnit);
     }
     const activeMoldComp = wb.evaluation?.features.find(
       (f) =>
@@ -1958,6 +2081,16 @@ export class StudioDrawer {
     ]);
   }
 
+  #syncClosureInputsForUnit(unit: DisplayUnit): void {
+    syncSpanUnitFields(unit, [
+      [this.#closureCornerRadiusLbl, 'Corner R', this.#closureCornerRadiusInput, this.#closureCornerRadiusMm],
+      [this.#closureWinClearLbl, 'Win Clr', this.#closureWinClearInput, this.#closureWinClearMm],
+      [this.#closureHandleCoreLbl, 'Core Ø', this.#closureHandleCoreInput, this.#closureHandleCoreMm],
+      [this.#closureHandleArchLbl, 'Arch R', this.#closureHandleArchInput, this.#closureHandleArchMm],
+      [this.#closureChapeWidthLbl, 'Chape W', this.#closureChapeWidthInput, this.#closureChapeWidthMm],
+    ]);
+  }
+
   #syncTemplateVisibility(kind: LeatherStudioTemplateKind): void {
     setHidden(kind !== 'belt', this.#beltOptionsRow, this.#beltFinishRow);
     this.#walletOptionsRow.hidden = kind !== 'wallet';
@@ -1975,6 +2108,10 @@ export class StudioDrawer {
     this.#formingControlsBox.hidden = !isForm;
     if (isForm) this.#syncFormingInputsForUnit(this.#lastDisplayUnit);
     else setHidden(true, this.#formMetricsEl, this.#formSheetPre);
+    const isClosure = kind === 'closure-handle-anchor';
+    this.#closureControlsBox.hidden = !isClosure;
+    if (isClosure) this.#syncClosureInputsForUnit(this.#lastDisplayUnit);
+    else setHidden(true, this.#closureMetricsEl, this.#closureSheetPre);
   }
 
   syncBeltControls(params: LeatherPatternRequestParams): void {

@@ -37,6 +37,8 @@
     "src/production/hide-yield-and-shop-costing.ts",
     "src/forming/wet-molding-tooling.ts",
     "src/forming/gusset-darts-and-seam-balance.ts",
+    "src/closures/zipper-channel-and-corners.ts",
+    "src/closures/rolled-handle-and-anchor.ts",
     "src/patterns/wallet-template.ts",
     "src/patterns/watch-strap-template.ts",
     "src/stitching/catalog.ts",
