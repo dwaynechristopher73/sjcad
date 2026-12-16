@@ -26,6 +26,7 @@ import {
   getUiSelectOptions,
   populateSelectOptions as populateSelect,
   syncInputValue as syncInput,
+  syncUnitLabels,
   type SelectOptionItem as SelectOption,
 } from './panel-helpers.js';
 import {
@@ -1221,10 +1222,7 @@ export class ConstructPropertyManagerController {
     c.faceGroup.hidden = !isCos;
     c.addPointBtn.hidden = fixedCount !== null;
 
-    c.pointsUnitEl.textContent = unit;
-    if (c.pitchUnit !== null) c.pitchUnit.textContent = unit;
-    if (c.heightUnit !== null) c.heightUnit.textContent = unit;
-    if (c.radiusUnit !== null) c.radiusUnit.textContent = unit;
+    syncUnitLabels(unit, c.pointsUnitEl, c.pitchUnit, c.heightUnit, c.radiusUnit);
 
     const sig = `${draft.entityKind}:${String(draft.points.length)}:${String(minPoints)}`;
     if (c.renderedSignature !== sig) {

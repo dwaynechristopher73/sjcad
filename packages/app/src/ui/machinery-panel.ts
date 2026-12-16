@@ -56,12 +56,14 @@ import {
   hiddenEl,
   makeNumInput,
   mountSvgPreview,
+  mountWorkbenchDrawer,
   resetStatusBox,
   setActivePane,
   setDisabled,
   setStatusBox,
   syncBannerText,
   syncDisplayLengthFields,
+  syncStatusOrReset,
   syncUnitFieldGroup,
 } from './panel-helpers.js';
 import type {
@@ -960,20 +962,14 @@ export class MachineryPanel {
     };
 
     const body = createDivRow('studio-drawer-body', this.#errorEl, this.#matesPane, this.#sheetMetalPane, this.#hlrPane);
-    this.element = hiddenEl(
-      createEl(
-        'section',
-        {
-          className: 'studio-drawer mach-panel',
-          testId: 'machinery-panel',
-          attrs: { 'aria-label': 'Machinery Workbench Panel' },
-        },
-        header,
-        this.#tabStrip.container,
-        body,
-      ),
+    this.element = mountWorkbenchDrawer(
+      'studio-drawer mach-panel',
+      'machinery-panel',
+      'Machinery Workbench Panel',
+      header,
+      this.#tabStrip.container,
+      body,
     );
-    this.element.addEventListener('pointerdown', (e) => e.stopPropagation());
   }
 
   #getCalibratedProfileKFactor(materialPresetId: SheetMetalMaterialPresetId): number | null {
@@ -1070,28 +1066,38 @@ export class MachineryPanel {
       }
     }
 
-    if (st.mateResult !== null) {
-      setStatusBox(this.#mateStatusEl, formatMateSolveSummary(st.mateResult), {
-        status: st.mateResult.status,
-        maxLinearResidualMm: st.mateResult.maxLinearResidualMm.toExponential(3),
-        maxAngularResidualRad: st.mateResult.maxAngularResidualRad.toExponential(3),
-        remainingDof: String(st.mateResult.remainingDof),
-        conflictCount: String(st.mateResult.minimalConflictingMateIds.length),
-      });
-    } else {
-      resetStatusBox(this.#mateStatusEl, 'Load an assembly and click Solve Mates (SE3).', 'status', 'maxLinearResidualMm', 'maxAngularResidualRad', 'remainingDof', 'conflictCount');
-    }
+    syncStatusOrReset(
+      this.#mateStatusEl,
+      st.mateResult !== null,
+      st.mateResult !== null ? formatMateSolveSummary(st.mateResult) : '',
+      st.mateResult !== null
+        ? {
+            status: st.mateResult.status,
+            maxLinearResidualMm: st.mateResult.maxLinearResidualMm.toExponential(3),
+            maxAngularResidualRad: st.mateResult.maxAngularResidualRad.toExponential(3),
+            remainingDof: String(st.mateResult.remainingDof),
+            conflictCount: String(st.mateResult.minimalConflictingMateIds.length),
+          }
+        : {},
+      'Load an assembly and click Solve Mates (SE3).',
+      ['status', 'maxLinearResidualMm', 'maxAngularResidualRad', 'remainingDof', 'conflictCount'],
+    );
 
-    if (st.interferenceResult !== null) {
-      const ir = st.interferenceResult;
-      setStatusBox(this.#interferenceStatusEl, formatInterferenceSummary(ir), {
-        interferenceCount: String(ir.interferenceCount),
-        checkedPairs: String(ir.checkedPairs),
-        culledPairs: String(ir.culledPairs),
-      });
-    } else {
-      resetStatusBox(this.#interferenceStatusEl, 'SAP broad-phase + lazy OCCT distance + exact Common overlap volume.', 'interferenceCount', 'checkedPairs', 'culledPairs');
-    }
+    const ir = st.interferenceResult;
+    syncStatusOrReset(
+      this.#interferenceStatusEl,
+      ir !== null,
+      ir !== null ? formatInterferenceSummary(ir) : '',
+      ir !== null
+        ? {
+            interferenceCount: String(ir.interferenceCount),
+            checkedPairs: String(ir.checkedPairs),
+            culledPairs: String(ir.culledPairs),
+          }
+        : {},
+      'SAP broad-phase + lazy OCCT distance + exact Common overlap volume.',
+      ['interferenceCount', 'checkedPairs', 'culledPairs'],
+    );
 
     const clashSig = JSON.stringify([st.interferenceResult?.pairs ?? null, st.highlightedPathKey]);
     if (clashSig !== this.#lastClashRenderSig) {

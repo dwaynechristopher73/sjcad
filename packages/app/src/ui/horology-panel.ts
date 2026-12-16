@@ -46,11 +46,13 @@ import {
   formatDisplayLengthValue,
   hiddenEl,
   makeNumInput,
+  mountWorkbenchDrawer,
   setActivePane,
   setDisabled,
   setDisplayVisible,
   setStatusBox,
   syncBannerText,
+  syncBenchReportBox,
   syncDisplayLengthFields,
   syncUnitFieldGroup,
   validateNumericRanges,
@@ -704,20 +706,14 @@ export class HorologyPanel {
     };
 
     const body = createDivRow('studio-drawer-body', errorEl, gearsPane, jewelsPane, hg2Pane);
-    const element = hiddenEl(
-      createEl(
-        'section',
-        {
-          className: 'studio-drawer mach-panel horo-panel',
-          testId: 'horology-panel',
-          attrs: { 'aria-label': 'Horology Workbench Panel' },
-        },
-        header,
-        tabStrip.container,
-        body,
-      ),
+    const element = mountWorkbenchDrawer(
+      'studio-drawer mach-panel horo-panel',
+      'horology-panel',
+      'Horology Workbench Panel',
+      header,
+      tabStrip.container,
+      body,
     );
-    element.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.element = element;
     this.render = (st: HorologyRuntimeState, nextDisplayUnit?: DisplayUnit): void => {
       const nextUnit = nextDisplayUnit ?? st.displayUnit ?? 'mm';
@@ -821,8 +817,10 @@ export class HorologyPanel {
 
         if (f.chronometry !== undefined) {
           const c = f.chronometry;
-          setStatusBox(
+          syncBenchReportBox(
             chronoStatusEl,
+            chronoSheetPreEl,
+            c.allPassed,
             formatChronometrySummary(c),
             {
               state: c.allPassed ? 'pass' : 'fail',
@@ -832,14 +830,15 @@ export class HorologyPanel {
               reserveHours: c.effectivePowerReserveHours.toFixed(2),
               poiseNullDeg: c.poiseNullAmplitudeDeg.toFixed(2),
             },
-            c.allPassed ? 'studio-status-line' : 'studio-alert',
+            c.timingSheetMarkdown,
           );
-          syncBannerText(chronoSheetPreEl, c.timingSheetMarkdown);
         }
         if (f.caseRotor !== undefined) {
           const cr = f.caseRotor;
-          setStatusBox(
+          syncBenchReportBox(
             caseRotorStatusEl,
+            caseRotorSheetPreEl,
+            cr.allPassed,
             formatCaseRotorSummary(cr),
             {
               state: cr.allPassed ? 'pass' : 'fail',
@@ -849,9 +848,8 @@ export class HorologyPanel {
               stalled: String(cr.stalled),
               pawlSkip: String(cr.pawlSkip),
             },
-            cr.allPassed ? 'studio-status-line' : 'studio-alert',
+            cr.benchSheetMarkdown,
           );
-          syncBannerText(caseRotorSheetPreEl, cr.benchSheetMarkdown);
         }
       } else {
         delete jewelFitStatusEl.dataset['state'];
