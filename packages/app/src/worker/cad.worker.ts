@@ -96,6 +96,7 @@ import {
   buildBuckledLoopBelt3D,
   buildGradedBeltSizeRun,
   buildGussetPattern,
+  buildLeatherClosureWorkbench,
   buildLeatherFormingWorkbench,
   buildLeatherProductionBom,
   buildLeatherProductionWorkbench,
@@ -388,6 +389,8 @@ import type {
   InstancedPreviewResultPayload,
   LeatherCamExportRequestParams,
   LeatherCamExportResultPayload,
+  LeatherClosureReportSummary,
+  LeatherClosureRequestParams,
   LeatherDfmEvalRequestParams,
   LeatherDfmEvalResultPayload,
   LeatherDfmIssuePayload,
@@ -1711,6 +1714,130 @@ export function buildLeatherFormingForWorker(
   };
 }
 
+/** Off-thread helper for Wave 32 leather zipper-channel, rolled-handle & D-ring Box-X closure workbench. */
+export function buildLeatherClosureForWorker(
+  p: LeatherClosureRequestParams | undefined,
+  hideLabel?: string,
+): {
+  readonly title: string;
+  readonly patterns: readonly LeatherPattern2D[];
+  readonly closureReport: LeatherClosureReportSummary;
+  readonly note: string;
+} {
+  const mode = p?.mode ?? 'full-closure-workbench';
+  const mat = p?.materialLabel ?? hideLabel;
+  const footW =
+    p?.presserFootHalfWidthMm ??
+    (p?.presserFoot === 'standard-harness-5.0'
+      ? 5.0
+      : p?.presserFoot === 'narrow-zipper-3.2'
+        ? 3.2
+        : undefined);
+  const cornerR = p?.cornerCenterlineRadiusMm === undefined ? 25.0 : p.cornerCenterlineRadiusMm === 0 ? null : p.cornerCenterlineRadiusMm;
+  const archR = p?.handleArchRadiusMm === undefined ? 75.0 : p.handleArchRadiusMm === 0 ? null : p.handleArchRadiusMm;
+  const chapeT = p?.chapeThicknessMm ?? 3.2;
+  const wb = buildLeatherClosureWorkbench({
+    mode,
+    zipper:
+      mode === 'zipper-channel-corners' || mode === 'full-closure-workbench'
+        ? {
+            gauge: p?.zipperGauge ?? 'size-5',
+            cornerCenterlineRadiusMm: cornerR,
+            ...omitUndef({
+              elementKind: p?.zipperElementKind,
+              presserFootHalfWidthMm: footW,
+              windowClearancePerSideMm: p?.windowClearancePerSideMm,
+              stitchMarginFromWindowMm: p?.stitchMarginFromWindowMm,
+              windowOpeningLengthMm: p?.windowOpeningLengthMm,
+              endTabFoldThicknessMm: p?.endTabFoldThicknessMm,
+              sliderWidthMm: p?.sliderWidthMm,
+              materialLabel: mat,
+            }),
+          }
+        : undefined,
+    handle:
+      mode === 'handle-chape-anchor' || mode === 'full-closure-workbench'
+        ? {
+            coreDiameterMm: p?.handleCoreDiameterMm ?? 10.0,
+            wrapThicknessMm: p?.handleWrapThicknessMm ?? 1.6,
+            archCenterlineRadiusMm: archR,
+            ...omitUndef({
+              handleLengthMm: p?.handleLengthMm,
+              cordFootHalfWidthMm: p?.cordFootHalfWidthMm,
+              materialLabel: mat,
+            }),
+          }
+        : undefined,
+    anchor:
+      mode === 'handle-chape-anchor' || mode === 'full-closure-workbench'
+        ? {
+            chapeWidthMm: p?.chapeWidthMm ?? 25.0,
+            chapeThicknessMm: chapeT,
+            chapeFoldThicknessMm: p?.chapeFoldThicknessMm ?? Math.min(2.4, chapeT),
+            dRingInnerWidthMm: p?.dRingInnerWidthMm ?? 25.5,
+            dRingBarDiameterMm: p?.dRingBarDiameterMm ?? 4.5,
+            designLoadN: p?.designLoadN ?? 400.0,
+            ...omitUndef({
+              stitchPattern: p?.anchorStitchPattern,
+              stitchPitchMm: p?.anchorStitchPitchMm,
+              needleHoleDiaMm: p?.anchorNeedleHoleDiaMm,
+              threadBreakStrengthN: p?.anchorThreadBreakStrengthN,
+              materialLabel: mat,
+            }),
+          }
+        : undefined,
+  });
+  const { zipper: z, handle: h, anchor: a } = wb;
+  const title =
+    wb.mode === 'zipper-channel-corners'
+      ? 'Zipper Channel & Curved Corners (EQ-LEATH-018)'
+      : wb.mode === 'handle-chape-anchor'
+        ? 'Rolled Handle & D-Ring Box-X Chape (EQ-LEATH-019)'
+        : 'Leather Closure, Handle & Anchor Workbench';
+  return {
+    title,
+    patterns: wb.patterns,
+    closureReport: {
+      mode: wb.mode,
+      patternCount: wb.patterns.length,
+      passed: wb.passed,
+      co2LaserBlocked: wb.co2LaserBlocked,
+      totalCuttingRuleMm: wb.totalCuttingRuleMm,
+      zipperSourceTag: z?.sourceTag ?? null,
+      zipperGauge: z?.gauge ?? null,
+      windowOpeningHeightMm: z?.windowOpeningHeightMm ?? null,
+      sliderWindowClearanceMm: z?.sliderWindowClearanceMm ?? null,
+      tapeEngagementPerSideMm: z?.tapeEngagementPerSideMm ?? null,
+      tapeEngagementStatus: z?.tapeEngagementStatus ?? null,
+      presserFootCollision: z?.presserFootCollision ?? null,
+      innerCornerToothGapMm: z?.innerCornerToothGapMm ?? null,
+      cornerStatus: z?.cornerStatus ?? null,
+      sliderParkStatus: z?.sliderParkStatus ?? null,
+      endTabBlankLengthMm: z?.endTabBlankLengthMm ?? null,
+      handleSourceTag: h?.sourceTag ?? null,
+      handleBlankWidthMm: h?.handleBlankWidthMm ?? null,
+      outerGrainWrapStrainPct: h?.outerGrainWrapStrainPct ?? null,
+      handleGrainStatus: h?.grainStatus ?? null,
+      archInnerCompressiveStrainPct: h?.archInnerCompressiveStrainPct ?? null,
+      handleArchStatus: h?.archBendStatus ?? null,
+      anchorSourceTag: a?.sourceTag ?? null,
+      barLateralClearanceMm: a?.barLateralClearanceMm ?? null,
+      barFitStatus: a?.barFitStatus ?? null,
+      unfoldedChapeBlankLengthMm: a?.unfoldedChapeBlankLengthMm ?? null,
+      totalActiveStitchSegments: a?.totalActiveStitchSegments ?? null,
+      topRowPerforationRatio: a?.topRowPerforationRatio ?? null,
+      governingCapacityN: a?.governingCapacityN ?? null,
+      governingMode: a?.governingMode ?? null,
+      structuralSafetyFactor: a?.structuralSafetyFactor ?? null,
+      structuralStatus: a?.structuralStatus ?? null,
+      warnings: wb.warnings,
+      calculationSheetMarkdown: wb.calculationSheetMarkdown,
+      reportJson: wb.reportJson,
+    },
+    note: formatLeatherWorkbenchNote(wb.mode, wb.patterns.length, wb.totalCuttingRuleMm, wb.passed ? 'PASS' : 'CHECK'),
+  };
+}
+
 function handleBuildLeatherPattern(
   params: LeatherPatternRequestParams,
 ): { readonly payload: LeatherPatternResultPayload; readonly transferables: Transferable[] } {
@@ -1722,6 +1849,7 @@ function handleBuildLeatherPattern(
   let specialtyReport: LeatherPatternResultPayload['specialtyReport'];
   let productionReport: LeatherPatternResultPayload['productionReport'];
   let formingReport: LeatherPatternResultPayload['formingReport'];
+  let closureReport: LeatherPatternResultPayload['closureReport'];
   const transferables: Transferable[] = [];
   const notes: string[] = [];
   const setOut = (t: string, ps: readonly LeatherPattern2D[], note: string): void => {
@@ -1879,6 +2007,12 @@ function handleBuildLeatherPattern(
       setOut(form.title, form.patterns, form.note);
       break;
     }
+    case 'closure-handle-anchor': {
+      const clos = buildLeatherClosureForWorker(params.closure, hideProfile.name);
+      closureReport = clos.closureReport;
+      setOut(clos.title, clos.patterns, clos.note);
+      break;
+    }
   }
 
   cachedStudioPatterns = patterns;
@@ -1914,6 +2048,7 @@ function handleBuildLeatherPattern(
       specialtyReport,
       productionReport,
       formingReport,
+      closureReport,
       notes,
     },
     transferables,

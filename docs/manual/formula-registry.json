@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.20.0",
+  "platformVersion": "1.21.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2791,6 +2791,73 @@
       ],
       "benchmarkIds": [
         "A-02",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-018",
+      "title": "Zipper-Channel Recessed Window, Slider Clearance, Cobra Class 4 Presser-Foot Corridor, Curved Zip-Around Corner Teeth-Jam / Inner Woven-Tape Buckling & 180-deg Neutral-Axis End-Tab Fold (Trap L17-L19)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "h_win = w_t + 2*c_win; sliderClr = h_win - w_slider; y_st = h_win/2 + m_win; e_tape = w_tape/2 - y_st; c_foot = c_win + m_win >= w_foot + 0.5; g_0 = p_t - L_tooth; g_in = g_0 - p_t*w_t/(2*R_z); R_hard = p_t*w_t/(2*g_0); R_safe = p_t*w_t/(2*(g_0 - g_min)); R_col = w_tape/2; R_smooth = 1.5*R_col; eps_tape = -(w_tape/(2*R_z))*100; dL_tape = theta_rad*(w_tape/2); L_park = L_slider + c_stop; dL_fold = pi*(t_chain/2 + k_tab*t_tab_fold)",
+      "units": "mm, deg, pct",
+      "toleranceOrBound": "BaseL1 #5 metal R_z=25: h_win=10.8, sliderClr=+0.3, y_st=8.4 ([6.6,12.0]), e_tape=6.6, g_in=0.5216, R_safe=10.707692, dL_fold=5.780530, L_tab=35.780530 (PASS); Trap L17a Cobra 5.0 mm foot collision (c_foot=5.0<5.5); Trap L17b tape tear-out (e_tape=1.6<3.0); Trap L18a #8 R_z=12 teeth-jam (g_in=0.081667<0.15); Trap L18a-coil #3 R_z=11 inner-tape-collapse (g_in=0.244545>=0.08, R_z<=13); Trap L18b #8 R_z=18 tape-ripple-warn (passed=true, sliderClr=-0.4 advisory); Trap L19 slider-park-fail (L_usable=7.0<10.0); 2 CCW/CW LeatherPattern2D outputs, DFM-L04 non-falsifying, K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/leather/src/closures/zipper-channel-and-corners.ts"
+      ],
+      "exportedSymbols": [
+        "LeatherClosureError",
+        "ZIPPER_GAUGE_REFERENCE_CATALOG",
+        "MIN_ZIPPER_TAPE_ENGAGEMENT_MM",
+        "WARN_ZIPPER_TAPE_ENGAGEMENT_MM",
+        "DEFAULT_ZIPPER_FOOT_HALF_WIDTH_MM",
+        "evaluateZipperChannelAndCorners",
+        "buildZipperChannelPatternSet",
+        "renderZipperChannelMarkdown",
+        "serializeZipperChannelJson"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/closures/zipper-channel-and-corners.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-04",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-LEATH-019",
+      "title": "Rolled Leather Handle Core-Wrap Neutral-Axis Blank, Outer-Grain Strain, Arch-Bend Buckling & D-Ring / Box-X Strap-Chape Bearing Crush vs Top-Row Postage-Stamp Perforation Tear-Out (Trap L20-L22)",
+      "chapter": "docs/manual/03-leathercraft-and-surface-unrolling.md",
+      "domain": "leather",
+      "provenance": "exact-analytical",
+      "formula": "W_core = pi*(d_c + 2*k_w*t_w); W_blank = W_core + 2*(m_s + w_e); dW_na = 2*pi*k_w*t_w; eps_grain = ((1-k_w)*t_w/(d_c/2 + k_w*t_w))*100; D_out = d_c + 2*t_w; eps_arch = -(D_out/(2*R_arch))*100; L_bar_wrap = pi*(d_bar/2 + k_chape*t_fold); sig_bear = F/(W_chape*d_bar); F_bear = W_chape*d_bar*sig_allow; F_fold = 2*W_chape*t_fold*sig_u; F_thr = 2*N_st*eta_knot*eta_share*F_brk; phi_perf = min(1, n_row*d_hole/W_chape); F_leath = max(0, W_chape - n_row*d_hole)*t_chape*sig_u",
+      "units": "mm, N, MPa, deg, pct",
+      "toleranceOrBound": "BaseL2 rolled handle (d_c=10, t_w=1.6, R_arch=75): W_blank=48.939820 (+4.523893 NA penalty), eps_grain=15.384615%, eps_arch=-8.8% (PASS); Trap L20a grain-crack (39.639640%>22%); Trap L20b arch buckle (-22%<-18%); BaseL3 25 mm D-ring Box-X (400 N): L_blank=70.461504, N_st=34, phi_perf=0.28, F_gov=1125 N, SF=2.8125 (PASS); Trap L21a 2.5 mm wire bearing crush (SF=0.666667); Trap L21b bar jam (-1.5 mm); Trap L22a 12 SPI postage-stamp (phi_perf=0.72>=0.45, F_leath=369.6 N); Trap L22b-1 fold-crest fail (F_fold=440 N); Trap L22b-2 double-bar thread-shear fail (F_thr=160.16 N); Cobra 22.2 mm stack guard, DFM-L04, K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/leather/src/closures/rolled-handle-and-anchor.ts"
+      ],
+      "exportedSymbols": [
+        "DEFAULT_HANDLE_CORD_FOOT_MM",
+        "DEFAULT_CHAPE_ALLOWABLE_BEARING_MPA",
+        "DEFAULT_ANCHOR_KNOT_EFFICIENCY",
+        "DEFAULT_ANCHOR_LOAD_SHARE_FACTOR",
+        "evaluateRolledHandleWrap",
+        "evaluateDRingChapeAnchor",
+        "buildHandleAndAnchorPatternSet",
+        "buildLeatherClosureWorkbench",
+        "renderLeatherClosureWorkbenchMarkdown",
+        "serializeLeatherClosureWorkbenchJson"
+      ],
+      "verificationTests": [
+        "packages/leather/tests/closures/rolled-handle-and-anchor.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "L-04",
         "K-08"
       ],
       "calibrationTests": []

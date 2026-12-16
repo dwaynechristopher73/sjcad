@@ -1103,6 +1103,56 @@
       "summary": "Export color-coded 1:1 laser SVG with kerf K = (H - P)/2; refuses zero bytes if DFM-L04 detects PVC, Kydex, FKM, or ePTFE.",
       "tip": "Chrome-tan leather exports include a mandatory HEPA + activated-carbon extraction advisory."
     },
+    "leather-closure-anchor-pattern": {
+      "title": "D-Ring Anchor Stitch Pattern",
+      "category": "Surfacing & Leather",
+      "summary": "Structural stitch pattern joining the folded D-ring chape to the bag body: Box-X (perimeter plus diagonals), Box-Only perimeter, or Double-Bar horizontal tacks."
+    },
+    "leather-closure-chape-width-mm": {
+      "title": "D-Ring Folded Chape Strap Width",
+      "category": "Surfacing & Leather",
+      "summary": "Width of the folded leather chape strap in the active display unit (mm, µm, or in) checked for D-ring inner bar fit, projected bearing stress, and top-row perforation ratio."
+    },
+    "leather-closure-corner-radius-mm": {
+      "title": "Zip-Around Corner Centerline Radius",
+      "category": "Surfacing & Leather",
+      "summary": "Zipper centerline bend radius in the active display unit (mm, µm, or in; 0 for straight channel) governing curved inner inter-tooth gap jam and inner woven-tape compression."
+    },
+    "leather-closure-handle-arch-mm": {
+      "title": "Rolled Handle Arch Bend Radius",
+      "category": "Surfacing & Leather",
+      "summary": "Centerline arch radius of the carried rolled leather handle in the active display unit (mm, µm, or in; 0 for straight handle) governing underside compression and pre-curve buckling."
+    },
+    "leather-closure-handle-core-mm": {
+      "title": "Rolled Handle Cord Core Diameter",
+      "category": "Surfacing & Leather",
+      "summary": "Internal filler rope or cotton-cord core diameter in the active display unit (mm, µm, or in) used to compute neutral-axis wrap width and outer-grain bend strain."
+    },
+    "leather-closure-load-n": {
+      "title": "D-Ring Anchor Design Load (N)",
+      "category": "Surfacing & Leather",
+      "summary": "Applied design tension load in Newtons on the D-ring hardware anchor evaluated against bar bearing crush, top-row leather perforation tear-out, thread shear, and fold-crest tension."
+    },
+    "leather-closure-mode": {
+      "title": "Leather Closure & Handle Workbench Mode",
+      "category": "Surfacing & Leather",
+      "summary": "Switch between Full Closure/Handle/Anchor (4 cut-ready patterns), Zipper Channel & Curved Corners (2 patterns), and Rolled Handle & D-Ring Box-X Chape (2 patterns)."
+    },
+    "leather-closure-presser-foot": {
+      "title": "Cobra Class 4 Presser Foot Preset",
+      "category": "Surfacing & Leather",
+      "summary": "Selects the cylinder-arm presser-foot half-width clearance (3.2 mm narrow zipper foot vs 5.0 mm standard harness foot) guarding against presser-foot collision with zipper teeth."
+    },
+    "leather-closure-window-clear-mm": {
+      "title": "Recessed Zipper Window Clearance Per Side",
+      "category": "Surfacing & Leather",
+      "summary": "Clearance gap per side between zipper teeth edge and cut leather window lip in the active display unit (mm, µm, or in) governing slider passage clearance and tape engagement."
+    },
+    "leather-closure-zipper-gauge": {
+      "title": "Zipper Gauge Class (#3–#10)",
+      "category": "Surfacing & Leather",
+      "summary": "Generic reference metric zipper gauge envelope (#3 coil, #5/#8/#10 metal teeth) defining teeth width, woven tape width, chain thickness, slider footprint, and tooth pitch."
+    },
     "leather-dfm-clear-3d-btn": {
       "title": "Clear 3D Stack Preview",
       "category": "Surfacing & Leather",

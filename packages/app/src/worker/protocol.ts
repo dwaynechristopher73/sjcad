@@ -92,17 +92,25 @@ import type {
   WorkholdingProbeDialect,
 } from '@sjcad/cam';
 import type {
+  AnchorGoverningMode,
+  AnchorStitchPatternKind,
+  AnchorStructuralStatus,
   BeltMeasurementDatum,
   BeltSizeSystem,
   BeltStylePreset,
   BombeProfileKind,
+  ChapeBarFitStatus,
+  ClosureSourceTag,
   DevelopabilityClass,
   FastenerStackupResult,
   GrainLockMode,
   GussetConstructionKind,
+  HandleArchBendStatus,
+  HandleWrapGrainStatus,
   HideCutRegionId,
   HideMaterialProfile,
   LacingPatternKind,
+  LeatherClosureWorkbenchMode,
   LeatherCutProcess,
   LeatherFastenerKind,
   LeatherFormingWorkbenchMode,
@@ -123,6 +131,11 @@ import type {
   WetMoldCavityFitStatus,
   WetMoldPressForceStatus,
   WetMoldStretchStatus,
+  ZipperCornerStatus,
+  ZipperElementKind,
+  ZipperGaugeClass,
+  ZipperSliderParkStatus,
+  ZipperTapeEngagementStatus,
 } from '@sjcad/leather';
 import type {
   BatchExportFormat,
@@ -170,7 +183,8 @@ export type LeatherStudioTemplateKind =
   | 'gusset'
   | 'specialty-multi-ply'
   | 'production-grading-lacing'
-  | 'forming-mold-seam';
+  | 'forming-mold-seam'
+  | 'closure-handle-anchor';
 export type Tier1Export2DFormat = 'svg' | 'dxf' | 'clicker-die' | 'tiled-belt' | 'hpgl';
 export type Tier1Export3DFormat = 'stl' | '3mf' | 'setup-sheet-md' | 'setup-sheet-json';
 export type NurbsPreviewPreset = 'ruled' | 'lofted' | 'network';
@@ -365,6 +379,76 @@ export interface LeatherFormingReportSummary {
   readonly reportJson: string;
 }
 
+export type LeatherClosurePresserFootPreset = 'narrow-zipper-3.2' | 'standard-harness-5.0';
+
+export interface LeatherClosureRequestParams {
+  readonly mode: LeatherClosureWorkbenchMode;
+  readonly zipperGauge?: ZipperGaugeClass | undefined;
+  readonly zipperElementKind?: ZipperElementKind | undefined;
+  readonly presserFoot?: LeatherClosurePresserFootPreset | undefined;
+  readonly presserFootHalfWidthMm?: number | undefined;
+  readonly cornerCenterlineRadiusMm?: number | null | undefined;
+  readonly windowClearancePerSideMm?: number | undefined;
+  readonly stitchMarginFromWindowMm?: number | undefined;
+  readonly windowOpeningLengthMm?: number | undefined;
+  readonly endTabFoldThicknessMm?: number | undefined;
+  readonly sliderWidthMm?: number | undefined;
+  readonly handleCoreDiameterMm?: number | undefined;
+  readonly handleWrapThicknessMm?: number | undefined;
+  readonly handleArchRadiusMm?: number | null | undefined;
+  readonly handleLengthMm?: number | undefined;
+  readonly cordFootHalfWidthMm?: number | undefined;
+  readonly chapeWidthMm?: number | undefined;
+  readonly chapeThicknessMm?: number | undefined;
+  readonly chapeFoldThicknessMm?: number | undefined;
+  readonly dRingInnerWidthMm?: number | undefined;
+  readonly dRingBarDiameterMm?: number | undefined;
+  readonly anchorStitchPattern?: AnchorStitchPatternKind | undefined;
+  readonly designLoadN?: number | undefined;
+  readonly anchorStitchPitchMm?: number | undefined;
+  readonly anchorNeedleHoleDiaMm?: number | undefined;
+  readonly anchorThreadBreakStrengthN?: number | undefined;
+  readonly materialLabel?: string | undefined;
+}
+
+export interface LeatherClosureReportSummary {
+  readonly mode: LeatherClosureWorkbenchMode;
+  readonly patternCount: number;
+  readonly passed: boolean;
+  readonly co2LaserBlocked: boolean;
+  readonly totalCuttingRuleMm: number;
+  readonly zipperSourceTag: ClosureSourceTag | null;
+  readonly zipperGauge: ZipperGaugeClass | null;
+  readonly windowOpeningHeightMm: number | null;
+  readonly sliderWindowClearanceMm: number | null;
+  readonly tapeEngagementPerSideMm: number | null;
+  readonly tapeEngagementStatus: ZipperTapeEngagementStatus | null;
+  readonly presserFootCollision: boolean | null;
+  readonly innerCornerToothGapMm: number | null;
+  readonly cornerStatus: ZipperCornerStatus | null;
+  readonly sliderParkStatus: ZipperSliderParkStatus | null;
+  readonly endTabBlankLengthMm: number | null;
+  readonly handleSourceTag: ClosureSourceTag | null;
+  readonly handleBlankWidthMm: number | null;
+  readonly outerGrainWrapStrainPct: number | null;
+  readonly handleGrainStatus: HandleWrapGrainStatus | null;
+  readonly archInnerCompressiveStrainPct: number | null;
+  readonly handleArchStatus: HandleArchBendStatus | null;
+  readonly anchorSourceTag: ClosureSourceTag | null;
+  readonly barLateralClearanceMm: number | null;
+  readonly barFitStatus: ChapeBarFitStatus | null;
+  readonly unfoldedChapeBlankLengthMm: number | null;
+  readonly totalActiveStitchSegments: number | null;
+  readonly topRowPerforationRatio: number | null;
+  readonly governingCapacityN: number | null;
+  readonly governingMode: AnchorGoverningMode | null;
+  readonly structuralSafetyFactor: number | null;
+  readonly structuralStatus: AnchorStructuralStatus | null;
+  readonly warnings: readonly string[];
+  readonly calculationSheetMarkdown: string;
+  readonly reportJson: string;
+}
+
 export interface LeatherPatternRequestParams {
   readonly kind: LeatherStudioTemplateKind;
   readonly hideId: string;
@@ -382,6 +466,7 @@ export interface LeatherPatternRequestParams {
   readonly specialty?: LeatherSpecialtyRequestParams | undefined;
   readonly production?: LeatherProductionRequestParams | undefined;
   readonly forming?: LeatherFormingRequestParams | undefined;
+  readonly closure?: LeatherClosureRequestParams | undefined;
   readonly dfmEval?: LeatherDfmEvalRequestParams | undefined;
 }
 
@@ -407,6 +492,7 @@ export interface LeatherPatternResultPayload {
   readonly specialtyReport?: LeatherSpecialtyCutListSummary | undefined;
   readonly productionReport?: LeatherProductionReportSummary | undefined;
   readonly formingReport?: LeatherFormingReportSummary | undefined;
+  readonly closureReport?: LeatherClosureReportSummary | undefined;
   readonly notes: readonly string[];
 }
 

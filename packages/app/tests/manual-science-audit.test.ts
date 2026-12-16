@@ -332,22 +332,31 @@ import {
   COBRA_CLASS_4_SPI_MAX,
   COBRA_CLASS_4_SPI_MIN,
   CURVED_LAMINATION_BUCKLE_STRAIN_THRESHOLD,
+  DEFAULT_ANCHOR_KNOT_EFFICIENCY,
+  DEFAULT_ANCHOR_LOAD_SHARE_FACTOR,
+  DEFAULT_CHAPE_ALLOWABLE_BEARING_MPA,
   DEFAULT_DRY_SHRINKAGE_FRACTION,
   DEFAULT_EU_BUCKLE_FOLD_MM,
+  DEFAULT_HANDLE_CORD_FOOT_MM,
   DEFAULT_US_BUCKLE_FOLD_MM,
   DEFAULT_WET_COMPRESSION_RATIO,
   DEFAULT_WET_SLIDE_CLEARANCE_MM,
+  DEFAULT_ZIPPER_FOOT_HALF_WIDTH_MM,
   DEVELOPABLE_CURVATURE_THRESHOLD,
   HIDE_CUT_REGION_CATALOG,
   KN_PER_US_SHORT_TON,
   LEATHER_FASTENER_CATALOG,
   LEATHER_OZ_TO_MM,
+  LeatherClosureError,
+  MIN_ZIPPER_TAPE_ENGAGEMENT_MM,
   MM2_PER_SQ_FT,
   REFERENCE_WET_STRETCH_CRACK_PCT,
   REFERENCE_WET_STRETCH_WARN_PCT,
   SQUISH_ELASTICITY_PRESETS,
   STANDARD_CHICAGO_POST_LENGTHS_MM,
   STANDARD_RIVET_POST_LENGTHS_MM,
+  WARN_ZIPPER_TAPE_ENGAGEMENT_MM,
+  ZIPPER_GAUGE_REFERENCE_CATALOG,
   buildBombeCrownPlyPatterns,
   buildContouredBeltPattern,
   buildCurvedMandrelPlyPatterns,
@@ -355,7 +364,9 @@ import {
   buildDefaultSpecialtyStack,
   buildDropInBagLinerPatterns,
   buildGradedBeltSizeRun,
+  buildHandleAndAnchorPatternSet,
   buildLacingAndSpiralDiscPatterns,
+  buildLeatherClosureWorkbench,
   buildLeatherFormingWorkbench,
   buildLeatherProductionBom,
   buildLeatherProductionWorkbench,
@@ -364,6 +375,7 @@ import {
   buildSpecialtyCutListReport,
   buildSpecialtyLeatherConstruction,
   buildWetMoldPatternSet,
+  buildZipperChannelPatternSet,
   classifyNonLaserableMaterial,
   computeBombeDrapeExpansion,
   computeContouredBeltArc,
@@ -377,11 +389,14 @@ import {
   convertSpecialtyLengthFromMm,
   convertSpecialtyLengthToMm,
   createConeFrustumInput,
+  evaluateDRingChapeAnchor,
   evaluateGussetCornerDart,
   evaluateHardwareFastenerStackup,
   evaluateMultiPlyClickerTonnage,
+  evaluateRolledHandleWrap,
   evaluateSeamTensionBalance,
   evaluateWetMoldTooling,
+  evaluateZipperChannelAndCorners,
   generateTurksHeadGeometry,
   getHideCutRegion,
   isMaterialLaserSafe,
@@ -392,12 +407,16 @@ import {
   ozToMm,
   pitchMmToSpi,
   planHideStripYield,
+  renderLeatherClosureWorkbenchMarkdown,
   renderLeatherFormingMarkdown,
   renderLeatherProductionMarkdown,
   renderWetMoldCalculationMarkdown,
+  renderZipperChannelMarkdown,
+  serializeLeatherClosureWorkbenchJson,
   serializeLeatherFormingJson,
   serializeLeatherProductionJson,
   serializeWetMoldReportJson,
+  serializeZipperChannelJson,
   solveMatingSeamParity,
   spiToPitchMm,
   sqFtToMm2,
@@ -459,11 +478,11 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.20.0');
+    expect(registry.platformVersion).toBe('1.21.0');
     expect(registry.adr).toBe('docs/decisions/024-platform-science-manual-and-calculation-audit.md');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(87);
+    expect(registry.formulas.length).toBe(89);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -4093,5 +4112,179 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     expect(sha256Hex(r2.calculationSheetMarkdown)).toBe(sha256Hex(r3.calculationSheetMarkdown));
     expect(sha256Hex(r1.reportJson)).toBe(sha256Hex(r2.reportJson));
     expect(sha256Hex(r2.reportJson)).toBe(sha256Hex(r3.reportJson));
+  });
+
+  it('31. verifies Wave 32 Option A Leather Zipper-Channel/Corners (EQ-LEATH-018) & Rolled-Handle/D-Ring Box-X Anchor (EQ-LEATH-019), Traps L17-L22, Reconciliations #1-#3 & K-08 3x', () => {
+    // 1. Constants & Catalog Integrity
+    expect(Object.keys(ZIPPER_GAUGE_REFERENCE_CATALOG)).toEqual(['size-3', 'size-5', 'size-8', 'size-10']);
+    expect(MIN_ZIPPER_TAPE_ENGAGEMENT_MM).toBe(3.0);
+    expect(WARN_ZIPPER_TAPE_ENGAGEMENT_MM).toBe(4.5);
+    expect(DEFAULT_ZIPPER_FOOT_HALF_WIDTH_MM).toBe(3.2);
+    expect(DEFAULT_HANDLE_CORD_FOOT_MM).toBe(2.5);
+    expect(DEFAULT_CHAPE_ALLOWABLE_BEARING_MPA).toBe(10.0);
+    expect(DEFAULT_ANCHOR_KNOT_EFFICIENCY).toBe(0.7);
+    expect(DEFAULT_ANCHOR_LOAD_SHARE_FACTOR).toBe(0.65);
+
+    // 2. EQ-LEATH-018: BaseL1, sliderWindowClearanceMm (#3/#5/#8/#10) & Traps L17-L19
+    const baseL1 = evaluateZipperChannelAndCorners({ gauge: 'size-5', cornerCenterlineRadiusMm: 25.0 });
+    expect(baseL1.passed).toBe(true);
+    expect(baseL1.sourceTag).toBe('reference-default');
+    expect(baseL1.windowOpeningHeightMm).toBeCloseTo(10.8, 6);
+    expect(baseL1.sliderWindowClearanceMm).toBeCloseTo(0.3, 6);
+    expect(baseL1.stitchOffsetFromCenterlineMm).toBeCloseTo(8.4, 6);
+    expect(baseL1.tapeEngagementPerSideMm).toBeCloseTo(6.6, 6);
+    expect(baseL1.innerCornerToothGapMm).toBeCloseTo(0.5216, 6);
+    expect(baseL1.minTeethSafeRadiusMm).toBeCloseTo(10.70769231, 6);
+    expect(baseL1.endTabFoldAllowanceMm).toBeCloseTo(5.780530483, 6);
+    expect(baseL1.endTabBlankLengthMm).toBeCloseTo(35.78053048, 6);
+
+    expect(evaluateZipperChannelAndCorners({ gauge: 'size-3' }).sliderWindowClearanceMm).toBeCloseTo(1.0, 6);
+    expect(evaluateZipperChannelAndCorners({ gauge: 'size-8' }).sliderWindowClearanceMm).toBeCloseTo(-0.4, 6);
+    expect(evaluateZipperChannelAndCorners({ gauge: 'size-10' }).sliderWindowClearanceMm).toBeCloseTo(-1.5, 6);
+
+    const trapL17a = evaluateZipperChannelAndCorners({
+      gauge: 'size-5', windowClearancePerSideMm: 2.0, stitchMarginFromWindowMm: 3.0,
+      presserFootHalfWidthMm: 5.0, cornerCenterlineRadiusMm: null,
+    });
+    expect(trapL17a.passed).toBe(false);
+    expect(trapL17a.presserFootCollision).toBe(true);
+    expect(trapL17a.sourceTag).toBe('owner-measured');
+
+    const trapL17b = evaluateZipperChannelAndCorners({
+      gauge: 'size-5', windowClearancePerSideMm: 6.0, stitchMarginFromWindowMm: 4.5, cornerCenterlineRadiusMm: null,
+    });
+    expect(trapL17b.passed).toBe(false);
+    expect(trapL17b.tapeEngagementStatus).toBe('tape-tearout-fail');
+    expect(trapL17b.tapeEngagementPerSideMm).toBeCloseTo(1.6, 6);
+
+    const trapL18a = evaluateZipperChannelAndCorners({ gauge: 'size-8', cornerCenterlineRadiusMm: 12.0 });
+    expect(trapL18a.passed).toBe(false);
+    expect(trapL18a.cornerStatus).toBe('teeth-jam-fail');
+    expect(trapL18a.innerCornerToothGapMm).toBeCloseTo(0.0816666667, 6);
+
+    const trapL18aCoil = evaluateZipperChannelAndCorners({ gauge: 'size-3', cornerCenterlineRadiusMm: 11.0 });
+    expect(trapL18aCoil.passed).toBe(false);
+    expect(trapL18aCoil.cornerStatus).toBe('inner-tape-collapse-fail');
+    expect(trapL18aCoil.innerCornerToothGapMm).toBeCloseTo(0.2445454545, 6);
+
+    const trapL18b = evaluateZipperChannelAndCorners({ gauge: 'size-8', cornerCenterlineRadiusMm: 18.0 });
+    expect(trapL18b.passed).toBe(true);
+    expect(trapL18b.cornerStatus).toBe('tape-ripple-warn');
+    expect(trapL18b.sliderWindowClearanceMm).toBeCloseTo(-0.4, 6);
+
+    const trapL19 = evaluateZipperChannelAndCorners({
+      gauge: 'size-8', windowOpeningLengthMm: 28.0, endTabFoldThicknessMm: 1.6, cornerCenterlineRadiusMm: null,
+    });
+    expect(trapL19.passed).toBe(false);
+    expect(trapL19.sliderParkStatus).toBe('slider-park-fail');
+    expect(trapL19.endTabBlankLengthMm).toBeCloseTo(37.28849496, 6);
+
+    // Singularity guard (Reconciliation #1)
+    expect(() => evaluateZipperChannelAndCorners({ gauge: 'size-5', cornerCenterlineRadiusMm: 2.9 })).toThrow(LeatherClosureError);
+
+    // 3. EQ-LEATH-019: BaseL2, BaseL3, Traps L20-L22 & Reconciliations #2-#3
+    const baseL2 = evaluateRolledHandleWrap({ coreDiameterMm: 10.0, wrapThicknessMm: 1.6, archCenterlineRadiusMm: 75.0 });
+    expect(baseL2.passed).toBe(true);
+    expect(baseL2.handleBlankWidthMm).toBeCloseTo(48.93981996, 6);
+    expect(baseL2.neutralAxisWidthPenaltyMm).toBeCloseTo(4.523893421, 6);
+    expect(baseL2.outerGrainWrapStrainPct).toBeCloseTo(15.38461538, 6);
+    expect(baseL2.archInnerCompressiveStrainPct).toBeCloseTo(-8.8, 6);
+
+    const trapL20a = evaluateRolledHandleWrap({ coreDiameterMm: 6.0, wrapThicknessMm: 3.2, archCenterlineRadiusMm: 75.0 });
+    expect(trapL20a.passed).toBe(false);
+    expect(trapL20a.grainStatus).toBe('wrap-grain-crack-fail');
+    expect(trapL20a.outerGrainWrapStrainPct).toBeCloseTo(39.63963964, 6);
+
+    const trapL20b = evaluateRolledHandleWrap({ coreDiameterMm: 10.0, wrapThicknessMm: 1.6, archCenterlineRadiusMm: 30.0 });
+    expect(trapL20b.passed).toBe(false);
+    expect(trapL20b.archBendStatus).toBe('underside-buckle-fail');
+    expect(trapL20b.archInnerCompressiveStrainPct).toBeCloseTo(-22.0, 6);
+    expect(() => evaluateRolledHandleWrap({ coreDiameterMm: 10, wrapThicknessMm: 1.6, flangeEdgeMarginMm: 0 })).toThrow(LeatherClosureError);
+
+    const baseL3 = evaluateDRingChapeAnchor({
+      chapeWidthMm: 25.0, chapeThicknessMm: 3.2, chapeFoldThicknessMm: 2.4,
+      dRingInnerWidthMm: 25.5, dRingBarDiameterMm: 4.5, designLoadN: 400.0,
+    });
+    expect(baseL3.passed).toBe(true);
+    expect(baseL3.unfoldedChapeBlankLengthMm).toBeCloseTo(70.46150354, 6);
+    expect(baseL3.totalActiveStitchSegments).toBe(34);
+    expect(baseL3.topRowPerforationRatio).toBeCloseTo(0.28, 6);
+    expect(baseL3.governingMode).toBe('d-ring-bearing-governed');
+    expect(baseL3.structuralSafetyFactor).toBeCloseTo(2.8125, 6);
+
+    const trapL21a = evaluateDRingChapeAnchor({
+      chapeWidthMm: 16.0, chapeThicknessMm: 3.2, chapeFoldThicknessMm: 2.4,
+      dRingInnerWidthMm: 16.5, dRingBarDiameterMm: 2.5, designLoadN: 600.0,
+    });
+    expect(trapL21a.passed).toBe(false);
+    expect(trapL21a.governingMode).toBe('d-ring-bearing-governed');
+    expect(trapL21a.structuralSafetyFactor).toBeCloseTo(0.6666666667, 6);
+
+    const trapL21b = evaluateDRingChapeAnchor({
+      chapeWidthMm: 26.5, chapeThicknessMm: 3.2, chapeFoldThicknessMm: 2.4,
+      dRingInnerWidthMm: 25.0, dRingBarDiameterMm: 4.5, designLoadN: 400.0,
+    });
+    expect(trapL21b.passed).toBe(false);
+    expect(trapL21b.barFitStatus).toBe('chape-jam-fail');
+
+    const trapL22a = evaluateDRingChapeAnchor({
+      chapeWidthMm: 25.0, chapeThicknessMm: 2.4, chapeFoldThicknessMm: 2.0,
+      dRingInnerWidthMm: 25.5, dRingBarDiameterMm: 4.5, designLoadN: 600.0,
+      stitchPitchMm: 25.4 / 12, needleHoleDiaMm: 1.8, threadBreakStrengthN: 178.0,
+    });
+    expect(trapL22a.passed).toBe(false);
+    expect(trapL22a.governingMode).toBe('leather-perforation-governed');
+    expect(trapL22a.structuralStatus).toBe('postage-stamp-perforation-fail');
+    expect(trapL22a.topRowPerforationRatio).toBeCloseTo(0.72, 6);
+    expect(trapL22a.leatherNetTearCapacityN).toBeCloseTo(369.6, 6);
+
+    const trapL22b1 = evaluateDRingChapeAnchor({
+      chapeWidthMm: 25.0, chapeThicknessMm: 3.2, chapeFoldThicknessMm: 0.4,
+      dRingInnerWidthMm: 25.5, dRingBarDiameterMm: 4.5, designLoadN: 400.0,
+    });
+    expect(trapL22b1.passed).toBe(false);
+    expect(trapL22b1.governingMode).toBe('fold-crest-tensile-governed');
+    expect(trapL22b1.foldCrestCapacityN).toBeCloseTo(440.0, 6);
+
+    const trapL22b2 = evaluateDRingChapeAnchor({
+      chapeWidthMm: 16.0, chapeThicknessMm: 3.2, chapeFoldThicknessMm: 2.4,
+      dRingInnerWidthMm: 16.5, dRingBarDiameterMm: 4.5, designLoadN: 400.0,
+      stitchPattern: 'double-bar', threadBreakStrengthN: 44.0,
+    });
+    expect(trapL22b2.passed).toBe(false);
+    expect(trapL22b2.governingMode).toBe('thread-shear-governed');
+    expect(trapL22b2.threadShearCapacityN).toBeCloseTo(160.16, 6);
+
+    // 4. Pattern sets, DFM-L04 non-falsifying passed, and K-08 3x determinism
+    const zipSet = buildZipperChannelPatternSet({ gauge: 'size-5', cornerCenterlineRadiusMm: 25.0 });
+    expect(zipSet.patterns).toHaveLength(2);
+    expect(renderZipperChannelMarkdown(zipSet.evaluation)).toBe(zipSet.calculationSheetMarkdown);
+    expect(serializeZipperChannelJson(zipSet.evaluation)).toBe(zipSet.reportJson);
+    const haSet = buildHandleAndAnchorPatternSet(
+      { coreDiameterMm: 10.0, wrapThicknessMm: 1.6, archCenterlineRadiusMm: 75.0 },
+      { chapeWidthMm: 25.0, chapeThicknessMm: 3.2, chapeFoldThicknessMm: 2.4, dRingInnerWidthMm: 25.5, dRingBarDiameterMm: 4.5, designLoadN: 400.0 },
+    );
+    expect(haSet.patterns).toHaveLength(2);
+
+    const wb1 = buildLeatherClosureWorkbench({ mode: 'full-closure-workbench' });
+    const wb2 = buildLeatherClosureWorkbench({ mode: 'full-closure-workbench' });
+    const wb3 = buildLeatherClosureWorkbench({ mode: 'full-closure-workbench' });
+    expect(wb1.patterns).toHaveLength(4);
+    expect(wb1.passed).toBe(true);
+    expect(wb1.co2LaserBlocked).toBe(false);
+    expect(renderLeatherClosureWorkbenchMarkdown(wb1)).toBe(wb1.calculationSheetMarkdown);
+    expect(serializeLeatherClosureWorkbenchJson(wb1)).toBe(wb1.reportJson);
+    expect(wb1.calculationSheetMarkdown).not.toContain('\r');
+    expect(sha256Hex(wb1.calculationSheetMarkdown)).toBe(sha256Hex(wb2.calculationSheetMarkdown));
+    expect(sha256Hex(wb2.calculationSheetMarkdown)).toBe(sha256Hex(wb3.calculationSheetMarkdown));
+    expect(sha256Hex(wb1.reportJson)).toBe(sha256Hex(wb2.reportJson));
+    expect(sha256Hex(wb2.reportJson)).toBe(sha256Hex(wb3.reportJson));
+
+    const dfmL04 = buildLeatherClosureWorkbench({
+      mode: 'full-closure-workbench',
+      zipper: { gauge: 'size-5', cornerCenterlineRadiusMm: 25.0, materialLabel: 'Chrome-tanned PVC laminate' },
+    });
+    expect(dfmL04.co2LaserBlocked).toBe(true);
+    expect(dfmL04.passed).toBe(true);
   });
 });
