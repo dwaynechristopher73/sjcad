@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (121-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (123-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 121 parallel shards)'
+        description: 'Optional single shard to run (empty = all 123 parallel shards)'
         required: false
         default: ''
         type: string
@@ -473,6 +473,16 @@ jobs:
             workspace: '@sjcad/horology'
             multi_shard: true
             mutate: 'src/winding/automatic-rotor-and-magic-lever.ts'
+          - shard: horology-complications-chronograph
+            pkg: horology
+            workspace: '@sjcad/horology'
+            multi_shard: true
+            mutate: 'src/complications/chronograph-mechanics.ts'
+          - shard: horology-complications-calendar
+            pkg: horology
+            workspace: '@sjcad/horology'
+            multi_shard: true
+            mutate: 'src/complications/calendar-jumper-quickset.ts'
           - shard: assembly-schema-se3
             pkg: assembly
             workspace: '@sjcad/assembly'
@@ -763,7 +773,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 121 Shards & Enforce Package Thresholds
+    name: Merge 123 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

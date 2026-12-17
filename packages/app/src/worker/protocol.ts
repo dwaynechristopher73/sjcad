@@ -47,12 +47,22 @@ import type {
 import type {
   AutomaticWindingMechanismKind,
   BearingHousingHoleZone,
+  CalendarDriveKind,
+  CalendarSpringAlloyId,
+  CalendarTorqueBudgetStatus,
   CaliberChronometryPresetId,
   CaseRotorWorkbenchPresetId,
+  ChronographClutchKind,
+  ChronographClutchStatus,
+  ColumnWheelStatus,
+  ComplicationsWorkbenchPresetId,
   ElastomerCompoundId,
   HairspringCurveKind,
+  HeartCamResetStatus,
+  JumperSpringStatus,
   MainspringAlloyId,
   MicroScrewDesignation,
+  QuicksetWindowStatus,
   ORingGlandOrientation,
   PmiToleranceStackLinkResult,
   RotorAlloyId,
@@ -1348,6 +1358,49 @@ export interface HorologyCaseRotorPayload {
   readonly benchSheetMarkdown: string;
 }
 
+export interface HorologyComplicationsRequestParams {
+  readonly enabled: boolean;
+  readonly presetId: ComplicationsWorkbenchPresetId;
+  readonly clutchKind: ChronographClutchKind;
+  readonly calendarDriveKind: CalendarDriveKind;
+  readonly springAlloyId: CalendarSpringAlloyId;
+  readonly heartMinRadiusMm: number;
+  readonly heartMaxRadiusMm: number;
+  readonly jumperBeamLengthMm: number;
+  readonly hammerForceN: number;
+  readonly quicksetTestHour: number;
+}
+
+export interface HorologyComplicationsPayload {
+  readonly presetId: ComplicationsWorkbenchPresetId;
+  readonly clutchKind: ChronographClutchKind;
+  readonly calendarDriveKind: CalendarDriveKind;
+  readonly springAlloyId: CalendarSpringAlloyId;
+  readonly columnWheelStatus: ColumnWheelStatus;
+  readonly clutchStatus: ChronographClutchStatus;
+  readonly heartCamStatus: HeartCamResetStatus;
+  readonly clutchStutterDeg: number;
+  readonly heartCamSelfLockAtNose: boolean;
+  readonly heartCamResetSafetyFactor: number;
+  readonly handPipeSlipSafetyFactor: number | null;
+  readonly chronographPassed: boolean;
+  readonly jumperStatus: JumperSpringStatus;
+  readonly quicksetStatus: QuicksetWindowStatus;
+  readonly torqueBudgetStatus: CalendarTorqueBudgetStatus;
+  readonly jumperYieldSafetyFactor: number;
+  readonly jumperFatigueSafetyFactor: number;
+  readonly dangerZoneStartHour: number;
+  readonly dangerZoneEndHour: number;
+  readonly inDangerZone: boolean;
+  readonly calendarTorqueSafetyFactor: number;
+  readonly calendarPassed: boolean;
+  readonly schematicSvgBytes: number;
+  readonly schematicDxfValid: boolean;
+  readonly allPassed: boolean;
+  readonly warnings: readonly string[];
+  readonly benchSheetMarkdown: string;
+}
+
 export interface HorologyFitsRequestParams {
   readonly jewelOdMm: number;
   readonly jewelHoleMm: number;
@@ -1361,6 +1414,7 @@ export interface HorologyFitsRequestParams {
   readonly symmetricPinFaultDemo: boolean;
   readonly chronometry?: HorologyChronometryRequestParams | undefined;
   readonly caseRotor?: HorologyCaseRotorRequestParams | undefined;
+  readonly complications?: HorologyComplicationsRequestParams | undefined;
 }
 
 export interface HorologyFitsPayload {
@@ -1444,6 +1498,7 @@ export interface HorologyFitsPayload {
   };
   readonly chronometry?: HorologyChronometryPayload | undefined;
   readonly caseRotor?: HorologyCaseRotorPayload | undefined;
+  readonly complications?: HorologyComplicationsPayload | undefined;
 }
 
 export interface Hg2PairRequestParams {

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.21.0",
+  "platformVersion": "1.22.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2858,6 +2858,74 @@
       ],
       "benchmarkIds": [
         "L-04",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-014",
+      "name": "Mechanical Chronograph Column-Wheel Indexing, Horizontal vs. Vertical Clutch & Archimedean Heart-Cam Zero-Reset Mechanics",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "section": "8.1",
+      "provenance": "exact-analytical",
+      "formulaSummary": "Z_r = k_r*N_c; c_slot = (2*pi*R_c/N_c - w_p) - w_beak; tau_detent = F_j*R_r*tan(gamma_r + atan(mu_cw)); j_t = j_0 + 2*da*tan(alpha); dTheta_stutter = (j_t/r_ch)*(180/pi) + k_clash*(180/Z_ch); tau_slip_s = n*mu_s*F_clamp*(R_o+R_i)/2; a = (r_max-r_min)/pi; tau_restore = r*F_h*tan(alpha - phi_h); E_imp = tau_net_avg*pi; tau_hand = I_hand*(sqrt(2*E_imp/((I_run+I_hand)*1e-6))/dt)*1e-6",
+      "units": "mm, N, N*mm, mJ, g*mm^2, rad/s, rad/s^2, deg, s",
+      "toleranceOrBound": "BaseH1 (Nc=8, horiz, rMin=1.1, rMax=2.6): c_slot=0.4149555922, tau_det=2.850909091, stutter=1.176157130 deg, tau_min=0.3203149696, SF_hand=6.228118580 (PASS); BaseH1-vert SF_slip=4.2 stutter=0 deg; Trap H13a slot jam (-0.015044), H13b ratchet self-lock (92.036 deg, null outputs), H14a stutter (4.636 deg), H14b-slip (SF=1.4), H14b-lift (0.010 mm), H15a dry heart self-lock (thetaLock=128.435 deg, SF_hand=null), H15b pipe slip (SF=0.224); 14.8000 x 5.6000 mm 1:1 SVG/AC1015 DXF (<=1e-4 mm), K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/horology/src/complications/chronograph-mechanics.ts"
+      ],
+      "exportedSymbols": [
+        "HorologyComplicationsError",
+        "CHRONOGRAPH_FRICTION_CATALOG",
+        "evaluateColumnWheelIndexing",
+        "evaluateChronographClutch",
+        "evaluateHeartCamZeroReset",
+        "evaluateChronographMechanics",
+        "buildChronographSchematic2D",
+        "renderChronographMarkdown",
+        "serializeChronographJson"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/complications/chronograph-mechanics.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-HORO-015",
+      "name": "Calendar Date-Ring Tapered Cantilever Jumper Spring, 24-Hour Quickset Danger-Zone & EoPR Midnight Torque Budget",
+      "chapter": "docs/manual/05-horology-gears-fits-and-kinematics.md",
+      "section": "8.2",
+      "provenance": "exact-analytical",
+      "formulaSummary": "C_taper(lam) = 3/a^3*(-ln(lam) - a*(3-lam)/2) [5-term Taylor for |1-lam|<1e-3]; k_s = 3*E*I_0/(C_taper*L_s^3); sig_max = 6*F_peak*L_s/(b_s*h_0^2); SF_f = 1/(sig_a/sig_e + sig_m/sig_y); halfEng = acos(clamp(cosPsi,-1,1)); DZ = [((24-dtPre)%24+24)%24, dtPost%24]; tau24_bud = beta*24*(tau_b/Rb2c)*eta_b2c*eta_cal; tau24_req = ((tau_jump+drag)/eta_f)*(R_f/R_d) [finger] or 2*E_jump/(eta_s*theta_s) [snail]",
+      "units": "mm, N, N*mm, MPa, mJ, deg, h",
+      "toleranceOrBound": "BaseH2 (31T internal, C1095, 06:00): k_s=0.1007846365, SF_y=3.527874564, SF_f=2.341778806, DZ=[20.83828512, 3.161714882], SF_trq=7.335029673 (PASS); BaseH2-snail 90 deg SF_trq=30.06724769 (4.1x lower torque); C_taper(0.999998) <= 1e-12; Trap H16a yield (SF_y=0.397), H16b 2:1 tapered CuBe fatigue (SF_y=2.126, SF_f=1.024), H17a 22:30 jam, H17b safety-clutch rescue (passed=true), H17c root bottom (0.005 mm), H18a/b EoPR stalls (SF=0.322/0.351); 26.0500 x 26.0500 mm 1:1 SVG/AC1015 DXF (<=1e-4 mm), K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/horology/src/complications/calendar-jumper-quickset.ts"
+      ],
+      "exportedSymbols": [
+        "CALENDAR_SPRING_ALLOY_CATALOG",
+        "COMPLICATIONS_WORKBENCH_PRESETS",
+        "computeTaperedBeamComplianceFactor",
+        "evaluateDateRingJumperSpring",
+        "evaluateQuicksetDangerZone",
+        "evaluateCalendarTorqueBudget",
+        "evaluateCalendarJumperQuickset",
+        "buildCalendarSchematic2D",
+        "buildHorologyComplicationsWorkbench",
+        "renderCalendarJumperMarkdown",
+        "serializeCalendarJumperJson",
+        "renderHorologyComplicationsWorkbenchMarkdown",
+        "serializeHorologyComplicationsWorkbenchJson"
+      ],
+      "verificationTests": [
+        "packages/horology/tests/complications/calendar-jumper-quickset.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
         "K-08"
       ],
       "calibrationTests": []

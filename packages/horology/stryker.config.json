@@ -23,7 +23,9 @@
     "src/chronometry/mainspring-barrel.ts",
     "src/chronometry/balance-escapement-chronometry.ts",
     "src/sealing/case-oring-gland.ts",
-    "src/winding/automatic-rotor-and-magic-lever.ts"
+    "src/winding/automatic-rotor-and-magic-lever.ts",
+    "src/complications/chronograph-mechanics.ts",
+    "src/complications/calendar-jumper-quickset.ts"
   ],
   "thresholds": {
     "high": 80,
