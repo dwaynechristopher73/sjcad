@@ -5912,6 +5912,36 @@ export function optimizeChunkWithCopyBlocks(
     slotHelperSym,
   ]);
 
+  const pickFreshLocal = (
+    pool: readonly string[],
+    blocked: ReadonlySet<string>,
+    prefix: string,
+    extra?: ReadonlySet<string>,
+    skip?: string,
+  ): string => {
+    for (const cand of pool) {
+      if (
+        cand !== skip &&
+        !blocked.has(cand) &&
+        !preambleSyms.has(cand) &&
+        (extra === undefined || !extra.has(cand))
+      ) {
+        return cand;
+      }
+    }
+    for (let i = 0; ; i++) {
+      const cand = i === 0 ? prefix : `${prefix}${String(i)}`;
+      if (
+        cand !== skip &&
+        !blocked.has(cand) &&
+        !preambleSyms.has(cand) &&
+        (extra === undefined || !extra.has(cand))
+      ) {
+        return cand;
+      }
+    }
+  };
+
   const emitBlockBody = (
     blk: ts.Block,
     layout: BlockSlotLayout,
@@ -5925,13 +5955,7 @@ export function optimizeChunkWithCopyBlocks(
   ): { readonly vName: string; readonly pName: string } => {
     const items = fnGroups.get(blk)!;
     const blkIdents = collectAstIdentifiers(blk.parent !== undefined && isAstFunctionLike(blk.parent) ? blk.parent : blk);
-    let vName = '$_';
-    for (const cand of SINGLE_CHAR_V_POOL) {
-      if (!blkIdents.has(cand) && !preambleSyms.has(cand) && (reserved === undefined || !reserved.has(cand))) {
-        vName = cand;
-        break;
-      }
-    }
+    const vName = pickFreshLocal(SINGLE_CHAR_V_POOL, blkIdents, '$_', reserved);
     const insPos = getBlockInsertOffset(blk, sf);
     usedB = true;
     const cursorByBlock = new Map<ts.Node, string>();
@@ -5949,18 +5973,7 @@ export function optimizeChunkWithCopyBlocks(
           ? sp.block.parent
           : sp.block;
       const subIdents = sp.block === blk ? blkIdents : collectAstIdentifiers(subIdentRoot);
-      let pName = '$p';
-      for (const cand of SINGLE_CHAR_P_POOL) {
-        if (
-          cand !== vName &&
-          !subIdents.has(cand) &&
-          !preambleSyms.has(cand) &&
-          (reserved === undefined || !reserved.has(cand))
-        ) {
-          pName = cand;
-          break;
-        }
-      }
+      const pName = pickFreshLocal(SINGLE_CHAR_P_POOL, subIdents, '$p', reserved, vName);
       cursorByBlock.set(sp.block, pName);
       usedIter = true;
       const useSubFactory = role !== 'occt' && sp.startOffset >= 0;
@@ -6269,13 +6282,7 @@ export function optimizeChunkWithCopyBlocks(
       handledBlocks.add(unit.block);
     } else {
       const clsIdents = collectAstIdentifiers(unit.stmt);
-      let clsParam = '$_b';
-      for (const cand of ['_b', '$b', '_r', '$r', '_q0', '$q0', '_b0', '$b0']) {
-        if (!clsIdents.has(cand) && !preambleSyms.has(cand)) {
-          clsParam = cand;
-          break;
-        }
-      }
+      const clsParam = pickFreshLocal(['_b', '$b', '_r', '$r', '_q0', '$q0', '_b0', '$b0'], clsIdents, '$_b');
       const reserved = new Set([clsParam]);
       const clsStart = unit.stmt.getStart(sf);
       const clsEnd = unit.stmt.getEnd();
