@@ -2872,4 +2872,78 @@ function run(x) {
       (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
     }
   });
+
+  it('never shadows outer $_ or $p helpers when all 54 single-char identifiers and _p are occupied inside a wrapped function', () => {
+    const singleChars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$'.split('');
+    const decls = [
+      ...singleChars.map((ch, idx) => `  let ${ch} = ${String(idx)};`),
+      '  let _p = 54;',
+    ].join('\n');
+    const sumExpr = [...singleChars, '_p'].join(' + ');
+    const src = [
+      'function $_(x) { return `outer-dollar-underscore:${x}`; }',
+      'function $p(x) { return `outer-dollar-p:${x}`; }',
+      'function crowdedBackplot(input) {',
+      decls,
+      '  const msg1 = "Chronograph column-wheel backplot verification header alpha";',
+      '  const msg2 = "Chronograph column-wheel backplot verification header beta";',
+      '  const msg3 = "Chronograph column-wheel backplot verification header gamma";',
+      '  const msg4 = "Chronograph column-wheel backplot verification header delta";',
+      '  const msg5 = "Chronograph column-wheel backplot verification header epsilon";',
+      '  let branchNote = "Chronograph fallback branch verification message off-path";',
+      '  if (input) {',
+      '    branchNote = "Chronograph active branch verification message on-path";',
+      '  }',
+      '  const repeated = input ? msg1 : msg2;',
+      '  return {',
+      '    sum: ' + sumExpr + ',',
+      '    fromOuterV: $_(input),',
+      '    fromOuterP: $p(input),',
+      '    branchNote,',
+      '    repeated,',
+      '    msgs: [msg1, msg2, msg3, msg4, msg5, msg1],',
+      '  };',
+      '}',
+      'export { crowdedBackplot };',
+    ].join('\n');
+    const res = collectUnifiedChunkCopyBlocks(
+      [{ fileName: 'cad.worker-vname-hygiene.js', code: src, role: 'worker' }],
+      { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+    );
+    const workerData = res.byRole.worker!;
+    const opt = optimizeChunkWithCopyBlocks('cad.worker-vname-hygiene.js', src, 'worker', {
+      copyTable: res.copyTable,
+      shortCopyTable: res.shortCopyTable,
+      tinyCopyTable: res.tinyCopyTable,
+      chunkCopyBlocksWorker: workerData,
+    });
+    expect(opt).toContain('$_1');
+    expect(opt).toContain('$p1');
+    expect(opt).not.toMatch(/[,(]\$_[,)]/);
+    expect(opt).not.toMatch(/[,(]\$p[,)]|let \$p\s*=/);
+
+    const symKey = Symbol.for(KNOWLEDGE_HYDRATOR_SYMBOL_KEY);
+    const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+    const prevAll = (globalThis as Record<string, unknown>)['__sjA'];
+    try {
+      (globalThis as Record<symbol, unknown>)[symKey] = {};
+      (globalThis as Record<string, unknown>)['__sjA'] = [
+        ...res.copyTable,
+        ...res.shortCopyTable,
+        ...res.tinyCopyTable,
+      ];
+      const stripExport = (code: string) => code.replace(/export\s*\{[^}]*\};?/g, '');
+      const refRun = new Function(`${stripExport(src)}\nreturn crowdedBackplot;`)() as (v: string) => unknown;
+      const optRun = new Function(`${stripExport(opt)}\nreturn crowdedBackplot;`)() as (v: string) => unknown;
+      (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]!['chunkCopyBlocksWorker']!(
+        workerData,
+      );
+      for (const sample of ['haas-ngc', '']) {
+        expect(optRun(sample)).toEqual(refRun(sample));
+      }
+    } finally {
+      (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+      (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
+    }
+  });
 });
