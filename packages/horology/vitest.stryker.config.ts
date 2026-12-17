@@ -19,6 +19,8 @@ export default defineConfig({
       'tests/balance-escapement-chronometry.test.ts',
       'tests/sealing/case-oring-gland.test.ts',
       'tests/winding/automatic-rotor-and-magic-lever.test.ts',
+      'tests/complications/chronograph-mechanics.test.ts',
+      'tests/complications/calendar-jumper-quickset.test.ts',
     ],
   },
 });
