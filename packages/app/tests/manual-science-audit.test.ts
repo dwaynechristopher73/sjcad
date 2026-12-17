@@ -180,39 +180,61 @@ import {
   analyzeWatchCaseORingGland,
   balanceInertiaGmm2ToKgM2,
   besselJ1,
+  buildCalendarSchematic2D,
+  buildChronographSchematic2D,
   buildDefaultMbdStackBindingsFromScene,
+  buildHorologyComplicationsWorkbench,
   buildPerpetualCalendarCamProfile,
+  CALENDAR_SPRING_ALLOY_CATALOG,
+  CHRONOGRAPH_FRICTION_CATALOG,
   classifyWaterResistanceScreeningTier,
+  COMPLICATIONS_WORKBENCH_PRESETS,
   computeCompositeRotorMassProperties,
   computeFrictionJewelPressFit,
   computeGentYoungsModulusMpa,
   computeGoingTrainPowerSummary,
   computeHydrostaticPressureMpa,
   computeInvoluteGearGeometry,
+  computeTaperedBeamComplianceFactor,
   computeTimegrapherIndicatedAmplitudeDeg,
   convertPmiFrameToH04Contributor,
   createHg3GoingTrainSpec,
   evaluateBearingHousingHoleLimits,
+  evaluateCalendarJumperQuickset,
+  evaluateCalendarTorqueBudget,
   evaluateCaseRotorWorkbench,
+  evaluateChronographClutch,
+  evaluateChronographMechanics,
+  evaluateColumnWheelIndexing,
+  evaluateDateRingJumperSpring,
   evaluateEscapementAndTimegrapher,
+  evaluateHeartCamZeroReset,
   evaluateHorologyChronometryWorkbench,
   evaluateIso286Fit,
   evaluateIso3159CoscAudit,
   evaluateIso3159CriteriaFromMetrics,
   evaluatePmiLinkedToleranceStack,
   evaluatePoiseErrorCurve,
+  evaluateQuicksetDangerZone,
   evaluateWatchCaseORingDepthSweep,
   getIso286DiameterStep,
   hairspringStiffnessNmmToNm,
+  HorologyComplicationsError,
   inverseInvolute,
   involute,
   renderAutomaticRotorMarkdown,
+  renderCalendarJumperMarkdown,
   renderCaseORingGlandMarkdown,
   renderCaseRotorBenchMarkdown,
+  renderChronographMarkdown,
+  renderHorologyComplicationsWorkbenchMarkdown,
   resolveIso3159Category,
   serializeAutomaticRotorJson,
+  serializeCalendarJumperJson,
   serializeCaseORingGlandJson,
   serializeCaseRotorBenchJson,
+  serializeChronographJson,
+  serializeHorologyComplicationsWorkbenchJson,
 } from '@sjcad/horology';
 import {
   ALL_CALIBRATION_COUPON_IDS,
@@ -478,11 +500,11 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.21.0');
+    expect(registry.platformVersion).toBe('1.22.0');
     expect(registry.adr).toBe('docs/decisions/024-platform-science-manual-and-calculation-audit.md');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(89);
+    expect(registry.formulas.length).toBe(91);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -4286,5 +4308,82 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
     });
     expect(dfmL04.co2LaserBlocked).toBe(true);
     expect(dfmL04.passed).toBe(true);
+  });
+
+  it('audits EQ-HORO-014 & EQ-HORO-015: HG-3 Mechanical Chronograph & Calendar Jumper/Quickset/EoPR Torque (Trap H13-H18, 1:1 SVG/DXF, K-08 3x)', () => {
+    expect(Object.keys(CHRONOGRAPH_FRICTION_CATALOG)).toHaveLength(4);
+    expect(Object.keys(CALENDAR_SPRING_ALLOY_CATALOG)).toHaveLength(4);
+    expect(Object.keys(COMPLICATIONS_WORKBENCH_PRESETS)).toHaveLength(5);
+
+    const baseH1 = evaluateChronographMechanics();
+    expect(baseH1.passed).toBe(true);
+    expect(baseH1.sourceTag).toBe('reference-default');
+    expect(baseH1.columnWheel.slotClearanceMm).toBeCloseTo(0.4149555922, 6);
+    expect(baseH1.columnWheel.detentTorqueNmm).toBeCloseTo(2.850909091, 6);
+    expect(baseH1.clutch.stutterJumpDeg).toBeCloseTo(1.176157130, 6);
+    expect(baseH1.heartCam.minRestoringTorqueNmm).toBeCloseTo(0.3203149696, 6);
+    expect(baseH1.heartCam.handPipeSlipSafetyFactor).toBeCloseTo(6.228118580, 6);
+
+    const baseH1Vert = evaluateChronographMechanics({ clutch: { clutchKind: 'vertical-friction' } });
+    expect(baseH1Vert.passed).toBe(true);
+    expect(baseH1Vert.clutch.stutterJumpDeg).toBe(0);
+    expect(baseH1Vert.clutch.clutchSlipSafetyFactor).toBeCloseTo(4.2, 6);
+
+    expect(evaluateColumnWheelIndexing({ pillarWidthMm: 1.25, operatingLeverBeakWidthMm: 0.65 }).status).toBe('column-slot-jam-fail');
+    const h13b = evaluateColumnWheelIndexing({ ratchetFlankAngleDeg: 78.0, frictionPairId: 'steel-steel-dry' });
+    expect(h13b.status).toBe('ratchet-self-lock-fail');
+    expect(h13b.detentTorqueNmm).toBeNull();
+    expect(evaluateChronographClutch({ clutchKind: 'horizontal-lateral', moduleMm: 0.15, couplingWheelTeeth: 48, chronoRunnerTeeth: 48, depthingOffsetMm: 0.06, toothClashFactor: 1.0 }).status).toBe('horizontal-stutter-fail');
+    expect(evaluateChronographClutch({ clutchKind: 'vertical-friction', axialClampForceN: 0.2 }).status).toBe('vertical-slip-fail');
+    expect(evaluateChronographClutch({ clutchKind: 'vertical-friction', clampLiftTravelMm: 0.04, discAxialRunoutMm: 0.03 }).status).toBe('vertical-lift-drag-fail');
+    const h15a = evaluateHeartCamZeroReset({ frictionPairId: 'steel-steel-dry' });
+    expect(h15a.status).toBe('heart-cam-self-lock-fail');
+    expect(h15a.selfLockStartAngleDeg).toBeCloseTo(128.4353614, 5);
+    expect(h15a.handPipeSlipSafetyFactor).toBeNull();
+    expect(evaluateHeartCamZeroReset({ hammerForceN: 4.0, handInertiaGmm2: 1.8, impactStopDurationS: 0.001, handPipeSlipTorqueNmm: 0.5 }).status).toBe('hand-pipe-slip-fail');
+    expect(() => evaluateColumnWheelIndexing({ pillarCount: 4 })).toThrow(HorologyComplicationsError);
+
+    const baseH2 = evaluateCalendarJumperQuickset();
+    expect(baseH2.passed).toBe(true);
+    expect(baseH2.jumper.yieldSafetyFactor).toBeCloseTo(3.527874564, 6);
+    expect(baseH2.jumper.fatigueSafetyFactor).toBeCloseTo(2.341778806, 6);
+    expect(baseH2.quickset.dangerZoneStartHour).toBeCloseTo(20.83828512, 6);
+    expect(baseH2.torqueBudget.torqueBudgetSafetyFactor).toBeCloseTo(7.335029673, 6);
+    expect(Math.abs(computeTaperedBeamComplianceFactor(0.999998) - 1.0000015000024)).toBeLessThanOrEqual(1e-12);
+
+    const snail = evaluateCalendarJumperQuickset({ quickset: { calendarDriveKind: 'instantaneous-snail-cam', snailCamWindArcDeg: 90.0, quicksetTestHour: 12.0 } });
+    expect(snail.passed).toBe(true);
+    expect(snail.torqueBudget.torqueBudgetSafetyFactor).toBeCloseTo(30.06724769, 5);
+    expect(evaluateDateRingJumperSpring({ springAlloyId: 'nickel-silver-cw409j', beamLengthMm: 5.5, beamRootWidthMm: 0.24 }).status).toBe('jumper-yield-fail');
+    expect(evaluateDateRingJumperSpring({ springAlloyId: 'beryllium-copper-c17200', beamLengthMm: 6.2, beamRootWidthMm: 0.22, beamTaperRatio: 0.5 }).status).toBe('jumper-fatigue-fail');
+    expect(evaluateQuicksetDangerZone({ quicksetTestHour: 22.5, hasQuicksetSafetyClutch: false }).status).toBe('danger-zone-jam-fail');
+    const h17b = evaluateQuicksetDangerZone({ quicksetTestHour: 22.5, hasQuicksetSafetyClutch: true });
+    expect(h17b.status).toBe('danger-zone-clutch-slip-warn');
+    expect(h17b.passed).toBe(true);
+    expect(evaluateQuicksetDangerZone({ drivingFingerRadiusMm: 4.02, quicksetTestHour: 6.0 }).status).toBe('finger-root-bottoming-fail');
+    expect(evaluateCalendarTorqueBudget({ barrelTorqueEoprNmm: 1.2, dateRingSlidingDragNmm: 0.6 }, evaluateDateRingJumperSpring({ beamLengthMm: 6.5, beamRootWidthMm: 0.22 }), { beamLengthMm: 6.5, beamRootWidthMm: 0.22 }).status).toBe('midnight-torque-stall-fail');
+
+    const chDoc = buildChronographSchematic2D();
+    expect(Math.abs(chDoc.bounds.max[0] - chDoc.bounds.min[0] - 14.8)).toBeLessThanOrEqual(1e-4);
+    expect(Math.abs(chDoc.bounds.max[1] - chDoc.bounds.min[1] - 5.6)).toBeLessThanOrEqual(1e-4);
+    const calDoc = buildCalendarSchematic2D();
+    expect(Math.abs(calDoc.bounds.max[0] - calDoc.bounds.min[0] - 26.05)).toBeLessThanOrEqual(1e-4);
+    expect(Math.abs(calDoc.bounds.max[1] - calDoc.bounds.min[1] - 26.05)).toBeLessThanOrEqual(1e-4);
+
+    const w1 = buildHorologyComplicationsWorkbench({ mode: 'full-complications-workbench' });
+    const w2 = buildHorologyComplicationsWorkbench({ mode: 'full-complications-workbench' });
+    const w3 = buildHorologyComplicationsWorkbench({ mode: 'full-complications-workbench' });
+    expect(w1.allPassed).toBe(true);
+    expect(renderChronographMarkdown(baseH1)).toBe(baseH1.calculationSheetMarkdown);
+    expect(serializeChronographJson(baseH1)).toBe(baseH1.reportJson);
+    expect(renderCalendarJumperMarkdown(baseH2)).toBe(baseH2.calculationSheetMarkdown);
+    expect(serializeCalendarJumperJson(baseH2)).toBe(baseH2.reportJson);
+    expect(renderHorologyComplicationsWorkbenchMarkdown(w1)).toBe(w1.calculationSheetMarkdown);
+    expect(serializeHorologyComplicationsWorkbenchJson(w1)).toBe(w1.reportJson);
+    for (const f of ['calculationSheetMarkdown', 'reportJson', 'schematicSvg', 'schematicDxf'] as const) {
+      expect(w1[f]).not.toContain('\r');
+      expect(sha256Hex(w1[f])).toBe(sha256Hex(w2[f]));
+      expect(sha256Hex(w2[f])).toBe(sha256Hex(w3[f]));
+    }
   });
 });

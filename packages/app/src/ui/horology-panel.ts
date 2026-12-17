@@ -11,8 +11,12 @@
 import type {
   AutomaticWindingMechanismKind,
   BearingHousingHoleZone,
+  CalendarDriveKind,
+  CalendarSpringAlloyId,
   CaliberChronometryPresetId,
   CaseRotorWorkbenchPresetId,
+  ChronographClutchKind,
+  ComplicationsWorkbenchPresetId,
   ElastomerCompoundId,
   HairspringCurveKind,
   MainspringAlloyId,
@@ -65,6 +69,8 @@ import type {
   HorologyCaseRotorRequestParams,
   HorologyChronometryPayload,
   HorologyChronometryRequestParams,
+  HorologyComplicationsPayload,
+  HorologyComplicationsRequestParams,
   HorologyFitsPayload,
   HorologyFitsRequestParams,
   HorologyPartKind,
@@ -75,7 +81,11 @@ import type {
 } from '../worker/protocol.js';
 
 export type HorologyTab = 'gears' | 'jewels' | 'hg2';
-export type HorologyPartSelectKind = HorologyPartKind | 'chronometry-bench' | 'case-rotor-bench';
+export type HorologyPartSelectKind =
+  | HorologyPartKind
+  | 'chronometry-bench'
+  | 'case-rotor-bench'
+  | 'complications-bench';
 
 export const CLASSICAL_REFERENCE_BADGE_TEXT =
   'Classical Reference — normativelyVerified: false (OWNER-INPUTS §4)';
@@ -188,6 +198,7 @@ export function validateHorologyFitsInput(
   ]);
   if (!iso.ok) return iso;
   if (params.caseRotor?.enabled) return validateHorologyCaseRotorInput(params.caseRotor);
+  if (params.complications?.enabled) return validateHorologyComplicationsInput(params.complications);
   return { ok: true };
 }
 
@@ -284,6 +295,51 @@ export function formatCaseRotorSummary(c: HorologyCaseRotorPayload): string {
   );
 }
 
+const COMPLICATIONS_PRESET_UI_DEFAULTS: Readonly<
+  Record<
+    ComplicationsWorkbenchPresetId,
+    readonly [ChronographClutchKind, CalendarDriveKind, CalendarSpringAlloyId, number, number, number, number, number]
+  >
+> = {
+  'hg3-column-wheel-horiz': ['horizontal-lateral', 'semi-instantaneous-finger', 'spring-steel-c1095', 1.1, 2.6, 9.0, 1.5, 6.0],
+  'modern-vertical-clutch': ['vertical-friction', 'semi-instantaneous-finger', 'spring-steel-c1095', 1.1, 2.6, 9.0, 1.5, 6.0],
+  'snail-instantaneous-date': ['horizontal-lateral', 'instantaneous-snail-cam', 'spring-steel-c1095', 1.1, 2.6, 9.0, 1.5, 12.0],
+  'quickset-danger-trap-demo': ['horizontal-lateral', 'semi-instantaneous-finger', 'spring-steel-c1095', 1.1, 2.6, 9.0, 1.5, 22.5],
+  'heart-cam-lock-trap-demo': ['horizontal-lateral', 'semi-instantaneous-finger', 'spring-steel-c1095', 1.1, 2.6, 9.0, 1.5, 6.0],
+};
+
+/** Pure validator for Horology Complications Bench inputs (Node-testable, zero @sjcad/horology runtime import). */
+export function validateHorologyComplicationsInput(
+  p: HorologyComplicationsRequestParams,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  const ranges = validateNumericRanges([
+    [p.heartMinRadiusMm, 0, 20, 'Heart-cam r_min must be in (0, 20] mm.', 'open-lo'],
+    [p.heartMaxRadiusMm, 0, 25, 'Heart-cam r_max must be in (0, 25] mm.', 'open-lo'],
+    [p.jumperBeamLengthMm, 1, 30, 'Jumper beam length must be in [1, 30] mm.'],
+    [p.hammerForceN, 0, 50, 'Reset hammer force must be in (0, 50] N.', 'open-lo'],
+    [p.quicksetTestHour, 0, 24, 'Quickset test hour must be in [0, 24).', 'open-hi'],
+  ]);
+  if (!ranges.ok) return ranges;
+  if (p.heartMaxRadiusMm <= p.heartMinRadiusMm) {
+    return { ok: false, error: 'Heart-cam r_max must be strictly greater than r_min.' };
+  }
+  return { ok: true };
+}
+
+/** Pure formatter for Horology Complications Bench readout (Node-testable). */
+export function formatComplicationsSummary(c: HorologyComplicationsPayload): string {
+  const sfHand = c.handPipeSlipSafetyFactor !== null ? c.handPipeSlipSafetyFactor.toFixed(2) : 'null';
+  return (
+    `${c.allPassed ? 'PASS' : 'FAIL'} [${c.presetId}] · Chrono ${c.chronographPassed ? 'PASS' : 'FAIL'} ` +
+    `(cw=${c.columnWheelStatus}, cl=${c.clutchStatus} ${c.clutchStutterDeg.toFixed(2)}°, ` +
+    `hc=${c.heartCamStatus} SF_rst=${c.heartCamResetSafetyFactor.toFixed(2)} SF_hand=${sfHand}) · ` +
+    `Calendar ${c.calendarPassed ? 'PASS' : 'FAIL'} (j=${c.jumperStatus} SF_y=${c.jumperYieldSafetyFactor.toFixed(2)} ` +
+    `SF_f=${c.jumperFatigueSafetyFactor.toFixed(2)}, qs=${c.quicksetStatus} ` +
+    `DZ=[${c.dangerZoneStartHour.toFixed(2)}h,${c.dangerZoneEndHour.toFixed(2)}h], ` +
+    `trq=${c.torqueBudgetStatus} SF=${c.calendarTorqueSafetyFactor.toFixed(2)}) · DXF ${c.schematicDxfValid ? 'OK' : 'ERR'}`
+  );
+}
+
 export class HorologyPanel {
   readonly element: HTMLElement;
   readonly #chronoControlsEl: HTMLDivElement;
@@ -291,6 +347,10 @@ export class HorologyPanel {
   readonly #caseRotorControlsEl: HTMLDivElement;
   readonly #caseCordDiaInput: HTMLInputElement;
   readonly #caseExtGapInput: HTMLInputElement;
+  readonly #complicationsControlsEl: HTMLDivElement;
+  readonly #compHeartRminInput: HTMLInputElement;
+  readonly #compHeartRmaxInput: HTMLInputElement;
+  readonly #compJumperLenInput: HTMLInputElement;
   readonly render: (st: HorologyRuntimeState, displayUnit?: DisplayUnit) => void;
 
   constructor(callbacks: HorologyPanelCallbacks) {
@@ -316,6 +376,7 @@ export class HorologyPanel {
 
     const mmVals = {
       mod: 0.05, thick: 0.22, barrelId: 15.0, caseCord: 0.8, caseExtGap: 0.05,
+      compHeartRmin: 1.1, compHeartRmax: 2.6, compJumperLen: 9.0,
       jOd: 1.2, jBore: 0.16, jPivot: 0.15, jInterf: 0.01, isoNom: 8,
     };
     const tinyNum = (testId: string, ariaLabel: string, value: number, step: string) =>
@@ -435,6 +496,9 @@ export class HorologyPanel {
     const caseDepthInput = tinyNum('horo-case-depth-m', 'Target Water-Resistance Depth (m)', 200, '10');
     this.#caseCordDiaInput = tinyNum('horo-case-cord-dia-mm', 'O-Ring Cord Diameter', 0.8, '0.05');
     this.#caseExtGapInput = tinyNum('horo-case-ext-gap-mm', 'Extrusion Clearance Gap', 0.05, '0.01');
+    this.#compHeartRminInput = tinyNum('horo-comp-heart-rmin-mm', 'Heart-Cam Minimum Radius', 1.1, '0.05');
+    this.#compHeartRmaxInput = tinyNum('horo-comp-heart-rmax-mm', 'Heart-Cam Maximum Radius', 2.6, '0.05');
+    this.#compJumperLenInput = tinyNum('horo-comp-jumper-len-mm', 'Calendar Jumper Spring Length', 9.0, '0.1');
     bindMmFields(mmVals, () => displayUnit, [
       [moduleInput, 'mod'],
       [thicknessInput, 'thick'],
@@ -446,6 +510,9 @@ export class HorologyPanel {
       [this.#chronoBarrelIdInput, 'barrelId'],
       [this.#caseCordDiaInput, 'caseCord'],
       [this.#caseExtGapInput, 'caseExtGap'],
+      [this.#compHeartRminInput, 'compHeartRmin'],
+      [this.#compHeartRmaxInput, 'compHeartRmax'],
+      [this.#compJumperLenInput, 'compJumperLen'],
     ]);
     const caseCordDiaLbl = createMachFieldLabel('Cord Ø (mm)', this.#caseCordDiaInput);
     const caseExtGapLbl = createMachFieldLabel('Ext Gap (mm)', this.#caseExtGapInput);
@@ -516,11 +583,90 @@ export class HorologyPanel {
     this.#caseRotorControlsEl.hidden = true;
     this.#caseRotorControlsEl.style.display = 'none';
 
+    // Contextual Chronograph & Calendar Complications Bench controls ([hidden] by default -> 0.0000% drift on 01..35)
+    const compClutchSelect = sel<ChronographClutchKind>('horo-comp-clutch-kind', 'Chronograph Clutch Kind', 'horizontal-lateral');
+    const compDriveSelect = sel<CalendarDriveKind>('horo-comp-calendar-drive', 'Calendar Drive Kind', 'semi-instantaneous-finger');
+    const compAlloySelect = sel<CalendarSpringAlloyId>('horo-comp-spring-alloy', 'Calendar Jumper Spring Alloy', 'spring-steel-c1095');
+    const compHammerInput = tinyNum('horo-comp-hammer-force-n', 'Reset Hammer Force (N)', 1.5, '0.1');
+    const compQuicksetInput = tinyNum('horo-comp-quickset-hour', 'Quickset Test Hour', 6.0, '0.5');
+    const compHeartRminLbl = createMachFieldLabel('Heart r_min (mm)', this.#compHeartRminInput);
+    const compHeartRmaxLbl = createMachFieldLabel('Heart r_max (mm)', this.#compHeartRmaxInput);
+    const compJumperLenLbl = createMachFieldLabel('Jumper L (mm)', this.#compJumperLenInput);
+    const compPresetSelect = sel<ComplicationsWorkbenchPresetId>(
+      'horo-comp-preset',
+      'Chronograph & Calendar Preset',
+      'hg3-column-wheel-horiz',
+      undefined,
+      (id) => {
+        const [cl, dr, al, rMin, rMax, jLen, fH, qHr] = COMPLICATIONS_PRESET_UI_DEFAULTS[id];
+        compClutchSelect.value = cl;
+        compDriveSelect.value = dr;
+        compAlloySelect.value = al;
+        mmVals.compHeartRmin = rMin;
+        mmVals.compHeartRmax = rMax;
+        mmVals.compJumperLen = jLen;
+        this.#compHeartRminInput.value = formatDisplayLengthValue(rMin, displayUnit);
+        this.#compHeartRmaxInput.value = formatDisplayLengthValue(rMax, displayUnit);
+        this.#compJumperLenInput.value = formatDisplayLengthValue(jLen, displayUnit);
+        compHammerInput.value = String(fH);
+        compQuicksetInput.value = String(qHr);
+      },
+    );
+    const evalComplicationsBtn = createActionButton(
+      'Evaluate Chronograph & Calendar',
+      'horo-eval-complications-btn',
+      () =>
+        callbacks.onEvaluateFits({
+          ...collectFitsParams(),
+          complications: {
+            enabled: true,
+            presetId: compPresetSelect.value as ComplicationsWorkbenchPresetId,
+            clutchKind: compClutchSelect.value as ChronographClutchKind,
+            calendarDriveKind: compDriveSelect.value as CalendarDriveKind,
+            springAlloyId: compAlloySelect.value as CalendarSpringAlloyId,
+            heartMinRadiusMm: mmVals.compHeartRmin,
+            heartMaxRadiusMm: mmVals.compHeartRmax,
+            jumperBeamLengthMm: mmVals.compJumperLen,
+            hammerForceN: Number(compHammerInput.value),
+            quicksetTestHour: Number(compQuicksetInput.value),
+          },
+        }),
+      'studio-btn studio-btn-accent studio-input-grow',
+    );
+    const compStatusEl = createStatusLine('horo-comp-status', 'Select a complications preset and click Evaluate Chronograph & Calendar.');
+    const compSheetPreEl = createPreBox('horo-comp-sheet-preview', 'horo-sheet-pre');
+    this.#complicationsControlsEl = createFieldGroup(
+      'mach-pane horo-complications-controls',
+      'horo-complications-controls',
+      createPanelSection(
+        'CHRONOGRAPH & CALENDAR COMPLICATIONS BENCH',
+        createStudioRow(compPresetSelect, compClutchSelect),
+        createStudioRow(compDriveSelect, compAlloySelect),
+        createDivRow(
+          'mach-param-grid',
+          compHeartRminLbl,
+          compHeartRmaxLbl,
+          compJumperLenLbl,
+          createMachFieldLabel('Hammer F (N)', compHammerInput),
+          createMachFieldLabel('Quickset Hr', compQuicksetInput),
+        ),
+        createStudioRow(evalComplicationsBtn),
+        compStatusEl,
+        compSheetPreEl,
+      ),
+    );
+    this.#complicationsControlsEl.hidden = true;
+    this.#complicationsControlsEl.style.display = 'none';
+
     const buildPartBtn = createActionButton(
       'Build Part',
       'horo-build-part-btn',
       () => {
-        if (partKindSelect.value === 'chronometry-bench' || partKindSelect.value === 'case-rotor-bench') return;
+        if (
+          partKindSelect.value === 'chronometry-bench' ||
+          partKindSelect.value === 'case-rotor-bench' ||
+          partKindSelect.value === 'complications-bench'
+        ) return;
         callbacks.onBuildPart({
           kind: partKindSelect.value as HorologyPartKind,
           toothMode: toothModeSelect.value as WatchToothProfileMode,
@@ -542,9 +688,11 @@ export class HorologyPanel {
       (kind) => {
         const isChrono = kind === 'chronometry-bench';
         const isCaseRotor = kind === 'case-rotor-bench';
+        const isComplications = kind === 'complications-bench';
         setDisplayVisible(this.#chronoControlsEl, isChrono);
         setDisplayVisible(this.#caseRotorControlsEl, isCaseRotor);
-        if (isChrono || isCaseRotor) {
+        setDisplayVisible(this.#complicationsControlsEl, isComplications);
+        if (isChrono || isCaseRotor || isComplications) {
           classicalBadgeEl.hidden = true;
           buildPartBtn.disabled = true;
           return;
@@ -586,6 +734,7 @@ export class HorologyPanel {
       ),
       this.#chronoControlsEl,
       this.#caseRotorControlsEl,
+      this.#complicationsControlsEl,
       createPanelSection(
         'H-06 VDA 4955 & AP242 STEP EXPORT',
         vdaReadoutEl,
@@ -652,7 +801,7 @@ export class HorologyPanel {
     const hg2ClearBtn = createActionButton('Clear', 'horo-hg2-clear-btn', () => callbacks.onClearPreview());
     const hg2MeshBtn = createActionButton('Run 12-Step Mesh Check', 'horo-hg2-mesh-btn', () => callbacks.onRunHg2MeshCycle(), 'studio-btn studio-input-grow');
     const hg2ExportBtn = createActionButton('Export HG-2 AP242 + H-07 Handoff', 'horo-hg2-export-btn', () => callbacks.onExportHg2Handoff(), 'studio-btn studio-btn-accent studio-input-grow');
-    const busyBtns = [evalChronoBtn, evalCaseRotorBtn, evalFitsBtn, previewJewelBtn, previewScrewBtn, hg2BuildBtn];
+    const busyBtns = [evalChronoBtn, evalCaseRotorBtn, evalComplicationsBtn, evalFitsBtn, previewJewelBtn, previewScrewBtn, hg2BuildBtn];
 
     const hg2StatusEl = createStatusLine('horo-hg2-status', 'One-click m=0.05 mm spoked 60T wheel + 10T pinion + arbors + ruby jewels + plates.');
     const hg2VdaStatusEl = createStatusLine('horo-hg2-vda-status', 'H-06 VDA 4955 (<0.020 mm): build HG-2 pair to inspect.');
@@ -695,6 +844,9 @@ export class HorologyPanel {
           [chronoBarrelIdLbl, 'Barrel Ø', this.#chronoBarrelIdInput, '0.1', () => mmVals.barrelId],
           [caseCordDiaLbl, 'Cord Ø', this.#caseCordDiaInput, '0.05', () => mmVals.caseCord],
           [caseExtGapLbl, 'Ext Gap', this.#caseExtGapInput, '0.01', () => mmVals.caseExtGap],
+          [compHeartRminLbl, 'Heart r_min', this.#compHeartRminInput, '0.05', () => mmVals.compHeartRmin],
+          [compHeartRmaxLbl, 'Heart r_max', this.#compHeartRmaxInput, '0.05', () => mmVals.compHeartRmax],
+          [compJumperLenLbl, 'Jumper L', this.#compJumperLenInput, '0.1', () => mmVals.compJumperLen],
           [jewelOdLbl, 'Jewel OD', jewelOdInput, '0.05', () => mmVals.jOd, true],
           [jewelBoreLbl, 'Bore', jewelBoreInput, '0.01', () => mmVals.jBore],
           [jewelPivotLbl, 'Pivot', jewelPivotInput, '0.01', () => mmVals.jPivot],
@@ -732,8 +884,9 @@ export class HorologyPanel {
 
       const isChrono = partKindSelect.value === 'chronometry-bench';
       const isCaseRotor = partKindSelect.value === 'case-rotor-bench';
+      const isComplications = partKindSelect.value === 'complications-bench';
       const hasPreview = st.partPreview !== null || st.hg2Pair !== null;
-      buildPartBtn.disabled = st.busy || isChrono || isCaseRotor;
+      buildPartBtn.disabled = st.busy || isChrono || isCaseRotor || isComplications;
       setDisabled(st.busy, ...busyBtns);
       setDisabled(st.busy || !hasPreview, clearPreviewBtn, exportStepBtn, hg2ClearBtn);
       setDisabled(st.busy || st.hg2Pair === null, hg2MeshBtn, hg2ExportBtn);
@@ -741,7 +894,7 @@ export class HorologyPanel {
       // Tab 1 readouts
       if (st.partPreview !== null) {
         const p = st.partPreview;
-        classicalBadgeEl.hidden = isChrono || isCaseRotor || p.normativelyVerified;
+        classicalBadgeEl.hidden = isChrono || isCaseRotor || isComplications || p.normativelyVerified;
         classicalBadgeEl.textContent =
           p.provenance === 'classical-reference' ? CLASSICAL_REFERENCE_BADGE_TEXT : p.provenanceNote;
         setStatusBox(
@@ -851,12 +1004,33 @@ export class HorologyPanel {
             cr.benchSheetMarkdown,
           );
         }
+        if (f.complications !== undefined) {
+          const cp = f.complications;
+          syncBenchReportBox(
+            compStatusEl,
+            compSheetPreEl,
+            cp.allPassed,
+            formatComplicationsSummary(cp),
+            {
+              state: cp.allPassed ? 'pass' : 'fail',
+              chronoPass: String(cp.chronographPassed),
+              calPass: String(cp.calendarPassed),
+              inDangerZone: String(cp.inDangerZone),
+              selfLock: String(cp.heartCamSelfLockAtNose),
+              clutchKind: cp.clutchKind,
+              driveKind: cp.calendarDriveKind,
+            },
+            cp.benchSheetMarkdown,
+          );
+        }
       } else {
         delete jewelFitStatusEl.dataset['state'];
         delete chronoStatusEl.dataset['state'];
         chronoSheetPreEl.hidden = true;
         delete caseRotorStatusEl.dataset['state'];
         caseRotorSheetPreEl.hidden = true;
+        delete compStatusEl.dataset['state'];
+        compSheetPreEl.hidden = true;
       }
 
       // Tab 3 readouts

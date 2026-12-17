@@ -857,6 +857,60 @@
       "category": "Horology",
       "summary": "Close the Horology gear, jewel bearing, ISO 286 fits, and watch train panel."
     },
+    "horo-comp-calendar-drive": {
+      "title": "Calendar Drive Mechanism",
+      "category": "Horology",
+      "summary": "Switches between a semi-instantaneous 24-hour driving finger and a 90-degree instantaneous snail-cam accumulator for midnight date indexing and torque budgeting.",
+      "tip": "An instantaneous 90-degree snail cam cuts required peak 24-hour wheel torque by ~4.1x compared to a direct driving finger."
+    },
+    "horo-comp-clutch-kind": {
+      "title": "Chronograph Clutch Architecture",
+      "category": "Horology",
+      "summary": "Selects between a horizontal lateral coupling-wheel clutch (mesh backlash and tooth-clash stutter) and a vertical annular friction clutch (zero stutter, clamp slip and lift-off clearance).",
+      "tip": "Compare horizontal stutter jump against vertical friction clutch zero-stutter engagement on the same column-wheel movement."
+    },
+    "horo-comp-hammer-force-n": {
+      "title": "Reset Hammer Force (N)",
+      "category": "Horology",
+      "summary": "Normal spring force applied by the zero-reset hammer flat against the Archimedean heart-cam flank during chronograph return-to-zero.",
+      "tip": "Too little force fails to overcome reset drag; excessive force on a heavy chronograph hand can slip the hand pipe off zero."
+    },
+    "horo-comp-heart-rmax-mm": {
+      "title": "Heart-Cam Maximum Radius",
+      "category": "Horology",
+      "summary": "Outer lobe radius at 180 degrees from the zero-reset notch of the symmetrical Archimedean heart cam (strictly greater than r_min).",
+      "tip": "The minimum flank slope angle occurs at r_max, making the 180-degree nose the critical point for Coulomb friction self-locking."
+    },
+    "horo-comp-heart-rmin-mm": {
+      "title": "Heart-Cam Minimum Radius",
+      "category": "Horology",
+      "summary": "Inner zero-notch radius of the symmetrical Archimedean chronograph reset heart cam, synced across mm, in, and um display units.",
+      "tip": "Together with r_max, sets the Archimedean spiral slope a = (r_max - r_min) / pi and peak restoring torque near zero."
+    },
+    "horo-comp-jumper-len-mm": {
+      "title": "Calendar Jumper Spring Length",
+      "category": "Horology",
+      "summary": "Active cantilever length of the date-ring indexing jumper spring from fixed root to tooth-valley contact tip, synced across mm, in, and um.",
+      "tip": "Bending stiffness scales inversely with L^3 while root bending stress scales with 1/L^2; overly short blades fail static yield or fatigue."
+    },
+    "horo-comp-preset": {
+      "title": "Chronograph & Calendar Preset",
+      "category": "Horology",
+      "summary": "Loads a complete chronograph column-wheel, clutch, heart-cam, and 31-tooth calendar jumper/quickset configuration including safe baselines and failure traps.",
+      "tip": "Try the 22:30 quickset danger-zone or dry heart-cam self-lock presets to inspect live fail diagnostics."
+    },
+    "horo-comp-quickset-hour": {
+      "title": "Quickset Test Hour (24h Clock)",
+      "category": "Horology",
+      "summary": "Simulated 24-hour clock time in [0, 24) used to test whether manual quickset actuation collides with the engaged midnight date-change finger or snail cam.",
+      "tip": "Actuating a rigid quickset inside the midnight danger zone (roughly 20:50 to 03:10) jams the driving finger unless a safety clutch is fitted."
+    },
+    "horo-comp-spring-alloy": {
+      "title": "Jumper Spring Alloy",
+      "category": "Horology",
+      "summary": "Selects reference elastic modulus, yield strength, and endurance limit for the cantilever calendar jumper spring (C1095 steel, CuBe, phosphor bronze, or nickel silver).",
+      "tip": "Tempered C1095 steel and beryllium copper provide the highest Modified Goodman fatigue margin for daily date indexing."
+    },
     "horo-eval-case-rotor-btn": {
       "title": "Evaluate Case Sealing & Rotor",
       "category": "Horology",
@@ -868,6 +922,12 @@
       "category": "Horology",
       "summary": "Run off-thread mainspring barrel torque/power-reserve, balance-hairspring isochronism, Bessel J_1 poise error, Swiss lever escapement, and ISO 3159 screening diagnostics.",
       "tip": "Produces a deterministic timing sheet without mutating the 3D scene or undo history."
+    },
+    "horo-eval-complications-btn": {
+      "title": "Evaluate Chronograph & Calendar",
+      "category": "Horology",
+      "summary": "Runs the pure-TypeScript chronograph and calendar complications solver in the Web Worker and prints the deterministic pass/fail calculation sheet and 1:1 DXF status.",
+      "tip": "Stateless calculation with zero B-Rep allocation; safe to sweep clutch types, spring alloys, and quickset hours interactively."
     },
     "horo-eval-fits-btn": {
       "title": "Evaluate Fits & Stack",

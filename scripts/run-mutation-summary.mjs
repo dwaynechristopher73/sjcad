@@ -130,6 +130,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'horology-chronometry-escapement',
       'horology-case-oring-gland',
       'horology-automatic-rotor',
+      'horology-complications-chronograph',
+      'horology-complications-calendar',
     ]),
   }),
   Object.freeze({

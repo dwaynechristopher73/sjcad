@@ -241,6 +241,7 @@ import {
   analyzeWatchGearPairDepthing,
   buildDefaultMbdStackBindingsFromScene,
   buildFrictionJewelSolid,
+  buildHorologyComplicationsWorkbench,
   buildInvoluteGear3D,
   buildMainspringBarrel,
   buildWatchArbor,
@@ -263,6 +264,8 @@ import {
   type CaseRotorWorkbenchInput,
   type CaseRotorWorkbenchPresetId,
   type ChronometryWorkbenchInput,
+  type ComplicationsWorkbenchPresetId,
+  type HorologyComplicationsWorkbenchInput,
   type JewelBearingSpec,
   type PmiToleranceStackLinkResult,
   type SubThresholdExportWarningReport,
@@ -379,6 +382,8 @@ import type {
   HorologyCaseRotorRequestParams,
   HorologyChronometryPayload,
   HorologyChronometryRequestParams,
+  HorologyComplicationsPayload,
+  HorologyComplicationsRequestParams,
   HorologyFitsPayload,
   HorologyFitsRequestParams,
   HorologyPartPayload,
@@ -5676,6 +5681,88 @@ export function evaluateHorologyCaseRotorForWorker(
   };
 }
 
+export function evaluateHorologyComplicationsForWorker(
+  req: HorologyComplicationsRequestParams,
+  presetOverride?: HorologyComplicationsWorkbenchInput,
+): HorologyComplicationsPayload {
+  const {
+    presetId, clutchKind, calendarDriveKind, springAlloyId,
+    heartMinRadiusMm, heartMaxRadiusMm, jumperBeamLengthMm, hammerForceN, quicksetTestHour,
+  } = req;
+  const preset = requireHorologyPreset(
+    () => requireWorkerPresets().horologyComplicationsPresets,
+    presetId,
+    'complications workbench',
+    presetOverride,
+  );
+  const pCh = preset.chronograph;
+  const pCal = preset.calendar;
+  const report = buildHorologyComplicationsWorkbench({
+    mode: 'full-complications-workbench',
+    chronograph: {
+      columnWheel: pCh?.columnWheel,
+      clutch:
+        pCh?.clutch?.clutchKind === clutchKind
+          ? pCh.clutch
+          : { clutchKind },
+      heartCam: {
+        ...pCh?.heartCam,
+        minRadiusMm: heartMinRadiusMm,
+        maxRadiusMm: heartMaxRadiusMm,
+        hammerForceN,
+      },
+    },
+    calendar: {
+      jumper: {
+        ...pCal?.jumper,
+        springAlloyId,
+        beamLengthMm: jumperBeamLengthMm,
+      },
+      quickset: {
+        ...pCal?.quickset,
+        calendarDriveKind,
+        quicksetTestHour,
+      },
+      torqueBudget: {
+        ...pCal?.torqueBudget,
+        calendarDriveKind,
+      },
+    },
+  });
+  const ch = report.chronograph!;
+  const cal = report.calendar!;
+  const dxfCheck = auditDxf(report.schematicDxf);
+  return {
+    presetId,
+    clutchKind,
+    calendarDriveKind,
+    springAlloyId,
+    columnWheelStatus: ch.columnWheel.status,
+    clutchStatus: ch.clutch.status,
+    heartCamStatus: ch.heartCam.status,
+    clutchStutterDeg: ch.clutch.stutterJumpDeg,
+    heartCamSelfLockAtNose: ch.heartCam.selfLockAtNose,
+    heartCamResetSafetyFactor: ch.heartCam.resetTorqueSafetyFactor,
+    handPipeSlipSafetyFactor: ch.heartCam.handPipeSlipSafetyFactor,
+    chronographPassed: ch.passed,
+    jumperStatus: cal.jumper.status,
+    quicksetStatus: cal.quickset.status,
+    torqueBudgetStatus: cal.torqueBudget.status,
+    jumperYieldSafetyFactor: cal.jumper.yieldSafetyFactor,
+    jumperFatigueSafetyFactor: cal.jumper.fatigueSafetyFactor,
+    dangerZoneStartHour: cal.quickset.dangerZoneStartHour,
+    dangerZoneEndHour: cal.quickset.dangerZoneEndHour,
+    inDangerZone: cal.quickset.inDangerZone,
+    calendarTorqueSafetyFactor: cal.torqueBudget.torqueBudgetSafetyFactor,
+    calendarPassed: cal.passed,
+    schematicSvgBytes: report.schematicSvg.length,
+    schematicDxfValid: dxfCheck.ok && dxfCheck.errors.length === 0,
+    allPassed: report.allPassed,
+    warnings: report.warnings,
+    benchSheetMarkdown: report.calculationSheetMarkdown,
+  };
+}
+
 function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): HorologyFitsPayload {
   const { jewelOdMm, jewelHoleMm, pivotDiameterMm, isoNominalMm } = params;
   for (const [val, msg, max] of [
@@ -5725,6 +5812,9 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
     : undefined;
   const caseRotor = params.caseRotor?.enabled
     ? evaluateHorologyCaseRotorForWorker(params.caseRotor)
+    : undefined;
+  const complications = params.complications?.enabled
+    ? evaluateHorologyComplicationsForWorker(params.complications)
     : undefined;
   return {
     jewel: {
@@ -5782,7 +5872,7 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
       rssMaxMm: stack3D.rss.maxMm,
       cpk: stack3D.capability?.cpk ?? null,
     },
-    ...omitUndef({ chronometry, caseRotor }),
+    ...omitUndef({ chronometry, caseRotor, complications }),
   };
 }
 
@@ -8206,6 +8296,7 @@ interface WorkerPresetsCatalog {
   };
   readonly horologyChronometryPresets: Readonly<Record<CaliberChronometryPresetId, ChronometryWorkbenchInput>>;
   readonly horologyCaseRotorPresets: Readonly<Record<CaseRotorWorkbenchPresetId, CaseRotorWorkbenchInput>>;
+  readonly horologyComplicationsPresets: Readonly<Record<ComplicationsWorkbenchPresetId, HorologyComplicationsWorkbenchInput>>;
   readonly horologyPartPresets: {
     readonly steppedArborSteps: Parameters<typeof buildWatchArbor>[1]['steps'];
     readonly mainplateBlank: {
