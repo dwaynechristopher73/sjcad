@@ -351,17 +351,17 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         scripts: Record<string, string>;
       };
       expect(rootPkg.scripts['lint']).not.toContain('eslint.baseline.mjs');
-      expect(runLintMod.LINT_GROUPS).toHaveLength(10);
+      expect(runLintMod.LINT_GROUPS).toHaveLength(11);
       for (const group of runLintMod.LINT_GROUPS) {
         expect(group.args).toContain('--max-warnings=0');
       }
       const runLintSrc = readFileSync(path.join(REPO_ROOT, 'scripts', 'run-lint.mjs'), 'utf8');
       expect(runLintSrc).toContain(
-        'Math.min(LINT_GROUPS.length, Math.max(4, Math.min(10, availableParallelism())))',
+        'Math.min(LINT_GROUPS.length, Math.max(4, Math.min(12, availableParallelism())))',
       );
     });
 
-    it('proves the 10 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
+    it('proves the 11 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
       const eslintConfigMod = (await import(
         pathToFileURL(path.join(REPO_ROOT, 'eslint.config.mjs')).href
       )) as {
@@ -539,7 +539,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       const lockedFloors: Readonly<Record<(typeof allSixDirs)[number], number>> = {
         kernel: 60,
         interchange: 50,
-        leather: 47,
+        leather: 48,
         horology: 65,
         assembly: 67,
         cam: 49,
@@ -1492,7 +1492,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify upward ratchet boundaries: @sjcad/cam 48% (< 49%, Wave 31 ADR 043), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 64% (< 65%, Wave 29 ADR 041), @sjcad/leather 46% (< 47%, Wave 30 ADR 042), and @sjcad/assembly 66% (< 67%, Wave 32 ADR 044) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 48% (< 49%, Wave 31 ADR 043), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 64% (< 65%, Wave 29 ADR 041), @sjcad/leather 47% (< 48%, Wave 33 ADR 045), and @sjcad/assembly 66% (< 67%, Wave 32 ADR 044) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1582,8 +1582,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/stitch-line.ts': [
-              ...Array.from({ length: 46 }, () => 'Killed' as const),
-              ...Array.from({ length: 54 }, () => 'Survived' as const),
+              ...Array.from({ length: 47 }, () => 'Killed' as const),
+              ...Array.from({ length: 53 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1599,7 +1599,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowLeatherCli.status).toBe(1);
-      expect(lowLeatherCli.stderr).toContain('thresholds.break 47.00%');
+      expect(lowLeatherCli.stderr).toContain('thresholds.break 48.00%');
 
       const lowAssemblyDir = makeTempDir('sjcad-mut-low-assembly-');
       const lowAssemblyShardDir = path.join(lowAssemblyDir, 'mutation-report-assembly-schema-se3');

@@ -10,14 +10,14 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Exact 10 disjoint workspace ESLint groups (ADR 028 §3.4, ADR 034 Reconciliation #3, ADR 035
- * Reconciliation #3, ADR 036 Reconciliation #3 & ADR 038 Reconciliation #3 — splitting
+ * Exact 11 disjoint workspace ESLint groups (ADR 028 §3.4, ADR 034 Reconciliation #3, ADR 035
+ * Reconciliation #3, ADR 036 Reconciliation #3, ADR 038 Reconciliation #3 & ADR 045 — splitting
  * `kernel-and-scripts` into `kernel-src-and-scripts` + `kernel-tests`, `app-suites` into
  * `app-unit-tests` + `app-e2e-handson-perf`, `domain-interchange-leather` into
  * `domain-interchange` + `domain-leather`, `domain-horology-asm-cam` into
- * `domain-horology-asm` + `domain-cam`, and `app-src` into `app-src-ui` + `app-src-core` while
- * preserving all 12 `typeAwareBlock` configs and `--max-warnings=0` enforcement across the entire
- * repository).
+ * `domain-horology` + `domain-assembly` + `domain-cam`, and `app-src` into `app-src-ui` +
+ * `app-src-core` while preserving all 12 `typeAwareBlock` configs and `--max-warnings=0`
+ * enforcement across the entire repository).
  */
 export const LINT_GROUPS = Object.freeze([
   Object.freeze({
@@ -43,8 +43,12 @@ export const LINT_GROUPS = Object.freeze([
     args: Object.freeze(['packages/leather', '--max-warnings=0']),
   }),
   Object.freeze({
-    id: 'domain-horology-asm',
-    args: Object.freeze(['packages/horology', 'packages/assembly', '--max-warnings=0']),
+    id: 'domain-horology',
+    args: Object.freeze(['packages/horology', '--max-warnings=0']),
+  }),
+  Object.freeze({
+    id: 'domain-assembly',
+    args: Object.freeze(['packages/assembly', '--max-warnings=0']),
   }),
   Object.freeze({
     id: 'domain-cam',
@@ -134,7 +138,7 @@ function runGroup(group, eslintBin, extraArgs) {
 }
 
 /**
- * Run all 10 disjoint ESLint groups in parallel (capped at <= 10 desktop workers and 4 on 2-vCPU CI).
+ * Run all 11 disjoint ESLint groups in parallel (capped at <= 12 desktop workers and 4 on 2-vCPU CI).
  *
  * @param {readonly string[]} [extraArgs]
  */
@@ -143,7 +147,7 @@ export async function runParallelLint(extraArgs = []) {
   if (!existsSync(eslintBin)) {
     throw new Error(`ESLint binary not found at ${eslintBin}. Run npm ci first.`);
   }
-  const maxConcurrency = Math.min(LINT_GROUPS.length, Math.max(4, Math.min(10, availableParallelism())));
+  const maxConcurrency = Math.min(LINT_GROUPS.length, Math.max(4, Math.min(12, availableParallelism())));
   const results = new Array(LINT_GROUPS.length);
   let nextIdx = 0;
   const worker = async () => {
