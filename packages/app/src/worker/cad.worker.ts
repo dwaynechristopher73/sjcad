@@ -308,8 +308,11 @@ import {
   postProcessMillTurnProgram,
   postProcessTurningProgram,
   STARTER_SHOP_TOOL_LIBRARY,
+  THREAD_MILL_STANDARD_CATALOG,
   TriDexelSimulator,
   TURNING_DIALECT_DESCRIPTORS,
+  buildHolemakingWorkbench,
+  computeTapDrillDiameterMm,
   verifyCncOfflineArtifact,
   verifyMillTurnBackPlot,
   verifyTurningBackPlot,
@@ -321,6 +324,8 @@ import {
   type CamWcsOffset,
   type HighSpeedWorkbenchInput,
   type HighSpeedWorkbenchResult,
+  type HolemakingWorkbenchInput,
+  type HolemakingWorkbenchResult,
   type LiveToolSpec,
   type MillTurnProgram,
   type MultiSetupWorkholdingPlan,
@@ -6186,6 +6191,8 @@ let activeWorkholdingPlan: MultiSetupWorkholdingPlan | null = null;
 let activeWorkholdingParams: CamWorkholdingGenerateParams | null = null;
 let activeHighSpeedResult: HighSpeedWorkbenchResult | null = null;
 let activeHighSpeedInput: HighSpeedWorkbenchInput | null = null;
+let activeHolemakingResult: HolemakingWorkbenchResult | null = null;
+let activeHolemakingInput: HolemakingWorkbenchInput | null = null;
 const disposeActiveCam = (): void => {
   activeCamSession = null;
   activeTurningProgram = null;
@@ -6194,6 +6201,8 @@ const disposeActiveCam = (): void => {
   activeWorkholdingParams = null;
   activeHighSpeedResult = null;
   activeHighSpeedInput = null;
+  activeHolemakingResult = null;
+  activeHolemakingInput = null;
 };
 
 function buildRoundedRectContour2D(x0: number, y0: number, x1: number, y1: number, r: number): Contour2D {
@@ -6948,6 +6957,7 @@ function buildCamResultPayload(
     readonly turningMeta?: CamGenerateResultPayload['turningMeta'];
     readonly workholdingMeta?: CamGenerateResultPayload['workholdingMeta'];
     readonly highSpeedMeta?: CamGenerateResultPayload['highSpeedMeta'];
+    readonly holemakingMeta?: CamGenerateResultPayload['holemakingMeta'];
   },
 ): CamGenerateResultPayload {
   const { tool, strategy, materialName, sourceTag, ...rest } = opts;
@@ -7500,7 +7510,7 @@ function makeCamPostPayload(
     readonly warnings: readonly string[];
     readonly backPlot: CamPostResultPayload['backPlot'];
   },
-  extra?: Partial<Pick<CamPostResultPayload, 'probingBackPlot' | 'millTurnBackPlot' | 'turningBackPlot' | 'highSpeedPostReport'>>,
+  extra?: Partial<Pick<CamPostResultPayload, 'probingBackPlot' | 'millTurnBackPlot' | 'turningBackPlot' | 'highSpeedPostReport' | 'holemakingPostReport'>>,
 ): CamPostResultPayload {
   return { ...base, ...extra };
 }
@@ -7745,9 +7755,247 @@ export function buildHighSpeedCamPostPayload(
   );
 }
 
+function buildHolemakingWorkbenchInput(
+  params: CamGenerateRequestParams,
+  overrides?: {
+    readonly machineId?: HolemakingWorkbenchInput['threadMill'] extends infer T
+      ? T extends { readonly machineId: infer M } ? M : never : never;
+    readonly mode?: HolemakingWorkbenchInput['mode'];
+    readonly outputUnits?: 'mm' | 'in';
+  },
+): HolemakingWorkbenchInput {
+  const hm = params.holemaking!;
+  const preset = THREAD_MILL_STANDARD_CATALOG[hm.threadPresetId];
+  const machineId = overrides?.machineId ?? hm.machineId;
+  const mach = HIGHSPEED_MACHINE_DYNAMICS_PRESETS[machineId];
+  const isSs = params.materialId === 'stainless-304-316l';
+  const threadLen = hm.threadLengthMm ?? Math.min(1.5 * preset.majorDiameterMm, Math.max(2 * preset.pitchMm, hm.holeDepthMm - 2 * preset.pitchMm));
+  const neckDia = hm.neckDiameterMm ?? (preset.id === 'M10x1.5' && hm.cutterDiameterMm === 6 ? 4.0 : 0.65 * hm.cutterDiameterMm);
+  const stickout = hm.overallStickoutMm ?? (preset.id === 'M10x1.5' && threadLen === 15 ? 26 : Math.max(threadLen + 10, 26));
+  const tapPct = hm.tapStyle === 'forming-tap' ? 65 : 75;
+  const drillDia = computeTapDrillDiameterMm(preset.majorDiameterMm, preset.pitchMm, hm.tapStyle, tapPct);
+  const outUnits = overrides?.outputUnits ?? hm.outputUnits ?? 'mm';
+  return {
+    mode: overrides?.mode ?? hm.mode,
+    threadPresetId: hm.threadPresetId,
+    outputUnits: outUnits,
+    threadMill: {
+      majorDiameterMm: preset.majorDiameterMm,
+      pitchMm: preset.pitchMm,
+      profileAngleDeg: preset.profileAngleDeg,
+      side: hm.side,
+      handedness: 'right',
+      cutterDiameterMm: hm.cutterDiameterMm,
+      neckDiameterMm: neckDia,
+      fluteCount: 3,
+      cutterStyle: 'multi-form',
+      threadLengthMm: threadLen,
+      overallStickoutMm: stickout,
+      radialPasses: hm.radialPasses ?? 2,
+      springPasses: hm.springPasses ?? 1,
+      spindleRpm: Math.min(isSs ? 1800 : 4500, mach.maxSpindleRpm),
+      targetChipLoadMm: isSs ? 0.025 : 0.03,
+      materialId: params.materialId,
+      machineId,
+      applyCenterlineFeedComp: hm.applyCenterlineFeedComp,
+      pitchDiameterTolMm: preset.defaultPitchTolMm,
+      outputUnits: outUnits,
+      ...omitUndef({ wireDiameterMm: hm.wireDiameterMm }),
+    },
+    drill: {
+      drillDiameterMm: drillDia,
+      holeDepthMm: hm.holeDepthMm,
+      drillOverhangMm: Math.max(hm.holeDepthMm + 15, 4 * drillDia),
+      feedPerRevMm: isSs ? 0.08 : 0.15,
+      spindleRpm: Math.min(isSs ? 1600 : 3500, mach.maxSpindleRpm),
+      materialId: params.materialId,
+      machineId,
+      toolMaterialId: hm.toolMaterialId ?? 'carbide-solid',
+      piloted: hm.piloted ?? true,
+      throughSpindleCoolant: hm.throughSpindleCoolant ?? false,
+    },
+    rigidTap: {
+      majorDiameterMm: preset.majorDiameterMm,
+      pitchMm: preset.pitchMm,
+      tapStyle: hm.tapStyle,
+      tapChamfer: hm.tapChamfer ?? 'bottoming',
+      targetThreadPct: tapPct,
+      threadDepthMm: threadLen,
+      holeDepthMm: hm.holeDepthMm,
+      isBlindHole: hm.isBlindHole ?? true,
+      spindleRpm: hm.tapSpindleRpm,
+      materialId: params.materialId,
+      machineId,
+      toolMaterialId: hm.toolMaterialId ?? 'hss-cobalt-m42',
+      ...omitUndef({
+        actualPilotDrillMm: hm.actualPilotDrillMm,
+        spindleDecelRevPerS2: hm.spindleDecelRevPerS2,
+        tapTorqueFactorOverride: hm.tapTorqueFactorOverride,
+      }),
+    },
+  };
+}
+
+export function handleGenerateHolemakingCam(params: CamGenerateRequestParams): {
+  readonly result: HolemakingWorkbenchResult;
+  readonly input: HolemakingWorkbenchInput;
+  readonly payload: CamGenerateResultPayload;
+  readonly transferables: Transferable[];
+} {
+  const hm = params.holemaking!;
+  const wbInput = buildHolemakingWorkbenchInput(params);
+  const res = buildHolemakingWorkbench(wbInput);
+  const seg = res.segments;
+  const overlay = packCamOverlay(seg.rapidSegments, seg.cutSegments, [], seg.boundingBox);
+  const moveCount = Math.floor((seg.rapidSegments.length + seg.cutSegments.length) / 6);
+  const tm = res.threadMill;
+  const dr = res.drill;
+  const tap = res.rigidTap;
+  const payload = buildCamResultPayload(params, {
+    programId: `hm-${res.mode}-${res.machineId}`,
+    strategy: 'holemaking-thread-tap',
+    axisTier: '2.5-axis',
+    tool: resolveUiCamTool(params.toolId),
+    spindleRpm: Math.round(wbInput.threadMill?.spindleRpm ?? hm.tapSpindleRpm),
+    feedRateMmPerMin: tm?.programmedCenterlineFeedMmPerMin ?? tap?.synchronizedFeedMmPerMin ?? dr?.feedRateMmPerMin ?? 0,
+    moveCount,
+    linearMoveCount: moveCount,
+    analyticArcCount: tm !== null ? tm.passes.length + tm.springPasses : 0,
+    totalCutLengthMm: Math.floor(seg.cutSegments.length / 6),
+    rapidLengthMm: Math.floor(seg.rapidSegments.length / 6),
+    estimatedTimeSec: dr?.estimatedCycleTimeSec ?? 1,
+    maxEngagementAngleDeg: tm?.helixLeadAngleDeg ?? 0,
+    sourceTag: res.sourceTag,
+    warnings: res.warnings,
+    overlay,
+    geometrySource: 'active-document',
+    geometrySourceLabel: `Holemaking, Thread-Milling & Rigid-Tapping (${res.machineId})`,
+    holemakingMeta: {
+      mode: res.mode,
+      machineId: res.machineId,
+      materialId: res.materialId,
+      threadPresetId: hm.threadPresetId,
+      side: hm.side,
+      tapStyle: hm.tapStyle,
+      isManualDroOnly: res.isManualDroOnly,
+      sourceTag: res.sourceTag,
+      ...mapProps(tm, ['feedCompFactor', 'programmedCenterlineFeedMmPerMin', 'achievedEdgeChipLoadMm', 'tipDeflectionUm', 'pitchDiameterErrorUm'], 0),
+      measurementOverWiresMm: tm?.threeWire.measurementOverWiresMm ?? 0,
+      ...mapProps(tm, ['clearanceStatus', 'feedStatus', 'deflectionStatus'], 'ok'),
+      ...mapProps(dr, ['aspectRatioLd', 'peckCount', 'bucklingSafetyFactor', 'torsionSafetyFactor'], 0),
+      peckTier: dr?.peckTier ?? 'standard-g81',
+      drillStatus: dr?.status ?? 'ok',
+      ...mapProps(tap, ['recommendedTapDrillMm', 'actualThreadPct', 'overtravelDepthMm', 'minSafeBlindHoleDepthMm'], 0),
+      bottomClearanceMm: tap?.bottomClearanceMm ?? null,
+      tapStatus: tap?.status ?? 'ok',
+      forbiddenCncTokenCount: res.forbiddenCncTokenCount,
+      allPassed: res.allPassed,
+      calculationSheetMarkdown: res.calculationSheetMarkdown,
+    } as NonNullable<CamGenerateResultPayload['holemakingMeta']>,
+  });
+  return { result: res, input: wbInput, payload, transferables: extractOverlayTransferables(overlay) };
+}
+
+export function buildHolemakingCamPostPayload(
+  params: CamPostRequestParams,
+  activeRes: HolemakingWorkbenchResult | null,
+  activeIn: HolemakingWorkbenchInput | null,
+): CamPostResultPayload {
+  const hp = params.holemakingPost!;
+  const units = hp.outputUnits ?? params.outputUnits ?? 'mm';
+  let wb: HolemakingWorkbenchResult;
+  if (hp.generateSnapshot?.holemaking?.enabled === true) {
+    wb = buildHolemakingWorkbench(
+      buildHolemakingWorkbenchInput(hp.generateSnapshot, {
+        ...omitUndef({ machineId: hp.machineId, mode: hp.mode }),
+        outputUnits: units,
+      }),
+    );
+  } else if (activeIn !== null) {
+    const nextMachine = hp.machineId ?? activeRes?.machineId ?? 'haas-mini-mill';
+    const nextMode = hp.mode ?? activeIn.mode;
+    const same =
+      activeRes !== null &&
+      nextMachine === activeRes.machineId &&
+      nextMode === activeIn.mode &&
+      units === (activeIn.outputUnits ?? 'mm');
+    wb = same
+      ? activeRes!
+      : buildHolemakingWorkbench({
+          ...activeIn,
+          mode: nextMode,
+          outputUnits: units,
+          ...(activeIn.threadMill !== undefined ? { threadMill: { ...activeIn.threadMill, machineId: nextMachine, outputUnits: units } } : {}),
+          ...(activeIn.drill !== undefined ? { drill: { ...activeIn.drill, machineId: nextMachine } } : {}),
+          ...(activeIn.rigidTap !== undefined ? { rigidTap: { ...activeIn.rigidTap, machineId: nextMachine } } : {}),
+        });
+  } else {
+    const machineId = hp.machineId ?? 'haas-mini-mill';
+    wb = buildHolemakingWorkbench({
+      mode: hp.mode ?? 'full-holemaking-workbench',
+      threadPresetId: 'M10x1.5',
+      outputUnits: units,
+      threadMill: {
+        majorDiameterMm: 10, pitchMm: 1.5, side: 'internal', cutterDiameterMm: 6, neckDiameterMm: 4,
+        fluteCount: 3, cutterStyle: 'multi-form', threadLengthMm: 15, overallStickoutMm: 26,
+        radialPasses: 2, springPasses: 1, spindleRpm: Math.min(4500, HIGHSPEED_MACHINE_DYNAMICS_PRESETS[machineId].maxSpindleRpm),
+        targetChipLoadMm: 0.03, materialId: 'al-6061-t6', machineId, applyCenterlineFeedComp: true, outputUnits: units,
+      },
+      drill: {
+        drillDiameterMm: 8.5, holeDepthMm: 22, drillOverhangMm: 45, feedPerRevMm: 0.15,
+        spindleRpm: Math.min(3500, HIGHSPEED_MACHINE_DYNAMICS_PRESETS[machineId].maxSpindleRpm),
+        materialId: 'al-6061-t6', machineId, toolMaterialId: 'carbide-solid',
+      },
+      rigidTap: {
+        majorDiameterMm: 10, pitchMm: 1.5, tapStyle: 'cutting-tap', tapChamfer: 'bottoming',
+        targetThreadPct: 75, threadDepthMm: 15, holeDepthMm: 22, isBlindHole: true, spindleRpm: 600,
+        materialId: 'al-6061-t6', machineId, toolMaterialId: 'hss-cobalt-m42',
+      },
+    });
+  }
+  const mach = HIGHSPEED_MACHINE_DYNAMICS_PRESETS[wb.machineId];
+  const code = wb.ncSnippet;
+  const droSafe = !wb.isManualDroOnly || wb.forbiddenCncTokenCount === 0;
+  const ok = wb.allPassed && droSafe;
+  return makeCamPostPayload(
+    {
+      dialect: wb.isManualDroOnly ? 'bridgeport-edge-finder-dro' : wb.machineId === 'tormach-1100mx' ? 'linuxcnc-pathpilot' : 'haas-ngc',
+      displayName: mach.label,
+      fileExtension: wb.fileExtension,
+      filename: wb.filename,
+      code,
+      lineCount: code.split('\n').length,
+      bytes: encodeUtf8(code).byteLength,
+      sourceTag: wb.sourceTag,
+      or08OwnerNote: wb.isManualDroOnly ? mach.ownerTodoNote : OR08_DEFAULT_OWNER_NOTE,
+      warnings: wb.warnings,
+      backPlot: makePostBackPlot(ok, wb.drill?.peckCount ?? 1, 0, 0, 0, [true, true, true, true, true, droSafe], ok ? [] : wb.warnings),
+    },
+    {
+      holemakingPostReport: {
+        ...mapProps(wb, ['mode', 'machineId', 'isManualDroOnly', 'sourceTag', 'fileExtension', 'filename', 'forbiddenCncTokenCount', 'schematicSvg', 'schematicDxf', 'calculationSheetMarkdown', 'reportJson']),
+        allPassed: ok,
+        feedCompFactor: wb.threadMill?.feedCompFactor ?? 1,
+        feedStatus: wb.threadMill?.feedStatus ?? 'ok',
+        tapStatus: wb.rigidTap?.status ?? 'ok',
+        overtravelDepthMm: wb.rigidTap?.overtravelDepthMm ?? 0,
+        bottomClearanceMm: wb.rigidTap?.bottomClearanceMm ?? null,
+        measurementOverWiresMm: wb.threadMill?.threeWire.measurementOverWiresMm ?? 0,
+      } as NonNullable<CamPostResultPayload['holemakingPostReport']>,
+    },
+  );
+}
+
 function handleGenerateCamToolpath(
   params: CamGenerateRequestParams,
 ): { readonly payload: CamGenerateResultPayload; readonly transferables: Transferable[] } {
+  if (params.holemaking?.enabled === true) {
+    const res = handleGenerateHolemakingCam(params);
+    disposeActiveCam();
+    activeHolemakingResult = res.result;
+    activeHolemakingInput = res.input;
+    return { payload: res.payload, transferables: res.transferables };
+  }
   if (params.highSpeed?.enabled === true) {
     const res = handleGenerateHighSpeedCam(params);
     disposeActiveCam();
@@ -7901,6 +8149,9 @@ function handleRunCamSimulation(
 }
 
 function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResultPayload {
+  if (params.holemakingPost?.enabled === true) {
+    return buildHolemakingCamPostPayload(params, activeHolemakingResult, activeHolemakingInput);
+  }
   if (params.highSpeedPost?.enabled === true) {
     return buildHighSpeedCamPostPayload(params, activeHighSpeedResult, activeHighSpeedInput);
   }

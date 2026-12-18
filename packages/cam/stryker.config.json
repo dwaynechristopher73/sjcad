@@ -38,7 +38,9 @@
     "src/workholding/multi-setup-workholding.ts",
     "src/workholding/probing-and-pickup.ts",
     "src/highspeed/trochoidal-slot-rctf.ts",
-    "src/highspeed/deflection-and-chatter-sld.ts"
+    "src/highspeed/deflection-and-chatter-sld.ts",
+    "src/holemaking/thread-milling-kinematics.ts",
+    "src/holemaking/deep-hole-and-rigid-tap.ts"
   ],
   "thresholds": {
     "high": 80,
