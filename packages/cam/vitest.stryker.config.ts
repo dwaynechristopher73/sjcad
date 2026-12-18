@@ -23,6 +23,8 @@ export default defineConfig({
       'tests/workholding/probing-and-pickup.test.ts',
       'tests/highspeed/trochoidal-slot-rctf.test.ts',
       'tests/highspeed/deflection-and-chatter-sld.test.ts',
+      'tests/holemaking/thread-milling-kinematics.test.ts',
+      'tests/holemaking/deep-hole-and-rigid-tap.test.ts',
     ],
   },
 });
