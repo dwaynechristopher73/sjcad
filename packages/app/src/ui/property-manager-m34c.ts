@@ -22,6 +22,7 @@ import {
   createPmSelectRow,
   getUiSelectOptions,
   populateSelectOptions,
+  syncInputValue,
   type PmInputRow as InputRow,
   type SelectOptionItem as SelectOption,
 } from './panel-helpers.js';
@@ -895,9 +896,7 @@ export class M34cPropertyManagerController {
         row.input.value = value;
       }
     }
-    if (document.activeElement !== c.angleRow.input && c.angleRow.input.value !== draft.angleDeg) {
-      c.angleRow.input.value = draft.angleDeg;
-    }
+    syncInputValue(c.angleRow.input, draft.angleDeg);
 
     this.#renderFaceChips(
       c.faceListEl,
