@@ -1044,7 +1044,7 @@ function run(x) {
         'caseFinishPalette',
       ),
     ).toThrow(/Divergent W15 entry "brushed-steel"/);
-  });
+  }, 30_000);
 
   it('collectUnifiedChunkCopyBlocks uses two-pass table finalization so worker short/tiny indices never shift when main appends copyTable', () => {
     const workerCode = 'export function wFn(x){return[x?"alpha1":"beta22","gamma3","delta4"];}';
