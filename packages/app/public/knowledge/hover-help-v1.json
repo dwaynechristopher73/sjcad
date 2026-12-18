@@ -255,6 +255,66 @@
       "category": "CAM & Toolpaths",
       "summary": "Compute the multi-axis cutter trajectory off-thread and display rapid/feed moves in the viewport."
     },
+    "cam-hm-apply-comp-cb": {
+      "category": "CAM & Toolpaths",
+      "title": "Centerline Feed Compensation",
+      "summary": "Scales programmed spindle centerline feed by orbit-to-periphery diameter ratio so the cutting edge maintains exact target chip load.",
+      "tip": "Disable only to diagnose uncompensated internal chip-load overload or external rubbing; leave enabled for production thread milling."
+    },
+    "cam-hm-cutter-dia-mm": {
+      "category": "CAM & Toolpaths",
+      "title": "Thread-Mill Cutter Diameter",
+      "summary": "Outside cutting diameter of the rotary thread mill used to compute minor-bore entry clearance, orbit path diameter, and helical lead angle.",
+      "tip": "Keep internal cutter diameter below 80% of pilot bore diameter to guarantee safe plunge clearance and low helical ramp angle."
+    },
+    "cam-hm-emit-nc-btn": {
+      "category": "CAM & Toolpaths",
+      "title": "Emit Thread/Tap NC or DRO Sheet",
+      "summary": "Posts verified Haas NGC or PathPilot helical thread-milling and rigid-tapping routines, or emits a zero-G-code Bridgeport manual DRO sheet.",
+      "tip": "Bridgeport mode guarantees zero numerical control motion tokens and prints plain-English peck, hand-tap, and 3-wire inspection guidance."
+    },
+    "cam-hm-hole-depth-mm": {
+      "category": "CAM & Toolpaths",
+      "title": "Hole Depth",
+      "summary": "Target drilled hole depth used for twist-drill aspect-ratio peck scheduling, Euler buckling checks, and blind-hole rigid-tap bottom clearance.",
+      "tip": "Allow enough extra blind-hole depth below full thread length for tap chamfer, spindle-deceleration overtravel, and chip clearance."
+    },
+    "cam-hm-machine-select": {
+      "category": "CAM & Toolpaths",
+      "title": "Holemaking Machine Preset",
+      "summary": "Selects shop machine spindle torque, power, feed ceiling, reversal deceleration rate, and manual DRO safety policy.",
+      "tip": "Haas Mini Mill and Tormach 1100MX emit controller-safe NC; Bridgeport Series I enforces manual DRO-only setup sheets."
+    },
+    "cam-hm-mode-select": {
+      "category": "CAM & Toolpaths",
+      "title": "Holemaking Analysis Mode",
+      "summary": "Switches between Helical Thread-Milling & 3-Wire Inspection, Deep-Hole Peck-Drilling & Rigid-Tapping, or the combined Holemaking Workbench.",
+      "tip": "Full workbench mode evaluates thread milling, twist drilling, and rigid tapping together with a combined 1:1 schematic and 3D overlay."
+    },
+    "cam-hm-tap-rpm": {
+      "category": "CAM & Toolpaths",
+      "title": "Tap Spindle RPM",
+      "summary": "Rigid-tapping spindle speed governing synchronized feed rate, tapping power, and quadratic blind-hole deceleration overtravel depth.",
+      "tip": "Lowering tapping RPM sharply reduces spindle-reversal overtravel in blind holes because overtravel scales with the square of RPM."
+    },
+    "cam-hm-tap-style-select": {
+      "category": "CAM & Toolpaths",
+      "title": "Tap Style",
+      "summary": "Chooses between a flute cutting tap and a fluteless forming (roll) tap, automatically adjusting tap-drill size, core diameter, and torque factor.",
+      "tip": "Forming taps require a substantially larger pilot drill than cutting taps; using a cutting drill with a forming tap causes instant seizure."
+    },
+    "cam-hm-thread-preset-select": {
+      "category": "CAM & Toolpaths",
+      "title": "Thread Standard Preset",
+      "summary": "Selects a canonical ISO metric or ASME unified 60-degree thread profile (major diameter, exact pitch, and default pitch-diameter tolerance).",
+      "tip": "Covers coarse metric shop fasteners, unified inch fasteners, and fine horology case-screw threads."
+    },
+    "cam-hm-thread-side-select": {
+      "category": "CAM & Toolpaths",
+      "title": "Thread Side",
+      "summary": "Switches between internal bore thread milling (slowed centerline feed) and external boss thread milling (accelerated centerline feed).",
+      "tip": "Internal cuts reduce centerline feed below edge feed, whereas external cuts increase centerline feed above edge feed."
+    },
     "cam-hs-apply-rctf-cb": {
       "category": "CAM & Toolpaths",
       "title": "Apply Radial Chip-Thinning Factor (RCTF)",

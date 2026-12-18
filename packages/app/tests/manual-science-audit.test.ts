@@ -137,6 +137,30 @@ import {
   solveForwardKinematics,
   solveInverseKinematics,
   solveThreePointCircleCenter,
+  HOLEMAKING_MATERIAL_FACTORS_CATALOG,
+  HOLEMAKING_TOOL_MATERIAL_CATALOG,
+  HolemakingCamError,
+  MACHINE_SPINDLE_DECEL_REV_PER_S2,
+  THREAD_MILL_STANDARD_CATALOG,
+  buildHolemakingSchematic2D,
+  buildHolemakingWorkbench,
+  buildThreadMillOverlaySegments,
+  buildThreadMillSchematic2D,
+  buildParabolicPeckSchedule,
+  computeBasicThreadProfile,
+  computeConstantAreaThreadMillPasses,
+  computeTapDrillDiameterMm,
+  computeThreeWireMeasurement,
+  emitThreadMillNcOrDroSnippet,
+  evaluateDeepHolePeckDrilling,
+  evaluateRigidTapping,
+  evaluateThreadMillKinematics,
+  renderDeepHoleAndTapMarkdown,
+  renderHolemakingWorkbenchMarkdown,
+  renderThreadMillMarkdown,
+  serializeDeepHoleAndTapJson,
+  serializeHolemakingWorkbenchJson,
+  serializeThreadMillJson,
   validateSe3Transform,
   verifyCncOfflineArtifact,
   verifyMillTurnBackPlot,
@@ -500,11 +524,11 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.22.0');
+    expect(registry.platformVersion).toBe('1.23.0');
     expect(registry.adr).toBe('docs/decisions/024-platform-science-manual-and-calculation-audit.md');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(91);
+    expect(registry.formulas.length).toBe(93);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -4384,6 +4408,115 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
       expect(w1[f]).not.toContain('\r');
       expect(sha256Hex(w1[f])).toBe(sha256Hex(w2[f]));
       expect(sha256Hex(w2[f])).toBe(sha256Hex(w3[f]));
+    }
+  });
+
+  it('audits EQ-CAM-016 & EQ-CAM-017: Helical Thread-Milling Kinematics, Deep-Hole Peck Drilling & Rigid-Tapping Overtravel (BaseC1-C3, Trap C7-C12, Reconciliations #1-#2, K-08 3x)', () => {
+    expect(Object.keys(THREAD_MILL_STANDARD_CATALOG)).toHaveLength(7);
+    expect(Object.keys(HOLEMAKING_TOOL_MATERIAL_CATALOG)).toHaveLength(3);
+    expect(Object.keys(HOLEMAKING_MATERIAL_FACTORS_CATALOG)).toHaveLength(3);
+    expect(Object.keys(MACHINE_SPINDLE_DECEL_REV_PER_S2)).toHaveLength(3);
+    // Hamilton Reconciliation #1: exact IEEE-754 UNF-3/8-24 pitch 25.4 / 24
+    expect(THREAD_MILL_STANDARD_CATALOG['UNF-3/8-24'].pitchMm).toBe(25.4 / 24);
+
+    const prof = computeBasicThreadProfile(10, 1.5, 60);
+    expect(prof.fundamentalTriangleHeightMm).toBeCloseTo(1.299038106, 6);
+    expect(prof.basicPitchDiameterMm).toBeCloseTo(9.025721421, 6);
+    expect(prof.basicMinorDiameterMm).toBeCloseTo(8.376202368, 6);
+    expect(computeConstantAreaThreadMillPasses(0.811898816, 2, 60, 'internal', 10, 8.376202368, 6.0)).toHaveLength(2);
+    expect(computeThreeWireMeasurement(prof.basicPitchDiameterMm, 1.5, 60).measurementOverWiresMm).toBeCloseTo(10.32475953, 6);
+
+    const baseC1Input = {
+      majorDiameterMm: 10, pitchMm: 1.5, side: 'internal' as const, cutterDiameterMm: 6.0, neckDiameterMm: 4.0,
+      fluteCount: 3, cutterStyle: 'multi-form' as const, threadLengthMm: 15, overallStickoutMm: 26,
+      radialPasses: 2, springPasses: 1, spindleRpm: 4500, targetChipLoadMm: 0.03,
+      materialId: 'al-6061-t6' as const, machineId: 'haas-mini-mill' as const, applyCenterlineFeedComp: true,
+    };
+    const baseC1 = evaluateThreadMillKinematics(baseC1Input);
+    expect(baseC1.passed).toBe(true);
+    expect(baseC1.feedCompFactor).toBeCloseTo(0.4, 6);
+    expect(baseC1.programmedCenterlineFeedMmPerMin).toBeCloseTo(162.0, 6);
+    expect(baseC1.pitchDiameterErrorUm).toBeCloseTo(13.26893466, 5);
+    expect(baseC1.threeWire.measurementOverWiresMm).toBeCloseTo(10.32475953, 6);
+    expect(buildThreadMillOverlaySegments(baseC1Input, baseC1).cutSegments.length).toBeGreaterThan(0);
+
+    const baseC1Doc = buildThreadMillSchematic2D(baseC1Input, baseC1);
+    expect(Math.abs(baseC1Doc.bounds.max[0] - baseC1Doc.bounds.min[0] - 18.5)).toBeLessThanOrEqual(1e-4);
+    expect(Math.abs(baseC1Doc.bounds.max[1] - baseC1Doc.bounds.min[1] - 10.32476)).toBeLessThanOrEqual(1e-4);
+
+    const baseC1ExtInput = { ...baseC1Input, side: 'external' as const, cutterDiameterMm: 8.0, neckDiameterMm: 5.5 };
+    const baseC1Ext = evaluateThreadMillKinematics(baseC1ExtInput);
+    expect(baseC1Ext.passed).toBe(true);
+    expect(baseC1Ext.feedCompFactor).toBeCloseTo(1.980428681, 6);
+    expect(baseC1Ext.programmedCenterlineFeedMmPerMin).toBeCloseTo(802.0736156, 5);
+    const extDoc = buildThreadMillSchematic2D(baseC1ExtInput, baseC1Ext);
+    expect(extDoc.bounds.max[0]).toBeGreaterThan(16.0);
+
+    // Traps C7a/b/c, C8a/b, C9a/b/c + Reconciliation #1 internal stickout guard
+    expect(() => evaluateThreadMillKinematics({ ...baseC1Input, overallStickoutMm: 10 })).toThrow(HolemakingCamError);
+    expect(evaluateThreadMillKinematics({ ...baseC1Input, cutterDiameterMm: 8.5, neckDiameterMm: 5.5 }).clearanceStatus).toBe('cutter-entry-collision-fail');
+    expect(evaluateThreadMillKinematics({ ...baseC1Input, cutterDiameterMm: 8.2, neckDiameterMm: 5.2, pilotBoreDiameterMm: 8.6 }).clearanceStatus).toBe('steep-helix-ramp-warn');
+    expect(evaluateThreadMillKinematics({ ...baseC1Input, numberOfStarts: 2, cutterDiameterMm: 7.5, neckDiameterMm: 4.8, cutterStyle: 'single-form' }).clearanceStatus).toBe('steep-helix-ramp-fail');
+    expect(evaluateThreadMillKinematics({ ...baseC1Input, cutterDiameterMm: 7.0, neckDiameterMm: 4.5, applyCenterlineFeedComp: false }).feedStatus).toBe('edge-chip-overload-fail');
+    expect(evaluateThreadMillKinematics({ ...baseC1Input, materialId: 'stainless-304-316l', side: 'external', cutterDiameterMm: 10.0, neckDiameterMm: 6.5, radialPasses: 3, springPasses: 1, spindleRpm: 2000, targetChipLoadMm: 0.02, applyCenterlineFeedComp: false }).feedStatus).toBe('edge-rubbing-warn');
+    const trapC9a = evaluateThreadMillKinematics({ ...baseC1Input, materialId: 'stainless-304-316l', neckDiameterMm: 3.6, threadLengthMm: 18, overallStickoutMm: 34, radialPasses: 1, springPasses: 0, spindleRpm: 1800, targetChipLoadMm: 0.025, pitchDiameterTolMm: 0.15 });
+    expect(trapC9a.deflectionStatus).toBe('thread-deflection-fail');
+    const trapC9b = evaluateThreadMillKinematics({ ...baseC1Input, materialId: 'stainless-304-316l', neckDiameterMm: 3.6, threadLengthMm: 18, overallStickoutMm: 34, radialPasses: 3, springPasses: 1, spindleRpm: 1800, targetChipLoadMm: 0.025, pitchDiameterTolMm: 0.15 });
+    expect(trapC9b.deflectionStatus).toBe('marginal-pitch-tol-warn');
+    expect(trapC9b.passed).toBe(true);
+    expect(evaluateThreadMillKinematics({ ...baseC1Input, wireDiameterMm: 0.6 }).deflectionStatus).toBe('wire-size-out-of-range-fail');
+
+    const ncHaas = emitThreadMillNcOrDroSnippet(baseC1Input, baseC1);
+    expect(ncHaas.code).toContain('G03');
+    expect(ncHaas.code).toContain('I-2.000 J0.000');
+
+    // EQ-CAM-017: BaseC2/C2-deep, Trap C10a/b/c, BaseC3/C3-form/C3-cal, Trap C11a/b/c, Trap C12a/b/c
+    const baseC2 = evaluateDeepHolePeckDrilling({ drillDiameterMm: 8.5, holeDepthMm: 25, drillOverhangMm: 45, feedPerRevMm: 0.15, spindleRpm: 3500, materialId: 'al-6061-t6', machineId: 'haas-mini-mill', toolMaterialId: 'carbide-solid' });
+    expect(baseC2.passed).toBe(true);
+    expect(baseC2.peckTier).toBe('standard-g81');
+    expect(evaluateDeepHolePeckDrilling({ drillDiameterMm: 6.0, holeDepthMm: 42, drillOverhangMm: 58, feedPerRevMm: 0.08, spindleRpm: 1600, materialId: 'stainless-304-316l', machineId: 'haas-mini-mill', toolMaterialId: 'carbide-solid' }).peckCount).toBe(17);
+    expect(evaluateDeepHolePeckDrilling({ drillDiameterMm: 3.0, holeDepthMm: 24, drillOverhangMm: 65, feedPerRevMm: 0.07, spindleRpm: 2000, materialId: 'stainless-304-316l', machineId: 'haas-mini-mill', toolMaterialId: 'hss-m2', piloted: false }).status).toBe('drill-buckling-fail');
+    expect(evaluateDeepHolePeckDrilling({ drillDiameterMm: 12.0, holeDepthMm: 25, drillOverhangMm: 55, feedPerRevMm: 0.15, spindleRpm: 1200, materialId: 'stainless-304-316l', machineId: 'tormach-1100mx', toolMaterialId: 'carbide-solid' }).status).toBe('drill-spindle-overload-fail');
+    const c10c = evaluateDeepHolePeckDrilling({ drillDiameterMm: 4.0, holeDepthMm: 56, drillOverhangMm: 70, feedPerRevMm: 0.05, spindleRpm: 2500, materialId: 'al-6061-t6', machineId: 'haas-mini-mill', throughSpindleCoolant: false });
+    expect(c10c.status).toBe('extreme-ld-risk-fail');
+    expect(c10c.peckCount).toBe(37);
+    expect(buildParabolicPeckSchedule(4.0, 56, 14, false).peckDepthsMm).toHaveLength(37);
+
+    expect(computeTapDrillDiameterMm(10, 1.5, 'cutting-tap', 75)).toBeCloseTo(8.538582131, 6);
+    expect(computeTapDrillDiameterMm(10, 1.5, 'forming-tap', 65)).toBeCloseTo(9.337, 6);
+    const baseC3 = evaluateRigidTapping({ majorDiameterMm: 10, pitchMm: 1.5, tapStyle: 'cutting-tap', tapChamfer: 'bottoming', threadDepthMm: 15, holeDepthMm: 22, spindleRpm: 600, materialId: 'al-6061-t6', machineId: 'haas-mini-mill' });
+    expect(baseC3.passed).toBe(true);
+    expect(baseC3.overtravelDepthMm).toBeCloseTo(0.9375, 6);
+    expect(baseC3.bottomClearanceMm).toBeCloseTo(3.0625, 6);
+    const baseC3Doc = buildHolemakingSchematic2D(null, baseC3, 10);
+    expect(Math.abs(baseC3Doc.bounds.max[0] - baseC3Doc.bounds.min[0] - 25.0)).toBeLessThanOrEqual(1e-4);
+    expect(Math.abs(baseC3Doc.bounds.max[1] - baseC3Doc.bounds.min[1] - 27.0)).toBeLessThanOrEqual(1e-4);
+
+    expect(evaluateRigidTapping({ majorDiameterMm: 10, pitchMm: 1.5, tapStyle: 'forming-tap', actualPilotDrillMm: 8.5, threadDepthMm: 15, holeDepthMm: 22, spindleRpm: 600, materialId: 'al-6061-t6', machineId: 'haas-mini-mill' }).status).toBe('tap-drill-undersize-seizure-fail');
+    expect(evaluateRigidTapping({ majorDiameterMm: 10, pitchMm: 1.5, tapStyle: 'cutting-tap', targetThreadPct: 82, threadDepthMm: 15, holeDepthMm: 24, spindleRpm: 300, materialId: 'stainless-304-316l', machineId: 'tormach-1100mx', toolMaterialId: 'hss-cobalt-m42' }).status).toBe('tap-spindle-overload-fail');
+    expect(evaluateRigidTapping({ majorDiameterMm: 6, pitchMm: 1.0, tapStyle: 'cutting-tap', targetThreadPct: 84, threadDepthMm: 10, holeDepthMm: 18, spindleRpm: 300, materialId: 'stainless-304-316l', machineId: 'haas-mini-mill', toolMaterialId: 'hss-m2' }).status).toBe('tap-torsion-fail');
+    expect(evaluateRigidTapping({ majorDiameterMm: 8, pitchMm: 1.25, tapStyle: 'cutting-tap', threadDepthMm: 15, holeDepthMm: 19.5, spindleRpm: 1200, materialId: 'al-6061-t6', machineId: 'tormach-1100mx' }).status).toBe('blind-bottom-crash-fail');
+    expect(evaluateRigidTapping({ majorDiameterMm: 8, pitchMm: 1.25, tapStyle: 'cutting-tap', threadDepthMm: 15, holeDepthMm: 20.5, spindleRpm: 350, materialId: 'al-6061-t6', machineId: 'tormach-1100mx' }).status).toBe('ok');
+    expect(evaluateRigidTapping({ majorDiameterMm: 10, pitchMm: 1.5, tapStyle: 'cutting-tap', tapChamfer: 'plug', threadDepthMm: 15, holeDepthMm: 25, spindleRpm: 250, materialId: 'al-6061-t6', machineId: 'bridgeport-series-1' }).status).toBe('manual-mill-no-rigid-tap-warn');
+    const baseC3Cal = evaluateRigidTapping({ majorDiameterMm: 8, pitchMm: 1.25, tapStyle: 'cutting-tap', threadDepthMm: 15, holeDepthMm: 20.5, spindleRpm: 600, materialId: 'al-6061-t6', machineId: 'tormach-1100mx', spindleDecelRevPerS2: 60 });
+    expect(baseC3Cal.sourceTag).toBe('owner-calibrated');
+    expect(baseC3Cal.status).toBe('ok');
+
+    // Workbench & K-08 3x determinism
+    expect(renderThreadMillMarkdown(baseC1)).toContain('EQ-CAM-016');
+    expect(serializeThreadMillJson(baseC1)).toContain('"feedCompFactor"');
+    expect(renderDeepHoleAndTapMarkdown(baseC2, baseC3)).toContain('EQ-CAM-017');
+    expect(serializeDeepHoleAndTapJson(baseC2, baseC3)).toContain('"overtravelDepthMm"');
+    const hm1 = buildHolemakingWorkbench({ mode: 'full-holemaking-workbench' });
+    const hm2 = buildHolemakingWorkbench({ mode: 'full-holemaking-workbench' });
+    const hm3 = buildHolemakingWorkbench({ mode: 'full-holemaking-workbench' });
+    expect(hm1.allPassed).toBe(true);
+    expect(renderHolemakingWorkbenchMarkdown(hm1)).toBe(hm1.calculationSheetMarkdown);
+    expect(serializeHolemakingWorkbenchJson(hm1)).toBe(hm1.reportJson);
+    for (const f of ['ncSnippet', 'calculationSheetMarkdown', 'reportJson', 'schematicSvg', 'schematicDxf'] as const) {
+      expect(hm1[f]).not.toContain('\r');
+      expect(sha256Hex(hm1[f])).toBe(sha256Hex(hm2[f]));
+      expect(sha256Hex(hm2[f])).toBe(sha256Hex(hm3[f]));
     }
   });
 });

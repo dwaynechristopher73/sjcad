@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.22.0",
+  "platformVersion": "1.23.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -2929,6 +2929,84 @@
         "K-08"
       ],
       "calibrationTests": []
+    },
+    {
+      "id": "EQ-CAM-016",
+      "name": "Helical Thread-Milling Kinematics, Internal/External Centerline Feed Compensation, Constant-Chip-Area Multi-Pass Allocation, Neck Deflection & 3-Wire Inspection",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "section": "16",
+      "provenance": "exact-analytical",
+      "formulaSummary": "H = P/(2*tan(theta_t)); d2 = Dm - 3/4*H; d1 = Dm - 5/4*H; d3 = Dm - 17/12*H; D_path = int ? Dm - Dc : d3 + Dc; beta = atan(n_starts*P/(pi*D_path))*180/pi; k_feed = D_path/D_tip; F_c = min(comp ? F_p*k_feed : F_p, v_fmax); d_k = h_rad*sqrt(k/N_p); delta_tip = F_lat*L^3/(3*E*I_neck); d2_err = 2*delta_tip*0.25^N_sp; W_best = P/(2*cos(theta_t)); M_ow = d2 + W*(1 + 1/sin(theta_t)) - H",
+      "units": "mm, um, deg, rpm, mm/min, N, kW, MPa",
+      "toleranceOrBound": "BaseC1 (M10x1.5 int Al 6061): kFeed=0.4, Fc=162.0, fzEdge=0.03, d2Err=13.26893466 um, Mow=10.32475953 mm (18.500000 x 10.324760 mm 1:1 SVG/AC1015 DXF <= 1e-4 mm); BaseC1-ext kFeed=1.980428681 non-overlapping; Trap C7a-c clearance/helix, Trap C8a 3.33x overload / C8b rubbing, Trap C9a/b 9.02x deflection rescue, Trap C9c wire range; UNF-3/8-24 exact 25.4/24; Bridgeport 0 forbidden tokens; K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/cam/src/holemaking/thread-milling-kinematics.ts"
+      ],
+      "exportedSymbols": [
+        "HolemakingCamError",
+        "THREAD_MILL_STANDARD_CATALOG",
+        "computeBasicThreadProfile",
+        "computeConstantAreaThreadMillPasses",
+        "computeThreeWireMeasurement",
+        "evaluateThreadMillKinematics",
+        "buildThreadMillSchematic2D",
+        "buildThreadMillOverlaySegments",
+        "emitThreadMillNcOrDroSnippet",
+        "renderThreadMillMarkdown",
+        "serializeThreadMillJson"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/holemaking/thread-milling-kinematics.test.ts",
+        "packages/app/tests/w34-cam-holemaking-thread-tap.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-03",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
+    },
+    {
+      "id": "EQ-CAM-017",
+      "name": "Deep-Hole Twist-Drill Kienzle Torque/Thrust, Euler Buckling, Parabolic L/D Peck Schedule & Rigid-Tapping %Thread / Blind-Hole Deceleration Overtravel Mechanics",
+      "chapter": "docs/manual/07-cam-toolpaths-simulation-and-posts.md",
+      "section": "17",
+      "provenance": "exact-analytical",
+      "formulaSummary": "h_pt = D/(2*tan(theta/2)); M_d = k_c*f_r*D^2/8000; F_th = k_ch*0.5*k_c*f_r*D*sin(theta/2); F_crit = pi^2*E*I_drill/(K_e*L)^2; D_drill = Dm - (T%/100)*H_double; M_tap = k_tap*kc11*(Dm*P^2/4000)*(max(1,T%)/75)^1.65; dz_over = (N^2/(7200*alpha_decel))*P; c_bot = L_hole - (L_thr + L_ch + dz_over)",
+      "units": "mm, deg, rpm, mm/rev, mm/min, N, N*m, kW, MPa, s",
+      "toleranceOrBound": "BaseC2 (D=8.5 L/D=2.94 g81) & BaseC2-deep (D=6 316L L/D=7 17 pecks); Trap C10a unpiloted buckling SFb=0.0912, C10b Tormach Md=9.735>8.0, C10c L/D=14 37 pecks; BaseC3 cutting 75% (rec=8.538582, dzOver=0.9375, cBot=3.0625, 25.000000 x 27.000000 mm 1:1 SVG/AC1015 DXF) & BaseC3-form 65% (rec=9.337); Trap C11a 147.06% seizure, C11b/c torque/shear; Trap C12a/b 1200 RPM crash (-5.143 mm) -> 350 RPM rescue (+2.392 mm), C12c Bridgeport 0 forbidden tokens, BaseC3-cal owner-calibrated; K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/cam/src/holemaking/deep-hole-and-rigid-tap.ts"
+      ],
+      "exportedSymbols": [
+        "HOLEMAKING_TOOL_MATERIAL_CATALOG",
+        "HOLEMAKING_MATERIAL_FACTORS_CATALOG",
+        "MACHINE_SPINDLE_DECEL_REV_PER_S2",
+        "computeTapDrillDiameterMm",
+        "buildParabolicPeckSchedule",
+        "evaluateDeepHolePeckDrilling",
+        "evaluateRigidTapping",
+        "buildHolemakingSchematic2D",
+        "buildHolemakingWorkbench",
+        "renderDeepHoleAndTapMarkdown",
+        "serializeDeepHoleAndTapJson",
+        "renderHolemakingWorkbenchMarkdown",
+        "serializeHolemakingWorkbenchJson"
+      ],
+      "verificationTests": [
+        "packages/cam/tests/holemaking/deep-hole-and-rigid-tap.test.ts",
+        "packages/app/tests/w34-cam-holemaking-thread-tap.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "C-03",
+        "K-08"
+      ],
+      "calibrationTests": [
+        "Test 6"
+      ]
     }
   ]
 }

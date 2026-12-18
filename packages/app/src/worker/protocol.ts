@@ -82,14 +82,26 @@ import type {
   CornerEngagementStatus,
   CustomSpindleFrfInput,
   DeflectionStatus,
+  DrillMechanicsStatus,
   EndmillSubstrateKind,
   HighSpeedMachineId,
   HighSpeedWorkbenchMode,
+  HolemakingToolMaterialId,
+  HolemakingWorkbenchMode,
   MillTurnBackPlotReport,
   MillTurnMachinePresetId,
+  PeckCycleTier,
   PostDialectId,
   PostProcessOutput,
+  RigidTapStatus,
   SpindlePowerTorqueStatus,
+  TapChamferKind,
+  TapStyleKind,
+  ThreadMillClearanceStatus,
+  ThreadMillDeflectionStatus,
+  ThreadMillFeedStatus,
+  ThreadSideKind,
+  ThreadStandardPresetId,
   TrochoidalSlotStatus,
   TurningBackPlotReport,
   TurningDialectId,
@@ -1582,6 +1594,7 @@ export type CamUiStrategyId =
   | '5-axis-swarf'
   | 'workholding-and-probing'
   | 'highspeed-trochoidal-sld'
+  | 'holemaking-thread-tap'
   | CamTurningOpPresetId;
 
 export interface CamWorkholdingGenerateParams {
@@ -1693,6 +1706,98 @@ export interface CamHighSpeedPostReport {
   readonly reportJson: string;
 }
 
+export interface CamHolemakingGenerateParams {
+  readonly enabled: true;
+  readonly mode: HolemakingWorkbenchMode;
+  readonly machineId: HighSpeedMachineId;
+  readonly threadPresetId: ThreadStandardPresetId;
+  readonly side: ThreadSideKind;
+  readonly tapStyle: TapStyleKind;
+  readonly cutterDiameterMm: number;
+  readonly holeDepthMm: number;
+  readonly tapSpindleRpm: number;
+  readonly applyCenterlineFeedComp: boolean;
+  readonly outputUnits?: 'mm' | 'in' | undefined;
+  readonly threadLengthMm?: number | undefined;
+  readonly actualPilotDrillMm?: number | undefined;
+  readonly spindleDecelRevPerS2?: number | undefined;
+  readonly tapTorqueFactorOverride?: number | undefined;
+  readonly radialPasses?: number | undefined;
+  readonly springPasses?: number | undefined;
+  readonly overallStickoutMm?: number | undefined;
+  readonly neckDiameterMm?: number | undefined;
+  readonly wireDiameterMm?: number | undefined;
+  readonly throughSpindleCoolant?: boolean | undefined;
+  readonly piloted?: boolean | undefined;
+  readonly toolMaterialId?: HolemakingToolMaterialId | undefined;
+  readonly tapChamfer?: TapChamferKind | undefined;
+  readonly isBlindHole?: boolean | undefined;
+}
+
+export interface CamHolemakingSummaryMeta {
+  readonly mode: HolemakingWorkbenchMode;
+  readonly machineId: HighSpeedMachineId;
+  readonly materialId: CamMaterialPresetId;
+  readonly threadPresetId: ThreadStandardPresetId;
+  readonly side: ThreadSideKind;
+  readonly tapStyle: TapStyleKind;
+  readonly isManualDroOnly: boolean;
+  readonly sourceTag: CamSourceTag;
+  readonly feedCompFactor: number;
+  readonly programmedCenterlineFeedMmPerMin: number;
+  readonly achievedEdgeChipLoadMm: number;
+  readonly tipDeflectionUm: number;
+  readonly pitchDiameterErrorUm: number;
+  readonly measurementOverWiresMm: number;
+  readonly clearanceStatus: ThreadMillClearanceStatus;
+  readonly feedStatus: ThreadMillFeedStatus;
+  readonly deflectionStatus: ThreadMillDeflectionStatus;
+  readonly aspectRatioLd: number;
+  readonly peckTier: PeckCycleTier;
+  readonly peckCount: number;
+  readonly bucklingSafetyFactor: number;
+  readonly torsionSafetyFactor: number;
+  readonly drillStatus: DrillMechanicsStatus;
+  readonly recommendedTapDrillMm: number;
+  readonly actualThreadPct: number;
+  readonly overtravelDepthMm: number;
+  readonly bottomClearanceMm: number | null;
+  readonly minSafeBlindHoleDepthMm: number;
+  readonly tapStatus: RigidTapStatus;
+  readonly forbiddenCncTokenCount: number;
+  readonly allPassed: boolean;
+  readonly calculationSheetMarkdown: string;
+}
+
+export interface CamHolemakingPostParams {
+  readonly enabled: true;
+  readonly machineId?: HighSpeedMachineId | undefined;
+  readonly mode?: HolemakingWorkbenchMode | undefined;
+  readonly outputUnits?: 'mm' | 'in' | undefined;
+  readonly generateSnapshot?: CamGenerateRequestParams | undefined;
+}
+
+export interface CamHolemakingPostReport {
+  readonly mode: HolemakingWorkbenchMode;
+  readonly machineId: HighSpeedMachineId;
+  readonly isManualDroOnly: boolean;
+  readonly sourceTag: CamSourceTag;
+  readonly fileExtension: '.nc' | '.ngc' | '.md';
+  readonly filename: string;
+  readonly forbiddenCncTokenCount: number;
+  readonly allPassed: boolean;
+  readonly feedCompFactor: number;
+  readonly feedStatus: ThreadMillFeedStatus;
+  readonly tapStatus: RigidTapStatus;
+  readonly overtravelDepthMm: number;
+  readonly bottomClearanceMm: number | null;
+  readonly measurementOverWiresMm: number;
+  readonly schematicSvg: string;
+  readonly schematicDxf: string;
+  readonly calculationSheetMarkdown: string;
+  readonly reportJson: string;
+}
+
 export interface CamTurningGenerateParams {
   readonly enabled: true;
   readonly operation: CamTurningOpPresetId;
@@ -1739,6 +1844,7 @@ export interface CamGenerateRequestParams {
   readonly turning?: CamTurningGenerateParams | undefined;
   readonly workholding?: CamWorkholdingGenerateParams | undefined;
   readonly highSpeed?: CamHighSpeedGenerateParams | undefined;
+  readonly holemaking?: CamHolemakingGenerateParams | undefined;
 }
 
 export type CamGeometrySource = 'active-document' | 'demo-fallback';
@@ -1783,6 +1889,7 @@ export interface CamGenerateResultPayload {
   readonly turningMeta?: CamTurningSummaryMeta | undefined;
   readonly workholdingMeta?: CamWorkholdingSummaryMeta | undefined;
   readonly highSpeedMeta?: CamHighSpeedSummaryMeta | undefined;
+  readonly holemakingMeta?: CamHolemakingSummaryMeta | undefined;
 }
 
 export interface CamSimRequestParams {
@@ -1818,6 +1925,7 @@ export interface CamPostRequestParams {
   readonly probingCycle?: WorkholdingProbeCycleKind | undefined;
   readonly probingStylusDiameterMm?: number | undefined;
   readonly highSpeedPost?: CamHighSpeedPostParams | undefined;
+  readonly holemakingPost?: CamHolemakingPostParams | undefined;
 }
 
 export interface CamPostResultPayload {
@@ -1836,6 +1944,7 @@ export interface CamPostResultPayload {
   readonly millTurnBackPlot?: MillTurnBackPlotReport | undefined;
   readonly probingBackPlot?: WorkholdingProbeBackPlotReport | undefined;
   readonly highSpeedPostReport?: CamHighSpeedPostReport | undefined;
+  readonly holemakingPostReport?: CamHolemakingPostReport | undefined;
 }
 
 export interface ConfigurationCsvImportRequestParams {

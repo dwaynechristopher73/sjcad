@@ -182,6 +182,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'cam-probing-pickup-b',
       'cam-highspeed-trochoidal',
       'cam-highspeed-chatter-sld',
+      'cam-holemaking-thread-mill',
+      'cam-holemaking-drill-tap',
     ]),
   }),
 ]);

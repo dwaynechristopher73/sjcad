@@ -10,9 +10,13 @@ import type {
   EndmillSubstrateKind,
   HighSpeedMachineId,
   HighSpeedWorkbenchMode,
+  HolemakingWorkbenchMode,
   MillTurnBackPlotReport,
   MillTurnMachinePresetId,
   PostDialectId,
+  TapStyleKind,
+  ThreadSideKind,
+  ThreadStandardPresetId,
   TurningBackPlotReport,
   TurningDialectId,
   TurningMachineStyle,
@@ -59,6 +63,8 @@ import type {
   CamGenerateResultPayload,
   CamHighSpeedGenerateParams,
   CamHighSpeedSummaryMeta,
+  CamHolemakingGenerateParams,
+  CamHolemakingSummaryMeta,
   CamPostRequestParams,
   CamPostResultPayload,
   CamSimEngineId,
@@ -99,6 +105,7 @@ export const CAM_STRATEGY_OPTIONS: readonly SelectOptionItem<CamUiStrategyId>[] 
   { value: '5-axis-swarf', label: '5-Axis Swarf' },
   { value: 'workholding-and-probing', label: 'Multi-Setup Workholding & Probing' },
   { value: 'highspeed-trochoidal-sld', label: 'High-Speed Trochoidal, Deflection & Chatter SLD' },
+  { value: 'holemaking-thread-tap', label: 'Holemaking, Thread-Milling & Rigid-Tapping Bench' },
 ]);
 
 export const CAM_WCS_OPTIONS: readonly SelectOptionItem<CamWcsOffset>[] = Object.freeze(
@@ -257,9 +264,25 @@ export function formatHighSpeedSummary(m: CamHighSpeedSummaryMeta): string {
   return `${m.passed ? 'HS CAM PASS' : 'HS CAM FAIL'} · RCTF ${m.rctfApplied.toFixed(3)} · corner ${m.cornerStatus} · defl ${m.tipDeflectionUm.toFixed(2)} µm · chatter ${m.chatterStatus} (sweet ${String(Math.round(m.sweetSpotRpm))} RPM)`;
 }
 
+export function validateCamHolemakingInput(
+  h: CamHolemakingGenerateParams,
+): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  return validateNumericRanges([
+    [h.cutterDiameterMm, 0, 100, 'Thread-mill cutter diameter must be in (0, 100] mm.', 'open-lo'],
+    [h.holeDepthMm, 0, 500, 'Hole depth must be in (0, 500] mm.', 'open-lo'],
+    [h.tapSpindleRpm, 50, 20000, 'Tap spindle RPM must be in [50, 20000].'],
+  ]);
+}
+
+export function formatHolemakingSummary(m: CamHolemakingSummaryMeta): string {
+  const cBot = m.bottomClearanceMm === null ? 'thru' : `${m.bottomClearanceMm.toFixed(2)} mm`;
+  return `${m.allPassed ? 'HOLEMAKING PASS' : 'HOLEMAKING FAIL'} · ${m.threadPresetId} ${m.side} · kFeed ${m.feedCompFactor.toFixed(3)} (${m.feedStatus}) · 3-wire ${m.measurementOverWiresMm.toFixed(4)} mm · tap ${m.tapStatus} (over ${m.overtravelDepthMm.toFixed(2)} mm, clr ${cBot})`;
+}
+
 export function validateCamGenerateInput(
   p: CamGenerateRequestParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
+  if (p.holemaking?.enabled === true) return validateCamHolemakingInput(p.holemaking);
   if (p.highSpeed?.enabled === true) return validateCamHighSpeedInput(p.highSpeed);
   if (p.workholding?.enabled === true) return validateCamWorkholdingInput(p.workholding);
   if (p.turning?.enabled === true) {
@@ -310,6 +333,7 @@ export class CamPanel {
   readonly element: HTMLElement;
   readonly #whControlsEl: HTMLDivElement;
   readonly #hsControlsEl: HTMLDivElement;
+  readonly #hmControlsEl: HTMLDivElement;
   readonly #stratSel: HTMLSelectElement;
   readonly #whJawStepIn: HTMLInputElement;
   readonly #whProbeTipIn: HTMLInputElement;
@@ -317,6 +341,8 @@ export class CamPanel {
   readonly #hsSlotLengthIn: HTMLInputElement;
   readonly #hsCornerRadiusIn: HTMLInputElement;
   readonly #hsStickoutIn: HTMLInputElement;
+  readonly #hmCutterDiaIn: HTMLInputElement;
+  readonly #hmHoleDepthIn: HTMLInputElement;
   readonly render: (state: CamRuntimeState, displayUnit?: DisplayUnit) => void;
 
   constructor(cb: CamPanelCallbacks) {
@@ -331,6 +357,7 @@ export class CamPanel {
       sd: 2.5, so: 2.0, pitch: 0.5, od: 12.0, chuck: -48.0, tPitch: 1.0, blade: 2.0,
       mtFeat: 8.0, mtDia: 2.0, mtDepth: 5.0, whJaw: 6.35, whTip: 6.0,
       hsSlotW: 16.0, hsSlotL: 60.0, hsCornerR: 12.0, hsStickout: 32.0,
+      hmCutterDia: 6.0, hmHoleDepth: 22.0,
     };
 
     const errorEl = createStatusBanner('cam-error');
@@ -377,6 +404,18 @@ export class CamPanel {
     const hsStickoutLbl = mkF('Tool Stickout (mm)', this.#hsStickoutIn);
     const hsApplyRctfBox = createLabeledCheckbox('Apply Radial Chip-Thinning (RCTF)', 'cam-hs-apply-rctf-cb', true);
 
+    const hmModeSel = sel<HolemakingWorkbenchMode>('cam-hm-mode-select', 'Holemaking Analysis Mode', 'full-holemaking-workbench');
+    const hmMachineSel = sel<HighSpeedMachineId>('cam-hm-machine-select', 'Holemaking Machine Preset', 'haas-mini-mill');
+    const hmPresetSel = sel<ThreadStandardPresetId>('cam-hm-thread-preset-select', 'Thread Standard Preset', 'M10x1.5');
+    const hmSideSel = sel<ThreadSideKind>('cam-hm-thread-side-select', 'Thread Side', 'internal');
+    const hmTapStyleSel = sel<TapStyleKind>('cam-hm-tap-style-select', 'Tap Style', 'cutting-tap');
+    this.#hmCutterDiaIn = tinyNum('cam-hm-cutter-dia-mm', 'Thread-Mill Cutter Diameter', 6.0, '0.25', '0.5', '100');
+    this.#hmHoleDepthIn = tinyNum('cam-hm-hole-depth-mm', 'Hole Depth', 22.0, '0.5', '1', '500');
+    const hmTapRpmIn = tinyNum('cam-hm-tap-rpm', 'Tap Spindle RPM', 600, '50', '50', '20000');
+    const hmCutterDiaLbl = mkF('Thread-Mill Ø (mm)', this.#hmCutterDiaIn);
+    const hmHoleDepthLbl = mkF('Hole Depth (mm)', this.#hmHoleDepthIn);
+    const hmApplyCompBox = createLabeledCheckbox('Centerline Feed Compensation', 'cam-hm-apply-comp-cb', true);
+
     const diaSel = sel<PostDialectId>('cam-dialect-select', 'Dialect', 'haas-ngc');
     const unitSel = sel<'mm' | 'in'>('cam-units-select', 'Units', 'mm');
     const buildHsParams = (): CamHighSpeedGenerateParams => ({
@@ -389,6 +428,19 @@ export class CamPanel {
       internalCornerRadiusMm: mmVals.hsCornerR > 0 ? mmVals.hsCornerR : null,
       overallStickoutMm: mmVals.hsStickout,
       applyRctf: hsApplyRctfBox.checkbox.checked,
+      outputUnits: unitSel.value as 'mm' | 'in',
+    });
+    const buildHmParams = (): CamHolemakingGenerateParams => ({
+      enabled: true as const,
+      mode: hmModeSel.value as HolemakingWorkbenchMode,
+      machineId: hmMachineSel.value as HighSpeedMachineId,
+      threadPresetId: hmPresetSel.value as ThreadStandardPresetId,
+      side: hmSideSel.value as ThreadSideKind,
+      tapStyle: hmTapStyleSel.value as TapStyleKind,
+      cutterDiameterMm: mmVals.hmCutterDia,
+      holeDepthMm: mmVals.hmHoleDepth,
+      tapSpindleRpm: Number(hmTapRpmIn.value),
+      applyCenterlineFeedComp: hmApplyCompBox.checkbox.checked,
       outputUnits: unitSel.value as 'mm' | 'in',
     });
 
@@ -421,7 +473,9 @@ export class CamPanel {
             }
           : strat === 'highspeed-trochoidal-sld'
             ? { highSpeed: buildHsParams() }
-            : {}),
+            : strat === 'holemaking-thread-tap'
+              ? { holemaking: buildHmParams() }
+              : {}),
       });
     });
     const clrBtn = mkB('studio-secondary-btn', 'Clear Overlay', 'cam-clear-btn', () => cb.onClearOverlay());
@@ -597,10 +651,46 @@ export class CamPanel {
     );
     this.#hsControlsEl.hidden = true;
     this.#hsControlsEl.style.display = 'none';
+
+    const hmEmitBtn = mkB('studio-secondary-btn', 'Emit Thread/Tap NC or DRO Sheet', 'cam-hm-emit-nc-btn', () =>
+      cb.onPostProcess({
+        dialect: 'haas-ngc',
+        outputUnits: unitSel.value as 'mm' | 'in',
+        programNumber: 9202,
+        holemakingPost: {
+          enabled: true,
+          machineId: hmMachineSel.value as HighSpeedMachineId,
+          mode: hmModeSel.value as HolemakingWorkbenchMode,
+          outputUnits: unitSel.value as 'mm' | 'in',
+          generateSnapshot: { ...baseCamReq('holemaking-thread-tap'), holemaking: buildHmParams() },
+        },
+      }),
+    );
+    const hmStatEl = createStatusBanner('cam-hm-status', {
+      className: 'studio-result-box',
+      hidden: false,
+      dataset: { state: 'idle', forbiddenTokens: '0' },
+    });
+    const hmPreEl = createPreBox('cam-hm-preview', 'horo-sheet-pre');
+    this.#hmControlsEl = createFieldGroup(
+      'mach-d02-body',
+      'cam-holemaking-controls',
+      createDivRow('studio-row', mkF('Analysis Mode', hmModeSel), mkF('Machine', hmMachineSel)),
+      createDivRow('studio-row', mkF('Thread Preset', hmPresetSel), mkF('Thread Side', hmSideSel)),
+      createDivRow('studio-row', mkF('Tap Style', hmTapStyleSel), mkF('Tap RPM', hmTapRpmIn)),
+      createDivRow('studio-row', hmCutterDiaLbl, hmHoleDepthLbl),
+      hmApplyCompBox.row,
+      hmEmitBtn,
+      hmStatEl,
+      hmPreEl,
+    );
+    this.#hmControlsEl.hidden = true;
+    this.#hmControlsEl.style.display = 'none';
     this.#stratSel.addEventListener('change', () => {
       const isWh = this.#stratSel.value === 'workholding-and-probing';
       setDisplayVisible(this.#whControlsEl, isWh);
       setDisplayVisible(this.#hsControlsEl, this.#stratSel.value === 'highspeed-trochoidal-sld');
+      setDisplayVisible(this.#hmControlsEl, this.#stratSel.value === 'holemaking-thread-tap');
     });
 
     const tpPane = createFieldGroup(
@@ -610,6 +700,7 @@ export class CamPanel {
       mkF('Strategy', this.#stratSel),
       this.#whControlsEl,
       this.#hsControlsEl,
+      this.#hmControlsEl,
       mkF('Tool', toolSel),
       createDivRow('studio-grid-2', mkF('Material', matSel), mkF('WCS', wcsSel)),
       createDivRow('studio-grid-3', sdLbl, soLbl, mkF('Engage °', engIn)),
@@ -632,6 +723,8 @@ export class CamPanel {
       [this.#hsSlotLengthIn, 'hsSlotL'],
       [this.#hsCornerRadiusIn, 'hsCornerR'],
       [this.#hsStickoutIn, 'hsStickout'],
+      [this.#hmCutterDiaIn, 'hmCutterDia'],
+      [this.#hmHoleDepthIn, 'hmHoleDepth'],
       [turnOdIn, 'od'],
       [turnChuckIn, 'chuck'],
       [turnPitchIn, 'tPitch'],
@@ -706,6 +799,8 @@ export class CamPanel {
           [hsSlotLLbl, 'Slot Length', this.#hsSlotLengthIn, '1', () => mmVals.hsSlotL],
           [hsCornerRLbl, 'Corner Radius', this.#hsCornerRadiusIn, '0.5', () => mmVals.hsCornerR],
           [hsStickoutLbl, 'Tool Stickout', this.#hsStickoutIn, '1', () => mmVals.hsStickout],
+          [hmCutterDiaLbl, 'Thread-Mill Ø', this.#hmCutterDiaIn, '0.25', () => mmVals.hmCutterDia],
+          [hmHoleDepthLbl, 'Hole Depth', this.#hmHoleDepthIn, '0.5', () => mmVals.hmHoleDepth],
         ],
         { clearBounds: true },
       );
@@ -742,10 +837,11 @@ export class CamPanel {
       const hasTurn = state.toolpath?.turningMeta !== undefined;
       const hasWh = state.toolpath?.workholdingMeta !== undefined;
       const hasHs = state.toolpath?.highSpeedMeta !== undefined;
+      const hasHm = state.toolpath?.holemakingMeta !== undefined;
       const hasTurnPost = state.post?.turningBackPlot !== undefined || state.post?.millTurnBackPlot !== undefined;
-      setDisabled(state.busy, genBtn, turnGenBtn, whEmitBtn, hsEmitBtn);
+      setDisabled(state.busy, genBtn, turnGenBtn, whEmitBtn, hsEmitBtn, hmEmitBtn);
       clrBtn.disabled = state.busy || (!hasTp && state.sim === null);
-      setDisabled(state.busy || !hasTp || hasTurn || hasWh || hasHs, simBtn, postBtn);
+      setDisabled(state.busy || !hasTp || hasTurn || hasWh || hasHs || hasHm, simBtn, postBtn);
       dlBtn.disabled = state.busy || state.post === null;
       turnPostBtn.disabled = state.busy || !hasTurn;
       turnDlBtn.disabled = state.busy || !hasTurnPost;
@@ -906,6 +1002,33 @@ export class CamPanel {
           chatterStatus: null, sweetRpm: null, forbiddenTokens: '0', frfCalibrated: 'false',
         });
         syncBannerText(hsPreEl, null);
+      }
+
+      const hmPost = state.post?.holemakingPostReport;
+      const hmMeta = state.toolpath?.holemakingMeta;
+      if (hmPost !== undefined || hmMeta !== undefined) {
+        const src = hmPost ?? hmMeta!;
+        const txt = hmPost !== undefined
+          ? `${hmPost.allPassed ? 'HOLEMAKING POST PASS' : 'HOLEMAKING POST FAIL'} · ${hmPost.machineId} · ${state.post!.filename} (${String(state.post!.lineCount)} lines) · forbidden ${String(hmPost.forbiddenCncTokenCount)} · 3-wire ${hmPost.measurementOverWiresMm.toFixed(4)} mm`
+          : formatHolemakingSummary(hmMeta!);
+        setStatusBox(hmStatEl, txt, {
+          state: src.allPassed ? 'valid' : 'invalid',
+          passed: String(src.allPassed),
+          feedComp: src.feedCompFactor.toFixed(3),
+          feedStatus: src.feedStatus,
+          tapStatus: src.tapStatus,
+          overtravelMm: src.overtravelDepthMm.toFixed(3),
+          mowMm: src.measurementOverWiresMm.toFixed(4),
+          forbiddenTokens: String(src.forbiddenCncTokenCount),
+          sourceTag: src.sourceTag,
+        });
+        syncBannerText(hmPreEl, formatTruncatedLines(hmPost !== undefined ? state.post!.code : hmMeta!.calculationSheetMarkdown, 42));
+      } else {
+        setStatusBox(hmStatEl, 'Select mode/machine/preset and click Generate Toolpath or Emit Thread/Tap NC or DRO Sheet.', {
+          state: 'idle', passed: null, feedComp: null, feedStatus: null, tapStatus: null,
+          overtravelMm: null, mowMm: null, forbiddenTokens: '0', sourceTag: null,
+        });
+        syncBannerText(hmPreEl, null);
       }
 
       if (state.post !== null) {
