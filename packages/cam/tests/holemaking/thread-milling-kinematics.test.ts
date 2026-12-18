@@ -409,6 +409,18 @@ describe('EQ-CAM-016 Helical Thread-Milling Kinematics, Feed Comp, Deflection & 
     expect(ovExt.cutSegments[2]).toBeCloseTo(0, 9); // top-down starts at Z=0
     expect(ovExt.cutSegments[4]).toBeLessThan(0); // CW (-Y on step 1)
     expect(ovExt.cutSegments[5]).toBeLessThan(0); // descending -Z
+    // Defect #1 guard: external overlay NEVER plunges/retracts at X0 Y0; uses radial standoff r + 2.0 and safe Z = 5
+    expect(ovExt.rapidSegments).toHaveLength((2 * 4 + 1) * 6);
+    const extR1 = extRes.passes[0]!.orbitRadiusMm;
+    const extR2 = extRes.passes[1]!.orbitRadiusMm;
+    expect(ovExt.rapidSegments.slice(0, 6)).toEqual([extR1 + 2.0, 0, 5, extR1 + 2.0, 0, 0]);
+    expect(ovExt.rapidSegments.slice(6, 12)).toEqual([extR1 + 2.0, 0, 0, extR1, 0, 0]);
+    expect(ovExt.rapidSegments.slice(18, 24)).toEqual([extR1 + 2.0, 0, -4.5, extR1 + 2.0, 0, 5]);
+    expect(ovExt.rapidSegments.slice(24, 30)).toEqual([extR1 + 2.0, 0, 5, extR2 + 2.0, 0, 5]);
+    for (let i = 0; i < ovExt.rapidSegments.length; i += 3) {
+      expect(ovExt.rapidSegments[i]!).toBeGreaterThanOrEqual(extR2 - 1e-9);
+    }
+    expect(ovExt.boundingBox.max[0]).toBeCloseTo(extR1 + 2.0, 6);
     const ovIntLh = buildThreadMillOverlaySegments({ ...BASE_C1, handedness: 'left' }, evaluateThreadMillKinematics({ ...BASE_C1, handedness: 'left' }));
     expect(ovIntLh.cutSegments[2]).toBeCloseTo(0, 9);
     expect(ovIntLh.cutSegments[5]).toBeLessThan(0);
@@ -416,9 +428,12 @@ describe('EQ-CAM-016 Helical Thread-Milling Kinematics, Feed Comp, Deflection & 
     expect(ovExtLh.cutSegments[2]).toBeCloseTo(-1.5, 9);
     expect(ovExtLh.cutSegments[5]).toBeGreaterThan(-1.5);
     expect(ovExtLh.cutSegments).toHaveLength(2 * 1 * 18 * 6);
+    for (let i = 0; i < ovExtLh.rapidSegments.length; i += 3) {
+      expect(ovExtLh.rapidSegments[i]!).toBeGreaterThanOrEqual(extR2 - 1e-9);
+    }
   });
 
-  it('emits exact climb G02/G03 helical NC across all 4 combos, G20 inch mode, Bridgeport DRO zero forbidden tokens, and K-08 3x determinism', () => {
+  it('emits exact climb G02/G03 helical NC across all 4 combos (with external boss standoff), G20 inch mode, embedded mode, Bridgeport DRO zero forbidden tokens, and K-08 3x determinism', () => {
     const combos: readonly [ThreadMillKinematicsInput['side'], ThreadMillKinematicsInput['handedness'], 'G02' | 'G03', number, number][] = [
       ['internal', 'right', 'G03', -15.0, -13.5],
       ['internal', 'left', 'G02', 0.0, -1.5],
@@ -438,15 +453,57 @@ describe('EQ-CAM-016 Helical Thread-Milling Kinematics, Feed Comp, Deflection & 
       expect(lines[3]).toBe('G90 G94 G17 G21 G40 G49 G80');
       expect(lines[4]).toBe('T2 M06');
       expect(lines[5]).toBe('S4500 M03');
-      expect(lines[6]).toBe('G54 G00 X0.000 Y0.000');
       expect(lines[7]).toBe('G43 H02 Z5.000');
+      const fStr = res.programmedCenterlineFeedMmPerMin.toFixed(1);
+      if (side === 'internal') {
+        expect(lines[6]).toBe('G54 G00 X0.000 Y0.000');
+        expect(lines[8]).toBe(`G00 Z${expectedZStart.toFixed(3)}`);
+        expect(nc.code).toContain(`G01 X0.000 Y0.000 F${fStr}`);
+      } else {
+        // Defect #1 guard: external RH & LH NEVER move to X0.000 Y0.000; position radially outside boss before/after Z moves
+        const r1 = res.passes[0]!.orbitRadiusMm;
+        const rFinal = res.orbitPathRadiusMm;
+        const xOff1 = (r1 + 2.0).toFixed(3);
+        const xOffFinal = (rFinal + 2.0).toFixed(3);
+        expect(nc.code).not.toContain('X0.000 Y0.000');
+        expect(lines[6]).toBe(`G54 G00 X${xOff1} Y0.000`);
+        expect(lines.slice(8, 14)).toEqual([
+          `G00 X${xOff1} Y0.000`,
+          `G00 Z${expectedZStart.toFixed(3)}`,
+          `G01 X${r1.toFixed(3)} Y0.000 F${fStr}`,
+          `${expectedArc} X${r1.toFixed(3)} Y0.000 Z${expectedZEnd.toFixed(3)} I-${r1.toFixed(3)} J0.000 F${fStr}`,
+          `G01 X${xOff1} Y0.000 F${fStr}`,
+          'G00 Z5.000',
+        ]);
+        expect(lines.slice(14, 20)).toEqual([
+          `G00 X${xOffFinal} Y0.000`,
+          `G00 Z${expectedZStart.toFixed(3)}`,
+          `G01 X${rFinal.toFixed(3)} Y0.000 F${fStr}`,
+          `${expectedArc} X${rFinal.toFixed(3)} Y0.000 Z${expectedZEnd.toFixed(3)} I-${rFinal.toFixed(3)} J0.000 F${fStr}`,
+          `G01 X${xOffFinal} Y0.000 F${fStr}`,
+          'G00 Z5.000',
+        ]);
+        // No consecutive duplicate G00 Z5.000 before M05
+        expect(lines[lines.length - 6]).toBe(`G01 X${xOffFinal} Y0.000 F${fStr}`);
+      }
       expect(nc.code).toContain(`G00 Z${expectedZStart.toFixed(3)}`);
-      expect(nc.code).toContain(`${expectedArc} X${res.orbitPathRadiusMm.toFixed(3)} Y0.000 Z${expectedZEnd.toFixed(3)} I-${res.orbitPathRadiusMm.toFixed(3)} J0.000 F${res.programmedCenterlineFeedMmPerMin.toFixed(1)}`);
+      expect(nc.code).toContain(`${expectedArc} X${res.orbitPathRadiusMm.toFixed(3)} Y0.000 Z${expectedZEnd.toFixed(3)} I-${res.orbitPathRadiusMm.toFixed(3)} J0.000 F${fStr}`);
       expect(lines.slice(-5)).toEqual(['G00 Z5.000', 'M05', 'G53 G00 Z0.', 'M30', '%']);
       expect(nc.code).not.toContain('\r');
+
+      // Embedded mode emits strictly inner tool change + passes with zero %, O9201, M30, or G53
+      const emb = emitThreadMillNcOrDroSnippet(inp, res, true);
+      const embLines = emb.code.split('\n');
+      expect(embLines[0]).toBe('M05');
+      expect(embLines[1]).toBe('T2 M06');
+      expect(embLines[4]).toBe('G43 H02 Z5.000');
+      expect(emb.code).not.toContain('%');
+      expect(emb.code).not.toContain('O9201');
+      expect(emb.code).not.toContain('M30');
+      expect(emb.code).not.toContain('G53');
     }
 
-    // PathPilot .ngc & G20 inch mode
+    // PathPilot .ngc & G20 inch mode (internal + external standoff scaling)
     const tormachIn: ThreadMillKinematicsInput = { ...BASE_C1, machineId: 'tormach-1100mx', outputUnits: 'in' };
     const tormachRes = evaluateThreadMillKinematics(tormachIn);
     const tormachNc = emitThreadMillNcOrDroSnippet(tormachIn, tormachRes);
@@ -456,8 +513,18 @@ describe('EQ-CAM-016 Helical Thread-Milling Kinematics, Feed Comp, Deflection & 
     expect(tLines[0]).toBe('(SJ CAD HELICAL THREAD MILL - TORMACH PATHPILOT)');
     expect(tLines[2]).toBe('G90 G94 G17 G20 G40 G49 G80');
     expect(tLines[3]).toBe('T2 M06 G43 H02');
+    expect(tLines[5]).toBe('G54 G00 X0.0000 Y0.0000');
     expect(tLines[6]).toBe(`G00 Z${(5 / 25.4).toFixed(4)}`);
     expect(tLines.slice(-4)).toEqual([`G00 Z${(5 / 25.4).toFixed(4)}`, 'M05', 'G53 G0 Z0.', 'M30']);
+
+    const tormachExtIn: ThreadMillKinematicsInput = { ...tormachIn, side: 'external', cutterDiameterMm: 8.0, neckDiameterMm: 5.5 };
+    const tormachExtRes = evaluateThreadMillKinematics(tormachExtIn);
+    const tormachExtNc = emitThreadMillNcOrDroSnippet(tormachExtIn, tormachExtRes);
+    const extStandoffIn = ((tormachExtRes.passes[0]!.orbitRadiusMm + 2.0) / 25.4).toFixed(4);
+    expect(tormachExtNc.code).not.toContain('X0.0000 Y0.0000');
+    expect(tormachExtNc.code).toContain(`G54 G00 X${extStandoffIn} Y0.0000`);
+    expect(tormachExtNc.code).toContain(`G00 X${extStandoffIn} Y0.0000`);
+    expect(tormachExtNc.code.split('\n').slice(-4)).toEqual([`G00 Z${(5 / 25.4).toFixed(4)}`, 'M05', 'G53 G0 Z0.', 'M30']);
 
     // Bridgeport Series I zero forbidden G/M tokens (OR-04) + exact content
     const bpIn: ThreadMillKinematicsInput = { ...BASE_C1, machineId: 'bridgeport-series-1' };

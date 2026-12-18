@@ -374,11 +374,17 @@ export function buildThreadMillOverlaySegments(
   const dirZ = isCcwUp ? 1 : -1;
   const turns = Math.min(3, Math.max(1, Math.round(threadLen / input.pitchMm)));
   const steps = turns * 18;
-  let prev: Vec3 = [0, 0, SAFE_CLEARANCE_Z_MM];
+  const isExt = result.side === 'external';
+  let prev: Vec3 = [isExt ? Math.max(0.05, result.passes[0]!.orbitRadiusMm) + 2.0 : 0, 0, SAFE_CLEARANCE_Z_MM];
   for (const pass of result.passes) {
     const r = Math.max(0.05, pass.orbitRadiusMm);
-    push(rapid, prev, [0, 0, zStart]);
-    push(rapid, [0, 0, zStart], [r, 0, zStart]);
+    const xSafe = isExt ? r + 2.0 : 0;
+    if (isExt && prev[0] !== xSafe) {
+      push(rapid, prev, [xSafe, 0, SAFE_CLEARANCE_Z_MM]);
+      prev = [xSafe, 0, SAFE_CLEARANCE_Z_MM];
+    }
+    push(rapid, prev, [xSafe, 0, zStart]);
+    push(rapid, [xSafe, 0, zStart], [r, 0, zStart]);
     prev = [r, 0, zStart];
     for (let s = 1; s <= steps; s += 1) {
       const t = s / steps;
@@ -387,16 +393,20 @@ export function buildThreadMillOverlaySegments(
       push(cut, prev, next);
       prev = next;
     }
-    push(rapid, prev, [0, 0, prev[2]]);
-    prev = [0, 0, prev[2]];
+    push(rapid, prev, [xSafe, 0, prev[2]]);
+    prev = [xSafe, 0, prev[2]];
+    if (isExt) {
+      push(rapid, prev, [xSafe, 0, SAFE_CLEARANCE_Z_MM]);
+      prev = [xSafe, 0, SAFE_CLEARANCE_Z_MM];
+    }
   }
-  push(rapid, prev, [0, 0, SAFE_CLEARANCE_Z_MM]);
+  if (!isExt) push(rapid, prev, [0, 0, SAFE_CLEARANCE_Z_MM]);
   return { rapidSegments: rapid, cutSegments: cut, boundingBox: { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] } };
 }
 
 /** Emit climb-milling Haas NGC / Tormach PathPilot helical snippet or Bridgeport plain-English DRO sheet. */
 export function emitThreadMillNcOrDroSnippet(
-  input: ThreadMillKinematicsInput, result: ThreadMillKinematicsResult,
+  input: ThreadMillKinematicsInput, result: ThreadMillKinematicsResult, embedded = false,
 ): { readonly code: string; readonly fileExtension: '.nc' | '.ngc' | '.md'; readonly filename: string; readonly forbiddenCncTokenCount: number } {
   const units = input.outputUnits ?? 'mm';
   const scale = units === 'in' ? 1 / MM_PER_INCH : 1;
@@ -417,32 +427,51 @@ export function emitThreadMillNcOrDroSnippet(
   }
 
   const isHaas = input.machineId === 'haas-mini-mill';
+  const isExt = result.side === 'external';
   const blk = (...words: readonly string[]): string => words.join(' ');
   const isCcwUp = (result.side === 'internal' && result.handedness === 'right') || (result.side === 'external' && result.handedness === 'left');
   const arcCode = isCcwUp ? 'G03' : 'G02';
   const zStart = isCcwUp ? -threadLen : 0;
   const zEnd = isCcwUp ? -threadLen + input.pitchMm : -input.pitchMm;
+  const zSafe = fmt(SAFE_CLEARANCE_Z_MM * scale, dec);
   const fProg = fmt(result.programmedCenterlineFeedMmPerMin * scale, 1);
+  const radii = [...result.passes.map((p) => p.orbitRadiusMm), ...Array.from({ length: result.springPasses }, () => result.orbitPathRadiusMm)];
+  const xInit = fmt(isExt ? (radii[0]! + 2.0) * scale : 0, dec);
   const lines = [
-    ...(isHaas ? ['%', 'O9201 (SJ CAD HELICAL THREAD MILL - HAAS NGC)'] : ['(SJ CAD HELICAL THREAD MILL - TORMACH PATHPILOT)']),
-    `(${OR08_DEFAULT_OWNER_NOTE})`,
-    blk('G90', 'G94', 'G17', units === 'in' ? 'G20' : 'G21', 'G40', 'G49', 'G80'),
+    ...(embedded ? ['M05'] : [
+      ...(isHaas ? ['%', 'O9201 (SJ CAD HELICAL THREAD MILL - HAAS NGC)'] : ['(SJ CAD HELICAL THREAD MILL - TORMACH PATHPILOT)']),
+      `(${OR08_DEFAULT_OWNER_NOTE})`,
+      blk('G90', 'G94', 'G17', units === 'in' ? 'G20' : 'G21', 'G40', 'G49', 'G80'),
+    ]),
     isHaas ? 'T2 M06' : 'T2 M06 G43 H02',
     blk(`S${String(Math.round(input.spindleRpm))}`, 'M03'),
-    blk('G54', 'G00', 'X0.000', 'Y0.000'),
-    isHaas ? blk('G43', 'H02', `Z${fmt(SAFE_CLEARANCE_Z_MM * scale, dec)}`) : blk('G00', `Z${fmt(SAFE_CLEARANCE_Z_MM * scale, dec)}`),
+    blk('G54', 'G00', `X${xInit}`, `Y${fmt(0, dec)}`),
+    isHaas ? blk('G43', 'H02', `Z${zSafe}`) : blk('G00', `Z${zSafe}`),
   ];
-  const radii = [...result.passes.map((p) => p.orbitRadiusMm), ...Array.from({ length: result.springPasses }, () => result.orbitPathRadiusMm)];
   for (const radMm of radii) {
     const r = radMm * scale;
-    lines.push(
-      blk('G00', `Z${fmt(zStart * scale, dec)}`),
-      blk('G01', `X${fmt(r, dec)}`, `Y${fmt(0, dec)}`, `F${fProg}`),
-      blk(arcCode, `X${fmt(r, dec)}`, `Y${fmt(0, dec)}`, `Z${fmt(zEnd * scale, dec)}`, `I${fmt(-r, dec)}`, `J${fmt(0, dec)}`, `F${fProg}`),
-      blk('G01', `X${fmt(0, dec)}`, `Y${fmt(0, dec)}`, `F${fProg}`),
-    );
+    if (isExt) {
+      const xStandoff = (radMm + 2.0) * scale;
+      lines.push(
+        blk('G00', `X${fmt(xStandoff, dec)}`, `Y${fmt(0, dec)}`),
+        blk('G00', `Z${fmt(zStart * scale, dec)}`),
+        blk('G01', `X${fmt(r, dec)}`, `Y${fmt(0, dec)}`, `F${fProg}`),
+        blk(arcCode, `X${fmt(r, dec)}`, `Y${fmt(0, dec)}`, `Z${fmt(zEnd * scale, dec)}`, `I${fmt(-r, dec)}`, `J${fmt(0, dec)}`, `F${fProg}`),
+        blk('G01', `X${fmt(xStandoff, dec)}`, `Y${fmt(0, dec)}`, `F${fProg}`),
+        blk('G00', `Z${zSafe}`),
+      );
+    } else {
+      lines.push(
+        blk('G00', `Z${fmt(zStart * scale, dec)}`),
+        blk('G01', `X${fmt(r, dec)}`, `Y${fmt(0, dec)}`, `F${fProg}`),
+        blk(arcCode, `X${fmt(r, dec)}`, `Y${fmt(0, dec)}`, `Z${fmt(zEnd * scale, dec)}`, `I${fmt(-r, dec)}`, `J${fmt(0, dec)}`, `F${fProg}`),
+        blk('G01', `X${fmt(0, dec)}`, `Y${fmt(0, dec)}`, `F${fProg}`),
+      );
+    }
   }
-  lines.push(blk('G00', `Z${fmt(SAFE_CLEARANCE_Z_MM * scale, dec)}`), 'M05', isHaas ? 'G53 G00 Z0.' : 'G53 G0 Z0.', 'M30', ...(isHaas ? ['%'] : []));
+  if (!embedded) {
+    lines.push(...(isExt ? [] : [blk('G00', `Z${zSafe}`)]), 'M05', isHaas ? 'G53 G00 Z0.' : 'G53 G0 Z0.', 'M30', ...(isHaas ? ['%'] : []));
+  }
   const code = lines.join('\n');
   return { code, fileExtension: isHaas ? '.nc' : '.ngc', filename: isHaas ? 'thread-mill-haas-ngc.nc' : 'thread-mill-pathpilot.ngc', forbiddenCncTokenCount: findForbiddenCncCodeTokens(code).length };
 }

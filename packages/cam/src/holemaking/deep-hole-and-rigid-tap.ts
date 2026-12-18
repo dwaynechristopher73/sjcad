@@ -354,7 +354,7 @@ function shiftContourX(contour: Contour2D, dx: number): Contour2D {
   const curves: Curve2D[] = contour.curves.map((c): Curve2D =>
     c.kind === 'line' ? { kind: 'line', start: [c.start[0] + dx, c.start[1]], end: [c.end[0] + dx, c.end[1]] } : c,
   );
-  return { ...contour, id: `shifted-${contour.id}`, curves };
+  return { ...contour, id: `shifted-${contour.id}`, ...(contour.parentContourId !== undefined ? { parentContourId: `shifted-${contour.parentContourId}` } : {}), curves };
 }
 
 function buildDrillTapOverlay(drill: DeepHolePeckResult | null, tap: RigidTapResult | null, xOff: number): HolemakingOverlaySegments {
@@ -482,6 +482,7 @@ export function buildHolemakingWorkbench(input: HolemakingWorkbenchInput): Holem
     ncSnippet = lines.join('\n'); fileExtension = '.md'; filename = 'holemaking-bridgeport-dro.md';
   } else {
     const isHaas = machineId === 'haas-mini-mill';
+    const zSafe = fmt(SAFE_CLEARANCE_Z_MM * scale, dec);
     const blk = (...words: readonly string[]): string => words.join(' ');
     const lines = [
       ...(isHaas ? ['%', 'O9202 (SJ CAD HOLEMAKING WORKBENCH - HAAS NGC)'] : ['(SJ CAD HOLEMAKING WORKBENCH - TORMACH PATHPILOT)']),
@@ -489,13 +490,13 @@ export function buildHolemakingWorkbench(input: HolemakingWorkbenchInput): Holem
     ];
     if (drill !== null) {
       const cyc = drill.peckTier === 'standard-g81' ? 'G81' : drill.peckTier === 'chip-break-g73' ? 'G73' : 'G83';
-      lines.push(isHaas ? 'T1 M06' : 'T1 M06 G43 H01', blk(`S${String(Math.round(drInput.spindleRpm))}`, 'M03'), blk('G54', 'G00', 'X0.000', 'Y0.000'), blk(cyc, 'G98', 'X0.000', 'Y0.000', `Z${fmt(-drill.totalDrillDepthMm * scale, dec)}`, `R${fmt(2.0 * scale, dec)}`, ...(cyc === 'G81' ? [] : [`Q${fmt(drill.peckDepthsMm[0]! * scale, dec)}`]), `F${fmt(drill.feedRateMmPerMin * scale, 1)}`), 'G80');
+      lines.push(isHaas ? 'T1 M06' : 'T1 M06 G43 H01', blk(`S${String(Math.round(drInput.spindleRpm))}`, 'M03'), blk('G54', 'G00', 'X0.000', 'Y0.000'), isHaas ? blk('G43', 'H01', `Z${zSafe}`) : blk('G00', `Z${zSafe}`), blk(cyc, 'G98', 'X0.000', 'Y0.000', `Z${fmt(-drill.totalDrillDepthMm * scale, dec)}`, `R${fmt(2.0 * scale, dec)}`, ...(cyc === 'G81' ? [] : [`Q${fmt(drill.peckDepthsMm[0]! * scale, dec)}`]), `F${fmt(drill.feedRateMmPerMin * scale, 1)}`), 'G80');
     }
     if (rigidTap !== null) {
-      lines.push(isHaas ? 'T3 M06' : 'T3 M06 G43 H03', blk(`S${String(Math.round(tapInput.spindleRpm))}`, 'M03'), ...(isHaas ? [blk('M29', `S${String(Math.round(tapInput.spindleRpm))}`)] : []), blk('G84', 'G98', 'X0.000', 'Y0.000', `Z${fmt(-tapInput.threadDepthMm * scale, dec)}`, `R${fmt(2.0 * scale, dec)}`, `F${fmt(rigidTap.synchronizedFeedMmPerMin * scale, 2)}`), 'G80');
+      lines.push('M05', isHaas ? 'T3 M06' : 'T3 M06 G43 H03', blk(`S${String(Math.round(tapInput.spindleRpm))}`, 'M03'), blk('G54', 'G00', 'X0.000', 'Y0.000'), isHaas ? blk('G43', 'H03', `Z${zSafe}`) : blk('G00', `Z${zSafe}`), ...(isHaas ? [blk('M29', `S${String(Math.round(tapInput.spindleRpm))}`)] : []), blk('G84', 'G98', 'X0.000', 'Y0.000', `Z${fmt(-tapInput.threadDepthMm * scale, dec)}`, `R${fmt(2.0 * scale, dec)}`, `F${fmt(rigidTap.synchronizedFeedMmPerMin * scale, 2)}`), 'G80');
     }
-    if (threadMill !== null) lines.push('(--- HELICAL THREAD MILL PASSES ---)', emitThreadMillNcOrDroSnippet(tmInput, threadMill).code);
-    lines.push(blk('G00', `Z${fmt(SAFE_CLEARANCE_Z_MM * scale, dec)}`), 'M05', isHaas ? 'G53 G00 Z0.' : 'G53 G0 Z0.', 'M30', ...(isHaas ? ['%'] : []));
+    if (threadMill !== null) lines.push('(--- HELICAL THREAD MILL PASSES ---)', emitThreadMillNcOrDroSnippet(tmInput, threadMill, true).code);
+    lines.push(...(threadMill?.side === 'external' ? [] : [blk('G00', `Z${zSafe}`)]), 'M05', isHaas ? 'G53 G00 Z0.' : 'G53 G0 Z0.', 'M30', ...(isHaas ? ['%'] : []));
     ncSnippet = lines.join('\n'); fileExtension = isHaas ? '.nc' : '.ngc'; filename = isHaas ? 'holemaking-haas-ngc.nc' : 'holemaking-pathpilot.ngc';
   }
 

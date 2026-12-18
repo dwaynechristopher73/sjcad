@@ -523,7 +523,7 @@ describe('EQ-CAM-017 Deep-Hole Peck-Drilling & Rigid-Tapping Overtravel Mechanic
       }
     }
 
-    // Verify full-holemaking-workbench Haas NC exact lines, warnings, non-overlapping schematic, and 3D overlay bounds
+    // Verify full-holemaking-workbench Haas NC exact lines (Defect #2: G43 H01/H03/H02, M05 before tool changes, strictly 1 O9202 / 1 M30 / 2 %, 0 O9201)
     const fullWb = buildHolemakingWorkbench({ mode: 'full-holemaking-workbench' });
     expect(fullWb.warnings).toHaveLength(0);
     expect(fullWb.filename).toBe('holemaking-haas-ngc.nc');
@@ -534,24 +534,88 @@ describe('EQ-CAM-017 Deep-Hole Peck-Drilling & Rigid-Tapping Overtravel Mechanic
     expect(fullLines[4]).toBe('T1 M06');
     expect(fullLines[5]).toBe('S3500 M03');
     expect(fullLines[6]).toBe('G54 G00 X0.000 Y0.000');
-    expect(fullLines[7]).toBe('G81 G98 X0.000 Y0.000 Z-25.000 R2.000 F525.0');
-    expect(fullLines[8]).toBe('G80');
-    expect(fullLines[9]).toBe('T3 M06');
-    expect(fullLines[10]).toBe('S600 M03');
-    expect(fullLines[11]).toBe('M29 S600');
-    expect(fullLines[12]).toBe('G84 G98 X0.000 Y0.000 Z-15.000 R2.000 F900.00');
-    expect(fullLines[13]).toBe('G80');
-    expect(fullLines[14]).toBe('(--- HELICAL THREAD MILL PASSES ---)');
+    expect(fullLines[7]).toBe('G43 H01 Z5.000');
+    expect(fullLines[8]).toBe('G81 G98 X0.000 Y0.000 Z-25.000 R2.000 F525.0');
+    expect(fullLines[9]).toBe('G80');
+    expect(fullLines[10]).toBe('M05');
+    expect(fullLines[11]).toBe('T3 M06');
+    expect(fullLines[12]).toBe('S600 M03');
+    expect(fullLines[13]).toBe('G54 G00 X0.000 Y0.000');
+    expect(fullLines[14]).toBe('G43 H03 Z5.000');
+    expect(fullLines[15]).toBe('M29 S600');
+    expect(fullLines[16]).toBe('G84 G98 X0.000 Y0.000 Z-15.000 R2.000 F900.00');
+    expect(fullLines[17]).toBe('G80');
+    expect(fullLines[18]).toBe('(--- HELICAL THREAD MILL PASSES ---)');
+    expect(fullLines[19]).toBe('M05');
+    expect(fullLines[20]).toBe('T2 M06');
+    expect(fullLines[21]).toBe('S4500 M03');
+    expect(fullLines[22]).toBe('G54 G00 X0.000 Y0.000');
+    expect(fullLines[23]).toBe('G43 H02 Z5.000');
     expect(fullWb.ncSnippet).toContain('G03 X2.000 Y0.000 Z-13.500 I-2.000 J0.000 F162.0');
     expect(fullLines.slice(-5)).toEqual(['G00 Z5.000', 'M05', 'G53 G00 Z0.', 'M30', '%']);
+    expect(fullLines.filter((l) => l === '%')).toHaveLength(2);
+    expect(fullLines.filter((l) => l.startsWith('O9202'))).toHaveLength(1);
+    expect(fullWb.ncSnippet).not.toContain('O9201');
+    expect(fullLines.filter((l) => l === 'M30')).toHaveLength(1);
     expect(fullWb.schematic2D.name).toBe('cam-holemaking-workbench-schematic');
     const shiftedBlock = fullWb.schematic2D.layers[0]!.contours.find((c) => c.id === 'shifted-holemaking-workpiece-block')!;
+    const shiftedCavity = fullWb.schematic2D.layers[0]!.contours.find((c) => c.id === 'shifted-holemaking-drill-cavity')!;
+    expect(shiftedBlock.parentContourId).toBeUndefined();
+    expect(shiftedCavity.parentContourId).toBe('shifted-holemaking-workpiece-block');
     const sXs = shiftedBlock.curves.flatMap((c) => (c.kind === 'line' ? [c.start[0], c.end[0]] : []));
     expect(Math.min(...sXs)).toBeCloseTo(13.5 + 6.0, 4);
     expect(fullWb.segments.boundingBox.min[0]).toBeCloseTo(-2.0, 6);
     expect(fullWb.segments.boundingBox.min[2]).toBeCloseTo(-25.0, 9);
     expect(fullWb.segments.boundingBox.max[0]).toBe(18);
     expect(fullWb.segments.boundingBox.max[2]).toBe(5);
+
+    // Haas full-holemaking-workbench with external threadMill: zero nested %, O9201, M30, zero duplicate G00 Z5.000, radial boss standoff
+    const fullExtWb = buildHolemakingWorkbench({
+      mode: 'full-holemaking-workbench',
+      threadMill: {
+        majorDiameterMm: 10, pitchMm: 1.5, side: 'external', handedness: 'right', cutterDiameterMm: 8.0, neckDiameterMm: 5.5,
+        spindleRpm: 4500, targetChipLoadMm: 0.03, materialId: 'al-6061-t6', machineId: 'haas-mini-mill',
+      },
+    });
+    const fullExtLines = fullExtWb.ncSnippet.split('\n');
+    expect(fullExtLines.filter((l) => l === '%')).toHaveLength(2);
+    expect(fullExtLines.filter((l) => l.startsWith('O9202'))).toHaveLength(1);
+    expect(fullExtWb.ncSnippet).not.toContain('O9201');
+    expect(fullExtLines.filter((l) => l === 'M30')).toHaveLength(1);
+    expect(fullExtLines.slice(-5)).toEqual(['G00 Z5.000', 'M05', 'G53 G00 Z0.', 'M30', '%']);
+    expect(fullExtLines[fullExtLines.length - 6]).not.toBe('G00 Z5.000');
+    const extTmSection = fullExtWb.ncSnippet.split('(--- HELICAL THREAD MILL PASSES ---)')[1]!;
+    expect(extTmSection).not.toContain('X0.000 Y0.000');
+    expect(extTmSection).toContain('G43 H02 Z5.000');
+
+    // PathPilot full-holemaking-workbench: 0 %, 0 O9201/O9202, 1 trailing M30, safe Z before every cycle & pass, M05 before tool changes
+    const ppFullWb = buildHolemakingWorkbench({
+      mode: 'full-holemaking-workbench',
+      threadMill: {
+        majorDiameterMm: 10, pitchMm: 1.5, side: 'internal', handedness: 'right', cutterDiameterMm: 6.0, neckDiameterMm: 4.0,
+        spindleRpm: 4500, targetChipLoadMm: 0.03, materialId: 'al-6061-t6', machineId: 'tormach-1100mx',
+      },
+      drill: { ...BASE_C2, machineId: 'tormach-1100mx' },
+      rigidTap: { ...BASE_C3, machineId: 'tormach-1100mx', spindleRpm: 350 },
+    });
+    const ppFullLines = ppFullWb.ncSnippet.split('\n');
+    expect(ppFullWb.fileExtension).toBe('.ngc');
+    expect(ppFullLines.filter((l) => l === '%')).toHaveLength(0);
+    expect(ppFullWb.ncSnippet).not.toContain('O9201');
+    expect(ppFullWb.ncSnippet).not.toContain('O9202');
+    expect(ppFullLines.filter((l) => l === 'M30')).toHaveLength(1);
+    expect(ppFullLines[3]).toBe('T1 M06 G43 H01');
+    expect(ppFullLines[6]).toBe('G00 Z5.000');
+    expect(ppFullLines[9]).toBe('M05');
+    expect(ppFullLines[10]).toBe('T3 M06 G43 H03');
+    expect(ppFullLines[12]).toBe('G54 G00 X0.000 Y0.000');
+    expect(ppFullLines[13]).toBe('G00 Z5.000');
+    expect(ppFullLines[16]).toBe('(--- HELICAL THREAD MILL PASSES ---)');
+    expect(ppFullLines[17]).toBe('M05');
+    expect(ppFullLines[18]).toBe('T2 M06 G43 H02');
+    expect(ppFullLines[20]).toBe('G54 G00 X0.000 Y0.000');
+    expect(ppFullLines[21]).toBe('G00 Z5.000');
+    expect(ppFullLines.slice(-4)).toEqual(['G00 Z5.000', 'M05', 'G53 G0 Z0.', 'M30']);
 
     // Non-M10x1.5 preset defaults (M12x1.75 & M6x1.0) + isolated owner-calibrated propagation (threadMill / drill / rigidTap)
     const m12Wb = buildHolemakingWorkbench({ mode: 'full-holemaking-workbench', threadPresetId: 'M12x1.75' });
@@ -610,15 +674,20 @@ describe('EQ-CAM-017 Deep-Hole Peck-Drilling & Rigid-Tapping Overtravel Mechanic
     expect(tormachWb.filename).toBe('holemaking-pathpilot.ngc');
     expect(tormachWb.sourceTag).toBe('owner-calibrated');
     const tLines = tormachWb.ncSnippet.split('\n');
+    const zSafeIn = (5 / 25.4).toFixed(4);
     expect(tLines[0]).toBe('(SJ CAD HOLEMAKING WORKBENCH - TORMACH PATHPILOT)');
     expect(tLines[2]).toBe('G90 G94 G17 G20 G40 G49 G80');
     expect(tLines[3]).toBe('T1 M06 G43 H01');
-    expect(tLines[8]).toBe('T3 M06 G43 H03');
+    expect(tLines[6]).toBe(`G00 Z${zSafeIn}`);
+    expect(tLines[9]).toBe('M05');
+    expect(tLines[10]).toBe('T3 M06 G43 H03');
+    expect(tLines[12]).toBe('G54 G00 X0.000 Y0.000');
+    expect(tLines[13]).toBe(`G00 Z${zSafeIn}`);
     expect(tormachWb.ncSnippet).toContain('G73 G98 X0.000 Y0.000');
     expect(tormachWb.ncSnippet).toContain('Q0.5020');
     expect(tormachWb.ncSnippet).not.toContain('M29');
     expect(tormachWb.ncSnippet).toContain('G84 G98 X0.000 Y0.000');
-    expect(tLines.slice(-4)).toEqual([`G00 Z${(5 / 25.4).toFixed(4)}`, 'M05', 'G53 G0 Z0.', 'M30']);
+    expect(tLines.slice(-4)).toEqual([`G00 Z${zSafeIn}`, 'M05', 'G53 G0 Z0.', 'M30']);
 
     const g83Wb = buildHolemakingWorkbench({
       mode: 'drill-and-tap-only',
