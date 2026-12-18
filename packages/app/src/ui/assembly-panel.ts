@@ -24,8 +24,10 @@ import {
   createStatusLine,
   createStudioRow,
   createTableRow,
+  mountWorkbenchDrawer,
   setDisabled,
   syncBannerText,
+  syncStatusOrReset,
 } from './panel-helpers.js';
 import type {
   AssemblyBomRowPayload,
@@ -337,18 +339,13 @@ export class AssemblyWorkbenchPanel {
       ),
     );
 
-    const element = createEl(
-      'section',
-      {
-        className: 'studio-drawer asm-panel',
-        testId: 'assembly-panel',
-        attrs: { 'aria-label': 'Assembly Workbench Panel' },
-      },
+    const element = mountWorkbenchDrawer(
+      'studio-drawer asm-panel',
+      'assembly-panel',
+      'Assembly Workbench Panel',
       header,
       body,
     );
-    element.hidden = true;
-    element.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.element = element;
 
     const renderTreeNodes = (
@@ -538,13 +535,16 @@ export class AssemblyWorkbenchPanel {
         bomBodyEl.replaceChildren();
       }
 
-      if (st.lastStepExport !== null) {
-        applyDataset(stepStatusEl, { state: 'valid', stepBytes: String(st.lastStepExport.bytes) });
-        stepStatusEl.textContent = `PASS: ${st.lastStepExport.filename} (${st.lastStepExport.schema}, ${String(st.lastStepExport.leafCount)} leaves, ${String(st.lastStepExport.bytes)} B)`;
-      } else {
-        clearDataset(stepStatusEl, 'state', 'stepBytes');
-        stepStatusEl.textContent = 'AP242 XCAF STEP export preserves hierarchy & part colors.';
-      }
+      syncStatusOrReset(
+        stepStatusEl,
+        st.lastStepExport !== null,
+        st.lastStepExport !== null
+          ? `PASS: ${st.lastStepExport.filename} (${st.lastStepExport.schema}, ${String(st.lastStepExport.leafCount)} leaves, ${String(st.lastStepExport.bytes)} B)`
+          : '',
+        st.lastStepExport !== null ? { state: 'valid', stepBytes: String(st.lastStepExport.bytes) } : {},
+        'AP242 XCAF STEP export preserves hierarchy & part colors.',
+        ['state', 'stepBytes'],
+      );
     };
   }
 }

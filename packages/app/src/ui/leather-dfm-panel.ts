@@ -31,6 +31,8 @@ import {
   makeNumInput,
   sel,
   setDisabled,
+  setStatusBox,
+  syncBannerText,
 } from './panel-helpers.js';
 import type {
   LeatherCamExportFormatKind,
@@ -351,8 +353,7 @@ export class LeatherDfmPanel {
         syncDatumInputDisplay();
       }
 
-      errorEl.hidden = state.error === null;
-      errorEl.textContent = state.error ?? '';
+      syncBannerText(errorEl, state.error);
       setDisabled(state.busy, evalBtn, exportClickerBtn, exportDstBtn);
 
       const r = state.result;
@@ -361,8 +362,7 @@ export class LeatherDfmPanel {
       exportSvgBtn.disabled = state.busy || laserLocked;
 
       if (state.lastExport !== null) {
-        exportStatusEl.textContent = state.lastExport.summary;
-        applyDataset(exportStatusEl, { ok: String(state.lastExport.ok) });
+        setStatusBox(exportStatusEl, state.lastExport.summary, { ok: String(state.lastExport.ok) });
       }
 
       const advText = [
@@ -372,8 +372,7 @@ export class LeatherDfmPanel {
           ),
         ),
       ].join(' ');
-      advisoryEl.hidden = advText.length === 0;
-      advisoryEl.textContent = advText;
+      syncBannerText(advisoryEl, advText);
 
       if (r === null) return;
 

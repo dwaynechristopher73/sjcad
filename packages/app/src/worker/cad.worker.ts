@@ -789,6 +789,28 @@ function omitUndef<T extends Record<string, unknown>>(
   return out as { [K in keyof T]?: Exclude<T[K], undefined> };
 }
 
+/** Cold worker property picker/renamer with optional fallback or undefined-omission (`W34-R2`). */
+function mapProps(
+  src: object | null | undefined,
+  keys: readonly (string | readonly [string, string])[],
+  fallback?: unknown,
+  omitMissing = false,
+): Record<string, unknown> {
+  const rec = src as Record<string, unknown> | null | undefined;
+  const out: Record<string, unknown> = {};
+  for (const entry of keys) {
+    const dst = typeof entry === 'string' ? entry : entry[0];
+    const k = typeof entry === 'string' ? entry : entry[1];
+    const v = rec?.[k];
+    if (omitMissing) {
+      if (v !== undefined) out[dst] = v;
+    } else {
+      out[dst] = fallback === undefined ? v : (v ?? fallback);
+    }
+  }
+  return out;
+}
+
 function bboxSpan2D(b: { readonly min: readonly number[]; readonly max: readonly number[] }): {
   readonly widthMm: number;
   readonly heightMm: number;
@@ -1421,20 +1443,15 @@ function handleRunUnrollSquish(
   const perTriangleMinStretch = new Float32Array(strain.perTriangleMinStretch);
   const squishBackCurve3D = packVec3Array(squishBackRes.points3D);
 
-  const payload: UnrollSquishResultPayload = {
+  const payload = {
     patternId: unroll.patternId,
     surfacePreset: params.surfacePreset,
     elasticityPreset: params.elasticityPreset,
-    developabilityClass: strain.developabilityClass,
-    algorithmUsed: strain.algorithmUsed,
-    area3DMm2: strain.area3DMm2,
-    area2DMm2: strain.area2DMm2,
-    areaDeltaPct: strain.areaDeltaPct,
-    maxBoundaryEdgeErrorMm: strain.maxBoundaryEdgeErrorMm,
-    maxArealStrainPct: strain.maxArealStrainPct,
-    maxLinearStretchPct: strain.maxLinearStretchPct,
-    maxLinearCompressionPct: strain.maxLinearCompressionPct,
-    invertedTriangleCount: strain.invertedTriangleCount,
+    ...mapProps(strain, [
+      'developabilityClass', 'algorithmUsed', 'area3DMm2', 'area2DMm2', 'areaDeltaPct',
+      'maxBoundaryEdgeErrorMm', 'maxArealStrainPct', 'maxLinearStretchPct',
+      'maxLinearCompressionPct', 'invertedTriangleCount',
+    ]),
     vertexCount: vertices3D.length / 3,
     triangleCount: triangles.length / 3,
     vertices3D,
@@ -1446,22 +1463,18 @@ function handleRunUnrollSquish(
     squishBack: {
       sampleCount: squishBackRes.points3D.length,
       maxRoundTripErrorMm,
-      allInsideDomain: squishBackRes.allInsideDomain,
-      maxBoundaryDistanceMm: squishBackRes.maxBoundaryDistanceMm,
+      ...mapProps(squishBackRes, ['allInsideDomain', 'maxBoundaryDistanceMm']),
     },
     hideValidation: {
-      hideId: hideProfile.id,
-      hideName: hideProfile.name,
-      tannage: hideProfile.tannage,
-      resolvedPreset: resolvedHide.elasticityPreset,
-      hasMeasuredStretchLimits: resolvedHide.hasMeasuredStretchLimits,
+      ...mapProps(hideProfile, [['hideId', 'id'], ['hideName', 'name'], 'tannage']),
+      ...mapProps(resolvedHide, [['resolvedPreset', 'elasticityPreset'], 'hasMeasuredStretchLimits']),
       withinLimits: hideCheck.withinLimits ?? null,
       diagnostics: [...resolvedHide.diagnostics, ...hideCheck.diagnostics],
     },
     svgPreview: exportLightburnSvg(exportDoc, 4, 0.6).content,
     warnings: unroll.warnings,
     durationMs: performance.now() - startMs,
-  };
+  } as unknown as UnrollSquishResultPayload;
 
   return {
     payload,
@@ -1606,18 +1619,23 @@ export function buildLeatherProductionForWorker(
       netYieldPct,
       interlockCapacityGainRatio: hideYield?.interlockCapacityGainRatio ?? 1,
       stitchArcDifferentialMm: wb.contoured?.stitchArcDifferentialMm ?? null,
-      fastenerPostFitStatus: fa?.postFitStatus ?? null,
-      recommendedPostMm: fa?.recommendedStandardPostMm ?? null,
-      fastenerSafetyFactor: fa?.safetyFactor ?? null,
-      workingLaceStrandCount: ld?.workingStrandCount ?? null,
-      spliceCount: ld?.spliceCount ?? null,
+      ...mapProps(
+        fa,
+        [
+          ['fastenerPostFitStatus', 'postFitStatus'],
+          ['recommendedPostMm', 'recommendedStandardPostMm'],
+          ['fastenerSafetyFactor', 'safetyFactor'],
+        ],
+        null,
+      ),
+      ...mapProps(ld, [['workingLaceStrandCount', 'workingStrandCount'], 'spliceCount'], null),
       spiralDiscDiameterMm: ld?.spiralDisc.outerDiameterMm ?? null,
       totalCuttingRuleMm,
       tonnageStatus: clickerTonnage.tonnageStatus,
       costStatus,
       warnings,
       productionSheetMarkdown,
-    },
+    } as LeatherProductionReportSummary,
     note: formatLeatherWorkbenchNote(wb.mode, wb.patterns.length, totalCuttingRuleMm, `Hide ${totalGrossHideSqFt.toFixed(2)} ft² · Cost ${costStatus}`),
   };
 }
@@ -1638,52 +1656,53 @@ export function buildLeatherFormingForWorker(
     mode,
     wetMold:
       mode === 'wet-mold-tooling'
-        ? omitUndef({
-            drawDepthMm: p?.buckDepthMm,
-            draftAngleDeg: p?.draftAngleDeg,
-            candidateCavityGapMm: p?.candidateCavityGapMm,
-            stitchClearanceMm: p?.stitchClearanceMm,
-            measuredWetStretchLimitPct: p?.measuredWetStretchLimitPct,
-            formingPressureMpa: p?.formingPressureMpa,
-            materialLabel: mat,
-            topEdgeRadiusMm: p?.topEdgeRadiusMm,
-            planCornerRadiusMm: p?.planCornerRadiusMm,
-            dryThicknessMm: p?.dryThicknessMm,
-            flangeSlipFraction: p?.flangeSlipFraction,
-          })
+        ? {
+            ...mapProps(
+              p,
+              [
+                ['drawDepthMm', 'buckDepthMm'],
+                'draftAngleDeg', 'candidateCavityGapMm', 'stitchClearanceMm',
+                'measuredWetStretchLimitPct', 'formingPressureMpa',
+                'topEdgeRadiusMm', 'planCornerRadiusMm', 'dryThicknessMm', 'flangeSlipFraction',
+              ],
+              undefined,
+              true,
+            ),
+            ...(mat !== undefined ? { materialLabel: mat } : {}),
+          }
         : undefined,
     cornerDart:
       mode === 'turned-gusset-darts'
-        ? omitUndef({
-            cornerStitchRadiusMm: p?.cornerStitchRadiusMm,
-            pipingCordDiameterMm: p?.pipingCordDiameterMm,
-            seamSkiveReduction: p?.seamSkivePct !== undefined ? p.seamSkivePct / 100 : undefined,
-            temper: p?.temper,
-            seamAllowanceMm: p?.seamAllowanceMm,
-            shellThicknessMm: p?.shellThicknessMm,
-            linerThicknessMm: p?.linerThicknessMm,
-            pipingWrapThicknessMm: p?.pipingWrapThicknessMm,
-            materialLabel: mat,
-          })
+        ? {
+            ...mapProps(
+              p,
+              [
+                'cornerStitchRadiusMm', 'pipingCordDiameterMm', 'temper',
+                'seamAllowanceMm', 'shellThicknessMm', 'linerThicknessMm', 'pipingWrapThicknessMm',
+              ],
+              undefined,
+              true,
+            ),
+            ...omitUndef({
+              seamSkiveReduction: p?.seamSkivePct !== undefined ? p.seamSkivePct / 100 : undefined,
+              materialLabel: mat,
+            }),
+          }
         : undefined,
     seamBalance:
       mode === 'seam-tension-balance'
-        ? omitUndef({
-            stitchMode: p?.stitchMode,
-            needleNm: p?.needleNm,
-            topTensionN: p?.topTensionN,
-            bobbinTensionN: p?.bobbinTensionN,
-            stackThicknessMm: p?.stackThicknessMm,
-            pitchMm: p?.pitchMm,
-            topThreadDiaMm: p?.topThreadDiaMm,
-            bobbinThreadDiaMm: p?.bobbinThreadDiaMm,
-            topBreakStrengthN: p?.topBreakStrengthN,
-            bobbinBreakStrengthN: p?.bobbinBreakStrengthN,
-            holeLengthMm: p?.holeLengthMm,
-          })
+        ? mapProps(
+            p,
+            [
+              'stitchMode', 'needleNm', 'topTensionN', 'bobbinTensionN',
+              'stackThicknessMm', 'pitchMm', 'topThreadDiaMm', 'bobbinThreadDiaMm',
+              'topBreakStrengthN', 'bobbinBreakStrengthN', 'holeLengthMm',
+            ],
+            undefined,
+            true,
+          )
         : undefined,
   });
-  const { wetMold: wm, cornerDart: cd, seamBalance: sb } = wb;
   return {
     title: wb.title,
     patterns: wb.patterns,
@@ -1693,28 +1712,31 @@ export function buildLeatherFormingForWorker(
       passed: wb.passed,
       co2LaserBlocked: wb.co2LaserBlocked,
       totalCuttingRuleMm: wb.totalCuttingRuleMm,
-      cavityFitStatus: wm?.cavityFitStatus ?? null,
-      stretchStatus: wm?.stretchStatus ?? null,
-      peakMeridionalStretchPct: wm?.peakMeridionalStretchPct ?? null,
-      wallThinningPct: wm?.wallThinningPct ?? null,
-      predictedMinWallThicknessMm: wm?.predictedMinWallThicknessMm ?? null,
-      presserFootCollision: wm?.presserFootCollision ?? null,
-      measuredWithinOwnerLimit: wm?.measuredWithinOwnerLimit ?? null,
-      pressForceStatus: wm?.pressForceStatus ?? null,
-      turnStatus: cd?.turnStatus ?? null,
-      dartCountPerCorner: cd?.dartCountPerCorner ?? null,
-      pipingStripWidthMm: cd?.pipingStripWidthMm ?? null,
-      pipingPinchFail: cd?.pipingPinchFail ?? null,
-      turnInversionIndex: cd?.turnInversionIndex ?? null,
-      needleFitStatus: sb?.needleFitStatus ?? null,
-      tensionBalanceStatus: sb?.tensionBalanceStatus ?? null,
-      knotDepthFraction: sb?.knotDepthFraction ?? null,
-      targetCenteringTopTensionN: sb?.targetCenteringTopTensionN ?? null,
-      singleCutIntegrityRatio: sb?.singleCutIntegrityRatio ?? null,
+      ...mapProps(
+        wb.wetMold,
+        [
+          'cavityFitStatus', 'stretchStatus', 'peakMeridionalStretchPct', 'wallThinningPct',
+          'predictedMinWallThicknessMm', 'presserFootCollision', 'measuredWithinOwnerLimit', 'pressForceStatus',
+        ],
+        null,
+      ),
+      ...mapProps(
+        wb.cornerDart,
+        ['turnStatus', 'dartCountPerCorner', 'pipingStripWidthMm', 'pipingPinchFail', 'turnInversionIndex'],
+        null,
+      ),
+      ...mapProps(
+        wb.seamBalance,
+        [
+          'needleFitStatus', 'tensionBalanceStatus', 'knotDepthFraction',
+          'targetCenteringTopTensionN', 'singleCutIntegrityRatio',
+        ],
+        null,
+      ),
       warnings: wb.warnings,
       calculationSheetMarkdown: wb.calculationSheetMarkdown,
       reportJson: wb.reportJson,
-    },
+    } as LeatherFormingReportSummary,
     note: formatLeatherWorkbenchNote(wb.mode, wb.patterns.length, wb.totalCuttingRuleMm, wb.passed ? 'PASS' : 'CHECK'),
   };
 }
@@ -1738,6 +1760,7 @@ export function buildLeatherClosureForWorker(
   const chapeT = p?.chapeThicknessMm ?? 3.2;
   const isFull = mode === 'full-closure-workbench';
   const wantHandle = isFull || mode === 'handle-chape-anchor';
+  const matOpt = mat !== undefined ? { materialLabel: mat } : {};
   const wb = buildLeatherClosureWorkbench({
     mode,
     zipper:
@@ -1745,16 +1768,18 @@ export function buildLeatherClosureForWorker(
         ? {
             gauge: p?.zipperGauge ?? 'size-5',
             cornerCenterlineRadiusMm: optR(p?.cornerCenterlineRadiusMm, 25.0),
-            ...omitUndef({
-              elementKind: p?.zipperElementKind,
-              presserFootHalfWidthMm: footW,
-              windowClearancePerSideMm: p?.windowClearancePerSideMm,
-              stitchMarginFromWindowMm: p?.stitchMarginFromWindowMm,
-              windowOpeningLengthMm: p?.windowOpeningLengthMm,
-              endTabFoldThicknessMm: p?.endTabFoldThicknessMm,
-              sliderWidthMm: p?.sliderWidthMm,
-              materialLabel: mat,
-            }),
+            ...mapProps(
+              p,
+              [
+                ['elementKind', 'zipperElementKind'],
+                'windowClearancePerSideMm', 'stitchMarginFromWindowMm',
+                'windowOpeningLengthMm', 'endTabFoldThicknessMm', 'sliderWidthMm',
+              ],
+              undefined,
+              true,
+            ),
+            ...(footW !== undefined ? { presserFootHalfWidthMm: footW } : {}),
+            ...matOpt,
           }
         : undefined,
     handle: wantHandle
@@ -1762,7 +1787,8 @@ export function buildLeatherClosureForWorker(
           coreDiameterMm: p?.handleCoreDiameterMm ?? 10.0,
           wrapThicknessMm: p?.handleWrapThicknessMm ?? 1.6,
           archCenterlineRadiusMm: optR(p?.handleArchRadiusMm, 75.0),
-          ...omitUndef({ handleLengthMm: p?.handleLengthMm, cordFootHalfWidthMm: p?.cordFootHalfWidthMm, materialLabel: mat }),
+          ...mapProps(p, ['handleLengthMm', 'cordFootHalfWidthMm'], undefined, true),
+          ...matOpt,
         }
       : undefined,
     anchor: wantHandle
@@ -1773,17 +1799,22 @@ export function buildLeatherClosureForWorker(
           dRingInnerWidthMm: p?.dRingInnerWidthMm ?? 25.5,
           dRingBarDiameterMm: p?.dRingBarDiameterMm ?? 4.5,
           designLoadN: p?.designLoadN ?? 400.0,
-          ...omitUndef({
-            stitchPattern: p?.anchorStitchPattern,
-            stitchPitchMm: p?.anchorStitchPitchMm,
-            needleHoleDiaMm: p?.anchorNeedleHoleDiaMm,
-            threadBreakStrengthN: p?.anchorThreadBreakStrengthN,
-            materialLabel: mat,
-          }),
+          ...mapProps(
+            p,
+            [
+              ['stitchPattern', 'anchorStitchPattern'],
+              ['stitchPitchMm', 'anchorStitchPitchMm'],
+              ['needleHoleDiaMm', 'anchorNeedleHoleDiaMm'],
+              ['threadBreakStrengthN', 'anchorThreadBreakStrengthN'],
+            ],
+            undefined,
+            true,
+          ),
+          ...matOpt,
         }
       : undefined,
   });
-  const { zipper: z, handle: h, anchor: a, patterns, passed, co2LaserBlocked, totalCuttingRuleMm, warnings, calculationSheetMarkdown, reportJson } = wb;
+  const { patterns, passed, co2LaserBlocked, totalCuttingRuleMm, warnings, calculationSheetMarkdown, reportJson } = wb;
   const title =
     wb.mode === 'zipper-channel-corners'
       ? 'Zipper Channel & Curved Corners (EQ-LEATH-018)'
@@ -1799,37 +1830,41 @@ export function buildLeatherClosureForWorker(
       passed,
       co2LaserBlocked,
       totalCuttingRuleMm,
-      zipperSourceTag: z?.sourceTag ?? null,
-      zipperGauge: z?.gauge ?? null,
-      windowOpeningHeightMm: z?.windowOpeningHeightMm ?? null,
-      sliderWindowClearanceMm: z?.sliderWindowClearanceMm ?? null,
-      tapeEngagementPerSideMm: z?.tapeEngagementPerSideMm ?? null,
-      tapeEngagementStatus: z?.tapeEngagementStatus ?? null,
-      presserFootCollision: z?.presserFootCollision ?? null,
-      innerCornerToothGapMm: z?.innerCornerToothGapMm ?? null,
-      cornerStatus: z?.cornerStatus ?? null,
-      sliderParkStatus: z?.sliderParkStatus ?? null,
-      endTabBlankLengthMm: z?.endTabBlankLengthMm ?? null,
-      handleSourceTag: h?.sourceTag ?? null,
-      handleBlankWidthMm: h?.handleBlankWidthMm ?? null,
-      outerGrainWrapStrainPct: h?.outerGrainWrapStrainPct ?? null,
-      handleGrainStatus: h?.grainStatus ?? null,
-      archInnerCompressiveStrainPct: h?.archInnerCompressiveStrainPct ?? null,
-      handleArchStatus: h?.archBendStatus ?? null,
-      anchorSourceTag: a?.sourceTag ?? null,
-      barLateralClearanceMm: a?.barLateralClearanceMm ?? null,
-      barFitStatus: a?.barFitStatus ?? null,
-      unfoldedChapeBlankLengthMm: a?.unfoldedChapeBlankLengthMm ?? null,
-      totalActiveStitchSegments: a?.totalActiveStitchSegments ?? null,
-      topRowPerforationRatio: a?.topRowPerforationRatio ?? null,
-      governingCapacityN: a?.governingCapacityN ?? null,
-      governingMode: a?.governingMode ?? null,
-      structuralSafetyFactor: a?.structuralSafetyFactor ?? null,
-      structuralStatus: a?.structuralStatus ?? null,
+      ...mapProps(
+        wb.zipper,
+        [
+          ['zipperSourceTag', 'sourceTag'], ['zipperGauge', 'gauge'],
+          'windowOpeningHeightMm', 'sliderWindowClearanceMm', 'tapeEngagementPerSideMm',
+          'tapeEngagementStatus', 'presserFootCollision', 'innerCornerToothGapMm',
+          'cornerStatus', 'sliderParkStatus', 'endTabBlankLengthMm',
+        ],
+        null,
+      ),
+      ...mapProps(
+        wb.handle,
+        [
+          ['handleSourceTag', 'sourceTag'],
+          'handleBlankWidthMm', 'outerGrainWrapStrainPct',
+          ['handleGrainStatus', 'grainStatus'],
+          'archInnerCompressiveStrainPct',
+          ['handleArchStatus', 'archBendStatus'],
+        ],
+        null,
+      ),
+      ...mapProps(
+        wb.anchor,
+        [
+          ['anchorSourceTag', 'sourceTag'],
+          'barLateralClearanceMm', 'barFitStatus', 'unfoldedChapeBlankLengthMm',
+          'totalActiveStitchSegments', 'topRowPerforationRatio', 'governingCapacityN',
+          'governingMode', 'structuralSafetyFactor', 'structuralStatus',
+        ],
+        null,
+      ),
       warnings,
       calculationSheetMarkdown,
       reportJson,
-    },
+    } as LeatherClosureReportSummary,
     note: formatLeatherWorkbenchNote(wb.mode, patterns.length, totalCuttingRuleMm, passed ? 'PASS' : 'CHECK'),
   };
 }
@@ -1956,11 +1991,7 @@ function handleBuildLeatherPattern(
                 ? { quilting: { cellWidthMm: 25, foamThicknessMm: primaryParamMm } }
                 : { mysteryBraid: { strandCount: (primaryParamMm >= 7 ? 7 : primaryParamMm >= 5 ? 5 : 3) as 3 | 5 | 7, temper: 'veg-tan' } }),
       });
-      const {
-        totalAreaMm2, totalCuttingRuleMm, totalCuttingRuleIn, tonnageStatus, requiredTonnageTons,
-        recommendedPress, co2LaserBlocked, safeCuttingFallback, blockingErrors,
-        recommendedCobraNeedleNm, estimatedThreadLengthMm, cutListMarkdown,
-      } = buildSpecialtyCutListReport(built, {
+      const specRep = buildSpecialtyCutListReport(built, {
         cutProcess: sp?.cutProcess ?? 'clicker-die',
         tonnageFactorTonsPerInch: sp?.tonnageFactorTonsPerInch,
       });
@@ -1971,23 +2002,17 @@ function handleBuildLeatherPattern(
         maxWidthDeltaMm: maxAbsDelta('widthDeltaMm'),
         maxLengthDeltaMm: maxAbsDelta('lengthDeltaMm'),
         allMatingSeamsMatched: built.allMatingSeamsMatched,
-        totalAreaMm2,
-        totalCuttingRuleMm,
-        totalCuttingRuleIn,
-        tonnageStatus,
-        requiredTonnageTons,
-        recommendedPress,
-        co2LaserBlocked,
-        safeCuttingFallback,
-        blockingErrors,
-        recommendedCobraNeedleNm,
-        estimatedThreadLengthM: estimatedThreadLengthMm / 1000,
-        cutListMarkdown,
-      };
+        ...mapProps(specRep, [
+          'totalAreaMm2', 'totalCuttingRuleMm', 'totalCuttingRuleIn', 'tonnageStatus',
+          'requiredTonnageTons', 'recommendedPress', 'co2LaserBlocked', 'safeCuttingFallback',
+          'blockingErrors', 'recommendedCobraNeedleNm', 'cutListMarkdown',
+        ]),
+        estimatedThreadLengthM: specRep.estimatedThreadLengthMm / 1000,
+      } as LeatherPatternResultPayload['specialtyReport'];
       setOut(
         built.title,
         built.patterns,
-        `${String(built.patterns.length)} plies · Rule ${totalCuttingRuleMm.toFixed(1)} mm · Parity: ${built.allMatingSeamsMatched ? '1:1 MATCHED' : 'CHECK'} · Tonnage: ${tonnageStatus}`,
+        `${String(built.patterns.length)} plies · Rule ${specRep.totalCuttingRuleMm.toFixed(1)} mm · Parity: ${built.allMatingSeamsMatched ? '1:1 MATCHED' : 'CHECK'} · Tonnage: ${specRep.tonnageStatus}`,
       );
       break;
     }
@@ -3597,7 +3622,6 @@ function handleBuildSheetMetalPreview(
       angularDeflection: 0.22,
     });
     const bbox = k.getBoundingBox(built.bentSolidId);
-    const dfmWarnings = built.flatPattern.dfmWarnings;
     const export2d = sheetMetalFlatPatternToExport2D(built.flatPattern, {
       includeBendTangentLines: true,
       includeBendCallouts: true,
@@ -3613,45 +3637,28 @@ function handleBuildSheetMetalPreview(
       boundingBox: bbox,
     };
 
-    const packed = packTessellatedMeshPayload(mesh);
+    const { transferables, ...packedMesh } = packTessellatedMeshPayload(mesh);
     const materialSource: 'reference-default' | 'shop-measured' =
-      params.kFactorOverride !== undefined && params.kFactorOverride !== null
-        ? 'shop-measured'
-        : presetInfo.source;
+      params.kFactorOverride != null ? 'shop-measured' : presetInfo.source;
+    const fp = built.flatPattern;
 
     return {
       payload: {
-        partId: built.flatPattern.partId,
-        partName: built.flatPattern.partName,
+        ...mapProps(fp, ['partId', 'partName', 'thicknessMm', 'totalFlatLengthXMm', 'totalFlatWidthYMm', ['areaMm2', 'flatAreaMm2'], 'dfmWarnings']),
         preset: params.preset,
         materialPresetId: params.materialPresetId,
         materialLabel: presetInfo.label,
         materialSource,
-        thicknessMm: built.flatPattern.thicknessMm,
-        positions: packed.positions,
-        normals: packed.normals,
-        indices: packed.indices,
-        vertexCount: packed.vertexCount,
-        triangleCount: packed.triangleCount,
+        ...packedMesh,
         boundingBox: bbox,
         flatPatternSvg: svgRes.content,
-        bendTable: built.flatPattern.bendLines.map((b) => ({
-          bendId: b.bendId,
-          direction: b.direction,
+        bendTable: fp.bendLines.map((b) => ({
+          ...mapProps(b, ['bendId', 'direction', 'insideRadiusMm', 'kFactor', 'bendAllowanceMm', 'ossbMm', 'bendDeductionMm']),
           angleDeg: Number(((b.bendAngleRad * 180) / Math.PI).toFixed(1)),
-          insideRadiusMm: b.insideRadiusMm,
-          kFactor: b.kFactor,
-          bendAllowanceMm: b.bendAllowanceMm,
-          ossbMm: b.ossbMm,
-          bendDeductionMm: b.bendDeductionMm,
         })),
-        totalFlatLengthXMm: built.flatPattern.totalFlatLengthXMm,
-        totalFlatWidthYMm: built.flatPattern.totalFlatWidthYMm,
-        areaMm2: built.flatPattern.flatAreaMm2,
-        holeCount: built.flatPattern.holeContours.length,
-        dfmWarnings,
-      },
-      transferables: packed.transferables,
+        holeCount: fp.holeContours.length,
+      } as unknown as SheetMetalPreviewPayload,
+      transferables,
     };
   } catch (error) {
     releaseShapesBestEffort(k, [built.bentSolidId]);
@@ -4254,27 +4261,24 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
   const cutContours: Contour2D[] = [];
   const penContours: Contour2D[] = [];
   const constrContours: Contour2D[] = [];
-  const baseReport: MachineryMechanismsReportPayload = {
+  const baseReport = {
     mode: req.mode,
     passed: true,
-    grashofClass: null,
-    minTransmissionAngleDeg: null,
-    crankSliderStrokeMm: null,
-    quickReturnRatio: null,
-    camMaxPressureAngleDeg: null,
-    camMinConvexRadiusMm: null,
+    ...mapProps(
+      null,
+      [
+        'grashofClass', 'minTransmissionAngleDeg', 'crankSliderStrokeMm', 'quickReturnRatio',
+        'camMaxPressureAngleDeg', 'camMinConvexRadiusMm', 'boltStiffnessFactorC',
+        'boltSeparationFactorN0', 'boltProofUtilizationPct', 'boltMinEngagementAlMm',
+        'shaftTwistDegPerM', 'keyShearSafetyFactor', 'keyCrushingSafetyFactor',
+      ],
+      null,
+    ),
     camHasUndercut: false,
-    boltStiffnessFactorC: null,
-    boltSeparationFactorN0: null,
-    boltProofUtilizationPct: null,
-    boltMinEngagementAlMm: null,
-    shaftTwistDegPerM: null,
-    keyShearSafetyFactor: null,
-    keyCrushingSafetyFactor: null,
     governingKeyMode: 'none',
     warnings: [],
     calculationSheetMarkdown: '',
-  };
+  } as unknown as MachineryMechanismsReportPayload;
   const mkKinReport = (
     title: string,
     mode: 'four-bar' | 'crank-slider' | 'radial-cam',
@@ -4412,17 +4416,19 @@ function evaluateMechanismsBench(params: HlrPreviewRequestParams): {
       report: {
         ...baseReport,
         passed: rep.passed,
-        boltStiffnessFactorC: bj.jointStiffnessFactorC,
-        boltSeparationFactorN0: bj.separationSafetyFactorN0,
-        boltProofUtilizationPct: bj.proofUtilizationPct,
-        boltMinEngagementAlMm: bj.minThreadEngagementMm,
-        shaftTwistDegPerM: sk.twistDegPerMeter,
-        keyShearSafetyFactor: sk.keyShearSafetyFactor,
-        keyCrushingSafetyFactor: sk.keyCrushingSafetyFactor,
-        governingKeyMode: sk.governingKeyMode,
+        ...mapProps(bj, [
+          ['boltStiffnessFactorC', 'jointStiffnessFactorC'],
+          ['boltSeparationFactorN0', 'separationSafetyFactorN0'],
+          ['boltProofUtilizationPct', 'proofUtilizationPct'],
+          ['boltMinEngagementAlMm', 'minThreadEngagementMm'],
+        ]),
+        ...mapProps(sk, [
+          ['shaftTwistDegPerM', 'twistDegPerMeter'],
+          'keyShearSafetyFactor', 'keyCrushingSafetyFactor', 'governingKeyMode',
+        ]),
         warnings: rep.warnings,
         calculationSheetMarkdown: rep.calculationSheetMarkdown,
-      },
+      } as MachineryMechanismsReportPayload,
     };
   }
 
@@ -4461,23 +4467,23 @@ function evaluateSpringsBench(params: HlrPreviewRequestParams): {
     mode: req.mode,
     passed: rep.passed,
     sourceTag,
-    springRateNPerMm: null,
-    wahlFactorKw: null,
+    ...mapProps(
+      null,
+      [
+        'springRateNPerMm', 'wahlFactorKw', 'bucklingSafetyFactor', 'surgeHarmonicRatio',
+        'arborClearanceMm', 'bellevilleRegime', 'stackForceLoadingN', 'hysteresisBandwidthPct',
+      ],
+      null,
+    ),
     staticSafetyFactor,
     fatigueSafetyFactor,
-    bucklingSafetyFactor: null,
-    surgeHarmonicRatio: null,
-    arborClearanceMm: null,
-    bellevilleRegime: null,
-    stackForceLoadingN: null,
-    hysteresisBandwidthPct: null,
     outerEnvelopeWidthMm,
     outerEnvelopeHeightMm,
     warnings: rep.warnings,
     calculationSheetMarkdown: rep.calculationSheetMarkdown,
     reportJson: rep.reportJson,
     ...extra,
-  });
+  }) as MachinerySpringsReportPayload;
 
   let title: string;
   let report: MachinerySpringsReportPayload;
@@ -5577,30 +5583,25 @@ export function evaluateHorologyChronometryForWorker(
   const poise270 = o.poiseCurve.find((s) => Math.abs(s.amplitudeDeg - 270) < 1e-6);
   return {
     presetId,
-    usableTurns: b.usableTurns,
-    torquePlateauNmm: b.torquePlateauNmm,
-    fatigueSafetyFactor: b.fatigueSafetyFactor,
-    effectivePowerReserveHours: b.effectivePowerReserveHours,
-    reserveLimiter: b.reserveLimiter,
-    beatRateVph: o.beatRateVph,
-    frequencyHz: o.frequencyHz,
-    poiseNullAmplitudeDeg: o.poiseNullAmplitudeDeg,
+    ...mapProps(b, ['usableTurns', 'torquePlateauNmm', 'fatigueSafetyFactor', 'effectivePowerReserveHours', 'reserveLimiter']),
+    ...mapProps(o, ['beatRateVph', 'frequencyHz', 'poiseNullAmplitudeDeg']),
     poiseDeltaAt270DegSPerDay: poise270?.verticalRateDeltaSPerDay ?? 0,
-    balanceLiftAngleDeg: e.balanceLiftAngleDeg,
-    palletForkLiftAngleDeg: e.palletForkLiftAngleDeg,
+    ...mapProps(e, [
+      'balanceLiftAngleDeg', 'palletForkLiftAngleDeg', 'beatErrorMs',
+      'beatErrorSeverity', 'predictedAmplitudeFullWindDeg',
+    ]),
     hasPositiveDrawOnBothStones: e.swissLever.hasPositiveDrawOnBothStones,
-    beatErrorMs: e.beatErrorMs,
-    beatErrorSeverity: e.beatErrorSeverity,
-    predictedAmplitudeFullWindDeg: e.predictedAmplitudeFullWindDeg,
-    coscMeanDailyRateSPerDay: c.meanDailyRateSPerDay,
-    coscMaxSpreadSPerDay: c.maxPositionalSpreadSPerDay,
-    coscVerticalMinusHorizontalSPerDay: c.verticalMinusHorizontalSPerDay,
-    coscThermalCoeffSPerDayPerC: c.thermalCoeffSPerDayPerC,
-    coscAllPassed: c.allCriteriaPassed,
+    ...mapProps(c, [
+      ['coscMeanDailyRateSPerDay', 'meanDailyRateSPerDay'],
+      ['coscMaxSpreadSPerDay', 'maxPositionalSpreadSPerDay'],
+      ['coscVerticalMinusHorizontalSPerDay', 'verticalMinusHorizontalSPerDay'],
+      ['coscThermalCoeffSPerDayPerC', 'thermalCoeffSPerDayPerC'],
+      ['coscAllPassed', 'allCriteriaPassed'],
+    ]),
     allPassed,
     warnings,
     timingSheetMarkdown,
-  };
+  } as HorologyChronometryPayload;
 }
 
 export function evaluateHorologyCaseRotorForWorker(
@@ -5648,37 +5649,27 @@ export function evaluateHorologyCaseRotorForWorker(
     },
   });
   const { sealing: s, winding: w, allPassed, warnings, benchSheetMarkdown } = report;
-  const { analyticalRatingTier, extrusionSafetyFactor, contactSealingMarginMpa, disclaimer } = s;
-  const {
-    windTorqueSafetyFactor, stictionDeadZoneAngleDeg, stalled, pawlSkip,
-    effectiveTurnsPerDay, rotorRevsToFullWind, bearingShockSafetyFactor, massProperties: m,
-  } = w;
   return {
     presetId,
-    analyticalRatingTier,
+    ...mapProps(s, ['analyticalRatingTier', 'extrusionSafetyFactor', 'contactSealingMarginMpa', 'disclaimer', ['sealingPassed', 'passed']]),
     effectiveSqueezePct: s.effectiveSqueezeFraction * 100,
     coldEffectiveSqueezePct: s.coldEffectiveSqueezeFraction * 100,
     hotGlandFillPct: s.hotGlandFillFraction * 100,
-    extrusionSafetyFactor,
-    contactSealingMarginMpa,
-    sealingPassed: s.passed,
-    rotorTotalMassG: m.totalMassG,
-    rotorCentroidMm: m.centroidEccentricityMm,
-    rotorInertiaGmm2: m.momentOfInertiaGmm2,
-    maxGravitationalTorqueNmm: m.maxGravitationalTorqueNmm,
-    windTorqueSafetyFactor,
-    stictionDeadZoneAngleDeg,
-    stalled,
-    pawlSkip,
-    effectiveTurnsPerDay,
-    rotorRevsToFullWind,
-    bearingShockSafetyFactor,
-    windingPassed: w.passed,
+    ...mapProps(w.massProperties, [
+      ['rotorTotalMassG', 'totalMassG'],
+      ['rotorCentroidMm', 'centroidEccentricityMm'],
+      ['rotorInertiaGmm2', 'momentOfInertiaGmm2'],
+      'maxGravitationalTorqueNmm',
+    ]),
+    ...mapProps(w, [
+      'windTorqueSafetyFactor', 'stictionDeadZoneAngleDeg', 'stalled', 'pawlSkip',
+      'effectiveTurnsPerDay', 'rotorRevsToFullWind', 'bearingShockSafetyFactor',
+      ['windingPassed', 'passed'],
+    ]),
     allPassed,
-    disclaimer,
     warnings,
     benchSheetMarkdown,
-  };
+  } as HorologyCaseRotorPayload;
 }
 
 export function evaluateHorologyComplicationsForWorker(
@@ -5738,29 +5729,28 @@ export function evaluateHorologyComplicationsForWorker(
     calendarDriveKind,
     springAlloyId,
     columnWheelStatus: ch.columnWheel.status,
-    clutchStatus: ch.clutch.status,
-    heartCamStatus: ch.heartCam.status,
-    clutchStutterDeg: ch.clutch.stutterJumpDeg,
-    heartCamSelfLockAtNose: ch.heartCam.selfLockAtNose,
-    heartCamResetSafetyFactor: ch.heartCam.resetTorqueSafetyFactor,
-    handPipeSlipSafetyFactor: ch.heartCam.handPipeSlipSafetyFactor,
+    ...mapProps(ch.clutch, [['clutchStatus', 'status'], ['clutchStutterDeg', 'stutterJumpDeg']]),
+    ...mapProps(ch.heartCam, [
+      ['heartCamStatus', 'status'],
+      ['heartCamSelfLockAtNose', 'selfLockAtNose'],
+      ['heartCamResetSafetyFactor', 'resetTorqueSafetyFactor'],
+      'handPipeSlipSafetyFactor',
+    ]),
     chronographPassed: ch.passed,
-    jumperStatus: cal.jumper.status,
-    quicksetStatus: cal.quickset.status,
-    torqueBudgetStatus: cal.torqueBudget.status,
-    jumperYieldSafetyFactor: cal.jumper.yieldSafetyFactor,
-    jumperFatigueSafetyFactor: cal.jumper.fatigueSafetyFactor,
-    dangerZoneStartHour: cal.quickset.dangerZoneStartHour,
-    dangerZoneEndHour: cal.quickset.dangerZoneEndHour,
-    inDangerZone: cal.quickset.inDangerZone,
-    calendarTorqueSafetyFactor: cal.torqueBudget.torqueBudgetSafetyFactor,
+    ...mapProps(cal.jumper, [
+      ['jumperStatus', 'status'],
+      ['jumperYieldSafetyFactor', 'yieldSafetyFactor'],
+      ['jumperFatigueSafetyFactor', 'fatigueSafetyFactor'],
+    ]),
+    ...mapProps(cal.quickset, [['quicksetStatus', 'status'], 'dangerZoneStartHour', 'dangerZoneEndHour', 'inDangerZone']),
+    ...mapProps(cal.torqueBudget, [['torqueBudgetStatus', 'status'], ['calendarTorqueSafetyFactor', 'torqueBudgetSafetyFactor']]),
     calendarPassed: cal.passed,
     schematicSvgBytes: report.schematicSvg.length,
     schematicDxfValid: dxfCheck.ok && dxfCheck.errors.length === 0,
     allPassed: report.allPassed,
     warnings: report.warnings,
     benchSheetMarkdown: report.calculationSheetMarkdown,
-  };
+  } as HorologyComplicationsPayload;
 }
 
 function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): HorologyFitsPayload {
@@ -5794,19 +5784,15 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
     lslMm: 0.01,
     uslMm: 0.03,
   });
-  const toStackUm = (s: typeof jr.sideshakeStack) => ({
-    nom: s.nominalMm * 1e3,
-    wcMin: s.worstCase.minMm * 1e3,
-    wcMax: s.worstCase.maxMm * 1e3,
-    rssMin: s.rss.minMm * 1e3,
-    rssMax: s.rss.maxMm * 1e3,
-    cp: s.capability?.cp ?? null,
-    cpk: s.capability?.cpk ?? null,
+  const toStackUm = (prefix: 'sideshake' | 'endshake', s: typeof jr.sideshakeStack) => ({
+    [`${prefix}NominalUm`]: s.nominalMm * 1e3,
+    [`${prefix}WcMinUm`]: s.worstCase.minMm * 1e3,
+    [`${prefix}WcMaxUm`]: s.worstCase.maxMm * 1e3,
+    [`${prefix}RssMinUm`]: s.rss.minMm * 1e3,
+    [`${prefix}RssMaxUm`]: s.rss.maxMm * 1e3,
+    [`${prefix}Cp`]: s.capability?.cp ?? null,
+    [`${prefix}Cpk`]: s.capability?.cpk ?? null,
   });
-  const ss = toStackUm(jr.sideshakeStack);
-  const es = toStackUm(jr.endshakeStack!);
-  const { sourceTag, citationNote, pressFit, pressFitStack, allWithinSpecRss, allWithinSpecWorstCase, warnings } = jr;
-  const { designation, nominalDiameterMm, classification, hole, shaft, minClearanceUm, maxClearanceUm, minInterferenceUm, maxInterferenceUm } = iso;
   const chronometry = params.chronometry?.enabled
     ? evaluateHorologyChronometryForWorker(params.chronometry)
     : undefined;
@@ -5818,45 +5804,22 @@ function handleEvaluateHorologyFits(params: HorologyFitsRequestParams): Horology
     : undefined;
   return {
     jewel: {
-      sourceTag,
-      citationNote,
-      reamedHoleMm: pressFit.holeDiameterMm,
-      interferenceUm: pressFit.interferenceUm,
-      pressFitMinUm: pressFitStack.worstCase.minMm * 1e3,
-      pressFitMaxUm: pressFitStack.worstCase.maxMm * 1e3,
-      sideshakeNominalUm: ss.nom,
-      sideshakeWcMinUm: ss.wcMin,
-      sideshakeWcMaxUm: ss.wcMax,
-      sideshakeRssMinUm: ss.rssMin,
-      sideshakeRssMaxUm: ss.rssMax,
-      sideshakeCp: ss.cp,
-      sideshakeCpk: ss.cpk,
-      endshakeNominalUm: es.nom,
-      endshakeWcMinUm: es.wcMin,
-      endshakeWcMaxUm: es.wcMax,
-      endshakeRssMinUm: es.rssMin,
-      endshakeRssMaxUm: es.rssMax,
-      endshakeCp: es.cp,
-      endshakeCpk: es.cpk,
-      allWithinSpecRss,
-      allWithinSpecWorstCase,
-      warnings,
-    },
+      ...mapProps(jr, ['sourceTag', 'citationNote', 'allWithinSpecRss', 'allWithinSpecWorstCase', 'warnings']),
+      reamedHoleMm: jr.pressFit.holeDiameterMm,
+      interferenceUm: jr.pressFit.interferenceUm,
+      pressFitMinUm: jr.pressFitStack.worstCase.minMm * 1e3,
+      pressFitMaxUm: jr.pressFitStack.worstCase.maxMm * 1e3,
+      ...toStackUm('sideshake', jr.sideshakeStack),
+      ...toStackUm('endshake', jr.endshakeStack!),
+    } as HorologyFitsPayload['jewel'],
     iso286: {
-      designation,
-      nominalDiameterMm,
-      classification,
-      holeZone: hole.zone,
-      holeMinMm: hole.minDiameterMm,
-      holeMaxMm: hole.maxDiameterMm,
-      shaftZone: shaft.zone,
-      shaftMinMm: shaft.minDiameterMm,
-      shaftMaxMm: shaft.maxDiameterMm,
-      minClearanceUm,
-      maxClearanceUm,
-      minInterferenceUm,
-      maxInterferenceUm,
-    },
+      ...mapProps(iso, [
+        'designation', 'nominalDiameterMm', 'classification',
+        'minClearanceUm', 'maxClearanceUm', 'minInterferenceUm', 'maxInterferenceUm',
+      ]),
+      ...mapProps(iso.hole, [['holeZone', 'zone'], ['holeMinMm', 'minDiameterMm'], ['holeMaxMm', 'maxDiameterMm']]),
+      ...mapProps(iso.shaft, [['shaftZone', 'zone'], ['shaftMinMm', 'minDiameterMm'], ['shaftMaxMm', 'maxDiameterMm']]),
+    } as HorologyFitsPayload['iso286'],
     bearingHousing: evaluateBearingHousingHoleLimits(isoNominalMm, params.bearingHousingZone),
     screw: getMicroScrewEnvelope(params.screwDesignation),
     steadyPins: validateSteadyPinPattern({
@@ -7484,18 +7447,13 @@ export function buildWorkholdingPlanForContext(
     geometrySource,
     geometrySourceLabel,
     workholdingMeta: {
-      fixtureKind: plan.fixtureKind,
+      ...mapProps(plan, ['fixtureKind', 'flipMode', 'totalKeepOutCount', 'fitsMachineEnvelope', 'passed']),
       machineId: plan.machine.id,
-      flipMode: plan.flipMode,
       setupCount: plan.setups.length,
       wcsList: plan.setups.map((s) => s.wcsOffset),
-      totalKeepOutCount: plan.totalKeepOutCount,
-      fitsMachineEnvelope: plan.fitsMachineEnvelope,
       collisionCount: plan.collisions.length,
-      jawGripDepthMm: s0.stackup.jawGripDepthMm,
-      recommendedClearanceZMm: s0.stackup.recommendedClearanceZMm,
-      passed: plan.passed,
-    },
+      ...mapProps(s0.stackup, ['jawGripDepthMm', 'recommendedClearanceZMm']),
+    } as unknown as NonNullable<CamGenerateResultPayload['workholdingMeta']>,
   });
   return { plan, payload, transferables: extractOverlayTransferables(overlay) };
 }
@@ -7586,16 +7544,7 @@ export function buildWorkholdingProbePostPayload(
   const s = bp.safety;
   return makeCamPostPayload(
     {
-      dialect: out.dialect,
-      displayName: out.displayName,
-      fileExtension: out.fileExtension,
-      filename: out.filename,
-      code: out.code,
-      lineCount: out.lineCount,
-      bytes: out.bytes,
-      sourceTag: out.sourceTag,
-      or08OwnerNote: out.or08OwnerNote,
-      warnings: out.warnings,
+      ...mapProps(out, ['dialect', 'displayName', 'fileExtension', 'filename', 'code', 'lineCount', 'bytes', 'sourceTag', 'or08OwnerNote', 'warnings']),
       backPlot: makePostBackPlot(
         bp.passed,
         bp.parsedProbeCallCount,
@@ -7612,7 +7561,7 @@ export function buildWorkholdingProbePostPayload(
         ],
         bp.failures,
       ),
-    },
+    } as Parameters<typeof makeCamPostPayload>[0],
     { probingBackPlot: bp },
   );
 }
@@ -7702,25 +7651,17 @@ export function handleGenerateHighSpeedCam(params: CamGenerateRequestParams): {
       cornerEngagementAngleDeg: a.corner.cornerEngagementAngleDeg,
       throttledCornerFeedMmPerMin: a.corner.throttledCornerFeedMmPerMin,
       cornerStatus: a.corner.status,
-      tipDeflectionUm: d?.tipDeflectionUm ?? 0,
-      wallTaperErrorUm: d?.wallTaperErrorUm ?? 0,
-      bendingSafetyFactor: d?.bendingSafetyFactor ?? 0,
-      deflectionStatus: d?.deflectionStatus ?? 'ok',
-      stressStatus: d?.stressStatus ?? 'ok',
-      powerTorqueStatus: d?.powerTorqueStatus ?? 'ok',
-      unconditionalStableDepthMm: s?.unconditionalStableDepthMm ?? 0,
-      criticalDepthAtOperatingRpmMm: s?.criticalDepthAtOperatingRpmMm ?? 0,
-      chatterMarginRatio: s?.chatterMarginRatio ?? 0,
+      ...mapProps(d, ['tipDeflectionUm', 'wallTaperErrorUm', 'bendingSafetyFactor'], 0),
+      ...mapProps(d, ['deflectionStatus', 'stressStatus', 'powerTorqueStatus'], 'ok'),
+      ...mapProps(s, ['unconditionalStableDepthMm', 'criticalDepthAtOperatingRpmMm', 'chatterMarginRatio', 'sweetSpotDepthMm'], 0),
       sweetSpotRpm: s?.sweetSpotRpm ?? tr.spindleRpm,
-      sweetSpotDepthMm: s?.sweetSpotDepthMm ?? 0,
-      forcedHarmonicWarning: s?.forcedHarmonicWarning ?? false,
+      ...mapProps(s, ['forcedHarmonicWarning', 'frfCalibrated'], false),
       chatterStatus: s?.chatterStatus ?? 'unconditionally-stable',
-      frfCalibrated: s?.frfCalibrated ?? false,
       nonCertificationDisclaimer: s?.nonCertificationDisclaimer ?? null,
       forbiddenCncTokenCount: result.trochoidalPlan?.forbiddenCncTokenCount ?? 0,
       passed: result.passed,
       calculationSheetMarkdown: result.calculationSheetMarkdown,
-    },
+    } as unknown as NonNullable<CamGenerateResultPayload['highSpeedMeta']>,
   });
   return { result, input: wbInput, payload, transferables: extractOverlayTransferables(overlay) };
 }
@@ -7790,22 +7731,16 @@ export function buildHighSpeedCamPostPayload(
     },
     {
       highSpeedPostReport: {
-        machineId: a.machineId,
-        isManualDroOnly: a.isManualDroOnly,
-        fileExtension: plan.fileExtension,
-        filename: plan.filename,
-        forbiddenCncTokenCount: plan.forbiddenCncTokenCount,
+        ...mapProps(a, ['machineId', 'isManualDroOnly', 'rctfApplied']),
+        ...mapProps(plan, ['fileExtension', 'filename', 'forbiddenCncTokenCount', 'svgPreview']),
         passed: ok,
         frfCalibrated: s?.frfCalibrated ?? false,
         sweetSpotRpm: s?.sweetSpotRpm ?? wbInput.trochoidal.spindleRpm,
-        rctfApplied: a.rctfApplied,
         cornerStatus: a.corner.status,
         chatterStatus: s?.chatterStatus ?? 'unconditionally-stable',
         deflectionUm: wb.dynamics?.deflection.tipDeflectionUm ?? 0,
-        svgPreview: plan.svgPreview,
-        calculationSheetMarkdown: wb.calculationSheetMarkdown,
-        reportJson: wb.reportJson,
-      },
+        ...mapProps(wb, ['calculationSheetMarkdown', 'reportJson']),
+      } as NonNullable<CamPostResultPayload['highSpeedPostReport']>,
     },
   );
 }
@@ -7990,74 +7925,54 @@ function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResul
         });
     const desc = isMt ? MILLTURN_DIALECT_DESCRIPTORS[dialect] : TURNING_DIALECT_DESCRIPTORS[dialect];
     const sharedPost = {
-      dialect: out.dialect,
+      ...mapProps(out, ['dialect', 'fileExtension', ['code', 'gcode'], 'lineCount', ['bytes', 'byteLength'], 'sourceTag', 'warnings']),
       displayName: desc.label,
-      fileExtension: out.fileExtension,
       filename: `sjcad-${prog.id}-${out.dialect}${out.fileExtension}`,
-      code: out.gcode,
-      lineCount: out.lineCount,
-      bytes: out.byteLength,
-      sourceTag: out.sourceTag,
-      warnings: out.warnings,
     };
-    if (isMt) {
-      const bp = verifyMillTurnBackPlot(out.gcode, activeMillTurnProgram!, { dialect, expectedUnits: units, expectedCoordinateMode: 'diameter' });
-      const s = bp.safety;
-      return makeCamPostPayload(
-        {
-          ...sharedPost,
-          or08OwnerNote:
-            'OR-08 REFERENCE-DEFAULT MILL-TURN (TODO-OWNER): Verify C-brake, Y-travel limits & sub-spindle sync via dry-run before cutting.',
-          backPlot: makePostBackPlot(
-            bp.passed,
-            bp.moveCount,
-            bp.maxTipErrorMm,
-            bp.maxCAxisErrorDeg,
-            bp.maxAcrossFlatsErrorMm,
-            [
-              s.hasSafeMillTurnStartup,
-              s.hasFeedPerMinuteForLiveTooling,
-              s.hasMainSpindleStoppedBeforeLiveEngage,
-              s.hasZeroCollisionsAndCleanEnd,
-              s.hasBalancedPolarModeCancel,
-              s.hasCAxisClampDuringDrillingAndYSlot && s.hasYAxisWithinMachineEnvelope && s.hasSynchronizedSubSpindleTransfer,
-            ],
-            bp.failures,
-          ),
-        },
-        { millTurnBackPlot: bp },
-      );
-    }
-    const bp = verifyTurningBackPlot(out.gcode, activeTurningProgram!, {
-      dialect,
-      expectedUnits: units,
-      expectedCoordinateMode: 'diameter',
-      partingBladeDatumEdge: 'left',
-    });
-    const s = bp.safety;
+    const bp = isMt
+      ? verifyMillTurnBackPlot(out.gcode, activeMillTurnProgram!, { dialect, expectedUnits: units, expectedCoordinateMode: 'diameter' })
+      : verifyTurningBackPlot(out.gcode, activeTurningProgram!, {
+          dialect,
+          expectedUnits: units,
+          expectedCoordinateMode: 'diameter',
+          partingBladeDatumEdge: 'left',
+        });
+    const mtBp = bp as ReturnType<typeof verifyMillTurnBackPlot>;
+    const tBp = bp as ReturnType<typeof verifyTurningBackPlot>;
+    const checks: readonly [boolean, boolean, boolean, boolean, boolean, boolean] = isMt
+      ? [
+          mtBp.safety.hasSafeMillTurnStartup,
+          mtBp.safety.hasFeedPerMinuteForLiveTooling,
+          mtBp.safety.hasMainSpindleStoppedBeforeLiveEngage,
+          mtBp.safety.hasZeroCollisionsAndCleanEnd,
+          mtBp.safety.hasBalancedPolarModeCancel,
+          mtBp.safety.hasCAxisClampDuringDrillingAndYSlot && mtBp.safety.hasYAxisWithinMachineEnvelope && mtBp.safety.hasSynchronizedSubSpindleTransfer,
+        ]
+      : [
+          tBp.safety.hasG18PlaneAndSafeStartup,
+          tBp.safety.hasExplicitUnitAndDiaRadMode,
+          tBp.safety.hasG50SpindleClampBeforeCss,
+          tBp.safety.hasCleanProgramEndAndRetract,
+          tBp.safety.hasFixedRpmDuringThreading,
+          tBp.safety.hasZeroChuckJawCollisions,
+        ];
     return makeCamPostPayload(
       {
         ...sharedPost,
-        or08OwnerNote:
-          'OR-08 REFERENCE-DEFAULT LATHE (TODO-OWNER): No physical lathe configured — verify chuck clearance & dry-run before cutting.',
+        or08OwnerNote: isMt
+          ? 'OR-08 REFERENCE-DEFAULT MILL-TURN (TODO-OWNER): Verify C-brake, Y-travel limits & sub-spindle sync via dry-run before cutting.'
+          : 'OR-08 REFERENCE-DEFAULT LATHE (TODO-OWNER): No physical lathe configured — verify chuck clearance & dry-run before cutting.',
         backPlot: makePostBackPlot(
           bp.passed,
           bp.moveCount,
           bp.maxTipErrorMm,
-          0,
-          bp.maxArcRadiusErrorMm,
-          [
-            s.hasG18PlaneAndSafeStartup,
-            s.hasExplicitUnitAndDiaRadMode,
-            s.hasG50SpindleClampBeforeCss,
-            s.hasCleanProgramEndAndRetract,
-            s.hasFixedRpmDuringThreading,
-            s.hasZeroChuckJawCollisions,
-          ],
+          isMt ? mtBp.maxCAxisErrorDeg : 0,
+          isMt ? mtBp.maxAcrossFlatsErrorMm : tBp.maxArcRadiusErrorMm,
+          checks,
           bp.failures,
         ),
-      },
-      { turningBackPlot: bp },
+      } as Parameters<typeof makeCamPostPayload>[0],
+      isMt ? { millTurnBackPlot: mtBp } : { turningBackPlot: tBp },
     );
   }
   if (activeCamSession === null) throw new Error('Generate a CAM toolpath first.');
@@ -8070,18 +7985,10 @@ function handlePostProcessCamProgram(params: CamPostRequestParams): CamPostResul
   } as const;
   const o = postProcessCamProgram(program, opts);
   return makeCamPostPayload({
-    dialect: o.dialect,
-    displayName: o.displayName,
-    fileExtension: o.fileExtension,
+    ...mapProps(o, ['dialect', 'displayName', 'fileExtension', 'code', 'lineCount', 'bytes', 'sourceTag', 'or08OwnerNote', 'warnings']),
     filename: `sjcad-${program.id}-${o.dialect}${o.fileExtension}`,
-    code: o.code,
-    lineCount: o.lineCount,
-    bytes: o.bytes,
-    sourceTag: o.sourceTag,
-    or08OwnerNote: o.or08OwnerNote,
-    warnings: o.warnings,
     backPlot: backPlotAndVerifyPostOutput(program, o, opts),
-  });
+  } as Parameters<typeof makeCamPostPayload>[0]);
 }
 
 function handleImportConfigurationCsv(

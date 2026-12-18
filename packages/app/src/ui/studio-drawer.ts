@@ -80,6 +80,7 @@ import {
   inlineLbl,
   makeNumInput,
   mountSvgPreview,
+  mountWorkbenchDrawer,
   populateSelectOptions,
   renderMetricsPre,
   setDisabled,
@@ -1464,19 +1465,14 @@ export class StudioDrawer {
 
     const body = createDivRow('studio-drawer-body', paramsPane, unrollPane, leatherPane, exportPane);
 
-    this.element = createEl(
-      'section',
-      {
-        className: 'studio-drawer',
-        testId: 'studio-drawer',
-        attrs: { 'aria-label': 'Studio Workbench Drawer' },
-      },
+    this.element = mountWorkbenchDrawer(
+      'studio-drawer',
+      'studio-drawer',
+      'Studio Workbench Drawer',
       header,
       tabStrip,
       body,
     );
-    this.element.hidden = true;
-    this.element.addEventListener('pointerdown', (e) => e.stopPropagation());
   }
 
   #lastWorkbenchState: WorkbenchState | null = null;

@@ -108,6 +108,25 @@ export class ParametricTimelineBar {
       let placedRollbackBar = false;
       const features = evaluation.features;
 
+      const bindDrop = (
+        el: HTMLElement,
+        hoverClass: string,
+        canAccept: () => boolean,
+        onDrop: (event: DragEvent) => void,
+      ): void => {
+        el.addEventListener('dragover', (event) => {
+          if (!canAccept()) return;
+          event.preventDefault();
+          if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move';
+          el.classList.add(hoverClass);
+        });
+        el.addEventListener('dragleave', () => el.classList.remove(hoverClass));
+        el.addEventListener('drop', (event) => {
+          el.classList.remove(hoverClass);
+          onDrop(event);
+        });
+      };
+
       features.forEach((feature, index) => {
         const selected = feature.id === state.selectedFeatureId;
         const isSuppressedVisual = feature.suppressed || feature.suppressedByDependency;
@@ -184,33 +203,22 @@ export class ParametricTimelineBar {
           this.#draggedFeatureId = null;
           chip.classList.remove('timeline-chip-dragging');
         });
-        chip.addEventListener('dragover', (event) => {
-          if (!canMutate || this.#activeDragKind !== 'feature' || this.#draggedFeatureId === feature.id) {
-            return;
-          }
-          event.preventDefault();
-          if (event.dataTransfer !== null) {
-            event.dataTransfer.dropEffect = 'move';
-          }
-          chip.classList.add('timeline-chip-dragover');
-        });
-        chip.addEventListener('dragleave', () => {
-          chip.classList.remove('timeline-chip-dragover');
-        });
-        chip.addEventListener('drop', (event) => {
-          chip.classList.remove('timeline-chip-dragover');
-          const raw = event.dataTransfer?.getData('text/plain') ?? '';
-          const droppedId = raw.startsWith(FEATURE_REORDER_DRAG_PREFIX)
-            ? raw.slice(FEATURE_REORDER_DRAG_PREFIX.length)
-            : this.#activeDragKind === 'feature'
-              ? this.#draggedFeatureId
-              : null;
-          if (!canMutate || droppedId === null || droppedId === feature.id) {
-            return;
-          }
-          event.preventDefault();
-          this.#callbacks.onReorderFeature?.(droppedId, index);
-        });
+        bindDrop(
+          chip,
+          'timeline-chip-dragover',
+          () => canMutate && this.#activeDragKind === 'feature' && this.#draggedFeatureId !== feature.id,
+          (event) => {
+            const raw = event.dataTransfer?.getData('text/plain') ?? '';
+            const droppedId = raw.startsWith(FEATURE_REORDER_DRAG_PREFIX)
+              ? raw.slice(FEATURE_REORDER_DRAG_PREFIX.length)
+              : this.#activeDragKind === 'feature'
+                ? this.#draggedFeatureId
+                : null;
+            if (!canMutate || droppedId === null || droppedId === feature.id) return;
+            event.preventDefault();
+            this.#callbacks.onReorderFeature?.(droppedId, index);
+          },
+        );
         this.#trackEl.append(chip);
 
         const targetRollbackId = index === features.length - 1 ? null : feature.id;
@@ -229,30 +237,16 @@ export class ParametricTimelineBar {
             this.#callbacks.onSetRollback(targetRollbackId);
           }
         });
-        slot.addEventListener('dragover', (event) => {
-          if (!canMutate || this.#activeDragKind === 'feature') {
-            return;
-          }
-          event.preventDefault();
-          if (event.dataTransfer !== null) {
-            event.dataTransfer.dropEffect = 'move';
-          }
-          slot.classList.add('timeline-rollback-slot-dragover');
-        });
-        slot.addEventListener('dragleave', () => {
-          slot.classList.remove('timeline-rollback-slot-dragover');
-        });
-        slot.addEventListener('drop', (event) => {
-          event.preventDefault();
-          slot.classList.remove('timeline-rollback-slot-dragover');
-          const payload = event.dataTransfer?.getData('text/plain') ?? '';
-          if (payload.startsWith(FEATURE_REORDER_DRAG_PREFIX)) {
-            return;
-          }
-          if (canMutate) {
-            this.#callbacks.onSetRollback(targetRollbackId);
-          }
-        });
+        bindDrop(
+          slot,
+          'timeline-rollback-slot-dragover',
+          () => canMutate && this.#activeDragKind !== 'feature',
+          (event) => {
+            event.preventDefault();
+            if ((event.dataTransfer?.getData('text/plain') ?? '').startsWith(FEATURE_REORDER_DRAG_PREFIX)) return;
+            if (canMutate) this.#callbacks.onSetRollback(targetRollbackId);
+          },
+        );
         this.#trackEl.append(slot);
 
         if (rollbackFeatureId === feature.id) {
@@ -288,26 +282,15 @@ export class ParametricTimelineBar {
           this.#callbacks.onSetRollback(null);
         }
       });
-      endBtn.addEventListener('dragover', (event) => {
-        if (!canMutate) {
-          return;
-        }
-        event.preventDefault();
-        if (event.dataTransfer !== null) {
-          event.dataTransfer.dropEffect = 'move';
-        }
-        endBtn.classList.add('timeline-rollback-slot-dragover');
-      });
-      endBtn.addEventListener('dragleave', () => {
-        endBtn.classList.remove('timeline-rollback-slot-dragover');
-      });
-      endBtn.addEventListener('drop', (event) => {
-        event.preventDefault();
-        endBtn.classList.remove('timeline-rollback-slot-dragover');
-        if (canMutate) {
-          this.#callbacks.onSetRollback(null);
-        }
-      });
+      bindDrop(
+        endBtn,
+        'timeline-rollback-slot-dragover',
+        () => canMutate,
+        (event) => {
+          event.preventDefault();
+          if (canMutate) this.#callbacks.onSetRollback(null);
+        },
+      );
       this.#trackEl.append(endBtn);
     }
 

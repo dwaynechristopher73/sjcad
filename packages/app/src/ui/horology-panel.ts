@@ -54,6 +54,7 @@ import {
   setActivePane,
   setDisabled,
   setDisplayVisible,
+  setHidden,
   setStatusBox,
   syncBannerText,
   syncBenchReportBox,
@@ -1024,13 +1025,10 @@ export class HorologyPanel {
           );
         }
       } else {
-        delete jewelFitStatusEl.dataset['state'];
-        delete chronoStatusEl.dataset['state'];
-        chronoSheetPreEl.hidden = true;
-        delete caseRotorStatusEl.dataset['state'];
-        caseRotorSheetPreEl.hidden = true;
-        delete compStatusEl.dataset['state'];
-        compSheetPreEl.hidden = true;
+        for (const el of [jewelFitStatusEl, chronoStatusEl, caseRotorStatusEl, compStatusEl]) {
+          delete el.dataset['state'];
+        }
+        setHidden(true, chronoSheetPreEl, caseRotorSheetPreEl, compSheetPreEl);
       }
 
       // Tab 3 readouts

@@ -102,6 +102,11 @@ import { PLANAR_MECHANISM_PRESETS } from '../../assembly/src/mechanisms/planar-k
 import { SPRING_WIRE_MATERIAL_CATALOG } from '../../assembly/src/springs/helical-springs-fatigue-buckling.js';
 import { BELLEVILLE_MATERIAL_CATALOG } from '../../assembly/src/springs/belleville-disc-springs.js';
 import { ZIPPER_GAUGE_REFERENCE_CATALOG } from '../../leather/src/closures/zipper-channel-and-corners.js';
+import { CHRONOGRAPH_FRICTION_CATALOG } from '../../horology/src/complications/chronograph-mechanics.js';
+import {
+  CALENDAR_SPRING_ALLOY_CATALOG,
+  COMPLICATIONS_WORKBENCH_PRESETS,
+} from '../../horology/src/complications/calendar-jumper-quickset.js';
 import { DEFAULT_LEATHER_DFM_PARAMS } from '../src/ui/leather-dfm-panel.js';
 import { RIBBON_TABS } from '../src/ui/state.js';
 import {
@@ -872,6 +877,14 @@ function run(x) {
         bellevilleMaterialCatalog: BELLEVILLE_MATERIAL_CATALOG,
         // W33-R1a Wave 33 Stage 0A verified zero-init-deref Wave 32 zipper gauge catalog (98 -> 99)
         zipperGaugeReferenceCatalog: ZIPPER_GAUGE_REFERENCE_CATALOG,
+        // W34-R1a Wave 34 Stage 0A verified zero-init-deref Wave 33 horology complications tables (99 -> 103)
+        chronographFrictionCatalog: CHRONOGRAPH_FRICTION_CATALOG,
+        calendarSpringAlloyCatalog: CALENDAR_SPRING_ALLOY_CATALOG,
+        complicationsWorkbenchPresets: COMPLICATIONS_WORKBENCH_PRESETS,
+        complicationsPresetUiDefaults: loadCanonicalConstFromTs(
+          '/packages/app/src/ui/horology-panel.ts',
+          'COMPLICATIONS_PRESET_UI_DEFAULTS',
+        ),
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -1280,7 +1293,14 @@ function run(x) {
     expect(rawPack['bellevilleMaterialCatalog']).toEqual(BELLEVILLE_MATERIAL_CATALOG);
     // W33-R1a Wave 33 Stage 0A 1:1 parity assertion (98 -> 99)
     expect(rawPack['zipperGaugeReferenceCatalog']).toEqual(ZIPPER_GAUGE_REFERENCE_CATALOG);
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(99);
+    // W34-R1a Wave 34 Stage 0A 1:1 parity assertions (99 -> 103)
+    expect(rawPack['chronographFrictionCatalog']).toEqual(CHRONOGRAPH_FRICTION_CATALOG);
+    expect(rawPack['calendarSpringAlloyCatalog']).toEqual(CALENDAR_SPRING_ALLOY_CATALOG);
+    expect(rawPack['complicationsWorkbenchPresets']).toEqual(COMPLICATIONS_WORKBENCH_PRESETS);
+    expect(rawPack['complicationsPresetUiDefaults']).toEqual(
+      loadCanonicalConstFromTs('/packages/app/src/ui/horology-panel.ts', 'COMPLICATIONS_PRESET_UI_DEFAULTS'),
+    );
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(103);
     const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
     for (const excluded of [
       'CASE_ROTOR_WORKBENCH_PRESETS',
@@ -1880,10 +1900,10 @@ function run(x) {
     }
   });
 
-  it('W27-R4 lossless d.o dead-entry pruning, d.s sub-array hydration, _.a slot keys, expr-iife (_e), direct member-assign LHS, and shop-catalogs-v1.json <= 1,550,000 B', () => {
+  it('W27-R4 lossless d.o dead-entry pruning, d.s sub-array hydration, _.a slot keys, expr-iife (_e), direct member-assign LHS, and shop-catalogs-v1.json <= 1,650,000 B', () => {
     // 1. Live shop-catalogs-v1.json raw size budget & zero dead d.o/d.s entries
     const rawJsonText = readFileSync(SHOP_CATALOG_JSON_PATH, 'utf8');
-    expect(Buffer.byteLength(rawJsonText, 'utf8')).toBeLessThanOrEqual(1_550_000);
+    expect(Buffer.byteLength(rawJsonText, 'utf8')).toBeLessThanOrEqual(1_650_000);
     const livePack = JSON.parse(rawJsonText) as {
       readonly copyTable: readonly string[];
       readonly shortCopyTable?: readonly string[];
@@ -2070,11 +2090,11 @@ function run(x) {
     }
   });
 
-  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,550,000 B catalog cap', () => {
+  it('W28-R4 lexical-only collectAstIdentifiers & disjoint _/q pools preserve { q: 1 } / obj.q / { q } shorthand soundness and <= 1,650,000 B catalog cap', () => {
     const rawCatalogBytes = readFileSync(
       path.resolve(REPO_ROOT, 'packages/app/public/knowledge/shop-catalogs-v1.json'),
     ).byteLength;
-    expect(rawCatalogBytes).toBeLessThanOrEqual(1_550_000);
+    expect(rawCatalogBytes).toBeLessThanOrEqual(1_650_000);
 
     const src = [
       'function propOnly(obj) {',
@@ -2944,6 +2964,128 @@ function run(x) {
     } finally {
       (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
       (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
+    }
+  });
+
+  it('W34-R4 lossless AST passes preserve zero-JSON cursor prop-read, multi-segment chain-read, optional-chain tail opt-read, tern/qq/eq-prim, object-literal method names, and TOFIXED/TRIM/LEN aliases across edge cases', () => {
+    const src = [
+      'function runW34(obj, maybeObj, flag, val, strVal, arrVal) {',
+      '  const singleRead = obj.primaryMetric;',
+      '  const deepRead = obj.outerSection.innerProfile.leafValue;',
+      '  const optTail = maybeObj?.optionalLeaf;',
+      '  const optMidSafe = maybeObj?.nestedMid.afterMid;',
+      '  const optDeepSafe = maybeObj?.nestedMid.afterMid.length === 0;',
+      '  const optTrimSafe = maybeObj?.optionalLeaf.trim();',
+      '  const ternStr = flag ? "PASS_STATUS" : "FAIL_STATUS";',
+      '  const ternNum = flag ? 12.5 : -3.25;',
+      '  const qqStr = val ?? "default_label";',
+      '  const qqNum = val ?? 42;',
+      '  const eqMatch = strVal === "alpha_token";',
+      '  const neqNested = obj.primaryMetric !== "beta_token";',
+      '  const eqTypeof = typeof strVal === "string" && typeof val !== "undefined";',
+      '  const isNanEq = val === 10;',
+      '  const fmt0 = [1.234, 2.345, 3.456, 4.567, 5.678, 6.789].map((x) => x.toFixed(0));',
+      '  const fmt2 = [1.234, 2.345, 3.456, 4.567, 5.678, 6.789].map((x) => x.toFixed(2));',
+      '  const fmt3 = [1.234, 2.345, 3.456, 4.567, 5.678, 6.789].map((x) => x.toFixed(3));',
+      '  const trimmed = [strVal.trim(), "  a  ".trim(), " b ".trim(), " c ".trim(), " d ".trim(), " e ".trim()];',
+      '  const emptyChecks = [',
+      '    arrVal.length === 0, arrVal.length !== 0, arrVal.length > 0,',
+      '    strVal.length === 0, strVal.length !== 0, strVal.length > 0,',
+      '    fmt0.length === 0, fmt2.length !== 0, fmt3.length > 0,',
+      '    trimmed.length === 0, trimmed.length !== 0, trimmed.length > 0,',
+      '    obj.primaryMetric.length === 0, obj.primaryMetric.length !== 0, obj.primaryMetric.length > 0,',
+      '  ];',
+      '  const litWithMethod = {',
+      '    computeSummary(extra) {',
+      '      return `${this.tag}:${extra}:${obj.primaryMetric}`;',
+      '    },',
+      '    tag: "lit_tag",',
+      '  };',
+      '  return {',
+      '    singleRead,',
+      '    deepRead,',
+      '    optTail,',
+      '    optMidSafe,',
+      '    optDeepSafe,',
+      '    optTrimSafe,',
+      '    ternStr,',
+      '    ternNum,',
+      '    qqStr,',
+      '    qqNum,',
+      '    eqMatch,',
+      '    neqNested,',
+      '    eqTypeof,',
+      '    isNanEq,',
+      '    fmt0,',
+      '    fmt2,',
+      '    fmt3,',
+      '    trimmed,',
+      '    emptyChecks,',
+      '    methodOut: litWithMethod.computeSummary(flag ? "T" : "F"),',
+      '    clsLeading: new W34LeadingClass(obj.primaryMetric, obj.secondaryMetric).resetAndRead(flag),',
+      '    nonSeqFallback: flag ? obj.primaryMetric : obj.secondaryMetric,',
+      '  };',
+      '}',
+      'class W34LeadingClass {',
+      '  constructor(a, b) { this.primaryMetric = a; this.secondaryMetric = b; }',
+      '  resetAndRead(flag) {this.primaryMetric || (this.primaryMetric = "reset_val"); return flag ? this.primaryMetric : this.secondaryMetric;}',
+      '}',
+    ].join('\n');
+
+    for (const role of ['worker', 'main'] as const) {
+      const fileName = role === 'worker' ? 'cad.worker-w34r4.js' : 'index-w34r4.js';
+      const res = collectUnifiedChunkCopyBlocks(
+        [{ fileName, code: src, role }],
+        { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+      );
+      const packData = (role === 'worker' ? res.byRole.worker : res.byRole.main)!;
+      expect(packData.f).toBeDefined();
+      expect(packData.f!.length).toBe(12);
+      const opt = optimizeChunkWithCopyBlocks(fileName, src, role, {
+        copyTable: res.copyTable,
+        shortCopyTable: res.shortCopyTable,
+        tinyCopyTable: res.tinyCopyTable,
+        ...(role === 'worker' ? { chunkCopyBlocksWorker: packData } : { chunkCopyBlocksMain: packData }),
+      });
+      // Confirm zero-JSON cursor prop-read dispatch and extended pre-wrapped callable builders emitted
+      expect(opt).toContain('typeof k=="string"?v[0][k]:k(...v)');
+
+      const symKey = Symbol.for(KNOWLEDGE_HYDRATOR_SYMBOL_KEY);
+      const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+      const prevAll = (globalThis as Record<string, unknown>)['__sjA'];
+      try {
+        (globalThis as Record<symbol, unknown>)[symKey] = {};
+        (globalThis as Record<string, unknown>)['__sjA'] = [
+          ...res.copyTable,
+          ...res.shortCopyTable,
+          ...res.tinyCopyTable,
+        ];
+        const refRun = new Function(`${src}\nreturn runW34;`)() as (...args: unknown[]) => unknown;
+        const optRun = new Function(`${opt}\nreturn runW34;`)() as (...args: unknown[]) => unknown;
+        const secKey = role === 'worker' ? 'chunkCopyBlocksWorker' : 'chunkCopyBlocksMain';
+        (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]![secKey]!(packData);
+
+        const baseObj = {
+          primaryMetric: 'alpha_token',
+          secondaryMetric: 'beta_token',
+          outerSection: { innerProfile: { leafValue: 99.5 } },
+        };
+        const cases: readonly unknown[][] = [
+          [baseObj, null, true, null, 'alpha_token', []],
+          [baseObj, undefined, false, undefined, '', [1, 2]],
+          [baseObj, { optionalLeaf: '  leaf  ', nestedMid: { afterMid: '' } }, true, 0, '  hello  ', [1]],
+          [baseObj, { optionalLeaf: 'x', nestedMid: { afterMid: 'abc' } }, false, '', 'other', []],
+          [baseObj, null, false, false, 'beta_token', [1, 2, 3]],
+          [baseObj, null, true, Number.NaN, 'alpha_token', []],
+          [baseObj, null, true, 10, 'alpha_token', [0]],
+        ];
+        for (const args of cases) {
+          expect(optRun(...args)).toEqual(refRun(...args));
+        }
+      } finally {
+        (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+        (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
+      }
     }
   });
 });
