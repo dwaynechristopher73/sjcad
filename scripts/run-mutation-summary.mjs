@@ -148,6 +148,8 @@ export const MUTATION_PACKAGES = Object.freeze([
       'assembly-mechanisms-joints',
       'assembly-springs-helical',
       'assembly-springs-belleville',
+      'assembly-bearings-iso281',
+      'assembly-bearings-preload',
     ]),
   }),
   Object.freeze({

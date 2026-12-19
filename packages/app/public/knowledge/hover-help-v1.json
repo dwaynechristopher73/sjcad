@@ -1528,6 +1528,72 @@
       "category": "Machinery & Sheet Metal",
       "summary": "Select a mechanical assembly preset to populate mate solving and interference analysis."
     },
+    "mach-brg-arrangement": {
+      "title": "Duplex Bearing Arrangement",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose DB back-to-back (O), DF face-to-face (X), or DT tandem duplex mounting for effective spread, thermal preload shift, and axial thrust direction.",
+      "tip": "DB resists overturning moments and relieves shaft thermal expansion; DF increases preload when the shaft runs hotter than the housing."
+    },
+    "mach-brg-axial-load-n": {
+      "title": "External Axial Thrust Load (N)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Specify the external axial thrust load in newtons for ISO 281 equivalent dynamic load, duplex Hertzian load sharing, and Bearing B preload lift-off checks.",
+      "tip": "Negative thrust is rejected on DT tandem pairs; exceeding 2.828x thermal preload (ball) or 2.160x (roller) unloads the opposing bearing."
+    },
+    "mach-brg-housing-fit-mm": {
+      "title": "Housing Press-Fit Interference",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Specify cold diametral housing bore interference (synced across mm, um, and in) for thick-wall Lame outer-ring contraction and hot alloy fit-loss checks.",
+      "tip": "Aluminum 6061/7075 housings expand roughly twice as fast as 52100 steel rings and can lose press fit at elevated operating temperatures."
+    },
+    "mach-brg-housing-mat": {
+      "title": "Bearing Housing Alloy",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select the reference-default housing alloy governing elastic modulus, Poisson ratio, Lame fit contraction, and differential thermal expansion.",
+      "tip": "Verify catalog thermal expansion and elastic properties against physical material certificates before final spindle or gearbox assembly."
+    },
+    "mach-brg-lube": {
+      "title": "Bearing Lubricant Grade",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose the ISO VG oil or lithium grease grade for ASTM D341 Walther operating viscosity, viscosity ratio kappa, and ISO 281 life modification factor aISO.",
+      "tip": "Maintaining kappa >= 1.0 supports a full elastohydrodynamic film; kappa < 0.1 flags starved boundary lubrication failure."
+    },
+    "mach-brg-mode": {
+      "title": "Bearing ISO 281 & Preload Bench Mode",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Select Full Bearing Workbench, ISO 281 Fatigue Life & Lubrication only, or Duplex Shaft Preload, Press-Fit & Thermal Growth analysis.",
+      "tip": "Emits 1:1 LightBurn SVG and AC1015 DXF cross-sections plus deterministic LF-only zero-G-code Markdown inspection sheets off-thread."
+    },
+    "mach-brg-preload-n": {
+      "title": "Initial Duplex Axial Preload (N)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Set the cold assembled duplex axial preload force in newtons for DB/DF Hertzian deflection, thermal preload rise, axial stiffness, and lift-off threshold.",
+      "tip": "Set to 0 N for unpreloaded bearings or DT tandem pairs; excessive DF thermal growth can drive preload into seizure territory."
+    },
+    "mach-brg-preset": {
+      "title": "Rolling-Element Bearing Preset",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Choose a nominal ISO rolling-element bearing series (angular-contact, tapered-roller, deep-groove, or non-locating cylindrical roller) for ISO 281 and duplex analysis.",
+      "tip": "NU206 cylindrical roller bearings are non-locating and reject sustained axial thrust; nominal C, C0, and Cu carry reference-default provenance."
+    },
+    "mach-brg-radial-load-n": {
+      "title": "External Radial Load (N)",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Specify the external radial shaft load in newtons for ISO 281 equivalent dynamic/static load, minimum anti-skidding load, and duplex cantilever reactions.",
+      "tip": "Very light radial load at high speed ratio (> 0.30) triggers rolling-element skidding risk warnings or failures."
+    },
+    "mach-brg-shaft-fit-mm": {
+      "title": "Shaft Press-Fit Interference",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Specify cold diametral shaft journal interference (synced across mm, um, and in) for thick-wall Lame inner-ring expansion and radial internal clearance loss.",
+      "tip": "Tight shaft press fits combined with warm inner rings can crush CN radial clearance negative unless C3 internal clearance is specified."
+    },
+    "mach-brg-span-mm": {
+      "title": "Duplex Bearing Center Span",
+      "category": "Machinery & Sheet Metal",
+      "summary": "Specify the center-to-center axial span between Bearings A and B (synced across mm, um, and in) for effective spread, radial reactions, and axial thermal growth.",
+      "tip": "Short DF face-to-face spans with steep 40-degree contact angles can collapse effective spread L_eff <= 0 and lose overturning stability."
+    },
     "mach-clearance-input": {
       "title": "Minimum Clearance (mm)",
       "category": "Machinery & Sheet Metal",

@@ -1,4 +1,4 @@
-name: SJ Cad StrykerJS Mutation Testing (125-Shard Phase 1 + 2A)
+name: SJ Cad StrykerJS Mutation Testing (127-Shard Phase 1 + 2A)
 
 on:
   schedule:
@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       shard:
-        description: 'Optional single shard to run (empty = all 125 parallel shards)'
+        description: 'Optional single shard to run (empty = all 127 parallel shards)'
         required: false
         default: ''
         type: string
@@ -523,6 +523,16 @@ jobs:
             workspace: '@sjcad/assembly'
             multi_shard: true
             mutate: 'src/springs/belleville-disc-springs.ts'
+          - shard: assembly-bearings-iso281
+            pkg: assembly
+            workspace: '@sjcad/assembly'
+            multi_shard: true
+            mutate: 'src/bearings/bearing-life-iso281.ts'
+          - shard: assembly-bearings-preload
+            pkg: assembly
+            workspace: '@sjcad/assembly'
+            multi_shard: true
+            mutate: 'src/bearings/shaft-preload-thermal.ts'
           - shard: cam-ir-tools
             pkg: cam
             workspace: '@sjcad/cam'
@@ -783,7 +793,7 @@ jobs:
           if-no-files-found: warn
 
   summarize:
-    name: Merge 125 Shards & Enforce Package Thresholds
+    name: Merge 127 Shards & Enforce Package Thresholds
     needs: mutation
     if: always()
     runs-on: ubuntu-latest

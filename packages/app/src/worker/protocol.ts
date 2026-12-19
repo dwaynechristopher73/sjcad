@@ -29,12 +29,21 @@ import type {
 } from '@sjcad/kernel';
 import type {
   AssemblyMateKindV2,
+  BearingContaminationClassId,
+  BearingHousingMaterialId,
+  BearingLubricantId,
+  BearingPresetId,
+  BearingSourceTag,
+  BearingWorkbenchMode,
   BellevilleCharacteristicRegime,
   BellevilleMaterialId,
   BoltLubricationPresetId,
   BoltPropertyClassId,
+  CustomBearingHousingMaterialOverride,
+  CustomBearingSpecOverride,
   CustomBellevilleMaterialOverride,
   CustomSpringWireMaterialOverride,
+  DuplexBearingArrangement,
   GrashofLinkageClass,
   MateSolveStatus,
   PairContactStatus,
@@ -983,7 +992,8 @@ export type HlrSourceKind =
   | 'active-sheet-metal'
   | 'active-assembly'
   | 'mechanisms-bench'
-  | 'springs-belleville-bench';
+  | 'springs-belleville-bench'
+  | 'bearing-life-preload-bench';
 
 export type MachineryMechanismsMode =
   | 'four-bar'
@@ -1077,6 +1087,59 @@ export interface MachinerySpringsReportPayload {
   readonly reportJson: string;
 }
 
+export interface MachineryBearingsRequestParams {
+  readonly mode: BearingWorkbenchMode;
+  readonly bearingId: BearingPresetId;
+  readonly lubricantId: BearingLubricantId;
+  readonly arrangement: DuplexBearingArrangement;
+  readonly housingMaterialId: BearingHousingMaterialId;
+  readonly radialLoadN: number;
+  readonly axialLoadN: number;
+  readonly speedRpm: number;
+  readonly operatingTempC: number;
+  readonly bearingSpanMm: number;
+  readonly shaftInterferenceMm: number;
+  readonly housingInterferenceMm: number;
+  readonly initialPreloadN: number;
+  readonly reliabilityPct?: number | undefined;
+  readonly contaminationClass?: BearingContaminationClassId | undefined;
+  readonly targetLifeHours?: number | undefined;
+  readonly innerRingTempC?: number | undefined;
+  readonly outerRingTempC?: number | undefined;
+  readonly shaftTempC?: number | undefined;
+  readonly housingTempC?: number | undefined;
+  readonly overhangMm?: number | undefined;
+  readonly initialRadialClearanceMm?: number | undefined;
+  readonly measuredViscosityMm2PerS?: number | undefined;
+  readonly customBearing?: CustomBearingSpecOverride | null | undefined;
+  readonly customThermalMaterial?: CustomBearingHousingMaterialOverride | null | undefined;
+}
+
+export interface MachineryBearingsReportPayload {
+  readonly mode: BearingWorkbenchMode;
+  readonly passed: boolean;
+  readonly sourceTag: BearingSourceTag;
+  readonly equivalentDynamicLoadPN: number | null;
+  readonly basicLifeL10hHours: number | null;
+  readonly modifiedLifeLnmhHours: number | null;
+  readonly viscosityRatioKappa: number | null;
+  readonly lifeFactorAIso: number | null;
+  readonly staticSafetyFactorS0: number | null;
+  readonly speedRatio: number | null;
+  readonly effectiveSpreadMm: number | null;
+  readonly operatingRadialClearanceMm: number | null;
+  readonly effectiveHousingInterferenceMm: number | null;
+  readonly thermalPreloadForceN: number | null;
+  readonly preloadLiftoffForceN: number | null;
+  readonly bearingAAxialLoadN: number | null;
+  readonly bearingBAxialLoadN: number | null;
+  readonly outerEnvelopeWidthMm: number;
+  readonly outerEnvelopeHeightMm: number;
+  readonly warnings: readonly string[];
+  readonly calculationSheetMarkdown: string;
+  readonly reportJson: string;
+}
+
 export type DrawingSectionAxis = 'X' | 'Y' | 'Z';
 
 export interface Pmi3DStackLinkRequestParams {
@@ -1126,6 +1189,7 @@ export interface HlrPreviewRequestParams {
   readonly drawingSheet?: TechnicalDrawingRequestParams | undefined;
   readonly mechanisms?: MachineryMechanismsRequestParams | undefined;
   readonly springs?: MachinerySpringsRequestParams | undefined;
+  readonly bearings?: MachineryBearingsRequestParams | undefined;
 }
 
 export interface HlrViewSummaryPayload {
@@ -1168,6 +1232,7 @@ export interface HlrPreviewPayload {
   readonly pmiStackResult?: PmiToleranceStackLinkResult | undefined;
   readonly mechanismsReport?: MachineryMechanismsReportPayload | undefined;
   readonly springsReport?: MachinerySpringsReportPayload | undefined;
+  readonly bearingsReport?: MachineryBearingsReportPayload | undefined;
 }
 
 export type HlrPackageExportFormat =

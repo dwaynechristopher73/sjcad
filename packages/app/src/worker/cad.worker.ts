@@ -53,6 +53,7 @@ import {
 } from '@sjcad/kernel';
 import {
   applySolvedPosesToAssembly,
+  buildBearingWorkbench,
   buildMachineryMechanismsBenchReport,
   buildSpringsBenchReport,
   checkAssemblyInterference,
@@ -83,6 +84,7 @@ import {
   type AssemblyMateConstraint,
   type AssemblyNode,
   type AutoExplodeStrategy,
+  type BearingSchematicPolyline2D,
   type ComponentInstance,
   type PartBomMetrics,
   type PartDefinition,
@@ -412,6 +414,7 @@ import type {
   LeatherPatternResultPayload,
   LeatherProductionReportSummary,
   LeatherProductionRequestParams,
+  MachineryBearingsReportPayload,
   MachineryMechanismsReportPayload,
   MachineryMechanismsRequestParams,
   MachinerySpringsReportPayload,
@@ -4636,11 +4639,98 @@ function evaluateSpringsBench(params: HlrPreviewRequestParams): {
   return { title, doc: buildBench2DDocument(`springs-${req.mode}`, cutContours, penContours, constrContours), report };
 }
 
+function evaluateBearingsBench(params: HlrPreviewRequestParams): {
+  readonly title: string;
+  readonly doc: Export2DDocument;
+  readonly report: MachineryBearingsReportPayload;
+} {
+  const req = params.bearings;
+  const mode = req?.mode ?? 'full-bearing-workbench';
+  const bearingId = req?.bearingId ?? '7008-C-15deg';
+  const fr = Math.max(0, finiteOr(req?.radialLoadN, 2200));
+  const fa = finiteOr(req?.axialLoadN, 800);
+  const innerRingTempC = finiteOr(req?.innerRingTempC, 50);
+  const outerRingTempC = finiteOr(req?.outerRingTempC, 44);
+  const shaftTempC = req?.shaftTempC !== undefined ? finiteOr(req.shaftTempC, innerRingTempC) : req?.innerRingTempC === undefined ? 48 : innerRingTempC;
+  const housingTempC = req?.housingTempC !== undefined ? finiteOr(req.housingTempC, outerRingTempC) : req?.outerRingTempC === undefined ? 44 : outerRingTempC;
+  const wb = buildBearingWorkbench({
+    mode,
+    life: {
+      bearingId,
+      radialLoadN: fr,
+      axialLoadN: Math.abs(fa),
+      speedRpm: posFin(req?.speedRpm, 6000, 1),
+      lubricantId: req?.lubricantId ?? 'iso-vg-32',
+      operatingTempC: finiteOr(req?.operatingTempC, 65),
+      contaminationClass: req?.contaminationClass ?? 'normal-cleanliness',
+      reliabilityPct: req?.reliabilityPct ?? 90,
+      targetLifeHours: req?.targetLifeHours ?? 10000,
+      ...omitUndef({ measuredViscosityMm2PerS: req?.measuredViscosityMm2PerS, customBearing: req?.customBearing }),
+    },
+    preload: {
+      bearingId,
+      arrangement: req?.arrangement ?? 'DB',
+      bearingSpanMm: posFin(req?.bearingSpanMm, 100, 1),
+      overhangMm: req?.overhangMm ?? 40,
+      shaftMaterialId: 'steel-52100-4140',
+      housingMaterialId: req?.housingMaterialId ?? 'steel-52100-4140',
+      shaftInterferenceMm: finiteOr(req?.shaftInterferenceMm, 0.01),
+      housingInterferenceMm: finiteOr(req?.housingInterferenceMm, 0),
+      innerRingTempC,
+      outerRingTempC,
+      shaftTempC,
+      housingTempC,
+      initialPreloadN: Math.max(0, finiteOr(req?.initialPreloadN, 450)),
+      externalRadialLoadN: fr,
+      externalAxialLoadN: fa,
+      ...omitUndef({ initialRadialClearanceMm: req?.initialRadialClearanceMm, customMaterial: req?.customThermalMaterial }),
+    },
+  });
+  const toC = (list: readonly BearingSchematicPolyline2D[], role: Contour2D['role']): Contour2D[] =>
+    list.map((p) => mkC(p.id, p.closed ? role : 'open', p.closed, [mkPoly(p.points, p.closed)]));
+  const s = wb.schematic2D;
+  const l = wb.life;
+  const p = wb.preload;
+  return {
+    title: s.title,
+    doc: buildBench2DDocument(
+      `bearings-${mode}`,
+      toC(s.cutPolylines, 'outer'),
+      [...toC(s.penPolylines, 'outer'), ...s.penCircles.map((c) => mkC(c.id, 'outer', true, [mkCir(c.center, c.radiusMm)]))],
+      toC(s.constrPolylines, 'open'),
+    ),
+    report: {
+      mode: wb.mode,
+      passed: wb.passed,
+      sourceTag: wb.sourceTag,
+      equivalentDynamicLoadPN: l?.equivalentDynamicLoadPN ?? null,
+      basicLifeL10hHours: l?.basicRatingLifeL10hHours ?? null,
+      modifiedLifeLnmhHours: l?.modifiedRatingLifeLnmhHours ?? null,
+      viscosityRatioKappa: l?.viscosityRatioKappaRaw ?? null,
+      lifeFactorAIso: l?.lifeModificationFactorAIso ?? null,
+      staticSafetyFactorS0: l?.staticSafetyFactorS0 ?? null,
+      speedRatio: l?.speedRatio ?? null,
+      effectiveSpreadMm: p?.effectiveSpreadMm ?? null,
+      operatingRadialClearanceMm: p?.operatingRadialClearanceMm ?? null,
+      effectiveHousingInterferenceMm: p?.effectiveHousingInterferenceMm ?? null,
+      thermalPreloadForceN: p?.thermalPreloadForceN ?? null,
+      preloadLiftoffForceN: p?.preloadLiftoffForceN ?? null,
+      bearingAAxialLoadN: p?.bearingAAxialLoadN ?? null,
+      bearingBAxialLoadN: p?.bearingBAxialLoadN ?? null,
+      outerEnvelopeWidthMm: s.widthMm,
+      outerEnvelopeHeightMm: s.heightMm,
+      warnings: wb.warnings,
+      calculationSheetMarkdown: wb.calculationSheetMarkdown,
+      reportJson: wb.reportJson,
+    },
+  };
+}
+
 function makeBenchHlrPreview(
   params: HlrPreviewRequestParams,
   title: string,
   doc: Export2DDocument,
-  extra: Pick<HlrPreviewPayload, 'mechanismsReport' | 'springsReport'>,
+  extra: Pick<HlrPreviewPayload, 'mechanismsReport' | 'springsReport' | 'bearingsReport'>,
 ): HlrPreviewPayload {
   const edgeCount = doc.layers.reduce((acc, l) => acc + l.contours.length, 0);
   return {
@@ -4691,6 +4781,10 @@ export function handleGenerateHlrPreview(params: HlrPreviewRequestParams): HlrPr
   if (params.source === 'springs-belleville-bench') {
     const { title, doc, report } = evaluateSpringsBench(params);
     return makeBenchHlrPreview(params, title, doc, { springsReport: report });
+  }
+  if (params.source === 'bearing-life-preload-bench') {
+    const { title, doc, report } = evaluateBearingsBench(params);
+    return makeBenchHlrPreview(params, title, doc, { bearingsReport: report });
   }
   if (params.views.length === 0) {
     throw new RangeError('Select at least one orthographic or isometric view before generating HLR.');
@@ -4794,6 +4888,10 @@ export function handleExportHlrOrSetupPackage(
   if (params.source === 'springs-belleville-bench') {
     const { doc, report } = evaluateSpringsBench(params);
     return exportBenchHlrArtifact(format, doc, `springs-${report.mode}`, 'Springs', report.mode, report.passed ? 'PASS' : 'FAIL', report.calculationSheetMarkdown);
+  }
+  if (params.source === 'bearing-life-preload-bench') {
+    const { doc, report } = evaluateBearingsBench(params);
+    return exportBenchHlrArtifact(format, doc, `bearings-${report.mode}`, 'Bearings', report.mode, report.passed ? 'PASS' : 'FAIL', report.calculationSheetMarkdown);
   }
   if (params.views.length === 0) {
     throw new RangeError('Select at least one orthographic or isometric view before exporting HLR.');

@@ -24,7 +24,9 @@
     "src/mechanisms/planar-kinematics.ts",
     "src/mechanisms/bolted-joint-and-shaft-keyway.ts",
     "src/springs/helical-springs-fatigue-buckling.ts",
-    "src/springs/belleville-disc-springs.ts"
+    "src/springs/belleville-disc-springs.ts",
+    "src/bearings/bearing-life-iso281.ts",
+    "src/bearings/shaft-preload-thermal.ts"
   ],
   "thresholds": {
     "high": 80,
