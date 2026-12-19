@@ -1,0 +1,88 @@
+# Wave 35 Phase 35A — Track B (`W35-HEADLESS-ASSEMBLY-BEARINGS`, `feat/wave-35-track-b`) — Headless Option B `@sjcad/assembly` Rolling-Element Bearing ISO 281:2007 `L10h`/`L_nmh` Fatigue, Lubrication & Speed Envelope (`EQ-ASSY-010`) & Duplex Angular-Contact / Tapered-Roller Shaft Preload, Lamé Press-Fit Clearance & Differential Thermal-Growth Bench (`EQ-ASSY-011`, `25/25` Canonical IEEE-754 Cases + Hamilton Reconciliations `#1`, `#2`, `#6`, Explicit `vitest.stryker.config.ts:11-22` `10 -> 12`, `+0 B` App JS, `Track A ∩ Track B = ∅`)
+
+## Context
+
+- **Role:** `@continental-builder` (Phase 35A Track B — runs **in parallel** with Track A off post-Stage-0A `main`, `Track A ∩ Track B = ∅`).
+- **Authority:** [ADR 047](../../../decisions/047-wave-35-v1-24-architecture.md) §3 · [R38](../../../research/R38-wave-35-assembly-bearing-l10h-preload-thermal.md) §3.2, §4.1–§4.2, §5 · [A31](../../../analysis/A31-wave-35-p18-headroom-and-v1-24-metrology.md) §5 & Brief `H31-T3` / `H31-T5` · [WAVE-35-MANIFEST.md](./WAVE-35-MANIFEST.md).
+- **Precision Profile (`NORTH-STAR.md`):** **`machining`** (`1e-3 mm` B-Rep / `1e-5 mm` solver; canonical IEEE-754 `mm` Z-up, `µm`, `N`, `N/mm`, `MPa = N/mm²`, `mm²/s` [cSt], `rpm`, `°C`, `K⁻¹`, `deg`, `h`; `100%` pure TypeScript, `0` OCCT WASM imports, `0` DOM/Three.js/storage imports per `ADR 012` & `boundaries.test.ts`).
+- **Zero-`P-18`, Acyclic DAG Purity (`0` `@sjcad/interchange` Imports), Zero-`TS2308` & Explicit `vitest.stryker.config.ts:11-22` Config Catch:**
+  - `packages/assembly/src/index.ts` and `packages/assembly/stryker.config.json` are owned exclusively by Track C -> Track B exports ONLY from `packages/assembly/src/bearings/index.ts` -> **strictly `+0 B` App JS** in Track B!
+  - **CRITICAL LIVE DAG CATCH (`packages/assembly/package.json:18-20`):** `@sjcad/assembly` depends ONLY on `@sjcad/kernel` (NOT `@sjcad/interchange`!). Do NOT import `@sjcad/interchange` in `packages/assembly/src/bearings/**` — return pure-TS `BearingSchematicGeometry2D` (`cutPolylines`, `penPolylines`, `penCircles`, `constrPolylines`, `widthMm`, `heightMm`) which Track C's `cad.worker.ts` feeds into existing `buildBench2DDocument(...)`!
+  - **CRITICAL LIVE CONFIG CATCH (`packages/assembly/vitest.stryker.config.ts:11-22`):** Uses an **explicit `10`-file `include` array** (NOT auto-glob!). Track B MUST append `'tests/bearings/bearing-life-iso281.test.ts'` and `'tests/bearings/shaft-preload-thermal.test.ts'` (`10 -> 12`) so local and CI StrykerJS discover and execute both pure-TS suites!
+  - **Zero-`TS2308` & Wave 36 `W36-R1a` Ready:** All `59` new exports (`33` + `26`) have empirically verified `0` collisions against all `255` existing `@sjcad/assembly` exports (`314` combined). Structure all `5` static catalogs (`BEARING_CATALOG_PRESETS`, `BEARING_LUBRICANT_CATALOG`, `BEARING_CONTAMINATION_PRESETS`, `BEARING_HOUSING_MATERIAL_CATALOG`, `BEARING_WORKBENCH_PRESETS`) as top-level literal zero-init-deref `Object.freeze({...})` tables so Wave 36 `W36-R1a` harvests them with `0` domain `.ts` edits!
+
+### File Ownership Boundaries & Workspace Isolation
+
+- **Worktree & Branch:** `/var/tmp/sjcad-w35-track-b` on `feat/wave-35-track-b` off post-Stage-0A `main` (**NEVER read, inspect, or modify anything under `/home/dac/projects/sjcad`**).
+- **Writable Allowlist (EXACT — 7 files ONLY):**
+  1. `packages/assembly/src/bearings/bearing-life-iso281.ts` *(`[NEW]`, `<= 520 LOC`, `EQ-ASSY-010`, `33` exports)*
+  2. `packages/assembly/src/bearings/shaft-preload-thermal.ts` *(`[NEW]`, `<= 520 LOC`, `EQ-ASSY-011`, `26` exports)*
+  3. `packages/assembly/src/bearings/index.ts` *(`[NEW]` subfolder barrel ONLY)*
+  4. `packages/assembly/vitest.stryker.config.ts` *(`L11-22`: append `'tests/bearings/bearing-life-iso281.test.ts'` and `'tests/bearings/shaft-preload-thermal.test.ts'` `10 -> 12`!)*
+  5. `packages/assembly/tests/bearings/bearing-life-iso281.test.ts` *(`[NEW]` pure-TS, `0` OCCT)*
+  6. `packages/assembly/tests/bearings/shaft-preload-thermal.test.ts` *(`[NEW]` pure-TS, `0` OCCT)*
+  7. `docs/handoffs/sessions/2026-12-19-wave-35-track-b.md` *(`[NEW]`)*
+- **Forbidden (Strict Disjointness `Track A ∩ Track B = ∅`):** `packages/assembly/src/index.ts` *(Track C ONLY!)*, `packages/assembly/stryker.config.json` *(Track C ONLY!)*, all existing files under `packages/assembly/src/`, `packages/cam/**` *(Track A owns `packages/cam/stryker.config.json`!)*, `packages/horology/**`, `packages/leather/**`, `packages/interchange/**`, `packages/kernel/**` *(Track A owns `w11-group-q-tools.test.ts` in Phase 35A!)*, `scripts/**` *(Track A owns `scripts/run-lint.mjs`!)*, `.github/workflows/**`, `packages/app/**`, `docs/{manual,handson}/**`, `wasm/**`, Coordinator-Only files.
+
+## Goal
+
+Based on the context above, deliver the complete pure-TS headless Option B `@sjcad/assembly` rolling-element bearing ISO 281 `L10h`/`L_nmh` fatigue engine (`bearings/bearing-life-iso281.ts` `EQ-ASSY-010`) and duplex angular-contact / tapered-roller shaft preload, Lamé press-fit clearance & differential thermal-growth engine (`bearings/shaft-preload-thermal.ts` `EQ-ASSY-011`) matching all `25/25` dual-runtime verified canonical IEEE-754 cases (`BaseB1`–`Trap B3c` & `BaseB2`–`Trap B6c`) to `<= 1e-6`, satisfying ALL code-level binding Hamilton Reconciliations (`#1`, `#2`, `#6` from `A31` §5.3), exact 1:1 `machining` 2D schematic bounds (`15.000000 × 68.000000 mm`, `115.000000 × 68.000000 mm`, `117.250000 × 62.000000 mm`), finite 3D `Float32Array` overlays, zero-G-code `OR-04` LF-only Markdown/JSON (`"GG25"`, never `"G25"`), `>= 92%` V8 line coverage, **`>= 80%` local Stryker mutation kill rate** with `0` `RuntimeError`s on BOTH modules, `K-08 3×` byte-identical determinism, `P-13 = 0`, and strictly `+0 B` App JS.
+
+## Technical Specification
+
+Follow the exact exported types, constants, functions, validation guards, 2D schematic schemas, and governing physics in `R38` §3.2 & §4.1–§4.2, strictly enforcing Binding Hamilton Reconciliations `#1`, `#2`, and `#6` (`A31` §5.3):
+
+1. **Module 1 — `packages/assembly/src/bearings/bearing-life-iso281.ts` (`<= 520 LOC`, `EQ-ASSY-010`, `33` Exports):**
+   - Export all `33` zero-`TS2308` symbols from `R38` §3.2 (`BearingBenchErrorCode`, `BearingBenchError extends RangeError`, `BearingSourceTag`, `BearingPresetId`, `BearingRollingType`, `BearingLubricantId`, `BearingLubricationMethod`, `BearingContaminationClassId`, `BearingAxialCapacityStatus`, `BearingLubricationStatus`, `BearingStaticSafetyStatus`, `BearingSpeedStatus`, `BearingSkidStatus`, `BearingLifeStatus`, `BearingCatalogSpec`, `CustomBearingSpecOverride`, `BearingLubricantSpec`, `BearingContaminationSpec`, `BearingLifeIso281Input`, `BearingLifeIso281Result`, `BearingSchematicPolyline2D`, `BearingSchematicCircle2D`, `BearingSchematicGeometry2D`, `BEARING_CATALOG_PRESETS`, `BEARING_LUBRICANT_CATALOG`, `BEARING_CONTAMINATION_PRESETS`, `computeWaltherViscosityMm2PerS()`, `computeIso281ReliabilityFactorA1()`, `computeIso281ReferenceViscosityNu1()`, `computeIso281LifeFactorAIso()`, `evaluateBearingLifeIso281()`, `buildBearingLifeSchematic2D()`, `buildBearingLifeOverlay3D()`).
+   - **Binding Hamilton Reconciliations `#1` & `#2` (Mandatory):**
+     - Store exact `defaultRadialClearanceCNMm` in `BEARING_CATALOG_PRESETS`: `6204-2RS = 0.012`, `6008 = 0.018`, `7206-B-40deg = 0.015`, `7008-C-15deg = 0.018`, `30206 = 0.025`, `NU206 = 0.030`.
+     - Pure-axial guard (`radialLoadN === 0 && axialLoadN > 0` on axial-capable bearing -> `P = spec.factorYHigh * axialLoadN`, never divide by `0`!); throw `BearingBenchError('INVALID_BEARING_LIFE_PARAMS', ...)` if `radialLoadN === 0 && axialLoadN === 0` or any negative/non-finite load/speed/reliability outside `[90, 99.95]%`.
+     - ISO 281:2007 `a_ISO` asymptote guard: if inner product `u >= 1.0`, return `50.0` strictly; lower floor `0.1`; clamp `kappaEff` to `[0.1, 4.0]`.
+     - Complete deterministic status thresholds: `axialCapacityStatus` (`!axialLoadCapable && Fa > 0` -> `'non-locating-axial-fail'`), `lubricationStatus` (`kappaRaw < 0.1` fail / `< 0.4` boundary warn / `< 1.0` mixed warn), `staticSafetyStatus` (`S0 < 1.0` fail / `< 1.5` warn), `speedStatus` (`> 1.0` fail / `> 0.85` warn), `skidStatus` (`Fr < FrMin && speedRatio > 0.3` fail / `Fr < FrMin` warn), `lifeStatus` (`Lnmh < target` fail / `< 1.25 * target` warn).
+     - `sourceTag: 'reference-default'` flipping strictly to `'owner-measured'` upon `measuredViscosityMm2PerS`, `customContaminationFactorEc`, or `customBearing`.
+     - `buildBearingLifeSchematic2D`: exact `B × D` outer rectangle (`BaseB1`: **`15.000000 × 68.000000 mm`**); `buildBearingLifeOverlay3D`: finite `Float32Array` wireframe.
+   - **Verified `<= 1e-6` Fixtures (`R38` §5.1, `A31` §5.2 — ALL `12` M1 Cases + `9` $a_1(R)$ Checkpoints):**
+     - `BaseB1` (`P=2200`, `L10h=2347.5749`, `kappa=1.640784`, `aISO=9.609473`, `Lnmh=22558.9580`, `PASS`), `BaseB1-roller` (`L10h=25516.2451`, `a1=0.637912`, `aISO=3.017798`, `Lnmh=49121.0325`, `PASS`), `BaseB1-cal` (`Lnmh=43397.5589`, `'owner-measured'`, `PASS`), `Trap B1a` (`kappa=0.040331`, `'starved-boundary-fail'`), `Trap B1b` (`Lnmh=467.3525`, `'life-below-target-fail'`), `Trap B1c` (`Lnmh=14269.6677`, `30.53×`, `PASS`), `Trap B2a` (`S0=0.909722`, `'brinelling-fail'`), `Trap B2b` (`NU206`, `'non-locating-axial-fail'`), `Trap B2c` (`P=3657.0`, `Lnmh=703.2642`, `'life-below-target-fail'`), `Trap B3a` (`n/nlim=1.111111`, `'overspeed-fail'`), `Trap B3b` (`Fr=80 < 208`, `'skidding-risk-fail'`), `Trap B3c` (`n/nlim=0.769231`, `PASS`).
+
+2. **Module 2 — `packages/assembly/src/bearings/shaft-preload-thermal.ts` (`<= 520 LOC`, `EQ-ASSY-011`, `26` Exports):**
+   - Export all `26` zero-`TS2308` symbols from `R38` §3.2 (`DuplexBearingArrangement`, `BearingHousingMaterialId`, `BearingSpreadStatus`, `BearingHousingFitStatus`, `BearingClearanceStatus`, `BearingThermalPreloadStatus`, `BearingLiftoffStatus`, `BearingWorkbenchMode`, `BearingHousingMaterialSpec`, `CustomBearingHousingMaterialOverride`, `ShaftPreloadThermalInput`, `ShaftPreloadThermalResult`, `BearingWorkbenchInput`, `BearingWorkbenchResult`, `BEARING_HOUSING_MATERIAL_CATALOG`, `BEARING_WORKBENCH_PRESETS`, `BALL_PRELOAD_LIFTOFF_MULTIPLIER`, `ROLLER_PRELOAD_LIFTOFF_MULTIPLIER`, `computeLameInnerRingExpansionFactor()`, `computeLameOuterRingContractionFactor()`, `evaluateShaftPreloadThermal()`, `buildShaftPreloadSchematic2D()`, `buildShaftPreloadOverlay3D()`, `renderBearingsBenchMarkdown()`, `serializeBearingsBenchJson()`, `buildBearingWorkbench()`).
+   - **Binding Hamilton Reconciliations `#1`, `#2` & `#6` (Mandatory):**
+     - Runtime defaults: `ambientTempC = input.ambientTempC ?? 20.0`, `housingTempC = input.housingTempC ?? input.outerRingTempC`, `shaftTempC = input.shaftTempC ?? input.innerRingTempC`, `overhangMm = input.overhangMm ?? 0.0` (workbench preset `40.0`), `hollowShaftBoreMm = input.hollowShaftBoreMm ?? 0.0`, `housingOuterDiaMm = input.housingOuterDiaMm ?? (1.6 * spec.outerDiaMm)`, `initialRadialClearanceMm = input.initialRadialClearanceMm ?? spec.defaultRadialClearanceCNMm`.
+     - Zero-contact-angle guard (`alpha === 0` -> `radialToAxialShiftMm = 0`); `DF` spread collapse (`Leff <= 0` -> `bearingARadialReactionN: null, bearingBRadialReactionN: null, spreadStatus: 'df-spread-collapse-fail'`); exact `BALL_PRELOAD_LIFTOFF_MULTIPLIER = Math.pow(2, 3 / 2)` (`2.8284271247461903`) and `ROLLER_PRELOAD_LIFTOFF_MULTIPLIER = Math.pow(2, 10 / 9)` (`2.160119477784612`); deterministic 60-iteration bisection for `FaA, FaB` (`< 1e-15` rel error).
+     - Complete status ladder: `spreadStatus`, `housingFitStatus`, `clearanceStatus`, `thermalPreloadStatus` (`Fpr_th > Math.min(0.15 * C0, Math.max(3.5 * Fpr0, 0.08 * C0))` seizure fail / `> 2.0 * Fpr0` high warn / `< 0.5 * Fpr0` loss warn), `liftoffStatus` (`DT`: `Fa < 0` fail else unidirectional warn; `Fpr0 <= 0`: `'not-applicable'`; `|Fa| >= Flift` fail / `>= 0.8 * Flift` warn).
+     - **`OR-04` Zero-G-Code Markdown Hygiene (Hamilton Rec. #6):** `renderBearingsBenchMarkdown()` MUST emit LF-only, zero-timestamp shop inspection Markdown with ZERO bare CNC `G`/`M` word-boundary tokens — ALWAYS write `"GG25"` (never `"G25"`), and NEVER emit bare `"M1"`/`"M2"`/`"G0"`/`"G1"`!
+     - `buildShaftPreloadSchematic2D`: exact `(L_span + B) × D` outer rectangle (`BaseB2`: **`115.000000 × 68.000000 mm`**; `Trap B6b` `30206`: **`117.250000 × 62.000000 mm`**); `buildBearingWorkbench` supporting all `3` modes (`'bearing-life-iso281'`, `'duplex-preload-thermal'`, `'full-bearing-workbench'`) with `K-08 3×` LF-only Markdown/JSON.
+   - **Verified `<= 1e-6` Fixtures (`R38` §5.2, `A31` §5.2 — ALL `13` M2 Cases with Complete Reconciliation #1 Inputs):**
+     - `BaseB2` (`Leff=129.46`, `Cop=6.0095 µm`, `Fpr_th=576.8689`, `Flift=1631.6317`, `FaA/B=903.3499/303.3499`, `ka=55861.40`, `PASS`), `BaseB2-df` (`Leff=70.54`, `Fpr_th=527.6440`, `PASS`), `BaseB2-al` (`dh_op=6.8984 µm`, `Fpr_th=915.1520`, `'thermal-preload-high-warn'`, `PASS`), `BaseB2-cal` (`dh_op=0.8160 µm`, `Cop=5.5000 µm`, `'owner-measured'`, `PASS`), `Trap B4a` (`Cop=-22.1697 µm`, `'radial-clearance-crush-fail'`), **`Trap B4b` (`Cinit=0.020`, `dh_op=-30.2540 µm`, `Fpr_th=1720.7288`, `'housing-fit-loss-fail'` + `'thermal-seizure-fail'`)**, `Trap B4c` (`Cop=+1.8303 µm`, `PASS`), `Trap B5a` (`DF`, `Fpr_th=1800.9857`, `'thermal-seizure-fail'`), `Trap B5b` (`DB`, `Fpr_th=787.8063`, `2.29×` lower, `'negative-clearance-warn'`, `PASS`), **`Trap B5c` (`fit=8/0, Cinit=0.015, Ti=45, To=42, Ts=44, Th=42, Fpr0=400, Fr=900, Fa=300, ovh=40`, `Leff=-9.60`, `RA/RB=null`, `'df-spread-collapse-fail'`)**, `Trap B6a` (`Fa=2400`, `FaA=2400/FaB=0`, `ka=45643.16`, `'preload-liftoff-fail'`), `Trap B6b` (`30206` `DB`, `Flift=3366.7468`, `FaA/B=2809.7051/409.7051`, `PASS`), `Trap B6c` (`DT`, `Fa=-300`, `'dt-reverse-thrust-fail'`).
+
+3. **Subfolder Barrel & Explicit Stryker Vitest Config (`+0 B` App JS):**
+   - Export cleanly from `packages/assembly/src/bearings/index.ts`; append `'tests/bearings/bearing-life-iso281.test.ts'` & `'tests/bearings/shaft-preload-thermal.test.ts'` to `packages/assembly/vitest.stryker.config.ts:11-22` (`10 -> 12`); leave `packages/assembly/src/index.ts` and `packages/assembly/stryker.config.json` untouched!
+
+## Non-Goals
+
+- Do not touch `packages/assembly/src/index.ts`, `packages/assembly/stryker.config.json`, `packages/kernel/tests/w11-group-q-tools.test.ts`, `scripts/run-mutation-summary.mjs`, `scripts/run-lint.mjs`, `.github/workflows/mutation.yml`, `packages/app/**`, or `docs/manual/**`.
+- Do not import `@sjcad/interchange`, OCCT WASM, Three.js, DOM, or browser APIs anywhere in `packages/assembly/src/bearings/**` or `packages/assembly/tests/bearings/**`.
+
+## Verification Protocol & Dual Build-Gate Sign-Off
+
+Record full evidence in `docs/handoffs/sessions/2026-12-19-wave-35-track-b.md`:
+
+```bash
+npx vitest run packages/assembly/tests/bearings/bearing-life-iso281.test.ts packages/assembly/tests/bearings/shaft-preload-thermal.test.ts
+npx vitest run packages/kernel/tests/boundaries.test.ts
+npm run test:coverage  # verify >= 92% V8 line coverage on both new modules
+# Run local Stryker against BOTH new modules (explicitly registered in packages/assembly/vitest.stryker.config.ts:11-22!)
+# Confirm >= 80% mutation kill rate & 0 RuntimeErrors on EACH module:
+TMPDIR=/var/tmp npx --workspace=@sjcad/assembly stryker run --mutate "src/bearings/bearing-life-iso281.ts" --concurrency 4
+TMPDIR=/var/tmp npx --workspace=@sjcad/assembly stryker run --mutate "src/bearings/shaft-preload-thermal.ts" --concurrency 4
+TMPDIR=/var/tmp npm run verify
+node scripts/check-bundle-size.mjs  # must be +0 B vs Stage 0A (<= 484,000 B hard cap), 4,633,543 B WASM
+```
+
+Obtain **Dual Independent Sign-Off** from `@jay` (3-layer QA) and `@hamilton` (**Brief `H31-T3` + `H31-T5`**) before merging to `main`.
+
+## Definition of Done (3 Binary Pass/Fail Checks)
+
+1. **Metrology & Physics Pass (`H31-T3` + `H31-T5`):** Both pure-TS test suites pass `100%` proving `EQ-ASSY-010` (all `12` M1 cases + `9` $a_1(R)$ checkpoints, Reconciliation #1 exact `defaultRadialClearanceCNMm`, Reconciliation #2 complete warn/fail thresholds & `Fr === 0` guard, `u >= 1 -> 50.0` guard, `15.000000 × 68.000000 mm` 2D bounds, finite 3D `Float32Array`) and `EQ-ASSY-011` (all `13` M2 cases with Reconciliation #1 explicit inputs incl. `Trap B4b` `Cinit=0.020` & `Trap B5c` exact inputs, Reconciliation #2 `alpha === 0` guard, complete warn/fail thresholds & `Math.pow(2, 10/9)` multiplier, `Leff <= 0 -> null` reactions, `115.000000 × 68.000000 mm` & `117.250000 × 62.000000 mm` 2D bounds, Reconciliation #6 zero bare CNC tokens in Markdown, `'owner-measured'` provenance flips, `K-08 3×` LF-only determinism across all `3` modes, `P-13 = 0`) to `<= 1e-6`.
+2. **Coverage, Mutation & Boundary Pass:** Both new modules (`<= 520 LOC` each, all `5` static catalogs zero-init-deref `Object.freeze`) achieve **`>= 92%` V8 line coverage** and **`>= 80%` local Stryker mutation score** with **`0` `RuntimeError`s**, `packages/assembly/vitest.stryker.config.ts:11-22` includes all `12` pure-TS test files, `boundaries.test.ts` passes `5/5` (`0` `@sjcad/interchange` imports!), `npm run verify` passes (`0` warnings), and App JS `P-18` is strictly `+0 B` vs Stage 0A (`<= Stage 0A`, max `484,000 B`, `4,633,543 B` `+0 B` WASM).
+3. **Disjointness & Dual Certification Pass:** `git diff --name-only` touches strictly the `7` allowlisted files (`packages/assembly/src/index.ts` and `stryker.config.json` untouched, `Track A ∩ Track B = ∅`), and both `@jay` CERTIFIED PASS and `@hamilton` Brief `H31-T3`/`H31-T5` CERTIFIED PASS are recorded.
