@@ -19,6 +19,8 @@ export default defineConfig({
       'tests/mechanisms/bolted-joint-and-shaft-keyway.test.ts',
       'tests/springs/helical-springs-fatigue-buckling.test.ts',
       'tests/springs/belleville-disc-springs.test.ts',
+      'tests/bearings/bearing-life-iso281.test.ts',
+      'tests/bearings/shaft-preload-thermal.test.ts',
     ],
   },
 });
