@@ -1,19 +1,19 @@
 {
   "schemaVersion": "1.0.0",
-  "generatedAtIso": "2026-12-18T21:43:15.178Z",
-  "commit": "2892d0e",
+  "generatedAtIso": "2026-12-19T15:45:33.242Z",
+  "commit": "d12af85",
   "hostClass": "desktop",
   "status": "PASS",
   "mode": "normal",
   "threshold": 0.15,
   "maxDiffPixelRatio": 0.005,
   "slowMoMs": 40,
-  "scriptsDiscovered": 37,
-  "scriptsExecuted": 37,
+  "scriptsDiscovered": 38,
+  "scriptsExecuted": 38,
   "zeroHookGuardPassed": true,
   "zeroHookViolations": 0,
-  "totalSteps": 159,
-  "passCount": 159,
+  "totalSteps": 163,
+  "passCount": 163,
   "provedFailCount": 0,
   "newCount": 0,
   "failCount": 0,
@@ -22,10 +22,10 @@
   "webglErrorCount": 0,
   "maxObservedDiffRatio": 0.0017513020833333332,
   "proveFailureProof": {
-    "commit": "2892d0e",
-    "verifiedAtIso": "2026-12-18T21:34:04.358Z",
+    "commit": "d12af85",
+    "verifiedAtIso": "2026-12-19T15:33:03.857Z",
     "scriptIds": [
-      "37-w34-cam-holemaking-thread-tap"
+      "38-w35-assembly-bearing-l10h-preload"
     ],
     "provedFailCount": 4,
     "totalSteps": 4
@@ -50,10 +50,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/01-workbench-m1/01-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/01-workbench-m1/01-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/01-workbench-m1/01-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/01-workbench-m1/01-01.png",
           "diffPath": null,
-          "durationMs": 596,
+          "durationMs": 578,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -70,10 +70,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/01-workbench-m1/01-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/01-workbench-m1/01-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/01-workbench-m1/01-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/01-workbench-m1/01-02.png",
           "diffPath": null,
-          "durationMs": 3852,
+          "durationMs": 3848,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -90,10 +90,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/01-workbench-m1/01-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/01-workbench-m1/01-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/01-workbench-m1/01-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/01-workbench-m1/01-03.png",
           "diffPath": null,
-          "durationMs": 2748,
+          "durationMs": 2767,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -104,17 +104,17 @@
           "expectedView": "Orthographic Front elevation showing Box 2 with Cylinder 1 rising above it; ViewCube set to Front",
           "observedState": "Orbit verified | ViewCube: front | Volume: 80357.52 mm³ | WebGL: OK (0)",
           "status": "PASS",
-          "diffPixels": 1019,
+          "diffPixels": 1257,
           "totalPixels": 921600,
-          "diffRatio": 0.001105685763888889,
+          "diffRatio": 0.0013639322916666667,
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/01-workbench-m1/01-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/01-workbench-m1/01-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/01-workbench-m1/01-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/01-workbench-m1/01-04.png",
           "diffPath": null,
-          "durationMs": 2618,
-          "note": "Matched golden within tolerance (0.1106% <= 0.5000%)"
+          "durationMs": 2201,
+          "note": "Matched golden within tolerance (0.1364% <= 0.5000%)"
         },
         {
           "scriptId": "01-workbench-m1",
@@ -130,10 +130,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/01-workbench-m1/01-05.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/01-workbench-m1/01-05.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/01-workbench-m1/01-05.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/01-workbench-m1/01-05.png",
           "diffPath": null,
-          "durationMs": 1705,
+          "durationMs": 1727,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -150,16 +150,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/01-workbench-m1/01-06.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/01-workbench-m1/01-06.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/01-workbench-m1/01-06.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/01-workbench-m1/01-06.png",
           "diffPath": null,
-          "durationMs": 1586,
+          "durationMs": 1602,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 14513
+      "durationMs": 14176
     },
     {
       "scriptId": "02-sketcher-m2",
@@ -180,10 +180,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/02-sketcher-m2/02-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/02-sketcher-m2/02-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/02-sketcher-m2/02-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/02-sketcher-m2/02-01.png",
           "diffPath": null,
-          "durationMs": 3258,
+          "durationMs": 3175,
           "note": "Matched golden within tolerance (0.0130% <= 0.5000%)"
         },
         {
@@ -200,10 +200,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/02-sketcher-m2/02-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/02-sketcher-m2/02-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/02-sketcher-m2/02-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/02-sketcher-m2/02-02.png",
           "diffPath": null,
-          "durationMs": 4952,
+          "durationMs": 4587,
           "note": "Matched golden within tolerance (0.0130% <= 0.5000%)"
         },
         {
@@ -220,10 +220,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/02-sketcher-m2/02-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/02-sketcher-m2/02-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/02-sketcher-m2/02-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/02-sketcher-m2/02-03.png",
           "diffPath": null,
-          "durationMs": 3785,
+          "durationMs": 3743,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -240,10 +240,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/02-sketcher-m2/02-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/02-sketcher-m2/02-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/02-sketcher-m2/02-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/02-sketcher-m2/02-04.png",
           "diffPath": null,
-          "durationMs": 5966,
+          "durationMs": 5524,
           "note": "Matched golden within tolerance (0.0130% <= 0.5000%)"
         },
         {
@@ -260,10 +260,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/02-sketcher-m2/02-05.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/02-sketcher-m2/02-05.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/02-sketcher-m2/02-05.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/02-sketcher-m2/02-05.png",
           "diffPath": null,
-          "durationMs": 4161,
+          "durationMs": 4155,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -280,16 +280,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/02-sketcher-m2/02-06.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/02-sketcher-m2/02-06.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/02-sketcher-m2/02-06.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/02-sketcher-m2/02-06.png",
           "diffPath": null,
-          "durationMs": 1351,
+          "durationMs": 1369,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 24122
+      "durationMs": 23157
     },
     {
       "scriptId": "03-dressing-m3-1c1",
@@ -310,10 +310,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/03-dressing-m3-1c1/03-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/03-dressing-m3-1c1/03-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/03-dressing-m3-1c1/03-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/03-dressing-m3-1c1/03-01.png",
           "diffPath": null,
-          "durationMs": 3231,
+          "durationMs": 3317,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -330,10 +330,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/03-dressing-m3-1c1/03-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/03-dressing-m3-1c1/03-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/03-dressing-m3-1c1/03-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/03-dressing-m3-1c1/03-02.png",
           "diffPath": null,
-          "durationMs": 3131,
+          "durationMs": 3187,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -350,10 +350,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/03-dressing-m3-1c1/03-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/03-dressing-m3-1c1/03-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/03-dressing-m3-1c1/03-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/03-dressing-m3-1c1/03-03.png",
           "diffPath": null,
-          "durationMs": 2781,
+          "durationMs": 2800,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -370,16 +370,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/03-dressing-m3-1c1/03-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/03-dressing-m3-1c1/03-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/03-dressing-m3-1c1/03-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/03-dressing-m3-1c1/03-04.png",
           "diffPath": null,
-          "durationMs": 6743,
+          "durationMs": 6867,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 16501
+      "durationMs": 16737
     },
     {
       "scriptId": "04-persistence-timeline",
@@ -400,10 +400,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/04-persistence-timeline/04-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/04-persistence-timeline/04-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/04-persistence-timeline/04-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/04-persistence-timeline/04-01.png",
           "diffPath": null,
-          "durationMs": 4174,
+          "durationMs": 4240,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -420,10 +420,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/04-persistence-timeline/04-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/04-persistence-timeline/04-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/04-persistence-timeline/04-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/04-persistence-timeline/04-02.png",
           "diffPath": null,
-          "durationMs": 811,
+          "durationMs": 810,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -440,10 +440,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/04-persistence-timeline/04-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/04-persistence-timeline/04-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/04-persistence-timeline/04-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/04-persistence-timeline/04-03.png",
           "diffPath": null,
-          "durationMs": 1343,
+          "durationMs": 1244,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -460,10 +460,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/04-persistence-timeline/04-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/04-persistence-timeline/04-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/04-persistence-timeline/04-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/04-persistence-timeline/04-04.png",
           "diffPath": null,
-          "durationMs": 2127,
+          "durationMs": 2218,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -480,16 +480,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/04-persistence-timeline/04-05.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/04-persistence-timeline/04-05.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/04-persistence-timeline/04-05.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/04-persistence-timeline/04-05.png",
           "diffPath": null,
-          "durationMs": 853,
+          "durationMs": 861,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 9930
+      "durationMs": 9991
     },
     {
       "scriptId": "05-construct-patterns-loft-sweep-m3-1c2",
@@ -510,10 +510,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-01.png",
           "diffPath": null,
-          "durationMs": 9831,
+          "durationMs": 9352,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -530,10 +530,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-02.png",
           "diffPath": null,
-          "durationMs": 4996,
+          "durationMs": 5102,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -550,10 +550,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-03.png",
           "diffPath": null,
-          "durationMs": 9525,
+          "durationMs": 8935,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -570,10 +570,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-04.png",
           "diffPath": null,
-          "durationMs": 11233,
+          "durationMs": 11349,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -590,10 +590,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-05.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-05.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-05.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-05.png",
           "diffPath": null,
-          "durationMs": 16032,
+          "durationMs": 15156,
           "note": "Matched golden within tolerance (0.0428% <= 0.5000%)"
         },
         {
@@ -610,16 +610,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-06.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-06.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/05-construct-patterns-loft-sweep-m3-1c2/05-06.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/05-construct-patterns-loft-sweep-m3-1c2/05-06.png",
           "diffPath": null,
-          "durationMs": 8017,
+          "durationMs": 8125,
           "note": "Matched golden within tolerance (0.0428% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 60270
+      "durationMs": 58617
     },
     {
       "scriptId": "06-sketcher-m3-4a",
@@ -640,10 +640,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/06-sketcher-m3-4a/06-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/06-sketcher-m3-4a/06-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/06-sketcher-m3-4a/06-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/06-sketcher-m3-4a/06-01.png",
           "diffPath": null,
-          "durationMs": 2739,
+          "durationMs": 2530,
           "note": "Matched golden within tolerance (0.0130% <= 0.5000%)"
         },
         {
@@ -660,10 +660,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/06-sketcher-m3-4a/06-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/06-sketcher-m3-4a/06-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/06-sketcher-m3-4a/06-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/06-sketcher-m3-4a/06-02.png",
           "diffPath": null,
-          "durationMs": 9069,
+          "durationMs": 8089,
           "note": "Matched golden within tolerance (0.0130% <= 0.5000%)"
         },
         {
@@ -680,10 +680,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/06-sketcher-m3-4a/06-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/06-sketcher-m3-4a/06-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/06-sketcher-m3-4a/06-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/06-sketcher-m3-4a/06-03.png",
           "diffPath": null,
-          "durationMs": 22218,
+          "durationMs": 20155,
           "note": "Matched golden within tolerance (0.0130% <= 0.5000%)"
         },
         {
@@ -700,10 +700,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/06-sketcher-m3-4a/06-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/06-sketcher-m3-4a/06-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/06-sketcher-m3-4a/06-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/06-sketcher-m3-4a/06-04.png",
           "diffPath": null,
-          "durationMs": 8168,
+          "durationMs": 7799,
           "note": "Matched golden within tolerance (0.0130% <= 0.5000%)"
         },
         {
@@ -720,16 +720,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/06-sketcher-m3-4a/06-05.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/06-sketcher-m3-4a/06-05.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/06-sketcher-m3-4a/06-05.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/06-sketcher-m3-4a/06-05.png",
           "diffPath": null,
-          "durationMs": 4747,
+          "durationMs": 4791,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 47540
+      "durationMs": 44443
     },
     {
       "scriptId": "07-m4-studio-params-export",
@@ -750,10 +750,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/07-m4-studio-params-export/07-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/07-m4-studio-params-export/07-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/07-m4-studio-params-export/07-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/07-m4-studio-params-export/07-01.png",
           "diffPath": null,
-          "durationMs": 7956,
+          "durationMs": 8149,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -770,10 +770,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/07-m4-studio-params-export/07-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/07-m4-studio-params-export/07-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/07-m4-studio-params-export/07-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/07-m4-studio-params-export/07-02.png",
           "diffPath": null,
-          "durationMs": 7601,
+          "durationMs": 7618,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -790,10 +790,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/07-m4-studio-params-export/07-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/07-m4-studio-params-export/07-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/07-m4-studio-params-export/07-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/07-m4-studio-params-export/07-03.png",
           "diffPath": null,
-          "durationMs": 2330,
+          "durationMs": 2391,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -810,10 +810,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/07-m4-studio-params-export/07-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/07-m4-studio-params-export/07-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/07-m4-studio-params-export/07-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/07-m4-studio-params-export/07-04.png",
           "diffPath": null,
-          "durationMs": 2530,
+          "durationMs": 2895,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -824,22 +824,22 @@
           "expectedView": "Tier-1 Export drawer displaying valid SVG, DXF auditDxf PASS, Clicker-Die 0.00 mm kerf + unknown_factor + Herman Schwabe 40-Ton press fleet, and Tiled Belt status",
           "observedState": "SVG PASS: nested-horween-veg-retan-full-grain.svg (17418 B, 12 contours) | DXF AC1015: auditDxf PASS (0 err, 12 entities, $INSUNITS=4) | Kerf: 0.00 mm · Rule: 3388.0 mm (133.39 in) · 9 closed · Tonnage: unknow | WebGL: OK (0)",
           "status": "PASS",
-          "diffPixels": 0,
+          "diffPixels": 364,
           "totalPixels": 921600,
-          "diffRatio": 0,
+          "diffRatio": 0.0003949652777777778,
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/07-m4-studio-params-export/07-05.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/07-m4-studio-params-export/07-05.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/07-m4-studio-params-export/07-05.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/07-m4-studio-params-export/07-05.png",
           "diffPath": null,
-          "durationMs": 2593,
-          "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
+          "durationMs": 2798,
+          "note": "Matched golden within tolerance (0.0395% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 23655
+      "durationMs": 24431
     },
     {
       "scriptId": "08-m34c-surface-hpgl-instanced",
@@ -860,10 +860,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/08-m34c-surface-hpgl-instanced/08-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/08-m34c-surface-hpgl-instanced/08-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/08-m34c-surface-hpgl-instanced/08-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/08-m34c-surface-hpgl-instanced/08-01.png",
           "diffPath": null,
-          "durationMs": 4366,
+          "durationMs": 4348,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -880,10 +880,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/08-m34c-surface-hpgl-instanced/08-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/08-m34c-surface-hpgl-instanced/08-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/08-m34c-surface-hpgl-instanced/08-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/08-m34c-surface-hpgl-instanced/08-02.png",
           "diffPath": null,
-          "durationMs": 2417,
+          "durationMs": 2499,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -900,10 +900,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/08-m34c-surface-hpgl-instanced/08-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/08-m34c-surface-hpgl-instanced/08-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/08-m34c-surface-hpgl-instanced/08-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/08-m34c-surface-hpgl-instanced/08-03.png",
           "diffPath": null,
-          "durationMs": 2792,
+          "durationMs": 2803,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -920,10 +920,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/08-m34c-surface-hpgl-instanced/08-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/08-m34c-surface-hpgl-instanced/08-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/08-m34c-surface-hpgl-instanced/08-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/08-m34c-surface-hpgl-instanced/08-04.png",
           "diffPath": null,
-          "durationMs": 3197,
+          "durationMs": 3445,
           "note": "Matched golden within tolerance (0.0011% <= 0.5000%)"
         },
         {
@@ -934,22 +934,22 @@
           "expectedView": "3D viewport rendering 500 instanced OCCT-tessellated mechanical parts across 5 color-coded prototypes; Surface QA panel showing ACTIVE 500 instances",
           "observedState": "ACTIVE: 5 OCCT prototypes · 500 instances · 916,400 tris (THREE.InstancedMesh) | WebGL: OK (0)",
           "status": "PASS",
-          "diffPixels": 0,
+          "diffPixels": 872,
           "totalPixels": 921600,
-          "diffRatio": 0,
+          "diffRatio": 0.0009461805555555556,
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/08-m34c-surface-hpgl-instanced/08-05.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/08-m34c-surface-hpgl-instanced/08-05.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/08-m34c-surface-hpgl-instanced/08-05.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/08-m34c-surface-hpgl-instanced/08-05.png",
           "diffPath": null,
-          "durationMs": 2779,
-          "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
+          "durationMs": 2926,
+          "note": "Matched golden within tolerance (0.0946% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 16226
+      "durationMs": 16598
     },
     {
       "scriptId": "09-w5-assembly-spline-extents",
@@ -970,10 +970,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/09-w5-assembly-spline-extents/09-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/09-w5-assembly-spline-extents/09-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/09-w5-assembly-spline-extents/09-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/09-w5-assembly-spline-extents/09-01.png",
           "diffPath": null,
-          "durationMs": 2578,
+          "durationMs": 2543,
           "note": "Matched golden within tolerance (0.0761% <= 0.5000%)"
         },
         {
@@ -990,10 +990,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/09-w5-assembly-spline-extents/09-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/09-w5-assembly-spline-extents/09-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/09-w5-assembly-spline-extents/09-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/09-w5-assembly-spline-extents/09-02.png",
           "diffPath": null,
-          "durationMs": 7907,
+          "durationMs": 7306,
           "note": "Matched golden within tolerance (0.0130% <= 0.5000%)"
         },
         {
@@ -1010,10 +1010,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/09-w5-assembly-spline-extents/09-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/09-w5-assembly-spline-extents/09-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/09-w5-assembly-spline-extents/09-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/09-w5-assembly-spline-extents/09-03.png",
           "diffPath": null,
-          "durationMs": 7388,
+          "durationMs": 7236,
           "note": "Matched golden within tolerance (0.0421% <= 0.5000%)"
         },
         {
@@ -1030,16 +1030,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/09-w5-assembly-spline-extents/09-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/09-w5-assembly-spline-extents/09-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/09-w5-assembly-spline-extents/09-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/09-w5-assembly-spline-extents/09-04.png",
           "diffPath": null,
-          "durationMs": 2737,
+          "durationMs": 2775,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 21236
+      "durationMs": 20441
     },
     {
       "scriptId": "10-w6-mates-sheet-metal-hlr",
@@ -1060,10 +1060,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/10-w6-mates-sheet-metal-hlr/10-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/10-w6-mates-sheet-metal-hlr/10-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/10-w6-mates-sheet-metal-hlr/10-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/10-w6-mates-sheet-metal-hlr/10-01.png",
           "diffPath": null,
-          "durationMs": 2067,
+          "durationMs": 2169,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1080,10 +1080,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/10-w6-mates-sheet-metal-hlr/10-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/10-w6-mates-sheet-metal-hlr/10-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/10-w6-mates-sheet-metal-hlr/10-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/10-w6-mates-sheet-metal-hlr/10-02.png",
           "diffPath": null,
-          "durationMs": 1908,
+          "durationMs": 1951,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1100,10 +1100,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/10-w6-mates-sheet-metal-hlr/10-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/10-w6-mates-sheet-metal-hlr/10-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/10-w6-mates-sheet-metal-hlr/10-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/10-w6-mates-sheet-metal-hlr/10-03.png",
           "diffPath": null,
-          "durationMs": 2612,
+          "durationMs": 2728,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1120,16 +1120,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/10-w6-mates-sheet-metal-hlr/10-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/10-w6-mates-sheet-metal-hlr/10-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/10-w6-mates-sheet-metal-hlr/10-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/10-w6-mates-sheet-metal-hlr/10-04.png",
           "diffPath": null,
-          "durationMs": 2035,
+          "durationMs": 2262,
           "note": "Matched golden within tolerance (0.0458% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 9287
+      "durationMs": 9777
     },
     {
       "scriptId": "11-w7-horology-workbench",
@@ -1150,10 +1150,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/11-w7-horology-workbench/11-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/11-w7-horology-workbench/11-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/11-w7-horology-workbench/11-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/11-w7-horology-workbench/11-01.png",
           "diffPath": null,
-          "durationMs": 4485,
+          "durationMs": 4561,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1170,10 +1170,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/11-w7-horology-workbench/11-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/11-w7-horology-workbench/11-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/11-w7-horology-workbench/11-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/11-w7-horology-workbench/11-02.png",
           "diffPath": null,
-          "durationMs": 2481,
+          "durationMs": 2562,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1190,10 +1190,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/11-w7-horology-workbench/11-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/11-w7-horology-workbench/11-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/11-w7-horology-workbench/11-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/11-w7-horology-workbench/11-03.png",
           "diffPath": null,
-          "durationMs": 5769,
+          "durationMs": 5946,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1210,16 +1210,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/11-w7-horology-workbench/11-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/11-w7-horology-workbench/11-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/11-w7-horology-workbench/11-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/11-w7-horology-workbench/11-04.png",
           "diffPath": null,
-          "durationMs": 1709,
+          "durationMs": 1736,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 15078
+      "durationMs": 15866
     },
     {
       "scriptId": "12-w8-cam-workbench",
@@ -1240,10 +1240,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/12-w8-cam-workbench/12-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/12-w8-cam-workbench/12-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/12-w8-cam-workbench/12-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/12-w8-cam-workbench/12-01.png",
           "diffPath": null,
-          "durationMs": 1218,
+          "durationMs": 1182,
           "note": "Matched golden within tolerance (0.1751% <= 0.5000%)"
         },
         {
@@ -1260,10 +1260,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/12-w8-cam-workbench/12-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/12-w8-cam-workbench/12-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/12-w8-cam-workbench/12-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/12-w8-cam-workbench/12-02.png",
           "diffPath": null,
-          "durationMs": 2043,
+          "durationMs": 2233,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1280,10 +1280,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/12-w8-cam-workbench/12-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/12-w8-cam-workbench/12-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/12-w8-cam-workbench/12-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/12-w8-cam-workbench/12-03.png",
           "diffPath": null,
-          "durationMs": 1576,
+          "durationMs": 1625,
           "note": "Matched golden within tolerance (0.0001% <= 0.5000%)"
         },
         {
@@ -1300,16 +1300,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/12-w8-cam-workbench/12-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/12-w8-cam-workbench/12-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/12-w8-cam-workbench/12-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/12-w8-cam-workbench/12-04.png",
           "diffPath": null,
-          "durationMs": 1499,
+          "durationMs": 1543,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 6972
+      "durationMs": 7191
     },
     {
       "scriptId": "13-w9-daily-shop-ux",
@@ -1330,10 +1330,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/13-w9-daily-shop-ux/13-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/13-w9-daily-shop-ux/13-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/13-w9-daily-shop-ux/13-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/13-w9-daily-shop-ux/13-01.png",
           "diffPath": null,
-          "durationMs": 1285,
+          "durationMs": 1321,
           "note": "Matched golden within tolerance (0.0688% <= 0.5000%)"
         },
         {
@@ -1350,10 +1350,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/13-w9-daily-shop-ux/13-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/13-w9-daily-shop-ux/13-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/13-w9-daily-shop-ux/13-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/13-w9-daily-shop-ux/13-02.png",
           "diffPath": null,
-          "durationMs": 2529,
+          "durationMs": 2595,
           "note": "Matched golden within tolerance (0.1694% <= 0.5000%)"
         },
         {
@@ -1370,16 +1370,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/13-w9-daily-shop-ux/13-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/13-w9-daily-shop-ux/13-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/13-w9-daily-shop-ux/13-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/13-w9-daily-shop-ux/13-03.png",
           "diffPath": null,
-          "durationMs": 3522,
+          "durationMs": 3575,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 7946
+      "durationMs": 8086
     },
     {
       "scriptId": "14-w10-configurations-golden",
@@ -1400,10 +1400,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/14-w10-configurations-golden/14-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/14-w10-configurations-golden/14-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/14-w10-configurations-golden/14-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/14-w10-configurations-golden/14-01.png",
           "diffPath": null,
-          "durationMs": 7778,
+          "durationMs": 8191,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1420,10 +1420,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/14-w10-configurations-golden/14-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/14-w10-configurations-golden/14-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/14-w10-configurations-golden/14-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/14-w10-configurations-golden/14-02.png",
           "diffPath": null,
-          "durationMs": 2562,
+          "durationMs": 2835,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1440,16 +1440,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/14-w10-configurations-golden/14-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/14-w10-configurations-golden/14-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/14-w10-configurations-golden/14-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/14-w10-configurations-golden/14-03.png",
           "diffPath": null,
-          "durationMs": 2597,
+          "durationMs": 4380,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 13562
+      "durationMs": 16030
     },
     {
       "scriptId": "15-w12-realism-and-leather-knowledge",
@@ -1470,10 +1470,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/15-w12-realism-and-leather-knowledge/15-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/15-w12-realism-and-leather-knowledge/15-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/15-w12-realism-and-leather-knowledge/15-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/15-w12-realism-and-leather-knowledge/15-01.png",
           "diffPath": null,
-          "durationMs": 4109,
+          "durationMs": 4232,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1484,17 +1484,17 @@
           "expectedView": "3D viewport showcasing Ø40mm brushed stainless watch case seated over 17-jewel brass/ruby mechanical movement with clean shop-language dropdown labels",
           "observedState": "Complete Mechanical Watch (Ø40mm + 17J) · 90796 tris (defl 1.5e-2 mm) · maxTol 1.0e-4 mm · 17 jewels · 4-stage train · balance · 18 protos | WebGL: OK (0)",
           "status": "PASS",
-          "diffPixels": 0,
+          "diffPixels": 32,
           "totalPixels": 921600,
-          "diffRatio": 0,
+          "diffRatio": 0.00003472222222222222,
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/15-w12-realism-and-leather-knowledge/15-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/15-w12-realism-and-leather-knowledge/15-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/15-w12-realism-and-leather-knowledge/15-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/15-w12-realism-and-leather-knowledge/15-02.png",
           "diffPath": null,
-          "durationMs": 5302,
-          "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
+          "durationMs": 5655,
+          "note": "Matched golden within tolerance (0.0035% <= 0.5000%)"
         },
         {
           "scriptId": "15-w12-realism-and-leather-knowledge",
@@ -1510,10 +1510,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/15-w12-realism-and-leather-knowledge/15-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/15-w12-realism-and-leather-knowledge/15-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/15-w12-realism-and-leather-knowledge/15-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/15-w12-realism-and-leather-knowledge/15-03.png",
           "diffPath": null,
-          "durationMs": 2828,
+          "durationMs": 2878,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1530,10 +1530,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/15-w12-realism-and-leather-knowledge/15-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/15-w12-realism-and-leather-knowledge/15-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/15-w12-realism-and-leather-knowledge/15-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/15-w12-realism-and-leather-knowledge/15-04.png",
           "diffPath": null,
-          "durationMs": 3056,
+          "durationMs": 3199,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1550,16 +1550,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/15-w12-realism-and-leather-knowledge/15-05.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/15-w12-realism-and-leather-knowledge/15-05.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/15-w12-realism-and-leather-knowledge/15-05.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/15-w12-realism-and-leather-knowledge/15-05.png",
           "diffPath": null,
-          "durationMs": 2825,
+          "durationMs": 2909,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 18767
+      "durationMs": 19525
     },
     {
       "scriptId": "16-w13-hover-help-verifier-shrink",
@@ -1580,10 +1580,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-01.png",
           "diffPath": null,
-          "durationMs": 694,
+          "durationMs": 680,
           "note": "Matched golden within tolerance (0.0193% <= 0.5000%)"
         },
         {
@@ -1600,10 +1600,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-02.png",
           "diffPath": null,
-          "durationMs": 1167,
+          "durationMs": 1152,
           "note": "Matched golden within tolerance (0.0193% <= 0.5000%)"
         },
         {
@@ -1620,10 +1620,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-03.png",
           "diffPath": null,
-          "durationMs": 4228,
+          "durationMs": 4309,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1640,10 +1640,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-04.png",
           "diffPath": null,
-          "durationMs": 1841,
+          "durationMs": 1906,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1660,10 +1660,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-05.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-05.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-05.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-05.png",
           "diffPath": null,
-          "durationMs": 1147,
+          "durationMs": 1142,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1672,24 +1672,24 @@
           "title": "OR-15 Offline Virtual Machine Verifier — Green PASS Certificate & Accuracy Readout",
           "actionSummary": "Close Studio Drawer, open INSPECT -> Verify Machine, select Elegoo Saturn 4 Ultra STL and click Run Offline Verification",
           "expectedView": "Offline Verifier drawer displaying green PASS verdict, SHA-256 provenance, and 0.0000 mm dimensional error",
-          "observedState": "PASS — Elegoo Saturn 4 Ultra (19 um MSLA) (STL) | Max Dim Error: 0.0000 mm (3.9 ms) | WebGL: OK (0)",
+          "observedState": "PASS — Elegoo Saturn 4 Ultra (19 um MSLA) (STL) | Max Dim Error: 0.0000 mm (4.0 ms) | WebGL: OK (0)",
           "status": "PASS",
-          "diffPixels": 18,
+          "diffPixels": 30,
           "totalPixels": 921600,
-          "diffRatio": 0.00001953125,
+          "diffRatio": 0.00003255208333333333,
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-06.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-06.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/16-w13-hover-help-verifier-shrink/16-06.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/16-w13-hover-help-verifier-shrink/16-06.png",
           "diffPath": null,
-          "durationMs": 2453,
-          "note": "Matched golden within tolerance (0.0020% <= 0.5000%)"
+          "durationMs": 2641,
+          "note": "Matched golden within tolerance (0.0033% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 12199
+      "durationMs": 12468
     },
     {
       "scriptId": "17-w14-exploded-views",
@@ -1710,10 +1710,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/17-w14-exploded-views/17-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/17-w14-exploded-views/17-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/17-w14-exploded-views/17-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/17-w14-exploded-views/17-01.png",
           "diffPath": null,
-          "durationMs": 1727,
+          "durationMs": 1719,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1730,10 +1730,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/17-w14-exploded-views/17-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/17-w14-exploded-views/17-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/17-w14-exploded-views/17-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/17-w14-exploded-views/17-02.png",
           "diffPath": null,
-          "durationMs": 1110,
+          "durationMs": 1114,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1750,10 +1750,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/17-w14-exploded-views/17-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/17-w14-exploded-views/17-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/17-w14-exploded-views/17-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/17-w14-exploded-views/17-03.png",
           "diffPath": null,
-          "durationMs": 1658,
+          "durationMs": 1693,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1770,16 +1770,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/17-w14-exploded-views/17-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/17-w14-exploded-views/17-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/17-w14-exploded-views/17-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/17-w14-exploded-views/17-04.png",
           "diffPath": null,
-          "durationMs": 1513,
+          "durationMs": 1529,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 6672
+      "durationMs": 6643
     },
     {
       "scriptId": "18-w15-sketch3d",
@@ -1800,10 +1800,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/18-w15-sketch3d/18-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/18-w15-sketch3d/18-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/18-w15-sketch3d/18-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/18-w15-sketch3d/18-01.png",
           "diffPath": null,
-          "durationMs": 9105,
+          "durationMs": 9321,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1820,10 +1820,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/18-w15-sketch3d/18-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/18-w15-sketch3d/18-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/18-w15-sketch3d/18-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/18-w15-sketch3d/18-02.png",
           "diffPath": null,
-          "durationMs": 2795,
+          "durationMs": 2744,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1840,10 +1840,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/18-w15-sketch3d/18-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/18-w15-sketch3d/18-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/18-w15-sketch3d/18-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/18-w15-sketch3d/18-03.png",
           "diffPath": null,
-          "durationMs": 11464,
+          "durationMs": 10885,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1860,16 +1860,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/18-w15-sketch3d/18-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/18-w15-sketch3d/18-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/18-w15-sketch3d/18-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/18-w15-sketch3d/18-04.png",
           "diffPath": null,
-          "durationMs": 1323,
+          "durationMs": 1274,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 25328
+      "durationMs": 24826
     },
     {
       "scriptId": "19-w16-direct-face-edit",
@@ -1890,10 +1890,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/19-w16-direct-face-edit/19-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/19-w16-direct-face-edit/19-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/19-w16-direct-face-edit/19-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/19-w16-direct-face-edit/19-01.png",
           "diffPath": null,
-          "durationMs": 6362,
+          "durationMs": 6442,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1910,10 +1910,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/19-w16-direct-face-edit/19-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/19-w16-direct-face-edit/19-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/19-w16-direct-face-edit/19-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/19-w16-direct-face-edit/19-02.png",
           "diffPath": null,
-          "durationMs": 7864,
+          "durationMs": 8036,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1930,10 +1930,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/19-w16-direct-face-edit/19-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/19-w16-direct-face-edit/19-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/19-w16-direct-face-edit/19-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/19-w16-direct-face-edit/19-03.png",
           "diffPath": null,
-          "durationMs": 4806,
+          "durationMs": 4893,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -1950,16 +1950,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/19-w16-direct-face-edit/19-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/19-w16-direct-face-edit/19-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/19-w16-direct-face-edit/19-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/19-w16-direct-face-edit/19-04.png",
           "diffPath": null,
-          "durationMs": 1081,
+          "durationMs": 1004,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 20749
+      "durationMs": 20980
     },
     {
       "scriptId": "20-w17-technical-drawings",
@@ -1980,10 +1980,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/20-w17-technical-drawings/20-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/20-w17-technical-drawings/20-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/20-w17-technical-drawings/20-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/20-w17-technical-drawings/20-01.png",
           "diffPath": null,
-          "durationMs": 2901,
+          "durationMs": 3023,
           "note": "Matched golden within tolerance (0.0222% <= 0.5000%)"
         },
         {
@@ -2000,10 +2000,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/20-w17-technical-drawings/20-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/20-w17-technical-drawings/20-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/20-w17-technical-drawings/20-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/20-w17-technical-drawings/20-02.png",
           "diffPath": null,
-          "durationMs": 1758,
+          "durationMs": 1811,
           "note": "Matched golden within tolerance (0.0320% <= 0.5000%)"
         },
         {
@@ -2020,10 +2020,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/20-w17-technical-drawings/20-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/20-w17-technical-drawings/20-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/20-w17-technical-drawings/20-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/20-w17-technical-drawings/20-03.png",
           "diffPath": null,
-          "durationMs": 2216,
+          "durationMs": 2223,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2040,16 +2040,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/20-w17-technical-drawings/20-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/20-w17-technical-drawings/20-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/20-w17-technical-drawings/20-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/20-w17-technical-drawings/20-04.png",
           "diffPath": null,
-          "durationMs": 3081,
+          "durationMs": 3248,
           "note": "Matched golden within tolerance (0.0213% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 10625
+      "durationMs": 10928
     },
     {
       "scriptId": "21-w18-turning-cam",
@@ -2070,10 +2070,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/21-w18-turning-cam/21-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/21-w18-turning-cam/21-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/21-w18-turning-cam/21-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/21-w18-turning-cam/21-01.png",
           "diffPath": null,
-          "durationMs": 2611,
+          "durationMs": 2658,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2090,10 +2090,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/21-w18-turning-cam/21-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/21-w18-turning-cam/21-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/21-w18-turning-cam/21-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/21-w18-turning-cam/21-02.png",
           "diffPath": null,
-          "durationMs": 2804,
+          "durationMs": 2883,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2110,10 +2110,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/21-w18-turning-cam/21-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/21-w18-turning-cam/21-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/21-w18-turning-cam/21-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/21-w18-turning-cam/21-03.png",
           "diffPath": null,
-          "durationMs": 2067,
+          "durationMs": 2164,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2130,16 +2130,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/21-w18-turning-cam/21-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/21-w18-turning-cam/21-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/21-w18-turning-cam/21-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/21-w18-turning-cam/21-04.png",
           "diffPath": null,
-          "durationMs": 1172,
+          "durationMs": 1180,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 9264
+      "durationMs": 9461
     },
     {
       "scriptId": "22-w19-gdt-multisheet-dro",
@@ -2160,10 +2160,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/22-w19-gdt-multisheet-dro/22-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/22-w19-gdt-multisheet-dro/22-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/22-w19-gdt-multisheet-dro/22-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/22-w19-gdt-multisheet-dro/22-01.png",
           "diffPath": null,
-          "durationMs": 3955,
+          "durationMs": 4177,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2180,10 +2180,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/22-w19-gdt-multisheet-dro/22-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/22-w19-gdt-multisheet-dro/22-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/22-w19-gdt-multisheet-dro/22-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/22-w19-gdt-multisheet-dro/22-02.png",
           "diffPath": null,
-          "durationMs": 773,
+          "durationMs": 915,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2200,10 +2200,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/22-w19-gdt-multisheet-dro/22-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/22-w19-gdt-multisheet-dro/22-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/22-w19-gdt-multisheet-dro/22-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/22-w19-gdt-multisheet-dro/22-03.png",
           "diffPath": null,
-          "durationMs": 2515,
+          "durationMs": 2787,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2220,16 +2220,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/22-w19-gdt-multisheet-dro/22-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/22-w19-gdt-multisheet-dro/22-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/22-w19-gdt-multisheet-dro/22-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/22-w19-gdt-multisheet-dro/22-04.png",
           "diffPath": null,
-          "durationMs": 3402,
+          "durationMs": 3703,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 11312
+      "durationMs": 12186
     },
     {
       "scriptId": "23-w20-step-ap242-pmi",
@@ -2250,10 +2250,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/23-w20-step-ap242-pmi/23-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/23-w20-step-ap242-pmi/23-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/23-w20-step-ap242-pmi/23-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/23-w20-step-ap242-pmi/23-01.png",
           "diffPath": null,
-          "durationMs": 4010,
+          "durationMs": 4241,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2270,10 +2270,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/23-w20-step-ap242-pmi/23-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/23-w20-step-ap242-pmi/23-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/23-w20-step-ap242-pmi/23-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/23-w20-step-ap242-pmi/23-02.png",
           "diffPath": null,
-          "durationMs": 2049,
+          "durationMs": 2175,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2290,10 +2290,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/23-w20-step-ap242-pmi/23-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/23-w20-step-ap242-pmi/23-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/23-w20-step-ap242-pmi/23-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/23-w20-step-ap242-pmi/23-03.png",
           "diffPath": null,
-          "durationMs": 2873,
+          "durationMs": 2929,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2310,16 +2310,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/23-w20-step-ap242-pmi/23-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/23-w20-step-ap242-pmi/23-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/23-w20-step-ap242-pmi/23-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/23-w20-step-ap242-pmi/23-04.png",
           "diffPath": null,
-          "durationMs": 753,
+          "durationMs": 739,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 10321
+      "durationMs": 10708
     },
     {
       "scriptId": "24-w21-millturn-cy-subspindle",
@@ -2340,10 +2340,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/24-w21-millturn-cy-subspindle/24-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/24-w21-millturn-cy-subspindle/24-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/24-w21-millturn-cy-subspindle/24-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/24-w21-millturn-cy-subspindle/24-01.png",
           "diffPath": null,
-          "durationMs": 2684,
+          "durationMs": 2716,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2360,10 +2360,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/24-w21-millturn-cy-subspindle/24-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/24-w21-millturn-cy-subspindle/24-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/24-w21-millturn-cy-subspindle/24-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/24-w21-millturn-cy-subspindle/24-02.png",
           "diffPath": null,
-          "durationMs": 2771,
+          "durationMs": 2821,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2380,10 +2380,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/24-w21-millturn-cy-subspindle/24-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/24-w21-millturn-cy-subspindle/24-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/24-w21-millturn-cy-subspindle/24-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/24-w21-millturn-cy-subspindle/24-03.png",
           "diffPath": null,
-          "durationMs": 3017,
+          "durationMs": 3047,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2400,16 +2400,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/24-w21-millturn-cy-subspindle/24-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/24-w21-millturn-cy-subspindle/24-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/24-w21-millturn-cy-subspindle/24-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/24-w21-millturn-cy-subspindle/24-04.png",
           "diffPath": null,
-          "durationMs": 1559,
+          "durationMs": 1594,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 10646
+      "durationMs": 10766
     },
     {
       "scriptId": "25-w22-3d-pmi-mbd-stackup",
@@ -2430,10 +2430,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/25-w22-3d-pmi-mbd-stackup/25-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/25-w22-3d-pmi-mbd-stackup/25-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/25-w22-3d-pmi-mbd-stackup/25-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/25-w22-3d-pmi-mbd-stackup/25-01.png",
           "diffPath": null,
-          "durationMs": 2687,
+          "durationMs": 2734,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2444,17 +2444,17 @@
           "expectedView": "Rotated 3D solid with re-projected 3D PMI badges/leaders and selected primary callout badge highlighted in emerald matching its linked H-04 contributor row",
           "observedState": "Orbit re-projected & selected ⌖ | Ø 0.025 Ⓜ | A | B | C -> linked H-04 row highlighted | WebGL: OK (0)",
           "status": "PASS",
-          "diffPixels": 21,
+          "diffPixels": 14,
           "totalPixels": 921600,
-          "diffRatio": 0.000022786458333333334,
+          "diffRatio": 0.000015190972222222222,
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/25-w22-3d-pmi-mbd-stackup/25-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/25-w22-3d-pmi-mbd-stackup/25-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/25-w22-3d-pmi-mbd-stackup/25-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/25-w22-3d-pmi-mbd-stackup/25-02.png",
           "diffPath": null,
-          "durationMs": 2931,
-          "note": "Matched golden within tolerance (0.0023% <= 0.5000%)"
+          "durationMs": 2310,
+          "note": "Matched golden within tolerance (0.0015% <= 0.5000%)"
         },
         {
           "scriptId": "25-w22-3d-pmi-mbd-stackup",
@@ -2464,17 +2464,17 @@
           "expectedView": "Red H-04 FAIL status readout, updated 0.250 mm 3D PMI badge, and verified green STEP AP242 + PMI export status",
           "observedState": "0.000 µm parity | H-04 FAIL · Cp 0.77 · Cpk 0.77 · WC [39.8650, 40.1350] mm · RSS [39.8699, 40.1301] mm · 2 FCF / 3 Datums | STEP AP242 + PMI synced | WebGL: OK (0)",
           "status": "PASS",
-          "diffPixels": 21,
+          "diffPixels": 14,
           "totalPixels": 921600,
-          "diffRatio": 0.000022786458333333334,
+          "diffRatio": 0.000015190972222222222,
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/25-w22-3d-pmi-mbd-stackup/25-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/25-w22-3d-pmi-mbd-stackup/25-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/25-w22-3d-pmi-mbd-stackup/25-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/25-w22-3d-pmi-mbd-stackup/25-03.png",
           "diffPath": null,
-          "durationMs": 3417,
-          "note": "Matched golden within tolerance (0.0023% <= 0.5000%)"
+          "durationMs": 3586,
+          "note": "Matched golden within tolerance (0.0015% <= 0.5000%)"
         },
         {
           "scriptId": "25-w22-3d-pmi-mbd-stackup",
@@ -2484,22 +2484,22 @@
           "expectedView": "Clean 3D viewport with zero leftover PMI badges/leaders and closed MachineryPanel (WebGL: OK (0))",
           "observedState": "3D PMI cleared, contextual MBD controls hidden, MachineryPanel closed | WebGL: OK (0)",
           "status": "PASS",
-          "diffPixels": 20,
+          "diffPixels": 13,
           "totalPixels": 921600,
-          "diffRatio": 0.00002170138888888889,
+          "diffRatio": 0.000014105902777777777,
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/25-w22-3d-pmi-mbd-stackup/25-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/25-w22-3d-pmi-mbd-stackup/25-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/25-w22-3d-pmi-mbd-stackup/25-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/25-w22-3d-pmi-mbd-stackup/25-04.png",
           "diffPath": null,
-          "durationMs": 1529,
-          "note": "Matched golden within tolerance (0.0022% <= 0.5000%)"
+          "durationMs": 1570,
+          "note": "Matched golden within tolerance (0.0014% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 11214
+      "durationMs": 10797
     },
     {
       "scriptId": "26-w23-leather-specialty-construction",
@@ -2520,10 +2520,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/26-w23-leather-specialty-construction/26-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/26-w23-leather-specialty-construction/26-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/26-w23-leather-specialty-construction/26-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/26-w23-leather-specialty-construction/26-01.png",
           "diffPath": null,
-          "durationMs": 1957,
+          "durationMs": 1928,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2540,10 +2540,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/26-w23-leather-specialty-construction/26-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/26-w23-leather-specialty-construction/26-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/26-w23-leather-specialty-construction/26-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/26-w23-leather-specialty-construction/26-02.png",
           "diffPath": null,
-          "durationMs": 1074,
+          "durationMs": 1128,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2560,10 +2560,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/26-w23-leather-specialty-construction/26-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/26-w23-leather-specialty-construction/26-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/26-w23-leather-specialty-construction/26-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/26-w23-leather-specialty-construction/26-03.png",
           "diffPath": null,
-          "durationMs": 3589,
+          "durationMs": 3753,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2580,16 +2580,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/26-w23-leather-specialty-construction/26-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/26-w23-leather-specialty-construction/26-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/26-w23-leather-specialty-construction/26-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/26-w23-leather-specialty-construction/26-04.png",
           "diffPath": null,
-          "durationMs": 1498,
+          "durationMs": 1508,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 8713
+      "durationMs": 8920
     },
     {
       "scriptId": "27-w24-workholding-and-probing",
@@ -2610,10 +2610,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/27-w24-workholding-and-probing/27-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/27-w24-workholding-and-probing/27-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/27-w24-workholding-and-probing/27-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/27-w24-workholding-and-probing/27-01.png",
           "diffPath": null,
-          "durationMs": 2500,
+          "durationMs": 2582,
           "note": "Matched golden within tolerance (0.0237% <= 0.5000%)"
         },
         {
@@ -2630,10 +2630,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/27-w24-workholding-and-probing/27-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/27-w24-workholding-and-probing/27-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/27-w24-workholding-and-probing/27-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/27-w24-workholding-and-probing/27-02.png",
           "diffPath": null,
-          "durationMs": 2455,
+          "durationMs": 2506,
           "note": "Matched golden within tolerance (0.0237% <= 0.5000%)"
         },
         {
@@ -2650,10 +2650,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/27-w24-workholding-and-probing/27-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/27-w24-workholding-and-probing/27-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/27-w24-workholding-and-probing/27-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/27-w24-workholding-and-probing/27-03.png",
           "diffPath": null,
-          "durationMs": 2480,
+          "durationMs": 2570,
           "note": "Matched golden within tolerance (0.1115% <= 0.5000%)"
         },
         {
@@ -2670,16 +2670,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/27-w24-workholding-and-probing/27-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/27-w24-workholding-and-probing/27-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/27-w24-workholding-and-probing/27-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/27-w24-workholding-and-probing/27-04.png",
           "diffPath": null,
-          "durationMs": 1515,
+          "durationMs": 1545,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 9590
+      "durationMs": 9776
     },
     {
       "scriptId": "28-w25-horology-chronometry",
@@ -2694,17 +2694,17 @@
           "expectedView": "Horology Workbench displaying contextual horo-chronometry-controls with HG-3 18,000 vph PASS readout (>= 46 h, 219.54 deg Bessel null, COSC PASS) and deterministic Markdown timing sheet",
           "observedState": "PASS [hg3-18k] · 18000 vph (2.50 Hz) · Reserve 48.2 h (7.23t, M=9.95 N·mm, SF=1.21) · Poise null 219.54° (Δ@270° -3.24 s/d) · Beat 0.20 ms (ok) · Lift 50.0°/10.5° · COSC PASS (mean 0.58, spread 4.77 s/d) | WebGL: OK (0)",
           "status": "PASS",
-          "diffPixels": 0,
+          "diffPixels": 818,
           "totalPixels": 921600,
-          "diffRatio": 0,
+          "diffRatio": 0.0008875868055555555,
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/28-w25-horology-chronometry/28-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/28-w25-horology-chronometry/28-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/28-w25-horology-chronometry/28-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/28-w25-horology-chronometry/28-01.png",
           "diffPath": null,
-          "durationMs": 1893,
-          "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
+          "durationMs": 1898,
+          "note": "Matched golden within tolerance (0.0888% <= 0.5000%)"
         },
         {
           "scriptId": "28-w25-horology-chronometry",
@@ -2720,10 +2720,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/28-w25-horology-chronometry/28-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/28-w25-horology-chronometry/28-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/28-w25-horology-chronometry/28-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/28-w25-horology-chronometry/28-02.png",
           "diffPath": null,
-          "durationMs": 2015,
+          "durationMs": 2104,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2740,10 +2740,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/28-w25-horology-chronometry/28-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/28-w25-horology-chronometry/28-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/28-w25-horology-chronometry/28-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/28-w25-horology-chronometry/28-03.png",
           "diffPath": null,
-          "durationMs": 2338,
+          "durationMs": 2369,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2760,16 +2760,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/28-w25-horology-chronometry/28-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/28-w25-horology-chronometry/28-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/28-w25-horology-chronometry/28-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/28-w25-horology-chronometry/28-04.png",
           "diffPath": null,
-          "durationMs": 1111,
+          "durationMs": 1130,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 7963
+      "durationMs": 8076
     },
     {
       "scriptId": "29-w26-leather-production-studio",
@@ -2790,10 +2790,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/29-w26-leather-production-studio/29-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/29-w26-leather-production-studio/29-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/29-w26-leather-production-studio/29-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/29-w26-leather-production-studio/29-01.png",
           "diffPath": null,
-          "durationMs": 1951,
+          "durationMs": 2051,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2810,10 +2810,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/29-w26-leather-production-studio/29-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/29-w26-leather-production-studio/29-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/29-w26-leather-production-studio/29-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/29-w26-leather-production-studio/29-02.png",
           "diffPath": null,
-          "durationMs": 1280,
+          "durationMs": 1316,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2830,10 +2830,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/29-w26-leather-production-studio/29-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/29-w26-leather-production-studio/29-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/29-w26-leather-production-studio/29-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/29-w26-leather-production-studio/29-03.png",
           "diffPath": null,
-          "durationMs": 1230,
+          "durationMs": 1285,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2850,16 +2850,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/29-w26-leather-production-studio/29-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/29-w26-leather-production-studio/29-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/29-w26-leather-production-studio/29-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/29-w26-leather-production-studio/29-04.png",
           "diffPath": null,
-          "durationMs": 1100,
+          "durationMs": 1126,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 6188
+      "durationMs": 6372
     },
     {
       "scriptId": "30-w27-machinery-mechanisms-bench",
@@ -2880,10 +2880,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/30-w27-machinery-mechanisms-bench/30-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/30-w27-machinery-mechanisms-bench/30-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/30-w27-machinery-mechanisms-bench/30-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/30-w27-machinery-mechanisms-bench/30-01.png",
           "diffPath": null,
-          "durationMs": 1932,
+          "durationMs": 2017,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2900,10 +2900,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/30-w27-machinery-mechanisms-bench/30-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/30-w27-machinery-mechanisms-bench/30-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/30-w27-machinery-mechanisms-bench/30-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/30-w27-machinery-mechanisms-bench/30-02.png",
           "diffPath": null,
-          "durationMs": 1176,
+          "durationMs": 1166,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2920,10 +2920,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/30-w27-machinery-mechanisms-bench/30-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/30-w27-machinery-mechanisms-bench/30-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/30-w27-machinery-mechanisms-bench/30-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/30-w27-machinery-mechanisms-bench/30-03.png",
           "diffPath": null,
-          "durationMs": 1201,
+          "durationMs": 1166,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2940,16 +2940,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/30-w27-machinery-mechanisms-bench/30-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/30-w27-machinery-mechanisms-bench/30-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/30-w27-machinery-mechanisms-bench/30-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/30-w27-machinery-mechanisms-bench/30-04.png",
           "diffPath": null,
-          "durationMs": 1143,
+          "durationMs": 1136,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 6065
+      "durationMs": 6085
     },
     {
       "scriptId": "31-w28-horology-case-rotor-bench",
@@ -2970,10 +2970,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/31-w28-horology-case-rotor-bench/31-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/31-w28-horology-case-rotor-bench/31-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/31-w28-horology-case-rotor-bench/31-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/31-w28-horology-case-rotor-bench/31-01.png",
           "diffPath": null,
-          "durationMs": 1835,
+          "durationMs": 1933,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -2990,10 +2990,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/31-w28-horology-case-rotor-bench/31-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/31-w28-horology-case-rotor-bench/31-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/31-w28-horology-case-rotor-bench/31-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/31-w28-horology-case-rotor-bench/31-02.png",
           "diffPath": null,
-          "durationMs": 2119,
+          "durationMs": 2247,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3010,10 +3010,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/31-w28-horology-case-rotor-bench/31-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/31-w28-horology-case-rotor-bench/31-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/31-w28-horology-case-rotor-bench/31-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/31-w28-horology-case-rotor-bench/31-03.png",
           "diffPath": null,
-          "durationMs": 1152,
+          "durationMs": 1184,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3030,16 +3030,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/31-w28-horology-case-rotor-bench/31-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/31-w28-horology-case-rotor-bench/31-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/31-w28-horology-case-rotor-bench/31-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/31-w28-horology-case-rotor-bench/31-04.png",
           "diffPath": null,
-          "durationMs": 1108,
+          "durationMs": 1124,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 6826
+      "durationMs": 7092
     },
     {
       "scriptId": "32-w29-leather-forming-seam-studio",
@@ -3060,10 +3060,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/32-w29-leather-forming-seam-studio/32-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/32-w29-leather-forming-seam-studio/32-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/32-w29-leather-forming-seam-studio/32-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/32-w29-leather-forming-seam-studio/32-01.png",
           "diffPath": null,
-          "durationMs": 2968,
+          "durationMs": 2957,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3080,10 +3080,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/32-w29-leather-forming-seam-studio/32-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/32-w29-leather-forming-seam-studio/32-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/32-w29-leather-forming-seam-studio/32-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/32-w29-leather-forming-seam-studio/32-02.png",
           "diffPath": null,
-          "durationMs": 1195,
+          "durationMs": 1173,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3100,10 +3100,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/32-w29-leather-forming-seam-studio/32-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/32-w29-leather-forming-seam-studio/32-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/32-w29-leather-forming-seam-studio/32-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/32-w29-leather-forming-seam-studio/32-03.png",
           "diffPath": null,
-          "durationMs": 2688,
+          "durationMs": 2785,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3120,16 +3120,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/32-w29-leather-forming-seam-studio/32-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/32-w29-leather-forming-seam-studio/32-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/32-w29-leather-forming-seam-studio/32-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/32-w29-leather-forming-seam-studio/32-04.png",
           "diffPath": null,
-          "durationMs": 1096,
+          "durationMs": 1133,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 8595
+      "durationMs": 8636
     },
     {
       "scriptId": "33-w30-cam-highspeed-trochoidal-sld",
@@ -3150,10 +3150,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/33-w30-cam-highspeed-trochoidal-sld/33-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/33-w30-cam-highspeed-trochoidal-sld/33-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/33-w30-cam-highspeed-trochoidal-sld/33-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/33-w30-cam-highspeed-trochoidal-sld/33-01.png",
           "diffPath": null,
-          "durationMs": 4242,
+          "durationMs": 4356,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3170,10 +3170,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/33-w30-cam-highspeed-trochoidal-sld/33-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/33-w30-cam-highspeed-trochoidal-sld/33-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/33-w30-cam-highspeed-trochoidal-sld/33-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/33-w30-cam-highspeed-trochoidal-sld/33-02.png",
           "diffPath": null,
-          "durationMs": 3637,
+          "durationMs": 3706,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3190,10 +3190,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/33-w30-cam-highspeed-trochoidal-sld/33-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/33-w30-cam-highspeed-trochoidal-sld/33-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/33-w30-cam-highspeed-trochoidal-sld/33-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/33-w30-cam-highspeed-trochoidal-sld/33-03.png",
           "diffPath": null,
-          "durationMs": 2936,
+          "durationMs": 3025,
           "note": "Matched golden within tolerance (0.0089% <= 0.5000%)"
         },
         {
@@ -3210,16 +3210,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/33-w30-cam-highspeed-trochoidal-sld/33-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/33-w30-cam-highspeed-trochoidal-sld/33-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/33-w30-cam-highspeed-trochoidal-sld/33-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/33-w30-cam-highspeed-trochoidal-sld/33-04.png",
           "diffPath": null,
-          "durationMs": 1527,
+          "durationMs": 1538,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 12964
+      "durationMs": 13223
     },
     {
       "scriptId": "34-w31-assembly-springs-belleville",
@@ -3240,10 +3240,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/34-w31-assembly-springs-belleville/34-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/34-w31-assembly-springs-belleville/34-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/34-w31-assembly-springs-belleville/34-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/34-w31-assembly-springs-belleville/34-01.png",
           "diffPath": null,
-          "durationMs": 2949,
+          "durationMs": 2996,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3260,10 +3260,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/34-w31-assembly-springs-belleville/34-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/34-w31-assembly-springs-belleville/34-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/34-w31-assembly-springs-belleville/34-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/34-w31-assembly-springs-belleville/34-02.png",
           "diffPath": null,
-          "durationMs": 4054,
+          "durationMs": 4148,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3280,10 +3280,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/34-w31-assembly-springs-belleville/34-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/34-w31-assembly-springs-belleville/34-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/34-w31-assembly-springs-belleville/34-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/34-w31-assembly-springs-belleville/34-03.png",
           "diffPath": null,
-          "durationMs": 3691,
+          "durationMs": 3813,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3300,16 +3300,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/34-w31-assembly-springs-belleville/34-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/34-w31-assembly-springs-belleville/34-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/34-w31-assembly-springs-belleville/34-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/34-w31-assembly-springs-belleville/34-04.png",
           "diffPath": null,
-          "durationMs": 1095,
+          "durationMs": 1122,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 12413
+      "durationMs": 12686
     },
     {
       "scriptId": "35-w32-leather-closures-handle-anchor",
@@ -3330,10 +3330,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/35-w32-leather-closures-handle-anchor/35-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/35-w32-leather-closures-handle-anchor/35-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/35-w32-leather-closures-handle-anchor/35-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/35-w32-leather-closures-handle-anchor/35-01.png",
           "diffPath": null,
-          "durationMs": 2968,
+          "durationMs": 2973,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3350,10 +3350,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/35-w32-leather-closures-handle-anchor/35-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/35-w32-leather-closures-handle-anchor/35-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/35-w32-leather-closures-handle-anchor/35-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/35-w32-leather-closures-handle-anchor/35-02.png",
           "diffPath": null,
-          "durationMs": 5086,
+          "durationMs": 5213,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3370,10 +3370,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/35-w32-leather-closures-handle-anchor/35-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/35-w32-leather-closures-handle-anchor/35-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/35-w32-leather-closures-handle-anchor/35-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/35-w32-leather-closures-handle-anchor/35-03.png",
           "diffPath": null,
-          "durationMs": 3220,
+          "durationMs": 3307,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3390,16 +3390,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/35-w32-leather-closures-handle-anchor/35-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/35-w32-leather-closures-handle-anchor/35-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/35-w32-leather-closures-handle-anchor/35-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/35-w32-leather-closures-handle-anchor/35-04.png",
           "diffPath": null,
-          "durationMs": 1105,
+          "durationMs": 1122,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 13003
+      "durationMs": 13212
     },
     {
       "scriptId": "36-w33-horology-complications-bench",
@@ -3420,10 +3420,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/36-w33-horology-complications-bench/36-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/36-w33-horology-complications-bench/36-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/36-w33-horology-complications-bench/36-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/36-w33-horology-complications-bench/36-01.png",
           "diffPath": null,
-          "durationMs": 1956,
+          "durationMs": 1986,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3440,10 +3440,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/36-w33-horology-complications-bench/36-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/36-w33-horology-complications-bench/36-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/36-w33-horology-complications-bench/36-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/36-w33-horology-complications-bench/36-02.png",
           "diffPath": null,
-          "durationMs": 2119,
+          "durationMs": 2240,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3460,10 +3460,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/36-w33-horology-complications-bench/36-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/36-w33-horology-complications-bench/36-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/36-w33-horology-complications-bench/36-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/36-w33-horology-complications-bench/36-03.png",
           "diffPath": null,
-          "durationMs": 1848,
+          "durationMs": 1933,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3480,16 +3480,16 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/36-w33-horology-complications-bench/36-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/36-w33-horology-complications-bench/36-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/36-w33-horology-complications-bench/36-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/36-w33-horology-complications-bench/36-04.png",
           "diffPath": null,
-          "durationMs": 1099,
+          "durationMs": 1110,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 7679
+      "durationMs": 7854
     },
     {
       "scriptId": "37-w34-cam-holemaking-thread-tap",
@@ -3510,10 +3510,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/37-w34-cam-holemaking-thread-tap/37-01.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/37-w34-cam-holemaking-thread-tap/37-01.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/37-w34-cam-holemaking-thread-tap/37-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/37-w34-cam-holemaking-thread-tap/37-01.png",
           "diffPath": null,
-          "durationMs": 2575,
+          "durationMs": 2588,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3530,10 +3530,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/37-w34-cam-holemaking-thread-tap/37-02.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/37-w34-cam-holemaking-thread-tap/37-02.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/37-w34-cam-holemaking-thread-tap/37-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/37-w34-cam-holemaking-thread-tap/37-02.png",
           "diffPath": null,
-          "durationMs": 4912,
+          "durationMs": 4937,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3550,10 +3550,10 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/37-w34-cam-holemaking-thread-tap/37-03.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/37-w34-cam-holemaking-thread-tap/37-03.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/37-w34-cam-holemaking-thread-tap/37-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/37-w34-cam-holemaking-thread-tap/37-03.png",
           "diffPath": null,
-          "durationMs": 3130,
+          "durationMs": 3221,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         },
         {
@@ -3570,16 +3570,106 @@
           "consoleErrors": [],
           "pageErrors": [],
           "webglStatus": "OK (0)",
-          "artifactPath": "/var/tmp/sjcad-w34-close/packages/app/handson-artifacts/37-w34-cam-holemaking-thread-tap/37-04.png",
-          "goldenPath": "/var/tmp/sjcad-w34-close/docs/handson/goldens/37-w34-cam-holemaking-thread-tap/37-04.png",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/37-w34-cam-holemaking-thread-tap/37-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/37-w34-cam-holemaking-thread-tap/37-04.png",
           "diffPath": null,
-          "durationMs": 1509,
+          "durationMs": 1546,
           "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
         }
       ],
       "tracePath": null,
       "videoPath": null,
-      "durationMs": 12732
+      "durationMs": 12863
+    },
+    {
+      "scriptId": "38-w35-assembly-bearing-l10h-preload",
+      "title": "Wave 35 Phase 35B (Option B): Rolling-Element Bearing ISO 281 L10h & Duplex Preload/Thermal Bench",
+      "specPath": "docs/handson/scripts/38-w35-assembly-bearing-l10h-preload.md",
+      "steps": [
+        {
+          "scriptId": "38-w35-assembly-bearing-l10h-preload",
+          "stepId": "38-01",
+          "title": "Nominal BaseB1/BaseB2 Bearing ISO 281 + Duplex DB Preload Full Workbench PASS & 1:1 Section SVG",
+          "actionSummary": "Open MACHINERY -> Machinery Workbench -> HLR 2D Drawing, select bearing-life-preload-bench, click Generate Orthographic HLR verifying BaseB1/BaseB2 PASS (Lnmh=22559.0 h, Fpr=576.9 N, Cop=6.01 um) and 1:1 duplex SVG preview",
+          "expectedView": "MachineryPanel Tab 3 showing mach-bearings-controls with nominal 7008-C-15deg DB Full Workbench PASS readout and 1:1 duplex bearing cross-section SVG preview",
+          "observedState": "BaseB1/BaseB2 PASS: Bearings Lnmh=22559.0 h · Fpr=576.9 N · Flift=1631.6 N · Cop=6.01 µm · PASS | WebGL: OK (0)",
+          "status": "PASS",
+          "diffPixels": 0,
+          "totalPixels": 921600,
+          "diffRatio": 0,
+          "consoleErrors": [],
+          "pageErrors": [],
+          "webglStatus": "OK (0)",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/38-w35-assembly-bearing-l10h-preload/38-01.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/38-w35-assembly-bearing-l10h-preload/38-01.png",
+          "diffPath": null,
+          "durationMs": 1977,
+          "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
+        },
+        {
+          "scriptId": "38-w35-assembly-bearing-l10h-preload",
+          "stepId": "38-02",
+          "title": "DF Face-to-Face Heavy Thrust (2400 N) Bearing B Preload Lift-Off FAIL Guard & Updated DF Cross-Section",
+          "actionSummary": "Switch duplex arrangement to DF and enter 2400 N external axial thrust, click Generate Orthographic HLR proving preload-liftoff-fail readout and updated DF contact-angle SVG section",
+          "expectedView": "MachineryPanel Tab 3 showing DF 2400 N Bearing B preload lift-off FAIL readout and updated DF cross-section SVG preview",
+          "observedState": "DF Heavy Thrust FAIL: Duplex Leff=70.54 mm · Cop=6.01 µm · Fpr=712.2 N · Flift=2014.5 N · FAIL · Bearing B preload lift-off: |Fa| = 2400.0 N >= F_lift = 2014.5 N. | WebGL: OK (0)",
+          "status": "PASS",
+          "diffPixels": 0,
+          "totalPixels": 921600,
+          "diffRatio": 0,
+          "consoleErrors": [],
+          "pageErrors": [],
+          "webglStatus": "OK (0)",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/38-w35-assembly-bearing-l10h-preload/38-02.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/38-w35-assembly-bearing-l10h-preload/38-02.png",
+          "diffPath": null,
+          "durationMs": 2088,
+          "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
+        },
+        {
+          "scriptId": "38-w35-assembly-bearing-l10h-preload",
+          "stepId": "38-03",
+          "title": "0.000 µm Unit Toggle Parity Across All 3 Linear Bearing Inputs + 1:1 AC1015 DXF & Zero-G-Code Markdown Calc Sheet Export",
+          "actionSummary": "Cycle display unit mm -> in -> um -> mm verifying 0.000 um parity on mach-brg-span-mm, mach-brg-shaft-fit-mm, and mach-brg-housing-fit-mm, then export 1:1 AC1015 DXF and Markdown calc sheet",
+          "expectedView": "MachineryPanel Tab 3 with restored canonical mm linear inputs, 1:1 duplex SVG preview, and exported bearings-full-bearing-workbench-calc-sheet.md status confirmation",
+          "observedState": "0.000 um parity + Exports: Exported bearings-duplex-preload-thermal-calc-sheet.md (937 B) · Bearings Calc Sheet MD (duplex-preload-thermal, FAIL, 937 B) | WebGL: OK (0)",
+          "status": "PASS",
+          "diffPixels": 0,
+          "totalPixels": 921600,
+          "diffRatio": 0,
+          "consoleErrors": [],
+          "pageErrors": [],
+          "webglStatus": "OK (0)",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/38-w35-assembly-bearing-l10h-preload/38-03.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/38-w35-assembly-bearing-l10h-preload/38-03.png",
+          "diffPath": null,
+          "durationMs": 2295,
+          "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
+        },
+        {
+          "scriptId": "38-w35-assembly-bearing-l10h-preload",
+          "stepId": "38-04",
+          "title": "Restore Active Document Source, Hide Bearing Controls & Close MachineryPanel (Zero-Drift Default UI)",
+          "actionSummary": "Scroll back to mach-hlr-source, switch to active-document verifying mach-bearings-controls hides cleanly (0.0000% drift across 01..37), and close MachineryPanel",
+          "expectedView": "Clean 3D workbench viewport with MachineryPanel closed and zero WebGL errors",
+          "observedState": "Restored active-document + closed MachineryPanel | WebGL: OK (0)",
+          "status": "PASS",
+          "diffPixels": 0,
+          "totalPixels": 921600,
+          "diffRatio": 0,
+          "consoleErrors": [],
+          "pageErrors": [],
+          "webglStatus": "OK (0)",
+          "artifactPath": "/var/tmp/sjcad-w35-close/packages/app/handson-artifacts/38-w35-assembly-bearing-l10h-preload/38-04.png",
+          "goldenPath": "/var/tmp/sjcad-w35-close/docs/handson/goldens/38-w35-assembly-bearing-l10h-preload/38-04.png",
+          "diffPath": null,
+          "durationMs": 1139,
+          "note": "Matched golden within tolerance (0.0000% <= 0.5000%)"
+        }
+      ],
+      "tracePath": null,
+      "videoPath": null,
+      "durationMs": 8103
     }
   ]
 }

@@ -89,7 +89,7 @@ Builder tracks **never** edit shared state files. Once tracks finish and push th
    - Uniformly bump the release version across root `package.json`, `package-lock.json`, and all 7 workspace `package.json` files (`9` files, `+17/-17`).
    - Run uncontended `npm run verify`, `npm run manual:audit && npm run manual:build`, `npm run test:coverage`, fresh cached corpora replay, Layer 2 `npm run test:handson`, live CI `Q-01` & 3-OS `E-02` ingestion, and `npm run bench -- --check-regression --use-cached-corpora-summary` (generating real-run `docs/benchmarks/results/<YYYY-MM-DD>-<sha>-desktop.json` and updating `docs/benchmarks/SCORECARD.md`).
    - Update `docs/handoffs/CURRENT-STATE.md`, `docs/roadmap/MASTER-ROADMAP.md`, `CHANGELOG.md`, `README.md`, and `docs/USER-GUIDE.md` with verified commit SHAs, CI run URLs, and test/metric counts.
-   - Advance `docs/prompts/NEXT-CHAT.md` to plan Wave `N+1` (latest completed wave: **Wave 34 `v1.23.0`**, `125`-shard `Q-01` `56.81%` combined [`113,494` mutants, `@sjcad/cam 54.48%` `+2.60 pp`, `@sjcad/horology 73.31%` passing new `70%` floor, global max shard `cam-verify 26.55 min`], `P-18 = 487,982 B` Stretch, `P-01 = 352.115 ms` Stretch).
+   - Advance `docs/prompts/NEXT-CHAT.md` to plan Wave `N+1` (latest completed wave: **Wave 35 `v1.24.0`**, `127`-shard `Q-01` `57.28%` combined [`115,291` mutants, `@sjcad/assembly 73.98%` `+2.50 pp`, `@sjcad/cam 54.48%` passing new `51%` floor, global max shard `cam-backplot-b 27.38 min`], `Q-04 = 9.91 s` cold / `9.87 s` warm across `12` groups, `P-18 = 488,477 B` Stretch, `P-01 = 360.885 ms` bench / `350.835 ms` `auto` Stretch).
 
 ---
 
