@@ -1262,3 +1262,8 @@ export function syncStatusOrReset(
   if (active) setStatusBox(el, text, dataset);
   else resetStatusBox(el, resetText, ...resetKeys);
 }
+
+/** Format an optional number with fixed decimals or `'n/a'` fallback (`W35-R3`). */
+export function fmtOptFixed(v: number | null | undefined, digits = 2): string {
+  return v != null ? v.toFixed(digits) : 'n/a';
+}
