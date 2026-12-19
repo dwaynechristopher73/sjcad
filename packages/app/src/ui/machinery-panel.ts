@@ -51,6 +51,7 @@ import {
   createTabStrip,
   createTextField,
   displayUnitSuffix,
+  fmtOptFixed,
   formatByteCount,
   formatDisplayLengthValue,
   hiddenEl,
@@ -65,6 +66,7 @@ import {
   syncDisplayLengthFields,
   syncStatusOrReset,
   syncUnitFieldGroup,
+  validateNumericRanges,
 } from './panel-helpers.js';
 import type {
   AssemblyInterferencePayload,
@@ -161,14 +163,9 @@ export function getSheetMetalPresetDefaults(preset: SheetMetalPresetId): {
   readonly bendAngleDeg: number;
   readonly flangeLengthMm: number;
 } {
-  switch (preset) {
-    case 'l-bracket':
-      return { thicknessMm: 2, insideBendRadiusMm: 2, bendAngleDeg: 90, flangeLengthMm: 45 };
-    case 'u-channel':
-      return { thicknessMm: 2, insideBendRadiusMm: 2, bendAngleDeg: 90, flangeLengthMm: 40 };
-    case 'mg1-hopper':
-      return { thicknessMm: 2, insideBendRadiusMm: 2, bendAngleDeg: 65, flangeLengthMm: 70 };
-  }
+  const [bendAngleDeg, flangeLengthMm] =
+    preset === 'l-bracket' ? [90, 45] : preset === 'u-channel' ? [90, 40] : [65, 70];
+  return { thicknessMm: 2, insideBendRadiusMm: 2, bendAngleDeg, flangeLengthMm };
 }
 
 /** Return the Test 5 reference-default warning text unless a valid shop-measured K-factor is active. */
@@ -233,7 +230,8 @@ export function validateHlrViewSelection(
 export function validateTechnicalDrawingDraft(
   draft: TechnicalDrawingRequestParams,
 ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
-  if (draft.scale !== 'auto' && (!Number.isFinite(draft.scale) || draft.scale <= 0)) {
+  const pos = (v: number): boolean => Number.isFinite(v) && v > 0;
+  if (draft.scale !== 'auto' && !pos(draft.scale)) {
     return { ok: false, error: 'Drawing scale must be Auto or a positive finite ratio.' };
   }
   if (draft.sectionEnabled && !Number.isFinite(draft.sectionOffsetMm)) {
@@ -243,21 +241,16 @@ export function validateTechnicalDrawingDraft(
     if (!Number.isFinite(draft.detailCenterXMm) || !Number.isFinite(draft.detailCenterYMm)) {
       return { ok: false, error: 'Detail B center coordinates must be finite lengths.' };
     }
-    if (!Number.isFinite(draft.detailRadiusMm) || draft.detailRadiusMm <= 0) {
-      return { ok: false, error: 'Detail B clip radius must be a positive finite length.' };
-    }
-    if (!Number.isFinite(draft.detailScaleMultiplier) || draft.detailScaleMultiplier <= 0) {
-      return { ok: false, error: 'Detail B magnification must be a positive factor.' };
-    }
+    const det = validateNumericRanges([
+      [draft.detailRadiusMm, 0, Infinity, 'Detail B clip radius must be a positive finite length.', 'open-lo'],
+      [draft.detailScaleMultiplier, 0, Infinity, 'Detail B magnification must be a positive factor.', 'open-lo'],
+    ]);
+    if (!det.ok) return det;
   }
   if (draft.title.trim().length === 0 || draft.partNumber.trim().length === 0) {
     return { ok: false, error: 'Title block Title and Part # must be non-empty.' };
   }
-  if (
-    draft.gdtEnabled === true &&
-    draft.gdtToleranceMm !== undefined &&
-    (!Number.isFinite(draft.gdtToleranceMm) || draft.gdtToleranceMm <= 0)
-  ) {
+  if (draft.gdtEnabled === true && draft.gdtToleranceMm !== undefined && !pos(draft.gdtToleranceMm)) {
     return { ok: false, error: 'GD&T tolerance must be a positive finite length.' };
   }
   if (draft.pmi3d?.enabled === true) {
@@ -265,7 +258,7 @@ export function validateTechnicalDrawingDraft(
     if (!Number.isFinite(p.lslMm) || !Number.isFinite(p.uslMm) || p.lslMm >= p.uslMm) {
       return { ok: false, error: '3D PMI stack-up LSL must be strictly less than USL.' };
     }
-    if (p.fosActualMm !== undefined && (!Number.isFinite(p.fosActualMm) || p.fosActualMm <= 0)) {
+    if (p.fosActualMm !== undefined && !pos(p.fosActualMm)) {
       return { ok: false, error: 'Actual feature size must be a positive finite length.' };
     }
   }
@@ -295,26 +288,27 @@ export function formatHlrSummary(res: HlrPreviewPayload): string {
 
 function formatMechanismsSummary(r: MachineryMechanismsReportPayload): string {
   const tag = r.passed ? 'PASS' : 'WARN';
+  const f2 = (v: number | null | undefined) => fmtOptFixed(v, 2);
   if (r.mode === 'four-bar') {
-    return `4-Bar (${r.grashofClass ?? 'n/a'}) · μmin ${r.minTransmissionAngleDeg?.toFixed(2) ?? 'n/a'}° · ${tag}`;
+    return `4-Bar (${r.grashofClass ?? 'n/a'}) · μmin ${f2(r.minTransmissionAngleDeg)}° · ${tag}`;
   }
   if (r.mode === 'crank-slider') {
-    return `Crank-Slider · Stroke ${r.crankSliderStrokeMm?.toFixed(3) ?? 'n/a'} mm · QR ${r.quickReturnRatio?.toFixed(4) ?? 'n/a'} · ${tag}`;
+    return `Crank-Slider · Stroke ${fmtOptFixed(r.crankSliderStrokeMm, 3)} mm · QR ${fmtOptFixed(r.quickReturnRatio, 4)} · ${tag}`;
   }
   if (r.mode === 'radial-cam') {
-    return `Radial Cam · αmax ${r.camMaxPressureAngleDeg?.toFixed(2) ?? 'n/a'}° · ρmin ${r.camMinConvexRadiusMm?.toFixed(2) ?? 'n/a'} mm${r.camHasUndercut ? ' · UNDERCUT' : ''} · ${tag}`;
+    return `Radial Cam · αmax ${f2(r.camMaxPressureAngleDeg)}° · ρmin ${f2(r.camMinConvexRadiusMm)} mm${r.camHasUndercut ? ' · UNDERCUT' : ''} · ${tag}`;
   }
-  return `Bolt C=${r.boltStiffnessFactorC?.toFixed(3) ?? 'n/a'} · n0=${r.boltSeparationFactorN0?.toFixed(2) ?? 'n/a'} · ${r.boltProofUtilizationPct?.toFixed(1) ?? 'n/a'}% Fp · Le(Al)=${r.boltMinEngagementAlMm?.toFixed(2) ?? 'n/a'} mm · Shaft ${r.shaftTwistDegPerM?.toFixed(2) ?? 'n/a'}°/m · Key ${r.governingKeyMode} ${r.keyCrushingSafetyFactor?.toFixed(2) ?? 'n/a'} (shear ${r.keyShearSafetyFactor?.toFixed(2) ?? 'n/a'}) · ${tag}`;
+  return `Bolt C=${fmtOptFixed(r.boltStiffnessFactorC, 3)} · n0=${f2(r.boltSeparationFactorN0)} · ${fmtOptFixed(r.boltProofUtilizationPct, 1)}% Fp · Le(Al)=${f2(r.boltMinEngagementAlMm)} mm · Shaft ${f2(r.shaftTwistDegPerM)}°/m · Key ${r.governingKeyMode} ${f2(r.keyCrushingSafetyFactor)} (shear ${f2(r.keyShearSafetyFactor)}) · ${tag}`;
 }
 
 function formatSpringsSummary(r: MachinerySpringsReportPayload): string {
   const tag = r.passed ? 'PASS' : 'FAIL';
-  const f2 = (v: number | null): string => v?.toFixed(2) ?? 'n/a';
+  const f2 = (v: number | null) => fmtOptFixed(v, 2);
   return r.mode === 'helical-compression'
-    ? `Compression k=${f2(r.springRateNPerMm)} N/mm · Kw=${r.wahlFactorKw?.toFixed(3) ?? 'n/a'} · ns=${r.staticSafetyFactor.toFixed(2)} · nf=${r.fatigueSafetyFactor.toFixed(2)} · ${tag}`
+    ? `Compression k=${f2(r.springRateNPerMm)} N/mm · Kw=${fmtOptFixed(r.wahlFactorKw, 3)} · ns=${r.staticSafetyFactor.toFixed(2)} · nf=${r.fatigueSafetyFactor.toFixed(2)} · ${tag}`
     : r.mode === 'helical-torsion'
       ? `Torsion k=${f2(r.springRateNPerMm)} N·mm/° · ny=${r.staticSafetyFactor.toFixed(2)} · nf=${r.fatigueSafetyFactor.toFixed(2)} · clr=${r.arborClearanceMm !== null ? `${r.arborClearanceMm.toFixed(2)} mm` : 'n/a'} · ${tag}`
-      : `Belleville (${r.bellevilleRegime ?? 'n/a'}) · Fload=${r.stackForceLoadingN?.toFixed(1) ?? 'n/a'} N · hyst=${r.hysteresisBandwidthPct?.toFixed(1) ?? 'n/a'}% · nf=${r.fatigueSafetyFactor.toFixed(2)} · ${tag}`;
+      : `Belleville (${r.bellevilleRegime ?? 'n/a'}) · Fload=${fmtOptFixed(r.stackForceLoadingN, 1)} N · hyst=${fmtOptFixed(r.hysteresisBandwidthPct, 1)}% · nf=${r.fatigueSafetyFactor.toFixed(2)} · ${tag}`;
 }
 
 function mountInlineSvg(container: HTMLElement, svgText: string): void {

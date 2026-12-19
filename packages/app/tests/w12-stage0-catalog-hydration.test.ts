@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
+  canonicalizeTopLevelIdentifiers,
   collectUnifiedChunkCopyBlocks,
   externalizeCamDialectDescriptors,
   externalizeCamPostFactory,
@@ -107,6 +108,12 @@ import {
   CALENDAR_SPRING_ALLOY_CATALOG,
   COMPLICATIONS_WORKBENCH_PRESETS,
 } from '../../horology/src/complications/calendar-jumper-quickset.js';
+import { THREAD_MILL_STANDARD_CATALOG } from '../../cam/src/holemaking/thread-milling-kinematics.js';
+import {
+  HOLEMAKING_MATERIAL_FACTORS_CATALOG,
+  HOLEMAKING_TOOL_MATERIAL_CATALOG,
+  MACHINE_SPINDLE_DECEL_REV_PER_S2,
+} from '../../cam/src/holemaking/deep-hole-and-rigid-tap.js';
 import { DEFAULT_LEATHER_DFM_PARAMS } from '../src/ui/leather-dfm-panel.js';
 import { RIBBON_TABS } from '../src/ui/state.js';
 import {
@@ -885,6 +892,11 @@ function run(x) {
           '/packages/app/src/ui/horology-panel.ts',
           'COMPLICATIONS_PRESET_UI_DEFAULTS',
         ),
+        // W35-R1a Wave 35 Stage 0A verified zero-init-deref Wave 34 CAM holemaking tables (103 -> 107)
+        threadMillStandardCatalog: THREAD_MILL_STANDARD_CATALOG,
+        holemakingToolMaterialCatalog: HOLEMAKING_TOOL_MATERIAL_CATALOG,
+        holemakingMaterialFactorsCatalog: HOLEMAKING_MATERIAL_FACTORS_CATALOG,
+        machineSpindleDecelRevPerS2: MACHINE_SPINDLE_DECEL_REV_PER_S2,
       };
 
       const packRecord = pack as unknown as Record<string, unknown>;
@@ -1300,7 +1312,15 @@ function run(x) {
     expect(rawPack['complicationsPresetUiDefaults']).toEqual(
       loadCanonicalConstFromTs('/packages/app/src/ui/horology-panel.ts', 'COMPLICATIONS_PRESET_UI_DEFAULTS'),
     );
-    expect(W15_STATIC_TABLE_SPECS).toHaveLength(103);
+    // W35-R1a Wave 35 Stage 0A 1:1 parity assertions (103 -> 107)
+    expect(rawPack['threadMillStandardCatalog']).toEqual(THREAD_MILL_STANDARD_CATALOG);
+    expect(
+      (rawPack['threadMillStandardCatalog'] as Record<string, { pitchMm: number }>)['UNF-3/8-24']?.pitchMm,
+    ).toBe(25.4 / 24);
+    expect(rawPack['holemakingToolMaterialCatalog']).toEqual(HOLEMAKING_TOOL_MATERIAL_CATALOG);
+    expect(rawPack['holemakingMaterialFactorsCatalog']).toEqual(HOLEMAKING_MATERIAL_FACTORS_CATALOG);
+    expect(rawPack['machineSpindleDecelRevPerS2']).toEqual(MACHINE_SPINDLE_DECEL_REV_PER_S2);
+    expect(W15_STATIC_TABLE_SPECS).toHaveLength(107);
     const specVarNames = new Set(W15_STATIC_TABLE_SPECS.map((s) => s.varName));
     for (const excluded of [
       'CASE_ROTOR_WORKBENCH_PRESETS',
@@ -3087,5 +3107,146 @@ function run(x) {
         (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
       }
     }
+  });
+
+  it('preserves exact runtime semantics across W35-R4 method-call, prop-write, fused prop-eq/prop-qq, chain-method, composable aliases, and top-level canonicalization', () => {
+    const src = [
+      'function runW35(obj, list, mapObj, flag) {',
+      '  const target = { statusLabel: "init", activeFlag: false, retryCount: 0, nullableVal: null, nested: { computePair(a, b) { return this.scaleFactor * (a + b); }, resetCode() { return this.codeValue; }, scaleFactor: 3, codeValue: "OK" } };',
+      '  if (flag) target.statusLabel = "updated_ok";',
+      '  target.activeFlag = true;',
+      '  target.retryCount = obj.retryCount ?? 0;',
+      '  const isReady = target.activeFlag === true && target.nullableVal === null && obj.statusLabel !== "bad_state";',
+      '  const fallbackVal = obj.nullableVal ?? null;',
+      '  const fallbackBool = obj.optionalFlag ?? false;',
+      '  const fallbackStr = obj.missingName ?? "default_name";',
+      '  const methodWithArgs = obj.formatRecord("pre", 42);',
+      '  const methodZeroArgs = obj.snapshotValue();',
+      '  const chainedWithArgs = target.nested.computePair(4, 5);',
+      '  const chainedZeroArgs = target.nested.resetCode();',
+      '  const dynamicWrite = (target.dynamicSlot = methodWithArgs + ":" + methodZeroArgs);',
+      '  const spreadArgs = ["a", "b"];',
+      '  const spreadCall = obj.joinTokens(...spreadArgs);',
+      '  const out = [];',
+      '  for (let i = 0; i < 26; i++) {',
+      '    out.push(i);',
+      '  }',
+      '  const mapChecks = [];',
+      '  for (let i = 0; i < 6; i++) {',
+      '    mapObj.set("k" + i, i * 2);',
+      '    if (mapObj.has("k" + i)) mapChecks.push(mapObj.get("k" + i));',
+      '  }',
+      '  const joined = [list.join(","), list.join("-"), list.join(":"), list.join("|"), list.join("/")];',
+      '  const mapped = [list.map((x) => x + 1), list.map((x) => x + 2), list.map((x) => x + 3), list.map((x) => x + 4), list.map((x) => x + 5)];',
+      '  const sorted = [...list].sort((a, b) => a - b);',
+      '  const lenChecks = out.length + mapChecks.length + joined.length + mapped.length + sorted.length;',
+      '  return { statusLabel: target.statusLabel, activeFlag: target.activeFlag, retryCount: target.retryCount, nullableVal: target.nullableVal, dynamicSlot: target.dynamicSlot, isReady, fallbackVal, fallbackBool, fallbackStr, methodWithArgs, methodZeroArgs, chainedWithArgs, chainedZeroArgs, dynamicWrite, spreadCall, outLen: out.length, mapChecks, joined, mapped, sorted, lenChecks };',
+      '}',
+      'class W35HotGuard {',
+      '  raycast(raycaster, intersects) {',
+      '    if (this.statusLabel === "hit") intersects.push(raycaster.distanceValue);',
+      '    return intersects.length;',
+      '  }',
+      '}',
+    ].join('\n');
+
+    for (const role of ['worker', 'main'] as const) {
+      const fileName = role === 'worker' ? 'cad.worker-w35r4.js' : 'index-w35r4.js';
+      const res = collectUnifiedChunkCopyBlocks(
+        [{ fileName, code: src, role }],
+        { copyTable: [], shortCopyTable: [], tinyCopyTable: [] },
+      );
+      const packData = (role === 'worker' ? res.byRole.worker : res.byRole.main)!;
+      expect(packData.f).toBeDefined();
+      expect(packData.f!.length).toBe(12);
+      expect(packData.g).toBeDefined();
+      expect(packData.g!.length).toBe(9);
+      const opt = optimizeChunkWithCopyBlocks(fileName, src, role, {
+        copyTable: res.copyTable,
+        shortCopyTable: res.shortCopyTable,
+        tinyCopyTable: res.tinyCopyTable,
+        ...(role === 'worker' ? { chunkCopyBlocksWorker: packData } : { chunkCopyBlocksMain: packData }),
+      });
+      if (role === 'main') {
+        const raycastIdx = opt.indexOf('raycast(');
+        expect(raycastIdx).toBeGreaterThan(-1);
+        const raycastSlice = opt.slice(raycastIdx, raycastIdx + 120);
+        expect(raycastSlice).not.toMatch(/\b(?:_B|_b|_K|_P)\[|_i\(/);
+      }
+      const symKey = Symbol.for(KNOWLEDGE_HYDRATOR_SYMBOL_KEY);
+      const prevReg = (globalThis as Record<symbol, unknown>)[symKey];
+      const prevAll = (globalThis as Record<string, unknown>)['__sjA'];
+      try {
+        (globalThis as Record<symbol, unknown>)[symKey] = {};
+        (globalThis as Record<string, unknown>)['__sjA'] = [
+          ...res.copyTable,
+          ...res.shortCopyTable,
+          ...res.tinyCopyTable,
+        ];
+        const refRun = new Function(`${src}\nreturn { runW35, W35HotGuard };`)() as {
+          runW35: (...args: unknown[]) => unknown;
+          W35HotGuard: new () => { statusLabel?: string; raycast: (r: { distanceValue: number }, i: number[]) => number };
+        };
+        const optRun = new Function(`${opt}\nreturn { runW35, W35HotGuard };`)() as {
+          runW35: (...args: unknown[]) => unknown;
+          W35HotGuard: new () => { statusLabel?: string; raycast: (r: { distanceValue: number }, i: number[]) => number };
+        };
+        const secKey = role === 'worker' ? 'chunkCopyBlocksWorker' : 'chunkCopyBlocksMain';
+        (globalThis as Record<symbol, Record<string, (d: unknown) => void>>)[symKey]![secKey]!(packData);
+
+        const mkObj = (overrides: Record<string, unknown>) => ({
+          tagPrefix: 'T',
+          retryCount: undefined as number | undefined,
+          statusLabel: 'ok_state',
+          nullableVal: undefined as string | null | undefined,
+          optionalFlag: undefined as boolean | undefined,
+          missingName: undefined as string | undefined,
+          formatRecord(p: string, n: number) {
+            return `${this.tagPrefix}:${p}:${String(n)}`;
+          },
+          snapshotValue() {
+            return `${this.tagPrefix}:snap`;
+          },
+          joinTokens(...parts: string[]) {
+            return `${this.tagPrefix}:${parts.join('+')}`;
+          },
+          ...overrides,
+        });
+        for (const flag of [true, false]) {
+          const oRef = mkObj(flag ? { retryCount: 7, nullableVal: 'present', optionalFlag: true } : {});
+          const oOpt = mkObj(flag ? { retryCount: 7, nullableVal: 'present', optionalFlag: true } : {});
+          expect(optRun.runW35(oOpt, [3, 1, 2], new Map<string, number>(), flag)).toEqual(
+            refRun.runW35(oRef, [3, 1, 2], new Map<string, number>(), flag),
+          );
+        }
+        const gRef = new refRun.W35HotGuard();
+        const gOpt = new optRun.W35HotGuard();
+        gRef.statusLabel = 'hit';
+        gOpt.statusLabel = 'hit';
+        expect(gOpt.raycast({ distanceValue: 12.5 }, [])).toBe(gRef.raycast({ distanceValue: 12.5 }, []));
+      } finally {
+        (globalThis as Record<symbol, unknown>)[symKey] = prevReg;
+        (globalThis as Record<string, unknown>)['__sjA'] = prevAll;
+      }
+    }
+
+    // Verify canonicalizeTopLevelIdentifiers preserves exports, shorthand properties, destructuring keys, and inner shadowing
+    const topSrc = [
+      'const longAlphaValue = 11;',
+      'const longBetaHelper = (longAlphaValue) => ({ longAlphaValue, sum: longAlphaValue + longBetaConst });',
+      'const longBetaConst = 7;',
+      'export function runCanon(input) {',
+      '  const { longAlphaValue: extracted } = { longAlphaValue };',
+      '  return { longAlphaValue, extracted, nested: longBetaHelper(input) };',
+      '}',
+    ].join('\n');
+    const canon = canonicalizeTopLevelIdentifiers('index-canon.js', topSrc, 1);
+    expect(canon).not.toBe(topSrc);
+    expect(canon).toContain('export function runCanon');
+    const execTop = (code: string) =>
+      new Function(`${code.replace('export function runCanon', 'function runCanon')}\nreturn runCanon;`)() as (
+        n: number,
+      ) => unknown;
+    expect(execTop(canon)(5)).toEqual(execTop(topSrc)(5));
   });
 });
