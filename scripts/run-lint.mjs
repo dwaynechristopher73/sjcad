@@ -10,14 +10,15 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..');
 
 /**
- * Exact 11 disjoint workspace ESLint groups (ADR 028 §3.4, ADR 034 Reconciliation #3, ADR 035
- * Reconciliation #3, ADR 036 Reconciliation #3, ADR 038 Reconciliation #3 & ADR 045 — splitting
- * `kernel-and-scripts` into `kernel-src-and-scripts` + `kernel-tests`, `app-suites` into
+ * Exact 12 disjoint workspace ESLint groups (ADR 028 §3.4, ADR 034 Reconciliation #3, ADR 035
+ * Reconciliation #3, ADR 036 Reconciliation #3, ADR 038 Reconciliation #3, ADR 045 & ADR 047 —
+ * splitting `kernel-and-scripts` into `kernel-src-and-scripts` + `kernel-tests`, `app-suites` into
  * `app-unit-tests` + `app-e2e-handson-perf`, `domain-interchange-leather` into
  * `domain-interchange` + `domain-leather`, `domain-horology-asm-cam` into
- * `domain-horology` + `domain-assembly` + `domain-cam`, and `app-src` into `app-src-ui` +
- * `app-src-core` while preserving all 12 `typeAwareBlock` configs and `--max-warnings=0`
- * enforcement across the entire repository).
+ * `domain-horology` + `domain-assembly` + `domain-cam`, `app-src` into `app-src-ui` +
+ * `app-src-core`, and `app-src-core` into `app-src-core` (27 files, `tsconfig.json`) +
+ * `app-src-worker` (`cad.worker.ts`, `tsconfig.worker.json`) while preserving all 12
+ * `typeAwareBlock` configs and `--max-warnings=0` enforcement across the entire repository).
  */
 export const LINT_GROUPS = Object.freeze([
   Object.freeze({
@@ -67,12 +68,18 @@ export const LINT_GROUPS = Object.freeze([
       'packages/app/src/pwa',
       'packages/app/src/sketch',
       'packages/app/src/viewport',
-      'packages/app/src/worker',
+      'packages/app/src/worker/cad-client.ts',
+      'packages/app/src/worker/horology-deflection.ts',
+      'packages/app/src/worker/protocol.ts',
       'packages/app/pwa-sw-plugin.ts',
       'packages/app/occt-wasm-vite-plugin.ts',
       'packages/app/three-browser-vite-plugin.ts',
       '--max-warnings=0',
     ]),
+  }),
+  Object.freeze({
+    id: 'app-src-worker',
+    args: Object.freeze(['packages/app/src/worker/cad.worker.ts', '--max-warnings=0']),
   }),
   Object.freeze({
     id: 'app-unit-tests',
@@ -138,7 +145,7 @@ function runGroup(group, eslintBin, extraArgs) {
 }
 
 /**
- * Run all 11 disjoint ESLint groups in parallel (capped at <= 12 desktop workers and 4 on 2-vCPU CI).
+ * Run all 12 disjoint ESLint groups in parallel (capped at <= 12 desktop workers and 4 on 2-vCPU CI).
  *
  * @param {readonly string[]} [extraArgs]
  */

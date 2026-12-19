@@ -351,7 +351,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         scripts: Record<string, string>;
       };
       expect(rootPkg.scripts['lint']).not.toContain('eslint.baseline.mjs');
-      expect(runLintMod.LINT_GROUPS).toHaveLength(11);
+      expect(runLintMod.LINT_GROUPS).toHaveLength(12);
       for (const group of runLintMod.LINT_GROUPS) {
         expect(group.args).toContain('--max-warnings=0');
       }
@@ -361,7 +361,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       );
     });
 
-    it('proves the 11 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
+    it('proves the 12 LINT_GROUPS visit the exact same file set as eslint.config.mjs (0 omitted, 0 duplicated)', async () => {
       const eslintConfigMod = (await import(
         pathToFileURL(path.join(REPO_ROOT, 'eslint.config.mjs')).href
       )) as {
@@ -542,7 +542,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         leather: 48,
         horology: 70,
         assembly: 67,
-        cam: 49,
+        cam: 51,
       };
       for (const dir of allSixDirs) {
         const pkgDir = path.join(REPO_ROOT, 'packages', dir);
@@ -1496,7 +1496,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
       expect(lowKernelCli.status).toBe(1);
       expect(lowKernelCli.stderr).toContain('thresholds.break 60.00%');
 
-      // Verify upward ratchet boundaries: @sjcad/cam 48% (< 49%, Wave 31 ADR 043), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 69% (< 70%, Wave 34 ADR 046), @sjcad/leather 47% (< 48%, Wave 33 ADR 045), and @sjcad/assembly 66% (< 67%, Wave 32 ADR 044) fail CLI with exit code 1
+      // Verify upward ratchet boundaries: @sjcad/cam 50% (< 51%, Wave 35 ADR 047), @sjcad/interchange 49% (< 50%, Wave 23 ADR 035), @sjcad/horology 69% (< 70%, Wave 34 ADR 046), @sjcad/leather 47% (< 48%, Wave 33 ADR 045), and @sjcad/assembly 66% (< 67%, Wave 32 ADR 044) fail CLI with exit code 1
       const lowCamDir = makeTempDir('sjcad-mut-low-cam-');
       const lowCamShardDir = path.join(lowCamDir, 'mutation-report-cam-turning-core-a');
       mkdirSync(lowCamShardDir, { recursive: true });
@@ -1505,8 +1505,8 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         JSON.stringify(
           makeStrykerReport({
             'src/turning/turning-2axis.ts': [
-              ...Array.from({ length: 48 }, () => 'Killed' as const),
-              ...Array.from({ length: 52 }, () => 'Survived' as const),
+              ...Array.from({ length: 50 }, () => 'Killed' as const),
+              ...Array.from({ length: 50 }, () => 'Survived' as const),
             ],
           }),
         ),
@@ -1522,7 +1522,7 @@ describe('Wave 11 Group Q tooling invariants (Q-01, Q-02, Q-04, Q-05)', () => {
         { cwd: REPO_ROOT, encoding: 'utf8' },
       );
       expect(lowCamCli.status).toBe(1);
-      expect(lowCamCli.stderr).toContain('thresholds.break 49.00%');
+      expect(lowCamCli.stderr).toContain('thresholds.break 51.00%');
 
       const lowInterchangeDir = makeTempDir('sjcad-mut-low-interchange-');
       const lowInterchangeShardDir = path.join(lowInterchangeDir, 'mutation-report-interchange-2d-svg');
