@@ -197,9 +197,13 @@ test.describe('OR-14 Universal Hover-Help — 100% Live-DOM Gate, Modality Guard
         await page.getByTestId('mach-hlr-source').selectOption('springs-belleville-bench');
         await expect(page.getByTestId('mach-springs-controls')).toBeVisible();
         await check('panel:hlr:springs');
+        await page.getByTestId('mach-hlr-source').selectOption('bearing-life-preload-bench');
+        await expect(page.getByTestId('mach-bearings-controls')).toBeVisible();
+        await check('panel:hlr:bearings');
         await page.getByTestId('mach-hlr-source').selectOption('active-document');
         await expect(page.getByTestId('mach-mechanisms-controls')).toBeHidden();
         await expect(page.getByTestId('mach-springs-controls')).toBeHidden();
+        await expect(page.getByTestId('mach-bearings-controls')).toBeHidden();
         continue;
       }
       await check(`panel:${mtab}`);

@@ -11,9 +11,14 @@
 import type { SheetMetalMaterialPresetId } from '@sjcad/kernel';
 import { toCanonicalMm, type DisplayUnit } from '@sjcad/kernel/precision';
 import type {
+  BearingHousingMaterialId,
+  BearingLubricantId,
+  BearingPresetId,
+  BearingWorkbenchMode,
   BellevilleMaterialId,
   BoltLubricationPresetId,
   BoltPropertyClassId,
+  DuplexBearingArrangement,
   RadialCamMotionLaw,
   SpringsBenchMode,
   SpringWireMaterialId,
@@ -80,6 +85,7 @@ import type {
   HlrPreviewPayload,
   HlrPreviewRequestParams,
   HlrSourceKind,
+  MachineryBearingsReportPayload,
   MachineryMechanismsMode,
   MachineryMechanismsReportPayload,
   MachinerySpringsReportPayload,
@@ -273,6 +279,9 @@ export function formatHlrSummary(res: HlrPreviewPayload): string {
   if (res.springsReport !== undefined) {
     return formatSpringsSummary(res.springsReport);
   }
+  if (res.bearingsReport !== undefined) {
+    return formatBearingsSummary(res.bearingsReport);
+  }
   if (res.drawingMeta !== undefined) {
     const m = res.drawingMeta;
     if (m.sheetCount !== undefined && m.sheetCount > 0) {
@@ -309,6 +318,16 @@ function formatSpringsSummary(r: MachinerySpringsReportPayload): string {
     : r.mode === 'helical-torsion'
       ? `Torsion k=${f2(r.springRateNPerMm)} N·mm/° · ny=${r.staticSafetyFactor.toFixed(2)} · nf=${r.fatigueSafetyFactor.toFixed(2)} · clr=${r.arborClearanceMm !== null ? `${r.arborClearanceMm.toFixed(2)} mm` : 'n/a'} · ${tag}`
       : `Belleville (${r.bellevilleRegime ?? 'n/a'}) · Fload=${fmtOptFixed(r.stackForceLoadingN, 1)} N · hyst=${fmtOptFixed(r.hysteresisBandwidthPct, 1)}% · nf=${r.fatigueSafetyFactor.toFixed(2)} · ${tag}`;
+}
+
+function formatBearingsSummary(r: MachineryBearingsReportPayload): string {
+  const tag = r.passed ? 'PASS' : 'FAIL';
+  const cop = r.operatingRadialClearanceMm !== null ? `${(r.operatingRadialClearanceMm * 1000).toFixed(2)} µm` : 'n/a';
+  return r.mode === 'bearing-life-iso281'
+    ? `ISO 281 L10h=${fmtOptFixed(r.basicLifeL10hHours, 1)} h · Lnmh=${fmtOptFixed(r.modifiedLifeLnmhHours, 1)} h · κ=${fmtOptFixed(r.viscosityRatioKappa, 2)} · aISO=${fmtOptFixed(r.lifeFactorAIso, 2)} · S0=${fmtOptFixed(r.staticSafetyFactorS0, 2)} · ${tag}`
+    : r.mode === 'duplex-preload-thermal'
+      ? `Duplex Leff=${fmtOptFixed(r.effectiveSpreadMm, 2)} mm · Cop=${cop} · Fpr=${fmtOptFixed(r.thermalPreloadForceN, 1)} N · Flift=${fmtOptFixed(r.preloadLiftoffForceN, 1)} N · ${tag}`
+      : `Bearings Lnmh=${fmtOptFixed(r.modifiedLifeLnmhHours, 1)} h · Fpr=${fmtOptFixed(r.thermalPreloadForceN, 1)} N · Flift=${fmtOptFixed(r.preloadLiftoffForceN, 1)} N · Cop=${cop} · ${tag}`;
 }
 
 function mountInlineSvg(container: HTMLElement, svgText: string): void {
@@ -351,6 +370,8 @@ export class MachineryPanel {
   readonly #mechanismsReportEl: HTMLDivElement;
   readonly #springsControlsEl: HTMLDivElement;
   readonly #springsReportEl: HTMLDivElement;
+  readonly #bearingsControlsEl: HTMLDivElement;
+  readonly #bearingsReportEl: HTMLDivElement;
   readonly #hlrStatusEl: HTMLDivElement;
   readonly #hlrSvgEl: HTMLDivElement;
   readonly #hlrExportStatusEl: HTMLDivElement;
@@ -408,6 +429,7 @@ export class MachineryPanel {
       gdtTol: 0.025, lsl: 39.9, usl: 40.1, fos: 10.01,
       mechShaftDia: 25,
       sprWireDia: 2.5, sprMeanDia: 20, sprFreeLen: 60, sprBelOd: 50,
+      brgSpan: 100, brgShaftFit: 0.01, brgHousingFit: 0,
     };
     const tinyNum = (testId: string, ariaLabel: string, value: number | string, stepOrPh: string, min?: string, full?: boolean) =>
       typeof value === 'string'
@@ -583,6 +605,7 @@ export class MachineryPanel {
     this.#hlrSourceSelect = sel<HlrSourceKind>('mach-hlr-source', 'HLR Source Solid', 'active-document', undefined, (v) => {
       this.#mechanismsControlsEl.hidden = v !== 'mechanisms-bench';
       this.#springsControlsEl.hidden = v !== 'springs-belleville-bench';
+      this.#bearingsControlsEl.hidden = v !== 'bearing-life-preload-bench';
     });
     const mechModeSelect = sel<MachineryMechanismsMode>('mach-mech-mode', 'Mechanisms Analysis Mode', 'four-bar');
     const mechCamLawSelect = sel<RadialCamMotionLaw>('mach-mech-cam-law', 'Radial Disc Cam Motion Law', 'cycloidal');
@@ -631,6 +654,34 @@ export class MachineryPanel {
         createStudioRow(sprFreeLenLbl, sprBelOdLbl),
         createStudioRow(createMachFieldLabel('Cone h0/t', sprH0RatioInput), createMachFieldLabel('Parallel np', sprStackParInput)),
         this.#springsReportEl,
+      ),
+    );
+    const brgModeSelect = sel<BearingWorkbenchMode>('mach-brg-mode', 'Bearing ISO 281 & Preload Bench Mode', 'full-bearing-workbench');
+    const brgPresetSelect = sel<BearingPresetId>('mach-brg-preset', 'Rolling-Element Bearing Preset', '7008-C-15deg');
+    const brgLubeSelect = sel<BearingLubricantId>('mach-brg-lube', 'Bearing Lubricant Grade', 'iso-vg-32');
+    const brgArrangementSelect = sel<DuplexBearingArrangement>('mach-brg-arrangement', 'Duplex Bearing Arrangement', 'DB');
+    const brgHousingMatSelect = sel<BearingHousingMaterialId>('mach-brg-housing-mat', 'Housing Alloy Material', 'steel-52100-4140');
+    const brgRadialLoadInput = tinyNum('mach-brg-radial-load-n', 'External Radial Load (N)', 2200, '50', '0', true);
+    const brgAxialLoadInput = tinyNum('mach-brg-axial-load-n', 'External Axial Thrust Load (N)', 800, '50', undefined, true);
+    const brgPreloadInput = tinyNum('mach-brg-preload-n', 'Initial Duplex Axial Preload (N)', 450, '25', '0', true);
+    const brgSpanInput = tinyNum('mach-brg-span-mm', 'Duplex Bearing Center Span', 100, '1', '1', true);
+    const brgSpanLbl = createMachFieldLabel('Span (mm)', brgSpanInput);
+    const brgShaftFitInput = tinyNum('mach-brg-shaft-fit-mm', 'Shaft Press-Fit Interference', 0.01, '0.002', undefined, true);
+    const brgShaftFitLbl = createMachFieldLabel('Shaft Fit (mm)', brgShaftFitInput);
+    const brgHousingFitInput = tinyNum('mach-brg-housing-fit-mm', 'Housing Press-Fit Interference', 0, '0.002', undefined, true);
+    const brgHousingFitLbl = createMachFieldLabel('Housing Fit (mm)', brgHousingFitInput);
+    this.#bearingsReportEl = createStatusLine('mach-bearings-report', 'Click Generate Orthographic HLR to evaluate bearing ISO 281 life & duplex preload.');
+    this.#bearingsControlsEl = hiddenEl(
+      createEl(
+        'div',
+        { className: 'mach-mechanisms-controls', testId: 'mach-bearings-controls' },
+        createStudioRow(createMachFieldLabel('Mode', brgModeSelect), createMachFieldLabel('Bearing', brgPresetSelect)),
+        createStudioRow(createMachFieldLabel('Lubricant', brgLubeSelect), createMachFieldLabel('Arrangement', brgArrangementSelect)),
+        createStudioRow(createMachFieldLabel('Housing Alloy', brgHousingMatSelect), createMachFieldLabel('Preload (N)', brgPreloadInput)),
+        createStudioRow(createMachFieldLabel('Radial Fr (N)', brgRadialLoadInput), createMachFieldLabel('Axial Fa (N)', brgAxialLoadInput)),
+        createStudioRow(brgSpanLbl, brgShaftFitLbl),
+        createStudioRow(brgHousingFitLbl),
+        this.#bearingsReportEl,
       ),
     );
     const hlrConventionSelect = sel<ProjectionAngleConvention>('mach-hlr-convention', 'Projection Angle Convention', 'third-angle');
@@ -686,6 +737,9 @@ export class MachineryPanel {
       [sprMeanDiaInput, 'sprMeanDia'],
       [sprFreeLenInput, 'sprFreeLen'],
       [sprBelOdInput, 'sprBelOd'],
+      [brgSpanInput, 'brgSpan'],
+      [brgShaftFitInput, 'brgShaftFit'],
+      [brgHousingFitInput, 'brgHousingFit'],
       [d02SectionOffsetInput, 'secOff'],
       [d02DetailCxInput, 'detX'],
       [d02DetailCyInput, 'detY'],
@@ -712,10 +766,11 @@ export class MachineryPanel {
       const source = this.#hlrSourceSelect.value as HlrSourceKind;
       const isMech = source === 'mechanisms-bench';
       const isSpr = source === 'springs-belleville-bench';
+      const isBrg = source === 'bearing-life-preload-bench';
       return {
         source,
         convention: hlrConventionSelect.value as ProjectionAngleConvention,
-        views: (isMech || isSpr) && views.length === 0 ? ['front'] : views,
+        views: (isMech || isSpr || isBrg) && views.length === 0 ? ['front'] : views,
         includeHiddenLines: hlrHiddenCheckbox.checked,
         ...(isMech
           ? {
@@ -744,6 +799,25 @@ export class MachineryPanel {
                 bellevilleOuterDiameterMm: mmVals.sprBelOd,
                 bellevilleH0OverTRatio: Number(sprH0RatioInput.value) || 0.6,
                 bellevilleParallelCount: Math.max(1, Math.round(Number(sprStackParInput.value) || 1)),
+              },
+            }
+          : {}),
+        ...(isBrg
+          ? {
+              bearings: {
+                mode: brgModeSelect.value as BearingWorkbenchMode,
+                bearingId: brgPresetSelect.value as BearingPresetId,
+                lubricantId: brgLubeSelect.value as BearingLubricantId,
+                arrangement: brgArrangementSelect.value as DuplexBearingArrangement,
+                housingMaterialId: brgHousingMatSelect.value as BearingHousingMaterialId,
+                radialLoadN: Number(brgRadialLoadInput.value) || 0,
+                axialLoadN: Number(brgAxialLoadInput.value) || 0,
+                speedRpm: 6000,
+                operatingTempC: 65,
+                bearingSpanMm: mmVals.brgSpan,
+                shaftInterferenceMm: mmVals.brgShaftFit,
+                housingInterferenceMm: mmVals.brgHousingFit,
+                initialPreloadN: Number(brgPreloadInput.value) || 0,
               },
             }
           : {}),
@@ -893,6 +967,7 @@ export class MachineryPanel {
           createStudioRow(this.#hlrSourceSelect),
           this.#mechanismsControlsEl,
           this.#springsControlsEl,
+          this.#bearingsControlsEl,
           createStudioRow(hlrConventionSelect),
           createDivRow(
             'mach-views-row',
@@ -935,6 +1010,7 @@ export class MachineryPanel {
           [sprMeanDiaLbl, 'Mean Ø', sprMeanDiaInput, '0.5', () => mmVals.sprMeanDia],
           [sprFreeLenLbl, 'Free L0', sprFreeLenInput, '1', () => mmVals.sprFreeLen],
           [sprBelOdLbl, 'Disc OD', sprBelOdInput, '1', () => mmVals.sprBelOd],
+          [brgSpanLbl, 'Span', brgSpanInput, '1', () => mmVals.brgSpan],
         ],
         { useFirstChild: true },
       );
@@ -945,6 +1021,8 @@ export class MachineryPanel {
           [pmiLslLbl, 'LSL', pmiLslInput, '0.01', () => mmVals.lsl],
           [pmiUslLbl, 'USL', pmiUslInput, '0.01', () => mmVals.usl],
           [pmiFosActualLbl, 'Actual Size', pmiFosActualInput, '0.002', () => mmVals.fos],
+          [brgShaftFitLbl, 'Shaft Fit', brgShaftFitInput, '0.002', () => mmVals.brgShaftFit],
+          [brgHousingFitLbl, 'Housing Fit', brgHousingFitInput, '0.002', () => mmVals.brgHousingFit],
         ],
         { mode: 'gdt', useFirstChild: true },
       );
@@ -1193,6 +1271,7 @@ export class MachineryPanel {
     const hlr = st.hlrPreview;
     const resetMech = () => resetStatusBox(this.#mechanismsReportEl, 'Click Generate Orthographic HLR to evaluate mechanisms & joints.', 'mode', 'passed', 'warningCount');
     const resetSpr = () => resetStatusBox(this.#springsReportEl, 'Click Generate Orthographic HLR to evaluate helical & Belleville springs.', 'mode', 'passed', 'sourceTag', 'warningCount');
+    const resetBrg = () => resetStatusBox(this.#bearingsReportEl, 'Click Generate Orthographic HLR to evaluate bearing ISO 281 life & duplex preload.', 'mode', 'passed', 'sourceTag', 'warningCount');
     if (hlr !== null) {
       setStatusBox(this.#hlrStatusEl, formatHlrSummary(hlr), {
         state: 'valid',
@@ -1244,6 +1323,16 @@ export class MachineryPanel {
         );
       } else {
         resetSpr();
+      }
+      if (hlr.bearingsReport !== undefined) {
+        const br = hlr.bearingsReport;
+        setStatusBox(
+          this.#bearingsReportEl,
+          br.warnings.length > 0 ? `${formatBearingsSummary(br)} · ${br.warnings[0]}` : formatBearingsSummary(br),
+          { mode: br.mode, passed: String(br.passed), sourceTag: br.sourceTag, warningCount: String(br.warnings.length) },
+        );
+      } else {
+        resetBrg();
       }
       const pmiScene = hlr.pmi3dScene;
       const pmiStack = hlr.pmiStackResult;
@@ -1299,6 +1388,7 @@ export class MachineryPanel {
       this.#clearPmiReadouts();
       resetMech();
       resetSpr();
+      resetBrg();
     }
 
     setStatusBox(

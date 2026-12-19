@@ -6,34 +6,54 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   ALL_ASSEMBLY_MATE_KINDS_V2,
+  BALL_PRELOAD_LIFTOFF_MULTIPLIER,
+  BEARING_CATALOG_PRESETS,
+  BEARING_CONTAMINATION_PRESETS,
+  BEARING_HOUSING_MATERIAL_CATALOG,
+  BEARING_LUBRICANT_CATALOG,
+  BEARING_WORKBENCH_PRESETS,
   BELLEVILLE_CYCLIC_DEFLECTION_LIMIT_RATIO,
   BELLEVILLE_MATERIAL_CATALOG,
   BOLT_LUBRICATION_CATALOG,
   BOLT_PROPERTY_CLASS_CATALOG,
+  BearingBenchError,
   CLAMPED_MEMBER_MATERIAL_CATALOG,
   DEFAULT_INTERFERENCE_VOLUME_THRESHOLDS,
   EXPLODED_VIEW_SCHEMA_VERSION,
   MAX_EXPLODE_STEP_DISTANCE_MM,
   PARALLEL_KEY_CATALOG,
   PLANAR_MECHANISM_PRESETS,
+  ROLLER_PRELOAD_LIFTOFF_MULTIPLIER,
   SHAFT_MATERIAL_CATALOG,
   SPRING_BENCH_PRESETS,
   SPRING_BUCKLING_FIXITY_ALPHA,
   SPRING_WIRE_MATERIAL_CATALOG,
   SpringBenchError,
   TORSION_UNWIND_YIELD_KNOCKDOWN,
+  buildBearingLifeOverlay3D,
+  buildBearingLifeSchematic2D,
+  buildBearingWorkbench,
   buildMachineryMechanismsBenchReport,
+  buildShaftPreloadOverlay3D,
+  buildShaftPreloadSchematic2D,
   buildSpringsBenchReport,
   classifyGrashofFourBar,
   computeAlmenLaszloConstants,
   computeAssemblyMassProperties,
   computeBergstrasserFactor,
   computeFrustumMemberStiffnessNPerMm,
+  computeIso281LifeFactorAIso,
+  computeIso281ReferenceViscosityNu1,
+  computeIso281ReliabilityFactorA1,
+  computeLameInnerRingExpansionFactor,
+  computeLameOuterRingContractionFactor,
   computeMetricTensileStressAreaMm2,
   computeTorsionCurvatureFactors,
   computeWahlFactor,
+  computeWaltherViscosityMm2PerS,
   createSE3,
   deserializeExplodedViewSpec,
+  evaluateBearingLifeIso281,
   evaluateBellevilleDiscPoint,
   evaluateBellevilleDiscSpring,
   evaluateBoltedJoint,
@@ -42,6 +62,7 @@ import {
   evaluateHelicalTorsionSpring,
   evaluateRadialCamMotionLaw,
   evaluateShaftKeyway,
+  evaluateShaftPreloadThermal,
   expSE3,
   expSO3,
   extractAssemblyBom,
@@ -50,9 +71,11 @@ import {
   identityMat3,
   logSE3,
   logSO3,
+  renderBearingsBenchMarkdown,
   renderMachineryBenchMarkdown,
   renderSpringsBenchMarkdown,
   selectParallelKeyForShaft,
+  serializeBearingsBenchJson,
   serializeExplodedViewSpec,
   serializeMachineryBenchJson,
   serializeSpringsBenchJson,
@@ -524,11 +547,11 @@ describe('SJ Cad Manual & Formula Registry Structural Audit (ADR 024)', () => {
   it('verifies every chapter, ADR, EQ-* ID, source file, exported symbol, and test file exists', () => {
     const registry = loadRegistry();
     expect(registry.schemaVersion).toBe('1.0.0');
-    expect(registry.platformVersion).toBe('1.23.0');
+    expect(registry.platformVersion).toBe('1.24.0');
     expect(registry.adr).toBe('docs/decisions/024-platform-science-manual-and-calculation-audit.md');
     expect(existsSync(path.join(REPO_ROOT, registry.adr))).toBe(true);
     expect(registry.chapters.length).toBeGreaterThanOrEqual(9);
-    expect(registry.formulas.length).toBe(93);
+    expect(registry.formulas.length).toBe(95);
 
     const allowedProvenance = new Set(registry.provenanceValues);
     const chapterTexts = new Map<string, string>();
@@ -4517,6 +4540,136 @@ describe('Executable Science Audit — Live Quantitative Verification Across All
       expect(hm1[f]).not.toContain('\r');
       expect(sha256Hex(hm1[f])).toBe(sha256Hex(hm2[f]));
       expect(sha256Hex(hm2[f])).toBe(sha256Hex(hm3[f]));
+    }
+  });
+
+  it('EQ-ASSY-010..011: verifies Rolling-Element Bearing ISO 281 L10h/L_nmh fatigue & Duplex shaft preload/Lame press-fit/thermal bench across all 25 cases, Reconciliations #1/#2/#6 & K-08 3x', () => {
+    // Reconciliation #1 CN clearances & Reconciliation #2 exact multipliers
+    expect(BEARING_CATALOG_PRESETS['6204-2RS'].defaultRadialClearanceCNMm).toBe(0.012);
+    expect(BEARING_CATALOG_PRESETS['6008'].defaultRadialClearanceCNMm).toBe(0.018);
+    expect(BEARING_CATALOG_PRESETS['7206-B-40deg'].defaultRadialClearanceCNMm).toBe(0.015);
+    expect(BEARING_CATALOG_PRESETS['7008-C-15deg'].defaultRadialClearanceCNMm).toBe(0.018);
+    expect(BEARING_CATALOG_PRESETS['30206'].defaultRadialClearanceCNMm).toBe(0.025);
+    expect(BEARING_CATALOG_PRESETS['NU206'].defaultRadialClearanceCNMm).toBe(0.030);
+    expect(Object.keys(BEARING_LUBRICANT_CATALOG)).toHaveLength(6);
+    expect(Object.keys(BEARING_CONTAMINATION_PRESETS)).toHaveLength(6);
+    expect(Object.keys(BEARING_HOUSING_MATERIAL_CATALOG)).toHaveLength(5);
+    expect(BALL_PRELOAD_LIFTOFF_MULTIPLIER).toBe(Math.pow(2, 3 / 2));
+    expect(ROLLER_PRELOAD_LIFTOFF_MULTIPLIER).toBe(Math.pow(2, 10 / 9));
+
+    // Reliability a1(R) 9-point Weibull check & Walther / nu1 / aISO primitives
+    expect(computeIso281ReliabilityFactorA1(90)).toBeCloseTo(1.0, 9);
+    expect(computeIso281ReliabilityFactorA1(95)).toBeCloseTo(0.637911663, 7);
+    expect(computeIso281ReliabilityFactorA1(99)).toBeCloseTo(0.248331668, 7);
+    expect(computeIso281ReliabilityFactorA1(99.95)).toBeCloseTo(0.07683227, 7);
+    expect(computeWaltherViscosityMm2PerS(32.0, 5.4, 65)).toBeCloseTo(12.971533, 5);
+    expect(computeIso281ReferenceViscosityNu1(54.0, 6000)).toBeCloseTo(7.905694, 5);
+    expect(computeIso281LifeFactorAIso('radial-ball', 4.0, 10.0)).toBe(50.0);
+
+    // EQ-ASSY-010: All 12 M1 cases + Fr===0 guard + 0/0 throw
+    const baseB1In = BEARING_WORKBENCH_PRESETS.lifeBaseline;
+    const baseB1 = evaluateBearingLifeIso281(baseB1In);
+    expect(baseB1.passed).toBe(true);
+    expect(baseB1.sourceTag).toBe('reference-default');
+    expect(baseB1.basicRatingLifeL10hHours).toBeCloseTo(2347.5749, 3);
+    expect(baseB1.viscosityRatioKappaRaw).toBeCloseTo(1.640784, 5);
+    expect(baseB1.lifeModificationFactorAIso).toBeCloseTo(9.609473, 5);
+    expect(baseB1.modifiedRatingLifeLnmhHours).toBeCloseTo(22558.958, 2);
+    expect(baseB1.staticSafetyFactorS0).toBeCloseTo(7.090909, 5);
+    const baseB1Sch = buildBearingLifeSchematic2D(baseB1In, baseB1);
+    expect(baseB1Sch.widthMm).toBeCloseTo(15.0, 6);
+    expect(baseB1Sch.heightMm).toBeCloseTo(68.0, 6);
+    expect(buildBearingLifeOverlay3D(baseB1In, baseB1).every(Number.isFinite)).toBe(true);
+
+    const baseB1Roller = evaluateBearingLifeIso281(BEARING_WORKBENCH_PRESETS.lifeRollerBaseline);
+    expect(baseB1Roller.passed).toBe(true);
+    expect(baseB1Roller.modifiedRatingLifeLnmhHours).toBeCloseTo(49121.0325, 2);
+
+    const baseB1Cal = evaluateBearingLifeIso281({ ...baseB1In, measuredViscosityMm2PerS: 24.0 });
+    expect(baseB1Cal.passed).toBe(true);
+    expect(baseB1Cal.sourceTag).toBe('owner-measured');
+    expect(baseB1Cal.modifiedRatingLifeLnmhHours).toBeCloseTo(43397.5589, 2);
+
+    expect(evaluateBearingLifeIso281({ bearingId: '6008', radialLoadN: 1800, axialLoadN: 200, speedRpm: 150, lubricantId: 'lithium-spindle-grease', operatingTempC: 110 }).lubricationStatus).toBe('starved-boundary-fail');
+    const trapB1b = evaluateBearingLifeIso281({ bearingId: '6204-2RS', radialLoadN: 1800, axialLoadN: 0, speedRpm: 1800, lubricantId: 'iso-vg-32', operatingTempC: 85, contaminationClass: 'severe-contamination', reliabilityPct: 95, targetLifeHours: 10000 });
+    expect(trapB1b.lifeStatus).toBe('life-below-target-fail');
+    expect(trapB1b.modifiedRatingLifeLnmhHours).toBeCloseTo(467.3525, 3);
+    const trapB1c = evaluateBearingLifeIso281({ bearingId: '6204-2RS', radialLoadN: 1800, axialLoadN: 0, speedRpm: 1800, lubricantId: 'iso-vg-68', operatingTempC: 55, contaminationClass: 'high-cleanliness', reliabilityPct: 95, targetLifeHours: 10000 });
+    expect(trapB1c.passed).toBe(true);
+    expect(trapB1c.modifiedRatingLifeLnmhHours).toBeCloseTo(14269.6677, 2);
+    expect(evaluateBearingLifeIso281({ bearingId: '6204-2RS', radialLoadN: 7200, axialLoadN: 1200, speedRpm: 600, lubricantId: 'iso-vg-68', operatingTempC: 50, targetLifeHours: 1000 }).staticSafetyStatus).toBe('brinelling-fail');
+    expect(evaluateBearingLifeIso281({ bearingId: 'NU206', radialLoadN: 4000, axialLoadN: 500, speedRpm: 1500, lubricantId: 'iso-vg-68', operatingTempC: 60, targetLifeHours: 20000 }).axialCapacityStatus).toBe('non-locating-axial-fail');
+    expect(evaluateBearingLifeIso281({ bearingId: '6204-2RS', radialLoadN: 1200, axialLoadN: 1500, speedRpm: 1800, lubricantId: 'iso-vg-68', operatingTempC: 55, targetLifeHours: 15000 }).equivalentDynamicLoadPN).toBeCloseTo(3657.0, 6);
+    expect(evaluateBearingLifeIso281({ bearingId: '7008-C-15deg', radialLoadN: 900, axialLoadN: 300, speedRpm: 20000, lubricantId: 'lithium-spindle-grease', operatingTempC: 60 }).speedStatus).toBe('overspeed-fail');
+    expect(evaluateBearingLifeIso281({ bearingId: '7008-C-15deg', radialLoadN: 80, axialLoadN: 50, speedRpm: 12000, lubricantId: 'iso-vg-32', operatingTempC: 50 }).skidStatus).toBe('skidding-risk-fail');
+    expect(evaluateBearingLifeIso281({ bearingId: '7008-C-15deg', radialLoadN: 900, axialLoadN: 300, speedRpm: 20000, lubricantId: 'iso-vg-32', operatingTempC: 50 }).passed).toBe(true);
+    expect(evaluateBearingLifeIso281({ ...baseB1In, radialLoadN: 0, axialLoadN: 800 }).equivalentDynamicLoadPN).toBeCloseTo(1024.0, 6);
+    expect(() => evaluateBearingLifeIso281({ ...baseB1In, radialLoadN: 0, axialLoadN: 0 })).toThrow(BearingBenchError);
+
+    // EQ-ASSY-011: All 13 M2 cases + Lame primitives
+    expect(computeLameInnerRingExpansionFactor(40, 48.4, 0, 207000, 0.30)).toBeCloseTo(0.826446, 5);
+    expect(computeLameOuterRingContractionFactor(59.6, 68, 108.8, 207000, 0.30)).toBeCloseTo(0.763084, 5);
+
+    const baseB2In = BEARING_WORKBENCH_PRESETS.preloadBaseline;
+    const baseB2 = evaluateShaftPreloadThermal(baseB2In);
+    expect(baseB2.passed).toBe(true);
+    expect(baseB2.sourceTag).toBe('reference-default');
+    expect(baseB2.effectiveSpreadMm).toBeCloseTo(129.46, 6);
+    expect(baseB2.operatingRadialClearanceMm * 1000).toBeCloseTo(6.0095, 3);
+    expect(baseB2.thermalPreloadForceN).toBeCloseTo(576.8689, 3);
+    expect(baseB2.preloadLiftoffForceN).toBeCloseTo(1631.6317, 3);
+    expect(baseB2.bearingAAxialLoadN).toBeCloseTo(903.3499, 3);
+    expect(baseB2.bearingBAxialLoadN).toBeCloseTo(303.3499, 3);
+    const baseB2Sch = buildShaftPreloadSchematic2D(baseB2In, baseB2);
+    expect(baseB2Sch.widthMm).toBeCloseTo(115.0, 6);
+    expect(baseB2Sch.heightMm).toBeCloseTo(68.0, 6);
+    expect(buildShaftPreloadOverlay3D(baseB2In, baseB2).every(Number.isFinite)).toBe(true);
+
+    expect(evaluateShaftPreloadThermal({ ...baseB2In, arrangement: 'DF', innerRingTempC: 44, outerRingTempC: 42, shaftTempC: 43, housingTempC: 42 }).passed).toBe(true);
+    const baseB2Al = evaluateShaftPreloadThermal({ ...baseB2In, housingMaterialId: 'aluminum-6061-t6', housingInterferenceMm: 0.025, initialRadialClearanceMm: 0.025, innerRingTempC: 45, outerRingTempC: 42, shaftTempC: 44, housingTempC: 42 });
+    expect(baseB2Al.passed).toBe(true);
+    expect(baseB2Al.thermalPreloadStatus).toBe('thermal-preload-high-warn');
+    const baseB2Cal = evaluateShaftPreloadThermal({ ...baseB2In, housingMaterialId: 'cast-iron-gg25', customMaterial: { housingAlphaPerK: 11.0e-6 } });
+    expect(baseB2Cal.passed).toBe(true);
+    expect(baseB2Cal.sourceTag).toBe('owner-measured');
+
+    const trapB4aIn = { bearingId: '6008' as const, arrangement: 'DB' as const, bearingSpanMm: 100, overhangMm: 30, shaftMaterialId: 'steel-52100-4140' as const, housingMaterialId: 'steel-52100-4140' as const, shaftInterferenceMm: 0.024, housingInterferenceMm: 0.012, initialRadialClearanceMm: 0.018, innerRingTempC: 68, outerRingTempC: 50, shaftTempC: 66, housingTempC: 50, initialPreloadN: 0, externalRadialLoadN: 1500, externalAxialLoadN: 0 };
+    expect(evaluateShaftPreloadThermal(trapB4aIn).clearanceStatus).toBe('radial-clearance-crush-fail');
+    expect(evaluateShaftPreloadThermal({ ...trapB4aIn, initialRadialClearanceMm: 0.042 }).passed).toBe(true);
+    const trapB4b = evaluateShaftPreloadThermal({ ...baseB2In, housingMaterialId: 'aluminum-6061-t6', housingInterferenceMm: 0.015, initialRadialClearanceMm: 0.020, innerRingTempC: 80, outerRingTempC: 75, shaftTempC: 78, housingTempC: 75, externalAxialLoadN: 400 });
+    expect(trapB4b.housingFitStatus).toBe('housing-fit-loss-fail');
+    expect(trapB4b.thermalPreloadStatus).toBe('thermal-seizure-fail');
+
+    const trapB5aIn = { ...baseB2In, arrangement: 'DF' as const, bearingSpanMm: 120, innerRingTempC: 76, outerRingTempC: 54, shaftTempC: 74, housingTempC: 54, externalAxialLoadN: 400 };
+    expect(evaluateShaftPreloadThermal(trapB5aIn).thermalPreloadStatus).toBe('thermal-seizure-fail');
+    const trapB5b = evaluateShaftPreloadThermal({ ...trapB5aIn, arrangement: 'DB' });
+    expect(trapB5b.passed).toBe(true);
+    expect(trapB5b.thermalPreloadForceN).toBeCloseTo(787.8063, 3);
+    const trapB5c = evaluateShaftPreloadThermal({ bearingId: '7206-B-40deg', arrangement: 'DF', bearingSpanMm: 45, overhangMm: 40, shaftMaterialId: 'steel-52100-4140', housingMaterialId: 'steel-52100-4140', shaftInterferenceMm: 0.008, housingInterferenceMm: 0, initialRadialClearanceMm: 0.015, innerRingTempC: 45, outerRingTempC: 42, shaftTempC: 44, housingTempC: 42, initialPreloadN: 400, externalRadialLoadN: 900, externalAxialLoadN: 300 });
+    expect(trapB5c.spreadStatus).toBe('df-spread-collapse-fail');
+    expect(trapB5c.bearingARadialReactionN).toBeNull();
+
+    const trapB6a = evaluateShaftPreloadThermal({ ...baseB2In, externalAxialLoadN: 2400 });
+    expect(trapB6a.liftoffStatus).toBe('preload-liftoff-fail');
+    expect(trapB6a.bearingBAxialLoadN).toBe(0);
+    const trapB6bIn = { bearingId: '30206' as const, arrangement: 'DB' as const, bearingSpanMm: 100, overhangMm: 40, shaftMaterialId: 'steel-52100-4140' as const, housingMaterialId: 'steel-52100-4140' as const, shaftInterferenceMm: 0.010, housingInterferenceMm: 0, initialRadialClearanceMm: 0.025, innerRingTempC: 50, outerRingTempC: 45, shaftTempC: 48, housingTempC: 45, initialPreloadN: 1400, externalRadialLoadN: 2000, externalAxialLoadN: 2400 };
+    const trapB6b = evaluateShaftPreloadThermal(trapB6bIn);
+    expect(trapB6b.passed).toBe(true);
+    expect(buildShaftPreloadSchematic2D(trapB6bIn, trapB6b).widthMm).toBeCloseTo(117.25, 6);
+    expect(evaluateShaftPreloadThermal({ ...baseB2In, arrangement: 'DT', bearingSpanMm: 40, overhangMm: 20, shaftInterferenceMm: 0.008, innerRingTempC: 45, outerRingTempC: 42, shaftTempC: 44, housingTempC: 42, initialPreloadN: 0, externalAxialLoadN: -300 }).liftoffStatus).toBe('dt-reverse-thrust-fail');
+
+    // Workbench, Reconciliation #6 zero-G-code Markdown & K-08 3x determinism
+    const wb1 = buildBearingWorkbench({ mode: 'full-bearing-workbench' });
+    const wb2 = buildBearingWorkbench({ mode: 'full-bearing-workbench' });
+    const wb3 = buildBearingWorkbench({ mode: 'full-bearing-workbench' });
+    expect(wb1.passed).toBe(true);
+    expect(renderBearingsBenchMarkdown(wb1.title, wb1.mode, wb1.life, wb1.preload)).toBe(wb1.calculationSheetMarkdown);
+    expect(serializeBearingsBenchJson(wb1.title, wb1.mode, wb1.life, wb1.preload)).toBe(wb1.reportJson);
+    expect(findForbiddenCncCodeTokens(wb1.calculationSheetMarkdown)).toEqual([]);
+    for (const f of ['calculationSheetMarkdown', 'reportJson'] as const) {
+      expect(wb1[f]).not.toContain('\r');
+      expect(sha256Hex(wb1[f])).toBe(sha256Hex(wb2[f]));
+      expect(sha256Hex(wb2[f])).toBe(sha256Hex(wb3[f]));
     }
   });
 });

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "platformVersion": "1.23.0",
+  "platformVersion": "1.24.0",
   "adr": "docs/decisions/024-platform-science-manual-and-calculation-audit.md",
   "provenanceValues": [
     "exact-analytical",
@@ -3007,6 +3007,79 @@
       "calibrationTests": [
         "Test 6"
       ]
+    },
+    {
+      "id": "EQ-ASSY-010",
+      "title": "Rolling-Element Bearing ISO 281:2007 L10h / L_nmh Fatigue Life, ASTM D341 Walther Viscosity Ratio kappa, Static Brinelling S0, Non-Locating Axial Guard & Speed/Skidding Envelope (Trap B1a-B3c)",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "assembly",
+      "provenance": "exact-analytical",
+      "formula": "P = Fr (Fa/Fr <= e) or X*Fr + Y*Fa (Fa/Fr > e) or Y*Fa (Fr=0); L10 = (C/P)^p; L10h = (1e6/(60*n))*L10; a1(R) = 0.05 + 0.95*(ln(100/R)/ln(100/90))^(2/3); nu1 = 45000*n^-0.83*dm^-0.5 (n<1000) or 4500*n^-0.5*dm^-0.5 (n>=1000); log10(log10(nu+0.7)) = A - B*log10(T+273.15); kappa = nu/nu1; aISO <= 50; Lnmh = a1*aISO*L10h; P0 = max(Fr, X0*Fr + Y0*Fa); S0 = C0/P0",
+      "units": "mm, N, rpm, degC, mm^2/s, h, pct",
+      "toleranceOrBound": "BaseB1 (7008-C-15deg 2200/800N 6000rpm VG32@65C): L10h=2347.5749, kappa=1.640784, aISO=9.609473, Lnmh=22558.9580, S0=7.090909 (15.000000 x 68.000000 mm 1:1 SVG/AC1015 DXF <= 1e-4 mm); BaseB1-roller 30206 (95%): a1=0.637912, Lnmh=49121.0325; BaseB1-cal owner-measured (nu=24): Lnmh=43397.5589; Trap B1a starved kappa=0.040331<0.1, Trap B1b/c 30.53x rescue, Trap B2a brinelling S0=0.909722, Trap B2b NU206 axial fail, Trap B2c P=3657N, Trap B3a/c overspeed/oil rescue, Trap B3b skidding Fr<208N; K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/assembly/src/bearings/bearing-life-iso281.ts"
+      ],
+      "exportedSymbols": [
+        "BearingBenchError",
+        "BEARING_CATALOG_PRESETS",
+        "BEARING_LUBRICANT_CATALOG",
+        "BEARING_CONTAMINATION_PRESETS",
+        "computeWaltherViscosityMm2PerS",
+        "computeIso281ReliabilityFactorA1",
+        "computeIso281ReferenceViscosityNu1",
+        "computeIso281LifeFactorAIso",
+        "evaluateBearingLifeIso281",
+        "buildBearingLifeSchematic2D",
+        "buildBearingLifeOverlay3D"
+      ],
+      "verificationTests": [
+        "packages/assembly/tests/bearings/bearing-life-iso281.test.ts",
+        "packages/app/tests/w35-assembly-bearing-l10h-preload.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "A-02",
+        "K-08"
+      ],
+      "calibrationTests": []
+    },
+    {
+      "id": "EQ-ASSY-011",
+      "title": "Duplex Angular-Contact / Tapered-Roller Shaft Preload, Thick-Wall Lame Press-Fit Clearance, Dissimilar-Alloy Housing Fit Loss, Differential Thermal Growth & Hertzian Lift-Off (Trap B4a-B6c)",
+      "chapter": "docs/manual/04-assemblies-machinery-and-sheet-metal.md",
+      "domain": "assembly",
+      "provenance": "exact-analytical",
+      "formula": "Leff = Lspan + 2*a (DB) | Lspan - 2*a (DF) | Lspan (DT); delta_h_op = dh - (alpha_h - alpha_b)*D*(Th - Tamb); Cop = Cinit - k_in*max(0,ds) - k_out*max(0,delta_h_op) - alpha_b*dm*(Ti - To); dL_th = Lspan*(alpha_s*(Ts-Tamb) - alpha_h*(Th-Tamb)); dPair = (+/- dL_th + dRad/tan(alpha)); Fpr_th = (max(0, K*Fpr0^m + 0.5*dPair)/K)^(1/m); Flift = 2^(1/m)*Fpr_th (2.828427 ball, 2.160119 roller)",
+      "units": "mm, um, N, N/mm, MPa, degC, K^-1",
+      "toleranceOrBound": "BaseB2 (7008-C DB L=100 ovh=40 fit=10/0um Ti=50/To=44/Ts=48/Th=44 Fpr=450 Fr=900/Fa=600): Leff=129.46, Cop=6.0095 um, Fpr_th=576.8689 N, Flift=1631.6317 N, FaA/B=903.3499/303.3499 N, ka=55861.40 N/mm (115.000000 x 68.000000 mm 1:1 SVG/AC1015 DXF <= 1e-4 mm); Trap B4a/c crush (-22.1697 um) vs C3 rescue (+1.8303 um); Trap B4b Al6061 fit loss (-30.2540 um); Trap B5a/b DF seizure (1800.99 N) vs DB 2.29x relief (787.81 N); Trap B5c DF collapse (Leff=-9.60 mm); Trap B6a/b lift-off vs 30206 rescue (117.250000 x 62.000000 mm); Trap B6c DT reverse thrust; 0 forbidden CNC tokens; K-08 3x deterministic",
+      "sourceFiles": [
+        "packages/assembly/src/bearings/shaft-preload-thermal.ts"
+      ],
+      "exportedSymbols": [
+        "BEARING_HOUSING_MATERIAL_CATALOG",
+        "BEARING_WORKBENCH_PRESETS",
+        "BALL_PRELOAD_LIFTOFF_MULTIPLIER",
+        "ROLLER_PRELOAD_LIFTOFF_MULTIPLIER",
+        "computeLameInnerRingExpansionFactor",
+        "computeLameOuterRingContractionFactor",
+        "evaluateShaftPreloadThermal",
+        "buildShaftPreloadSchematic2D",
+        "buildShaftPreloadOverlay3D",
+        "renderBearingsBenchMarkdown",
+        "serializeBearingsBenchJson",
+        "buildBearingWorkbench"
+      ],
+      "verificationTests": [
+        "packages/assembly/tests/bearings/shaft-preload-thermal.test.ts",
+        "packages/app/tests/w35-assembly-bearing-l10h-preload.test.ts",
+        "packages/app/tests/manual-science-audit.test.ts"
+      ],
+      "benchmarkIds": [
+        "A-02",
+        "K-08"
+      ],
+      "calibrationTests": []
     }
   ]
 }
